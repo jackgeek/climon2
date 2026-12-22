@@ -347,7 +347,7 @@ impl Interface {
     }
 
     /// Delivers the library's `events` to the host and to what the
-    /// interface shows: attention reports and the bell go to the host, a
+    /// interface shows: attention reports, the title and the bell go to the host, a
     /// selection closes every modal over it, and a removed row moves the
     /// sessions drawer's highlight.
     fn deliver(&mut self, events: Vec<library::Event>) {
@@ -358,8 +358,10 @@ impl Interface {
     }
 
     fn delivered(&mut self, event: library::Event) {
+        if let Some(report) = attention::told(&event) {
+            return self.output.queue(&report);
+        }
         match event {
-            library::Event::Attention(pending) => self.output.queue(attention::report(pending)),
             library::Event::Bell => self.ring(),
             library::Event::Clipboard(text) => self.copied(&text),
             event => self.shown_event(event),
@@ -752,6 +754,19 @@ mod tests {
         };
         let size = climon2_core::protocol::TerminalSize { cols: 60, rows: 12 };
         super::Interface::start(size, started).unwrap()
+    }
+
+    /// NOT-04 (pure supplement, #1504): an interface that started has
+    /// already told the host the attention state and titled it, so exactly
+    /// a host whose interface started has them to clear.
+    #[test]
+    fn not_04_a_started_interface_has_told_the_host_its_attention_and_title() {
+        let directory = tempfile::tempdir().unwrap();
+        let home = directory.path().canonicalize().unwrap();
+        let runtime = Runtime::prepared(&home);
+        let stopping = Stopping(started(&home), runtime);
+        let told = [super::attention::WORKING, &super::title::set(0)].concat();
+        assert_eq!(stopping.0.output.pending(), told);
     }
 
     /// The runtime directory prepared for a home, removed when dropped

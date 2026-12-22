@@ -99,30 +99,31 @@ fn outer_sized(package: &Package, command: &str, cols: u16) -> Terminal {
 }
 
 /// After `command` returned `status`: the host released as
-/// [`support::assert_released`] checks, with the outer title untouched, no OSC
-/// output beyond the outer shell's own title and the monitor's root clear,
-/// which came once, after the monitor left its alternate screen (EXT-03,
-/// #118), and the host's earlier content.
+/// [`support::assert_released`] checks, with the outer title back, no OSC
+/// output beyond the outer shell's own title, the monitor's (#1504) and its
+/// root clear, which came once, after the monitor left its alternate screen
+/// (EXT-03, #118), and the host's earlier content.
 fn assert_released(package: &Package, terminal: &mut Terminal, status: i32) {
     support::assert_released(package, terminal, status);
-    assert_title_untouched(terminal);
+    assert_eq!(terminal.title().as_deref(), Some(TITLE));
+    assert_only_own_oscs(terminal);
     assert_host_reports(terminal, true);
     assert!(terminal.screen().contains("BEFORE-MONITOR"));
 }
 
 /// The outer shell titled the host once; nothing but the monitor's own
-/// attention reports ([`assert_host_reports`]) and, once a run, its own
-/// colour queries (#854) ever sent another OSC.
-fn assert_title_untouched(terminal: &Terminal) {
-    assert_eq!(terminal.title().as_deref(), Some(TITLE));
+/// attention reports and titles ([`assert_host_reports`]) and, once a run,
+/// its own colour queries (#854) ever sent another OSC.
+fn assert_only_own_oscs(terminal: &Terminal) {
     let received = terminal.received();
     let osc = |window: &&[u8]| window.starts_with(b"\x1b]") && *window != OSC_7501;
     let queried = |window: &&[u8]| COLOUR_QUERIES.iter().any(|query| window.starts_with(query));
     let windows = || received.windows(OSC_7501.len());
     let queries = windows().filter(queried).count();
     assert!(queries == 0 || queries == 18, "{queries} colour queries");
-    assert_eq!(windows().filter(osc).count() - queries, 1);
-    assert_host_reports(terminal, false);
+    let titled = |signal: &&HostSignal| matches!(signal, HostSignal::Title(_));
+    let titles = monitor_signals(terminal).iter().filter(titled).count();
+    assert_eq!(windows().filter(osc).count() - queries - titles, 1);
 }
 
 /// The monitor's own colour queries: OSC 4 for indexes 0 to 15, OSC 10 and
@@ -136,6 +137,34 @@ const BLOCKED: &[u8] = b"\x1b]7501;state=blocked:kind=question:app=climon2-monit
 const WORKING: &[u8] = b"\x1b]7501;state=working:app=climon2-monitor\x1b\\";
 const CLEAR: &[u8] = b"\x1b]7501;state=clear\x1b\\";
 
+/// The monitor saves the host's title as it starts (#1504).
+fn title_pushed() -> HostSignal {
+    HostSignal::TitlePush(b"\x1b[22;0t".to_vec())
+}
+
+/// The monitor puts the host's title back at orderly exit.
+fn title_popped() -> HostSignal {
+    HostSignal::TitlePop(b"\x1b[23;0t".to_vec())
+}
+
+/// The monitor's own title while `count` sessions need attention.
+fn own_title(count: usize) -> String {
+    match count {
+        0 => "\u{1f517} climon2".to_owned(),
+        count => format!("\u{1f517} climon2 ({count})"),
+    }
+}
+
+/// The host titled [`own_title`].
+fn title_set(count: usize) -> HostSignal {
+    HostSignal::Title(format!("\x1b]2;{}\x07", own_title(count)).into_bytes())
+}
+
+/// The host told `report`, one of the root OSC 7501 reports.
+fn told(report: &[u8]) -> HostSignal {
+    HostSignal::Osc7501(report.to_vec())
+}
+
 /// NOT-04 (Monitor, every scenario that checks its host): besides the
 /// bells its own toasts ring (#115, which
 /// `toasts_ring_the_bell_once_each_and_only_when_it_is_on` counts, and
@@ -143,27 +172,57 @@ const CLEAR: &[u8] = b"\x1b]7501;state=clear\x1b\\";
 /// proves no session's bell is forwarded), the host heard only the
 /// monitor's own root OSC 7501 reports, never a session's report: its
 /// initial state and then changes only, with no heartbeat, and once
-/// `released`, the root clear last. A monitor that never started told the
-/// host nothing.
+/// `released`, the root clear. Around and between them came only the
+/// monitor's own titles (#1504): the push first, the count initially and
+/// then each change of it, each agreeing with the state last reported, and
+/// once released, the title without a count and the pop last. A monitor that
+/// never took its host told it nothing, and one that failed before its first
+/// report only pushed and popped.
 fn assert_host_reports(terminal: &Terminal, released: bool) {
     let mut signals = monitor_signals(terminal);
     signals.retain(|signal| *signal != HostSignal::Bell);
-    let clear = HostSignal::Osc7501(CLEAR.to_vec());
-    let reports = signals.strip_suffix(std::slice::from_ref(&clear));
-    assert!(
-        !released || reports.is_some() || signals.is_empty(),
-        "{signals:?}"
-    );
-    let reports = reports.unwrap_or(&signals);
-    let states = [WORKING, BLOCKED].map(|report| HostSignal::Osc7501(report.to_vec()));
-    assert!(
-        reports.iter().all(|report| states.contains(report)),
-        "{signals:?}"
-    );
-    assert!(
-        reports.windows(2).all(|pair| pair[0] != pair[1]),
-        "{signals:?}"
-    );
+    if signals.is_empty() {
+        return;
+    }
+    assert_eq!(signals.remove(0), title_pushed(), "{signals:?}");
+    if released {
+        assert_eq!(signals.pop(), Some(title_popped()), "{signals:?}");
+        let farewell = [told(CLEAR), title_set(0)];
+        let live = signals.strip_suffix(&farewell[..]).map(<[_]>::to_vec);
+        assert!(live.is_some() || signals.is_empty(), "{signals:?}");
+        signals = live.unwrap_or_default();
+    }
+    let (reports, titles): (Vec<_>, Vec<_>) = signals
+        .iter()
+        .partition(|signal| matches!(signal, HostSignal::Osc7501(_)));
+    let changes = |heard: &[&HostSignal]| heard.windows(2).all(|pair| pair[0] != pair[1]);
+    assert!(changes(&reports) && changes(&titles), "{signals:?}");
+    let mut state = None;
+    for signal in &signals {
+        if [told(WORKING), told(BLOCKED)].contains(signal) {
+            state = Some(*signal == told(BLOCKED));
+            continue;
+        }
+        let counted = title_count(signal).map(|count| count > 0);
+        assert!(
+            counted.is_some() && counted == state,
+            "{signal:?} in {signals:?}"
+        );
+    }
+}
+
+/// The count `signal` titled the host with, if it is one of the monitor's
+/// own titles exactly.
+fn title_count(signal: &HostSignal) -> Option<usize> {
+    let HostSignal::Title(bytes) = signal else {
+        return None;
+    };
+    let text = str::from_utf8(bytes).ok()?;
+    let count = match text.split_once(" (") {
+        Some((_, count)) => count.strip_suffix(")\x07")?.parse().ok()?,
+        None => 0,
+    };
+    (*signal == title_set(count)).then_some(count)
 }
 
 /// Everything `command` wrote to the host, between the outer shell's markers.
@@ -884,7 +943,8 @@ fn owns_host(terminal: &mut Terminal) {
             ..Modes::BASELINE
         }
     );
-    assert_title_untouched(terminal);
+    assert_only_own_oscs(terminal);
+    assert_host_reports(terminal, false);
 }
 
 /// The executable of the one running monitor process this test owns.
@@ -1093,6 +1153,9 @@ fn debug_hook_render_failure_restores_the_host_before_its_diagnostic() {
         "climon2: error: injected draw failure (logs: ",
     );
     assert_released(&package, &mut terminal, 125);
+    // Nothing was painted, so nothing was reported or titled (#1504).
+    let signals = monitor_signals(&terminal);
+    assert_eq!(signals, [title_pushed(), title_popped()]);
     package.assert_clean();
 }
 
@@ -3670,16 +3733,17 @@ fn the_initial_selection_is_acquired_and_painted_live() {
 
 /// TRM-02 (Monitor): the session daemon alone answers a session's queries;
 /// the monitor asks the host nothing but its own start-up queries, once
-/// (#854), never forwards a session's bytes (its queries and a title it
-/// sets) to the host, and shows the title only as an inert label, so the
-/// host title stays the outer shell's.
+/// (#854), never forwards a session's bytes (its queries, a title it sets,
+/// and its own push and pop of a title stack) to the host, and shows the
+/// title only as an inert label, so the host's title is only the monitor's
+/// own until exit brings back the outer shell's (#1504).
 #[test]
 fn only_the_daemon_answers_session_queries_and_no_session_byte_reaches_the_host() {
     let package = Package::new();
     without_first_run_toast(&package);
     // Echo is off before the query: `read -s` turns it off only once it starts, so a quick
     // reply would otherwise be echoed onto the row first (as continuity.rs does).
-    let script = r#"stty -echo; printf '\033]2;Queries\007\033[6n'; IFS= read -r -t 10 -d R reply; printf 'GOT %s\r\n\033[c' "${reply#*[}""#;
+    let script = r#"stty -echo; printf '\033]2;Queries\007\033[22;0t\033[23;0t\033[6n'; IFS= read -r -t 10 -d R reply; printf 'GOT %s\r\n\033[c' "${reply#*[}""#;
     kept(&package, &working(script), "finish");
     let mut terminal = outer(&package, "c2 monitor");
     // Initial selection acquires Queries, the only session (#266).
@@ -3700,6 +3764,12 @@ fn only_the_daemon_answers_session_queries_and_no_session_byte_reaches_the_host(
             "{forwarded:?} reached the host"
         );
     }
+    // The monitor's own push, once, and no pop before it exits.
+    let stack: Vec<_> = monitor_signals(&terminal)
+        .into_iter()
+        .filter(|signal| matches!(signal, HostSignal::TitlePush(_) | HostSignal::TitlePop(_)))
+        .collect();
+    assert_eq!(stack, [title_pushed()]);
     // The monitor's own primary device attributes query, once.
     let asked = received
         .windows(3)
@@ -8844,16 +8914,13 @@ fn acknowledgement_waits_until_viewed_and_closing_help_or_focus_in_never_acknowl
 }
 
 /// Waits until the host has heard exactly `reports`, in order, besides
-/// the bells the monitor's own toasts ring (#115).
+/// the monitor's titles and the bells its own toasts ring (#115).
 fn host_heard(terminal: &mut Terminal, reports: &[&[u8]]) {
-    let expected: Vec<_> = reports
-        .iter()
-        .map(|report| HostSignal::Osc7501(report.to_vec()))
-        .collect();
+    let expected: Vec<_> = reports.iter().map(|report| told(report)).collect();
     let reports = |signals: &[HostSignal]| {
         let reports = from_monitor(signals)
             .iter()
-            .filter(|signal| **signal != HostSignal::Bell);
+            .filter(|signal| matches!(signal, HostSignal::Osc7501(_)));
         reports.eq(&expected)
     };
     terminal
@@ -8875,9 +8942,11 @@ fn host_heard(terminal: &mut Terminal, reports: &[&[u8]]) {
 /// Alpha's daemon is killed, its disconnected row no longer counting; then,
 /// on exit, the root clear. Each report follows the frame that showed its
 /// change, so a later frame proves no report was due. No session report or
-/// bell is forwarded, and nothing repeats while the monitor idles: with the
-/// bell saved off in the preferences file, Beta's toast rings no bell
-/// either (#115; #849, which made the bell a saved choice).
+/// bell is forwarded, and nothing repeats while the monitor idles. The
+/// host's title (#1504) is saved first, counts each change, Beta's too, and
+/// comes back last. With the bell saved off in the preferences file, Beta's
+/// toast rings no bell either (#115; #849, which made the bell a saved
+/// choice).
 #[test]
 fn the_host_hears_the_attention_state_once_per_change_and_the_clear_on_exit() {
     let package = Package::new();
@@ -8902,10 +8971,17 @@ fn the_host_hears_the_attention_state_once_per_change_and_the_clear_on_exit() {
     ready_at(&mut terminal, "Beta", ACKNOWLEDGED, "29 120");
     terminal.send("\x1dg").unwrap();
     listed_with(&terminal, ATTENTION, "Alpha");
-    assert_eq!(
-        monitor_signals(&terminal),
-        [WORKING, BLOCKED].map(|report| HostSignal::Osc7501(report.to_vec()))
-    );
+    let mut heard = vec![
+        title_pushed(),
+        told(WORKING),
+        title_set(0),
+        told(BLOCKED),
+        title_set(1),
+        title_set(2),
+        title_set(1),
+    ];
+    assert_eq!(monitor_signals(&terminal), heard);
+    assert_eq!(terminal.title(), Some(own_title(1)));
     terminal.send("\x1dj").unwrap();
     ready_at(&mut terminal, "Alpha", ACKNOWLEDGED, "29 120");
     host_heard(&mut terminal, &[WORKING, BLOCKED, WORKING]);
@@ -8919,16 +8995,60 @@ fn the_host_hears_the_attention_state_once_per_change_and_the_clear_on_exit() {
     glance(&mut terminal, "Disconnected", "Alpha");
     terminal.send("\x1dx").unwrap();
     assert_released(&package, &mut terminal, 0);
-    assert_eq!(
-        monitor_signals(&terminal),
-        [WORKING, BLOCKED, WORKING, BLOCKED, WORKING, CLEAR]
-            .map(|report| HostSignal::Osc7501(report.to_vec()))
-    );
+    heard.extend([
+        told(WORKING),
+        title_set(0),
+        told(BLOCKED),
+        title_set(1),
+        told(WORKING),
+        title_set(0),
+        told(CLEAR),
+        title_set(0),
+        title_popped(),
+    ]);
+    assert_eq!(monitor_signals(&terminal), heard);
     listed_as(
         &package,
         "Beta",
         &json!({"lifecycle": "detached", "attachments": 0, "controlled": false}),
     );
+    finish_sessions(&package, "finish");
+    package.assert_clean();
+}
+
+/// NOT-04 and TRM-02 (Monitor), on a host without a title stack: the host's
+/// title counts the session that needs attention and never becomes the
+/// session's own, changed while the monitor shows it; the host ignores the
+/// push and the pop, so after exit it keeps the monitor's title without a
+/// count (#1504).
+#[test]
+fn not_04_a_host_without_a_title_stack_keeps_the_title_without_a_count() {
+    let package = Package::new();
+    without_first_run_toast(&package);
+    kept(&package, &watched("Alpha"), "finish");
+    let options = climon2_test_term::Options {
+        title_stack: false,
+        ..climon2_test_term::Options::default()
+    };
+    let command = titled("c2 monitor");
+    let bash = Path::new("/bin/bash");
+    let mut terminal = support::outer_with(&package, bash, &command, (ROWS, COLS), options);
+    ready_at(&mut terminal, "Alpha", RUNNING, "29 120");
+    retitle(&package, "Alpha", "Alpha again");
+    top_row_is(&mut terminal, &controlled("Alpha again", RUNNING));
+    let titled = |count| move |signals: &[HostSignal]| signals.last() == Some(&title_set(count));
+    terminal.wait_for_host_signals(titled(0)).unwrap();
+    assert_eq!(terminal.title(), Some(own_title(0)));
+    report_state(&package, "Alpha", "idle");
+    top_row_is(&mut terminal, &controlled("Alpha again", ATTENTION));
+    let counted = |signals: &[HostSignal]| signals.contains(&title_set(1));
+    terminal.wait_for_host_signals(counted).unwrap();
+    assert_eq!(terminal.title(), Some(own_title(1)));
+    terminal.send("\x1dx").unwrap();
+    support::assert_released(&package, &mut terminal, 0);
+    assert_only_own_oscs(&terminal);
+    assert_host_reports(&terminal, true);
+    assert_eq!(terminal.title(), Some(own_title(0)));
     finish_sessions(&package, "finish");
     package.assert_clean();
 }

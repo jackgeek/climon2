@@ -531,20 +531,27 @@ in the browser and in the keyboard's settings.
 ## What a monitor writes to its host's title and clipboard
 
 Decided on
-[Give the TUI the web view's look](https://github.com/jackgeek/climon2/issues/1455),
-not yet built. A monitor's [host](../../GLOSSARY.md#sessions) is the terminal
-it runs in. The monitor writes the host's window title and, at the user's
-request, the host's clipboard. The web view follows the same rules for its
+[Give the TUI the web view's look](https://github.com/jackgeek/climon2/issues/1455).
+The title is built ([#1504](https://github.com/jackgeek/climon2/issues/1504));
+the text selection's copy is not yet. A monitor's
+[host](../../GLOSSARY.md#sessions) is the terminal it runs in. The monitor
+writes the host's window title and, at the user's request, the host's
+clipboard. The web view follows the same rules for its
 page's title and the browser's clipboard.
 
 - The monitor sets the host's title only to its own fixed text:
   `🔗 climon2 (n)`, where n is the number of sessions that need attention, or
-  `🔗 climon2` when none do. No session's title, name or note, and nothing a
-  relay supplies, ever reaches the host's title. So no session or relay can
-  rename the user's window or put text there. What a session can change is
-  only the count, by needing attention.
+  `🔗 climon2` when none do. No text from a session or a relay, such as a
+  title, a name or a note, ever reaches the host's title. So neither can
+  rename the user's window or put text there. n counts local and remote
+  sessions alike, so a session, or a relay through the sessions it offers,
+  can change the count and nothing else.
+- While the monitor runs, its title changes at most once for each frame it
+  paints. The monitor does not hold back or group changes beyond that, so it does not
+  promise a steady title while sessions change often.
 - The monitor saves the host's title when it starts and restores it at an
-  orderly exit. It never asks the host for its title.
+  orderly exit. It never asks the host for its title. A host that keeps no
+  saved titles shows `🔗 climon2` after exit, and a crash restores nothing.
 - The monitor writes the host's clipboard for a
   [text selection](../../GLOSSARY.md#restoration-and-presentation) only when
   the user asks: a right-click on the text selection, or the Copy selection

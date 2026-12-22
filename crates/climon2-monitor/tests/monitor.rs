@@ -130,7 +130,8 @@ fn a_monitor_with_no_session_reports_no_attention_and_leaves_cleanly() {
     let consumer = Fake;
     assert_eq!(monitor.step(&System, &consumer), []);
     monitor.frame(now(), &consumer);
-    assert_eq!(monitor.painted(&consumer), [Event::Attention(false)]);
+    let none = [Event::Attention(false), Event::AttentionCount(0)];
+    assert_eq!(monitor.painted(&consumer), none);
     assert_eq!(monitor.painted(&consumer), []);
     let at = now() + Duration::from_secs(60);
     assert_eq!(monitor.act(Action::Choose(Choice::Jump), at, &consumer), []);

@@ -86,6 +86,10 @@ fn logging(package: &Package) -> String {
     logged.join("\n")
 }
 
+/// The monitor's own title with both titled sessions needing attention
+/// (#1504): nothing the relay sent is in it.
+const OWN_TITLE: &str = "\u{1f517} climon2 (2)";
+
 /// HOS-01 (T9, R18): a hostile relay puts escape sequences and control
 /// characters in its name, its sessions' titles, commands, arguments and
 /// working directories, the release its Hello states, a refusal and a
@@ -140,7 +144,7 @@ fn hos_01_a_hostile_relays_text_reaches_the_hub_monitor_as_inert_text() {
             ],
         ],
     );
-    assert_eq!(monitor.title(), None);
+    assert_eq!(monitor.title().as_deref(), Some(OWN_TITLE));
     assert_eq!(support::others_requests(&monitor), Vec::<String>::new());
     assert!(monitor.modes().alternate_screen);
 
@@ -156,7 +160,7 @@ fn hos_01_a_hostile_relays_text_reaches_the_hub_monitor_as_inert_text() {
     monitor.send("\x1b\x1b[I\x1b\x1b[I").unwrap();
     let closed = |screen: &str| !screen.contains("╭─ links ");
     monitor.wait_for_screen(closed).unwrap();
-    assert_eq!(monitor.title(), None);
+    assert_eq!(monitor.title().as_deref(), Some(OWN_TITLE));
     assert_eq!(support::others_requests(&monitor), Vec::<String>::new());
     assert!(monitor.modes().alternate_screen);
     leave(monitor);
