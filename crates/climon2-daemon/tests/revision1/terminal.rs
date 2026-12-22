@@ -493,9 +493,10 @@ fn saturation_backpressures_the_pty_without_blocking_probes_or_losing_bytes() {
 
 /// A flood session whose failed test kills its daemon and command at once
 /// and reaps the daemon (#1833). The SIGTERM [`Session`]'s drop sends would
-/// hang the command up, and then, its ticks held and its terminal closed,
-/// the daemon would wait an hour a turn and the hang-up's grace on a clock
-/// standing still: it would outlive the test and hold its runner's pipe.
+/// hang the command up, and then the daemon would wait out the hang-up's
+/// grace on a timers clock standing still: it would outlive the test and
+/// hold its runner's pipe. Its held ticks no longer outlast the hang-up
+/// (#1837), but nothing moves that clock once the test has failed.
 struct Flood(Session);
 
 impl Drop for Flood {

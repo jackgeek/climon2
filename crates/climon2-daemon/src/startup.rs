@@ -263,8 +263,9 @@ pub(crate) fn held() -> bool {
 }
 
 /// `CLIMON2_DAEMON_TICK_HOLD=<path>`: while `<path>` exists a tick of the
-/// session loop lasts an hour, so only the command's output, or its end,
-/// starts the next turn.
+/// session loop lasts an hour while the command's terminal is open, so only
+/// the command's output, or its end, starts the next turn. Once a hang-up
+/// closed the terminal, ticks are no longer held (#1837).
 #[cfg(feature = "test-hooks")]
 pub(crate) fn ticks_held() -> bool {
     std::env::var_os("CLIMON2_DAEMON_TICK_HOLD").is_some_and(|hold| PathBuf::from(hold).exists())
