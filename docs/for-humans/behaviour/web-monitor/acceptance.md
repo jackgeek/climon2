@@ -282,9 +282,9 @@ meet.
 - **Windows.** No scenario delivers a sign-out or a shutdown to the web
   monitor: a test cannot. It handles both as a closed console, which
   `WLIFE-02-W` does deliver. Only the Windows set of the Page layer runs
-  on Windows, and no measurement is run there. The Windows facts the
-  decisions rest on are
-  [not all measured yet](../../../research/windows-web-probes.md).
+  on Windows, and no measurement is run there. Of the Windows facts the
+  decisions rest on, a sign-out, a shutdown and a phone reading the QR code
+  are [not measured yet](../../../research/windows-web-probes.md).
 
 ## Decisions with no scenario
 

@@ -1,0 +1,6 @@
+{
+  "nasm": "C:\\Strawberry\\c\\bin\\nasm.exe",
+  "cmake": "C:\\Program Files\\CMake\\bin\\cmake.exe",
+  "cl": "",
+  "rustc": "rustc 1.96.0 (ac68faa20 2026-05-25)"
+}

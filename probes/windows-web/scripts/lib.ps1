@@ -14,6 +14,7 @@ public static class Win {
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out Rect r);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags);
   public static List<string> List() {
     var r = new List<string>();
     EnumWindows((h, l) => {
@@ -89,7 +90,10 @@ function Get-ProgramRules([string]$path) {
   }
 }
 
-# Saves what the screen shows inside one window's frame as a PNG.
+# Saves one window as a PNG: what the window itself draws (PrintWindow with
+# PW_RENDERFULLCONTENT), so that a window lying over it or an edge of the
+# screen cannot spoil the picture. If Windows refuses, it saves what the
+# screen shows inside the window's frame.
 function Save-WindowPicture([long]$handle, [string]$path) {
   [Win]::SetForegroundWindow([IntPtr]$handle) | Out-Null
   Start-Sleep -Milliseconds 500
@@ -98,7 +102,10 @@ function Save-WindowPicture([long]$handle, [string]$path) {
   $w = $r.Right - $r.Left; $h = $r.Bottom - $r.Top
   $bmp = New-Object System.Drawing.Bitmap $w, $h
   $g = [System.Drawing.Graphics]::FromImage($bmp)
-  $g.CopyFromScreen($r.Left, $r.Top, 0, 0, (New-Object System.Drawing.Size $w, $h))
+  $dc = $g.GetHdc()
+  $drawn = [Win]::PrintWindow([IntPtr]$handle, $dc, 2)
+  $g.ReleaseHdc($dc)
+  if (-not $drawn) { $g.CopyFromScreen($r.Left, $r.Top, 0, 0, (New-Object System.Drawing.Size $w, $h)) }
   $g.Dispose()
   $bmp.Save($path, [System.Drawing.Imaging.ImageFormat]::Png)
   $bmp.Dispose()
