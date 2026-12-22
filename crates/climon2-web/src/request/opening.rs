@@ -25,7 +25,10 @@ mod tests {
     use super::*;
     use crate::request::{
         Asked,
-        tests::{BUILD, FORBIDDEN, NOT_FOUND, OPENING, TOO_LARGE, WRONG_ADDRESS, asked, host, met, status},
+        tests::{
+            BUILD, FORBIDDEN, NOT_FOUND, OPENING, TOO_LARGE, WRONG_ADDRESS, asked, host, met,
+            status,
+        },
     };
 
     /// The headers of a WebSocket upgrade as a browser sends them, with the
@@ -128,9 +131,18 @@ mod tests {
         let other = format!("{}Origin: http://localhost:1\r\n", host("localhost"));
         assert_eq!(upgrade(&other), FORBIDDEN);
         let own_page = format!("{}Origin: http://localhost\r\n", host("localhost"));
-        assert_eq!(upgrade(&format!("{own_page}Content-Length: 1\r\n")), TOO_LARGE);
+        assert_eq!(
+            upgrade(&format!("{own_page}Content-Length: 1\r\n")),
+            TOO_LARGE
+        );
         assert_eq!(upgrade(&own_page), OPENING);
-        assert_eq!(status("HEAD", &own, &format!("{own_page}{UPGRADE}")), NOT_FOUND);
-        assert_eq!(status("POST", &own, &format!("{own_page}{UPGRADE}")), NOT_FOUND);
+        assert_eq!(
+            status("HEAD", &own, &format!("{own_page}{UPGRADE}")),
+            NOT_FOUND
+        );
+        assert_eq!(
+            status("POST", &own, &format!("{own_page}{UPGRADE}")),
+            NOT_FOUND
+        );
     }
 }

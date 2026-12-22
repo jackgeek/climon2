@@ -276,7 +276,12 @@ pub(crate) mod tests {
         assert_eq!(accept(1, other), None);
         assert_eq!(
             UPGRADE_HEADERS,
-            ["Connection", "Upgrade", "Sec-WebSocket-Version", "Sec-WebSocket-Key"]
+            [
+                "Connection",
+                "Upgrade",
+                "Sec-WebSocket-Version",
+                "Sec-WebSocket-Key"
+            ]
         );
     }
 
@@ -290,7 +295,9 @@ pub(crate) mod tests {
         let mut socket = Socket::after(early);
         assert_eq!(format!("{socket:?}"), "Socket(unsent: false)");
         let mut browser = browser(stream);
-        browser.send(Message::text("{\"type\":\"sign_in\"}")).unwrap();
+        browser
+            .send(Message::text("{\"type\":\"sign_in\"}"))
+            .unwrap();
         browser.send(Message::binary(vec![1, 2, 3])).unwrap();
         browser.send(Message::Ping(vec![7].into())).unwrap();
         browser.send(Message::Pong(vec![8].into())).unwrap();

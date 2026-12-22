@@ -138,7 +138,9 @@ impl Socket {
             .unwrap_or_else(|error| panic!("connect to {address}: {error}"));
         give_up::limit_tcp_reads(&stream);
         stream.set_nodelay(true).expect("send frames at once");
-        stream.write_all(&request.bytes()).expect("send the request");
+        stream
+            .write_all(&request.bytes())
+            .expect("send the request");
         let mut head = Vec::new();
         while !head.ends_with(b"\r\n\r\n") {
             let mut byte = [0];
@@ -328,7 +330,7 @@ impl Browser {
     /// When the socket does not open.
     #[must_use]
     pub fn socket(&self) -> Socket {
-        self.socket_at(&self.local().to_owned())
+        self.socket_at(self.local())
     }
 
     /// Opens the socket as a page that reached the web monitor under the

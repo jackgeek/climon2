@@ -50,8 +50,9 @@ impl Views {
     /// A wait slot for each web view, in order: for what it sends, and
     /// for room to write what waits to be written to it.
     pub(crate) fn watches(&self) -> impl Iterator<Item = Watch<'_>> {
-        let watch = |view| Watch::new(&view.stream, interest(view));
-        self.views.iter().map(watch)
+        self.views
+            .iter()
+            .map(|view| Watch::new(&view.stream, interest(view)))
     }
 
     /// Attends to each web view whose slot of `ready`, in the order of
@@ -128,7 +129,9 @@ mod tests {
             Message::Ping(b"there?".to_vec().into()),
         ]);
         browser.write_all(&sent).unwrap();
-        give_up::wait_for("the messages to arrive", || arrived(&views, 0).then_some(()));
+        give_up::wait_for("the messages to arrive", || {
+            arrived(&views, 0).then_some(())
+        });
         attend(&mut views);
         assert_eq!(views.len(), 1);
         assert!(matches!(interest(&views.views[0]), Interest::Read));

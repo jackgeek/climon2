@@ -40,7 +40,6 @@ mod opening;
 use crate::{
     answers::{self, Answer, Refusal},
     page::{Accepts, File},
-    socket,
 };
 use host::{Host, forwarded_hosts};
 

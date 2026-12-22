@@ -31,7 +31,7 @@ pub(crate) struct Signed {
 impl Visitor {
     /// Opens the socket once the answer that upgrades the connection is
     /// all written.
-    fn upgraded(&mut self, desk: &mut dyn Desk) -> Attended {
+    pub(super) fn upgraded(&mut self, desk: &mut dyn Desk) -> Attended {
         match mem::replace(&mut self.stage, Stage::Answered) {
             Stage::Upgrading(sending, opening, early) if sending.done() => {
                 self.opened(&opening, early, desk)
@@ -91,7 +91,7 @@ impl Visitor {
     /// Attends to a socket: writes what waits to be written, and reads
     /// the first message a browser that has its challenge sends, which
     /// either signs it in or closes the socket with "not paired".
-    fn converse(&mut self, desk: &mut dyn Desk) -> Attended {
+    pub(super) fn converse(&mut self, desk: &mut dyn Desk) -> Attended {
         let Stage::Signing(socket, challenge) = &mut self.stage else {
             return self.converse_closing();
         };
@@ -123,7 +123,7 @@ impl Visitor {
     }
 
     /// The connection of this visitor, which signed in as `browser`.
-    fn signed(self, browser: Paired) -> Option<Signed> {
+    pub(super) fn signed(self, browser: Paired) -> Option<Signed> {
         let Stage::Signing(socket, _) = self.stage else {
             return None;
         };
@@ -141,6 +141,7 @@ mod tests {
     // Each expectation is written from the web view protocol's sign-in
     // page and its close codes.
     use super::{super::*, *};
+    use crate::{answers::Refusal, page};
     use crate::{
         signin::tests::{HERE, NONCE, answer, paired_at},
         socket::tests::{ACCEPT, browser, closing, connected, framed, rest, upgrade},
@@ -209,7 +210,8 @@ mod tests {
         give_up::wait_for("the answer's head", || {
             assert!(visitors.attend(&[true], AT, door).is_empty());
             let mut byte = [0];
-            while !head.ends_with(b"\r\n\r\n") && stream.read(&mut byte).is_ok_and(|read| read == 1) {
+            while !head.ends_with(b"\r\n\r\n") && stream.read(&mut byte).is_ok_and(|read| read == 1)
+            {
                 head.push(byte[0]);
             }
             head.ends_with(b"\r\n\r\n").then_some(())
@@ -425,9 +427,7 @@ mod tests {
             let mut door = Door::default();
             let mut browser = challenged(stream, &mut visitors, &mut door);
             browser.send(Message::text(answer(&NONCE, HERE))).unwrap();
-            give_up::wait_for("the answer to arrive", || {
-                arrived(&visitors).then_some(())
-            });
+            give_up::wait_for("the answer to arrive", || arrived(&visitors).then_some(()));
             assert!(visitors.attend(&[ready], TOO_LATE, &mut door).is_empty());
             assert_eq!(visitors.len(), 0, "ready: {ready}");
             assert!(door.judged.is_empty(), "ready: {ready}");

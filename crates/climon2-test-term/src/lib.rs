@@ -14,6 +14,8 @@ pub mod blanket;
 pub mod browser;
 #[cfg(unix)]
 pub mod browser_pairing;
+#[cfg(unix)]
+pub mod browser_signin;
 mod cell;
 #[cfg(unix)]
 pub mod daemon_clock;

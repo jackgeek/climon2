@@ -545,11 +545,20 @@ pub(crate) mod tests {
             let message: serde_json::Value = serde_json::from_str(&challenge.message()).unwrap();
             let nonce = message["nonce"].as_str().unwrap().to_owned();
             assert_eq!(nonce.len(), 43, "32 bytes in base64url");
-            assert_eq!(nonce.chars().collect::<std::collections::BTreeSet<_>>().len(), 2);
+            assert_eq!(
+                nonce
+                    .chars()
+                    .collect::<std::collections::BTreeSet<_>>()
+                    .len(),
+                2
+            );
             nonce
         };
         assert_ne!(nonce(&first), nonce(&second));
-        assert_eq!(format!("{first:?}"), format!("{:?}", Challenge::new([9; 32], HERE)));
+        assert_eq!(
+            format!("{first:?}"),
+            format!("{:?}", Challenge::new([9; 32], HERE))
+        );
         let mut site = Site::new(folder.path(), 7280, dry);
         assert!(site.at(AT).challenge(HERE).is_err());
     }
@@ -571,12 +580,18 @@ pub(crate) mod tests {
         let paired = paired_at(HERE, "Phone");
         browsers::add(folder.path(), &paired.browser, AT.wall).unwrap();
         let admitted = site.at(AT).admits(&challenge, &good);
-        assert_eq!(admitted.map(|paired| paired.browser), Some(paired.browser.clone()));
+        assert_eq!(
+            admitted.map(|paired| paired.browser),
+            Some(paired.browser.clone())
+        );
         // Another site over the same folder: a web monitor that started
         // again.
         let mut again = Site::new(folder.path(), 7280, zeros);
         assert!(again.at(AT).admits(&challenge, &good).is_some());
-        assert_eq!(again.at(AT).admits(&challenge, &answer(&[8; 32], HERE)), None);
+        assert_eq!(
+            again.at(AT).admits(&challenge, &answer(&[8; 32], HERE)),
+            None
+        );
 
         let file = folder.path().join("browsers.json");
         fs::write(&file, "damaged").unwrap();

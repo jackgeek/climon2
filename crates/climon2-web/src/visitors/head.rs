@@ -1,6 +1,6 @@
 //! The first line and headers of a visitor's request: whether they are
 //! whole yet, and what they ask for.
-use super::{HEADERS_MOST, HEAD_MOST};
+use super::{HEAD_MOST, HEADERS_MOST};
 use crate::{
     answers::{Answer, Refusal},
     page,
@@ -9,7 +9,7 @@ use crate::{
 
 /// What the bytes read so far are of a request's first line and headers.
 #[derive(Debug, Eq, PartialEq)]
-enum Head {
+pub(super) enum Head {
     /// The answer to the request: its head is whole, or is already more
     /// than this web monitor reads.
     Complete(Answer),
@@ -29,7 +29,7 @@ enum Head {
 /// or more than [`HEADERS_MOST`] headers, get the refusal for that, whole
 /// or not. What follows the first line and headers does not count toward
 /// their length.
-fn head(bytes: &[u8], port: u16) -> Head {
+pub(super) fn head(bytes: &[u8], port: u16) -> Head {
     let mut headers = [httparse::EMPTY_HEADER; HEADERS_MOST];
     let mut parsed = httparse::Request::new(&mut headers);
     match parsed.parse(bytes) {
@@ -65,7 +65,7 @@ fn asked(request: &Request<'_>, body: &[u8], port: u16) -> Head {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::visitors::tests::PORT;
 
@@ -111,7 +111,7 @@ mod tests {
 
     /// A pairing request with a body of `length` bytes declared, from the
     /// page of this build.
-    fn pairing(length: usize) -> String {
+    pub(crate) fn pairing(length: usize) -> String {
         format!(
             "POST /pair?build={} HTTP/1.1\r\nHost: localhost:{PORT}\r\n\
              Origin: http://localhost:{PORT}\r\nSec-Fetch-Site: same-origin\r\n\
@@ -167,7 +167,7 @@ mod tests {
     }
 
     /// The answer to `request`, which is a whole head.
-    fn answered(request: &str) -> Answer {
+    pub(crate) fn answered(request: &str) -> Answer {
         match head(request.as_bytes()) {
             Head::Complete(answer) => answer,
             other => panic!("{request:?} is {other:?}"),

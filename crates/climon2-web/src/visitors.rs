@@ -23,12 +23,11 @@
 //! does not sign a browser in: none is told what was wrong. A page of
 //! another build is told to reload before any challenge.
 use crate::{
-    answers::{self, Answer, Refusal},
+    answers::{self, Answer},
     browsers::Paired,
-    page,
-    request::{self, Asked, Opening, Posting, Request},
+    request::{Opening, Posting},
     signin::{self, Challenge},
-    socket::{Heard, Socket, close},
+    socket::Socket,
 };
 use climon2_platform::waiting::{Interest, Watch};
 use head::{Head, head};
@@ -442,14 +441,18 @@ impl Visitors {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use super::*;
+    use super::{
+        head::tests::{answered, pairing},
+        *,
+    };
     use crate::signin::tests::{HERE, NONCE, paired_at};
+    use crate::{answers::Refusal, page};
     use climon2_test_term::give_up;
     use socket2::SockRef;
     use std::net::TcpListener;
 
     /// The port of the web monitor these tests ask.
-    const PORT: u16 = 7280;
+    pub(crate) const PORT: u16 = 7280;
 
     /// When these tests' visitors are accepted, and when they are
     /// attended to unless a test says otherwise.

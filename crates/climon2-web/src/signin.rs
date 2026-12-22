@@ -129,10 +129,11 @@ impl Challenge {
     /// once.
     fn judged(&self, answer: &str, paired: &[Paired], check: Check<'_>) -> Option<Paired> {
         let claim = Claim::read(answer);
-        let here = |one: &&Paired| {
-            (one.browser.key == claim.key) & (one.browser.address == self.address)
-        };
-        let known = paired.iter().filter(here).last();
+        let here =
+            |one: &Paired| (one.browser.key == claim.key) & (one.browser.address == self.address);
+        // Every paired browser is looked at, wherever the one is found.
+        let latest = |found, one| if here(one) { Some(one) } else { found };
+        let known = paired.iter().fold(None, latest);
         let proved = check(&claim.key, &self.signed(&claim.key), &claim.signature);
         known.filter(|_| claim.whole & proved).cloned()
     }
@@ -236,7 +237,10 @@ pub(crate) mod tests {
         let own = paired_at(HERE, "Mine");
         let other = paired_at(ELSEWHERE, "Mine, forwarded");
         let answer = answer(&NONCE, HERE);
-        assert_eq!(here().admits(&answer, &[own.clone()]), Some(own.clone()));
+        assert_eq!(
+            here().admits(&answer, std::slice::from_ref(&own)),
+            Some(own.clone())
+        );
         let mut all = others();
         all.extend([other.clone(), own.clone()]);
         assert_eq!(here().admits(&answer, &all), Some(own.clone()));
@@ -258,7 +262,11 @@ pub(crate) mod tests {
         let unlabelled = &agreed(&NONCE, RFC_6979, HERE)[b"climon2 web sign-in\0".len()..];
         let whole = sign_in(&key, &good);
         vec![
-            ("another connection's", answer(&[8; NONCE_BYTES], HERE), own()),
+            (
+                "another connection's",
+                answer(&[8; NONCE_BYTES], HERE),
+                own(),
+            ),
             ("another address's", answer(&NONCE, ELSEWHERE), own()),
             ("an unknown key", whole.clone(), others()),
             ("nobody is paired", whole.clone(), Vec::new()),
@@ -282,7 +290,11 @@ pub(crate) mod tests {
                 sign_in(&key, &good[..good.len() - 2]),
                 own(),
             ),
-            ("a padded signature", sign_in(&key, &format!("{good}=")), own()),
+            (
+                "a padded signature",
+                sign_in(&key, &format!("{good}=")),
+                own(),
+            ),
             ("no signature", sign_in(&key, ""), own()),
             (
                 "another key's signature",
@@ -296,11 +308,7 @@ pub(crate) mod tests {
             ),
             ("no key", sign_in("", &good), own()),
             ("a key off the curve", sign_in(&key[..80], &good), own()),
-            (
-                "another type",
-                whole.replace("sign_in", "hello"),
-                own(),
-            ),
+            ("another type", whole.replace("sign_in", "hello"), own()),
             (
                 "one member more",
                 whole.replace('{', "{\"build\":\"1\","),
@@ -365,8 +373,13 @@ pub(crate) mod tests {
             paired: 5,
         };
         assert_eq!(PublicKey::nobody(), key(BASE_POINT));
-        for unread in ["", "{}", &sign_in("", ""), &sign_in(&key_text(BASE_POINT), "")] {
-            let judged = here().judged(unread, &[stand_in.clone()], &mut any);
+        for unread in [
+            "",
+            "{}",
+            &sign_in("", ""),
+            &sign_in(&key_text(BASE_POINT), ""),
+        ] {
+            let judged = here().judged(unread, std::slice::from_ref(&stand_in), &mut any);
             assert_eq!(judged, None, "{unread}");
         }
         let whole = sign_in(&key_text(BASE_POINT), &URL_SAFE_NO_PAD.encode([9; 64]));
