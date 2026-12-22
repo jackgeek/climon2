@@ -120,6 +120,13 @@ dispatch or shell-specific logic.
   any other user. `tests/seam_peer.rs` is the contract suite every platform
   runs: this user's own connection is accepted and authenticated from either
   end.
+- A test cannot connect as a second user. With `test-hooks`, a program
+  whose environment has `CLIMON2_PEER_FOREIGN` (`peer::hook::FOREIGN`,
+  `src/peer.hook.rs`) refuses every connection on Linux and macOS as
+  another user's, so a test of a program proves that its socket's
+  connections pass through the check (`tests/peer_unix.rs`; the web
+  monitor's command socket, #1332). The hook only refuses: nothing makes
+  the check admit anyone, and a release has no hook.
 
 ## Monitor links
 

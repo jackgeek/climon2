@@ -37,6 +37,14 @@ pub fn authenticate(stream: &SocketStream) -> io::Result<()> {
     os::authenticate(stream)
 }
 
+/// The refusal of a connection whose other end is another user's.
+fn mismatch() -> io::Error {
+    io::Error::new(io::ErrorKind::PermissionDenied, "peer UID mismatch")
+}
+
+#[cfg(feature = "test-hooks")]
+#[path = "peer.hook.rs"]
+pub mod hook;
 #[cfg(target_os = "linux")]
 #[path = "peer.linux.rs"]
 mod linux;

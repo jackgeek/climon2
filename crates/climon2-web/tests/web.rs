@@ -145,6 +145,55 @@ fn pair_needs_a_running_web_monitor_and_a_terminal() {
     assert!(!state.socket.exists(), "the command socket is left behind");
 }
 
+/// The command socket takes this user's commands alone, and each end
+/// checks who is at the other before a byte is read. No test can connect
+/// as a second user, so the platform's hook has one end take its peer
+/// for another user's (`climon2_platform::peer::hook`).
+///
+/// - A web monitor that takes its peers for foreign closes the command's
+///   connection unread: the command fails and no pairing starts.
+/// - A command that takes its peer for foreign says that the socket is
+///   not this user's and sends nothing: no pairing starts.
+#[test]
+fn the_command_socket_is_for_this_users_processes_alone() {
+    use climon2_platform::peer::hook::FOREIGN;
+    let home = Isolation::new();
+    let mut wary = home.command(WEB);
+    wary.env(FOREIGN, "1");
+    let web = WebMonitor::start_on_free_port(&home, &wary, port_only)
+        .unwrap_or_else(|refused| panic!("the web monitor did not start: {refused:?}"));
+    let mut command = home.command(WEB);
+    command.arg("pair");
+    let mut terminal = Terminal::spawn(command, 30, 120).unwrap();
+    let ended = |screen: &str| screen.contains("climon2: error: ") || screen.contains("Pairing");
+    terminal.wait_for_screen(ended).unwrap();
+    // How the command finds its connection closed depends on which of
+    // the two was first: it fails either way, and is shown no code.
+    let screen = terminal.screen();
+    assert!(!screen.contains("Pairing"), "{screen}");
+    assert!(!screen.contains("no web monitor is running"), "{screen}");
+    assert_eq!(terminal.wait_exit().unwrap(), 125);
+    assert!(!web.log().contains("pairing started"), "{}", web.log());
+    web.stop(Signal::SIGTERM);
+
+    let web = started(&home);
+    let mut command = home.command(WEB);
+    command.arg("pair");
+    command.env(FOREIGN, "1");
+    let refused = match WebMonitor::start(&home, &command) {
+        Ok(_) => panic!("the web monitor started"),
+        Err(refused) => refused,
+    };
+    assert_eq!(refused.status.code(), Some(125));
+    assert_eq!(text(&refused.stdout), "");
+    assert_eq!(
+        text(&refused.stderr),
+        "climon2: error: the web monitor's socket is not this user's: peer UID mismatch\n"
+    );
+    assert!(!web.log().contains("pairing started"), "{}", web.log());
+    web.stop(Signal::SIGTERM);
+}
+
 /// `pair` in a terminal of `home`, whose web monitor is `web`, up to the
 /// approval dialog for a browser that calls itself Phone. Before the
 /// browser enters the code, `ahead` is typed.
