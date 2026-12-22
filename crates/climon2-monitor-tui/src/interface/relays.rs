@@ -156,16 +156,18 @@ mod tests {
         host.feed(&mut Parser::new(), frame).unwrap();
         let view = host.view();
         let (Screen::Normal { rows, .. } | Screen::Alternate { rows }) = view.screen();
-        let cells: Vec<_> = rows.get(1).unwrap().cells().skip(94).take(4).collect();
-        let shown: Vec<_> = cells
-            .iter()
+        let band: Vec<_> = (rows.get(0).unwrap().cells())
             .map(|cell| match cell.content {
                 Content::Narrow(glyph) => (glyph.character, cell.foreground),
                 _ => ('?', cell.foreground),
             })
             .collect();
+        let marks = band.iter().position(|(glyph, _)| *glyph == '○').unwrap();
         let up = ('○', Colour::Default);
         let lost = ('○', Colour::Ansi(Ansi::Red));
-        assert_eq!(shown, [(' ', Colour::Default), up, up, lost]);
+        assert_eq!(
+            band[marks - 1..marks + 4],
+            [(' ', Colour::Default), up, up, lost, (' ', Colour::Default)]
+        );
     }
 }

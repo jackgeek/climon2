@@ -276,15 +276,17 @@ fn sel_05_to_sel_07_each_down_relay_says_why_in_its_rows_strip_and_chrome() {
     hub.assert_clean();
 }
 
-/// The colours of the marks `slot` starts with, while the status drawer's
-/// inside row on `monitor` ends with that links slot, and the column of its
-/// first mark.
+/// The colours of the marks `slot` starts with, while the band on
+/// `monitor` ends with that links slot before the palette hint, and the
+/// column of its first mark.
 fn slot(monitor: &Terminal, slot: &str) -> Option<(usize, Vec<Color>)> {
-    let row = monitor.cells(1);
+    let row = monitor.cells(0);
     let text: Vec<&str> = row.iter().map(|cell| cell.text.as_str()).collect();
+    let text = text.concat();
     let before = text
-        .concat()
-        .strip_suffix(&format!("   {slot} │"))?
+        .strip_suffix(&format!("{} ", support::PALETTE_HINT))?
+        .trim_end()
+        .strip_suffix(&format!("   {slot}"))?
         .chars()
         .count();
     let marks = row[before + 3..].iter();
@@ -294,8 +296,8 @@ fn slot(monitor: &Terminal, slot: &str) -> Option<(usize, Vec<Color>)> {
     Some((before + 3, colours.collect()))
 }
 
-/// Waits until the status drawer on `monitor` ends with the links slot
-/// `wanted`, its marks in `colours`; gives the column it starts at.
+/// Waits until the band on `monitor` ends with the links slot `wanted`
+/// before the palette hint, its marks in `colours`; gives the column it starts at.
 fn slotted(monitor: &Terminal, wanted: &str, colours: &[Color]) -> usize {
     wait_for(&format!("the links slot {wanted:?} in {colours:?}"), || {
         let (column, drawn) = slot(monitor, wanted)?;
@@ -312,7 +314,7 @@ fn selects(monitor: &mut Terminal, text: &str) {
     monitor.send("\r").unwrap();
 }
 
-/// LNK-07 at the Monitor and Fault layers: the status drawer has no links
+/// LNK-07 at the Monitor and Fault layers: the band has no links
 /// slot while no relay is remembered. With three, a session of this
 /// machine selected fills the first mark and shows `local`, and one of
 /// each relay fills that relay's and shows its name. Once one relay cuts
@@ -329,7 +331,7 @@ fn lnk_07_the_links_slot_shows_where_the_selected_session_comes_from() {
     selects(&mut monitor, UNTIMED[2].search);
     let closed = |screen: &str| !support::drawer::any(screen) && screen.contains("Direct");
     monitor.wait_for_screen(closed).unwrap();
-    assert!(!monitor.row(1).contains(['●', '○']), "{}", monitor.screen());
+    assert!(!monitor.row(0).contains(['●', '○']), "{}", monitor.screen());
     leave(monitor);
 
     let cut = Arc::new(AtomicBool::new(false));
@@ -401,7 +403,7 @@ fn lnk_07_the_links_slot_shows_where_the_selected_session_comes_from() {
     slotted(&monitor, "●○○○ local", &lost);
 
     for action in [Mouse::Press, Mouse::Release] {
-        monitor.mouse(action(MouseButton::Left), 1, column).unwrap();
+        monitor.mouse(action(MouseButton::Left), 0, column).unwrap();
     }
     let dialog = |screen: &str| boxed(screen, LINKS).is_some();
     if monitor.wait_for_screen(dialog).is_err() {

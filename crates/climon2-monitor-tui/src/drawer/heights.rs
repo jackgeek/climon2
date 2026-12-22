@@ -134,7 +134,7 @@ mod tests {
         assert_eq!(buffer[(0, 1)].fg, Color::Cyan, "the border");
         let narrow = Place {
             area: Rect::new(0, 1, 10, 8),
-            bordered: true,
+            edge: crate::drawer::Edge::Border,
         };
         let buffer = drawn(&drawer, &rows, narrow, (None, None));
         assert_eq!(lines(&buffer)[2], "│ a long…│");
@@ -166,7 +166,7 @@ mod tests {
         let rows = letters(3);
         let short = Place {
             area: Rect::new(0, 1, 20, 3),
-            bordered: true,
+            edge: crate::drawer::Edge::Border,
         };
         assert_eq!(short.list().height, 1);
         assert_eq!(short.visible(&rows, 0), 1);

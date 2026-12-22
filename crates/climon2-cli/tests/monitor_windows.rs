@@ -485,7 +485,7 @@ fn resizing_redraws_the_monitor_and_resizes_the_selected_session(model: HostMode
     terminal
         .wait_for_screen(|screen| {
             screen.lines().next().is_some_and(|row| {
-                row.starts_with("Alpha") && row.trim_end().ends_with("Ctrl+P: commands")
+                row.starts_with("Alpha") && row.trim_end().ends_with("Ctrl+P: Commands")
             })
         })
         .unwrap();

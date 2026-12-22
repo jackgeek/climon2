@@ -38,12 +38,15 @@ impl Large {
 /// closed or half drawn.
 pub fn large(screen: &str) -> Option<Large> {
     let lines: Vec<Vec<char>> = screen.lines().map(|line| line.chars().collect()).collect();
-    let separator = lines.iter().position(|line| separates(line))?;
+    let separator = (0..lines.len()).find(|row| separates(&lines, *row))?;
     let line = &lines[separator];
     let bordered = line[0] == '├';
     // With chrome on the drawer is bordered: a separator without its `├`
-    // is a drawer sliding in or out, not yet drawn whole (#911).
-    let chrome = lines.first().and_then(|top| top.first()) == Some(&'╭');
+    // is a drawer sliding in or out, not yet drawn whole (#911). Chrome on
+    // shows under the band the session frame's top edge, or the drawer's
+    // own border where it covers that row's first cell.
+    let under = lines.get(1).map(Vec::as_slice).unwrap_or_default();
+    let chrome = under.first() == Some(&'╭') || under.contains(&'▄');
     if chrome && !bordered {
         return None;
     }
@@ -101,18 +104,23 @@ pub fn large(screen: &str) -> Option<Large> {
 /// at the drawer's `┤` edge, down to the edge alone in the host's first
 /// column. A sliver can start at the annotations pane's `┬` (#1002).
 pub fn any(screen: &str) -> bool {
-    screen.lines().any(|line| {
-        let line: Vec<char> = line.chars().collect();
+    let lines: Vec<Vec<char>> = screen.lines().map(|line| line.chars().collect()).collect();
+    lines.iter().enumerate().any(|(row, line)| {
         let edge = line.first() == Some(&'┤');
         let sliver =
-            matches!(line.first(), Some('─' | '├' | '┬')) && line.get(run(&line)) == Some(&'┤');
-        separates(&line) || sliver || edge
+            matches!(line.first(), Some('─' | '├' | '┬')) && line.get(run(line)) == Some(&'┤');
+        separates(&lines, row) || sliver || edge
     })
 }
 
-fn separates(line: &[char]) -> bool {
+/// Whether line `row` of `lines` is a large drawer's separator: never the
+/// small drawer's rule under the band, whose heading starts ` c2` (#1475).
+fn separates(lines: &[Vec<char>], row: usize) -> bool {
+    let line = &lines[row];
     let edge = run(line);
-    matches!(line.first(), Some('─' | '├')) && edge >= 8 && line.get(edge) != Some(&'│')
+    let above = row.checked_sub(1).and_then(|above| lines.get(above));
+    let rule = above.is_some_and(|above| above.starts_with(&[' ', 'c', '2']));
+    matches!(line.first(), Some('─' | '├')) && edge >= 8 && line.get(edge) != Some(&'│') && !rule
 }
 
 /// Where the separator `line`'s run of `─` and `┬` after its first cell
@@ -181,5 +189,17 @@ mod tests {
     #[test]
     fn a_divider_without_the_drawer_edge_is_no_drawer() {
         assert!(!any("top\n┬───│\n┬───\n"));
+    }
+
+    /// The small drawer's rule under the band's ` c2` heading is no large
+    /// drawer's separator, beside the session frame or with chrome off;
+    /// the same run under a search line is (#1475).
+    #[test]
+    fn the_small_drawers_rule_under_the_band_is_no_drawer() {
+        assert!(!any(
+            " c2      ⌕ ≪  Alpha\n──────────▄▄▄▄\n▌ Alpha   █  █\n"
+        ));
+        assert!(!any(" c2      ⌕ ≪  Alpha\n──────────top\n"));
+        assert!(any(" search\n──────────top\n"));
     }
 }

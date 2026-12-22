@@ -1,9 +1,10 @@
-//! The status drawer, the status bar and hiding the drawers (#855;
-//! docs/for-humans/behaviour/monitor/chrome.md) through the packaged
-//! product: the drawer tops a session with chrome on, Toggle chrome and Hide
-//! all drawers change the session's area and are kept across a restart, a
-//! short host shows the bar, a click on the drawer never reaches the
-//! session, and sliding drawers resize the session once per change. Nothing here needs a test hook, so every test also runs
+//! The band, the session frame, the status bar and hiding the drawers
+//! (#855, #1475; docs/for-humans/behaviour/monitor/chrome.md) through the
+//! packaged product: the band tops a session framed in half blocks with
+//! chrome on, Toggle chrome and Hide all drawers change the session's area
+//! and are kept across a restart, a short host shows the bar, a click on
+//! the band or the frame never reaches the session, and sliding drawers
+//! resize the session once per change. Nothing here needs a test hook, so every test also runs
 //! against a release archive.
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
@@ -16,7 +17,10 @@ use support::{Package, scripted_to};
 
 const ROWS: u16 = 30;
 const COLS: u16 = 120;
-const HINT: &str = "Ctrl+P: commands";
+const HINT: &str = "Ctrl+P: Commands";
+/// The session's area inside the session frame and its padding.
+const FRAMED_ROWS: u16 = ROWS - 5;
+const FRAMED_COLS: u16 = COLS - 4;
 
 /// Saves Don't show again and `more` preferences, and gives a loaded host
 /// patient deadlines.
@@ -64,11 +68,11 @@ fn monitor(package: &Package, rows: u16) -> Terminal {
     Terminal::spawn(command, rows, COLS).unwrap()
 }
 
-/// Waits until the session has last been sized `rows` by [`COLS`], and
+/// Waits until the session has last been sized `rows` by `cols`, and
 /// shows it.
-fn sized(package: &Package, terminal: &Terminal, rows: u16) {
+fn sized(package: &Package, terminal: &Terminal, (rows, cols): (u16, u16)) {
     let path = package.isolation.home().join("sizes");
-    let size = format!("{rows} {COLS}");
+    let size = format!("{rows} {cols}");
     give_up::wait_for(&format!("the session to be {size}"), || {
         let sizes = fs::read_to_string(&path).unwrap_or_default();
         let last = sizes.lines().last() == Some(size.as_str());
@@ -98,19 +102,27 @@ fn top_row_is(terminal: &Terminal, expected: &str) {
     });
 }
 
-/// The status drawer of Alpha, running and controlled, [`COLS`] wide.
-fn drawer() -> Vec<String> {
+/// The band of Alpha, running and controlled, [`COLS`] wide, with `header`
+/// one cell from each end, then the session frame's top edge and padding,
+/// in half blocks.
+fn framed(header: &str) -> Vec<String> {
     let inner = usize::from(COLS) - 2;
-    let title = format!("─ Alpha {} {HINT} ─", "─".repeat(inner - 27));
-    let slots = format!(
-        "{:<18}   {:<15}   {:<8}",
-        " Running ", "Controlling", "Direct"
-    );
     vec![
-        format!("╭{title}╮"),
-        format!("│ {slots:<width$} │", width = inner - 2),
-        format!("╰{}╯", "─".repeat(inner)),
+        format!(" {header:<inner$} "),
+        "▄".repeat(usize::from(COLS)),
+        format!("█{:inner$}█", ""),
     ]
+}
+
+/// The band of Alpha, running and controlled, and the session frame's
+/// top: the header's label, slots and hint (CHR-13).
+fn band() -> Vec<String> {
+    let slots = format!(
+        "{:<5}   {:<18}   {:<15}   {:<8}",
+        "Alpha", " Running ", "Controlling", "Direct"
+    );
+    let width = usize::from(COLS) - 2 - HINT.len();
+    framed(&format!("{slots:<width$}{HINT}"))
 }
 
 /// The status bar of Alpha, running and controlled, [`COLS`] wide.
@@ -160,52 +172,61 @@ fn preferences(package: &Package) -> String {
     fs::read_to_string(home.join("monitor-preferences.toml")).unwrap()
 }
 
-/// CHR-01, CHR-13 and TRM-03 (Monitor, #855): with chrome on, the default,
-/// the status drawer tops the host: Alpha's label and the palette hint in
-/// its border, and its status, control and key mode in their slots inside.
-/// The session's area is the host less the drawer's three rows.
+/// CHR-01, CHR-02, CHR-03, CHR-13 and TRM-03 (Monitor, #855, #1475): with
+/// chrome on, the default, the band tops the host: Alpha's label, its
+/// status, control and key mode in their slots and the palette hint
+/// against the right edge, with no sessions drawer and so no heading.
+/// Under it half blocks frame the session, bright black as Alpha has no
+/// colour, with one cell of padding: the session's area is the host less
+/// the band's row and the frame's four rows and four columns.
 #[test]
-fn chr_01_the_status_drawer_tops_the_session() {
+fn chr_01_the_band_tops_the_framed_session() {
     let package = Package::new();
     configure(&package, "");
     session(&package, false);
     let terminal = monitor(&package, ROWS);
-    rows_are(&terminal, &drawer());
-    sized(&package, &terminal, ROWS - 3);
-    assert_eq!(terminal.row(3).trim_end(), "size 27 120");
+    rows_are(&terminal, &band());
+    sized(&package, &terminal, (FRAMED_ROWS, FRAMED_COLS));
+    assert_eq!(
+        terminal.row(3).trim_end(),
+        format!("█ {:<116} █", "size 25 116")
+    );
+    let bottom = terminal.row(usize::from(ROWS) - 1);
+    assert_eq!(bottom.trim_end(), "▀".repeat(usize::from(COLS)));
     exited(terminal);
     finished(&package);
 }
 
-/// CHR-03 (Monitor, #855): Toggle chrome, from the palette, shows the
-/// status bar with the same slots and resizes the session to the host less
-/// one row; the choice is saved and a restart keeps it. Toggled back on, a
-/// host under 8 rows shows the bar at once, 8 rows the drawer again, and
-/// under 4 rows only that the terminal is too small.
+/// CHR-03 (Monitor, #855, #1475): Toggle chrome, from the palette, shows
+/// the status bar with the same slots and no frame, and resizes the
+/// session to the host less one row; the choice is saved and a restart
+/// keeps it. Toggled back on, a host under 8 rows shows the bar at once,
+/// with no frame, 8 rows the band and the frame again, and under 4 rows
+/// only that the terminal is too small.
 #[test]
 fn chr_03_toggle_chrome_shows_the_status_bar_and_is_kept() {
     let package = Package::new();
     configure(&package, "");
     session(&package, false);
     let mut terminal = monitor(&package, ROWS);
-    rows_are(&terminal, &drawer());
+    rows_are(&terminal, &band());
     palette(&mut terminal, "Toggle chrome");
     rows_are(&terminal, &bar());
-    sized(&package, &terminal, ROWS - 1);
+    sized(&package, &terminal, (ROWS - 1, COLS));
     exited(terminal);
     assert!(preferences(&package).contains("chrome = false"));
 
     let mut terminal = monitor(&package, ROWS);
     rows_are(&terminal, &bar());
-    sized(&package, &terminal, ROWS - 1);
+    sized(&package, &terminal, (ROWS - 1, COLS));
     palette(&mut terminal, "Toggle chrome");
-    rows_are(&terminal, &drawer());
+    rows_are(&terminal, &band());
     terminal.resize(7, COLS).unwrap();
     rows_are(&terminal, &bar());
-    sized(&package, &terminal, 6);
+    sized(&package, &terminal, (6, COLS));
     terminal.resize(8, COLS).unwrap();
-    rows_are(&terminal, &drawer());
-    sized(&package, &terminal, 5);
+    rows_are(&terminal, &band());
+    sized(&package, &terminal, (3, FRAMED_COLS));
     terminal.resize(3, COLS).unwrap();
     give_up::wait_for("the too-small screen", || {
         terminal
@@ -228,29 +249,29 @@ fn chr_04_hide_all_drawers_gives_the_session_the_whole_host() {
     configure(&package, "");
     session(&package, false);
     let mut terminal = monitor(&package, ROWS);
-    rows_are(&terminal, &drawer());
+    rows_are(&terminal, &band());
     terminal.send("\x1dh").unwrap();
-    sized(&package, &terminal, ROWS);
+    sized(&package, &terminal, (ROWS, COLS));
     // The session is resized first; then the drawer slides away (#860).
     top_row_is(&terminal, "size 30 120");
     exited(terminal);
     assert!(preferences(&package).contains("drawers_hidden = true"));
 
     let mut terminal = monitor(&package, ROWS);
-    sized(&package, &terminal, ROWS);
+    sized(&package, &terminal, (ROWS, COLS));
     terminal.send("\x1dh").unwrap();
-    rows_are(&terminal, &drawer());
-    sized(&package, &terminal, ROWS - 3);
+    rows_are(&terminal, &band());
+    sized(&package, &terminal, (FRAMED_ROWS, FRAMED_COLS));
     terminal.send("\x1dh").unwrap();
-    sized(&package, &terminal, ROWS);
+    sized(&package, &terminal, (ROWS, COLS));
     terminal.send("\x07").unwrap();
     give_up::wait_for("the sessions list over the drawer", || {
         let screen = terminal.screen();
         let large = support::drawer::large(&screen).is_some();
-        (large && screen.starts_with("╭─ Alpha")).then_some(())
+        (large && screen.starts_with(" Alpha")).then_some(())
     });
     terminal.send("\x1b\x1b[I").unwrap();
-    rows_are(&terminal, &drawer());
+    rows_are(&terminal, &band());
     exited(terminal);
     assert!(preferences(&package).contains("drawers_hidden = false"));
     finished(&package);
@@ -276,68 +297,74 @@ fn chr_07_start_hide_and_restore_end_in_place_resizing_once_per_change() {
         configured(&package, settings);
         session(&package, false);
         let mut terminal = monitor(&package, ROWS);
-        rows_are(&terminal, &drawer());
-        sized(&package, &terminal, ROWS - 3);
+        rows_are(&terminal, &band());
+        sized(&package, &terminal, (FRAMED_ROWS, FRAMED_COLS));
         terminal.send("\x1dh").unwrap();
-        sized(&package, &terminal, ROWS);
+        sized(&package, &terminal, (ROWS, COLS));
         top_row_is(&terminal, "size 30 120");
         terminal.send("\x1dh").unwrap();
-        rows_are(&terminal, &drawer());
-        sized(&package, &terminal, ROWS - 3);
+        rows_are(&terminal, &band());
+        sized(&package, &terminal, (FRAMED_ROWS, FRAMED_COLS));
         let path = package.isolation.home().join("sizes");
         let sizes = fs::read_to_string(&path).unwrap();
         // The detached session had its own size before the monitor sized
         // it.
         let resized: Vec<_> = sizes.lines().skip(1).collect();
-        assert_eq!(resized, ["27 120", "30 120", "27 120"], "{settings}");
+        assert_eq!(resized, ["25 116", "30 120", "25 116"], "{settings}");
         exited(terminal);
         finished(&package);
     }
 }
 
-/// CHR-06 and INP-05 (Monitor, #855): a click or wheel notch on the status
-/// drawer never reaches the session, while a click on its first row does,
-/// at the session's own first row; a click on the hint opens the command
-/// palette.
+/// CHR-06 and INP-05 (Monitor, #855, #1475): a click or wheel notch on the
+/// band, the session frame or its padding never reaches the session, while
+/// a click on the session's first row does, at the session's own first
+/// row and column; a click on the hint opens the command palette.
 #[test]
-fn chr_06_a_click_on_the_drawer_never_reaches_the_session() {
+fn chr_06_a_click_on_the_band_or_frame_never_reaches_the_session() {
     let package = Package::new();
     configure(&package, "");
     session(&package, true);
     let mut terminal = monitor(&package, ROWS);
-    rows_are(&terminal, &drawer());
-    sized(&package, &terminal, ROWS - 3);
+    rows_are(&terminal, &band());
+    sized(&package, &terminal, (FRAMED_ROWS, FRAMED_COLS));
     let got = package.isolation.home().join("got");
     let left = MouseButton::Left;
-    for row in [0, 1, 2] {
-        terminal.mouse(Mouse::Press(left), row, 40).unwrap();
-        terminal.mouse(Mouse::Release(left), row, 40).unwrap();
-        terminal.mouse(Mouse::WheelUp, row, 40).unwrap();
+    let last = usize::from(ROWS) - 1;
+    let right = usize::from(COLS) - 1;
+    let chrome = [(0, 40), (1, 40), (2, 40), (5, 0), (5, 1), (5, right - 1)];
+    for (row, column) in chrome
+        .into_iter()
+        .chain([(5, right), (last - 1, 40), (last, 40)])
+    {
+        terminal.mouse(Mouse::Press(left), row, column).unwrap();
+        terminal.mouse(Mouse::Release(left), row, column).unwrap();
+        terminal.mouse(Mouse::WheelUp, row, column).unwrap();
     }
     terminal.mouse(Mouse::Press(left), 3, 40).unwrap();
     terminal.mouse(Mouse::Release(left), 3, 40).unwrap();
-    let expected = b"\x1b[<0;41;1M\x1b[<0;41;1m";
+    let expected = b"\x1b[<0;39;1M\x1b[<0;39;1m";
     give_up::wait_for("the session's click alone", || {
         (fs::read(&got).unwrap_or_default() == expected).then_some(())
     });
-    let hint = usize::from(COLS) - 2 - HINT.len();
+    let hint = usize::from(COLS) - 1 - HINT.len();
     terminal.mouse(Mouse::Press(left), 0, hint).unwrap();
     terminal.mouse(Mouse::Release(left), 0, hint).unwrap();
     give_up::wait_for("the command palette", || {
         terminal.screen().contains("┌ commands ").then_some(())
     });
     terminal.send("\x1b\x1b[I").unwrap();
-    rows_are(&terminal, &drawer());
+    rows_are(&terminal, &band());
     assert_eq!(fs::read(&got).unwrap(), expected);
     exited(terminal);
     finished(&package);
 }
 
-/// CHR-14 (Monitor, #856): `tui.status_bar.items` drives both the status
-/// drawer and the status bar: the items listed show in the list's order,
-/// three spaces apart, at their set widths, the label and the hint in the
-/// drawer's top border on the left and the right, and the items left out
-/// (control, error) are hidden.
+/// CHR-14 (Monitor, #856, #1475): `tui.status_bar.items` drives both the
+/// band's header and the status bar: the items listed show in the list's
+/// order, three spaces apart, at their set widths, a percentage of the
+/// header's 118 cells or the bar's 120, and the items left out (control,
+/// error) are hidden.
 #[test]
 fn chr_14_the_status_bar_items_drive_the_drawer_and_the_bar() {
     let package = Package::new();
@@ -353,22 +380,16 @@ fn chr_14_the_status_bar_items_drive_the_drawer_and_the_bar() {
     fs::write(&config, text).unwrap();
     session(&package, false);
     let mut terminal = monitor(&package, ROWS);
-    let inner = usize::from(COLS) - 2;
     let slots = format!("{:<6}   {:<12}", "Direct", " Running ");
-    let drawer = [
-        format!("╭─ Alpha {} {HINT} ─╮", "─".repeat(inner - 27)),
-        format!("│ {slots:<width$} │", width = inner - 2),
-        format!("╰{}╯", "─".repeat(inner)),
-    ];
-    rows_are(&terminal, &drawer);
-    sized(&package, &terminal, ROWS - 3);
+    rows_are(&terminal, &framed(&format!("{slots}   {HINT}   Alpha")));
+    sized(&package, &terminal, (FRAMED_ROWS, FRAMED_COLS));
     palette(&mut terminal, "Toggle chrome");
     let bar = format!("{slots}   {HINT}   {:<6}", "Alpha");
     rows_are(
         &terminal,
         &[format!("{bar:<width$}", width = usize::from(COLS))],
     );
-    sized(&package, &terminal, ROWS - 1);
+    sized(&package, &terminal, (ROWS - 1, COLS));
     exited(terminal);
     finished(&package);
 }
