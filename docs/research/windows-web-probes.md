@@ -354,7 +354,9 @@ has loaded.
 - **Windows 11 on x64.** The Windows 11 machine is ARM64 and the x64 machine
   is Windows Server 2025, which has the same kernel. The owner's VM is
   Windows 11 on x64. `scripts/` now run as they are, so a session on the VM
-  can repeat any probe when the VM is free.
+  can repeat any probe when the VM is free. On 2026-12-22 the owner decided
+  that these measurements are enough to build on, and that the VM is
+  measured before the web monitor's feature branch goes to `main`.
 - **A phone reading the QR code, a sign-out and a shutdown.** See
   [Checks by hand](#checks-by-hand).
 - **An account signed in on its own** as the second account. Each second
