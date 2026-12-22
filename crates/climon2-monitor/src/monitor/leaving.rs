@@ -77,9 +77,15 @@ fn waits(deadline: Instant, reported: bool, discovered: bool, now: Instant) -> b
 }
 
 /// What shutdown knows when the supervisor itself never finished: nothing
-/// is confirmed of the sessions it last waited for.
+/// is confirmed of the sessions it last waited for. Each may have an active
+/// connection, for nothing says otherwise, so its missing terminal evidence
+/// is named as the supervisor's own report would name it (#1935).
 fn unfinished(waiting: Vec<SessionAt>) -> shutdown::Report {
-    let evidence = shutdown::Evidence::default;
+    let evidence = || shutdown::Evidence {
+        current: true,
+        published: true,
+        ..shutdown::Evidence::default()
+    };
     shutdown::Report {
         instances: waiting.into_iter().map(|id| (id, evidence())).collect(),
         unfinished: vec!["client supervisor".to_owned()],

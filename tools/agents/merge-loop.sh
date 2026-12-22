@@ -14,6 +14,11 @@
 #   draft, or had no pull request, selects none), Quality is run on its branch
 #   with changed_paths, which selects what a push would. Then `land.sh --once`
 #   merges it once green. The next entry waits until the head has merged.
+# - feature-macos.sh reads the macOS runs of the merges into the feature
+#   branches: a pull request into a feature branch merges without waiting for
+#   GitHub's macOS machines, and the push that merges it runs them (owner
+#   decision, 2026-12-22, #1940). It reruns a run that got no runner and
+#   reports a failed one once, which wakes the coordinator.
 #
 # Green and mergeable merges; infrastructure failures are rerun (3 per head);
 # running CI waits. Each action is one line in $COORD_DIR/merge-loop.log.
@@ -131,6 +136,10 @@ while :; do
     IFS=$'\t' read -r pr sha draft branch <<< "$first"
     grep -qx "$pr"$'\t'"$sha" "$reported" || serve_head "$pr" "$sha" "$draft" "$branch"
   fi
+  if ! macos=$("$here/feature-macos.sh" $dry); then
+    note "${macos%%$'\n'*} (reported)"
+    needs+="$macos"$'\n'
+  elif [ -n "$macos" ]; then echo "$macos"; fi
   if [ -n "$needs" ]; then printf '%s' "$needs"; exit 1; fi
   [ -n "$dry$once" ] && exit 0
   sleep 120

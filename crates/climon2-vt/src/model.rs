@@ -209,9 +209,9 @@ impl Model {
     /// its history as fits, from the newest row back and cut at a whole
     /// row. A sequence or character the model was fed only the beginning
     /// of counts with the screen and ends the bytes, so that what the model
-    /// is fed next continues the restoration too (#1317). Scroll region, tab
-    /// stops, character sets, the character `CSI n b` repeats, hyperlinks
-    /// and the title are not restored. Reading the normal screen beneath the
+    /// is fed next continues the restoration too (#1317), and so do the
+    /// scroll region, tab stops, character sets and the character `CSI n b`
+    /// repeats (#1892). Hyperlinks and the title are not restored. Reading the normal screen beneath the
     /// alternate screen sets its saved cursor to its current cursor (E1).
     pub fn restoration(&mut self, budget: usize) -> Result<Redraw, ScreenTooLarge> {
         self.current.redraw(budget)

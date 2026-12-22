@@ -32,3 +32,4 @@ This ends two standing rules: that hosted macOS runs the full tests on every pul
 - A platform fact that only an acceptance test proves today needs a unit test in `climon2-platform` before that acceptance test may leave its runner.
 - A change to neutral code is proved on Linux alone. A fault that appears only when neutral code is compiled for another system is caught by that system's build and its smoke test, and by nothing else.
 - macOS and Windows runs are short for most pull requests, and a feature branch needs no platform rules of its own.
+- Owner decision, 2026-12-22 (#1940): a feature branch has one rule of its own after all. A pull request into it runs no macOS job, because GitHub's macOS machines were too scarce to wait for; the push that merges it runs the macOS jobs its change affects, and a failure is fixed on the feature branch. A pull request into `main` is unchanged.

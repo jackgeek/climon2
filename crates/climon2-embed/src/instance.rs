@@ -215,6 +215,9 @@ pub struct Declined {
     /// There was no room for it (`CM1_FULL`), and an answer still awaited
     /// frees some: the same request may be accepted after it (#1266).
     pub full: bool,
+    /// The daemon refused it without effect, so sending it again cannot
+    /// repeat it (#1919).
+    pub rejected: bool,
 }
 
 impl Declined {
@@ -223,12 +226,21 @@ impl Declined {
         Self {
             why,
             full: code == native::FULL,
+            rejected: false,
         }
     }
 
     /// No room for it yet.
     pub fn full(why: String) -> Self {
         Self::of(native::FULL, why)
+    }
+
+    /// Refused by the daemon, without effect.
+    pub fn rejected(why: String) -> Self {
+        Self {
+            rejected: true,
+            ..why.into()
+        }
     }
 
     /// The same refusal when no answer is to come that frees room.
@@ -243,7 +255,11 @@ impl Declined {
 /// Anything but a want of room.
 impl From<String> for Declined {
     fn from(why: String) -> Self {
-        Self { why, full: false }
+        Self {
+            why,
+            full: false,
+            rejected: false,
+        }
     }
 }
 
@@ -406,7 +422,9 @@ fn native_request(request_id: u64, request: &Request, generation: u64) -> native
         | Request::Acknowledge(held)
         | Request::Focus(held, _)
         | Request::Viewing(held, _) => authorized(request, held),
-        Request::Input(held, ref bytes) | Request::Paste(held, Paste { ref bytes, .. }) => (
+        Request::Input(held, ref bytes)
+        | Request::Pointer(held, ref bytes)
+        | Request::Paste(held, Paste { ref bytes, .. }) => (
             native::INPUT,
             native::RequestArgs {
                 input: native::Input {
@@ -824,6 +842,11 @@ mod tests {
             ends: true,
         };
         let paste = Request::Paste(held, paste);
+        let report = Request::Pointer(held, b"report".to_vec());
+        let request = native_request(11, &report, 1);
+        assert_eq!(request.tag, native::INPUT);
+        // SAFETY: the tag names the active member.
+        assert_eq!(unsafe { request.args.input }.bytes.length, 6);
         let request = native_request(10, &paste, 1);
         assert_eq!(request.tag, native::INPUT);
         // SAFETY: the tag names the active member, whose bytes `paste` holds.
@@ -1038,7 +1061,17 @@ mod tests {
         assert_eq!(Declined::full("why".to_owned()), of(native::FULL));
         for declined in [of(native::CLOSED), of(native::FULL).lasting(), "why".into()] {
             assert_eq!((declined.why.as_str(), declined.full), ("why", false));
+            assert!(!declined.rejected);
         }
+    }
+
+    /// Only what the daemon refused is known to have had no effect there.
+    #[test]
+    fn a_rejected_request_keeps_why_and_wants_no_room() {
+        let declined = Declined::rejected("stale".to_owned());
+        assert_eq!(declined.why, "stale");
+        assert_eq!((declined.full, declined.rejected), (false, true));
+        assert!(!Declined::full("full".to_owned()).rejected);
     }
 
     /// Counted library data is read as it is counted, a null pointer as

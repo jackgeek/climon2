@@ -277,7 +277,8 @@ fn an_unfinished_sequence_counts_with_the_screen() {
     );
 }
 
-const PROLOGUE: &str = "\x1b[?2026l\x1b[r\x1b[?6l\x1b[4l\x1b[20l\x1b[?7h\x1b[0m";
+const PROLOGUE: &str =
+    "\x1b[?2026l\x1b[r\x1b[?6l\x1b[4l\x1b[20l\x1b[?7h\x1b[0m\x0f\x1b(B\x1b)B\x1b[?5W";
 const MODES: &str = "\x1b[?1l\x1b>\x1b[?2004l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1005l\x1b[?1004l\x1b[?1007l\x1b[?25h\x1b[0 q";
 const DIRECT_MODES: &str = "\x1b[?6l\x1b[4l\x1b[20l\x1b[?7h";
 
@@ -309,6 +310,7 @@ fn five_lines_with(rows: &[&str]) -> Vec<u8> {
         "\x1b[1;1H\x1b[0mc\x1b[0m\x1b[2;1H\x1b[0md\x1b[0m\x1b[3;1H\x1b[0me\x1b[0m",
         "\x1b[1;1H\x1b[0m\x1b7\x1b[3;2H\x1b[0m",
         MODES,
+        "\x1b[3;1H\x1b[0me",
         DIRECT_MODES,
         "\x1b[3;2H\x1b[0m",
     ]

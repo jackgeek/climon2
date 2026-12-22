@@ -2,15 +2,14 @@
 //! Alacritty engine, never asked to grow past what its model admitted.
 
 use crate::{
-    classify::{Clear, Policy, Scrolling, classify},
+    classify::{Clear, Policy, classify},
     cost,
     engine::{Core, Parser},
     geometry::{Geometry, STEP},
     model::{Mandatory, Rejected},
-    printed,
     redraw::{Redraw, ScreenTooLarge, redraw},
     render::cells,
-    scroll::{Cursor, Region},
+    scroll::Cursor,
     token::{Kind, Token, Tokenizer, executed, incomplete_utf8, line_feed},
     view::{UNSET, View},
 };
@@ -26,12 +25,6 @@ pub(crate) struct Bounded {
     geometry: Geometry,
     history: History,
     extras: Extras,
-    /// The character vte printed last for this instance, which `CSI n b`
-    /// repeats: the parser is shared, so its own is another model's.
-    preceding: Option<char>,
-    /// The engine's scroll region, which decides where line feeds can
-    /// first push rows into history.
-    region: Region,
     /// How far the normal screen's view is scrolled back into history,
     /// one past the oldest row shown for the truncation notice above it.
     scrolled: usize,
@@ -250,8 +243,6 @@ impl Bounded {
             geometry,
             history,
             extras: Extras::default(),
-            preceding: None,
-            region: Region::full(usize::from(geometry.rows())),
             scrolled: 0,
             synchronizing: false,
         }
@@ -312,7 +303,7 @@ impl Bounded {
     /// The bytes of `text` to feed as one step.
     fn piece(&self, text: &[u8]) -> usize {
         if self.awaiting() {
-            self.region.piece(text, self.cursor().line)
+            self.core.carried().region.piece(text, self.cursor().line)
         } else {
             text.len()
         }
@@ -338,6 +329,7 @@ impl Bounded {
         }
         let overrun = self.grow(bytes.len() + policy.repeats, room);
         let pushed = self.counted(parser, kind, bytes, policy.repeats);
+        self.core.follow(kind, bytes, policy);
         self.settle(policy, overrun);
         self.anchor(pushed);
         self.synchronize(policy);
@@ -356,7 +348,7 @@ impl Bounded {
     /// them; otherwise none are counted. The alternate screen has no
     /// history, so a count there is none.
     fn counted(&mut self, parser: &mut Parser, kind: Kind, bytes: &[u8], repeats: usize) -> usize {
-        let counting = self.scrolled > 0 && self.region.at_top();
+        let counting = self.scrolled > 0 && self.core.carried().region.at_top();
         if !counting {
             self.apply(parser, kind, bytes, repeats);
             return 0;
@@ -419,11 +411,11 @@ impl Bounded {
         let cursor = self.cursor();
         if kind == Kind::Text {
             let cols = usize::from(self.geometry.cols());
-            return self.region.text_scrolls(bytes, cursor, cols);
+            return self.core.carried().region.text_scrolls(bytes, cursor, cols);
         }
         let feeds = bytes.iter().filter(|&&byte| line_feed(byte)).count();
-        self.region
-            .could_scroll(cursor.line, policy.scrolling, feeds + policy.repeats)
+        let region = self.core.carried().region;
+        region.could_scroll(cursor.line, policy.scrolling, feeds + policy.repeats)
     }
 
     fn cursor(&self) -> Cursor {
@@ -446,28 +438,28 @@ impl Bounded {
         }
     }
 
-    /// A repeat runs the controls vte executes in it, then prints this
-    /// instance's own preceding character.
+    /// A repeat runs the controls vte executes in it, then prints the
+    /// character this instance printed last: the parser is shared, so its
+    /// own is another model's.
     fn repeat(&mut self, parser: &mut Parser, bytes: &[u8], repeats: usize) {
         bytes
             .iter()
             .filter(|&&byte| executed(byte))
             .for_each(|control| self.core.advance(parser, slice::from_ref(control)));
-        if let Some(character) = self.preceding {
+        if let Some(character) = self.core.carried().preceding {
             self.core.repeat(character, repeats);
         }
     }
 
-    /// Text, remembering what it printed last. A UTF-8 sequence cut off at
-    /// its end, by the escape that follows, prints its replacement character
-    /// now, as vte prints it when that escape arrives.
+    /// Text. A UTF-8 sequence cut off at its end, by the escape that follows,
+    /// prints its replacement character now, as vte prints it when that
+    /// escape arrives.
     fn print(&mut self, parser: &mut Parser, text: &[u8]) {
         let cut = incomplete_utf8(text);
         self.core.advance(parser, &text[..text.len() - cut]);
         if cut > 0 {
             self.core.advance(parser, REPLACEMENT);
         }
-        self.preceding = printed::last(text).or(self.preceding);
     }
 
     /// Charge `growth`, and `chunk` for the first history chunk, if they
@@ -533,20 +525,14 @@ impl Bounded {
         true
     }
 
-    /// Follow the scroll region the token set, or reset. After a token
-    /// clears history the engine keeps its storage rows, cell data and all,
-    /// beyond the history it shows; drop them at once, so measuring sees
-    /// every row that holds cell data. Then recount whether the normal
-    /// screen's history is truncated, while it is the active screen, after a
+    /// After a token clears history the engine keeps its storage rows, cell
+    /// data and all, beyond the history it shows; drop them at once, so
+    /// measuring sees every row that holds cell data. Then recount whether
+    /// the normal screen's history is truncated, while it is the active screen, after a
     /// token that may have `overrun` its admitted chunks. RIS also restarts
     /// the engine's modes as xterm starts.
     fn settle(&mut self, policy: &Policy, overrun: bool) {
-        let rows = usize::from(self.geometry.rows());
-        if let Scrolling::Region { top, bottom } = policy.scrolling {
-            self.region = self.region.set(top, bottom, rows);
-        }
         if policy.clear == Clear::Reset {
-            self.region = Region::full(rows);
             self.core.reset();
         }
         let cleared = policy.clear != Clear::Nothing;

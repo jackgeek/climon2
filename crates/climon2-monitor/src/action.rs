@@ -64,7 +64,13 @@ pub enum Drive {
     TakeControl,
     /// Application input for the current target, as opaque bytes. It is
     /// refused without control.
+    ///
+    /// Keys typed while a resize restores the session again are kept until
+    /// it takes them, while [`crate::Monitor::typing`] says so.
     Input(Vec<u8>),
+    /// A mouse report for the target taking input now. It is dropped if
+    /// the target takes none, and never sent again.
+    Pointer(Vec<u8>),
     /// One part of a paste, for the target that took input when it began.
     Paste(Paste),
     /// The size its consumer can show changed: the selected controller is

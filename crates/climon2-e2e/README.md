@@ -75,8 +75,9 @@ session that must stay Idle reports `clear` instead, and a scenario with
 several sessions starts the monitor empty, so the first session to appear
 is the initial selection whatever the statuses. Only the restoration
 scenario (`keys_and_resizes_during_a_restoration_reach_no_session`), which
-holds the daemon with its `CLIMON2_DAEMON_HOLD` test hook, also returns
-early in archive mode.
+holds the daemon with its `CLIMON2_DAEMON_HOLD` test hook, and the resize
+scenario (`keys_and_a_prefix_typed_around_a_host_resize_reach_the_session`),
+which holds the interface's clock, also return early in archive mode.
 
 From release two, set `CLIMON2_E2E_PREVIOUS_ARCHIVE` to the actual published
 previous release archive for that platform as well. The compatibility gate starts its real
@@ -559,6 +560,7 @@ records every clipboard store it is asked for.
 | Behaviour | Test |
 |---|---|
 | Story 61 Contract, with a real session daemon: copies made from restorations the monitor library gives before, while and after a session writes, each fed the presentation after it, paint what the library's own model paints after every step: Displays cut inside sequences and characters, a resize between that supersedes the copies, and the view frozen at the command's end | `copies_fed_restorations_and_then_the_presentation_paint_what_the_model_paints` |
+| CTL-05 Contract, with a real session daemon (#1919): a key typed before the monitor hears of a resize's restoration, one typed while it is on its way and one typed once it takes input reach the session in order, each once | `keys_typed_around_a_resize_reach_the_session_in_order_and_once` |
 
 ### Monitor (#74, spec #73)
 

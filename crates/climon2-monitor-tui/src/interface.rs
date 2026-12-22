@@ -56,14 +56,12 @@ pub(super) struct Interface {
     resize: bool,
 }
 
-/// The selected session, its presence, and the authority its control
-/// period and restoration hold, if any: any change is a target change
-/// (spec #73, "Target changes").
-type InputContext = (
-    Option<library::SessionAt>,
-    Presence,
-    Option<library::Authority>,
-);
+/// The selected session, its presence, and the generation and number of
+/// the control period held, if any: any change is a target change (spec
+/// #73, "Target changes"). A new restoration in the same period is none:
+/// only a resize brings one, and the user still types at the same session
+/// (#1919).
+type InputContext = (Option<library::SessionAt>, Presence, Option<(u64, u64)>);
 
 impl Device {
     /// The device a terminal `size` with the escape `prefix` and the key
@@ -405,7 +403,9 @@ impl Interface {
 
     fn context(&self) -> InputContext {
         let id = self.monitor.selected().cloned();
-        (id, self.device.presence(), self.monitor.authority())
+        let held = self.monitor.authority();
+        let period = held.map(|held| (held.generation, held.period));
+        (id, self.device.presence(), period)
     }
 
     fn handle(&mut self, event: Event<'_>) -> io::Result<Option<Ending>> {

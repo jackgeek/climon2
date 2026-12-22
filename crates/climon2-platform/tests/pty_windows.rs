@@ -5,8 +5,12 @@
 //! the console; and hang-up closes the pseudoconsole and ends the job.
 #![cfg(windows)]
 use climon2_core::exit::ExitStatus;
-use climon2_platform::pty::{self, Clock, Hosted, Start, Startup};
-use climon2_test_term::give_up;
+use climon2_platform::{
+    pty::{self, Clock, Hosted, Start, Startup},
+    runtime::{self, SocketStream},
+    waiting::{Interest, Watch},
+};
+use climon2_test_term::{end_process, give_up};
 use std::{
     ffi::{OsStr, OsString},
     fs, io,
@@ -118,6 +122,62 @@ fn the_leaders_end_is_known_while_a_background_process_keeps_the_console() {
     // `ping` still holds the console, so the output has not ended.
     let (_, read) = read_until(&hosted, |_| true);
     assert!(!matches!(read, Err(error) if pty::output_ended(&error)));
+}
+
+/// Reads what the command wrote so far, and says whether it was anything.
+fn drained(hosted: &Hosted) -> bool {
+    let mut buffer = [0u8; 512];
+    let mut any = false;
+    while let Ok(1..) = hosted.read(&mut buffer) {
+        any = true;
+    }
+    any
+}
+
+/// One wait covers the console and the caller's sockets (#1926): it ends once
+/// either has something. Without a timeout, a wait that missed what it
+/// watches would never end; one may end early, for what came before.
+#[test]
+fn a_wait_ends_on_output_or_on_another_socket() {
+    let mut hosted = start(&["cmd", "/d", "/q", "/k", "prompt $g"]);
+    let _ = read_until(&hosted, |text| text.contains('>'));
+    drained(&hosted);
+    let folder = tempfile::tempdir_in(runtime::temp_root()).unwrap();
+    let path = folder.path().join("s.sock");
+    let listener = runtime::bind(&path).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let watched = || vec![Watch::new(&listener, Interest::Read)];
+    let _client = SocketStream::connect(&path).unwrap();
+    while listener.accept().is_err() {
+        hosted.wait(watched(), Duration::MAX);
+    }
+    drained(&hosted);
+    hosted.write(b"echo hello\r").unwrap();
+    while !drained(&hosted) {
+        hosted.wait(watched(), Duration::MAX);
+    }
+}
+
+/// The leader's end ends a wait though its console goes on, held by a
+/// background process, so no output tells of it. It came after the caller
+/// looked and before the wait began, when it interrupts nothing (#1926).
+#[test]
+fn the_leaders_end_just_before_a_wait_ends_it() {
+    let mut hosted = start(&[
+        "cmd",
+        "/d",
+        "/q",
+        "/k",
+        "prompt $g & start /b ping -n 600 127.0.0.1 >nul",
+    ]);
+    let _ = read_until(&hosted, |text| text.contains('>'));
+    // Takes what the output raised.
+    hosted.wait(Vec::new(), Duration::ZERO);
+    drained(&hosted);
+    assert_eq!(hosted.try_wait().unwrap(), None);
+    end_process(hosted.pid());
+    hosted.wait(Vec::new(), Duration::MAX);
+    assert_eq!(hosted.try_wait().unwrap(), Some(ExitStatus::Command(1)));
 }
 
 /// The command inherits this process's environment, the session's, and
@@ -378,8 +438,9 @@ fn after_a_hang_up_a_program_writing_on_the_close_ends_with_its_own_status() {
     // blocks writing.
     hosted.hang_up().unwrap();
     assert_eq!(exit_status(&mut hosted), ExitStatus::Command(9));
-    // The wait then passes its time itself (unit-tested on a clock of its
-    // own: `once_the_output_is_dropped_a_wait_passes_its_whole_timeout`).
+    // The command's end ends a wait even now, whatever `others` there are.
+    hosted.wait(Vec::new(), Duration::MAX);
+    // Nothing else is left to wait for, and the wait says it waited.
     assert!(hosted.wait_readable(Duration::ZERO));
     assert_eq!(hosted.end_hangup().unwrap(), ExitStatus::Command(9));
 }

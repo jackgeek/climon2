@@ -12,7 +12,7 @@ use climon2_core::{
     native::{self, Bytes},
 };
 pub(super) use climon2_embed::instance::OPEN_ID;
-use climon2_embed::instance::{self, Retry, slice};
+use climon2_embed::instance::{self, Declined, Retry, slice};
 use climon2_vt::Geometry;
 use std::time::SystemTime;
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
@@ -225,10 +225,11 @@ fn pulled(response: &native::Response) -> Option<ClientEvent> {
 /// accepted.
 fn answer(response: &native::Response) -> Answer {
     let why = || text(response.error.message);
+    let rejected = |why: String| Verdict::Rejected(Declined::rejected(why));
     let verdict = match (response.outcome, response.result_tag) {
-        (native::OK, native::RETAKE_DECLINED) => Verdict::Rejected(DECLINED.to_owned().into()),
+        (native::OK, native::RETAKE_DECLINED) => rejected(DECLINED.to_owned()),
         (native::OK, _) => Verdict::Accepted,
-        (native::REJECTED, _) => Verdict::Rejected(why().into()),
+        (native::REJECTED, _) => rejected(why()),
         _ => Verdict::Uncertain(why()),
     };
     Answer {
@@ -655,11 +656,14 @@ mod tests {
         };
         assert_eq!(
             answered(native::REJECTED, b"ended", native::KNOWN_FINAL, known),
-            event(Verdict::Rejected("ended".into()), Some(Outcome::Exit(0)))
+            event(
+                Verdict::Rejected(Declined::rejected("ended".into())),
+                Some(Outcome::Exit(0))
+            )
         );
         assert_eq!(
             answered(native::REJECTED, b"stale", native::RESULT_NONE, none),
-            event(Verdict::Rejected("stale".into()), None)
+            event(Verdict::Rejected(Declined::rejected("stale".into())), None)
         );
         let flag = native::ResponseResult {
             flag: native::FlagResult {
@@ -690,7 +694,9 @@ mod tests {
         assert_eq!(
             answered(native::OK, b"", native::RETAKE_DECLINED, none),
             event(
-                Verdict::Rejected("the session was controlled since it was yielded".into()),
+                Verdict::Rejected(Declined::rejected(
+                    "the session was controlled since it was yielded".to_owned()
+                )),
                 None
             )
         );
