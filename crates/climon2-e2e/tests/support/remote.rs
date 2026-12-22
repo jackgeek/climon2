@@ -3,16 +3,13 @@
 //! and the hub monitor and local clients that drive them.
 
 use super::{
-    Package, TIMEOUT,
+    Package,
     library::archive,
     pair::{RelayHome, links, links_file, lists, pair, rename},
 };
 use climon2_test_term::Terminal;
 use serde_json::Value;
-use std::{
-    fs, thread,
-    time::{Duration, Instant},
-};
+use std::fs;
 
 /// The kept session every relay home starts with.
 pub const RELAYED: &str = "/bin/bash -c until";
@@ -68,7 +65,7 @@ pub fn ordinary(package: &Package, title: &str) -> String {
         command.env("CLIMON2_DAEMON_CLOCK", &clock);
     }
     let mut terminal = Terminal::spawn(command, 24, 80).unwrap();
-    terminal.wait_for_text("SIZE 24 80", TIMEOUT).unwrap();
+    terminal.wait_for_text("SIZE 24 80").unwrap();
     let id = package
         .list()
         .iter()
@@ -134,15 +131,14 @@ pub fn past_restoration(package: &Package, terminal: &mut Terminal, title: &str,
 /// `expected`.
 pub fn received_by(package: &Package, title: &str, expected: &[u8]) {
     let path = package.isolation.home().join(format!("{title}.got"));
-    let deadline = Instant::now() + TIMEOUT;
-    loop {
+    climon2_test_term::give_up::until(|gave_up| {
         let got = fs::read(&path).unwrap_or_default();
         if got == expected {
-            return;
+            return Some(());
         }
-        assert!(Instant::now() < deadline, "received {got:?}");
-        thread::sleep(Duration::from_millis(20));
-    }
+        assert!(!gave_up, "received {got:?}");
+        None
+    })
 }
 
 /// Ends every [`watched`] session on `package`'s machine. Stopping a
@@ -167,11 +163,8 @@ pub fn sessions(package: &Package) -> Vec<String> {
 
 /// Waits until `done` holds of `package`'s session metadata.
 pub fn sessions_until(package: &Package, done: impl Fn(&[String]) -> bool) {
-    let deadline = Instant::now() + TIMEOUT;
-    while !done(&sessions(package)) {
-        assert!(Instant::now() < deadline, "{:?}", sessions(package));
-        thread::sleep(Duration::from_millis(20));
-    }
+    let reached = climon2_test_term::give_up::poll_for(|| (done(&sessions(package))).then_some(()));
+    assert!(reached.is_some(), "{:?}", sessions(package));
 }
 
 /// Opens the large sessions drawer, searches for `text` and selects its
@@ -188,7 +181,7 @@ pub fn sessions_until(package: &Package, done: impl Fn(&[String]) -> bool) {
 pub fn enter(monitor: &mut Terminal, text: &str) {
     monitor.send("\x1dg").unwrap();
     let open = |screen: &str| super::drawer::large(screen).is_some();
-    monitor.wait_for_screen(TIMEOUT, open).unwrap();
+    monitor.wait_for_screen(open).unwrap();
     monitor.send(text).unwrap();
     lists(monitor, &[&["Running", text]]);
     monitor.send("\x1b[B").unwrap();
@@ -209,7 +202,7 @@ fn highlighted(monitor: &Terminal, text: &str) -> bool {
 
 /// Waits until `terminal` shows `text`.
 pub fn shows(terminal: &mut Terminal, text: &str) {
-    if terminal.wait_for_text(text, TIMEOUT).is_err() {
+    if terminal.wait_for_text(text).is_err() {
         panic!("{text:?} never shown:\n{}", terminal.screen());
     }
 }

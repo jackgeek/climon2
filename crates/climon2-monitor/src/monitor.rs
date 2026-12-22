@@ -59,6 +59,22 @@ pub trait Clock {
 
     /// Now, as a date and time.
     fn wall(&self) -> SystemTime;
+
+    /// A wait for `what` was looked at, at `now`, a reading of this clock,
+    /// and its moment had not come. The system's clock lets it pass; a
+    /// test's clock may keep a record, so that the test knows the wait was
+    /// looked at, and kept, at the time it set.
+    fn kept(&self, what: &'static str, now: Instant) {
+        let _ = (what, now);
+    }
+
+    /// How long a wait with `left` to go on this clock waits before it
+    /// reads the clock again: all of it on a clock that runs. A test's
+    /// clock that stands still looks sooner, so the wait sees the test move
+    /// it.
+    fn look(&self, left: Duration) -> Duration {
+        left
+    }
 }
 
 /// The system's clocks.
@@ -71,6 +87,15 @@ impl Clock for System {
 
     fn wall(&self) -> SystemTime {
         SystemTime::now()
+    }
+}
+
+impl System {
+    /// Waits `period` on the system's clock: the pause a consumer takes
+    /// between two rounds when it has nothing else to wait on, such as the
+    /// terminal interface's exit screen once its host has failed.
+    pub fn pause(&self, period: Duration) {
+        std::thread::sleep(period);
     }
 }
 
@@ -97,6 +122,15 @@ pub struct Inputs {
     /// second (#788). A consumer gives the system's clock; a test can give
     /// one it moves itself, to hold that second on it.
     pub look_clock: Arc<dyn Clock + Send + Sync>,
+    /// The clock the client supervisor schedules by: admission intervals,
+    /// retry backoffs, slow loads, unanswered starts and congestion. A
+    /// consumer gives the system's clock; a test can give one it moves
+    /// itself.
+    pub schedule_clock: Arc<dyn Clock + Send + Sync>,
+    /// The clock the shutdown deadline runs on, which the consumer steps
+    /// its exit by ([`Monitor::waiting`]). A consumer gives
+    /// [`crate::Shutdown`]; a test can give one it moves itself.
+    pub shutdown_clock: Arc<dyn Clock + Send + Sync>,
     /// How long each toast's border draws and erases, holds and fades: the
     /// terminal interface gives its `tui.animation_ms` values (#859).
     pub toasts: Timings,
@@ -276,6 +310,8 @@ impl Monitor {
             dispatch,
             link_clock,
             look_clock,
+            schedule_clock,
+            shutdown_clock,
             toasts,
         } = inputs;
         let limits = &config.settings().limits;
@@ -283,7 +319,8 @@ impl Monitor {
         let clocks = (link_clock, look_clock);
         let remote = remote(&home, limits, clocks, &dispatch, links.clone())?;
         let relayed = (remote.streams(), links);
-        let supervisor = supervised(&home, load, &config, filter, relayed, dispatch)?;
+        let supervising = (load, filter, (schedule_clock, shutdown_clock));
+        let supervisor = supervised(&home, supervising, &config, relayed, dispatch)?;
         let registry = registry(own, &remote);
         let discovery = Discovery::start(home, limits.discovery())?;
         let model = limits.model();
@@ -390,6 +427,19 @@ impl Monitor {
             Toasting::Notice(kind, text) => self.toasts.notice(kind, text),
             Toasting::Requeue => self.toasts.requeue(now),
         }
+    }
+
+    /// A barrier for tests (#1704): how many commands this monitor has given
+    /// its client supervisor, once every request an open client accepted
+    /// has been answered and every report a step took in has been
+    /// processed; none while any is in flight. Two readings with a round
+    /// between that give the same count mean that round gave nothing new
+    /// and took in every answer to what came before: nothing it caused is
+    /// still to be written, heard or answered. The monitor never reads it
+    /// itself; it waits for the supervisor thread's reply.
+    pub fn answered(&self) -> Option<u64> {
+        let answered = self.work.idle() && self.supervisor.answered();
+        answered.then(|| self.supervisor.given())
     }
 
     /// Every remembered relay, as the links dialog lists it (#512).
@@ -832,22 +882,29 @@ fn terminal<'a>(
 /// What the supervisor's instances share, from the started configuration.
 /// Starts the supervisor, which runs local sessions and the relayed
 /// streams in `relayed`, in the context the configuration gives it.
+/// What the client supervisor runs with but the monitor's home and
+/// configuration: its loader, its log filter, and the clocks it schedules
+/// and keeps the shutdown deadline by.
+type Supervising = (
+    Load,
+    String,
+    (Arc<dyn Clock + Send + Sync>, Arc<dyn Clock + Send + Sync>),
+);
+
 fn supervised(
     home: &HomeLayout,
-    load: Load,
+    supervising: Supervising,
     config: &MonitorConfig,
-    filter: String,
     relayed: (Relays, Links),
     dispatch: tracing::Dispatch,
 ) -> io::Result<Supervisor> {
-    Supervisor::start(context(home, load, config, filter, relayed)?, dispatch)
+    Supervisor::start(context(home, supervising, config, relayed)?, dispatch)
 }
 
 fn context(
     home: &HomeLayout,
-    load: Load,
+    (load, filter, (clock, deadlines)): Supervising,
     config: &MonitorConfig,
-    filter: String,
     (relays, links): (Relays, Links),
 ) -> io::Result<Context> {
     let limits = &config.settings().limits;
@@ -869,6 +926,8 @@ fn context(
         outside: crate::startup::OUTSIDE.bytes,
         links,
         relays,
+        clock,
+        deadlines,
     })
 }
 
@@ -961,7 +1020,7 @@ mod tests {
     fn only_a_disconnected_cache_yields_and_only_the_selected_one_yields_last() {
         let id = SessionAt::local("0d5c0000-0000-4000-8000-000000000001".parse().unwrap());
         let other = SessionAt::local("0d5c0000-0000-4000-8000-000000000002".parse().unwrap());
-        let inspected = Some(Instant::now());
+        let inspected = Some(climon2_platform::clock::epoch());
         let kinds = [
             (Some(Kind::Connected), false),
             (Some(Kind::Unconnected), true),

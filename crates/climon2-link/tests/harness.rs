@@ -22,7 +22,7 @@ type Behaviour = Box<dyn FnMut(&Seen, &mut dyn Randomness) -> Output>;
 /// A stand-in end: it writes down the time and input of every step and
 /// answers as its behaviour says.
 struct Recorder {
-    seen: Vec<(Duration, Seen)>,
+    seen: Vec<(Time, Seen)>,
     behaviour: Behaviour,
 }
 
@@ -47,7 +47,7 @@ impl Recorder {
 
     /// Every byte that reached this end, in order.
     fn received(&self) -> Vec<u8> {
-        let bytes = |(_, seen): &(Duration, Seen)| match seen {
+        let bytes = |(_, seen): &(Time, Seen)| match seen {
             Seen::Bytes(bytes) => bytes.clone(),
             _ => Vec::new(),
         };
@@ -63,7 +63,7 @@ impl End for Recorder {
             Input::Closed => Seen::Closed,
         };
         let output = (self.behaviour)(&seen, randomness);
-        self.seen.push((now.elapsed(), seen));
+        self.seen.push((now, seen));
         output
     }
 }
@@ -76,6 +76,11 @@ fn send(bytes: &[u8]) -> Output {
 }
 
 const SECOND: Duration = Duration::from_secs(1);
+
+/// The moment `elapsed` after the start.
+fn at(elapsed: Duration) -> Time {
+    Time::since_start(elapsed)
+}
 
 /// Both roles are driven: what either end sends reaches the other end, whole
 /// and in order, and the harness shows what each end put on its byte stream.
@@ -112,18 +117,18 @@ fn one_02_the_test_supplies_the_time_of_every_step() {
     assert_eq!(
         harness.hub.seen,
         [
-            (Duration::ZERO, Seen::Tick),
-            (10 * SECOND, Seen::Tick),
-            (later, Seen::Tick)
+            (at(Duration::ZERO), Seen::Tick),
+            (at(10 * SECOND), Seen::Tick),
+            (at(later), Seen::Tick)
         ]
     );
     assert_eq!(
         harness.relay.seen,
         [
-            (Duration::ZERO, Seen::Tick),
-            (Duration::ZERO, Seen::Bytes(b"x".to_vec())),
-            (10 * SECOND, Seen::Tick),
-            (later, Seen::Tick)
+            (at(Duration::ZERO), Seen::Tick),
+            (at(Duration::ZERO), Seen::Bytes(b"x".to_vec())),
+            (at(10 * SECOND), Seen::Tick),
+            (at(later), Seen::Tick)
         ]
     );
     assert_eq!(harness.now(), Time::since_start(later));
@@ -152,7 +157,7 @@ fn an_end_is_stepped_at_each_deadline_it_names() {
     );
     harness.advance(10 * SECOND);
 
-    let ticks = [0, 3, 7, 10].map(|seconds| (seconds * SECOND, Seen::Tick));
+    let ticks = [0, 3, 7, 10].map(|seconds| (at(seconds * SECOND), Seen::Tick));
     assert_eq!(harness.hub.seen, ticks);
     assert_eq!(harness.relay.seen, ticks);
     assert_eq!(harness.now(), Time::since_start(10 * SECOND));
@@ -225,10 +230,10 @@ fn a_byte_stream_arrives_in_fragments_of_the_size_the_test_sets() {
     assert_eq!(
         harness.relay.seen,
         [
-            (Duration::ZERO, Seen::Tick),
-            (Duration::ZERO, Seen::Bytes(b"ope".to_vec())),
-            (Duration::ZERO, Seen::Bytes(b"nin".to_vec())),
-            (Duration::ZERO, Seen::Bytes(b"g".to_vec())),
+            (at(Duration::ZERO), Seen::Tick),
+            (at(Duration::ZERO), Seen::Bytes(b"ope".to_vec())),
+            (at(Duration::ZERO), Seen::Bytes(b"nin".to_vec())),
+            (at(Duration::ZERO), Seen::Bytes(b"g".to_vec())),
         ]
     );
 }
@@ -252,14 +257,14 @@ fn a_close_reaches_the_other_end_after_the_last_bytes() {
     harness.run();
     harness.advance(SECOND);
 
-    assert_eq!(harness.hub.seen, [(Duration::ZERO, Seen::Tick)]);
+    assert_eq!(harness.hub.seen, [(at(Duration::ZERO), Seen::Tick)]);
     assert_eq!(
         harness.relay.seen,
         [
-            (Duration::ZERO, Seen::Tick),
-            (Duration::ZERO, Seen::Bytes(b"last words".to_vec())),
-            (Duration::ZERO, Seen::Closed),
-            (SECOND, Seen::Tick),
+            (at(Duration::ZERO), Seen::Tick),
+            (at(Duration::ZERO), Seen::Bytes(b"last words".to_vec())),
+            (at(Duration::ZERO), Seen::Closed),
+            (at(SECOND), Seen::Tick),
         ]
     );
     assert!(harness.hub_closed());

@@ -24,6 +24,9 @@ climon2-link-peers = { path = "../climon2-link-peers" }
 # session daemon, and the virtual terminal its consumer's copies are made
 # of (#1317).
 climon2-monitor = { path = "../climon2-monitor" }
+# Only so that the forker waits out libnotify before it forks, as product
+# forks do (#1802).
+climon2-platform = { path = "../climon2-platform" }
 # Only so that Cargo builds the second-release fixture's library (#97).
 climon2-second-release = { path = "../climon2-second-release" }
 climon2-test-term = { path = "../climon2-test-term" }

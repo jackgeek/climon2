@@ -121,7 +121,8 @@ pub(super) fn hold_open() {
 /// Returns once there is a file at `path`, or at once without one.
 fn hold_until(path: Option<&Path>) {
     while path.is_some_and(|path| !path.exists()) {
-        std::thread::sleep(Duration::from_millis(10));
+        // The pace of the look, never a deadline: the clock seam's rest.
+        climon2_platform::clock::rest(Duration::from_millis(10));
     }
 }
 

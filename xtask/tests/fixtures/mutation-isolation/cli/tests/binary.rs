@@ -15,15 +15,19 @@ fn observe_the_real_binary() {
     .expect("read this worker's actual source variant");
     let observations =
         env::var_os("CLIMON2_MUTATION_OBSERVATIONS").expect("probe observation directory");
-    // PIDs wrap during long mutation runs; never silently overwrite an earlier variant.
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .expect("clock after epoch")
-        .as_nanos();
-    let mut record = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(Path::new(&observations).join(format!("{}-{nanos}.txt", std::process::id())))
+    // PIDs wrap during long mutation runs; never silently overwrite an earlier variant:
+    // the first name of this pid's not taken yet is this record's.
+    let mut record = (0u64..)
+        .map(|attempt| {
+            fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(Path::new(&observations).join(format!("{}-{attempt}.txt", std::process::id())))
+        })
+        .find(|opened| {
+            !matches!(opened, Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists)
+        })
+        .expect("an untaken name")
         .expect("create a unique observation record");
     std::io::Write::write_all(
         &mut record,

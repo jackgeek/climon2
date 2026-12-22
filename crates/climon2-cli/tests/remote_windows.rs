@@ -12,7 +12,6 @@ mod support;
 
 use climon2_link_peers::{Advertisement, Session, stand_in::StandInRelay};
 use climon2_test_term::HostModel;
-use std::{thread, time::Duration};
 use support::{
     hub::{Hub, lists},
     pair::{RELAYED, RelayHome, outside},
@@ -109,7 +108,8 @@ fn adv_01_two_relays_sessions_join_the_hub_monitors_list_by_machine() {
 }
 
 /// ADV-04 at the Pair layer: a session whose daemon stops answering, its
-/// threads suspended, is not withdrawn; once it ends its row, which was
+/// threads suspended, is not withdrawn by a discovery pass that probed
+/// it while suspended; once it ends its row, which was
 /// connected through its session stream, stays with its outcome. After
 /// the relay restarts, the hub monitor redials and takes its fresh
 /// snapshot: a session ended while the link was down is not advertised
@@ -136,14 +136,19 @@ fn adv_04_only_proof_withdraws_a_session_and_a_reconnect_takes_a_fresh_snapshot(
             .expect("the stopped session's metadata")
             .daemon_pid;
         processes::suspend(daemon);
-        thread::sleep(Duration::from_secs(6));
-        lists(&mut monitor, &all);
+        // A session started now is advertised only once a discovery pass
+        // that listed it, after the suspension, has probed its batch:
+        // every session in it, the suspended one among them, has had its
+        // probe answered or run out. The suspended one is still listed.
+        relay.kept(&titled("Later"));
+        let later: &[&str] = &["yak", "Later"];
+        lists(&mut monitor, &[all[0], all[1], all[2], later]);
         processes::resume(daemon);
         kill_session(&relay, &stopped);
         let failed: &[&str] = &["Failed", "yak", "Stopped"];
         lists(
             &mut monitor,
-            &[&["yak", RELAYED], failed, &["yak", "Ended"]],
+            &[&["yak", RELAYED], failed, &["yak", "Ended"], later],
         );
 
         relay.press_stop();
@@ -152,7 +157,12 @@ fn adv_04_only_proof_withdraws_a_session_and_a_reconnect_takes_a_fresh_snapshot(
         relay.start_again();
         lists(
             &mut monitor,
-            &[&["yak", RELAYED], failed, &["Disconnected", "yak", "Ended"]],
+            &[
+                &["yak", RELAYED],
+                failed,
+                &["Disconnected", "yak", "Ended"],
+                later,
+            ],
         );
 
         hub.leave(monitor);

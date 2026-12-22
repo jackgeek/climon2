@@ -239,9 +239,10 @@ mod tests {
         let seen = Arc::clone(&stopping);
         let closing = std::thread::spawn(move || {
             while !seen.load(std::sync::atomic::Ordering::Relaxed) {
-                std::thread::park_timeout(std::time::Duration::from_millis(5));
+                std::thread::park();
             }
         });
+        let waking = closing.thread().clone();
         let mut remote = super::super::tests::holding(vec![closing], Arc::clone(&stopping));
         let ended = std::thread::spawn(|| {});
         while !ended.is_finished() {
@@ -252,5 +253,6 @@ mod tests {
         assert_eq!(remote.closing.len(), 1, "the ended thread was let go");
         assert!(!remote.closing[0].is_finished());
         stopping.store(true, std::sync::atomic::Ordering::Relaxed);
+        waking.unpark();
     }
 }

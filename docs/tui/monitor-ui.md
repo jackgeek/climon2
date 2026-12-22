@@ -579,7 +579,7 @@ A change of presence still calls `router.retarget()`.
 - Unapplied reports are charged to their client, so a TUI that steps the library rarely, or blocks its thread on a draw, a dialog or the host, fails clients with `delivery congestion lasted past <N> ms`. Keep everything non-blocking; pairing already runs off-thread.
 - The startup check holds one 500x200 session (err-07). Since ADR 0023 (#1273) it holds no clipboard copy; the 64 KiB that the held copy once added to the default `client_bytes` stays in the default.
 
-**Other boundaries.** Do not decide selection, control, acknowledgement, jump targets, Delete or search matching in the TUI. Keep the router pure and timer-free. Keep Windows building: links run on Windows too, through the same `commands/` and `pair/` code; Windows-only code may live only in registered `windows.rs` files behind a `cfg` on the `mod` line (`xtask/src/windows_source.rs`). Feature parity with the planned web view (#229) means a TUI-only capability that the library cannot express should be raised, not hidden in the TUI.
+**Other boundaries.** Do not decide selection, control, acknowledgement, jump targets, Delete or search matching in the TUI. Keep the router pure and timer-free. Keep Windows building: links run on Windows too, through the same `commands/` and `pair/` code; Windows-only code lives only in platform files (`docs/for-humans/architecture/platform-files.md`, checked by `xtask/tests/platform_files.rs`). Feature parity with the planned web view (#229) means a TUI-only capability that the library cannot express should be raised, not hidden in the TUI.
 
 ### Tests that pin the UI today
 
