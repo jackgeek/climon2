@@ -453,7 +453,9 @@ const LATER: &str = "lim-01 later";
 /// has drained what came before, so every record is queued at the time
 /// the case gives it, however slowly the machine runs. A release
 /// archive's library keeps the system's clock, and there the
-/// release-timing suite holds each pause in real time.
+/// release-timing suite holds each pause in real time; in any other
+/// archive run a pause lets no time pass, but the daemon still waits for
+/// the host's drain, so the case checks behaviour with no real-time bound.
 struct Restoration {
     name: &'static str,
     total_ms: u64,
@@ -575,7 +577,8 @@ fn until_tag(tag: u64) -> Value {
 /// Display, and the attachment detaches cleanly. Each case's library
 /// stands its clock still, and the fake daemon moves it on (see
 /// [`Restoration`]); against a release archive, the release-timing suite
-/// holds the daemon's pauses in real time (#1798).
+/// holds the daemon's pauses in real time (#1798), and the hosted archive
+/// job checks the same outcomes with no pause lasting (see [`stall_ms`]).
 #[test]
 fn installed_library_bounds_a_restoration_by_its_stall_and_total_deadlines() {
     let package = Package::new();
@@ -624,7 +627,7 @@ fn installed_library_bounds_a_restoration_by_its_stall_and_total_deadlines() {
 /// evidence.
 fn run_restoration(package: &Package, root: &Path, case: &Restoration) -> (Vec<Value>, Value) {
     let limits = json!({ "limits": {
-        "restoration_stall_ms": STALL_MS, "restoration_total_ms": case.total_ms } });
+        "restoration_stall_ms": stall_ms(case), "restoration_total_ms": case.total_ms } });
     let peer = restoring_peer(case.records.clone());
     let mut steps = vec![
         json!({ "do": "create", "peer": peer, "startup": limits }),
@@ -661,6 +664,20 @@ fn run_restoration(package: &Package, root: &Path, case: &Restoration) -> (Vec<V
         .collect();
     let terminal = finished(step(&report, plan.finishes[0].1)).1.clone();
     (records, terminal)
+}
+
+/// The stall deadline of `case`: [`STALL_MS`], except for total-past
+/// against an archive outside the release-timing suite. There no pause
+/// lets real time pass, so its Displays all cross at once and its final
+/// hold reaches a 5 s stall before the 6 s total; a stall deadline as long
+/// as the total leaves the total deadline to end it, as a test build's
+/// clock and the suite's held pauses do with [`STALL_MS`].
+fn stall_ms(case: &Restoration) -> u64 {
+    let unpaced = archive() && !climon2_test_term::release_timing::active();
+    match case.name {
+        "total-past" if unpaced => case.total_ms,
+        _ => STALL_MS,
+    }
 }
 
 /// One restoration case's outcome: exactly its records; then, within its

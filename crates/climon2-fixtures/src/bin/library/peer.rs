@@ -36,13 +36,15 @@
 //! `{"together": [action, ...]}` (several actions' bytes in one write),
 //! `{"wait": "<path>"}` (until that file exists, bounded; an expired wait is
 //! recorded as `wait_expired`), `{"pause": {"until_ms": n, "after": path,
-//! "hold": mark}}` (let the library's time pass until `n` milliseconds
-//! past its clock's origin, for its deadlines to measure, #99: in a test
-//! build, whose host names the library's clock in `CLIMON2_CLIENT_CLOCK`,
-//! once the file `after` names exists, if it names one, the clock is set
+//! "hold": mark}}` (once the file `after` names exists, if it names one,
+//! let the library's time pass until `n` milliseconds past its clock's
+//! origin, for its deadlines to measure, #99: in a test build, whose host
+//! names the library's clock in `CLIMON2_CLIENT_CLOCK`, the clock is set
 //! to stand still there; a release archive's library has no hook clock,
 //! so there the release-timing suite holds `mark` for real time instead,
-//! as `xtask/src/release_timing/bounds.rs` says, #1798),
+//! as `xtask/src/release_timing/bounds.rs` says, #1798, and in any other
+//! archive run no time passes, but the daemon still goes on only once the
+//! host has drained what came before),
 //! `"close"` (recorded as `closed` once the connection is dropped),
 //! `"reset"` (a close once bytes the library sent wait unread, so the
 //! library's read meets a reset, as a daemon closing on a request it never
@@ -466,15 +468,16 @@ impl Serving {
         }
     }
 
-    /// Lets the library's time pass to `pause`'s `until_ms`: on the hook
-    /// clock a test build's host names, once the file `after` names exists,
+    /// Once the file `after` names exists, lets the library's time pass to
+    /// `pause`'s `until_ms`: on the hook clock a test build's host names,
     /// or, against a release archive, as long as the release-timing suite
-    /// holds `hold`.
+    /// holds `hold`. The wait for `after` holds in every build, so the
+    /// host drains each record before the next is sent.
     fn pause(&self, pause: &Value) {
+        if let Some(path) = pause["after"].as_str() {
+            self.wait(path);
+        }
         if let Some(clock) = std::env::var_os(CLIENT_CLOCK) {
-            if let Some(path) = pause["after"].as_str() {
-                self.wait(path);
-            }
             let until = pause["until_ms"].as_u64().expect("a time");
             set_clock(Path::new(&clock), until);
         }
