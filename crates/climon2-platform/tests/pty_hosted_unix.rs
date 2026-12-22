@@ -18,6 +18,8 @@ use climon2_core::{
 use climon2_platform::{
     process,
     pty::{self, Clock, Hosted, Start, StartFailure, Startup},
+    runtime::{self, SocketStream},
+    waiting::{Interest, Watch},
 };
 use std::{
     ffi::{OsStr, OsString},
@@ -230,6 +232,29 @@ fn a_startup_socket_beside_no_folder_fails_the_start() {
             message: "cannot bind command startup socket",
         })
     );
+}
+
+/// One wait covers the terminal and the caller's own handles (#1461): it ends
+/// once either is ready, and goes on listening to the others once a hang-up
+/// closed the terminal. Without a timeout, a wait that missed what it watches
+/// would never end.
+#[test]
+fn a_wait_ends_on_output_or_on_another_handle() {
+    let mut hosted = start(&["sh", "-c", "read line; printf 'got\\n'; exec sleep 600"]);
+    let folder = tempfile::tempdir_in(runtime::temp_root()).unwrap();
+    let path = folder.path().join("s.sock");
+    let listener = runtime::bind(&path).unwrap();
+    let watched = || vec![Watch::new(&listener, Interest::Read)];
+    // The line's echo is output too.
+    hosted.write(b"\n").unwrap();
+    hosted.wait(watched(), Duration::MAX);
+    assert_ne!(hosted.read(&mut [0; 64]).unwrap(), 0);
+    let _client = SocketStream::connect(&path).unwrap();
+    hosted.wait(watched(), Duration::MAX);
+    hosted.hang_up().unwrap();
+    hosted.wait(watched(), Duration::MAX);
+    assert_eq!(ended(&mut hosted), signal(1));
+    hosted.end_hangup().unwrap();
 }
 
 /// Hanging up closes the terminal: its command gets SIGHUP and ends, and its

@@ -495,6 +495,7 @@ fn checks_size(mode: &str) -> bool {
         "zero-size",
         "cannot-run",
         "silent",
+        "holds-terminal",
         "job-control",
         "literal",
     ]
@@ -523,6 +524,11 @@ const ASSEMBLY: [&str; 6] = [
 /// the test gave its own.
 const CLIPBOARD: [&str; 2] = ["--clipboard-kib", "1024"];
 
+/// Records its process ID as [`fixture_child`] does, then holds the
+/// terminal open beside a background job.
+const HOLDS_TERMINAL: &str = "trap '' HUP; printf %s $$ > pid.new; mv pid.new fixture-pid; \
+     sleep 120 & exec sleep 120";
+
 fn command_tail(command: &mut Command, fd: u32, home: &Path, mode: &str, missing: bool) {
     if !command.get_args().any(|argument| argument == ASSEMBLY[0]) {
         command.args(ASSEMBLY);
@@ -544,6 +550,9 @@ fn command_tail(command: &mut Command, fd: u32, home: &Path, mode: &str, missing
     } else if mode == "silent" {
         // Not the libtest fixture, which prints its harness lines: nothing at all.
         command.args(["sleep", "120"]);
+    } else if mode == "holds-terminal" {
+        // Prints nothing either, and leaves a job on the terminal; both ignore SIGHUP.
+        command.args(["sh", "-c", HOLDS_TERMINAL]);
     } else if mode == "job-control" {
         command.args(["bash", "--norc", "--noprofile", "-i"]);
     } else if mode == "literal" {

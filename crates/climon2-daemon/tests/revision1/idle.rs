@@ -48,3 +48,120 @@ fn a_quiet_sessions_daemon_takes_one_turn_per_clock_step_and_none_between() {
     drop(watcher);
     end_by_kill(session);
 }
+
+/// What comes after a turn looked for work and before its wait begins, the
+/// one moment at which it interrupts no wait (#1872), still ends that wait.
+/// Each daemon here sleeps without a limit: nothing but what the test did
+/// at that moment can wake it, and one that missed it would sleep on.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+mod just_before_the_wait {
+    use super::{
+        super::{T0, await_clock, clock_file, exited_unreaped, fixture_pid, move_clock},
+        Session, end_by_kill, resting,
+    };
+    use climon2_core::protocol::{HANGUP_GRACE, PTY_DRAIN_CAP};
+    use climon2_test_term::{give_up, ptrace::Tracer};
+    use std::{
+        os::unix::{ffi::OsStrExt, net::UnixStream},
+        path::PathBuf,
+        time::Duration,
+    };
+
+    /// A resting session whose command, and a job it leaves behind, ignore
+    /// SIGHUP: neither the command's end nor a hang-up's signal closes the
+    /// terminal, so the daemon hears of either only by its own signals.
+    const MODE: &str = "holds-terminal";
+
+    /// Moves the daemon's clock to 2 ms and stops the daemon in the turn
+    /// that reads it, once it opened the file that says the turn ended, the
+    /// last thing before its wait; does `act` there, and lets the daemon go.
+    fn just_before_a_wait(session: &Session, act: impl FnOnce()) {
+        let ended = clock_file(session).with_extension("ack");
+        let ended = ended.as_os_str().as_bytes();
+        let tracer = Tracer::seize(session.pid);
+        move_clock(session, 2);
+        loop {
+            let call = tracer.next_entry();
+            if call.number == libc::SYS_openat as u64
+                && tracer.memory(call.arguments[1], ended.len() as u64) == ended
+            {
+                break;
+            }
+        }
+        tracer.finish_syscall();
+        act();
+        tracer.detach();
+    }
+
+    fn millis(duration: Duration) -> u64 {
+        duration.as_millis().try_into().unwrap()
+    }
+
+    /// SIGTERM hangs the command up: the daemon logs that the hang-up's
+    /// grace has begun, on its standing clock, and ends once it passed.
+    #[test]
+    fn sigterm_just_before_an_idle_wait_ends_it() {
+        let (mut session, timers) = resting(MODE);
+        fixture_pid(&session);
+        just_before_a_wait(&session, || {
+            // To the session loop's thread: a plain kill gives a signal to
+            // another thread while this one is stopped.
+            let loops = session.pid as libc::pid_t;
+            let sent = unsafe { libc::syscall(libc::SYS_tgkill, loops, loops, libc::SIGTERM) };
+            assert_eq!(sent, 0);
+        });
+        crate::logged(
+            session.directory.path(),
+            "test hook: hang-up grace kept at 0 ms on a clock standing still",
+        );
+        timers.set(millis(HANGUP_GRACE));
+        session.finish();
+    }
+
+    /// The command's end, with its terminal still open: the daemon reaps
+    /// it, and the session ends once its drain and its wait for a first
+    /// client are over.
+    #[test]
+    fn the_commands_end_just_before_an_idle_wait_ends_it() {
+        let (mut session, timers) = resting(MODE);
+        let command = fixture_pid(&session);
+        just_before_a_wait(&session, || {
+            assert_eq!(unsafe { libc::kill(command as i32, libc::SIGKILL) }, 0);
+            exited_unreaped(command);
+        });
+        // A zombie keeps its folder here until its parent reaps it.
+        let zombie = PathBuf::from(format!("/proc/{command}"));
+        give_up::wait_for("the daemon to reap its command", || {
+            (!zombie.exists()).then_some(())
+        });
+        timers.set(millis(PTY_DRAIN_CAP));
+        move_clock(&session, 5_000);
+        session.finish();
+    }
+
+    /// A client's connection and hello: the daemon answers.
+    #[test]
+    fn a_client_just_before_an_idle_wait_ends_it() {
+        let (session, _timers) = resting(MODE);
+        let mut client = None;
+        just_before_a_wait(&session, || {
+            let mut connected = UnixStream::connect(&session.socket).unwrap();
+            crate::send_hello(&mut connected);
+            client = Some(connected);
+        });
+        let mut client = client.unwrap();
+        give_up::limit_reads(&client);
+        crate::receive_hello(&mut client);
+        drop(client);
+        end_by_kill(session);
+    }
+
+    /// The clock moved on: the daemon takes the turn that reads it.
+    #[test]
+    fn a_clock_step_just_before_an_idle_wait_ends_it() {
+        let (session, _timers) = resting(MODE);
+        just_before_a_wait(&session, || move_clock(&session, 3));
+        await_clock(&clock_file(&session), &(T0 + 3).to_string(), 3);
+        end_by_kill(session);
+    }
+}
