@@ -21,7 +21,7 @@ use std::{
 };
 use support::{
     drawer,
-    hub::{Hub, LINKS, escape, hub_size, in_box, lists, names},
+    hub::{Hub, LINKS, escape, hub_size, in_box, lists, names, table_row},
     pair::{RELAYED, RelayHome, host_name, links_file, says, times},
     remote::*,
 };
@@ -333,19 +333,6 @@ fn loss_08_an_address_edit_by_command_dials_at_once() {
         hub.leave(monitor);
         relay.stop();
     });
-}
-
-/// The table row whose cells are `cells`, padded as the dialog pads them
-/// on a hub monitor's wide host: the dialog is 92 cells wide, and its
-/// ADDRESS column what the others leave.
-fn table_row(cells: &[&str]) -> String {
-    let widths = [20, 12, 14, 23, 11];
-    let padded: Vec<_> = cells
-        .iter()
-        .zip(widths)
-        .map(|(cell, width)| format!("{cell:width$}"))
-        .collect();
-    padded.join("  ").trim_end().to_owned()
 }
 
 /// Waits until the links dialog's table row reads `cells`.

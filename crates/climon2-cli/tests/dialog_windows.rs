@@ -15,7 +15,7 @@ use climon2_link_peers::{Advertisement, Session, stand_in::StandInRelay};
 use climon2_test_term::{HostModel, Terminal, shown};
 use support::{
     drawer,
-    hub::{Hub, LINKS, escape, in_box},
+    hub::{Hub, LINKS, escape, in_box, table_row},
     pair::{RelayHome, fingerprint, host_name, links_file, outside},
 };
 
@@ -47,19 +47,6 @@ fn advertised(last: u8, command: &str) -> Advertisement {
 /// `wanted`, and gives its lines.
 fn shows(monitor: &mut Terminal, title: &str, wanted: &[&str]) -> Vec<String> {
     in_box(monitor, title, wanted)
-}
-
-/// The table row whose cells are `cells`, padded as the dialog pads them
-/// on a hub monitor's wide host: the dialog is 92 cells wide, and its
-/// ADDRESS column what the others leave.
-fn table_row(cells: &[&str]) -> String {
-    let widths = [20, 12, 14, 23, 11];
-    let padded: Vec<_> = cells
-        .iter()
-        .zip(widths)
-        .map(|(cell, width)| format!("{cell:width$}"))
-        .collect();
-    padded.join("  ").trim_end().to_owned()
 }
 
 /// Waits until the links dialog's table row reads `cells`.

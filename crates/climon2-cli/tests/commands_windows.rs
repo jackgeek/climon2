@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use std::{fs, net::TcpListener, process::Output};
 use support::{
     drawer,
-    hub::{Hub, LINKS, escape, in_box, lists, strip_says},
+    hub::{Hub, LINKS, escape, in_box, lists, strip_says, table_row},
     pair::{RELAYED, RelayHome, fingerprint, host_name, links_file, outside, says, times},
     processes,
 };
@@ -117,19 +117,6 @@ fn closed(monitor: &mut Terminal, title: &str) {
 fn close(monitor: &mut Terminal, title: &str) {
     escape(monitor);
     closed(monitor, title);
-}
-
-/// The table row whose cells are `cells`, padded as the dialog pads them
-/// on a hub monitor's wide host: the dialog is 92 cells wide, and its
-/// ADDRESS column what the others leave.
-fn table_row(cells: &[&str]) -> String {
-    let widths = [20, 12, 14, 23, 11];
-    let padded: Vec<_> = cells
-        .iter()
-        .zip(widths)
-        .map(|(cell, width)| format!("{cell:width$}"))
-        .collect();
-    padded.join("  ").trim_end().to_owned()
 }
 
 /// Waits until `monitor`'s links dialog lists a relay whose row reads

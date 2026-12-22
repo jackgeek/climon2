@@ -37,6 +37,21 @@ pub fn dialog_room() -> usize {
     usize::from(COLS - 2).min(92) - 4
 }
 
+/// A links table row whose cells are `cells`, padded as a framed hub
+/// monitor's dialog pads them: NAME takes 20 cells, STATE 14, VERSION 14
+/// and LAST LINKED 11, two apart, and ADDRESS the rest. Every state but
+/// `Linked` is a status label, padded one space each side (#1473).
+pub fn table_row(cells: &[&str]) -> String {
+    let widths = [20, 14, 14, dialog_room() - (20 + 14 + 14 + 11 + 4 * 2), 11];
+    let shown = |(at, (cell, width)): (usize, (&&str, usize))| {
+        let label = at == 1 && !["Linked", "STATE"].contains(cell);
+        let pad = ["", " "][usize::from(label)];
+        format!("{:width$}", format!("{pad}{cell}{pad}"))
+    };
+    let padded: Vec<_> = cells.iter().zip(widths).enumerate().map(shown).collect();
+    padded.join("  ").trim_end().to_owned()
+}
+
 /// The preference file a release writes once Don't show again is checked,
 /// with chrome off, or on for a framed hub monitor.
 const SUPPRESSED: [&str; 2] = [
