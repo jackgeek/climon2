@@ -460,11 +460,47 @@ fn the_publisher_reacts_to_gate_results_without_running_the_candidate() {
     let text = std::fs::read_to_string(root.join(".github/workflows/merge-ready.yml"))
         .unwrap()
         .replace("\r\n", "\n");
-    assert!(text.contains("workflow_run:\n    workflows: [Checks, Docs, Quality]"));
+    assert!(text.contains("workflow_run:\n    workflows: [Checks, Dependencies, Docs, Quality]"));
     assert!(text.contains("statuses: write"));
     assert!(text.contains("ref: main"));
     assert!(text.contains("HEAD_SHA: ${{ github.event.workflow_run.head_sha }}"));
     assert!(text.contains("tools/merge-ready.py publish"));
     assert!(!text.contains("self-hosted"));
     assert!(!text.contains("pull_request_target"));
+}
+
+/// `checked`, plus a passed run of every own-hardware gate.
+fn gated(path: &str) -> Value {
+    let mut data = checked(path);
+    data[runs_path()]["workflow_runs"]
+        .as_array_mut()
+        .unwrap()
+        .push(run("quality", 3));
+    data[jobs_path(3)] = jobs(&[
+        "Select the gates and the changed-source mutation base",
+        "Linux CRAP and mutation / own hardware",
+        "Windows-only CRAP and mutation / own hardware",
+        "macOS-only CRAP and mutation / own hardware",
+    ]);
+    data
+}
+
+#[test]
+fn a_dependency_change_requires_the_dependency_check() {
+    for path in ["Cargo.lock", "crates/climon2-core/Cargo.toml", "deny.toml"] {
+        let mut data = gated(path);
+        assert_eq!(publish(data.clone())["state"], "pending", "{path}");
+        data[runs_path()]["workflow_runs"]
+            .as_array_mut()
+            .unwrap()
+            .push(run("dependencies", 4));
+        data[jobs_path(4)] = jobs(&["cargo-deny"]);
+        assert_eq!(publish(data.clone())["state"], "success", "{path}");
+        data[jobs_path(4)]["jobs"][0]["conclusion"] = json!("failure");
+        assert_eq!(publish(data)["state"], "failure", "{path}");
+    }
+    assert_eq!(
+        publish(gated("crates/climon2-core/src/lib.rs"))["state"],
+        "success"
+    );
 }
