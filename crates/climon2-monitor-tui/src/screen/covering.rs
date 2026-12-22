@@ -129,10 +129,10 @@ struct Drawing<'a, 'b> {
 impl Screen {
     /// The sessions drawer, while it is open, slides or changes: small
     /// beside the session, below the band as they show now, `(top, left)`,
-    /// or large over the session, the editor and the small one. A sliding small drawer is
-    /// drawn whole, and only its right part that shows is put on the
-    /// host's left edge (#860). Returns the large drawer's search cursor
-    /// once it is at rest.
+    /// or large over the session, the editor and the small one. A sliding
+    /// small drawer is drawn whole, and only its right part that shows is
+    /// put on the host's left edge (#860). Returns the large drawer's
+    /// search cursor once it is at rest.
     pub(super) fn sessions_drawer(
         &mut self,
         scene: &Scene<'_>,

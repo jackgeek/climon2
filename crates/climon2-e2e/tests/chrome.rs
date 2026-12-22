@@ -221,7 +221,7 @@ fn chr_01_a_finished_sessions_history_has_its_tab_and_reads_read_only() {
     fs::write(package.isolation.home().join("finish"), b"").unwrap();
     let slots = format!(
         "{:<5}   {:<18}   {:<15}   {:<8}",
-        "Alpha", "Failed (exit 2)", "Read-only", "Direct"
+        "Alpha", " Failed (exit 2) ", "Read-only", "Direct"
     );
     let width = usize::from(COLS) - 2 - HINT.len();
     let mut rows = framed(&format!("{slots:<width$}{HINT}"));
