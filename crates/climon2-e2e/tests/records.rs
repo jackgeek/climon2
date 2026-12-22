@@ -14,12 +14,12 @@ mod support;
 
 use climon2_test_term::Terminal;
 use serde_json::json;
-use std::{env, fs, os::unix::fs::PermissionsExt, path::Path, thread, time::Duration};
+use std::{env, fs, os::unix::fs::PermissionsExt, path::Path};
 use support::{
     Package,
     pair::{
-        RelayHome, StillLinks, fingerprint, hub_monitor, hub_monitor_in, hub_monitor_with, leave,
-        links_file, lists, pair,
+        RelayHome, StillLinks, fingerprint, hub_monitor, hub_monitor_in, leave, links_file, lists,
+        pair,
     },
     remote::{T0, enter, finish, logged, shows, watched},
 };
@@ -232,6 +232,13 @@ fn log_03_refusals_are_recorded_once_and_cut_accept_and_forget_each_once() {
     second.assert_clean();
 }
 
+/// What a test build's hub monitor logs once its link's thread, with the
+/// links' clock standing still `at` milliseconds past its origin, has
+/// looked at its redial wait and kept it (`hook_clock::kept`).
+fn redial_kept(at: u64) -> String {
+    format!("test hook: redial wait kept at {at} ms on a clock standing still")
+}
+
 /// LOG-06 (R14-15): the hub monitor records changes of link state, not
 /// every dial. The first failed dial after a loss is an INFO record with
 /// its error, later ones DEBUG only; a link up says how many dials it
@@ -240,17 +247,35 @@ fn log_03_refusals_are_recorded_once_and_cut_accept_and_forget_each_once() {
 #[test]
 fn log_06_the_hub_monitor_records_link_changes_not_every_dial() {
     let hub = Package::new();
-    let mut relay = RelayHome::start();
+    let links = StillLinks::new(&hub);
+    let mut relay = links.relay();
     pair(&hub, &mut relay);
     relay.kill();
     let fast =
         json!({"limits": {"retry": {"initial_ms": 200, "cap_ms": 400, "jitter_percent": 0}}});
-    let mut monitor = hub_monitor_with(&hub, fast);
+    let mut monitor = hub_monitor_in(&hub, fast, &links.monitor());
     says(&hub, "monitor", "relay dial failed", 1);
-    // The redials go on 200 to 400 ms apart; four in all have failed by
-    // then, the INFO one and three at DEBUG in a test build.
-    thread::sleep(Duration::from_millis(1_400));
+    // In a test build the redials wait on the links' clock, which stands
+    // still: moved to each of them, 200 then 400 ms apart, four dials in
+    // all have failed, the INFO one and three at DEBUG, and the monitor
+    // waits for its fifth, at 1400 ms. A release archive has no hook: there
+    // the scenario only waits for the relay to be linked again, and how many
+    // dials real time allows belongs to the release-timing suite (#1820).
+    let clock = links.monitor_clock();
+    if let Some(clock) = clock {
+        let mut at = 0;
+        for next in [200, 600, 1_000] {
+            says(&hub, "monitor", &redial_kept(at), 1);
+            clock.set(next);
+            at = next;
+        }
+        says(&hub, "monitor", "relay dial failed", 4);
+        says(&hub, "monitor", &redial_kept(at), 1);
+    }
     relay.start_again();
+    if let Some(clock) = clock {
+        clock.set(1_400);
+    }
     lists(&mut monitor, &[&[RELAYED]]);
     let log = says(&hub, "monitor", "relay linked", 1);
     let failed = lines(&log, "relay dial failed");
@@ -259,7 +284,7 @@ fn log_06_the_hub_monitor_records_link_changes_not_every_dial() {
     assert_eq!(at(" DEBUG ") == 0, archive(), "{log}");
     let linked = lines(&log, "relay linked")[0];
     let dials: u32 = linked.split("dials=").nth(1).unwrap().parse().unwrap();
-    assert!(dials >= 4, "{linked}");
+    assert!(dials >= 4 || archive(), "{linked}");
 
     // The row is listed before the hub monitor has opened the stream that
     // shows it, and the counters below count that stream.
@@ -289,7 +314,13 @@ fn log_06_the_hub_monitor_records_link_changes_not_every_dial() {
         assert!(counters.contains(field), "{field}: {counters}");
     }
     // Once more the first failed dial after a loss is INFO; a dial that
-    // fails is logged after the link has ended, so this waits for it.
+    // fails is logged after the link has ended, so this waits for it. In a
+    // test build the links' clock moves past the redial wait the loss
+    // began, once the monitor waits.
+    if let Some(clock) = clock {
+        says(&hub, "monitor", &redial_kept(1_400), 1);
+        clock.set(2_000);
+    }
     let info = "INFO climon2_monitor::remote::hold: relay dial failed";
     says(&hub, "monitor", info, 2);
     leave(monitor);

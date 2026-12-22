@@ -193,7 +193,56 @@ pub fn spawn(
     command: Command,
     configure: impl FnOnce(&mut Command, u32),
 ) -> io::Result<PendingDaemon> {
-    spawn_on(command, configure, Box::new(Monotonic))
+    spawn_on(command, configure, pace())
+}
+
+/// The pace of a startup: the system's, or in a test build the hook clock
+/// the file [`STARTUP_CLOCK`] names says, so that a packaged scenario holds
+/// the five seconds on a clock it moves (#1797).
+fn pace() -> Box<dyn Pace> {
+    #[cfg(feature = "test-hooks")]
+    if let Some(file) = std::env::var_os(STARTUP_CLOCK) {
+        let clock = crate::hook_clock::HookClock::of(Some(file.into()));
+        return Box::new(Hooked(clock));
+    }
+    Box::new(Monotonic)
+}
+
+/// Test hook: a variable in the starter's environment that names the hook
+/// clock file its startups' deadlines are read on
+/// (`climon2_platform::hook_clock`).
+#[cfg(feature = "test-hooks")]
+pub const STARTUP_CLOCK: &str = "CLIMON2_DAEMON_STARTUP_CLOCK";
+
+/// A startup's pace on a hook clock: a wait on one that stands still
+/// looks again after [`LOOK`], and says in the log that the deadline kept
+/// the startup waiting at that reading.
+#[cfg(feature = "test-hooks")]
+struct Hooked(crate::hook_clock::HookClock);
+
+/// How long a wait on a [`Hooked`] clock that stands still waits before it
+/// reads the clock again.
+#[cfg(feature = "test-hooks")]
+const LOOK: Duration = Duration::from_millis(20);
+
+#[cfg(feature = "test-hooks")]
+impl Pace for Hooked {
+    fn now(&mut self) -> Duration {
+        self.0.read(crate::clock::monotonic()).time
+    }
+
+    fn wait(
+        &mut self,
+        timeout: Duration,
+        look: &mut dyn FnMut(Duration) -> io::Result<bool>,
+    ) -> io::Result<bool> {
+        let still = self.0.read(crate::clock::monotonic()).still;
+        if still.is_none() || timeout.is_zero() {
+            return look(timeout);
+        }
+        crate::hook_clock::kept("daemon startup", still);
+        look(timeout.min(LOOK))
+    }
 }
 
 /// Test hook: [`spawn`], with its deadline read on `pace`, which also waits
@@ -573,6 +622,38 @@ mod tests {
         );
         assert_eq!(hooked_limit("CARGO_PKG_NAME", limit), limit);
         assert_eq!(hooked_limit("CLIMON2_NO_SUCH_VARIABLE", limit), limit);
+    }
+
+    /// #1797: a startup's pace on a hook clock that stands still reads
+    /// where it stands, and each wait looks again soon, but a last look,
+    /// which waits for nothing, waits for nothing; on one that runs, a wait
+    /// waits all it is given.
+    #[cfg(feature = "test-hooks")]
+    #[test]
+    fn a_hooked_pace_reads_its_clock_and_looks_again_soon_while_it_stands_still() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("clock");
+        std::fs::write(&file, "=4999").unwrap();
+        let mut pace = Hooked(crate::hook_clock::HookClock::of(Some(file.clone())));
+        let first = pace.now();
+        assert_eq!(pace.now(), first, "it stands still");
+        let mut asked = Vec::new();
+        let mut look = |timeout| {
+            asked.push(timeout);
+            Ok(false)
+        };
+        assert!(!pace.wait(Duration::from_secs(5), &mut look).unwrap());
+        assert!(!pace.wait(Duration::from_millis(7), &mut look).unwrap());
+        assert!(!pace.wait(Duration::ZERO, &mut look).unwrap());
+        std::fs::write(&file, "=5000").unwrap();
+        assert_eq!(pace.now(), first + Duration::from_millis(1));
+        let mut running = Hooked(crate::hook_clock::HookClock::of(None));
+        assert!(!running.wait(Duration::from_secs(5), &mut look).unwrap());
+        let millis = Duration::from_millis;
+        assert_eq!(
+            asked,
+            [LOOK, millis(7), Duration::ZERO, Duration::from_secs(5)]
+        );
     }
 
     /// #1226: only a number in the daemon's own environment replaces the

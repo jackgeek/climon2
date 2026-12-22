@@ -13,12 +13,12 @@
 mod support;
 
 use climon2_test_term::{Terminal, give_up};
-use std::{thread, time::Duration};
+use serde_json::json;
 use support::{
     Package,
     pair::{
-        RelayHome, disconnect, fingerprint, host_name, hub_monitor, kept, leave, links_file, lists,
-        pair, pair_piped, rename, says, times,
+        RelayHome, StillLinks, disconnect, fingerprint, host_name, hub_monitor, hub_monitor_in,
+        kept, leave, links_file, lists, pair, pair_piped, rename, says, times,
     },
 };
 
@@ -237,9 +237,10 @@ fn auth_03_busy_cut_hold_accept_and_stop_each_close_with_their_reason() {
 #[test]
 fn auth_05_a_disconnected_relay_stays_disconnected_until_reconnected() {
     let hub = Package::new();
-    let mut relay = RelayHome::start();
+    let links = StillLinks::new(&hub);
+    let mut relay = links.relay();
     pair(&hub, &mut relay);
-    let mut monitor = hub_monitor(&hub);
+    let mut monitor = hub_monitor_in(&hub, json!({}), &links.monitor());
     lists(&mut monitor, &[&[RELAYED]]);
     relay.wait_for(LINKED);
 
@@ -248,8 +249,8 @@ fn auth_05_a_disconnected_relay_stays_disconnected_until_reconnected() {
     relay.wait_for(" Listening");
     says(&hub, "monitor", &why("disconnected"), 1);
     leave(monitor);
-    let mut monitor = hub_monitor(&hub);
-    thread::sleep(Duration::from_secs(2));
+    let mut monitor = hub_monitor_in(&hub, json!({}), &links.monitor());
+    links.record_waits(&hub);
     assert_eq!(times(&relay.package, "relay", "linked to "), 2, "redialled");
     assert!(relay.screen().contains(" Listening"));
 
