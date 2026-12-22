@@ -12,10 +12,11 @@ mod support;
 use climon2_link_peers::{
     EndReason, RelayStream, Session,
     reader::{self, Reading, STARVING},
+    stand_in::LinkClock,
 };
-use climon2_test_term::{HostModel, release_timing};
+use climon2_test_term::{HostModel, give_up, hook_clock::StillClock, release_timing};
 use serde_json::{Value, json};
-use std::{env, time::Duration};
+use std::env;
 use support::{
     hub::{Hub, hub_size, lists, rows},
     pair::{RELAYED, RelayHome, host_name, links_file, logged, outside},
@@ -280,41 +281,144 @@ fn lim_09_a_full_relay_is_awaited_and_admits_once_it_has_room() {
     });
 }
 
+/// The relay's `deadlines.delivery_stall_ms` in the LIM-11 scenarios.
+const STALL_MS: u64 = 2000;
+/// How long, three quarters of [`STALL_MS`], a stream's events wait before
+/// it falls behind.
+const BEHIND_MS: u64 = STALL_MS * 3 / 4;
+
+/// A relay configured for LIM-11, in a test build on a clock that stands
+/// still (its file in `folder`) for its links, its long timers and its
+/// streams' waits, and the clock; against a release archive, whose
+/// binaries read no hook, a relay on real time and no clock.
+fn still_relay(folder: &std::path::Path) -> Option<(RelayHome, Option<StillClock>)> {
+    let config = relay_limits(json!({"deadlines": {"delivery_stall_ms": STALL_MS}}));
+    if archive() {
+        return Some((RelayHome::start_configured(MODEL, &config, &[])?, None));
+    }
+    let clock = StillClock::stopped(folder.join("relay-clock"));
+    let file = clock.file().to_str().unwrap();
+    let relay = RelayHome::start_configured(MODEL, &config, &[("CLIMON2_RELAY_CLOCK", file)])?;
+    Some((relay, Some(clock)))
+}
+
+/// The stand-in's link clock: one that follows the relay's still `clock`,
+/// so that the two move together and neither finds the link silent; on an
+/// archive, one that stands still.
+fn stand_in_clock(clock: Option<&StillClock>) -> LinkClock {
+    clock.map_or_else(LinkClock::default, |clock| {
+        LinkClock::following(clock.file())
+    })
+}
+
+/// The readings, past the relay clock's origin, the relay last said it
+/// kept the stream of `flood` at and that its events have waited since,
+/// in its `log`.
+fn last_kept(log: &str, flood: &str) -> Option<(u64, u64)> {
+    let named = format!(" session={flood} ");
+    let line = log.lines().rfind(|line| {
+        line.contains("test hook: session stream kept at ") && line.contains(&named)
+    })?;
+    let (_, said) = line.split_once("session stream kept at ")?;
+    let (at, said) = said.split_once(" ms, waiting since ")?;
+    let (since, _) = said.split_once(" ms")?;
+    Some((at.parse().unwrap(), since.parse().unwrap()))
+}
+
+/// LIM-11 on the relay's still `clock`: once the events of the stream of
+/// `flood` wait, from some reading on, the clock moves to the millisecond
+/// before they have waited [`BEHIND_MS`], where the relay keeps the
+/// stream, then to that millisecond, where it falls behind. A wait the
+/// relay began afresh is followed to its own end. However slow the
+/// machine, the stream falls behind at that millisecond of waiting, not
+/// before and not later.
+fn falls_behind(relay: &RelayHome, clock: &StillClock, flood: &str) {
+    let fell = format!("session stream fell behind session={flood} ");
+    let mut set = 0;
+    give_up::wait_for("the stream to fall behind", || {
+        let log = logged(&relay.home, "relay-");
+        if log.contains(&fell) {
+            return Some(());
+        }
+        let (at, since) = last_kept(&log, flood)?;
+        let short = since + BEHIND_MS - 1;
+        let next = [short, short + 1][usize::from(at == short)];
+        if next != set {
+            clock.set(next);
+            set = next;
+        }
+        None
+    });
+    let log = logged(&relay.home, "relay-");
+    let (at, since) = last_kept(&log, flood).unwrap();
+    assert_eq!(
+        at,
+        since + BEHIND_MS - 1,
+        "not kept just short of the wait: {log}"
+    );
+    assert_eq!(set, since + BEHIND_MS, "fell behind before the wait: {log}");
+}
+
+/// What a stand-in that reads as `reading` heard on the stream of `flood`,
+/// paired as `hub`, while [`falls_behind`] moves the relay's `clock`, if it
+/// has one. A stand-in that stalls is released once the relay's log says
+/// the stream fell behind.
+fn stand_in(
+    relay: &RelayHome,
+    clock: Option<&StillClock>,
+    (hub, flood): (&Hub, &str),
+    reading: Reading,
+) -> reader::Heard {
+    let general = relay.home.home().join(r"logs\general");
+    let fell = format!("session stream fell behind session={flood} ");
+    let released = move || {
+        let logs = std::fs::read_dir(&general).into_iter().flatten();
+        logs.map(|log| std::fs::read_to_string(log.unwrap().path()).unwrap_or_default())
+            .any(|log| log.contains(&fell))
+    };
+    let reading = (reading, stand_in_clock(clock));
+    std::thread::scope(|scope| {
+        if let Some(clock) = clock {
+            scope.spawn(|| falls_behind(relay, clock, flood));
+        }
+        reader::read(
+            relay.listen(),
+            keys(hub),
+            id(flood),
+            reading,
+            Box::new(released),
+        )
+    })
+}
+
 /// LIM-11 and the relay's sending rule at the Fault layer (LM11): a
 /// stand-in credits the flooding session's stream its whole 1 MiB event
-/// queue and grants back what it reads, as a hub monitor does, but reads
-/// only 64 KiB a second. The stream ends as fallen behind, its Leave
-/// confirmed and a passive retry offered, and the session runs on: what the
-/// spec's no-credit rule promises. On Windows the end is bound by the
-/// credit plus the stall deadline, not by the credit alone (see below).
+/// queue and grants back what it reads, as a hub monitor does, but once
+/// the stream has opened it reads nothing, as over a link too slow to
+/// carry anything, until the relay's log says the stream fell behind. The
+/// stream ends as fallen behind, at the millisecond its events have waited
+/// three quarters of `deadlines.delivery_stall_ms` on the relay's still
+/// clock, its Leave confirmed and a passive retry offered, and the session
+/// runs on: what the spec's no-credit rule promises. Windows' send
+/// autotuning can hold about a mebibyte, so the relay may feel no
+/// backpressure before the credit is spent (#659): what crossed before the
+/// end is bound by the credit, as nothing read is granted back while the
+/// stand-in stalls.
 #[test]
 fn lim_11_a_slow_reading_hub_monitor_hears_a_stream_fell_behind_promptly() {
     outside(|| {
-        let config = relay_limits(json!({"deadlines": {"delivery_stall_ms": 2000}}));
-        let Some(mut relay) = RelayHome::start_configured(MODEL, &config, &[]) else {
+        let folder = tempfile::tempdir().unwrap();
+        let Some((mut relay, clock)) = still_relay(folder.path()) else {
             return;
         };
         let flood = flooding(&relay);
         let hub = paired(&mut relay, json!({}));
-        let (own, relay_key) = keys(&hub);
         let slow = Reading {
             credit: 1_048_576,
             grants: true,
-            rate: Some(65_536),
+            stalls: true,
         };
-        let heard = reader::read(relay.listen(), own, relay_key, id(&flood), slow);
-        // What the stand-in read in each second after the stream opened:
-        // a slow end tells a relay that never felt the link's
-        // backpressure from a session that wrote too little to cause it.
-        let mut read = std::collections::BTreeMap::<u64, usize>::new();
-        for (at, bytes) in &heard.arrived {
-            *read.entry(at.as_secs()).or_default() += bytes;
-        }
-        // Printed on every run, so a slow one that passes says why too.
-        eprintln!(
-            "ended after {:?}; bytes read in each second: {read:?}",
-            heard.after
-        );
+        let heard = stand_in(&relay, clock.as_ref(), (&hub, &flood), slow);
         let Some(RelayStream::Ended(ended)) = heard.said.last() else {
             panic!("{:?}", heard.said);
         };
@@ -325,23 +429,15 @@ fn lim_11_a_slow_reading_hub_monitor_hears_a_stream_fell_behind_promptly() {
             climon2_core::native::RETRY_PASSIVE,
             "{ended:?}"
         );
-        // Windows' send autotuning can hold about a mebibyte, so the relay
-        // may feel no backpressure before the reader's credit is spent:
-        // the end can then come only once the credit has crossed the
-        // slow link and the events have waited out the stall deadline.
-        // The owner accepted that end (#659), so the bound is the credit
-        // plus what the reader takes during the stall deadline, with a
-        // second's slack; a relay that never ended the stream would read
-        // on until the reader's deadline.
-        let stall_seconds = 2;
-        let rate = slow.rate.unwrap() as usize;
-        let bound = slow.credit as usize + rate * (stall_seconds + 1);
-        let total: usize = read.values().sum();
+        let events = heard
+            .said
+            .iter()
+            .filter(|record| matches!(record, RelayStream::Event(_)));
+        let total: usize = events.map(RelayStream::length).sum();
         assert!(
-            total <= bound,
-            "read {total} bytes, past the credit and the stall deadline ({bound}), \
-                 before the end after {:?}; bytes read in each second: {read:?}",
-            heard.after
+            total <= slow.credit as usize,
+            "read {total} bytes, past the credit ({})",
+            slow.credit
         );
         let still = c2(&relay, &["list"]);
         assert!(
@@ -356,24 +452,21 @@ fn lim_11_a_slow_reading_hub_monitor_hears_a_stream_fell_behind_promptly() {
 /// monitor and takes control of a flooding session, reading everything but
 /// granting no credit past the stream's first 16 KiB. Once its events have
 /// waited for credit for three quarters of `deadlines.delivery_stall_ms`,
-/// the relay ends the stream as fallen behind, not before. Its Leave was
-/// confirmed, so the session keeps running.
+/// the relay ends the stream as fallen behind, not before: in a test build
+/// at that millisecond on the relay's still clock ([`falls_behind`]);
+/// against an archive the release-timing suite holds the end to no sooner
+/// than 1.5 s after the stream opened. Its Leave was confirmed, so the
+/// session keeps running.
 #[test]
 fn lim_11_a_stream_without_credit_is_left_and_its_session_runs_on() {
     outside(|| {
-        let config = relay_limits(json!({"deadlines": {"delivery_stall_ms": 2000}}));
-        let Some(mut relay) = RelayHome::start_configured(MODEL, &config, &[]) else {
+        let folder = tempfile::tempdir().unwrap();
+        let Some((mut relay, clock)) = still_relay(folder.path()) else {
             return;
         };
         let flood = flooding(&relay);
         let hub = paired(&mut relay, json!({}));
-        let (own, relay_key) = keys(&hub);
-        let heard = reader::read(relay.listen(), own, relay_key, id(&flood), STARVING);
-        assert!(
-            heard.after >= Duration::from_millis(1500),
-            "{:?}",
-            heard.after
-        );
+        let heard = stand_in(&relay, clock.as_ref(), (&hub, &flood), STARVING);
         let Some(RelayStream::Ended(ended)) = heard.said.last() else {
             panic!("{:?}", heard.said);
         };

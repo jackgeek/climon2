@@ -13,12 +13,11 @@ use climon2_link_peers::{
     proxy::{Chunk, Direction, Proxy},
     stand_in::StandInRelay,
 };
-use climon2_test_term::{HostModel, Terminal};
+use climon2_test_term::{HostModel, Terminal, give_up, release_timing};
 use serde_json::{Value, json};
 use std::{
+    env,
     sync::{Arc, Mutex},
-    thread,
-    time::Duration,
 };
 use support::{
     drawer,
@@ -136,10 +135,27 @@ fn gap(
     hides(monitor, RECONNECTING);
 }
 
-/// Waits two seconds, so whatever the hub monitor would do by itself after
-/// the reconnect has been done.
-fn settle() {
-    thread::sleep(Duration::from_secs(2));
+/// How many times `hub`'s monitor has settled whether to take control of
+/// the session `id` back, as a new client of it opened: its test build logs
+/// each (`hooks::take_back`).
+fn settles(hub: &Hub, id: &str) -> usize {
+    let line = format!("test hook: take-back settled session={id} ");
+    hub.general_logs().matches(&line).count()
+}
+
+/// Waits until `hub`'s monitor has settled whether to take control of the
+/// session `id` back more than `before` times ([`settles`]): it settles
+/// that once, as the session's new client opens after the reconnect, so
+/// the monitor does nothing more by itself after that. A release archive
+/// has no hook: there the release-timing suite holds `mark` for 2 seconds
+/// (`xtask/src/release_timing/bounds.rs`).
+fn settled(hub: &Hub, id: &str, before: usize, mark: &str) {
+    if env::var_os("CLIMON2_E2E_ARCHIVE").is_some() {
+        release_timing::hold(mark);
+        return;
+    }
+    let what = format!("the take-back of {id} settled");
+    give_up::wait_for(&what, || (settles(hub, id) > before).then_some(()));
 }
 
 fn rows() -> [&'static [&'static str]; 3] {
@@ -190,12 +206,13 @@ fn loss_06_only_the_selected_session_nobody_took_is_taken_back() {
         controlled_until(&relay, &alpha, true);
         controlled_until(&relay, &beta, true);
 
+        let before = settles(&hub, &beta);
         gap(&mut relay, &mut monitor, &cutting, 0, |relay| {
             controlled_until(relay, &alpha, false);
             assert!(!controlled(relay, &beta));
         });
         controlled_until(&relay, &alpha, true);
-        settle();
+        settled(&hub, &beta, before, "loss-06 beta settled");
         assert!(!controlled(&relay, &beta), "Beta was not selected");
         assert!(
             !monitor.screen().contains(PLACEHOLDER),
@@ -204,6 +221,7 @@ fn loss_06_only_the_selected_session_nobody_took_is_taken_back() {
         );
 
         let mut local = None;
+        let before = settles(&hub, &alpha);
         gap(&mut relay, &mut monitor, &cutting, 1, |relay| {
             controlled_until(relay, &alpha, false);
             let mut attached = attach(relay, &alpha);
@@ -212,7 +230,7 @@ fn loss_06_only_the_selected_session_nobody_took_is_taken_back() {
         });
         let local = local.unwrap();
         shows(&mut monitor, PLACEHOLDER);
-        settle();
+        settled(&hub, &alpha, before, "loss-06 alpha settled");
         assert!(
             monitor.screen().contains(PLACEHOLDER),
             "{}",
@@ -261,12 +279,13 @@ fn loss_06_a_session_not_controlled_at_the_drop_recovers_passively() {
         shows(&mut local, "SIZE 24 80");
         shows(&mut monitor, PLACEHOLDER);
 
+        let before = settles(&hub, &alpha);
         gap(&mut relay, &mut monitor, &cutting, 0, |relay| {
             detach(relay, &mut local, "Alpha", &alpha);
             controlled_until(relay, &alpha, false);
         });
         shows(&mut monitor, PLACEHOLDER);
-        settle();
+        settled(&hub, &alpha, before, "loss-06 passive settled");
         assert!(
             monitor.screen().contains(PLACEHOLDER),
             "{}",

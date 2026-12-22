@@ -1,66 +1,71 @@
 //! A stand-in hub monitor that links with a relay as a paired hub monitor,
 //! notes what the relay advertises, opens one stream to one session, takes
-//! control of it and reads at a pace the test chooses: with or without
-//! granting credit back, and at most so many bytes a second (#514, #550).
-//! It is built from the link code's own hub end, so it is honest but for
-//! how it reads.
+//! control of it and reads as the test chooses: with or without granting
+//! credit back, and whether it stops reading once the stream has opened,
+//! until the test releases it (#514, #550). It is built from the link
+//! code's own hub end, so it is honest but for how it reads. Its link runs
+//! on a [`LinkClock`], which reads no real time: one that follows the
+//! relay's `CLIMON2_RELAY_CLOCK` file moves with the relay's.
 use climon2_link::{
     Advertisement, Carrier, Hello, HubClose, HubEnd, HubRecord, HubStream, Next, OpenStream,
     PublicKey, RelayRecord, RelayStream, Revisions, Session, StaticKey, Time, client, drive,
 };
 use climon2_platform::link_socket::LinkStream;
 use std::{
+    cell::Cell,
     io,
     net::{SocketAddr, TcpStream},
-    sync::{Arc, OnceLock},
     thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use crate::stand_in::{LinkClock, Seeded};
-use climon2_test_term::give_up;
+use climon2_test_term::{give_up, release_timing};
 
 /// How the stand-in reads the relay: the stream's first credit, whether it
 /// grants back each Event's length as it reads it, as a hub monitor does,
-/// and at most how many bytes a second it reads.
+/// and whether, once the stream has opened, it stops reading until it is
+/// released, as a hub monitor on a link too slow to carry anything would.
 #[derive(Clone, Copy)]
 pub struct Reading {
     pub credit: u32,
     pub grants: bool,
-    pub rate: Option<u32>,
+    pub stalls: bool,
 }
 
 /// Reads everything, granting no credit past the stream's first 16 KiB.
 pub const STARVING: Reading = Reading {
     credit: 16_384,
     grants: false,
-    rate: None,
+    stalls: false,
 };
 
-/// What the stand-in heard: every session the relay advertised, what the
-/// stream said, in order, and how long after it opened its end came.
+/// What the stand-in heard: every session the relay advertised, and what
+/// the stream said, in order.
 pub struct Heard {
     pub advertised: Vec<Session>,
     pub said: Vec<RelayStream>,
-    pub after: Duration,
-    /// When each record the stream said arrived, after it opened, and how
-    /// many bytes it was.
-    pub arrived: Vec<(Duration, usize)>,
 }
 
+/// What releases a stand-in that stalls: true once it may read again.
+pub type Released = Box<dyn FnMut() -> bool + Send>;
+
 /// Links with the relay at `relay` as the hub monitor whose private key for
-/// this pairing is `own` and which pinned the relay's key `relay_key`,
-/// opens a stream to `session` once it is advertised, takes control, and
-/// reads as `reading` says until the stream ends or is refused; give-up
-/// code ends a scenario whose stream never ends. A stand-in that reads at
-/// a rate holds its socket's receive buffer to 64 KiB, as a slow network's
-/// would be.
+/// this pairing is `own` and which pinned the relay's key `relay_key`, on
+/// `clock`, opens a stream to `session` once it is advertised, takes
+/// control, and reads as `reading` says until the stream ends or is
+/// refused; give-up code ends a scenario whose stream never ends. A
+/// stand-in that stalls holds its socket's receive buffer to 64 KiB, as a
+/// slow network's would be, and once the stream has opened reads nothing
+/// until `released` says so. The release-timing suite times, against an
+/// archive, from when the stream opened to its end (`lim-11 opened`,
+/// `lim-11 ended`).
 pub fn read(
     relay: SocketAddr,
-    own: [u8; 32],
-    relay_key: [u8; 32],
+    (own, relay_key): ([u8; 32], [u8; 32]),
     session: [u8; 16],
-    reading: Reading,
+    (reading, clock): (Reading, LinkClock),
+    released: Released,
 ) -> Heard {
     given_up("the stream's end", move || {
         let hello = Hello::new("9.9.9", "stand-in", 1_048_576).unwrap();
@@ -68,17 +73,14 @@ pub fn read(
         let relay_key = PublicKey::from_bytes(relay_key);
         let mut end = HubEnd::dialling(Revisions::published(), own, relay_key, hello);
         let stream = TcpStream::connect(relay).unwrap();
-        if reading.rate.is_some() {
+        if reading.stalls {
             receive_buffer(&stream, 65_536);
         }
-        let pace = Paced::default();
         let mut advertised = Vec::new();
         let mut said = Vec::new();
-        let mut opened: Option<Duration> = None;
-        let mut ended = None;
-        let mut arrived = Vec::new();
+        let opened = Cell::new(false);
+        let mut ended = false;
         let between = |end: &mut HubEnd| {
-            let now = pace.running();
             let records = end.records();
             // What the stand-in sends in reply goes out at once.
             let replied = [Next::Wait, Next::Step][usize::from(!records.is_empty())];
@@ -110,7 +112,8 @@ pub fn read(
                                 })
                                 .unwrap();
                             }
-                            opened = Some(now);
+                            opened.set(true);
+                            release_timing::mark("lim-11 opened");
                         }
                         if let (RelayStream::Event(_), true) = (&record, reading.grants) {
                             // Refused once the stream's end, read in the same
@@ -123,11 +126,10 @@ pub fn read(
                         }
                         let over =
                             matches!(record, RelayStream::Ended(_) | RelayStream::Refused(_));
-                        let since = opened.map_or(Duration::ZERO, |opened| now - opened);
-                        arrived.push((since, record.length()));
                         said.push(record);
                         if over {
-                            ended = Some(now);
+                            ended = true;
+                            release_timing::mark("lim-11 ended");
                             end.close(HubClose::Disconnected).unwrap();
                             return Ok(Next::Step);
                         }
@@ -137,17 +139,12 @@ pub fn read(
             }
             Ok(replied)
         };
-        let paced = reading.rate.map(|rate| (pace.clone(), rate));
-        let mut wire = Dialled::new(stream, paced);
+        let held = reading.stalls.then_some((&opened, released));
+        let mut wire = Dialled::new(stream, clock, held);
         drive(&mut end, &mut wire, &mut Seeded::fresh(), between).unwrap();
-        let ended = ended.expect("the stream ended");
-        let after = ended - opened.expect("the stream opened");
-        Heard {
-            advertised,
-            said,
-            after,
-            arrived,
-        }
+        assert!(opened.get(), "the stream opened");
+        assert!(ended, "the stream ended");
+        Heard { advertised, said }
     })
 }
 
@@ -199,7 +196,7 @@ fn snapshotting(relay: SocketAddr, own: [u8; 32], relay_key: [u8; 32]) -> Vec<Se
         }
         Ok(Next::Wait)
     };
-    let mut wire = Dialled::new(stream, None);
+    let mut wire = Dialled::new(stream, LinkClock::default(), None);
     drive(&mut end, &mut wire, &mut Seeded::fresh(), between).unwrap();
     advertised
 }
@@ -230,38 +227,36 @@ fn take_control() -> HubStream {
 
 /// The stand-in's connection, read through the link socket as a hub
 /// monitor reads its link. Its link runs on a [`LinkClock`], which reads no
-/// real time; given a rate, it reads at most that many bytes a second of
-/// its [`Paced`] clock.
-struct Dialled {
+/// real time. While it is held, it reads nothing: from when the stream
+/// opened until its release says so.
+struct Dialled<'a> {
     stream: LinkStream,
     clock: LinkClock,
-    paced: Option<(Paced, u32)>,
-    read: u64,
+    held: Option<(&'a Cell<bool>, Released)>,
 }
 
-impl Dialled {
-    fn new(stream: TcpStream, paced: Option<(Paced, u32)>) -> Self {
+impl<'a> Dialled<'a> {
+    fn new(stream: TcpStream, clock: LinkClock, held: Option<(&'a Cell<bool>, Released)>) -> Self {
         Self {
             stream: stream.into(),
-            clock: LinkClock::default(),
-            paced,
-            read: 0,
+            clock,
+            held,
         }
     }
 
-    /// How many bytes the rate allows now, at most `most`.
-    fn allowed(&self, most: usize) -> usize {
-        let Some((pace, rate)) = &self.paced else {
-            return most;
-        };
-        let rate = *rate;
-        let since = pace.running();
-        let earned = (since.as_secs_f64() * f64::from(rate)) as u64;
-        usize::try_from(earned.saturating_sub(self.read)).map_or(most, |left| left.min(most))
+    /// Once the stream has opened, waits until the release says so; from
+    /// then on the stand-in reads freely to the end.
+    fn hold(&mut self) {
+        if !self.held.as_ref().is_some_and(|(opened, _)| opened.get()) {
+            return;
+        }
+        if let Some((_, mut released)) = self.held.take() {
+            give_up::wait_for("the stand-in's release", || released().then_some(()));
+        }
     }
 }
 
-impl Carrier for Dialled {
+impl Carrier for Dialled<'_> {
     fn now(&mut self) -> Time {
         self.clock.now()
     }
@@ -271,35 +266,9 @@ impl Carrier for Dialled {
     }
 
     fn receive(&mut self, buffer: &mut [u8], wait: Option<Duration>) -> io::Result<usize> {
+        self.hold();
         let wait = self.clock.look(wait);
-        let allowed = self.allowed(buffer.len());
-        if allowed == 0 {
-            // The rate's pace, in real time.
-            thread::sleep(wait.min(Duration::from_millis(5)));
-            return Err(io::Error::new(io::ErrorKind::TimedOut, "not read yet"));
-        }
-        match self.stream.read(&mut buffer[..allowed], wait) {
-            Ok(read) => {
-                self.read += read as u64;
-                Ok(read)
-            }
-            other => other,
-        }
-    }
-}
-
-/// A reading stand-in's pace and its stream's timing: real time since its
-/// first reading. Its link runs on a [`LinkClock`], which reads none, but
-/// the Windows LIM-11 scenarios that read at a rate, and time the relay's
-/// end of a stream, face a relay on real time; they move to the relay's
-/// hook clock with that scenario (#1798, what remains).
-#[derive(Clone, Default)]
-struct Paced(Arc<OnceLock<Instant>>);
-
-impl Paced {
-    /// How long this clock has run.
-    fn running(&self) -> Duration {
-        self.0.get_or_init(Instant::now).elapsed()
+        self.stream.read(buffer, wait)
     }
 }
 

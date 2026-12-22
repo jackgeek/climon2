@@ -90,10 +90,12 @@ impl LinkClock {
         Time::since_start(system)
     }
 
-    /// Now, as a link's streams pace what they send: the system's clock,
-    /// which no test moves.
+    /// Now, as a link's streams time how long their events wait for credit
+    /// or room: the links' clock, as an instant, so that a test build's
+    /// streams stand still with their links and a packaged scenario moves
+    /// them past `deadlines.delivery_stall_ms` to the millisecond.
     pub(crate) fn instant(&self) -> Instant {
-        Instant::now()
+        clock::epoch() + self.now().elapsed()
     }
 
     /// Rests `period` before a loop looks again at what it waits on: a
@@ -294,6 +296,19 @@ mod tests {
     /// `net.inet.tcp.autorcvbufmax` (4 MiB by default), and once took all
     /// of a 1 MiB send at once (#1091, #1124).
     const PAST_THE_SOCKET: usize = 8 << 20;
+
+    /// The streams' instant is the links' clock: standing still with it,
+    /// and moved on by exactly what moves it, from where it stands past
+    /// this process's first reading.
+    #[test]
+    fn the_streams_instant_is_the_links_clock() {
+        let clock = LinkClock::default();
+        clock.stand_still();
+        let stood = clock.instant();
+        assert_eq!(clock.instant(), stood);
+        clock.move_on(Duration::from_millis(1499));
+        assert_eq!(clock.instant() - stood, Duration::from_millis(1499));
+    }
 
     /// A wire over one end of a loopback connection whose socket keeps
     /// 16 KiB unsent, and the other end, which reads only when told.

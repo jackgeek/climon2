@@ -260,11 +260,17 @@ impl RelayHome {
     /// As [`RelayHome::start`], with `config` as the relay home's
     /// `config.toml`, written before anything runs there.
     pub fn start_configured(config: &str) -> Self {
+        Self::start_configured_with(config, &[])
+    }
+
+    /// As [`RelayHome::start_configured`], with `env` set for the relay,
+    /// such as a test hook it reads.
+    pub fn start_configured_with(config: &str, env: &[(&str, &str)]) -> Self {
         let package = Package::new();
         let home = package.isolation.climon2_home();
         fs::create_dir_all(&home).unwrap();
         fs::write(home.join("config.toml"), config).unwrap();
-        Self::started_in(package, &["relay", "--listen", "127.0.0.1:0"])
+        Self::launched(package, &["relay", "--listen", "127.0.0.1:0"], env)
     }
 
     /// As [`RelayHome::start`], in an installation of its own, which the

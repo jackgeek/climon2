@@ -205,9 +205,20 @@ impl Monitor {
         if let Some(news) = self.registry.client(id, event, now) {
             self.announce(id, news, viewed);
         }
-        if opened && self.reacquire.opened(id) {
+        if opened && self.taken_back(id) {
             self.acquire(id, consumer);
         }
+    }
+
+    /// `id`'s new client is open: whether to take control of it back now,
+    /// settled once (#505). A test build logs what was settled
+    /// (`hooks::take_back`), so that a packaged scenario knows the monitor
+    /// will take nothing more by itself.
+    fn taken_back(&mut self, id: &SessionAt) -> bool {
+        let taken = self.reacquire.opened(id);
+        #[cfg(feature = "test-hooks")]
+        crate::hooks::take_back(&id.id, taken);
+        taken
     }
 
     /// Whether `event` opened `id`'s client: a new connection selects
