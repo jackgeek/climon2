@@ -9,9 +9,8 @@ use super::{
     ESCAPE, LINKED, RELAYED, Silent, Still, c2, dialog_says, left, linked_with, start_in, why,
 };
 use crate::support::{
-    TIMEOUT,
     library::archive,
-    pair::{RelayHome, framed_monitor_in, leave, links_file, says},
+    pair::{framed_monitor_in, leave, links_file, says},
 };
 use climon2_test_term::Terminal;
 use serde_json::json;
@@ -31,13 +30,13 @@ fn reconnects(hub: &crate::support::Package) -> u64 {
 fn press_reconnect(monitor: &mut Terminal) {
     monitor.send("\x1b\x1b[I\x1dl").unwrap();
     let offered = |screen: &str| screen.contains("╭─ links ") && screen.contains(DOWN);
-    if monitor.wait_for_screen(TIMEOUT, offered).is_err() {
+    if monitor.wait_for_screen(offered).is_err() {
         panic!("Reconnect never offered:\n{}", monitor.screen());
     }
     monitor.send("r").unwrap();
     monitor.send(ESCAPE).unwrap();
     let closed = |screen: &str| !screen.contains("╭─ links ");
-    if monitor.wait_for_screen(TIMEOUT, closed).is_err() {
+    if monitor.wait_for_screen(closed).is_err() {
         panic!("the dialog stayed:\n{}", monitor.screen());
     }
 }
@@ -50,7 +49,7 @@ fn press_reconnect(monitor: &mut Terminal) {
 #[test]
 fn sto_05_a_reconnect_has_every_waiting_monitor_dial_at_once() {
     let still = Still::new();
-    let mut relay = RelayHome::start();
+    let mut relay = still.relay();
     let hub = linked_with(&mut relay);
     let listed: [&[&str]; 1] = [&["yak", RELAYED]];
     let (mut first, _) = start_in(&hub, &listed, &still.hook());
@@ -97,7 +96,7 @@ fn sto_05_a_reconnect_has_every_waiting_monitor_dial_at_once() {
 #[test]
 fn sto_05_an_address_edit_abandons_a_dial_under_way_but_no_link() {
     let still = Still::new();
-    let mut relay = RelayHome::start();
+    let mut relay = still.relay();
     let hub = linked_with(&mut relay);
     let silent = Silent::listening();
     let silent_address = silent.address();
@@ -122,7 +121,7 @@ fn sto_05_an_address_edit_abandons_a_dial_under_way_but_no_link() {
     );
     monitor.send("\x1b\x1b[I\x1dl").unwrap();
     let followed = |screen: &str| screen.contains("Linked") && screen.contains(&silent_address);
-    if monitor.wait_for_screen(TIMEOUT, followed).is_err() {
+    if monitor.wait_for_screen(followed).is_err() {
         panic!("the edit was never followed:\n{}", monitor.screen());
     }
     monitor.send(ESCAPE).unwrap();

@@ -111,7 +111,14 @@ The frames in between, their timings and skipped frames are proven by the
 monitor's pure tests with an injected clock, as a supplement. The packaged
 monitor has no test clock, so no Monitor-layer test waits for a frame.
 
-Focused deterministic and packaged-monitor scenarios run for relevant changes.
+Focused deterministic and packaged-monitor scenarios run for relevant changes,
+on x86-64 GNU/Linux. Every scenario in this matrix is neutral: no climon2
+source decides its outcome differently on macOS, so its Linux run proves it,
+and a pull request runs none of them on macOS. macOS runs its smoke test and
+its one **platform scenario**, a whole-product scenario only macOS has:
+Apple's vim and `less` in a session (`climon2-e2e/tests/scenarios_macos.rs`).
+A push to `main` still runs every scenario on macOS
+([What CI runs](../../development.md#what-ci-runs)).
 Before release, require the complete supported-architecture conformance matrix,
 native-fault evidence and operational measurements for the exact candidate
 artifacts. Dedicated heavy jobs are allowed; an older build or informal demo
@@ -126,7 +133,13 @@ Windows (agreed, partly implemented,
 client library are full peers in the first Windows release, so x86-64 Windows
 MSVC on `windows-2025` becomes a fourth qualified platform. Every monitor,
 client-library and detached `exec` scenario runs in the Windows Test job, and
-the programs inside its sessions run under `pwsh`. Terminal-facing monitor
+the programs inside its sessions run under `pwsh`. Since the Windows switch
+([#1663](https://github.com/jackgeek/climon2/issues/1663)) that job runs on a
+push to `main`, a tag and a release, and in release qualification; a pull
+request runs Windows's smoke test and, when its change affects Windows,
+Windows's platform scenarios instead, the whole-product scenarios only Windows
+has (`climon2-cli/tests/scenarios_windows.rs` and
+`scenarios_windows_relays.rs`). Terminal-facing monitor
 scenarios (rendering, input routing, resize, the selector, toasts, the bell
 and attention reports) run under both
 [Windows host models](../../windows/qualification.md#host-models);

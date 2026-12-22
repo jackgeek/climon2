@@ -83,6 +83,11 @@ impl Shipped {
     }
 }
 
+/// The archive's one folder, which names `version`'s zip.
+fn folder(version: &str) -> String {
+    format!("climon2-{version}-{SUFFIX}")
+}
+
 /// Every file of `version`'s archive.
 fn shipped(version: &str) -> Vec<Shipped> {
     let program = |path: String, source| Shipped::new(path, source, Some(Kind::Executable));
@@ -138,7 +143,6 @@ struct BuiltPayload {
     scratch: tempfile::TempDir,
     /// The archive's folder name, inside `scratch`.
     name: String,
-    files: Vec<Shipped>,
 }
 
 fn build_payload(root: &Path) -> io::Result<BuiltPayload> {
@@ -157,15 +161,10 @@ fn build_payload(root: &Path) -> io::Result<BuiltPayload> {
     let scratch = tempfile::Builder::new()
         .prefix("dist-")
         .tempdir_in(root.join("target"))?;
-    let name = format!("climon2-{version}-{SUFFIX}");
-    let files = shipped(version);
-    lay_out(&sources, &scratch.path().join(&name), &files)?;
+    let name = folder(version);
+    lay_out(&sources, &scratch.path().join(&name), &shipped(version))?;
     verify_library(&scratch.path().join(&name), version)?;
-    Ok(BuiltPayload {
-        scratch,
-        name,
-        files,
-    })
+    Ok(BuiltPayload { scratch, name })
 }
 
 /// `cargo xtask install`: runs the checked payload's `install.exe` with
@@ -183,12 +182,8 @@ pub fn install(root: &Path, args: &[OsString]) -> io::Result<()> {
 
 pub fn run(root: &Path) -> io::Result<()> {
     let version = env!("CARGO_PKG_VERSION");
-    let BuiltPayload {
-        scratch,
-        name,
-        files,
-    } = build_payload(root)?;
-    let archive = zip(scratch.path(), &name, &files)?;
+    let BuiltPayload { scratch, name } = build_payload(root)?;
+    let archive = zip(scratch.path(), version)?;
     let archive_name = format!("{name}.zip");
     let script = stamped_script(&fs::read_to_string(root.join(SCRIPT))?, version)?;
     fs::write(scratch.path().join(SCRIPT), &script)?;
@@ -258,28 +253,55 @@ fn is_c_runtime(dll: &str) -> bool {
     dll.ends_with(".dll") && (dll.starts_with("vcruntime140") || dll.starts_with("msvcp140"))
 }
 
-/// The client library in `payload` exports only the frozen bootstrap. It is
-/// not loaded here: Windows would keep a loaded library's file locked, and the
+/// The client library in `payload` may ship (`shippable_library`). It is not
+/// loaded here: Windows would keep a loaded library's file locked, and the
 /// Test job's library tests load the same build.
 fn verify_library(payload: &Path, version: &str) -> io::Result<()> {
     let home = ExecutableHome::new(&payload.canonicalize()?).map_err(io::Error::other)?;
     let version: VersionName = version.parse().map_err(io::Error::other)?;
     let library = home.client_library(&version);
-    let image = pe::parse(&fs::read(&library)?).map_err(io::Error::other)?;
+    pe::parse(&fs::read(&library)?)
+        .and_then(|image| shippable_library(&image, &system_folder()))
+        .map_err(|reason| io::Error::other(format!("{}: {reason}", library.display())))
+}
+
+/// Why `image` may not ship as the client library, if it may not. Beyond
+/// what every shipped library needs, it links the C runtime statically, so
+/// it imports neither the Visual C++ runtime nor the Universal C runtime and
+/// each loaded release keeps its own C runtime state; it imports only DLLs
+/// Windows ships, an API set or a file in `system`, so it loads on a clean
+/// Windows 11; and it exports only the frozen bootstrap.
+fn shippable_library(image: &pe::Image, system: &Path) -> Result<(), String> {
+    for import in &image.imports {
+        let name = import.to_ascii_lowercase();
+        if is_c_runtime(import)
+            || name.starts_with("ucrtbase")
+            || name.starts_with("api-ms-win-crt-")
+        {
+            return Err(format!(
+                "imports {import}; the client library must link the C runtime statically"
+            ));
+        }
+    }
+    shippable(image, Kind::Library)?;
     let bootstrap = native::BOOTSTRAP.to_string_lossy();
     if image.exports != [&*bootstrap] {
-        return Err(io::Error::other(format!(
-            "{} must export only {bootstrap}: {:?}",
-            library.display(),
-            image.exports
-        )));
+        return Err(format!("must export only {bootstrap}: {:?}", image.exports));
+    }
+    for import in &image.imports {
+        if !(import.to_ascii_lowercase().starts_with("api-ms-win-")
+            || system.join(import).is_file())
+        {
+            return Err(format!("imports {import}, which is not a system DLL"));
+        }
     }
     Ok(())
 }
 
-/// Zips the folder `name` in `scratch` into `<name>.zip` beside it, and fails
-/// unless the zip holds exactly `files`.
-fn zip(scratch: &Path, name: &str, files: &[Shipped]) -> io::Result<PathBuf> {
+/// Zips `version`'s archive folder in `scratch` into `<folder>.zip` beside
+/// it, and fails unless the zip holds exactly the shipped files.
+fn zip(scratch: &Path, version: &str) -> io::Result<PathBuf> {
+    let name = folder(version);
     let archive = scratch.join(format!("{name}.zip"));
     quality::run(
         Command::new(system_tool("tar.exe"))
@@ -287,7 +309,7 @@ fn zip(scratch: &Path, name: &str, files: &[Shipped]) -> io::Result<PathBuf> {
             .arg(&archive)
             .arg("-C")
             .arg(scratch)
-            .arg(name),
+            .arg(&name),
     )?;
     let listing = quality::output(
         Command::new(system_tool("tar.exe"))
@@ -299,19 +321,27 @@ fn zip(scratch: &Path, name: &str, files: &[Shipped]) -> io::Result<PathBuf> {
         .filter(|entry| !entry.ends_with('/'))
         .map(str::to_owned)
         .collect();
-    let expected: BTreeSet<_> = files
+    check_listing(&listed, version)
+        .map_err(|reason| io::Error::other(format!("{} {reason}", archive.display())))?;
+    Ok(archive)
+}
+
+/// Why `listed`, the files a zip holds, are not exactly `version`'s shipped
+/// files in its named folder, if they are not.
+fn check_listing(listed: &BTreeSet<String>, version: &str) -> Result<(), String> {
+    let name = folder(version);
+    let expected: BTreeSet<_> = shipped(version)
         .iter()
         .map(|file| format!("{name}/{}", file.path))
         .collect();
-    if listed != expected {
-        return Err(io::Error::other(format!(
-            "{} holds {:?} it should not and lacks {:?}",
-            archive.display(),
+    if *listed != expected {
+        return Err(format!(
+            "holds {:?} it should not and lacks {:?}",
             listed.difference(&expected).collect::<Vec<_>>(),
-            expected.difference(&listed).collect::<Vec<_>>()
-        )));
+            expected.difference(listed).collect::<Vec<_>>()
+        ));
     }
-    Ok(archive)
+    Ok(())
 }
 
 /// `name`'s line in `SHA256SUMS`, as `sha256sum` prints it.
@@ -342,10 +372,15 @@ fn stamped_script(template: &str, version: &str) -> io::Result<String> {
     Ok(output)
 }
 
+/// The folder of the DLLs and tools Windows ships, `System32`.
+fn system_folder() -> PathBuf {
+    let root = env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+    Path::new(&root).join("System32")
+}
+
 /// A tool Windows ships in System32, by absolute path.
 fn system_tool(name: &str) -> PathBuf {
-    let root = env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
-    Path::new(&root).join("System32").join(name)
+    system_folder().join(name)
 }
 
 #[cfg(test)]
@@ -434,11 +469,11 @@ mod tests {
         let name = "climon2-1.2.3-windows-x86_64-msvc";
         let files = shipped("1.2.3");
         let payload = payload(scratch.path(), &files);
-        let archive = zip(scratch.path(), name, &files).unwrap();
+        let archive = zip(scratch.path(), "1.2.3").unwrap();
         assert_eq!(archive, scratch.path().join(format!("{name}.zip")));
 
         fs::write(payload.join("1.2.3/climon2_client.pdb"), b"symbols").unwrap();
-        let error = zip(scratch.path(), name, &files).unwrap_err().to_string();
+        let error = zip(scratch.path(), "1.2.3").unwrap_err().to_string();
         assert!(
             error.ends_with(&format!(
                 "holds [\"{name}/1.2.3/climon2_client.pdb\"] it should not and lacks []"
@@ -448,7 +483,7 @@ mod tests {
 
         fs::remove_file(payload.join("1.2.3/climon2_client.pdb")).unwrap();
         fs::remove_file(payload.join("1.2.3/OpenConsole.exe")).unwrap();
-        let error = zip(scratch.path(), name, &files).unwrap_err().to_string();
+        let error = zip(scratch.path(), "1.2.3").unwrap_err().to_string();
         assert!(
             error.ends_with(&format!(
                 "holds [] it should not and lacks [\"{name}/1.2.3/OpenConsole.exe\"]"
@@ -489,13 +524,20 @@ mod tests {
         assert!(to.len() <= from.len());
         let mut needle = from.as_bytes().to_vec();
         needle.push(0);
-        let at = program
+        // Every copy: the name may also stand outside the import table,
+        // before it, where the program's own strings are.
+        let places: Vec<usize> = program
             .windows(needle.len())
-            .position(|window| window == needle)
-            .unwrap_or_else(|| panic!("{from} is not in the program"));
+            .enumerate()
+            .filter(|(_, window)| *window == needle)
+            .map(|(at, _)| at)
+            .collect();
+        assert!(!places.is_empty(), "{from} is not in the program");
         let mut renamed = program.to_vec();
-        renamed[at..at + from.len()].fill(0);
-        renamed[at..at + to.len()].copy_from_slice(to.as_bytes());
+        for at in places {
+            renamed[at..at + from.len()].fill(0);
+            renamed[at..at + to.len()].copy_from_slice(to.as_bytes());
+        }
         renamed
     }
 
@@ -538,6 +580,128 @@ mod tests {
         assert!(
             error.ends_with("conpty.dll: is Library, not Executable"),
             "{error}"
+        );
+    }
+
+    /// The archive's listing of `files` under the folder `root`.
+    fn listed(root: &str, files: &[Shipped]) -> BTreeSet<String> {
+        files
+            .iter()
+            .map(|file| format!("{root}/{}", file.path))
+            .collect()
+    }
+
+    /// #1629: the zip's folder is named for this release and x86-64 MSVC.
+    #[test]
+    fn a_zip_of_another_name_is_refused() {
+        let files = shipped("1.2.3");
+        assert_eq!(folder("1.2.3"), "climon2-1.2.3-windows-x86_64-msvc");
+        check_listing(
+            &listed("climon2-1.2.3-windows-x86_64-msvc", &files),
+            "1.2.3",
+        )
+        .unwrap();
+        let error = check_listing(
+            &listed("climon2-1.2.3-windows-aarch64-msvc", &files),
+            "1.2.3",
+        )
+        .unwrap_err();
+        assert!(
+            error
+                .starts_with("holds [\"climon2-1.2.3-windows-aarch64-msvc/1.2.3/OpenConsole.exe\""),
+            "{error}"
+        );
+    }
+
+    /// A client library as the build makes it: x86-64, exporting only the
+    /// bootstrap, importing system DLLs and no C runtime.
+    fn client_library() -> pe::Image {
+        pe::Image {
+            machine: pe::AMD64,
+            kind: Kind::Library,
+            imports: vec![
+                "KERNEL32.dll".to_owned(),
+                "api-ms-win-core-synch-l1-2-0.dll".to_owned(),
+            ],
+            exports: vec![native::BOOTSTRAP.to_string_lossy().into_owned()],
+        }
+    }
+
+    /// A stand-in System32 holding only `KERNEL32.dll`.
+    fn system() -> tempfile::TempDir {
+        let system = tempfile::tempdir().unwrap();
+        fs::write(system.path().join("KERNEL32.dll"), b"").unwrap();
+        system
+    }
+
+    #[test]
+    fn the_client_library_may_ship_exporting_the_bootstrap_and_importing_system_dlls() {
+        shippable_library(&client_library(), system().path()).unwrap();
+    }
+
+    #[test]
+    fn a_client_library_with_another_export_is_refused() {
+        let system = system();
+        for exports in [
+            vec![],
+            vec![
+                "climon2_client_get_interface".to_owned(),
+                "extra".to_owned(),
+            ],
+            vec!["climon2_client_get_interfaces".to_owned()],
+        ] {
+            let image = pe::Image {
+                exports: exports.clone(),
+                ..client_library()
+            };
+            assert_eq!(
+                shippable_library(&image, system.path()).unwrap_err(),
+                format!("must export only climon2_client_get_interface: {exports:?}")
+            );
+        }
+    }
+
+    /// The library links the C runtime statically: it imports neither the
+    /// Visual C++ runtime nor the Universal C runtime, so each loaded
+    /// release keeps its own C runtime state.
+    #[test]
+    fn a_client_library_importing_a_c_runtime_is_refused() {
+        let system = system();
+        for runtime in [
+            "VCRUNTIME140.dll",
+            "msvcp140.dll",
+            "ucrtbase.dll",
+            "api-ms-win-crt-heap-l1-1-0.dll",
+        ] {
+            fs::write(system.path().join(runtime), b"").unwrap();
+            let mut image = client_library();
+            image.imports.push(runtime.to_owned());
+            assert_eq!(
+                shippable_library(&image, system.path()).unwrap_err(),
+                format!("imports {runtime}; the client library must link the C runtime statically")
+            );
+        }
+    }
+
+    #[test]
+    fn a_client_library_importing_a_dll_windows_does_not_ship_is_refused() {
+        let mut image = client_library();
+        image.imports.push("climon2_helper.dll".to_owned());
+        assert_eq!(
+            shippable_library(&image, system().path()).unwrap_err(),
+            "imports climon2_helper.dll, which is not a system DLL"
+        );
+    }
+
+    #[test]
+    fn a_client_library_of_another_machine_is_refused() {
+        let image = pe::Image {
+            machine: 0x014c,
+            ..client_library()
+        };
+        assert_eq!(
+            shippable_library(&image, system().path()).unwrap_err(),
+            "machine 0x014c is not x86-64 (0x8664)"
         );
     }
 

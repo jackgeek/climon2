@@ -21,18 +21,22 @@ startup preserves 126/127.
 
 On Windows the CLI answers help, version and usage errors (#315) and runs
 `list` (#316), `exec` (#317, #321), `attach` (#321), `kill` (#318, #321) and
-`monitor` (#327) through the same general-log dispatch as Unix. Windows cannot
-replace a process, so where Unix execs the client or the monitor
-(`src/unix.rs`; `src/monitor.rs` is shared and hands off through
-`exec_client`) the Windows CLI starts it and waits, by the launcher's rules,
-through `climon2-platform`'s `handoff` seam: Ctrl+C and Ctrl+Break are the
+`monitor` (#327) through the same general-log dispatch as Unix. The CLI
+keeps no platform file (#1655): every difference between the systems is a
+seam of `climon2-platform`, and `logged_run` in `src/lib.rs` is written once.
+Each hand-off to the client, the monitor or the relay is `handoff::replace`.
+Windows cannot replace a process, so where Unix execs the client or the
+monitor the Windows CLI starts it and waits, by the launcher's rules,
+through that seam: Ctrl+C and Ctrl+Break are the
 client's, a close waits three seconds for the client and then exits 129, and
 the CLI exits with the client's raw status. `kill` keeps the same console
-rules while it waits. Before `exec` touches the home it resolves the command
-as the daemon will (`climon2-platform`'s `command` seam, #322); a `.bat` or
+rules while it waits (`handoff::wait_through_console_events`, which does
+nothing on Unix). Before `exec` touches the home it resolves the command
+as the daemon will (`command::representable`, #322, which every Unix
+command passes); a `.bat` or
 `.cmd` command with an argument `cmd.exe` cannot pass unchanged (CR, LF or
 NUL) is a usage error, 2, and nothing starts. An ordinary `exec` that cannot start its client ends
-the daemon it started (`daemon::stop`), as Unix stops it with signals.
+the daemon it started (`daemon::stop`), as on Unix, where it signals the daemon's group.
 `src/client.rs` holds what `attach` and `kill` share: selecting one live
 session and the session version's client command.
 Every command that uses a climon2 home checks its owner first, in `logged`,
@@ -97,8 +101,8 @@ binary and library (`cargo test -p climon2-client --test library_windows`).
 `tests/attach_deadline_windows.rs` (#323), with the same version folder,
 proves that an ordinary session nobody attaches to within five seconds ends,
 while the `CLIMON2_CLI_HOLD` test hook holds `exec` before its client. It
-removes the harness's `CLIMON2_DAEMON_ATTACH_MS`, which gives every other
-test's session five minutes (#1247). It is
+removes the harness's `CLIMON2_DAEMON_ATTACH_CLOCK`, which stands that wait
+still for every other test's session (#1247). It is
 a test binary of its own so that it never runs beside `exec_windows.rs`'s
 kill tests.
 `tests/monitor_windows.rs` drives the monitor on Windows (#327): without
@@ -160,6 +164,20 @@ PowerShell 5.1 and from `cmd.exe`, a session of the same shell starts, runs a
 command, passes a child's status, is interrupted by Ctrl+C, detaches,
 reattaches restored, and gives the outer shell 7 on `exit 7` and
 `0xC000013A` when killed. It too stays out of each mutant's run.
+`tests/smoke_windows.rs` and `tests/scenarios_windows.rs` with
+`tests/scenarios_windows_relays.rs` (#1661) are the two tiers a pull
+request runs on Windows (ADR 0026, #1588, #1663): the smoke test, the same
+scenario as `packaged_windows.rs`'s, in the Smoke job of every pull request,
+and the nine Windows platform scenarios, each cut down to its chain and named
+by its scenario ID, in the Scenarios job of a pull request whose change
+affects Windows. Both run against the zip `CLIMON2_E2E_ARCHIVE` names. The
+files they were cut from, and the CLI's other Windows tests, run in the full
+Windows Test job on a push to `main`, a tag and a release (owner decision on
+#1663, 2026-12-21). Those that check more in a test build than against the zip
+run again beside it on programs built with their test hooks, in the Windows
+Test hooks job (#1827). The smoke test also judges a mutant of the launcher's or
+the installer's listed Windows file; the platform scenarios stay out of each
+mutant's run.
 
 The `test-hooks` feature adds `CLIMON2_CLI_HOLD` (the client hand-off waits
 for a file) and `CLIMON2_CLI_CWD` (it stands in for the working directory the
@@ -292,10 +310,11 @@ see when its client has started, so the backstop is the client's twenty-second
 start-up bound (launch, library load and instance creation, which a virus scan
 of a cold first launch slows) plus `kill_ms` (#470). Both failures read the
 same but for the log they name: the client's names its session's log folder,
-the CLI's the general log. With `test-hooks` only, `CLIMON2_CLI_KILL_MS=N` in
-kill's environment gives N milliseconds for the thirty seconds, and
-`CLIMON2_CLIENT_KILL_MS=N` for the client's ten
-(`climon2_platform::daemon::{cli_kill,client_kill}`, #1260). Ordinary attach goes through the same
+the CLI's the general log. With `test-hooks` only, the thirty seconds run on
+the CLI's hook clock (`CLIMON2_CLI_CLOCK`, `src/deadlines.rs`), and the client
+kill starts runs on that clock too unless kill's environment names the client
+one of its own (`CLIMON2_CLIENT_CLOCK`), so a test that stands the CLI's clock
+still holds both deadlines (#1260). Ordinary attach goes through the same
 library (#101). The exec tests' private installation therefore carries the
 library beside the client, and a test that wraps the real client keeps it as
 `climon2-client` in a folder of its release, beside that library.
@@ -312,12 +331,12 @@ resizes it (#437).
 `tests/exec.rs` drives copied real sibling binaries in a version install layout.
 Its session daemons' turn clock stands still (`CLIMON2_DAEMON_CLOCK`, a test
 hook), so a client that a loaded machine starts late still finds its session
-(#1189). Its daemons also have the tests' give-up limit to become ready
-(`CLIMON2_DAEMON_STARTUP_MS`, a test hook, #1226); only
-`never_ready_daemon_is_killed_at_its_real_five_second_deadline` keeps the
-product's five seconds. Its kills have that limit too, both in the CLI and in
-the client (`CLIMON2_CLI_KILL_MS` and `CLIMON2_CLIENT_KILL_MS`, #1260); the
-two tests of those limits each keep the product's for the one they test:
+(#1189). The clocks its daemons' start-up and the CLI's own deadlines run on
+stand still too (`CLIMON2_DAEMON_STARTUP_CLOCK` and `CLIMON2_CLI_CLOCK`, test
+hooks, #1226); `never_ready_daemon_is_killed_at_its_five_second_deadline`
+moves a CLI clock of its own past the product's five seconds. Its kills run on
+the CLI's clock, the client's too (#1260); the tests of those limits move a
+clock of their own past the product's:
 
 - `exec_rejects_non_tty_before_creating_a_session`,
   `exec_requires_both_stdin_and_stdout_ttys_but_not_stderr`
@@ -438,7 +457,7 @@ the zero-size case's fixture prints the size and exits, so that test types nothi
 | DSC-06 (CLI part): the general log keeps each probe diagnostic, once per session, with its level, target and errno | `tests/list.rs`: `every_probe_diagnostic_is_logged_once_with_its_errno` |
 | WIN-01 Contract (docs/for-humans/windows/qualification.md): closing the host ends an attached ordinary session's client with 129 and the session with it, leaves a kept session running, and a detached session survives and reattaches, under both host models | `tests/packaged_windows.rs`: `closing_the_host_ends_the_client_with_129_and_the_ordinary_session_with_it`, `closing_the_host_of_a_kept_sessions_client_leaves_the_session_running`, `a_detached_session_survives_its_host_closing_and_reattaches`; `tests/host_models_windows.rs`: `closing_a_vs_code_host_hangs_up_its_ordinary_session`, `a_kept_session_outlives_a_closed_vs_code_host_and_reattaches_restored` |
 | WIN-02 Contract: `c2 kill` ends every attached client of a `pwsh`, `powershell` or `cmd.exe` session with the shell's measured close status, and the client of a vim or Microsoft Edit session with the app's (vim `0x1`, Edit `0xC000013A`) | `tests/packaged_windows.rs`: `kill_ends_every_attached_client_with_the_shells_close_status`; `tests/fullscreen_windows.rs`: `kill_ends_an_apps_attached_client_with_the_apps_close_status` |
-| WIN-03 Contract: a job that allows breakaway leaves the session alive after the host; a job that refuses it, or `Start-Process -Wait` from either PowerShell, exits 125 | `tests/packaged_windows.rs`: `from_a_job_that_allows_breakaway_exec_starts_a_session_that_survives_the_host`, `from_a_job_that_refuses_breakaway_exec_exits_125`, `through_start_process_wait_from_each_powershell_exec_exits_125` |
+| WIN-03 Contract: a job that allows breakaway leaves the session alive after the host; a job that refuses it, or `pwsh`'s `Start-Process -Wait`, exits 125; under Windows PowerShell 5.1's `Start-Process -Wait` no daemon stays in the job | `tests/packaged_windows.rs`: `from_a_job_that_allows_breakaway_exec_starts_a_session_that_survives_the_host`, `from_a_job_that_refuses_breakaway_exec_exits_125`, `through_start_process_wait_from_pwsh_exec_exits_125`, `through_start_process_wait_from_windows_powershell_no_daemon_stays_in_the_job` |
 | WIN-04 Contract: the key table reaches the session as the expected bytes under each host model | `tests/host_models_windows.rs`: `the_key_table_arrives_in_the_session_as_the_expected_bytes_under_windows_terminal`, `the_key_table_arrives_in_the_session_as_the_expected_bytes_under_vs_code` |
 | WIN-05 Contract: `exec` and `attach` refuse a redirected stdin or stdout | `tests/host_models_windows.rs`: `exec_and_attach_refuse_a_redirected_stdin_or_stdout` |
 | WIN-06 Contract: with a bundled ConPTY file missing, `exec` exits 125 | `tests/exec_windows.rs`: `exec_exits_125_when_a_bundled_conpty_file_is_missing` |
@@ -447,6 +466,9 @@ the zero-size case's fixture prints the size and exits, so that test types nothi
 | WIN-09 Contract: Ctrl+Break under the Windows Terminal model ends a program using the default handler and the shell survives (#326) | `tests/packaged_windows.rs`: `ctrl_break_reaches_the_program_in_the_session_and_the_shell_survives` |
 | WIN-10 Contract: `0xC000013A`, `259` and `0xFFFFFFFF` pass unchanged through the client, the CLI and the launcher | `tests/packaged_windows.rs`: `full_width_statuses_pass_through_the_client_the_cli_and_the_launcher` |
 | WIN-11 Contract: `exec` from a working directory over 260 characters exits 126 | `tests/exec_windows.rs`: `exec_from_a_working_directory_over_260_characters_exits_126` |
+| WIN-12 Contract: vim and Edit in a session edit, detach, reattach restored, follow a resize, save and quit | `tests/scenarios_windows.rs`: `win_12_vim_in_a_session_edits_detaches_reattaches_resizes_and_quits`, `win_12_edit_in_a_session_edits_detaches_reattaches_resizes_and_quits` |
+| WIN-13 Contract: the whole-run privacy sweep finds no secret in a log and every file and folder private | `tests/scenarios_windows.rs`: `win_13_no_secret_reaches_a_log_and_every_file_and_folder_the_run_made_is_private` |
+| WIN-14 Contract: a hub monitor shows and drives a real relayed session through its pseudoconsole, walking STR-01's chain | `tests/scenarios_windows_relays.rs`: `win_14_a_hub_monitor_shows_and_drives_a_real_session_through_its_pseudoconsole` |
 
 ## Monitor link scenarios on Windows (#550, #551, #552)
 

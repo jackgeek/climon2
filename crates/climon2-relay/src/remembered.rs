@@ -66,8 +66,6 @@ mod tests {
     use super::*;
     use crate::start::Startup;
     use climon2_core::relay::{self, RelayArgs};
-    #[cfg(unix)]
-    use std::os::unix::fs::PermissionsExt;
     use std::{
         net::{Ipv4Addr, Ipv6Addr, TcpListener, TcpStream},
         path::PathBuf,
@@ -170,13 +168,13 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
+    /// Owner-only is a file mode on macOS and Linux and the private
+    /// descriptor on Windows.
     #[test]
     fn the_remembered_address_is_an_owner_only_file() {
         let home = tempfile::tempdir().unwrap();
         drop(started(home.path(), &[ANY_PORT]).unwrap());
-        let mode = fs::metadata(file(&home)).unwrap().permissions().mode();
-        assert_eq!(mode & 0o7777, 0o600);
+        crate::key_files::assert_owner_only_file(&file(&home));
     }
 
     /// Whether this host has an IPv6 loopback to listen on.

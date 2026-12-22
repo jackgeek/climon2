@@ -28,10 +28,10 @@ use std::{
         atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver},
     },
-    time::Duration,
 };
 
-const WAIT: Duration = Duration::from_secs(20);
+#[path = "support/give_up.rs"]
+mod give_up;
 const GENERATION: u64 = 7;
 
 /// How one fake instance behaves.
@@ -494,7 +494,7 @@ impl Running {
     }
 
     fn signal(&self) -> Signal<Read> {
-        self.signals.recv_timeout(WAIT).expect("an owner signal")
+        give_up::received("an owner signal", &self.signals)
     }
 
     fn published(&self) -> (Local<Read>, Option<String>) {
@@ -671,13 +671,9 @@ fn a_monitoring_instance_runs_from_create_to_destroy_in_order() {
             },
         }
     );
-    // The owner waits for the release: nothing is destroyed before it.
-    assert!(
-        running
-            .signals
-            .recv_timeout(Duration::from_millis(100))
-            .is_err()
-    );
+    // The owner waits for the release: nothing is destroyed before it, and
+    // the calls below show destroy only after the handles' release.
+    assert!(running.signals.try_recv().is_err());
     assert!(!fake.calls().contains(&"destroy".to_owned()));
     assert_eq!(local.release(&running.id), Ok(()));
     running.owner.release();
@@ -851,7 +847,7 @@ fn an_instance_is_never_destroyed_unreleased_and_a_failed_destroy_is_reported() 
         home: _home,
     } = running;
     drop(owner);
-    let Ok(Signal::Done(destroyed)) = signals.recv_timeout(WAIT) else {
+    let Signal::Done(destroyed) = give_up::received("the owner's end", &signals) else {
         panic!("the owner's end");
     };
     assert_eq!(destroyed, Err("its handles may still be in use".to_owned()));
@@ -897,21 +893,27 @@ fn joining_an_owner_waits_for_its_thread_to_end() {
     let ended = Arc::new(AtomicBool::new(false));
     let guard = Ended(Arc::clone(&ended));
     let (tell, signals) = mpsc::channel();
+    // The thread lingers after its last signal until the test lets it end.
+    let (finish, lingering) = mpsc::channel::<()>();
     let tell = move |signal: Signal<Read>| {
         let _held = &guard;
         let last = matches!(signal, Signal::Done(_));
         let _ = tell.send(signal);
         if last {
-            std::thread::sleep(Duration::from_millis(200));
+            let _ = lingering.recv();
         }
     };
     let owner = owner::spawn(&FAKE, 1 << 20, startup, id, Role::Monitor, read, tell).unwrap();
     assert!(matches!(
-        signals.recv_timeout(WAIT),
-        Ok(Signal::Stopped(..))
+        give_up::received("run's return", &signals),
+        Signal::Stopped(..)
     ));
-    assert!(matches!(signals.recv_timeout(WAIT), Ok(Signal::Done(_))));
+    assert!(matches!(
+        give_up::received("the owner's end", &signals),
+        Signal::Done(_)
+    ));
     assert!(!ended.load(Ordering::SeqCst), "the thread is still ending");
+    finish.send(()).unwrap();
     owner.join();
     assert!(ended.load(Ordering::SeqCst));
 }
@@ -993,7 +995,7 @@ fn started(index: u8, take_control: Option<ControlKey>, filter: &str) -> Started
         read,
         tell,
     );
-    let Ok(Signal::Published(local, None)) = signals.recv_timeout(WAIT) else {
+    let Signal::Published(local, None) = give_up::received("the handles", &signals) else {
         panic!("create accepted the startup and the handles were published");
     };
     local.shutdown();

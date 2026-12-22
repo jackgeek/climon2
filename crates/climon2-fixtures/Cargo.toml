@@ -31,9 +31,19 @@ workspace = true
 [dependencies]
 climon2-core = { path = "../climon2-core" }
 climon2-platform = { path = "../climon2-platform" }
+# Only for the library host's release-timing marks around the library's
+# calls (#1820).
+climon2-test-net = { path = "../climon2-test-net" }
 libc = "0.2.191"
-nix = { version = "0.31", features = ["signal", "process", "term", "fs", "poll"] }
 serde_json.workspace = true
+
+# The fixture programs are Unix programs; on Windows only the stand-in
+# builds, with MSVC found as the `cc` crate finds it.
+[target.'cfg(unix)'.dependencies]
+nix = { version = "0.31", features = ["signal", "process", "term", "fs", "poll"] }
+
+[target.'cfg(windows)'.dependencies]
+find-msvc-tools = "0.1.18"
 
 [dev-dependencies]
 climon2-test-term = { path = "../climon2-test-term" }

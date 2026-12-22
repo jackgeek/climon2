@@ -15,6 +15,9 @@ climon2-core = { path = "../climon2-core" }
 workspace = true
 
 [dev-dependencies]
+# Only so that the lock test waits out libnotify before it forks, as product
+# forks do (#1802).
+climon2-platform = { path = "../climon2-platform" }
 libc = "0.2.191"
 tempfile = "3"
 

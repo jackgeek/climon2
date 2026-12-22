@@ -1,5 +1,6 @@
 use crate::{
     attachment::{Attachment, Authority, Command, Confirm, Ending, Event, Held},
+    library::clock,
     polling::{Pending, invalid, ready, wait},
 };
 use climon2_core::{
@@ -17,6 +18,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// How long a closing bridge waits for the session's result, on the
+/// client's clock ([`clock::now`]), which a test build may stand still.
 const RESULT_TIMEOUT: Duration = Duration::from_secs(5);
 /// The longest one wait lasts before the bridge looks again.
 const TICK: Duration = Duration::from_millis(20);
@@ -129,25 +132,31 @@ impl InputFilter {
             }
         }
         let held = self.paste == Paste::Outside && !self.marker.is_empty();
-        self.held_since = held.then(Instant::now);
+        self.held_since = held.then(clock::now);
         actions
     }
 
     /// Once held bytes have waited `release_after` with no byte after them,
     /// passes them on as the keys they are: a lone Escape, or a paste
-    /// marker's start that no marker followed.
+    /// marker's start that no marker followed. Until then a test build's log
+    /// says that the release was kept at `now` (`clock::kept`), so a test
+    /// that moves the client's clock knows the bytes were held by then.
     fn release_due(&mut self, now: Instant, controlling: bool) -> Vec<FilterAction> {
-        let due = self
+        let release = self
             .release_after
             .zip(self.held_since)
-            .is_some_and(|(after, since)| now >= since + after);
+            .map(|(after, since)| since + after);
         let mut actions = Vec::new();
-        if due {
-            self.held_since = None;
-            // A paste marker's start holds no `d`, so nothing here detaches.
-            for byte in std::mem::take(&mut self.marker) {
-                self.pass(byte, controlling, &mut actions);
+        match release {
+            Some(release) if now >= release => {
+                self.held_since = None;
+                // A paste marker's start holds no `d`, so nothing here detaches.
+                for byte in std::mem::take(&mut self.marker) {
+                    self.pass(byte, controlling, &mut actions);
+                }
             }
+            Some(_) => clock::kept("lone escape", now),
+            None => {}
         }
         actions
     }
@@ -406,7 +415,7 @@ impl Bridge {
 
     fn close_within_deadline(&mut self) {
         self.closing
-            .get_or_insert_with(|| Instant::now() + RESULT_TIMEOUT);
+            .get_or_insert_with(|| clock::now() + RESULT_TIMEOUT);
     }
 
     fn tick(&mut self) -> io::Result<Option<BridgeExit>> {
@@ -677,7 +686,7 @@ impl Bridge {
     fn release_held(&mut self) {
         let actions = self
             .filter
-            .release_due(Instant::now(), self.role.controlling());
+            .release_due(clock::now(), self.role.controlling());
         self.apply(actions);
     }
 
@@ -734,7 +743,10 @@ impl Bridge {
     }
 
     /// The ready controller is viewing, focus assumed (#102); an explicit
-    /// attach or takeover then acknowledges pending attention, once.
+    /// attach or takeover then acknowledges pending attention, once. Keys
+    /// read from here on are the controller's, the escape prefix and `d`
+    /// among them; every key read before was dropped. The log line says so
+    /// before the Ready leaves, so a test that types waits for it (#1854).
     fn ready(&mut self, authority: Authority) {
         self.filter.role_changed();
         self.held(authority, Held::Confirm(Confirm::Ready));
@@ -743,6 +755,7 @@ impl Bridge {
             self.held(authority, Held::Confirm(Confirm::Acknowledge));
         }
         self.role = Role::Controlling(authority);
+        tracing::debug!("client ready");
     }
 
     fn read_terminal(&mut self, bytes: &mut [u8]) -> io::Result<Option<usize>> {
@@ -760,9 +773,15 @@ fn result(ending: Ending, known: Option<u32>) -> io::Result<BridgeExit> {
     }
 }
 
-/// Time left before `deadline`; zero once it has passed.
+/// Time left before `deadline`, on the clock it was set on; zero once it
+/// has passed.
 fn remaining(deadline: Instant) -> Duration {
-    deadline.saturating_duration_since(Instant::now())
+    let now = clock::now();
+    let left = deadline.saturating_duration_since(now);
+    if !left.is_zero() {
+        clock::kept("closing", now);
+    }
+    left
 }
 
 /// What one tick's wait reported for terminal input (anything at all, and
@@ -788,7 +807,7 @@ mod tests {
     use crate::attachment::Ending;
     use climon2_core::keys::{ClientSettings, ControlKey};
     use std::io;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     fn actions(actions: Vec<FilterAction>) -> Vec<String> {
         actions
@@ -868,7 +887,7 @@ mod tests {
     fn a_held_marker_start_is_released_as_keys_and_a_whole_marker_is_not_held() {
         let mut filter = InputFilter::new(ClientSettings::default()).releasing_after(Some(AFTER));
         assert!(filter.feed(b"\x1b[20", true).is_empty());
-        let later = Instant::now() + AFTER;
+        let later = filter.held_since.expect("the marker's start is held") + AFTER;
         assert_eq!(
             actions(filter.release_due(later, false)),
             Vec::<String>::new(),
@@ -880,18 +899,15 @@ mod tests {
         );
         // Inside a paste, a held end marker's start is payload in waiting.
         assert!(filter.feed(b"\x1b[20", true).is_empty());
-        assert!(filter.release_due(Instant::now() + AFTER, true).is_empty());
+        assert!(filter.release_due(later + AFTER, true).is_empty());
     }
 
     #[test]
     fn without_a_delay_a_held_escape_waits_for_the_next_byte() {
         let mut filter = InputFilter::new(ClientSettings::default());
         assert!(filter.feed(b"\x1b", true).is_empty());
-        assert!(
-            filter
-                .release_due(Instant::now() + AFTER * 100, true)
-                .is_empty()
-        );
+        let held = filter.held_since.expect("the Escape is held");
+        assert!(filter.release_due(held + AFTER * 100, true).is_empty());
         assert_eq!(actions(filter.feed(b":", true)), ["input:[27, 58]"]);
     }
 

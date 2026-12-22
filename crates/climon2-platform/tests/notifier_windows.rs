@@ -7,7 +7,8 @@ use climon2_platform::{
     notifier::{Notifier, Waker, wait_raised},
     waiting,
 };
-use std::time::{Duration, Instant};
+use climon2_test_term::give_up::wait_for;
+use std::{sync::mpsc, time::Duration};
 use windows_sys::Win32::{
     Foundation::{GetHandleInformation, HANDLE, HANDLE_FLAG_INHERIT, WAIT_OBJECT_0, WAIT_TIMEOUT},
     System::Threading::WaitForSingleObject,
@@ -54,27 +55,33 @@ fn the_notification_event_is_not_inherited() {
     assert_eq!(flags & HANDLE_FLAG_INHERIT, 0);
 }
 
+/// A wait on an unraised notification descriptor ends at its timeout; one
+/// that may wait an hour ends once the descriptor is raised, and one on a
+/// raised descriptor ends at once. How a timeout becomes the whole
+/// milliseconds a Windows wait takes is `notifier.windows.rs`'s own unit
+/// test.
 #[test]
 fn a_wait_on_the_notification_descriptor_ends_when_it_is_raised_or_at_the_timeout() {
     let notifier = Notifier::new().unwrap();
-    let timeout = Duration::from_millis(100);
-    let started = Instant::now();
-    // SAFETY (both): the notifier keeps the descriptor open for the call.
-    unsafe { wait_raised(notifier.descriptor(), timeout) }.unwrap();
-    // A Windows wait can end up to a clock tick (15.625 ms) early.
-    let tick = Duration::from_millis(16);
-    assert!(
-        started.elapsed() + tick >= timeout,
-        "{:?}",
-        started.elapsed()
-    );
+    let descriptor = notifier.descriptor();
+    // SAFETY (all): the notifier keeps the descriptor open for each call.
+    unsafe { wait_raised(descriptor, Duration::ZERO) }.unwrap();
 
-    // An hour, which no slow machine reaches: only a wait that misses the
-    // raise takes half of it.
+    let (ended, outcome) = mpsc::channel();
+    let waiter = std::thread::spawn(move || {
+        let result = unsafe { wait_raised(descriptor, Duration::from_secs(3600)) };
+        ended.send(result.map_err(|error| error.kind())).unwrap();
+    });
     notifier.set(true);
-    let started = Instant::now();
-    unsafe { wait_raised(notifier.descriptor(), Duration::from_secs(3600)) }.unwrap();
-    assert!(started.elapsed() < Duration::from_secs(1800));
+    let result = wait_for("a raised descriptor's wait to end", || {
+        outcome.try_recv().ok()
+    });
+    waiter.join().unwrap();
+    assert_eq!(result, Ok(()));
+    assert_eq!(
+        unsafe { wait_raised(descriptor, Duration::from_secs(3600)) }.map_err(|error| error.kind()),
+        Ok(())
+    );
 }
 
 #[test]
@@ -112,4 +119,12 @@ fn a_waker_never_blocks() {
     assert!(woken(&waker));
     waker.clear();
     assert!(!woken(&waker));
+}
+
+/// A notifier counts as one handle against the process's limit, its event,
+/// and a waker as one, its socket.
+#[test]
+fn a_notifier_and_a_waker_each_hold_one_handle() {
+    assert_eq!(Notifier::DESCRIPTORS, 1);
+    assert_eq!(Waker::DESCRIPTORS, 1);
 }

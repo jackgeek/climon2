@@ -8,6 +8,7 @@
 //! connection.
 
 use super::{
+    clock,
     failure::{CANCELLED, Failed, Fault, require},
     families::Role,
     handshake::{self, Expected, Peer},
@@ -219,7 +220,7 @@ impl<'a> Driver<'a> {
         if self.errand.is_some() {
             return self.reject(id, INVALID_STATE);
         }
-        let started = Instant::now();
+        let started = clock::now();
         let deadline = started + Duration::from_millis(self.shared.limits().kill_ms.into());
         let hello = (started + HELLO_TIMEOUT).min(deadline);
         let connected = handshake::connect(&self.expected(), Role::Kill(&required), hello);
@@ -306,7 +307,7 @@ impl<'a> Driver<'a> {
     /// the frame ceilings is never sent.
     fn send_command(&mut self, id: u64, act: Act) {
         let operation_ms = Duration::from_millis(self.shared.limits().operation_ms.into());
-        let deadline = Instant::now() + operation_ms;
+        let deadline = clock::now() + operation_ms;
         let connection = self.connection.as_mut().expect("a command needs a role");
         match self.stream.command(id, act, connection.peer.send, deadline) {
             Ok(frame) => connection.link.send(&frame),
@@ -330,7 +331,7 @@ impl<'a> Driver<'a> {
     /// [`unsent`](Self::unsent).
     fn send_leave(&mut self, id: Option<u64>) {
         let leave_ms = Duration::from_millis(self.shared.limits().leave_ms.into());
-        let deadline = Instant::now() + leave_ms;
+        let deadline = clock::now() + leave_ms;
         let sent = self.connection.as_mut().map(|connection| {
             let frame = self.stream.leave(id, connection.peer.send, deadline);
             frame.map(|frame| connection.link.send(&frame))
@@ -364,7 +365,7 @@ impl<'a> Driver<'a> {
     fn open(&mut self, id: u64, open: &Open) {
         #[cfg(feature = "test-hooks")]
         super::hooks::hold_open();
-        let started = Instant::now();
+        let started = clock::now();
         let start_ms = Duration::from_millis(self.shared.limits().start_ms.into());
         self.start = Some(started + start_ms);
         let deadline = (started + HELLO_TIMEOUT).min(started + start_ms);
@@ -449,7 +450,7 @@ impl<'a> Driver<'a> {
         }
         if !self.parked.is_empty() {
             let stall_ms = Duration::from_millis(self.shared.limits().delivery_stall_ms.into());
-            self.stall.get_or_insert_with(|| Instant::now() + stall_ms);
+            self.stall.get_or_insert_with(|| clock::now() + stall_ms);
         }
     }
 
@@ -471,7 +472,7 @@ impl<'a> Driver<'a> {
     /// complete or a revocation closes it.
     fn restored(&mut self, step: Restoring) {
         let limits = self.shared.limits();
-        let now = Instant::now();
+        let now = clock::now();
         let stall = now + Duration::from_millis(limits.restoration_stall_ms.into());
         match step {
             Restoring::Begins => {

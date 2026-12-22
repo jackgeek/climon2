@@ -14,11 +14,7 @@ use climon2_monitor::{
     Action, Canvas, Choice, Monitor, Recovery, SessionAt, SessionState, System as Clock,
 };
 use common::*;
-use std::{
-    sync::Arc,
-    thread,
-    time::{Duration, Instant},
-};
+use std::{sync::Arc, time::Duration};
 
 /// No jitter and a first delay of 1 second, so every wait is exact.
 const STEADY: &str =
@@ -72,14 +68,16 @@ impl Hub {
 
     /// Steps the monitor until `done` holds of it.
     fn until(&mut self, done: impl Fn(&Monitor) -> bool) {
-        let deadline = Instant::now() + WAIT;
-        while !done(&self.monitor) {
-            assert!(Instant::now() < deadline, "rows {:?}", self.monitor.rows());
+        let reached = give_up::poll_for(|| {
+            if done(&self.monitor) {
+                return Some(());
+            }
             self.monitor.step(&Clock, &Fake);
-            self.monitor.frame(Instant::now(), &Fake);
+            self.monitor.frame(now(), &Fake);
             self.monitor.painted(&Fake);
-            thread::sleep(Duration::from_millis(5));
-        }
+            None
+        });
+        assert!(reached.is_some(), "rows {:?}", self.monitor.rows());
     }
 
     /// Steps the monitor until its rows, as `status|machine|label`, are
@@ -198,7 +196,7 @@ fn sel_07_a_down_row_shows_its_history_under_its_relays_state() {
     let mut hub = Hub::new();
     let served = hub.linked();
     let select = Action::Choose(Choice::Select(hub.remote.clone()));
-    hub.monitor.act(select.clone(), Instant::now(), &Fake);
+    hub.monitor.act(select.clone(), now(), &Fake);
     hub.until(|monitor| monitor.taking(&Fake).is_some());
 
     served.drop_link();
@@ -208,7 +206,7 @@ fn sel_07_a_down_row_shows_its_history_under_its_relays_state() {
 
     hub.clock.advance(SECOND);
     let served = hub.linked();
-    hub.monitor.act(select, Instant::now(), &Fake);
+    hub.monitor.act(select, now(), &Fake);
     hub.until(|monitor| monitor.taking(&Fake).is_some());
     hub.stored.disconnected = true;
     remember(&hub.root, std::slice::from_ref(&hub.stored));
