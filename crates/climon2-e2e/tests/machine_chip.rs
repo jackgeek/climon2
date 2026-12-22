@@ -65,7 +65,7 @@ fn row_of(terminal: &Terminal, text: &str) -> Option<usize> {
 /// cells drawn the other way about from `text`'s first cell, reversed
 /// where it is plain and plain where it is reversed, between the vertical
 /// lines either side of `text`. A status label, which a highlighted row
-/// leaves plain, the marker's column and blank runs are left out. `None`
+/// leaves plain, the selected row's marker and blank runs are left out. `None`
 /// while the row does not show `text`.
 fn apart(terminal: &Terminal, row: usize, text: &str) -> Option<Vec<String>> {
     let cells = terminal.cells(row);
@@ -88,7 +88,11 @@ fn apart(terminal: &Terminal, row: usize, text: &str) -> Option<Vec<String>> {
             runs.last_mut().unwrap().push_str(&cell.text);
         }
     }
-    let kept = |run: &String| !["", "▌", "Running", "Idle"].contains(&run.trim());
+    // On a highlighted row the marker's column and the status label, side
+    // by side, are one plain run, with the cells beside a drawer that has
+    // no line at its edge.
+    let own = |run: &String| run.trim().trim_start_matches('▌').trim().to_owned();
+    let kept = |run: &String| !["", "Running", "Idle"].contains(&own(run).as_str());
     Some(runs.into_iter().filter(kept).collect())
 }
 
@@ -96,9 +100,16 @@ fn apart(terminal: &Terminal, row: usize, text: &str) -> Option<Vec<String>> {
 /// standing apart from that text.
 fn chips_beside(terminal: &Terminal, text: &str, chips: &[&str]) {
     let what = format!("{chips:?} alone apart from {text:?}");
+    // What stood apart instead is printed as it changes, for a failure.
+    let mut last = None;
     give_up::wait_for(&what, || {
         let row = row_of(terminal, text)?;
-        (apart(terminal, row, text)? == chips).then_some(())
+        let runs = apart(terminal, row, text)?;
+        if last.as_ref() != Some(&runs) {
+            println!("apart from {text:?} in row {row}: {runs:?}");
+            last = Some(runs.clone());
+        }
+        (runs == chips).then_some(())
     });
 }
 
