@@ -165,6 +165,16 @@ mod tests {
         assert_eq!(*clock.looks.lock().unwrap(), [millis(200), millis(100)]);
     }
 
+    /// A watchdog armed on the system's clock and disarmed at once ends
+    /// its thread without lapsing: the test process goes on.
+    #[test]
+    fn an_armed_watchdog_disarmed_at_once_ends_its_thread() {
+        let clock: Arc<dyn Clock + Send + Sync> = Arc::new(climon2_monitor::System);
+        let watchdog = Watchdog::arm(Duration::from_secs(600), clock, tracing::Dispatch::none());
+        assert!(watchdog.thread.is_some(), "the watchdog started");
+        watchdog.disarm();
+    }
+
     /// A watchdog disarmed, or whose phase dropped it, never lapses.
     #[test]
     fn a_disarmed_watchdog_never_lapses() {
