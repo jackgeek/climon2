@@ -19,6 +19,7 @@ mod fixtures;
 #[cfg(test)]
 #[path = "../../crates/climon2-test-term/src/give_up.rs"]
 mod give_up;
+mod help;
 #[cfg(unix)]
 mod library;
 mod measure;
@@ -37,87 +38,10 @@ mod test_tmp;
 
 use mutation_slice::{Selection, Slice};
 
-const HELP: &str = "\
-Usage: cargo xtask <check [--full] [--mutate-all] [--print-mutation-plan]|test [--workspace]|dist|install [--dir <directory>]|fixtures-check|setup-quality|mutation-probe|uncovered-platform-mutants|tooling-probe|release-check|clear-test-tmp|mutate [--native-only] [--mutate-all|--mutate-slice <0-9>]|measure --archive <archive> --out <directory> [<flag>...]|release-timing --archive <archive>|qualify run ...|qualify verdict ...|qualify candidate ...>
-
-check runs test's checks, append-only fixtures, tooling proofs, coverage, crapper, mutation-load
-measurement and mutation. It runs the workspace tests in its coverage run and again, built
-without coverage, before it mutates, so it leaves out test's own run of them.
-check is the ticket gate: 1 load round, then mutation of only the functions, consts and statics
-added or changed since the merge base of CLIMON2_MUTATION_BASE (default HEAD) and HEAD, and of
-the functions in the same file that name a changed struct, enum, const, static or type;
-a changed import selects the functions naming it; new files are mutated whole, as are files
-with a changed glob import, item macro, trait signature, associated type or union, or an
-unparsable base. One mutator run takes every file with a selected site, so the
-workspace baseline runs once; each changed file's --file-lines are the lines holding its own
-selected sites (from mutator --scan).
-On macOS check is the source checks and the native-only gate (mutate --native-only), and
-nothing more, with or without --full. On macOS and Windows mutate gates only with --native-only.
-check --full is the full gate, run before a feature branch merges to main with
-CLIMON2_MUTATION_BASE=origin/main: 5 load rounds, then mutation of whole files changed
-since that merge base.
---mutate-all mutates every shipped file; --print-mutation-plan prints the selection and exits.
-test runs ShellCheck, then fmt, clippy and workspace tests, including packaged acceptance and
-the platform_files test of where platform code lives. On macOS it runs, after the same checks,
-what CI runs there: the climon2-platform package, the launcher's and the installer's tests, the
-native layout test, and the smoke test and platform scenarios (on CLIMON2_E2E_ARCHIVE where set).
-On Windows it runs what CI runs there and no workspace checks: the Platform job's lint and
-tests, the dist's tests, and the smoke test and platform scenarios (on CLIMON2_E2E_ARCHIVE where
-set). test --workspace runs the whole workspace's tests on every system, as main's full runs do.
-Before the workspace tests it checks that xtask's tests compile in a build of xtask alone, and
-runs the monitor terminal interface's build test alone, against its plain binary.
-setup-quality installs the pinned Python quality tools and cargo-llvm-cov.
-mutation-probe runs the sentinel, whose one checked mutant must be killed and one unchecked
-mutant survive, then checks real-binary worker isolation.
-tooling-probe proves staged coverage, complexity counting and covered mutation gates.
-release-check proves per-package releases exclude hooks and preserve test binaries.
-dist builds verified universal macOS release artifacts (arm64 host), x86_64 GNU/Linux artifacts
-or the x86_64 Windows zip in target/dist.
-install builds verified production artifacts and runs their installer (optional --dir) on
-every dist host; it leaves PATH and shell start-up files alone and prints the PATH entry to add.
-fixtures-check refuses any historical or uncommitted edit/deletion of an existing metadata golden.
-mutate runs coverage, crapper and mutation checks on shipped source, mutating what check would
-and also the functions a changed test names, or the whole file when it names none.
-measure runs the PERF-01 matrix on an exact candidate archive (climon2-measure; see its README):
-a missed target is a failed Measure case in the report, not a failed command.
-release-timing runs, against an exact release archive, each scenario of this system that holds a
-real-time bound only a release archive can show, and fails unless every bound holds
-(xtask/src/release_timing/bounds.rs). It reads the real clock: run it only on a quiet machine.
-qualify run writes one platform's evidence records (#122) for every acceptance-matrix case on this
-native host, from the packaged tests against the exact candidate archive, every workspace test,
-the platform's Measure reports and the manual records; a failed case is a record, not a failure.
-qualify verdict judges every platform's records with the owner's recorded dispositions and fails
-unless the release may be published; --tag of a release candidate publishes without the Windows
-manual checklist.
-qualify candidate names a final tag's latest release candidate, whose checklist records count,
-and fails unless the tag differs from it only in the version stamp and qualification/.
-The gates fail when a mutant of a platform file (`.unix.rs`, `.linux.rs`, `.macos.rs`,
-`.windows.rs`) is on a line no test reaches, as for a survivor; any other file's uncovered
-mutants are skipped. A platform file is a runner's own by its suffix (Linux owns `.unix.rs`)
-or its line in native-sources.txt.
-uncovered-platform-mutants is a worklist: it measures coverage of `cargo test -p
-climon2-platform` alone and prints every mutant of this system's own platform files, registry
-files included but not the launcher's or the installer's, that no test reaches. It fails
-nothing it finds.
-mutate --native-only excludes shared source; CI qualifies only host-exclusive implementations.
-mutate --mutate-slice <k> mutates the whole shipped files in slice k of 10, chosen by a hash of
-each file's path; main mutates the next slice on each squash-merge.
-On Windows it tests only what builds there, after the sentinel and a probe that a killed
-process keeps its coverage. Windows builds no check, tooling-probe or release-check.
-Each load round runs a workspace suite for every mutation worker at once (2 on Linux, 8
-elsewhere) before mutating, even with nothing to mutate;
-mutate skips it. Logs remain in target/flake-logs.
-Each command but clear-test-tmp runs, on Unix, with its own test directory in /tmp, named to
-its tests in CLIMON2_TEST_TMP and TMPDIR, and removes it when it ends, however its tests ended.
-clear-test-tmp removes what test runs left in this account's temporary folders and is not in use:
-/tmp and $TMPDIR on Unix, %TEMP% and the stale %LOCALAPPDATA%\\c2t test folders on Windows.
-Cross-architecture execution of the same final archive is enforced in CI.";
-
 fn main() -> ExitCode {
     let args: Vec<_> = env::args_os().skip(1).collect();
-    if args.is_empty() || args == ["--help"] {
-        println!("{HELP}");
-        return ExitCode::SUCCESS;
+    if let Some(page) = help::request(&args) {
+        return show(page);
     }
     if args == ["clear-test-tmp"] {
         return exit_code(test_tmp::clear());
@@ -156,10 +80,24 @@ fn main() -> ExitCode {
     } else if let Some((selection, scope)) = mutate_options(&args) {
         quality::check(workspace_root(), selection, scope)
     } else {
-        eprintln!("xtask: error: unknown arguments\n\n{HELP}");
+        eprintln!("xtask: error: unknown arguments\n\n{}", help::overview());
         return ExitCode::from(2);
     };
     exit_code(result)
+}
+
+/// Prints a help page: the page asked for, or the error that there is none.
+fn show(page: Result<String, String>) -> ExitCode {
+    match page {
+        Ok(page) => {
+            println!("{page}");
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("{error}");
+            ExitCode::from(2)
+        }
+    }
 }
 
 fn exit_code(result: io::Result<()>) -> ExitCode {

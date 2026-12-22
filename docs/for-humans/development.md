@@ -27,6 +27,10 @@ cargo xtask install
 cargo xtask install --dir "$HOME/tools/climon2"
 ```
 
+`cargo xtask` on its own lists every command with its flags and a one-line
+summary. `cargo xtask help <command>` explains one command in full, such as
+`cargo xtask help check`.
+
 ## What you need
 
 - The pinned Rust toolchain, a C compiler and libclang.
