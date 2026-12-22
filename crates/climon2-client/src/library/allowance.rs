@@ -20,7 +20,7 @@
 //! every outcome, and a larger record is cut to the room there is.
 
 use super::records::{CHARGE, Event};
-use climon2_core::{native, wire::Clipboard};
+use climon2_core::native;
 
 /// An amount of the event allowance: records, and the bytes they are
 /// charged.
@@ -181,13 +181,11 @@ impl Allowance {
     }
 }
 
-/// The largest record the limits ask for: a Display of `chunk_bytes`, a
-/// Clipboard, which one delivery must hold, or one of at most
-/// `metadata_record_bytes`.
+/// The largest record the limits ask for: a Display, or a pulled copy's
+/// bytes, of `chunk_bytes`, or one of at most `metadata_record_bytes`.
 fn largest(limits: &native::Limits) -> Load {
-    let copy = limits.drain_payload_bytes.min(Clipboard::MAX_BYTES as u64);
     let chunk = limits.chunk_bytes.max(limits.metadata_record_bytes);
-    Load::record(copy.max(chunk.into()))
+    Load::record(chunk.into())
 }
 
 #[cfg(test)]
@@ -195,7 +193,7 @@ mod tests {
     use super::{
         super::{
             failure::{CANCELLED, Fault},
-            records::{Content, Metadata, Presentation, Report, Response, Screen, Title},
+            records::{Content, Copied, Metadata, Presentation, Report, Response, Screen, Title},
         },
         *,
     };
@@ -298,13 +296,16 @@ mod tests {
         assert_eq!(requests(&allowance, beside), 16);
     }
 
-    /// The session's annotations, the initial record or a change (#607).
+    /// The session's annotations: the initial record, or a change as a
+    /// stream makes one (#607).
     fn annotations(initial: bool) -> Event {
         let value = climon2_core::wire::Annotations::default();
-        Event::Metadata(Metadata::Report(Report::Content(Content::Annotations {
-            initial,
-            value,
-        })))
+        let content = if initial {
+            Content::Annotations { initial, value }
+        } else {
+            Content::changed(value)
+        };
+        Event::Metadata(Metadata::Report(Report::Content(content)))
     }
 
     /// LIM-02 (#99, #607): the initial annotations complete the barrier, so
@@ -338,9 +339,9 @@ mod tests {
 
     /// LIM-02 (#1227): under limits too small for the largest record and
     /// every outcome, the largest record still fits an empty queue, to the
-    /// byte, whichever of `chunk_bytes`, `metadata_record_bytes` and a copy
-    /// within `drain_payload_bytes` sets its size, and what it leaves is
-    /// kept for outcomes.
+    /// byte, whichever of `chunk_bytes` and `metadata_record_bytes` sets
+    /// its size, and what it leaves is kept for outcomes. No copy sets it:
+    /// a pulled copy's bytes are cut to `chunk_bytes` (ADR 0023).
     #[test]
     fn small_limits_keep_room_for_the_largest_record_first() {
         let small = |chunk_bytes, metadata_record_bytes, drain_payload_bytes| native::Limits {
@@ -352,8 +353,8 @@ mod tests {
         for (limits, payload) in [
             (small(3000, 100, 3000), 3000),
             (small(100, 3000, 3000), 3000),
-            (small(100, 100, 3000), 3000),
-            (small(100, 100, 1 << 20), 65_536),
+            (small(3000, 3000, 100), 3000),
+            (small(100, 100, 1 << 20), 100),
         ] {
             let outcome = CHARGE + u64::from(limits.metadata_record_bytes);
             let largest = CHARGE + payload as u64;
@@ -461,9 +462,10 @@ mod tests {
         }
     }
 
-    /// #1267: a Display larger than the room is split in order under its
-    /// authority, a larger copy is reported as too large, and whatever fits,
-    /// to the byte, stays whole.
+    /// #1267, ADR 0023: a Display larger than the room is split in order
+    /// under its authority, a pulled copy's bytes are split in order the
+    /// same way, and whatever fits, to the byte, stays whole. A notice owns
+    /// no bytes to split.
     #[test]
     fn a_record_is_cut_to_the_room_there_is() {
         let one = Counter::new(1).unwrap();
@@ -478,12 +480,15 @@ mod tests {
         let parts = [display(b"ab"), display(b"cd"), display(b"e")];
         assert_eq!(display(b"abcde").fitted(2), parts);
 
-        let copy = |bytes: Option<&[u8]>| {
-            let content = Content::Clipboard(bytes.map(Box::from));
-            Event::Metadata(Metadata::Report(Report::Content(content)))
+        let report = |copied: Copied| {
+            Event::Metadata(Metadata::Report(Report::Content(Content::Clipboard(
+                copied,
+            ))))
         };
-        assert_eq!(copy(Some(b"abc")).fitted(3), [copy(Some(b"abc"))]);
-        assert_eq!(copy(Some(b"abc")).fitted(2), [copy(None)]);
+        let copy = |bytes: &[u8]| report(Copied::Chunk(bytes.into()));
+        assert_eq!(copy(b"abc").fitted(3), [copy(b"abc")]);
+        assert_eq!(copy(b"abc").fitted(2), [copy(b"ab"), copy(b"c")]);
+        assert_eq!(report(Copied::End).fitted(1), [report(Copied::End)]);
     }
 
     /// LIM-02 (#1267): the sizes the allowance gives records, by hand. At

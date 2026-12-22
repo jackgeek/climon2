@@ -141,7 +141,13 @@ fn until(terminal: &Terminal, what: &str, check: impl Fn(&Terminal) -> bool) {
 /// comes from the very read the wait ended on: a second read could show a
 /// later redraw, half painted on a slow machine (#1170).
 fn until_found<T>(terminal: &Terminal, what: &str, find: impl Fn(&Terminal) -> Option<T>) -> T {
-    give_up::wait_for(what, || find(terminal))
+    climon2_test_term::give_up::until(|gave_up| {
+        if let Some(found) = find(terminal) {
+            return Some(found);
+        }
+        assert!(!gave_up, "{what} never held:\n{}", terminal.screen());
+        None
+    })
 }
 
 /// Whether the label `status` at `row`, `column` of `terminal` is drawn as
@@ -217,13 +223,17 @@ fn leave(package: &Package, terminal: &mut Terminal) {
             entries.filter(pty).count()
         })
     };
-    give_up::wait_for("the sessions to end", || {
+    let reached = climon2_test_term::give_up::poll_for(|| {
+        if left() == 0 {
+            return Some(());
+        }
         // Not `package.list()`, which checks a session it saw in the table
         // is still running when it lists them again.
         let listed = support::scripted(package, "c2", &["list", "--json"]);
         assert_eq!(listed.status.code(), Some(0), "{listed:?}");
-        (left() == 0).then_some(())
+        None
     });
+    assert!(reached.is_some(), "sessions never ended");
     package.assert_clean();
 }
 

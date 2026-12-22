@@ -89,14 +89,15 @@ downloads that version from the NuGet feed of Microsoft's package feed proxy,
 hashes, and fails if any differs. It keeps the two files in
 `target/conpty/<version>` and checks them again before each use.
 
-Job shape is a separate harness setting, not part of a host model. Three
+Job shape is a separate harness setting, not part of a host model. Four
 scenarios use it:
 
 | Shape | Required result |
 | --- | --- |
 | The shell is in a job that allows breakaway | `exec` succeeds and the session survives the host |
 | The shell is in a job that refuses breakaway | `exec` exits 125 |
-| `c2` is run through `Start-Process -Wait`, from each PowerShell | `exec` exits 125 |
+| `c2` is run through `Start-Process -Wait` from `pwsh` | `exec` exits 125 |
+| `c2` is run through `Start-Process -Wait` from Windows PowerShell 5.1 | `exec` exits 125, or exits 0 with the daemon in no job |
 
 Built so far ([#320](https://github.com/jackgeek/climon2/issues/320)): the
 Windows Terminal model and the job-shape setting, in `climon2-test-term`'s
@@ -123,7 +124,7 @@ optionally inside jobs of the shapes above, outer job first
 tests use it for every job shape.
 
 Built so far ([#324](https://github.com/jackgeek/climon2/issues/324)): the
-three job-shape scenarios, `WIN-03`, in
+four job-shape scenarios, `WIN-03`, in
 `crates/climon2-cli/tests/packaged_windows.rs`. Each runs again outside every
 job through the relay, then hosts a shell under the Windows Terminal model and
 types `c2 exec --detached` into it:
@@ -133,9 +134,15 @@ types `c2 exec --detached` into it:
   daemon still runs and is in no job.
 - In a job that refuses breakaway, `exec` exits 125, says the daemon cannot
   leave the job, and leaves no session.
-- `Start-Process -Wait -NoNewWindow` from `pwsh` and from Windows PowerShell
-  5.1 gives the same 125. `Start-Process` without `-Wait` starts the session,
-  so the job comes from `-Wait`.
+- `Start-Process -Wait -NoNewWindow` from `pwsh` gives the same 125.
+  `Start-Process` without `-Wait` starts the session, so the job comes from
+  `-Wait`.
+- Windows PowerShell 5.1's `Start-Process -Wait` lets `c2` run first and puts
+  it in the job afterwards, where `pwsh` puts it in the job before it runs
+  ([#1711](https://github.com/jackgeek/climon2/issues/1711)). So `exec` exits
+  125 only when the job comes before `c2` starts the daemon. When it comes
+  later, the daemon starts outside every job and `exec` exits 0. The scenario
+  accepts either result and checks that no daemon is left in the job.
 
 ## Shell profiles
 
@@ -359,7 +366,7 @@ the platform's own part is covered where the table says.
 | --- | --- | --- | --- |
 | `WIN-01` | Close, per host model | The client exits 129, the leave policy applies, and a detached session survives and reattaches | Contract |
 | `WIN-02` | Close status, per shell and app | The session reports the status measured for `pwsh`, `powershell`, `cmd.exe`, vim and Edit (`0xC000013A`; vim `0x1`) | Contract |
-| `WIN-03` | Host jobs | The three job shapes under [Host models](#host-models) | Contract |
+| `WIN-03` | Host jobs | The job-shape scenarios under [Host models](#host-models) | Contract |
 | `WIN-04` | Key input, per host model | One key table (arrows, Home and End, function keys, Alt and Ctrl combinations, Ctrl+C as byte `0x03`), sent in that model's encoding, arrives in the session as the expected bytes | Contract |
 | `WIN-05` | Console preflight | `exec` and `attach` refuse a redirected stdin or stdout as they refuse a missing terminal on Unix | Contract |
 | `WIN-06` | ConPTY files | With `conpty.dll` or `OpenConsole.exe` missing, `exec` exits 125 | Contract |
@@ -368,6 +375,9 @@ the platform's own part is covered where the table says.
 | `WIN-09` | Ctrl+Break, Windows Terminal model | A program using the default handler ends with `0xC000013A` and the shell survives; the key-up record that accompanies Ctrl+Break never reaches the session as `0x03` | Contract |
 | `WIN-10` | Full-width statuses | `0xC000013A`, `259` and `0xFFFFFFFF` pass unchanged through the launcher, the CLI and the client | Contract |
 | `WIN-11` | Long working directory | `exec` from a working directory over 260 characters exits 126 | Contract |
+| `WIN-12` | vim and Edit in a session | Each edits, detaches, reattaches restored, follows a resize, saves and quits to the shell's restored main screen | Contract |
+| `WIN-13` | Whole-run privacy sweep | No secret reaches a log, and every file and folder the run made carries exactly the private descriptor and is no reparse point | Contract |
+| `WIN-14` | Hub monitor through a pseudoconsole | A hub monitor shows a real relayed session's content and its typing reaches the session (`STR-01`'s chain) | Contract |
 
 `WIN-07`, `WIN-10` and `WIN-11` are built
 ([#322](https://github.com/jackgeek/climon2/issues/322)). `WIN-07` and
@@ -478,6 +488,30 @@ it reads again; the monitor itself never waits in a write. The
 Unix monitor, client-library and detached `exec` suites themselves do not
 build on Windows yet.
 
+### The monitor's look in the real hosts
+
+The [new look](https://github.com/jackgeek/climon2/issues/1455) depends on
+what the host terminal does with what the monitor writes, which neither host
+model can show. [#1471](https://github.com/jackgeek/climon2/issues/1471)
+measures it in Windows Terminal and in the VS Code integrated terminal, with
+the probe in `probes/terminal-look`:
+
+- whether the host answers OSC 10, 11 and 4, and draws 24-bit colour exactly;
+- whether it keeps a title stack for `CSI 22 ; 0 t` and `CSI 23 ; 0 t`, and
+  shows `🔗` in an OSC 2 title;
+- whether SGR mouse reports carry Alt and Shift, whether a right-click
+  reaches the monitor while it takes the mouse, and the host's own Shift-drag
+  selection;
+- whether a 64 KiB OSC 52 copy arrives whole;
+- how the half and eighth blocks draw in the host's default font.
+
+**None of these is measured on Windows yet.** Until they are, the limits the
+specification already states for any host apply: without the colour replies
+or 24-bit colour, highlights are reversed and nothing behind a dialog is
+darkened; without a title stack, the host keeps `🔗 climon2` after the
+monitor exits. The facts, and what is expected of each host, are in
+`docs/research/windows-terminal-look.md`.
+
 ## Monitor link scenarios
 
 Monitor links ([#488](https://github.com/jackgeek/climon2/issues/488)) run on
@@ -490,8 +524,11 @@ A scenario whose Windows behaviour differs is run as its Windows form instead:
 `RLY-02-W`, `REV-06-W`, `REV-08-W` and `SEC-07-W`. The Windows-only scenarios
 `WLNK-nn` are in the same document.
 
-To run the Pair scenarios in a test build, build the monitor and the relay
-with their test hooks first, then run the CLI's test file:
+The Windows Test hooks job runs the scenario files that check more in a test
+build than against the zip ([Windows quality](quality.md#pull-request-jobs),
+[#1827](https://github.com/jackgeek/climon2/issues/1827)). To run the
+Pair scenarios in a test build yourself, build the monitor and the relay with
+their test hooks first, then run the CLI's test file:
 
 ```sh
 cargo test --locked -p climon2-monitor-tui -p climon2-relay --no-run

@@ -24,9 +24,10 @@ use climon2_link::{
     drive,
 };
 use climon2_monitor::SessionState;
-use climon2_monitor::{Consumer, Inputs, Monitor, System as Clock, Verdict, load, toast::Toast};
+use climon2_monitor::{
+    Consumer, Inputs, LinkState, Monitor, System as Clock, Verdict, load, toast::Toast,
+};
 use climon2_platform::{
-    clock,
     key_storage::KeyStore,
     link_socket::{self, LinkListener, LinkStream},
     randomness,
@@ -66,7 +67,7 @@ struct Wire(LinkStream, Arc<Mutex<(u64, u64)>>);
 
 impl Carrier for Wire {
     fn now(&mut self) -> Time {
-        Time::since_start(clock::monotonic())
+        Time::since_start(Duration::ZERO)
     }
 
     fn send(&mut self, bytes: &[u8]) -> io::Result<()> {
@@ -329,17 +330,32 @@ impl TestRelay {
         Unanswered(stream)
     }
 
-    /// Whether a hub monitor dials this relay within `wait`. A connection
+    /// Waits for a hub monitor to dial this relay. A connection
     /// whose handshake was meant for another relay's key is not a dial of
     /// this one: another test's monitor redialling a port this relay was
     /// given since (#821). Every other connection is, and is dropped once
     /// that is known, so a hub monitor finds its dial lost.
-    pub fn dialled_within(&self, wait: Duration) -> bool {
-        let deadline = Instant::now() + wait;
-        while let Some(left) = deadline.checked_duration_since(Instant::now()) {
-            let Ok(stream) = self.listener.accept(left) else {
-                return false;
-            };
+    pub fn dialled(&self) {
+        give_up::wait_for("a hub monitor's dial of this relay", || {
+            let stream = self.listener.accept(Duration::from_millis(50)).ok()?;
+            self.meant(stream).then_some(())
+        });
+    }
+
+    /// Waits for the next connection a hub monitor makes to this relay,
+    /// and says whether it was a dial of this relay, as
+    /// [`TestRelay::dialled`] counts one.
+    pub fn next_dial_meant(&self) -> bool {
+        self.meant(next_dial(&self.listener))
+    }
+
+    /// Whether a hub monitor has dialled this relay by now, as
+    /// [`TestRelay::dialled`] counts a dial: it waits for none. A test
+    /// asks once something it waited for shows the monitor chose not to
+    /// dial: a wait kept at the time it set ([`Manual::waits`]), or a
+    /// state that dials no more.
+    pub fn dialled_yet(&self) -> bool {
+        while let Ok(stream) = self.listener.accept(Duration::ZERO) {
             if self.meant(stream) {
                 return true;
             }
@@ -403,17 +419,14 @@ impl Unanswered {
     /// What the hub monitor sends next: how many bytes, and none once it
     /// has left the connection.
     fn read(stream: &mut LinkStream) -> usize {
-        let deadline = Instant::now() + GENEROUS;
         let mut buffer = [0; 4096];
-        loop {
+        give_up::wait_for("the hub monitor to send or leave", || {
             match stream.read(&mut buffer, Duration::from_millis(50)) {
-                Ok(read) => return read,
-                Err(error) if error.kind() == io::ErrorKind::TimedOut => {
-                    assert!(Instant::now() < deadline, "the hub monitor went quiet");
-                }
-                Err(_) => return 0,
+                Ok(read) => Some(read),
+                Err(error) if error.kind() == io::ErrorKind::TimedOut => None,
+                Err(_) => Some(0),
             }
-        }
+        })
     }
 
     /// Waits until the hub monitor has left the connection.
@@ -422,20 +435,14 @@ impl Unanswered {
     }
 }
 
-/// The next connection made to `listener`, within [`WAIT`]. Two monitors
+/// The next connection made to `listener`. Two monitors
 /// of one home are served at once (#709), each by a thread of its own
 /// waiting here: a connection wakes both, one takes it, and the other
 /// goes on waiting for the next.
 fn next_dial(listener: &LinkListener) -> LinkStream {
-    let deadline = Instant::now() + WAIT;
-    loop {
-        let left = deadline.saturating_duration_since(Instant::now());
-        match listener.accept(left) {
-            Ok(stream) => return stream,
-            Err(error) if left.is_zero() => panic!("no hub monitor dialled: {error}"),
-            Err(_) => {}
-        }
-    }
+    give_up::wait_for("a hub monitor's dial", || {
+        listener.accept(Duration::from_millis(50)).ok()
+    })
 }
 
 /// Answers what the hub monitor sent on session streams, as `streams`
@@ -451,6 +458,9 @@ fn answer(
         return false;
     }
     let records = end.records();
+    // Heard before it is answered: a monitor that has its answer finds it
+    // here (#1704).
+    heard.lock().unwrap().extend(records.iter().cloned());
     let mut sent = false;
     for record in &records {
         for answer in answers(streams, record, generations) {
@@ -461,7 +471,6 @@ fn answer(
             sent |= end.send(&answer).is_ok();
         }
     }
-    heard.lock().unwrap().extend(records);
     sent
 }
 
@@ -579,7 +588,7 @@ pub fn no_error() -> client::Error {
 }
 
 /// An accepted request's Response with `answer`.
-fn accepted(request: &client::Request, answer: Answer) -> Data {
+pub fn accepted(request: &client::Request, answer: Answer) -> Data {
     Data::Response(Response {
         request_id: request.id,
         outcome: native::OK,
@@ -703,6 +712,8 @@ fn played(request: &client::Request, generation: u64) -> Vec<Data> {
         )],
         Arguments::Leave(_) | Arguments::Break(_) => vec![accepted(request, Answer::None)],
         Arguments::SetAnnotations(_) => vec![accepted(request, Answer::Annotations(1))],
+        // A test answers each pull itself, as its case needs.
+        Arguments::PullClipboard => Vec::new(),
     }
 }
 
@@ -761,15 +772,8 @@ impl Served {
     /// Waits until what the hub monitor sent on session streams satisfies
     /// `done`, and gives it.
     pub fn heard_until(&self, done: impl Fn(&[HubRecord]) -> bool) -> Vec<HubRecord> {
-        let deadline = Instant::now() + WAIT;
-        loop {
-            let heard = self.heard();
-            if done(&heard) {
-                return heard;
-            }
-            assert!(Instant::now() < deadline, "heard {heard:?}");
-            thread::sleep(Duration::from_millis(10));
-        }
+        let heard = give_up::poll_for(|| Some(self.heard()).filter(|heard| done(heard)));
+        heard.unwrap_or_else(|| panic!("heard {:?}", self.heard()))
     }
 
     /// Ends the link with a Close that gives `reason`, and waits until its
@@ -782,14 +786,7 @@ impl Served {
     /// The monitor instance the hub monitor's Hello stated, once the link
     /// is established.
     pub fn instance(&self) -> MonitorInstance {
-        let deadline = Instant::now() + GENEROUS;
-        loop {
-            if let Some(instance) = *self.greeted.lock().unwrap() {
-                return instance;
-            }
-            assert!(Instant::now() < deadline, "no link was established");
-            thread::sleep(Duration::from_millis(10));
-        }
+        give_up::wait_for("a link to be established", || *self.greeted.lock().unwrap())
     }
 
     /// Drops the connection and waits until its thread has.
@@ -840,9 +837,13 @@ pub fn record(relay: &TestRelay, name: &str) -> (Relay, StaticKey) {
     (relay, own)
 }
 
-/// Writes `relays` as the relays `home` remembers.
+/// Writes `relays` as the relays `home` remembers, holding the store's
+/// lock as a monitor's change of it does: a monitor that marks a record
+/// meanwhile (`links::change_relays`) writes before or after, never over
+/// this write with what it read before it.
 pub fn remember(home: &Path, relays: &[Relay]) {
     let store = KeyStore::open(&HomeLayout::at(home).unwrap().links()).unwrap();
+    let _alone = climon2_platform::home_lock::wait(&store.directory().join("relays.lock")).unwrap();
     let mut pairings = Pairings::default();
     for relay in relays {
         pairings.insert(relay.clone()).unwrap();
@@ -879,11 +880,29 @@ pub fn remembered(home: &Path) -> Vec<(String, String, [u8; 32])> {
 /// Shuts `monitor` down, a round at a time, and gives its verdict: the
 /// relays' links close once its supervisor has reported.
 pub fn leave(monitor: &mut Monitor) -> Verdict {
+    leave_on(monitor, &climon2_monitor::Shutdown)
+}
+
+/// [`leave`], the shutdown's deadline on `clock`, the clock `monitor` was
+/// given for it.
+pub fn leave_on(monitor: &mut Monitor, clock: &dyn climon2_monitor::Clock) -> Verdict {
     monitor.shut_down();
-    while monitor.waiting(Instant::now()).is_some() {
-        thread::sleep(Duration::from_millis(10));
-        monitor.waited();
-    }
+    left_on(monitor, clock)
+}
+
+/// The rest of [`leave_on`] once `monitor` has begun its shutdown.
+pub fn left_on(monitor: &mut Monitor, clock: &dyn climon2_monitor::Clock) -> Verdict {
+    // Each round after the first is waited, as a terminal consumer waits
+    // its tick, on the clock the shutdown's deadline runs on.
+    let mut rounds = 0;
+    give_up::wait_for("the monitor's shutdown", || {
+        if rounds > 0 {
+            monitor.waited();
+        }
+        rounds += 1;
+        let waiting = monitor.waiting(clock.now());
+        waiting.is_none().then_some(())
+    });
     monitor.left()
 }
 
@@ -930,19 +949,51 @@ pub fn started(root: &Path) -> Monitor {
     started_with(root, CONFIG)
 }
 
+/// The time on the monitor's own clock, which the monitors here run on:
+/// what a consumer hands their `act` and `frame`.
+pub fn now() -> Instant {
+    climon2_monitor::Clock::now(&Clock)
+}
+
 /// A clock the test moves by hand: it stands still until advanced, its
-/// date with it.
+/// date with it. Where it stands at first it reads once from the monitor's
+/// own clock; no time passes on it but what the test adds.
+/// It keeps a record of each wait the monitor looked at, at a reading it
+/// gave, and kept ([`climon2_monitor::Clock::kept`]).
 #[derive(Clone)]
-pub struct Manual(Arc<(Instant, std::time::SystemTime, Mutex<Duration>)>);
+pub struct Manual(Arc<ManualTimes>);
+
+type ManualTimes = (
+    Instant,
+    std::time::SystemTime,
+    Mutex<Duration>,
+    Mutex<Vec<(&'static str, Duration)>>,
+);
 
 impl Manual {
     pub fn new() -> Self {
-        Self::dated(std::time::SystemTime::now())
+        Self::dated(climon2_monitor::Clock::wall(&Clock))
     }
 
     /// A clock whose date reads `wall` until advanced.
     pub fn dated(wall: std::time::SystemTime) -> Self {
-        Self(Arc::new((Instant::now(), wall, Mutex::new(Duration::ZERO))))
+        let made = climon2_monitor::Clock::now(&Clock);
+        Self(Arc::new((
+            made,
+            wall,
+            Mutex::new(Duration::ZERO),
+            Mutex::default(),
+        )))
+    }
+
+    /// Waits until the monitor has looked at a wait for `what` at the
+    /// clock's present reading and kept it: whatever that wait holds back
+    /// was not done at this time.
+    pub fn waits(&self, what: &'static str) {
+        let at = *self.0.2.lock().unwrap();
+        give_up::wait_for(&format!("a {what} kept at {at:?}"), || {
+            self.0.3.lock().unwrap().contains(&(what, at)).then_some(())
+        });
     }
 
     /// Moves the clock on by `by`.
@@ -959,6 +1010,26 @@ impl climon2_monitor::Clock for Manual {
     fn wall(&self) -> std::time::SystemTime {
         self.0.1 + *self.0.2.lock().unwrap()
     }
+
+    fn kept(&self, what: &'static str, now: Instant) {
+        let at = now.saturating_duration_since(self.0.0);
+        let mut kept = self.0.3.lock().unwrap();
+        if !kept.contains(&(what, at)) {
+            kept.push((what, at));
+        }
+    }
+}
+
+/// Steps `monitor` until its link to `relay` is `state`.
+pub fn until_link_state(monitor: &mut Monitor, relay: &PublicKey, state: LinkState) {
+    let reached = give_up::poll_for(|| {
+        if monitor.link_state(relay) == Some(state) {
+            return Some(());
+        }
+        monitor.step(&Clock, &Fake);
+        None
+    });
+    assert!(reached.is_some(), "{:?}", monitor.link_state(relay));
 }
 
 /// A monitor in `root`, configured with `config`.
@@ -997,7 +1068,32 @@ pub fn started_looking(
     ),
     filter: &str,
 ) -> Monitor {
-    let (clock, looks) = clocks;
+    let (link, look) = clocks;
+    let system = || -> SharedClock { Arc::new(Clock) };
+    let clocks = Clocks {
+        link,
+        look,
+        schedule: system(),
+        shutdown: Arc::new(climon2_monitor::Shutdown),
+    };
+    started_clocked(root, config, clocks, filter)
+}
+
+/// A clock a monitor and its test share.
+pub type SharedClock = Arc<dyn climon2_monitor::Clock + Send + Sync>;
+
+/// The clocks a monitor runs on: its links', its looks at the store, its
+/// client supervisor's scheduling and its shutdown deadline's.
+pub struct Clocks {
+    pub link: SharedClock,
+    pub look: SharedClock,
+    pub schedule: SharedClock,
+    pub shutdown: SharedClock,
+}
+
+/// A monitor in `root`, configured with `config`, running on `clocks` and
+/// logging what `filter` lets through.
+pub fn started_clocked(root: &Path, config: &str, clocks: Clocks, filter: &str) -> Monitor {
     let home = HomeLayout::at(root).unwrap();
     let executables = root.join("executables");
     fs::create_dir_all(&executables).unwrap();
@@ -1010,30 +1106,48 @@ pub fn started_looking(
         own: None,
         filter: filter.to_owned(),
         dispatch: log.dispatch(Some(filter)).unwrap(),
-        link_clock: clock,
-        look_clock: looks,
+        link_clock: clocks.link,
+        look_clock: clocks.look,
+        schedule_clock: clocks.schedule,
+        shutdown_clock: clocks.shutdown,
         toasts: climon2_monitor::toast::Timings::default(),
     })
     .unwrap()
 }
 
+/// Runs `round` on `monitor` until two rounds in a row end with every
+/// request answered and the same count of commands given
+/// ([`Monitor::answered`]): the second gave nothing new and took in every
+/// answer to what came before, so everything the rounds caused has been
+/// written, heard by its relay and answered, and taken in (#1704).
+pub fn quiet(monitor: &mut Monitor, mut round: impl FnMut(&mut Monitor)) {
+    let mut last = None;
+    let reached = give_up::poll_for(|| {
+        round(monitor);
+        let answered = monitor.answered();
+        if answered.is_some() && answered == last {
+            return Some(());
+        }
+        last = answered;
+        None
+    });
+    assert!(reached.is_some(), "a request stayed unanswered");
+}
+
 /// Steps `monitor` until its rows, as `status|machine|label`, are `rows`,
-/// in any order, at most 10 s. Rows waiting for a client order by when
-/// each entered its condition, which these tests do not pin.
+/// in any order. Rows waiting for a client order by when each entered
+/// its condition, which these tests do not pin.
 pub fn until_rows(monitor: &mut Monitor, rows: &[&str]) {
-    let deadline = Instant::now() + Duration::from_secs(10);
     let mut rows = rows.to_vec();
     rows.sort_unstable();
-    loop {
+    let mut stayed = Vec::new();
+    let found = give_up::poll_for(|| {
         monitor.step(&Clock, &Fake);
-        let mut shown: Vec<_> = monitor.rows().into_iter().map(shown).collect();
-        shown.sort();
-        if shown == rows {
-            return;
-        }
-        assert!(Instant::now() < deadline, "the rows stayed {shown:?}");
-        thread::sleep(Duration::from_millis(10));
-    }
+        stayed = monitor.rows().into_iter().map(shown).collect();
+        stayed.sort();
+        (stayed == rows).then_some(())
+    });
+    assert!(found.is_some(), "the rows stayed {stayed:?}");
 }
 
 /// A row as `status|machine|label`, once its status is checked against

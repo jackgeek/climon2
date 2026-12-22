@@ -52,33 +52,71 @@ const ARROWS: [(u8, Key); 4] = [
     (b'D', Key::Left),
 ];
 
-/// The first key in `input`, one read from the terminal: a read of Escape
-/// alone is Escape, then the first key typed before any escape sequence
-/// starts, then an arrow if the sequence is one. What else follows an
-/// escape in the same read belongs to its sequence, whatever letters it
-/// carries.
-pub(crate) fn action(input: &[u8]) -> Option<Key> {
-    if input == [ESCAPE] {
-        return Some(Key::Escape);
+/// Every key in `input`, one read from the terminal, in order. An escape
+/// ends where its sequence does: `ESC [` and its parameters run to their
+/// final byte, `ESC O` takes the one byte after it, and `ESC` and any other
+/// printable byte is Alt and that key. Only the plain arrows among them are
+/// keys; the rest, whatever letters they carry, do nothing. An Escape the
+/// read ends with, or that a control byte follows, is the Escape key, and a
+/// control byte inside a sequence breaks it and is read afresh, as the
+/// monitor's input router reads them.
+pub(crate) fn actions(input: &[u8]) -> Vec<Key> {
+    let mut keys = Vec::new();
+    let mut rest = input;
+    while let Some((&byte, after)) = rest.split_first() {
+        let (key, next) = if byte == ESCAPE {
+            escaped(after)
+        } else {
+            (key(&TYPED, byte), after)
+        };
+        keys.extend(key);
+        rest = next;
     }
-    let typed = input
-        .iter()
-        .position(|byte| *byte == ESCAPE)
-        .unwrap_or(input.len());
-    let (before, sequence) = input.split_at(typed);
-    before
-        .iter()
-        .find_map(|byte| key(&TYPED, *byte))
-        .or_else(|| arrow(sequence))
+    keys
 }
 
-/// The arrow `sequence` is, if it is one: `ESC [` or `ESC O`, then its
-/// letter.
-fn arrow(sequence: &[u8]) -> Option<Key> {
-    let [ESCAPE, b'[' | b'O', last, ..] = sequence else {
-        return None;
-    };
-    key(&ARROWS, *last)
+/// The key an Escape begins, given the bytes `after` it, and the bytes
+/// after that key.
+fn escaped(after: &[u8]) -> (Option<Key>, &[u8]) {
+    match after {
+        [introducer @ (b'[' | b'O'), body @ ..] => sequence(*introducer, body),
+        [byte, rest @ ..] if printable(*byte) => (None, rest),
+        _ => (Some(Key::Escape), after),
+    }
+}
+
+/// The arrow the sequence `introducer` begins in `body` is, if it is one,
+/// and the bytes after the sequence: those from a control byte that breaks
+/// it, or none if the read ends first.
+fn sequence(introducer: u8, body: &[u8]) -> (Option<Key>, &[u8]) {
+    let length = body
+        .iter()
+        .position(|byte| ends(introducer, *byte))
+        .unwrap_or(body.len());
+    let (parameters, rest) = body.split_at(length);
+    match rest {
+        [last, rest @ ..] if printable(*last) => (arrow(parameters, *last), rest),
+        _ => (None, rest),
+    }
+}
+
+/// Whether `byte` ends the sequence `introducer` begins: a control byte
+/// breaks any, `ESC O` takes one byte, and `ESC [` runs to its final byte.
+fn ends(introducer: u8, byte: u8) -> bool {
+    !printable(byte) || introducer == b'O' || (0x40..=0x7e).contains(&byte)
+}
+
+/// The arrow a sequence with no parameters and the final byte `last` is.
+fn arrow(parameters: &[u8], last: u8) -> Option<Key> {
+    match parameters {
+        [] => key(&ARROWS, last),
+        _ => None,
+    }
+}
+
+/// A byte a sequence may hold: printable ASCII.
+fn printable(byte: u8) -> bool {
+    (0x20..=0x7e).contains(&byte)
 }
 
 fn key(keys: &[(u8, Key)], byte: u8) -> Option<Key> {
@@ -91,41 +129,42 @@ fn key(keys: &[(u8, Key)], byte: u8) -> Option<Key> {
 mod tests {
     use super::*;
 
+    use Key::*;
+
     #[test]
     fn the_stop_key_stops_and_the_pair_key_pairs() {
-        assert_eq!(action(b"s"), Some(Key::Stop));
-        assert_eq!(action(b"xs"), Some(Key::Stop));
-        assert_eq!(action(b"sx"), Some(Key::Stop));
-        assert_eq!(action(b"p"), Some(Key::Pair));
-        assert_eq!(action(b"xp"), Some(Key::Pair));
+        assert_eq!(actions(b"s"), [Stop]);
+        assert_eq!(actions(b"xs"), [Stop]);
+        assert_eq!(actions(b"sx"), [Stop]);
+        assert_eq!(actions(b"p"), [Pair]);
+        assert_eq!(actions(b"xp"), [Pair]);
     }
 
     #[test]
     fn the_cut_accept_and_forget_keys_are_their_letters() {
-        assert_eq!(action(b"c"), Some(Key::Cut));
-        assert_eq!(action(b"a"), Some(Key::Accept));
-        assert_eq!(action(b"f"), Some(Key::Forget));
-        assert_eq!(action(b"\x1bc"), None);
+        assert_eq!(actions(b"c"), [Cut]);
+        assert_eq!(actions(b"a"), [Accept]);
+        assert_eq!(actions(b"f"), [Forget]);
+        assert_eq!(actions(b"\x1bc"), []);
     }
 
     /// RT10, RT12-13: the boxes are worked with Escape, Enter and the
     /// arrows, as a terminal sends them in normal and application mode.
     #[test]
     fn escape_enter_and_the_arrows_work_the_boxes() {
-        assert_eq!(action(b"\x1b"), Some(Key::Escape));
-        assert_eq!(action(b"\r"), Some(Key::Enter));
-        assert_eq!(action(b"x\r"), Some(Key::Enter));
+        assert_eq!(actions(b"\x1b"), [Escape]);
+        assert_eq!(actions(b"\r"), [Enter]);
+        assert_eq!(actions(b"x\r"), [Enter]);
         for (input, key) in [
-            (&b"\x1b[A"[..], Key::Up),
-            (b"\x1b[B", Key::Down),
-            (b"\x1b[C", Key::Right),
-            (b"\x1b[D", Key::Left),
-            (b"\x1bOA", Key::Up),
-            (b"\x1bOB", Key::Down),
-            (b"x\x1b[D", Key::Left),
-            (b"\x1b[Bs", Key::Down),
+            (&b"\x1b[A"[..], Up),
+            (b"\x1b[B", Down),
+            (b"\x1b[C", Right),
+            (b"\x1b[D", Left),
+            (b"\x1bOA", Up),
+            (b"\x1bOB", Down),
+            (b"x\x1b[D", Left),
         ] {
-            assert_eq!(action(input), Some(key), "{input:?}");
+            assert_eq!(actions(input), [key], "{input:?}");
         }
     }
 
@@ -162,12 +201,19 @@ mod tests {
         );
     }
 
+    /// #1825: every key in a read acts, in order, however many arrive
+    /// together.
     #[test]
-    fn the_first_key_in_a_read_wins() {
-        assert_eq!(action(b"ps"), Some(Key::Pair));
-        assert_eq!(action(b"sp"), Some(Key::Stop));
-        assert_eq!(action(b"f\r"), Some(Key::Forget));
-        assert_eq!(action(b"\rs"), Some(Key::Enter));
+    fn every_key_in_a_read_acts_in_order() {
+        assert_eq!(actions(b"ps"), [Pair, Stop]);
+        assert_eq!(actions(b"sp"), [Stop, Pair]);
+        assert_eq!(actions(b"f\r"), [Forget, Enter]);
+        assert_eq!(actions(b"\rs"), [Enter, Stop]);
+        assert_eq!(actions(b"cafx\rp"), [Cut, Accept, Forget, Enter, Pair]);
+        assert_eq!(
+            actions(b"\x1b[A\x1b[B\x1bOC\x1b[D"),
+            [Up, Down, Right, Left]
+        );
     }
 
     #[test]
@@ -186,17 +232,19 @@ mod tests {
             b"r",
             b"C",
             b"A",
+            b"\xc3\xa9",
         ] {
-            assert_eq!(action(input), None, "{input:?}");
+            assert_eq!(actions(input), [], "{input:?}");
         }
     }
 
+    /// X10: an escape sequence, or Alt and a key, does nothing whatever
+    /// letters it carries.
     #[test]
     fn an_escape_sequence_carrying_the_letter_does_nothing() {
         for input in [
             &b"\x1bs"[..],
             b"\x1b[s",
-            b"\x1b\x1b",
             b"x\x03q\x1bs",
             b"x\x1b[1;5s",
             b"\x1b[1;5A",
@@ -205,15 +253,47 @@ mod tests {
             b"\x1bp",
             b"\x1bxA",
             b"\x1b[E",
+            b"\x1b[ s",
+            b"\x1b[?25s",
+            b"\x1bO1",
+            b"\x1b~",
         ] {
-            assert_eq!(action(input), None, "{input:?}");
+            assert_eq!(actions(input), [], "{input:?}");
         }
+    }
+
+    /// #1825: an escape ends with its sequence, and the keys after it in
+    /// the same read act.
+    #[test]
+    fn the_keys_after_an_escape_sequence_act() {
+        assert_eq!(actions(b"\x1bsp"), [Pair]);
+        assert_eq!(actions(b"\x1b[Bs"), [Down, Stop]);
+        assert_eq!(actions(b"\x1b[1;5Ap"), [Pair]);
+        assert_eq!(actions(b"\x1bOAs"), [Up, Stop]);
+        assert_eq!(actions(b"\x1bO1s"), [Stop]);
+        assert_eq!(actions(b"\x1b s"), [Stop]);
+        assert_eq!(actions(b"\x1b~p"), [Pair]);
+        assert_eq!(actions(b"\x1b[As\x1bcp"), [Up, Stop, Pair]);
+    }
+
+    /// #1825: an Escape a control byte follows is the Escape key, and the
+    /// byte after it is read afresh, as a control byte that breaks a
+    /// sequence is.
+    #[test]
+    fn an_escape_before_a_control_byte_is_the_escape_key() {
+        assert_eq!(actions(b"\x1b\x1b"), [Escape, Escape]);
+        assert_eq!(actions(b"\x1b\r"), [Escape, Enter]);
+        assert_eq!(actions(b"\x1b\x1b[A"), [Escape, Up]);
+        assert_eq!(actions(b"\x1b[1\rp"), [Enter, Pair]);
+        assert_eq!(actions(b"\x1b[1;\x1b[B"), [Down]);
+        assert_eq!(actions(b"\x1bO\x1b"), [Escape]);
+        assert_eq!(actions(b"\x1b[1\xc3s"), [Stop]);
     }
 
     #[test]
     fn a_key_before_an_escape_sequence_acts() {
-        assert_eq!(action(b"s\x1b[A"), Some(Key::Stop));
-        assert_eq!(action(b"xs\x1bs"), Some(Key::Stop));
-        assert_eq!(action(b"p\x1b[A"), Some(Key::Pair));
+        assert_eq!(actions(b"s\x1b[A"), [Stop, Up]);
+        assert_eq!(actions(b"xs\x1bs"), [Stop]);
+        assert_eq!(actions(b"p\x1b[A"), [Pair, Up]);
     }
 }

@@ -20,11 +20,11 @@ use climon2_test_term::{
 use serde_json::Value;
 use std::fs;
 use support::{
-    Package, TIMEOUT, kill_session,
+    Package, UNTIMED, kill_session,
     pair::{
-        RelayHome, disconnect, fingerprint, framed_monitor, framed_monitor_on, framed_monitor_with,
-        host_name, kept, leave, links, links_file, lists, pair, pair_piped, rename,
-        second_host_name,
+        RelayHome, StillLinks, disconnect, fingerprint, framed_monitor, framed_monitor_in,
+        framed_monitor_on, host_name, kept, leave, links, links_file, lists, pair, pair_piped,
+        rename, second_host_name,
     },
     proxy::Proxy,
     remote::RELAYED,
@@ -34,6 +34,15 @@ use support::{
 /// The host width DLG-01's table layout is written for: the dialog's
 /// columns grow with the host.
 const DIALOG_COLS: u16 = 160;
+
+/// What the hub's local session runs: it has no time limit, so however
+/// long a loaded machine takes over the test, the session is still live
+/// when the test kills it. A `/bin/sleep 123` here could run out first,
+/// and the kill then exited 125, no live session matching (#1745).
+const LOCAL: &[&str] = &UNTIMED[0].argv;
+
+/// The command the sessions drawer shows for [`LOCAL`].
+const LOCAL_COMMAND: &str = UNTIMED[0].command;
 
 /// The release every packaged program of this build names.
 const RELEASE: &str = env!("CARGO_PKG_VERSION");
@@ -131,7 +140,7 @@ const ESCAPE: &str = "\x1b\x1b[I";
 fn close(monitor: &mut Terminal) {
     monitor.send(ESCAPE).unwrap();
     let gone = |screen: &str| !screen.contains("╭─ links ");
-    if monitor.wait_for_screen(TIMEOUT, gone).is_err() {
+    if monitor.wait_for_screen(gone).is_err() {
         panic!("the dialog stayed:\n{}", monitor.screen());
     }
 }
@@ -171,9 +180,9 @@ fn names(hub: &Package) -> Vec<String> {
 #[test]
 fn dlg_01_the_dialog_lists_every_relay_in_its_state() {
     let hub = Package::new();
-    let local = kept(&hub, &["/bin/sleep", "123"]);
+    let local = kept(&hub, LOCAL);
     let mut monitor = framed_monitor_on(&hub, DIALOG_COLS);
-    lists(&mut monitor, &[&["/bin/sleep 123"]]);
+    lists(&mut monitor, &[&[LOCAL_COMMAND]]);
     let empty = open(&mut monitor);
     assert_eq!(
         empty,
@@ -187,7 +196,7 @@ fn dlg_01_the_dialog_lists_every_relay_in_its_state() {
         ]
     );
     close(&mut monitor);
-    lists(&mut monitor, &[&["/bin/sleep 123"]]);
+    lists(&mut monitor, &[&[LOCAL_COMMAND]]);
     monitor.send(format!("{ESCAPE}\x1d?")).unwrap();
     let listed = |screen: &str| {
         let links = screen
@@ -196,7 +205,7 @@ fn dlg_01_the_dialog_lists_every_relay_in_its_state() {
         links.is_some_and(|line| line.contains("Ctrl+5 then L"))
     };
     monitor
-        .wait_for_screen(TIMEOUT, listed)
+        .wait_for_screen(listed)
         .unwrap_or_else(|_| panic!("{}", monitor.screen()));
     leave(monitor);
 
@@ -230,7 +239,7 @@ fn dlg_01_the_dialog_lists_every_relay_in_its_state() {
     let mut monitor = framed_monitor_on(&hub, DIALOG_COLS);
     lists(
         &mut monitor,
-        &[&["local", "/bin/sleep 123"], &["yak", RELAYED]],
+        &[&["local", LOCAL_COMMAND], &["yak", RELAYED]],
     );
     let today = |screen: &str| {
         dialog(screen).is_some_and(|lines| {
@@ -249,7 +258,7 @@ fn dlg_01_the_dialog_lists_every_relay_in_its_state() {
         }
         whole
     };
-    if monitor.wait_for_screen(TIMEOUT, shown).is_err() {
+    if monitor.wait_for_screen(shown).is_err() {
         panic!("{}", monitor.screen());
     }
     let lines = matched.into_inner();
@@ -322,7 +331,7 @@ fn dlg_01_the_dialog_lists_every_relay_in_its_state() {
     // LNK-08: the link's loss raises a notice toast naming the relay and
     // the label its rows now show.
     let toasted = |screen: &str| screen.contains("yak: Link lost");
-    if monitor.wait_for_screen(TIMEOUT, toasted).is_err() {
+    if monitor.wait_for_screen(toasted).is_err() {
         panic!("no toast:\n{}", monitor.screen());
     }
     for _ in 0..4 {
@@ -341,7 +350,7 @@ fn dlg_01_the_dialog_lists_every_relay_in_its_state() {
     // closing it goes back to the local session, and it opens over that.
     close(&mut monitor);
     let uncovered = |screen: &str| !support::drawer::any(screen);
-    monitor.wait_for_screen(TIMEOUT, uncovered).unwrap();
+    monitor.wait_for_screen(uncovered).unwrap();
     open(&mut monitor);
     row(
         &mut monitor,
@@ -437,7 +446,7 @@ fn dlg_02_one_form_edits_a_relay_and_forget_asks_first() {
     );
     monitor.send("\r").unwrap();
     let cancelled = |screen: &str| !screen.contains("┌ Forget the relay ");
-    monitor.wait_for_screen(TIMEOUT, cancelled).unwrap();
+    monitor.wait_for_screen(cancelled).unwrap();
     assert_eq!(names(&hub), ["box", "pi"], "Cancel forgets nothing");
     monitor.send("\x1b[3~").unwrap();
     shows(&mut monitor, " Forget the relay ", &["Forget box?"]);
@@ -448,7 +457,7 @@ fn dlg_02_one_form_edits_a_relay_and_forget_asks_first() {
                 && !lines.iter().any(|line| line.starts_with("box"))
         })
     };
-    if monitor.wait_for_screen(TIMEOUT, forgotten).is_err() {
+    if monitor.wait_for_screen(forgotten).is_err() {
         panic!("{}", monitor.screen());
     }
     assert_eq!(names(&hub), ["pi"]);
@@ -582,11 +591,14 @@ fn pair_09_the_dialog_pairs_names_and_pairs_again() {
 /// address is edited to one that reaches it, and again when Reconnect is
 /// pressed after it comes back. A starting monitor dials every relay it
 /// was not told to disconnect at once, and a refusing one only once in
-/// the minute after.
+/// the minute after. In a test build the links' clocks stand still
+/// ([`StillLinks`]), so that minute never runs out however long a loaded
+/// machine takes over the scenario (#1746).
 #[test]
 fn loss_08_an_address_edit_and_reconnect_dial_at_once() {
     let hub = Package::new();
-    let mut relay = RelayHome::start();
+    let clocks = StillLinks::new(&hub);
+    let mut relay = clocks.relay();
     let proxy = Proxy::faithful(relay.listen());
     let pin = relay.mint();
     let output = pair_piped(&hub, &proxy.address().to_string(), &format!("{pin}\n"), &[]);
@@ -598,17 +610,14 @@ fn loss_08_an_address_edit_and_reconnect_dial_at_once() {
     rename(&hub, &["yak", "held"]);
     let slow = serde_json::json!({"limits": {"retry":
         {"initial_ms": 60000, "cap_ms": 60000, "jitter_percent": 0}}});
-    let mut monitor = framed_monitor_with(&hub, slow);
+    let mut monitor = framed_monitor_in(&hub, slow, &clocks.monitor());
     open(&mut monitor);
     let proxied = proxy.address().to_string();
     row(&mut monitor, &["yak", "Linked", RELEASE, &proxied]);
     row(&mut monitor, &["held", "On hold"]);
     // Its pairing's first link, then the starting monitor's dial.
-    let deadline = std::time::Instant::now() + TIMEOUT;
-    while held.dials() < 2 {
-        assert!(std::time::Instant::now() < deadline, "{}", held.dials());
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
+    let reached = climon2_test_term::give_up::poll_for(|| (held.dials() >= 2).then_some(()));
+    assert!(reached.is_some(), "{}", held.dials());
 
     // The proxy takes no more dials, and the relay's link is lost; the
     // relay comes back where the proxy never reaches.
@@ -717,7 +726,7 @@ fn a_reconnected_relays_rows_say_dialling_until_the_dial_ends() {
     let explained = |screen: &str| {
         support::pair::strip(screen).is_some_and(|strip| strip.starts_with("○ slow: disconnected"))
     };
-    if monitor.wait_for_screen(TIMEOUT, explained).is_err() {
+    if monitor.wait_for_screen(explained).is_err() {
         panic!("{}", monitor.screen());
     }
 
@@ -731,7 +740,7 @@ fn a_reconnected_relays_rows_say_dialling_until_the_dial_ends() {
     lists(&mut monitor, &[&["Dialling", "slow", "slow-cmd"]]);
     let dialling =
         |screen: &str| support::pair::strip(screen).as_deref() == Some("○ slow: dialling");
-    if monitor.wait_for_screen(TIMEOUT, dialling).is_err() {
+    if monitor.wait_for_screen(dialling).is_err() {
         panic!("{}", monitor.screen());
     }
     lists(&mut monitor, &[&["Link lost", "slow", "slow-cmd"]]);

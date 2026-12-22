@@ -96,7 +96,7 @@ mod tests {
     /// tick, as before, so with the report in time it costs no grace.
     #[test]
     fn only_a_missing_report_is_waited_for_past_a_tick() {
-        let now = Instant::now();
+        let now = climon2_platform::clock::epoch();
         let waits = |deadline, reported, discovered| waits(deadline, reported, discovered, now);
         let ticked = now - std::time::Duration::from_millis(60);
         assert!(waits(ticked, false, true));

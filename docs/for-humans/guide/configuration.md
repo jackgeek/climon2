@@ -50,7 +50,7 @@ Linux and macOS print; Windows prints one of its own.
 [monitor.limits.memory]
 # Most memory the monitor tracks in all, in bytes. 1 to 9223372036854775807.
 # total_bytes = 603979776
-# Memory for each session: its client library, terminal model and held copy, in bytes. 1 to 9223372036854775807.
+# Memory for each session: its client library and terminal model, in bytes. 1 to 9223372036854775807.
 # client_bytes = 67174400
 # Most memory one session's local history may use, in bytes. 1 to 9223372036854775807.
 # history_bytes_per_session = 16777216
@@ -116,6 +116,8 @@ Linux and macOS print; Windows prints one of its own.
 # assembly_records = 32
 # Most bytes a session daemon holds for notifications it assembles. 1 to 9223372036854775807.
 # assembly_bytes = 65536
+# Largest clipboard copy a new session holds and a monitor fetches, in units of 1024 bytes. 1 to 65536.
+# clipboard_kib = 1024
 
 [monitor.limits.scheduling]
 # Most hello probes in flight at once. 1 to 4294967295.
@@ -447,13 +449,15 @@ making `Ctrl+[` the escape prefix: Ctrl+[ is Escape, so it delays bare Escape,
 and in the monitor legacy Alt+s/x/j/? may trigger the shortcuts.
 
 **Clipboard.** When a program in a session copies text with OSC 52, the
-[monitor](monitor.md#copies) offers the copy and sends it to your clipboard
-only when you press `Ctrl+Y`; `c2 exec` and `c2 attach`
-drop copies. No setting changes this. The old `client.clipboard` setting
-is [no longer used](#settings-no-longer-used) and is ignored. Copies need
-`monitor.limits.transfer.drain_payload_bytes` of at least 65536 (the
-default) to reach the monitor. See
-[Clipboard copies](terminals.md#clipboard-copies).
+session keeps the copy, the [monitor](monitor.md#copies) announces it, and
+the copy goes to your clipboard only when you press `Ctrl+Y`; `c2 exec` and
+`c2 attach` drop copies. No setting changes this. The old `client.clipboard`
+setting is [no longer used](#settings-no-longer-used) and is ignored.
+`monitor.limits.payload.clipboard_kib` sets the largest copy, in units of
+1024 bytes (1 to 65536, default 1024). It is the one limit that is not in
+bytes. `c2 exec` reads it as the largest copy a new session keeps, for that
+session's whole life, and a monitor reads it when it starts as the largest
+copy it fetches. See [Clipboard copies](terminals.md#clipboard-copies).
 
 **Scrollback.** `scrollback.max_rows` (0 to 100000, default 10000) is how many
 rows of normal-screen history a session keeps for redrawing. It is set when the
@@ -467,8 +471,8 @@ made in. Leave it out and climon2 makes a folder for each climon2 home:
 `%LOCALAPPDATA%\c2\<hash>` on Windows, where the hash stands for the home's
 path.
 
-- **The path** must be absolute, without `..`, and at most 61 bytes long (65
-  on Windows), so that a socket's name still fits after it. climon2 expands
+- **The path** must be absolute, without `..`, and at most 61 bytes long on
+  every platform, so that a socket's name still fits after it. climon2 expands
   neither `~` nor variables in the file.
 - **Let climon2 make the folder.** When it is missing, climon2 creates it so
   that only you have access; the folder above it must exist. A folder that is
@@ -539,6 +543,11 @@ The limits must also fit together:
 - `payload.assembly_bytes` and `assembly_records` limit how the daemon builds
   notifications. They are not monitor memory, so no monitor total includes
   them.
+- `memory.total_bytes` must hold the one copy a monitor fetches at a time,
+  with its encoding for your terminal: 2392 bytes for each unit of
+  `payload.clipboard_kib`, and 8 more. So `clipboard_kib` can be at most
+  `total_bytes` minus 8, divided by 2392. A `clipboard_kib` your file leaves
+  out falls to what a total you set can hold.
 - `queues.progress_bytes` must be less than `event_bytes`, and
   `progress_records` less than `event_records`. This leaves room for normal
   work.
@@ -583,22 +592,22 @@ limits stop fitting together. A limit you set far from the defaults can
 squeeze the ones you left out to tiny values without an error: set only
 `event_bytes = 65536` and the chunk and metadata record fall to 1 byte. `c2 config` shows every limit that moved and the setting it fits.
 
-`memory.client_bytes` is shared, per session, between the client library,
-the session's last clipboard copy and the monitor's copy of the session's
-terminal (its **terminal model**). The library's share is its request and
-event queues, one wire frame, and its 1048576-byte instance memory: 3407872
-bytes by default. The copy takes 65536 bytes. Both must fit inside
-`client_bytes`, and the terminal model gets the rest.
+`memory.client_bytes` is shared, per session, between the client library
+and the monitor's copy of the session's terminal (its **terminal model**).
+The library's share is its request and event queues, one wire frame, and its
+1048576-byte instance memory: 3407872 bytes by default. It must fit inside
+`client_bytes`, and the terminal model gets the rest. A session's clipboard
+copy takes none of it: the session keeps the copy, not the monitor.
 
 The monitor also refuses limits too small for one session's terminal model at
 the largest session size, 500x200. (`exec` does not check this.) Such a model
 needs 16966087 bytes for its current screen plus the history that holds its
 latest page. So:
 
-- `memory.client_bytes` must hold that plus the library's share and the
-  copy (20439495 bytes by default).
+- `memory.client_bytes` must hold that plus the library's share (20373959
+  bytes by default).
 - `memory.total_bytes` must hold all that plus the monitor's one shared parser
-  (22536647 bytes by default).
+  (22471111 bytes by default).
 - `memory.history_bytes_total` and `history_bytes_per_session` must hold that
   history: 12115200 bytes.
 
@@ -606,7 +615,7 @@ A limit here that your file leaves out rises to hold the model; one you set
 too small is refused. The error names the first limit to raise. Limits that only just pass will let
 such a session in. But to redraw it next to its current model, the model's
 share of a client's memory needs at least 33932174 bytes (36029326 in the total
-with the parser, plus the library's share and the copy). The monitor redraws whenever the
+with the parser, plus the library's share). The monitor redraws whenever the
 session changes size.
 
 ## The relay

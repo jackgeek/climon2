@@ -11,14 +11,16 @@ mod support;
 
 use climon2_fixtures::second_release::VERSION as SECOND;
 use climon2_link::{Advertisement, Session};
-use std::{
-    fs, thread,
-    time::{Duration, Instant},
-};
+use serde_json::json;
+use std::fs;
 use support::{
-    Package, TIMEOUT,
+    Package,
+    forker::Forker,
     library::install_second_release,
-    pair::{RelayHome, hub_monitor, leave, links_file, lists, pair, pair_piped, rename},
+    pair::{
+        RelayHome, StillLinks, hub_monitor, hub_monitor_in, leave, links_file, lists, pair,
+        pair_piped, rename, says,
+    },
     scripted,
     stand_in::{Defect, StandInRelay},
 };
@@ -75,6 +77,13 @@ fn linked_at(relays: &serde_json::Value) -> Vec<serde_json::Value> {
         .collect()
 }
 
+/// What a test build's hub monitor logs once its link's thread, with the
+/// links' clock standing still `at` milliseconds past its origin, has
+/// looked at its redial wait and kept it (`hook_clock::kept`).
+fn redial_kept(at: u64) -> String {
+    format!("test hook: redial wait kept at {at} ms on a clock standing still")
+}
+
 /// REV-02 at the Monitor layer (V15-17, K8, #199 item 2): a relay that
 /// comes back sharing no link revision with the packaged hub monitor
 /// refuses its link. The relay's row says `Upgrade` instead of what a lost
@@ -88,15 +97,41 @@ fn rev_02_an_incompatible_relays_rows_say_upgrade_in_the_hub_monitor() {
     paired(&hub, &relay);
     rename(&hub, &["alpha"]);
     let before = links_file(&hub, "relays.json").unwrap();
-    let mut monitor = hub_monitor(&hub);
+    let links = StillLinks::new(&hub);
+    let steady = json!({"limits": {"retry": {"jitter_percent": 0}}});
+    let mut monitor = hub_monitor_in(&hub, steady, &links.monitor());
     lists(&mut monitor, &[&["alpha", "alpha-copy"]]);
 
     relay.refuse();
+    // In a test build the links' clock stands still: the drop's ordinary
+    // first second is moved past, and the refused redial comes at 1000 ms.
+    // The monitor then waits the slow pace: kept a millisecond short of
+    // the minute, it has dialled no more, and at the minute it dials again.
+    // A release archive has no hook: there the scenario holds only the
+    // refusal, and the real-time pace belongs to the release-timing suite
+    // (#1820).
+    let clock = links.monitor_clock();
+    if let Some(clock) = clock {
+        says(&hub, "monitor", &redial_kept(0), 1);
+        clock.set(1_000);
+    }
     lists(&mut monitor, &[&["Upgrade", "alpha", "alpha-copy"]]);
     let refused_at = linked_at(&links_file(&hub, "relays.json").unwrap());
-    thread::sleep(Duration::from_secs(3));
+    // Against an archive, the release-timing suite holds 3 s here (#1820).
+    climon2_test_term::release_timing::hold("rev-02 refused");
+    if let Some(clock) = clock {
+        says(&hub, "monitor", &redial_kept(1_000), 1);
+        clock.set(60_999);
+        says(&hub, "monitor", &redial_kept(60_999), 1);
+    }
     assert_eq!(relay.refused(), 1, "redialled before the slow pace");
     lists(&mut monitor, &[&["Upgrade", "alpha", "alpha-copy"]]);
+    if let Some(clock) = clock {
+        clock.set(61_000);
+        let redialled =
+            climon2_test_term::give_up::poll_for(|| (relay.refused() == 2).then_some(()));
+        assert!(redialled.is_some(), "not redialled at the slow pace");
+    }
     // The refusal changes nothing the pairing keeps, and is no link: it
     // does not move when the relay last linked. The monitor's own first
     // link did move it past pairing, so only the pairing's other fields
@@ -203,11 +238,10 @@ printf '\033]2;daemon:%s\007' "${CLIMON2_SECOND_RELEASE_DAEMON:-none}"; sleep 0.
 
 /// Waits until `package`'s monitor log holds `text`.
 fn monitor_logged(package: &Package, text: &str) {
-    let deadline = Instant::now() + TIMEOUT;
-    while !monitor_log(package).contains(text) {
-        assert!(Instant::now() < deadline, "{}", monitor_log(package));
-        thread::sleep(Duration::from_millis(50));
-    }
+    let reached = climon2_test_term::give_up::poll_for(|| {
+        (monitor_log(package).contains(text)).then_some(())
+    });
+    assert!(reached.is_some(), "{}", monitor_log(package));
 }
 
 /// REV-06 at the Pair layer (V11-13): the relay's machine runs a session of
@@ -220,6 +254,9 @@ fn monitor_logged(package: &Package, text: &str) {
 #[test]
 fn rev_06_the_relay_serves_each_session_through_its_own_release() {
     let hub = Package::new();
+    // Until the release has run, a write of its executables in this
+    // process fails fast (#1594).
+    let mut forker = Forker::start();
     // Installed before the relay starts, which would otherwise restart
     // into it (#509).
     let mut relay = RelayHome::start_private_after(|package| {
@@ -230,6 +267,7 @@ fn rev_06_the_relay_serves_each_session_through_its_own_release() {
     });
     let executables = relay.package.executable_home();
     let second = second_release_session(&relay.package);
+    forker.stop();
     assert!(!hub.executable_home().join(SECOND).exists());
     pair(&hub, &mut relay);
     rename(&hub, &["yak"]);

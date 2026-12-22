@@ -23,6 +23,7 @@ fn request(shown: Shown, path: Option<&str>) -> Request<'_> {
         shown,
         form: Form::Text,
         held: hold,
+        folder: "/home/you/.c2-run",
     }
 }
 
@@ -594,8 +595,8 @@ fn a_retired_path_named_alone_still_says_why_the_file_is_refused() {
 fn a_file_only_the_terminal_model_check_refuses_names_the_monitor_alone() {
     let text = "monitor.limits.memory.client_bytes = 16777216\n";
     let shown = refusal(None, text);
-    let error = "the current model and recent page of a 500x200 session, its client library's \
-                 share and its clipboard copy (20439495) may not exceed \
+    let error = "the current model and recent page of a 500x200 session and its client \
+                 library's share (20373959) may not exceed \
                  monitor.limits.memory.client_bytes (16777216)";
     assert!(
         shown.contains(&format!("\n# INVALID: {error}.\n# Default: ")),
@@ -611,7 +612,7 @@ fn a_file_only_the_terminal_model_check_refuses_names_the_monitor_alone() {
 fn a_limit_only_the_terminal_model_check_raises_shows_the_value_in_use() {
     let shown = every("monitor.limits.queues.event_bytes = 60000000\n");
     let client = "\
-# In use: 79390919, to fit monitor.limits.queues.event_bytes.
+# In use: 79325383, to fit monitor.limits.queues.event_bytes.
 # client_bytes = 67174400
 ";
     assert!(shown.contains(client), "{shown}");

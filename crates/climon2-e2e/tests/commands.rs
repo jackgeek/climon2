@@ -16,19 +16,12 @@ mod support;
 use climon2_test_term::{
     Terminal,
     dialog::{LINKS, boxed},
+    give_up,
 };
 use serde_json::{Value, json};
-use std::{
-    fs,
-    net::TcpListener,
-    os::unix::fs::PermissionsExt,
-    path::Path,
-    process::Output,
-    thread,
-    time::{Duration, Instant},
-};
+use std::{fs, net::TcpListener, os::unix::fs::PermissionsExt, path::Path, process::Output};
 use support::{
-    Package, TIMEOUT, kill_session,
+    Package, kill_session,
     pair::{
         RelayHome, framed_monitor, framed_monitor_with, host_name, kept, leave,
         links as links_folder, links_file, lists, pair, pair_piped, piped, says, second_host_name,
@@ -87,15 +80,14 @@ fn listed(hub: &Package) -> Vec<Value> {
 /// Waits until `c2 m l --json` lists the first relay in state `state`, and
 /// gives that relay as listed.
 fn listed_as(hub: &Package, state: Value) -> Value {
-    let deadline = Instant::now() + TIMEOUT;
-    loop {
+    climon2_test_term::give_up::until(|gave_up| {
         let first = listed(hub).remove(0);
         if first["state"] == state {
-            return first;
+            return Some(first);
         }
-        assert!(Instant::now() < deadline, "listed as {first}, not {state}");
-        thread::sleep(Duration::from_millis(50));
-    }
+        assert!(!gave_up, "listed as {first}, not {state}");
+        None
+    })
 }
 
 /// How many links the relay has logged coming up. Its event line
@@ -116,7 +108,7 @@ fn in_box(monitor: &mut Terminal, title: &str, wanted: &[&str]) {
                 .all(|text| lines.iter().any(|line| line.starts_with(text)))
         })
     };
-    if monitor.wait_for_screen(TIMEOUT, holds).is_err() {
+    if monitor.wait_for_screen(holds).is_err() {
         panic!("{wanted:?} never in {title:?}:\n{}", monitor.screen());
     }
 }
@@ -136,7 +128,7 @@ fn closed(monitor: &mut Terminal, title: &str) {
         form => form.trim().to_owned(),
     };
     let gone = |screen: &str| !screen.contains(&top);
-    if monitor.wait_for_screen(TIMEOUT, gone).is_err() {
+    if monitor.wait_for_screen(gone).is_err() {
         panic!("{title:?} stayed:\n{}", monitor.screen());
     }
 }
@@ -192,7 +184,7 @@ fn none_listed(monitor: &mut Terminal) {
 /// Waits until `monitor`'s status strip is `said`.
 fn strip_says(monitor: &mut Terminal, said: &str) {
     let told = |screen: &str| strip(screen).as_deref() == Some(said);
-    if monitor.wait_for_screen(TIMEOUT, told).is_err() {
+    if monitor.wait_for_screen(told).is_err() {
         panic!("the strip: {:?}", strip(&monitor.screen()));
     }
 }
@@ -552,15 +544,14 @@ fn sto_05_a_form_writes_only_what_changed_and_a_forgotten_relay_is_refused() {
 /// Waits until `c2 m l --json` lists the first relay with running
 /// monitors that satisfy `done`, and gives that relay as listed.
 fn monitors_until(hub: &Package, done: impl Fn(&[Value]) -> bool) -> Value {
-    let deadline = Instant::now() + TIMEOUT;
-    loop {
+    climon2_test_term::give_up::until(|gave_up| {
         let first = listed(hub).remove(0);
         if done(first["monitors"].as_array().unwrap()) {
-            return first;
+            return Some(first);
         }
-        assert!(Instant::now() < deadline, "listed as {first}");
-        thread::sleep(Duration::from_millis(50));
-    }
+        assert!(!gave_up, "listed as {first}");
+        None
+    })
 }
 
 /// The cells of each row of `table`, `c2 m l`'s table, its header first.
@@ -578,17 +569,16 @@ fn cells(table: &str) -> Vec<Vec<String>> {
 /// Waits until `c2 m l` prints a table whose rows, each as its cells,
 /// satisfy `done`, and gives that table.
 fn table_until(hub: &Package, done: impl Fn(&[Vec<String>]) -> bool) -> String {
-    let deadline = Instant::now() + TIMEOUT;
-    loop {
+    climon2_test_term::give_up::until(|gave_up| {
         let output = c2(hub, &["m", "l"]);
         assert_eq!(output.status.code(), Some(0), "{output:?}");
         let table = String::from_utf8(output.stdout).unwrap();
         if done(&cells(&table)[1..]) {
-            return table;
+            return Some(table);
         }
-        assert!(Instant::now() < deadline, "listed as {table}");
-        thread::sleep(Duration::from_millis(50));
-    }
+        assert!(!gave_up, "listed as {table}");
+        None
+    })
 }
 
 /// Sends `signal` to the process `pid`.
@@ -618,7 +608,8 @@ fn status_files(hub: &Package) -> Vec<String> {
 /// killed outright gives no row, and its files stay, `list` deleting
 /// nothing. A relay its user disconnects is the store's one row, whatever
 /// runs. A suspended monitor shows `Not responding` once its file is
-/// more than 15 seconds old, and its state again once it runs. With every
+/// more than 15 seconds old, and its state again once it runs: its link
+/// lost, for the relay heard nothing from it for 15 seconds. With every
 /// monitor gone the store's row is left. A `links/links-status.json` and a
 /// `links/monitor.lock` left by an earlier build are ignored.
 #[test]
@@ -746,7 +737,7 @@ fn cmd_04_list_gives_a_row_for_each_running_monitor() {
     }
 
     signal(quick_pid, nix::sys::signal::Signal::SIGKILL);
-    quick.wait_exit(TIMEOUT).unwrap();
+    quick.wait_exit().unwrap();
     let kept = status_files(&hub);
     let one = monitors_until(&hub, |monitors| monitors.len() == 1);
     assert_eq!(one["monitors"][0]["pid"], i64::from(patient_pid), "{one}");
@@ -758,7 +749,12 @@ fn cmd_04_list_gives_a_row_for_each_running_monitor() {
     assert_eq!(marked["why"], "disconnected", "{marked}");
     assert_eq!(marked["monitors"], json!([]), "{marked}");
     silent(&c2(&hub, &["m", "r", &host_name()]));
-    monitors_until(&hub, |monitors| monitors.len() == 1);
+    // The reconnect ends the hour's wait: the patient monitor links.
+    let relinked = monitors_until(&hub, |monitors| monitors.len() == 1 && linked(&monitors[0]));
+    let instance = relinked["monitors"][0]["instance"].as_str().unwrap();
+    // What the relay logs when this monitor's link ends (relay/src/logs.rs).
+    let relay_ended = format!("monitor=\"{}\" why=", &instance[..8]);
+    let relay_before = times(&relay.package, "relay", &relay_ended);
 
     signal(patient_pid, nix::sys::signal::Signal::SIGSTOP);
     let silent = monitors_until(&hub, |monitors| {
@@ -770,9 +766,18 @@ fn cmd_04_list_gives_a_row_for_each_running_monitor() {
         i64::from(patient_pid),
         "{silent}"
     );
+    // The stopped monitor sends nothing, so the relay ends its link once
+    // it has heard nothing for 15 seconds. The monitor is left only once it
+    // shows that link lost, which it says after it has ended the session
+    // streams the link carried: a link whose end it heard only during its
+    // shutdown would leave a session's Leave unconfirmed, and the exit
+    // would fail (#1736).
+    give_up::wait_for("the relay to end the silent link", || {
+        (times(&relay.package, "relay", &relay_ended) > relay_before).then_some(())
+    });
     signal(patient_pid, nix::sys::signal::Signal::SIGCONT);
     monitors_until(&hub, |monitors| {
-        monitors.len() == 1 && monitors[0]["state"] != "Not responding"
+        monitors.len() == 1 && monitors[0]["state"] == "Link lost"
     });
 
     leave(patient);

@@ -7,10 +7,18 @@
 
 use std::{fs, path::Path};
 
+#[path = "workflows/archives.rs"]
+mod archives;
 #[path = "workflows/gate_order.rs"]
 mod gate_order;
+#[path = "workflows/macos.rs"]
+mod macos;
+#[path = "workflows/release_timing.rs"]
+mod release_timing;
 #[path = "workflows/unix.rs"]
 mod unix;
+#[path = "workflows/windows.rs"]
+mod windows;
 
 fn workflow(name: &str) -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -192,10 +200,10 @@ fn pull_requests_never_qualify() {
     assert!(!workflow("measure.yml").contains("qualify"));
 }
 
-/// #319: the Windows Dist job builds the zip on `windows-2025`. Unlike the
-/// Windows Test and Quality jobs it does not wait for the Windows scope, so
-/// `CLIMON2_WINDOWS_TESTS=off` never skips it. Only a monitor links or TUI
-/// redo pull request that runs no Windows job (#488, #544, #845) does.
+/// #319, #1663: the Windows Dist job builds the zip on `windows-2025`. It is
+/// one of Windows's always jobs: only a run whose Windows tier is `off`, a
+/// feature pull request that does not affect Windows or a TUI redo one (#488,
+/// #544, #845, #1612 point 11), skips it.
 #[test]
 fn the_windows_dist_job_runs_on_windows_2025_whatever_the_switch_says() {
     let check = workflow("check.yml");
@@ -239,8 +247,8 @@ fn the_platforms_job_asks_the_platforms_script() {
             "the script alone names the {feature} feature's branches"
         );
     }
-    // The Windows Test, Quality and Archive jobs need the scope, so they skip with it.
-    for name in ["windows-scope", "windows-dist"] {
+    // Windows's always jobs skip only when Windows is `off` (#1663).
+    for name in ["windows-dist", "windows-smoke"] {
         let lines = job(&check, name);
         assert!(
             lines.contains(&"    if: needs.platforms.outputs.windows != 'off'"),
@@ -251,23 +259,27 @@ fn the_platforms_job_asks_the_platforms_script() {
         condition(&job(&check, "quality"))
             .starts_with("needs.platforms.outputs.macos != 'off' && "),
     );
-    let linux = "'[\"ubuntu-24.04\"]'";
-    for (name, key, platform, only) in [
-        ("macos", "runner", "macos", linux),
-        ("neutral", "os", "windows", linux),
-    ] {
+    // The test job's macOS leg runs only in the `full` tier (#1662). The
+    // neutral job has no Windows leg since the Windows switch (#1663): main's
+    // full Windows test job runs those contracts there.
+    assert!(
+        job(&check, "neutral").contains(&"        os: [ubuntu-24.04]"),
+        "{:#?}",
+        job(&check, "neutral")
+    );
+    {
+        let (name, key, start) = (
+            "macos",
+            "runner",
+            "fromJSON(needs.platforms.outputs.macos == 'full' && '[\"macos-15\", \"ubuntu-24.04\"]' || ",
+        );
         let lines = job(&check, name);
         let at = lines
             .iter()
             .position(|line| line.trim_start().starts_with(&format!("{key}:")))
             .unwrap_or_else(|| panic!("{name} has no {key}"));
         let matrix = lines[at..at + 2].join(" ");
-        assert!(
-            matrix.contains(&format!(
-                "fromJSON(needs.platforms.outputs.{platform} == 'off' && {only} || "
-            )),
-            "{name}: {matrix}"
-        );
+        assert!(matrix.contains(start), "{name}: {matrix}");
         assert!(
             lines
                 .iter()
@@ -277,45 +289,37 @@ fn the_platforms_job_asks_the_platforms_script() {
     }
 }
 
-/// #544 (owner decision, 2026-11-28): when the platforms job says `on`, as
-/// for a Stack W pull request or one that changes Windows-only code, the
-/// Windows scope says test, so the Windows Test and Archive jobs run whatever
-/// `CLIMON2_WINDOWS_TESTS` says. The Windows Quality job does not: such a
-/// pull request is gated on the owner's machines (quality.yml).
+/// #544, #1663: the Windows Quality job runs only where Windows runs its
+/// platform tier or more, and never for a pull request into a feature branch,
+/// whose stack the owner's machines gate (quality.yml). The Windows scope job
+/// is retired.
 #[test]
-fn a_windows_answer_of_on_runs_the_windows_tests_but_not_the_windows_quality_job() {
+fn the_windows_quality_job_runs_only_when_windows_is_affected_and_never_for_a_feature() {
     let check = workflow("check.yml");
-    let scope = job(&check, "windows-scope");
-    assert!(
-        scope.contains(&"      WINDOWS: ${{ needs.platforms.outputs.windows }}"),
-        "{scope:#?}"
-    );
-    assert!(
-        scope.iter().any(|line| line.trim()
-            == "if [[ \"$WINDOWS\" == on || \"$SWITCH\" != off || \"$REF_TYPE\" == tag \\"),
-        "{scope:#?}"
-    );
+    assert!(!check.contains("windows-scope"));
     let quality = job(&check, "windows-quality");
-    assert!(
-        quality.contains(&"    needs: [platforms, windows-scope]"),
-        "{quality:#?}"
-    );
+    assert!(quality.contains(&"    needs: platforms"), "{quality:#?}");
     assert!(
         condition(&quality).starts_with(
-            "needs.platforms.outputs.windows == 'switch' && needs.windows-scope.outputs.test == 'true'"
+            "(needs.platforms.outputs.windows == 'platform' || needs.platforms.outputs.windows == 'full') && !startsWith(github.base_ref, 'feature/')"
         ),
         "{quality:#?}"
     );
 }
 
 /// #321: the Windows Test job runs the smoke test against the zip the Dist
-/// job built, so it waits for that job and names its zip to the tests.
+/// job built, so it waits for that job and names its zip to the tests. Since
+/// the Windows switch it runs only in the `full` tier (#1663).
 #[test]
 fn the_windows_test_job_runs_the_smoke_test_on_the_dist_zip() {
     let check = workflow("check.yml");
     let test = job(&check, "windows-test");
     assert!(
-        test.contains(&"    needs: [windows-scope, windows-dist]"),
+        test.contains(&"    needs: [platforms, windows-dist]"),
+        "{test:#?}"
+    );
+    assert!(
+        test.contains(&"    if: needs.platforms.outputs.windows == 'full'"),
         "{test:#?}"
     );
     assert!(
@@ -464,6 +468,31 @@ fn the_windows_test_job_runs_the_link_code() {
     assert!(test.iter().any(|line| line.trim() == run), "{test:#?}");
 }
 
+/// #1630: the Windows Test job runs the whole `climon2-platform` package,
+/// with no list of test files, as Linux (`cargo xtask test` tests the
+/// workspace) and macOS's Platform job (#1662) do, so no platform test file
+/// is left out.
+#[test]
+fn the_windows_test_job_runs_the_whole_platform_package() {
+    let check = workflow("check.yml");
+    let test = job(&check, "windows-test");
+    let platform: Vec<&str> = test
+        .iter()
+        .map(|line| line.trim())
+        .filter(|line| line.starts_with("run: cargo test") && line.contains("climon2-platform"))
+        .collect();
+    assert_eq!(
+        platform,
+        ["run: cargo test --locked -p climon2-platform --no-fail-fast"]
+    );
+    let macos = job(&check, "macos-platform");
+    assert!(
+        macos.iter().any(|line| line.trim()
+            == "run: cargo test --locked -p climon2-platform -p climon2-launcher -p climon2-install --no-fail-fast"),
+        "{macos:#?}"
+    );
+}
+
 /// #1103: one CI run shows every failing test. Each `cargo test` in the
 /// checks runs all its test programs, and in the jobs with several test
 /// steps every test step after the first runs even after an earlier one
@@ -515,16 +544,15 @@ fn one_run_shows_every_failing_test() {
 }
 
 /// #329: the Windows Archive job tests the exact zip the Windows Dist job
-/// built, when the Windows scope says the Windows jobs run. Its tests may
-/// change the real user PATH, which only that throwaway runner allows.
+/// built, when the change affects Windows (#1663). Its tests may change the
+/// real user PATH, which only that throwaway runner allows.
 #[test]
 fn the_windows_archive_job_tests_the_windows_dist_jobs_zip() {
     let check = workflow("check.yml");
     let archive = job(&check, "windows-archive");
     for line in [
         "    runs-on: windows-2025",
-        "    needs: [windows-scope, windows-dist]",
-        "    if: needs.windows-scope.outputs.test == 'true'",
+        "    needs: [platforms, archive-scope, windows-dist]",
         "          name: release-dist-windows-x86_64-msvc",
         "          CLIMON2_E2E_REAL_USER_PATH: \"1\"",
         "          cargo test --locked -p climon2-install --test archive_windows --no-fail-fast",
@@ -554,7 +582,7 @@ fn the_windows_quality_job_waits_for_its_switch_except_for_releases() {
         .collect::<Vec<_>>()
         .join(" ");
     for clause in [
-        "needs.windows-scope.outputs.test == 'true'",
+        "needs.platforms.outputs.windows == 'full'",
         "&& (vars.CLIMON2_WINDOWS_QUALITY == 'on' || inputs.mutate_all || startsWith(github.ref, 'refs/tags/'))",
     ] {
         assert!(condition.contains(clause), "{clause} not in {condition}");
@@ -598,8 +626,9 @@ fn own_hardware_gates_run_on_push_never_on_pull_requests() {
         );
     }
     // The Linux and Windows gates share the owner's PC, and two branches' gates can
-    // overlap: two mutation workers on Linux and eight on Windows (2026-12-02).
-    assert!(job(&quality, "linux").contains(&"      CLIMON2_MUTATION_WORKERS: \"2\""));
+    // overlap: eight mutation workers on Linux (2026-12-19, #1563) and eight on Windows
+    // (2026-12-02).
+    assert!(job(&quality, "linux").contains(&"      CLIMON2_MUTATION_WORKERS: \"8\""));
     assert!(job(&quality, "windows").contains(&"      CLIMON2_NATIVE_MUTATION_WORKERS: \"8\""));
     for name in ["linux", "windows"] {
         // Each worker's Cargo gets 4 build jobs and 4 test threads.
@@ -616,6 +645,42 @@ fn own_hardware_gates_run_on_push_never_on_pull_requests() {
             !workflow(workflow_name).contains("self-hosted"),
             "{workflow_name} must stay on GitHub-hosted runners"
         );
+    }
+}
+
+/// Each Linux gate, and each Linux slice of the full mutation pass, records how busy the PC
+/// was while it mutated, so the next step in its load is chosen from data (#1563): a
+/// sampler starts before the mutation, stops after it, and its summary goes to the log
+/// and the job summary.
+#[test]
+fn the_linux_gates_record_the_machines_load_while_they_mutate() {
+    for (text, mutation) in [
+        (workflow("quality.yml"), "cargo xtask mutate ||"),
+        (
+            workflow("quality-slice.yml"),
+            "cargo xtask mutate --mutate-slice",
+        ),
+    ] {
+        let lines = job(&text, "linux");
+        let at = |wanted: &str| {
+            lines
+                .iter()
+                .position(|line| line.trim_start().starts_with(wanted))
+                .unwrap_or_else(|| panic!("{wanted}: {lines:#?}"))
+        };
+        let start = at("python3 tools/machine-load.py sample \"$RUNNER_TEMP/machine-load\" &");
+        let mutate = at(mutation);
+        let stop = at("kill \"$sampler\"");
+        let summary =
+            at("load=$(python3 tools/machine-load.py summary \"$RUNNER_TEMP/machine-load\")");
+        let printed = at("echo \"$load\"");
+        let recorded = at("echo \"- Linux ");
+        assert!(
+            start < mutate && mutate < stop && stop < summary,
+            "{lines:#?}"
+        );
+        assert!(summary < printed && summary < recorded, "{lines:#?}");
+        assert!(lines[recorded].contains("$load\" >> \"$GITHUB_STEP_SUMMARY\""));
     }
 }
 
@@ -732,26 +797,25 @@ fn a_final_tag_takes_its_latest_release_candidate() {
     );
 }
 
-/// #330: the release gate requires the Windows Test and Archive jobs and
+/// #330: the release gate requires the Windows Test, Test hooks (#1827) and Archive jobs and
 /// the native-only gate over every registered Windows file, after its
 /// probes: Release calls the checks with `mutate_all`, which runs the
-/// Windows Quality job whatever `CLIMON2_WINDOWS_QUALITY` says, and a tag
-/// always runs the Windows jobs; publishing needs the checks to pass.
+/// Windows Quality job whatever `CLIMON2_WINDOWS_QUALITY` says, and a tag or
+/// a release call, being no pull request, runs Windows's `full` tier (#1663)
+/// and so every Windows job; publishing needs the checks to pass.
 #[test]
 fn the_release_gate_needs_windows_test_archive_and_mutate_all() {
     let check = workflow("check.yml");
-    let scope = job(&check, "windows-scope");
-    assert!(
-        scope
-            .iter()
-            .any(|line| line.contains("\"$REF_TYPE\" == tag")),
-        "{scope:#?}"
-    );
-    for name in ["windows-test", "windows-archive", "windows-quality"] {
+    for name in [
+        "windows-test",
+        "windows-test-hooks",
+        "windows-archive",
+        "windows-quality",
+    ] {
         assert!(
             job(&check, name)
                 .iter()
-                .any(|line| line.contains("needs.windows-scope.outputs.test == 'true'")),
+                .any(|line| line.contains("needs.platforms.outputs.windows == 'full'")),
             "{name}"
         );
     }
@@ -886,23 +950,18 @@ fn gates_skip_only_when_main_found_a_passed_run_of_its_tree() {
     let quality = workflow("quality.yml");
     for name in ["linux", "windows", "macos"] {
         let lines = job(&quality, name);
-        // The Windows gate waits for the Linux gate too (workflows/gate_order.rs).
-        let (needs, ordered) = if name == "windows" {
-            (
-                "    needs: [base, prior, linux]",
-                " && (needs.linux.result == 'success' || needs.linux.result == 'skipped')",
-            )
-        } else {
-            ("    needs: [base, prior]", "")
-        };
-        assert!(lines.contains(&needs), "{name}: {lines:#?}");
+        // Every gate starts at once (#1789): none waits for another.
+        assert!(
+            lines.contains(&"    needs: [base, prior]"),
+            "{name}: {lines:#?}"
+        );
         assert_eq!(
             condition(&lines),
             format!(
                 "!cancelled() && needs.base.result == 'success' \
                  && contains(needs.base.outputs.gates, '{name}') \
                  && contains(vars.CLIMON2_OWN_RUNNERS, '{name}') \
-                 && needs.prior.outputs.run == ''{ordered}"
+                 && needs.prior.outputs.run == ''"
             ),
             "{name}"
         );
@@ -922,6 +981,8 @@ fn the_base_job_asks_the_scope_script() {
         "          EVENT: ${{ github.event_name }}",
         "          REF: ${{ github.ref }}",
         "          BEFORE: ${{ github.event.before }}",
+        "          PR: ${{ steps.pr.outputs.pr }}",
+        "          CHANGED: ${{ inputs.changed_paths }}",
         "        run: bash tools/quality-scope.sh >> \"$GITHUB_OUTPUT\"",
     ] {
         assert!(base.contains(&line), "{line}: {base:#?}");
@@ -951,5 +1012,82 @@ fn the_look_up_requires_every_gate_by_its_job_name() {
             script.contains(&format!("    (\"{name}\", \"{title}\"),\n")),
             "{title} missing from GATES"
         );
+    }
+}
+
+/// #1733: a push to a branch other than main gates only while an open pull
+/// request that is not a draft has that branch as its head. The base job
+/// looks that up with read access to pull requests, and a failed look-up
+/// leaves its answer empty, which the scope script takes for "run the
+/// gates". A manual run can ask to select gates by changed paths.
+#[test]
+fn the_base_job_looks_up_the_branchs_pull_request() {
+    let quality = workflow("quality.yml");
+    let base = job(&quality, "base");
+    for line in [
+        "      pull-requests: read",
+        "      - id: pr",
+        "        if: github.event_name == 'push' && github.ref != 'refs/heads/main'",
+        "        continue-on-error: true",
+        "            --jq 'if length == 0 then \"none\" elif any(.[]; .draft | not) then \"ready\" else \"draft\" end')",
+        "          echo \"pr=$state\" >> \"$GITHUB_OUTPUT\"",
+    ] {
+        assert!(base.contains(&line), "{line}: {base:#?}");
+    }
+    assert!(
+        quality.contains("  workflow_dispatch:\n    inputs:\n      changed_paths:\n"),
+        "a manual run takes changed_paths"
+    );
+}
+
+/// #1733: a draft pull request runs no Checks job. The platforms job skips
+/// for a draft, and every other job needs it, directly or through a job that
+/// does, with no condition that would run it after a skipped need.
+#[test]
+fn a_draft_pull_request_runs_no_checks_job() {
+    let check = workflow("check.yml");
+    let platforms = job(&check, "platforms");
+    assert!(
+        platforms.contains(
+            &"    if: github.event_name != 'pull_request' || !github.event.pull_request.draft"
+        ),
+        "{platforms:#?}"
+    );
+    let jobs = check.split("\njobs:\n").nth(1).expect("a jobs: block");
+    let names: Vec<&str> = jobs
+        .lines()
+        .filter_map(|line| line.strip_prefix("  ")?.strip_suffix(':'))
+        .filter(|name| !name.starts_with(' ') && !name.starts_with('#'))
+        .collect();
+    assert!(names.len() > 5, "{names:?}");
+    let mut gated = vec!["platforms"];
+    while gated.len() < names.len() {
+        let before = gated.len();
+        for &name in &names {
+            let lines = job(&check, name);
+            let needs = lines
+                .iter()
+                .find_map(|line| line.strip_prefix("    needs:"))
+                .unwrap_or("")
+                .trim()
+                .trim_matches(['[', ']'])
+                .split(',')
+                .map(str::trim)
+                .collect::<Vec<_>>();
+            if !gated.contains(&name) && gated.iter().any(|g| needs.contains(g)) {
+                gated.push(name);
+            }
+        }
+        assert!(
+            gated.len() > before,
+            "not behind platforms: {names:?} vs {gated:?}"
+        );
+    }
+    for name in names {
+        let lines = job(&check, name).join("\n");
+        let head = lines.split("    steps:").next().unwrap();
+        for status in ["always()", "!cancelled()", "failure()"] {
+            assert!(!head.contains(status), "{name} runs after a skipped need");
+        }
     }
 }

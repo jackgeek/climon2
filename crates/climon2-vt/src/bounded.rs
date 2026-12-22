@@ -8,6 +8,7 @@ use crate::{
     geometry::{Geometry, STEP},
     model::{Mandatory, Rejected},
     printed,
+    redraw::{Redraw, ScreenTooLarge, redraw},
     render::cells,
     scroll::{Cursor, Region},
     token::{Kind, Token, Tokenizer, executed, incomplete_utf8, line_feed},
@@ -583,6 +584,16 @@ impl Bounded {
 
     pub(crate) fn geometry(&self) -> Geometry {
         self.geometry
+    }
+
+    /// The restoration of what this instance shows, within `budget` bytes.
+    pub(crate) fn redraw(&mut self, budget: usize) -> Result<Redraw, ScreenTooLarge> {
+        redraw(
+            &mut self.core,
+            self.history.shown,
+            self.history.truncated,
+            budget,
+        )
     }
 
     /// What this instance shows, for painting.

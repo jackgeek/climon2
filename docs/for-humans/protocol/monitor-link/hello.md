@@ -1,6 +1,6 @@
 # Hello — `0x01`
 
-**Status: agreed in [#480](https://github.com/jackgeek/climon2/issues/480), and amended in place by [#687](https://github.com/jackgeek/climon2/issues/687), which added Monitor instance. The `climon2-link` crate implements its layout, limits and order; no released program speaks it yet. The relay decides whether to admit a remembered hub monitor when its Hello arrives, and closes that hub monitor's older connection as superseded (#506). Until a relay admits several monitors of one climon2 home ([#708](https://github.com/jackgeek/climon2/issues/708)), it closes the older connection this way whatever Monitor instance the two state. The relay records the name a hub monitor's Hello suggests; the hub monitor does not store the name a relay's Hello suggests.**
+**Status: agreed in [#480](https://github.com/jackgeek/climon2/issues/480), and amended in place by [#687](https://github.com/jackgeek/climon2/issues/687), which added Monitor instance, and by [#1311](https://github.com/jackgeek/climon2/issues/1311), after which each end keeps the capability tokens the other lists. The `climon2-link` crate implements its layout, limits and order; no released program speaks it yet. The relay decides whether to admit a remembered hub monitor when its Hello arrives, and closes that hub monitor's older connection as superseded (#506). Until a relay admits several monitors of one climon2 home ([#708](https://github.com/jackgeek/climon2/issues/708)), it closes the older connection this way whatever Monitor instance the two state. The relay records the name a hub monitor's Hello suggests; the hub monitor does not store the name a relay's Hello suggests.**
 The first record each way on stream 0 of a link connection. Each end states
 its release, its name, its link [capabilities](README.md#capabilities), the
 largest record it accepts and its
@@ -14,7 +14,7 @@ largest record it accepts and its
 |---|---|---|
 | Release | `text`, 1 to 64 [bytes](../TERMS.md#byte) | The sender's climon2 release version. |
 | Name | `text`, 0 to 64 bytes | The sender's suggested display name, its hostname by default. |
-| Capabilities | `tokens`, at most 64 of at most 64 bytes | The sender's link capability tokens. Empty in link revision 1. |
+| Capabilities | `tokens`, at most 64 of at most 64 bytes | The sender's link capability tokens. No release lists one yet. |
 | Largest record | `u32`, at least 16,384 | The longest record, tag included, that the sender accepts. |
 | Monitor instance | 16 bytes exactly, with no length prefix | The sender's monitor instance ID. |
 
@@ -51,6 +51,10 @@ Until the relay has received it, the relay changes nothing.
 ## Rules
 
 - No behaviour branches on Release. It is for display and diagnostics.
+- Each end keeps the other's Capabilities. A token listed twice counts
+  once. The [capabilities](README.md#capabilities) in use are the tokens
+  both Hellos list, and only those change what either end sends. A token
+  the receiver does not list itself is ignored, not a violation.
 - The relay stores the hub monitor's Name as that hub monitor's suggested
   name, replacing the one it held. The hub monitor ignores the relay's Name
   once its user has named the relay.
@@ -86,7 +90,9 @@ Until the relay has received it, the relay changes nothing.
   redials every minute.
 - Any record before Hello, or a second Hello, is a protocol violation.
 
-Owned by [#480](https://github.com/jackgeek/climon2/issues/480). Monitor
+Owned by [#480](https://github.com/jackgeek/climon2/issues/480). Keeping
+the other end's Capabilities is owned by
+[#1311](https://github.com/jackgeek/climon2/issues/1311). Monitor
 instance is owned by
 [#687](https://github.com/jackgeek/climon2/issues/687). Release
 exchange is owned by [#196](https://github.com/jackgeek/climon2/issues/196).

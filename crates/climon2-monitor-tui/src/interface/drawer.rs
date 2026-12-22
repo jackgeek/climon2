@@ -22,11 +22,11 @@ impl Interface {
             ][usize::from(stepped == Stepped::Opened)];
             let choice = preferences::Choice::SessionsDrawer(open);
             self.choose(choice);
-            self.device.resessioned();
+            self.device.resessioned(self.clock.now());
             self.resize = true;
         }
         self.reveal();
-        if stepped == Stepped::Closed {
+        if acknowledges(stepped) {
             self.ask(library::Action::Look(Look::Acknowledge));
         }
     }
@@ -160,7 +160,7 @@ impl Interface {
     fn rewidened(&mut self, cells: u16) {
         let choice = preferences::Choice::SmallWidth(cells);
         self.choose(choice);
-        self.device.resessioned();
+        self.device.resessioned(self.clock.now());
         self.resize = true;
     }
 
@@ -182,11 +182,64 @@ impl Interface {
     }
 }
 
+/// Whether a `Ctrl+S` that did `stepped` acknowledges the session's
+/// attention once it is viewed: only closing the drawer gives the session
+/// the focus back.
+fn acknowledges(stepped: Stepped) -> bool {
+    stepped == Stepped::Closed
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::tests::{Runtime, Stopping, started, started_with};
     use super::*;
     use crate::preferences::{Choices, SessionsDrawer as Saved};
+
+    /// DRW-05 (pure supplement, #857): only the drawer closing, the focus
+    /// back in the session, acknowledges its attention; opening it or
+    /// moving the focus into it does not.
+    #[test]
+    fn only_closing_the_drawer_acknowledges_the_sessions_attention() {
+        assert!(acknowledges(Stepped::Closed));
+        assert!(!acknowledges(Stepped::Opened));
+        assert!(!acknowledges(Stepped::Focused));
+    }
+
+    /// DRW-01 and DRW-09 (Monitor supplement, #857): opening or closing
+    /// the drawer, and a new width, leave the session to be resized once
+    /// after the read's keys, even with animations off, when no slide
+    /// ends to resize it; moving the focus into the open drawer does not.
+    #[test]
+    fn opening_closing_and_widening_the_drawer_resize_the_session_after_the_read() {
+        let directory = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(directory.path()).unwrap();
+        let runtime = Runtime::prepared(&home);
+        let mut stopping = Stopping(started(&home), runtime);
+        let interface = &mut stopping.0;
+        // What the read's end takes to ask one resize.
+        let resized = |interface: &mut Interface, act: &dyn Fn(&mut Interface)| {
+            act(interface);
+            std::mem::take(&mut interface.resize)
+        };
+        assert!(
+            resized(interface, &|interface| interface.sessions_drawer()),
+            "opened"
+        );
+        interface.input(b"\x1b\x1b[I").unwrap();
+        assert!(
+            !resized(interface, &|interface| interface.sessions_drawer()),
+            "focused"
+        );
+        assert!(
+            resized(interface, &|interface| interface.rewidened(13)),
+            "widened"
+        );
+        assert!(
+            resized(interface, &|interface| interface.sessions_drawer()),
+            "closed"
+        );
+        assert_eq!(saved(interface).sessions_drawer, Saved::Hidden);
+    }
 
     /// The session's columns, the presence and whether session commands
     /// act on the drawer's highlight.

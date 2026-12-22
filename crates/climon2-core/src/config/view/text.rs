@@ -4,7 +4,7 @@
 //! writes them; defaults as the registry holds them.
 use super::Found;
 use crate::{
-    config::registry::{Kind, Setting, SettingDefault, Value as Default},
+    config::registry::{Example, Kind, Setting, SettingDefault, Value as Default},
     layout::RUNTIME_DIRECTORY_MAX,
 };
 use toml::Value;
@@ -44,8 +44,9 @@ fn parent(path: &str) -> &str {
 }
 
 /// `settings` in blocks: a new one for each header, and for a setting
-/// with none. The first theme table starts with what a style is.
-pub(super) fn blocks(settings: &[&Setting], found: &Found) -> Vec<Vec<String>> {
+/// with none. The first theme table starts with what a style is. `folder`
+/// is the platform's example runtime folder.
+pub(super) fn blocks(settings: &[&Setting], found: &Found, folder: &str) -> Vec<Vec<String>> {
     let mut blocks: Vec<(Option<&str>, Vec<String>)> = Vec::new();
     let mut styled = false;
     for setting in settings {
@@ -57,7 +58,7 @@ pub(super) fn blocks(settings: &[&Setting], found: &Found) -> Vec<Vec<String>> {
             blocks.push((place.header, opened(place.header, &mut styled)));
         }
         let (_, lines) = blocks.last_mut().expect("a block was just pushed");
-        lines.extend(setting_lines(setting, place.key, found));
+        lines.extend(setting_lines(setting, place.key, found, folder));
     }
     blocks.into_iter().map(|(_, lines)| lines).collect()
 }
@@ -76,11 +77,12 @@ fn opened(header: Option<&str>, styled: &mut bool) -> Vec<String> {
 const STYLE: &str =
     "# A style is { color, bold, inverted, italic, fill }. A member left out keeps its default.";
 
-fn setting_lines(setting: &Setting, key: &str, found: &Found) -> Vec<String> {
+fn setting_lines(setting: &Setting, key: &str, found: &Found, folder: &str) -> Vec<String> {
     match setting.default {
         SettingDefault::Value(default) => valued(setting, key, &written(default), found),
         SettingDefault::Unset { meaning, example } => {
-            unset(setting, key, (meaning, example), found)
+            let example = example_value(example, folder);
+            unset(setting, key, (meaning, &example), found)
         }
     }
 }
@@ -109,7 +111,7 @@ fn valued(setting: &Setting, key: &str, default: &str, found: &Found) -> Vec<Str
 fn unset(
     setting: &Setting,
     key: &str,
-    (meaning, example): (&str, &str),
+    (meaning, example): (&str, &Value),
     found: &Found,
 ) -> Vec<String> {
     let mut lines = vec![format!("# {}", setting.description)];
@@ -118,8 +120,7 @@ fn unset(
         Some(value) => lines.extend(spelled(setting, key, value)),
         None => {
             lines.push(format!("# Unset: {meaning} Example:"));
-            let example = example_value(example);
-            lines.extend(spelled(setting, key, &example).map(|line| format!("# {line}")));
+            lines.extend(spelled(setting, key, example).map(|line| format!("# {line}")));
         }
     }
     lines
@@ -131,8 +132,12 @@ fn invalid(setting: &Setting, found: &Found) -> Option<String> {
     Some(format!("# INVALID: {reason}."))
 }
 
-/// A registry example, written as a TOML value, read.
-fn example_value(example: &str) -> Value {
+/// A registry example as a TOML value: `folder` for the platform's folder.
+fn example_value(example: Example, folder: &str) -> Value {
+    let example = match example {
+        Example::Toml(example) => example,
+        Example::Folder => return Value::String(folder.to_owned()),
+    };
     let mut table: toml::Table = format!("example = {example}")
         .parse()
         .expect("a registry example is TOML");

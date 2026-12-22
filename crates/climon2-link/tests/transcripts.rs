@@ -25,6 +25,7 @@ use climon2_link::{
     Advertisement, EndReason, Ended, HubEnd, HubStream, Link, Opening, PairingRun, Purpose,
     Randomness, RelayClose, RelayEnd, RelayRecord, RelayStream, Revisions, StreamEnded,
 };
+use std::collections::BTreeSet;
 use std::time::Duration;
 use support::Seeded;
 use support::pairing::{invited, pairing_hub, pairing_relay, pin, revisions, uninvited};
@@ -94,6 +95,28 @@ fn linking(
         relay_randomness: relay_ephemeral,
         cues,
     }
+}
+
+/// The hub monitor of the frozen vector, listing `both-v1` and `hub-v1`.
+fn capable_hub() -> HubEnd {
+    let hello = wire::hello().listing(["both-v1", "hub-v1"]);
+    HubEnd::dialling(
+        revisions(&[1]),
+        hub_key(),
+        relay_key().public(),
+        hello.expect("a valid Hello"),
+    )
+}
+
+/// The relay of the frozen vector, remembering that hub monitor and
+/// listing `both-v1` and `relay-v1`.
+fn capable_relay() -> RelayEnd {
+    let hello = wire::relay_hello().listing(["both-v1", "relay-v1"]);
+    RelayEnd::new(revisions(&[1]), uninvited()).linking(
+        relay_key(),
+        vec![hub_key().public()],
+        hello.expect("a valid Hello"),
+    )
 }
 
 fn refusal(name: &'static str, notes: &'static str, relay: fn() -> RelayEnd) -> Scenario {
@@ -171,6 +194,18 @@ fn revision_1() -> Vec<Scenario> {
             || paired().1,
             Vec::new(),
         ),
+        Scenario {
+            name: "capabilities",
+            notes: "The link connection of handshake, but each end lists link capability\n\
+                    tokens no release defines: the hub monitor `both-v1` and `hub-v1`, the\n\
+                    relay `both-v1` and `relay-v1`. Each end learns the other's tokens, and\n\
+                    both hold `both-v1`, the one both list, as the capability in use.",
+            hub: capable_hub,
+            relay: capable_relay,
+            hub_randomness: hub_ephemeral,
+            relay_randomness: relay_ephemeral,
+            cues: Vec::new(),
+        },
         refusal(
             "refusal-not-paired",
             "The link connection of handshake to a relay that does not remember the\n\
@@ -398,6 +433,25 @@ fn rev_07_each_transcript_is_the_exchange_it_names() {
     let (hub, relay, _) = replayed("handshake");
     assert!(matches!(hub.link(), Link::Established(_)));
     assert!(matches!(relay.link(), Link::Established(_)));
+
+    let (hub, relay, _) = replayed("capabilities");
+    let set = |tokens: &[&str]| {
+        tokens
+            .iter()
+            .map(|t| t.to_string())
+            .collect::<BTreeSet<_>>()
+    };
+    let (Link::Established(relay_peer), Link::Established(hub_peer)) = (hub.link(), relay.link())
+    else {
+        panic!("both ends linked");
+    };
+    assert_eq!(
+        relay_peer.hello.capabilities(),
+        &set(&["both-v1", "relay-v1"])
+    );
+    assert_eq!(hub_peer.hello.capabilities(), &set(&["both-v1", "hub-v1"]));
+    assert_eq!(relay_peer.shared, set(&["both-v1"]));
+    assert_eq!(hub_peer.shared, relay_peer.shared, "both ends agree");
 
     let refusals = [
         ("refusal-not-paired", RelayClose::NotPaired),

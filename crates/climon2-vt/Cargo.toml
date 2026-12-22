@@ -10,6 +10,8 @@ alacritty_terminal = { version = "=0.26.0", default-features = false }
 unicode-width = "0.2"
 
 [dev-dependencies]
+# Its tests count their time from the clock seam's fixed instant.
+climon2-platform = { path = "../climon2-platform" }
 vt100 = "0.18.1"
 
 [lints]

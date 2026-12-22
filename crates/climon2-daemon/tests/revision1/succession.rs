@@ -21,7 +21,6 @@ use std::{
     fs,
     num::NonZeroU16,
     path::{Path, PathBuf},
-    time::{Duration, Instant},
 };
 
 /// The `lines` fixture's record: each line it read, with its terminal size.
@@ -205,7 +204,9 @@ fn watching_does_not_stop_the_initial_attach_rule() {
         crate::advertised_state(&session),
         (Lifecycle::Starting, 0, false)
     );
+    session.stand_timers();
     advance(&session, 5_000);
+    super::pass_grace_after_sighup(&session);
     assert_final_then_closed(&mut watching, &signalled(1));
     session.finish();
 }
@@ -258,7 +259,9 @@ fn departures_hand_control_back_first_then_promote_the_newest_registration() {
     older.confirm_ready();
     older.typed(b"older\n");
     crate::wait_line(&session, "older 100x30");
+    session.stand_timers();
     drop(older);
+    session.pass_grace();
     session.finish();
     assert_eq!(
         recorded(&session),
@@ -296,20 +299,18 @@ fn leave_racing_a_promotion_removes_the_registration_or_the_attachment_atomicall
     let controller = ready_attachment(&session, &[]);
     let (mut leaving, _) = monitor(&session, &[]);
     leave(&mut leaving, 2);
+    session.stand_timers();
     drop(controller);
+    session.pass_grace();
     session.finish();
 }
 
 /// Waits until the hello `state` reports `expected`.
 fn advertises(session: &Session, expected: (Lifecycle, u32, bool)) {
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while crate::advertised_state(session) != expected {
-        assert!(
-            Instant::now() < deadline,
-            "the session never became {expected:?}"
-        );
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    let reached = climon2_test_term::give_up::poll_for(|| {
+        (crate::advertised_state(session) == expected).then_some(())
+    });
+    assert!(reached.is_some(), "the session never became {expected:?}");
 }
 
 /// CTL-04 and HDL-01 (Contract, kept-session succession over revision-1
@@ -352,11 +353,8 @@ fn in_one_pass(hold: &Path, queue: impl FnOnce()) {
 /// Waits for the daemon to announce a held pass of its session loop by
 /// creating `held`, the marker the `CLIMON2_DAEMON_HOLD` hook writes.
 fn held_pass(held: &Path) {
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while !held.exists() {
-        assert!(Instant::now() < deadline, "the daemon never held its input");
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    let reached = climon2_test_term::give_up::poll_for(|| (held.exists()).then_some(()));
+    assert!(reached.is_some(), "the daemon never held its input");
 }
 
 /// Test-hook evidence for the `CLIMON2_DAEMON_HOLD` hook that CTL-04's
@@ -396,6 +394,7 @@ fn a_held_session_loop_reads_no_frame_until_released() {
     assert_rejected(&mut unopened, 1, "invalid_state");
     let mut killer = committed_kill(&session);
     controller.leave();
+    session.pass_grace();
     assert_killed(&mut killer, &signalled(9));
     session.finish();
 }
@@ -511,7 +510,9 @@ fn an_attachment_lost_to_an_overflow_yields_to_the_next_registration() {
     successor.confirm_ready();
     successor.typed(b"inherited\n");
     crate::wait_line(&session, "inherited 91x37");
+    session.stand_timers();
     drop(successor);
+    session.pass_grace();
     session.finish();
     assert_eq!(recorded(&session), "inherited 91x37\n");
 }
@@ -563,6 +564,7 @@ fn a_committed_kill_overrides_succession() {
     watching.send(|request_id| Acquire { request_id }.to_frame());
     rejected(watching.response(), "session_terminating");
     controller.leave();
+    session.pass_grace();
     assert_eq!(watching.next_after_display(), command_final(&signalled(9)));
     watching.closed();
     assert_killed(&mut killer, &signalled(9));
@@ -587,6 +589,7 @@ fn a_registration_promoted_before_a_kill_ends_as_an_attachment() {
         crate::advertised_state(&session),
         (Lifecycle::Terminating, 1, true)
     );
+    session.pass_grace();
     watching.ended(&signalled(9));
     assert_killed(&mut killer, &signalled(9));
     session.finish();
@@ -611,7 +614,6 @@ fn a_registration_promoted_before_a_kill_ends_as_an_attachment() {
 #[test]
 fn monitor_mode_restorations_are_canonical_at_the_effective_geometry_whatever_the_host() {
     let mut session = Session::start("script");
-    session.size_checked();
     let mut ordinary = Attached::open(&session, geometry(600, 250), &[], geometry(500, 200));
     ordinary.until_displayed(b"fixture-ready", 1);
     let (native, screen) = parsed(600, 250, &ordinary.display);
