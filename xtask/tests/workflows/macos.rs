@@ -371,3 +371,81 @@ fn a_release_is_tested_on_apple_silicon_or_fails() {
         "[verify, candidate, verdict]"
     );
 }
+
+/// #1940 (owner decision, 2026-12-22): a pull request into a feature branch
+/// merges without waiting for GitHub's macOS machines, and the push that
+/// merges it runs the macOS jobs it left out
+/// (`xtask/tests/check_platforms.rs`). So Checks also starts on a push to a
+/// feature branch, tells the script which commit the push replaced, and skips
+/// each Linux job when the script says `linux=off`; the macOS jobs ask only
+/// for their tier, and the Windows jobs for theirs, which is `off`. No push
+/// cancels another's run, so no merge's macOS result is lost.
+#[test]
+fn a_feature_branchs_push_runs_only_the_macos_jobs_and_is_never_cancelled() {
+    let check = workflow("check.yml");
+    assert!(check.contains(
+        "    # out (#1940); see the platforms job.\n    branches: [main, \"feature/**\"]\n    paths:\n"
+    ));
+    let platforms = job(&check, "platforms");
+    for line in [
+        "      linux: ${{ steps.decide.outputs.linux }}",
+        "          BEFORE: ${{ github.event.before }}",
+    ] {
+        assert!(platforms.contains(&line), "{line}: {platforms:#?}");
+    }
+    const LINUX: &str = "needs.platforms.outputs.linux != 'off'";
+    for name in ["macos", "neutral", "archive-scope", "linux-dist"] {
+        assert_eq!(condition(&job(&check, name)), LINUX, "{name}");
+    }
+    // The two archive jobs wait for the scope, which that leaves skipped.
+    for name in ["linux-archive", "macos-archive"] {
+        let lines = job(&check, name);
+        assert!(needs(&lines).contains("archive-scope"), "{name}");
+        assert!(
+            condition(&lines).starts_with("needs.archive-scope.outputs.test == 'true'"),
+            "{name}"
+        );
+    }
+    // Every other job with a runner is a macOS or Windows job, which asks
+    // for its system's tier.
+    let mut others = 0;
+    for name in [
+        "macos-dist",
+        "macos-smoke",
+        "macos-scenarios",
+        "macos-platform",
+        "quality",
+        "windows-test",
+        "windows-quality",
+        "windows-dist",
+        "windows-smoke",
+        "windows-scenarios",
+        "windows-test-hooks",
+        "windows-platform",
+        "windows-archive",
+    ] {
+        let lines = job(&check, name).join("\n");
+        let system = if name.starts_with("windows") {
+            "windows"
+        } else {
+            "macos"
+        };
+        assert!(
+            lines.contains(&format!("needs.platforms.outputs.{system}")),
+            "{name}"
+        );
+        others += 1;
+    }
+    let jobs = check
+        .split("\njobs:\n")
+        .nth(1)
+        .unwrap()
+        .lines()
+        .filter(|line| line.starts_with("  ") && !line.starts_with("   ") && line.ends_with(':'))
+        .filter(|line| !line.trim_start().starts_with('#'))
+        .count();
+    assert_eq!(jobs, 1 + 4 + 2 + others, "a new job says when it runs");
+    assert!(check.contains(
+        "  group: ${{ github.event_name == 'pull_request' && format('checks-pr-{0}', github.event.pull_request.number) || format('checks-run-{0}', github.run_id) }}\n"
+    ));
+}
