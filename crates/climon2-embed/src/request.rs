@@ -48,6 +48,13 @@ pub enum Request {
     /// Asks for the session's clipboard copy (`clipboard-v1`; ADR 0023):
     /// any monitor may, controlling or not.
     PullClipboard,
+    /// Gives up control of a session the monitor stops showing, staying
+    /// connected as a passive monitor connection (`yield-v1`; ADR 0019).
+    Yield,
+    /// Takes back control yielded in this control period, unless another
+    /// period has started since (`yield-v1`; ADR 0019). Its answer says
+    /// whether it was granted or declined.
+    Retake(u64),
 }
 
 /// Part of a paste, as the application receives it.

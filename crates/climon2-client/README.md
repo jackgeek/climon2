@@ -216,10 +216,10 @@ until process exit, and the same pointer on every call:
 - `release`: the version folder name, compiled in (`CARGO_PKG_VERSION`). A copy
   placed in another version's folder still reports its own release.
 - `capabilities`: `daemon-wire-v1`, `monitor-v1`, `title-v1`, `status-v1`,
-  `notification-v1`, `progress-v1`, `focus-v1`, `break-v1`, `clipboard-v1`
-  and `annotations-v1`, exactly the families the library relays (#93, #94,
-  #95, #98, #326, #476, #850 and #1273, `src/library/families.rs`): every
-  revision-1 family.
+  `notification-v1`, `progress-v1`, `focus-v1`, `break-v1`, `clipboard-v1`,
+  `annotations-v1` and `yield-v1`, exactly the families the library relays
+  (#93, #94, #95, #98, #326, #476, #850, #1273 and #1309,
+  `src/library/families.rs`): every revision-1 family.
   An optional `clipboard-v1` is requested whatever the limits: no record
   carries a whole copy (ADR 0023).
 - `requirements`: bounded values. Each equals its default `monitor.limits`
@@ -624,6 +624,24 @@ came, and no second naming success while bytes are still to come. Anything
 else, a Clipboard before the Initial metadata or without the family
 selected, and one the shared codec refuses fail the connection with
 transport `invalid_record`. A copy's bytes are never logged.
+
+### Yield and Retake (ADR 0019, #1309)
+
+`CM1_YIELD` names the opened generation in `args.generation`, and
+`CM1_RETAKE` the generation and the period last held in `args.retake`; a
+zero generation or period is `CM1_INVALID_ARGUMENT`
+(`src/library/request/yielding.rs`). Each waits for the initial barrier
+and is rejected `unsupported_capability`, unsent, without `yield-v1`
+selected, which only a daemon that advertises it selects. A Yield's success
+is `CM1_YIELDED` with `changed`. It ends the authority the role held and
+the restoration under way, if any, because no revocation follows it: a
+later Display of that authority fails the connection with transport
+`invalid_record` (`src/library/stream/yielding.rs`,
+`src/library/connection.rs`). A granted Retake's Control granted is
+delivered with reason `CM1_RETAKE_CONTROL`, and its success is
+`CM1_RETAKEN` with `changed` 1 and the authority now held; a declined one
+is `CM1_RETAKE_DECLINED` with no result member. Any other result fails the
+connection with transport `invalid_record`.
 
 ### Annotations (#850)
 

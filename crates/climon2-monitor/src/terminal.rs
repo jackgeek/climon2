@@ -413,7 +413,9 @@ impl Terminal {
                 self.held.is_some_and(|held| held.authority == authority)
             }
             // Its refusal is told to its consumer, never shown here.
-            Request::Annotate(_) | Request::PullClipboard => false,
+            Request::Annotate(_) | Request::PullClipboard | Request::Yield | Request::Retake(_) => {
+                false
+            }
         }
     }
 

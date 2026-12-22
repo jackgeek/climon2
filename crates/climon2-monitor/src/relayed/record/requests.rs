@@ -10,35 +10,38 @@ use climon2_link::client::{
 
 /// The request a session's client submits, as the Request that carries it
 /// across the link: input and a paste's part as input, and taking control
-/// in `generation`, the stream's.
+/// in `generation`, the stream's. None for Yield and Retake, which no link
+/// record carries yet (ADR 0019, #1312).
 pub(crate) fn request(
     id: u64,
     request: &climon2_embed::request::Request,
     generation: u64,
-) -> Request {
+) -> Option<Request> {
     use climon2_embed::request::{Paste, Request as Asked};
     let arguments = match request {
-        Asked::Acquire => Arguments::TakeControl(generation),
+        Asked::Acquire => Some(Arguments::TakeControl(generation)),
         Asked::Input(held, bytes) | Asked::Paste(held, Paste { bytes, .. }) => {
-            Arguments::Input(Input {
+            Some(Arguments::Input(Input {
                 authority: authority(held),
                 bytes: bytes.clone(),
-            })
+            }))
         }
-        Asked::Annotate(_) | Asked::PullClipboard => unauthorized(request),
-        held => authorized(held),
+        Asked::Annotate(_) | Asked::PullClipboard | Asked::Yield | Asked::Retake(_) => {
+            unauthorized(request)
+        }
+        held => Some(authorized(held)),
     };
-    Request { id, arguments }
+    arguments.map(|arguments| Request { id, arguments })
 }
 
 /// A request that carries no authority: Set annotations with its change,
-/// or else Pull clipboard, which carries nothing.
-fn unauthorized(request: &climon2_embed::request::Request) -> Arguments {
+/// or Pull clipboard, which carries nothing; None for Yield and Retake.
+fn unauthorized(request: &climon2_embed::request::Request) -> Option<Arguments> {
+    use climon2_embed::request::Request as Asked;
     match request {
-        climon2_embed::request::Request::Annotate(change) => {
-            Arguments::SetAnnotations(set_annotations(change))
-        }
-        _ => Arguments::PullClipboard,
+        Asked::Annotate(change) => Some(Arguments::SetAnnotations(set_annotations(change))),
+        Asked::PullClipboard => Some(Arguments::PullClipboard),
+        _ => None,
     }
 }
 
@@ -194,7 +197,16 @@ mod tests {
             ),
         ];
         for (asked, arguments) in cases {
-            assert_eq!(request(9, &asked, 3), Request { id: 9, arguments });
+            let crossed = Request { id: 9, arguments };
+            assert_eq!(request(9, &asked, 3), Some(crossed));
+        }
+    }
+
+    /// ADR 0019: no link record carries Yield or Retake yet (#1312).
+    #[test]
+    fn yield_and_retake_have_no_record() {
+        for asked in [Asked::Yield, Asked::Retake(4)] {
+            assert_eq!(request(9, &asked, 3), None, "{asked:?}");
         }
     }
 
@@ -231,7 +243,8 @@ mod tests {
         for (change, set) in cases {
             let arguments = Arguments::SetAnnotations(set);
             let asked = Asked::Annotate(change);
-            assert_eq!(request(12, &asked, 3), Request { id: 12, arguments });
+            let crossed = Request { id: 12, arguments };
+            assert_eq!(request(12, &asked, 3), Some(crossed));
         }
     }
 }

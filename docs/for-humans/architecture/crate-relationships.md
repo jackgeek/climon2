@@ -327,7 +327,8 @@ interface and the CLI reach the link code only through them. The test-only
 [link peer stand-in](../../../GLOSSARY.md#testing), which speaks the link's
 bytes itself. It also consumes `climon2-embed` as a dev-dependency, for the
 monitor Open families the content capture asks for as a hub monitor does
-(#518).
+(#518), and to run an instance that yields and retakes a real session
+(#1309).
 
 **Current (#75):** the [client library](../../../GLOSSARY.md#sessions)'s `cdylib`,
 `libclimon2_client.dylib` on macOS and `libclimon2_client.so` on Linux, is an

@@ -1486,6 +1486,8 @@ client is the client-instance interface's other adapter.
   carries (`relayed/record.rs`), with the supervisor's own reader, and grants
   its length back as credit. Request refused answers its request as refused,
   for want of room when its code is `CM1_FULL` (#1266), and monitor Open's makes the client unavailable.
+  Yield and Retake are declined at `submit`, with nothing sent: the link
+  does not carry them until #1312 (ADR 0019).
 - **Starts.** A start for a session that already has an instance waits until
   that instance is joined; one waiting out a retry's backoff starts at once.
   A stream the relay has not answered within `deadlines.start_ms` is closed
