@@ -7,8 +7,12 @@
 //! them. A pull request is `platform` on a system its change affects, as
 //! `tools/affected.py` decides against its base, and `smoke` (Release
 //! artifact and Smoke alone) on the other. A pull request into a feature
-//! branch, `feature/*`, is `platform` on a system its change affects and
-//! `off` on the other (#1612 point 11).
+//! branch, `feature/*`, is `platform` on Windows when its change affects
+//! Windows and `off` otherwise (#1612 point 11), and `off` on macOS whatever
+//! it changes: it does not wait for GitHub's macOS machines (owner decision,
+//! 2026-12-22, #1940). The push that merges it into the feature branch is
+//! `platform` on macOS when what it changed affects macOS, and runs nothing
+//! else: `linux=off`.
 //!
 //! A pull request into the monitor links feature branch, or into one of its
 //! ticket branches, skips macOS (owner decision, 2026-11-27). It runs
@@ -18,8 +22,8 @@
 //! TUI redo feature branch (#845), or into one of its ticket branches, runs
 //! neither macOS nor Windows (owner decision, 2026-12-11). A pull request into
 //! one of the TUI look feature's ticket branches (#1455) runs no Windows job
-//! and gets any pull request's macOS tier (owner decision, 2026-12-18); one
-//! into `feature/tui-look` itself follows the feature-branch rule (#1663).
+//! (owner decision, 2026-12-18) and no macOS job (#1940); one into
+//! `feature/tui-look` itself follows the feature-branch rule (#1663).
 #![cfg(unix)]
 
 use std::{
@@ -33,6 +37,7 @@ const BASE: &str = "0123456789abcdef0123456789abcdef01234567";
 
 /// What the script printed and every argument list it gave Python.
 struct Run {
+    linux: String,
     macos: String,
     windows: String,
     python: Vec<String>,
@@ -98,6 +103,7 @@ fn script_of(
         .env("HEAD_REF", head)
         .env("BASE", BASE)
         .env_remove("REF")
+        .env_remove("BEFORE")
         .env_remove("RELEASE")
         .envs(more.iter().copied())
         .output()
@@ -113,6 +119,11 @@ fn script_of(
 /// The script's answer, with a `python3` that answers `answer` and succeeds.
 fn platforms(event: &str, base_ref: &str, head: &str, answer: Affects) -> Run {
     let (output, python) = script(event, base_ref, head, answer, 0);
+    answered(output, python)
+}
+
+/// A successful run's answers.
+fn answered(output: Output, python: Vec<String>) -> Run {
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert!(
         output.status.success(),
@@ -127,6 +138,7 @@ fn platforms(event: &str, base_ref: &str, head: &str, answer: Affects) -> Run {
             .to_owned()
     };
     Run {
+        linux: value("linux"),
         macos: value("macos"),
         windows: value("windows"),
         python,
@@ -190,11 +202,11 @@ fn a_pull_request_runs_a_systems_platform_tier_only_when_it_affects_that_system(
     }
 }
 
-/// #1612 point 11, #1663: a pull request into any feature branch runs the
-/// platform tier of each system its change affects and nothing of the other,
-/// the web monitor's and the TUI look's among them.
+/// #1612 point 11, #1663, #1940: a pull request into any feature branch, the
+/// web monitor's and the TUI look's among them, runs Windows's platform tier
+/// when its change affects Windows, and no macOS job whatever it changes.
 #[test]
-fn a_feature_pull_request_runs_only_the_platform_tier_of_each_system_it_affects() {
+fn a_feature_pull_request_runs_windows_when_affected_and_never_macos() {
     for (base_ref, head) in [
         ("feature/web-monitor", "web-monitor/1301-x"),
         ("feature/tui-look", "tui-look/1461-dialogs"),
@@ -209,12 +221,109 @@ fn a_feature_pull_request_runs_only_the_platform_tier_of_each_system_it_affects(
             let tier = |affected| if affected { "platform" } else { "off" };
             assert_eq!(
                 decided(&run),
-                (tier(macos), tier(windows)),
+                ("off", tier(windows)),
                 "{base_ref} {head} {macos} {windows}"
             );
             asked_once(&run);
+            assert_eq!(run.linux, "full", "a pull request runs its Linux jobs");
         }
     }
+}
+
+/// The script's answer for a push to `reference` that replaced `before`.
+fn pushed(reference: &str, before: Option<&str>, answer: Affects) -> Run {
+    let mut more = vec![("REF", reference)];
+    more.extend(before.map(|value| ("BEFORE", value)));
+    let (output, python) = script_of("push", "", "", answer, 0, &more);
+    assert!(output.status.success(), "{output:?}");
+    answered(output, python)
+}
+
+/// #1940: the push that merges a pull request into a feature branch runs the
+/// macOS jobs the pull request left out, when what the push changed affects
+/// macOS, as `tools/affected.py` decides against the commit it replaced. It
+/// runs no Linux and no Windows job: the pull request ran those.
+#[test]
+fn a_push_to_a_feature_branch_runs_macos_alone_for_what_it_changed() {
+    const BEFORE: &str = "89abcdef0123456789abcdef0123456789abcdef";
+    for reference in [
+        "refs/heads/feature/web-monitor",
+        "refs/heads/feature/tui-look",
+        "refs/heads/feature/monitor-links",
+        "refs/heads/feature/anything/below",
+    ] {
+        for (affects, macos) in [
+            (BOTH, "platform"),
+            (
+                Affects {
+                    macos: true,
+                    windows: false,
+                },
+                "platform",
+            ),
+            (
+                Affects {
+                    macos: false,
+                    windows: true,
+                },
+                "off",
+            ),
+            (NEITHER, "off"),
+        ] {
+            let run = pushed(reference, Some(BEFORE), affects);
+            assert_eq!(decided(&run), (macos, "off"), "{reference}");
+            assert_eq!(run.linux, "off", "{reference}");
+            assert_eq!(run.python.len(), 1, "{:?}", run.python);
+            assert!(
+                run.python[0].ends_with(&format!("/affected.py {BEFORE}")),
+                "{:?}",
+                run.python
+            );
+        }
+        // With no earlier commit to compare with, the macOS jobs run.
+        for before in [
+            None,
+            Some(""),
+            Some("0000000000000000000000000000000000000000"),
+        ] {
+            let run = pushed(reference, before, NEITHER);
+            assert_eq!(decided(&run), ("platform", "off"), "{reference} {before:?}");
+            assert_eq!(run.linux, "off");
+            assert!(run.python.is_empty(), "{:?}", run.python);
+        }
+    }
+}
+
+/// #1940: only a feature branch's push is cut down. A push to main, to a tag
+/// or to a branch whose name only resembles a feature's runs everything.
+#[test]
+fn a_push_to_any_other_ref_runs_every_job() {
+    for reference in [
+        "refs/heads/main",
+        "refs/tags/v1.2.3",
+        "refs/tags/feature/x",
+        "refs/heads/x/feature/y",
+        "refs/heads/features",
+    ] {
+        let run = pushed(reference, Some(BASE), NEITHER);
+        assert_eq!(decided(&run), ("full", "full"), "{reference}");
+        assert_eq!(run.linux, "full", "{reference}");
+        assert!(run.python.is_empty(), "{reference}");
+    }
+}
+
+/// #1940: a failed rule fails a feature branch's push too, so a push whose
+/// macOS jobs could not be chosen is never taken for one that needed none.
+#[test]
+fn a_failed_rule_fails_a_feature_pushs_decision() {
+    let more = [
+        ("REF", "refs/heads/feature/web-monitor"),
+        ("BEFORE", "89abcdef0123456789abcdef0123456789abcdef"),
+    ];
+    let (output, python) = script_of("push", "", "", BOTH, 1, &more);
+    assert!(!output.status.success());
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("macos="));
+    assert_eq!(python.len(), 1);
 }
 
 #[test]
@@ -294,17 +403,19 @@ fn a_tui_redo_pull_request_runs_no_macos_or_windows_job() {
 }
 
 #[test]
-fn a_tui_look_ticket_pull_request_runs_its_macos_tier_but_no_windows_job() {
+fn a_tui_look_ticket_pull_request_runs_no_macos_or_windows_job() {
     for base_ref in ["tui-look/1460-drawers", "tui-look/1461-dialogs"] {
         for head in [
             "tui-look/1462-x",
             "tui-look/win-1462-x",
             "spec/1455-tui-web-look",
         ] {
-            // Even a pull request that changes Windows-only code skips Windows.
-            for (answer, macos) in [(BOTH, "platform"), (NEITHER, "smoke")] {
+            // Even a pull request that changes platform code skips both
+            // (#1940): it merges into the feature branch, whose push runs
+            // macOS.
+            for answer in [BOTH, NEITHER] {
                 let run = platforms("pull_request", base_ref, head, answer);
-                assert_eq!(decided(&run), (macos, "off"), "{base_ref} {head}");
+                assert_eq!(decided(&run), ("off", "off"), "{base_ref} {head}");
                 asked_once(&run);
             }
         }
@@ -340,6 +451,8 @@ fn each_attempt_of_a_pull_request_or_of_main_asks_for_the_next_hosted_macos_mach
     for (event, reference) in [
         ("pull_request", "refs/pull/7/merge"),
         ("push", "refs/heads/main"),
+        // #1940: a feature branch's push moves on as well.
+        ("push", "refs/heads/feature/web-monitor"),
     ] {
         for release in [None, Some("false")] {
             let runners = macos_runners(event, Some(reference), release);

@@ -714,3 +714,45 @@ fn the_merge_takes_a_pass_that_names_other_macos_machines() {
         assert!(!verifies(&description), "{description}");
     }
 }
+
+/// #1940 (owner decision, 2026-12-22): a pull request into a feature branch
+/// merges without waiting for GitHub's macOS machines, so its Checks run has
+/// no macOS job. `climon2/merge-ready` is main's rule alone: it publishes
+/// nothing for such a pull request, and a pull request into `main` whose run
+/// has no macOS job still fails, so everything passes on macOS before it
+/// reaches `main`.
+#[test]
+fn only_a_pull_request_into_main_is_judged_and_it_still_needs_its_macos_jobs() {
+    let path = "crates/climon2-platform/src/host_name.unix.rs";
+    let without_macos = |data: Value| {
+        let mut data = data;
+        data[jobs_path(2)]["jobs"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|job| {
+                let name = job["name"].as_str().unwrap();
+                !name.contains("macos")
+            });
+        data
+    };
+    let passed = macos_on("macos-15", ["macos-15"; 3]);
+    assert_eq!(publish(passed.clone())["state"], "success");
+    let status = publish(without_macos(passed.clone()));
+    assert_eq!(status["state"], "failure");
+    assert_eq!(
+        status["description"],
+        "Missing or unsuccessful: Release artifact / macos-universal"
+    );
+
+    let mut feature = without_macos(checked(path));
+    let pulls = format!("repos/{REPO}/commits/{HEAD}/pulls?per_page=100");
+    feature[&pulls][0]["base"]["ref"] = json!("feature/web-monitor");
+    let outcome = tool(
+        "merge-ready.py",
+        Path::new("."),
+        &["publish", "--repo", REPO, "--head", HEAD, "--run-id", "21"],
+        Some(feature),
+    );
+    assert!(outcome.writes.is_empty(), "{:?}", outcome.writes);
+    assert_eq!(outcome.stdout, "No open main PR for this head.\n");
+}

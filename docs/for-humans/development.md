@@ -107,8 +107,9 @@ when a change affects macOS or Windows
 not narrow the runtime tests, the unchanged worker baseline or the release
 checks.
 
-After each push to `main` and each release, the quality runners also run the
-[release-timing suite](quality-runners.md#release-timing). It checks the
+Once a day on `main` and at each release, the quality runners also run the
+[release-timing suite](quality-runners.md#release-timing) (until 2026-12-22,
+after each push to `main`). It checks the
 times in seconds the spec promises, against the release archive. A release
 archive has no test hooks, so these are the only checks that read the real
 clock. They run only while no gate loads the machine.

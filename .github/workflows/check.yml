@@ -25,7 +25,9 @@ name: Checks
 # every change. tools/agents/ci-failure.sh mirrors this filter.
 on:
   push:
-    branches: [main]
+    # A feature branch's push runs only the macOS jobs its pull requests left
+    # out (#1940); see the platforms job.
+    branches: [main, "feature/**"]
     paths:
       - "**"
       - "!**/*.md"
@@ -93,8 +95,14 @@ permissions:
 # archive job, the installer's tests on the exact zip, runs when the change
 # affects Windows and the Archive scope says the archive jobs run.
 #
-# A pull request into a feature branch, feature/*, runs the platform tier of
-# each system its change affects and no job of any other (#1612 point 11). A
+# A pull request into a feature branch, feature/*, runs Windows's platform
+# tier when its change affects Windows, no job of Windows otherwise, and no
+# macOS job (#1612 point 11; owner decision, 2026-12-22, #1940): it merges
+# without waiting for GitHub's macOS machines. The push that merges it runs
+# macOS's platform tier, when what it changed affects macOS, and no Linux or
+# Windows job: the pull request ran those. No newer push cancels such a run
+# (the concurrency group below), so each merge's result is kept;
+# tools/agents/feature-macos.sh reports a failed one to the coordinator. A
 # pull request into the monitor links feature branch or one of its ticket
 # branches runs no macOS job, and Windows's platform tier when its head is a
 # Stack W ticket branch or when it changes what affects Windows. A pull
@@ -116,7 +124,9 @@ permissions:
 # platforms job skips, and every other job needs it.
 #
 # A newer push to the same pull request supersedes its in-progress checks.
-# Main pushes and release calls get a group of their own and are never cancelled.
+# A push to main or to a feature branch and a release's call get a group of
+# their own and are never cancelled: a feature branch's push must not lose
+# the macOS result of the merge before it (#1940).
 concurrency:
   group: ${{ github.event_name == 'pull_request' && format('checks-pr-{0}', github.event.pull_request.number) || format('checks-run-{0}', github.run_id) }}
   cancel-in-progress: true
@@ -131,6 +141,7 @@ jobs:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-24.04
     outputs:
+      linux: ${{ steps.decide.outputs.linux }}
       macos: ${{ steps.decide.outputs.macos }}
       windows: ${{ steps.decide.outputs.windows }}
       # The machine each attempt's macOS jobs ask for, indexed by attempt. This
@@ -148,11 +159,13 @@ jobs:
           HEAD_REF: ${{ github.head_ref }}
           BASE: ${{ github.event.pull_request.base.sha }}
           REF: ${{ github.ref }}
+          BEFORE: ${{ github.event.before }}
           RELEASE: ${{ inputs.mutate_all || false }}
         run: bash tools/check-platforms.sh | tee -a "$GITHUB_OUTPUT"
   macos:
     name: ${{ matrix.runner }} / bash 5
     needs: platforms
+    if: needs.platforms.outputs.linux != 'off'
     strategy:
       fail-fast: false
       matrix:
@@ -217,6 +230,7 @@ jobs:
   neutral:
     name: Platform-neutral / ${{ matrix.os }}
     needs: platforms
+    if: needs.platforms.outputs.linux != 'off'
     strategy:
       fail-fast: false
       matrix:
@@ -244,6 +258,7 @@ jobs:
   archive-scope:
     name: Archive scope
     needs: platforms
+    if: needs.platforms.outputs.linux != 'off'
     runs-on: ubuntu-24.04
     outputs:
       test: ${{ steps.scope.outputs.test }}
@@ -596,6 +611,7 @@ jobs:
   linux-dist:
     name: Release artifact / linux-x86_64-gnu
     needs: platforms
+    if: needs.platforms.outputs.linux != 'off'
     runs-on: ubuntu-24.04
     env: &linux-artifact
       PLATFORM: linux-x86_64-gnu

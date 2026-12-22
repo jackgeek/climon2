@@ -230,7 +230,7 @@ and more:
 | `smoke` | Release artifact (on Windows the Dist job: the archive, and on macOS the published native header checked against it), and Smoke (the [smoke test](../../GLOSSARY.md) against that archive) | A pull request into `main` whose change does not affect the system |
 | `platform` | Also Platform (lint and tests of the `climon2-platform` package, the launcher and the installer) and Scenarios (the system's platform scenarios against that archive: on macOS Apple's vim and `less` in a session, on Windows the console, shell, relay and hub monitor scenarios only Windows has); on Windows also the installer's archive tests when packaging changed | A pull request whose change affects the system, as `tools/affected.py` decides |
 | `full` | Also the full test suite on the system, on Windows with the [Test hooks job](windows/quality.md#pull-request-jobs) beside it, and the end-to-end tests against its final archive when packaging changed | A push to `main`, a tag and a release |
-| `off` | Nothing on the system | A pull request into a feature branch whose change does not affect the system, and the cases in the feature sections below |
+| `off` | Nothing on the system | On macOS, every pull request into a feature branch, and a push to a feature branch that does not affect macOS; on Windows, a pull request into a feature branch whose change does not affect Windows, and every push to a feature branch; and the cases in the feature sections below |
 
 `tools/check-platforms.sh` names each system's tier, and every macOS and
 Windows job asks for it. The macOS jobs run on `macos-15`, or on another of
@@ -337,16 +337,57 @@ The release timing workflow's own macOS release build
 
 A large feature lands on a feature branch, `feature/<name>`, through pull
 requests into it, and merges into `main` once, when it is complete. A pull
-request into any feature branch runs Linux, plus the platform tier of each
-system its change affects, and no job of a system it does not affect
+request into any feature branch runs Linux, plus Windows's platform tier
+when its change affects Windows
 ([#1612](https://github.com/jackgeek/climon2/issues/1612) point 11,
-[#1663](https://github.com/jackgeek/climon2/issues/1663)). The platform
-tier's Scenarios job tests the archive the Release artifact job builds, so
-that job and Smoke run with it. The pull request that merges a feature
-branch into `main` is where its platform changes are proved, as any pull
-request into `main` is. `feature/web-monitor` and `feature/tui-look` follow
-this rule. The older features below keep named cases for their ticket
-branches until the transition's closing ticket removes them.
+[#1663](https://github.com/jackgeek/climon2/issues/1663)). The pull request
+that merges a feature branch into `main` is where its platform changes are
+proved, as any pull request into `main` is. `feature/web-monitor` and
+`feature/tui-look` follow this rule. The older features below keep named
+cases for their ticket branches until the transition's closing ticket
+removes them.
+
+### macOS runs after the merge
+
+A pull request into a feature branch runs no macOS job and merges without
+waiting for GitHub's macOS machines (owner decision, 2026-12-22,
+[#1940](https://github.com/jackgeek/climon2/issues/1940)). Until then it ran
+macOS's platform tier when its change affected macOS, and waited hours for a
+machine on a busy day. A pull request into `main` keeps every macOS job, so
+everything has passed on macOS before it reaches `main`.
+
+The macOS jobs run after the merge instead. The push that merges the pull
+request starts `check.yml` on the feature branch. That run has macOS's
+platform tier (Release artifact, Smoke, Platform and Scenarios) when what the
+push changed affects macOS, as `tools/affected.py` decides against the commit
+the push replaced, and no job at all otherwise. It has no Linux and no
+Windows job: the pull request ran those. Its jobs change machine on a rerun
+as any macOS job does
+([When GitHub has no macOS runner](#when-github-has-no-macos-runner)).
+
+No push cancels an earlier push's run, even one still waiting for a machine.
+Each run tests only what its own push changed, so a cancelled run's failure
+would be lost. The cost is one run for each merge that affects macOS, which
+most merges do not.
+
+A failed run is found in three places:
+
+- GitHub marks the merged commit on the feature branch with a red cross, and
+  the run is under Actions > Checks, filtered by the branch.
+- `tools/agents/feature-macos.sh` lists each failed run of the feature
+  branches the coordinator merges into, with the merged commit, the failed
+  jobs and the run's address. It reruns a run whose jobs got no runner, up to
+  six times.
+- `tools/agents/merge-loop.sh` runs that script on every pass and stops with
+  its report, which wakes the coordinator. The fix is a pull request into
+  the feature branch.
+
+The MacBook's macOS gate keeps its rules, but a pull request into a feature
+branch does not wait for it either: `tools/agents/ci-failure.sh` names the
+gate while it waits or runs and takes the pull request for green without
+it. A gate that has already failed still stops the merge. One that fails
+after the merge shows on its own run only, and again on the gates of the
+pull request that merges the feature branch into `main`.
 
 ## The monitor links feature's branches
 
@@ -442,8 +483,10 @@ The TUI look ([#1455](https://github.com/jackgeek/climon2/issues/1455)) gives
 the monitor's terminal interface the web view's look. It lands as the TUI
 redo did: on the feature branch `feature/tui-look`, through ticket branches
 named `tui-look/<ticket>-<slug>`, for example `tui-look/1460-drawers`. Pull
-requests into its ticket branches are tested on Linux and macOS but not
-Windows (owner decision, 2026-12-18); pull requests into the feature branch
+requests into its ticket branches are tested on Linux alone: not on Windows
+(owner decision, 2026-12-18), and not on macOS, as for any feature (owner
+decision, 2026-12-22, [#1940](https://github.com/jackgeek/climon2/issues/1940));
+pull requests into the feature branch
 follow the rule of [Feature branches](#feature-branches), and the pull
 request that merges the feature branch into `main` is tested as any other. It has no Stack W: a `win-` in a
 ticket branch's name changes nothing.
@@ -461,8 +504,9 @@ check before the feature merges into `main`.
 
 In `.github/workflows/check.yml`, a pull request whose base is a
 `tui-look/*` branch runs no Windows job, whatever it changes, Windows-only
-code included. Its macOS jobs are any pull request's
-([Which macOS and Windows jobs a run has](#which-macos-and-windows-jobs-a-run-has)).
+code included, and no macOS job: its change reaches macOS with the push that
+merges it into `feature/tui-look`
+([macOS runs after the merge](#macos-runs-after-the-merge)).
 A pull request into `feature/tui-look` itself follows the rule of
 [Feature branches](#feature-branches). Every platform runs on the pull
 request that merges `feature/tui-look` into `main`. The scripts
@@ -662,11 +706,29 @@ that the suite's own files are outside the timing rules.
 
 The workflow `.github/workflows/release-timing.yml` runs the suite:
 
-- on every push to `main`, against archives it builds on hosted runners;
+- once a day on `main`, at 04:23 UTC, against archives it builds on hosted
+  runners. A day on which `main` did not change runs nothing: the run first
+  asks `tools/release-timing-due.py` whether a daily or manual run already
+  timed `main`'s head commit;
+- by hand, from the workflow's page or with `gh workflow run
+  release-timing.yml`, on any branch;
 - on every release, from `release.yml`, against the release's own archives.
   It does not hold up publishing;
 - never on pull requests, for the reason in
-  [Why the jobs run on push](#why-the-jobs-run-on-push).
+  [Why the jobs run on push](#why-the-jobs-run-on-push), and no longer on a
+  push.
+
+Until 2026-12-22 it ran on every push to `main`. Each run takes every own
+machine in turn, and `main` changes many times a day, so the owner moved it
+to once a day
+([#1940](https://github.com/jackgeek/climon2/issues/1940)). A bound that a
+change breaks is now found within a day, by the next daily run, and before
+any release.
+
+None of the three starts is open to code from a fork. GitHub runs a schedule
+only from the default branch of the repository that holds the workflow, so a
+fork's copy runs in the fork, which has none of these machines. Only people
+with write access can start a run by hand or push a release's tag.
 
 Each system runs on its own machine while `CLIMON2_OWN_RUNNERS` lists it,
 and only while no gate loads that machine. Every gate job in `quality.yml`
@@ -687,7 +749,7 @@ group:
 The rolling full mutation pass has no such group, so a slice can still run
 beside a release-timing job of another system.
 
-A failed bound fails the job on `main`. Its fix gets its own ticket, which
+A failed bound fails the daily run's job on `main`. Its fix gets its own ticket, which
 goes ahead of the queue as CI tickets do.
 
 To add a bound, mark its two moments in the scenario where the test read the
