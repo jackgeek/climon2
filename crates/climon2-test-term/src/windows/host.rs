@@ -224,6 +224,21 @@ impl Terminal {
         })
     }
 
+    /// Presses and releases `key` with `modifiers` held as win32-input-mode
+    /// key records, whatever the host model: ConPTY reads a record as the
+    /// one key it is whatever follows it in the same read, which a raw
+    /// Escape byte is not. For a key whose host encoding is not what a
+    /// scenario tests, such as the Escape that closes a modal. Fails unless
+    /// ConPTY has asked for win32-input-mode.
+    pub fn press_as_record(&mut self, key: Key, modifiers: Modifiers) -> io::Result<()> {
+        if !self.win32_input_mode() {
+            return Err(io::Error::other(
+                "ConPTY has not asked for win32-input-mode",
+            ));
+        }
+        self.send(keys::win32(key, modifiers))
+    }
+
     /// Types `text` key by key, as [`Terminal::press`] sends each character.
     pub fn type_text(&mut self, text: &str) -> io::Result<()> {
         text.chars()
