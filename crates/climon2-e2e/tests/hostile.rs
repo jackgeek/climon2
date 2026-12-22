@@ -11,7 +11,7 @@
 mod support;
 
 use climon2_link::HubStream;
-use climon2_test_term::{Terminal, give_up, hook_clock::StillClock};
+use climon2_test_term::{Terminal, give_up, hook_clock::StillClock, release_timing};
 use std::{
     collections::BTreeMap,
     fs,
@@ -370,7 +370,9 @@ fn hos_04_a_hostile_relay_reaches_no_session_but_its_own() {
 /// In a test build the shutdown deadline runs on a clock standing still:
 /// a millisecond short of it the monitor still waits, and a millisecond
 /// past it, with the clock moved no further, it gives the stream up. A
-/// release archive has no hook, and there the exit is only waited for.
+/// release archive has no hook, and there the exit is only waited for: the
+/// release-timing suite holds it to 2 to 5 seconds in real time
+/// (`xtask/src/release_timing/bounds.rs`), between the marks this sets.
 #[test]
 fn a_relay_that_never_ends_a_stream_fails_the_exit_naming_only_its_leave() {
     let hub = Package::new();
@@ -398,6 +400,7 @@ fn a_relay_that_never_ends_a_stream_fails_the_exit_naming_only_its_leave() {
     lists(&mut monitor, &[&["Needs attention", "evil", "withheld"]]);
 
     monitor.send("\x1dx").unwrap();
+    release_timing::mark("hos-04 exit asked");
     if let Some(clock) = &clock {
         // The deadline is set once the exit begins, which the screen shows.
         monitor
@@ -415,7 +418,9 @@ fn a_relay_that_never_ends_a_stream_fails_the_exit_naming_only_its_leave() {
         });
         clock.set(2001);
     }
-    assert_eq!(monitor.wait_exit().unwrap(), 125);
+    let status = monitor.wait_exit().unwrap();
+    release_timing::mark("hos-04 exited");
+    assert_eq!(status, 125);
     let shown: String = monitor.screen().lines().collect();
     let session = "session 0d5c0000-0000-4000-8000-000000000001 on ";
     assert!(

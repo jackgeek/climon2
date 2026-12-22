@@ -11,6 +11,8 @@ use std::{fs, path::Path};
 mod archives;
 #[path = "workflows/gate_order.rs"]
 mod gate_order;
+#[path = "workflows/release_timing.rs"]
+mod release_timing;
 #[path = "workflows/unix.rs"]
 mod unix;
 

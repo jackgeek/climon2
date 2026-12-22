@@ -12,7 +12,7 @@
 mod support;
 
 use climon2_link_peers::proxy::{Direction, Proxy};
-use climon2_test_term::{HostModel, Terminal};
+use climon2_test_term::{HostModel, Terminal, release_timing};
 use std::{
     collections::BTreeMap,
     fs,
@@ -218,7 +218,9 @@ fn str_04_a_library_that_fails_to_load_is_a_failed_start() {
 /// a local client that loses control to the hub monitor sees the ordinary
 /// viewed-elsewhere screen, naming no remote controller. With the on-path
 /// proxy silently carrying nothing, the link not yet declared lost, a
-/// local client still takes it at once.
+/// local client still takes it at once: against a release archive, the
+/// release-timing suite holds the take to under 10 seconds in real time
+/// (`xtask/src/release_timing/bounds.rs`), between the marks this sets.
 #[test]
 fn str_06_a_local_client_always_takes_a_remote_session_back() {
     outside(|| {
@@ -284,7 +286,9 @@ fn str_06_a_local_client_always_takes_a_remote_session_back() {
         let (before, _) = ends();
         silent.store(true, Ordering::Relaxed);
         attach.send(TAKE_CONTROL).unwrap();
+        release_timing::mark("str-06 take sent");
         shows(&mut attach, "SIZE 24 80");
+        release_timing::mark("str-06 taken");
         // Taken at once: before the silent link was declared lost, which
         // the relay logs as the end of its link.
         let (after, log) = ends();

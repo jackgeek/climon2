@@ -50,6 +50,16 @@
 //! models, VS Code's 250 ms wait as it closes a tab. It stands for what the
 //! host does, not a timer of a test.
 //!
+//! The release-timing suite is outside the rules, by name
+//! ([`RELEASE_TIMING`]): `cargo xtask release-timing` holds the real-time
+//! bounds that only a release archive can show, for a release archive has
+//! no hooks and no test clock drives it (#1820). It runs each scenario
+//! against an archive on quiet hardware, never among the tests, and stamps
+//! on its own clock the moments the scenario marks with
+//! `climon2_test_term::release_timing::mark`, which reads no clock. The
+//! scenarios and their marks are test code like the rest, and so are the
+//! suite's own unit tests.
+//!
 //! Test code is every file under a crate's `tests` folder, every `mod
 //! tests` and `cfg(test)` module of a crate's `src`, and all of the `src`
 //! of a crate that exists only for tests ([`TEST_SUPPORT`]). Shipped code
@@ -122,6 +132,23 @@ fn rust_files(folder: &Path, sources: &mut Vec<PathBuf>) {
     }
 }
 
+/// The release-timing suite's files, which read the real clock to check
+/// a release archive's real-time bounds, and are tool code wherever they
+/// are.
+const RELEASE_TIMING: [&str; 2] = [
+    "xtask/src/release_timing.rs",
+    "xtask/src/release_timing/bounds.rs",
+];
+
+/// What the file at `path`, of the crate named `name`, is for.
+fn file_kind(path: &str, name: &str) -> Kind {
+    if RELEASE_TIMING.contains(&path) {
+        Kind::Tool
+    } else {
+        kind(name)
+    }
+}
+
 /// What the crate named `name` is for.
 fn kind(name: &str) -> Kind {
     if TEST_SUPPORT.contains(&name) {
@@ -162,10 +189,11 @@ fn crate_files(root: &Path, folder: &Path) -> Vec<Read> {
         .to_string_lossy();
     let read = files.iter().map(|file| {
         let relative = file.strip_prefix(root).expect("a file of the tree");
+        let path = relative.to_string_lossy().replace('\\', "/");
         Read {
-            path: relative.to_string_lossy().replace('\\', "/"),
+            kind: file_kind(&path, &named),
             text: std::fs::read_to_string(file).expect("read source"),
-            kind: kind(&named),
+            path,
         }
     });
     read.collect()
@@ -367,6 +395,33 @@ fn real_time_guard_names_every_use_of_the_real_clock_or_a_real_timer() {
     assert_eq!(
         faults("crates/a/tests/timed.rs", REAL_TIME),
         lines.map(|line| format!("{line} real-time"))
+    );
+}
+
+/// The release-timing suite's files exist, and its real clock is no fault
+/// wherever they are; its unit tests are test code like any.
+#[test]
+fn the_release_timing_suite_is_outside_the_rules_by_name() {
+    for path in RELEASE_TIMING {
+        assert!(repository().join(path).is_file(), "{path}");
+        assert_eq!(file_kind(path, "climon2-e2e"), Kind::Tool, "{path}");
+        let suite = Source {
+            path,
+            text: REAL_TIME,
+            kind: file_kind(path, "climon2-e2e"),
+        };
+        assert!(violations(&[suite]).is_empty(), "{path}");
+    }
+    let tested = "#[cfg(test)] mod tests { fn paced() { thread::sleep(WAIT); } }";
+    let tests = Source {
+        path: RELEASE_TIMING[0],
+        text: tested,
+        kind: file_kind(RELEASE_TIMING[0], "xtask"),
+    };
+    assert_eq!(violations(&[tests]).len(), 1);
+    assert_eq!(
+        file_kind("crates/climon2-cli/src/lib.rs", "climon2-cli"),
+        Kind::Shipped
     );
 }
 
