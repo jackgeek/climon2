@@ -12,7 +12,7 @@
 mod support;
 
 use climon2_link_peers::proxy::{Direction, Proxy};
-use climon2_test_term::{HostModel, Terminal, hook_clock::StillClock};
+use climon2_test_term::{HostModel, Terminal, hook_clock::StillClock, release_timing};
 use std::{
     collections::BTreeMap,
     env, fs,
@@ -231,7 +231,9 @@ fn str_04_a_library_that_fails_to_load_is_a_failed_start() {
 /// before either link clock reaches 10 seconds: both stand at
 /// [`SHORT_OF_TEN`] through it, once each end's log says it kept the
 /// silent link at that very reading. A release archive has no hook, so
-/// there only the first claim is held (#1820).
+/// there the release-timing suite holds the take to under 10 seconds in
+/// real time (`xtask/src/release_timing/bounds.rs`), between the marks
+/// this sets (#1820).
 #[test]
 fn str_06_a_local_client_always_takes_a_remote_session_back() {
     outside(|| {
@@ -309,7 +311,9 @@ fn str_06_a_local_client_always_takes_a_remote_session_back() {
             link_kept(|| hub.general_logs());
         }
         attach.send(TAKE_CONTROL).unwrap();
+        release_timing::mark("str-06 take sent");
         shows(&mut attach, "SIZE 24 80");
+        release_timing::mark("str-06 taken");
         // Taken at once: before the silent link was declared lost, which
         // the relay logs as the end of its link.
         let (after, log) = ends();
