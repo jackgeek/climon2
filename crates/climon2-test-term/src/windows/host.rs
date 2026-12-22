@@ -7,6 +7,7 @@ use super::{
     keys::{self, Key, Modifiers, Win32InputMode},
 };
 use crate::terminal::{Feed, Options, SharedScreen, Writer, check_size, new_screen, spawn_reader};
+use alacritty_terminal::term::TermMode;
 use portable_pty::CommandBuilder;
 use std::{
     ffi::OsStr,
@@ -43,8 +44,11 @@ pub enum HostModel {
     /// process leaves.
     #[default]
     WindowsTerminal,
-    /// The VS Code integrated terminal: creation flags `0`, keys always as
-    /// plain VT sequences, and close by waiting 250 ms, closing the
+    /// The VS Code integrated terminal: creation flags `0`, keys as plain VT
+    /// sequences, or as the kitty keyboard protocol's once a program pushes
+    /// it, which VS Code speaks by default
+    /// (`terminal.integrated.enableKittyKeyboardProtocol`), and close by
+    /// waiting 250 ms, closing the
     /// pseudoconsole and then ending the shell with
     /// `TerminateProcess(shell, 1)` (#327, for the terminal-facing monitor
     /// scenarios; the rest of its qualification is #325's).
@@ -61,12 +65,22 @@ impl HostModel {
         }
     }
 
+    /// Whether the host answers `CSI ? u` and keeps the kitty flags pushed.
+    fn kitty(self) -> bool {
+        self == Self::VsCode
+    }
+
     /// The bytes the host sends for a key, given whether ConPTY asked for
-    /// win32-input-mode and whether the screen has DECCKM on.
-    fn encode(self, key: Key, modifiers: Modifiers, win32: bool, cursor: bool) -> Vec<u8> {
+    /// win32-input-mode and the modes its screen has on.
+    fn encode(self, key: Key, modifiers: Modifiers, win32: bool, mode: TermMode) -> Vec<u8> {
         match self {
             Self::WindowsTerminal if win32 => keys::win32(key, modifiers),
-            Self::WindowsTerminal | Self::VsCode => keys::vt(key, modifiers, cursor),
+            Self::VsCode if mode.contains(TermMode::DISAMBIGUATE_ESC_CODES) => {
+                keys::kitty(key, modifiers)
+            }
+            Self::WindowsTerminal | Self::VsCode => {
+                keys::vt(key, modifiers, mode.contains(TermMode::APP_CURSOR))
+            }
         }
     }
 }
@@ -149,6 +163,10 @@ impl Terminal {
         settings: HostSettings,
         job: Option<Arc<OwnedHandle>>,
     ) -> io::Result<Self> {
+        let options = Options {
+            kitty: options.kitty || settings.model.kitty(),
+            ..options
+        };
         check_size(rows, cols)?;
         crate::inside::host(&mut command, 0)?;
         let conpty = ConPty::pinned()?;
@@ -211,17 +229,20 @@ impl Terminal {
         self.win32_input.lock().expect("input mode lock").on()
     }
 
+    /// Whether a program has pushed the kitty keyboard protocol's
+    /// disambiguate flag on this host, which then sends Escape as a whole
+    /// sequence, `CSI 27 u`.
+    pub fn disambiguates_escape(&self) -> bool {
+        let screen = self.screen.0.lock().expect("screen lock");
+        screen.term.mode().contains(TermMode::DISAMBIGUATE_ESC_CODES)
+    }
+
     /// Presses and releases `key` with `modifiers` held, sent in the host
     /// model's encoding for the modes ConPTY asked for.
     pub fn press(&mut self, key: Key, modifiers: Modifiers) -> io::Result<()> {
         let win32 = self.win32_input_mode();
         let model = self.settings.model;
-        self.inject(|host| {
-            let cursor = host
-                .mode
-                .contains(alacritty_terminal::term::TermMode::APP_CURSOR);
-            Ok(model.encode(key, modifiers, win32, cursor))
-        })
+        self.inject(|host| Ok(model.encode(key, modifiers, win32, host.mode)))
     }
 
     /// Presses and releases `key` with `modifiers` held as win32-input-mode
