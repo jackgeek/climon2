@@ -1,10 +1,7 @@
-use climon2_fixtures::BOUND;
 use std::{
     env, fs,
     io::{self, Write},
     process::ExitCode,
-    thread,
-    time::Duration,
 };
 
 fn main() -> ExitCode {
@@ -89,13 +86,6 @@ fn run() -> Result<u8, Box<dyn std::error::Error>> {
                 let name = format!("SIG{}", value.trim_start_matches("SIG"));
                 let signal: nix::sys::signal::Signal = name.parse()?;
                 nix::sys::signal::raise(signal)?;
-            }
-            "sleep" => {
-                let duration = Duration::from_millis(value.parse()?);
-                if duration > BOUND {
-                    return Err("sleep exceeds the fixture bound".into());
-                }
-                thread::sleep(duration);
             }
             _ => return Err(format!("unknown fixture action: {action}").into()),
         }

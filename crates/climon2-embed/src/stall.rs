@@ -57,7 +57,7 @@ mod tests {
     /// before, and is timed afresh once it has stalled.
     #[test]
     fn congestion_stalls_at_the_deadline_and_not_before() {
-        let (mut stalls, start) = (Stalls::default(), Instant::now());
+        let (mut stalls, start) = (Stalls::default(), climon2_platform::clock::epoch());
         assert!(!stalls.congested(&id(1), start, DEADLINE));
         assert!(!stalls.congested(&id(1), after(start, 99), DEADLINE));
         assert!(stalls.congested(&id(1), after(start, 100), DEADLINE));
@@ -70,7 +70,7 @@ mod tests {
     /// the next is timed from its own start; each client is timed apart.
     #[test]
     fn a_drain_ends_congestion_and_each_client_is_timed_apart() {
-        let (mut stalls, start) = (Stalls::default(), Instant::now());
+        let (mut stalls, start) = (Stalls::default(), climon2_platform::clock::epoch());
         assert!(!stalls.congested(&id(1), start, DEADLINE));
         assert!(!stalls.congested(&id(2), after(start, 60), DEADLINE));
         stalls.drained(&id(1));
@@ -86,6 +86,6 @@ mod tests {
     #[test]
     fn a_zero_deadline_stalls_at_once() {
         let mut stalls = Stalls::default();
-        assert!(stalls.congested(&id(1), Instant::now(), Duration::ZERO));
+        assert!(stalls.congested(&id(1), climon2_platform::clock::epoch(), Duration::ZERO));
     }
 }

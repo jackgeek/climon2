@@ -8,8 +8,8 @@ use climon2_core::{
     session::PROMPT,
 };
 use climon2_test_term::{
-    TempHome, Terminal, bin_path, copy_executable, daemon_clock, give_up, inside_session,
-    runtime_directory,
+    TempHome, Terminal, bin_path, copy_executable, daemon_clock, give_up, hook_clock::StillClock,
+    inside_session, runtime_directory,
 };
 use portable_pty::CommandBuilder;
 use std::{
@@ -19,8 +19,30 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
     sync::{Arc, Mutex, Weak},
-    time::Duration,
 };
+
+/// The variable naming the hook file of the clock the CLI's own deadlines are set
+/// and checked on: a new daemon's readiness and `c2 kill`'s wait for its client.
+const CLI_CLOCK: &str = "CLIMON2_CLI_CLOCK";
+/// The variable naming the hook file of the client's clock.
+const CLIENT_CLOCK: &str = "CLIMON2_CLIENT_CLOCK";
+
+/// Everything every log under `folder` says, its folders' too.
+fn logged(folder: &Path) -> String {
+    let Ok(entries) = fs::read_dir(folder) else {
+        return String::new();
+    };
+    entries
+        .filter_map(Result::ok)
+        .map(|entry| {
+            let path = entry.path();
+            match path.is_dir() {
+                true => logged(&path),
+                false => fs::read_to_string(&path).unwrap_or_default(),
+            }
+        })
+        .collect()
+}
 
 struct Layout {
     directory: TempHome,
@@ -100,6 +122,27 @@ impl Layout {
     fn home(&self) -> PathBuf {
         self.directory.path().join("data")
     }
+
+    /// A clock for the CLI or its client, standing still from its first reading
+    /// ([`CLI_CLOCK`], [`CLIENT_CLOCK`]).
+    fn cli_clock(&self) -> StillClock {
+        StillClock::stopped(self.directory.path().join("deadline-clock"))
+    }
+
+    /// The file the unconfirming session writes once a request has come after a hello:
+    /// the Kill, which a client sends only once it has set the Kill's deadline.
+    fn heard(&self) -> PathBuf {
+        self.directory.path().join("heard")
+    }
+
+    /// Sets `clock` to `millis` and waits until a log in the home says that the
+    /// deadline of `what` was checked at that reading and had not passed.
+    fn kept(&self, clock: &StillClock, what: &str, millis: u64) {
+        clock.set(millis);
+        let line = format!("test hook: {what} kept at {millis} ms on a clock standing still");
+        let logs = self.home().join("logs");
+        give_up::wait_for(&line, || logged(&logs).contains(&line).then_some(()));
+    }
     fn cli(&self) -> PathBuf {
         self.installation.version().join("climon2-cli")
     }
@@ -122,8 +165,9 @@ impl Layout {
         command.env("PATH", "/usr/bin:/bin");
         command.env("CLIMON2_TEST_ID", self.marker());
         command.env("CLIMON2_DAEMON_CLOCK", self.daemon_clock());
-        let (startup, limit) = give_up::daemon_startup();
-        command.env(startup, limit);
+        for (variable, clock) in [give_up::daemon_startup(), give_up::cli_deadlines()] {
+            command.env(variable, clock);
+        }
         if let Some(profile) = std::env::var_os("LLVM_PROFILE_FILE") {
             command.env("LLVM_PROFILE_FILE", profile);
         }
@@ -498,9 +542,11 @@ fn packaged_exec_preserves_runtime_argv_cwd_environment_and_initial_size() {
     assert_eq!(report["cwd"], hex(layout.directory.path().as_os_str()));
     assert_eq!(report["cols"], 97);
     assert_eq!(report["rows"], 31);
-    let (startup, limit) = give_up::daemon_startup();
+    let (startup, startup_clock) = give_up::daemon_startup();
+    let (cli, cli_clock) = give_up::cli_deadlines();
     let mut expected_environment: std::collections::BTreeMap<_, _> = [
-        (startup, OsString::from(limit)),
+        (startup, OsString::from(startup_clock)),
+        (cli, OsString::from(cli_clock)),
         ("HOME", layout.directory.path().as_os_str().to_owned()),
         ("CLIMON2_HOME", layout.home().into_os_string()),
         ("PATH", "/usr/bin:/bin".into()),
@@ -743,27 +789,37 @@ fn missing_client_after_ready_cleans_command_and_names_version_with_logs() {
     layout.clean();
 }
 
-/// #19: startup timeout remains a real five seconds and never launches command.
-/// The real clock bounds only the early side: however slow the machine, the
-/// launcher waits out the five seconds. That the end came from its readiness
-/// deadline, and not later from something else, is shown by the error only
-/// that deadline gives (#1154).
+/// #19: startup timeout remains the product's five seconds and never launches command.
+/// The CLI's clock stands still (`CLIMON2_CLI_CLOCK`), so the five seconds pass only
+/// when the test moves it: 1 ms short of them the CLI has checked its deadline and still
+/// waits, with no command launched, and at them it gives up. That the end came from its
+/// readiness deadline, and not from something else, is shown by the error only that
+/// deadline gives (#1154).
 #[test]
-fn never_ready_daemon_is_killed_at_its_real_five_second_deadline() {
+fn never_ready_daemon_is_killed_at_its_five_second_deadline() {
     let layout = Layout::new();
     let pid_path = layout.directory.path().join("command-pid");
+    let clock = layout.cli_clock();
     let mut command = layout.command();
     command.env("CLIMON2_DAEMON_FAULT", "never-ready");
-    // The product's own five seconds, which the other tests lengthen.
-    command.env_remove(give_up::daemon_startup().0);
+    command.env(CLI_CLOCK, clock.file());
     command.env("FIXTURE_PID_PATH", &pid_path);
     command.arg("exec");
     command.arg(layout.fixture());
     command.arg("hold");
-    let started = std::time::Instant::now();
     let mut terminal = Terminal::spawn(command, 24, 120).unwrap();
+    // Every reading is 0 until the clock is moved: once the deadline has been kept
+    // there, it was set at 0.
+    layout.kept(&clock, "daemon readiness", 0);
+    layout.kept(&clock, "daemon readiness", 4999);
+    assert!(
+        layout.live_pids().contains(&terminal.pid()),
+        "ended before its deadline:\n{}",
+        terminal.screen()
+    );
+    assert!(!pid_path.exists());
+    clock.set(5000);
     assert_eq!(terminal.wait_exit().unwrap(), 125);
-    assert!(started.elapsed() >= Duration::from_secs(5));
     assert!(terminal.screen().contains("daemon readiness timed out"));
     assert!(!pid_path.exists());
     assert!(terminal.screen().contains("(logs: "));
@@ -838,6 +894,7 @@ fn zero_initial_terminal_size_falls_back_to_80_by_24() {
     );
     // Spawned outside Terminal, which would otherwise supply SHELL (#170).
     command.env("SHELL", climon2_test_term::harness_shell());
+    climon2_platform::process::unix::before_fork();
     let mut child = pair.slave.spawn_command(command).unwrap();
     drop(pair.slave);
     let mut output = Vec::new();
@@ -1034,22 +1091,30 @@ fn kill_session(layout: &Layout, selector: &str) -> (i32, String, String) {
 }
 
 /// [`kill_session`] with `cli` as the CLI to run.
-fn kill_through(mut cli: Command, layout: &Layout, selector: &str) -> (i32, String, String) {
-    let output = cli
-        .env("CLIMON2_TEST_ID", layout.marker())
-        .env(
-            "CLIMON2_CLIENT_STARTUP",
-            r#"{"schema":1,"operation":"attach","settings":{"escape_prefix":29,"take_control_key":20}}"#,
-        )
-        .args(["kill", selector])
-        .stdin(std::process::Stdio::null())
-        .output()
+fn kill_through(cli: Command, layout: &Layout, selector: &str) -> (i32, String, String) {
+    let output = kill_spawned(cli, layout, selector)
+        .wait_with_output()
         .unwrap();
     (
         output.status.code().unwrap(),
         String::from_utf8(output.stdout).unwrap(),
         String::from_utf8(output.stderr).unwrap(),
     )
+}
+
+/// [`kill_through`], started: its output is piped.
+fn kill_spawned(mut cli: Command, layout: &Layout, selector: &str) -> std::process::Child {
+    cli.env("CLIMON2_TEST_ID", layout.marker())
+        .env(
+            "CLIMON2_CLIENT_STARTUP",
+            r#"{"schema":1,"operation":"attach","settings":{"escape_prefix":29,"take_control_key":20}}"#,
+        )
+        .args(["kill", selector])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap()
 }
 
 /// DSC-06 (CLI part): kill selects a detached live session by prefix and succeeds silently,
@@ -1153,30 +1218,53 @@ fn unconfirming_session(layout: &Layout) -> climon2_core::metadata::SessionMetad
             max_server_frame_bytes: limit,
         },
     );
+    let heard = layout.heard();
     std::thread::spawn(move || {
-        let mut held = Vec::new();
         for socket in listener.incoming() {
             let mut socket = socket.unwrap();
-            if read_frame(&mut socket).is_ok() {
+            let (reply, revision1, heard) = (reply.clone(), revision1.clone(), heard.clone());
+            std::thread::spawn(move || {
+                if read_frame(&mut socket).is_err() {
+                    return;
+                }
                 let state = SessionState::new(Lifecycle::Detached, 0, false).unwrap();
                 let hello = advertise_revision1(&reply, state, &revision1, &Annotations::default())
                     .unwrap();
                 let _ = write_frame(&mut socket, &hello);
-            }
-            held.push(socket);
+                // Any byte after the hello is a request: the Kill.
+                let mut byte = [0];
+                if matches!(std::io::Read::read(&mut socket, &mut byte), Ok(1)) {
+                    fs::write(&heard, b"").unwrap();
+                }
+                // Held open, never answered.
+                let mut rest = Vec::new();
+                let _ = std::io::Read::read_to_end(&mut socket, &mut rest);
+            });
         }
     });
     metadata
 }
 
 /// DSC-06 (CLI part): kill of a live session that never confirms fails with 125 when the
-/// client's ten-second `kill_ms` runs out, leaves no helper running and keeps the metadata.
+/// client's ten-second `kill_ms` runs out on its clock, leaves no helper running and keeps
+/// the metadata.
 #[test]
 fn an_unconfirmed_kill_fails_at_the_deadline_and_reaps_only_its_helper() {
     let layout = Layout::new();
     let metadata = unconfirming_session(&layout);
-    let client = (metadata.session_id.as_str(), give_up::client_kill().0);
-    assert_unconfirmed_by(client, &layout, &metadata, Duration::from_secs(10));
+    let deadline = (CLIENT_CLOCK, "deadline", 10_000);
+    assert_unconfirmed_by(metadata.session_id.as_str(), &layout, &metadata, deadline);
+}
+
+/// The client `c2 kill` starts runs on the CLI's clock when the CLI names it none of its
+/// own: on the CLI's clock, standing still, the client's ten seconds end the kill before
+/// the CLI's thirty, and the error names the session's log folder.
+#[test]
+fn a_kill_client_runs_on_the_clis_clock_unless_it_has_its_own() {
+    let layout = Layout::new();
+    let metadata = unconfirming_session(&layout);
+    let deadline = (CLI_CLOCK, "deadline", 10_000);
+    assert_unconfirmed_by(metadata.session_id.as_str(), &layout, &metadata, deadline);
 }
 
 /// #470: a client that never gets as far as submitting its Kill is stopped and reaped
@@ -1190,29 +1278,46 @@ fn a_client_that_never_starts_is_stopped_at_the_backstop() {
     // Over the installed copy, which keeps its mode.
     let client = layout.installation.version().join("climon2-client");
     fs::write(&client, "#!/bin/sh\nexec /bin/sleep 600\n").unwrap();
-    let backstop = ("general/", give_up::cli_kill().0);
-    assert_unconfirmed_by(backstop, &layout, &metadata, Duration::from_secs(30));
+    assert_unconfirmed_by("general/", &layout, &metadata, (CLI_CLOCK, "kill", 30_000));
 }
 
-/// `c2 kill` of the unconfirming session fails with 125 no sooner than
-/// `deadline`, with no helper left running and the metadata kept. Which of the
-/// two deadlines ended it shows in the log folder its error names, not in how
-/// long a loaded machine took: the client names the session's, the CLI's own
-/// backstop `general/`. That deadline is the product's: `limit`, which
-/// lengthens it for other tests, is not set. The other one stays long, so it
-/// cannot run out first on a slow machine (#1260).
+/// `c2 kill` of the unconfirming session fails with 125 at `deadline`'s milliseconds,
+/// with no helper left running and the metadata kept. The deadline is the product's, set
+/// and checked on the clock `deadline`'s variable names, which stands still: 1 ms short of
+/// it, the log says the deadline of `deadline`'s name was checked and kept, and the CLI
+/// still runs; at it, the CLI ends. Which of the two deadlines ended it shows in the log
+/// folder its error names: the client names the session's, the CLI's own backstop
+/// `general/`. Any other clock stands still (`give_up::session_limits`), so the other
+/// deadline cannot run out first on a slow machine (#1260).
 fn assert_unconfirmed_by(
-    (log_folder, limit): (&str, &str),
+    log_folder: &str,
     layout: &Layout,
     metadata: &climon2_core::metadata::SessionMetadata,
-    deadline: Duration,
+    (variable, what, deadline): (&str, &'static str, u64),
 ) {
+    let clock = layout.cli_clock();
     let mut cli = layout.process();
-    cli.env_remove(limit);
-    let started = std::time::Instant::now();
-    let (status, stdout, stderr) = kill_through(cli, layout, "12345678");
-    let elapsed = started.elapsed();
-    assert_eq!((status, stdout.as_str()), (125, ""));
+    cli.env(variable, clock.file());
+    let mut killing = kill_spawned(cli, layout, "12345678");
+    // Every reading is 0 until the clock is moved: once the deadline has been kept
+    // there, and the Kill, if one is sent, has come, it was set at 0.
+    layout.kept(&clock, what, 0);
+    if what == "deadline" {
+        let heard = layout.heard();
+        give_up::wait_for("the Kill", || heard.exists().then_some(()));
+    }
+    layout.kept(&clock, what, deadline - 1);
+    assert!(
+        killing.try_wait().unwrap().is_none(),
+        "ended before its deadline"
+    );
+    clock.set(deadline);
+    let output = killing.wait_with_output().unwrap();
+    let (stdout, stderr) = (
+        String::from_utf8(output.stdout).unwrap(),
+        String::from_utf8(output.stderr).unwrap(),
+    );
+    assert_eq!((output.status.code().unwrap(), stdout.as_str()), (125, ""));
     assert!(
         stderr.starts_with(&format!(
             "climon2: error: termination of session {} was not confirmed",
@@ -1222,7 +1327,6 @@ fn assert_unconfirmed_by(
     );
     let logs = format!("(logs: {}/logs/{log_folder}", layout.home().display());
     assert!(stderr.contains(&logs), "not {logs}: {stderr}");
-    assert!(elapsed >= deadline, "{elapsed:?}");
     assert!(layout.live_pids().is_empty(), "helper was not reaped");
     let sessions = layout.home().join("sessions");
     assert_eq!(fs::read_dir(sessions).unwrap().count(), 1);

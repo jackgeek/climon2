@@ -21,10 +21,10 @@ use climon2_link_peers::{
     hub::{self as peers, Monitor},
 };
 use climon2_test_term::{HostModel, Terminal};
-use std::{cell::Cell, thread, time::Duration};
+use std::cell::Cell;
 use support::{
-    TIMEOUT,
-    hub::{Hub, lists},
+    drawer,
+    hub::{Hub, LINKS, boxed, dialog_shown, escape, lists},
     pair::{RELAYED, RelayHome, fingerprint, host_name, links_file, outside, says, times},
 };
 
@@ -272,8 +272,8 @@ fn auth_05_a_disconnected_relay_stays_disconnected_until_reconnected() {
         relay.wait_for(" Listening");
         says(&hub.home, "monitor", &why("disconnected"), 1);
         hub.leave(monitor);
-        let mut monitor = hub.monitor(MODEL);
-        thread::sleep(Duration::from_secs(2));
+        let mut monitor = hub.framed(MODEL);
+        not_dialled(&mut monitor, &name);
         assert_eq!(times(&relay.home, "relay", "linked to "), 2, "redialled");
         assert!(relay.screen().contains(" Listening"));
 
@@ -284,6 +284,35 @@ fn auth_05_a_disconnected_relay_stays_disconnected_until_reconnected() {
         hub.leave(monitor);
         relay.stop();
     });
+}
+
+/// Waits until `monitor`'s links dialog, opened here and closed again,
+/// lists the relay `name` as Disconnected: the starting monitor has read
+/// that it is not to dial it, and dials no relay it shows so. `monitor` is
+/// framed ([`Hub::framed`]): only then has its dialog the box this reads.
+fn not_dialled(monitor: &mut Terminal, name: &str) {
+    if drawer::any(&monitor.screen()) {
+        escape(monitor);
+        drawer::wait_closed(monitor);
+    }
+    monitor.send("\x1dl").unwrap();
+    // The dialog's name column is 20 cells wide.
+    let named: String = name.chars().take(19).collect();
+    let disconnected = |screen: &str| {
+        let lines = boxed(screen, LINKS).unwrap_or_default();
+        let row = |line: &String| line.starts_with(&named) && line.contains("Disconnected");
+        lines.iter().any(row)
+    };
+    if monitor.wait_for_screen(disconnected).is_err() {
+        panic!("{name} never shown Disconnected:\n{}", monitor.screen());
+    }
+    escape(monitor);
+    if monitor
+        .wait_for_screen(|screen| !dialog_shown(screen))
+        .is_err()
+    {
+        panic!("the dialog stayed:\n{}", monitor.screen());
+    }
 }
 
 /// One record on a stand-in monitor's one session stream.
@@ -303,7 +332,7 @@ fn open(monitor: &Monitor, session: [u8; 16], generation: u64) {
         }
         _ => None,
     };
-    monitor.hears(TIMEOUT, advertised);
+    monitor.hears(advertised);
     monitor.send(on_stream(HubStream::Open(OpenStream {
         session,
         generation,
@@ -316,7 +345,7 @@ fn open(monitor: &Monitor, session: [u8; 16], generation: u64) {
         } => Some(()),
         _ => None,
     };
-    monitor.hears(TIMEOUT, opened);
+    monitor.hears(opened);
     let names = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect();
     monitor.send(on_stream(HubStream::Request(client::Request {
         id: 1,
@@ -357,7 +386,7 @@ fn home_07_a_session_several_monitors_open_is_marked_with_how_many() {
             return;
         };
         let pin = relay.mint();
-        let home = peers::pair(relay.listen(), &pin, TIMEOUT).unwrap();
+        let home = peers::pair(relay.listen(), &pin).unwrap();
         let id = relay.session().to_owned();
         let session = id.parse::<climon2_core::SessionId>().unwrap().bytes();
         let (one, several) = (" Linked with laptop", " Linked with laptop · 2 monitors");
@@ -365,12 +394,12 @@ fn home_07_a_session_several_monitors_open_is_marked_with_how_many() {
             format!("│1 served · ◇ {open} open · ◆ {controlled} controlled")
         };
 
-        let first = home.monitor(relay.listen(), 1, TIMEOUT);
+        let first = home.monitor(relay.listen(), 1);
         marked(&mut relay, one, &counted(0, 0), &format!("│  {id} "));
         open(&first, session, 1);
         marked(&mut relay, one, &counted(1, 0), &format!("│◇ {id} "));
 
-        let second = home.monitor(relay.listen(), 2, TIMEOUT);
+        let second = home.monitor(relay.listen(), 2);
         marked(&mut relay, several, &counted(1, 0), &format!("│◇  {id} "));
         open(&second, session, 2);
         marked(&mut relay, several, &counted(1, 0), &format!("│◇2 {id} "));

@@ -10,6 +10,9 @@
 //! while another test is starting a program. A Windows program inherits no
 //! lock: the lock's handle is never inheritable.
 
+#[allow(dead_code, reason = "only `received` is used here")]
+#[path = "../../climon2-test-term/src/give_up.rs"]
+mod give_up;
 #[path = "support/key_files.rs"]
 mod key_files;
 
@@ -110,23 +113,34 @@ fn a_note_that_is_not_text_reads_as_no_note() {
 /// and not before; a holder that waited is a holder like any other.
 #[test]
 fn a_waiting_taker_holds_the_lock_once_its_holder_lets_go() {
-    use std::{sync::mpsc, thread, time::Duration};
+    use std::{
+        sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+            mpsc,
+        },
+        thread,
+    };
     let (_folder, path) = folder();
     let first = held(home_lock::take(&path));
     let (taken, told) = mpsc::channel();
     let waiting = path.clone();
+    // Set just before the holder lets go: a taker that has the lock while
+    // this is still clear took it while it was held.
+    let letting_go = Arc::new(AtomicBool::new(false));
+    let let_go = Arc::clone(&letting_go);
     let waiter = thread::spawn(move || {
         let held = home_lock::wait(&waiting).unwrap();
-        taken.send(()).unwrap();
+        taken.send(let_go.load(Ordering::SeqCst)).unwrap();
         held
     });
-    assert!(
-        told.recv_timeout(Duration::from_millis(300)).is_err(),
-        "it waits while the lock is held"
-    );
+    assert_eq!(busy(home_lock::take(&path)), "");
+    letting_go.store(true, Ordering::SeqCst);
     drop(first);
-    told.recv_timeout(Duration::from_secs(10))
-        .expect("it takes the lock once it is free");
+    assert!(
+        give_up::received("the lock, once it is free", &told),
+        "it took the lock while it was held"
+    );
     let _second = waiter.join().unwrap();
     assert_eq!(busy(home_lock::take(&path)), "");
     assert_owner_only_file(&path);

@@ -10,8 +10,6 @@ use std::{
     os::unix::{fs::PermissionsExt, process::CommandExt},
     path::{Path, PathBuf},
     process::{Child, Command, ExitStatus, Stdio},
-    thread,
-    time::Duration,
 };
 
 /// The timeout of a stage or suite that must end within it: minutes, which no machine is
@@ -512,12 +510,16 @@ fn a_measurement_started_under_nohup_survives_a_hangup() {
     nohup.arg(python());
     let (mut measurement, suites) = start_blocked(&fixture, fixture.configure(nohup, 2, 1, "1000"));
     measurement.signal("SIGHUP");
-    thread::sleep(Duration::from_secs(1));
-    let survived = measurement.running();
+    // Sent once the hangup was, SIGTERM ends the measurement with 143 only if the
+    // hangup did not end it first, with 129: Python runs pending handlers in signal order.
     measurement.signal("SIGTERM");
-    measurement.ended();
+    let status = measurement.ended();
     assert_exited(&suites);
-    assert!(survived, "a hangup ended a measurement started under nohup");
+    assert_eq!(
+        status.code(),
+        Some(143),
+        "a hangup ended a measurement started under nohup: {status:?}"
+    );
 }
 
 #[test]

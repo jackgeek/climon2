@@ -183,7 +183,7 @@ pub(super) fn stop(pid: u32) {
     stop_paced(
         pid,
         || crate::clock::monotonic().saturating_sub(start),
-        || std::thread::sleep(PAUSE),
+        || crate::clock::rest(PAUSE),
     );
 }
 

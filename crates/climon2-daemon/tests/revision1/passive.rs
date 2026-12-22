@@ -397,6 +397,7 @@ fn a_monitor_registers_and_leaves_during_committed_termination() {
         (Lifecycle::Terminating, 1, true)
     );
     leave(&mut watching, 2);
+    session.pass_grace();
     assert_killed(&mut killer, &signalled(9));
     controlling.ended(&signalled(9));
     session.finish();

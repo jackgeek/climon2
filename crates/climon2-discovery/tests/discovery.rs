@@ -5,15 +5,15 @@ use climon2_core::{
     hello::{Lifecycle, SessionState},
     layout::HomeLayout,
     metadata::{LinuxProcessIdentity, SessionMetadata},
-    protocol::{HANGUP_GRACE, HELLO_TIMEOUT, HelloRequest, read_frame, write_frame},
+    protocol::{HELLO_TIMEOUT, HelloRequest, read_frame, write_frame},
     wire::{
         self, ControlRecord, Counter, Families, FrameLimit, Geometry, Kill, Leave, Mode, Open,
         Outcome as WireOutcome, Ready, Requested, Response, ServerMessage, Success,
     },
 };
 use climon2_discovery::{
-    Batch, Cleanup, Continuation, Incomplete, InvalidReason, MetadataLimits, Options, Outcome,
-    Pass, Progress, Scan, StaleMetadata, Uncertainty, discover,
+    Batch, Cleanup, Clock, Continuation, Incomplete, InvalidReason, MetadataLimits, Options,
+    Outcome, Pass, Progress, Scan, StaleMetadata, System, Uncertainty, discover, discover_on,
 };
 use climon2_platform::{
     daemon::{self, Readiness},
@@ -30,8 +30,9 @@ use std::{
     },
     path::{Path, PathBuf},
     process::Command,
+    sync::Mutex,
     thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 const RETAIN: Options = Options {
@@ -154,9 +155,7 @@ fn response(stream: &mut UnixStream, request_id: u64) -> Response {
 
 fn hello(socket: &Path) -> UnixStream {
     let mut stream = UnixStream::connect(socket).unwrap();
-    stream
-        .set_read_timeout(Some(HANGUP_GRACE + Duration::from_secs(5)))
-        .unwrap();
+    give_up::limit_reads(&stream);
     let hello = HelloRequest { protocol: 1 }.to_frame().unwrap();
     write_frame(&mut stream, &hello).unwrap();
     read_frame(&mut stream).unwrap();
@@ -685,19 +684,22 @@ fn a_silent_daemon_is_uncertain_after_the_two_second_hello_deadline() {
     let peer = thread::spawn(move || {
         let (mut socket, _) = listener.accept().unwrap();
         read_frame(&mut socket).unwrap();
-        // Only a probe that keeps its own deadline hangs up before this read gives up.
-        socket.set_read_timeout(Some(HELLO_TIMEOUT * 5)).unwrap();
+        // Only a probe that keeps its own deadline hangs up: a hung one meets the give-up.
+        give_up::limit_socket_reads(&socket);
         socket.read_to_end(&mut Vec::new())
     });
 
-    let started = Instant::now();
-    let pass = discover(&home, REMOVE).unwrap();
-    let elapsed = started.elapsed();
+    let clock = Stepped::default();
+    let pass = thread::scope(|scope| {
+        let prober = scope.spawn(|| discover_on(&home, REMOVE, &clock).unwrap());
+        clock.probe_ends(&prober, Duration::ZERO);
+        prober.join().unwrap()
+    });
     let [Outcome::Uncertain(_, Uncertainty::Unanswered(error))] = pass.sessions.as_slice() else {
         panic!("{pass:?}");
     };
     assert_eq!(error.kind(), io::ErrorKind::TimedOut);
-    assert!(elapsed >= HELLO_TIMEOUT, "{elapsed:?}");
+    clock.kept_only_before(HELLO_TIMEOUT);
     assert_eq!(peer.join().unwrap().unwrap(), 0);
     assert!(file.exists());
     fs::remove_file(silent.socket_path.as_str()).unwrap();
@@ -826,7 +828,17 @@ fn batches(
     home: &HomeLayout,
     scan: &Scan,
 ) -> (Vec<Vec<String>>, Progress) {
-    batches_changing(continuation, home, scan, |_| {})
+    batches_changing(continuation, home, scan, &System, |_| {})
+}
+
+/// As [`batches`], every deadline on `clock`.
+fn batches_on(
+    continuation: &mut Continuation,
+    home: &HomeLayout,
+    scan: &Scan,
+    clock: &dyn Clock,
+) -> (Vec<Vec<String>>, Progress) {
+    batches_changing(continuation, home, scan, clock, |_| {})
 }
 
 /// As [`batches`], calling `change` with each batch's index once it has been reported.
@@ -834,10 +846,11 @@ fn batches_changing(
     continuation: &mut Continuation,
     home: &HomeLayout,
     scan: &Scan,
+    clock: &dyn Clock,
     mut change: impl FnMut(usize),
 ) -> (Vec<Vec<String>>, Progress) {
     let mut seen = Vec::new();
-    let progress = continuation.pass(home, scan, |batch: Batch| {
+    let progress = continuation.pass_on(home, scan, clock, |batch: Batch| {
         assert!(batch.invalid.is_empty(), "{batch:?}");
         seen.push(
             ids(&batch.sessions)
@@ -848,6 +861,58 @@ fn batches_changing(
         change(seen.len() - 1);
     });
     (seen, progress)
+}
+
+/// A clock the test moves, which a pass and its probes read their deadlines on: it notes
+/// each reading at which a probe found its hello deadline not yet passed.
+#[derive(Default)]
+struct Stepped {
+    now: Mutex<Duration>,
+    kept: Mutex<Vec<Duration>>,
+}
+
+impl Clock for Stepped {
+    fn now(&self) -> Duration {
+        *self.now.lock().unwrap()
+    }
+
+    fn kept(&self, now: Duration) {
+        self.kept.lock().unwrap().push(now);
+    }
+
+    /// A probe reads the clock again soon, so it sees each move.
+    fn look(&self, left: Duration) -> Duration {
+        left.min(Duration::from_millis(10))
+    }
+}
+
+impl Stepped {
+    /// Shows that a probe begun at `begun` ends at its hello deadline and not before, and
+    /// with it `work` or the wait that held `work`: once a probe has found its deadline not
+    /// passed at `begun`, the clock is put a millisecond short of the deadline, where a probe
+    /// finds it not passed and `work` goes on, then at it.
+    fn probe_ends<T>(&self, work: &thread::ScopedJoinHandle<'_, T>, begun: Duration) {
+        self.reach(begun);
+        let deadline = begun + HELLO_TIMEOUT;
+        self.reach(deadline - Duration::from_millis(1));
+        assert!(!work.is_finished(), "ended before {deadline:?}");
+        *self.now.lock().unwrap() = deadline;
+    }
+
+    /// Sets the clock to `at`, and waits until a probe has found its deadline not passed at
+    /// that reading.
+    fn reach(&self, at: Duration) {
+        *self.now.lock().unwrap() = at;
+        give_up::wait_for(&format!("a hello deadline kept at {at:?}"), || {
+            self.kept.lock().unwrap().contains(&at).then_some(())
+        });
+    }
+
+    /// No probe found its deadline not passed at `deadline` or later.
+    fn kept_only_before(&self, deadline: Duration) {
+        let kept = self.kept.lock().unwrap();
+        assert!(kept.iter().all(|kept| *kept < deadline), "{kept:?}");
+    }
 }
 
 fn ids_of(suffixes: &[u8]) -> Vec<String> {
@@ -904,6 +969,84 @@ fn incremental_passes_report_every_entry_once_in_bounded_batches() {
     assert!(files.iter().all(|file| file.exists()));
 }
 
+/// A pass's clock: it reads `start` the first time it is read, when the pass
+/// sets its deadline, and `then` every time after.
+struct StartThen {
+    start: Duration,
+    then: Duration,
+    read: std::sync::atomic::AtomicBool,
+}
+
+impl StartThen {
+    fn new(start: Duration, then: Duration) -> Self {
+        Self {
+            start,
+            then,
+            read: std::sync::atomic::AtomicBool::new(false),
+        }
+    }
+}
+
+impl Clock for StartThen {
+    fn now(&self) -> Duration {
+        let read = self.read.swap(true, std::sync::atomic::Ordering::SeqCst);
+        [self.start, self.then][usize::from(read)]
+    }
+}
+
+/// Two entries, each a batch of its own, that no probe reads: malformed
+/// names cost no probe and no clock reading but the pass's own.
+fn two_unprobed_batches(home: &HomeLayout) -> Scan {
+    let sessions = home.root().join("sessions");
+    fs::create_dir_all(&sessions).unwrap();
+    for name in ["0.pty", "1.pty"] {
+        fs::write(sessions.join(name), b"{}").unwrap();
+    }
+    Scan {
+        batch_records: records(1),
+        pass_time: Duration::ZERO,
+        ..BROAD
+    }
+}
+
+/// DSC-04 Contract case (bounded passes; the pass deadline at its bound): a pass whose
+/// clock stands exactly at its deadline goes on, since only a deadline that has passed
+/// stops it, and reports both batches.
+#[test]
+fn a_pass_at_its_deadline_exactly_goes_on() {
+    let (_directory, home) = home();
+    let scan = two_unprobed_batches(&home);
+    let at = Duration::from_secs(5);
+    let mut reported = Vec::new();
+    let progress =
+        Continuation::default().pass_on(&home, &scan, &StartThen::new(at, at), |batch| {
+            reported.push(batch)
+        });
+    assert!(matches!(progress, Progress::Complete), "{progress:?}");
+    assert_eq!(reported.len(), 2, "{reported:?}");
+}
+
+/// DSC-04 Contract case (bounded passes; the pass deadline just passed): a pass whose
+/// clock reads a nanosecond past its deadline once it started still reports its first
+/// batch, since a pass always makes progress, and then stops at the deadline.
+#[test]
+fn a_pass_past_its_deadline_stops_after_its_first_batch() {
+    let (_directory, home) = home();
+    let scan = two_unprobed_batches(&home);
+    let at = Duration::from_secs(5);
+    let past = at + Duration::from_nanos(1);
+    let mut reported = Vec::new();
+    let progress =
+        Continuation::default().pass_on(&home, &scan, &StartThen::new(at, past), |batch| {
+            reported.push(batch)
+        });
+    assert!(
+        matches!(progress, Progress::Incomplete(Incomplete::Deadline)),
+        "{progress:?}"
+    );
+    assert_eq!(reported.len(), 1, "{reported:?}");
+}
+
 /// DSC-04 Contract case (bounded passes; batch byte budget at its bound): an entry
 /// rejected before any of it is read, for a malformed name or because it cannot be read,
 /// costs the byte budget nothing. With the budget exactly two valid entries' size, both
@@ -956,7 +1099,7 @@ fn a_pass_continues_through_directory_changes_and_the_next_pass_reaches_what_it_
         batch_records: records(1),
         ..BROAD
     };
-    let (seen, progress) = batches_changing(&mut continuation, &home, &scan, |index| {
+    let (seen, progress) = batches_changing(&mut continuation, &home, &scan, &System, |index| {
         if index == 0 {
             save(&home, &record(&home, 0x90, CREATED));
             save(&home, &record(&home, 0x96, CREATED));
@@ -981,7 +1124,7 @@ fn silent_peer(metadata: &SessionMetadata, probes: usize) -> thread::JoinHandle<
         for _ in 0..probes {
             let (mut socket, _) = listener.accept().unwrap();
             read_frame(&mut socket).unwrap();
-            socket.set_read_timeout(Some(HELLO_TIMEOUT * 5)).unwrap();
+            give_up::limit_socket_reads(&socket);
             assert_eq!(socket.read_to_end(&mut Vec::new()).unwrap(), 0);
         }
     })
@@ -1004,10 +1147,15 @@ fn a_pass_deadline_reports_incomplete_progress_and_the_next_pass_continues_after
         pass_time: Duration::from_millis(100),
         ..BROAD
     };
+    let clock = Stepped::default();
     let mut first = Vec::new();
-    let started = Instant::now();
-    let progress = continuation.pass(&home, &hurried, |batch| first.push(batch));
-    assert!(started.elapsed() >= HELLO_TIMEOUT);
+    let progress = thread::scope(|scope| {
+        let pass = scope
+            .spawn(|| continuation.pass_on(&home, &hurried, &clock, |batch| first.push(batch)));
+        clock.probe_ends(&pass, Duration::ZERO);
+        pass.join().unwrap()
+    });
+    clock.kept_only_before(HELLO_TIMEOUT);
     assert!(
         matches!(progress, Progress::Incomplete(Incomplete::Deadline)),
         "{progress:?}"
@@ -1022,7 +1170,11 @@ fn a_pass_deadline_reports_incomplete_progress_and_the_next_pass_continues_after
     assert_eq!(found, &silent);
     assert_eq!(error.kind(), io::ErrorKind::TimedOut);
 
-    let (seen, progress) = batches(&mut continuation, &home, &BROAD);
+    let (seen, progress) = thread::scope(|scope| {
+        let pass = scope.spawn(|| batches_on(&mut continuation, &home, &BROAD, &clock));
+        clock.probe_ends(&pass, HELLO_TIMEOUT);
+        pass.join().unwrap()
+    });
     assert!(matches!(progress, Progress::Complete), "{progress:?}");
     assert_eq!(seen, [ids_of(&[0xa2, 0xa3]), ids_of(&[0xa1])]);
     peer.join().unwrap();
@@ -1031,7 +1183,8 @@ fn a_pass_deadline_reports_incomplete_progress_and_the_next_pass_continues_after
 }
 
 /// DSC-04 Contract case (bounded probes): with one probe at a time, two silent daemons are
-/// probed one after the other, so the pass lasts at least two hello deadlines.
+/// probed one after the other: the second begins once the first's deadline has passed, and
+/// the pass ends at the second's, two hello deadlines from its start.
 #[test]
 fn probes_are_bounded_by_the_scans_concurrency() {
     let (_directory, home) = home();
@@ -1044,9 +1197,16 @@ fn probes_are_bounded_by_the_scans_concurrency() {
         probes: records(1),
         ..BROAD
     };
-    let started = Instant::now();
-    let (seen, progress) = batches(&mut Continuation::default(), &home, &scan);
-    assert!(started.elapsed() >= HELLO_TIMEOUT * 2);
+    let clock = Stepped::default();
+    let (seen, progress) = thread::scope(|scope| {
+        let pass = scope.spawn(|| batches_on(&mut Continuation::default(), &home, &scan, &clock));
+        clock.probe_ends(&pass, Duration::ZERO);
+        // Only a probe begun once the first had ended finds its deadline not passed at the
+        // first's.
+        clock.probe_ends(&pass, HELLO_TIMEOUT);
+        pass.join().unwrap()
+    });
+    clock.kept_only_before(HELLO_TIMEOUT * 2);
     assert!(matches!(progress, Progress::Complete), "{progress:?}");
     assert_eq!(seen, [ids_of(&[0xb1, 0xb2])]);
     for peer in peers {

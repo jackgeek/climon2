@@ -125,6 +125,7 @@ mod native {
                 Ok(())
             });
         }
+        process::unix::before_fork();
         let output = command.spawn().unwrap().wait_with_output().unwrap();
         let errors = String::from_utf8(output.stderr).unwrap();
         assert!(errors.contains(USAGE), "{errors}");

@@ -268,7 +268,7 @@ mod tests {
         }
     }
 
-    const NOW: fn() -> Instant = Instant::now;
+    const NOW: fn() -> Instant = climon2_platform::clock::epoch;
 
     fn size(cols: u16, rows: u16) -> TerminalSize {
         TerminalSize { cols, rows }

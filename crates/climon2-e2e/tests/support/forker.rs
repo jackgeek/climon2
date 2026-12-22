@@ -96,6 +96,7 @@ impl Forking {
                     if children.len() == Self::LIVE {
                         end(children.pop_front().unwrap());
                     }
+                    climon2_platform::process::unix::before_fork();
                     match unsafe { unistd::fork() }.unwrap() {
                         ForkResult::Child => lifeline.outlive_not(),
                         ForkResult::Parent { child } => children.push_back(child),

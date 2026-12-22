@@ -13,7 +13,7 @@ use std::{
         process::ExitStatusExt,
     },
     process::Command,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 /// Set in a child of this test binary that sends with `SIGPIPE`'s default
@@ -30,10 +30,10 @@ fn issue19_socket_connection_waits_for_real_readiness_until_the_deadline() {
     let stream = connection::connect(&path, Duration::from_secs(1)).unwrap();
     let (mut peer, _) = listener.accept().unwrap();
     connection::wait(&stream, Interest::Write, Duration::from_secs(1)).unwrap();
-    let started = Instant::now();
-    let error = connection::wait(&stream, Interest::Read, Duration::from_millis(50)).unwrap_err();
+    // Nothing to read: the wait ends at its deadline. That it lasts the
+    // whole deadline is the waiting seam's to show (`seam_waiting.rs`).
+    let error = connection::wait(&stream, Interest::Read, Duration::ZERO).unwrap_err();
     assert_eq!(error.kind(), ErrorKind::TimedOut);
-    assert!(started.elapsed() >= Duration::from_millis(50));
     peer.write_all(b"x").unwrap();
     connection::wait(&stream, Interest::Read, Duration::from_secs(1)).unwrap();
 }

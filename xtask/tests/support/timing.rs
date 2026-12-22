@@ -18,7 +18,7 @@ pub use shipped::CLOCKS;
 use std::{collections::BTreeMap, path::Path};
 use syn::{BinOp, Expr, spanned::Spanned, visit::Visit};
 
-/// One kind of fault; the baseline counts each kind for each file.
+/// One kind of fault; the check reports each kind for each file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Rule {
     /// Test code outside give-up code reads the real clock or sets a real
@@ -56,7 +56,7 @@ impl Rule {
         Rule::ShippedRealClock,
     ];
 
-    /// The rule's name in the baseline.
+    /// The rule's name in the check's report.
     pub fn name(self) -> &'static str {
         [
             "real-time",
@@ -127,12 +127,18 @@ pub enum Kind {
     Tool,
 }
 
-/// The one exception to rule 1: test code that models the timing of a
-/// real host, which the harness reproduces and no test waits on. VS Code's
-/// integrated terminal waits 250 ms as it closes a tab before it closes the
-/// pseudoconsole (docs/for-humans/windows/qualification.md, "Host
-/// models"). Its pauses are neither faults nor helpers that use real time.
-pub const HOST_TIMINGS: [&str; 1] = ["crates/climon2-test-term/src/windows/host_timing.rs"];
+/// The exceptions to rule 1: test code that models the timing of a real
+/// host or peer, which the harness reproduces and no test waits on. VS
+/// Code's integrated terminal waits 250 ms as it closes a tab before it
+/// closes the pseudoconsole (docs/for-humans/windows/qualification.md,
+/// "Host models"). A link peer stand-in keeps a real relay's or hub
+/// monitor's time against a release archive, whose monitor keeps real time
+/// and drops a link it hears nothing on for 15 s (owner, Q15). Their pauses
+/// and readings are neither faults nor helpers that use real time.
+pub const HOST_TIMINGS: [&str; 2] = [
+    "crates/climon2-test-term/src/windows/host_timing.rs",
+    "crates/climon2-link-peers/src/peer_timing.rs",
+];
 
 /// A source file by its path in the repository, `/` between its parts.
 pub struct Source<'a> {
@@ -480,6 +486,10 @@ impl<'ast> Visit<'ast> for RealTime<'_> {
     }
 
     fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
+        if crate::os_clock::subject(self.file, &item.sig.ident.to_string()) {
+            // Its subject is the system's clock: its real time is no fault.
+            return;
+        }
         self.function(&item.sig, |walker| syn::visit::visit_item_fn(walker, item));
     }
 

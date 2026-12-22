@@ -5,6 +5,10 @@
 //! links dialog's actions use it. Each reads and writes the home's
 //! `links/relays.json` and nothing else.
 
+#[path = "common/give_up.rs"]
+#[allow(dead_code)]
+mod give_up;
+
 use climon2_core::{
     layout::HomeLayout,
     monitor::Edit,
@@ -16,7 +20,7 @@ use climon2_monitor::{
     remembered::{self, Refused},
 };
 use climon2_platform::{home_lock, key_storage::KeyStore};
-use std::{sync::mpsc, thread, time::Duration};
+use std::thread;
 
 fn home() -> (tempfile::TempDir, HomeLayout) {
     let directory = tempfile::tempdir().unwrap();
@@ -349,21 +353,30 @@ fn cmd_02_each_command_needs_one_relay_and_a_sound_store() {
 /// One writer at a time, across processes: a command waits while another
 /// holds the store's lock, as a running monitor does while it records a
 /// link, and then makes its change, so that neither loses the other's.
+/// The command says when it finds the store busy; until the lock is let
+/// go, it has changed nothing.
 #[test]
 fn a_command_waits_for_the_store_to_be_free() {
     let (_directory, home) = home();
     remember(&home, &[relay("buildbox", 1)]);
     let held = home_lock::wait(&home.links().join("relays.lock")).unwrap();
-    let (done, told) = mpsc::channel();
+    let log = climon2_platform::logging::LogFile::general(home.root()).unwrap();
+    let dispatch = log.dispatch(Some("debug")).unwrap();
     let waiting = home.clone();
     let command = thread::spawn(move || {
-        remembered::disconnect(&waiting, "buildbox").unwrap();
-        done.send(()).unwrap();
+        tracing::dispatcher::with_default(&dispatch, || {
+            remembered::disconnect(&waiting, "buildbox").unwrap();
+        });
     });
-    assert!(told.recv_timeout(Duration::from_millis(300)).is_err());
+    give_up::wait_for("the command to find the store busy", || {
+        let logged = std::fs::read_to_string(log.path()).unwrap_or_default();
+        logged
+            .contains("the pairing store is busy: waiting for its lock")
+            .then_some(())
+    });
     assert!(!records(&home)[0].disconnected, "nothing changed yet");
+    assert!(!command.is_finished(), "the command still waits");
     drop(held);
-    told.recv().unwrap();
     command.join().unwrap();
     assert!(records(&home)[0].disconnected);
 }

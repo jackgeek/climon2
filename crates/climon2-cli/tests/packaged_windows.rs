@@ -49,7 +49,6 @@ use std::{
     os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
     path::{Path, PathBuf},
     process::Command,
-    time::Duration,
 };
 use windows_sys::Win32::System::{
     JobObjects::IsProcessInJob,
@@ -702,6 +701,27 @@ impl Home {
             .unwrap()
     }
 
+    /// Waits until `c2 list --json` shows the session `id` detached, with
+    /// no client: its daemon has taken its client's leaving and applied its
+    /// leave policy, which for a kept session leaves it running.
+    fn listed_detached(&self, package: &Package, id: &str) {
+        let detached =
+            serde_json::json!({"lifecycle": "detached", "attachments": 0, "controlled": false});
+        let state = || {
+            let output = self.run(package, &[OsStr::new("list"), OsStr::new("--json")]);
+            assert!(output.status.success(), "{output:?}");
+            let sessions: Vec<serde_json::Value> = serde_json::from_slice(&output.stdout).unwrap();
+            let listed = sessions.iter().find(|session| session["session_id"] == id);
+            listed.map(|session| session["state"].clone())
+        };
+        // A session that ended is not listed: that is no wait to go on with.
+        let shown = climon2_test_term::give_up::poll_for(|| match state() {
+            Some(state) if state != detached => None,
+            state => Some(state),
+        });
+        assert_eq!(shown, Some(Some(detached)));
+    }
+
     /// The one session, once its metadata is written.
     fn session(&self) -> SessionMetadata {
         climon2_test_term::give_up::until(|gave_up| {
@@ -748,8 +768,6 @@ fn attach_arguments(id: &str) -> Vec<OsString> {
 /// `0xC000013A`, `STATUS_CONTROL_C_EXIT`: how each shell ends when its
 /// console closes.
 const CONTROL_C_EXIT: u32 = 0xC000_013A;
-/// Longer than the hang-up grace, with room for a session that ends late.
-const PAST_GRACE: Duration = Duration::from_secs(8);
 
 /// WIN-02 and #323: `c2 kill` hangs a session up, and every client attached
 /// to it exits with the command's status: the shell's status when its
@@ -820,7 +838,8 @@ fn closing_the_host_of_a_kept_sessions_client_leaves_the_session_running() {
     let mut host = hosted(&package, &home, &attach_arguments(&id), "INNER> ");
     host.close();
     assert_eq!(host.wait_exit().unwrap(), 129, "{}", host.screen());
-    std::thread::sleep(PAST_GRACE);
+    // Its daemon has applied the leave policy, which kept it.
+    home.listed_detached(&package, &id);
     assert!(process::is_same_daemon(&home.session()).unwrap());
 
     let mut again = hosted(&package, &home, &attach_arguments(&id), "INNER> ");
@@ -864,7 +883,8 @@ fn a_detached_session_survives_its_host_closing_and_reattaches() {
     host.close();
     host.wait_exit().unwrap();
     drop(host);
-    std::thread::sleep(PAST_GRACE);
+    // Its daemon holds the explicit detach, which keeps it.
+    home.listed_detached(&package, &id);
     assert!(process::is_same_daemon(&home.session()).unwrap());
 
     let mut again = hosted(&package, &home, &attach_arguments(&id), "42-ok");
@@ -945,7 +965,10 @@ fn ctrl_break_reaches_the_program_in_the_session_and_the_shell_survives() {
     // `timeout`'s longest wait, over a day: a short one could end before
     // Ctrl+Break reaches it on a loaded machine (#1760). Under `/t -1`, the
     // wait with no limit, it was still waiting after Ctrl+Break.
-    enter(&mut terminal, "timeout /t 99999");
+    enter(
+        &mut terminal,
+        &format!("{} /t 99999", climon2_test_term::WINDOWS_TIMEOUT),
+    );
     wait(&mut terminal, &home, "press a key");
     terminal.press(Key::Break, Modifiers::CTRL).unwrap();
     // The prompt is back once Ctrl+Break has ended it: a key typed sooner

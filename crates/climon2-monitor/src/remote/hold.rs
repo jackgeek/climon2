@@ -51,6 +51,9 @@ use wire::{System, Wire};
 
 /// How long a dial may take to connect (spec #488, Link lifecycle).
 const CONNECT_WAIT: Duration = Duration::from_secs(10);
+/// Why a dial is given up once [`CONNECT_WAIT`] has passed on the links'
+/// clock, as the log says it.
+const NOT_CONNECTED: &str = "not connected within 10 seconds";
 /// The longest one wait lasts, so that a stopping monitor is noticed
 /// and what the client supervisor queued goes out within it.
 const TICK: Duration = Duration::from_millis(10);
@@ -319,11 +322,37 @@ impl Linking {
     /// A connection to `relay`'s address, or why there is none; nothing
     /// once the monitor stops or the store withdraws the dial, which is
     /// then abandoned where it stands: it may take [`CONNECT_WAIT`] to
-    /// end, and nothing is sent on what it reaches.
+    /// end, and nothing is sent on what it reaches. A dial not connected
+    /// once [`CONNECT_WAIT`] has passed on the links' clock is given up
+    /// the same way, as timed out (LOSS-07).
     fn connected(&self, relay: &Relay) -> io::Result<Option<io::Result<LinkStream>>> {
         let (connect, address) = (Arc::clone(&self.connect), relay.address.clone());
         let dial = move || connect(&address, CONNECT_WAIT);
-        withdrawn::abandonable(dial, || self.abandon(relay))
+        let (until, late) = (self.clock.now() + CONNECT_WAIT, Cell::new(false));
+        let given = withdrawn::abandonable(dial, || {
+            self.abandon(relay) || {
+                late.set(self.late(until));
+                late.get()
+            }
+        })?;
+        let timed_out = || io::Error::new(io::ErrorKind::TimedOut, NOT_CONNECTED);
+        Ok(if late.get() {
+            Some(Err(timed_out()))
+        } else {
+            given
+        })
+    }
+
+    /// Whether `until`, on the links' clock, has passed: if not, the clock
+    /// hears that the connect wait was looked at, at the reading taken,
+    /// and kept.
+    fn late(&self, until: Instant) -> bool {
+        let now = self.clock.now();
+        let late = now >= until;
+        if !late {
+            self.clock.kept("connect wait", now);
+        }
+        late
     }
 
     /// Abandons the dial of `relay` under way if the monitor stops, the

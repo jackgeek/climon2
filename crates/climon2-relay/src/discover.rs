@@ -60,7 +60,21 @@ impl Discovery {
     }
 }
 
-fn passes(home: &HomeLayout, scan: &Scan, report: &Sender<Heard>, stopped: &Receiver<()>) {
+/// What the passes rest on between one pass and the next.
+trait Rest {
+    /// Rests `period`, or less when the passes are told to stop; whether
+    /// they go on.
+    fn rest(&self, period: Duration) -> bool;
+}
+
+/// The receiver whose sender is dropped with the [`Discovery`].
+impl Rest for Receiver<()> {
+    fn rest(&self, period: Duration) -> bool {
+        self.recv_timeout(period) == Err(RecvTimeoutError::Timeout)
+    }
+}
+
+fn passes(home: &HomeLayout, scan: &Scan, report: &Sender<Heard>, stopped: &impl Rest) {
     let mut continuation = Continuation::default();
     loop {
         let progress = continuation.pass(home, scan, |batch| {
@@ -72,7 +86,7 @@ fn passes(home: &HomeLayout, scan: &Scan, report: &Sender<Heard>, stopped: &Rece
         if report.send(Heard::Passed { complete }).is_err() {
             return;
         }
-        if stopped.recv_timeout(CADENCE) != Err(RecvTimeoutError::Timeout) {
+        if !stopped.rest(CADENCE) {
             return;
         }
     }
@@ -118,7 +132,7 @@ mod tests {
     use climon2_core::hello::{Advertised, HelloExtensions};
     use climon2_discovery::{Cleanup, Uncertainty};
     use climon2_test_term::give_up::wait_for;
-    use std::{fs, time::Instant};
+    use std::fs;
 
     #[test]
     fn a_live_session_is_found_live_a_stale_one_stale_and_the_rest_uncertain() {
@@ -216,9 +230,23 @@ mod tests {
         heard
     }
 
+    /// Rests the test lets pass, one at a time, saying each period asked.
+    struct Rests {
+        asked: Sender<Duration>,
+        go_on: Receiver<bool>,
+    }
+
+    impl Rest for Rests {
+        fn rest(&self, period: Duration) -> bool {
+            let _ = self.asked.send(period);
+            self.go_on.recv().unwrap_or(false)
+        }
+    }
+
     /// X12-13: each pass reports what it found, then that it ended, and
     /// the next pass follows a second later. A session whose daemon cannot
-    /// be judged is only uncertain.
+    /// be judged is only uncertain: this process, which is alive, is one no
+    /// platform proves dead.
     #[test]
     fn passes_report_each_session_then_their_end_a_second_apart() {
         let folder = tempfile::tempdir().unwrap();
@@ -227,38 +255,47 @@ mod tests {
         fs::create_dir_all(&sessions).unwrap();
         let mut unjudged = metadata(1, "vim");
         unjudged.socket_path = root.join("absent.sock").to_str().unwrap().parse().unwrap();
-        unjudged.daemon_pid = 0;
-        unjudged.daemon_start_time = 0;
-        // Windows judges a daemon by its pid and start time alone: this
-        // process, which is alive, is one it cannot prove dead.
-        #[cfg(not(unix))]
-        {
-            unjudged.daemon_pid = std::process::id();
-            unjudged.daemon_start_time = climon2_platform::process::start_time(unjudged.daemon_pid)
-                .unwrap()
-                .unwrap();
-        }
+        unjudged.daemon_pid = std::process::id();
+        unjudged.daemon_start_time = climon2_platform::process::start_time(unjudged.daemon_pid)
+            .unwrap()
+            .unwrap();
         unjudged.daemon_linux_identity = None;
         let path = sessions.join(format!("{}.pty", unjudged.session_id));
         fs::write(path, unjudged.to_json().unwrap()).unwrap();
 
-        let started = Instant::now();
-        let discovery = Discovery::start(HomeLayout::at(&root).unwrap(), &limits());
-        assert_eq!(
-            hear(&discovery, 2),
-            [
-                Heard::Found(Found::Uncertain(id(1))),
-                Heard::Passed { complete: true }
-            ]
-        );
-        assert_eq!(
-            hear(&discovery, 2),
-            [
-                Heard::Found(Found::Uncertain(id(1))),
-                Heard::Passed { complete: true }
-            ]
-        );
-        assert!(started.elapsed() >= CADENCE);
+        let (report, heard) = mpsc::channel();
+        let (asked, periods) = mpsc::channel();
+        let (go_on, going) = mpsc::channel();
+        let home = HomeLayout::at(&root).unwrap();
+        let rests = Rests {
+            asked,
+            go_on: going,
+        };
+        let passing = thread::spawn(move || passes(&home, &scan(&limits()), &report, &rests));
+        let (stop, _stopped) = mpsc::channel();
+        let discovery = Discovery::new(heard, stop);
+        let pass = [
+            Heard::Found(Found::Uncertain(id(1))),
+            Heard::Passed { complete: true },
+        ];
+        assert_eq!(hear(&discovery, 2), pass);
+        let rested = wait_for("the first rest", || periods.try_recv().ok());
+        assert_eq!(rested, CADENCE);
+        go_on.send(true).unwrap();
+        assert_eq!(hear(&discovery, 2), pass);
+        drop(go_on);
+        passing.join().unwrap();
+    }
+
+    /// The receiver a discovery's passes rest on lets them go on once the
+    /// period is over, and stops them once its sender is dropped. A zero
+    /// period is over at once.
+    #[test]
+    fn the_passes_go_on_after_a_rest_until_their_discovery_is_dropped() {
+        let (stop, stopped) = mpsc::channel::<()>();
+        assert!(stopped.rest(Duration::ZERO));
+        drop(stop);
+        assert!(!stopped.rest(Duration::ZERO));
     }
 
     /// Dropping the discovery stops its passes.

@@ -222,6 +222,7 @@ fn a_known_result_reaches_later_opens_and_rejected_first_roles() {
     assert_rejected_knowing(&mut refused, 1, "unsupported_revision", Some(&result));
     assert_closed(&mut refused);
 
+    session.stand_timers();
     let mut killer = peer(&session);
     request(&mut killer, &kill(1, 1, &[]));
     terminating(&session);
@@ -236,6 +237,7 @@ fn a_known_result_reaches_later_opens_and_rejected_first_roles() {
     request(&mut refused, &kill(1, 1, &["future-v9"]));
     assert_rejected_knowing(&mut refused, 1, "unsupported_capability", Some(&result));
     assert_closed(&mut refused);
+    session.pass_grace();
     assert_eq!(message(&mut killer), terminated(1, &result));
     assert_closed(&mut killer);
     assert_closed(&mut early);
@@ -260,9 +262,10 @@ fn a_session_ending_without_final_evidence_sends_no_command_final() {
     });
     let mut attached = ready_attachment(&session, &[]);
     let (mut watching, _) = monitor(&session, &[]);
+    session.stand_timers();
     let mut killer = peer(&session);
     request(&mut killer, &kill(1, 1, &[]));
-    terminating(&session);
+    session.pass_grace();
     assert_kill_failed(&mut killer, None);
     assert_closed(&mut watching);
     attached.session_ended();
@@ -287,9 +290,10 @@ fn a_failed_kill_keeps_the_result_the_daemon_knew() {
     crate::issue(&session, "exit 7");
     let result = exited(7);
     assert_eq!(message(&mut watching), command_final(&result));
+    session.stand_timers();
     let mut killer = peer(&session);
     request(&mut killer, &kill(1, 1, &[]));
-    terminating(&session);
+    session.pass_grace();
     assert_kill_failed(&mut killer, Some(result.clone()));
     assert_closed(&mut watching);
     attached.ended(&result);
@@ -308,9 +312,10 @@ fn a_failed_cleanup_fails_the_kill_but_keeps_the_confirmed_result() {
     });
     let mut attached = ready_attachment(&session, &[]);
     let (mut watching, _) = monitor(&session, &[]);
+    session.stand_timers();
     let mut killer = peer(&session);
     request(&mut killer, &kill(1, 1, &[]));
-    terminating(&session);
+    session.pass_grace();
     let killed = signalled(9);
     assert_kill_failed(&mut killer, Some(killed.clone()));
     assert_final_then_closed(&mut watching, &killed);
@@ -333,10 +338,14 @@ fn a_kill_succeeds_after_a_session_failure_once_termination_is_confirmed() {
     });
     let mut controlling = ready_attachment(&session, &[]);
     let (mut watching, _) = monitor(&session, &[]);
+    session.stand_timers();
     controlling.typed(b"go\n");
     terminating(&session);
     let mut killer = peer(&session);
     request(&mut killer, &kill(1, 1, &[]));
+    // Its hello probe, answered after the Kill was read, proves the Kill
+    // joined the termination before the grace ends.
+    session.pass_grace();
     let killed = signalled(9);
     assert_killed(&mut killer, &killed);
     controlling.ended(&killed);
@@ -461,7 +470,9 @@ fn command_final_follows_the_commands_last_output() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_kill_during_the_drain_lets_the_commands_last_output_through() {
-    let mut session = clocked("script");
+    // The timers clock stands still too, so the hang-up grace the drain's
+    // end begins waits for `pass_grace` (#1811).
+    let (mut session, _timers) = crate::timed_with("script", super::stand_status_clock);
     let mut attached = ready_attachment(&session, &[]);
     let (mut watching, _) = monitor(&session, &["title-v1"]);
     let command = fixture_pid(&session);
@@ -476,7 +487,10 @@ fn a_kill_during_the_drain_lets_the_commands_last_output_through() {
     release_at(&session, 1);
     let result = exited(3);
     assert_eq!(title_changed(&mut watching), Some("done".into()));
-    assert_final_then_closed(&mut watching, &result);
+    assert_eq!(message(&mut watching), command_final(&result));
+    // The drain is over, so the hang-up the Kill waited for has begun.
+    session.pass_grace();
+    assert_closed(&mut watching);
     assert_eq!(attached.next_after_display(), command_final(&result));
     let before_final = attached.display.clone();
     attached.session_ended();
@@ -584,7 +598,6 @@ fn a_restoration_in_progress_when_the_drain_ends_completes_before_command_final(
 /// A ready controller whose 600-column host is wider than the session's
 /// 500-column limit, so it is served a derived presentation.
 fn derived_controller(session: &Session) -> Attached {
-    session.size_checked();
     let mut attached = Attached::open(session, geometry(600, 37), &[], geometry(500, 37));
     attached.confirm_ready();
     attached.until_displayed(b"fixture-ready", 1);
@@ -719,5 +732,28 @@ fn a_stalled_restoration_holds_command_final_only_until_its_reader_is_lost() {
     promoted.confirm_ready();
     promoted.session_ended();
     drop(stalled);
+    session.finish();
+}
+
+/// #1837: a daemon whose ticks the `CLIMON2_DAEMON_TICK_HOLD` hook holds
+/// from its start still ends at its hang-up grace after SIGTERM. The hold
+/// lasts only while the terminal is open: once the hang-up closed it, no
+/// output can end a wait, so the loop turns at its usual pace and reaches
+/// its grace. The daemon's timers clock stands still from its start
+/// ([`crate::timed_with`]): a held tick lasts a real hour on the terminal's
+/// wait, but no deadline passes in real time, so the grace cannot end
+/// before the termination is seen committed (#1811). Once it is, with the
+/// command still running, the test moves the clock a whole grace on, and
+/// the daemon ends: the command, which ignores SIGHUP, killed and the
+/// session cleaned up.
+#[test]
+fn sigterm_ends_a_daemon_holding_its_ticks_at_its_grace() {
+    let (mut session, _timers) = crate::timed_with("ignore-hup", |command, home| {
+        fs::write(home.join("tick-hold"), b"").unwrap();
+        command.env("CLIMON2_DAEMON_TICK_HOLD", home.join("tick-hold"));
+    });
+    fixture_pid(&session);
+    assert_eq!(unsafe { libc::kill(session.pid as i32, libc::SIGTERM) }, 0);
+    session.pass_grace();
     session.finish();
 }

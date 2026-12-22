@@ -13,9 +13,9 @@
 #[allow(dead_code)]
 mod support;
 
-use climon2_test_term::{HostModel, Terminal};
+use climon2_test_term::{HostModel, Terminal, release_timing};
 use serde_json::json;
-use std::{env, fs, thread, time::Duration};
+use std::{env, fs};
 use support::{
     Home,
     hub::{Hub, escape, lists, names},
@@ -225,10 +225,11 @@ fn log_06_the_hub_monitor_records_link_changes_not_every_dial() {
         // The redials go on 200 to 400 ms apart, but Windows takes about
         // two seconds to give up on a refused loopback connection: three
         // have failed, the INFO one and two at DEBUG in a test build,
-        // which logs each. An archive logs the first only, so it waits
-        // as long as three take.
+        // which logs each. An archive logs the first only, so there the
+        // release-timing suite holds the scenario here for 8 seconds, as
+        // long as three take (#1820); elsewhere it goes straight on.
         if archive() {
-            thread::sleep(Duration::from_secs(8));
+            release_timing::hold("log-06 dials failing");
         } else {
             says(&hub.home, "monitor", "relay dial failed", 3);
         }
@@ -242,7 +243,11 @@ fn log_06_the_hub_monitor_records_link_changes_not_every_dial() {
         assert_eq!(at(" DEBUG ") == 0, archive(), "{log}");
         let linked = lines(&log, "relay linked")[0];
         let dials: u32 = linked.split("dials=").nth(1).unwrap().parse().unwrap();
-        assert!(dials >= 4, "{linked}");
+        // An archive's dials are counted only where the release-timing
+        // suite held the scenario above; elsewhere its hold returns at once
+        // and real time decides how many there were (#1820).
+        let counted = !archive() || release_timing::active();
+        assert!(dials >= 4 || !counted, "{linked}");
 
         relay.kill();
         says(&hub.home, "monitor", "relay link counters", 1);

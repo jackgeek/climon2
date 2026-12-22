@@ -4,7 +4,7 @@
 
 use std::{io, net::TcpListener, os::fd::AsRawFd};
 
-pub(super) use super::unix::{bind, limit_unsent, named, watch};
+pub(super) use super::unix::{bind, firewall_may_block, limit_unsent, named, watch};
 
 /// `TCP_NOTSENT_LOWAT`, as the `libc` crate defines it for Linux.
 pub(super) const NOTSENT_LOWAT: libc::c_int = libc::TCP_NOTSENT_LOWAT;

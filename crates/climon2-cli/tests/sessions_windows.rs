@@ -29,7 +29,9 @@
 mod support;
 
 use climon2_core::metadata::SessionMetadata;
-use climon2_test_term::{Terminal, controlled_pwsh, end_process, rerun_outside};
+use climon2_test_term::{
+    Terminal, controlled_pwsh, end_process, hook_clock::StillClock, release_timing, rerun_outside,
+};
 use portable_pty::CommandBuilder;
 use std::{
     env,
@@ -41,9 +43,8 @@ use std::{
     },
     path::{Path, PathBuf},
     process::Command,
-    time::{Duration, Instant},
 };
-use support::{Home, Package, TIMEOUT, wait};
+use support::{Home, Package, wait};
 use windows_sys::Win32::{
     Foundation::{INVALID_HANDLE_VALUE, WAIT_OBJECT_0},
     Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT,
@@ -61,8 +62,15 @@ use windows_sys::Win32::{
 
 climon2_test_term::outside_relay!();
 
-/// The hang-up grace the daemon waits in full before it ends the job.
-const GRACE: Duration = Duration::from_secs(5);
+/// The hang-up grace the daemon waits in full before it ends the job, in
+/// milliseconds.
+const GRACE: u64 = 5_000;
+
+/// Whether the binaries under test are a release archive's, which have no
+/// test hooks.
+fn archive() -> bool {
+    env::var_os("CLIMON2_E2E_ARCHIVE").is_some()
+}
 
 /// The killed scenarios' command: it starts `ping` on a console of its own
 /// with no window, so the session's console closing does not reach it,
@@ -116,6 +124,16 @@ fn owned_pid(home: &Home, name: &str) -> u32 {
 /// `c2 exec` of [`OWNED`] hosted under the Windows Terminal model, once it is
 /// ready; with the command and its child, open before anything is killed.
 fn exec_owned(package: &Package, home: &Home) -> (Terminal, Process, Process) {
+    exec_owned_on(package, home, None)
+}
+
+/// As [`exec_owned`], the session's daemon reading its timers from
+/// `clock` when there is one (`CLIMON2_DAEMON_TIMERS_CLOCK`).
+fn exec_owned_on(
+    package: &Package,
+    home: &Home,
+    clock: Option<&StillClock>,
+) -> (Terminal, Process, Process) {
     fs::create_dir_all(owned_dir(home)).unwrap();
     let shell = session_shell();
     let mut command = c2(
@@ -131,6 +149,9 @@ fn exec_owned(package: &Package, home: &Home) -> (Terminal, Process, Process) {
         ],
     );
     command.env("OWNED_DIR", owned_dir(home));
+    if let Some(clock) = clock {
+        command.env("CLIMON2_DAEMON_TIMERS_CLOCK", clock.file());
+    }
     let mut terminal = Terminal::spawn(command, 30, 120).unwrap();
     wait(&mut terminal, home, "owned-command-ready");
     let leader = owned(home, "command.pid");
@@ -156,12 +177,26 @@ impl Process {
         Self(unsafe { OwnedHandle::from_raw_handle(raw) })
     }
 
-    /// Whether the process ends within `timeout`.
-    fn ends_within(&self, timeout: Duration) -> bool {
-        let milliseconds = u32::try_from(timeout.as_millis()).unwrap();
+    /// Whether the process has ended, looked at without waiting.
+    fn ended(&self) -> bool {
         // The handle is open with SYNCHRONIZE.
-        unsafe { WaitForSingleObject(self.0.as_raw_handle(), milliseconds) == WAIT_OBJECT_0 }
+        unsafe { WaitForSingleObject(self.0.as_raw_handle(), 0) == WAIT_OBJECT_0 }
     }
+
+    /// Whether the process ends, waited for as give-up code waits.
+    fn ends(&self) -> bool {
+        climon2_test_term::give_up::poll_for(|| self.ended().then_some(())).is_some()
+    }
+}
+
+/// Waits until the daemon's log says it kept the hang-up grace with its
+/// timers clock standing still `at` milliseconds past its start
+/// (`hook_clock::kept`).
+fn grace_kept(home: &Home, at: u64) {
+    let line = format!("test hook: hang-up grace kept at {at} ms on a clock standing still");
+    let reached =
+        climon2_test_term::give_up::poll_for(|| home.logs().contains(&line).then_some(()));
+    assert!(reached.is_some(), "never logged {line:?}:\n{}", home.logs());
 }
 
 /// The running processes whose executable is `path`.
@@ -253,8 +288,8 @@ fn a_command_ended_by_terminate_process_reports_1_and_leaves_no_descendant() {
         terminal.screen(),
         home.logs()
     );
-    assert!(leader.ends_within(Duration::ZERO));
-    assert!(child.ends_within(TIMEOUT), "{}", home.logs());
+    assert!(leader.ended());
+    assert!(child.ends(), "{}", home.logs());
     no_sessions(&home);
 }
 
@@ -262,27 +297,40 @@ fn a_command_ended_by_terminate_process_reports_1_and_leaves_no_descendant() {
 /// policy": the client ended by `TerminateProcess` cannot ask for anything,
 /// so the daemon only loses it. The ordinary session hangs up, waits the
 /// full grace, and ends the child its console's closing did not reach.
+///
+/// In a test build the daemon's timers clock stands still from its start,
+/// so the grace starts at 0: with the clock a millisecond short of it the
+/// daemon's log says it kept the grace at that very reading, and the child
+/// still runs; at the grace the job ends. A release archive has no hook,
+/// so there the scenario only waits, giving up after minutes, for the job
+/// to end, and the release-timing suite holds that it ended no sooner than
+/// the grace after the client was ended, between the marks this sets
+/// (#1820).
 #[test]
 fn a_client_ended_by_terminate_process_leaves_the_session_to_the_leave_policy() {
     if rerun_outside() {
         return;
     }
     let (package, home) = (Package::new(), Home::new());
-    let (mut terminal, leader, child) = exec_owned(&package, &home);
+    let clock = (!archive()).then(|| StillClock::stopped(home.0.path().join("timers-clock")));
+    let (mut terminal, leader, child) = exec_owned_on(&package, &home, clock.as_ref());
     let [client] = processes_of(&package.version().join("climon2-client.exe"))
         .try_into()
         .unwrap_or_else(|pids| panic!("not one client: {pids:?}"));
-    let killed = Instant::now();
+    release_timing::mark("sessions client ended");
     end_process(client);
     // The CLI and the launcher pass the client's status on unchanged.
     assert_eq!(terminal.wait_exit().unwrap(), 1, "{}", terminal.screen());
-    assert!(leader.ends_within(TIMEOUT), "{}", home.logs());
-    assert!(child.ends_within(TIMEOUT), "{}", home.logs());
-    assert!(
-        killed.elapsed() >= GRACE,
-        "the job was ended before the grace: {:?}",
-        killed.elapsed()
-    );
+    if let Some(clock) = &clock {
+        grace_kept(&home, 0);
+        clock.set(GRACE - 1);
+        grace_kept(&home, GRACE - 1);
+        assert!(!child.ended(), "the job was ended before the grace");
+        clock.set(GRACE);
+    }
+    assert!(leader.ends(), "{}", home.logs());
+    assert!(child.ends(), "{}", home.logs());
+    release_timing::mark("sessions job ended");
     no_sessions(&home);
     lists_none(&package, &home);
 }
@@ -315,8 +363,8 @@ fn a_killed_daemon_is_reported_with_its_logs_its_command_dies_and_list_reclaims_
         screen.contains(&format!("(logs: {})", logs.display())),
         "{screen}"
     );
-    assert!(leader.ends_within(TIMEOUT), "{}", home.logs());
-    assert!(child.ends_within(TIMEOUT), "{}", home.logs());
+    assert!(leader.ends(), "{}", home.logs());
+    assert!(child.ends(), "{}", home.logs());
 
     assert_eq!(
         home.sessions().len(),

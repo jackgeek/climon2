@@ -103,10 +103,11 @@ struct Session<'a, C> {
 }
 
 /// The turn clock and its first reading, which opens the session's initial
-/// attach window.
+/// attach window, and when that window closes, on its own clock (`limits`).
 pub(crate) struct Opening {
     clock: Box<dyn Clock>,
     moment: Now,
+    initial_deadline: Duration,
 }
 
 impl Opening {
@@ -116,7 +117,12 @@ impl Opening {
     pub(crate) fn now() -> Self {
         let mut clock = status::daemon_clock();
         let moment = clock.now();
-        Self { clock, moment }
+        let initial_deadline = crate::limits::attach_now(moment.monotonic) + INITIAL_TIMEOUT;
+        Self {
+            clock,
+            moment,
+            initial_deadline,
+        }
     }
 }
 
@@ -125,7 +131,11 @@ pub(crate) fn serve(
     listener: &SocketListener,
     pty: &mut Pty,
     signals: &Signals,
-    Opening { clock, moment }: Opening,
+    Opening {
+        clock,
+        moment,
+        initial_deadline,
+    }: Opening,
     cleanup: impl FnMut() -> io::Result<()>,
 ) -> io::Result<()> {
     let vt = session_vt(options)?;
@@ -150,7 +160,7 @@ pub(crate) fn serve(
         pty_writes: PtyWrites::default(),
         paste: PasteTracker::default(),
         command: Command::Running,
-        initial_deadline: moment.monotonic + initial_timeout(),
+        initial_deadline,
         finish_deadline: None,
         socket_freshness: SocketFreshness::new(&options.socket, crate::timers::now()),
         clock,
@@ -163,19 +173,6 @@ pub(crate) fn serve(
     }
     .run();
     end_pty(pty, result)
-}
-
-/// [`INITIAL_TIMEOUT`], or the time its test hook gives
-/// (`climon2_platform::daemon::ATTACH_MS`).
-fn initial_timeout() -> Duration {
-    #[cfg(feature = "test-hooks")]
-    {
-        use climon2_platform::daemon::{ATTACH_MS, hooked_timeout};
-        if let Some(timeout) = hooked_timeout(std::env::var_os(ATTACH_MS).as_deref()) {
-            return timeout;
-        }
-    }
-    INITIAL_TIMEOUT
 }
 
 /// The `CLIMON2_DAEMON_ISSUED` test hook brings the counters near exhaustion.
@@ -201,13 +198,20 @@ fn copy_bytes(options: &Options) -> usize {
     usize::try_from(options.clipboard.bytes()).expect("at most 64 MiB")
 }
 
-/// How long the loop waits for output before its next turn starts anyway.
-fn tick() -> Duration {
+/// How long the loop waits before its next turn starts anyway: for output
+/// while the terminal is open, and on the daemon's clock once it is closed.
+const TICK: Duration = Duration::from_millis(2);
+
+/// How long the loop waits for output, while the terminal is open, before
+/// its next turn starts anyway: a [`TICK`], or an hour while the test hook
+/// holds ticks. A closed terminal waits a [`TICK`] all the same, so a
+/// hang-up reaches its grace with ticks held (#1837).
+fn open_tick() -> Duration {
     #[cfg(feature = "test-hooks")]
     if crate::startup::ticks_held() {
         return Duration::from_secs(3_600);
     }
-    Duration::from_millis(2)
+    TICK
 }
 
 /// What a status sample reads: the active viewport's characters and size,
@@ -300,7 +304,7 @@ fn end_pty(pty: &mut Pty, result: io::Result<()>) -> io::Result<()> {
 impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
     fn run(&mut self) -> io::Result<()> {
         while !self.tick(crate::timers::now())? {
-            self.pty.wait_readable(tick());
+            self.pty.wait_readable(open_tick(), TICK);
         }
         Ok(())
     }
@@ -528,8 +532,11 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
         Ok(())
     }
 
+    /// A running command's session that still waits for its first client
+    /// ends once that wait is over, on its clock (`limits`).
     fn initial_deadline(&mut self) -> io::Result<()> {
-        if self.running() && self.moment.monotonic >= self.initial_deadline {
+        let starting = self.control.snapshot().lifecycle == Lifecycle::Starting;
+        if self.running() && starting && self.first_client_overdue() {
             return self.react(|control| control.initial_deadline());
         }
         Ok(())
@@ -836,11 +843,15 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
     /// termination signal ends (#1253).
     fn starting(&self) -> bool {
         self.signals.termination_signal().is_none()
-            && holds_exit(
-                self.control.snapshot().lifecycle,
-                self.initial_deadline,
-                self.moment.monotonic,
-            )
+            && holds_exit(self.control.snapshot().lifecycle, || {
+                self.first_client_overdue()
+            })
+    }
+
+    /// Whether the session's wait for its first client is over, read on
+    /// that wait's clock (`limits`).
+    fn first_client_overdue(&self) -> bool {
+        crate::limits::attach_over(self.initial_deadline, self.moment.monotonic)
     }
 
     fn awaiting_ready(&self) -> bool {
@@ -1179,10 +1190,11 @@ fn flush_deadline(finishing: Instant) -> Instant {
 }
 
 /// Only a session still awaiting its initial attachment keeps an early command exit for
-/// that attachment, and only until its initial deadline. A kept session is never
+/// that attachment, and only until its initial deadline, which `overdue` tells has
+/// passed: asked only of a session still `Starting`. A kept session is never
 /// `Starting`, so it never holds one.
-fn holds_exit(lifecycle: Lifecycle, initial_deadline: Duration, now: Duration) -> bool {
-    lifecycle == Lifecycle::Starting && now < initial_deadline
+fn holds_exit(lifecycle: Lifecycle, overdue: impl FnOnce() -> bool) -> bool {
+    lifecycle == Lifecycle::Starting && !overdue()
 }
 
 #[cfg(test)]
@@ -1190,31 +1202,35 @@ mod tests {
     use super::{finished_at, flush_deadline, holds_exit};
     use crate::control::Control;
     use climon2_core::{lifetime::Lifetime, protocol::TerminalSize};
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     /// HDL-01 (pure decision): an ordinary session keeps an
     /// early command exit for its first attachment until its initial attach
     /// window closes; a kept session, `detached` from startup, never holds it.
     #[test]
     fn only_an_unattached_ordinary_session_holds_an_early_exit_until_its_initial_deadline() {
-        let now = Duration::from_secs(1);
-        let later = now + Duration::from_secs(5);
         let unattached = |lifetime| {
             Control::new(TerminalSize { cols: 80, rows: 24 }, lifetime)
                 .snapshot()
                 .lifecycle
         };
-        assert!(holds_exit(unattached(Lifetime::Ordinary), later, now));
+        assert!(holds_exit(unattached(Lifetime::Ordinary), || false));
         assert!(
-            !holds_exit(unattached(Lifetime::Ordinary), now, now),
+            !holds_exit(unattached(Lifetime::Ordinary), || true),
             "window closed"
         );
-        assert!(!holds_exit(unattached(Lifetime::Kept), later, now), "kept");
+        let asked = std::cell::Cell::new(false);
+        let overdue = || {
+            asked.set(true);
+            false
+        };
+        assert!(!holds_exit(unattached(Lifetime::Kept), overdue), "kept");
+        assert!(!asked.get(), "a kept session's deadline was read");
     }
 
     #[test]
     fn an_ending_session_finishes_at_its_deadline_or_once_drained() {
-        let now = Instant::now();
+        let now = climon2_platform::clock::epoch();
         let later = now + Duration::from_secs(1);
         assert!(!finished_at(None, now, || true), "not ending");
         assert!(!finished_at(Some(later), now, || false), "draining");
@@ -1227,7 +1243,7 @@ mod tests {
     /// and no longer.
     #[test]
     fn final_flushing_lasts_one_further_second() {
-        let finishing = Instant::now();
+        let finishing = climon2_platform::clock::epoch();
         let deadline = Some(flush_deadline(finishing));
         let almost = finishing + Duration::from_millis(999);
         assert!(!finished_at(deadline, almost, || false), "still flushing");

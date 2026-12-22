@@ -62,35 +62,46 @@ on:
 permissions:
   contents: read
 
-# macOS test jobs run only while the repository variable CLIMON2_MACOS_TESTS is
-# "on" (Settings > Secrets and variables > Actions > Variables). Off, checks run
-# on Linux and Windows, and macOS only builds its release artifact.
+# macOS and Windows each run four kinds of job (#1612, #1662, #1663), each in
+# a tier the platforms job names (docs/for-humans/quality-runners.md, "Which
+# macOS and Windows jobs a run has"):
 #
-# A pull request into the monitor links feature branch or one of its ticket
-# branches runs no macOS job, whatever the switches below say. It runs every
-# Windows job, the neutral job's Windows leg, Windows Scope (forced to test),
-# Test, Dist and Archive but not Windows Quality, when its head is a Stack W
-# ticket branch or when it changes what affects Windows, and none otherwise. A
-# pull request into the TUI redo feature branch or one of its ticket branches
-# runs no macOS and no Windows job, whatever it changes. A pull request into the
-# TUI look feature branch or one of its ticket branches runs no Windows job,
-# whatever it changes, and leaves macOS to the switch. The platforms job asks
-# tools/check-platforms.sh, which names the branches
-# (docs/for-humans/quality-runners.md, "The monitor links feature's branches",
-# "The TUI redo feature's branches" and "The TUI look feature's branches").
+#   Release artifact / macos-universal  always: builds and checks the archive
+#   Windows dist / windows-2025         (the Windows release zip likewise)
+#   Smoke / <runner>                    always: the smoke test on that archive
+#   Platform / <runner>                 when the change affects the system:
+#                                       the climon2-platform package, the
+#                                       launcher's and the installer's tests
+#   Scenarios / <runner>                when the change affects the system:
+#                                       the platform scenarios on that archive
 #
-# The Windows Test, Quality and Archive jobs run unless the repository variable
-# CLIMON2_WINDOWS_TESTS is "off" (docs/for-humans/windows/quality.md). Off, they still run
-# for release tags and for changes that affect Windows, as tools/affected.py
-# decides. The neutral job's Windows leg and the Windows Dist
-# job always run. The Windows Archive job also needs the Archive scope job,
-# as the Linux and macOS archive jobs do.
+# tools/affected.py decides whether a pull request's change affects a system.
+# A push to main, a tag and a release run every job of both systems and the
+# full test suites as well: the macOS leg of the test job, the Windows test
+# job and the final archives' end-to-end runs (owner decisions on #1662 and
+# #1663, 2026-12-21), so a difference that shows only on one system is caught
+# on main. The Windows archive job, the installer's tests on the exact zip,
+# runs when the change affects Windows and the Archive scope says the archive
+# jobs run.
+#
+# A pull request into a feature branch, feature/*, runs the platform tier of
+# each system its change affects and no job of any other (#1612 point 11). A
+# pull request into the monitor links feature branch or one of its ticket
+# branches runs no macOS job, and Windows's platform tier when its head is a
+# Stack W ticket branch or when it changes what affects Windows. A pull
+# request into the TUI redo feature branch or one of its ticket branches runs
+# no macOS and no Windows job, whatever it changes. A pull request into one of
+# the TUI look feature's ticket branches runs no Windows job, whatever it
+# changes. The platforms job asks tools/check-platforms.sh, which names the
+# branches (docs/for-humans/quality-runners.md, "Feature branches", "The
+# monitor links feature's branches", "The TUI redo feature's branches" and
+# "The TUI look feature's branches").
 #
 # While Windows support is being built, the Windows Quality job (CRAP and
-# mutation) runs on pull requests and main only when the repository variable
-# CLIMON2_WINDOWS_QUALITY is "on"; developers run the same gate on the Windows
-# development VM instead (docs/for-humans/windows/quality.md, "Running the gate
-# locally"). Release qualification always runs it.
+# mutation) runs, when the change affects Windows, only when the repository
+# variable CLIMON2_WINDOWS_QUALITY is "on"; developers run the same gate on
+# the Windows development VM instead (docs/for-humans/windows/quality.md,
+# "Running the gate locally"). Release qualification always runs it.
 
 # A draft pull request runs no job until it is marked ready (#1733): the
 # platforms job skips, and every other job needs it.
@@ -102,11 +113,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Whether this run's macOS and Windows jobs run: `switch` leaves it to the
-  # repository variables, `on` (Windows only) runs every Windows job, `off`
-  # none. Only a pull request into the monitor links, TUI redo or TUI look
-  # feature's branches gets anything but `switch` (#488, #544, #845, #1455). Every job with a macOS or Windows leg
-  # asks this job, so the rule is written once.
+  # Which of this run's macOS and Windows jobs run: for each system `off`,
+  # `smoke`, `platform` or `full`, each tier running the jobs of those before
+  # it too (#1662, #1663). Every job with a macOS or Windows leg asks this
+  # job, so the rule is written once.
   platforms:
     name: Platforms
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
@@ -133,7 +143,7 @@ jobs:
       fail-fast: false
       matrix:
         runner: >-
-          ${{ fromJSON(needs.platforms.outputs.macos == 'off' && '["ubuntu-24.04"]' || vars.CLIMON2_MACOS_TESTS == 'on' && '["macos-15", "ubuntu-24.04"]' || '["ubuntu-24.04"]') }}
+          ${{ fromJSON(needs.platforms.outputs.macos == 'full' && '["macos-15", "ubuntu-24.04"]' || '["ubuntu-24.04"]') }}
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
@@ -175,12 +185,14 @@ jobs:
       - name: Check the pinned-key handshake's reference and frozen vectors
         if: runner.os == 'Linux'
         run: python3 -I crates/climon2-link/tests/vectors/handshake_reference.py
+      # The whole workspace's tests on both legs: on macOS, the full suite a
+      # push to main, a tag or a release runs (#1662).
       - name: Run formatting, lint and real-terminal tests
         env:
           CLIMON2_TEST_EVIDENCE: ${{ runner.temp }}/test-evidence
         run: |
           cargo xtask fixtures-check
-          cargo xtask test
+          cargo xtask test --workspace
       # A daemon test whose readiness wait fails keeps its evidence there (#158).
       - name: Upload failed tests' evidence
         if: failure()
@@ -189,14 +201,16 @@ jobs:
           name: test-evidence-${{ matrix.runner }}
           path: ${{ runner.temp }}/test-evidence
           if-no-files-found: ignore
+  # Linux alone since the Windows switch (#1612 point 7, #1663): no climon2
+  # source decides these contracts differently on Windows, and main's full
+  # Windows test job still runs them there.
   neutral:
     name: Platform-neutral / ${{ matrix.os }}
     needs: platforms
     strategy:
       fail-fast: false
       matrix:
-        os: >-
-          ${{ fromJSON(needs.platforms.outputs.windows == 'off' && '["ubuntu-24.04"]' || '["ubuntu-24.04", "windows-latest"]') }}
+        os: [ubuntu-24.04]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -212,35 +226,6 @@ jobs:
       - name: Test Unix launcher
         if: ${{ !cancelled() && runner.os == 'Linux' }}
         run: cargo test --locked -p climon2-launcher --no-fail-fast
-  windows-scope:
-    name: Windows scope
-    needs: platforms
-    if: needs.platforms.outputs.windows != 'off'
-    runs-on: ubuntu-24.04
-    outputs:
-      test: ${{ steps.scope.outputs.test }}
-    env:
-      WINDOWS: ${{ needs.platforms.outputs.windows }}
-      SWITCH: ${{ vars.CLIMON2_WINDOWS_TESTS }}
-      REF_TYPE: ${{ github.ref_type }}
-      BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-    steps:
-      - uses: actions/checkout@v4
-        if: env.WINDOWS != 'on' && env.SWITCH == 'off' && env.REF_TYPE != 'tag'
-        with:
-          fetch-depth: 0
-      - id: scope
-        run: |
-          if [[ "$WINDOWS" == on || "$SWITCH" != off || "$REF_TYPE" == tag ]]; then
-            echo test=true >> "$GITHUB_OUTPUT"
-          else
-            # With no base to diff against, every system is affected.
-            affected=$(python3 tools/affected.py "$BASE")
-            echo "test=$(sed -n 's/^windows=//p' <<< "$affected")" >> "$GITHUB_OUTPUT"
-          fi
-      - name: Windows scope excludes runtime tests
-        if: steps.scope.outputs.test == 'false'
-        run: echo "No Windows trigger matched while Windows tests are off."
   # Whether this run's three archive jobs run (#1794): every tag and every
   # release call (release.yml's verify job passes mutate_all), and otherwise
   # only a change to packaging, as tools/archive_scope.py decides. With no
@@ -273,12 +258,15 @@ jobs:
       - name: Archive scope excludes the archive jobs
         if: steps.scope.outputs.test == 'false'
         run: echo "No packaging path changed, and this is no tag or release."
-  # The smoke test runs against the zip the Dist job built, so this job waits
-  # for it (docs/for-humans/windows/quality.md, "Pull request jobs").
+  # The full Windows tests: only where Windows runs its full suite, a push to
+  # main, a tag or a release (owner decision on #1663, 2026-12-21). A pull
+  # request runs the Smoke, Platform and Scenarios jobs instead. The smoke
+  # test runs against the zip the Dist job built, so this job waits for it
+  # (docs/for-humans/windows/quality.md, "Pull request jobs").
   windows-test:
     name: Windows test / windows-2025
-    needs: [windows-scope, windows-dist]
-    if: needs.windows-scope.outputs.test == 'true'
+    needs: [platforms, windows-dist]
+    if: needs.platforms.outputs.windows == 'full'
     runs-on: windows-2025
     steps:
       - uses: actions/checkout@v4
@@ -441,14 +429,14 @@ jobs:
           retention-days: 3
   windows-quality:
     name: Windows-only CRAP and mutation / windows-2025
-    needs: [platforms, windows-scope]
+    needs: platforms
     # Off by default during development (see the top of this file); release
-    # qualification (mutate_all) and tags always run it. A monitor links or TUI
-    # redo pull request never does: the owner's machines gate its stack
-    # (quality.yml).
+    # qualification (mutate_all) and tags always run it. It runs only when the
+    # change affects Windows, and never for a pull request into a feature
+    # branch: the owner's machines gate its stack (quality.yml).
     if: >-
-      needs.platforms.outputs.windows == 'switch'
-      && needs.windows-scope.outputs.test == 'true'
+      (needs.platforms.outputs.windows == 'platform' || needs.platforms.outputs.windows == 'full')
+      && !startsWith(github.base_ref, 'feature/')
       && (vars.CLIMON2_WINDOWS_QUALITY == 'on'
         || inputs.mutate_all
         || startsWith(github.ref, 'refs/tags/'))
@@ -540,7 +528,6 @@ jobs:
     needs: platforms
     if: >-
       needs.platforms.outputs.macos != 'off'
-      && vars.CLIMON2_MACOS_TESTS == 'on'
       && inputs.mutate_all == true
     runs-on: macos-15
     env:
@@ -558,8 +545,9 @@ jobs:
         run: test "$(uname -m)" = arm64
       - name: Install pinned ShellCheck on macOS
         uses: ./.github/actions/shellcheck
-      # Qualifying changed macOS-only source runs every workspace test under
-      # coverage, including xtask's install tests, which build both slices.
+      # A mutant of the installer's macOS file builds the whole workspace
+      # before its smoke test (xtask/src/mutant_runs.rs), xtask's install
+      # tests among it, which build both slices.
       - name: Install universal payload targets for install tests
         run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
       - uses: ./.github/actions/controlled-bash
@@ -627,6 +615,16 @@ jobs:
           name: release-dist-${{ env.PLATFORM }}
           path: target/dist/*
           if-no-files-found: error
+      # The published header against this macOS host's native target, where
+      # the archive is built (#1662): Linux checks it in the test job.
+      - name: Check native interface specification declarations and examples on macOS
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        run: python3 docs/for-humans/protocol/monitor-client/check.py
+      - name: Check the native interface's layout on macOS
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        run: cargo test --locked -p climon2-core --test native_layout --no-fail-fast
+  # Always, as the smoke test is: a workspace that no longer builds a macOS
+  # archive is seen on every pull request (#1612).
   macos-dist:
     name: Release artifact / macos-universal
     needs: platforms
@@ -636,9 +634,98 @@ jobs:
       PLATFORM: macos-universal
       RUNNER_LABEL: macos-15
     steps: *unix-dist
-  # The Windows release zip (docs/for-humans/windows/distribution.md). It runs on every run,
-  # whatever CLIMON2_WINDOWS_TESTS says (docs/for-humans/windows/quality.md, "The switch"),
-  # and tests the dist's own checks first. Publishing the zip comes with #330.
+  # macOS's smoke test, always, and its platform scenarios when the change
+  # affects macOS, each on the exact archive the job above built (#1588,
+  # #1662). The scenarios job shares these steps and names its own test.
+  macos-smoke:
+    name: Smoke / macos-15
+    needs: [platforms, macos-dist]
+    if: needs.platforms.outputs.macos != 'off'
+    runs-on: macos-15
+    env:
+      PLATFORM: macos-universal
+      TESTS: smoke_macos
+    steps: &macos-on-archive
+      - uses: actions/checkout@v4
+      # Restore the Rust cache before downloading the archive: a partial-match
+      # restore cleans target/, which would delete target/dist.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ env.TESTS }}-macos-15
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-dist-${{ env.PLATFORM }}
+          path: target/dist
+      - name: Require native architecture
+        run: test "$(uname -m)" = arm64
+      - uses: ./.github/actions/controlled-bash
+      - name: Verify the exact downloaded artifact
+        run: |
+          cd target/dist
+          shasum -a 256 -c SHA256SUMS
+          version="$(sed -n 's/^VERSION='"'"'\([^'"'"']*\)'"'"'$/\1/p' install.sh)"
+          archive="$PWD/climon2-$version-$PLATFORM.tar.gz"
+          test -f "$archive"
+          echo "CLIMON2_E2E_ARCHIVE=$archive" >> "$GITHUB_ENV"
+      - name: Build test harnesses and debug siblings without substituting archive binaries
+        run: cargo test --workspace --locked --no-run
+      - name: Test this exact archive
+        env:
+          CLIMON2_TEST_EVIDENCE: ${{ runner.temp }}/test-evidence
+        run: cargo test --locked -p climon2-e2e --test "$TESTS" --no-fail-fast
+      - name: Upload failed tests' evidence
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-evidence-${{ env.TESTS }}
+          path: ${{ runner.temp }}/test-evidence
+          if-no-files-found: ignore
+  macos-scenarios:
+    name: Scenarios / macos-15
+    needs: [platforms, macos-dist]
+    if: needs.platforms.outputs.macos == 'platform' || needs.platforms.outputs.macos == 'full'
+    runs-on: macos-15
+    env:
+      PLATFORM: macos-universal
+      TESTS: scenarios_macos
+    steps: *macos-on-archive
+  # The climon2-platform package with no list of test files, and the
+  # launcher's and the installer's tests, when the change affects macOS
+  # (#1612, #1662). A mutant of a `.macos.rs` file is judged by the same
+  # package's tests alone. Clippy lints the macOS-only code no Linux run
+  # compiles.
+  macos-platform:
+    name: Platform / macos-15
+    needs: platforms
+    if: needs.platforms.outputs.macos == 'platform' || needs.platforms.outputs.macos == 'full'
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned Rust toolchain
+        run: rustup show active-toolchain
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: platform-macos-15
+      - name: Require native architecture
+        run: test "$(uname -m)" = arm64
+      - name: Lint the platform package, the launcher and the installer on macOS
+        run: cargo clippy --locked -p climon2-platform -p climon2-launcher -p climon2-install --all-targets -- -D warnings
+      - name: Test the platform package, the launcher and the installer
+        if: ${{ !cancelled() }}
+        env:
+          CLIMON2_TEST_EVIDENCE: ${{ runner.temp }}/test-evidence
+        run: cargo test --locked -p climon2-platform -p climon2-launcher -p climon2-install --no-fail-fast
+      - name: Upload failed tests' evidence
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-evidence-platform-macos-15
+          path: ${{ runner.temp }}/test-evidence
+          if-no-files-found: ignore
+  # The Windows release zip (docs/for-humans/windows/distribution.md), Windows's
+  # Release artifact job. It runs on every run that runs Windows at all, as the
+  # smoke test does: a workspace that no longer builds a Windows zip is seen on
+  # every pull request (#1612). It tests the dist's own checks first.
   windows-dist:
     name: Windows dist / windows-2025
     needs: platforms
@@ -674,15 +761,180 @@ jobs:
           name: release-dist-windows-x86_64-msvc
           path: target/dist/*
           if-no-files-found: error
+  # Windows's smoke test, always, and its platform scenarios when the change
+  # affects Windows, each on the exact zip the Windows Dist job built (#1588,
+  # #1663). The scenarios job shares these steps and names its own tests.
+  windows-smoke:
+    name: Smoke / windows-2025
+    needs: [platforms, windows-dist]
+    if: needs.platforms.outputs.windows != 'off'
+    runs-on: windows-2025
+    defaults:
+      run:
+        shell: bash
+    env:
+      KIND: smoke
+      TESTS: --test smoke_windows
+    steps: &windows-on-archive
+      - uses: actions/checkout@v4
+      - name: Install pinned Rust toolchain
+        run: rustup show active-toolchain
+      # Restore the Rust cache before downloading the archive: a partial-match
+      # restore cleans target/, which would delete target/dist.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: windows-2025-${{ env.KIND }}
+      # The harness fetches the pinned ConPTY package and the pinned
+      # full-screen apps itself and verifies them against pins/; the caches
+      # only save the downloads.
+      - uses: actions/cache@v4
+        with:
+          path: target/conpty
+          key: conpty-${{ hashFiles('pins/conpty.txt') }}
+      - uses: actions/cache@v4
+        with:
+          path: target/apps
+          key: apps-${{ hashFiles('pins/vim.txt', 'pins/edit.txt') }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-dist-windows-x86_64-msvc
+          path: target/dist
+      - name: Require native architecture
+        run: test "$PROCESSOR_ARCHITECTURE" = AMD64
+      - name: Verify the exact downloaded artifact
+        run: |
+          cd target/dist
+          sha256sum -c SHA256SUMS
+          archives=(climon2-*-windows-x86_64-msvc.zip)
+          test "${#archives[@]}" = 1
+          test -f "${archives[0]}"
+          echo "CLIMON2_E2E_ARCHIVE=$(cygpath -w "$PWD/${archives[0]}")" >> "$GITHUB_ENV"
+      # A program that leaves with an access violation writes no log line
+      # (PR #716): Windows writes a small dump of each program that crashes,
+      # and a failed job uploads the climon2 programs' dumps below.
+      - name: Keep a small dump of every program that crashes
+        shell: powershell
+        run: |
+          $key = 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps'
+          $folder = Join-Path $env:RUNNER_TEMP 'crash-dumps'
+          New-Item -ItemType Directory -Force $folder | Out-Null
+          New-Item -Force $key | Out-Null
+          Set-ItemProperty $key -Name DumpFolder -Value $folder -Type ExpandString
+          Set-ItemProperty $key -Name DumpType -Value 1 -Type DWord
+          Set-ItemProperty $key -Name DumpCount -Value 10 -Type DWord
+      # REV-06-W installs the second-release fixture beside the release under
+      # test (#550); a dependency's binaries are not built by its dependents'
+      # tests.
+      - name: Build the second-release fixture
+        run: cargo build --locked -p climon2-second-release
+      - name: Test this exact archive
+        env:
+          CLIMON2_TEST_EVIDENCE: ${{ runner.temp }}/test-evidence
+        # TESTS holds one `--test <file>` pair per test file.
+        run: cargo test --locked -p climon2-cli $TESTS --no-fail-fast
+      - name: Upload failed tests' evidence
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-evidence-${{ env.KIND }}-windows-2025
+          path: ${{ runner.temp }}/test-evidence
+          if-no-files-found: ignore
+      - name: Collect the climon2 programs' crash evidence
+        if: failure()
+        shell: powershell
+        run: |
+          $evidence = Join-Path $env:RUNNER_TEMP 'crash-evidence'
+          New-Item -ItemType Directory -Force $evidence | Out-Null
+          $dumps = Join-Path $env:RUNNER_TEMP 'crash-dumps'
+          Get-ChildItem $dumps -Include 'c2.exe.*.dmp', 'climon2*.dmp' -Recurse -ErrorAction SilentlyContinue |
+            Copy-Item -Destination $evidence
+          Get-ChildItem $evidence | Format-Table Name, Length
+      - name: Upload the crash evidence
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: crash-evidence-${{ env.KIND }}-windows-2025
+          path: ${{ runner.temp }}/crash-evidence
+          if-no-files-found: ignore
+          retention-days: 3
+  windows-scenarios:
+    name: Scenarios / windows-2025
+    needs: [platforms, windows-dist]
+    if: needs.platforms.outputs.windows == 'platform' || needs.platforms.outputs.windows == 'full'
+    runs-on: windows-2025
+    defaults:
+      run:
+        shell: bash
+    env:
+      KIND: scenarios
+      TESTS: --test scenarios_windows --test scenarios_windows_relays
+    steps: *windows-on-archive
+  # The climon2-platform package with no list of test files, and the
+  # launcher's and the installer's tests, when the change affects Windows
+  # (#1612, #1663). A mutant of a `.windows.rs` file is judged by the same
+  # package's tests alone. Clippy lints the Windows-only code no Linux run
+  # compiles.
+  windows-platform:
+    name: Platform / windows-2025
+    needs: platforms
+    if: needs.platforms.outputs.windows == 'platform' || needs.platforms.outputs.windows == 'full'
+    runs-on: windows-2025
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned Rust toolchain
+        run: rustup show active-toolchain
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: platform-windows-2025
+      - uses: actions/cache@v4
+        with:
+          path: target/conpty
+          key: conpty-${{ hashFiles('pins/conpty.txt') }}
+      - name: Require native architecture
+        run: test "$PROCESSOR_ARCHITECTURE" = AMD64
+      # The cross-account test logs on as a second, non-administrator account
+      # (docs/for-humans/windows/quality.md, "Facts only CI can show"); it fails on CI
+      # without one.
+      - name: Create the second account the cross-account test logs on as
+        shell: powershell
+        run: |
+          $bytes = New-Object byte[] 24
+          [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+          $password = 'Aa1!' + (($bytes | ForEach-Object { $_.ToString('x2') }) -join '')
+          Write-Output "::add-mask::$password"
+          $secure = ConvertTo-SecureString $password -AsPlainText -Force
+          New-LocalUser -Name c2second -Password $secure -AccountNeverExpires -PasswordNeverExpires | Out-Null
+          Add-LocalGroupMember -Group Users -Member c2second
+          [IO.File]::AppendAllText($env:GITHUB_ENV, "CLIMON2_SECOND_ACCOUNT=c2second`nCLIMON2_SECOND_ACCOUNT_PASSWORD=$password`n")
+      - name: Lint the platform package, the launcher and the installer on Windows
+        run: cargo clippy --locked -p climon2-platform -p climon2-launcher -p climon2-install --all-targets -- -D warnings
+      # Without CLIMON2_E2E_ARCHIVE the installer's archive tests pass without
+      # running; the Windows archive job runs them.
+      - name: Test the platform package, the launcher and the installer
+        if: ${{ !cancelled() }}
+        env:
+          CLIMON2_TEST_EVIDENCE: ${{ runner.temp }}/test-evidence
+        run: cargo test --locked -p climon2-platform -p climon2-launcher -p climon2-install --no-fail-fast
+      - name: Upload failed tests' evidence
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-evidence-platform-windows-2025
+          path: ${{ runner.temp }}/test-evidence
+          if-no-files-found: ignore
   # The Windows archive's end-to-end tests on the exact zip the Windows Dist job
-  # built (docs/for-humans/windows/quality.md, "Pull request jobs"): its install.exe, and
+  # built, when the change affects Windows (docs/for-humans/windows/quality.md,
+  # "Pull request jobs"): its install.exe, and
   # install.ps1 under Windows PowerShell 5.1 and PowerShell 7. The runner is
   # thrown away afterwards, so these tests may change the real user PATH; they
   # put it back.
   windows-archive:
     name: Windows archive / windows-2025
-    needs: [windows-scope, archive-scope, windows-dist]
-    if: needs.archive-scope.outputs.test == 'true' && needs.windows-scope.outputs.test == 'true'
+    needs: [platforms, archive-scope, windows-dist]
+    if: needs.archive-scope.outputs.test == 'true' && (needs.platforms.outputs.windows == 'platform' || needs.platforms.outputs.windows == 'full')
     runs-on: windows-2025
     defaults:
       run:
@@ -802,10 +1054,14 @@ jobs:
         run: cargo test --workspace --locked --no-run
       - name: Test this exact archive including smoke, vim and less
         run: cargo test -p climon2-e2e --locked --no-fail-fast
+  # The full end-to-end run on the macOS archive: only where macOS runs its
+  # full suite, a push to main, a tag or a release (owner decision on #1662,
+  # 2026-12-21). A pull request runs the smoke test and the platform
+  # scenarios instead.
   macos-archive:
     name: Final archive / macos-15 / bash 5
-    needs: [archive-scope, macos-dist]
-    if: needs.archive-scope.outputs.test == 'true' && vars.CLIMON2_MACOS_TESTS == 'on'
+    needs: [platforms, archive-scope, macos-dist]
+    if: needs.archive-scope.outputs.test == 'true' && needs.platforms.outputs.macos == 'full'
     runs-on: macos-15
     env: *macos-artifact
     steps: *unix-archive

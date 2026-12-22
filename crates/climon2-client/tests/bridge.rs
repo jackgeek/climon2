@@ -68,7 +68,7 @@ impl Pty {
             filter,
             false,
             Descriptions::Shared,
-            None,
+            false,
         )
     }
 
@@ -82,7 +82,7 @@ impl Pty {
             None,
             false,
             Descriptions::SeparateOutput,
-            None,
+            false,
         )
     }
 
@@ -96,7 +96,7 @@ impl Pty {
             None,
             false,
             Descriptions::OneWay,
-            None,
+            false,
         )
     }
 
@@ -105,12 +105,21 @@ impl Pty {
     /// The shell records the client's status and stderr under `home`, then stays alive:
     /// a session leader's exit would revoke the PTY before termios could be checked.
     fn background(home: &Path, metadata: &Path) -> Self {
-        Self::launch(home, metadata, None, None, true, Descriptions::Shared, None)
+        Self::launch(
+            home,
+            metadata,
+            None,
+            None,
+            true,
+            Descriptions::Shared,
+            false,
+        )
     }
 
-    /// Passes a lone Escape on after `milliseconds` with no byte after it, as
-    /// the Windows client does (`CLIMON2_CLIENT_LONE_ESCAPE_MS`, #328).
-    fn releasing_escape(home: &Path, metadata: &Path, milliseconds: &str) -> Self {
+    /// Passes a lone Escape on once no byte follows it for as long as the
+    /// Windows client waits, on the client's clock
+    /// (`CLIMON2_CLIENT_LONE_ESCAPE`, #328).
+    fn releasing_escape(home: &Path, metadata: &Path) -> Self {
         Self::launch(
             home,
             metadata,
@@ -118,7 +127,7 @@ impl Pty {
             None,
             false,
             Descriptions::Shared,
-            Some(milliseconds),
+            true,
         )
     }
 
@@ -129,7 +138,7 @@ impl Pty {
         filter: Option<&str>,
         background: bool,
         descriptions: Descriptions,
-        lone_escape: Option<&str>,
+        lone_escape: bool,
     ) -> Self {
         let mut master = -1;
         let mut slave = -1;
@@ -203,8 +212,8 @@ impl Pty {
         if let Some(filter) = filter {
             command.env("CLIMON2_LOG", filter);
         }
-        if let Some(milliseconds) = lone_escape {
-            command.env("CLIMON2_CLIENT_LONE_ESCAPE_MS", milliseconds);
+        if lone_escape {
+            command.env("CLIMON2_CLIENT_LONE_ESCAPE", "released");
         }
         // The client's clock: the system's until a test stands it still.
         command.env("CLIMON2_CLIENT_CLOCK", home.join(CLOCK));
@@ -504,6 +513,8 @@ fn background_job(client: &Path) -> Command {
             Ok(())
         });
     }
+    // The hook makes the caller's `spawn` fork (#1802).
+    climon2_platform::process::unix::before_fork();
     command
 }
 
@@ -1271,6 +1282,46 @@ fn a_confirmed_leave_detaches_with_the_notice() {
         format!("climon2: detached from session {ID}; reattach with: c2 attach {ID}\n")
     );
 }
+
+/// #1854: the escape prefix and `d` typed once the client is attached but
+/// still restoring are dropped with the other typed-ahead keys, so the
+/// client sends Ready and no Leave. The client logs `client ready` before
+/// the Ready leaves, and never before; the same keys typed after that line
+/// detach. A test that detaches waits for the line, not `client attached`.
+#[test]
+fn a_detach_typed_while_restoring_is_dropped_and_one_after_client_ready_detaches() {
+    let (home, metadata, listener) = setup();
+    let mut pty = Pty::spawn(home.path(), &metadata, None);
+    let mut peer = Peer::accept(&listener);
+    peer.attach();
+    pty.wait_raw();
+    assert!(client_log(home.path()).contains("client attached"));
+
+    pty.type_consumed(b"\x1dd");
+    assert!(!client_log(home.path()).contains(CLIENT_READY));
+    peer.grant(FIRST, "attach");
+    peer.complete(FIRST);
+    peer.ready(FIRST);
+    let log = client_log(home.path());
+    assert_eq!(log.matches(CLIENT_READY).count(), 1, "{log}");
+
+    pty.master.write_all(b"\x1dd").unwrap();
+    let leave = peer.json(0x37);
+    peer.answer(
+        &leave,
+        json!({ "kind": "left", "attachment_detached": true }),
+    );
+    drop(peer);
+    let (bytes, error) = pty.finish(0);
+    assert!(bytes.is_empty());
+    assert_eq!(
+        error,
+        format!("climon2: detached from session {ID}; reattach with: c2 attach {ID}\n")
+    );
+}
+
+/// What the client logs once it is the ready controller (#1854).
+const CLIENT_READY: &str = "client ready";
 
 /// COM-01 Monitor parity case (#19/#20): signals are statuses even while
 /// waiting for the Open's answer, never errors.
@@ -2735,12 +2786,21 @@ fn ordinary_attach_reports_viewing_and_acknowledges_once_ready_after_attach_and_
 #[test]
 fn a_lone_escape_goes_on_after_the_release_delay_and_otherwise_waits() {
     let (home, metadata, listener) = setup();
-    let mut pty = Pty::releasing_escape(home.path(), &metadata, "50");
+    let mut pty = Pty::releasing_escape(home.path(), &metadata);
     let mut peer = Peer::accept(&listener);
     peer.attach();
     peer.begin();
     pty.wait_raw();
-    pty.master.write_all(b"\x1b").unwrap();
+    let clock = still_clock(home.path());
+    pty.type_consumed(b"\x1b");
+    // The client reads a key before it reads its clock for it: its log
+    // says the Escape was held at 0 ms before the clock moves (#1811).
+    kept_at(home.path(), &clock, "lone escape", 0);
+    // Held still at the delay's last millisecond, then, once the client's
+    // clock reaches Windows' 50 ms, it goes by itself.
+    kept_at(home.path(), &clock, "lone escape", 49);
+    assert!(!peer.has_unread(), "the Escape went before the delay");
+    clock.set(50);
     assert_eq!(peer.input(), b"\x1b");
     pty.master.write_all(b":").unwrap();
     assert_eq!(peer.input(), b":");

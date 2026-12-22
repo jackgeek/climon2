@@ -17,10 +17,11 @@ use nix::{
     unistd::Pid,
 };
 use serde_json::Value;
-use std::{fs, thread, time::Duration};
+use std::fs;
 use support::{
     Package, UNTIMED, kill_session,
-    pair::{RelayHome, hub_monitor, kept, leave, lists, pair, pair_piped, rename},
+    library::archive,
+    pair::{RelayHome, hub_monitor, kept, leave, lists, pair, pair_piped, rename, says},
     stand_in::StandInRelay,
 };
 
@@ -128,7 +129,17 @@ fn adv_04_only_proof_withdraws_a_session_and_a_reconnect_takes_a_fresh_snapshot(
 
     let paused = daemon(&relay.package, &stopped);
     kill(paused, Signal::SIGSTOP).unwrap();
-    thread::sleep(Duration::from_secs(6));
+    // Against an archive, the release-timing suite holds 6 s here (#1820).
+    climon2_test_term::release_timing::hold("adv-04 stopped");
+    // The relay's discovery finds the stopped daemon unanswering, which a
+    // test build's relay logs, and keeps it advertised. A release archive
+    // logs no DEBUG: there the scenario holds only the listing, and how
+    // long the relay keeps it in real time belongs to the release-timing
+    // suite (#1820).
+    if !archive() {
+        let uncertain = format!("session uncertain, kept advertised session={stopped}");
+        says(&relay.package, "relay", &uncertain, 1);
+    }
     lists(&mut monitor, &all);
     kill(paused, Signal::SIGCONT).unwrap();
     kill_session(&relay.package, &stopped);

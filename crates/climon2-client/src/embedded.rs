@@ -15,9 +15,8 @@ use climon2_core::{
     native::{self, Call, Communication, Control, Created, Drained as Out, Instance, RunReport},
 };
 use climon2_platform::{
-    daemon,
     library::{Functions, Library, Loader},
-    logging::library_log_name,
+    logging::{self, library_log_name},
     native_path::NativePath,
     notifier,
 };
@@ -28,7 +27,7 @@ use std::{
     slice,
     sync::mpsc::{self, Receiver, Sender},
     thread::{self, JoinHandle},
-    time::{Duration, SystemTime},
+    time::Duration,
 };
 
 /// The executable's fixed `cm1_limits` (spec #73, Client executable): the
@@ -65,16 +64,6 @@ pub(crate) const LIMITS: native::Limits = native::Limits {
     start_ms: 10_000,
     reserved: 0,
 };
-
-/// [`LIMITS`], with the `kill_ms` a test may give in its place
-/// ([`daemon::client_kill`]).
-fn limits() -> native::Limits {
-    let kill = daemon::client_kill(Duration::from_millis(LIMITS.kill_ms.into()));
-    native::Limits {
-        kill_ms: kill.as_millis().try_into().unwrap_or(LIMITS.kill_ms),
-        ..LIMITS
-    }
-}
 
 /// The only instance an executable creates is its first connection
 /// generation.
@@ -114,7 +103,7 @@ pub(crate) fn session_instance(
 ) -> io::Result<Embedded> {
     let (library, release) = own_library()?;
     let socket = Path::new(metadata.socket_path.as_str());
-    let log = library_log_name(SystemTime::now(), std::process::id())?;
+    let log = library_log_name(logging::now(), std::process::id())?;
     let startup = Startup {
         session: metadata.session_id.bytes(),
         release,
@@ -164,7 +153,7 @@ impl Startup {
                 },
                 filter: bytes(self.filter.as_bytes()),
             },
-            limits: limits(),
+            limits: LIMITS,
         }
     }
 }

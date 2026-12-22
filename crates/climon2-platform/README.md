@@ -229,6 +229,8 @@ link code uses none of them: its callers do, and pass time and randomness in.
   through the `getrandom` crate, with no fallback.
 - `clock::monotonic()` is the time since the process first asked, for
   deadlines; `clock::wall()` is the time since the Unix epoch, for dates.
+  `clock::rest(period)` is the pause of a loop before it looks again, a pace
+  and never a deadline.
 - `home_lock::take(&Path)` takes a lock one process at a time holds (`flock`),
   creating its owner-only file when missing and never opening it through a
   link. It returns `Taken::Held`, or `Taken::Busy` with the note the holder
@@ -255,27 +257,35 @@ link code uses none of them: its callers do, and pass time and randomness in.
   looking like one. On Unix it is `flock(LOCK_SH)` on a read-only open; on
   Windows an open that reads and lets others read and delete but not
   write, which the holder's writing open bars.
-- `handover::Handover` is a relay's listener and its home's lock on their
-  way to the relay that replaces it for an upgrade (#509).
-  `Handover::pass(&mut Command)` gives both up to the program the command
-  runs and names their descriptors in the command's environment as
-  `CLIMON2_RELAY_HANDOVER` (`<listener>,<lock>`). Only that program gets
-  them (#1742): each closes on exec in this process, and the command opens
-  them across exec as its last step before it becomes the program, so no
-  other program this process starts holds either. `Handover::take(value, lock path)` takes them in
-  the next program once the first is a listening TCP socket and the second
-  holds the lock on that file, and makes both close on exec again; any other
-  value is an error that leaves every descriptor it named open and
-  untouched. The port never closes and the home stays locked throughout.
-  That is Unix; Windows hands the same over without inheritance (#551,
-  #1763). `Handover::pass(&mut Command)` names this process (ID and start
-  time) and its handles in `CLIMON2_RELAY_HANDOVER`
-  (`<pid>:<start>:<listener>,<lock>`) and makes none inheritable;
-  `Handover::replace(Command)` does that, starts the program through a
-  handle list of the standard handles alone, and waits for it.
-  `Handover::take` opens the named process, checks its start time, copies
-  each handle from it, checks each copy as on Unix, and closes the named
-  process's handles. So no process ever inherits the lock or a listener.
+- `handover::Handover` is a relay's listeners and its home's lock on their
+  way to the relay that replaces it for an upgrade (#509). The seam is
+  `src/handover.rs`, which declares every item once, over
+  `handover.unix.rs` and `handover.windows.rs` (with its part
+  `handover.handles.windows.rs`); `handover.value.rs` is the neutral shape
+  of the value both platforms share. `Handover::restart(Command)` gives
+  both up to the program the command runs, names them in its environment
+  as `CLIMON2_RELAY_HANDOVER`, and hands this process's place to it; it
+  returns only the reason the program could not be started.
+  `handover::handed(environment)` finds that value in the new relay's
+  environment, the last one set winning, and `Handover::take(value, lock
+  path)` takes them there once each is a listening TCP socket or holds the
+  lock on that file; any other value is an error that leaves everything it
+  named open and untouched. The port never closes and the home stays
+  locked throughout, and only that program gets them (#1742, #1763).
+  `Handover::pass(&mut Command)`, with the `test-hooks` feature, does
+  `restart`'s first step alone, so a test takes the value back in its own
+  process.
+  On Unix the value is `<listener>,…,<lock>`: each descriptor closes on
+  exec in this process, the command opens them across exec as its last
+  step before it becomes the program, and `restart` then calls
+  `handoff::replace`; a name matches the variable exactly. On Windows the
+  value is `<pid>:<start>:<listener>,…,<lock>` and no handle is ever
+  inheritable: `restart` starts the program through a handle list of the
+  standard handles alone and waits for it, and `take` opens the named
+  process, checks its start time, copies each handle from it, checks each
+  copy as on Unix, and closes the named process's handles; a name matches
+  the variable in any case. Tests: `tests/seam_handover.rs` (the contract),
+  `tests/handover_unix.rs` and `tests/handover_windows.rs`.
 
 ## Processes and startup
 
@@ -373,9 +383,10 @@ link code uses none of them: its callers do, and pass time and randomness in.
   none remain; it works after the leader was reaped. Processes that started
   their own session (setsid/daemonize) left the terminal and are never
   candidates. Callers reap only their own children.
-- `process::unix::hangup(&mut session, close_master)` observes job groups, closes
-  every PTY-master handle through the caller's closure, waits the real five
-  seconds, reaps an exited leader, kills the session, then returns exact status.
+- `process::unix::hangup(&mut session, close_master, grace)` observes job groups,
+  closes every PTY-master handle through the caller's closure, asks `grace` to
+  let the five seconds pass, reaps an exited leader, kills the session, then
+  returns exact status.
 - `process::unix::validate_cwd(&Path)` must run immediately before portable-pty spawn,
   which otherwise silently falls back to HOME. As with ordinary `chdir`, a
   concurrent directory removal can still race validation.
@@ -420,13 +431,13 @@ link code uses none of them: its callers do, and pass time and randomness in.
   five-second deadline, from just before the daemon is created, on the
   monotonic clock. With `test-hooks` only, `daemon::spawn_paced` reads the
   deadline on a `daemon::Pace` the test gives, which also does the waiting, so
-  a test of the deadline moves its own clock. With `test-hooks` only, `CLIMON2_DAEMON_STARTUP_MS`
-  in the environment the `Command` gives the daemon replaces the five seconds
-  (`daemon::STARTUP_MS`, #1226); `daemon::ATTACH_MS` beside it names the session
-  daemon's hook for its first client's five seconds (#1247).
-  `daemon::{cli_kill,client_kill}` give the limits of `c2 kill` and of its
-  client back unchanged; with `test-hooks` only, `CLIMON2_CLI_KILL_MS` and
-  `CLIMON2_CLIENT_KILL_MS` in the process's environment replace them (#1260).
+  a test of the deadline moves its own clock. With `test-hooks` only,
+  `daemon::spawn` reads the five seconds on the hook clock that
+  `CLIMON2_DAEMON_STARTUP_CLOCK`, in the environment the `Command` gives the
+  daemon, names (`daemon::STARTUP_CLOCK`, `daemon.hook.rs`, #1226), the clock
+  the daemon's own start-up runs on too; `daemon::ATTACH_CLOCK` beside it
+  names the session daemon's clock for its first client's five seconds
+  (#1247).
   `wait_ready(&[metadata, socket])` returns
   `Readiness::{Ready,Failed { code, message }}`; failure/EOF/timeout kills and
   reaps the daemon, then removes the supplied paths in order. Dropping a pending
@@ -543,13 +554,16 @@ link code uses none of them: its callers do, and pass time and randomness in.
 
 - `waiting::wait(&mut [Watch], Duration) -> io::Result<usize>` is the one wait
   every tick loop and deadline uses (#310). It waits until a watched handle is
-  ready or the timeout passes, and returns how many are ready. The timeout is
-  rounded up to whole milliseconds, so a deadline's last fraction is waited
-  rather than spun, and saturates at `i32::MAX` milliseconds. Every failure,
-  EINTR included, is returned; each caller decides whether a signal ends its
-  wait.
-- `Watch::new(BorrowedFd, Interest)` watches one handle for `Read`, `Write` or
-  `ReadWrite`. `Watch::idle()` keeps a slot's place and is never ready. After
+  ready or the timeout passes, and returns how many are ready. On Unix
+  (`src/waiting.unix.rs`, one `poll`) the timeout is rounded up to whole
+  milliseconds, so a deadline's last fraction is waited rather than spun, and
+  saturates at `i32::MAX` milliseconds. Every failure, EINTR included, is
+  returned; each caller decides whether a signal ends its wait.
+- `Watch::new(impl Into<Watched>, Interest)` watches one handle for `Read`,
+  `Write` or `ReadWrite`. `Watched` is neutral: every platform converts a
+  `&SocketStream`, and platform files convert their own handles through `From`
+  (a `BorrowedFd` on Unix; a `BorrowedSocket` or a waitable `BorrowedHandle`
+  on Windows). `Watch::idle()` keeps a slot's place and is never ready. After
   a wait, `ready()` reports anything (what was wanted, a hang-up or an error)
   and `readable()` reports readable data only.
 - `connection::wait` and the daemon readiness pipe wait through it;
@@ -651,13 +665,15 @@ I/O and transport"; docs/for-humans/windows/lifecycle.md, "Identity and liveness
   missing path and a reparse point tagged `IO_REPARSE_TAG_AF_UNIX` (std
   reports a socket as a regular file), and refuses anything else, links and
   junctions included.
-- `src/waiting/windows.rs`: `Watch` and `wait`. `Watch::new(BorrowedSocket,
-  Interest)` and, on every platform, `Watch::stream(&SocketStream, Interest)`
-  watch sockets with `WSAPoll`; `Watch::event(BorrowedHandle)` watches a
-  manual-reset event with `WaitForMultipleObjects` (#321); one wait watches
-  sockets or events, never both. `Watch::idle()` keeps a slot that is never
-  ready, as on Unix. A Windows wait can return up to a clock tick early with
-  nothing ready, so `wait` waits again until the timeout has passed. One
+- `src/waiting.windows.rs`: `Watch` and `wait`. A socket (a `&SocketStream`
+  or a `BorrowedSocket`) is watched with `WSAPoll`; a waitable
+  `BorrowedHandle`, such as a manual-reset event, with
+  `WaitForMultipleObjects` (#321), ready while signalled whatever the
+  interest; the notifier's event is watched through `Notifier::watch`. One
+  wait watches sockets or handles, never both. `Watch::idle()` keeps a slot
+  that is never ready, as on Unix. A Windows wait can return up to a clock
+  tick early with nothing ready, so `wait` waits again until the timeout has
+  passed, reading the time from a clock its unit tests move. One
   `WaitForMultipleObjects` takes at most 64 events, so a wait on more watches
   the first 64, and any event already signalled, beyond them too, ends it at
   once (#327, the monitor's instances).
@@ -1192,13 +1208,20 @@ and an interrupt, and a screen output writes all it is given.
 `a_prompt_reads_a_lost_terminal_as_gone`,
 `a_prompt_keeps_ignored_signals_and_puts_back_each_disposition`,
 `a_prompt_answers_with_a_recorded_signal_over_enter`,
-`a_hang_up_anywhere_in_a_prompt_answers_gone` (#139). `tests/terminal_windows.rs`
+`a_hang_up_anywhere_in_a_prompt_answers_gone` (#139). A panic on any thread
+hands a raw terminal back, so a test that panics on purpose holds the raw
+tests' lock, and the program runs no tests but its own
+(`a_panic_on_another_thread_hands_back_the_prompts_terminal`,
+`this_program_runs_only_this_files_tests`, #1818). `tests/terminal_windows.rs`
 adds `a_prompt_discards_type_ahead_takes_keys_singly_and_ends_restored_on_ctrl_break`,
 `a_hang_up_opening_a_prompt_answers_gone`
 (#139).
 
-`tests/waiting.rs` (#310): `issue310_one_wait_reports_each_ready_handle_until_the_timeout`,
+`tests/seam_waiting.rs` is the waiting contract suite on every platform (#310):
+`issue310_one_wait_reports_each_ready_handle_until_the_timeout`,
 `issue310_a_hung_up_peer_is_ready`, `issue310_idle_slots_wait_out_the_timeout`.
+The Windows wait's own unit tests, inline in `src/waiting.windows.rs`, move a
+clock of their own.
 
 `tests/notifier_unix.rs` (#312): `issue312_a_notifier_is_readable_from_a_raise_until_cleared`,
 `issue312_a_waker_never_blocks`, `issue312_a_send_to_a_closed_peer_fails_with_epipe`,

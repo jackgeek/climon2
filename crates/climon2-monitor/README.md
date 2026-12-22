@@ -1108,7 +1108,15 @@ Prefix+x and the catchable SIGINT, SIGTERM and SIGHUP take one path
    handover grace for its report, since a loaded host can schedule its
    thread late (owner decision on #455). A supervisor that has not
    reported by then is `client supervisor unfinished`, and nothing is
-   claimed of the sessions it waited for.
+   claimed of the sessions it waited for. The deadline runs on
+   `Inputs::shutdown_clock` (the terminal interface gives `Shutdown`,
+   which reads `shutdown_now`), and the supervisor's scheduling, its
+   admission intervals, backoffs and start deadlines, on
+   `Inputs::schedule_clock` (the system's), so a test moves both. Each
+   reading at which the deadline still holds is told to the clock
+   (`Clock::kept`, `shutdown deadline`), as is each at which a
+   resource-blocked session still waits out its interval
+   (`admission interval`).
 3. Meanwhile the host is still read: input, repeated prefix+x and further
    signals are discarded and never restart the deadline or change the
    status. The screen reads `Exiting: waiting for N sessions` (`1 session`
@@ -1271,11 +1279,12 @@ here as they implement them; `<…>` marks a value filled in at run time.
 
 ## Pairing with a relay (#501)
 
-`links::pair(home, relay, name, pin, greeting)` is the hub monitor's side
+`links::pair(home, relay, name, pin, greeting, clock)` is the hub monitor's side
 of pairing, which `c2 monitor pair` runs ([ADR 0011](../../docs/adr/0011-monitor-library-and-client-embedding.md)
 puts the hub monitor's side of monitor links here, on `climon2-link`).
 `greeting` is what the pairer's Hello states
-([below](#the-monitor-instance-id-707)). Unix only, like the seams it uses.
+([below](#the-monitor-instance-id-707)), and `clock`'s date dates the
+record: the command gives the system's, a test one it sets. Unix only, like the seams it uses.
 In order:
 
 1. It reads `links/relays.json`; a damaged store fails before any dial.
@@ -1508,9 +1517,14 @@ silence threshold, both fixed by link revision 1, and redials by itself
   that a timer was evaluated before its bound, and counts the silence from
   H. The file's forms are `climon2-platform`'s
   `hook_clock.rs`. A contract test gives a clock it moves by hand.
-  A dial's opening waits on the same clock, for at most 10 seconds, so a
-  scenario moves it only while no dial is under way: moved a minute
-  during an opening, it ends that dial as lost, on the backoff.
+  A dial's TCP connect and its opening each wait on the same clock, for
+  at most 10 seconds (LOSS-07), so a scenario moves it only while no dial
+  is under way: moved a minute during a connect or an opening, it ends
+  that dial as lost, on the backoff; a connect given up so fails with
+  `not connected within 10 seconds`. On a clock that stands still the log
+  says `test hook: connect wait kept at N ms` once for each reading at
+  which a connect under way had not run out; the operating system's own
+  10-second connect timeout stays behind it.
 - **When to dial again** (`redial.rs`, pure). After link lost, relay
   stopping, relay restarting for an upgrade, superseded or any failed dial,
   the `monitor.limits.retry` backoff: the delay doubles from `initial_ms`
@@ -1690,7 +1704,9 @@ per home holds its links (the storage resolution of #407, items 13-15).
   is the one it could not have.
 - **One writer.** Every change to `relays.json`, from any thread of any
   process of the home, holds the lock on `links/relays.lock`
-  (`home_lock::wait`), so none loses another's change.
+  (`home_lock::wait`), so none loses another's change. A change that
+  finds the lock held logs `the pairing store is busy: waiting for its
+  lock` at DEBUG, then waits.
 - **No monitor holds the links** (`remote.rs`, `remote/watch.rs`; #709,
   spec #705, M6 to M8). Every monitor of a home holds every remembered
   relay's link itself, dialled with the home's pairing, and none knows of

@@ -15,6 +15,9 @@
 //!   the stream can take more or has bytes. Windows has no
 //!   `TCP_NOTSENT_LOWAT` and takes a whole write while its buffer has any
 //!   room, so there the short writes alone keep it short (#548).
+//! - [`firewall_may_block`] says whether the system's own firewall may
+//!   block a listener on an address, which only Windows' may, and never on
+//!   loopback.
 //!
 //! Every expired deadline is a `TimedOut` error, and a zero deadline is
 //! refused as `InvalidInput` by `dial` and `read`.
@@ -137,6 +140,15 @@ pub fn listen(address: SocketAddr) -> io::Result<LinkListener> {
     Ok(LinkListener(listener))
 }
 
+/// Whether a firewall that comes with the system may block a listener on
+/// `address` by default, so the relay's screen warns of it. climon2
+/// changes no firewall rule. On macOS and Linux none climon2 knows of
+/// does; on Windows, Windows Defender Firewall may, but never on loopback
+/// (ADR 0013, decision 8; WLNK-05).
+pub fn firewall_may_block(address: SocketAddr) -> bool {
+    os::firewall_may_block(address)
+}
+
 /// Connects to `address`, giving up with `TimedOut` when no answer comes
 /// within `deadline`.
 pub fn dial(address: SocketAddr, deadline: Duration) -> io::Result<LinkStream> {
@@ -238,7 +250,7 @@ impl LinkListener {
 }
 
 /// A listener can be handed to the relay that takes this one's place
-/// (`handover.rs`, #509; on Windows `handover/windows.rs`, #551): it stays
+/// (`handover.rs`, #509; on Windows `handover.windows.rs`, #551): it stays
 /// bound for as long as any process keeps it open. A handed socket is named
 /// in an error by its descriptor on Unix and by its handle on Windows.
 impl LinkListener {

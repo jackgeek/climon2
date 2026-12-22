@@ -1,16 +1,18 @@
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
+#[allow(dead_code)]
 mod support;
 
 use climon2_core::session::PROMPT;
 use climon2_fixtures::second_release;
 use climon2_test_term::{
     Terminal, bin_path, controlled_bash, copy_executable, daemon_clock, give_up,
+    hook_clock::StillClock,
 };
 use portable_pty::CommandBuilder;
 use serde_json::{Value, json};
 use std::{fs, path::Path};
-use support::{LIBRARY, Package, TIMEOUT, forker::Forker, quote, run_installer, type_until};
+use support::{LIBRARY, Package, forker::Forker, quote, run_installer, type_until};
 
 /// A private package installed while another thread forks ([`Forker`]):
 /// every executable it installed runs as soon as it exists.
@@ -378,17 +380,43 @@ fn kill(pid: u32) {
 }
 
 fn owned_bash(package: &Package, ignore_hangup: bool) -> Terminal {
+    owned_bash_timed(package, ignore_hangup, None)
+}
+
+/// [`owned_bash`], whose daemon's own deadlines run on `timers`, if given
+/// (`CLIMON2_DAEMON_TIMERS_CLOCK`).
+fn owned_bash_timed(
+    package: &Package,
+    ignore_hangup: bool,
+    timers: Option<&StillClock>,
+) -> Terminal {
     let script = format!(
         "{}printf '%s' \"$$\" > \"$HOME/command.pid\"; printf owned-command-ready; while :; do /bin/sleep 1; done",
         if ignore_hangup { "trap '' HUP; " } else { "" }
     );
-    let mut terminal = launch(
-        package,
-        "/bin/bash",
-        &["--noprofile", "--norc", "-c", &script],
-    );
+    let mut command = unhurried(package, package.command("c2"));
+    if let Some(timers) = timers {
+        command.env("CLIMON2_DAEMON_TIMERS_CLOCK", timers.file());
+    }
+    command.args(["exec", "/bin/bash", "--noprofile", "--norc", "-c", &script]);
+    let mut terminal = Terminal::spawn(command, 30, 120).unwrap();
     terminal.wait_for_text("owned-command-ready").unwrap();
     terminal
+}
+
+/// Sets the daemon's timers clock `timers` to `millis` and waits until the
+/// daemon's log says that it checked the deadline of `what` at that
+/// reading and kept it (`hook_clock::kept`).
+fn kept_at(package: &Package, timers: &StillClock, what: &str, millis: u64) {
+    timers.set(millis);
+    let line = format!("test hook: {what} kept at {millis} ms on a clock standing still");
+    give_up::wait_for(&line, || {
+        let logged = |path: &std::path::PathBuf| {
+            path.file_name().unwrap() == "daemon.log"
+                && fs::read_to_string(path).unwrap_or_default().contains(&line)
+        };
+        package.logs().iter().any(logged).then_some(())
+    });
 }
 
 /// #19/#21.7/#38: killing the real installed client cannot request session
@@ -399,13 +427,37 @@ fn owned_bash(package: &Package, ignore_hangup: bool) -> Terminal {
 #[test]
 fn killed_installed_client_uses_daemon_leave_policy_and_leaves_nothing() {
     let package = Package::new();
-    let mut terminal = owned_bash(&package, true);
-    let started = std::time::Instant::now();
+    let archive = std::env::var_os("CLIMON2_E2E_ARCHIVE").is_some();
+    let timers =
+        (!archive).then(|| StillClock::stopped(package.isolation.home().join("timers-clock")));
+    let mut terminal = owned_bash_timed(&package, true, timers.as_ref());
+    // The release-timing suite holds the cleanup to at least the five
+    // seconds' grace between these marks (#1820).
+    climon2_test_term::release_timing::mark("packaged client to be killed");
+    let command: i32 = fs::read_to_string(package.isolation.home().join("command.pid"))
+        .unwrap()
+        .parse()
+        .unwrap();
     kill(package.client_pid().try_into().unwrap());
     assert_eq!(terminal.wait_exit().unwrap(), 137);
     drop(terminal);
+    // In a test build the grace runs on the daemon's timers clock, standing
+    // still from its start: a millisecond short of five seconds the command
+    // that ignores hangup still runs, and at five seconds the group is
+    // killed. A release archive has no hook: there the scenario only waits
+    // for the cleanup, and the five seconds' real-time bound belongs to the
+    // release-timing suite (#1820).
+    if let Some(timers) = &timers {
+        kept_at(&package, timers, "hang-up grace", 4_999);
+        let alive = nix::sys::signal::kill(nix::unistd::Pid::from_raw(command), None);
+        assert!(
+            alive.is_ok(),
+            "the command was killed before the grace ended"
+        );
+        timers.set(5_000);
+    }
     package.assert_clean();
-    assert!(started.elapsed() >= std::time::Duration::from_secs(5));
+    climon2_test_term::release_timing::mark("packaged cleaned up");
     assert!(package.list().is_empty());
 }
 
@@ -451,6 +503,18 @@ fn killed_installed_daemon_reports_logs_and_list_reclaims_stale_session() {
     package.assert_clean();
 }
 
+/// Waits until a log of `package`'s says that a CLI's wait for its daemon
+/// to be ready was kept at `at` milliseconds of its startup clock.
+fn startup_kept(package: &Package, at: u64) {
+    let line = format!("test hook: daemon readiness kept at {at} ms on a clock standing still");
+    give_up::wait_for(&line, || {
+        let said = |path: &std::path::PathBuf| {
+            fs::read_to_string(path).unwrap_or_default().contains(&line)
+        };
+        package.logs().iter().any(said).then_some(())
+    });
+}
+
 /// #19/#21.7/#25/#38: only hook-enabled debug siblings inject named pre-command
 /// panic and never-ready startup faults. Both cross the actual launcher/CLI
 /// readiness boundary, preserve production deadlines, report logs and clean up.
@@ -467,16 +531,28 @@ fn debug_hook_startup_panic_and_never_ready_report_and_clean_up() {
         command.args(["exec", "climon2-fixture", "report"]);
         command.arg(&report);
         command.env("CLIMON2_DAEMON_FAULT", fault);
+        let startup = package.isolation.home().join("startup-clock");
+        let clock = (fault == "never-ready").then(|| StillClock::stopped(startup.clone()));
         if fault == "never-ready" {
-            // The product's own five seconds, which other tests lengthen.
-            command.env_remove(give_up::daemon_startup().0);
+            // The product's own five seconds, on a clock that stands still until
+            // the scenario moves it: the CLI keeps its readiness deadline on its
+            // own clock (#1796).
+            command.env("CLIMON2_CLI_CLOCK", &startup);
         }
-        let started = std::time::Instant::now();
         let mut terminal = Terminal::spawn(command, 40, 240).unwrap();
-        assert_eq!(terminal.wait_exit().unwrap(), 125);
-        if fault == "never-ready" {
-            assert!(started.elapsed() >= std::time::Duration::from_secs(5));
+        if let Some(clock) = &clock {
+            // A millisecond short of the five seconds the CLI still waits
+            // for the daemon to be ready; at the five seconds it gives up.
+            startup_kept(&package, 0);
+            clock.set(4_999);
+            startup_kept(&package, 4_999);
+            assert!(
+                !terminal.screen().contains("climon2: error:"),
+                "gave up early"
+            );
+            clock.set(5_000);
         }
+        assert_eq!(terminal.wait_exit().unwrap(), 125);
         assert_eq!(terminal.screen().matches("climon2: error:").count(), 1);
         assert!(terminal.screen().contains("(logs: "));
         drop(terminal);
@@ -580,14 +656,14 @@ fn installed_session_survives_raw_socket_abuse_and_pending_hello() {
     type_until(&mut terminal, "echo $((40+2))-raw\n", "42-raw");
     let metadata = package.metadata();
     let mut pending = UnixStream::connect(metadata.socket_path.to_string()).unwrap();
-    pending.set_read_timeout(Some(TIMEOUT)).unwrap();
+    give_up::limit_reads(&pending);
     for bytes in [
         vec![0, 0, 0, 0],
         vec![0, 16, 0, 1],
         vec![0, 0, 0, 2, 1, b'!'],
     ] {
         let mut attacker = UnixStream::connect(metadata.socket_path.to_string()).unwrap();
-        attacker.set_read_timeout(Some(TIMEOUT)).unwrap();
+        give_up::limit_reads(&attacker);
         attacker.write_all(&bytes).unwrap();
         let mut response = Vec::new();
         attacker.read_to_end(&mut response).unwrap();

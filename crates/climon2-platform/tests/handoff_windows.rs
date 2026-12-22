@@ -11,8 +11,6 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
     sync::atomic::{AtomicU32, Ordering},
-    thread,
-    time::{Duration, Instant},
 };
 use windows_sys::Win32::Foundation::CloseHandle;
 use windows_sys::Win32::System::Console::{
@@ -75,10 +73,10 @@ unsafe extern "system" fn count(event: u32) -> i32 {
     1
 }
 
-/// Raises Ctrl+C and Ctrl+Break on its console, then outlives the waiter's
-/// three-second close wait, so a waiter that took either for a close would
-/// exit 129 first, and one that did not handle them would end at once.
-/// Exits 42 when both reached it.
+/// Raises Ctrl+C and Ctrl+Break on its console, and exits 42 once both
+/// reached it: a waiter that did not handle them would end at once, with
+/// the console's status. That the waiter waits out neither, as it would a
+/// close, is `handoff.windows.rs`'s own unit test, on a clock it moves.
 fn ctrl(folder: &Path) -> u32 {
     let both = (1 << CTRL_C_EVENT) | (1 << CTRL_BREAK_EVENT);
     // SAFETY: a handler routine that lives as long as the process, and
@@ -88,10 +86,12 @@ fn ctrl(folder: &Path) -> u32 {
         GenerateConsoleCtrlEvent(CTRL_C_EVENT, 0);
         GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, 0);
     }
-    thread::sleep(Duration::from_millis(3500));
-    let seen = SEEN.load(Ordering::SeqCst);
+    let seen = give_up::wait_for("Ctrl+C and Ctrl+Break", || {
+        let seen = SEEN.load(Ordering::SeqCst);
+        (seen == both).then_some(seen)
+    });
     fs::write(folder.join("seen"), seen.to_string()).unwrap();
-    if seen == both { 42 } else { 43 }
+    42
 }
 
 /// Leaves its console, so no console event reaches it, and runs until it is
@@ -105,13 +105,17 @@ fn linger(folder: &Path) -> u32 {
 
 unsafe extern "system" fn end_soon(event: u32) -> i32 {
     if event == CTRL_CLOSE_EVENT {
-        thread::sleep(Duration::from_millis(500));
+        let go = PathBuf::from(env::var_os(FOLDER).expect("a folder")).join("go");
+        give_up::wait_for("the test to let the child end", || {
+            go.exists().then_some(())
+        });
         std::process::exit(5);
     }
     1
 }
 
-/// Ends with status 5 half a second after its console closes.
+/// Ends with status 5 once its console has closed and the test, which
+/// closed it, says `go`: the waiter is still waiting for it then.
 fn brief(folder: &Path) -> u32 {
     // SAFETY: a handler routine that lives as long as the process.
     unsafe { SetConsoleCtrlHandler(Some(end_soon), 1) };
@@ -202,16 +206,16 @@ fn on_close_the_waiter_exits_with_the_childs_status() {
     let (mut terminal, folder) = hosted("waiter brief");
     ready(folder.path());
     terminal.close();
+    fs::write(folder.path().join("go"), "").unwrap();
     assert_eq!(terminal.wait_exit().unwrap(), 5);
 }
 
+/// The three seconds it waits first are `handoff.windows.rs`'s own unit
+/// test, on a clock it moves.
 #[test]
 fn on_close_the_waiter_gives_up_after_three_seconds() {
     let (mut terminal, folder) = hosted("waiter linger");
     let _child = Ended(ready(folder.path()).parse().unwrap());
-    let closed = Instant::now();
     terminal.close();
     assert_eq!(terminal.wait_exit().unwrap(), 129);
-    let waited = closed.elapsed();
-    assert!(waited >= Duration::from_secs(3), "{waited:?}");
 }

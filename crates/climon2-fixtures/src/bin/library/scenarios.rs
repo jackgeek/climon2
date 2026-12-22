@@ -11,10 +11,10 @@ use climon2_core::native;
 use serde_json::{Map, Value, json};
 use std::{
     collections::BTreeMap,
+    ops::ControlFlow,
     ptr,
     sync::mpsc::{Receiver, Sender, channel},
     thread::{self, JoinHandle},
-    time::Instant,
 };
 
 type Job = Box<dyn FnOnce() + Send>;
@@ -148,8 +148,7 @@ pub fn attempts<T>(mut call: impl FnMut() -> (Value, T)) -> (Value, T) {
 /// waiting on the descriptor while nothing is ready.
 pub fn drain_to_terminal(api: Api, handles: Handles, descriptor: i32) -> Value {
     let mut drains = Vec::new();
-    let deadline = probe::deadline();
-    while Instant::now() < deadline {
+    climon2_fixtures::step_until_done(descriptor, || {
         let (call, drain) = api.drain(handles);
         let ended = drain.kind == native::TERMINAL;
         drains.push(json!({ "call": call, "drained": drain.observed }));
@@ -158,10 +157,11 @@ pub fn drain_to_terminal(api: Api, handles: Handles, descriptor: i32) -> Value {
             drains.push(json!({ "release_delivery": released }));
         }
         if ended {
-            break;
+            ControlFlow::Break(())
+        } else {
+            ControlFlow::Continue(true)
         }
-        probe::wait_readable(descriptor, deadline);
-    }
+    });
     Value::Array(drains)
 }
 
@@ -215,7 +215,7 @@ pub fn lifecycle(setup: &Setup) -> Value {
     report.insert("shutdown_again".into(), api.shutdown(handles));
     report.insert(
         "readable_after_shutdown".into(),
-        json!(probe::wait_readable(descriptor, probe::deadline())),
+        json!(probe::wait_readable(descriptor)),
     );
     report.insert("drains".into(), drain_to_terminal(api, handles, descriptor));
     let (call, terminal) = api.drain(handles);

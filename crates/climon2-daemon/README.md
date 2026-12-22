@@ -4,17 +4,20 @@ Real session daemon library with a thin executable on macOS, Linux and
 Windows; no client implementation or descriptor passing. The daemon owns the
 VT engine, bounded scrollback, terminal restoration and live presentation.
 
-On Windows (#317) the PTY is `src/pty/windows.rs`, a registered native file
-over `climon2-platform`'s `pty` seam: the command runs in a pseudoconsole of
-the bundled ConPTY, `conpty.dll` loaded from the daemon's own folder beside
-`OpenConsole.exe` (either missing fails startup with 125), inside a session
-job. `TERM`, `COLORTERM`, `CLIMON2_SESSION_ID` and `CLIMON2_SESSION_TERMINAL`
-(`climon2-platform`'s `enclosing::terminal`, #681) are set in the daemon's
-environment first; on Unix the daemon adds only the last, to the command's. The command is resolved through the session's `PATH`
-and `PATHEXT` by `climon2-platform`'s `command` seam (#322): one not found is
-127, as on Unix, and one that cannot start, a refused batch argument or an
-unusable working directory, such as one over 260 characters, is 126; there
-is no exec helper or startup socket. The command's end comes from its leader's handle,
+The daemon's `src/pty.rs` is one neutral file on every platform (#1659): the
+PTY mechanism is `climon2-platform`'s `pty` seam (`pty::Hosted`), and the
+daemon keeps its policy there: the fault hooks, the pacing of job looks, the
+hang-up grace, the command's result as the wire carries it, and how a start
+failure (`pty::StartFailure`, a status and a fixed message) ends the session.
+The command inherits the daemon's environment, the session's that `exec`
+built, and the seam adds only `CLIMON2_SESSION_TERMINAL` (`climon2-platform`'s
+`enclosing::terminal`, #681). On Windows (#317) the command runs in a
+pseudoconsole of the bundled ConPTY, `conpty.dll` loaded from the daemon's
+own folder beside `OpenConsole.exe` (either missing fails startup with 125),
+inside a session job. The command is resolved through the session's `PATH`
+and `PATHEXT` (#322): one not found is 127, as on Unix, and one that cannot
+start, a refused batch argument or an unusable working directory, such as
+one over 260 characters, is 126; there is no exec helper or startup socket. The command's end comes from its leader's handle,
 its status is kept in full and logged as `command exited status=0x...`, and
 `--readiness-fd` is the inherited pipe's handle value. `tests/windows.rs`
 checks the binary's own answers; `climon2-cli`'s `tests/exec_windows.rs`
@@ -87,7 +90,9 @@ The panic hook intentionally omits panic payloads, which may contain secrets.
 ### Exact environment and launch confirmation
 
 portable-pty 0.9.0 unconditionally supplies `SHELL`, even after `env_clear`.
-The daemon spawns its own private `--exec-command` entry point on the PTY,
+The daemon spawns its own private `--exec-command` entry point on the PTY
+(the entry points and their arguments belong to `climon2-platform`'s
+`pty::helper`),
 passing the original OS strings, explicit cwd, and an exact copied environment.
 That entry point removes `SHELL` **only when originally absent** and directly
 execs the command. Empty and non-UTF8 inherited values remain unchanged.
@@ -772,15 +777,19 @@ stop it, so nothing is left to discard.
 With `test-hooks` only, `CLIMON2_DAEMON_FAULT=panic|never-ready` injects named
 pre-command startup faults. Their test checks capped panic capture, real
 five-second startup timeout and absence of spawned command/files.
-`CLIMON2_DAEMON_STARTUP_MS=N` in the daemon's environment gives it N
-milliseconds to become ready, in place of the launcher's five seconds, and its
-command N to start, in place of its own four (#1226).
-`CLIMON2_DAEMON_ATTACH_MS=N` there makes an ordinary session wait N
-milliseconds for its first client, in place of five seconds (#1247); it is a
-variable of its own, so a test of one limit keeps the other long. The harness's
-`give_up::session_limits` sets both to the give-up limit for every session the
-tests start but those that test the deadlines, so a slow start fails no
-test of something else.
+`CLIMON2_DAEMON_STARTUP_CLOCK=<file>` in the daemon's environment names the
+hook clock (`climon2_platform::hook_clock`) that its launcher's five seconds
+for it to become ready and its command's four to start run on (#1226).
+`CLIMON2_DAEMON_ATTACH_CLOCK=<file>` there names the one an ordinary session's
+five-second wait for its first client runs on (#1247); without it that wait
+runs on the session's own clock (`CLIMON2_DAEMON_CLOCK`). It is a variable of
+its own, so a test of one limit keeps the other standing still
+(`src/limits.rs`). While one stands still, the log says at each reading that
+its limit was checked and kept: "test hook: command start-up kept at 3999 ms
+on a clock standing still", or "first attach". The harness's
+`give_up::session_limits` names a clock standing still for both, for every
+session the tests start but those that test the limits, so a slow start
+fails no test of something else.
 `CLIMON2_DAEMON_FAULT=pty-write` makes every PTY write fail, an authoritative
 session failure: the controller receives the hung-up command's Command
 final, its release bytes, then Control revoked (`session_ending`).

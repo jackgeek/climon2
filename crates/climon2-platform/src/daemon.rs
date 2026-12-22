@@ -17,71 +17,25 @@ use std::{
 
 const MAX_MESSAGE: usize = 4096;
 
-/// Test hook: a variable in a starting daemon's environment that gives the
-/// milliseconds it has to become ready, in place of [`STARTUP_TIMEOUT`], and
-/// that it gives its command to start, so that a slow machine cannot fail a
-/// test of something else (#1226).
+/// Test hook: a variable in a starting daemon's environment that names the
+/// file of the hook clock its start-up limits run on (`hook_clock`): the
+/// starter's wait for readiness ([`spawn`]) and the daemon's wait for its
+/// command to start. A test stands it still so that a slow machine cannot
+/// fail a test of something else (#1226), and moves it to see a limit pass.
 #[cfg(feature = "test-hooks")]
-pub const STARTUP_MS: &str = "CLIMON2_DAEMON_STARTUP_MS";
+pub const STARTUP_CLOCK: &str = "CLIMON2_DAEMON_STARTUP_CLOCK";
 
-/// Test hook: a variable in a session daemon's environment that gives the
-/// milliseconds a session waits for its first client, in place of the
-/// daemon's five seconds (#1247). Apart from [`STARTUP_MS`], so that a test
-/// of one limit keeps the other long.
+/// Test hook: a variable in a session daemon's environment that names the
+/// file of the hook clock its wait for a first client runs on, five seconds
+/// (#1247); without it, the wait runs on the session's own clock. Apart
+/// from [`STARTUP_CLOCK`], so that a test of one limit keeps the other
+/// standing still.
 #[cfg(feature = "test-hooks")]
-pub const ATTACH_MS: &str = "CLIMON2_DAEMON_ATTACH_MS";
+pub const ATTACH_CLOCK: &str = "CLIMON2_DAEMON_ATTACH_CLOCK";
 
-/// Test hook: a variable in the environment of `c2 kill` that gives the
-/// milliseconds it waits for its client, in place of the CLI's thirty
-/// seconds (#1260).
 #[cfg(feature = "test-hooks")]
-pub const CLI_KILL_MS: &str = "CLIMON2_CLI_KILL_MS";
-
-/// Test hook: a variable in the environment of `c2 kill` that gives the
-/// milliseconds its client waits for the Kill's answer, in place of the
-/// client's ten seconds (#1260). Apart from [`CLI_KILL_MS`], so that a test
-/// of one limit keeps the other long.
-#[cfg(feature = "test-hooks")]
-pub const CLIENT_KILL_MS: &str = "CLIMON2_CLIENT_KILL_MS";
-
-/// How long the daemon `_command` starts has to become ready.
-fn startup_timeout(_command: &Command) -> Duration {
-    #[cfg(feature = "test-hooks")]
-    if let Some((_, value)) = _command.get_envs().find(|(name, _)| *name == STARTUP_MS) {
-        return hooked_timeout(value).unwrap_or(STARTUP_TIMEOUT);
-    }
-    STARTUP_TIMEOUT
-}
-
-/// The time that `value`, what a variable such as [`STARTUP_MS`] holds,
-/// gives when it is a number.
-#[cfg(feature = "test-hooks")]
-pub fn hooked_timeout(value: Option<&std::ffi::OsStr>) -> Option<Duration> {
-    let milliseconds = value?.to_str()?.parse().ok()?;
-    Some(Duration::from_millis(milliseconds))
-}
-
-/// How long `c2 kill` waits for its client: `limit`, unless a test hook
-/// replaces it (`CLI_KILL_MS`).
-pub fn cli_kill(limit: Duration) -> Duration {
-    #[cfg(feature = "test-hooks")]
-    let limit = hooked_limit(CLI_KILL_MS, limit);
-    limit
-}
-
-/// How long the client of `c2 kill` waits for the Kill's answer: `limit`,
-/// unless a test hook replaces it (`CLIENT_KILL_MS`).
-pub fn client_kill(limit: Duration) -> Duration {
-    #[cfg(feature = "test-hooks")]
-    let limit = hooked_limit(CLIENT_KILL_MS, limit);
-    limit
-}
-
-/// The time `variable` gives in this process's environment, or `limit`.
-#[cfg(feature = "test-hooks")]
-fn hooked_limit(variable: &str, limit: Duration) -> Duration {
-    hooked_timeout(std::env::var_os(variable).as_deref()).unwrap_or(limit)
-}
+#[path = "daemon.hook.rs"]
+mod hook;
 
 #[derive(Debug, Eq, PartialEq)]
 pub enum Readiness {
@@ -193,7 +147,19 @@ pub fn spawn(
     command: Command,
     configure: impl FnOnce(&mut Command, u32),
 ) -> io::Result<PendingDaemon> {
-    spawn_on(command, configure, Box::new(Monotonic))
+    let pace = startup_pace(&command);
+    spawn_on(command, configure, pace)
+}
+
+/// The pace of the startup of the daemon `_command` names: the system's
+/// monotonic clock, or in a test build the hook clock its environment's
+/// [`STARTUP_CLOCK`] names.
+fn startup_pace(_command: &Command) -> Box<dyn Pace> {
+    #[cfg(feature = "test-hooks")]
+    if let Some(pace) = hook::pace(_command) {
+        return pace;
+    }
+    Box::new(Monotonic)
 }
 
 /// Test hook: [`spawn`], with its deadline read on `pace`, which also waits
@@ -214,8 +180,8 @@ fn spawn_on(
     mut pace: Box<dyn Pace>,
 ) -> io::Result<PendingDaemon> {
     let mut deadline = Duration::ZERO;
-    let daemon = os::spawn(command, configure, |command| {
-        deadline = pace.now() + startup_timeout(command);
+    let daemon = os::spawn(command, configure, |_| {
+        deadline = pace.now() + STARTUP_TIMEOUT;
     })?;
     Ok(PendingDaemon {
         daemon,
@@ -558,37 +524,5 @@ mod tests {
             decoded(b"F\0\0").unwrap_err().kind(),
             io::ErrorKind::UnexpectedEof
         );
-    }
-
-    /// #1260: a limit of this process gives way to a number in its own
-    /// environment alone. Cargo sets both of these for a test.
-    #[cfg(feature = "test-hooks")]
-    #[test]
-    fn only_a_number_in_the_environment_replaces_a_limit() {
-        let limit = Duration::from_secs(10);
-        let major: u64 = env!("CARGO_PKG_VERSION_MAJOR").parse().unwrap();
-        assert_eq!(
-            hooked_limit("CARGO_PKG_VERSION_MAJOR", limit),
-            Duration::from_millis(major)
-        );
-        assert_eq!(hooked_limit("CARGO_PKG_NAME", limit), limit);
-        assert_eq!(hooked_limit("CLIMON2_NO_SUCH_VARIABLE", limit), limit);
-    }
-
-    /// #1226: only a number in the daemon's own environment replaces the
-    /// five seconds.
-    #[cfg(feature = "test-hooks")]
-    #[test]
-    fn only_a_number_replaces_the_startup_timeout() {
-        let mut command = Command::new("climon2-daemon");
-        assert_eq!(startup_timeout(&command), STARTUP_TIMEOUT);
-        command.env("ANOTHER", "1");
-        assert_eq!(startup_timeout(&command), STARTUP_TIMEOUT);
-        command.env(STARTUP_MS, "soon");
-        assert_eq!(startup_timeout(&command), STARTUP_TIMEOUT);
-        command.env(STARTUP_MS, "300000");
-        assert_eq!(startup_timeout(&command), Duration::from_secs(300));
-        command.env_remove(STARTUP_MS);
-        assert_eq!(startup_timeout(&command), STARTUP_TIMEOUT);
     }
 }

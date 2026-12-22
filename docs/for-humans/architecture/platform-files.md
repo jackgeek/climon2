@@ -77,6 +77,15 @@ struct wrapping a private platform type. Never write `pub use` from a
 platform module, by glob or by name. The one public platform module is the
 exception module `process::unix`, which only Unix platform files may reach.
 
+A `#[path]` never climbs with `..` to a source file: the file it includes
+sits beside the including file or below it. The coverage report names a file
+reached with `..` by that unresolved path, such as
+`src/handover/../handover.handles.windows.rs`, and the CRAP check and the
+mutator match it to no source file, so the gates see the file as untested.
+Move the file next to its includer instead, as `handover/handles.windows.rs`.
+A test-only module may still borrow a helper from a `tests` folder with `..`,
+since the gates measure only `src`.
+
 ## Where the tests go
 
 - A platform file's unit tests are inline, in `#[cfg(test)] mod tests`.
@@ -86,9 +95,9 @@ exception module `process::unix`, which only Unix platform files may reach.
   `<source>.<os>.tests.rs` beside its file. The neutral file includes it as
   `#[cfg(all(test, <condition>))]`, `#[path = "<source>.<os>.tests.rs"]`,
   `mod <os>_tests;`. Its helpers stay in the neutral `tests` module, marked
-  `pub(super)`. The mutation gate and the inline-test convention do not
-  read a `.tests.rs` file as test code yet, so until they do, such a test
-  stays inline and the baseline counts it.
+  `pub(super)`. The mutation gate, the CRAP check and the inline-test
+  convention read a `.tests.rs` file as test code, so none of them scores
+  or mutates it.
 - Under `crates/climon2-platform/tests/`, a file for one platform is
   `<seam>_<os>.rs`, with one file-level `#![cfg(<condition>)]` spelled as
   in the table. A contract suite that every platform runs is
@@ -110,13 +119,5 @@ and builds nothing, so it runs on Linux, in `cargo xtask test`, and gives the
 verdict for every platform's files. Each fault names its file and line and
 says where the code goes.
 
-Code written before the rules breaks them, so
-`xtask/tests/platform_files_baseline.txt` allows each file its count of
-faults. A count may only go down, and a file it does not name may have none.
-When a change removes faults, lower the count, or write the file afresh:
-
-```sh
-CLIMON2_PLATFORM_FILES_BASELINE=write cargo test -p xtask --test platform_files
-```
-
-Never raise a count: move the code instead. The file goes when it is empty.
+Any fault fails the check: move the code to where the fault says. No file
+is allowed a count of faults.

@@ -8,13 +8,8 @@
 mod support;
 
 use climon2_test_term::Terminal;
-use std::{
-    fs,
-    process::Stdio,
-    thread,
-    time::{Duration, Instant},
-};
-use support::{Package, TIMEOUT, scripted_to};
+use std::{fs, process::Stdio};
+use support::{Package, scripted_to};
 
 const ROWS: u16 = 30;
 const COLS: u16 = 120;
@@ -102,15 +97,14 @@ fn listed_then_closed(terminal: &mut Terminal) {
 fn finished(package: &Package) {
     fs::write(package.isolation.home().join("finish"), b"").unwrap();
     let sessions = package.isolation.climon2_home().join("sessions");
-    let deadline = Instant::now() + TIMEOUT;
-    while fs::read_dir(&sessions).is_ok_and(|entries| {
-        entries
-            .flatten()
-            .any(|entry| entry.path().extension().is_some_and(|ext| ext == "pty"))
-    }) {
-        assert!(Instant::now() < deadline, "the session never ended");
-        thread::sleep(Duration::from_millis(50));
-    }
+    climon2_test_term::give_up::wait_for("the session to end", || {
+        let running = fs::read_dir(&sessions).is_ok_and(|entries| {
+            entries
+                .flatten()
+                .any(|entry| entry.path().extension().is_some_and(|ext| ext == "pty"))
+        });
+        (!running).then_some(())
+    });
     package.assert_clean();
 }
 

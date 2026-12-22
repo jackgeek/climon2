@@ -32,7 +32,6 @@ use windows_sys::Win32::{
 
 climon2_test_term::outside_relay!();
 
-const TIMEOUT: Duration = Duration::from_secs(300);
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// A command that writes its PID to `pid` in its working directory, then
@@ -166,10 +165,11 @@ impl Held {
         })
     }
 
-    fn ended_within(&self, timeout: Duration) -> bool {
-        let milliseconds = u32::try_from(timeout.as_millis()).unwrap();
-        // The handle is open with SYNCHRONIZE.
-        unsafe { WaitForSingleObject(self.0.as_raw_handle(), milliseconds) == WAIT_OBJECT_0 }
+    /// Whether the process ends, waited for as give-up code waits.
+    fn ends(&self) -> bool {
+        // The handle is open with SYNCHRONIZE; looked at without waiting.
+        let ended = || unsafe { WaitForSingleObject(self.0.as_raw_handle(), 0) == WAIT_OBJECT_0 };
+        climon2_test_term::give_up::poll_for(|| ended().then_some(())).is_some()
     }
 
     /// When the process ended; it must have.
@@ -204,7 +204,7 @@ fn an_ordinary_session_nobody_attaches_to_within_five_seconds_ends() {
     let hold = install.work().join("release-client");
     let mut command = CommandBuilder::new(install.version().join("climon2-cli.exe"));
     climon2_test_term::outside_any_session(&mut command);
-    // The product's own five seconds, which the other tests lengthen.
+    // The product's own five seconds, on the system's clock, where the other tests stand still.
     command.env_remove(climon2_test_term::give_up::first_attach().0);
     command.args(["exec", "--"]);
     command.args(WRITES_ITS_PID);
@@ -232,7 +232,7 @@ fn an_ordinary_session_nobody_attaches_to_within_five_seconds_ends() {
     assert_eq!(session.daemon_origin, Some(here));
     let command = Held::written(&install.work().join("pid"));
 
-    assert!(command.ended_within(TIMEOUT), "the command still runs");
+    assert!(command.ends(), "the command still runs");
     let reached = climon2_test_term::give_up::poll_for(|| {
         (install.sessions().is_empty() && !process::is_same_daemon(&session).unwrap()).then_some(())
     });

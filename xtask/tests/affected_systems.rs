@@ -103,9 +103,7 @@ fn a_platform_file_affects_only_its_own_systems() {
 #[test]
 fn a_file_still_in_the_registry_is_a_platform_file_of_its_system() {
     assert_affects(&[
-        ("crates/climon2-platform/src/handover/windows.rs", "windows"),
-        ("crates/climon2-client/src/library/linux.rs", ""),
-        ("crates/climon2-daemon/src/pty/windows.rs", "windows"),
+        ("crates/climon2-install/src/windows.rs", "windows"),
         // The launcher's and the installer's listed files are platform files.
         ("crates/climon2-launcher/src/handoff/windows.rs", "windows"),
         ("crates/climon2-install/src/platform/macos.rs", "macos"),
@@ -155,15 +153,14 @@ fn a_systems_smoke_test_scenarios_and_their_support_affect_that_system() {
         ("crates/climon2-test-term/tests/windows_host.rs", "windows"),
         ("crates/climon2-e2e/tests/smoke_macos.rs", "macos"),
         ("crates/climon2-e2e/tests/scenarios_macos.rs", "macos"),
-        // Until the switch, the Windows test job still runs the CLI's
-        // Windows suites, and the relay and link peers they drive.
-        ("crates/climon2-cli/tests/pair_windows.rs", "windows"),
-        (
-            "crates/climon2-cli/tests/shared_home_windows/main.rs",
-            "windows",
-        ),
-        ("crates/climon2-relay/tests/relay.rs", "windows"),
+        ("crates/climon2-e2e/tests/support/mod.rs", "macos"),
+        // The link peers whose stand-in the relay scenarios pair with.
         ("crates/climon2-link-peers/src/stand_in.rs", "windows"),
+        // Since the switch (#1663) the CLI's other Windows suites and the
+        // relay's tests run only in main's full Windows test job.
+        ("crates/climon2-cli/tests/pair_windows.rs", ""),
+        ("crates/climon2-cli/tests/shared_home_windows/main.rs", ""),
+        ("crates/climon2-relay/tests/relay.rs", ""),
         ("crates/climon2-cli/tests/list.rs", ""),
         ("crates/climon2-e2e/tests/packaged.rs", ""),
         ("crates/climon2-test-term/src/terminal.rs", ""),
@@ -222,7 +219,7 @@ fn the_own_machines_mutate_only_their_own_platform_files() {
         // A .unix.rs file is mutated by the Linux gate only.
         ("crates/climon2-platform/src/host_name.unix.rs", ""),
         ("crates/climon2-platform/src/host_name.linux.rs", ""),
-        ("crates/climon2-platform/src/handover/windows.rs", "windows"),
+        ("crates/climon2-install/src/windows.rs", "windows"),
         ("crates/climon2-launcher/src/handoff/windows.rs", "windows"),
         ("crates/climon2-install/src/platform/macos.rs", "macos"),
         ("crates/climon2-platform/src/host_name.rs", ""),

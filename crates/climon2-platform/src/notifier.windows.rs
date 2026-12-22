@@ -44,7 +44,7 @@ impl Notifier {
 
     /// The slot of a wait that is ready while the event is signalled.
     pub fn watch(&self) -> Watch<'_> {
-        Watch::event(self.0.as_handle())
+        Watch::new(self.0.as_handle(), Interest::Read)
     }
 
     /// Signals the event, or clears it.
@@ -68,7 +68,10 @@ impl Notifier {
 /// slot is used.
 pub unsafe fn watch_raised<'a>(descriptor: i32) -> Watch<'a> {
     // SAFETY: guaranteed by the caller: an open event handle.
-    Watch::event(unsafe { BorrowedHandle::borrow_raw(descriptor as isize as RawHandle) })
+    Watch::new(
+        unsafe { BorrowedHandle::borrow_raw(descriptor as isize as RawHandle) },
+        Interest::Read,
+    )
 }
 
 /// Waits until the notification descriptor `descriptor` is signalled or

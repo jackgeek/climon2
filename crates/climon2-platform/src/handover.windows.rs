@@ -1,26 +1,21 @@
-//! The hand-over seam on Windows (ADR 0003, ADR 0013 decision 5; spec #488,
-//! #551): what a relay restarting for an upgrade gives the relay of the new
-//! version, which it starts in the same console: its bound listener and its
-//! home's lock. Windows cannot replace a running process, so the old relay
-//! starts the new one and waits for it as every Windows hand-off does
-//! (`handoff/windows.rs`). The port never closes, so a hub monitor that
-//! dials during the restart waits in the listener's queue for the new
-//! relay, and no second relay can start in the home in between.
+//! The hand-over on Windows (ADR 0013 decision 5; spec #488, #551, #1763):
+//! Windows cannot replace a running process, so the old relay starts the
+//! new one in the same console and waits for it as every Windows hand-off
+//! does (`handoff.windows.rs`).
 //!
-//! Only the new relay gets them (#1763). No process inherits them: in the
-//! old relay, in the launcher and the CLI between the two, and in the new
-//! relay, no handle to either can ever be inherited, so no other program
-//! any of them starts holds the lock or a listener. The new relay takes
-//! them from the old one itself:
+//! Only the new relay gets the listeners and the lock. No process inherits
+//! them: in the old relay, in the launcher and the CLI between the two, and
+//! in the new relay, no handle to either can ever be inherited, so no other
+//! program any of them starts holds the lock or a listener. The new relay
+//! takes them from the old one itself:
 //!
-//! - [`Handover::replace`] names this process and its handles in the new
-//!   relay's environment as [`VARIABLE`], starts it through a handle list
-//!   that names only the console's standard handles, and waits for it.
-//! - [`Handover::take`], in the new relay, copies each handle from the
-//!   process the value names, once that has proved to be the relay that
-//!   wrote it. Once each copy has proved to be what it is named as, it
-//!   closes the old relay's handles, so the old relay holds nothing while
-//!   it waits.
+//! - [`restart`] names this process and its handles in the new relay's
+//!   environment as [`VARIABLE`], starts it through a handle list that
+//!   names only the console's standard handles, and waits for it.
+//! - [`take`], in the new relay, copies each handle from the process the
+//!   value names, once that has proved to be the relay that wrote it. Once
+//!   each copy has proved to be what it is named as, it closes the old
+//!   relay's handles, so the old relay holds nothing while it waits.
 //!
 //! The limits. A handle is copied with `DuplicateHandle`, which Winsock
 //! follows only for a socket of a provider whose sockets are kernel
@@ -31,16 +26,14 @@
 //! start. And the new relay trusts its environment for the value, as it
 //! does for everything else it reads there.
 
-// Beside this file, not above it: a `#[path]` that climbs with `..` puts
-// the unresolved path in the coverage report, where the gates find no test
-// reaching the file.
-#[path = "handles.windows.rs"]
+#[path = "handover.handles.windows.rs"]
 mod handles;
 
+use super::{Handover, VARIABLE};
 use crate::{
     home_lock::Held,
     link_socket::LinkListener,
-    pty::{Attributes, check, command_line, started, wide},
+    windows::{Attributes, check, command_line, started, wide},
 };
 use std::{
     ffi::{OsStr, OsString},
@@ -64,82 +57,64 @@ use windows_sys::Win32::{
     },
 };
 
-/// The environment variable that names the hand-over: the process ID of
-/// the relay that hands over, a colon, its start time in microseconds since
-/// the Unix epoch, a colon, then its handles: each listener's, then the
-/// lock's, a comma between each two. Every number is in decimal.
-pub const VARIABLE: &str = "CLIMON2_RELAY_HANDOVER";
-
-/// A relay's listeners and its home's lock, on their way to the relay that
-/// takes its place.
-#[derive(Debug)]
-pub struct Handover {
-    listeners: Vec<LinkListener>,
-    lock: Held,
+/// Gives the listeners and the lock up to the program `command` runs, and
+/// to no other: `command`'s environment names this process and its handles
+/// as [`VARIABLE`], for that program to take. No handle is made
+/// inheritable, so no program this process starts gets one. This process no
+/// longer owns any of them: each stays open until the program takes it or
+/// this process ends.
+pub(super) fn pass(handover: Handover, command: &mut Command) -> io::Result<()> {
+    let relay = std::process::id();
+    let started = crate::process::start_time(relay)?
+        .ok_or_else(|| io::Error::other("this process has no start time"))?;
+    let handed = handles::given(handover.listeners, handover.lock);
+    command.env(VARIABLE, value(relay, started, &handed));
+    Ok(())
 }
 
-impl Handover {
-    pub fn new(listeners: Vec<LinkListener>, lock: Held) -> Self {
-        Self { listeners, lock }
+/// Starts `command`'s program in this console, with this process's
+/// environment and the variables set on `command`, having passed it the
+/// listeners and the lock ([`pass`]); then waits for it as a hand-off waits
+/// for its child and exits with its status. Returns only the reason it
+/// could not start the program; nothing falls back.
+pub(super) fn restart(handover: Handover, mut command: Command) -> io::Error {
+    if let Err(error) = crate::handoff::wait_through_console_events() {
+        return error;
     }
+    let child = pass(handover, &mut command).and_then(|()| create(&command));
+    match child {
+        Ok(process) => crate::process::exit(waited(&process)),
+        Err(error) => error,
+    }
+}
 
-    pub fn into_parts(self) -> (Vec<LinkListener>, Held) {
-        (self.listeners, self.lock)
-    }
+/// The hand-over `value` names, taken from the relay it names: listening
+/// TCP sockets, then a handle open on the lock file at `lock` while its lock
+/// is held. That relay's own handles are closed, and no program this
+/// process starts later gets one. A value that names anything else, or a
+/// relay that no longer runs, is an error, and leaves every handle it named
+/// open and untouched.
+pub(super) fn take(value: &OsStr, lock: &Path) -> io::Result<Handover> {
+    let named = named(value)?;
+    let (sockets, file) = handles::taken(&named, lock)?;
+    kept(sockets, file)
+}
 
-    /// Gives the listeners and the lock up to the program `command` runs,
-    /// and to no other: `command`'s environment names this process and its
-    /// handles as [`VARIABLE`], for that program to take. No handle is made
-    /// inheritable, so no program this process starts gets one. This
-    /// process no longer owns any of them: each stays open until the
-    /// program takes it or this process ends.
-    pub fn pass(self, command: &mut Command) -> io::Result<()> {
-        let relay = std::process::id();
-        let started = crate::process::start_time(relay)?
-            .ok_or_else(|| io::Error::other("this process has no start time"))?;
-        let handed = handles::given(self.listeners, self.lock);
-        command.env(VARIABLE, value(relay, started, &handed));
-        Ok(())
-    }
+/// Whether `name` is [`VARIABLE`]'s: in any case, as Windows names
+/// variables.
+pub(super) fn names_variable(name: &OsStr) -> bool {
+    name.eq_ignore_ascii_case(VARIABLE)
+}
 
-    /// Starts `command`'s program in this console, with this process's
-    /// environment and the variables set on `command`, having passed it the
-    /// listeners and the lock ([`Self::pass`]); then waits for it as a
-    /// hand-off waits for its child and exits with its status. Returns only
-    /// the reason it could not start the program; nothing falls back.
-    pub fn replace(self, mut command: Command) -> io::Error {
-        if let Err(error) = crate::handoff::wait_through_console_events() {
-            return error;
-        }
-        let child = self.pass(&mut command).and_then(|()| create(&command));
-        match child {
-            Ok(process) => crate::process::exit(waited(&process)),
-            Err(error) => error,
-        }
-    }
-
-    /// The hand-over `value`, [`VARIABLE`]'s value, names, taken from the
-    /// relay it names: listening TCP sockets, then a handle open on the
-    /// lock file at `lock` while its lock is held. That relay's own handles
-    /// are closed, and no program this process starts later gets one. A
-    /// value that names anything else, or a relay that no longer runs, is
-    /// an error, and leaves every handle it named open and untouched.
-    pub fn take(value: &OsStr, lock: &Path) -> io::Result<Self> {
-        let named = named(value)?;
-        let (sockets, file) = handles::taken(&named, lock)?;
-        Self::kept(sockets, file)
-    }
-
-    /// The hand-over of `sockets` and `file`, once all have proved to be
-    /// what they are named as.
-    fn kept(sockets: Vec<TcpListener>, file: File) -> io::Result<Self> {
-        let lock = Held::from_handed(file);
-        let listeners = sockets
-            .into_iter()
-            .map(LinkListener::from_handed)
-            .collect::<io::Result<_>>()?;
-        Ok(Self { listeners, lock })
-    }
+/// The hand-over of `sockets` and `file`, once all have proved to be what
+/// they are named as.
+fn kept(sockets: Vec<TcpListener>, file: File) -> io::Result<Handover> {
+    let lock = Held::from_handed(file);
+    let listeners = sockets
+        .into_iter()
+        .map(LinkListener::from_handed)
+        .collect::<io::Result<_>>()?;
+    Ok(Handover { listeners, lock })
 }
 
 /// What [`VARIABLE`] names: the relay that hands over, and its handles.
@@ -186,8 +161,7 @@ fn named(value: &OsStr) -> io::Result<Named> {
 /// lock's last.
 fn parsed(value: &OsStr) -> Option<Named> {
     let [relay, started, handles] = fields(value)?;
-    let (listeners, lock) =
-        crate::handover_value::listeners_and_lock(OsStr::new(handles), handle_number)?;
+    let (listeners, lock) = super::value::listeners_and_lock(OsStr::new(handles), handle_number)?;
     Some(Named {
         relay: relay.parse().ok()?,
         started: started.parse().ok()?,

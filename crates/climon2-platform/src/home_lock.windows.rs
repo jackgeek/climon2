@@ -18,7 +18,6 @@ use std::{
         io::AsRawHandle,
     },
     path::{Path, PathBuf},
-    thread,
     time::Duration,
 };
 use windows_sys::Win32::{
@@ -92,7 +91,7 @@ pub(super) fn wait(path: &Path) -> io::Result<File> {
         if let Lock::Held(file) = lock(path)? {
             return Ok(file);
         }
-        thread::sleep(PAUSE);
+        crate::clock::rest(PAUSE);
     }
 }
 

@@ -31,7 +31,7 @@ mod reconnects;
 mod marked;
 
 use climon2_fixtures::second_release::VERSION as SECOND;
-use climon2_test_term::{Terminal, hook_clock::StillClock};
+use climon2_test_term::{Terminal, give_up, hook_clock::StillClock};
 use nix::unistd::Pid;
 use serde_json::{Value, json};
 use std::{
@@ -39,11 +39,9 @@ use std::{
     io::{ErrorKind, Read},
     net::{TcpListener, TcpStream},
     process::Command,
-    thread,
-    time::{Duration, Instant},
 };
 use support::{
-    Package, TIMEOUT,
+    Package,
     forker::Forker,
     library::{archive, install_second_release},
     pair::{
@@ -812,15 +810,8 @@ impl Silent {
     /// The next connection a hub monitor makes, once its first bytes
     /// have come: a dial under way.
     fn dialled(&self) -> TcpStream {
-        let deadline = Instant::now() + TIMEOUT;
-        let stream = loop {
-            match self.0.accept() {
-                Ok((stream, _)) => break stream,
-                Err(_) => assert!(Instant::now() < deadline, "no dial came"),
-            }
-            thread::sleep(Duration::from_millis(20));
-        };
-        stream.set_nonblocking(false).unwrap();
+        let accepted = || self.0.accept().ok().map(|(stream, _)| stream);
+        let stream = give_up::wait_for("a dial", accepted);
         assert!(sent(&stream) > 0, "the hub monitor sent nothing");
         stream
     }
@@ -834,20 +825,15 @@ impl Silent {
 /// How many bytes the hub monitor sends next on `stream`: none once it
 /// has left the connection.
 fn sent(mut stream: &TcpStream) -> usize {
-    let deadline = Instant::now() + TIMEOUT;
-    stream
-        .set_read_timeout(Some(Duration::from_millis(100)))
-        .unwrap();
+    stream.set_nonblocking(true).unwrap();
     let mut buffer = [0; 4096];
-    loop {
+    give_up::wait_for("the hub monitor to send or leave", || {
         match stream.read(&mut buffer) {
-            Ok(read) => return read,
-            Err(error) if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
-                assert!(Instant::now() < deadline, "the hub monitor went quiet");
-            }
-            Err(_) => return 0,
+            Ok(read) => Some(read),
+            Err(error) if error.kind() == ErrorKind::WouldBlock => None,
+            Err(_) => Some(0),
         }
-    }
+    })
 }
 
 /// Waits until the hub monitor has left `stream`.

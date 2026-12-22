@@ -2,8 +2,6 @@
 
 #[path = "../../climon2-test-term/src/fixture.rs"]
 mod fixture;
-#[path = "../../climon2-test-term/src/give_up.rs"]
-mod give_up;
 
 use climon2_platform::terminal;
 use std::{
@@ -13,6 +11,10 @@ use std::{
     sync::Mutex,
 };
 
+/// Held by each test that makes a terminal raw or changes the prompt
+/// signals, and by each test that panics on purpose: a panic on any thread
+/// hands a raw terminal back (the panic hook), which would leave a prompt
+/// test beside it waiting for bytes a cooked terminal never gives (#1818).
 static RAW_TEST: Mutex<()> = Mutex::new(());
 
 fn pty() -> (File, File) {
@@ -175,6 +177,46 @@ fn a_prompt_flushes_type_ahead_reads_bytes_singly_and_ends_on_signals() {
     });
 }
 
+/// #1818 (the cause): a panic on another thread hands the prompt's terminal
+/// back, cooked, so bytes typed without a line end are never readable and
+/// the prompt waits on. A test that panicked beside the prompt test did
+/// this; it hung until a signal ended its wait.
+#[test]
+fn a_panic_on_another_thread_hands_back_the_prompts_terminal() {
+    let _lock = RAW_TEST.lock().unwrap();
+    with_handlers(&[libc::SIG_DFL; 4], || {
+        let (_master, slave) = pty();
+        let original = flags(&slave);
+        let prompt =
+            terminal::Prompt::new(slave.try_clone().unwrap(), slave.try_clone().unwrap()).unwrap();
+        assert_ne!(flags(&slave), original);
+        let panicked = std::thread::spawn(|| panic!("a test beside the prompt")).join();
+        assert!(panicked.is_err());
+        assert_eq!(flags(&slave), original);
+        drop(prompt);
+    });
+}
+
+/// #1818: every test in this program is this file's own, so each one that
+/// panics on purpose can hold [`RAW_TEST`]. A shared helper included by
+/// `#[path]` brings its own tests along, which run beside these.
+#[test]
+fn this_program_runs_only_this_files_tests() {
+    let listed = Command::new(std::env::current_exe().unwrap())
+        .arg("--list")
+        .output()
+        .unwrap();
+    assert!(listed.status.success());
+    let listed = String::from_utf8(listed.stdout).unwrap();
+    let tests: Vec<&str> = listed
+        .lines()
+        .filter_map(|line| line.strip_suffix(": test"))
+        .collect();
+    assert!(tests.contains(&"this_program_runs_only_this_files_tests"));
+    let others: Vec<&&str> = tests.iter().filter(|name| name.contains("::")).collect();
+    assert!(others.is_empty(), "{others:?}");
+}
+
 /// #139: a signal the prompt recorded wins over a typed Enter: its answer
 /// is the ending, given once the terminal is restored.
 #[test]
@@ -283,8 +325,11 @@ fn terminal_fixture(mode: &str) -> Command {
     command
 }
 
+/// Waits for the fixture to exit. Not through the shared give-up helper:
+/// included here, its own tests would run in this program, and two of them
+/// panic on purpose (#1818). A hung fixture is the test runner's to end.
 fn wait_fixture(mut child: Child) {
-    let status = give_up::wait_for("the terminal fixture to exit", || child.try_wait().unwrap());
+    let status = child.wait().unwrap();
     assert!(status.success(), "terminal fixture status: {status}");
 }
 

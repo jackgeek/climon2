@@ -12,19 +12,16 @@
 mod support;
 
 use climon2_link_peers::proxy::{Direction, Proxy};
-use climon2_test_term::{HostModel, Terminal};
+use climon2_test_term::{HostModel, Terminal, hook_clock::StillClock, release_timing};
 use std::{
     collections::BTreeMap,
-    fs,
+    env, fs,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    thread,
-    time::{Duration, Instant},
 };
 use support::{
-    TIMEOUT,
     hub::{Hub, escape, hub_size, lists},
     pair::{RELAYED, RelayHome, host_name, logged, outside},
     remote::*,
@@ -36,7 +33,12 @@ const MODEL: HostModel = HostModel::WindowsTerminal;
 
 /// A relay, and a hub paired with it that knows it as `yak`.
 fn linked() -> Option<(Hub, RelayHome)> {
-    let mut relay = RelayHome::start(MODEL)?;
+    linked_on(&[])
+}
+
+/// As [`linked`], the relay started with the variables `env`.
+fn linked_on(env: &[(&str, &str)]) -> Option<(Hub, RelayHome)> {
+    let mut relay = RelayHome::start_hooked(MODEL, env)?;
     let hub = Hub::new(serde_json::json!({}))?;
     let pin = relay.mint();
     hub.pair(&relay.listen().to_string(), &pin);
@@ -144,14 +146,10 @@ fn str_02_a_reconnect_means_new_instances_and_new_streams() {
         );
 
         relay.restart(|| {});
-        let deadline = Instant::now() + TIMEOUT;
-        let logs = loop {
-            let logs = library_logs(&relay, &id);
-            if logs.len() == 2 || Instant::now() > deadline {
-                break logs;
-            }
-            thread::sleep(Duration::from_millis(50));
-        };
+        climon2_test_term::give_up::poll_for(|| {
+            (library_logs(&relay, &id).len() >= 2).then_some(())
+        });
+        let logs = library_logs(&relay, &id);
         assert!(
             matches!(&logs[..], [first, second]
                     if first.ends_with("-1.log") && second.ends_with("-2.log")),
@@ -226,10 +224,25 @@ fn str_04_a_library_that_fails_to_load_is_a_failed_start() {
 /// viewed-elsewhere screen, naming no remote controller. With the on-path
 /// proxy silently carrying nothing, the link not yet declared lost, a
 /// local client still takes it at once.
+///
+/// "At once" is two claims. The relay logs no end or loss of its link
+/// before the take. And in a test build, whose relay and hub monitor read
+/// link clocks that stand still from before they start, the take comes
+/// before either link clock reaches 10 seconds: both stand at
+/// [`SHORT_OF_TEN`] through it, once each end's log says it kept the
+/// silent link at that very reading. A release archive has no hook, so
+/// there the release-timing suite holds the take to under 10 seconds in
+/// real time (`xtask/src/release_timing/bounds.rs`), between the marks
+/// this sets (#1820).
 #[test]
 fn str_06_a_local_client_always_takes_a_remote_session_back() {
     outside(|| {
-        let Some((hub, relay)) = linked() else {
+        let folder = tempfile::tempdir().unwrap();
+        let archive = env::var_os("CLIMON2_E2E_ARCHIVE").is_some();
+        let still = |name: &str| (!archive).then(|| StillClock::stopped(folder.path().join(name)));
+        let (relay_clock, hub_clock) = (still("relay-clock"), still("hub-clock"));
+        let Some((hub, relay)) = linked_on(&hook("CLIMON2_RELAY_CLOCK", relay_clock.as_ref()))
+        else {
             return;
         };
         let alpha = watched(&relay, "Alpha");
@@ -254,7 +267,8 @@ fn str_06_a_local_client_always_takes_a_remote_session_back() {
             "--address",
             &proxy.address().to_string(),
         ]);
-        let mut monitor = hub.monitor(MODEL);
+        let hub_hook = hook("CLIMON2_MONITOR_LINK_CLOCK", hub_clock.as_ref());
+        let mut monitor = hub.monitor_with(MODEL, &hub_hook);
         lists(
             &mut monitor,
             &[&["Running", "yak", "Alpha"], &["yak", RELAYED]],
@@ -283,11 +297,27 @@ fn str_06_a_local_client_always_takes_a_remote_session_back() {
         shows(&mut monitor, &hub_size());
         shows(&mut local, VIEWED_ELSEWHERE);
 
+        let ends = || {
+            let log = logged(&relay.home, "relay");
+            let ended = log.matches("relay link ended").count();
+            (ended + log.matches("relay link lost").count(), log)
+        };
+        let (before, _) = ends();
         silent.store(true, Ordering::Relaxed);
+        if let (Some(relay_clock), Some(hub_clock)) = (&relay_clock, &hub_clock) {
+            relay_clock.set(SHORT_OF_TEN);
+            hub_clock.set(SHORT_OF_TEN);
+            link_kept(|| logged(&relay.home, "relay"));
+            link_kept(|| hub.general_logs());
+        }
         attach.send(TAKE_CONTROL).unwrap();
-        let taken = Instant::now();
+        release_timing::mark("str-06 take sent");
         shows(&mut attach, "SIZE 24 80");
-        assert!(taken.elapsed() < Duration::from_secs(10), "taken at once");
+        release_timing::mark("str-06 taken");
+        // Taken at once: before the silent link was declared lost, which
+        // the relay logs as the end of its link.
+        let (after, log) = ends();
+        assert_eq!(after, before, "taken only once the link was lost: {log}");
         past_restoration(&relay, &mut attach, "Alpha", "LIVE-attach");
         // From here only the attachment types.
         forget_received(&relay, "Alpha");
@@ -477,4 +507,21 @@ fn whole_host() -> (u16, u16) {
         .map(|number| number.parse::<u16>().unwrap());
     let rows = numbers.next().unwrap() + 1;
     (rows, numbers.next().unwrap())
+}
+
+/// A millisecond short of 10 seconds on a link clock: STR-06's bound.
+const SHORT_OF_TEN: u64 = 9_999;
+
+/// The hook variable `name` naming `clock`'s file, if there is a clock.
+fn hook<'a>(name: &'a str, clock: Option<&'a StillClock>) -> Vec<(&'a str, &'a str)> {
+    let file = clock.map(|clock| clock.file().to_str().unwrap());
+    file.map(|file| (name, file)).into_iter().collect()
+}
+
+/// Waits until what `log` gives says a link was kept with its clock
+/// standing still at [`SHORT_OF_TEN`] (`hook_clock::link_kept`).
+fn link_kept(log: impl Fn() -> String) {
+    let line = format!("test hook: link kept at {SHORT_OF_TEN} ms, last heard at ");
+    let reached = climon2_test_term::give_up::poll_for(|| log().contains(&line).then_some(()));
+    assert!(reached.is_some(), "never logged {line:?}:\n{}", log());
 }

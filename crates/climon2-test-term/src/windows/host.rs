@@ -21,7 +21,7 @@ use windows_sys::Win32::{
     Foundation::{ERROR_BROKEN_PIPE, HANDLE, STILL_ACTIVE, WAIT_OBJECT_0, WAIT_TIMEOUT},
     System::{
         Console::SetConsoleCtrlHandler,
-        Pipes::CreatePipe,
+        Pipes::{CreatePipe, GetNamedPipeInfo, PeekNamedPipe},
         Threading::{
             CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DeleteProcThreadAttributeList,
             EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess, InitializeProcThreadAttributeList,
@@ -101,6 +101,9 @@ pub struct Terminal {
     console: Option<Console>,
     win32_input: Arc<Mutex<Win32InputMode>>,
     process: OwnedHandle,
+    /// A copy of the read end of the pseudoconsole's output pipe, through
+    /// which the host sees whether ConPTY's writes wait for room.
+    output: OwnedHandle,
     pid: u32,
     /// Ends every process still in it once the terminal is dropped.
     _job: Option<Arc<OwnedHandle>>,
@@ -158,7 +161,11 @@ impl Terminal {
             raw(&console_output),
             settings.model.flags(),
         )?;
-        // The pseudoconsole holds its own copies of its pipe ends.
+        // The pseudoconsole holds its own copies of its pipe ends. The
+        // host keeps no copy of the input's read end to ask how much is
+        // unread: that end is ConPTY's own file object, which serialises
+        // every call on it behind ConPTY's waiting read, so the question
+        // would wait until the host sent more.
         drop((console_input, console_output));
         let console = Console { conpty, handle };
         let (process, pid) = start(&command, handle, job.as_deref())?;
@@ -167,6 +174,7 @@ impl Terminal {
         let (screen, events) = new_screen(rows, cols, options);
         let win32_input = Arc::new(Mutex::new(Win32InputMode::default()));
         let tap_mode = win32_input.clone();
+        let peeked_output = output.try_clone()?;
         let reader = spawn_reader(
             Feed {
                 input: Box::new(File::from(output)),
@@ -186,6 +194,7 @@ impl Terminal {
             console: Some(console),
             win32_input,
             process,
+            output: peeked_output,
             pid,
             _job: job,
             exit: None,
@@ -213,6 +222,21 @@ impl Terminal {
                 .contains(alacritty_terminal::term::TermMode::APP_CURSOR);
             Ok(model.encode(key, modifiers, win32, cursor))
         })
+    }
+
+    /// Presses and releases `key` with `modifiers` held as win32-input-mode
+    /// key records, whatever the host model: ConPTY reads a record as the
+    /// one key it is whatever follows it in the same read, which a raw
+    /// Escape byte is not. For a key whose host encoding is not what a
+    /// scenario tests, such as the Escape that closes a modal. Fails unless
+    /// ConPTY has asked for win32-input-mode.
+    pub fn press_as_record(&mut self, key: Key, modifiers: Modifiers) -> io::Result<()> {
+        if !self.win32_input_mode() {
+            return Err(io::Error::other(
+                "ConPTY has not asked for win32-input-mode",
+            ));
+        }
+        self.send(keys::win32(key, modifiers))
     }
 
     /// Types `text` key by key, as [`Terminal::press`] sends each character.
@@ -254,6 +278,22 @@ impl Terminal {
                 }
             }
         }
+    }
+
+    /// Waits until ConPTY's writes to this host would wait, the output
+    /// pipe holding as many bytes as its buffer takes while
+    /// [`Terminal::stop_reading`] holds the host's reading, as the pipe
+    /// itself reports. It gives up only as [`crate::give_up`] does.
+    pub fn wait_for_output_blocked(&self) -> io::Result<()> {
+        let room = buffer_size(&self.output)?;
+        let waited = crate::give_up::poll_for(|| match unread(&self.output) {
+            Ok(unread) => (unread >= room).then_some(Ok(())),
+            Err(error) => Some(Err(error)),
+        });
+        waited.unwrap_or_else(|| {
+            let screen = self.screen.0.lock().expect("screen lock");
+            Err(screen.failure(io::Error::other("the terminal's output never filled")))
+        })
     }
 
     fn poll_exit(&mut self) -> io::Result<()> {
@@ -353,6 +393,50 @@ fn alive(process: &OwnedHandle) -> bool {
         WAIT_TIMEOUT => true,
         WAIT_OBJECT_0 => false,
         _ => false,
+    }
+}
+
+/// How many bytes wait in the pipe whose read end is `read`.
+fn unread(read: &OwnedHandle) -> io::Result<usize> {
+    let mut available = 0;
+    // The handle is the open read end of an anonymous pipe; the call reads
+    // no bytes and writes one u32.
+    let peeked = unsafe {
+        PeekNamedPipe(
+            raw(read),
+            ptr::null_mut(),
+            0,
+            ptr::null_mut(),
+            &mut available,
+            ptr::null_mut(),
+        )
+    };
+    match peeked {
+        0 => Err(io::Error::last_os_error()),
+        _ => Ok(available as usize),
+    }
+}
+
+/// How many bytes the pipe whose read end is `read` holds before a write
+/// to it waits: its larger quota, which for an anonymous pipe is the one
+/// its writer fills.
+fn buffer_size(read: &OwnedHandle) -> io::Result<usize> {
+    let (mut outbound, mut inbound) = (0, 0);
+    // The handle is the open read end of an anonymous pipe; the call
+    // writes two u32s and leaves the other outputs unasked.
+    let asked = unsafe {
+        GetNamedPipeInfo(
+            raw(read),
+            ptr::null_mut(),
+            &mut outbound,
+            &mut inbound,
+            ptr::null_mut(),
+        )
+    };
+    match (asked, outbound.max(inbound)) {
+        (0, _) => Err(io::Error::last_os_error()),
+        (_, 0) => Err(io::Error::other("the output pipe has no buffer size")),
+        (_, size) => Ok(size as usize),
     }
 }
 

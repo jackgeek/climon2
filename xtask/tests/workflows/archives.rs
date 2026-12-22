@@ -59,11 +59,11 @@ fn every_archive_job_waits_for_the_archive_scope_and_skips_with_it() {
     }
     assert_eq!(
         condition(&job(&check, "windows-archive")),
-        "needs.archive-scope.outputs.test == 'true' && needs.windows-scope.outputs.test == 'true'"
+        "needs.archive-scope.outputs.test == 'true' && (needs.platforms.outputs.windows == 'platform' || needs.platforms.outputs.windows == 'full')"
     );
     assert_eq!(
         condition(&job(&check, "macos-archive")),
-        "needs.archive-scope.outputs.test == 'true' && vars.CLIMON2_MACOS_TESTS == 'on'"
+        "needs.archive-scope.outputs.test == 'true' && needs.platforms.outputs.macos == 'full'"
     );
     // The artifacts are built on every run: Windows test smoke-tests the zip.
     for name in ["linux-dist", "macos-dist", "windows-dist", "windows-test"] {

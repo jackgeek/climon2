@@ -250,7 +250,7 @@ impl TerminalSession {
             if !self.kill_members()? {
                 return Ok(());
             }
-            std::thread::sleep(KILL_SETTLE);
+            crate::clock::rest(KILL_SETTLE);
         }
         Err(io::Error::other("session processes survived SIGKILL"))
     }
@@ -299,14 +299,16 @@ fn kill_process(member: NonZeroU32) -> io::Result<()> {
 }
 
 /// Caller closes every PTY-master handle here. Even if the leader exits, every
-/// process still in its terminal session gets the full grace period, then SIGKILL.
+/// process still in its terminal session gets the full grace period, which
+/// `grace` is asked to let pass, then SIGKILL.
 pub fn hangup(
     session: &mut TerminalSession,
     close_master: impl FnOnce(),
+    grace: impl FnOnce(Duration),
 ) -> io::Result<ExitStatus> {
     session.observe()?;
     close_master();
-    std::thread::sleep(HANGUP_GRACE);
+    grace(HANGUP_GRACE);
     end_hangup(session)
 }
 
@@ -422,6 +424,7 @@ mod tests {
                 Ok(())
             });
         }
+        super::before_fork();
         command.spawn().unwrap()
     }
 

@@ -9,12 +9,16 @@
 #[allow(dead_code)]
 mod support;
 
+use climon2_test_term::hook_clock::StillClock;
 use serde_json::{Value, json};
-use std::{path::Path, thread};
+use std::{
+    path::{Path, PathBuf},
+    thread,
+};
 use support::{
     Package,
     control::*,
-    library::{CHARGE, observe, scenario_command},
+    library::{CHARGE, archive, observe, scenario_command},
     passive::*,
 };
 
@@ -429,40 +433,120 @@ fn restoring_peer(steps: Vec<Value>) -> Value {
     peer
 }
 
-/// The restoration stall deadline of every case: many times the longest
-/// pause between the fake daemon's Displays (250 ms), so load cannot make
-/// a paced restoration stall.
+/// The restoration stall deadline of every case: many times the pause
+/// between the fake daemon's paced Displays.
 const STALL_MS: u64 = 5_000;
+/// The pause after each of the fake daemon's paced Displays.
+const PACE_MS: u64 = 250;
+/// The pause before each of a later Title changed: 4 s.
+const LATER_MS: u64 = 4_000;
+/// The marks the release-timing suite holds for [`PACE_MS`] and
+/// [`LATER_MS`] against a release archive, whose library has no hook clock
+/// (`xtask/src/release_timing/bounds.rs`).
+const PACED: &str = "lim-01 paced";
+const LATER: &str = "lim-01 later";
 
-/// `count` Displays of the restoration, each followed by 250 ms.
-fn paced(count: usize) -> Vec<Value> {
-    (0..count)
-        .flat_map(|_| [shown(PERIOD, 2, "41"), json!({ "pause_ms": 250 })])
-        .collect()
-}
-
-/// Two Title changed records, 4 s and 8 s after what went before: the
-/// second comes 3 s past `STALL_MS` after the restoration's last Display.
-fn titled_later() -> [Value; 4] {
-    let pause = json!({ "pause_ms": 4_000 });
-    [
-        pause.clone(),
-        title_changed(json!("a")),
-        pause,
-        title_changed(json!("b")),
-    ]
-}
-
-/// One restoration deadline case: the fake daemon's records after the
-/// beginning, `restoration_total_ms`, what the host drains in turn (each
-/// within the host's 10 s bound) and the tags of every record it drains,
-/// or none for Displays, however many, then the diagnostic.
+/// One restoration deadline case, built in turn: the fake daemon's records
+/// after the beginning, `restoration_total_ms`, and the host's steps, which
+/// drain each record before the daemon goes on. The library's clock stands
+/// still, and each of the daemon's pauses moves it on only once the host
+/// has drained what came before, so every record is queued at the time
+/// the case gives it, however slowly the machine runs. A release
+/// archive's library keeps the system's clock, and there the
+/// release-timing suite holds each pause in real time; in any other
+/// archive run a pause lets no time pass, but the daemon still waits for
+/// the host's drain, so the case checks behaviour with no real-time bound.
 struct Restoration {
     name: &'static str,
-    records: Vec<Value>,
     total_ms: u64,
-    drains: Vec<Value>,
-    expected: Option<Vec<u64>>,
+    records: Vec<Value>,
+    /// The host's steps after `run`: drains and the files that end the
+    /// daemon's pauses.
+    steps: Vec<Value>,
+    /// Where the files that end the daemon's pauses go.
+    root: PathBuf,
+    /// The library's time once the daemon's pauses so far have passed, in
+    /// milliseconds past its clock's origin.
+    at: u64,
+    /// The tags of every record the host drains, then the diagnostic.
+    expected: Vec<u64>,
+}
+
+impl Restoration {
+    fn new(name: &'static str, total_ms: u64, root: &Path) -> Self {
+        Self {
+            name,
+            total_ms,
+            records: Vec::new(),
+            steps: Vec::new(),
+            root: root.to_owned(),
+            at: 0,
+            expected: Vec::new(),
+        }
+    }
+
+    /// The daemon sends `record`, and the host drains until `until`.
+    fn sends(mut self, record: Value, until: Value) -> Self {
+        let label = format!("{}-{}", self.name, self.steps.len());
+        self.records.push(record);
+        self.steps
+            .push(json!({ "do": "drain", "until": until, "as": label }));
+        self
+    }
+
+    /// The daemon pauses `millis` once the host has drained what it sent;
+    /// against an archive, as long as the release-timing suite holds
+    /// `hold`, if any.
+    fn pauses(mut self, millis: u64, hold: Option<&str>) -> Self {
+        let after = self
+            .root
+            .join(format!("{}-{}", self.name, self.steps.len()));
+        let after = after.to_str().unwrap();
+        self.at += millis;
+        let pause = json!({ "until_ms": self.at, "after": after, "hold": hold });
+        self.records.push(json!({ "pause": pause }));
+        self.steps.push(json!({ "do": "touch", "path": after }));
+        self
+    }
+
+    /// `count` Displays, each followed by [`PACE_MS`].
+    fn paced(self, count: usize) -> Self {
+        (0..count).fold(self, |case, _| {
+            case.sends(shown(PERIOD, 2, "41"), until_tag(DISPLAY))
+                .pauses(PACE_MS, Some(PACED))
+        })
+    }
+
+    /// The restoration's complete.
+    fn completes(self) -> Self {
+        self.sends(complete(PERIOD, 2), until_tag(RESTORATION_COMPLETE))
+    }
+
+    /// Two Title changed records, [`LATER_MS`] and twice that after what
+    /// went before.
+    fn titled_later(self) -> Self {
+        ["a", "b"].into_iter().fold(self, |case, title| {
+            case.pauses(LATER_MS, Some(LATER))
+                .sends(title_changed(json!(title)), until_tag(TITLE))
+        })
+    }
+
+    /// The daemon sends nothing more, and the host drains until the
+    /// failure a deadline brings.
+    fn stops(mut self) -> Self {
+        let label = format!("{}-{}", self.name, self.steps.len());
+        self.records.push(json!("hold"));
+        let until = until_tag(RESTORATION_COMPLETE);
+        self.steps
+            .push(json!({ "do": "drain", "until": until, "as": label }));
+        self
+    }
+
+    /// The host drains `displays` Displays, then `after`.
+    fn expects(mut self, displays: usize, after: &[u64]) -> Self {
+        self.expected = restored_tags(displays, after);
+        self
+    }
 }
 
 /// The tags of an attach's records before its restoration's first
@@ -485,70 +569,47 @@ fn until_tag(tag: u64) -> Value {
 /// Display restarting the deadline, and it completes; one that stops after
 /// a Display fails the connection with library `timeout` at the stall
 /// deadline. With a 6 s total deadline, a restoration of two such
-/// Displays completes, and one of forty, going on past it, fails the same
-/// way at the total deadline though no gap stalls. Either failure calls
-/// for a passive retry, and the records before it stay delivered. Once a
-/// restoration completes, or is revoked, its deadlines no longer apply:
-/// the connection outlives the stall deadline by 3 s with no Display, and
-/// the attachment detaches cleanly.
+/// Displays completes, and one of 24, its last pause ending at the total
+/// deadline, fails the same way there though no gap stalls. Either failure
+/// calls for a passive retry, and the records before it stay delivered.
+/// Once a restoration completes, or is revoked, its deadlines no longer
+/// apply: the connection outlives the stall deadline by 3 s with no
+/// Display, and the attachment detaches cleanly. Each case's library
+/// stands its clock still, and the fake daemon moves it on (see
+/// [`Restoration`]); against a release archive, the release-timing suite
+/// holds the daemon's pauses in real time (#1798), and the hosted archive
+/// job checks the same outcomes with no pause lasting (see [`stall_ms`]).
 #[test]
 fn installed_library_bounds_a_restoration_by_its_stall_and_total_deadlines() {
     let package = Package::new();
-    let completed = |displays: usize, after: &[Value]| {
-        let mut records = paced(displays);
-        records.push(complete(PERIOD, 2));
-        records.extend(after.iter().cloned());
-        records
-    };
-    let mut stopped = paced(1);
-    stopped.push(json!("hold"));
-    let mut revoked_early = paced(1);
-    revoked_early.push(revoked(PERIOD, 2, "takeover"));
-    revoked_early.extend(titled_later());
-    let complete_tag = until_tag(RESTORATION_COMPLETE);
-    let titled = [until_tag(TITLE), until_tag(TITLE)];
-    let cases = [
-        Restoration {
-            name: "stall-within",
-            records: completed(28, &titled_later()),
-            total_ms: 60_000,
-            drains: [
-                vec![json!({ "tag": DISPLAY, "count": 14 }), complete_tag.clone()],
-                titled.to_vec(),
-            ]
-            .concat(),
-            expected: Some(restored_tags(28, &[RESTORATION_COMPLETE, TITLE, TITLE])),
-        },
-        Restoration {
-            name: "stall-past",
-            records: stopped,
-            total_ms: 60_000,
-            drains: vec![complete_tag.clone()],
-            expected: Some(restored_tags(1, &[DIAGNOSTIC])),
-        },
-        Restoration {
-            name: "total-within",
-            records: completed(2, &[]),
-            total_ms: 6_000,
-            drains: vec![complete_tag.clone()],
-            expected: Some(restored_tags(2, &[RESTORATION_COMPLETE])),
-        },
-        Restoration {
-            name: "total-past",
-            records: paced(40),
-            total_ms: 6_000,
-            drains: vec![complete_tag],
-            expected: None,
-        },
-        Restoration {
-            name: "revoked",
-            records: revoked_early,
-            total_ms: 60_000,
-            drains: [vec![until_tag(REVOKED)], titled.to_vec()].concat(),
-            expected: Some(restored_tags(1, &[REVOKED, TITLE, TITLE])),
-        },
-    ];
     let root = root(&package);
+    let display = || shown(PERIOD, 2, "41");
+    let cases = [
+        Restoration::new("stall-within", 60_000, &root)
+            .paced(28)
+            .completes()
+            .titled_later()
+            .expects(28, &[RESTORATION_COMPLETE, TITLE, TITLE]),
+        Restoration::new("stall-past", 60_000, &root)
+            .sends(display(), until_tag(DISPLAY))
+            .pauses(STALL_MS, None)
+            .stops()
+            .expects(1, &[DIAGNOSTIC]),
+        Restoration::new("total-within", 6_000, &root)
+            .paced(2)
+            .completes()
+            .expects(2, &[RESTORATION_COMPLETE]),
+        // The 24th Display's pause ends at the total deadline.
+        Restoration::new("total-past", 6_000, &root)
+            .paced(24)
+            .stops()
+            .expects(24, &[DIAGNOSTIC]),
+        Restoration::new("revoked", 60_000, &root)
+            .paced(1)
+            .sends(revoked(PERIOD, 2, "takeover"), until_tag(REVOKED))
+            .titled_later()
+            .expects(1, &[REVOKED, TITLE, TITLE]),
+    ];
     thread::scope(|scope| {
         let hosts: Vec<_> = (cases.iter())
             .map(|case| (case, scope.spawn(|| run_restoration(&package, &root, case))))
@@ -566,19 +627,14 @@ fn installed_library_bounds_a_restoration_by_its_stall_and_total_deadlines() {
 /// evidence.
 fn run_restoration(package: &Package, root: &Path, case: &Restoration) -> (Vec<Value>, Value) {
     let limits = json!({ "limits": {
-        "restoration_stall_ms": STALL_MS, "restoration_total_ms": case.total_ms } });
+        "restoration_stall_ms": stall_ms(case), "restoration_total_ms": case.total_ms } });
     let peer = restoring_peer(case.records.clone());
     let mut steps = vec![
         json!({ "do": "create", "peer": peer, "startup": limits }),
         json!({ "do": "submit", "request": interactive(1, 80, 24) }),
         json!({ "do": "run" }),
     ];
-    let labels: Vec<String> = (0..case.drains.len())
-        .map(|index| format!("{}-{index}", case.name))
-        .collect();
-    for (until, label) in case.drains.iter().zip(&labels) {
-        steps.push(json!({ "do": "drain", "until": until, "as": label }));
-    }
+    steps.extend(case.steps.iter().cloned());
     let past = case.name.ends_with("past");
     steps.push(json!({ "do": if past { "wait_run" } else { "shutdown" } }));
     let mut plan = Plan::new();
@@ -593,13 +649,35 @@ fn run_restoration(package: &Package, root: &Path, case: &Restoration) -> (Vec<V
             .collect(),
     );
     let input = json!({ "root": root.to_str().unwrap(), "steps": plan.steps });
-    let report = observe(scenario_command(package, "script", &input));
+    let mut host = scenario_command(package, "script", &input);
+    // The library's clock stands still until the fake daemon moves it; a
+    // release archive's library has none.
+    let clock = StillClock::stopped(root.join(format!("{}.clock", case.name)));
+    if !archive() {
+        host.env("CLIMON2_CLIENT_CLOCK", clock.file());
+    }
+    let report = observe(host);
     assert_all_released(&report["ledger"]);
-    let records = (labels.iter())
+    let labels = (case.steps.iter()).filter_map(|step| step["as"].as_str());
+    let records = labels
         .flat_map(|label| drained(&report, &plan.steps, label))
         .collect();
     let terminal = finished(step(&report, plan.finishes[0].1)).1.clone();
     (records, terminal)
+}
+
+/// The stall deadline of `case`: [`STALL_MS`], except for total-past
+/// against an archive outside the release-timing suite. There no pause
+/// lets real time pass, so its Displays all cross at once and its final
+/// hold reaches a 5 s stall before the 6 s total; a stall deadline as long
+/// as the total leaves the total deadline to end it, as a test build's
+/// clock and the suite's held pauses do with [`STALL_MS`].
+fn stall_ms(case: &Restoration) -> u64 {
+    let unpaced = archive() && !climon2_test_term::release_timing::active();
+    match case.name {
+        "total-past" if unpaced => case.total_ms,
+        _ => STALL_MS,
+    }
 }
 
 /// One restoration case's outcome: exactly its records; then, within its
@@ -608,9 +686,13 @@ fn run_restoration(package: &Package, root: &Path, case: &Restoration) -> (Vec<V
 /// passive retry.
 fn assert_restoration(case: &Restoration, records: &[Value], terminal: &Value) {
     let name = case.name;
+    // Against an archive the daemon's pauses are real, and how many
+    // Displays cross before the total deadline is the machine's.
     let displays = records.len().saturating_sub(5);
-    let expected =
-        (case.expected.clone()).unwrap_or_else(|| restored_tags(displays, &[DIAGNOSTIC]));
+    let expected = match archive() && name == "total-past" {
+        true => restored_tags(displays, &[DIAGNOSTIC]),
+        false => case.expected.clone(),
+    };
     assert_eq!(tags(records), expected, "{name}: {records:#?}");
     if !name.ends_with("past") {
         return assert_detached(terminal, 1);

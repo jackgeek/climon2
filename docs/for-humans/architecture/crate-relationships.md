@@ -243,7 +243,11 @@ and daemon tests consume the harness, which consumes their libraries and other
 runtime libraries. It consumes `core` directly for the frozen framing of its
 raw-socket hello peer.
 Linux support adds platform files inside `climon2-platform` (ADR 0003), not another
-workspace crate or runtime dependency edge. The test harness consumes those
+workspace crate or runtime dependency edge. The third-party `portable-pty`,
+which opens the Unix terminal pair a session's command runs on, is a Unix-only
+dependency of `climon2-platform` alone (#1659): the daemon reaches the
+terminal only through that crate's `pty` seam. Test crates use it too, to
+open terminals of their own. The test harness consumes those
 same Unix seams on Linux and macOS; Linux's ownership exec adapter is a
 test-only executable of the existing harness crate. On Windows the harness
 builds with `core`, the CLI and `platform`, which names the console a test's

@@ -291,7 +291,7 @@ impl Startup<'_> {
         if self.force {
             launch.arg("--home-owner").arg("forced");
         }
-        daemon::spawn(launch, |launch, fd| {
+        crate::deadlines::spawn(launch, |launch, fd| {
             launch
                 .arg("--readiness-fd")
                 .arg(fd.to_string())
@@ -370,7 +370,7 @@ impl Startup<'_> {
         tracing::debug!(session_id = %self.id, "handing off to version-matched client");
         #[cfg(feature = "test-hooks")]
         hold_handoff();
-        Err(crate::native::exec_client(client))
+        Err(crate::hand_off(client))
     }
 
     fn written_metadata(&self) -> io::Result<SessionMetadata> {
@@ -435,13 +435,12 @@ fn working_directory() -> io::Result<PathBuf> {
 /// `CLIMON2_CLI_HOLD` file exists before the client starts.
 #[cfg(feature = "test-hooks")]
 fn hold_handoff() {
-    use std::{thread, time::Duration};
     let Some(release) = std::env::var_os("CLIMON2_CLI_HOLD").map(PathBuf::from) else {
         return;
     };
     let _ = fs::write(release.with_extension("held"), b"");
     while !release.exists() {
-        thread::sleep(Duration::from_millis(10));
+        crate::pace::rest();
     }
 }
 

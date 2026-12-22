@@ -260,11 +260,17 @@ impl RelayHome {
     /// As [`RelayHome::start`], with `config` as the relay home's
     /// `config.toml`, written before anything runs there.
     pub fn start_configured(config: &str) -> Self {
+        Self::start_configured_with(config, &[])
+    }
+
+    /// As [`RelayHome::start_configured`], with `env` set for the relay,
+    /// such as a test hook it reads.
+    pub fn start_configured_with(config: &str, env: &[(&str, &str)]) -> Self {
         let package = Package::new();
         let home = package.isolation.climon2_home();
         fs::create_dir_all(&home).unwrap();
         fs::write(home.join("config.toml"), config).unwrap();
-        Self::started_in(package, &["relay", "--listen", "127.0.0.1:0"])
+        Self::launched(package, &["relay", "--listen", "127.0.0.1:0"], env)
     }
 
     /// As [`RelayHome::start`], in an installation of its own, which the
@@ -336,12 +342,15 @@ impl RelayHome {
 
     /// Starts the relay again on the address it listened on, with the
     /// environment it first started with.
-    fn relaunch(&mut self) {
+    fn relaunch(&mut self, pause: impl FnOnce(&mut Terminal)) {
         let listen = self.listen.to_string();
         let args = ["relay", "--listen", &listen];
         let relay = relay_command(&self.package, &args, &self.env);
         self.terminal = Terminal::spawn(relay, ROWS, COLS).unwrap();
-        assert_eq!(listening(&mut self.terminal), self.listen);
+        pause(&mut self.terminal);
+        if let Some(address) = listening_or_linked(&mut self.terminal) {
+            assert_eq!(address, self.listen);
+        }
     }
 
     /// The kept session the home started with.
@@ -355,7 +364,7 @@ impl RelayHome {
     pub fn restart(&mut self, between: impl FnOnce(&Package)) {
         self.quit();
         between(&self.package);
-        self.relaunch();
+        self.relaunch(|_| ());
     }
 
     /// Kills the relay outright, as a crash or a power loss ends it: it
@@ -373,7 +382,15 @@ impl RelayHome {
     /// Starts the relay again on the address it listened on, after it was
     /// killed.
     pub fn start_again(&mut self) {
-        self.relaunch();
+        self.start_again_after(|_| ());
+    }
+
+    /// As [`RelayHome::start_again`], with `pause` run on the new relay's
+    /// terminal before the test first looks at its screen: a test that
+    /// holds it there until a hub monitor has redialled stands for a
+    /// loaded machine that looks late (#1821).
+    pub fn start_again_after(&mut self, pause: impl FnOnce(&mut Terminal)) {
+        self.relaunch(pause);
     }
 
     /// The relay's process, by its ID.
@@ -559,9 +576,20 @@ impl RelayHome {
 pub struct StillLinks {
     /// The clock of the hub monitors' links.
     monitor: Option<StillClock>,
+    /// Where the scenario last set the monitors' clock.
+    monitor_at: std::cell::Cell<u64>,
     /// The relay's clock.
     relay: Option<StillClock>,
 }
+
+/// Further on the links' clock than any wait of the default backoff, whose
+/// cap is 8 seconds.
+const PAST_BACKOFF: u64 = 30_000;
+
+/// Further on the links' clock than the first delay of a backoff that
+/// starts at 1 second or less, with its jitter of up to 20 percent, and
+/// short of the 15 seconds of silence that lose a link.
+const PAST_FIRST_DELAY: u64 = 5_000;
 
 impl StillLinks {
     /// Both clocks, their files in `hub`'s home.
@@ -570,8 +598,54 @@ impl StillLinks {
             |name: &str| (!archive()).then(|| StillClock::stopped(hub.isolation.home().join(name)));
         Self {
             monitor: still("monitor-link-clock"),
+            monitor_at: std::cell::Cell::new(0),
             relay: still("relay-clock"),
         }
+    }
+
+    /// The hub monitors' links' clock, which a scenario moves; none
+    /// against a release archive.
+    pub fn monitor_clock(&self) -> Option<&StillClock> {
+        self.monitor.as_ref()
+    }
+
+    /// Holds that a hub monitor of `hub`, whose record of its relay waits
+    /// for a new pairing or a reconnect, does not dial it however long it
+    /// waits. In a test build the monitors' links' clock moves past any
+    /// backoff, and the scenario waits until the relay's link thread has
+    /// looked at the record at that reading and still waited (its `record
+    /// wait` line): a dial on a timer would have come by then. A release
+    /// archive has no hook, so there this holds nothing: the real-time quiet
+    /// window belongs to the release-timing suite (#1820).
+    pub fn record_waits(&self, hub: &Package) {
+        let Some(clock) = &self.monitor else {
+            return;
+        };
+        let at = self.monitor_at.get() + PAST_BACKOFF;
+        clock.set(at);
+        self.monitor_at.set(at);
+        let line = format!("test hook: record wait kept at {at} ms on a clock standing still");
+        says(hub, "monitor", &line, 1);
+    }
+
+    /// Lets a hub monitor of `hub` dial again a relay whose link it lost
+    /// on a backoff that starts at 1 second or less. In a test build the
+    /// backoff waits on the monitors' links' clock, so once the log shows
+    /// the wait at the clock's reading (moved sooner, the wait would start
+    /// from the new one), the clock moves past its first delay but stays
+    /// short of the 15 seconds of silence after which the monitor drops
+    /// its other links. A release archive has no hook, and its backoff runs
+    /// out in real time.
+    pub fn redial(&self, hub: &Package) {
+        let Some(clock) = &self.monitor else {
+            return;
+        };
+        let at = self.monitor_at.get();
+        let line = format!("test hook: redial wait kept at {at} ms on a clock standing still");
+        says(hub, "monitor", &line, 1);
+        let at = at + PAST_FIRST_DELAY;
+        clock.set(at);
+        self.monitor_at.set(at);
     }
 
     /// What names the links' clock to a hub monitor: nothing against a
@@ -633,6 +707,32 @@ fn listening(terminal: &mut Terminal) -> SocketAddr {
         })
         .unwrap();
     listen_address(&terminal.row(1))
+}
+
+/// Waits until a relay started again shows the address it listens on, and
+/// gives it, or shows a hub monitor linked, and gives none. Its hub
+/// monitors redial it by themselves, and one may link before the test
+/// first looks: the Listening screen is gone by then, and the relay may
+/// even link before it first draws (#1821). A hub monitor reaches only the
+/// address it paired with, the one the relay was started again on, itself
+/// or through a test's proxy to it, so a link shows that the relay listens
+/// there.
+fn listening_or_linked(terminal: &mut Terminal) -> Option<SocketAddr> {
+    let seen = std::cell::RefCell::new(None);
+    terminal
+        .wait_for_screen(|screen| {
+            let rows: Vec<_> = screen.lines().map(str::trim_end).collect();
+            let listening = rows.first() == Some(&" Listening") && rows.last() == Some(&KEYS);
+            let linked = rows
+                .first()
+                .is_some_and(|row| row.starts_with(" Linked with "));
+            if listening {
+                *seen.borrow_mut() = Some(listen_address(rows[1]));
+            }
+            listening || linked
+        })
+        .unwrap();
+    seen.into_inner()
 }
 
 /// The listen address a relay's detail row starts with.

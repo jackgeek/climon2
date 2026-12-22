@@ -15,12 +15,10 @@ use content::{Entry, Fixture};
 use std::{
     fs,
     sync::{Arc, Mutex},
-    thread,
-    time::Duration,
 };
 use support::{
     Package,
-    pair::{leave, pair_piped, rename},
+    pair::{StillLinks, leave, pair_piped, rename},
     replay::{self, Replay},
     stand_in::StandInRelay,
 };
@@ -70,13 +68,20 @@ fn replay_of(fixture: &Fixture) -> Replay {
 }
 
 /// The packaged hub monitor in a terminal of its own, without its key
-/// introduction or key hints, showing the one session it controls.
+/// introduction or key hints, showing the one session it controls. The
+/// stand-in's link clock stands still in a test build, so it sends no
+/// keepalive: the monitor's links stand still too, or once 15 seconds have
+/// passed on it, as they do on a loaded machine, it finds the stand-in's
+/// link silent and drops it.
 fn watching(hub: &Package) -> Terminal {
     let home = hub.isolation.climon2_home();
     fs::write(home.join("monitor-preferences.toml"), SUPPRESSED).unwrap();
     fs::write(home.join("config.toml"), "tui.show_key_hints = false\n").unwrap();
     let mut command = hub.command("c2");
     command.arg("monitor");
+    for (name, file) in StillLinks::new(hub).monitor() {
+        command.env(name, file);
+    }
     let mut terminal = Terminal::spawn(command, 30, 120).unwrap();
     terminal.check_on_drop(move |output| climon2_test_term::blanket::check_output(&home, output));
     terminal
@@ -148,10 +153,13 @@ impl Shown {
         });
     }
 
-    /// Gives the hub monitor time to act on what it was last sent, so that
-    /// what it would do with it shows.
-    fn settle(&self) {
-        thread::sleep(Duration::from_millis(500));
+    /// Waits until the hub monitor has sent its own terminal what
+    /// `signalled` finds among the host signals it wrote.
+    fn signalled(&self, signalled: impl Fn(&[HostSignal]) -> bool) {
+        let what = format!("{}: a host signal", self.name);
+        climon2_test_term::give_up::wait_for(&what, || {
+            signalled(&self.terminal.host_signals()).then_some(())
+        });
     }
 }
 
@@ -172,7 +180,9 @@ fn a_recorded_sessions_paths_and_titles_are_shown_as_inert_text() {
             shown.row(1, &["na\u{ef}ve \u{2713} caf\u{fffd}"]);
         }
         shown.row(2, &["second"]);
-        shown.settle();
+        // The rows' labels are the sessions' titles, so the monitor has read
+        // every title by now, and writes its own terminal in order: a title
+        // or a request it passed on would have arrived before these rows.
         let title = shown.terminal.title().unwrap_or_default();
         assert!(!title.contains("tle-"), "{}: titled {title:?}", shown.name);
         assert!(
@@ -195,8 +205,9 @@ fn a_recorded_full_screen_program_takes_clicks_pastes_and_redraws() {
             // and turned its mouse on; its menu bar comes after. It takes the
             // click and the paste, and shows the paste again once redrawn.
             shown.row(0, &["tui.txt", "Controlling"]);
+            // The menu bar comes after Edit turned its mouse on, so the
+            // monitor has read that by now and forwards the click.
             shown.row(1, &["File  Edit  View  Help"]);
-            shown.settle();
             shown.terminal.send("\x1b[<0;10;5M\x1b[<0;10;5m").unwrap();
             shown.terminal.paste("pasted").unwrap();
             shown.shows("pasted");
@@ -232,13 +243,12 @@ fn a_recorded_sessions_reports_raise_attention() {
         // The status bar cannot show the status beside this recording's
         // long label (#855, too narrow); the attention report below is
         // what Needs attention makes the hub monitor send.
-        shown.settle();
-        let signals = shown.terminal.host_signals();
-        let blocked = signals.iter().any(|signal| {
-            matches!(signal, HostSignal::Osc7501(report)
-                if report.windows(13).any(|window| window == b"state=blocked"))
+        shown.signalled(|signals| {
+            signals.iter().any(|signal| {
+                matches!(signal, HostSignal::Osc7501(report)
+                    if report.windows(13).any(|window| window == b"state=blocked"))
+            })
         });
-        assert!(blocked, "{}: {signals:?}", shown.name);
     });
 }
 
@@ -248,8 +258,10 @@ fn a_recorded_sessions_reports_raise_attention() {
 fn a_recorded_clipboard_copy_never_writes_the_hub_monitors_clipboard() {
     replayed("clipboard", |shown| {
         shown.shows("copying");
+        // The copy comes before `copied` in the session's output, which the
+        // monitor reads in order and draws on its own terminal in order: a
+        // clipboard write it passed on would have arrived before `copied`.
         shown.shows("copied");
-        shown.settle();
         let requests = support::others_requests(&shown.terminal);
         assert!(requests.is_empty(), "{}: {requests:?}", shown.name);
     });

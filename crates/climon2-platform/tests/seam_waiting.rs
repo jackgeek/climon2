@@ -1,0 +1,79 @@
+//! The waiting seam's contract (#310, #316), the same on every platform:
+//! one wait over a set of slots reports which are ready and never an idle
+//! one, and with nothing ready it ends once its timeout has passed.
+
+use climon2_platform::{
+    runtime::{self, SocketListener, SocketStream},
+    waiting::{self, Interest, Watch},
+};
+use std::{io::Write, path::Path, time::Duration};
+
+/// A wait that ends only because something is ready: no test waits it out.
+const READY: Duration = Duration::from_secs(300);
+
+/// A socket bound at `path`, a stream connected to it, and the stream
+/// accepted at the other end.
+fn connected(path: &Path) -> (SocketListener, SocketStream, SocketStream) {
+    let listener = runtime::bind(path).unwrap();
+    let client = SocketStream::connect(path).unwrap();
+    let (peer, _) = listener.accept().unwrap();
+    (listener, client, peer)
+}
+
+fn folder() -> tempfile::TempDir {
+    tempfile::tempdir_in(runtime::temp_root()).unwrap()
+}
+
+/// One wait covers a set of handles: it reports which are ready, never an
+/// idle slot, and with nothing ready it returns once its timeout passes.
+#[test]
+fn issue310_one_wait_reports_each_ready_handle_until_the_timeout() {
+    let folder = folder();
+    let (_quiet_listener, quiet, mut quiet_peer) = connected(&folder.path().join("q.sock"));
+    let (_loud_listener, loud, mut loud_peer) = connected(&folder.path().join("l.sock"));
+    let mut watches = [Watch::new(&quiet, Interest::Read), Watch::idle()];
+    let count = waiting::wait(&mut watches, Duration::ZERO).unwrap();
+    assert_eq!(count, 0);
+    assert!(!watches[0].ready() && !watches[1].ready());
+
+    loud_peer.write_all(b"x").unwrap();
+    let mut watches = [
+        Watch::new(&quiet, Interest::Read),
+        Watch::idle(),
+        Watch::new(&loud, Interest::Read),
+        Watch::new(&quiet, Interest::Write),
+    ];
+    // A wait that ran to its timeout would report none ready.
+    let count = waiting::wait(&mut watches, READY).unwrap();
+    assert_eq!(count, 2);
+    let ready: Vec<_> = watches.iter().map(Watch::ready).collect();
+    assert_eq!(ready, [false, false, true, true]);
+    assert!(watches[2].readable());
+    assert!(!watches[3].readable());
+
+    quiet_peer.write_all(b"y").unwrap();
+    let mut watches = [Watch::new(&quiet, Interest::ReadWrite)];
+    // No deadline to keep: the wait ends only when something is ready.
+    waiting::wait(&mut watches, Duration::MAX).unwrap();
+    assert!(watches[0].readable());
+}
+
+/// A peer that hangs up makes the handle ready without data to read.
+#[test]
+fn issue310_a_hung_up_peer_is_ready() {
+    let folder = folder();
+    let (_listener, stream, peer) = connected(&folder.path().join("h.sock"));
+    drop(peer);
+    let mut watches = [Watch::new(&stream, Interest::Read)];
+    assert_eq!(waiting::wait(&mut watches, READY).unwrap(), 1);
+    assert!(watches[0].ready());
+}
+
+/// Idle slots are never waited on, so a set of them is never ready.
+#[test]
+fn issue310_idle_slots_wait_out_the_timeout() {
+    let mut watches = [Watch::idle(), Watch::idle()];
+    assert_eq!(waiting::wait(&mut watches, Duration::ZERO).unwrap(), 0);
+    assert!(!watches[0].ready() && !watches[1].ready());
+    assert!(!watches[1].readable());
+}

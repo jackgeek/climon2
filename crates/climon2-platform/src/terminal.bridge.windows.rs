@@ -7,7 +7,7 @@
 use super::{RESIZED, check, raw, window_size};
 use crate::{
     notifier::Notifier,
-    waiting::{self, Watch},
+    waiting::{self, Interest, Watch},
 };
 use climon2_core::{protocol::TerminalSize, utf8};
 use std::{
@@ -146,7 +146,7 @@ impl Bridged {
         self.screen = mpsc::sync_channel(QUEUED).0;
         let writer = self.writer.take().expect("one drain");
         // A thread's handle is signalled once it has ended.
-        let _ = waiting::wait(&mut [Watch::event(writer.as_handle())], DRAIN);
+        let _ = waiting::wait(&mut [Watch::new(writer.as_handle(), Interest::Read)], DRAIN);
     }
 }
 

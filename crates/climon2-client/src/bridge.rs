@@ -138,19 +138,25 @@ impl InputFilter {
 
     /// Once held bytes have waited `release_after` with no byte after them,
     /// passes them on as the keys they are: a lone Escape, or a paste
-    /// marker's start that no marker followed.
+    /// marker's start that no marker followed. Until then a test build's log
+    /// says that the release was kept at `now` (`clock::kept`), so a test
+    /// that moves the client's clock knows the bytes were held by then.
     fn release_due(&mut self, now: Instant, controlling: bool) -> Vec<FilterAction> {
-        let due = self
+        let release = self
             .release_after
             .zip(self.held_since)
-            .is_some_and(|(after, since)| now >= since + after);
+            .map(|(after, since)| since + after);
         let mut actions = Vec::new();
-        if due {
-            self.held_since = None;
-            // A paste marker's start holds no `d`, so nothing here detaches.
-            for byte in std::mem::take(&mut self.marker) {
-                self.pass(byte, controlling, &mut actions);
+        match release {
+            Some(release) if now >= release => {
+                self.held_since = None;
+                // A paste marker's start holds no `d`, so nothing here detaches.
+                for byte in std::mem::take(&mut self.marker) {
+                    self.pass(byte, controlling, &mut actions);
+                }
             }
+            Some(_) => clock::kept("lone escape", now),
+            None => {}
         }
         actions
     }
@@ -737,7 +743,10 @@ impl Bridge {
     }
 
     /// The ready controller is viewing, focus assumed (#102); an explicit
-    /// attach or takeover then acknowledges pending attention, once.
+    /// attach or takeover then acknowledges pending attention, once. Keys
+    /// read from here on are the controller's, the escape prefix and `d`
+    /// among them; every key read before was dropped. The log line says so
+    /// before the Ready leaves, so a test that types waits for it (#1854).
     fn ready(&mut self, authority: Authority) {
         self.filter.role_changed();
         self.held(authority, Held::Confirm(Confirm::Ready));
@@ -746,6 +755,7 @@ impl Bridge {
             self.held(authority, Held::Confirm(Confirm::Acknowledge));
         }
         self.role = Role::Controlling(authority);
+        tracing::debug!("client ready");
     }
 
     fn read_terminal(&mut self, bytes: &mut [u8]) -> io::Result<Option<usize>> {

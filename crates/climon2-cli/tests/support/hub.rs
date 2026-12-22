@@ -6,7 +6,9 @@
 use super::{Home, Package, drawer, enter, wait};
 #[allow(unused_imports)]
 pub use climon2_test_term::dialog::LINKS;
-use climon2_test_term::{HostModel, HostSettings, JobShape, Options, Terminal, controlled_pwsh};
+use climon2_test_term::{
+    HostModel, HostSettings, JobShape, Key, Modifiers, Options, Terminal, controlled_pwsh,
+};
 use std::{
     cell::RefCell,
     fs,
@@ -53,12 +55,19 @@ while (-not (Test-Path "$Dir\finish")) { Start-Sleep -Milliseconds 100 }
 "#;
 
 /// Presses a bare Escape, which a modal takes once the next byte arrives:
-/// here a focus report, which is never a key. The pseudoconsole parses its
-/// input as it arrives, and reads an Escape with a sequence right behind it
-/// in one write as something else, so the two go apart.
+/// here a focus report, which is never a key. The Escape goes as a
+/// win32-input-mode key record under every host model, VS Code's too: a
+/// raw Escape byte with a sequence right behind it in one read is
+/// something else to the pseudoconsole, but a record never
+/// is, so the focus report, and another Escape after it, can follow at
+/// once. No scenario here tests how a host sends Escape. Nothing waits for
+/// the pseudoconsole to read the Escape: a host that asks its input pipe
+/// how much is unread waits as long as the pseudoconsole's own read of
+/// that pipe does, which with nothing more sent is forever.
 pub fn escape(terminal: &mut Terminal) {
-    terminal.send("\x1b").unwrap();
-    std::thread::sleep(std::time::Duration::from_millis(150));
+    terminal
+        .press_as_record(Key::Escape, Modifiers::NONE)
+        .unwrap();
     terminal.send("\x1b[I").unwrap();
 }
 

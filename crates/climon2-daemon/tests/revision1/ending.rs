@@ -2,8 +2,8 @@
 //! exits, the final drain, unexpected departures and the hang-up grace,
 //! Kill in its harder cases, PTY write failure and job-control cleanup.
 use super::{
-    advance, assert_closed, assert_final_then_closed, assert_killed, clocked, clocked_with,
-    command_final, committed_kill, counter, exited, exited_unreaped, fixture_pid, hold,
+    advance, assert_closed, assert_final_then_closed, assert_killed, clocked, command_final,
+    committed_kill, counter, exited, exited_unreaped, fixture_pid, hold,
     interactive::{Attached, geometry, ready_attachment},
     kill, message, monitor, open, peer, raw_frame, release_at, request, signalled, status,
     status::Watcher,
@@ -19,7 +19,7 @@ use climon2_core::{
     wire::{self, CommandResult, Input, Leave, Mode, ServerMessage, StatusState},
 };
 use climon2_platform::process;
-use climon2_test_term::give_up;
+use climon2_test_term::{give_up, hook_clock::StillClock};
 use std::{fs, io::Write, os::unix::net::UnixStream};
 
 /// COM-06 (Contract, known-final result) and COM-05 (Contract, Initial metadata
@@ -94,6 +94,7 @@ fn a_kill_during_the_hold_publishes_the_held_result_to_every_monitor_once() {
         (Lifecycle::Starting, 0, false)
     );
     let mut killer = committed_kill(&session);
+    session.pass_grace();
     assert_killed(&mut killer, &exited(43));
     assert_eq!(message(&mut later), command_final(&exited(43)));
     assert_closed(&mut later);
@@ -133,24 +134,39 @@ fn an_unattached_session_ends_after_the_initial_deadline() {
     session.finish();
 }
 
-/// #1247: the test hook that lengthens the initial attach window replaces its
-/// five seconds and nothing else: the session is still `starting` when they
-/// have passed, and ends when the hook's time has.
+/// #1247: a session daemon named a clock for its wait for a first client
+/// (`CLIMON2_DAEMON_ATTACH_CLOCK`) waits on that clock alone: its own clock
+/// moving a minute on leaves it `starting`. On that clock, standing still,
+/// the wait is the product's five seconds: 1 ms short of them the daemon has
+/// checked them and the session is still `starting`, and at them it ends.
 #[test]
-fn the_attach_hook_replaces_the_five_seconds_of_the_initial_deadline() {
-    let mut session = clocked_with("exit", |command| {
-        command.env(give_up::first_attach().0, "60000");
+fn the_wait_for_a_first_client_runs_on_the_clock_named_for_it() {
+    let mut attach = None;
+    let mut session = crate::Session::configured("exit", |command, home| {
+        super::stand_status_clock(command, home);
+        let stopped = StillClock::stopped(home.join("attach-clock"));
+        command.env(climon2_platform::daemon::ATTACH_CLOCK, stopped.file());
+        attach = Some(stopped);
     });
-    // At 0 first: the window opens at the daemon's first turn, which can come
-    // after it reports ready.
-    for ms in [0, 5_000, 59_999] {
+    let attach = attach.unwrap();
+    for ms in [0, 60_000] {
         advance(&session, ms);
         assert_eq!(
             crate::advertised_state(&session),
             (Lifecycle::Starting, 0, false)
         );
     }
-    advance(&session, 60_000);
+    // Every reading is 0 until the clock is moved: once the wait has been
+    // kept there, it began at 0.
+    crate::kept_at(&session, &attach, "first attach", 0);
+    crate::kept_at(&session, &attach, "first attach", 4_999);
+    assert_eq!(
+        crate::advertised_state(&session),
+        (Lifecycle::Starting, 0, false)
+    );
+    session.stand_timers();
+    attach.set(5_000);
+    session.pass_grace();
     session.finish();
 }
 
@@ -535,6 +551,7 @@ fn an_unfinished_token_still_restores_and_a_kill_confirms_the_result() {
 fn hanging_up_types_nothing_into_the_command_terminal() {
     let mut session = Session::start("ignore-hup");
     let mut attached = ready_attachment(&session, &[]);
+    session.stand_timers();
     let mut killer = peer(&session);
     // The hang-up scans every process's procfs entry; each call stops here.
     let tracer = climon2_test_term::ptrace::Tracer::seize(session.pid);
@@ -563,6 +580,7 @@ fn hanging_up_types_nothing_into_the_command_terminal() {
         typed.is_empty(),
         "hang-up typed {typed:?} into the terminal"
     );
+    session.pass_grace();
     attached.ended(&signalled(9));
     assert_killed(&mut killer, &signalled(9));
     session.finish();
@@ -579,6 +597,7 @@ fn a_kill_with_an_open_application_paste_still_terminates() {
     let mut attached = ready_attachment(&session, &[]);
     attached.typed(b"\x1b[200~abc");
     let mut killer = committed_kill(&session);
+    super::pass_grace_after_sighup(&session);
     assert_killed(&mut killer, &signalled(1));
     attached.ended(&signalled(1));
     session.finish();
@@ -596,7 +615,9 @@ fn a_pty_write_failure_releases_then_ends_control_with_the_session() {
         command.env("CLIMON2_DAEMON_FAULT", "pty-write");
     });
     let mut attached = ready_attachment(&session, &[]);
+    session.stand_timers();
     attached.typed(b"go\n");
+    super::pass_grace_after_sighup(&session);
     assert_eq!(attached.next_after_display(), command_final(&signalled(1)));
     let mark = attached.display.len();
     attached.session_ended();
@@ -613,8 +634,10 @@ fn a_pty_write_failure_releases_then_ends_control_with_the_session() {
 fn a_kill_after_the_command_exited_confirms_its_result() {
     let mut session = Session::start("early");
     result_known(&session, &exited(43));
+    session.stand_timers();
     let mut killer = peer(&session);
     request(&mut killer, &kill(1, 1, &[]));
+    session.pass_grace();
     assert_killed(&mut killer, &exited(43));
     session.finish();
 }
