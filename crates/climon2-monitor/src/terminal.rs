@@ -240,10 +240,8 @@ impl Terminal {
     }
 
     fn display(&mut self, parser: &mut Parser, bytes: &[u8]) {
-        let Some(held) = self.held.as_mut().filter(|_| self.finished.is_none()) else {
-            return;
-        };
-        let Some(model) = self.model.as_mut() else {
+        let held = self.held.as_mut().filter(|_| self.finished.is_none());
+        let (Some(held), Some(model)) = (held, self.model.as_mut()) else {
             return;
         };
         if held.phase != Phase::Restoring && model.geometry() != held.effective {
