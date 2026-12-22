@@ -11,16 +11,17 @@ package, so that its own tests can kill it before any other crate's run, then th
 order. A worker with no warm build keeps the suite's order, as a later run may need what an
 earlier one builds.
 
-The mutator gives each mutated file new worker overlays and removes them when the file's
-mutants finish. On Windows a worker's build does not go with them: it is kept under
-`target/mutation-kept/<worker>`, and Cargo runs there through a junction that points at the
-worker's current overlay. Cargo sees one path whatever overlay is behind it, so a worker
-copies the warm build once and builds only what a mutant changed, instead of copying and
-rebuilding for every file. Cargo takes a source as unchanged while it is no newer than what
-was built from it, and a file a mutant changed returns to its original with its original
-time. So when a worker's mutated file is another than its last one, it first has Cargo
-forget what it built of the last one's package. A kept build starts again when `Cargo.lock`
-or the toolchain file changes, which is what leaves old files behind.
+The mutator gives a worker a new overlay for each mutated file it moves to, and removes the
+old one, so elsewhere than on Windows each copies the warm build again. On Windows a
+worker's build does not go with them: it is kept under `target/mutation-kept/<worker>`, and
+Cargo runs there through a junction that points at the worker's current overlay. Cargo sees
+one path whatever overlay is behind it, so a worker copies the warm build once and builds
+only what a mutant changed, instead of copying and rebuilding for every file. Cargo takes a
+source as unchanged while it is no newer than what was built from it, and a file a mutant
+changed returns to its original with its original time. So when a worker's mutated file is
+another than its last one, it first has Cargo forget what it built of the last one's
+package. A kept build starts again when `Cargo.lock` or the toolchain file changes, which
+is what leaves old files behind.
 
 Where `CLIMON2_MUTATION_RUNS` gives the mutated file runs of its own, as a JSON object of
 workspace-relative paths, with `/` between their parts, to lists of `cargo test` argument
@@ -72,7 +73,10 @@ programs have timeouts of their own (below), an earlier stage has none: they bou
 When `CLIMON2_MUTATION_TIMINGS` names a file, each stage of a mutant appends a line to it
 for its build and one for its tests: the time, the worker, the mutated source, the stage,
 `build` or `test`, the seconds it took and its exit status, separated by tabs. It shows
-which stage killed each mutant and what it cost.
+which stage killed each mutant and what it cost. Each copy of the warm build notes a line
+too, on Linux and macOS with a failed copy's status, as the stage `warm build` and `copy`:
+a copy that fails ends the run with no test run, which the mutator counts as a kill.
+`mutation-timings.py` summarizes the file.
 
 Where `CLIMON2_TEST_JOBS` gives a number, every run of tests here goes through
 `parallel-tests.py`, which runs that many test programs at once and, in a stage, stops at
@@ -144,6 +148,8 @@ TARGET = "target/mutation-tests"
 KEPT = "target/mutation-kept"
 # The key of the suite's timeout in the stage timeouts file.
 SUITE = "suite"
+# What the timings file calls a copy of the warm build.
+WARM = "warm build"
 # A stage killed at its timeout exits as `timeout` does.
 TIMED_OUT = 124
 # A dying process can start another, so a sweep repeats until none is left.
@@ -226,14 +232,18 @@ def seeded(baseline, target):
     if sys.platform == "win32":
         # No cp. copy2 keeps the modification times Cargo's freshness checks read, and
         # extended-length paths pass the 260-character limit a worker's build reaches.
-        shutil.copytree(long(baseline), long(target), symlinks=True)
+        def copy_tree():
+            shutil.copytree(long(baseline), long(target), symlinks=True)
+            return 0
+
+        timed_status(WARM, "copy", copy_tree)
         return True
     target.mkdir(parents=True)
     options = ["-cRp"] if sys.platform == "darwin" else ["-a", "--reflink=auto"]
-    subprocess.run(
-        ["cp", *options, str(baseline) + "/.", str(target)],
-        check=True,
-    )
+    copy = ["cp", *options, str(baseline) + "/.", str(target)]
+    code = timed_status(WARM, "copy", lambda: subprocess.run(copy).returncode)
+    if code:
+        raise subprocess.CalledProcessError(code, copy)
     return True
 
 

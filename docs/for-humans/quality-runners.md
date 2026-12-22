@@ -832,9 +832,9 @@ Windows entry has none: the programs' timeouts bound it, and only the whole
 run's timeout is left over them.
 
 The mutator runs several mutants at once, each in a **worker**: a folder that
-stands in for the checkout, with a copy of the one file being mutated. It
-makes new workers for every mutated file and removes them when that file's
-mutants finish. On Windows a worker's build is not removed with it. It is
+stands in for the checkout, with a copy of the one file being mutated. When a
+worker moves to another file, the mutator removes its folder and makes a new
+one. On Windows a worker's build is not removed with it. It is
 kept in `target/mutation-kept`, one folder for each worker, and Cargo reaches
 whichever worker is current through one fixed path there. A worker therefore
 copies the gate's build once and afterwards builds only what a mutant
@@ -1102,10 +1102,12 @@ the room. The memory the gate's processes and its test folders in
 `/tmp` held never passed 6.3 GB.
 
 Eight workers of 8 programs ran 2.4 times as many mutants as the two of 12.
-More workers, or more programs each, ran no more: the mutator makes its
-workers afresh for each mutated file, and a file with fewer mutants than
-workers leaves the rest idle. So the gate does not yet keep 16 CPUs busy;
-it used about 9 of them. The gate's own runs of the suite, such as its
+More workers, or more programs each, ran no more. At the time the mutator
+made its workers afresh for each mutated file, so a file with fewer mutants
+than workers left the rest idle, and the gate used about 9 of the 16 CPUs.
+Since [#1790](https://github.com/jackgeek/climon2/pull/1790) all files share
+one set of workers: a worker that finds no more mutants of its file takes the
+next file's. The gate's own runs of the suite, such as its
 coverage run, went from 8 programs at once to 16.
 
 A **load round** rehearses the workers' load on the unchanged workspace:
@@ -1150,6 +1152,57 @@ Machine load: 120 samples over 60 min. Load average 20.1 mean, 59.6 peak. CPUs b
 
 The same line goes to the job's summary. It counts the whole PC: the VM's
 work and agents' builds too.
+
+### Eight workers or more
+
+Once the workers were shared, more of them could help, so on 2026-12-22 the
+counts were compared again. The mutator command of one gate, with 491 mutants,
+was run by hand on all 32 CPUs, with 8 programs for each worker and at most
+40 GiB of memory. One load round at each count followed.
+
+| Workers | Mutants run | CPUs busy on the PC | Load round |
+| --- | --- | --- | --- |
+| 8 | 425 in 30 min, then stopped | 20.5 of 32 | 2 of 8 suites failed, each on a test of its own; none reached its time limit |
+| 12 | not finished: other work needed the PC | not compared | all 12 suites reached the 1208 s limit |
+| 16 | all 491 in 28 min | 23.8 of 32 | not finished, for the same reason |
+
+A gate counts a mutant whose run reaches that limit as killed. At 12 workers
+the unchanged code reached it, so a kill there would prove nothing about the
+tests. So the gate stays at 8 workers.
+
+At 16 workers, 27 of the 491 mutants were also reported killed with no build
+or test noted for them, so not all of those 28 minutes was spent testing.
+
+### Where a gate's time goes
+
+The gate whose command that was had taken 80 minutes over the same 491
+mutants, also with 8 workers
+([#1878](https://github.com/jackgeek/climon2/issues/1878)). The mutator prints
+its results only when it ends, so the log could not say why. Now each Linux
+gate and slice notes every build and test its workers run. Passed or failed,
+it ends its step with a summary by `tools/mutation-timings.py`:
+
+- the mutants killed in each 5 minutes;
+- how long each worker spent building, testing, copying the gate's build,
+  changing files and idle;
+- how long workers stood idle once the last mutant was handed out;
+- the ten slowest builds and tests.
+
+The noted times are kept with the run, in the artifact
+`mutation-timings-linux`, or with a slice's log.
+
+**Copying the build.** Each worker starts from a copy of the gate's own build
+in `target/mutation-tests`. When it moves to another file, the mutator deletes
+the worker's folder, that copy included, and the worker copies the build
+again. In the runs by hand, changing files took 4% of the workers' time at 8
+workers and 39% at 16. The build also holds folders that killed tests left in
+`target/mutation-tests/tmp`. The gate keeps `target` from one run to the next
+and nothing removes them, so every copy may grow with each gate. The step logs
+the size of both folders before it starts. Whether this is what slowed the
+80-minute gate is not yet known.
+
+**A failed copy.** If a copy fails, the mutant's run ends with no test run,
+and the mutator counts that as a kill. The summary warns of each one.
 
 ## The Mac's test threads
 

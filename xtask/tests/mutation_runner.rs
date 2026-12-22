@@ -600,7 +600,8 @@ fn a_mutant_of_a_suffixed_file_runs_the_platform_package_tests_and_no_other() {
 }
 
 /// `CLIMON2_MUTATION_TIMINGS` names a file that gets a line for each stage's build and one for
-/// its tests, with the worker, the mutated source, the stage and its exit status.
+/// its tests, with the worker, the mutated source, the stage and its exit status, after one
+/// for the worker's copy of the warm build.
 #[test]
 fn each_stage_notes_its_build_and_tests_in_the_timings_file() {
     let fixture = Fixture::new()
@@ -632,6 +633,7 @@ fn each_stage_notes_its_build_and_tests_in_the_timings_file() {
     assert_eq!(
         without_seconds,
         [
+            line("warm build", "copy", "0"),
             line("--lib", "build", "0"),
             line("--lib", "test", "0"),
             line("--test terminal", "build", "0"),
@@ -639,6 +641,41 @@ fn each_stage_notes_its_build_and_tests_in_the_timings_file() {
         ]
     );
     assert!(noted.iter().all(|fields| fields[4].parse::<f64>().is_ok()));
+}
+
+/// A copy of the warm build that fails ends the run before any stage, which the mutator
+/// counts as a kill, so the timings file notes its status (#1878).
+#[test]
+fn a_failed_copy_of_the_warm_build_is_noted_and_runs_no_stage() {
+    let fixture = Fixture::new();
+    let tools = fixture.root().join("tools");
+    fs::create_dir(&tools).unwrap();
+    // A program that only fails, in the place of `cp`.
+    let fails = ["/bin/false", "/usr/bin/false"]
+        .into_iter()
+        .find(|path| Path::new(path).exists())
+        .unwrap();
+    std::os::unix::fs::symlink(fails, tools.join("cp")).unwrap();
+    let path = format!("{}:{}", tools.display(), std::env::var("PATH").unwrap());
+    let timings = fixture.root().join("timings.tsv");
+    let fixture = fixture
+        .with("PATH", &path)
+        .with("CLIMON2_MUTATION_TIMINGS", timings.to_str().unwrap());
+    let run = fixture.finish(fixture.command(&[], &fixture.workspace(OVERLAY)));
+    assert!(!run.status.success(), "{}", run.output);
+    assert!(run.stages().is_empty(), "{}", run.output);
+    let noted = fs::read_to_string(timings).unwrap();
+    let fields: Vec<_> = noted.trim_end().split('\t').collect();
+    assert_eq!(
+        fields[1..5],
+        [
+            "worker-0",
+            "crates/example/src/lib.rs",
+            "warm build",
+            "copy"
+        ]
+    );
+    assert_eq!(fields[6], "1");
 }
 
 /// A worker with no warm build keeps the suite's order: a later run may need what an earlier

@@ -93,9 +93,13 @@ jobs:
           && steps.tools.outcome == 'success'
         continue-on-error: true
         timeout-minutes: 225
+        # Uploaded with the pass's log.
+        env:
+          CLIMON2_MUTATION_TIMINGS: ${{ runner.temp }}/full-run/mutation-timings.tsv
         run: |
           echo started > "$RUNNER_TEMP/full-run/status"
-          rm -f "$RUNNER_TEMP/machine-load"
+          rm -f "$RUNNER_TEMP/machine-load" "$CLIMON2_MUTATION_TIMINGS"
+          du -sh target/mutation-tests target/mutation-tests/tmp || true
           python3 tools/machine-load.py sample "$RUNNER_TEMP/machine-load" &
           sampler=$!
           started=$SECONDS
@@ -106,6 +110,7 @@ jobs:
           load=$(python3 tools/machine-load.py summary "$RUNNER_TEMP/machine-load")
           echo "$load"
           echo "- Linux slice $SLICE on $(hostname): exit $status after $(( (SECONDS - started + 59) / 60 )) min. $load" >> "$GITHUB_STEP_SUMMARY"
+          python3 tools/mutation-timings.py summary "$CLIMON2_MUTATION_TIMINGS" || true
           exit "$status"
       - name: End the pass's processes
         if: always()
