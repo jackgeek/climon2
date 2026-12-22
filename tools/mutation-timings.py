@@ -143,7 +143,8 @@ def copies(stages):
         noted.seconds for noted in stages if noted.phase == "copy" and noted.source != "-"
     )
     if alone:
-        yield f"Copying the warm build with no worker running took {alone[-1]:.1f} s."
+        # The gate's own tests copy tiny builds of their own, in next to no time.
+        yield f"Copying the warm build with no worker running took {max(alone):.1f} s."
     if shared:
         middle = shared[len(shared) // 2]
         yield (

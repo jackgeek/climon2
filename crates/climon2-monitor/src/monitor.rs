@@ -26,6 +26,7 @@ use crate::{
     remote::{Dialling, Heard, LinkClock, LinkState, Links, Remote, Standing},
     session::{Session, control, placeholder, retained, selected, shown},
     shutdown::{self, Verdict},
+    snapshot,
     subject::Subject,
     supervisor::{self, Context, Supervisor},
     terminal::{Authority, Control, Paste, Presentation, Request, Terminal},
@@ -164,6 +165,17 @@ pub enum Event {
     /// What a save of this session's annotations came to, or that another
     /// monitor changed them (#861).
     Annotations(SessionAt, Annotated),
+    /// Canonical presentation bytes this session's model took after a
+    /// restoration its consumer asked for ([`Monitor::restoration`]), in
+    /// order (#1317): a fresh terminal fed the restoration and then these
+    /// holds what the model holds, with nothing lost or repeated at the
+    /// join.
+    Presentation(SessionAt, Vec<u8>),
+    /// This session's model changed other than by taking bytes: a new
+    /// restoration from its daemon replaced it whole, or it refused output
+    /// part-way. The presentation since its last restoration stops, and a
+    /// consumer that keeps a copy asks for a new one (#1317).
+    Superseded(SessionAt),
 }
 
 /// What a link action came to, as the links dialog tells its user.
@@ -202,6 +214,8 @@ mod heard;
 mod input;
 mod leaving;
 mod linking;
+mod presenting;
+mod snapshotting;
 
 /// The monitor: the rows it tracks, each session's terminal, the selection
 /// and the toasts.
@@ -248,6 +262,9 @@ pub struct Monitor {
     work: cadence::Work<SessionAt, ClientEvent>,
     /// The memory budgets history is kept within (#119).
     memory: MemoryLimits,
+    /// What the snapshots its consumer holds take of `memory.total_bytes`
+    /// (#1318).
+    snapshots: snapshot::Held,
     /// When each session was last inspected: painted selected.
     inspected: BTreeMap<SessionAt, Instant>,
     /// What its consumer has yet to deliver.
@@ -337,6 +354,7 @@ impl Monitor {
             annotations: annotations::Store::default(),
             work: work(limits.cadence()),
             memory: limits.memory(),
+            snapshots: snapshot::Held::default(),
             inspected: BTreeMap::new(),
             events: Vec::new(),
             leaving: None,
@@ -694,6 +712,7 @@ impl Monitor {
         if let Some(why) = terminal.take_rejection() {
             self.supervisor.drop_client(id.clone(), why);
         }
+        self.presented(id);
         self.request(id, ready);
         self.resize(consumer);
     }
@@ -710,19 +729,27 @@ impl Monitor {
             histories: within(self.memory.history_bytes_total),
             total: within(self.memory.total_bytes),
         };
-        // Beside the models: the one parser, every unapplied report, every
-        // admitted reservation (#120) and the room for one pulled copy.
+        let caches = self.caches();
+        let unmodelled = self.unmodelled();
+        pressure::relieve(&mut self.terminals, &caches, unmodelled, budgets);
+    }
+
+    /// What the monitor tracks of `memory.total_bytes` beside the models:
+    /// the one parser, every unapplied report, every admitted reservation
+    /// (#120), the room for one pulled copy (#1273) and the snapshots its
+    /// consumer holds (#1318).
+    fn unmodelled(&self) -> usize {
         let reserved = within(self.supervisor.reserved());
-        let fixed = [
+        let backlog = self.supervisor.backlog();
+        [
             Parser::BYTES,
-            self.supervisor.backlog(),
+            backlog,
             reserved,
             self.copy_allowance,
+            self.snapshots.bytes(),
         ]
         .into_iter()
-        .sum();
-        let caches = self.caches();
-        pressure::relieve(&mut self.terminals, &caches, fixed, budgets);
+        .sum()
     }
 
     /// Every terminal's cache as the pressure policy sees it.

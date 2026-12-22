@@ -205,7 +205,14 @@ place.
   the top of the fresh terminal, before the screen. `older_omitted` says the
   budget left rows out or the model had already discarded older ones; no
   truncation notice is printed in the bytes. A staged restoration is not
-  read. Nothing the model paints changes (E1 aside, below).
+  read. Nothing the model paints changes (E1 aside, below). A sequence or
+  character the model was fed only the beginning of (a Display can end inside
+  one) ends the bytes and counts with the screen, so the bytes the model is
+  fed next continue a fresh terminal fed the restoration too (#1317). What
+  paints nothing yet is otherwise not restored: the scroll region, tab
+  stops, character sets and the character `CSI n b` repeats, as in the session
+  daemon's restorations. Later output that relies on one of these paints
+  differently in the fresh terminal until the program sets it again.
 - `Model::footprint()` is the allocation capacity charged against `bytes`, the
   engine's allocation plus `Model::RESERVE` and growth charges;
   `Model::screen()` and `Model::history()` are text views of the current model,
@@ -281,6 +288,11 @@ only, so items a macro generates are not checked.
   live. A step's count stops one row short of the engine's history limit
   (a chunk is 1000 rows), so a single step pushing that many rows can
   leave a view on the oldest row below the notice.
+- `Row::text()` is a row as plain text: each character with its combining
+  marks, a wide character once, trailing blanks trimmed. `Row::wraps()`
+  says the text printed on the row went on past its last column onto the
+  next row (#1318); a line ended by CR LF, or a filled row with nothing
+  printed after it, does not wrap.
 - `View::synchronizing()` says the application's synchronized update
   (`CSI ? 2026 h`) is open until its end (`CSI ? 2026 l`) or RIS, so the
   screen may be half drawn. The session daemon ends an update its
@@ -340,6 +352,7 @@ monitor's evidence.
 | TRM-01 (crate case, #112): a synchronized update is open from `CSI ? 2026 h` to `CSI ? 2026 l` or RIS, a second begin changing nothing | `tests/scrolled.rs`: `a_synchronized_update_is_open_from_its_begin_to_its_end` |
 | TRM-01, TRM-03 and TRM-05 (crate cases, #1316): a model's restoration, fed to a fresh model of its size, gives the same cells, colours, rendition, history, cursor (position, visibility, shape, blink, pending wrap) and modes over the monitor's terminal fixtures (colours, wide and combining characters, the alternate screen, scroll regions, cursor shapes, input modes, soft wraps, the smallest and largest sizes), and both go on alike; reading it changes nothing the model paints | `tests/redraw.rs`: `a_restoration_rebuilds_the_model_in_a_fresh_model`, `the_largest_model_with_long_history_rebuilds_whole`, `a_restoration_changes_nothing_the_model_paints` |
 | WLIM-06 and story 79 (crate cases, #1316): a model's restoration under a budget at, a byte under and part way past a whole row: the screen first, then history from the newest row back cut at a whole row, saying older history was left out, also when the model discarded it; a screen alone over the budget is refused with what it needs | `tests/redraw.rs`: `a_budget_at_the_whole_restoration_leaves_nothing_out`, `a_budget_under_a_row_cuts_history_at_a_whole_row`, `a_screen_over_the_budget_is_refused`, `history_the_model_discarded_is_left_out`, `a_cut_restoration_rebuilds_the_newest_rows_and_the_whole_screen` |
+| Story 61 (crate cases, #1317): a restoration made after any byte of a stream, inside an escape sequence, a title or a character too, and the bytes after it give a fresh model what the model has; the unfinished sequence counts with the screen in the budget | `tests/redraw.rs`: `a_restoration_joins_the_bytes_after_it_wherever_they_were_cut`, `an_unfinished_sequence_counts_with_the_screen` |
 | ADR 0007 (#83): no engine type in the public interface, the views included | `xtask/tests/vt_interface.rs`: `the_virtual_terminal_interface_names_no_engine_type` |
 
 ## Limitations

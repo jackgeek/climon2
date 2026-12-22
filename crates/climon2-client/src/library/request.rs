@@ -2,9 +2,11 @@
 //! queues is its own copy, never a caller buffer. Only the active argument
 //! member is read; inactive storage is ignored. Authority and geometry are
 //! parsed into core's wire types here, once (#94), as are Set viewing and
-//! Acknowledge (#95), Break (#326) and Set annotations (#607).
+//! Acknowledge (#95), Break (#326), Set annotations (#607), and Yield and
+//! Retake (ADR 0019).
 
 mod annotations;
+mod yielding;
 
 use super::{
     failure::{
@@ -77,16 +79,28 @@ pub(super) struct Command {
     pub(super) act: Act,
 }
 
-/// What a command asks of the daemon: control, or an act under the period
-/// and restoration it names.
+/// What a command asks of the daemon: to take or give up control, or an
+/// act under the period and restoration it names.
 #[derive(Debug, Eq, PartialEq)]
 pub(super) enum Act {
-    Acquire,
+    Switch(Switch),
     Held(AuthorityIds, Held),
     /// Set annotations, which names no authority (#607).
     Annotate(Change),
     /// Pull clipboard, which names no authority either (ADR 0023).
     Pull,
+}
+
+/// An act that takes or gives up control, under no authority of its own.
+#[derive(Debug, Eq, PartialEq)]
+pub(super) enum Switch {
+    Acquire,
+    /// The connection gives up control and its attachment, and stays a
+    /// passive monitor connection (ADR 0019).
+    Yield,
+    /// Control back, unless a control period started after the one it
+    /// names (ADR 0019).
+    Retake(Counter),
 }
 
 /// An act under a named authority. Input owns its exact bytes.
@@ -179,7 +193,7 @@ fn header(request: &native::Request) -> Result<(u64, Parser), Failure> {
 type Parser = unsafe fn(&native::Request, Capacity) -> Result<(Operation, u64), Failure>;
 
 /// Every request this release performs, by tag.
-const PARSERS: [(u32, Parser); 13] = [
+const PARSERS: [(u32, Parser); 15] = [
     (native::OPEN, open_request),
     (native::LEAVE, leave),
     (native::KILL, kill),
@@ -193,6 +207,8 @@ const PARSERS: [(u32, Parser); 13] = [
     (native::BREAK, break_request),
     (native::SET_ANNOTATIONS, annotations::set_annotations),
     (native::PULL_CLIPBOARD, pull_clipboard),
+    (native::YIELD, yielding::yield_request),
+    (native::RETAKE, yielding::retake),
 ];
 
 fn nonzero(generation: u64) -> Result<u64, Failure> {
@@ -232,7 +248,7 @@ fn pull_clipboard(_: &native::Request, _: Capacity) -> Result<(Operation, u64), 
 unsafe fn acquire(request: &native::Request, _: Capacity) -> Result<(Operation, u64), Failure> {
     // SAFETY: guaranteed by the caller.
     let generation = nonzero(unsafe { request.args.generation })?;
-    Ok(command(generation, Act::Acquire, REQUEST))
+    Ok(command(generation, Act::Switch(Switch::Acquire), REQUEST))
 }
 
 /// A nonzero generation, period and restoration ID, never substituted for

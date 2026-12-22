@@ -308,9 +308,11 @@ dependencies = [
  "climon2-install",
  "climon2-link",
  "climon2-link-peers",
+ "climon2-monitor",
  "climon2-platform",
  "climon2-second-release",
  "climon2-test-term",
+ "climon2-vt",
  "libc",
  "nix 0.31.3",
  "portable-pty",
@@ -392,6 +394,7 @@ dependencies = [
  "ml-kem",
  "serde_json",
  "sha2 0.11.3",
+ "tempfile",
  "windows-sys 0.61.2",
 ]
 

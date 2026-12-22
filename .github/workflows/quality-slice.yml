@@ -99,7 +99,6 @@ jobs:
         run: |
           echo started > "$RUNNER_TEMP/full-run/status"
           rm -f "$RUNNER_TEMP/machine-load" "$CLIMON2_MUTATION_TIMINGS"
-          du -sh target/mutation-tests target/mutation-tests/tmp || true
           python3 tools/machine-load.py sample "$RUNNER_TEMP/machine-load" &
           sampler=$!
           started=$SECONDS

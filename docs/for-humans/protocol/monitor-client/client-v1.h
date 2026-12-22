@@ -72,6 +72,8 @@ extern "C" {
 #define CM1_BREAK UINT32_C(11)
 #define CM1_SET_ANNOTATIONS UINT32_C(12)
 #define CM1_PULL_CLIPBOARD UINT32_C(13)
+#define CM1_YIELD UINT32_C(14)
+#define CM1_RETAKE UINT32_C(15)
 
 #define CM1_RESULT_NONE UINT32_C(0)
 #define CM1_OPENED UINT32_C(1)
@@ -88,6 +90,9 @@ extern "C" {
 #define CM1_BREAK_SENT UINT32_C(12)
 #define CM1_ANNOTATIONS_RESULT UINT32_C(13)
 #define CM1_CLIPBOARD_RESULT UINT32_C(14)
+#define CM1_YIELDED UINT32_C(15)
+#define CM1_RETAKEN UINT32_C(16)
+#define CM1_RETAKE_DECLINED UINT32_C(17)
 
 #define CM1_RESPONSE UINT32_C(1)
 #define CM1_INITIAL_METADATA UINT32_C(2)
@@ -110,6 +115,7 @@ extern "C" {
 #define CM1_TAKE_CONTROL UINT32_C(2)
 #define CM1_HAND_BACK UINT32_C(3)
 #define CM1_SUCCESSOR UINT32_C(4)
+#define CM1_RETAKE_CONTROL UINT32_C(5)
 #define CM1_TAKEOVER UINT32_C(1)
 #define CM1_SESSION_ENDING UINT32_C(2)
 #define CM1_OSC9 UINT32_C(1)
@@ -330,6 +336,11 @@ typedef struct {
     cm1_bytes name;
     cm1_bytes note;
 } cm1_set_annotations;
+/* yield-v1: the opened generation, and the control period last held. */
+typedef struct {
+    uint64_t generation;
+    uint64_t period;
+} cm1_retake;
 typedef struct {
     uint32_t tag;
     uint32_t reserved;
@@ -343,6 +354,7 @@ typedef struct {
         cm1_flag flag;
         cm1_tokens required;
         cm1_set_annotations set_annotations;
+        cm1_retake retake;
     } args;
 } cm1_request;
 typedef struct {
