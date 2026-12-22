@@ -688,6 +688,7 @@ per-test isolation and the packaged-test route.
 No gate here covers a relay with no terminal, or rendezvous plugins. On
 Windows, the Windows Test job runs the Pair scenarios against the release
 archive, which has no clock hooks, so the upper time bounds of LOSS-01,
-LOSS-02 and LOSS-07 are proven there only by a test build
-([Durations](#durations)). Relay chaining and more
+LOSS-02 and LOSS-07 are proven there only by a test build, which the Windows
+Test hooks job runs ([Durations](#durations),
+[#1827](https://github.com/jackgeek/climon2/issues/1827)). Relay chaining and more
 than one hub monitor per relay at a time are outside the specification.

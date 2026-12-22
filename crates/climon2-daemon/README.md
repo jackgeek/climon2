@@ -774,6 +774,9 @@ across the exit
 run on both: the daemon has read all of the command's output before they
 stop it, so nothing is left to discard.
 
+On Unix `climon2-test-term` enables `test-hooks`; on Windows this package's
+dev-dependency on itself does, so `cargo test -p climon2-daemon --test windows`
+builds a hooked `climon2-daemon.exe` (#1827).
 With `test-hooks` only, `CLIMON2_DAEMON_FAULT=panic|never-ready` injects named
 pre-command startup faults. Their test checks capped panic capture, real
 five-second startup timeout and absence of spawned command/files.
