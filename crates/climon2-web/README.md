@@ -8,12 +8,14 @@ the arguments it was given, as it runs the relay. Nothing else starts it. It
 runs in the foreground, with or without a terminal, until a signal stops it.
 
 So far it starts, listens and stops
-([#1325](https://github.com/jackgeek/climon2/issues/1325)), and keeps a log
+([#1325](https://github.com/jackgeek/climon2/issues/1325)), keeps a log
 with one kind of record
-([#1327](https://github.com/jackgeek/climon2/issues/1327)). It serves
-nothing: every request gets one fixed refusal. The page, pairing, sessions,
-the rest of its records and its limits arrive with later tickets of the
-specification.
+([#1327](https://github.com/jackgeek/climon2/issues/1327)), and serves the
+files of its page, which are compiled into it
+([#1329](https://github.com/jackgeek/climon2/issues/1329)). The page shows an
+empty terminal. Every other request gets one fixed refusal. The request
+checks and fixed headers, pairing, sessions, the rest of its records and its
+limits arrive with later tickets of the specification.
 
 ## What it does
 
@@ -42,11 +44,15 @@ A start checks these in order, and the first that fails ends it:
 It then prints one line that names each address, and serves on one thread.
 Nothing in the loop waits on one connection. A connection is read only when
 it has bytes; once its request's first line and headers are whole
-(`httparse`), it gets the fixed `404 Not Found` and the web monitor ends its
-side. A request that is not HTTP, or whose first line and headers pass
-32 KiB, gets no answer. At most 64 connections are held at once: the newest
-takes the place of the oldest. One turn of the loop reads at most 64 KiB
-from a connection and admits at most 64 new ones from a listener, so no
+(`httparse`), it gets a file of [the page](#the-page) or the fixed
+`404 Not Found`, and the web monitor ends its side when the answer is
+written. An answer is written only as fast as the connection takes it, and
+its body is the compiled-in file itself, never a copy. A client that ends
+its side once it has asked still gets its whole answer. A request that is not
+HTTP, or whose first line and headers pass 32 KiB, gets no answer. At most
+64 connections are held at once: the newest takes the place of the oldest.
+One turn of the loop reads at most 64 KiB from a connection, writes at most
+64 KiB to it, and admits at most 64 new ones from a listener, so no
 connection keeps the web monitor from the others or from its stop.
 
 Each turn of the loop reads the clock once, at its start
@@ -61,11 +67,84 @@ Ctrl+C, a termination signal or a hang-up stops it with 128 plus the
 signal's number: 130, 143 or 129. Any other failure is the climon2 error
 code, 125, with one line on stderr.
 
+## The page
+
+The page is the web view's own TypeScript, with xterm.js 6.0.0 and its fit
+addon 0.11.0, unmodified
+([ADR 0021](../../docs/adr/0021-web-view-runs-only-its-own-code-and-xterm-js.md)).
+Its sources are in `page/`. The built page is eight files:
+
+| Path | File | Stored by a browser |
+|---|---|---|
+| `/` | The document. It states the build in `data-build`. | Never (`no-store`) |
+| `/manifest.webmanifest` | The web app manifest. | Never (`no-store`) |
+| `/assets/main.<hash>.js` | The one script, with xterm.js bundled in. | One year, `immutable` |
+| `/assets/main.<hash>.css` | The one stylesheet, with xterm.js's. | One year, `immutable` |
+| `/assets/JetBrainsMono-Regular.<hash>.woff2`, `/assets/JetBrainsMono-Bold.<hash>.woff2` | The terminal's font, JetBrains Mono 2.304, unmodified. | One year, `immutable` |
+| `/assets/icon-192.<hash>.png`, `/assets/icon-512.<hash>.png` | The icons. | One year, `immutable` |
+
+`<hash>` is the first 16 hexadecimal digits of the file's SHA-256, so a
+changed file has a new name. The **build** is 16 hexadecimal digits of a
+SHA-256 over every built file: the same sources give the same build, and a
+change to any file gives another. `climon2_web::BUILD` holds it.
+
+`GET` and `HEAD` are answered, and only for a path that is one of these
+byte for byte: no path is decoded, shortened or completed, and a path
+followed by a query is refused. The document, the manifest, the script and
+the stylesheet also have a Brotli and a gzip copy, made at build time. A request whose
+`Accept-Encoding` names `br` or `gzip`, with a weight other than zero, gets
+that copy, Brotli first. Nothing is compressed while serving.
+
+### How it is built
+
+Cargo builds the page when it builds this crate (`build.rs`, `builder/`). No
+built file is in the repository.
+
+1. **Bun.** The build runs one Bun: the release that `pins/bun.txt` names,
+   with the SHA-256 of its archive and of the program inside for each
+   platform. With no such program in the cache, the build downloads the
+   archive with `curl`, checks it, unpacks it with `unzip`, checks the
+   program, and keeps it in `climon2/bun` under the user's cache folder
+   (`CLIMON2_BUN_CACHE` names another). `CLIMON2_BUN` names a program to
+   use instead, and nothing is downloaded. The program's hash is checked
+   before every use, wherever it came from, and one that differs is never
+   run.
+2. **A copy.** The page's sources are copied under Cargo's output folder,
+   and everything happens there. The source tree is never written, and a
+   `node_modules` folder beside the sources is never read.
+3. **Packages.** `bun install` takes exactly the versions and hashes of
+   `page/bun.lock`, and fails if the lockfile and `package.json` disagree.
+   No package's install script runs.
+4. **The bundle.** `page/build.ts` bundles the script and the stylesheet
+   and minifies them. It fails unless every bundled file is one of the
+   page's own sources or a file that `pins/xterm.txt` pins by SHA-256. The
+   script and the stylesheet start with the licences of what they include.
+   A source map is written beside the build, outside what is served.
+5. **The table.** The build script writes each served file, its content
+   type and its compressed copies into a table that `src/page.rs`
+   includes. A file of a kind with no agreed content type fails the build.
+
+Two builds of the same sources give the same files, byte for byte.
+
 ## What it promises, and what it does not
 
 - It listens on loopback only, and no setting names another address.
-- It gives the same answer to every request, and the answer repeats nothing
-  the request held.
+- It answers with a file of its page or with one fixed refusal, and no
+  answer repeats anything the request held.
+- The page it serves is the one compiled into it. No argument, setting,
+  environment variable or file makes it read a page file from disk.
+- It serves no source map.
+- The page's answers do not yet carry the fixed security headers, and the
+  requests are not yet checked for their host or origin
+  ([#1331](https://github.com/jackgeek/climon2/issues/1331)). The document
+  does not yet state a hash of its script and stylesheet
+  ([#1367](https://github.com/jackgeek/climon2/issues/1367)).
+- The pins say which Bun and which package files a build uses. They do not
+  say that those files are free of faults: that rests on their publishers,
+  and on the review that each upgrade gets.
+- The same Bun release is pinned for each platform, but nothing here
+  proves that two platforms build the same bytes. A build is compared only
+  with another on the same machine.
 - The `web` folder and its files are readable by their owner alone.
 - Any program on the machine can connect to a loopback port, whichever user
   runs it. Nothing here tells one from another yet.
@@ -84,15 +163,22 @@ not yet available on Windows, with status 125 (`src/run.rs`,
 serves nothing there yet, and the check comes before anything else. It is not
 in the Windows release. The crate holds no platform code
 ([ADR 0003](../../docs/adr/0003-platform-and-shell-seams.md)).
+No page is built for a Windows target: `pins/bun.txt` pins no Bun for
+Windows, and the table compiled in there is empty.
 [#1433](https://github.com/jackgeek/climon2/issues/1433) builds it there.
 
 ## Dependencies
 
 Its third-party crates are the closed list of
 [ADR 0024](../../docs/adr/0024-web-monitor-links-a-closed-list-of-crates.md):
-`httparse`, `serde_json` and `tracing` so far. It never depends on the virtual terminal
+`httparse`, `serde_json` and `tracing` so far, and `sha2` for its build
+script, which checks the pinned Bun with it. It never depends on the virtual terminal
 crate, Ratatui or the relay. The architecture guard
 (`xtask/tests/architecture.rs`) holds all of it.
+
+The page's own packages are `@xterm/xterm` and `@xterm/addon-fit`, and
+`page/package.json` lists nothing else. Their licences, and the font's, are
+in `pins/THIRD-PARTY-NOTICES.txt`.
 
 ## Tests
 
@@ -100,11 +186,23 @@ crate, Ratatui or the relay. The architecture guard
   through the same loopback seam.
 - `tests/web.rs` runs the executable in a test home: its arguments, its
   exit statuses and what it prints.
+- `tests/bun.rs` and `tests/page.rs` include the build script's own modules,
+  so they test the code that `build.rs` runs. The first holds the pin: a
+  program is fetched once, and one whose hash differs is refused wherever it
+  came from. The second builds the page with the pinned Bun, for the
+  Contract part of WREQ-18: two builds agree and a changed file gives
+  another build and name; only xterm.js and its fit addon are bundled; a
+  packaged file that is not the pinned one fails the build; no install
+  script runs; the source map is built and not served; the notices hold the
+  licences; and the running executable answers every file and compressed
+  copy of a fresh build, byte for byte.
 - The scenarios of the
   [acceptance documents](../../docs/for-humans/behaviour/web-monitor/README.md)
   run it through `c2 web` in a package: `crates/climon2-e2e/tests/web.rs`
   (WREQ-01, WLIFE-01, WCMD-08 for `c2 web`, and the "still running" record
-  of WLOG-01).
+  of WLOG-01) and `crates/climon2-e2e/tests/web_page.rs` (WREQ-15, except
+  the notification worker's script, which does not exist yet, and the Web
+  part of WREQ-18).
 
 Both use the Web harness, `climon2_test_term::web`: it starts the program,
 waits for its state file, asks the operating system what it listens on,

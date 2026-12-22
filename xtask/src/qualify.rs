@@ -135,8 +135,9 @@ const WINDOWS_WORKSPACE: &[&[&str]] = &[
     // ONE-04: the Link layer and its protocol transcripts.
     &["-p", "climon2-link"],
     &["-p", "climon2-relay"],
-    // Until #1433 the web monitor only refuses on Windows.
-    &["-p", "climon2-web"],
+    // Until #1433 the web monitor only refuses on Windows, and holds no page, which its
+    // unit tests ask for.
+    &["-p", "climon2-web", "--test", "windows"],
     &["-p", "climon2-launcher"],
     // The CLI's tests but the end-to-end scenarios #328 ported
     // (docs/for-humans/windows/qualification.md), which the Windows Test job

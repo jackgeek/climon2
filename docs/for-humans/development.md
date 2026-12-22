@@ -35,6 +35,8 @@ summary. `cargo xtask help <command>` explains one command in full, such as
 
 - The pinned Rust toolchain, a C compiler and libclang.
 - ShellCheck, Python 3.11 or newer, GNU bash 5.x, vim and less.
+- `curl` and `unzip`, and the network for the first build: see
+  [Bun, for the web monitor's page](#bun-for-the-web-monitors-page).
 
 Interactive tests use `CLIMON2_TEST_BASH` if set. Otherwise they look for
 Homebrew bash on macOS, or `/bin/bash` and `/usr/bin/bash` on Linux. macOS
@@ -46,6 +48,52 @@ locally the tests are skipped and the skip is reported. On Arch Linux, use
 On macOS, Apple Silicon or Intel, add both Rust targets before you run
 workspace tests, `dist` or `install`:
 `rustup target add aarch64-apple-darwin x86_64-apple-darwin`.
+
+### Bun, for the web monitor's page
+
+The [web monitor](../../GLOSSARY.md#web-monitor) serves a page to browsers.
+The page is written in TypeScript, and Cargo builds it whenever it builds the
+`climon2-web` crate, with Bun: a JavaScript runtime, package manager and
+bundler in one program
+([ADR 0021](../adr/0021-web-view-runs-only-its-own-code-and-xterm-js.md)).
+You do not install Bun. The crate's build script does this instead:
+
+1. It downloads the one release that `pins/bun.txt` names, with `curl`, and
+   unpacks it with `unzip`. It checks the archive, and the program inside,
+   against the SHA-256 hashes pinned there.
+2. It keeps the program in `climon2/bun` under your cache folder
+   (`$XDG_CACHE_HOME`, or `~/.cache`), so later builds download nothing.
+   `CLIMON2_BUN_CACHE` names another folder.
+3. It checks the program's hash again before every use. A program that
+   differs is never run.
+4. It has Bun install the page's two packages, at the versions and hashes
+   that `crates/climon2-web/page/bun.lock` holds, into a copy of the page
+   under Cargo's output folder. No package's install script runs, and the
+   source tree is never written.
+
+So building needs:
+
+- `curl` and `unzip`;
+- the network, the first time: `github.com` for Bun, and
+  `registry.npmjs.org` for the packages, which Bun then keeps in its own
+  cache;
+- Linux or macOS, on x86-64 or aarch64. Bun's Linux release needs glibc,
+  and on x86-64 a processor with AVX2. No page is built for a Windows
+  target yet ([#1433](https://github.com/jackgeek/climon2/issues/1433)).
+
+To build with a Bun you already have, set `CLIMON2_BUN` to the program.
+Nothing is downloaded then. It must be the pinned release's program, byte
+for byte, or the build stops.
+
+To change the page's packages, edit `crates/climon2-web/page/package.json`
+and run the cached Bun's `install` in that folder; `bunfig.toml` there keeps
+install scripts off. Commit the changed `bun.lock`, and update
+`pins/xterm.txt`, which holds the SHA-256 of every packaged file the page
+includes. The build stops while the lockfile, `package.json` and those pins
+disagree. The `node_modules` folder that `install` leaves beside the sources
+is ignored by Git and by the build. To change Bun itself, update every line of `pins/bun.txt` from the
+release's signed `SHASUMS256.txt`. Either change is reviewed as a change to
+code that the page trusts.
 
 ## What CI runs
 

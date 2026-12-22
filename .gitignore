@@ -21,3 +21,8 @@ __pycache__/
 /crates/*/.tmp*/
 /crates/*/target/
 /xtask/.tmp*/
+
+# Packages a developer installs beside the page's sources, for an editor or
+# for the page's own tests. The build of climon2-web never reads them: it
+# installs its own copy under Cargo's output folder (ADR 0021).
+/crates/climon2-web/page/node_modules/

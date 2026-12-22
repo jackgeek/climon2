@@ -26,6 +26,11 @@ serde_json.workspace = true
 # Writes the records of the web monitor's log.
 tracing = "0.1.44"
 
+# The build script checks the pinned Bun's SHA-256 before it runs it
+# (ADR 0021). Build dependencies are held to ADR 0024's list too.
+[build-dependencies]
+sha2 = { version = "=0.11.3", default-features = false }
+
 [dev-dependencies]
 # Its own tests build the clock hook, as a package's tests may (#322).
 climon2-web = { path = ".", features = ["test-hooks"] }
@@ -34,6 +39,11 @@ climon2-web = { path = ".", features = ["test-hooks"] }
 climon2-test-term = { path = "../climon2-test-term" }
 # The platform's owner-only checks lift the umask.
 libc = "0.2.191"
+# The tests of the page's build include the build script's own modules.
+sha2 = { version = "=0.11.3", default-features = false }
+# Small socket buffers, for the test of an answer that a visitor does not
+# read.
+socket2 = "0.6.5"
 tempfile = "3.27.0"
 
 [target.'cfg(unix)'.dev-dependencies]
