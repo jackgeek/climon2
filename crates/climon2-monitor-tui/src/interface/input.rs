@@ -159,7 +159,12 @@ impl Interface {
             Some(Wheel::History(rows)) => self.ask(library::Action::Look(Look::Scroll(rows))),
             Some(Wheel::Key(key)) => Key::Cursor(key).encode(&taking.modes, typed),
             Some(Wheel::Nothing) => {}
-            None => mouse::encode(mouse, cell, &taking.modes, typed),
+            None => {
+                self.submit(typed);
+                let mut report = Vec::new();
+                mouse::encode(mouse, cell, &taking.modes, &mut report);
+                self.ask(library::Action::Drive(Drive::Pointer(report)));
+            }
         }
         Ok(None)
     }
@@ -242,11 +247,13 @@ impl Interface {
         self.accepting().filter(|_| !command)
     }
 
-    /// The selected session's terminal modes while it accepts application
-    /// input: no modal is open, the host has room for it, and its control
-    /// period's restoration is applied, ready and painted.
+    /// The selected session's terminal modes while keys are typed for it:
+    /// no modal is open, the host has room for it, the small sessions
+    /// drawer has no focus, and its control period took input. A resize
+    /// that restores it again does not send them elsewhere (#1919).
     fn accepting(&self) -> Option<Modes> {
-        self.taking().map(|taking| taking.modes)
+        let modes = self.monitor.typing(&self.device);
+        modes.filter(|_| !self.device.drawer.is_focused())
     }
 
     /// The target taking application input, as the library says, unless

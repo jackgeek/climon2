@@ -3,6 +3,15 @@
 use super::*;
 
 impl Monitor {
+    /// Gives the selected session the user's keys or mouse report.
+    pub(super) fn give(&mut self, input: Drive, consumer: &dyn Consumer) {
+        match input {
+            Drive::Input(bytes) => self.submit(bytes, consumer),
+            Drive::Pointer(bytes) => self.point(bytes, consumer),
+            _ => {}
+        }
+    }
+
     /// A paste is data for the target that took input when it began, sent
     /// with that target's markers while it still takes input; once it does
     /// not, the paste is [cut](Monitor::cut) (spec #73, "Paste rules",
@@ -89,9 +98,37 @@ impl Monitor {
         terminal.input().map(|authority| (id, terminal, authority))
     }
 
-    /// Submits application `bytes` to the target taking input now, under
-    /// its current authority; without one they are discarded.
+    /// The modes keys are typed in for the selected session, while they are
+    /// for it: its consumer shows its canvas, and its control period took
+    /// input. A resize that restores the session again changes nothing:
+    /// [`Monitor::taking`] has no target then, but keys typed are kept for
+    /// it (#1919).
+    pub fn typing(&self, consumer: &dyn Consumer) -> Option<Modes> {
+        let terminal = self.terminals.get(self.shown(consumer)?)?;
+        let view = terminal.view().filter(|_| terminal.typing())?;
+        Some(view.modes())
+    }
+
+    /// Submits the keys in `bytes` to the session they are typed for
+    /// ([`Monitor::typing`]), at once or when its restoration is ready;
+    /// without one they are discarded.
     pub(super) fn submit(&mut self, bytes: Vec<u8>, consumer: &dyn Consumer) {
+        if bytes.is_empty() || self.typing(consumer).is_none() {
+            return;
+        }
+        if let Some(id) = self.selected.clone() {
+            let terminal = self.terminal(&id);
+            terminal.return_live();
+            // A paste cut short ends before the keys typed after it.
+            let (end, keys) = (terminal.paste_end(), terminal.typed(&bytes));
+            self.request(&id, end);
+            self.request(&id, keys);
+        }
+    }
+
+    /// Submits a mouse report to the target taking input now, under its
+    /// current authority; without one it is discarded.
+    pub(super) fn point(&mut self, bytes: Vec<u8>, consumer: &dyn Consumer) {
         if bytes.is_empty() {
             return;
         }
@@ -100,7 +137,7 @@ impl Monitor {
             .map(|(id, _, authority)| (id.clone(), authority));
         if let Some((id, authority)) = target {
             self.terminal(&id).return_live();
-            self.request(&id, Some(Request::Input(authority, bytes)));
+            self.request(&id, Some(Request::Pointer(authority, bytes)));
         }
     }
 

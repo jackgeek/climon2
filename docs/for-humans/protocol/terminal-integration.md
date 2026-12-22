@@ -91,7 +91,9 @@ host under four rows or five columns shows `Terminal too small` and sends no
 resize. Input readiness (applied, Ready accepted and a frame that shows the
 restoration now: selected, uncovered and with room) is tracked for the input
 router ([#109](https://github.com/jackgeek/climon2/issues/109)), which
-forwards keys to the selected session only while that readiness holds.
+forwards keys to the selected session only while that readiness holds, or
+[keeps them](#transparent-keyboard-and-exact-paste) while a resize restores it
+again ([#1919](https://github.com/jackgeek/climon2/issues/1919)).
 
 **Implemented with packaged evidence ([#111](https://github.com/jackgeek/climon2/issues/111)):**
 [exact paste](#transparent-keyboard-and-exact-paste), mouse and focus for
@@ -101,7 +103,8 @@ bracketed-paste mode is on; a pending prefix before it becomes one literal
 prefix for that target, and none is left pending. A paste or gesture whose
 target stops taking input (a modal, a switch, a new control period or
 restoration, revocation or disconnect) is discarded through its end marker
-or release, and a pending prefix is discarded on such a change. A bracketed
+or release, and a pending prefix is discarded on such a change, except a new
+restoration in the same control period. A bracketed
 paste cut short while its control period lasts (a new restoration, a host
 too small) owes its application the end marker, sent under the session's
 current authority once that restoration is ready (owner decision on #111);
@@ -513,7 +516,14 @@ The unprefixed takeover key only takes control of the selected revoked target,
 is consumed rather than replayed, and is ordinary input when controlling/ready.
 Selector/modal UI owns nonglobal keys/paste and never takes over via that key.
 Empty, revoked, restoring, stale-inspection, and too-small targets do not buffer
-application input for later.
+application input for later. A resize is the one exception ([#1919](https://github.com/jackgeek/climon2/issues/1919)):
+it restores the session again within its control period, and the user goes on
+typing at the same session. Once a restoration of that period has taken input,
+keys typed while a resize restores it again are kept, at most 64 KiB, and sent
+once, in order, when the new restoration is ready. Keys the daemon refused
+without effect because that restoration overtook them are sent again before
+them. Kept keys never outlive the control period. Mouse reports and pastes are
+not kept.
 
 Ctrl+[ remains allowed as prefix: bare Escape waits, and legacy
 Alt+g/Alt+x/Alt+j/Alt+? can be identical to prefix+g/x/j/?.
@@ -536,9 +546,11 @@ prefix+j. If paste begins after a pending prefix, emit one literal prefix to the
 current accepting target (otherwise discard it), then handle paste as data.
 Pasted bytes never complete a pending command; paste end leaves no pending prefix.
 
-Opening/closing modal UI, switching target, changing control period, new
-restoration, disconnect/revocation, or otherwise losing input validity clears
-pending prefix and invalidates an open paste. Discard remaining payload through
+Opening/closing modal UI, switching target, changing control period,
+disconnect/revocation, or otherwise losing input validity clears
+pending prefix and invalidates an open paste. A new restoration in the same
+control period, which only a resize brings, invalidates an open paste but
+leaves a pending prefix waiting for its key ([#1919](https://github.com/jackgeek/climon2/issues/1919)). Discard remaining payload through
 its end marker even if a target later becomes ready. Never forward an old paste
 or gesture to another session/generation/authority.
 
