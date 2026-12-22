@@ -76,6 +76,14 @@ b"\x1b[23;0t" // pop, at orderly exit
 
 Each write is queued whole between frames, never inside one.
 
+A host that has not yet taken what the monitor wrote before is not sent every
+change of the count. Once it has taken that, the monitor writes only the
+newest title, after the [attention report](report-attention.md) when that
+changed too, and nothing when the count is the one the host last heard
+([#1905](https://github.com/jackgeek/climon2/issues/1905)). So a host can miss
+counts that came and went while it took no output, and what waits for it does
+not grow with them.
+
 ## Guarantees and limits
 
 - A session's own title never reaches the host. Titles a session's program
