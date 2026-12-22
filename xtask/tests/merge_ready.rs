@@ -596,7 +596,7 @@ fn a_pass_on_another_macos_machine_counts_and_the_status_names_it() {
         (
             "macos-15",
             ["macos-15-intel", "macos-15", "macos-26"],
-            "; macOS jobs on macos-26 (Apple silicon), macos-15-intel (Intel)",
+            "; macOS jobs on macos-15-intel (Intel), macos-26 (Apple silicon)",
         ),
     ] {
         let status = publish(macos_on(artifact, machines));

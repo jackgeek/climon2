@@ -78,14 +78,15 @@ fi
 # list a job indexes by github.run_attempt, whose entry 0 no attempt has. A
 # job cannot change machine while it waits, and GitHub ends one that got no
 # runner; rerunning the failed jobs starts the next attempt, which asks for
-# the next machine: macos-15 and macos-26 are Apple silicon, macos-15-intel is
-# Intel. Only a pull request and a push to main move on. A tag, a release and
+# the next machine: macos-15, then macos-15-intel, GitHub's Intel machines,
+# which are busy at other times than its Apple silicon ones, then macos-26,
+# Apple silicon as macos-15 is. Only a pull request and a push to main move on. A tag, a release and
 # anything else get no list, and a job with no entry asks for macos-15, so a
 # release is always built and tested on the machine its users' archive names.
 runners=
 if [[ "${RELEASE:-}" != true \
   && ("$EVENT" == pull_request || ("$EVENT" == push && "${REF:-}" == refs/heads/main)) ]]; then
-  order=(macos-15 macos-26 macos-15-intel)
+  order=(macos-15 macos-15-intel macos-26)
   # GitHub allows 50 reruns of a run, so 51 attempts.
   for ((attempt = 1; attempt <= 51; attempt++)); do
     runners+=",\"${order[(attempt - 1) % 3]}\""

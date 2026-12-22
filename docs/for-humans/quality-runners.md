@@ -264,8 +264,12 @@ macOS jobs of `check.yml` on a pull request and on a push to `main` ask for:
 | Attempt | Machine | Processor | macOS |
 | --- | --- | --- | --- |
 | 1, 4, 7, … | `macos-15` | Apple silicon | 15 |
-| 2, 5, 8, … | `macos-26` | Apple silicon | 26 |
-| 3, 6, 9, … | `macos-15-intel` | Intel | 15 |
+| 2, 5, 8, … | `macos-15-intel` | Intel | 15 |
+| 3, 6, 9, … | `macos-26` | Apple silicon | 26 |
+
+Intel comes second because GitHub's Intel machines are a pool apart: on
+2026-12-22 `macos-26` waited as long as `macos-15` did, and
+`macos-15-intel` started within 3 to 13 minutes.
 
 What starts the next attempt is a rerun of the run's failed jobs: **Re-run
 failed jobs** on the run's page, `gh run rerun <run> --failed`, or
@@ -275,8 +279,14 @@ repeats only the failed jobs and those that waited for them: a job that
 passed in an earlier attempt keeps its result and its machine.
 
 A rerun asks for the next machine whatever failed the job. A test that fails
-on `macos-15` is rerun on `macos-26`, which is also Apple silicon; when it
-passes there, look at the first attempt's failure before taking the pass.
+on `macos-15` is rerun on `macos-15-intel`, which runs the other half of the
+archive; when it passes there, look at the first attempt's failure before
+taking the pass.
+
+GitHub works out a job's name only when the job starts. A macOS job that is
+skipped therefore shows its name unevaluated in GitHub's list, as
+`Smoke / ${{ (fromJSON(…))[github.run_attempt] || 'macos-15' }}`; that is no
+fault, and nothing reads a skipped job's name.
 
 **A check says where it ran.** A job's name ends with its machine, such as
 `Smoke / macos-26`, and the Release artifact job, whose name is the
@@ -286,7 +296,7 @@ the one its machine's label names, and writes a line like this in the job's
 summary:
 
 ```text
-Ran on `macos-15-intel`: Intel (x86_64), attempt 3 of this run.
+Ran on `macos-15-intel`: Intel (x86_64), attempt 2 of this run.
 ```
 
 `merge-ready` takes a required macOS job that passed on any of the three
@@ -303,8 +313,8 @@ own half. Any of the three builds the same archive, checks both halves'
 signatures and exported symbols, and loads its own half of the client
 library. Smoke and Scenarios on `macos-26` test the Apple silicon half on a
 newer macOS; on `macos-15-intel` they test the Intel half alone. So a pull
-request that passed its third attempt has not run the Apple silicon half,
-and its status says so.
+request whose Smoke passed only on its second attempt has not run the Apple
+silicon half, and its status says so.
 
 **A release never moves.** A tag's and a release's jobs ask for `macos-15`
 on every attempt: `tools/check-platforms.sh` lists other machines only for a
@@ -330,7 +340,7 @@ resort (2026-12-22), and it is not used, for three reasons:
 GitHub keeps `macos-15-intel` until it retires the macOS 15 image, which it
 has announced for autumn 2027, and supports no Intel Mac after that
 ([announcement](https://github.blog/changelog/2025-09-19-github-actions-macos-13-runner-image-is-closing-down/)).
-The third machine then has to change.
+The second machine then has to go.
 
 Homebrew has no ready-made bash for Intel Macs and built it from source in
 every job there, which took ten minutes in one job and hung in another. So on
