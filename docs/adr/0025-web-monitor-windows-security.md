@@ -113,8 +113,8 @@ This is a plan. No Windows code of the web monitor exists yet: tickets
      changes nothing.
    - The start time is what tells the old web monitor from a later process
      with the same process ID. That a reused process ID comes with another
-     start time is one of the facts not yet measured for the web monitor
-     (see below); decision 3 rests on the same fact.
+     start time has been measured (see below); decision 3 rests on the same
+     fact.
 7. **Stopping.** Windows has no SIGTERM. Ctrl+C or Ctrl+Break ends the web
    monitor with status 130. A closing console, a sign-out or a shutdown ends
    it with 129. There is no 143. After a close Windows gives each process of
@@ -159,9 +159,9 @@ This is a plan. No Windows code of the web monitor exists yet: tickets
   listen on the same port number at every address at once. It receives
   nothing sent to loopback. In one order the web monitor starts although a
   program of the same user already listens that way. ADR 0013 measured both
-  on IPv4 and accepted them for the relay. For the web monitor the owner has
-  not been asked yet: the question waits for probe 1, which measures the
-  same on IPv6.
+  on IPv4 and accepted them for the relay. Probe 1 has since measured both
+  on IPv6 and for the two listeners together, with the same result. For the
+  web monitor the owner has not been asked yet.
 
 #### Measured and not yet measured
 
@@ -179,14 +179,36 @@ measured for ADR 0013 on Windows 11 25H2:
   own tests show it for copied handles, on IPv4
   (`crates/climon2-platform/tests/handover_windows.rs`).
 
-The facts that are new with the web monitor are **not measured yet**: the
-same for `::1` and for the two listeners together, a copied handle on an
-IPv6 listener included, whether the Close sent to
-each web view arrives however the process then ends, that a reused PID comes
-with another creation time, whether the pairing QR code draws in Windows
-Terminal and VS Code, and the HTTPS client on Windows.
-[Windows web monitor probes](../research/windows-web-probes.md) holds the
-probes and their state. A measurement that contradicts a decision here goes
+The facts that are new with the web monitor were measured on 2026-12-22
+([#1431](https://github.com/jackgeek/climon2/issues/1431)), on Windows 11
+25H2 for ARM64 and on Windows Server 2025 for x64, two machines hosted by
+GitHub. None contradicts a decision here:
+
+- `::1` behaves as 127.0.0.1 does, alone and with the two listeners
+  together. No second socket can bind either address on the port, and every
+  dial to 127.0.0.1, to `::1` and to `localhost` reaches the web monitor.
+- A copy of each listener made as the hand-over makes it stays exclusive,
+  on `::1` as on 127.0.0.1. Another account that asks for the listeners is
+  refused.
+- The two loopback listeners together raise no firewall prompt and get no
+  rule.
+- All 16 web views receive their Close and end in order, in conhost,
+  Windows Terminal and VS Code, however the process then ends. Only a
+  process that ends itself ends with 129; one that Windows ends has another
+  status. So decision 7 holds when the web monitor ends itself after
+  closing its web views.
+- A reused PID comes with another creation time.
+- The pairing QR code reads from a picture of conhost, Windows Terminal and
+  VS Code when it is drawn with its own colours. Drawn in the console's own
+  colours it reads only with dark and light exchanged.
+- The HTTPS client builds on Windows with a C compiler alone, accepts each
+  push service's certificate, and loads no certificate library of Windows.
+
+**Not measured yet:** Windows 11 on x64, which the owner's VM is; a phone
+reading the QR code; a sign-out and a shutdown; and the web monitor's own
+restart, which `WLIFE-03-W` shows when it is built.
+[Windows web monitor probes](../research/windows-web-probes.md) holds every
+result and what is left. A measurement that contradicts a decision here goes
 to the owner, who decides again, as happened twice for ADR 0013.
 
 #### Considered options
