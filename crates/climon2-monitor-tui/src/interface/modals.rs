@@ -364,6 +364,12 @@ mod tests {
         on_a_host(|interface| {
             shown(interface);
             assert!(!interface.device.screen.on_backdrop((0, 5)));
+            assert!(!interface.device.dismissible(), "nothing is open");
+            let id = "00000000-0000-4000-8000-0000000000d1".parse().unwrap();
+            let id = climon2_monitor::SessionAt::local(id);
+            interface.device.deleting = Some(super::Confirmation::new(id));
+            assert!(interface.device.dismissible(), "a confirmation");
+            interface.device.deleting = None;
             interface.input(b"\x10").unwrap();
             shown(interface);
             assert!(interface.device.screen.on_backdrop((0, 5)));
