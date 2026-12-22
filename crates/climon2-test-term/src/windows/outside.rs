@@ -88,10 +88,37 @@ pub fn rerun_outside() -> bool {
     eprintln!("{}", finished.stderr);
     assert!(
         finished.status == 0 && finished.stdout.contains("1 passed"),
-        "{name} failed outside every job with status {:#x}",
-        finished.status
+        "{name} failed outside every job with status {:#x}{}",
+        finished.status,
+        panics(&finished.stdout)
     );
     true
+}
+
+/// Where and why the run in `output`, a test binary's, panicked: each
+/// panic's location and the first lines of its message, up to any `LOGS:`
+/// dump, so that a tool that keeps only the end of a failing run's output
+/// still shows the cause beside the failure that ends it.
+fn panics(output: &str) -> String {
+    const LINES: usize = 4;
+    let lines: Vec<&str> = output.lines().collect();
+    let mut said = String::new();
+    for (at, line) in lines.iter().enumerate() {
+        if !line.contains("panicked at") {
+            continue;
+        }
+        said.push_str("\n  ");
+        said.push_str(line);
+        let message = lines[at + 1..].iter().take(LINES);
+        for line in message.take_while(|line| !line.starts_with("LOGS:")) {
+            said.push_str("\n  ");
+            said.push_str(line);
+        }
+    }
+    if said.is_empty() {
+        return said;
+    }
+    format!("; it panicked:{said}")
 }
 
 /// What a program run outside the test's job left: its full exit status and
@@ -512,5 +539,26 @@ impl Drop for Attributes {
     fn drop(&mut self) {
         // The list was initialized in `new`.
         unsafe { DeleteProcThreadAttributeList(self.list()) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::panics;
+
+    #[test]
+    fn a_failed_run_says_where_and_why_it_panicked_without_its_logs() {
+        let output = "running 1 test\n\
+            thread 'one' (7) panicked at tests\\one.rs:9:5:\n\
+            the mark never reached Alpha: 126 13 \n\
+            LOGS:\n\
+            a very long log\n\
+            test one ... FAILED\n";
+        assert_eq!(
+            panics(output),
+            "; it panicked:\n  thread 'one' (7) panicked at tests\\one.rs:9:5:\
+             \n  the mark never reached Alpha: 126 13 "
+        );
+        assert_eq!(panics("test one ... ok\n1 passed"), "");
     }
 }
