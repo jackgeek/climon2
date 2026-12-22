@@ -19,6 +19,7 @@ fails on platform code anywhere else and names where it should go.
 cargo test --workspace --locked
 cargo xtask page-tests
 cargo xtask setup-quality
+cargo xtask page-gate
 cargo xtask check
 cargo xtask check --print-mutation-plan
 cargo xtask check --full
@@ -332,6 +333,40 @@ It comes in two levels:
 `--mutate-all` mutates every shipped file whole, at either level.
 `cargo xtask mutate`, which the [quality runners](quality-runners.md) run,
 chooses as the ticket gate does, and does not measure load.
+
+**The web monitor's page.** The page's logic is TypeScript, and the gate holds
+it to the same two rules. The Linux gate does so first, in `cargo xtask check`
+and in `cargo xtask mutate`. To run this part alone, which takes seconds:
+
+```sh
+cargo xtask setup-quality   # once
+cargo xtask page-gate
+```
+
+- **What is logic:** every TypeScript file under `crates/climon2-web/page/src`,
+  except the drawing files listed in `crates/climon2-web/page/drawing.txt`. A
+  drawing file only puts things on the screen and decides nothing. The gate
+  neither scores nor mutates it. A name on the list that matches no file
+  fails the gate.
+- **Unit tests:** `crates/climon2-web/page/tests/*.test.ts`, which import
+  `test` and `expect` from `bun:test`. The
+  [pinned Bun](#bun-for-the-web-monitors-page) runs them with coverage. They
+  have no browser. A test of a timer moves Bun's fake timers.
+- **CRAP:** the score of a function counts the lines the tests ran. A
+  one-line arrow function that is never called counts as covered, because its
+  line ran. Its mutants still survive.
+- **Mutation:** StrykerJS changes all the logic, not only what your change
+  touches, and runs the unit tests for each mutant. No comment can exempt a
+  mutant: one that StrykerJS is told to ignore fails the gate.
+- **The gate proves itself** at every run: on a small page in
+  `xtask/tests/fixtures/page-gate` it must refuse an uncovered function and a
+  survivor, and accept both once their files are listed as drawing code.
+
+The gate works on a copy of the page in `target/page-gate`. The first run
+downloads StrykerJS there from `registry.npmjs.org`, at the versions and hashes
+in `tools/page-gate/bun.lock`. To upgrade it, edit `package.json` in
+`tools/page-gate`, run the pinned Bun's `install` there and commit the new
+lockfile.
 
 **Platform files.** A **platform file** holds code for one kind of operating
 system and is named by its suffix: `.unix.rs`, `.linux.rs`, `.macos.rs` or
