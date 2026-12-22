@@ -5,7 +5,6 @@
 use std::{
     fs::{self, File},
     io::{self, Read},
-    ops::ControlFlow,
     path::Path,
     process::{Command, Stdio},
     thread,
@@ -165,11 +164,11 @@ pub fn readable(descriptor: std::os::fd::RawFd) -> bool {
 #[cfg(unix)]
 pub fn step_until_done(
     descriptor: std::os::fd::RawFd,
-    mut step: impl FnMut() -> ControlFlow<(), bool>,
+    mut step: impl FnMut() -> std::ops::ControlFlow<(), bool>,
 ) -> bool {
     let started = Instant::now();
     loop {
-        let ControlFlow::Continue(wait) = step() else {
+        let std::ops::ControlFlow::Continue(wait) = step() else {
             return true;
         };
         if started.elapsed() >= BOUND {
