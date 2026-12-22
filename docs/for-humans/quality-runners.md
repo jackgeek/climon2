@@ -547,7 +547,22 @@ goes ahead of the queue as CI tickets do.
 To add a bound, mark its two moments in the scenario where the test read the
 clock, then add an entry to `bounds.rs` that names the scenario, the marks
 and the limits the test held. A mark made more than once is counted by
-number, as for the gaps between successive dials.
+number, as for the gaps between successive dials; as the last one before
+the bound's end, as for the last unit an end can have heard before it
+noticed silence; or pairwise with its end's marks, as for each call the
+library host makes. A program the scenario runs can mark too: the library
+host marks the library's calls, from `climon2_test_net::release_timing`.
+
+Two kinds of entry go further:
+
+- A scenario that cannot reach its moment without a test hook runs against
+  the workspace's own test build instead of the archive, when the bound
+  holds in real time there too. LIB-06's cleanup wait is one: the library
+  waits for its workers on the system's clock in every build.
+- A test that once slept to hold that something did not happen meanwhile
+  calls `release_timing::hold` instead. The suite answers that mark only
+  after the time `HOLDS` in `bounds.rs` gives it, so the scenario waits
+  that long only when the suite runs it.
 
 ## Why the jobs run on push
 

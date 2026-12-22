@@ -8,6 +8,7 @@ use super::{
     scenarios::{Owner, Setup, attempts, create, drain_to_terminal, wait},
 };
 use climon2_core::native;
+use climon2_test_net::release_timing;
 use serde_json::{Map, Value, json};
 
 /// Creates on `owner`, once more if the first create failed explicitly.
@@ -159,8 +160,12 @@ pub fn workers(setup: &Setup) -> Value {
     let mut report = Map::new();
     report.insert("create".into(), create);
     let ran = owner.start(move || {
+        // LIB-06: the release-timing suite holds that `run` waited the
+        // cleanup limit before it returned (#1820).
+        release_timing::mark("library workers run called");
         let run = api.run(handles);
         let destroy = api.destroy(handles);
+        release_timing::mark("library workers destroyed");
         json!({ "run": run, "destroy_after_run": destroy })
     });
     report.insert(
