@@ -88,8 +88,9 @@ impl Monitor {
     /// connected session that needs attention with the newest daemon
     /// change at the action. The jump dismisses a toast covering it,
     /// selects it, takes control only while the monitor neither holds nor
-    /// is acquiring it, shows its live view and acknowledges its attention
-    /// once viewed. With none, the selection stays and `No sessions need
+    /// is acquiring it ([`Monitor::take`]: a session this monitor yielded is
+    /// retaken only if nobody controlled it since, ADR 0019), shows its
+    /// live view and acknowledges its attention once viewed. With none, the selection stays and `No sessions need
     /// attention` shows for a while.
     pub(super) fn jump(&mut self, now: Instant, consumer: &dyn Consumer) {
         let Some(id) = self.registry.attention() else {

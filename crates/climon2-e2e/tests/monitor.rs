@@ -1611,14 +1611,36 @@ fn clock(package: &Package, millis: Option<u64>) -> PathBuf {
     path
 }
 
+/// [`kept`], by a session daemon that does not offer `yield-v1` (its test
+/// hook; a test build only): a daemon from before ADR 0019.
+fn kept_without_yield(package: &Package, script: &str, finish: &str) -> String {
+    let at = clock(package, None);
+    let withheld = ("CLIMON2_DAEMON_WITHHOLD", Path::new("yield-v1"));
+    kept_with(
+        package,
+        script,
+        finish,
+        vec![("CLIMON2_DAEMON_CLOCK", &at), withheld],
+    )
+}
+
 /// [`kept`], with the daemon reading its status clock from `clock`,
 /// if one is given.
 fn kept_on(package: &Package, script: &str, finish: &str, clock: Option<&Path>) -> String {
+    kept_with(
+        package,
+        script,
+        finish,
+        Vec::new()
+            .into_iter()
+            .chain(clock.map(|clock| ("CLIMON2_DAEMON_CLOCK", clock)))
+            .collect(),
+    )
+}
+
+/// [`kept`], its daemon given the test `hooks`.
+fn kept_with(package: &Package, script: &str, finish: &str, hooks: Vec<(&str, &Path)>) -> String {
     let script = format!("{script}\nuntil [ -e \"$HOME/{finish}\" ]; do sleep 0.05; done");
-    let mut hooks = Vec::new();
-    if let Some(clock) = clock {
-        hooks.push(("CLIMON2_DAEMON_CLOCK", clock));
-    }
     let output = support::scripted_with(
         package,
         "c2",
@@ -3771,8 +3793,9 @@ fn the_selected_session_fills_the_host_below_one_top_row_at_its_effective_geomet
 /// CTL-05 (Monitor) and TRM-03 (real host resizes): Resize goes only to the
 /// selected controller. Selecting a session, initially or explicitly, sizes
 /// it to the host less the top row; after another is selected, host resizes
-/// reach only that one, although the first stays controlled in the
-/// background; selecting the first again sizes it to the host as it is then.
+/// reach only that one, the first having been yielded (ADR 0019);
+/// selecting the first again retakes it and sizes it to the host as it is
+/// then.
 #[test]
 fn host_resizes_reach_only_the_selected_controller() {
     let package = Package::new();
@@ -3796,9 +3819,13 @@ fn host_resizes_reach_only_the_selected_controller() {
     terminal.send("\x1dg").unwrap();
     enter_on(&mut terminal, "First");
     sized_to(&package, "First", &["24 80", "29 120", "34 90"]);
-    for session in package.list() {
-        assert_eq!(session["state"]["controlled"], true, "{session}");
-    }
+    let state = |title: &str| listed(&package, title)["state"]["controlled"].clone();
+    assert_eq!(state("First"), true);
+    listed_as(
+        &package,
+        "Second",
+        &json!({"lifecycle": "detached", "attachments": 0, "controlled": false}),
+    );
     terminal.send("\x1dx").unwrap();
     support::assert_released(&package, &mut terminal, 0);
     finish_sessions(&package, "finish");
@@ -4726,16 +4753,17 @@ fn uncontrolled_screen(label: &str, status: &str, says: &str) -> String {
 /// revoked), DSC-05 (Monitor: revocation) and INP-01 (Monitor: takeover):
 /// Alpha, the first to appear after an empty start, is the initial
 /// selection (#266); explicitly selecting
-/// Beta then leaves Alpha controlled by the monitor in the background, and
-/// typed keys reach only the selected session. Alpha's title updates in the
-/// background, under the large drawer, and switching back shows Alpha at once. When another client attaches,
+/// Beta then yields Alpha (ADR 0019), which its daemon reports with no
+/// attachment, and typed keys reach only the selected session. Alpha's
+/// title updates while it is yielded, under the large drawer, and switching
+/// back retakes Alpha, as nobody controlled it since. When another client attaches,
 /// the last acquisition wins: the selection stays on Alpha, which shows
 /// only the placeholder with its takeover hint, never its cached output;
 /// typed keys and a host resize reach no session, the take-control key does
 /// nothing in the large drawer or the key introduction, Alpha's title still
 /// updates, and the monitor never takes control back by itself. The
 /// take-control key then acquires Alpha and is consumed; once the monitor
-/// controls Alpha it is ordinary input. Beta, background throughout, then
+/// controls Alpha it is ordinary input. Beta, yielded meanwhile, then
 /// receives only what is typed once it is selected again.
 #[test]
 fn a_revoked_selection_shows_only_the_placeholder_until_the_take_control_key() {
@@ -4759,9 +4787,9 @@ fn a_revoked_selection_shows_only_the_placeholder_until_the_take_control_key() {
     first_row_starts(&terminal, "RAW");
     terminal.send("b").unwrap();
     received_by(&package, "Beta", b"b");
-    let attached =
-        serde_json::json!({"lifecycle": "attached", "attachments": 1, "controlled": true});
-    listed_as(&package, "Alpha", &attached);
+    let yielded =
+        serde_json::json!({"lifecycle": "detached", "attachments": 0, "controlled": false});
+    listed_as(&package, "Alpha", &yielded);
 
     terminal.send("\x1dg").unwrap();
     shows_row(&mut terminal, &format!("║{RUNNING} Alpha"));
@@ -4827,8 +4855,8 @@ fn a_revoked_selection_shows_only_the_placeholder_until_the_take_control_key() {
     ready_at(&mut terminal, "Alpha revoked", RUNNING, "29 120");
     terminal.send("td").unwrap();
     received_by(&package, "Alpha", b"actd");
-    // Beta, in the background all along, received nothing more: once
-    // selected, what it receives next follows anything sent before.
+    // Beta, yielded all along, received nothing more: once selected and
+    // retaken, what it receives next follows anything sent before.
     terminal.send("\x1dg").unwrap();
     enter_on(&mut terminal, "Beta");
     top_row_is(&mut terminal, &controlled("Beta", RUNNING));
@@ -4840,8 +4868,8 @@ fn a_revoked_selection_shows_only_the_placeholder_until_the_take_control_key() {
     // title itself is checked.
     support::assert_released(&package, &mut terminal, 0);
     assert_eq!(terminal.title().as_deref(), Some(TITLE));
-    // The monitor's exit handed Alpha back to the attached client, whose
-    // grant resized it back to that client's host.
+    // Leaving Alpha for Beta yielded it, which handed Alpha back to the
+    // attached client, whose grant resized it back to that client's host.
     attached_ready(&mut other);
     detach(other);
     finish_sessions(&package, "finish");
@@ -5222,7 +5250,9 @@ fn enter_selects_starting_and_unavailable_rows_read_only_until_the_user_acquires
     package.assert_clean();
 }
 
-/// CTL-04 (Monitor): when the only attached client of a session detaches,
+/// CTL-10 (Monitor, Fault; test build only), as CTL-04 stood before
+/// ADR 0019: Promoted's daemon withholds `yield-v1`, so the monitor cannot
+/// yield it. When the only attached client of a session detaches,
 /// the daemon promotes the monitor's passive client. The monitor applies
 /// that restoration and keeps the model live in the background without
 /// selecting the session, resizing it or sending it input: the selection
@@ -5232,6 +5262,9 @@ fn enter_selects_starting_and_unavailable_rows_read_only_until_the_user_acquires
 /// output written since included; only now is the session resized.
 #[test]
 fn promotion_keeps_a_background_model_without_selection_resize_or_input() {
+    if archive() {
+        return;
+    }
     let package = Package::new();
     without_first_run_toast(&package);
     // After an empty start Other, the first to appear, is the initial
@@ -5240,7 +5273,7 @@ fn promotion_keeps_a_background_model_without_selection_resize_or_input() {
     opened(&mut terminal);
     kept(&package, &watched("Other"), "finish");
     top_row_is(&mut terminal, &controlled("Other", RUNNING));
-    let promoted = kept(&package, &watched("Promoted"), "finish");
+    let promoted = kept_without_yield(&package, &watched("Promoted"), "finish");
     let other = attach(&package, &promoted);
     terminal.send("\x1dg").unwrap();
     shows_row(&mut terminal, &format!("║{RUNNING} Promoted"));
@@ -8371,7 +8404,10 @@ fn glance(terminal: &mut Terminal, status: &str, label: &str) {
 /// `done`, controlled in the background, so never acquired again. Another
 /// client's attach takes Alpha over, and from Alpha's placeholder prefix+j
 /// jumps to Gamma once Gamma reports `done`; then, once Alpha reports
-/// `blocked` while the other client shows it, prefix+j takes Alpha back.
+/// `blocked` while the other client shows it, prefix+j selects Alpha and
+/// takes nothing from that client (ADR 0019): Alpha shows the placeholder
+/// and is not acknowledged, until the take-control key acquires it and
+/// prefix+j, with Alpha controlled, acknowledges it.
 /// Beta's daemon killed after Beta reported `done` leaves it Disconnected,
 /// which never qualifies, so prefix+j keeps Alpha selected and says so in
 /// the top row's error slot. Each jump's acknowledgement shows only once
@@ -8419,8 +8455,17 @@ fn prefix_j_jumps_to_the_newest_connected_attention_and_acknowledges_it_once_rea
     report_state(&package, "Alpha", "blocked");
     glance(&mut terminal, ATTENTION, "Alpha");
     terminal.send("\x1dj").unwrap();
-    ready_at(&mut terminal, "Alpha", ACKNOWLEDGED, "29 120");
+    shows(&mut terminal, &not_controlled_screen("Alpha", ATTENTION));
+    assert!(
+        !other.screen().contains(VIEWED_ELSEWHERE),
+        "{}",
+        other.screen()
+    );
+    terminal.send("t").unwrap();
     other.wait_for_text(VIEWED_ELSEWHERE).unwrap();
+    ready_at(&mut terminal, "Alpha", ATTENTION, "29 120");
+    terminal.send("\x1dj").unwrap();
+    ready_at(&mut terminal, "Alpha", ACKNOWLEDGED, "29 120");
 
     report_state(&package, "Beta", "done");
     glance(&mut terminal, ATTENTION, "Beta");

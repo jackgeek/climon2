@@ -467,6 +467,23 @@ the `Instance` interface, as a monitor does.
 | CTL-07 Contract: once its Yield handed control back to the terminal client, the consumer learns that its Retake was declined | `an_embedding_consumer_learns_that_its_retake_was_declined` |
 | CTL-06 and CTL-07 Contract, a daemon that withholds `yield-v1` by its test hook (test build only): Yield and Retake are refused as unsupported, and the consumer keeps its control | `an_embedding_consumer_keeps_its_control_without_the_family` |
 
+### The monitor yields and retakes (`tests/yielding_monitor.rs`, ADR 0019, #1310)
+
+Each scenario drives the packaged monitor through a terminal, with the
+installed libraries and real session daemons. A session daemon's own
+report of its attachments and controller (`c2 list`) is the proof that
+control was given up or kept.
+
+| Scenario | Named test |
+|---|---|
+| CTL-02 Monitor: choosing another session leaves the first with no attachment and no controller, and keys reach only the session shown; choosing it again retakes it; after another client controlled and left a yielded session, choosing it shows the placeholder with nothing taken and no key delivered, until the take-control key acquires | `ctl_02_switching_away_yields_and_switching_back_retakes_unless_controlled_since` |
+| CTL-04 Monitor: a monitor promoted for a session it is not showing yields at once, the selection and the keys stay where they were, and choosing the session later shows the placeholder until the take-control key acquires | `ctl_04_a_promotion_for_a_session_not_shown_is_yielded_at_once` |
+| CTL-08 Monitor: an ordinary and a kept session, each left by the monitor that was its only attachment, run on with no controller; the row of the one left still follows its status; both outlive the monitor's exit and can be attached again | `ctl_08_a_session_left_with_no_attachment_runs_on_and_outlives_the_monitor` |
+| CTL-09 Monitor: while another client controls a yielded session, choosing it takes nothing from that client, which keeps its control and its keys | `ctl_09_a_declined_retake_takes_nothing_from_the_client_in_control` |
+| CTL-09 Monitor and Fault, a switch away and back before the Yield is answered (the session daemon stopped meanwhile): the monitor shows none of the session's content and delivers no key until the daemon serves the Yield and then the Retake | `ctl_09_a_switch_away_and_back_before_the_yield_is_answered_retakes` |
+| CTL-09 Monitor: a session that ends while yielded shows its outcome and no terminal content | `ctl_09_a_session_that_ends_while_yielded_shows_its_outcome_and_no_content` |
+| CTL-10 Monitor and Fault, session daemons that withhold `yield-v1` by their test hook (test build only): switching keeps control in the background, a promotion stays controlled in the background, and choosing either again shows it | `ctl_10_a_daemon_without_the_family_keeps_control_in_the_background` |
+
 ### Clipboard copies (`tests/clipboard.rs`, #476, #1273)
 
 Packaged, against real daemons, with no test hook, so each runs in a test

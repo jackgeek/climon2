@@ -302,7 +302,9 @@ mod tests {
             &mut terminal,
             Presentation::Revoked(super::super::Revocation::Takeover),
         );
+        assert!(terminal.taken_over());
         assert_eq!(terminal.leave(true), Some(Request::Yield));
+        assert!(!terminal.taken_over(), "who controls it now is not known");
         answered(&mut terminal, Request::Yield, Ok(()));
         assert_eq!(terminal.back(), None);
     }

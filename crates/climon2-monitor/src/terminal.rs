@@ -284,13 +284,16 @@ impl Terminal {
     /// held is over from this moment, before the Yield is answered, since
     /// no revocation follows a Yield: nothing more is asked under it and
     /// no view of it is kept. It is retaken later only if it was held
-    /// while the session was `shown` until now.
+    /// while the session was `shown` until now. Nothing is known from here
+    /// on of who controls the session, so its placeholder no longer says
+    /// it is viewed elsewhere (#400).
     pub(crate) fn leave(&mut self, shown: bool) -> Option<Request> {
         let period = self.held.map(|held| held.authority.period);
         let over = self.finished.is_some();
         self.yielding.leave(shown, period, over).then(|| {
             self.held = None;
             self.acquiring = Acquiring::No;
+            self.taken = false;
             if let Some(model) = self.model.as_mut() {
                 model.discard();
             }

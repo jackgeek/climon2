@@ -64,6 +64,91 @@ truthfully. Resource-blocked live rows remain visible and retry admission;
 failure to retain required identities is an explicit coordinated monitor failure.
 No persisted startup archive is implied.
 
+## Control follows showing
+
+**Implemented ([#1310](https://github.com/jackgeek/climon2/issues/1310))**
+for the sessions of the monitor's own machine, as
+[ADR 0019](../../../adr/0019-control-follows-showing.md) and
+[Define how a monitor yields control of a session it no longer views](https://github.com/jackgeek/climon2/issues/915)
+decided. This replaces the earlier rule that switching away retains control
+in the background.
+
+The selected session is the monitor's
+[shown session](../../../../GLOSSARY.md#attachment-and-control). The monitor
+controls only that one. The rules below apply where the session daemon
+offers `yield-v1`; the last two paragraphs say what happens elsewhere.
+
+**Leaving a session.** When another session is chosen, or the selection
+falls away, the monitor
+[yields](../../../../GLOSSARY.md#attachment-and-control) the session it
+leaves, if its connection is an
+[attachment](../../../../GLOSSARY.md#attachment-and-control): it controls
+the session, or another client took its control and it stayed attached.
+From that moment the monitor holds nothing of the session. It sends it no
+input, resize, focus or viewing, and paints none of its content. It does
+not wait for the Yield's answer to do so, because no
+[revocation](../../../../GLOSSARY.md#attachment-and-control) follows a
+Yield. The connection stays open and its row keeps its title, status and
+toasts.
+
+**Returning to a session.** Choosing a session the monitor yielded
+[retakes](../../../../GLOSSARY.md#attachment-and-control) it by the
+[control period](../../../../GLOSSARY.md#attachment-and-control) the monitor
+held when it yielded. The session daemon decides:
+
+- **Granted**, if nobody controlled the session since. The session's
+  restoration follows and it is shown live.
+- **Declined** otherwise. The session shows the
+  [placeholder](../../../../GLOSSARY.md#attachment-and-control), saying it
+  is not controlled here, until the take-control key acquires it.
+
+A period is retaken once. The monitor has nothing to retake, and asks for
+nothing on returning, when:
+
+- it was granted control of the session while it was not showing it, as a
+  [promotion](../../../../GLOSSARY.md#attachment-and-control) does: it
+  yields such control at once;
+- another client had taken its control before it left;
+- its Retake was declined, or failed.
+
+The session then shows the placeholder until the take-control key acquires
+it. Three choices are explicit and acquire as before, taking control from
+whoever has it: the first choice of a session this monitor never yielded,
+Enter on the row of the session already selected, and the take-control key.
+Initial selection is unchanged.
+
+**What the monitor remembers.** Control periods are kept in memory, for the
+run. Nothing is written to disk, and a monitor that is started again
+remembers none.
+
+**Races.** Requests on one connection are served in the order sent, and
+their records come back in the session daemon's order:
+
+| Race | What it comes to |
+|---|---|
+| The session is left and chosen again before the Yield is answered. | The Retake follows the Yield. A grant that arrives before the Yield's answer is one the Yield ends, so the monitor does not hold it. |
+| Another client takes control between the Yield and the Retake. | The Retake is declined: the placeholder. |
+| Control is granted for a session not shown. | It is yielded at once, with nothing to retake. |
+| The connection or the session daemon ends in between. | The Yield ends with the connection, and recovery stays passive: the monitor sends no Retake by itself. Choosing the session again retakes it by the period, which the session daemon judges alone, on any connection. |
+| The session's command ends while it is yielded. | Its row shows the outcome. The monitor received none of its output since the yield, so it has no terminal content to show. |
+| The Yield finds no room among the requests awaiting answers. | It goes once an answer frees room. Until it is answered the monitor holds no grant for the session. |
+| The Yield is refused for another reason. | The monitor logs it, holds nothing and retakes nothing. The session daemon may still count the monitor as the controller until another client takes control. |
+
+**Consequences.** A yielded session runs on with no controller. An
+[ordinary session](../../../../GLOSSARY.md#sessions) whose only monitor
+yielded it keeps running when that monitor exits or is killed. A session
+that ends while yielded shows no terminal content in this monitor.
+
+**A session daemon without `yield-v1`.** The monitor sends neither request.
+It keeps its control in the background until another client takes it, and
+choosing the session again acquires it, as before.
+
+**Remote sessions** keep their control in the background too, until the
+monitor link carries the two requests
+([#1312](https://github.com/jackgeek/climon2/issues/1312)).
+[Taking control back after a reconnect](#taking-control-back-after-a-reconnect)
+is unchanged.
+
 ## History and passive recovery
 
 Disconnected sessions expose their retained terminal/history read-only. Overlay
@@ -104,6 +189,8 @@ Recovery is passive: refresh metadata and reconcile retained state, but never
 automatically request takeover or replay indeterminate requests/input. The one
 exception, for remote sessions only, is
 [taking control back after a reconnect](#taking-control-back-after-a-reconnect).
+A session the monitor yielded is retaken only when its user chooses it
+again ([control follows showing](#control-follows-showing)).
 Remove the
 reconnection overlay after reconnect; a selected non-controller shows its
 connected placeholder until explicit acquisition. Daemon-initiated passive
