@@ -18,9 +18,11 @@ carries the fixed headers
 ([#1331](https://github.com/jackgeek/climon2/issues/1331)). `c2 web pair`
 pairs a browser with it
 ([#1332](https://github.com/jackgeek/climon2/issues/1332)): the verb runs in
-this same executable, so the CLI gains no dependency. A paired browser cannot
-sign in yet. Signing in, sessions, public addresses, the rest of its records
-and its limits arrive with later tickets of the specification.
+this same executable, so the CLI gains no dependency. A paired browser signs
+in on the socket
+([#1333](https://github.com/jackgeek/climon2/issues/1333)), and is sent
+nothing yet. Sessions, public addresses, the rest of its records and its
+limits arrive with later tickets of the specification.
 
 ## What it does
 
@@ -119,6 +121,55 @@ The order of events for one browser:
 Ctrl+C, a termination signal or a hang-up stops it with 128 plus the
 signal's number: 130, 143 or 129. Any other failure is the climon2 error
 code, 125, with one line on stderr.
+
+## Signing in
+
+A paired browser proves its key on every connection, as the
+[sign-in page](../../docs/for-humans/protocol/web-view/sign-in.md) of the web
+view protocol says. The parts:
+
+| File | What it holds |
+|---|---|
+| `src/request/opening.rs` | Whether a request for `/socket` is a WebSocket upgrade. |
+| `src/socket.rs` | One WebSocket, through `tungstenite`: messages of 65,536 bytes at most, never waiting on a read or a write. |
+| `src/signin.rs` | A challenge and the judging of its answer, with no I/O: the bytes that are signed, and the one pass that every answer gets. |
+| `src/visitors/signing.rs` | A visitor that opened the socket: its challenge, its 10 seconds, and the close for every answer that signs nobody in. |
+| `src/views.rs` | The connections that signed in. So far they are only kept and read. |
+
+The order of events for one connection:
+
+1. A `GET /socket?build=<build>` passes the checks of every request, and is a
+   WebSocket upgrade or gets the 400. The answer is the 101.
+2. A page of another build is closed with code 4000 and gets nothing else.
+3. The web monitor sends `challenge` with 32 bytes from the operating
+   system, drawn for this connection.
+4. The first message decides. A `sign_in` whose key is a paired browser's at
+   this address, with that key's signature over this challenge, makes the
+   connection a web view's. Anything else closes the socket with code 4003.
+5. A connection that has not signed in 10 seconds after it was accepted is
+   ended, with no close code.
+
+What it promises:
+
+- Every answer that signs nobody in gets the same four bytes, the close
+  with code 4003, and the same work is done before they are sent: one pass
+  over every paired browser and one signature check, with a stand-in key
+  and signature where the answer's cannot be read. The time is not
+  measured, so this says what is done and not how long it takes.
+- A challenge is good for its connection alone, and a signature for its
+  address alone.
+- The list of paired browsers is read from the file for each answer. A file
+  that cannot be read signs nobody in.
+- No nonce, key or signature is written to the log.
+- A connection that signed in no longer counts among the 64 visitors, and
+  no visitor takes its place.
+
+What it does not do yet: a web view's `hello`, the state messages and the
+heartbeat ([#1337](https://github.com/jackgeek/climon2/issues/1337)), the
+cap on web views
+([#1383](https://github.com/jackgeek/climon2/issues/1383)), and the 10
+seconds of a visitor that never asks for the socket
+([#1364](https://github.com/jackgeek/climon2/issues/1364)).
 
 ## Records
 
