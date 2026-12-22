@@ -89,15 +89,28 @@ fn escaped(after: &[u8]) -> (Option<Key>, &[u8]) {
 /// and the bytes after the sequence: those from a control byte that breaks
 /// it, or none if the read ends first.
 fn sequence(introducer: u8, body: &[u8]) -> (Option<Key>, &[u8]) {
-    let ends = |byte: u8| introducer == b'O' || (0x40..=0x7e).contains(&byte);
     let length = body
         .iter()
-        .position(|byte| !printable(*byte) || ends(*byte))
+        .position(|byte| ends(introducer, *byte))
         .unwrap_or(body.len());
-    match body.split_at(length) {
-        ([], [last, rest @ ..]) if printable(*last) => (key(&ARROWS, *last), rest),
-        (_, [last, rest @ ..]) if printable(*last) => (None, rest),
-        (_, rest) => (None, rest),
+    let (parameters, rest) = body.split_at(length);
+    match rest {
+        [last, rest @ ..] if printable(*last) => (arrow(parameters, *last), rest),
+        _ => (None, rest),
+    }
+}
+
+/// Whether `byte` ends the sequence `introducer` begins: a control byte
+/// breaks any, `ESC O` takes one byte, and `ESC [` runs to its final byte.
+fn ends(introducer: u8, byte: u8) -> bool {
+    !printable(byte) || introducer == b'O' || (0x40..=0x7e).contains(&byte)
+}
+
+/// The arrow a sequence with no parameters and the final byte `last` is.
+fn arrow(parameters: &[u8], last: u8) -> Option<Key> {
+    match parameters {
+        [] => key(&ARROWS, last),
+        _ => None,
     }
 }
 
