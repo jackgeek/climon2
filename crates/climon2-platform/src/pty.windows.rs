@@ -867,16 +867,18 @@ mod tests {
     /// The test that is the helper's role.
     const HELPER_TEST: &str = "pty::windows::tests::the_break_helper";
 
-    /// The helper's role, when [`BREAK_HELPER`] is set: [`break_console`] for
-    /// the leader its last argument names, then a wait for that leader's end, by
+    /// The helper's role, when [`BREAK_HELPER`] is set: [`break_helper`] for
+    /// the leader its last argument names, which must exit 0, then a wait for that leader's end, by
     /// which time the Ctrl+Break has reached this process too.
     #[test]
     fn the_break_helper() {
         if std::env::var_os(BREAK_HELPER).is_none() {
             return;
         }
-        let leader: u32 = std::env::args().next_back().unwrap().parse().unwrap();
-        break_console(leader).unwrap();
+        let named = std::env::args_os().next_back().unwrap();
+        let leader: u32 = named.to_str().unwrap().parse().unwrap();
+        // As the daemon's helper does: 0 once the event was generated.
+        assert_eq!(break_helper(&[named]), 0);
         // Opening by PID has no preconditions; the handle keeps the PID ours.
         let raw = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, leader) };
         assert!(!raw.is_null(), "{}", io::Error::last_os_error());
