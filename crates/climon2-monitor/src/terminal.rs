@@ -259,6 +259,7 @@ impl Terminal {
     pub(crate) fn acquire(&mut self) -> Request {
         self.acquiring = Acquiring::Awaited;
         self.error = None;
+        self.yielding.asked();
         Request::Acquire
     }
 
@@ -451,7 +452,10 @@ impl Terminal {
     /// Set viewing lets the next of its kind go.
     fn settled(&mut self, request: &Request) {
         match request {
-            Request::Acquire | Request::Retake(_) => self.acquiring = Acquiring::No,
+            Request::Acquire | Request::Retake(_) => {
+                self.acquiring = Acquiring::No;
+                self.yielding.settled();
+            }
             Request::Focus(..) => self.focused.unanswered = false,
             Request::Viewing(..) => self.viewed.unanswered = false,
             _ => {}

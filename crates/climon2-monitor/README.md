@@ -561,9 +561,11 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
     session is not controlled here. The library reports a decline as a
     success with its own result tag, which `src/supervisor/client.rs`
     reads as a refusal, so nothing can take it for a grant.
-  - **Nothing**, when control was granted while the session was not shown
-    (a promotion, which is yielded at once), when another client had
-    taken the control, or once the period was used. Enter asks for
+  - **Nothing**, when control nobody asked for was granted while the
+    session was not shown (a promotion, which is yielded at once), when
+    another client had taken the control, or once the period was used. A
+    grant that answers the user's own request and arrives after they
+    looked away is yielded at once too, and its period is kept. Enter asks for
     nothing and the placeholder shows until the take-control key
     acquires.
   - **A fresh take**, when the monitor never yielded the session: Enter

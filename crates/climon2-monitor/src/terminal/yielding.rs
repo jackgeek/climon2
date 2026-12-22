@@ -17,8 +17,8 @@ pub(crate) enum Return {
     /// The monitor yielded it while it showed it under this control
     /// period: it is retaken by that period.
     Period(u64),
-    /// The monitor yielded it and has nothing to retake: it controlled it
-    /// only while it did not show it, another client had taken it, or its
+    /// The monitor yielded it and has nothing to retake: it was granted
+    /// control it had not asked for, another client had taken it, or its
     /// Retake was already used. It stays uncontrolled until its user takes
     /// control.
     Nothing,
@@ -45,6 +45,9 @@ pub(super) struct Yielding {
     attached: bool,
     leaving: Leaving,
     returning: Return,
+    /// How many requests for control the monitor's user made that are not
+    /// answered: a grant that comes meanwhile is one they asked for.
+    asked: u32,
 }
 
 impl Yielding {
@@ -63,6 +66,16 @@ impl Yielding {
         };
     }
 
+    /// The monitor asked for control, as its user chose.
+    pub(super) fn asked(&mut self) {
+        self.asked = self.asked.saturating_add(1);
+    }
+
+    /// A request for control was answered.
+    pub(super) fn settled(&mut self) {
+        self.asked = self.asked.saturating_sub(1);
+    }
+
     /// A grant arrived: whether it is held. One that comes before a Yield's
     /// answer is not, because the records come in the session daemon's
     /// order and that Yield ends it.
@@ -74,14 +87,18 @@ impl Yielding {
 
     /// The session is not shown: whether to submit a Yield now, which a
     /// connection owes once while it is an attachment of a session whose
-    /// command has not ended (`over`). Only control `held` under a period
-    /// while the session was `shown` until now is retaken later.
+    /// command has not ended (`over`). Control `held` under a period is
+    /// retaken later only if the session was `shown` until now, or the
+    /// grant answers a request the monitor's user made and came after they
+    /// had looked away. Control nobody asked for, as a promotion gives, is
+    /// never retaken.
     pub(super) fn leave(&mut self, shown: bool, held: Option<u64>, over: bool) -> bool {
         let owed = self.offered && self.attached && self.leaving == Leaving::No && !over;
         if owed {
+            let wanted = shown || self.asked > 0;
             self.leaving = Leaving::Submitted;
             self.returning = held
-                .filter(|_| shown)
+                .filter(|_| wanted)
                 .map_or(Return::Nothing, Return::Period);
         }
         owed
@@ -311,15 +328,40 @@ mod tests {
 
     /// A session the monitor never yielded is taken as an explicit choice
     /// takes it, and an Acquire still awaited when it is no longer shown
-    /// owes no Yield: its grant does, when it comes.
+    /// owes no Yield: its grant does, when it comes. That grant is one the
+    /// user asked for, so its period is retaken, as is the period of a
+    /// Retake granted after the user looked away again.
     #[test]
-    fn a_session_never_yielded_is_acquired() {
+    fn a_grant_asked_for_that_comes_after_looking_away_is_retaken() {
         let mut terminal = yielding();
         assert_eq!(terminal.back(), Some(Request::Acquire));
         assert_eq!(terminal.leave(true), None);
         assert_eq!(terminal.back(), Some(Request::Acquire));
         grant(&mut terminal, 4);
         assert_eq!(terminal.leave(false), Some(Request::Yield));
+        answered(&mut terminal, Request::Acquire, Ok(()));
+        answered(&mut terminal, Request::Yield, Ok(()));
+        assert_eq!(terminal.back(), Some(Request::Retake(4)));
+        answered(&mut terminal, Request::Acquire, Ok(()));
+        grant(&mut terminal, 5);
+        assert_eq!(terminal.leave(false), Some(Request::Yield));
+        answered(&mut terminal, Request::Retake(4), Ok(()));
+        answered(&mut terminal, Request::Yield, Ok(()));
+        assert_eq!(terminal.back(), Some(Request::Retake(5)));
+    }
+
+    /// Once every request for control is answered, a grant that comes
+    /// while the session is not shown is one nobody asked for: nothing of
+    /// it is retaken.
+    #[test]
+    fn a_grant_after_every_request_was_answered_is_not_retaken() {
+        let mut terminal = yielding();
+        terminal.acquire();
+        answered(&mut terminal, Request::Acquire, Err("refused".into()));
+        answered(&mut terminal, Request::Acquire, Err("late".into()));
+        grant(&mut terminal, 4);
+        assert_eq!(terminal.leave(false), Some(Request::Yield));
+        assert_eq!(terminal.back(), None);
     }
 
     /// CTL-10 (pure supplement): a connection that did not select

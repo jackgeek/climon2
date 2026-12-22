@@ -105,7 +105,8 @@ held when it yielded. The session daemon decides:
 A period is retaken once. The monitor has nothing to retake, and asks for
 nothing on returning, when:
 
-- it was granted control of the session while it was not showing it, as a
+- it was granted control it had not asked for while it was not showing
+  the session, as a
   [promotion](../../../../GLOSSARY.md#attachment-and-control) does: it
   yields such control at once;
 - another client had taken its control before it left;
@@ -128,7 +129,7 @@ their records come back in the session daemon's order:
 |---|---|
 | The session is left and chosen again before the Yield is answered. | The Retake follows the Yield. A grant that arrives before the Yield's answer is one the Yield ends, so the monitor does not hold it. |
 | Another client takes control between the Yield and the Retake. | The Retake is declined: the placeholder. |
-| Control is granted for a session not shown. | It is yielded at once, with nothing to retake. |
+| Control is granted for a session not shown. | It is yielded at once. A promotion gives nothing to retake. A grant that answers the user's own choice of that session, arriving after they chose another, is retaken by its period like any other. |
 | The connection or the session daemon ends in between. | The Yield ends with the connection, and recovery stays passive: the monitor sends no Retake by itself. Choosing the session again retakes it by the period, which the session daemon judges alone, on any connection. |
 | The session's command ends while it is yielded. | Its row shows the outcome. The monitor received none of its output since the yield, so it has no terminal content to show. |
 | The Yield finds no room among the requests awaiting answers. | It goes once an answer frees room. Until it is answered the monitor holds no grant for the session. |
