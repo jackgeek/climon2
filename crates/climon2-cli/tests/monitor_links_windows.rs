@@ -555,7 +555,7 @@ fn dlg_01_the_dialog_lists_every_relay_in_its_state(model: HostModel) {
     // With no relay remembered, the drawer has no machine column.
     lists(&mut monitor, &[&["Running", "Alpha"]]);
     let empty = open(&mut monitor);
-    let separator = "─".repeat(dialog_room());
+    let separator = "─".repeat(dialog_room() + 2);
     assert_eq!(
         empty,
         [
@@ -777,7 +777,7 @@ fn dlg_02_one_form_edits_a_relay_and_forget_asks_first(model: HostModel) {
         ]
     );
     monitor.send("\r").unwrap();
-    let cancelled = |screen: &str| !screen.contains("┌ Forget the relay ");
+    let cancelled = |screen: &str| !screen.contains("╭─ Forget the relay ");
     assert!(monitor.wait_for_screen(cancelled).is_ok());
     assert_eq!(names(&hub), ["box", "pi"], "Cancel forgets nothing");
     monitor.send("\x1b[3~").unwrap();

@@ -16,10 +16,10 @@ use climon2_monitor::{
 };
 use ratatui::{
     buffer::Buffer,
-    layout::{Constraint, Rect},
+    layout::Rect,
     style::Style,
     text::{Line, Span},
-    widgets::{Block, Clear, Padding, Paragraph, Widget, Wrap},
+    widgets::{Paragraph, Widget, Wrap},
 };
 use std::cell::Cell;
 use unicode_width::UnicodeWidthStr;
@@ -302,6 +302,7 @@ fn confirmed(key: &HostKey, confirming: bool) -> Answer {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    pub(super) use crate::dialog::tests::LINED;
     use climon2_core::{
         keys::{ControlKey, TakeControlKey},
         layout::HomeLayout,
@@ -351,7 +352,7 @@ pub(crate) mod tests {
     pub(super) fn drawn(screen: &KeyBindings, cols: u16, rows: u16) -> Vec<String> {
         let area = Rect::new(0, 1, cols, rows - 1);
         let mut buffer = Buffer::empty(Rect::new(0, 0, cols, rows));
-        screen.render(area, &mut buffer);
+        screen.render(area, LINED, &mut buffer);
         (1..rows)
             .map(|y| {
                 let line: String = (0..cols).map(|x| buffer[(x, y)].symbol()).collect();
@@ -382,7 +383,7 @@ pub(crate) mod tests {
     /// The line below the list.
     pub(super) fn reason(screen: &KeyBindings, cols: u16, rows: u16) -> String {
         let lines = drawn(screen, cols, rows);
-        let last = lines.iter().rposition(|line| line.contains('└')).unwrap();
+        let last = lines.iter().rposition(|line| line.contains('╰')).unwrap();
         lines[last - 1].trim().trim_matches('│').trim().to_owned()
     }
 
@@ -400,7 +401,7 @@ pub(crate) mod tests {
         screen.open();
         highlight(&mut screen, "clipboard.copy");
         assert_eq!(
-            reason(&screen, 200, 20),
+            screen.details(200),
             "Ctrl+Shift+Y: Needs the kitty keyboard protocol, so elsewhere only the command \
              palette reaches it"
         );
@@ -434,7 +435,7 @@ pub(crate) mod tests {
             .find(|line| line.contains("Exit the monitor"))
             .unwrap();
         assert!(exit.contains('…'), "{exit}");
-        let wide = reason(&screen, 200, 20);
+        let wide = screen.details(200);
         assert_eq!(
             wide,
             "Ctrl+W: This key may not reach the web monitor; \
@@ -638,6 +639,8 @@ pub(crate) mod tests {
     fn set08_an_ignored_entry_can_be_reset() {
         let one: &[&[u8]] = &[b"r"];
         let all: &[&[u8]] = &[b"R", b"\t", ENTER];
+        let palette = "Direct: Ctrl+P, Ctrl+5 then P  \
+                       Prefixed: Ctrl+5 then P, Ctrl+5 then Ctrl+P";
         for resetting in [one, all] {
             let home = home();
             fs_write(
@@ -650,14 +653,14 @@ pub(crate) mod tests {
             for key in resetting {
                 screen.input(&bytes(key));
             }
-            assert_eq!(reason(&screen, 200, 40), "");
+            assert_eq!(reason(&screen, 200, 40), palette);
             assert_eq!(
                 std::fs::read_to_string(home.layout.keybindings()).unwrap(),
                 "version = 1\n[bindings]\n\"some.later\" = \"F13\"\n"
             );
             let mut again = closed(&home.layout);
             again.open();
-            assert_eq!(reason(&again, 200, 40), "");
+            assert_eq!(reason(&again, 200, 40), palette);
         }
     }
 

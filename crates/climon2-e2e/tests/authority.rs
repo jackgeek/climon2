@@ -57,7 +57,7 @@ fn initially_controls_printf(monitor: &mut Terminal) -> bool {
     let controlled = |screen: &str| {
         let top = screen.lines().next().unwrap_or_default();
         printf.set(top.contains("do printf 'SECRET"));
-        support::names(top, RELAYED) && top.contains("   Controlling")
+        support::names(top, "/bin/bash -c") && top.contains("   Controlling")
     };
     if monitor.wait_for_screen(controlled).is_err() {
         panic!("no initial selection:\n{}", monitor.screen());
@@ -83,16 +83,14 @@ fn auth_01_a_remembered_hub_monitor_links_with_no_prompt_and_is_shown() {
         &[
             "/bin/bash",
             "-c",
-            "until [ -e \"$HOME/finish\" ]; do printf 'SECRET%s\\n' CONTENT; sleep 0.5; done",
+            "while [ ! -e ~/finish ]; do printf 'SECRET%s\\n' CONTENT; sleep 0.5; done",
         ],
     );
     pair(&hub, &mut relay);
     rename(&hub, &["yak"]);
     let mut monitor = hub_monitor(&hub);
-    lists(
-        &mut monitor,
-        &[&["yak", "sleep 0.1"], &["yak", "printf 'SECRET"]],
-    );
+    // The list cuts a long command, so the rows are told by its start.
+    lists(&mut monitor, &[&["yak", "-c until"], &["yak", "-c while"]]);
     relay.wait_for(&format!(" Linked with {}", host_name()));
     relay.wait_for(LINKED);
     let detail = relay.row(1);
@@ -123,7 +121,7 @@ fn auth_01_a_remembered_hub_monitor_links_with_no_prompt_and_is_shown() {
     monitor.send("\x1b\x1b[I\x1dg").unwrap();
     support::drawer::wait_open(&mut monitor);
     monitor.send("printf").unwrap();
-    lists(&mut monitor, &[&["printf"]]);
+    lists(&mut monitor, &[&["-c while"]]);
     monitor.send("\r").unwrap();
     // Only once the top row names the chosen session does T take
     // control of it, not of the one selected before.

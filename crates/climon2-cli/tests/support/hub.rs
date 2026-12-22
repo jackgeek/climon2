@@ -32,9 +32,9 @@ pub fn hub_size() -> String {
 }
 
 /// The cells inside a framed hub monitor's links dialog, between the
-/// spaces that pad its border: the box is 80% of the host's width (#863).
+/// spaces beside its line: at most 92 cells wide (#1484).
 pub fn dialog_room() -> usize {
-    usize::from(COLS) * 4 / 5 - 4
+    usize::from(COLS - 2).min(92) - 4
 }
 
 /// The preference file a release writes once Don't show again is checked,

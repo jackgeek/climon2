@@ -261,6 +261,9 @@ pub fn enter(monitor: &mut Terminal, text: &str) {
         monitor.screen()
     );
     monitor.send("\r").unwrap();
+    // The centred drawer leaves the session's text in sight, so only its
+    // going says the Enter was taken.
+    super::drawer::wait_closed(monitor);
 }
 
 /// Whether the open large drawer's row naming `text` is highlighted: it

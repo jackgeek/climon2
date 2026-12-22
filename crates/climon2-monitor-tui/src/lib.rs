@@ -15,6 +15,7 @@ mod clipboard;
 mod command_palette;
 mod commands;
 mod delete;
+mod dialog;
 mod drawer;
 mod failstop;
 mod frames;

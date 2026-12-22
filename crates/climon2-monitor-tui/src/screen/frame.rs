@@ -17,7 +17,7 @@ impl Screen {
         let area = Rect::new(0, 0, self.size.cols, self.size.rows);
         let mut buffer = Buffer::empty(area);
         let mut underlines = Underlines::new();
-        let below = self.overlay();
+        let (under, lined) = self.dialogs();
         let slid = self.slid(scene.now);
         let session = self.canvas_area(slid);
         let cursor = self.upper(scene, (&mut buffer, &mut underlines), slid);
@@ -32,23 +32,25 @@ impl Screen {
         let editing = self.editor(scene, edited, (session, &mut buffer));
         let theme = scene.theme;
         let mut clear = std::mem::take(&mut self.clear);
+        let dialog = crate::dialog::Look {
+            lined,
+            line: scene.colours.dialog_line(),
+            tint: scene.tint,
+        };
         if let Some(asking) = &scene.asking {
-            clear.push(asking.render(below, theme, &mut buffer));
+            clear.push(asking.render(under, (theme, dialog), &mut buffer));
         }
         let look = crate::links::Look {
             relays: scene.relays,
             theme,
-            chrome: self.chrome.on,
-            tint: scene.tint,
-            border: scene.palette_look.border,
+            dialog,
         };
-        let links = scene.links.render(look, below, &mut buffer);
+        let links = scene.links.render(look, under, &mut buffer);
         clear.extend(links.confirmation);
-        clear.extend(scene.bindings.render(below, &mut buffer));
-        let query = scene
-            .palette
-            .render(&scene.palette_look, below, &mut buffer);
-        clear.extend(scene.palette.query_line(below));
+        clear.extend(scene.bindings.render(under, dialog, &mut buffer));
+        let palette = (under, dialog);
+        let query = (scene.palette).render(&scene.palette_look, palette, &mut buffer);
+        clear.extend(scene.palette.query_line((under, lined)));
         self.clear = clear;
         self.toasted = self.toast(scene, &mut buffer);
         let modes = self.followed(scene);
@@ -640,7 +642,6 @@ pub(super) mod tests {
                 available: &|_, _| Ok(()),
                 keys: &|_| Vec::new(),
                 bell: true,
-                border: None,
             },
             bindings: &bindings,
             links: &links,
@@ -752,7 +753,6 @@ pub(super) mod tests {
                 available: &|_, _| Ok(()),
                 keys: &|_| Vec::new(),
                 bell: true,
-                border: None,
             },
             links: &links,
             relays: &relays,
@@ -868,10 +868,18 @@ pub(super) mod tests {
             style: 0,
         });
         assert_eq!(received(10, &session, [false; 3]), (true, cursor));
-        assert_eq!(received(10, &session, [true, false, false]), (false, None));
+        // The sessions list and the palette have cursors of their own.
+        let search = Some(HostCursor {
+            column: 1,
+            row: 2,
+            style: 0,
+        });
+        assert_eq!(
+            received(10, &session, [true, false, false]),
+            (false, search)
+        );
         assert_eq!(received(10, &session, [false, true, false]), (false, None));
         assert_eq!(received(4, &session, [false; 3]), (false, None));
-        // The palette has a cursor of its own.
         assert!(!received(10, &session, [false, false, true]).0);
     }
 

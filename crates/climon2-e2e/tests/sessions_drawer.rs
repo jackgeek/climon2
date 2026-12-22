@@ -580,7 +580,7 @@ fn a_key_or_paste_read_with_a_command_that_resizes_the_session_reaches_it() {
     for (wanted, size) in [(b"w", (ROWS - 1, COLS)), (b"v", full)] {
         terminal.send("\x10").unwrap();
         shows(&terminal, "the command palette", |screen| {
-            screen.contains("┌ commands ")
+            climon2_test_term::dialog::palette(screen).is_some()
         });
         terminal.send("Toggle chrome").unwrap();
         shows(&terminal, "Toggle chrome found", |screen| {

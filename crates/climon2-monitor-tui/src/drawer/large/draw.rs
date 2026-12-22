@@ -1,16 +1,16 @@
 //! How the large sessions drawer is drawn (sessions-drawer.md, "Large
-//! layout"): the search on the first line inside, a bright black line
-//! under it, one line per matching row with the status column, the machine
+//! layout"): a [dialog](crate::dialog), the search on the first line
+//! inside, a rule under it, one line per matching row with the status column, the machine
 //! column while a relay is remembered and `name • title`, the name in the
 //! session's colour; the highlighted row reversed but for its status
 //! label, a `▌` marking the selected session;
 //! the highlighted row's annotations in the right half, split off by a
-//! bright black `│` while there are 60 cells inside; and a hub monitor's
+//! `│` in the dialog's line while there are 60 cells inside; and a hub monitor's
 //! status strip, or why the search refused an edit, on the last line.
 //! Pure.
 use super::{Large, Parts};
 use crate::{
-    drawer::{BRIGHT_BLACK, Look, Place, coloured, frame, marker},
+    drawer::{Edge, Look, Place, coloured, frame, marker},
     paint::HostCursor,
     screen, theme,
 };
@@ -38,12 +38,10 @@ impl Large {
         Clear.render(place.area, buffer);
         frame(look, place, buffer);
         let parts = self.parts(place);
-        let line = Style::new().fg(look.theme.colour(BRIGHT_BLACK));
-        let edged = place.bordered() || look.tint.is_none();
-        separator((place, edged), parts, line, buffer);
+        separator(look, place, parts, buffer);
         self.list(look, parts.list, place, buffer);
         if let Some(pane) = parts.pane {
-            divider(pane, line, buffer);
+            divider(look, place, pane, buffer);
             self.pane(look, pane, buffer);
         }
         let bottom = self.bottom(look.strip);
@@ -168,33 +166,34 @@ impl Large {
     }
 }
 
-/// The bright black line under the search, joined to the drawer's edge
-/// with `┤` while it has one (a border, or with chrome off the edge
-/// against the session), to a border with `├`, and to the divider with
-/// `┬`.
-fn separator((place, edged): (Place, bool), parts: Parts, line: Style, buffer: &mut Buffer) {
+/// The rule under the search, joined to the dialog's line while it has one
+/// and to the divider with `┬`.
+fn separator(look: &Look<'_>, place: Place, parts: Parts, buffer: &mut Buffer) {
     let area = parts.separator;
     if area.is_empty() {
         return;
     }
-    let cells = usize::from(area.width);
-    buffer.set_stringn(area.x, area.y, "─".repeat(cells), cells, line);
-    if place.bordered() {
-        buffer.set_string(place.area.x, area.y, "├", line);
-    }
-    if edged {
-        buffer.set_string(place.area.right() - 1, area.y, "┤", line);
-    }
+    let dialog = look.dialog(lined(place));
+    dialog.rule(place.area, area.y, buffer);
     if let Some(pane) = parts.pane {
-        buffer.set_string(pane.x - 1, area.y, "┬", line);
+        buffer.set_string(pane.x - 1, area.y, "┬", dialog.line());
     }
 }
 
-/// The bright black `│` left of `pane`, down the list.
-fn divider(pane: Rect, line: Style, buffer: &mut Buffer) {
+/// The `│` left of `pane`, down the list, joined to the dialog's bottom
+/// line with `┴` where it meets it.
+fn divider(look: &Look<'_>, place: Place, pane: Rect, buffer: &mut Buffer) {
+    let line = look.dialog(lined(place)).line();
     for y in pane.y..pane.bottom() {
         buffer.set_string(pane.x - 1, y, "│", line);
     }
+    if lined(place) && pane.bottom() + 1 == place.area.bottom() {
+        buffer.set_string(pane.x - 1, pane.bottom(), "┴", line);
+    }
+}
+
+fn lined(place: Place) -> bool {
+    matches!(place.edge, Edge::Dialog { lined: true })
 }
 
 /// `row`'s status label as the list shows it: an inverted one with a space
@@ -338,12 +337,13 @@ mod tests {
         let height = u16::try_from(rows.len()).unwrap() + 4;
         let place = Place {
             area: Rect::new(0, 0, width, height),
-            edge: crate::drawer::Edge::Border,
+            edge: crate::drawer::Edge::Dialog { lined: true },
         };
         let look = Look {
             rows,
             theme: Theme::new(no_color.map(OsStr::new)),
             tint: None,
+            line: ratatui::style::Color::DarkGray,
             selected: Some(&selected),
             strip: None,
         };
@@ -453,7 +453,7 @@ mod tests {
         let label = |cell: &Cell| cell.fg == Color::Reset;
         assert!(kept(&buffer, 0, label).ends_with(" local   • vim notes.txt and …"));
         assert!(kept(&buffer, 2, label).contains("make test"));
-        assert_eq!(buffer[(NARROW - 1, 8)].fg, Color::Cyan, "the border's own");
+        assert_eq!(buffer[(NARROW - 1, 8)].fg, Color::DarkGray, "the line");
         let mono = drawn(&rows, 1, NARROW, Some("1"));
         for row in 0..6 {
             assert_eq!(
@@ -482,6 +482,7 @@ mod tests {
             rows,
             theme: Theme::new(None),
             tint: None,
+            line: ratatui::style::Color::DarkGray,
             selected: None,
             strip: None,
         };
@@ -497,15 +498,15 @@ mod tests {
     fn a_note_cut_only_when_more_follows_its_last_row() {
         use climon2_monitor::annotations::Note;
         let place = Place {
-            area: Rect::new(0, 0, 61, 5),
-            edge: crate::drawer::Edge::Plain,
+            area: Rect::new(0, 0, 61, 6),
+            edge: crate::drawer::Edge::Dialog { lined: false },
         };
         let note_rows = |note: String| {
             let mut rows = rows(&[("Running", None, "Alpha")]);
             rows[0].annotations.note = Note::new(note);
             let large = Large::new((4096, false), &rows, None);
             let (shown, _) = shown(&large, &rows, place);
-            [3, 4].map(|row| shown[row].split('│').nth(1).unwrap().to_owned())
+            [4, 5].map(|row| shown[row].split('│').nth(1).unwrap().to_owned())
         };
         let full = format!(" {}", "x".repeat(29));
         assert_eq!(note_rows("x".repeat(58)), [full.clone(), full.clone()]);
@@ -523,7 +524,7 @@ mod tests {
         typed(&mut large, "abcdefghijklmnopqrstuvwxyz", &rows);
         let place = Place {
             area: Rect::new(0, 1, 20, 7),
-            edge: crate::drawer::Edge::Border,
+            edge: crate::drawer::Edge::Dialog { lined: true },
         };
         let (shown, cursor) = shown(&large, &rows, place);
         assert_eq!(shown[1], "│ klmnopqrstuvwxyz │");

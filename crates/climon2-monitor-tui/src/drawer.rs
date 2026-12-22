@@ -8,6 +8,7 @@
 //! change. A click on a row switches to it, and the wheel scrolls the list
 //! without moving the highlight. Pure.
 use crate::{
+    dialog,
     mouse::{Gesture, Mouse},
     router::{Key, Routed},
 };
@@ -21,8 +22,8 @@ mod keys;
 mod large;
 mod mouse;
 
-use draw::{BRIGHT_BLACK, coloured, frame, marker};
 pub(crate) use draw::{Look, empty};
+use draw::{coloured, frame, marker};
 use heights::{fitting_back, lines};
 pub(crate) use keys::keyed;
 use large::{Large, Said};
@@ -31,6 +32,8 @@ use large::{Large, Said};
 /// session's name between its status and its title (#861).
 const LINES: u16 = 3;
 
+/// The sessions list's most cells across.
+const WIDEST: u16 = 110;
 /// The least width of the drawer, in cells.
 const LEAST: u16 = 8;
 /// The host columns the session always keeps beside the drawer.
@@ -79,11 +82,9 @@ pub(crate) struct Place {
 /// off", and sessions-drawer.md, "What a row shows").
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Edge {
-    /// A rounded border: the large drawer with chrome on.
-    Border,
-    /// The tint, or a bright black `│` edge where there is none: the large
-    /// drawer with chrome off.
-    Plain,
+    /// The large drawer, a [dialog](crate::dialog), with a line round it
+    /// while chrome is on.
+    Dialog { lined: bool },
     /// The small drawer: a bright black `─` rule along its top, under the
     /// band's heading. Beside the session frame, which is its edge, nothing
     /// else; otherwise the tint or the `│` edge as well.
@@ -91,19 +92,19 @@ pub(crate) enum Edge {
 }
 
 impl Place {
-    /// Whether chrome draws it a rounded border.
-    pub(crate) fn bordered(self) -> bool {
-        self.edge == Edge::Border
+    /// Whether it is the large drawer's.
+    pub(crate) fn is_large(self) -> bool {
+        matches!(self.edge, Edge::Dialog { .. })
     }
 
-    /// The rows' area: inside the border with chrome on, otherwise all but
-    /// the right edge, and below the rule of a ruled drawer.
+    /// The rows' area: inside a dialog's line or under its heading,
+    /// otherwise below the small drawer's rule and all but its right edge.
     pub(crate) fn list(self) -> Rect {
         let area = self.area;
-        if self.bordered() {
-            return area.inner(ratatui::layout::Margin::new(1, 1));
+        if let Edge::Dialog { lined } = self.edge {
+            return dialog::inside(area, true, lined).across;
         }
-        let ruled = u16::from(matches!(self.edge, Edge::Ruled { .. })).min(area.height);
+        let ruled = area.height.min(1);
         Rect {
             y: area.y + ruled,
             width: area.width.saturating_sub(1),
@@ -260,12 +261,14 @@ impl SessionsDrawer {
     }
 
     /// The columns it is drawn across: the dragged width during a drag;
-    /// the large width while large, never less than the small one, opened
-    /// from hidden too.
+    /// while large, the sessions list's width: the large setting's, never
+    /// less than the small one, opened from hidden too, and at most 110, or
+    /// the whole host on one too small for a cell free on each side.
     pub(crate) fn shown(&self, cols: u16) -> u16 {
         let cells = self.cells(cols);
         if self.large.is_some() {
-            return clamped(self.large_width, cols).max(cells);
+            let wanted = clamped(self.large_width, cols).max(cells);
+            return dialog::across(cols, wanted.min(WIDEST));
         }
         self.dragging
             .filter(|_| cells > 0)
@@ -438,7 +441,7 @@ pub(super) mod tests {
     /// A bordered drawer 20 wide showing two rows (8 lines inside).
     pub(super) const PLACE: Place = Place {
         area: Rect::new(0, 1, 20, 8),
-        edge: crate::drawer::Edge::Border,
+        edge: crate::drawer::Edge::Dialog { lined: true },
     };
 
     pub(super) fn key(drawer: &mut SessionsDrawer, key: Key, rows: &[View]) -> Asked {
@@ -480,7 +483,7 @@ pub(super) mod tests {
         let rows = letters(7);
         let place = Place {
             area: Rect::new(0, 0, 20, 7),
-            edge: Edge::Border,
+            edge: Edge::Dialog { lined: true },
         };
         let mut drawer = SessionsDrawer::new(false, Width::Percent(20));
         drawer.enlarge(&rows, None);
@@ -598,6 +601,7 @@ pub(super) mod tests {
             rows,
             theme: Theme::new(None),
             tint,
+            line: ratatui::style::Color::DarkGray,
             selected,
             strip: None,
         };
@@ -640,7 +644,7 @@ pub(super) mod tests {
         let drawer = SessionsDrawer::new(true, Width::Cells(20));
         let place = Place {
             area: Rect::new(0, 0, 20, 17),
-            edge: crate::drawer::Edge::Border,
+            edge: crate::drawer::Edge::Dialog { lined: true },
         };
         let buffer = drawn(&drawer, &rows, place, (None, None));
         assert_eq!(
@@ -675,7 +679,7 @@ pub(super) mod tests {
         assert!(!buffer[(11, 1)].modifier.contains(Modifier::REVERSED));
         let narrow = Place {
             area: Rect::new(0, 0, 20, 5),
-            edge: crate::drawer::Edge::Border,
+            edge: crate::drawer::Edge::Dialog { lined: true },
         };
         let mut short = rows[..1].to_vec();
         short[0].machine = Some("a-long-machine".to_owned());
@@ -734,13 +738,14 @@ pub(super) mod tests {
         let mut drawer = SessionsDrawer::new(false, Width::Cells(12));
         drawer.step(&rows, Some(&id(1)));
         let place = Place {
-            area: Rect::new(0, 0, 12, 6),
-            edge: crate::drawer::Edge::Plain,
+            area: Rect::new(0, 0, 12, 7),
+            edge: crate::drawer::Edge::Ruled { framed: false },
         };
         let buffer = drawn(&drawer, &rows, place, (None, Some(&id(1))));
         assert_eq!(
             lines(&buffer),
             [
+                "────────────",
                 "  Running  │",
                 " a         │",
                 " ──────────│",
@@ -750,23 +755,23 @@ pub(super) mod tests {
             ]
         );
         let reversed = |x: u16, y: u16| buffer[(x, y)].modifier.contains(Modifier::REVERSED);
-        for y in 3..6 {
+        for y in 4..7 {
             assert!(reversed(10, y), "highlighted line {y}");
             assert!(!reversed(0, y), "the marker");
             assert_eq!(buffer[(0, y)].fg, Color::Magenta);
             assert!(!reversed(10, y - 3), "not highlighted");
         }
-        assert_eq!(buffer[(11, 0)].fg, Color::DarkGray, "the edge");
+        assert_eq!(buffer[(11, 1)].fg, Color::DarkGray, "the edge");
         let label = theme_status(SessionState::Running);
-        assert_eq!(buffer[(2, 3)].modifier, label.add_modifier, "label alone");
+        assert_eq!(buffer[(2, 4)].modifier, label.add_modifier, "label alone");
         assert!(
-            buffer[(1, 4)].modifier.contains(Modifier::BOLD),
+            buffer[(1, 5)].modifier.contains(Modifier::BOLD),
             "selected title"
         );
-        assert!(!buffer[(1, 1)].modifier.contains(Modifier::BOLD));
+        assert!(!buffer[(1, 2)].modifier.contains(Modifier::BOLD));
         let tinted = drawn(&drawer, &rows, place, (Some(Color::Rgb(1, 2, 3)), None));
-        assert_eq!(tinted[(11, 0)].bg, Color::Rgb(1, 2, 3));
-        assert_eq!(tinted[(11, 0)].symbol(), " ");
+        assert_eq!(tinted[(11, 1)].bg, Color::Rgb(1, 2, 3));
+        assert_eq!(tinted[(11, 1)].symbol(), " ");
         let hidden = SessionsDrawer::new(false, Width::Cells(12));
         let blank = drawn(&hidden, &rows, place, (None, None));
         assert_eq!(blank, Buffer::empty(place.area));

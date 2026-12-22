@@ -252,27 +252,35 @@ impl super::Screen {
         super::inset(self.slid_area(slid), self.inset())
     }
 
-    /// Where the small sessions drawer is drawn whole, below `top`: at its
-    /// widest while it `sliding`, otherwise as wide as `drawer` shows while
-    /// the layout gives it columns; nowhere while it takes none or the host
-    /// is too small.
+    /// Where the sessions drawer is drawn whole: the large one centred, and
+    /// the small one below `top`, at its widest while it is `sliding`,
+    /// otherwise as wide as `drawer` shows while the layout gives it
+    /// columns; nowhere while it takes none or the host is too small.
     pub(super) fn drawer_place(
         &self,
         drawer: &crate::drawer::SessionsDrawer,
         sliding: bool,
         top: u16,
     ) -> Option<crate::drawer::Place> {
-        let placed = drawer.is_large() || self.left() != 0;
-        let open = placed.then(|| drawer.shown(self.size.cols));
+        if drawer.is_large() {
+            return self.drawer((drawer.shown(self.size.cols), true));
+        }
+        let open = (self.left() != 0).then(|| drawer.shown(self.size.cols));
         let width = if sliding {
             self.drawer_slide.full()
         } else {
             open.unwrap_or(0)
         };
+        self.small_place(width, top)
+    }
+
+    /// Where the small sessions drawer is drawn `width` columns wide below
+    /// `top`; nowhere with no width or on a host too small.
+    pub(super) fn small_place(&self, width: u16, top: u16) -> Option<crate::drawer::Place> {
         let width = std::num::NonZeroU16::new(width)?;
         self.desire()?;
         let area = self.slid_area((top, 0));
-        Some(self.drawer_in(area, width.get(), drawer.is_large()))
+        Some(self.small_in(area, width.get()))
     }
 
     /// Where the drawers show at `now`: the status drawer's or bar's rows
@@ -485,8 +493,8 @@ mod tests {
         screen.sessions_at(open.committed(), start);
         open.enlarge(&[], None);
         let (_, row, _) = at(&mut screen, &open, (start, 50), 1);
-        assert!(row.starts_with('╭'), "{row}");
-        assert_eq!(row.chars().position(|cell| cell == '╮'), Some(39), "{row}");
+        let at = |corner| row.chars().position(|cell| cell == corner);
+        assert_eq!((at('╭'), at('╮')), (Some(10), Some(49)), "{row}");
     }
 
     /// DRW-11 (pure supplement, #860): closing gives the session all 60

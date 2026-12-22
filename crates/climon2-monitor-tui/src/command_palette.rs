@@ -1,7 +1,9 @@
 //! The command palette (#852; docs/for-humans/behaviour/monitor/keys.md,
-//! "Command palette"): a modal box just below the top row, centred, 60% of
-//! the host's width, titled ` commands `: the query line, then up to 12
-//! entries, scrolling beyond that. Each entry is a command's name, the
+//! "Command palette"): an untitled [dialog](crate::dialog) at most 72
+//! cells wide: the query in its `[ Type a command ]` field, a rule, then up
+//! to 12 entries, scrolling beyond that. It is centred on the height that
+//! shows 12, so the field stays put while the query filters the list. Each
+//! entry is a command's name, the
 //! letters the query matched in `palette.match`, with its keys
 //! right-aligned, spelled for the key mode; one that cannot run now is in
 //! italic with its reason in place of its keys. The library's matcher
@@ -15,6 +17,7 @@
 //! then nothing happens, as for a click outside. Escape closes. A command
 //! runs on what the palette was opened over (KEY-05).
 use crate::{
+    dialog::{self, cells},
     mouse::{Gesture, Mouse},
     paint::HostCursor,
     router::{Begin, Key, Pasted, Routed},
@@ -27,15 +30,19 @@ use climon2_monitor::{
 };
 use ratatui::{
     buffer::Buffer,
-    layout::{Margin, Position, Rect},
+    layout::{Position, Rect},
     style::{Modifier, Style},
-    widgets::{Block, Clear, Widget},
 };
 use unicode_width::UnicodeWidthStr;
 
 /// The most entries in view at once.
 const ENTRIES: u16 = 12;
-const TITLE: &str = " commands ";
+/// The palette's most cells across.
+const WIDEST: u16 = 72;
+/// The rows of the query's field and the rule under it.
+const FIELD: u16 = 2;
+/// What an empty field shows after its cursor.
+const PLACEHOLDER: &str = "Type a command";
 
 /// Whether a command can run now, over what the palette was opened over,
 /// and if not, why.
@@ -56,9 +63,6 @@ pub(crate) struct Look<'a> {
     pub(crate) keys: &'a dyn Fn(Command) -> Vec<String>,
     /// Whether the bell is on, which "Toggle bell" names (TST-07).
     pub(crate) bell: bool,
-    /// The selected session's colour, which the border takes; bright
-    /// black without one (#861).
-    pub(crate) border: Option<ratatui::style::Color>,
 }
 
 pub(crate) struct CommandPalette {
@@ -90,11 +94,15 @@ enum Outcome {
     Run(Command),
 }
 
-/// What an entry list is acted on in: its entries, where the palette is
-/// drawn and what can run.
+/// Where dialogs may be drawn: the host below the band, and whether chrome
+/// draws their line.
+pub(crate) type Under = (Rect, bool);
+
+/// What an entry list is acted on in: its entries, where the palette may
+/// be drawn and what can run.
 struct Room<'a> {
     entries: &'a [Ranked],
-    area: Rect,
+    under: Under,
     available: Available<'a>,
 }
 
@@ -158,19 +166,19 @@ impl CommandPalette {
         ranked(opened.query.text(), &self.offered, &self.recent)
     }
 
-    /// Acts on input for the palette drawn in `area`: the command it runs,
+    /// Acts on input for the palette drawn in `under`: the command it runs,
     /// if any, which closes it and becomes the most recent.
     pub(crate) fn input(
         &mut self,
         input: &Routed,
-        area: Rect,
+        under: Under,
         available: Available<'_>,
     ) -> Option<Run> {
         let mut opened = self.opened.take()?;
         let entries = self.entries(&opened);
         let room = Room {
             entries: &entries,
-            area,
+            under,
             available,
         };
         let outcome = opened.input(input, &room);
@@ -192,33 +200,28 @@ impl CommandPalette {
         })
     }
 
-    /// Where the open palette's query line is in `area`, which a toast
+    /// Where the open palette's query line is in `under`, which a toast
     /// keeps clear of (#859).
-    pub(crate) fn query_line(&self, area: Rect) -> Option<Rect> {
+    pub(crate) fn query_line(&self, under: Under) -> Option<Rect> {
         let opened = self.opened.as_ref()?;
-        Some(layout(area, self.entries(opened).len()).query)
+        Some(layout(under, self.entries(opened).len()).query)
     }
 
-    /// Draws the open palette over `area`; returns the query's cursor.
+    /// Draws the open palette in `under`, the host below the band; returns
+    /// the query's cursor.
     pub(crate) fn render(
         &self,
         look: &Look<'_>,
-        area: Rect,
+        (under, dialog): (Rect, dialog::Look),
         buffer: &mut Buffer,
     ) -> Option<HostCursor> {
         let opened = self.opened.as_ref()?;
         let entries = self.entries(opened);
-        let layout = layout(area, entries.len());
-        Clear.render(layout.outer, buffer);
-        let border = look.border.unwrap_or(ratatui::style::Color::DarkGray);
-        let line = ratatui::style::Style::new().fg(look.theme.colour(border));
-        Block::bordered()
-            .border_style(line)
-            .title(ratatui::text::Span::styled(
-                TITLE,
-                ratatui::style::Style::reset(),
-            ))
-            .render(layout.outer, buffer);
+        let layout = layout((under, dialog.lined), entries.len());
+        dialog.draw(layout.outer, "", buffer);
+        if let Some(row) = layout.rule {
+            dialog.rule(layout.outer, row, buffer);
+        }
         let first = opened.first(entries.len(), layout.list.height);
         let shown = entries.iter().enumerate().skip(first);
         for (row, (index, entry)) in layout.list.rows().zip(shown) {
@@ -291,7 +294,7 @@ impl Opened {
             return Outcome::Stay;
         }
         let (column, row) = mouse.host_cell();
-        let list = layout(room.area, room.entries.len()).list;
+        let list = layout(room.under, room.entries.len()).list;
         if !list.contains(Position::new(column, row)) {
             return Outcome::Stay;
         }
@@ -371,7 +374,7 @@ fn forth(index: usize, by: usize, last: usize) -> usize {
 
 /// How many entries `room`'s list shows, counting at least one.
 fn visible(room: &Room<'_>) -> usize {
-    let rows = layout(room.area, room.entries.len()).list.height;
+    let rows = layout(room.under, room.entries.len()).list.height;
     usize::from(rows).max(1)
 }
 
@@ -383,48 +386,72 @@ fn found<T: PartialEq>(keys: &[(T, Handler)], key: &T) -> Option<Handler> {
 
 /// Where the open palette's parts are.
 struct Layout {
-    /// The border.
+    /// The whole dialog.
     outer: Rect,
     query: Rect,
+    /// The host row of the rule under the query, with room for it.
+    rule: Option<u16>,
     list: Rect,
 }
 
-/// The palette in `area` with `count` entries: at the top of it, centred,
-/// 60% of its width, as high as the query line and up to [`ENTRIES`]
-/// entries, as far as `area` has room.
-fn layout(area: Rect, count: usize) -> Layout {
-    let width = u16::try_from(u32::from(area.width) * 3 / 5).unwrap_or(u16::MAX);
-    let entries = u16::try_from(count).unwrap_or(u16::MAX).min(ENTRIES);
+/// The palette in `under` with `count` entries: as high as the query's
+/// field, its rule and up to [`ENTRIES`] entries, its top where the height
+/// that shows them all is centred, as far as there is room.
+fn layout((under, lined): Under, count: usize) -> Layout {
+    let tall = |entries: u16| entries + FIELD + dialog::frame_rows(false, lined);
+    let full = (
+        dialog::across(under.width, WIDEST),
+        dialog::tallest(under, tall(ENTRIES)),
+    );
+    let full = dialog::centred(under, full);
     let outer = Rect {
-        x: area.x + (area.width - width) / 2,
-        width,
-        height: (entries + 3).min(area.height),
-        ..area
+        height: tall(cells(count).min(ENTRIES)).min(full.height),
+        ..full
     };
-    let inner = outer.inner(Margin::new(1, 1));
+    let inner = dialog::inside(outer, false, lined).text;
+    let field = FIELD.min(inner.height);
     let query = Rect {
         height: inner.height.min(1),
         ..inner
     };
     let list = Rect {
-        y: inner.y + query.height,
-        height: inner.height - query.height,
+        y: inner.y + field,
+        height: inner.height - field,
         ..inner
     };
-    Layout { outer, query, list }
+    Layout {
+        outer,
+        query,
+        rule: (field == FIELD).then_some(inner.y + 1),
+        list,
+    }
 }
 
-/// The query, scrolled to keep its cursor in view; returns the cursor,
-/// unless the line has no room.
+/// The query between `[ ` and ` ]`, scrolled to keep its cursor in view,
+/// or, while it is empty, the placeholder in italic after the cursor's
+/// cell; returns the cursor, unless the line has no room.
 fn query_line(query: &Search, area: Rect, buffer: &mut Buffer) -> Option<HostCursor> {
-    if area.is_empty() {
+    let field = Rect {
+        x: area.x + 2,
+        width: area.width.saturating_sub(4),
+        ..area
+    };
+    if field.is_empty() {
         return None;
     }
-    let (shown, cursor) = query.shown(usize::from(area.width));
-    buffer.set_stringn(area.x, area.y, shown, usize::from(area.width), Style::new());
+    let bracket = Style::new().bold();
+    buffer.set_string(area.x, area.y, "[", bracket);
+    buffer.set_string(area.right() - 1, area.y, "]", bracket);
+    let room = usize::from(field.width);
+    let (shown, cursor) = query.shown(room);
+    buffer.set_stringn(field.x, field.y, shown, room, Style::new());
+    if query.text().is_empty() {
+        let shown = truncate(PLACEHOLDER, room - 1);
+        buffer.set_stringn(field.x + 1, field.y, shown, room - 1, Style::new().italic());
+    }
     Some(HostCursor {
-        column: area.x + u16::try_from(cursor).unwrap_or(u16::MAX),
-        row: area.y,
+        column: field.x + cells(cursor),
+        row: field.y,
         style: 0,
     })
 }
@@ -493,7 +520,10 @@ impl Drawn<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::router::Pasted;
+    use crate::{
+        dialog::tests::{BARE, LINED},
+        router::Pasted,
+    };
     use climon2_monitor::command::{ConsumerCommand, LibraryCommand};
     use ratatui::style::Color;
 
@@ -501,12 +531,16 @@ mod tests {
     const EXIT: Command = Command::Consumer(ConsumerCommand::Exit);
     const DIRECT: Command = Command::Consumer(ConsumerCommand::DirectMode);
     const PREFIXED: Command = Command::Consumer(ConsumerCommand::PrefixedMode);
-    /// A host 80 cells wide; the palette 48 wide from column 16, below a
-    /// one-row top row.
-    const AREA: Rect = Rect::new(0, 1, 80, 20);
-    /// The palette's left border and its inner width.
-    const LEFT: u16 = 16;
-    const INNER: usize = 46;
+    /// An 80x21 host below a one-row band, with chrome on; the palette is
+    /// 72 cells wide from column 4 and, on its full height, 16 rows from
+    /// row 2.
+    const AREA: Under = (Rect::new(0, 1, 80, 20), true);
+    /// The palette's left line, the text's first column and its cells, and
+    /// the first entry's row.
+    const LEFT: u16 = 4;
+    const TEXT: u16 = 6;
+    const INNER: usize = 68;
+    const FIRST: u16 = 5;
 
     fn opened() -> CommandPalette {
         let mut palette = CommandPalette::new(Command::all().collect(), 64);
@@ -563,9 +597,8 @@ mod tests {
             available: &available,
             keys: &keys,
             bell: true,
-            border: None,
         };
-        let cursor = palette.render(&look, AREA, &mut buffer);
+        let cursor = palette.render(&look, (AREA.0, LINED), &mut buffer);
         (buffer, cursor)
     }
 
@@ -585,14 +618,12 @@ mod tests {
         let (buffer, _) = drawn(palette);
         let mut shown = Vec::new();
         let mut highlighted = None;
-        for y in 3..buffer.area.height {
+        for y in FIRST..buffer.area.height {
             if buffer[(LEFT, y)].symbol() != "│" {
                 break;
             }
-            let line: String = (LEFT + 1..LEFT + 47)
-                .map(|x| buffer[(x, y)].symbol())
-                .collect();
-            if buffer[(LEFT + 1, y)].modifier.contains(Modifier::REVERSED) {
+            let line: String = (TEXT..TEXT + 68).map(|x| buffer[(x, y)].symbol()).collect();
+            if buffer[(TEXT, y)].modifier.contains(Modifier::REVERSED) {
                 highlighted = Some(shown.len());
             }
             shown.push(line.trim().to_owned());
@@ -611,33 +642,37 @@ mod tests {
         )
     }
 
-    /// KEY-07 (pure supplement): a box at the top of the area, centred and
-    /// 60% as wide, titled ` commands `: the query line with the cursor,
-    /// then the first 12 entries in table order, keys right-aligned, the
-    /// first highlighted.
+    /// KEY-07 and CHR-11 (pure supplement): an untitled dialog, centred and
+    /// 72 cells wide: the query's field with the cursor and, while it is
+    /// empty, its placeholder in italic; a rule; then the first 12 entries
+    /// in table order, keys right-aligned, the first highlighted.
     #[test]
-    fn key_07_the_palette_is_a_titled_box_of_twelve_entries_below_the_top_row() {
+    fn key_07_the_palette_is_an_untitled_dialog_of_twelve_entries() {
         let palette = opened();
         let (buffer, cursor) = drawn(&palette);
         let lines = lines(&buffer);
-        assert_eq!(lines[0].trim(), "");
-        assert_eq!(&lines[1][..16], " ".repeat(16));
-        assert!(lines[1][16..].starts_with("┌ commands ─"), "{}", lines[1]);
-        assert!(lines[1].ends_with(&format!("┐{}", " ".repeat(16))));
+        assert_eq!(lines[1].trim(), "");
+        let edge = "─".repeat(70);
+        assert_eq!(lines[2], format!("{0}╭{edge}╮{0}", " ".repeat(4)));
         assert_eq!(
-            lines[2],
-            format!("{0}│{1}│{0}", " ".repeat(16), " ".repeat(46))
+            lines[3],
+            format!("{0}│ [  {1:<63} ] │{0}", " ".repeat(4), "Type a command")
         );
+        assert_eq!(lines[4], format!("{0}├{edge}┤{0}", " ".repeat(4)));
+        let italic = |x| buffer[(x, 3)].modifier.contains(Modifier::ITALIC);
+        assert!(!italic(8) && italic(9) && italic(22) && !italic(23));
+        assert!(buffer[(6, 3)].modifier.contains(Modifier::BOLD));
+        assert!(buffer[(73, 3)].modifier.contains(Modifier::BOLD));
         assert_eq!(
             cursor,
             Some(HostCursor {
-                column: 17,
-                row: 2,
+                column: 8,
+                row: 3,
                 style: 0
             })
         );
-        assert!(lines[15].starts_with(&format!("{}└", " ".repeat(16))));
-        assert_eq!(lines[16].trim(), "");
+        assert_eq!(lines[17], format!("{0}╰{edge}╯{0}", " ".repeat(4)));
+        assert_eq!(lines[18].trim(), "");
         let (shown, highlighted) = entries(&palette);
         let all: Vec<Command> = Command::all().collect();
         let mut expected = names(&all[..12]);
@@ -649,7 +684,90 @@ mod tests {
         short.open(Context::default());
         let (shown, _) = entries(&short);
         assert_eq!(shown, [padded("Exit the monitor", "Ctrl+5 then X")]);
-        assert!(lines_of(&short)[4].contains('└'));
+        let lines = lines_of(&short);
+        assert!(
+            lines[2].contains('╭') && lines[6].contains('╰'),
+            "{lines:#?}"
+        );
+    }
+
+    /// KEY-07 (pure supplement): the field stays put while the query
+    /// filters the list, and shows no placeholder once it holds a
+    /// character; with chrome off there is no line and no heading.
+    #[test]
+    fn key_07_the_field_stays_put_while_the_list_filters() {
+        let mut palette = opened();
+        typed(&mut palette, "keys mode");
+        let lines = lines_of(&palette);
+        assert_eq!(lines[3].trim(), format!("│ [ {:<64} ] │", "keys mode"));
+        assert!(lines[7].contains('╰'), "two entries: {lines:#?}");
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 80, 21));
+        let look = Look {
+            theme: Theme::new(None),
+            available: &available,
+            keys: &keys,
+            bell: true,
+        };
+        palette.render(&look, (AREA.0, BARE), &mut buffer);
+        let bare = self::lines(&buffer);
+        // 14 rows centred on 21.
+        assert_eq!(
+            bare[3],
+            format!("{0} [ {1:<66} ] {0}", " ".repeat(4), "keys mode")
+        );
+        assert_eq!(bare[4].trim(), "─".repeat(70));
+        assert!(bare[5].starts_with("     Direct keys mode"), "{bare:#?}");
+        assert_eq!(
+            palette.query_line((AREA.0, false)),
+            Some(Rect::new(5, 3, 70, 1))
+        );
+        assert_eq!(palette.query_line(AREA), Some(Rect::new(6, 3, 68, 1)));
+    }
+
+    /// KEY-07 and CHR-11 (pure supplement): on a host too short for its
+    /// list the palette still shows its field, and with no room at all it
+    /// draws nothing.
+    #[test]
+    fn key_07_a_short_host_keeps_the_field() {
+        let palette = opened();
+        let shown = |rows: u16| {
+            let mut buffer = Buffer::empty(Rect::new(0, 0, 30, rows + 1));
+            let look = Look {
+                theme: Theme::new(None),
+                available: &available,
+                keys: &keys,
+                bell: true,
+            };
+            let under = (Rect::new(0, 1, 30, rows), LINED);
+            let cursor = palette.render(&look, under, &mut buffer);
+            (
+                lines(&buffer),
+                cursor.map(|cursor| (cursor.column, cursor.row)),
+            )
+        };
+        let (rows, cursor) = shown(3);
+        assert_eq!(rows[2], "│ [  Type a command        ] │");
+        assert!(rows[3].starts_with('╰') && rows[0].trim().is_empty());
+        assert_eq!(cursor, Some((4, 2)));
+        let (rows, _) = shown(4);
+        assert!(
+            rows[3].starts_with('├') && rows[4].starts_with('╰'),
+            "{rows:#?}"
+        );
+        let (rows, _) = shown(5);
+        assert!(rows[4].starts_with("│ Command palette"), "{rows:#?}");
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 30, 3));
+        let look = Look {
+            theme: Theme::new(None),
+            available: &available,
+            keys: &keys,
+            bell: true,
+        };
+        assert_eq!(
+            palette.render(&look, (Rect::ZERO, LINED), &mut buffer),
+            None
+        );
+        assert_eq!(buffer, Buffer::empty(buffer.area));
     }
 
     fn lines_of(palette: &CommandPalette) -> Vec<String> {
@@ -668,18 +786,18 @@ mod tests {
         assert_eq!(shown, names(&[DIRECT, PREFIXED]));
         assert_eq!(highlighted, Some(0));
         let (buffer, cursor) = drawn(&palette);
-        assert_eq!(cursor.map(|cursor| cursor.column), Some(24));
+        assert_eq!(cursor.map(|cursor| cursor.column), Some(15));
         let yellow = |x: u16, y: u16| buffer[(x, y)].fg == Color::Yellow;
-        let marked: Vec<u16> = (17..63).filter(|x| yellow(*x, 3)).collect();
+        let marked: Vec<u16> = (6..74).filter(|x| yellow(*x, 5)).collect();
         // "Direct keys mode": k, y, s, the space, m, o, d.
-        assert_eq!(marked, [24, 26, 27, 28, 29, 30, 31]);
+        assert_eq!(marked, [13, 15, 16, 17, 18, 19, 20]);
         assert!(
-            buffer[(24, 3)]
+            buffer[(13, 5)]
                 .modifier
                 .contains(Modifier::BOLD | Modifier::REVERSED)
         );
         // "Prefixed keys mode", not highlighted, has its k at 9.
-        assert_eq!(buffer[(26, 4)].modifier, Modifier::BOLD);
+        assert_eq!(buffer[(15, 6)].modifier, Modifier::BOLD);
         for edit in [
             Key::Cursor(b'D'),
             Key::Cursor(b'D'),
@@ -689,7 +807,7 @@ mod tests {
             key(&mut palette, edit);
         }
         typed(&mut palette, " ");
-        assert_eq!(drawn(&palette).1.map(|cursor| cursor.column), Some(21));
+        assert_eq!(drawn(&palette).1.map(|cursor| cursor.column), Some(12));
         assert_eq!(entries(&palette).0, names(&[DIRECT, PREFIXED]));
         for edit in [
             bytes(b"\x1b[1~"),
@@ -714,7 +832,7 @@ mod tests {
             assert_eq!(palette.input(&Routed::Paste(part), AREA, &available), None);
         }
         // "exit" and one space for the line break.
-        assert_eq!(drawn(&palette).1.map(|cursor| cursor.column), Some(22));
+        assert_eq!(drawn(&palette).1.map(|cursor| cursor.column), Some(13));
         assert_eq!(
             entries(&palette).0[0],
             padded("Exit the monitor", "Ctrl+5 then X")
@@ -740,8 +858,8 @@ mod tests {
             entries(&palette).0,
             [padded("Take control", "Only on the take control screen")]
         );
-        assert!(buffer[(17, 3)].modifier.contains(Modifier::ITALIC));
-        assert!(buffer[(62, 3)].modifier.contains(Modifier::ITALIC));
+        assert!(buffer[(6, 5)].modifier.contains(Modifier::ITALIC));
+        assert!(buffer[(73, 5)].modifier.contains(Modifier::ITALIC));
         assert_eq!(key(&mut palette, bytes(b"\r")), None);
         assert!(palette.is_open());
         for _ in 0..4 {
@@ -817,16 +935,16 @@ mod tests {
     fn key_07_a_click_on_an_entry_runs_it_and_elsewhere_does_nothing() {
         let mut palette = opened();
         let take = Command::all().position(|each| each == TAKE).unwrap();
-        let row = 3 + u16::try_from(take).unwrap();
+        let row = FIRST + u16::try_from(take).unwrap();
         assert!(entries(&palette).0[take].starts_with("Take control"));
         assert_eq!(click(&mut palette, 20, row), None);
         assert_eq!(click(&mut palette, 2, 5), None, "outside");
-        assert_eq!(click(&mut palette, 20, 2), None, "the query line");
-        assert_eq!(click(&mut palette, LEFT, 5), None, "the border");
+        assert_eq!(click(&mut palette, 20, 3), None, "the query line");
+        assert_eq!(click(&mut palette, LEFT, 6), None, "the line");
         let release = Mouse {
             code: 0,
             column: 21,
-            row: 5,
+            row: 7,
             released: true,
         };
         assert_eq!(
@@ -834,7 +952,7 @@ mod tests {
             None
         );
         assert!(palette.is_open());
-        let ran = click(&mut palette, 20, 4).map(|run| run.command);
+        let ran = click(&mut palette, 20, 6).map(|run| run.command);
         assert_eq!(ran, Some(DIRECT));
         assert!(!palette.is_open());
     }

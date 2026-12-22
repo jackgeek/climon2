@@ -32,10 +32,10 @@ impl Interface {
     /// Input for the open palette: a command it runs, runs on what it was
     /// opened over (KEY-05).
     fn palette_input(&mut self, input: &Routed) -> Option<Ending> {
-        let area = self.device.screen.overlay();
+        let under = self.device.screen.dialogs();
         let monitor = &self.monitor;
         let available = |command, context: &Context| monitor.available(command, context);
-        let ran = self.device.palette.input(input, area, &available)?;
+        let ran = self.device.palette.input(input, under, &available)?;
         self.run(ran.command, &ran.over)
     }
 

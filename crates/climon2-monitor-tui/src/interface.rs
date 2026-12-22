@@ -95,7 +95,8 @@ impl Device {
             drawer,
             deleting: None,
             host_focused: true,
-            colours: theme::Colours::new(std::env::var_os("NO_COLOR").as_deref()),
+            colours: theme::Colours::new(std::env::var_os("NO_COLOR").as_deref())
+                .on(std::env::var_os("COLORTERM").as_deref()),
             background,
             machines: Vec::new(),
             editor: None,
@@ -481,7 +482,6 @@ impl Interface {
                 available: &available,
                 keys: &keys,
                 bell: device.preferences.choices().bell,
-                border: selected_colour(&rows, self.monitor.selected()),
             },
             bindings: &device.bindings,
             links: &device.links,
@@ -614,16 +614,6 @@ fn text_fades(tui: &climon2_core::config::tui::TuiSettings) -> (Duration, Durati
         ms(animation.drawer_text_fade_out),
         ms(animation.drawer_text_fade_in),
     )
-}
-
-/// The selected session's colour as drawn, which the palette's and the
-/// links dialog's borders take (#861).
-fn selected_colour(
-    rows: &[View],
-    selected: Option<&library::SessionAt>,
-) -> Option<ratatui::style::Color> {
-    let row = rows.iter().find(|row| Some(&row.id) == selected)?;
-    row.annotations.color.map(crate::annotations::draw_colour)
 }
 
 /// The machine of the session `row` shows, while it is remote.
@@ -848,43 +838,6 @@ mod tests {
         assert_eq!(super::remote(&row(&local, Some(LOCAL))), None);
         assert_eq!(super::remote(&row(&local, None)), None);
         assert_eq!(super::remote(&row(&laptop, Some("laptop"))), Some("laptop"));
-    }
-
-    /// #861 (pure supplement): the palette's and the links dialog's borders
-    /// take the selected session's colour, not another row's, and none
-    /// while nothing is selected.
-    #[test]
-    fn the_borders_take_the_selected_sessions_colour() {
-        use climon2_monitor::{SessionAt, SessionState, View, annotations::Color as Colour};
-        let [first, second] = [
-            "00000000-0000-4000-8000-000000000001",
-            "00000000-0000-4000-8000-000000000002",
-        ]
-        .map(|id| SessionAt::local(id.parse().unwrap()));
-        let row = |id: &SessionAt, colour| {
-            let mut view = View {
-                id: id.clone(),
-                status: "Idle".to_owned(),
-                state: SessionState::Idle,
-                machine: None,
-                label: "vim".to_owned(),
-                since: std::time::SystemTime::UNIX_EPOCH,
-                annotations: Default::default(),
-            };
-            view.annotations.color = Some(colour);
-            view
-        };
-        let rows = [row(&first, Colour::Cyan), row(&second, Colour::Red)];
-        let colour = |colour| Some(crate::annotations::draw_colour(colour));
-        assert_eq!(
-            super::selected_colour(&rows, Some(&second)),
-            colour(Colour::Red)
-        );
-        assert_eq!(
-            super::selected_colour(&rows, Some(&first)),
-            colour(Colour::Cyan)
-        );
-        assert_eq!(super::selected_colour(&rows, None), None);
     }
 
     /// #419 (Monitor supplement): while the host has yet to take what it

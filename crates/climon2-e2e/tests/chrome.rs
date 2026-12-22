@@ -3,15 +3,19 @@
 //! packaged product: the band tops a session framed in half blocks with
 //! chrome on, Toggle chrome and Hide all drawers change the session's area
 //! and are kept across a restart, a short host shows the bar, a click on
-//! the band or the frame never reaches the session, and sliding drawers
-//! resize the session once per change. Nothing here needs a test hook, so every test also runs
-//! against a release archive.
+//! the band or the frame never reaches the session, sliding drawers resize
+//! the session once per change, and every dialog shares one frame (#1484).
+//! Nothing here needs a test hook, so every test also runs against a
+//! release archive.
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
 #[allow(dead_code)]
 mod support;
 
-use climon2_test_term::{Mouse, MouseButton, Terminal, give_up};
+use climon2_test_term::{
+    AnsiColor, Cell, Color, Mouse, MouseButton, Options, Terminal, dialog::palette as open_palette,
+    give_up,
+};
 use std::{fs, process::Stdio};
 use support::{Package, scripted_to};
 
@@ -139,11 +143,11 @@ fn bar() -> Vec<String> {
 fn palette(terminal: &mut Terminal, name: &str) {
     terminal.send("\x10").unwrap();
     give_up::wait_for("the command palette", || {
-        terminal.screen().contains("┌ commands ").then_some(())
+        open_palette(&terminal.screen()).map(|_| ())
     });
     terminal.send(format!("{name}\r")).unwrap();
     give_up::wait_for("the command palette to close", || {
-        (!terminal.screen().contains("┌ commands ")).then_some(())
+        open_palette(&terminal.screen()).is_none().then_some(())
     });
 }
 
@@ -351,7 +355,7 @@ fn chr_06_a_click_on_the_band_or_frame_never_reaches_the_session() {
     terminal.mouse(Mouse::Press(left), 0, hint).unwrap();
     terminal.mouse(Mouse::Release(left), 0, hint).unwrap();
     give_up::wait_for("the command palette", || {
-        terminal.screen().contains("┌ commands ").then_some(())
+        open_palette(&terminal.screen()).map(|_| ())
     });
     terminal.send("\x1b\x1b[I").unwrap();
     rows_are(&terminal, &band());
@@ -390,6 +394,225 @@ fn chr_14_the_status_bar_items_drive_the_drawer_and_the_bar() {
         &[format!("{bar:<width$}", width = usize::from(COLS))],
     );
     sized(&package, &terminal, (ROWS - 1, COLS));
+    exited(terminal);
+    finished(&package);
+}
+
+/// The colours a host answers with: a grey foreground on black.
+const REPLIES: &[(usize, [u8; 3])] = &[(256, [200, 200, 200]), (257, [0, 0, 0])];
+/// Escape for a dialog, then a focus report that nothing takes: a lone
+/// Escape waits for the byte after it.
+const ESCAPE: &str = "\x1b\x1b[I";
+/// Every dialog: the keys that open it, its title, and its
+/// cells across on a host 160 wide.
+const DIALOGS: [(&str, &str, Option<usize>); 5] = [
+    ("\x10", "", Some(72)),
+    ("\x1d?", "key bindings", Some(96)),
+    ("\x1dl", "links", Some(92)),
+    ("\x07", "sessions", Some(110)),
+    ("\x07\x1b[3~", "Delete session", None),
+];
+
+/// `c2 monitor` on its own host, `rows` by `cols`, that answers the colour
+/// queries with `colours` and says it takes 24-bit colour while it does.
+fn monitor_on(
+    package: &Package,
+    (rows, cols): (u16, u16),
+    colours: &'static [(usize, [u8; 3])],
+) -> Terminal {
+    let mut command = package.command("c2");
+    command.arg("monitor");
+    if !colours.is_empty() {
+        command.env("COLORTERM", "truecolor");
+    }
+    let options = Options {
+        colours,
+        ..Options::default()
+    };
+    Terminal::spawn_with(command, rows, cols, options).unwrap()
+}
+
+/// Where a whole rounded box shows on `screen`: its row, column, cells
+/// across and rows. The one whose top edge says `title`, or has none.
+fn framed_at(screen: &str, title: &str) -> Option<[usize; 4]> {
+    let lines: Vec<Vec<char>> = screen.lines().map(|line| line.chars().collect()).collect();
+    let top = match title {
+        "" => "╭──".to_owned(),
+        title => format!("╭─ {title} ─"),
+    };
+    let top: Vec<char> = top.chars().collect();
+    let (row, left) = lines.iter().enumerate().find_map(|(row, line)| {
+        let at = line.windows(top.len()).position(|cells| cells == top)?;
+        Some((row, at))
+    })?;
+    let right = lines[row][left..].iter().position(|cell| *cell == '╮')? + left;
+    let sides = |line: &&Vec<char>| matches!((line[left], line[right]), ('│', '│') | ('├', '┤'));
+    let inside = lines[row + 1..].iter().take_while(sides).count();
+    let last = lines.get(row + 1 + inside)?;
+    let whole = (last[left], last[right]) == ('╰', '╯');
+    whole.then_some([row, left, right + 1 - left, inside + 2])
+}
+
+/// Opens the dialog titled `title` with `keys`, and gives where it shows
+/// once it is whole at its place in the middle of a `rows` by `cols` host.
+fn centred(
+    terminal: &mut Terminal,
+    (keys, title): (&str, &str),
+    (rows, cols): (u16, u16),
+) -> [usize; 4] {
+    terminal.send(keys).unwrap();
+    let (rows, cols) = (usize::from(rows), usize::from(cols));
+    give_up::wait_for(&format!("the dialog {title:?} in the middle"), || {
+        let placed = framed_at(&terminal.screen(), title)?;
+        let [row, left, width, height] = placed;
+        let middle = ((rows - height) / 2).max(1);
+        ((row, left) == (middle, (cols - width) / 2)).then_some(placed)
+    })
+}
+
+/// Closes the dialog titled `title`, and any it was opened over.
+fn closes(terminal: &mut Terminal, title: &str) {
+    if title == "Delete session" {
+        terminal.send(ESCAPE).unwrap();
+        gone(terminal, title);
+    }
+    terminal.send(ESCAPE).unwrap();
+    give_up::wait_for("no dialog", || {
+        (!terminal.screen().contains(['╭', '╮', '╰'])).then_some(())
+    });
+}
+
+fn gone(terminal: &Terminal, title: &str) {
+    give_up::wait_for(&format!("{title:?} gone"), || {
+        (!terminal.screen().contains(title)).then_some(())
+    });
+}
+
+/// CHR-11, KEY-07, LNK-02 and DRW-02 (Monitor, #1484): every dialog is a
+/// box in one gray rounded line, its bold title in the top edge, centred on
+/// the host with the band above it unchanged, no wider than its cap: the
+/// line is the foreground 35% into the background on a host that reports
+/// both and takes 24-bit colour, and bright black on one that does not.
+#[test]
+fn chr_11_every_dialog_is_centred_in_one_gray_rounded_line() {
+    let package = Package::new();
+    configure(&package, "");
+    session(&package, false);
+    let host = (ROWS, 160);
+    for (colours, gray) in [
+        (REPLIES, Color::Rgb(130, 130, 130)),
+        (&[], Color::Ansi(AnsiColor::BrightBlack)),
+    ] {
+        let mut terminal = monitor_on(&package, host, colours);
+        sized(&package, &terminal, (FRAMED_ROWS, 156));
+        let band = give_up::wait_for("control of the session", || {
+            Some(terminal.row(0)).filter(|band| band.contains("Controlling"))
+        });
+        for (keys, title, width) in DIALOGS {
+            let [row, left, across, height] = centred(&mut terminal, (keys, title), host);
+            assert!(
+                width.is_none_or(|width| width == across),
+                "{title}: {across}"
+            );
+            assert_eq!(terminal.row(0), band, "{title} is over the band");
+            let edges = [(0, 0), (0, across - 1), (1, 0), (height - 1, across - 1)];
+            for (down, along) in edges {
+                let cell = &terminal.cells(row + down)[left + along];
+                assert_eq!(cell.foreground, gray, "{title}: {cell:?}");
+            }
+            let top = terminal.cells(row);
+            for cell in &top[left + 3..left + 3 + title.len()] {
+                let bold = cell.text == " " || cell.rendition.bold;
+                assert!(
+                    bold && cell.foreground == Color::Default,
+                    "{title}: {cell:?}"
+                );
+            }
+            closes(&mut terminal, title);
+        }
+        exited(terminal);
+    }
+    finished(&package);
+}
+
+/// CHR-11 (Monitor, #1484): on a host narrower than its cap a dialog
+/// leaves one cell on each side; on one too small for that it fills the
+/// area under the band; and below 4 rows the too-small screen replaces it.
+#[test]
+fn chr_11_a_dialog_gives_way_to_a_small_host_but_never_covers_the_band() {
+    let package = Package::new();
+    configure(&package, "");
+    session(&package, false);
+    let host = (12, 60);
+    let mut terminal = monitor_on(&package, host, &[]);
+    terminal.wait_for_text("Controlling").unwrap();
+    for (keys, title, _) in &DIALOGS[..2] {
+        let placed = centred(&mut terminal, (keys, title), host);
+        let height = if title.is_empty() { 10 } else { 9 };
+        assert_eq!(placed[1..], [1, 58, height], "{title}");
+        closes(&mut terminal, title);
+    }
+    terminal.send("\x10").unwrap();
+    give_up::wait_for("the palette", || open_palette(&terminal.screen()));
+    terminal.resize(9, 40).unwrap();
+    give_up::wait_for("the palette under the band", || {
+        let placed = framed_at(&terminal.screen(), "");
+        (placed == Some([1, 0, 40, 8])).then_some(())
+    });
+    terminal.resize(3, 40).unwrap();
+    give_up::wait_for("the too-small screen alone", || {
+        let screen = terminal.screen();
+        let alone = screen.starts_with("Terminal too small") && !screen.contains('╭');
+        alone.then_some(())
+    });
+    terminal.resize(ROWS, COLS).unwrap();
+    give_up::wait_for("the palette again", || open_palette(&terminal.screen()));
+    closes(&mut terminal, "");
+    exited(terminal);
+    finished(&package);
+}
+
+/// CHR-08 (Monitor, #1484): with chrome off no dialog has a line: each has
+/// a bold heading on the tint, and the palette its field alone.
+#[test]
+fn chr_08_without_chrome_dialogs_have_a_bold_heading_and_no_line() {
+    let package = Package::new();
+    configure(&package, "chrome = false\n");
+    session(&package, false);
+    let mut terminal = monitor_on(&package, (ROWS, COLS), REPLIES);
+    sized(&package, &terminal, (ROWS - 1, COLS));
+    // 8% of the way from black to the foreground.
+    let tint = Color::Rgb(16, 16, 16);
+    for (keys, title, _) in DIALOGS {
+        terminal.send(keys).unwrap();
+        give_up::wait_for(&format!("{title:?} on the tint"), || {
+            let screen = terminal.screen();
+            assert!(!screen.contains(['╭', '├', '╰']), "a line:\n{screen}");
+            if title.is_empty() {
+                return open_palette(&screen).map(|_| ());
+            }
+            let headed = |row: usize| {
+                let cells = terminal.cells(row);
+                let bold = |cell: &&Cell| cell.rendition.bold && cell.background == tint;
+                let heading: String = cells
+                    .iter()
+                    .filter(|cell| cell.text == " " || bold(cell))
+                    .map(|cell| cell.text.as_str())
+                    .collect();
+                heading.trim() == title
+            };
+            (1..usize::from(ROWS)).any(headed).then_some(())
+        });
+        if title == "Delete session" {
+            terminal.send(ESCAPE).unwrap();
+            gone(&terminal, title);
+        }
+        terminal.send(ESCAPE).unwrap();
+        give_up::wait_for("the session alone", || {
+            let mut cells = (1..usize::from(ROWS)).flat_map(|row| terminal.cells(row));
+            (!cells.any(|cell| cell.background == tint)).then_some(())
+        });
+    }
     exited(terminal);
     finished(&package);
 }

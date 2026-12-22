@@ -3,6 +3,7 @@
 //! drawer and the session, as chrome, the drawers and the host's size
 //! decide. Pure.
 use super::*;
+use crate::dialog;
 
 impl Screen {
     /// The host columns the small sessions drawer takes from the session:
@@ -12,36 +13,53 @@ impl Screen {
         width.map_or(0, |width| crate::drawer::clamped(width, self.size.cols))
     }
 
-    /// Where the sessions drawer is drawn `shown` columns wide: from
-    /// below the band to the bottom of the host; nowhere while it takes no
-    /// columns and is not `large`, which covers the session without taking
-    /// any (#858).
+    /// Where the sessions drawer is drawn `shown` columns wide: the small
+    /// one from below the band to the bottom of the host, nowhere while it
+    /// takes no columns; the `large` one, which covers the session without
+    /// taking any (#858), centred as every dialog is.
     pub(crate) fn drawer(&self, (shown, large): (u16, bool)) -> Option<crate::drawer::Place> {
-        let placed = large || self.left() != 0;
-        let band = self.band();
-        let area = Rect::new(0, band, self.size.cols, self.size.rows.saturating_sub(band));
-        (placed && self.desire().is_some()).then(|| self.drawer_in(area, shown, large))
+        self.desire()?;
+        let under = self.dialogs().0;
+        if large {
+            return Some(self.listed(under, shown));
+        }
+        (self.left() != 0).then(|| self.small_in(under, shown))
     }
 
-    /// The sessions drawer `shown` columns wide in `area`: a large one
-    /// bordered with chrome on, the small one ruled, beside the session
-    /// frame while it shows.
-    pub(super) fn drawer_in(&self, area: Rect, shown: u16, large: bool) -> crate::drawer::Place {
-        use crate::drawer::Edge;
-        let edge = match large {
-            true if self.chrome.on => Edge::Border,
-            true => Edge::Plain,
-            false => Edge::Ruled {
-                framed: self.framed(),
+    /// The sessions list `shown` columns wide in `under`, the host below
+    /// the band.
+    fn listed(&self, under: Rect, shown: u16) -> crate::drawer::Place {
+        let height = dialog::tallest(under, u16::MAX);
+        crate::drawer::Place {
+            area: dialog::centred(under, (shown, height)),
+            edge: crate::drawer::Edge::Dialog {
+                lined: self.chrome.on,
             },
-        };
+        }
+    }
+
+    /// The small sessions drawer `shown` columns wide in `area`, ruled
+    /// along its top, beside the session frame while it shows.
+    pub(super) fn small_in(&self, area: Rect, shown: u16) -> crate::drawer::Place {
         crate::drawer::Place {
             area: Rect {
                 width: shown.min(area.width),
                 ..area
             },
-            edge,
+            edge: crate::drawer::Edge::Ruled {
+                framed: self.framed(),
+            },
         }
+    }
+
+    /// Where dialogs may be drawn, and whether chrome draws their line: the
+    /// host below the band, or nowhere while it is too small to show
+    /// anything (chrome.md, "Dialogs").
+    pub(crate) fn dialogs(&self) -> crate::command_palette::Under {
+        let band = self.band().min(self.size.rows);
+        let under = Rect::new(0, band, self.size.cols, self.size.rows - band);
+        let under = self.desire().map_or(Rect::ZERO, |_| under);
+        (under, self.chrome.on)
     }
 
     /// The session's area: the overlay less the small sessions drawer's
@@ -134,8 +152,8 @@ impl Screen {
         })
     }
 
-    /// Where overlays are drawn: every row below the band and any session
-    /// frame's top.
+    /// Where toasts and the session sit: every row below the band and any
+    /// session frame's top.
     pub(crate) fn overlay(&self) -> Rect {
         let top = self.origin().min(self.size.rows);
         Rect::new(0, top, self.size.cols, self.size.rows - top)

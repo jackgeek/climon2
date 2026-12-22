@@ -103,8 +103,7 @@ fn open(monitor: &mut Terminal) {
 /// title, no form so headed.
 fn closed(monitor: &mut Terminal, title: &str) {
     let top = match title {
-        LINKS => format!("╭─{title}"),
-        " Forget the relay " => format!("┌{title}"),
+        LINKS | " Forget the relay " => format!("╭─{title}"),
         form => form.trim().to_owned(),
     };
     let gone = |screen: &str| !screen.contains(&top);
@@ -121,10 +120,10 @@ fn close(monitor: &mut Terminal, title: &str) {
 }
 
 /// The table row whose cells are `cells`, padded as the dialog pads them
-/// on a hub monitor's host 300 wide: the dialog takes 80% of it, and its
+/// on a hub monitor's wide host: the dialog is 92 cells wide, and its
 /// ADDRESS column what the others leave.
 fn table_row(cells: &[&str]) -> String {
-    let widths = [20, 12, 14, 171, 11];
+    let widths = [20, 12, 14, 23, 11];
     let padded: Vec<_> = cells
         .iter()
         .zip(widths)
