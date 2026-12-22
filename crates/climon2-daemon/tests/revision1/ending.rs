@@ -164,6 +164,7 @@ fn the_wait_for_a_first_client_runs_on_the_clock_named_for_it() {
         crate::advertised_state(&session),
         (Lifecycle::Starting, 0, false)
     );
+    session.stand_timers();
     attach.set(5_000);
     session.pass_grace();
     session.finish();
@@ -550,6 +551,7 @@ fn an_unfinished_token_still_restores_and_a_kill_confirms_the_result() {
 fn hanging_up_types_nothing_into_the_command_terminal() {
     let mut session = Session::start("ignore-hup");
     let mut attached = ready_attachment(&session, &[]);
+    session.stand_timers();
     let mut killer = peer(&session);
     // The hang-up scans every process's procfs entry; each call stops here.
     let tracer = climon2_test_term::ptrace::Tracer::seize(session.pid);
@@ -613,6 +615,7 @@ fn a_pty_write_failure_releases_then_ends_control_with_the_session() {
         command.env("CLIMON2_DAEMON_FAULT", "pty-write");
     });
     let mut attached = ready_attachment(&session, &[]);
+    session.stand_timers();
     attached.typed(b"go\n");
     super::pass_grace_after_sighup(&session);
     assert_eq!(attached.next_after_display(), command_final(&signalled(1)));
@@ -631,6 +634,7 @@ fn a_pty_write_failure_releases_then_ends_control_with_the_session() {
 fn a_kill_after_the_command_exited_confirms_its_result() {
     let mut session = Session::start("early");
     result_known(&session, &exited(43));
+    session.stand_timers();
     let mut killer = peer(&session);
     request(&mut killer, &kill(1, 1, &[]));
     session.pass_grace();

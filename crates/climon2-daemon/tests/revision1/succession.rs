@@ -204,6 +204,7 @@ fn watching_does_not_stop_the_initial_attach_rule() {
         crate::advertised_state(&session),
         (Lifecycle::Starting, 0, false)
     );
+    session.stand_timers();
     advance(&session, 5_000);
     super::pass_grace_after_sighup(&session);
     assert_final_then_closed(&mut watching, &signalled(1));
@@ -258,6 +259,7 @@ fn departures_hand_control_back_first_then_promote_the_newest_registration() {
     older.confirm_ready();
     older.typed(b"older\n");
     crate::wait_line(&session, "older 100x30");
+    session.stand_timers();
     drop(older);
     session.pass_grace();
     session.finish();
@@ -297,6 +299,7 @@ fn leave_racing_a_promotion_removes_the_registration_or_the_attachment_atomicall
     let controller = ready_attachment(&session, &[]);
     let (mut leaving, _) = monitor(&session, &[]);
     leave(&mut leaving, 2);
+    session.stand_timers();
     drop(controller);
     session.pass_grace();
     session.finish();
@@ -507,6 +510,7 @@ fn an_attachment_lost_to_an_overflow_yields_to_the_next_registration() {
     successor.confirm_ready();
     successor.typed(b"inherited\n");
     crate::wait_line(&session, "inherited 91x37");
+    session.stand_timers();
     drop(successor);
     session.pass_grace();
     session.finish();

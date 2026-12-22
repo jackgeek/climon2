@@ -381,8 +381,12 @@ fn write_in_pieces(session: &Session, stream: &mut UnixStream, bytes: &[u8]) {
 }
 
 /// A standalone Kill whose termination the session has committed to: the
-/// hello `state` reports it terminating. Its Response arrives later.
+/// hello `state` reports it terminating. Its Response arrives later. The
+/// timers clock stands still from before the Kill
+/// ([`Session::stand_timers`]), so the hang-up grace waits for
+/// [`Session::pass_grace`].
 fn committed_kill(session: &Session) -> UnixStream {
+    session.stand_timers();
     let mut killer = peer(session);
     request(&mut killer, &kill(1, 1, &[]));
     terminating(session);
@@ -402,6 +406,7 @@ fn assert_killed(killer: &mut UnixStream, result: &CommandResult) {
 /// the termination commits, the hang-up grace passes on the session's
 /// timers clock ([`Session::pass_grace`]), running or standing still.
 fn end_by_kill(mut session: Session) {
+    session.stand_timers();
     let mut killer = peer(&session);
     request(&mut killer, &kill(1, 1, &[]));
     session.pass_grace();

@@ -764,6 +764,7 @@ fn malformed_binary_input_is_connection_fatal() {
         authority.restoration_id.get(),
     );
     let body = [repeated, b"never\n".to_vec()].concat();
+    session.stand_timers();
     attached.stream.write_all(&raw_frame(0x31, &body)).unwrap();
     match attached.next_after_display() {
         ServerMessage::FatalError(wire::FatalError(error)) => {

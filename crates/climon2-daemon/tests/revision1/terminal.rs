@@ -406,6 +406,7 @@ fn repeated_sync_begins_do_not_hold_a_grant() {
     crate::wait_file(&session.directory.path().join("sync-ready"));
     let mut attached = Attached::open(&session, geometry(91, 37), &[], geometry(91, 37));
     attached.confirm_ready();
+    session.stand_timers();
     drop(attached);
     session.pass_grace();
     session.finish();

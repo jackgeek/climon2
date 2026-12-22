@@ -97,19 +97,45 @@ impl Session {
         wait_file(&self.directory.path().join("size-checked"));
     }
 
+    /// Stands the daemon's running timers clock ([`Prepared::new`]) still
+    /// where it reads now, and waits until the daemon reads it so: its log
+    /// keeps a hello probe's deadline at 0 ms on it. A clock that already
+    /// stands still ([`timed`]) is left as it is. A test calls this before
+    /// whatever commits the session's termination, so that no deadline,
+    /// the hang-up grace among them, runs out in real time, however loaded
+    /// the host, until [`Self::pass_grace`] moves the clock (#1811).
+    fn stand_timers(&self) {
+        if fs::read_to_string(&self.timers).unwrap().starts_with('=') {
+            return;
+        }
+        let staged = self.timers.with_extension("new");
+        fs::write(&staged, "=0").unwrap();
+        fs::rename(&staged, &self.timers).unwrap();
+        advertised(self);
+        logged(
+            self.directory.path(),
+            "test hook: hello kept at 0 ms on a clock standing still",
+        );
+    }
+
     /// Once the session's termination commits, which hangs up a running
-    /// command, moves the daemon's timers clock a whole hang-up grace on,
-    /// standing still ([`timed`]) or running ([`Prepared::new`]): the
-    /// hang-up then ends at once, the product's five seconds passed on that
-    /// clock and not in real time (#1844).
+    /// command, moves the daemon's timers clock a whole hang-up grace on:
+    /// the hang-up then ends at once, the product's five seconds passed on
+    /// that clock and not in real time (#1844). The clock stands still
+    /// ([`timed`], [`Self::stand_timers`]) from before the termination's
+    /// cause, so the grace cannot end, and the daemon with it, before
+    /// [`terminating`] sees the termination committed.
     fn pass_grace(&self) {
+        let held = fs::read_to_string(&self.timers).unwrap();
+        assert!(
+            held.starts_with('='),
+            "the timers clock runs: stand it still before the termination (Session::stand_timers)"
+        );
         terminating(self);
         let grace = u64::try_from(climon2_core::protocol::HANGUP_GRACE.as_millis()).unwrap();
-        let held = fs::read_to_string(&self.timers).unwrap();
-        let (still, millis) = held.split_at(usize::from(held.starts_with('=')));
-        let millis: u64 = millis.parse().unwrap();
+        let millis: u64 = held[1..].parse().unwrap();
         let staged = self.timers.with_extension("new");
-        fs::write(&staged, format!("{still}{}", millis + grace)).unwrap();
+        fs::write(&staged, format!("={}", millis + grace)).unwrap();
         fs::rename(&staged, &self.timers).unwrap();
     }
 
@@ -221,6 +247,7 @@ impl Session {
     /// attaches nothing, then as [`Self::finish`]: once the termination
     /// commits, the hang-up grace passes on the timers clock.
     fn terminate(&mut self) {
+        self.stand_timers();
         assert_eq!(unsafe { libc::kill(self.pid as i32, libc::SIGTERM) }, 0);
         self.pass_grace();
         self.finish();
@@ -750,11 +777,18 @@ fn kept_at(session: &Session, clock: &StillClock, what: &str, millis: u64) {
 /// [`kept_at`] for the daemon whose home is `home`.
 fn kept_in(home: &Path, clock: &StillClock, what: &str, millis: u64) {
     clock.set(millis);
-    let line = format!("test hook: {what} kept at {millis} ms on a clock standing still");
+    logged(
+        home,
+        &format!("test hook: {what} kept at {millis} ms on a clock standing still"),
+    );
+}
+
+/// Waits until the log of the daemon whose home is `home` holds `line`.
+fn logged(home: &Path, line: &str) {
     let log = home.join(format!("logs/{ID}/daemon.log"));
-    give_up::wait_for(&line, || {
+    give_up::wait_for(line, || {
         let logged = fs::read_to_string(&log).unwrap_or_default();
-        logged.contains(&line).then_some(())
+        logged.contains(line).then_some(())
     });
 }
 
