@@ -38,7 +38,7 @@ fn linked() -> Option<(Hub, RelayHome)> {
 
 /// As [`linked`], the relay started with the variables `env`.
 fn linked_on(env: &[(&str, &str)]) -> Option<(Hub, RelayHome)> {
-    let mut relay = RelayHome::start_configured(MODEL, "", env)?;
+    let mut relay = RelayHome::start_hooked(MODEL, env)?;
     let hub = Hub::new(serde_json::json!({}))?;
     let pin = relay.mint();
     hub.pair(&relay.listen().to_string(), &pin);

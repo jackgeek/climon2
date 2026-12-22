@@ -108,6 +108,17 @@ impl RelayHome {
         )
     }
 
+    /// As [`RelayHome::start`], with `env` set for the relay, such as a
+    /// test hook it reads. Like [`RelayHome::start`] it writes no
+    /// `config.toml`: only `c2 config set` makes one.
+    pub fn start_hooked(model: HostModel, env: &[(&str, &str)]) -> Option<Self> {
+        let env = env
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+            .collect();
+        Self::started(model, Home::new(), "c2 relay", "127.0.0.1:0", env)
+    }
+
     /// As [`RelayHome::start`], with `config` as the relay home's
     /// `config.toml`, written before anything runs there, and `env` set
     /// for the relay, such as a test hook it reads.

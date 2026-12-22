@@ -243,7 +243,11 @@ fn log_06_the_hub_monitor_records_link_changes_not_every_dial() {
         assert_eq!(at(" DEBUG ") == 0, archive(), "{log}");
         let linked = lines(&log, "relay linked")[0];
         let dials: u32 = linked.split("dials=").nth(1).unwrap().parse().unwrap();
-        assert!(dials >= 4, "{linked}");
+        // An archive's dials are counted only where the release-timing
+        // suite held the scenario above; elsewhere its hold returns at once
+        // and real time decides how many there were (#1820).
+        let counted = !archive() || release_timing::active();
+        assert!(dials >= 4 || !counted, "{linked}");
 
         relay.kill();
         says(&hub.home, "monitor", "relay link counters", 1);
