@@ -7994,10 +7994,11 @@ fn frames_painted(terminal: &Terminal) -> usize {
 /// exits while it ticks.
 ///
 /// In a test build the interface's clock stands still from its start
-/// (`CLIMON2_MONITOR_INTERFACE_CLOCK`), and the scenario moves it through
-/// two seconds a tenth at a time, each time waiting for the interface's
-/// word that it took a step at that reading without a frame being due: a
-/// frame comes due at each fifth of a second, and only then. A release
+/// (`CLIMON2_MONITOR_INTERFACE_CLOCK`), and the scenario moves it on a tenth
+/// of a second at a time until ten frames are painted, each time waiting for
+/// the interface's word that it took a step at that reading without a frame
+/// being due: a frame comes due at each fifth of a second, and only then,
+/// and is painted if the session has printed since (#1922). A release
 /// archive has no hook: there the scenario holds only that the drawer
 /// opens, closes and exit responds while the session ticks, and the
 /// real-time cadence belongs to the release-timing suite (#1820).
@@ -8030,22 +8031,27 @@ fn rendering_keeps_to_its_frame_rate_while_input_the_large_drawer_and_exit_respo
     whole_frame_shows(&terminal, "the first ticks", ticks);
     if let Some(clock) = &clock {
         let before = frames_painted(&terminal);
-        for at in (from + 100..=from + 2_000).step_by(100) {
-            clock.set(at);
-            let line = format!("test hook: frame kept at {at} ms on a clock standing still");
+        // A frame that comes due while the session has printed nothing new
+        // paints nothing, so how far the clock moves until ten are painted
+        // depends on the session; how many may be painted by then does not:
+        // one for each fifth of a second, and one already due.
+        let start = from;
+        give_up::wait_for("ten frames", || {
+            from += 100;
+            clock.set(from);
+            let line = format!("test hook: frame kept at {from} ms on a clock standing still");
             give_up::wait_for(&line, || {
                 monitor_log(&package).contains(&line).then_some(())
             });
-        }
-        // The ten frames due at each fifth of a second were painted before
-        // the interface took a later step at that reading; the host reads
-        // them as they come.
-        give_up::wait_for("ten frames", || {
-            (frames_painted(&terminal) - before >= 10).then_some(())
+            let painted = frames_painted(&terminal) - before;
+            let most = (from - start) / 200 + 1;
+            assert!(
+                painted as u64 <= most,
+                "{painted} frames in {} ms",
+                from - start
+            );
+            (painted >= 10).then_some(())
         });
-        let painted = frames_painted(&terminal) - before;
-        assert!(painted <= 11, "{painted} frames in 2 s");
-        from += 2_000;
     }
     // Against an archive, only when the release-timing suite runs it: the
     // suite holds the scenario 2 s and holds that the count took under
