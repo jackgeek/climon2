@@ -8,11 +8,12 @@ Read it first, then `AGENTS.md`, then
 [`docs/research/windows-web-probes.md`](../research/windows-web-probes.md) and
 [ADR 0025](../adr/0025-web-monitor-windows-security.md).
 
-Your job is to **measure**. The probes, their scripts, the ADR and the
-research document are written. Nothing has run on Windows: the session that
-wrote them ran on Linux, had no Windows machine and no PowerShell, and never
-parsed a script. Every "Expected" in the research document comes from reading
-documentation and from the earlier probes.
+Your job is to **measure on the VM what the hosted machines could not**.
+The probes ran on 2026-12-22 on two Windows machines hosted by GitHub:
+Windows 11 for ARM64 and Windows Server 2025 for x64. The research document
+holds every result, and its "Not measured" section lists what is left:
+Windows 11 on x64, UAC off, and the two checks by hand. The scripts ran as
+they are in PowerShell 7 on both machines.
 
 - A measurement that contradicts an expectation or a decision is the most
   valuable result you can bring. Report it to the owner and leave that
@@ -55,16 +56,18 @@ documentation and from the earlier probes.
    | `roots.ps1` | The `https` feature and the internet | Seconds |
    | `identity.ps1` | Elevation: it makes the account `c2probe` | A few minutes |
    | `exclusive.ps1` | Elevation: it makes the account `c2probe` | About ten minutes |
+   | `handed.ps1` | Elevation: it makes the account `c2probe` | About eight minutes |
    | `firewall.ps1` | Elevation and the desktop: a prompt would show there | Two minutes |
    | `close.ps1` | The desktop | Five minutes |
    | `close-vscode.ps1` | VS Code with workspace trust off and automatic tasks allowed | Five minutes |
    | `qr.ps1` | The desktop, unlocked, with nothing over the new windows | Six minutes |
    | `qr-vscode.ps1` | VS Code, as above | Two minutes |
 
-4. Read every result file. Fill each "Result" in the research document with
-   what was seen, fill its Environment section, and move each fact in the
-   table of six from "still to measure" to measured. Add a Surprises section
-   at the top if anything contradicts an expectation, as #545's document has.
+4. Read every result file, and keep it in a folder of its own under
+   `results\`, as the hosted machines' are. Add the VM to the research
+   document's Environment table, say under each probe where the VM differs
+   from the hosted machines, and add to Surprises anything that contradicts
+   a result there.
 5. Bring ADR 0025's "Measured and not yet measured" up to date. Change
    nothing else in it without the owner: a contradiction is the owner's to
    decide.

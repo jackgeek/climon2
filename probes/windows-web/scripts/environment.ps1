@@ -19,10 +19,10 @@ $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdenti
   LoopbackAddresses = @(Get-NetIPAddress -InterfaceAlias 'Loopback*' -ErrorAction SilentlyContinue | % { $_.IPAddress })
   LocalhostResolves = @([System.Net.Dns]::GetHostAddresses('localhost') | % { "$_" })
   WindowsTerminal = "$((Get-AppxPackage Microsoft.WindowsTerminal).Version)"
-  VSCode = "$((& code --version 2>$null) -join ' ')"
+  VSCode = if (Get-Command code -ErrorAction SilentlyContinue) { "$((& code --version 2>$null) -join ' ')" } else { 'not installed' }
   PowerShell = "$($PSVersionTable.PSVersion)"
   Rust = "$(rustc -V)"
   ConsoleFont = "face=$($console.FaceName) size=0x$('{0:x}' -f $console.FontSize)"
-  Session = "session $((Get-Process -Id $PID).SessionId)"
+  Session = "session $((Get-Process -Id $PID).SessionId), interactive=$([Environment]::UserInteractive), architecture=$env:PROCESSOR_ARCHITECTURE"
   Date = (Get-Date).ToString('yyyy-MM-dd')
 } | ConvertTo-Json -Depth 4 | Set-Content (Join-Path $ProbeResults 'environment.json')
