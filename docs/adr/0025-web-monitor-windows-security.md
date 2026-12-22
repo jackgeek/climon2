@@ -98,7 +98,8 @@ This is a plan. No Windows code of the web monitor exists yet: tickets
      or the new one refuses the hand-over and does not start. Nothing falls
      back, so the web monitor is then stopped until the user starts it
      again. The old one waits for the new one, so this takes the old process
-     being ended from outside in that moment.
+     being ended from outside in that moment. The owner accepted this for
+     the web monitor on 2026-12-22.
    - The new web monitor must be allowed to open the old one. That needs
      the access every program of the same user has. The restart runs the
      new version as the same user, in the same console and with the old
@@ -160,8 +161,9 @@ This is a plan. No Windows code of the web monitor exists yet: tickets
   nothing sent to loopback. In one order the web monitor starts although a
   program of the same user already listens that way. ADR 0013 measured both
   on IPv4 and accepted them for the relay. Probe 1 has since measured both
-  on IPv6 and for the two listeners together, with the same result. For the
-  web monitor the owner has not been asked yet.
+  on IPv6 and for the two listeners together, with the same result. The
+  owner accepted both for the web monitor on 2026-12-22, as ADR 0013
+  accepted them for the relay.
 
 #### Measured and not yet measured
 
@@ -206,7 +208,10 @@ GitHub. None contradicts a decision here:
 
 **Not measured yet:** Windows 11 on x64, which the owner's VM is; a phone
 reading the QR code; a sign-out and a shutdown; and the web monitor's own
-restart, which `WLIFE-03-W` shows when it is built.
+restart, which `WLIFE-03-W` shows when it is built. On 2026-12-22 the owner
+decided that the hosted measurements are enough to build on, and that the
+x64 VM is measured, with the two checks by hand, before the web monitor's
+feature branch goes to `main`.
 [Windows web monitor probes](../research/windows-web-probes.md) holds every
 result and what is left. A measurement that contradicts a decision here goes
 to the owner, who decides again, as happened twice for ADR 0013.
