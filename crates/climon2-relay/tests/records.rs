@@ -191,33 +191,11 @@ fn mint_and_cancel(terminal: &mut Terminal, cancels: usize) {
     }
 }
 
+/// Where LOG-02 puts the relay's wall clock: 2026-11-28 at 10:00 UTC, 16:00 in the
+/// relay's zone.
 // Only LOG-02, which is Unix-only, uses it.
 #[cfg_attr(not(unix), allow(dead_code))]
-fn now() -> u64 {
-    climon2_platform::clock::wall().as_secs()
-}
-
-/// How far ahead of UTC a time zone is whose midnight is at least six hours
-/// after `wall`, in seconds, and that zone as `TZ` spells it: POSIX counts
-/// its offset west of UTC. It is never UTC itself.
-// Only LOG-02, which is Unix-only, uses it.
-#[cfg_attr(not(unix), allow(dead_code))]
-fn far_from_midnight(wall: u64) -> (i64, &'static str) {
-    const SIX_HOURS: i64 = 6 * 3600;
-    if wall % 86_400 < 12 * 3600 {
-        (SIX_HOURS, "LOG-06")
-    } else {
-        (-SIX_HOURS, "LOG+06")
-    }
-}
-
-/// The time of day `seconds` after the Unix epoch, as `HH:MM:SS`.
-// Only LOG-02, which is Unix-only, uses it.
-#[cfg_attr(not(unix), allow(dead_code))]
-fn time_of_day(seconds: u64) -> String {
-    let day = seconds % 86_400;
-    format!("{:02}:{:02}:{:02}", day / 3600, day / 60 % 60, day % 60)
-}
+const WALL: &str = "1795860000";
 
 /// LOG-02 (R4-5): every events-pane line is also an INFO record. The pane
 /// stamps each line of today with the relay machine's local time alone; it
@@ -225,15 +203,16 @@ fn time_of_day(seconds: u64) -> String {
 /// UTC. The relay's zone is given through the POSIX `TZ` variable, which
 /// Windows ignores; the stamping itself is shared code. Its unit tests
 /// prove the date a line shows once its day has passed, where the time is a
-/// parameter: no midnight comes here, however slow the machine is (#1240).
+/// parameter. The relay's wall clock stands at [`WALL`], six hours ahead of
+/// UTC in its zone, so every line and record has one known time and no
+/// midnight comes here, however slow the machine is (#1240).
 #[cfg(unix)]
 #[test]
 fn log_02_the_events_pane_keeps_200_local_lines_and_the_log_stays_utc() {
     let home = Isolation::new();
-    let before = now();
-    let (ahead, zone) = far_from_midnight(before);
+    let zone = [("TZ", "LOG-06"), ("CLIMON2_RELAY_WALL", WALL)];
     // Tall enough for the events pane, the lower half, to show 237 lines.
-    let mut terminal = start(&home, 480, &[("TZ", zone)]);
+    let mut terminal = start(&home, 480, &zone);
     let address = listening(&mut terminal);
     // The oldest line is unlike the rest, so that it can be seen to go.
     let pin = mint(&mut terminal);
@@ -250,29 +229,22 @@ fn log_02_the_events_pane_keeps_200_local_lines_and_the_log_stays_utc() {
     mint_and_cancel(&mut terminal, 1);
     let shown = until_events(&mut terminal, 200);
     let log = until_logged(&home, "event=\"invitation cancelled\"", 200);
-    let after = now();
 
-    let local = |wall: u64| time_of_day(wall.checked_add_signed(ahead).unwrap());
-    let today = local(before)..=local(after);
     for line in &shown {
-        let (time, event) = line.split_at(8);
-        assert_eq!(event, " invitation cancelled", "only the time: {line}");
-        assert!(today.contains(&time.to_owned()), "{line}: {today:?}");
+        assert_eq!(line, "16:00:00 invitation cancelled", "only the local time");
     }
     let records: Vec<_> = log.lines().filter(|line| line.contains("event=")).collect();
     assert_eq!(records.len(), 201, "{log}");
     // The log's time is UTC whatever the zone.
-    let date = climon2_core::calendar::date;
-    let utc = |wall: u64| format!("{}T{}", date(wall), time_of_day(wall));
-    let written = utc(before)..=utc(after);
     for record in records {
-        assert!(record.contains(" INFO "), "{record}");
-        assert!(written.contains(&record[..19].to_owned()), "{record}");
-        assert!(record[19..30].contains('Z'), "{record}");
+        assert!(
+            record.starts_with("2026-11-28T10:00:00Z  INFO "),
+            "{record}"
+        );
     }
 
     stop(&mut terminal);
-    let mut terminal = start(&home, 40, &[("TZ", zone)]);
+    let mut terminal = start(&home, 40, &zone);
     listening(&mut terminal);
     assert_eq!(events(&terminal.screen()), Vec::<String>::new());
     stop(&mut terminal);

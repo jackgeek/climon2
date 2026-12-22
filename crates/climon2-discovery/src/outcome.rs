@@ -1,6 +1,6 @@
 //! What one probe proves about a session with valid metadata, and the opt-in
 //! cleanup of stale metadata.
-use crate::{Clock, StaleMetadata, System, hello};
+use crate::{Clock, StaleMetadata, hello};
 use climon2_core::{
     hello::{HelloExtensions, SessionState},
     layout::HomeLayout,
@@ -109,13 +109,15 @@ pub(crate) fn probe_all(
     })
 }
 
-/// Probes one session, cleaning it up only as `stale` says.
+/// Probes one session under a hello deadline on `clock`, cleaning it up only as `stale`
+/// says.
 pub(crate) fn probe_one(
     home: &HomeLayout,
     metadata: SessionMetadata,
     stale: StaleMetadata,
+    clock: &dyn Clock,
 ) -> Outcome {
-    probe(metadata, Removal { stale, home }, &System)
+    probe(metadata, Removal { stale, home }, clock)
 }
 
 /// Whether a pass removes stale metadata, and the home it removes it from: all that only a

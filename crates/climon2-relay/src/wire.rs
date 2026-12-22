@@ -25,6 +25,16 @@ const WRITE_WAIT: Duration = Duration::from_millis(1);
 /// is over.
 const FINISH: Duration = Duration::from_secs(1);
 
+/// Now on the relay's wall clock, since the Unix epoch: this process's, or
+/// in a test build where `hooks::wall` puts it. It dates what the relay
+/// shows, remembers and logs.
+pub(crate) fn wall() -> Duration {
+    let system = clock::wall();
+    #[cfg(feature = "test-hooks")]
+    let system = crate::hooks::wall(system);
+    system
+}
+
 /// The clock a relay's link connections run on: this process's, which
 /// stands still in a test build while `hooks::link_time` says so. A unit
 /// test moves it on, to pass a wait the link code makes without waiting it
@@ -97,7 +107,7 @@ impl LinkClock {
     /// records and shows the moments of its links: this process's, or
     /// where a unit test put it.
     pub(crate) fn wall(&self) -> u64 {
-        let wall = clock::wall().as_secs();
+        let wall = wall().as_secs();
         #[cfg(test)]
         let wall = {
             self.walls.fetch_add(1, Ordering::Relaxed);

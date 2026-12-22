@@ -14,6 +14,7 @@ use crate::{
 };
 use climon2_core::{
     cli::{Usage, UsageError},
+    diagnostics::{Dated, subscriber_dated},
     pairing::HubMonitor,
     relay::RelayArgs,
 };
@@ -49,7 +50,8 @@ fn usage(_: UsageError) -> Error {
 fn logged(log: &LogFile, work: impl FnOnce() -> io::Result<u32>) -> Result<u32, Error> {
     let failed = |error: io::Error| Error::from(error).logged(log.path());
     let filter = std::env::var("CLIMON2_LOG").ok();
-    let dispatch = log.dispatch(filter.as_deref()).map_err(failed)?;
+    let dated = Dated(crate::wire::wall);
+    let dispatch = subscriber_dated(log.writer(), filter.as_deref(), dated).map_err(failed)?;
     // One relay runs in a process, so nothing else has set it.
     let _ = tracing::dispatcher::set_global_default(dispatch.clone());
     tracing::dispatcher::with_default(&dispatch, work).map_err(failed)
@@ -260,7 +262,7 @@ impl Relay<'_> {
             links: self.links.shown(),
             remembered: self.links.remembered(),
             over: self.over.clone(),
-            wall: clock::wall().as_secs(),
+            wall: crate::wire::wall().as_secs(),
             upgrade: self.upgrade.shown(),
             firewall: self
                 .addresses

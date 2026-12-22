@@ -14,7 +14,6 @@ crates/climon2-daemon/src/pty.rs real-time-helper 2
 crates/climon2-daemon/src/pty.rs duration-hook 1
 crates/climon2-daemon/src/session.rs duration-hook 1
 crates/climon2-daemon/src/session/command.rs real-time 6
-crates/climon2-discovery/tests/discovery.rs real-time 6
 crates/climon2-e2e/tests/authority.rs real-time 1
 crates/climon2-e2e/tests/content.rs real-time 1
 crates/climon2-e2e/tests/forget.rs real-time 6
@@ -78,7 +77,3 @@ crates/climon2-platform/tests/seam_link_socket.rs real-time 4
 crates/climon2-platform/tests/seam_link_socket.rs real-time-helper 9
 crates/climon2-platform/tests/support/silent_listener.rs real-time 1
 crates/climon2-platform/tests/support/silent_listener.rs real-time-helper 1
-crates/climon2-relay/tests/records.rs real-time 1
-crates/climon2-relay/tests/records.rs real-time-helper 2
-crates/climon2-relay/tests/relay.rs real-time 1
-crates/climon2-relay/tests/relay.rs real-time-helper 1

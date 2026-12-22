@@ -11,6 +11,11 @@
 //! that a scenario can hold the silence threshold on a clock no slow
 //! machine moves. Without the variable, or before the file says either,
 //! nothing is moved.
+//!
+//! `CLIMON2_RELAY_WALL`, a number of seconds since the Unix epoch, puts the
+//! relay's wall clock there and keeps it there: what the relay shows,
+//! remembers and logs is dated then, so that a scenario knows the date and
+//! time of day it will see, whenever it runs.
 use climon2_link::MonitorInstance;
 use climon2_platform::hook_clock::{self, HookClock};
 use std::{cell::Cell, sync::OnceLock, time::Duration};
@@ -19,6 +24,24 @@ use std::{cell::Cell, sync::OnceLock, time::Duration};
 fn clock() -> &'static HookClock {
     static CLOCK: OnceLock<HookClock> = OnceLock::new();
     CLOCK.get_or_init(|| HookClock::named_by("CLIMON2_RELAY_CLOCK"))
+}
+
+/// The relay's wall clock while this process's reads `system`: where
+/// `CLIMON2_RELAY_WALL` puts it, if it does.
+pub(crate) fn wall(system: Duration) -> Duration {
+    put_wall().map_or(system, Duration::from_secs)
+}
+
+/// The second since the Unix epoch `CLIMON2_RELAY_WALL` puts the relay's
+/// wall clock at, if it does: a moment, not a period.
+fn put_wall() -> Option<u64> {
+    static PUT: OnceLock<Option<u64>> = OnceLock::new();
+    *PUT.get_or_init(|| seconds(std::env::var("CLIMON2_RELAY_WALL").ok().as_deref()))
+}
+
+/// The number of seconds `text` holds, if it holds one.
+fn seconds(text: Option<&str>) -> Option<u64> {
+    text?.parse().ok()
 }
 
 thread_local! {
@@ -105,9 +128,19 @@ mod tests {
     #[test]
     fn without_the_variable_nothing_is_moved() {
         assert_eq!(std::env::var_os("CLIMON2_RELAY_CLOCK"), None);
+        assert_eq!(std::env::var_os("CLIMON2_RELAY_WALL"), None);
+        assert_eq!(wall(SECOND * 3), SECOND * 3);
         assert_eq!(long_time(SECOND * 3), SECOND * 3);
         assert_eq!(link_time(SECOND * 3), SECOND * 3);
         assert_eq!(hook_clock::stepped(), None);
+    }
+
+    /// `CLIMON2_RELAY_WALL` holds a number of seconds, or puts nothing.
+    #[test]
+    fn the_wall_is_put_at_a_number_of_seconds() {
+        assert_eq!(seconds(Some("1795860000")), Some(1_795_860_000));
+        assert_eq!(seconds(Some("noon")), None);
+        assert_eq!(seconds(None), None);
     }
 
     /// A number moves the long timers on and leaves each link the system's

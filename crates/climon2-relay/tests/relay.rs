@@ -1081,25 +1081,8 @@ fn wrong(pin: &str) -> String {
     format!("{}{last}", &digits[..7])
 }
 
-/// Today in UTC, as `2026-11-28`, from the days since the Unix epoch
-/// (Howard Hinnant's civil-from-days), so no platform's `date` is needed.
-fn today() -> String {
-    let seconds = climon2_platform::clock::wall().as_secs();
-    let days = (seconds / 86_400) as i64 + 719_468;
-    let era = days.div_euclid(146_097);
-    let of_era = days.rem_euclid(146_097);
-    let year_of_era = (of_era - of_era / 1460 + of_era / 36_524 - of_era / 146_096) / 365;
-    let of_year = of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let shifted = (5 * of_year + 2) / 153;
-    let day = of_year - (153 * shifted + 2) / 5 + 1;
-    let month = if shifted < 10 {
-        shifted + 3
-    } else {
-        shifted - 9
-    };
-    let year = year_of_era + era * 400 + i64::from(month <= 2);
-    format!("{year:04}-{month:02}-{day:02}")
-}
+/// Where STO-07 puts the relay's wall clock: 2026-11-28 at 10:00 UTC.
+const WALL: &str = "1795860000";
 
 /// RLY-04, RLY-05, PAIR-02 at the Relay layer (X3, RT1-5, RT10, RT12-13):
 /// unlinked, the dashboard shows its three panes, the sessions pane says
@@ -1229,11 +1212,15 @@ fn pair_03_each_failed_attempt_is_reported_and_the_third_uses_it_up() {
 /// the name it suggested and its fingerprint, and the forget box by its
 /// pairing day and last link too; nothing offers a rename. Choosing it
 /// asks whether the user is sure, with Cancel chosen, and says what
-/// forgetting does; Cancel keeps it, and Forget forgets it.
+/// forgetting does; Cancel keeps it, and Forget forgets it. The relay's wall
+/// clock stands at [`WALL`], so the pairing day is known.
 #[test]
 fn sto_07_a_paired_hub_monitor_is_listed_then_forgotten_once_sure() {
     let home = Isolation::new();
-    let mut terminal = start_sized(&home, &["--listen", "127.0.0.1:0"], 24, 100);
+    let mut relay = home.command(RELAY);
+    relay.args(["--listen", "127.0.0.1:0"]);
+    relay.env("CLIMON2_RELAY_WALL", WALL);
+    let mut terminal = home.terminal(relay, 24, 100);
     let address = listening(&mut terminal);
     let pin = mint(&mut terminal, address);
     let run = pair_with(address, &pin, [9; 32], "laptop");
@@ -1249,8 +1236,8 @@ fn sto_07_a_paired_hub_monitor_is_listed_then_forgotten_once_sure() {
     shows(&mut terminal, " · 1 hub monitor remembered");
 
     terminal.send("f").unwrap();
-    let listed = format!("│ > laptop · paired {} · never linked", today());
-    shows(&mut terminal, &listed);
+    let listed = "│ > laptop · paired 2026-11-28 · never linked";
+    shows(&mut terminal, listed);
     shows(&mut terminal, &format!("│     {print}"));
     assert!(!terminal.screen().contains("ename"), "no rename");
     terminal.send("\r").unwrap();
@@ -1263,7 +1250,7 @@ fn sto_07_a_paired_hub_monitor_is_listed_then_forgotten_once_sure() {
     shows(&mut terminal, "│laptop · never linked");
 
     terminal.send("f").unwrap();
-    shows(&mut terminal, &listed);
+    shows(&mut terminal, listed);
     terminal.send("\r").unwrap();
     shows(&mut terminal, "┌ Forget laptop? ");
     terminal.send("\x1b[C").unwrap();
