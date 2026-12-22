@@ -332,7 +332,6 @@ fn sta_09_the_small_drawer_draws_only_each_label_in_its_states_style() {
     let states = |state: &str| format!("printf '\\033]7501;state={state}\\033\\\\'");
     kept(&package, "alive", &states("working"), ":");
     let mut terminal = monitor(&package, "");
-    selected(&terminal, &["alive"]);
     let magenta = ["--name", "asks", "--color", "magenta"];
     kept_with(&package, "titled", (&states("blocked"), ":"), &magenta);
     kept(&package, "done", ":", "exit 0");

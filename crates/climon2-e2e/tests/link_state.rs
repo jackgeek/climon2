@@ -214,7 +214,7 @@ fn sel_05_to_sel_07_each_down_relay_says_why_in_its_rows_strip_and_chrome() {
         !support::drawer::any(screen)
             && rows.len() == said.len()
             && said.iter().all(whole)
-            && !screen.contains("○ ")
+            && !screen.contains("; redialling")
     };
     if monitor.wait_for_screen(small).is_err() {
         panic!("the small drawer never said why:\n{}", monitor.screen());
