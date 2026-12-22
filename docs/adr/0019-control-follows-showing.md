@@ -20,3 +20,12 @@ A [monitor](../../GLOSSARY.md#sessions) used to keep control of every session it
 - A passive monitor connection still receives status, notifications, title and progress, so a monitor still raises toasts for a session it yielded.
 - A web monitor waits 15 seconds after the last web view showing a session drops before yielding; a deliberate switch yields at once. Before an upgrade restart it yields everything at once and passes the remembered periods to the new process, never to disk.
 - Stream opened's Controlled field stays in link revision 1 but no longer decides the retake after a reconnect.
+
+## Amendment, 2026-12-22: the terminal monitor takes control of what it shows
+
+The owner decided on [#1310](https://github.com/jackgeek/climon2/issues/1310): "if the user intends on viewing a session it should take control automatically", "there is only ever one user of climon2 so, yes take control", and, for a session the user did not choose, "take control automatically".
+
+- Whenever the terminal monitor comes to show a session, it takes control of it at once with Take control, whoever controls it and whether or not anyone controlled it since the yield. The last takeover wins. This covers a session its user chooses, one the selection falls to because the row selected went away, the first session selected when the monitor starts, and the selected session it controlled when its connection was lost, once that connection is back.
+- Losing control to another client is never by itself a reason to take it back. The monitor that lost it shows the placeholder until its user acts or it comes to show a session anew, so two monitors showing one session settle.
+- The terminal monitor therefore sends no Retake and remembers no control period. Yield, Retake and the session daemon's rule for granting a Retake stay in the protocol unchanged. The web view's rule from [#1137](https://github.com/jackgeek/climon2/issues/1137) is not changed by this: an explicit choice there is a Take control, and an automatic return is a Retake.
+- After a reconnect the hub monitor takes control back with Take control, and no longer asks whether the relay found the session with a controller. Where this record says "the hub monitor's retake after a reconnect is a Retake by period", that is still open for [#1312](https://github.com/jackgeek/climon2/issues/1312) to settle against this decision.

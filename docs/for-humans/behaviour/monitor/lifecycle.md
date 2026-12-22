@@ -91,49 +91,58 @@ not wait for the Yield's answer to do so, because no
 Yield. The connection stays open and its row keeps its title, status and
 toasts.
 
-**Returning to a session.** Choosing a session the monitor yielded
-[retakes](../../../../GLOSSARY.md#attachment-and-control) it by the
-[control period](../../../../GLOSSARY.md#attachment-and-control) the monitor
-held when it yielded. The session daemon decides:
+**Showing a session.** Whenever the monitor comes to show a session, it
+takes control of it at once, from whoever has it, and the last takeover
+wins. The owner decided this on 2026-12-22: "if the user intends on viewing
+a session it should take control automatically", and "there is only ever one
+user of climon2 so, yes take control". It holds whether or not this monitor
+yielded the session, and whether or not another client controlled it since.
+The monitor comes to show a session when:
 
-- **Granted**, if nobody controlled the session since. The session's
-  restoration follows and it is shown live.
-- **Declined** otherwise. The session shows the
-  [placeholder](../../../../GLOSSARY.md#attachment-and-control), saying it
-  is not controlled here, until the take-control key acquires it.
+- its user chooses it: Enter or a click on a row of the sessions list,
+  including the row of the session already selected; the keys that switch
+  to the next or the previous session; and the attention jump, which then
+  acknowledges the session's attention once it is viewed;
+- the row selected goes away, by a confirmed Delete or a forgotten relay,
+  and the selection falls to another session;
+- the monitor starts, and selects its first session;
+- the connection of the session it shows and controls is lost and comes
+  back ([taking control back after a reconnect](#taking-control-back-after-a-reconnect)).
 
-A period is retaken once. The monitor has nothing to retake, and asks for
-nothing on returning, when:
+Stepping past several sessions with the switch keys takes control of each
+in turn, with no pause, and yields it again. A client that controlled one
+of them loses its control and does not get it back by itself.
 
-- it was granted control it had not asked for while it was not showing
-  the session, as a
-  [promotion](../../../../GLOSSARY.md#attachment-and-control) does: it
-  yields such control at once;
-- another client had taken its control before it left;
-- its Retake was declined, or failed.
+**Losing control is never a reason to take it back.** When another client
+takes control of the session a monitor shows, that monitor shows the
+[placeholder](../../../../GLOSSARY.md#attachment-and-control), saying the
+session is viewed elsewhere, until its user presses the take-control key or
+chooses the session again. So two monitors that show the same session
+settle: the one whose user acted last controls it, and the other waits.
 
-The session then shows the placeholder until the take-control key acquires
-it. Three choices are explicit and acquire as before, taking control from
-whoever has it: the first choice of a session this monitor never yielded,
-Enter on the row of the session already selected, and the take-control key.
-Initial selection is unchanged.
+**A promotion.** A
+[promotion](../../../../GLOSSARY.md#attachment-and-control) for the session
+the monitor shows gives it control, which it keeps. One for a session it is
+not showing is yielded at once.
 
-**What the monitor remembers.** Control periods are kept in memory, for the
-run. Nothing is written to disk, and a monitor that is started again
-remembers none.
+**Retake is not used.** The terminal monitor sends no
+[Retake](../../../../GLOSSARY.md#attachment-and-control), and remembers no
+[control period](../../../../GLOSSARY.md#attachment-and-control). The
+request and the session daemon's rule for it stay in the protocol for the
+web monitor ([#1137](https://github.com/jackgeek/climon2/issues/1137)).
 
 **Races.** Requests on one connection are served in the order sent, and
 their records come back in the session daemon's order:
 
 | Race | What it comes to |
 |---|---|
-| The session is left and chosen again before the Yield is answered. | The Retake follows the Yield. A grant that arrives before the Yield's answer is one the Yield ends, so the monitor does not hold it. |
-| Another client takes control between the Yield and the Retake. | The Retake is declined: the placeholder. |
-| Control is granted for a session not shown. | It is yielded at once. A promotion gives nothing to retake. A grant that answers the user's own choice of that session, arriving after they chose another, is retaken by its period like any other. |
-| The connection or the session daemon ends in between. | The Yield ends with the connection, and recovery stays passive: the monitor sends no Retake by itself. Choosing the session again retakes it by the period, which the session daemon judges alone, on any connection. |
+| The session is left and chosen again before the Yield is answered. | The Take control follows the Yield. A grant that arrives before the Yield's answer is one the Yield ends, so the monitor does not hold it. |
+| Another client takes control after the Yield. | When the monitor next shows the session it takes control from that client. |
+| Control is granted for a session not shown. | It is yielded at once: a promotion, and a grant that answers the user's own choice of that session but arrives after they chose another. |
+| The connection or the session daemon ends in between. | The Yield ends with the connection. A session not shown stays as it is on its next connection, and choosing it takes control of it. |
 | The session's command ends while it is yielded. | Its row shows the outcome, and the session shows its last screen (below). |
 | The Yield finds no room among the requests awaiting answers. | It goes once an answer frees room. Until it is answered the monitor holds no grant for the session. |
-| The Yield is refused for another reason. | The monitor logs it, holds nothing and retakes nothing. The session daemon may still count the monitor as the controller until another client takes control. |
+| The Yield is refused for another reason. | The monitor logs it and holds nothing. The session daemon may still count the monitor as the controller until another client takes control. |
 
 **Consequences.** A yielded session runs on with no controller. An
 [ordinary session](../../../../GLOSSARY.md#sessions) whose only monitor
@@ -166,7 +175,7 @@ choosing the session again acquires it, as before.
 monitor link carries the two requests
 ([#1312](https://github.com/jackgeek/climon2/issues/1312)).
 [Taking control back after a reconnect](#taking-control-back-after-a-reconnect)
-is unchanged.
+applies to them as to local sessions.
 
 ## History and passive recovery
 
@@ -205,11 +214,11 @@ uses the fail-stop policy below, not another retry. Every successfully opened
 library handle remains loaded until process exit, including later-rejected ones.
 
 Recovery is passive: refresh metadata and reconcile retained state, but never
-automatically request takeover or replay indeterminate requests/input. The one
-exception, for remote sessions only, is
-[taking control back after a reconnect](#taking-control-back-after-a-reconnect).
-A session the monitor yielded is retaken only when its user chooses it
-again ([control follows showing](#control-follows-showing)).
+replay indeterminate requests/input. The one exception is
+[taking control back after a reconnect](#taking-control-back-after-a-reconnect),
+for the session the monitor shows and controlled. A session the monitor
+yielded is taken again when the monitor next shows it
+([control follows showing](#control-follows-showing)).
 Remove the
 reconnection overlay after reconnect; a selected non-controller shows its
 connected placeholder until explicit acquisition. Daemon-initiated passive
@@ -285,34 +294,47 @@ does not fall back to the old one.
 ### Taking control back after a reconnect
 
 **Implemented ([#505](https://github.com/jackgeek/climon2/issues/505))** as
-item 9 of the resolution of [#198](https://github.com/jackgeek/climon2/issues/198) decided. This amends passive recovery for remote
-sessions only; local sessions keep the passive rule unchanged.
+item 9 of the resolution of [#198](https://github.com/jackgeek/climon2/issues/198) decided, and amended by the owner's
+decision of 2026-12-22 on
+[#1310](https://github.com/jackgeek/climon2/issues/1310): "take control
+automatically". It now holds for local sessions too, and no longer asks
+whether anybody controlled the session meanwhile.
 
-After a reconnect the hub monitor takes control of a remote session again
-by itself only when all three hold:
+After the connection of a session is lost and comes back, the monitor takes
+control of that session again by itself when both hold:
 
-1. It was the session's controller when the link ended.
-2. Nobody has controlled the session since. The relay tells it so when it
-   starts the session's new client: its
-   [Stream opened](../../protocol/monitor-link/stream-opened.md) says
-   whether the relay's latest discovery pass found the session with a
-   controller, from the session daemon's own hello reply.
-3. The session is still the hub monitor's selected session, and the
-   selection has not changed since the link ended, even to another row and
-   back. The end of the session's old client can reach the monitor later
-   than the end of the link; a change between the two counts
+1. It was the session's controller when the connection ended. A monitor
+   that had lost its control to another client takes nothing back: losing
+   control is never by itself a reason to take it back.
+2. The session is still the monitor's selected session, and the selection
+   has not changed since the connection ended, even to another row and
+   back. For a remote session the end of its old client can reach the
+   monitor later than the end of the link; a change between the two counts
    ([#737](https://github.com/jackgeek/climon2/issues/737)).
 
-It then sends one Acquire once the new client is open, as Enter does.
-Otherwise recovery is passive: the session's row reconnects, and while it
-is selected it shows the placeholder until the user takes control.
+It then sends one Acquire once the new client is open, as Enter does, and
+takes control from whoever has it. Otherwise recovery is passive: the
+session's row reconnects, and while it is selected it shows the placeholder
+until the user takes control.
 
-The relay sees only who controls the session when it looks, so a client
-that took control during the gap and left again before the reconnect leaves
-no trace. The session then has no controller, and the hub monitor takes
-control back. The owner accepted this on 2026-11-28. A stream that ended
-because it fell behind is reopened by the ordinary passive retry, not by a
-reconnect, so control is not taken back then either.
+For a remote session the reconnect is the relay's link coming back. The
+relay's [Stream opened](../../protocol/monitor-link/stream-opened.md) still
+says whether it found the session with a controller, and the monitor no
+longer uses it to decide. A stream that ended because it fell behind is
+reopened by the ordinary passive retry, not by a reconnect, so control is
+not taken back then.
+
+Two cases do not take control back. A session whose client the monitor
+dropped itself, because an update was over its memory limit, is retried
+passively. A session that is not selected stays as it is.
+
+**What a user at another client sees.** If a link keeps dropping, each drop
+leaves the session to the session daemon's succession, which may give
+control to another attached client, and each reconnect takes it back for
+the monitor. A user at that other client sees the session come alive when
+the link drops and the placeholder return when it comes back. Their own
+take-control key ends this: the monitor then no longer controls the session
+when its link next drops, so it takes nothing back.
 
 ## Sessions drawer Delete: terminate and remove
 
@@ -357,9 +379,11 @@ Do not delete diagnostics, installation files or metadata beyond normal daemon
 cleanup, and do not persist a cross-startup dismissal/archive.
 
 When removing the selected row, select the remaining row at its old index, or the
-previous row if it was last. If none remains, show the empty state. This fallback
-changes highlight/selection only: no acquisition or application input is implied.
-The user must explicitly Enter to acquire another session. Removing another row
+previous row if it was last. If none remains, show the empty state. The monitor
+now shows the row the selection fell to, so it takes control of it as Enter on a
+connected row does, and routes no application input by itself (owner decision,
+2026-12-22, [control follows showing](#control-follows-showing); before, the
+fallback acquired nothing). Removing another row
 preserves the selected session's identity.
 
 ## Failure ownership
@@ -514,7 +538,7 @@ manual screenshots or assertions about this documentation:
   shared failure, signals and repeated shutdown with truthful exit outcomes.
 - Identity-safe default-Cancel Delete, completion racing with confirmation,
   duplicate suppression, kill rejection/indeterminate outcome, cleanup before
-  dismissal, no same-run rediscovery and non-acquiring selection fallback.
+  dismissal, no same-run rediscovery and a selection fallback that takes control.
 - Kept-session creation acknowledgement and zero-client survival before/after
   attachment loss; command completion and existing CLI kill of kept sessions.
   Delivered as HDL-01 evidence in the daemon's lifecycle tests and the packaged

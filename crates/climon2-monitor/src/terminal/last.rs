@@ -105,7 +105,7 @@ mod tests {
         says(&mut terminal, Presentation::Begin(held, geometry(10, 3)));
         display(&mut terminal, b"live");
         says(&mut terminal, Presentation::Complete);
-        assert_eq!(terminal.leave(true), Some(Request::Yield));
+        assert_eq!(terminal.leave(), Some(Request::Yield));
         says(
             &mut terminal,
             Presentation::Answered(Request::Yield, Ok(())),
@@ -147,7 +147,7 @@ mod tests {
         says(&mut terminal, Presentation::Yielding);
         let granted = Presentation::Granted(authority(2, 3), geometry(10, 3));
         says(&mut terminal, granted);
-        assert_eq!(terminal.leave(true), Some(Request::Yield));
+        assert_eq!(terminal.leave(), Some(Request::Yield));
         says(
             &mut terminal,
             Presentation::Answered(Request::Yield, Ok(())),

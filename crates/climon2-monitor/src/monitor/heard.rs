@@ -178,7 +178,7 @@ impl Monitor {
         consumer: &dyn Consumer,
     ) {
         match event {
-            ClientEvent::Controlled(controlled) => self.reacquire.found(id, controlled),
+            ClientEvent::Controlled(_) => self.reacquire.found(id),
             ClientEvent::Copy(copy) => self.copied(id, copy),
             ClientEvent::Annotations(annotating) => self.annotated(id, annotating),
             event => self.client(id, event, now, consumer),
@@ -233,11 +233,14 @@ impl Monitor {
     }
 
     /// `id`'s client ended as `event` says: its unanswered saves are told
-    /// so (#1203), and a remote session the monitor controlled while it was
-    /// selected may be taken back after its relay links again (#505).
+    /// so (#1203), and a session the monitor controlled while it was
+    /// selected is taken back as its next client opens, a remote one after
+    /// its relay links again (#505). A client the monitor dropped itself,
+    /// for an update its model refused (#119), is not: its next one is
+    /// retried passively.
     pub(super) fn lost(&mut self, id: &SessionAt, event: &ClientEvent) {
         let selected = self.selected.as_ref() == Some(id);
-        let held = matches!(self.control(id), Control::Restoring | Control::Controlling);
+        let held = self.terminals.get(id).is_some_and(Terminal::takes_back);
         if matches!(event, ClientEvent::Ended) {
             self.reacquire.lost(id, selected, held);
             self.clipboard.lost(id);
@@ -251,7 +254,8 @@ impl Monitor {
     /// and its retained cache discarded. A selected row's selection falls
     /// back to the row now at its place, else the one before it, else none,
     /// and its consumer hears of the removal to move its own highlight;
-    /// neither acquires anything.
+    /// the row the selection falls to is taken as a row chosen is
+    /// ([`Monitor::fall`]).
     pub(super) fn dismiss(&mut self, id: &SessionAt) {
         let before = self.registry.rows();
         self.registry.dismiss(id);
@@ -260,7 +264,7 @@ impl Monitor {
         self.annotations.forget(id);
         let after = self.registry.rows();
         if self.selected.as_ref() == Some(id) {
-            self.select(delete::fallback(id, &ids(&before), &ids(&after)));
+            self.fall(delete::fallback(id, &ids(&before), &ids(&after)));
         }
         self.events.push(Event::Removed {
             id: id.clone(),

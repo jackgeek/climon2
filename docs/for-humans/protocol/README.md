@@ -443,14 +443,18 @@ daemon that offers `yield-v1`:
   [passive monitor connection](../../../GLOSSARY.md#attachment-and-control).
   From the moment it stops showing the session it treats its control as
   over: it does not wait for the answer.
-- Shown again, the session is
-  [retaken](../../../GLOSSARY.md#attachment-and-control) with
-  [Retake](monitor-client/request-retake.md), which names the
+- The terminal monitor takes control of a session whenever it comes to
+  show it, with [Take control](monitor-client/request-take-control.md),
+  whoever controls it (owner decisions, 2026-12-22). It sends no Retake.
+- A monitor may instead
+  [retake](../../../GLOSSARY.md#attachment-and-control) a session it
+  yielded with [Retake](monitor-client/request-retake.md), which names the
   [control period](../../../GLOSSARY.md#attachment-and-control) the monitor
   held when it yielded. The session daemon grants it only if no control
   period has started since. Declined, the monitor shows the
   [placeholder](../../../GLOSSARY.md#attachment-and-control) until its user
-  takes control.
+  takes control. The web monitor is to use it for a return its user did
+  not choose ([#1137](https://github.com/jackgeek/climon2/issues/1137)).
 - A monitor granted control of a session it is not showing, as a
   [promotion](../../../GLOSSARY.md#attachment-and-control) does, yields at
   once, and that yield gives it nothing to retake.
@@ -469,8 +473,8 @@ until the monitor link carries the two requests
 
 In every case, background clients receive neither application input nor
 monitor resize requests. A revoked client shows a placeholder, not live
-screen mirroring, and must not automatically take control back. A Retake is
-the one exception, and it takes nothing from a client that controlled the
+screen mirroring, and must not take control back because it lost it. A
+Retake takes nothing from a client that controlled the
 session since: the session daemon checks the period and grants in one step.
 Core title/status data continues
 to flow regardless of control, as does structured notification/progress

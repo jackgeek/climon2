@@ -637,8 +637,7 @@ impl Monitor {
     /// refused drops the session's client, to be retried passively, while
     /// its last safe content stays read-only (#119). A session that is not
     /// shown is yielded at once if the report made its client an
-    /// attachment, as a promotion does, and that yield gives nothing to
-    /// retake (ADR 0019).
+    /// attachment, as a promotion does (ADR 0019).
     fn present(&mut self, id: &SessionAt, presentation: Presentation, consumer: &dyn Consumer) {
         if let Presentation::Answered(Request::Yield, Err(declined)) = &presentation {
             tracing::warn!(session = %id.id, why = %declined.why, waits = declined.full, "yield not accepted");
@@ -651,7 +650,7 @@ impl Monitor {
         self.presented(id);
         self.request(id, ready);
         if self.selected.as_ref() != Some(id) {
-            self.leave(id, false);
+            self.leave(id);
         }
         self.resize(consumer);
     }
