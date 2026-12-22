@@ -272,6 +272,7 @@ version = "0.1.0-rc.1"
 dependencies = [
  "base64",
  "climon2-core",
+ "climon2-daemon",
  "climon2-platform",
  "climon2-test-term",
  "climon2-vt",
@@ -307,6 +308,7 @@ dependencies = [
  "climon2-install",
  "climon2-link",
  "climon2-link-peers",
+ "climon2-platform",
  "climon2-second-release",
  "climon2-test-term",
  "libc",
@@ -337,7 +339,9 @@ version = "0.1.0-rc.1"
 dependencies = [
  "climon2-core",
  "climon2-platform",
+ "climon2-test-net",
  "climon2-test-term",
+ "find-msvc-tools",
  "libc",
  "nix 0.31.3",
  "serde_json",
@@ -348,6 +352,7 @@ name = "climon2-install"
 version = "0.1.0-rc.1"
 dependencies = [
  "climon2-core",
+ "climon2-platform",
  "libc",
  "tempfile",
  "windows-sys 0.61.2",
@@ -369,7 +374,7 @@ dependencies = [
  "pakery-cpace",
  "pakery-crypto",
  "rand_core",
- "sha2 0.11.2",
+ "sha2 0.11.3",
 ]
 
 [[package]]
@@ -386,7 +391,7 @@ dependencies = [
  "libc",
  "ml-kem",
  "serde_json",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "windows-sys 0.61.2",
 ]
 
@@ -499,6 +504,7 @@ version = "0.0.97"
 dependencies = [
  "climon2-core",
  "climon2-daemon",
+ "climon2-install",
  "climon2-platform",
  "libc",
  "serde_json",
@@ -527,6 +533,7 @@ dependencies = [
  "climon2-relay",
  "climon2-test-net",
  "climon2-web",
+ "libc",
  "nix 0.31.3",
  "portable-pty",
  "serde_json",
@@ -540,6 +547,7 @@ name = "climon2-vt"
 version = "0.1.0-rc.1"
 dependencies = [
  "alacritty_terminal",
+ "climon2-platform",
  "unicode-width",
  "vt100",
 ]
@@ -552,10 +560,14 @@ dependencies = [
  "climon2-core",
  "climon2-platform",
  "climon2-test-term",
+ "climon2-web",
  "httparse",
+ "libc",
  "nix 0.31.3",
  "serde_json",
  "tempfile",
+ "tracing",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -868,6 +880,12 @@ dependencies = [
  "cfg-if",
  "libc",
 ]
+
+[[package]]
+name = "find-msvc-tools"
+version = "0.1.18"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4bdf85a5bc8b49a7a104626cda0d7687a65acf630529b5486b88f92a0d1160c1"
 
 [[package]]
 name = "foldhash"
@@ -1334,7 +1352,7 @@ dependencies = [
  "pakery-core",
  "pakery-cpace",
  "rand_core",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "subtle",
  "zeroize",
 ]
@@ -1751,9 +1769,9 @@ dependencies = [
 
 [[package]]
 name = "sha2"
-version = "0.11.2"
+version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5b0e5c7d67bc53f435386b2130fdc900488c5703770f6d8a4633060e34288a27"
+checksum = "820083d430c52864bf834423fc988cbcf61685d6f9d22a765a64e3f6cfe3521c"
 dependencies = [
  "cfg-if",
  "cpufeatures 0.3.1",

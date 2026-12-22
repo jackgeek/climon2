@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+# Tests for merge-loop.sh's queue for main (#1733) against a fake `gh` and a
+# fake land.sh. Run: tools/agents/tests/merge-loop-test.sh
+set -u
+here=$(cd "$(dirname "$0")" && pwd)
+failures=0
+
+# A copy of the loop beside lib.sh and a land.sh that records its call. The
+# fake gh answers from files in $FIX, already filtered the way the loop's -q
+# query would filter them, and records each action in $FIX/actions.
+setup() { # prints the fixture folder
+  local d
+  d=$(mktemp -d)
+  mkdir -p "$d/fix" "$d/coord" "$d/bin" "$d/agents"
+  cp "$here/../merge-loop.sh" "$here/../lib.sh" "$d/agents/"
+  cat > "$d/agents/land.sh" <<'LAND'
+#!/usr/bin/env bash
+echo "land $*" >> "$FIX/actions"
+echo "#${*: -1}: merged"
+LAND
+  cat > "$d/bin/gh" <<'GH'
+#!/usr/bin/env bash
+args="$*"
+fix() { cat "$FIX/$1" 2>/dev/null; }
+act() { echo "$1" >> "$FIX/actions"; }
+case $args in
+  "pr view "*) n=$3; [ -e "$FIX/unreadable-$n" ] && exit 1; fix "pr-$n" ;;
+  "api repos/{owner}/{repo}/compare/main..."*) sha=${2#*...}; fix "behind-$sha" || echo 0 ;;
+  "pr update-branch "*) [ -e "$FIX/conflict-$3" ] && exit 1; act "update $3" ;;
+  "pr ready "*) act "ready $3" ;;
+  "run list --workflow quality.yml --commit "*"--event workflow_dispatch"*) fix "dispatched-$6" ;;
+  "run list --workflow quality.yml --commit "*) fix "runs-$6" ;;
+  "run view "*) fix "gated-$3" || echo 0 ;;
+  "workflow run quality.yml --ref "*) act "dispatch $5 $7" ;;
+  *) echo "fake gh: unexpected: $args" >&2; exit 1 ;;
+esac
+GH
+  chmod +x "$d/agents/land.sh" "$d/bin/gh"
+  printf '%s\n' '# comment' '#13 held' 11 12 > "$d/coord/merge-main.txt"
+  # 11 and 12 are drafts up to date with main; each has one push run, which
+  # selected no gate.
+  printf '11\taaa\ttrue\ttopic-a\n' > "$d/fix/pr-11"
+  printf '12\tbbb\ttrue\ttopic-b\n' > "$d/fix/pr-12"
+  printf '5\tcompleted\n' > "$d/fix/runs-aaa"
+  printf '6\tcompleted\n' > "$d/fix/runs-bbb"
+  echo "$d"
+}
+
+run_loop() { # <fixture dir> <flag>; sets out, code and acts
+  : > "$1/fix/actions"
+  out=$(FIX="$1/fix" CLIMON2_COORD_DIR="$1/coord" PATH="$1/bin:$PATH" "$1/agents/merge-loop.sh" "$2" 2>&1)
+  code=$?
+  acts=$(cat "$1/fix/actions")
+}
+
+check() { # <name> <expected> <actual>
+  if [ "$2" = "$3" ]; then echo "ok: $1"
+  else echo "FAIL: $1"; printf '    expected: %s\n    actual:   %s\n    output: %s\n' "${2//$'\n'/; }" "${3//$'\n'/; }" "${out//$'\n'/; }"; failures=$((failures+1)); fi
+}
+
+d=$(setup)
+run_loop "$d" --dry-run
+check "dry run: says what it would do" $'would mark #11 ready\nwould run Quality on topic-a with changed_paths' "$out"
+check "dry run: changes nothing" "" "$acts"
+
+run_loop "$d" --once
+check "a draft head is marked ready and gated by dispatch; the next entry waits" \
+  $'ready 11\ndispatch topic-a changed_paths=true' "$acts"
+check "the dispatch is recorded" $'11\taaa' "$(cat "$d/coord/merge-loop.dispatched")"
+
+printf '11\taaa\tfalse\ttopic-a\n' > "$d/fix/pr-11"
+run_loop "$d" --once
+check "until GitHub lists the dispatched run, nothing lands" "" "$acts"
+echo 7 > "$d/fix/dispatched-aaa"
+run_loop "$d" --once
+check "then only the head is landed" "land --once 11" "$acts"
+
+: > "$d/fix/pr-11"   # merged: no longer open
+echo 3 > "$d/fix/behind-bbb"
+run_loop "$d" --once
+check "the next entry, behind main, gets main merged in first" "update 12" "$acts"
+
+rm "$d/fix/behind-bbb"
+run_loop "$d" --once
+check "then it is marked ready and gated" $'ready 12\ndispatch topic-b changed_paths=true' "$acts"
+rm -rf "$d"
+
+d=$(setup)
+printf '11\taaa\tfalse\ttopic-a\n' > "$d/fix/pr-11"
+echo 2 > "$d/fix/gated-5"
+run_loop "$d" --once
+check "a ready head whose push run selected gates lands without a dispatch" "land --once 11" "$acts"
+
+printf '5\tin_progress\n' > "$d/fix/runs-aaa"
+rm "$d/fix/gated-5"
+run_loop "$d" --once
+check "a Quality run still deciding is left to land.sh to wait on" "land --once 11" "$acts"
+
+touch "$d/fix/unreadable-11"
+run_loop "$d" --once
+check "an unreadable head holds the queue" "" "$acts"
+rm -rf "$d"
+
+d=$(setup)
+echo 1 > "$d/fix/behind-aaa"
+touch "$d/fix/conflict-11"
+run_loop "$d" --once
+check "a conflict merging main in wakes the coordinator" 1 "$code"
+check "and names the pull request" "#11: main does not merge in cleanly" "$out"
+check "and is reported once per head" $'11\taaa' "$(cat "$d/coord/merge-loop.reported")"
+run_loop "$d" --once
+check "a reported head holds the queue" "0:" "$code:$acts"
+rm -rf "$d"
+
+[ "$failures" -eq 0 ] && echo "all passed" || { echo "$failures failed"; exit 1; }

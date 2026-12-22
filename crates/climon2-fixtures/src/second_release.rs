@@ -15,6 +15,10 @@ pub const VERSION: &str = "0.0.97";
 /// workspace binaries.
 pub const DAEMON: &str = "climon2-second-release-daemon";
 
+/// The second-release fixture's installer executable, beside the other
+/// workspace binaries: it installs the release beside it as [`VERSION`].
+pub const INSTALLER: &str = "climon2-second-release-install";
+
 /// The second-release fixture's client library in `binaries`, a Cargo output
 /// directory such as `target/debug`: a dependency's cdylib stays in `deps/`.
 pub fn library(binaries: &Path) -> PathBuf {

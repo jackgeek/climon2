@@ -1,7 +1,7 @@
 //! `tui` (docs/for-humans/guide/configuration.md, "The terminal interface"):
 //! the terminal interface's settings, its theme and its key mode. A theme
 //! style and the status bar's item list are one setting each.
-use super::{Artefact, Given, Kind, Setting, SettingDefault, Value};
+use super::{Artefact, Example, Given, Kind, Setting, SettingDefault, Value};
 use crate::config::{
     Range,
     tui::{DRAWER_CELLS, MOST_MARGIN, MOST_MS},
@@ -132,7 +132,7 @@ pub(super) const TUI: [Setting; 15] = [
         kind: Kind::StatusItems,
         default: SettingDefault::Unset {
             meaning: "The status drawer and the status bar show their default items.",
-            example: r#"[{ item = "status" }, { item = "label", width = "50%" }]"#,
+            example: Example::Toml(r#"[{ item = "status" }, { item = "label", width = "50%" }]"#),
         },
         description: "What the status drawer and the status bar show, in order, and how wide.",
         checked_by: &[],

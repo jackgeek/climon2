@@ -5,6 +5,7 @@
 //! packaged suites find it (`climon2_test_term::drawer`).
 
 use super::{PREFIX, PROBE, Probes, SETUP, host};
+use crate::harness::within::Within;
 use crate::{evaluate::Probe, gaps};
 use climon2_test_term::{
     Mouse, MouseButton, Terminal,
@@ -34,14 +35,14 @@ pub(super) fn sessions_list(terminal: &mut Terminal, probes: &mut Probes) {
     probes.record(Probe::SessionsList, open(terminal));
     // Escape is timed from the drawer drawn whole, so that its leaving
     // shows: during its slide in no frame shows it whole.
-    let _ = terminal.wait_for_screen(PROBE, |screen| large(screen).is_some());
+    let _ = terminal.wait_for_screen_within(PROBE, |screen| large(screen).is_some());
     let start = Instant::now();
     let closing = host::escape(terminal).is_ok()
         && terminal
-            .wait_for_screen(PROBE, |screen| large(screen).is_none())
+            .wait_for_screen_within(PROBE, |screen| large(screen).is_none())
             .is_ok();
     probes.record(Probe::GlobalAction, closing.then(|| start.elapsed()));
-    let _ = terminal.wait_for_screen(PROBE, |screen| !any(screen));
+    let _ = terminal.wait_for_screen_within(PROBE, |screen| !any(screen));
 }
 
 /// Prefix+g until the host shows any of the large drawer: the first frame
@@ -50,7 +51,7 @@ pub(super) fn sessions_list(terminal: &mut Terminal, probes: &mut Probes) {
 fn open(terminal: &mut Terminal) -> Option<Duration> {
     let start = Instant::now();
     terminal.send(format!("{PREFIX}g")).ok()?;
-    terminal.wait_for_screen(PROBE, any).ok()?;
+    terminal.wait_for_screen_within(PROBE, any).ok()?;
     Some(start.elapsed())
 }
 
@@ -88,7 +89,7 @@ fn find(terminal: &mut Terminal, title: &str) -> Option<(usize, usize)> {
     let shown = |screen: &str| large(screen).and_then(|large| listed(&large, title));
     while Instant::now() < deadline {
         if terminal
-            .wait_for_screen(PAGE, |screen| shown(screen).is_some())
+            .wait_for_screen_within(PAGE, |screen| shown(screen).is_some())
             .is_ok()
         {
             return shown(&terminal.screen());
@@ -155,7 +156,7 @@ pub(super) fn switch(terminal: &mut Terminal, title: &str, silent: bool, probes:
 /// Escape, and the wait until no drawer shows.
 fn leave(terminal: &mut Terminal) {
     let _ = host::escape(terminal);
-    let _ = terminal.wait_for_screen(SWITCHED, |screen| !any(screen));
+    let _ = terminal.wait_for_screen_within(SWITCHED, |screen| !any(screen));
 }
 
 /// Selects `title` through the large drawer's search and a click on its
@@ -176,7 +177,7 @@ fn attempt(
     opened.ok_or(Stopped::Opening)?;
     terminal.send(title).map_err(|_| Stopped::Searching)?;
     terminal
-        .wait_for_screen(SWITCHED, |screen| {
+        .wait_for_screen_within(SWITCHED, |screen| {
             large(screen).is_some_and(|large| large.search.trim_start() == title)
         })
         .map_err(|_| Stopped::Searching)?;
@@ -191,11 +192,11 @@ fn attempt(
             .map_err(|_| Stopped::Clicking)?;
     }
     terminal
-        .wait_for_screen(SWITCHED, |screen| shows(screen, title, silent))
+        .wait_for_screen_within(SWITCHED, |screen| shows(screen, title, silent))
         .map_err(|_| unshown(&terminal.screen(), title))?;
     let switched = start.elapsed();
     terminal
-        .wait_for_screen(SWITCHED, |screen| !any(screen))
+        .wait_for_screen_within(SWITCHED, |screen| !any(screen))
         .map_err(|_| Stopped::Closing)?;
     Ok(switched)
 }

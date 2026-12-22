@@ -360,7 +360,7 @@ impl Interface {
         };
         self.choose(preferences::Choice::Switch(switch, on));
         let chrome = self.device.chrome();
-        self.device.screen.chrome_at(chrome, Instant::now());
+        self.device.screen.chrome_at(chrome, self.clock.now());
         self.resize = true;
         if switch == preferences::Switch::Chrome {
             self.chrome_toggled();

@@ -15,13 +15,8 @@ use climon2_core::{
         ServerMessage, Success,
     },
 };
-use std::{
-    fs,
-    io::Write,
-    num::NonZeroU16,
-    thread,
-    time::{Duration, Instant},
-};
+use climon2_test_term::give_up;
+use std::{fs, io::Write, num::NonZeroU16, os::unix::net::UnixStream};
 
 /// CTL-05 (Contract: input only after the complete restoration is confirmed).
 /// Section 6.2 over revision 1: an attachment to an application waiting in
@@ -342,16 +337,16 @@ fn a_resize_burst_is_one_pty_resize_to_the_last_size() {
 /// restoration. The fixture has already written it, so only the daemon's
 /// read of its terminal is awaited.
 fn restoration_through(session: &Session, clients: &mut Vec<Attached>, marker: &str) -> Vec<u8> {
-    let deadline = Instant::now() + Duration::from_secs(30);
-    loop {
+    give_up::until(|gave_up| {
         let client = Attached::open(session, geometry(91, 37), &[], geometry(91, 37));
         let restored = client.display.clone();
         clients.push(client);
         if crate::count(&restored, marker.as_bytes()) > 0 {
-            return restored;
+            return Some(restored);
         }
-        assert!(Instant::now() < deadline, "{marker} never restored");
-    }
+        assert!(!gave_up, "{marker} never restored");
+        None
+    })
 }
 
 /// LIM-03 (Contract: retained history).
@@ -402,7 +397,7 @@ fn identical_rows_evict_and_cleared_history_has_no_stale_notice() {
 
 /// COM-05 (Contract: a grant is never held by synchronized updates).
 /// Section 6.2 sync latch over revision 1: an application that begins a
-/// synchronized update every 20 ms and never ends one does not hold a
+/// synchronized update every 25 ms and never ends one does not hold a
 /// grant: the interactive Open is granted and its restoration completes
 /// through the latch, so it confirms Ready. Its loss then ends the session.
 #[test]
@@ -411,7 +406,9 @@ fn repeated_sync_begins_do_not_hold_a_grant() {
     crate::wait_file(&session.directory.path().join("sync-ready"));
     let mut attached = Attached::open(&session, geometry(91, 37), &[], geometry(91, 37));
     attached.confirm_ready();
+    session.stand_timers();
     drop(attached);
+    session.pass_grace();
     session.finish();
 }
 
@@ -421,20 +418,18 @@ fn repeated_sync_begins_do_not_hold_a_grant() {
 /// released once, with its begin once, each of three times.
 #[test]
 fn an_open_synchronized_update_is_not_released_before_its_deadline() {
-    let session = Session::start("retain-10");
+    let (session, clock) = crate::timed("retain-10");
     let mut attached = ready_attachment(&session, &[]);
-    for _ in 0..3 {
+    for opened in [0, 150, 300] {
         let mark = attached.display.len();
         let released = crate::count(&attached.display, b"\x1b[?2026l");
-        let started = Instant::now();
         crate::script(&session, "sync");
+        // The update opens at `opened` and is still held 149 ms later.
+        crate::kept_at(&session, &clock, "synchronized update", opened);
+        crate::kept_at(&session, &clock, "synchronized update", opened + 149);
+        clock.set(opened + 150);
         attached.until_displayed(b"\x1b[?2026l", released + 1);
         assert_eq!(crate::count(&attached.display[mark..], b"\x1b[?2026h"), 1);
-        assert!(
-            started.elapsed() >= Duration::from_millis(150),
-            "synchronized update ended early: {:?}",
-            started.elapsed()
-        );
     }
     end_by_kill(session);
 }
@@ -451,21 +446,35 @@ fn an_open_synchronized_update_is_not_released_before_its_deadline() {
 /// before the burst: no tick ends while the test runs. The burst takes
 /// thousands of reads, so it arrives only from a pump that reads again as
 /// soon as output is waiting; one that reads once per tick stops after its
-/// first read, and the probe goes unanswered.
+/// first read. The probe's hello is sent before the burst is released, and
+/// the burst's last chunk waits until the probe is answered, so the daemon
+/// must answer it before the burst ends, with no real time involved
+/// (#1576).
+///
+/// The test reads the burst only once the probe is answered, so most of it
+/// is still queued when the command exits. Both of the daemon's clocks
+/// stand still: on its timers clock the drain's and the final flush's one
+/// second, and on its turn clock a reader's five seconds without progress,
+/// never pass, so a loaded machine that keeps the test from reading for a
+/// while costs no byte (#1833).
 #[test]
 fn saturation_backpressures_the_pty_without_blocking_probes_or_losing_bytes() {
-    let mut session = Session::configured("flood", |command, home| {
+    let (session, _clock) = crate::timed_with("flood", |command, home| {
         command.env("CLIMON2_DAEMON_TICK_HOLD", home.join("tick-hold"));
+        super::stand_status_clock(command, home);
     });
-    let home = session.directory.path().to_path_buf();
-    let mut attached = ready_attachment(&session, &[]);
+    let mut flood = Flood(session);
+    let home = flood.0.directory.path().to_path_buf();
+    let mut attached = ready_attachment(&flood.0, &[]);
     let start = attached.display.len();
     attached.typed(b"go\n");
     fs::write(home.join("tick-hold"), b"").unwrap();
+    let mut probe = UnixStream::connect(&flood.0.socket).unwrap();
+    give_up::limit_reads(&probe);
+    crate::send_hello(&mut probe);
     fs::write(home.join("flood-released"), b"").unwrap();
-    thread::sleep(Duration::from_millis(300));
-    assert!(!home.join("flood-finished").exists());
-    drop(session.connect());
+    crate::receive_hello(&mut probe);
+    fs::write(home.join("probed"), b"").unwrap();
     attached.ended(&exited(17));
     let output = &attached.display[start..];
     let mut expected = b"go\r\n".to_vec();
@@ -481,5 +490,27 @@ fn saturation_backpressures_the_pty_without_blocking_probes_or_losing_bytes() {
         &output[..output.len().min(160)],
         &output[output.len().saturating_sub(160)..]
     );
-    session.finish();
+    flood.0.finish();
+}
+
+/// A flood session whose failed test kills its daemon and command at once
+/// and reaps the daemon (#1833). The SIGTERM [`Session`]'s drop sends would
+/// hang the command up, and then the daemon would wait out the hang-up's
+/// grace on a timers clock standing still: it would outlive the test and
+/// hold its runner's pipe. Its held ticks no longer outlast the hang-up
+/// (#1837), but nothing moves that clock once the test has failed.
+struct Flood(Session);
+
+impl Drop for Flood {
+    fn drop(&mut self) {
+        if !std::thread::panicking() || self.0.pid == 0 {
+            return;
+        }
+        let fixture = fs::read_to_string(self.0.directory.path().join("fixture-pid"));
+        if let Some(pid) = fixture.ok().and_then(|pid| pid.parse::<i32>().ok()) {
+            unsafe { libc::kill(pid, libc::SIGKILL) };
+        }
+        unsafe { libc::kill(self.0.pid as i32, libc::SIGKILL) };
+        exited(std::mem::take(&mut self.0.pid));
+    }
 }

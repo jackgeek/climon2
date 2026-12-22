@@ -114,8 +114,8 @@ scenario was about:
 | Where | What runs |
 |---|---|
 | Every pull request that needs the checks, x86-64 GNU/Linux | Contract, Web, and Page in all three browsers |
-| The macOS test job | Contract and Web |
-| The Windows test job | Contract and Web, with each [Windows form](#windows) in its scenario's place |
+| A push to `main`, in the macOS full test job; never a pull request | Contract and Web |
+| A push to `main`, in the Windows full test job; never a pull request | Contract and Web, with each [Windows form](#windows) in its scenario's place |
 | The Windows Page job | A small set of the Page layer, in Chromium, which [Windows](#windows) names |
 | Release qualification | Everything, on Linux and on both macOS architectures at Web, with the `Page, all` rows against the release's own files. On Windows, what the two Windows jobs run |
 
@@ -219,8 +219,8 @@ climon2 supports. Nothing of it is built there yet. The Windows work comes
 after Linux and macOS, and the web monitor is released only once it passes on
 Windows too.
 
-Every Contract and Web scenario also runs on Windows, in the Windows test
-job. Five have a [Windows form](README.md#shared-terms), each in the same
+Every Contract and Web scenario also runs on Windows, in the Windows full
+test job. Five have a [Windows form](README.md#shared-terms), each in the same
 table as its scenario: `WREQ-01-W`, `WREV-07-W`, `WCMD-07-W`, `WLIFE-02-W`
 and `WLIFE-03-W`. A scenario later found unable to hold on Windows gets a
 form with its reason, agreed with the developer, and is never skipped

@@ -35,14 +35,11 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::Command,
-    time::{Duration, Instant},
 };
-use support::{Home, Package, TIMEOUT, enter, pwsh_arguments, quoted, wait};
+use support::{Home, Package, enter, pwsh_arguments, quoted, wait};
 
 climon2_test_term::outside_relay!();
 
-/// How long one whole test may take outside every job.
-const OUTSIDE: Duration = Duration::from_secs(900);
 const ROWS: u16 = 30;
 const COLS: u16 = 120;
 /// The escape prefix, Ctrl+], then `d`.
@@ -94,9 +91,12 @@ fn work(home: &Home) -> PathBuf {
     home.0.path().join("work")
 }
 
-/// The outer `pwsh` at the prompt `OUTER> `, hosted under `model`.
+/// The outer `pwsh` at the prompt `OUTER> `, hosted under `model`. What it
+/// starts logs at debug level: a release archive logs from info up unless
+/// told, and then never writes the lines a test waits for (#1868).
 fn outer(package: &Package, home: &Home, pwsh: &Path, model: HostModel) -> Terminal {
-    let shell = home.pwsh(package, pwsh, "OUTER");
+    let mut shell = home.pwsh(package, pwsh, "OUTER");
+    shell.env("CLIMON2_LOG", "debug");
     let mut terminal =
         Terminal::spawn_hosted(shell, ROWS, COLS, Options::default(), hosted(model)).unwrap();
     wait(&mut terminal, home, "OUTER> ");
@@ -137,11 +137,13 @@ fn exec_reader(terminal: &mut Terminal, home: &Home, pwsh: &Path) -> PathBuf {
 /// Waits until [`READER`] has read exactly `bytes` in all.
 fn read_exactly(home: &Home, out: &Path, bytes: &[u8]) {
     let expected: String = bytes.iter().map(|byte| format!("{byte:02x} ")).collect();
-    let deadline = Instant::now() + TIMEOUT;
     let got = || fs::read_to_string(out).unwrap_or_default();
-    while got() != expected && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    // Read more, or other bytes, and it never comes right: stop at once.
+    let settled = climon2_test_term::give_up::poll_for(|| {
+        let read = got();
+        (!expected.starts_with(&read) || read == expected).then_some(())
+    });
+    assert!(settled.is_some(), "\nLOGS:\n{}", home.logs());
     assert_eq!(got(), expected, "\nLOGS:\n{}", home.logs());
 }
 
@@ -168,12 +170,36 @@ fn running(home: &Home, id: &str) -> bool {
     })
 }
 
+/// Waits until `c2 list --json` shows the session `id` detached, with no
+/// client: its daemon has taken its client's leaving and applied its leave
+/// policy, which for a kept session leaves it running.
+fn listed_detached(package: &Package, home: &Home, id: &str) {
+    let detached =
+        serde_json::json!({"lifecycle": "detached", "attachments": 0, "controlled": false});
+    let state = || {
+        let output =
+            climon2_test_term::process_outside_any_session(&mut Command::new(package.launcher()))
+                .args(["list", "--json"])
+                .env("CLIMON2_HOME", home.home())
+                .env("LOCALAPPDATA", home.local())
+                .output()
+                .unwrap();
+        assert!(output.status.success(), "{output:?}\n{}", home.logs());
+        let sessions: Vec<serde_json::Value> = serde_json::from_slice(&output.stdout).unwrap();
+        let listed = sessions.iter().find(|session| session["session_id"] == id);
+        listed.map(|session| session["state"].clone())
+    };
+    // A session that ended is not listed: that is no wait to go on with.
+    let shown = climon2_test_term::give_up::poll_for(|| match state() {
+        Some(state) if state != detached => None,
+        state => Some(state),
+    });
+    assert_eq!(shown, Some(Some(detached)), "{}", home.logs());
+}
+
 /// Waits until the home lists no session.
 fn no_sessions(home: &Home) {
-    let deadline = Instant::now() + TIMEOUT;
-    while !home.sessions().is_empty() && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(100));
-    }
+    climon2_test_term::give_up::poll_for(|| home.sessions().is_empty().then_some(()));
     assert!(home.sessions().is_empty(), "{}", home.logs());
 }
 
@@ -215,14 +241,14 @@ fn the_key_table_arrives_in_the_session_as_the_expected_bytes(model: HostModel) 
 
 #[test]
 fn the_key_table_arrives_in_the_session_as_the_expected_bytes_under_windows_terminal() {
-    if !rerun_outside(OUTSIDE) {
+    if !rerun_outside() {
         the_key_table_arrives_in_the_session_as_the_expected_bytes(HostModel::WindowsTerminal);
     }
 }
 
 #[test]
 fn the_key_table_arrives_in_the_session_as_the_expected_bytes_under_vs_code() {
-    if !rerun_outside(OUTSIDE) {
+    if !rerun_outside() {
         the_key_table_arrives_in_the_session_as_the_expected_bytes(HostModel::VsCode);
     }
 }
@@ -249,14 +275,14 @@ fn focus_reports_reach_a_session_once_it_asks_for_them(model: HostModel) {
 
 #[test]
 fn focus_reports_reach_a_session_once_it_asks_for_them_under_windows_terminal() {
-    if !rerun_outside(OUTSIDE) {
+    if !rerun_outside() {
         focus_reports_reach_a_session_once_it_asks_for_them(HostModel::WindowsTerminal);
     }
 }
 
 #[test]
 fn focus_reports_reach_a_session_once_it_asks_for_them_under_vs_code() {
-    if !rerun_outside(OUTSIDE) {
+    if !rerun_outside() {
         focus_reports_reach_a_session_once_it_asks_for_them(HostModel::VsCode);
     }
 }
@@ -313,14 +339,14 @@ fn a_session_negotiates_nothing_with_the_host_and_follows_its_size(model: HostMo
 
 #[test]
 fn a_session_negotiates_nothing_with_the_host_and_follows_its_size_under_windows_terminal() {
-    if !rerun_outside(OUTSIDE) {
+    if !rerun_outside() {
         a_session_negotiates_nothing_with_the_host_and_follows_its_size(HostModel::WindowsTerminal);
     }
 }
 
 #[test]
 fn a_session_negotiates_nothing_with_the_host_and_follows_its_size_under_vs_code() {
-    if !rerun_outside(OUTSIDE) {
+    if !rerun_outside() {
         a_session_negotiates_nothing_with_the_host_and_follows_its_size(HostModel::VsCode);
     }
 }
@@ -330,7 +356,7 @@ fn a_session_negotiates_nothing_with_the_host_and_follows_its_size_under_vs_code
 /// gives on Unix, and start no session.
 #[test]
 fn exec_and_attach_refuse_a_redirected_stdin_or_stdout() {
-    if rerun_outside(OUTSIDE) {
+    if rerun_outside() {
         return;
     }
     let Some((package, home, pwsh)) = setup() else {
@@ -381,7 +407,7 @@ fn exec_and_attach_refuse_a_redirected_stdin_or_stdout() {
 /// says, and nothing of it is left running.
 #[test]
 fn closing_a_vs_code_host_hangs_up_its_ordinary_session() {
-    if rerun_outside(OUTSIDE) {
+    if rerun_outside() {
         return;
     }
     let Some((package, home, pwsh)) = setup() else {
@@ -405,7 +431,7 @@ fn closing_a_vs_code_host_hangs_up_its_ordinary_session() {
 /// shell that attached.
 #[test]
 fn a_kept_session_outlives_a_closed_vs_code_host_and_reattaches_restored() {
-    if rerun_outside(OUTSIDE) {
+    if rerun_outside() {
         return;
     }
     let Some((package, home, pwsh)) = setup() else {
@@ -420,8 +446,8 @@ fn a_kept_session_outlives_a_closed_vs_code_host_and_reattaches_restored() {
     wait(&mut first, &home, "42-ok");
     first.close();
     drop(first);
-    // Past the time a leave policy that ended it would take.
-    std::thread::sleep(Duration::from_secs(6));
+    // Its daemon has applied the leave policy, which kept it.
+    listed_detached(&package, &home, &id);
     assert!(running(&home, &id), "{}", home.logs());
 
     let mut second = outer(&package, &home, &pwsh, HostModel::VsCode);
@@ -442,7 +468,7 @@ fn a_kept_session_outlives_a_closed_vs_code_host_and_reattaches_restored() {
 /// the client and gives the host's shell its prompt back.
 #[test]
 fn a_vs_code_hosted_client_detaches_and_ends_when_its_session_is_killed() {
-    if rerun_outside(OUTSIDE) {
+    if rerun_outside() {
         return;
     }
     let Some((package, home, pwsh)) = setup() else {
@@ -457,6 +483,16 @@ fn a_vs_code_hosted_client_detaches_and_ends_when_its_session_is_killed() {
         ),
     );
     wait(&mut terminal, &home, "INNER> ");
+    // The prompt can be part of the screen the client restores, and keys
+    // typed while it restores are dropped, the detach among them (#1854).
+    let ready =
+        climon2_test_term::give_up::poll_for(|| home.logs().contains("client ready").then_some(()));
+    assert!(
+        ready.is_some(),
+        "the client never logged that it is ready:\n{}\nLOGS:\n{}",
+        terminal.screen(),
+        home.logs()
+    );
     let [session] = home.sessions().try_into().unwrap();
     let id = session.session_id.to_string();
     terminal.send(DETACH).unwrap();

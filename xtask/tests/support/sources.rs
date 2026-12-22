@@ -10,6 +10,19 @@ pub fn repository() -> PathBuf {
     normal(xtask.parent().expect("xtask sits in the repository"))
 }
 
+/// The crates that exist only for tests, all of whose `src` is test code:
+/// no shipped crate depends on one outside its own tests (`test_timing.rs`
+/// checks that). The tools `climon2-measure`, whose job is measuring real
+/// time, and `xtask`, the build tool, are not among them.
+pub const TEST_SUPPORT: [&str; 6] = [
+    "climon2-e2e",
+    "climon2-fixtures",
+    "climon2-link-peers",
+    "climon2-second-release",
+    "climon2-test-net",
+    "climon2-test-term",
+];
+
 /// Whether a `cfg` predicate holds only when `test` does.
 pub fn requires_test(predicate: &syn::Meta) -> bool {
     match predicate {
@@ -42,13 +55,29 @@ pub fn test_only(attrs: &[syn::Attribute]) -> bool {
     })
 }
 
-/// Whether a module file is test code by its path: a `tests.rs`, or a file
-/// in a `tests` folder.
+/// The operating systems a platform file's suffix names (ADR 0003).
+const PLATFORM_SUFFIXES: [&str; 4] = ["linux", "macos", "windows", "unix"];
+
+/// Whether a module file is test code by its path: a `tests.rs`, a
+/// one-platform test file `<source>.<os>.tests.rs` (#1586 point 11), or a
+/// file in a `tests` folder.
 pub fn tests_path(path: &Path) -> bool {
     path.file_stem().is_some_and(|stem| stem == "tests")
+        || platform_tests_path(path)
         || path
             .parent()
             .is_some_and(|parent| parent.components().any(|part| part.as_os_str() == "tests"))
+}
+
+/// Whether `path` names a one-platform test file, `<source>.<os>.tests.rs`.
+pub fn platform_tests_path(path: &Path) -> bool {
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("");
+    name.strip_suffix(".tests.rs")
+        .and_then(|stem| stem.rsplit_once('.'))
+        .is_some_and(|(source, os)| !source.is_empty() && PLATFORM_SUFFIXES.contains(&os))
 }
 
 /// The `#[path = "..."]` an item carries, or the first path a

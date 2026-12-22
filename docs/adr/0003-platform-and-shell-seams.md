@@ -1,4 +1,4 @@
-# Platform seams as cfg modules; shells only in tests
+# Platform seams; shells only in tests
 
 The runtime supports macOS 15+ on Apple Silicon and Intel, and x86_64
 GNU/Linux with an Ubuntu 24.04/glibc 2.39 release baseline. Arch Linux is a
@@ -7,52 +7,145 @@ newer) is built to these decisions; its I/O and transport decisions are under
 [Windows I/O and transport](#windows-io-and-transport),
 and its process lifecycle under
 [Windows lifecycle](#windows-lifecycle). Each
-platform-specific concern is its own module, with platform-neutral function
-signatures and `#[cfg(target_os = …)]` bodies. There are no trait objects or
-runtime platform dispatch. Unsupported targets hit `compile_error!` inside
+platform-specific concern is a [platform seam](../../GLOSSARY.md#testing): one
+interface, declared once and the same on every platform, over code written
+for each operating system in its own [platform file](../../GLOSSARY.md#testing).
+There are no trait objects or runtime platform dispatch. Unsupported targets hit `compile_error!` inside
 the platform modules and runtime binaries. The product never knows which
 shell it runs, because any PTY program is supported. Shells exist only in
 the test harness as shell profiles.
 
 ## Platform seams
 
-1. Launcher hand-off
-2. Runtime directory and socket
-3. Peer check
-4. Hanging up the session
-5. Daemon spawn and detach
-6. PID liveness
-7. Client raw mode and resize notification
-8. Installer default directory and same-version clobber
-9. Exit-status mapping
-10. Process start time (for the stale-metadata PID-reuse check, ADR 0005)
-    and origin (the home owner, ADR 0014)
-11. Monitor link sockets: a TCP listener and dialler that keep connect, accept
-    and read deadlines, the dialler also taking a host name as typed (#501)
-12. Key storage: the owner-only `links/` folder, atomic writes, and a damaged
-    file as an error
-13. Randomness from the operating system's generator
-14. The clock: monotonic time for deadlines and wall time for dates
-15. The home lock: a lock one process at a time holds on a file in a climon2
-    home, released when its holder ends
-16. The host name, which each side of a pairing suggests as its name (#501)
-17. The hand-over: a relay restarting for an upgrade passes its listener and
-    its home's lock to the relay of the new version (#509; on Windows #551,
-    which starts and waits for it, as Windows cannot replace a process)
+Amended on 2026-12-19 ([#1581](https://github.com/jackgeek/climon2/issues/1581));
+see [Amended 2026-12-19](#amended-2026-12-19). The tree is being moved to
+these rules seam by seam, and a workspace test,
+`cargo test -p xtask --test platform_files`, holds what has moved.
 
-Seams 11 to 17 serve monitor links
-([#488](https://github.com/jackgeek/climon2/issues/488)). The link code
-reaches none of them: its callers do, and pass time and randomness in. Each
-has one contract suite, `tests/seam_*.rs` in `climon2-platform`, that every
-platform's implementation passes by itself, Windows included.
-[ADR 0013](0013-windows-link-security.md) governs their Windows form (seams
-11, 12, 15, 16 and 17): the private descriptor on `links/`, how a key file is
-replaced, the home lock, the relay's listener and the handle list that hands
-the last two on. The web monitor reaches the same seams on Windows, and
+### Platform files
+
+A platform file holds the code that calls one operating system. Its suffix
+names the system, and each suffix means one condition, written one way
+everywhere:
+
+| Suffix | Condition | Holds |
+|---|---|---|
+| `.linux.rs` | `target_os = "linux"` | Linux code |
+| `.macos.rs` | `target_os = "macos"` | macOS code |
+| `.windows.rs` | `windows` | Windows code |
+| `.unix.rs` | `unix` | code Linux and macOS share |
+
+- A platform file sits beside its neutral file: `terminal.rs` has
+  `terminal.unix.rs`, `terminal.macos.rs` and `terminal.windows.rs` next to
+  it. Only the neutral file includes them, each by a `cfg` line, a `#[path]`
+  line and a module named after the suffix. That include block is the only
+  place a platform condition is written.
+- A platform file holds no platform condition. Where shared Unix code needs a
+  Linux or macOS part, the neutral file gives the two one name (`use linux as
+  os;`) and the Unix file calls `super::os::…`.
+- Outside a platform file there is no platform condition, no path under
+  `std::os`, and no use of an operating-system crate (`libc`, `windows-sys`,
+  `signal-hook`, `nix`). This holds for every shipped package, inline tests
+  and `build.rs` included, and there are no permanent exceptions.
+- A suffix means "this code calls that operating system", not "only that
+  operating system uses this code". Neutral code that one platform alone
+  calls stays neutral and is built everywhere.
+- A file that would pass about 1000 lines splits into parts named
+  `<source>.<part>.<os>.rs`, included by `<source>.<os>.rs`.
+
+### One interface on every platform
+
+A seam's interface is the same items with the same signatures on Linux, macOS
+and Windows.
+
+- **Declared once.** Every item is declared in the neutral file, so the
+  compiler on each platform checks that platform's body against it. A
+  function is written once and calls `os::…`. A constant is `pub const X: T =
+  os::X;`. A type is a neutral struct that wraps a private platform type.
+  Nothing in a platform file is visible outside its seam, and no neutral file
+  re-exports from a platform module.
+- **Neutral types only.** A signature names no descriptor, handle or socket
+  type. A number or text that crosses a process boundary stays a plain number
+  or text, and the item's doc comment says what it means on each platform.
+- **Meaning is the doc comment.** A difference a caller can observe is
+  written in the neutral file's doc comment on the item. That comment is the
+  item's contract.
+- **No item on one platform only.** Where a platform has nothing to give, the
+  item says so through its type (`Option`), never by a panic or an
+  "unsupported" error.
+- **One exception.** Code with no counterpart on the other family, which only
+  platform code calls, lives in a public module of its seam named for its
+  operating system, and only platform files of that suffix may use it. There
+  is one: `process::unix`, which holds `before_fork` and `Terminal` for the
+  test terminal.
+
+### Where platform files live
+
+Platform files live in `climon2-platform` only. Another crate's
+operating-system work is split in two: the mechanism, which calls the
+operating system, moves down into a seam of `climon2-platform`; the policy,
+which is the crate's own, stays in that crate in a neutral file. So the
+session daemon keeps one neutral `pty.rs` over the `pty` seam, and the CLI and
+the relay keep no platform file.
+
+Two things stand outside this rule:
+
+- The client library keeps `library.linux.rs`: a link attribute must sit in
+  the crate it links.
+- The launcher and the installer keep their own layout. The launcher depends
+  on no workspace crate (ADR 0002), and each holds one seam of its own: the
+  launcher's hand-off, and the installer's default directory and same-version
+  clobber.
+
+### The seams
+
+Each seam is a module of `climon2-platform`. A new seam needs a row here and
+no amendment.
+
+| Seam | What it is for |
+|---|---|
+| `clock` | Monotonic time for deadlines and wall time for dates |
+| `command` | Whether a command, its arguments and its working directory can be started as given |
+| `connection` | Sending on a session socket without a signal reaching the embedder |
+| `daemon` | Starting a detached daemon with a bounded readiness pipe, and stopping one |
+| `descriptor_limit` | Raising this process's own limit on open descriptors |
+| `enclosing` | Whether this process runs inside the session its environment names |
+| `handoff` | Replacing this process with another program, or on Windows starting it, waiting and exiting with its status |
+| `handover` | What a relay restarting for an upgrade passes to the relay that takes its place: its listener and its home's lock |
+| `home` | Where an executable finds the climon2 home and the install layout around its own path |
+| `home_lock` | A lock one process at a time holds on a file in a climon2 home, released when its holder ends |
+| `host_name` | The machine's host name, which each side of a pairing suggests as its name |
+| `key_storage` | The owner-only `links/` folder, atomic writes, and a damaged file as an error |
+| `library` | The one validated loader for client libraries |
+| `link_socket` | Monitor link sockets: a TCP listener and dialler that keep connect, accept and read deadlines |
+| `logging` | Log files, and capturing standard error into one |
+| `loopback` | The web monitor's TCP listeners on the machine's two loopback addresses, and whether climon2 serves on this system yet |
+| `native_path` | Paths as they cross the native client interface |
+| `notifier` | The client library's notification handle and each instance's waker |
+| `origin` | Where this process runs: its machine and, on Linux, its PID namespace (ADR 0014) |
+| `owner` | The record of the one host a climon2 home belongs to (ADR 0014) |
+| `patience` | Waiting out another program that has a file open |
+| `peer` | Authenticating a connection before any hello byte is read |
+| `presentation` | How `list` shows a time and how wide its table may be, and what the host's keyboard calls its keys |
+| `private` | Private files and folders, never opened through a link |
+| `process` | PID liveness and identity, process start time, and exact exit statuses |
+| `pty` | The pseudo-terminal a session's command runs in: starting the command, its input and output, hang-up and break |
+| `randomness` | Bytes from the operating system's generator |
+| `runtime` | The private runtime directory and its bounded AF_UNIX sockets, and the system's own limit on a socket path |
+| `terminal` | The terminal a client bridges: raw mode, resize notification and deferred signals |
+| `upgrade` | The watch on an installation's `current` that says when a program must restart into a new version |
+| `waiting` | Waiting for readiness over a set of handles: the one wait every tick loop and deadline shares |
+
+The link code reaches none of them: its callers do, and pass time and
+randomness in. [ADR 0013](0013-windows-link-security.md) governs the Windows
+form of `link_socket`, `key_storage`, `home_lock`, `host_name` and
+`handover`. The web monitor reaches the same seams on Windows, and
 [ADR 0025](0025-web-monitor-windows-security.md) says which of those rules it
-takes and how its command socket is protected.
+takes and how its command socket is protected. How each seam is tested, and on
+which operating system, is
+[ADR 0026](0026-platform-files-are-tested-on-their-own-operating-system.md).
 
-More seams may emerge after the first release. Everything else counts as platform-neutral.
+Everything else counts as platform-neutral.
 
 ## Transport
 
@@ -80,8 +173,11 @@ Requested in [Configure the runtime directory in config.toml](https://github.com
   the peer check still refuses another user's process at either end of a
   connection. On Windows nothing stands behind the directory.
 - **The path is checked with the rest of `config.toml`:** absolute, without
-  `..`, and short enough for a session socket's path to fit the platform's own
-  limit, which leaves 61 bytes on Unix and 65 on Windows. A trailing separator
+  `..`, and at most 61 bytes on every platform. That is the smallest system limit on
+  a socket's path (103 bytes on Linux and macOS; Windows allows 107) less a
+  separator, a session ID and `.sock`. One number keeps the rule in neutral
+  code; the system's own limits belong to the `runtime` seam, which checks
+  every path it binds against the real one. A trailing separator
   or `.` is dropped, so that a link in the directory's place is seen as a link.
 - **Sessions keep the socket path in their metadata.** `attach`, `list` and
   `kill` never read the setting, so a session stays reachable after it
@@ -117,7 +213,7 @@ Requested in [Configure the runtime directory in config.toml](https://github.com
   the usual outcome. macOS signals first. climon2 relays the command's actual
   status and does not emulate the macOS order, which would send a surviving
   leader a second SIGHUP.
-- Native process and peer implementations live in separate source files so
+- Native process and peer implementations live in platform files so
   coverage-backed complexity and mutation run on the operating system that
   actually compiles them. Shared source is qualified on the Linux development
   host; native CI retains runtime and archive coverage on both platforms.
@@ -130,7 +226,7 @@ Decided in [Define Windows I/O and transport architecture](https://github.com/ja
   streams and listeners, waiting for readiness, terminal handles and PTY I/O.
   Client `bridge`/`transport`, daemon `pty`/`session`/`connection` and CLI
   `list` stop calling `libc` directly. Unix bodies move unchanged. Windows
-  bodies are registered native files, so the tick-loop logic stays shared and
+  bodies are platform files, so the tick-loop logic stays shared and
   qualified on the Linux development host.
 - **Multiplexing.** One thread per blocking handle: ConPTY output and input,
   console input and console output. Sockets stay on `WSAPoll` inside the
@@ -298,25 +394,44 @@ The Windows shell profiles, the host models and the scenarios they run are speci
 - **Inbox ConPTY on Windows:** rejected; it re-renders output and answers terminal queries, so ADR 0007 could not hold, and it differs per Windows build.
 - **A Windows per-connection peer check through `SIO_AF_UNIX_GETPEERPID`:** rejected; it is undocumented, exposed to PID reuse, and adds no boundary against administrators.
 - **`WSAEventSelect`, IOCP or the `polling` crate as the Windows waiter:** rejected; every option still needs ConPTY threads, and these add edge-triggered semantics, a pipe rewrite or undocumented AFD calls.
-- **Windows sibling files in each crate:** rejected in favour of `climon2-platform` seams, which keep one copy of the loop logic.
+- **Windows sibling files in each crate:** rejected in favour of `climon2-platform` seams, which keep one copy of the loop logic. The 2026-12-19 amendment carries this further: no shipped crate but `climon2-platform` holds a platform file.
+- **A crate per platform:** rejected. Code stays in its crates, so the package table of ADR 0004 is not reopened.
+- **A folder per seam (`terminal/windows.rs`):** rejected for files beside the neutral file, so that a file's name alone says which operating system it is for.
+- **A static trait per seam:** rejected. It gives functions the same guarantee, but callers would still see each platform's own types.
+- **Re-exporting platform items by name, with a test comparing each platform's documentation:** rejected. It needs all three targets built on Linux and checks after the fact; one neutral declaration is checked by the compiler.
 - **win32-input-mode input on Windows:** rejected; it adds a Windows-only input dialect for clients and the monitor.
 - **`%TEMP%` as the Windows runtime root:** rejected; Windows cleans it automatically.
 - **Shell awareness in the product:** rejected. climon2 runs any PTY program.
 
 ## Consequences
 
-- Native CI runs full runtime/terminal and archive qualification on Linux
-  x86_64 and both macOS architectures. The dedicated Linux development host
-  owns shared/Linux CRAP <= 5 and zero-survivor mutation; CI qualifies only
-  registered macOS-exclusive source at the same thresholds. OS-only bodies,
-  including installer exchange and daemon identity adapters, live in native
-  source files so this split cannot omit them. Native-only CI still exercises
-  real workspace callers for coverage and the unchanged-worker baseline.
-  Windows CI runs the runtime and archive tests that build on Windows on
-  `windows-2025`, and the Windows-only CRAP and mutation gate qualifies
-  registered Windows-exclusive source at the same thresholds
-  ([Windows quality and CI qualification](../for-humans/windows/quality.md)).
+- Which tests run on which operating system, and what the quality gate
+  measures there, is
+  [ADR 0026](0026-platform-files-are-tested-on-their-own-operating-system.md).
+  Until each system has switched to it, that system runs what
+  [development](../for-humans/development.md) says it runs.
 - Local full quality gates must pass for the exact release commit before
   tagging; this maintainer-owned check is not duplicated or certified by CI.
 - One release publishes the Linux, macOS and Windows archives only after every
   native gate passes (#330); see [distribution](../for-humans/distribution.md).
+
+## Amended 2026-12-19
+
+Decided on the map
+[#1581](https://github.com/jackgeek/climon2/issues/1581) and specified in
+[#1619](https://github.com/jackgeek/climon2/issues/1619). Before it, a seam was a module with `#[cfg(target_os = …)]`
+bodies, in a folder of its own or inline, and the session daemon, the CLI and
+the relay each kept native files. The amendment:
+
+- names platform files by suffix, beside their neutral file, and allows a
+  platform condition nowhere else;
+- has every item of a seam declared once, in the neutral file;
+- puts every platform file in `climon2-platform`, bar the client library's
+  link attribute;
+- replaces the numbered list of 17 seams with the table of seams by module
+  name;
+- makes the rule for a chosen runtime directory 61 bytes on every platform,
+  which narrows it on Windows from 65.
+
+It was made so that macOS and Windows runners, which are slow, need test and
+mutate only their own platform files (ADR 0026).

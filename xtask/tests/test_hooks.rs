@@ -306,6 +306,8 @@ fn hook_variables_include_the_known_hooks_and_no_shipped_name() {
         "CLIMON2_MONITOR_LINK_CLOCK",
         "CLIMON2_DAEMON_CLOCK",
         "CLIMON2_LIBRARY_FAULT",
+        // #1327: the web monitor's clock.
+        "CLIMON2_WEB_CLOCK",
     ] {
         assert!(hooks.contains(hook), "{hook}: {hooks:#?}");
     }

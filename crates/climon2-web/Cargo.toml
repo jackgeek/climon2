@@ -5,8 +5,9 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
-# Marks a test build, so that the release checks can tell one from a release
-# (ADR 0004). It gates no hook yet: the clock hook is #1327.
+# Marks a test build, so that the release checks can tell one from a release,
+# and compiles in the clock a test moves, `CLIMON2_WEB_CLOCK` (src/clock.rs;
+# ADR 0004, #1327). Release builds never enable it.
 [features]
 test-hooks = ["climon2-platform/test-hooks"]
 
@@ -22,14 +23,28 @@ climon2-platform = { path = "../climon2-platform" }
 httparse = "1.10"
 # Writes the state file.
 serde_json.workspace = true
+# Writes the records of the web monitor's log.
+tracing = "0.1.44"
 
 [dev-dependencies]
+# Its own tests build the clock hook, as a package's tests may (#322).
+climon2-web = { path = ".", features = ["test-hooks"] }
+# The give-up limit, and on macOS and Linux the Web layer's harness, which
+# starts the executable in a test home.
+climon2-test-term = { path = "../climon2-test-term" }
+# The platform's owner-only checks lift the umask.
+libc = "0.2.191"
 tempfile = "3.27.0"
 
-# The Web layer's harness, which starts the executable in a test home.
 [target.'cfg(unix)'.dev-dependencies]
-climon2-test-term = { path = "../climon2-test-term" }
 nix = { version = "0.31", features = ["signal"] }
+
+# The platform's owner-only checks, which its shared test support makes.
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+] }
 
 [lints]
 workspace = true

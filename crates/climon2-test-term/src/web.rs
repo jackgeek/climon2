@@ -13,6 +13,10 @@
 //!   to its end.
 //! - [`WebMonitor::stop`] signals it and returns how it ended, with what it
 //!   printed. One that a test leaves running is killed when dropped.
+//! - [`WebClock`] is the web monitor's clock in a test build, which stands
+//!   still until the test moves it. [`WebMonitor::move_clock`] moves it and
+//!   returns once the web monitor has done what was due at that time.
+//!   [`WebMonitor::log`] reads the log of its run.
 //!
 //! Every wait is for an effect, with the give-up limit ([`give_up`]): no
 //! helper here waits for time to pass. The harness knows the web monitor
@@ -127,6 +131,8 @@ pub struct WebMonitor {
     stderr: JoinHandle<Vec<u8>>,
     state: State,
     state_file: PathBuf,
+    /// Its climon2 home.
+    home: PathBuf,
 }
 
 impl WebMonitor {
@@ -158,7 +164,8 @@ impl WebMonitor {
             .unwrap_or_else(|error| panic!("run {argv:?}: {error}"));
         let stdout = drain(child.stdout.take().expect("piped stdout"));
         let stderr = drain(child.stderr.take().expect("piped stderr"));
-        let state_file = state_file(&isolation.climon2_home());
+        let home = isolation.climon2_home();
+        let state_file = state_file(&home);
         let pid = child.id();
         let started = give_up::wait_for("the web monitor to serve or to end", || {
             let serving = fs::read_to_string(&state_file).ok();
@@ -176,6 +183,7 @@ impl WebMonitor {
                 stderr,
                 state,
                 state_file,
+                home,
             }),
             Err(status) => Err(Output {
                 status,
@@ -252,6 +260,53 @@ impl WebMonitor {
             .is_none()
     }
 
+    /// Moves `clock`, this web monitor's, to `millis` past its start, and
+    /// returns once the web monitor has ended a turn at that time: whatever
+    /// was due by then has been done, and recorded.
+    ///
+    /// # Panics
+    ///
+    /// When the web monitor ends first, or never reads the clock within the
+    /// give-up limit, as one without the hook does.
+    pub fn move_clock(&mut self, clock: &WebClock, millis: u64) {
+        clock.set(millis);
+        let at = millis.to_string();
+        let what = format!("the web monitor to end a turn at {millis} ms");
+        let ended = give_up::wait_for(&what, || {
+            if clock.acknowledged().as_deref() == Some(at.as_str()) {
+                return Some(None);
+            }
+            let ended = self.child.try_wait().expect("poll the web monitor");
+            ended.map(Some)
+        });
+        if let Some(status) = ended {
+            panic!("the web monitor ended ({status}) before its clock reached {millis} ms");
+        }
+    }
+
+    /// What the log of its run holds so far: the one log under the `web`
+    /// role that its process opened in the home's `logs/general` folder.
+    ///
+    /// # Panics
+    ///
+    /// When there is not exactly one such log, or it cannot be read.
+    pub fn log(&self) -> String {
+        let folder = self.home.join("logs").join("general");
+        let ending = format!("-{}.log", self.pid());
+        let logs: Vec<PathBuf> = fs::read_dir(&folder)
+            .unwrap_or_else(|error| panic!("list {}: {error}", folder.display()))
+            .map(|entry| entry.expect("a log").path())
+            .filter(|path| {
+                let name = path.file_name().and_then(|name| name.to_str());
+                name.is_some_and(|name| name.starts_with("web-") && name.ends_with(&ending))
+            })
+            .collect();
+        let [log] = logs.as_slice() else {
+            panic!("not one web log of process {}: {logs:?}", self.pid());
+        };
+        fs::read_to_string(log).unwrap_or_else(|error| panic!("read {}: {error}", log.display()))
+    }
+
     /// Sends it `signal`.
     pub fn signal(&self, signal: Signal) {
         let pid = Pid::from_raw(i32::try_from(self.pid()).expect("a process ID"));
@@ -286,6 +341,49 @@ impl Drop for WebMonitor {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
+    }
+}
+
+/// The web monitor's clock in a test build: the file that the test hook
+/// `CLIMON2_WEB_CLOCK` names to it, which the test writes before the web
+/// monitor starts. The clock stands still from the start, and reads the
+/// milliseconds past the start that the file holds; its date moves on as
+/// far from the system's date at the start. A release archive has no hook
+/// and reads no such file.
+///
+/// The web monitor writes each time it read to the file's `.ack` sibling
+/// once the turn that read it ends, which [`WebMonitor::move_clock`] waits
+/// for.
+pub struct WebClock {
+    file: PathBuf,
+}
+
+impl WebClock {
+    /// The clock of `file`, standing at the web monitor's start.
+    pub fn stopped(file: PathBuf) -> Self {
+        let clock = Self { file };
+        clock.set(0);
+        clock
+    }
+
+    /// The file, for the hook variable that names it.
+    pub fn file(&self) -> &Path {
+        &self.file
+    }
+
+    /// From now on the clock reads `millis` past the start. The file holds
+    /// that all at once: no reading finds it half written.
+    fn set(&self, millis: u64) {
+        let written = self.file.with_extension("new");
+        fs::write(&written, millis.to_string()).expect("write the web clock");
+        fs::rename(&written, &self.file).expect("replace the web clock");
+    }
+
+    /// The last time a turn of the web monitor read and ended at, if any.
+    fn acknowledged(&self) -> Option<String> {
+        let mut acknowledged = self.file.clone().into_os_string();
+        acknowledged.push(".ack");
+        fs::read_to_string(acknowledged).ok()
     }
 }
 
@@ -400,6 +498,25 @@ mod tests {
         ] {
             assert_eq!(State::parse(wrong), None, "{wrong}");
         }
+    }
+
+    /// A web clock's file holds the milliseconds it was last set to, all
+    /// at once, and its acknowledgement is what the web monitor last wrote
+    /// beside it.
+    #[test]
+    fn a_web_clocks_file_holds_the_time_it_was_set_to() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("clock");
+        let clock = WebClock::stopped(file.clone());
+        assert_eq!(clock.file(), file);
+        assert_eq!(fs::read_to_string(&file).unwrap(), "0");
+        clock.set(86_400_000);
+        assert_eq!(fs::read_to_string(&file).unwrap(), "86400000");
+        let left: Vec<_> = fs::read_dir(folder.path()).unwrap().collect();
+        assert_eq!(left.len(), 1, "{left:?}");
+        assert_eq!(clock.acknowledged(), None);
+        fs::write(folder.path().join("clock.ack"), "86400000").unwrap();
+        assert_eq!(clock.acknowledged().as_deref(), Some("86400000"));
     }
 
     #[test]

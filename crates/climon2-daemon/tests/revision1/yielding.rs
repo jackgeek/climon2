@@ -322,6 +322,7 @@ fn committed_termination_refuses_a_yield_and_a_retake() {
     rejected(retakes(&mut passive, 1), "session_terminating");
     rejected(yields(&mut passive), "session_terminating");
     let killed = signalled(9);
+    session.pass_grace();
     shown.ended(&killed);
     assert_eq!(passive.next_after_display(), super::command_final(&killed));
     passive.closed();
