@@ -1,6 +1,7 @@
 # The tools of the page's quality gate (xtask/src/page_gate.rs): StrykerJS,
 # which mutates the page's logic, and ESLint with its TypeScript parser and
-# Playwright plugin, which reads the page's tests. They are no part of the
+# Playwright plugin, which reads the page's tests, and TypeScript with the types
+# of Bun, Node and Playwright, which checks the types. They are no part of the
 # page: its own packages are in crates/climon2-web/page. A version is written
 # exactly, no package's script runs, and an upgrade takes nothing younger
 # than two weeks.
