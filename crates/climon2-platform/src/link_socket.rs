@@ -129,10 +129,16 @@ impl From<TcpStream> for LinkStream {
     }
 }
 
+/// A listener bound to `address` as every listener of climon2 is: on
+/// Windows holding its port exclusively.
+pub(crate) fn bind(address: SocketAddr) -> io::Result<TcpListener> {
+    os::bind(address)
+}
+
 /// Listens on `address`. Port 0 takes any free port, which
 /// [`LinkListener::local_address`] then reports.
 pub fn listen(address: SocketAddr) -> io::Result<LinkListener> {
-    let listener = os::bind(address)?;
+    let listener = bind(address)?;
     // A connection that is reset, or taken by another caller, between
     // becoming ready and being accepted must not leave `accept` waiting
     // past its deadline.

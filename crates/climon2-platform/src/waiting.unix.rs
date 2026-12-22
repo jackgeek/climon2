@@ -34,6 +34,11 @@ impl<'a> Watched<'a> {
         Self::descriptor(stream.as_fd())
     }
 
+    /// A TCP listener or stream.
+    pub fn socket(socket: &'a impl AsFd) -> Self {
+        Self::descriptor(socket.as_fd())
+    }
+
     fn descriptor(fd: BorrowedFd<'a>) -> Self {
         Self {
             fd: fd.as_raw_fd(),

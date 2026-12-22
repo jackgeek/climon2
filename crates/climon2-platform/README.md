@@ -286,6 +286,13 @@ link code uses none of them: its callers do, and pass time and randomness in.
   copy as on Unix, and closes the named process's handles; a name matches
   the variable in any case. Tests: `tests/seam_handover.rs` (the contract),
   `tests/handover_unix.rs` and `tests/handover_windows.rs`.
+- `loopback::Loopback` is one of the machine's two loopback addresses, for
+  the web monitor (#1325). `Loopback::listen(port)` binds and listens there,
+  on exactly that port, as `link_socket` binds: exclusively on Windows. A
+  machine without the address gives no listener. `loopback::served()` is false
+  on Windows until #1433, so the web monitor refuses to run there. Tests:
+  `tests/seam_loopback.rs`, `tests/loopback_unix.rs` and
+  `tests/loopback_windows.rs`.
 - `upgrade::Watch` is the watch on the installation's `current` that the
   relay shares with the web monitor (#1324). It reads `current` every half
   second and says when a restart into another version is due: at once,

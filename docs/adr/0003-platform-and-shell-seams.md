@@ -119,6 +119,7 @@ no amendment.
 | `library` | The one validated loader for client libraries |
 | `link_socket` | Monitor link sockets: a TCP listener and dialler that keep connect, accept and read deadlines |
 | `logging` | Log files, and capturing standard error into one |
+| `loopback` | The web monitor's TCP listeners on the machine's two loopback addresses, and whether climon2 serves on this system yet |
 | `native_path` | Paths as they cross the native client interface |
 | `notifier` | The client library's notification handle and each instance's waker |
 | `origin` | Where this process runs: its machine and, on Linux, its PID namespace (ADR 0014) |

@@ -6,7 +6,12 @@ use climon2_platform::{
     runtime::{self, SocketListener, SocketStream},
     waiting::{self, Interest, Watch},
 };
-use std::{io::Write, path::Path, time::Duration};
+use std::{
+    io::Write,
+    net::{TcpListener, TcpStream},
+    path::Path,
+    time::Duration,
+};
 
 /// A wait that ends only because something is ready: no test waits it out.
 const READY: Duration = Duration::from_secs(300);
@@ -76,4 +81,25 @@ fn issue310_idle_slots_wait_out_the_timeout() {
     assert_eq!(waiting::wait(&mut watches, Duration::ZERO).unwrap(), 0);
     assert!(!watches[0].ready() && !watches[1].ready());
     assert!(!watches[1].readable());
+}
+
+/// A TCP listener is ready once a connection waits on it, and a TCP stream
+/// once its peer has sent bytes (#1325).
+#[test]
+fn a_tcp_listener_and_a_tcp_stream_are_watched() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut idle = [Watch::new(&listener, Interest::Read)];
+    assert_eq!(waiting::wait(&mut idle, Duration::ZERO).unwrap(), 0);
+    let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let mut waiting_one = [Watch::new(&listener, Interest::Read)];
+    waiting::wait(&mut waiting_one, READY).unwrap();
+    assert!(waiting_one[0].readable());
+
+    let (accepted, _) = listener.accept().unwrap();
+    let mut quiet = [Watch::new(&accepted, Interest::Read)];
+    assert_eq!(waiting::wait(&mut quiet, Duration::ZERO).unwrap(), 0);
+    client.write_all(b"x").unwrap();
+    let mut sent = [Watch::new(&accepted, Interest::Read)];
+    waiting::wait(&mut sent, READY).unwrap();
+    assert!(sent[0].readable());
 }

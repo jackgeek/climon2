@@ -16,7 +16,6 @@ pub mod key_storage;
 pub mod library;
 pub mod link_socket;
 pub mod logging;
-#[cfg(unix)]
 pub mod loopback;
 pub mod native_path;
 pub mod notifier;

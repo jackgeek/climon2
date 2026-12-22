@@ -50,10 +50,15 @@ pub struct Watched<'a> {
 
 impl<'a> Watched<'a> {
     pub fn stream(stream: &'a SocketStream) -> Self {
-        Self::socket(stream.as_socket())
+        Self::borrowed(stream.as_socket())
     }
 
-    fn socket(socket: BorrowedSocket<'a>) -> Self {
+    /// A TCP listener or stream.
+    pub fn socket(socket: &'a impl AsSocket) -> Self {
+        Self::borrowed(socket.as_socket())
+    }
+
+    fn borrowed(socket: BorrowedSocket<'a>) -> Self {
         Self::target(Target::Socket(socket.as_raw_socket() as SOCKET))
     }
 
@@ -68,7 +73,7 @@ impl<'a> Watched<'a> {
 /// A socket, watched with `WSAPoll`.
 impl<'a> From<BorrowedSocket<'a>> for super::Watched<'a> {
     fn from(socket: BorrowedSocket<'a>) -> Self {
-        Self(Watched::socket(socket))
+        Self(Watched::borrowed(socket))
     }
 }
 
