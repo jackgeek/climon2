@@ -601,9 +601,11 @@ A Windows user must accept these limits:
 - A user who chooses the runtime directory must put it where no other user
   can replace it, because nothing on Windows stands behind the directory.
 
-Some of the Windows facts these decisions rest on are
-[not measured yet](../research/windows-web-probes.md). A measurement that
-contradicts a decision reopens it.
+The Windows facts these decisions rest on
+[have been measured](../research/windows-web-probes.md), on Windows 11 for
+ARM64 and on Windows Server 2025. A phone reading the QR code, a sign-out
+and a shutdown have not. A measurement that contradicts a decision reopens
+it.
 
 ## Decisions still open
 

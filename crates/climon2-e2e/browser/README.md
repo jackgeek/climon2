@@ -11,5 +11,4 @@ how to write one.
 | `tests/` | The tests. |
 | `harness.ts` | What each test gets: a web monitor of its own, and both clocks, stopped. |
 | `web-monitor.ts` | Starts and stops `c2 web`, moves its clock and reads its log. |
-| `give-up.ts` | The one place that touches real time: it ends a hung test. |
-| `playwright.config.ts` | The three browsers, and which tests run in each. |
+| `playwright.config.ts` | The three browsers, which tests run in each, and the limits that end a hung test: the one place that names real time. |

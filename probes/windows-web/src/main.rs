@@ -30,6 +30,8 @@ fn main() {
         "bind" => net::bind(&a),
         "bind-pair" => net::bind_pair(&a),
         "connect" => net::connect(&a),
+        #[cfg(windows)]
+        "take-pair" => net::take_pair(&a),
         "qr" => qr::draw(&a),
         "qr-decode" => qr::decode(&a),
         #[cfg(windows)]

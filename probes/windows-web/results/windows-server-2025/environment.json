@@ -1,0 +1,32 @@
+{
+  "Product": "Windows Server 2025 Datacenter (EditionID ServerDatacenter)",
+  "DisplayVersion": "24H2",
+  "Build": "26100.34034",
+  "Machine": "Microsoft Corporation Virtual Machine, 4 logical processors, 16 GB",
+  "Uac": "EnableLUA=1",
+  "Elevated": true,
+  "Defender": "4.18.26100.4, engine 1.1.26110.6, signatures 1.465.81.0, real-time False",
+  "FirewallProfiles": [
+    "Domain: enabled=True notifyOnListen=False",
+    "Private: enabled=True notifyOnListen=False",
+    "Public: enabled=True notifyOnListen=False"
+  ],
+  "NetworkCategory": [
+    "Ethernet 3: Public"
+  ],
+  "LoopbackAddresses": [
+    "::1",
+    "127.0.0.1"
+  ],
+  "LocalhostResolves": [
+    "::1",
+    "127.0.0.1"
+  ],
+  "WindowsTerminal": "1.23.20211.0",
+  "VSCode": "1.151.1 5333c1dd678257d8b3d71cbd683e0923ad2d3d0d x64",
+  "PowerShell": "7.6.11",
+  "Rust": "rustc 1.96.0 (ac68faa20 2026-05-25)",
+  "ConsoleFont": "face=__DefaultTTFont__ size=0x100000",
+  "Session": "session 2, interactive=True, architecture=AMD64",
+  "Date": "2026-12-22"
+}

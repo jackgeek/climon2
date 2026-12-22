@@ -46,6 +46,15 @@ fn a_screen_output_writes_all_it_is_given() {
     );
 }
 
+/// An output that always has room is never answered as stopped.
+#[test]
+fn an_output_with_room_takes_output() {
+    let mut output = tempfile::tempfile().unwrap();
+    assert!(terminal::takes_output(&output));
+    output.write_all(b"a line\n").unwrap();
+    assert!(terminal::takes_output(&output));
+}
+
 /// A bridge flushes what it has written, which on every platform is
 /// nothing to do: output goes to stdout as it is written.
 #[test]

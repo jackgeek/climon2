@@ -1,7 +1,9 @@
 //! Probe 1: the web monitor's two loopback listeners, 127.0.0.1 and ::1 on
 //! one port, and what another socket can then bind. `bind-pair` stands for
 //! the web monitor, `bind` for any other program, and `connect` shows which
-//! of them a dial reaches.
+//! of them a dial reaches. `take-pair` stands for the web monitor of a new
+//! release: it copies the two listeners out of a running `bind-pair` with
+//! `DuplicateHandle`, as the upgrade hand-over does (ADR 0013, ADR 0025).
 
 use crate::util::{emit, Args};
 use serde_json::{json, Value};
@@ -124,8 +126,126 @@ pub fn bind_pair(a: &Args) {
         listeners.extend(socket.map(TcpListener::from));
     }
     let started = listeners.len() == 2;
+    emit(json!({
+        "probe": "bind-pair", "tag": tag, "port": port(a), "excl": o.excl, "started": started,
+        "handles": handles(&listeners),
+    }));
+    if started {
+        serve(listeners, &tag, a.n("hold", 0));
+    }
+}
+
+/// The listeners' handle values, which `take-pair` is given.
+#[cfg(windows)]
+fn handles(listeners: &[TcpListener]) -> Vec<u64> {
+    use std::os::windows::io::AsRawSocket;
+    listeners.iter().map(AsRawSocket::as_raw_socket).collect()
+}
+
+#[cfg(not(windows))]
+fn handles(_: &[TcpListener]) -> Vec<u64> {
+    Vec::new()
+}
+
+/// One socket option of `socket` as a number, or the Winsock error.
+#[cfg(windows)]
+fn option(socket: u64, name: i32) -> Value {
+    use windows_sys::Win32::Networking::WinSock::{getsockopt, WSAGetLastError, SOL_SOCKET};
+    let mut value: i32 = 0;
+    let mut size: i32 = 4;
+    let rc = unsafe {
+        getsockopt(
+            socket as usize,
+            SOL_SOCKET,
+            name,
+            &mut value as *mut i32 as *mut u8,
+            &mut size,
+        )
+    };
+    if rc == 0 {
+        json!(value)
+    } else {
+        json!({"err": unsafe { WSAGetLastError() }})
+    }
+}
+
+/// The web monitor of a new release: copies each of `--handles` out of the
+/// process `--from`, closes them there unless `--keep-source`, and serves on
+/// the copies for `--hold` ms. Each copy is made as the hand-over makes it:
+/// the old process is opened for copying handles and nothing else, the copy
+/// has the same access, and no program inherits it.
+#[cfg(windows)]
+pub fn take_pair(a: &Args) {
+    use std::os::windows::io::FromRawSocket;
+    use windows_sys::Win32::Foundation::{
+        CloseHandle, DuplicateHandle, DUPLICATE_CLOSE_SOURCE, DUPLICATE_SAME_ACCESS, HANDLE,
+    };
+    use windows_sys::Win32::Networking::WinSock::{SO_ACCEPTCONN, SO_EXCLUSIVEADDRUSE};
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentProcess, OpenProcess, PROCESS_DUP_HANDLE,
+    };
+    let tag = a.s("tag", "new");
+    let from = a.n("from", 0) as u32;
+    let last_error = || std::io::Error::last_os_error().raw_os_error();
+    // Winsock must be started before a copied handle is used as a socket.
+    drop(std::net::UdpSocket::bind("127.0.0.1:0"));
+    let old = unsafe { OpenProcess(PROCESS_DUP_HANDLE, 0, from) };
+    if old.is_null() {
+        emit(
+            json!({"probe": "take-pair", "tag": tag, "from": from, "open_err": last_error(), "started": false}),
+        );
+        return;
+    }
+    let mut listeners = Vec::new();
+    for value in a.s("handles", "").split(',').filter(|v| !v.is_empty()) {
+        let source = value.parse::<usize>().expect("--handles") as HANDLE;
+        let mut copy: HANDLE = std::ptr::null_mut();
+        let copied = unsafe {
+            DuplicateHandle(
+                old,
+                source,
+                GetCurrentProcess(),
+                &mut copy,
+                0,
+                0,
+                DUPLICATE_SAME_ACCESS,
+            )
+        };
+        if copied == 0 {
+            emit(json!({"probe": "take", "tag": tag, "source": value, "copy_err": last_error()}));
+            continue;
+        }
+        let close_err = (!a.flag("keep-source")).then(|| {
+            let closed = unsafe {
+                DuplicateHandle(
+                    old,
+                    source,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    0,
+                    0,
+                    DUPLICATE_CLOSE_SOURCE,
+                )
+            };
+            (closed == 0).then(last_error)
+        });
+        let listener = unsafe { TcpListener::from_raw_socket(copy as u64) };
+        emit(json!({
+            "probe": "take", "tag": tag, "source": value, "copy_err": null,
+            "source_closed": close_err.is_some(), "close_err": close_err.flatten(),
+            "local": match listener.local_addr() {
+                Ok(local) => json!(local.to_string()),
+                Err(e) => json!({"err": e.raw_os_error()}),
+            },
+            "listening": option(copy as u64, SO_ACCEPTCONN),
+            "exclusive": option(copy as u64, SO_EXCLUSIVEADDRUSE),
+        }));
+        listeners.push(listener);
+    }
+    unsafe { CloseHandle(old) };
+    let started = listeners.len() == 2;
     emit(
-        json!({"probe": "bind-pair", "tag": tag, "port": port(a), "excl": o.excl, "started": started}),
+        json!({"probe": "take-pair", "tag": tag, "from": from, "open_err": null, "started": started}),
     );
     if started {
         serve(listeners, &tag, a.n("hold", 0));
@@ -140,9 +260,15 @@ fn serve(listeners: Vec<TcpListener>, tag: &str, hold_ms: u64) {
         l.set_nonblocking(true).unwrap();
     }
     let end = Instant::now() + Duration::from_millis(hold_ms);
+    // A listener whose handle was closed from outside, as a hand-over closes
+    // it, is reported once and not asked again.
+    let mut gone = vec![false; listeners.len()];
     while Instant::now() < end {
         let mut idle = true;
-        for l in &listeners {
+        for (i, l) in listeners.iter().enumerate() {
+            if gone[i] {
+                continue;
+            }
             match l.accept() {
                 Ok((mut c, peer)) => {
                     idle = false;
@@ -157,6 +283,7 @@ fn serve(listeners: Vec<TcpListener>, tag: &str, hold_ms: u64) {
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
                 Err(e) => {
+                    gone[i] = true;
                     emit(json!({"probe": "accept_err", "tag": tag, "err": e.raw_os_error()}));
                 }
             }
@@ -164,6 +291,10 @@ fn serve(listeners: Vec<TcpListener>, tag: &str, hold_ms: u64) {
         if idle {
             std::thread::sleep(Duration::from_millis(20));
         }
+    }
+    if gone.contains(&true) {
+        // Its handle values may by now name something else: close nothing.
+        std::mem::forget(listeners);
     }
 }
 
