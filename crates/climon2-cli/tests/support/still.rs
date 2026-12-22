@@ -43,10 +43,15 @@ impl StillLinks {
         hook("CLIMON2_MONITOR_LINK_CLOCK", self.monitor.as_ref())
     }
 
+    /// What names its clock to a relay.
+    pub fn relay_hook(&self) -> Vec<(&str, &str)> {
+        hook("CLIMON2_RELAY_CLOCK", self.relay.as_ref())
+    }
+
     /// [`RelayHome::start`], its relay's clock standing still with the
     /// monitors' each time it starts.
     pub fn relay(&self, model: HostModel) -> Option<RelayHome> {
-        RelayHome::start_hooked(model, &hook("CLIMON2_RELAY_CLOCK", self.relay.as_ref()))
+        RelayHome::start_hooked(model, &self.relay_hook())
     }
 
     /// Lets a hub monitor of `hub` that waits to dial `waiting` relays

@@ -934,6 +934,22 @@ fn sec_05_the_relay_holds_eight_unauthenticated_connections_and_no_more() {
     assert_stopped(&mut terminal, 0);
 }
 
+/// The file of a clock that stands still, for the relay a stand-in hub
+/// monitor dials: the stand-in's stands still too ([`Dialled`], #1883).
+fn still_clock(home: &Isolation) -> std::path::PathBuf {
+    let clock = StillClock::stopped(home.home().join("relay-clock"));
+    clock.file().to_owned()
+}
+
+/// The relay for a stand-in hub monitor ([`still_clock`]), on any loopback
+/// port, in a terminal of 24 rows by 100.
+fn start_still(home: &Isolation) -> Terminal {
+    let mut relay = home.command(RELAY);
+    relay.args(["--listen", "127.0.0.1:0"]);
+    relay.env("CLIMON2_RELAY_CLOCK", still_clock(home));
+    home.terminal(relay, 24, 100)
+}
+
 /// A hub monitor stand-in's byte stream: one loopback connection.
 struct Dialled(TcpStream);
 
@@ -992,7 +1008,7 @@ fn dial_incompatible(address: SocketAddr, purpose: climon2_link::Purpose) -> Soc
 #[test]
 fn rev_02_a_hub_monitor_sharing_no_link_revision_shows_incompatible() {
     let home = Isolation::new();
-    let mut terminal = start_sized(&home, &["--listen", "127.0.0.1:0"], 24, 100);
+    let mut terminal = start_still(&home);
     let address = listening(&mut terminal);
     let pin = mint(&mut terminal, address);
 
@@ -1173,7 +1189,7 @@ fn rly_04_an_unlinked_relay_shows_its_dashboard_and_boxes() {
 #[test]
 fn pair_03_each_failed_attempt_is_reported_and_the_third_uses_it_up() {
     let home = Isolation::new();
-    let mut terminal = start_sized(&home, &["--listen", "127.0.0.1:0"], 24, 100);
+    let mut terminal = start_still(&home);
     let address = listening(&mut terminal);
     let pin = mint(&mut terminal, address);
     drop(TcpStream::connect(address).unwrap());
@@ -1218,6 +1234,7 @@ fn sto_07_a_paired_hub_monitor_is_listed_then_forgotten_once_sure() {
     let home = Isolation::new();
     let mut relay = home.command(RELAY);
     relay.args(["--listen", "127.0.0.1:0"]);
+    relay.env("CLIMON2_RELAY_CLOCK", still_clock(&home));
     relay.env("CLIMON2_RELAY_WALL", WALL);
     let mut terminal = home.terminal(relay, 24, 100);
     let address = listening(&mut terminal);

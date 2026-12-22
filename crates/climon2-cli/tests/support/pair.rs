@@ -8,6 +8,7 @@
 //! The Unix suites' harness is `climon2-e2e`'s `support/pair.rs`; the two
 //! share the link peers (`climon2-link-peers`), not this file.
 use super::{Home, Package, enter, hub::Hub, relay_note, wait};
+use climon2_link_peers::stand_in::LinkClock;
 use climon2_test_term::{
     HostModel, HostSettings, JobShape, Options, Terminal, controlled_pwsh, give_up,
 };
@@ -191,6 +192,13 @@ impl RelayHome {
     /// The address the relay listens on, as its screen shows it.
     pub fn listen(&self) -> SocketAddr {
         self.listen
+    }
+
+    /// The clock of a stand-in hub monitor that links with this relay: the
+    /// relay's own ([`LinkClock::of_relay`]), so the relay runs on one that
+    /// stands still.
+    pub fn link_clock(&self) -> LinkClock {
+        LinkClock::of_relay(&self.env)
     }
 
     /// Starts the relay again on the address it listened on, once it has
