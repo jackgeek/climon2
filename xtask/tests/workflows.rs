@@ -13,6 +13,8 @@ mod archives;
 mod gate_order;
 #[path = "workflows/macos.rs"]
 mod macos;
+#[path = "workflows/packages.rs"]
+mod packages;
 #[path = "workflows/release_timing.rs"]
 mod release_timing;
 #[path = "workflows/unix.rs"]
