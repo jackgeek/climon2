@@ -253,9 +253,9 @@ once turned each system's tests on and off, are retired.
 GitHub's `macos-15` machines, which are Apple silicon, are sometimes all
 busy: on 2026-12-22 a pull request waited over an hour for its macOS release
 build ([#1914](https://github.com/jackgeek/climon2/issues/1914)). GitHub ends
-a job it has no machine for after about 15 minutes, with "The job was not
-acquired by Runner of type hosted", and a job cannot change machine while it
-waits.
+a job it has no machine for, after 15 to 25 minutes that day, with "The job
+was not acquired by Runner of type hosted", and a job cannot change machine
+while it waits.
 
 So each **attempt** of a run asks for the next hosted machine. A run's first
 attempt is the run itself, and each rerun of its failed jobs is one more. The
