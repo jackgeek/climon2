@@ -928,3 +928,34 @@ fn a_history_full_at_its_limit_reports_truncation_once_output_could_push_a_row_o
     model.feed_shared(b"x").unwrap();
     assert!(!complete(&model));
 }
+
+/// Each row's plain text and whether it wraps (#1318): the text printed on
+/// a row that goes on past its last column wraps onto the next row; a line
+/// ended by CR LF does not wrap, nor does one whose last column is filled
+/// with nothing printed after it. Text is each character with its
+/// combining marks, a wide character once, blanks before printed text kept
+/// and trailing blanks trimmed, in history as on the screen.
+#[test]
+fn a_rows_plain_text_and_whether_it_wraps() {
+    let model = fed(4, 3, "abcdef\r\n e\u{301}\u{4e2d}\r\nx  \r\nyzwvu");
+    let view = model.view();
+    let Screen::Normal { rows, history } = view.screen() else {
+        panic!("the normal screen is active");
+    };
+    let plain = |rows: Rows<'_>| -> Vec<(String, bool)> {
+        rows.iter().map(|row| (row.text(), row.wraps())).collect()
+    };
+    let line = |text: &str, wraps| (text.to_owned(), wraps);
+    assert_eq!(
+        plain(history.rows),
+        [
+            line("abcd", true),
+            line("ef", false),
+            line(" e\u{301}\u{4e2d}", false)
+        ]
+    );
+    assert_eq!(
+        plain(rows),
+        [line("x", false), line("yzwv", true), line("u", false)]
+    );
+}

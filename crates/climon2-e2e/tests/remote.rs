@@ -21,7 +21,10 @@ use std::fs;
 use support::{
     Package, UNTIMED, kill_session,
     library::archive,
-    pair::{RelayHome, hub_monitor, kept, leave, lists, pair, pair_piped, rename, says},
+    pair::{
+        RelayHome, StillLinks, hub_monitor, hub_monitor_in, kept, leave, lists, pair, pair_piped,
+        rename, says,
+    },
     stand_in::StandInRelay,
 };
 
@@ -194,7 +197,8 @@ fn adv_05_one_session_id_locally_and_on_two_relays_is_three_rows() {
         assert_eq!(output.status.code(), Some(0), "{output:?}");
     }
     rename(&hub, &["alpha", "beta"]);
-    let mut monitor = hub_monitor(&hub);
+    let still = StillLinks::new(&hub);
+    let mut monitor = hub_monitor_in(&hub, serde_json::json!({}), &still.monitor());
     lists(
         &mut monitor,
         &[

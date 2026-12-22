@@ -8,8 +8,18 @@ pub(super) use super::unix::{
 use climon2_core::metadata::{BootId, LinuxProcessIdentity, SessionMetadata};
 use std::{fs, io, num::NonZeroU32};
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Life {
+    Runs,
+    /// It ended and only awaits its reaping.
+    Zombie,
+    /// The kernel let the thread go while it was being read, so the rest of
+    /// what it says is empty.
+    Released,
+}
+
 struct Identity {
-    zombie: bool,
+    life: Life,
     group: u32,
     terminal: u32,
     ticks: u64,
@@ -17,6 +27,24 @@ struct Identity {
 
 fn identity(value: u32) -> io::Result<Option<Identity>> {
     let path = format!("/proc/{}/stat", pid(value)?);
+    unreleased(|| read_identity(&path))
+}
+
+/// What `read` finds, read again when the thread it read was let go
+/// meanwhile. An exec by another thread than the main one does that to a
+/// process that lives on: the thread takes over the PID and the old main
+/// thread is released (#1876). The second read finds the PID's new thread,
+/// or that the process is gone.
+fn unreleased(
+    mut read: impl FnMut() -> io::Result<Option<Identity>>,
+) -> io::Result<Option<Identity>> {
+    match read()? {
+        Some(info) if info.life == Life::Released => read(),
+        found => Ok(found),
+    }
+}
+
+fn read_identity(path: &str) -> io::Result<Option<Identity>> {
     match fs::read(path) {
         Ok(stat) => parse(&String::from_utf8_lossy(&stat)).map(Some),
         Err(error) if matches!(error.raw_os_error(), Some(libc::ENOENT | libc::ESRCH)) => {
@@ -35,7 +63,7 @@ pub(super) fn linux_identity(value: u32) -> io::Result<Option<LinuxProcessIdenti
     let Some(info) = identity(value)? else {
         return Ok(None);
     };
-    if info.zombie {
+    if info.life != Life::Runs {
         return Ok(None);
     }
     Ok(Some(LinuxProcessIdentity {
@@ -87,11 +115,27 @@ fn parse(stat: &str) -> io::Result<Identity> {
 
 fn parse_fields(fields: &[&str]) -> io::Result<Identity> {
     Ok(Identity {
-        zombie: field(fields, 0)? == "Z",
+        life: life(fields)?,
         group: number(fields, 2)?,
         terminal: terminal(number(fields, 4)?),
         ticks: ticks(fields)?,
     })
+}
+
+fn life(fields: &[&str]) -> io::Result<Life> {
+    Ok(life_by(field(fields, 0)?, number(fields, 17)?))
+}
+
+/// A process's life, by its main thread's state and its number of threads. The
+/// state is the main thread's alone: it is a zombie as soon as that thread
+/// ended, while other threads run the process on, and for a moment whenever
+/// another thread execs (#1876). A process that ended has no other thread.
+fn life_by(state: &str, threads: u32) -> Life {
+    match (state, threads) {
+        (_, 0) => Life::Released,
+        ("Z", 1) => Life::Zombie,
+        _ => Life::Runs,
+    }
 }
 
 fn ticks(fields: &[&str]) -> io::Result<u64> {
@@ -121,7 +165,7 @@ pub(super) fn start_time(value: u32) -> io::Result<Option<u64>> {
     let Some(info) = identity(value)? else {
         return Ok(None);
     };
-    if info.zombie {
+    if info.life != Life::Runs {
         return Ok(None);
     }
     started_micros(info.ticks).map(Some)
@@ -199,7 +243,7 @@ fn outside(value: u32, session: i32) -> bool {
 }
 
 fn matches(info: Identity, kind: ProcessList, which: u32) -> bool {
-    if info.zombie {
+    if info.life != Life::Runs {
         return false;
     }
     match kind {
@@ -210,7 +254,7 @@ fn matches(info: Identity, kind: ProcessList, which: u32) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{ProcessList, listed_pids, outside, parse_boot_id};
+    use super::{Life, ProcessList, listed_pids, outside, parse, parse_boot_id, unreleased};
 
     fn own() -> (u32, i32, u32) {
         let pid = std::process::id();
@@ -239,6 +283,41 @@ mod tests {
         ] {
             assert!(parse_boot_id(text).is_err(), "{text:?}");
         }
+    }
+
+    /// A stat line of a process with `state` and `threads`, in group 7.
+    fn stat(state: &str, threads: u32) -> String {
+        format!("7 (a ) b) {state} 1 7 7 34816 7 0 0 0 0 0 0 0 0 0 20 0 {threads} 0 99 0")
+    }
+
+    /// #1876: the state is the main thread's, so a zombie one with other
+    /// threads beside it is no ended process.
+    #[test]
+    fn a_process_has_ended_once_its_main_thread_is_a_zombie_with_no_other_beside_it() {
+        let life = |state, threads| parse(&stat(state, threads)).unwrap().life;
+        assert_eq!(life("Z", 1), Life::Zombie);
+        assert_eq!(life("Z", 2), Life::Runs);
+        assert_eq!(life("S", 1), Life::Runs);
+        assert_eq!(life("Z", 0), Life::Released);
+    }
+
+    /// #1876: a thread let go while it was read has no thread count, group or
+    /// terminal; the PID is read once more, and that read stands.
+    #[test]
+    fn a_thread_let_go_while_it_was_read_is_read_again() {
+        let groups = |lines: &[Option<String>]| {
+            let mut lines = lines.iter();
+            let found = unreleased(|| {
+                let line = lines.next().unwrap().as_ref();
+                line.map(|line| parse(line)).transpose()
+            });
+            (found.unwrap().map(|info| info.group), lines.len())
+        };
+        let (live, released) = (Some(stat("R", 1)), Some(stat("Z", 0)));
+        assert_eq!(groups(&[live.clone(), None]), (Some(7), 1));
+        assert_eq!(groups(&[released.clone(), live]), (Some(7), 0));
+        assert_eq!(groups(&[released, None]), (None, 0));
+        assert_eq!(groups(&[None, None]), (None, 1));
     }
 
     #[test]

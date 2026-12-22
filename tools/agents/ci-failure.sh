@@ -4,12 +4,12 @@
 # commit, so another pull request with the same head (into another base) can
 # leave a failing check that isn't this one's. For each failed job it prints
 # the failing tests and each panic with the lines after it. Infrastructure
-# failures (a runner lost or never acquired, a package mirror refusing apt)
-# are rerun, at most 3 times per head. A cancelled job is left alone: someone
-# cancelled it on purpose, so it is reported, never rerun (owner decision,
-# 2026-12-12). Failing tests go in a ledger, $COORD_DIR/ci-failures.tsv
-# (date, pr, job, test, first panic line, job id), which says where each
-# failed before.
+# failures (a runner lost or never acquired, a package mirror refusing apt or
+# too slow for its step's time limit) are rerun, at most 3 times per head. A
+# cancelled job is left alone: someone cancelled it on purpose, so it is
+# reported, never rerun (owner decision, 2026-12-12). Failing tests go in a
+# ledger, $COORD_DIR/ci-failures.tsv (date, pr, job, test, first panic line,
+# job id), which says where each failed before.
 # Usage: ci-failure.sh [--dry-run] <pr>     (--dry-run reruns and records nothing)
 # Exit: 0 green, 1 a real failure or a cancelled job, 2 only infra failures and rerun,
 #       3 still running or a workflow its files start has no run yet, 4 only infra failures but this head's reruns are used up.
@@ -54,9 +54,10 @@ while IFS=$'\t' read -r run event status name runcreated; do
   latest[$name]="$run $status"
 done < <(gh api "$api/runs?head_sha=$sha&per_page=100" -q '.workflow_runs[]|[.id,.event,.status,.name,.created_at]|@tsv')
 
-# The workflows this pull request's files start (check.yml's pull_request path
-# filter; docs.yml has none). GitHub can list some of a head's runs before it
-# lists them all, so a run that is not listed yet must not read as green.
+# The workflows this pull request's files start (check.yml's and
+# dependencies.yml's pull_request path filters; docs.yml has none). GitHub can
+# list some of a head's runs before it lists them all, so a run that is not
+# listed yet must not read as green.
 files=$(gh api --paginate "repos/{owner}/{repo}/pulls/$pr/files?per_page=100" -q '.[]|.filename, (.previous_filename // empty)')
 [ -n "$files" ] || { echo "#$pr: cannot read the changed files"; exit 3; }
 missing=""
@@ -64,9 +65,15 @@ checks=$(python3 "$here/../quality_paths.py" --checks <<< "$files") || exit 3
 if [ "$checks" = true ]; then
   [ -n "${latest[Checks]:-}" ] || missing+=" Checks"
 fi
+deps=$(python3 "$here/../quality_paths.py" --dependencies <<< "$files") || exit 3
+if [ "$deps" = true ]; then
+  [ -n "${latest[Dependencies]:-}" ] || missing+=" Dependencies"
+fi
 [ -n "${latest[Docs]:-}" ] || missing+=" Docs"
 if [ -n "$missing" ]; then echo "#$pr: CI not started, no run of$missing for this head"; exit 3; fi
 
+# Every apt step in the workflows has this name (xtask/tests/workflows/packages.rs).
+slow_mirror="^The action 'Install Linux packages' has timed out after"
 pending=0 real=0 held=0 infra_runs=""
 digest=""
 add() { digest+="$*"$'\n'; }
@@ -83,15 +90,16 @@ for name in "${!latest[@]}"; do
       && [ "$(gh api "$api/jobs/$job" -q '[.steps[]?|select(.conclusion=="failure")]|length')" != 0 ]; then
       notes=$(grep -vi capacity <<< "$notes")
     fi
-    why=$(grep -m1 -iE 'not acquired by Runner|capacity|lost communication|shutdown signal|runner .* (lost|offline)' <<< "$notes")
+    why=$(grep -m1 -iE -e 'not acquired by Runner|capacity|lost communication|shutdown signal|runner .* (lost|offline)' -e "$slow_mirror" <<< "$notes")
     log=""
     if [ -z "$why" ] && [ "$concl" = failure ]; then
       # The job's own log: `gh run view --log` has none until the whole run ends.
       log=$(gh api --allow-escape-sequences "repos/{owner}/{repo}/actions/jobs/$job/logs" \
         | sed -E $'s/^\xEF\xBB\xBF//; s/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z ?//; s/\x1b\\[[0-9;]*[A-Za-z]//g')
-      # A package mirror refusing apt (e.g. packages.microsoft.com 403) before any test ran.
+      # A package mirror refusing apt (e.g. packages.microsoft.com 403), or not
+      # answering within apt's own timeouts, before any test ran.
       grep -qE '\.\.\. FAILED$' <<< "$log" \
-        || why=$(grep -m1 -E '^E: Failed to fetch https?://[^ ]+ +(403|404|5[0-9][0-9])' <<< "$log" | cut -c1-160)
+        || why=$(grep -m1 -E '^E: Failed to fetch https?://' <<< "$log" | cut -c1-160)
     fi
     if [ -z "$why" ] && [ "$concl" = cancelled ]; then
       held=$((held+1))

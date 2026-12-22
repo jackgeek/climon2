@@ -5,7 +5,7 @@
 //! grants only if nobody controlled the session since. Nothing here
 //! applies to a connection that did not select `yield-v1`: it keeps its
 //! control in the background, as before.
-use super::{Declined, Request};
+use super::{Acquiring, Declined, Request, Terminal};
 
 /// What showing the session again does.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -156,9 +156,50 @@ impl Yielding {
     }
 }
 
+impl Terminal {
+    /// The session is shown again (ADR 0019): the request that brings its
+    /// control back, awaited as an Acquire is. A session the monitor
+    /// yielded is retaken by the period it held, which the session daemon
+    /// declines if anyone controlled it since; one it has nothing to retake
+    /// of asks for nothing, and stays uncontrolled until its user takes
+    /// control. One it never yielded is acquired.
+    pub(crate) fn back(&mut self) -> Option<Request> {
+        match self.yielding.back() {
+            Return::Fresh => Some(self.acquire()),
+            Return::Period(period) => {
+                self.acquire();
+                Some(Request::Retake(period))
+            }
+            Return::Nothing => None,
+        }
+    }
+
+    /// The session is not shown (ADR 0019): the Yield its connection owes,
+    /// once, while it selected `yield-v1` and is an attachment. Control
+    /// held is over from this moment, before the Yield is answered, since
+    /// no revocation follows a Yield: nothing more is asked under it and
+    /// no view of it is kept. It is retaken later only if it was held
+    /// while the session was `shown` until now. Nothing is known from here
+    /// on of who controls the session, so its placeholder no longer says
+    /// it is viewed elsewhere (#400).
+    pub(crate) fn leave(&mut self, shown: bool) -> Option<Request> {
+        let period = self.held.map(|held| held.authority.period);
+        let over = self.finished.is_some();
+        self.yielding.leave(shown, period, over).then(|| {
+            self.held = None;
+            self.acquiring = Acquiring::No;
+            self.taken = false;
+            if let Some(model) = self.model.as_mut() {
+                model.discard();
+            }
+            Request::Yield
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::super::{Authority, Control, Presentation, Terminal};
+    use super::super::{Authority, Control, Presentation};
     use super::*;
     use climon2_vt::{Geometry, Limits, Parser};
 
@@ -506,5 +547,22 @@ mod tests {
         assert!(terminal.footprint() < staged, "the staged model is gone");
         assert_eq!(says(&mut terminal, Presentation::Complete), None);
         assert!(terminal.retained().is_none());
+    }
+
+    /// A consumer's copy of the model (#1317) is left as it is by the
+    /// yield, as by a revocation: the model it copies does not change. It
+    /// hears nothing more, though output still comes before the Yield is
+    /// answered, and the session shows no content to copy again.
+    #[test]
+    fn a_yield_leaves_a_consumers_copy_unchanged_and_offers_it_nothing_more() {
+        let mut terminal = yielding();
+        terminal.acquire();
+        control(&mut terminal, 4);
+        terminal.restoration(usize::MAX).unwrap();
+        assert_eq!(terminal.take_live(), None);
+        assert_eq!(terminal.leave(true), Some(Request::Yield));
+        says(&mut terminal, Presentation::Display(b"late".to_vec()));
+        assert_eq!(terminal.take_live(), None);
+        assert!(terminal.view().is_none());
     }
 }

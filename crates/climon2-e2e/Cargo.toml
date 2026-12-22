@@ -21,12 +21,17 @@ climon2-install = { path = "../climon2-install" }
 climon2-link = { path = "../climon2-link" }
 # The on-path proxy and the link peer stand-in (#550).
 climon2-link-peers = { path = "../climon2-link-peers" }
+# The monitor library, driven in the test's own process against a real
+# session daemon, and the virtual terminal its consumer's copies are made
+# of (#1317).
+climon2-monitor = { path = "../climon2-monitor" }
 # Only so that the forker waits out libnotify before it forks, as product
 # forks do (#1802).
 climon2-platform = { path = "../climon2-platform" }
 # Only so that Cargo builds the second-release fixture's library (#97).
 climon2-second-release = { path = "../climon2-second-release" }
 climon2-test-term = { path = "../climon2-test-term" }
+climon2-vt = { path = "../climon2-vt" }
 # Only to read the times the relay stamps on its log (#1158).
 time = { workspace = true, features = ["parsing"] }
 libc = "0.2.191"

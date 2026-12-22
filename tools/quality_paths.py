@@ -27,6 +27,15 @@ def needs_checks(paths):
     )
 
 
+# What dependencies.yml's paths filter lists: a change to any of them runs
+# cargo-deny, and merge-ready then waits for it.
+DEPENDENCY_FILES = ("Cargo.lock", "deny.toml", ".github/workflows/dependencies.yml")
+
+
+def needs_dependency_check(paths):
+    return any(path in DEPENDENCY_FILES or path.rsplit("/", 1)[-1] == "Cargo.toml" for path in paths)
+
+
 def required_gates(own_runners, selected):
     """Match the platform and runner conditions of quality.yml."""
     return [name for key, name in GATES if key in selected and key in own_runners.lower()]
@@ -58,6 +67,9 @@ def gates_for(paths):
 if __name__ == "__main__":
     if sys.argv[1:] == ["--checks"]:
         print("true" if needs_checks(sys.stdin.read().splitlines()) else "false")
+        sys.exit(0)
+    if sys.argv[1:] == ["--dependencies"]:
+        print("true" if needs_dependency_check(sys.stdin.read().splitlines()) else "false")
         sys.exit(0)
     # A move to an ignored directory must still count at its old path.
     diff = subprocess.check_output(

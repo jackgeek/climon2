@@ -20,11 +20,13 @@ mod fixtures;
 #[path = "../../crates/climon2-test-term/src/give_up.rs"]
 mod give_up;
 mod help;
+mod kept_builds;
 #[cfg(unix)]
 mod library;
 mod measure;
 mod mutant_runs;
 mod mutation_plan;
+mod mutation_record;
 mod mutation_slice;
 // Only the Windows dist reads PE files; the reader's tests run everywhere.
 #[cfg_attr(unix, allow(dead_code))]
