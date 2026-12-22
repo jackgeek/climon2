@@ -1,0 +1,7 @@
+# The page's packages (ADR 0021). A version is written exactly, and no
+# package's script runs. The build of climon2-web passes the same rules on
+# its command line, and installs only what the lockfile holds: it fails
+# when the lockfile and package.json disagree.
+[install]
+exact = true
+ignoreScripts = true

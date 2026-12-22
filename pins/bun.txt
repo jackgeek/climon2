@@ -1,0 +1,15 @@
+# Bun, which builds the web monitor's page (ADR 0021): the official oven-sh/bun
+# release archives, bun-<platform>.zip, each holding the one program
+# bun-<platform>/bun. The build of climon2-web (crates/climon2-web/build.rs)
+# runs no Bun but this one: it downloads the archive for the building machine,
+# checks it against its hash below, and checks the program against its hash
+# before every use. A Bun named by CLIMON2_BUN is held to the same hash.
+# Each platform line is the archive's SHA-256 and then the program's, in
+# lowercase hex. The archive hashes are those of the release's SHASUMS256.txt,
+# signed with Bun's release key F3DCC08A8572C0749B3E18888EAB4D40A7B22B59.
+# An upgrade is a deliberate change with its own review.
+version 1.4.5
+linux-x64 94559b3b528995a49452f9f2404cec74f2efd7d06e0a000a8cd214b02c3666eb f05d28a3862f4b84395c7fa32480b835dd47482e80b7e7a49a115227f0c06083
+linux-aarch64 18656a3bf0ea5641f5796ae4213b75255579a70a0fded2f337933785568cdf84 04778f1f42399a69d086853e9c7af4acf574b2f21a43d0dc673853d8b84a2923
+darwin-x64 a4972e778cce4b6a194d7d289f326aa61576d71d80b7a53e9da2f3739566e5fd 88f97645b270aef20f9f9442f1658461cab3e7128e658af4615144e3396f084a
+darwin-aarch64 b5d6bc2e13caf14e57c89661e89efd073ff16165b41bfe43882616410609cd10 e2984124f1514e1e6bbda20adedbf07a02c443c6a5828853a15c7c7abf78e19f

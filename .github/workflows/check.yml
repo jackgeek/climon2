@@ -367,10 +367,11 @@ jobs:
         if: ${{ !cancelled() }}
         run: cargo test --locked -p climon2-relay --no-fail-fast
       # Until #1433 builds the web monitor on Windows, its executable only
-      # says that it is not available there.
+      # says that it is not available there, and holds no page, which its unit
+      # tests ask for.
       - name: Test the web monitor's Windows refusal
         if: ${{ !cancelled() }}
-        run: cargo test --locked -p climon2-web --no-fail-fast
+        run: cargo test --locked -p climon2-web --test windows --no-fail-fast
       # Native revision 1 under the Microsoft x64 convention.
       - name: Check native interface declarations and examples with MSVC
         if: ${{ !cancelled() }}

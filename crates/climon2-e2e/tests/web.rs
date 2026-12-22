@@ -24,10 +24,12 @@ use support::{
     web::{c2, config, refusal, refused, started},
 };
 
-const GET: &[u8] = b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n";
+/// A request for a path that the web monitor has nothing at.
+const GET: &[u8] = b"GET /nothing HTTP/1.1\r\nHost: localhost\r\n\r\n";
 
-/// The one refusal every request gets so far: a whole plain-HTTP answer
-/// that says nothing of the web monitor or of the request.
+/// The one refusal of every request that is not for a file of the page
+/// (`web_page.rs`): a whole plain-HTTP answer that says nothing of the web
+/// monitor or of the request.
 fn assert_refused(address: SocketAddr, request: &[u8]) {
     let bytes = web::ask(address, request);
     let answer = Answer::parse(&bytes).unwrap_or_else(|| {
@@ -134,10 +136,11 @@ fn wreq_01_with_the_port_taken_c2_web_refuses_to_start_and_tries_no_other() {
     package.isolation.assert_clean();
 }
 
-/// #1325: every request gets the one fixed refusal, whatever its method,
-/// path or headers, and what is not HTTP gets no answer.
+/// #1325, #1329: every request that is not a `GET` or a `HEAD` of a file
+/// of the page gets the one fixed refusal, whatever its method, path or
+/// headers, and what is not HTTP gets no answer.
 #[test]
-fn every_request_gets_the_one_fixed_refusal() {
+fn every_other_request_gets_the_one_fixed_refusal() {
     let package = Package::new();
     let web = started(&package, "");
     let address = web.addresses()[0];
@@ -148,6 +151,10 @@ fn every_request_gets_the_one_fixed_refusal() {
         b"POST /pair HTTP/1.1\r\nHost: web.example.com\r\nContent-Length: 2\r\n\r\n{}",
         b"OPTIONS * HTTP/1.1\r\nOrigin: https://other.example\r\n\r\n",
         b"GET /app.js HTTP/1.0\r\n\r\n",
+        b"POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\n\r\n",
+        b"DELETE /manifest.webmanifest HTTP/1.1\r\nHost: localhost\r\n\r\n",
+        b"OPTIONS / HTTP/1.1\r\nHost: localhost\r\n\r\n",
+        b"GET /index.html HTTP/1.1\r\nHost: localhost\r\n\r\n",
     ] {
         assert_refused(address, request);
     }
