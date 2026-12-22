@@ -80,9 +80,10 @@ fi
 # runner; rerunning the failed jobs starts the next attempt, which asks for
 # the next machine: macos-15, then macos-15-intel, GitHub's Intel machines,
 # which are busy at other times than its Apple silicon ones, then macos-26,
-# Apple silicon as macos-15 is. Only a pull request and a push to main move on. A tag, a release and
-# anything else get no list, and a job with no entry asks for macos-15, so a
-# release is always built and tested on the machine its users' archive names.
+# Apple silicon as macos-15 is, and round again. Only a pull request and a
+# push to main move on. A tag, a release and anything else get no list, and
+# a job with no entry asks for macos-15, so a release is always built and
+# tested on the machine its users' archive names.
 runners=
 if [[ "${RELEASE:-}" != true \
   && ("$EVENT" == pull_request || ("$EVENT" == push && "${REF:-}" == refs/heads/main)) ]]; then
