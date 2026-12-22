@@ -29,6 +29,7 @@ pub mod session;
 pub mod startup_envelope;
 pub mod title;
 pub mod utf8;
+pub mod web;
 pub mod wire;
 pub use identity::{ContractError, SessionId, Timestamp, VersionName};
 

@@ -3,50 +3,45 @@
 mod attach;
 mod client;
 mod config;
+mod deadlines;
 mod exec;
 mod kill;
 pub mod list;
-#[cfg(unix)]
-#[path = "unix.rs"]
-mod native;
-#[cfg(windows)]
-#[path = "windows.rs"]
-mod native;
 mod ownership;
+mod pace;
 mod sibling;
 
+use crate::sibling::Sibling;
 use climon2_core::{
     cli::{CliArgs, CommandArgs, Problem},
     layout::{ExecutableLayout, VersionBinary},
     lifetime::Start,
-    monitor::MonitorArgs,
     owner::Refusal,
-    relay::RelayArgs,
     selector::Selector,
     session::NestedStart,
     wire::Annotations,
 };
 use climon2_platform::{
-    home,
+    clock, command, home,
     logging::{self, LogFile},
     owner,
 };
-use std::{ffi::OsString, io, path::Path, time::SystemTime};
+use std::{ffi::OsString, io, path::Path, time::UNIX_EPOCH};
 
 /// How the CLI fails: the thin main prints it and exits with its code.
 pub use climon2_core::failure::Failure as Error;
 
 /// Arguments exclude argv[0]. Success is a final status, except a successful
 /// exec that attaches, or attach, which replace this process with the metadata
-/// version's client, and monitor and relay, which replace it with this
-/// version's monitor and relay.
+/// version's client, and monitor, relay and web, which replace it with this
+/// version's monitor, relay and web monitor.
 pub fn run(arguments: impl IntoIterator<Item = OsString>) -> Result<u32, Error> {
     let (arguments, force) = parsed(arguments)?.unforced();
     if let Some(action) = home_command(&arguments) {
         return unowned(|home, _, _| ownership::run(home, action));
     }
     match work(arguments) {
-        Ok(work) => native::logged_run(work, force),
+        Ok(work) => logged_run(work, force),
         Err(answered) => answered,
     }
 }
@@ -88,12 +83,78 @@ enum Work {
 }
 
 /// Subcommands that another executable of a version folder carries out: the
-/// client attaches or kills, the monitor monitors and the relay relays.
+/// client attaches or kills, the monitor monitors, the relay relays and the
+/// web monitor serves.
 enum Handoff {
     Attach(Selector),
     Kill(Selector),
-    Monitor(MonitorArgs),
-    Relay(RelayArgs),
+    Sibling(Sibling),
+}
+
+/// Runs `work` inside the invocation's climon2 home. An `exec` whose
+/// command cannot be given its arguments unchanged is a usage error first,
+/// before the home is touched (#322).
+fn logged_run(work: Work, force: bool) -> Result<u32, Error> {
+    if let Work::Exec(.., command) = &work {
+        representable(command)?;
+    }
+    logged(force, |home, general, filter| {
+        work.run(force, home, general, filter)
+    })
+}
+
+/// Resolves `command` as the daemon will; only an argument a batch file
+/// cannot be given unchanged stops `exec` here, which happens only on
+/// Windows. The daemon reports a command it cannot find or start.
+fn representable(arguments: &CommandArgs) -> Result<(), Error> {
+    let cwd = std::env::current_dir().unwrap_or_default();
+    if command::representable(&arguments.command, &arguments.args, &cwd) {
+        return Ok(());
+    }
+    Err(Error::new(
+        2,
+        "cmd.exe cannot pass these arguments to a batch file unchanged",
+    ))
+}
+
+impl Work {
+    fn run(
+        self,
+        force: bool,
+        home: &Path,
+        general: &LogFile,
+        filter: Option<&str>,
+    ) -> Result<u32, Error> {
+        match self {
+            Self::Exec(start, nested, annotations, command) => exec::run(
+                home,
+                (start, force),
+                nested,
+                (annotations, command),
+                general,
+                filter,
+            ),
+            Self::List { json } => list(home, json),
+            Self::Handoff(handoff) => handoff.run(home),
+        }
+    }
+}
+
+impl Handoff {
+    fn run(self, home: &Path) -> Result<u32, Error> {
+        match self {
+            Self::Attach(selector) => attach::run(home, selector),
+            Self::Kill(selector) => kill::run(home, &selector),
+            Self::Sibling(program) => program.run(),
+        }
+    }
+}
+
+/// Hands this process's place to `client`: replaces it on Unix, and on
+/// Windows starts it, waits and exits with its status. Returns only the
+/// reason it could not.
+fn hand_off(client: std::process::Command) -> Error {
+    Error::from(climon2_platform::handoff::replace(client))
 }
 
 fn work(arguments: CliArgs) -> Result<Work, Answered> {
@@ -121,12 +182,13 @@ fn handoff(arguments: CliArgs) -> Result<Handoff, Answered> {
 /// A command answered here, without the climon2 home: its exit status.
 type Answered = Result<u32, Error>;
 
-/// The subcommands this version's own monitor and relay carry out; the rest
-/// are answered here.
+/// The subcommands this version's own monitor, relay and web monitor carry
+/// out; the rest are answered here.
 fn sibling(arguments: CliArgs) -> Result<Handoff, Answered> {
     match arguments {
-        CliArgs::Monitor(arguments) => Ok(Handoff::Monitor(arguments)),
-        CliArgs::Relay(arguments) => Ok(Handoff::Relay(arguments)),
+        CliArgs::Monitor(arguments) => Ok(Handoff::Sibling(Sibling::Monitor(arguments))),
+        CliArgs::Relay(arguments) => Ok(Handoff::Sibling(Sibling::Relay(arguments))),
+        CliArgs::Web(arguments) => Ok(Handoff::Sibling(Sibling::Web(arguments))),
         other => Err(answer(&other)),
     }
 }
@@ -167,7 +229,7 @@ fn forced(home: &Path, force: bool) -> Result<(), Refusal> {
             tracing::warn!(%refusal, "--force uses this climon2 home without claiming it");
             eprintln!("{}", climon2_core::owner::forced_warning(&refusal));
         }
-        None => logging::prune(home, SystemTime::now()),
+        None => logging::prune(home, UNIX_EPOCH + clock::wall()),
     }
     Ok(())
 }

@@ -21,7 +21,7 @@ use std::{
         Arc,
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
-    thread::{self, JoinHandle},
+    thread::JoinHandle,
     time::Duration,
 };
 
@@ -103,7 +103,7 @@ impl<'a> Patience<'a> {
                 GAVE_UP.store(true, Ordering::Relaxed);
                 return false;
             }
-            thread::sleep(TICK);
+            self.clock.rest(TICK);
         }
     }
 

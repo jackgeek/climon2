@@ -16,7 +16,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
 };
-use support::{Package, TIMEOUT, library::INSTANCE_DESCRIPTORS, passive::*};
+use support::{Package, library::INSTANCE_DESCRIPTORS, passive::*};
 
 /// A session daemon of the installed release: `c2 exec` of the generic
 /// fixture, which sets the title `first`, prints `TITLE-SET`, waits for
@@ -44,7 +44,7 @@ impl Session {
         command.arg(&end);
         let mut terminal = Terminal::spawn(command, 30, 120).unwrap();
         // The title precedes this text through the daemon's terminal.
-        terminal.wait_for_text("TITLE-SET", TIMEOUT).unwrap();
+        terminal.wait_for_text("TITLE-SET").unwrap();
         let metadata = package.metadata();
         let id = metadata.session_id.to_string();
         Self {
@@ -66,12 +66,9 @@ impl Session {
     fn detached(package: &Package, root: &Path) -> Self {
         let mut session = Self::start(package, root);
         session.terminal.send(b"\x1dd").unwrap();
-        assert_eq!(session.terminal.wait_exit(TIMEOUT).unwrap(), 0);
+        assert_eq!(session.terminal.wait_exit().unwrap(), 0);
         let notice = format!("climon2: detached from session {}", session.id);
-        session
-            .terminal
-            .wait_for_bytes(notice.as_bytes(), TIMEOUT)
-            .unwrap();
+        session.terminal.wait_for_bytes(notice.as_bytes()).unwrap();
         session
     }
 
@@ -256,12 +253,9 @@ fn installed_library_registers_passively_while_controlled_elsewhere_and_relays_t
     let report = script(&package, &root, passive_steps(&package, &session, 3));
     let attached = json!({ "lifecycle": "attached", "attachments": 1, "controlled": true });
     assert_passive(&report, 3, &attached);
-    session
-        .terminal
-        .wait_for_text("BURST-DONE", TIMEOUT)
-        .unwrap();
+    session.terminal.wait_for_text("BURST-DONE").unwrap();
     session.end();
-    assert_eq!(session.terminal.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(session.terminal.wait_exit().unwrap(), 0);
     package.assert_clean();
 }
 
@@ -415,23 +409,16 @@ fn installed_library_rejects_a_daemon_whose_frames_exceed_wire_frame_bytes() {
     package.assert_clean();
 }
 
-/// How long a call the contract keeps free of daemon I/O and waiting may
-/// take on a loaded host: far less than the time the stalled daemon is
-/// stalled.
-const PROMPT_US: u64 = 1_000_000;
-
-fn assert_prompt(call: &Value) {
-    let elapsed = call["elapsed_us"].as_u64().unwrap();
-    assert!(elapsed < PROMPT_US, "{elapsed} µs: {call:#}");
-}
-
 /// LIB-05 Library and Fault (a stalled instance does not stop another, and
 /// `submit`, `drain` and `release_delivery` never perform daemon I/O or
 /// wait): instance `stalled` sends its Open to a fake daemon that does not
 /// answer; meanwhile instance `live` registers with a real session daemon,
 /// drains its Response and Initial metadata, and shuts down with its Leave
 /// confirmed. The stalled instance's `submit` of a Leave, `drain` and
-/// `snapshot`, and every `live` drain and release, return at once. Once the
+/// `snapshot`, and every `live` drain and release, return while the fake
+/// daemon is still stalled: it answers only once the scenario touches its
+/// file, after them. How long each took is a real-time bound, kept by the
+/// release-timing suite (#1820), not here. Once the
 /// fake daemon answers, the stalled instance's Open succeeds and its queued
 /// Leave departs, sent only after the Initial metadata.
 #[test]
@@ -468,22 +455,20 @@ fn installed_library_instance_stalled_by_its_daemon_never_stops_another() {
     let records = live["records"].as_array().unwrap();
     assert_opened(records, 1, 2, &SELECTED);
     for drain in live["drains"].as_array().unwrap() {
-        assert_prompt(drain);
+        assert_success(&drain["call"]);
         if drain.get("release").is_some() {
             for call in drain["release"]["calls"].as_array().unwrap() {
                 assert_success(call);
             }
-            assert_prompt(&drain["release"]);
         }
     }
     let submit = step(&report, 8);
     assert_success(submit);
-    assert_prompt(submit);
     let drain = &step(&report, 9)["drains"][0];
     assert_eq!(drain["drained"]["kind"], EMPTY, "{drain:#}");
-    assert_prompt(drain);
+    assert_success(&drain["call"]);
     let snapshot = step(&report, 10);
-    assert_prompt(snapshot);
+    assert_success(&snapshot["call"]);
     assert_eq!(snapshot["output"]["request_records"], 1, "{snapshot:#}");
     assert_eq!(snapshot["output"]["operations"], 2, "{snapshot:#}");
     let (rest, terminal) = finished(step(&report, 12));

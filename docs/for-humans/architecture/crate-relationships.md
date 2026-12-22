@@ -1,8 +1,8 @@
 # Workspace crate consumption
 
 Two diagrams cover every climon2 workspace crate, including test tooling and
-`xtask`, but exclude third-party crates. A third shows the crates that are
-planned and not yet built. Arrows run from consumer to consumed
+`xtask`, but exclude third-party crates. A third shows the dependencies that
+are planned and not yet built. Arrows run from consumer to consumed
 crate. Solid arrows are normal Cargo dependencies; dotted arrows labelled
 `dev` are dev-dependencies used by tests. Runtime execution and communication
 are shown separately in the [artifact diagram](runtime-artifacts.md).
@@ -23,6 +23,7 @@ flowchart TB
     monitor["climon2-monitor"]
     embed["climon2-embed"]
     relay["climon2-relay"]
+    web["climon2-web"]
     platform["climon2-platform"]
     core["climon2-core"]
     config["climon2-config"]
@@ -58,6 +59,9 @@ flowchart TB
     tui --> core
     tui --> monitor
     tui --> platform
+    web --> config
+    web --> core
+    web --> platform
     platform --> core
     config --> core
     config --> vt
@@ -79,48 +83,39 @@ flowchart TB
 | `climon2-monitor` | The [monitor library](../../../GLOSSARY.md#sessions): a whole monitor with no interface of its own, which tracks every live session and decides what each action does. One consumer thread steps it; the terminal interface is its one consumer today. |
 | `climon2-embed` | [Client embedding](../../../GLOSSARY.md#sessions): loading a release's client library and running one client instance for one session. The monitor uses it for local sessions, and the relay for each session stream. |
 | `climon2-relay` | The [relay](../../../GLOSSARY.md#monitor-links) that `c2 relay` runs on macOS, Linux and Windows (#548), with a terminal interface of its own. It binds its listener, mints link invitations, pairs with hub monitors, accepts their links and, while linked, advertises its home's sessions and runs a client for each session stream its hub monitor opens. It never depends on the monitor library. |
+| `climon2-web` | The [web monitor](../../../GLOSSARY.md#web-monitor) that `c2 web` runs on macOS and Linux. So far it checks `config.toml`, listens on the machine's loopback addresses, lets one run in a climon2 home at a time and answers every request with one fixed refusal; it shows no session yet. It checks the monitor's part of `config.toml` through `climon2-config`. On Windows its executable only says that the web monitor is not available there yet ([#1433](https://github.com/jackgeek/climon2/issues/1433)). |
 | `climon2-link` | The link code of [monitor links](../../../GLOSSARY.md#monitor-links): what a hub monitor and a relay say to each other over a plain byte stream. It performs no input or output and takes the time and its randomness from its caller. It holds the opening exchange, the pinned-key handshake, framing and pairing, which the monitor library and the relay run over their TCP connections. |
 
-## Planned crates
+## Planned dependencies
 
-Only the crates that [ADR 0011](../../adr/0011-monitor-library-and-client-embedding.md)
-plans, and the normal dependencies planned between them and the shipped
-crates. None of these edges exists yet, so every arrow is dashed. Crates that
-exist today are marked `(exists)`; the edges between them, including the
-relay's edges to `core`, `platform`, `climon2-discovery`, `climon2-embed` and
-`climon2-link` and the monitor library's edge to `climon2-link`, are in the
-diagram above and are not repeated here.
+Only the dependencies that [ADR 0011](../../adr/0011-monitor-library-and-client-embedding.md)
+plans between crates that exist today. Neither edge exists yet, so both
+arrows are dashed. Every crate here is described under the first diagram,
+which also holds the edges that exist.
 
 ```mermaid
 flowchart TB
-    web["climon2-web"]
-    relay["climon2-relay (exists)"]
+    web["climon2-web (exists)"]
     monitor["climon2-monitor (exists)"]
-    embed["climon2-embed (exists)"]
     link["climon2-link (exists)"]
-    discovery["climon2-discovery (exists)"]
-    platform["climon2-platform (exists)"]
     core["climon2-core (exists)"]
-    vt["climon2-vt (exists)"]
 
     web -.-> monitor
-    web -.-> platform
-    web -.-> core
     link -.-> core
 ```
 
 | Crate | Purpose |
 | --- | --- |
-| `climon2-web` | Planned. The [web monitor](../../../GLOSSARY.md#web-monitor) that `c2 web` runs: it serves the web view to browsers over HTTP and WebSocket and invokes the same actions. It also holds the page itself, written in TypeScript and compiled into the executable. |
-| `climon2-relay`, `climon2-monitor`, `climon2-link`, `climon2-embed`, `climon2-discovery`, `climon2-platform`, `climon2-core`, `climon2-vt` | Exist today; described under the first diagram. |
+| `climon2-web` | Exists today. It will be a consumer of the monitor library, as the monitor's terminal interface is: it will serve the web view to browsers over HTTP and WebSocket and invoke the same actions. It will also hold the page itself, written in TypeScript and compiled into the executable. |
+| `climon2-monitor`, `climon2-link`, `climon2-core` | Exist today; described under the first diagram. |
 
 The plan keeps Ratatui in `climon2-monitor-tui` and `climon2-relay` only, and
 keeps `climon2-vt` to the session daemon and the monitor library, which
 re-exports its read-only views; both hold for the crates built so far.
-`climon2-web` does not depend on `climon2-vt`:
-it forwards terminal bytes for the browser to interpret and keeps no model of
-its own ([ADR 0012](../../adr/0012-browser-as-disposable-renderer.md)).
-The edges to `core` and `platform` are expected, not yet fixed.
+`climon2-web` does not depend on `climon2-vt`, Ratatui or `climon2-relay`,
+and the architecture guard refuses each of those edges. It will forward
+terminal bytes for the browser to interpret and keep no model of its own
+([ADR 0012](../../adr/0012-browser-as-disposable-renderer.md)).
 
 Building `climon2-web` will need Bun, which bundles the page
 ([ADR 0021](../../adr/0021-web-view-runs-only-its-own-code-and-xterm-js.md)).
@@ -165,6 +160,7 @@ flowchart TB
         monitor["climon2-monitor"]
         embed["climon2-embed"]
         relay["climon2-relay"]
+        web["climon2-web"]
         link["climon2-link"]
         platform["climon2-platform"]
         core["climon2-core"]
@@ -182,7 +178,9 @@ flowchart TB
     test_term --> tui
     test_term --> platform
     test_term --> relay
+    test_term -->|"Unix"| web
     relay -.->|"dev, Unix"| test_term
+    web -.->|"dev, Unix"| test_term
     test_term --> test_net
     monitor -.->|"dev"| test_net
     tui -.->|"dev"| test_net
@@ -202,7 +200,7 @@ flowchart TB
     fixtures --> core
     fixtures --> platform
     fixtures -.->|"dev"| test_term
-    platform -.->|"dev, Unix"| fixtures
+    platform -.->|"dev"| fixtures
     platform -.->|"dev, Windows"| test_term
     client -.->|"dev, Unix"| fixtures
     embed -.->|"dev, Unix"| fixtures
@@ -217,6 +215,7 @@ flowchart TB
     e2e -.->|"dev"| second
     second --> core
     second --> daemon
+    second --> install
     second --> platform
     measure --> core
     measure --> platform
@@ -225,12 +224,12 @@ flowchart TB
 
 | Crate | Purpose |
 | --- | --- |
-| `climon2-test-term` | The real-terminal test harness. It runs shipped executables in isolated real terminals at the process boundary and proves which processes the test owns. |
+| `climon2-test-term` | The real-terminal test harness. It runs shipped executables in isolated real terminals at the process boundary and proves which processes the test owns. It also holds the Web harness, which runs the web monitor in a test home with no terminal, lists what it listens on and sends it requests. |
 | `climon2-test-net` | Network stand-ins for tests: a loopback address that refuses every dial, held so no other test's listener can take it. It depends on no workspace crate, so the monitor library's and its terminal interface's tests can use it, though `climon2-test-term` depends on them. |
 | `climon2-link-peers` | The [link peer stand-in](../../../GLOSSARY.md#testing), a stand-in hub monitor, a hostile relay and the [on-path proxy](../../../GLOSSARY.md#testing), which speak or carry the monitor link's bytes on loopback on every platform. |
 | `climon2-e2e` | Packaged acceptance: it builds and installs a release with the real installer, then drives it in a real terminal. |
 | `climon2-fixtures` | Stand-in executables for tests: a terminal program, a full-screen TUI, a CLI, a session daemon, the library host and the client library stand-in; it also tells tests where Cargo leaves the second-release fixture. |
-| `climon2-second-release` | The test-only [second-release fixture](../../../GLOSSARY.md#testing): a client library and session daemon built as another release, for cross-release tests. |
+| `climon2-second-release` | The test-only [second-release fixture](../../../GLOSSARY.md#testing): a client library, session daemon and installer built as another release, for cross-release tests. |
 | `climon2-measure` | The PERF-01 measurement harness that `cargo xtask measure` runs against an installed candidate archive. |
 | `xtask` | Developer automation run as `cargo xtask`: the test and quality gates, mutation and coverage checks, release checks, distribution builds, local installs, the PERF-01 measurement run and release qualification. |
 
@@ -249,8 +248,12 @@ The launcher has no workspace crate dependencies. Cycles through
 and daemon tests consume the harness, which consumes their libraries and other
 runtime libraries. It consumes `core` directly for the frozen framing of its
 raw-socket hello peer.
-Linux support adds native bodies inside `climon2-platform`, not another
-workspace crate or runtime dependency edge. The test harness consumes those
+Linux support adds platform files inside `climon2-platform` (ADR 0003), not another
+workspace crate or runtime dependency edge. The third-party `portable-pty`,
+which opens the Unix terminal pair a session's command runs on, is a Unix-only
+dependency of `climon2-platform` alone (#1659): the daemon reaches the
+terminal only through that crate's `pty` seam. Test crates use it too, to
+open terminals of their own. The test harness consumes those
 same Unix seams on Linux and macOS; Linux's ownership exec adapter is a
 test-only executable of the existing harness crate. On Windows the harness
 builds with `core`, the CLI and `platform`, which names the console a test's
@@ -311,6 +314,22 @@ real-terminal tests consume `climon2-test-term` on Unix, and the harness
 consumes it only to unify `test-hooks` into the test build. Ratatui is a
 dependency of this crate as well as of the monitor's terminal interface.
 
+**Current (#1325):** `climon2-web` exists, with the `climon2-web` binary
+that `c2 web` starts. It consumes `climon2-core` for the command's arguments,
+the home's layout and the read of `config.toml`, `climon2-platform` for the
+home, its lock, private files, signals and the loopback listener, and
+`climon2-config` for the check that the monitor's limits hold one session.
+The architecture guard allows it those three and the monitor library, and
+rejects any other workspace edge: to `climon2-vt` and to `climon2-relay`,
+in its tests too, and to any other program. No crate depends on it. Its
+third-party crates so far are `httparse`, which reads a request's first line
+and headers, and `serde_json`, both from the list of
+[ADR 0024](../../adr/0024-web-monitor-links-a-closed-list-of-crates.md); the
+guard rejects any crate outside that list, Ratatui among them. On Unix its
+tests consume `climon2-test-term` for the Web harness, and the harness
+consumes it only to unify `test-hooks` into the test build, where the
+feature marks the executable as a test build and gates no hook yet.
+
 **Current (#492, #495):** `climon2-link` exists, and depends on no
 workspace crate. The workspace test that reads `cargo metadata` holds it
 to an allowlist of dependencies, which holds only the third-party
@@ -318,7 +337,7 @@ cryptography of pairing today, and scans its sources so that it can
 never gain a platform dependency, a per-platform condition, a clock or
 randomness of its own
 ([crate README](../../../crates/climon2-link/README.md)). Its planned edge
-to `core` is under [Planned crates](#planned-crates).
+to `core` is under [Planned dependencies](#planned-dependencies).
 
 **Current (#501):** the monitor library and the relay each consume
 `climon2-link`, the only two crates the architecture guard lets depend on
@@ -363,7 +382,10 @@ their install layout through `climon2-platform`'s `home` module.
 `climon2-client`'s library source as a package of its own version, so it
 consumes what that source consumes, `core` and `platform`, and not
 `climon2-client` itself. Its daemon binary runs the `climon2-daemon` library
-behind a thin main with that version compiled in. `climon2-e2e` and `xtask`
+behind a thin main with that version compiled in, and its installer binary,
+on Unix only, runs the `climon2-install` library behind a thin main that
+installs the release beside it as that version, or as the version its
+`--as` option names (#1580, #1594). `climon2-e2e` and `xtask`
 consume the package as dev-dependencies only so that Cargo builds its
 `cdylib`; no code links it. Their tests find both artifacts through
 `climon2-fixtures`' `second_release` module, a dev-dependency of each. The
@@ -489,8 +511,8 @@ hello; retiring the version-private post-hello message set
 ([#104](https://github.com/jackgeek/climon2/issues/104)) removed no crate or
 edge either. Relays and browsers do not
 consume the revision: a relay is an ordinary client of its own machine's
-daemons, and a browser talks only to a web monitor. The crates planned for
-them are under [Planned crates](#planned-crates). The wire
+daemons, and a browser talks only to a web monitor. What is planned for the
+web monitor's crate is under [Planned dependencies](#planned-dependencies). The wire
 specification does not implement these relationships or a native library in a
 browser. All current workspace crates above remain unchanged.
 

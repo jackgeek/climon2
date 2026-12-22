@@ -5,34 +5,21 @@
 //! - [`Watch`] reads its installation's `current` and says when a restart
 //!   into another version is due: at once, unless the program holds it back,
 //!   and then for at most the longest hold it set.
-//! - [`in_place`] runs the new version's program in this one's place,
-//!   handed its listeners and its home's lock
-//!   ([`Handover`](crate::handover::Handover)), so the port
-//!   never closes and no second program can start in the home in between.
-//!   On macOS and Linux the new program replaces this process by exec; on
-//!   Windows this process starts it with a handle list, waits for it and
-//!   exits with its status.
-//! - [`handed`] finds that hand-over in the new program's environment.
+//! - The restart itself is the hand-over seam's
+//!   ([`Handover::restart`](crate::handover::Handover::restart)), which runs
+//!   the new version's program in this one's place, handed its listeners and
+//!   its home's lock, so the port never closes and no second program can
+//!   start in the home in between.
 
 use climon2_core::{
     VersionName,
     layout::{ExecutableHome, parse_current},
 };
 use std::{
-    ffi::OsString,
     fs,
     path::{Path, PathBuf},
     time::Duration,
 };
-
-#[cfg(unix)]
-#[path = "upgrade/unix.rs"]
-mod native;
-#[cfg(windows)]
-#[path = "upgrade/windows.rs"]
-mod native;
-
-pub use native::in_place;
 
 /// How often `current` is read.
 const LOOK: Duration = Duration::from_millis(500);
@@ -177,26 +164,9 @@ fn read(current: &Path) -> Option<VersionName> {
     parse_current(&contents).ok()
 }
 
-/// What `environment` hands over from a program that restarted for an
-/// upgrade, if one started this one: the value of the last variable named
-/// as the hand-over is, by this platform's rule for names.
-pub fn handed(environment: &[(OsString, OsString)]) -> Option<&OsString> {
-    let (_, value) = environment
-        .iter()
-        .rev()
-        .find(|(name, _)| native::names_handover(name))?;
-    Some(value)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        handover::Handover,
-        home_lock::{self, Taken},
-        link_socket,
-    };
-    use std::{io, net::Ipv4Addr, process::Command};
 
     /// The relay's longest hold: 5 minutes while an invitation is live.
     const HOLD: Duration = Duration::from_secs(300);
@@ -419,36 +389,5 @@ mod tests {
             due_into(&installed, &mut upgrade, seconds(40), true),
             version("1.1.0")
         );
-    }
-
-    /// A program's listener on any loopback port and the lock of a home
-    /// in `folder`, as a restart hands them over.
-    fn handover(folder: &Path) -> Handover {
-        let listener = link_socket::listen((Ipv4Addr::LOCALHOST, 0).into()).unwrap();
-        let Taken::Held(lock) = home_lock::take(&folder.join("lock")).unwrap() else {
-            panic!("the lock is busy");
-        };
-        Handover::new(vec![listener], lock)
-    }
-
-    /// X19: a restart whose hand-over failed returns that failure, and
-    /// runs nothing.
-    #[test]
-    fn a_restart_whose_hand_over_failed_returns_its_error() {
-        let folder = tempfile::tempdir().unwrap();
-        let refused = io::Error::new(io::ErrorKind::AddrInUse, "not handed");
-        let error = in_place(Command::new(folder.path().join("c2")), Err(refused));
-        assert_eq!(error.kind(), io::ErrorKind::AddrInUse);
-        assert_eq!(error.to_string(), "not handed");
-    }
-
-    /// X19: a restart whose program cannot run returns that error; nothing
-    /// falls back.
-    #[test]
-    fn a_restart_whose_program_cannot_run_returns_its_error() {
-        let folder = tempfile::tempdir().unwrap();
-        let launcher = folder.path().join("missing").join("c2");
-        let error = in_place(Command::new(launcher), Ok(handover(folder.path())));
-        assert_eq!(error.kind(), io::ErrorKind::NotFound, "{error}");
     }
 }

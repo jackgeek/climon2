@@ -195,7 +195,7 @@ mod tests {
     /// one that finds a session clears it.
     #[test]
     fn the_notice_shows_for_three_seconds() {
-        let start = Instant::now();
+        let start = climon2_platform::clock::epoch();
         let mut notice = Notice::default();
         assert_eq!(notice.text(start), None);
         notice.show(start);

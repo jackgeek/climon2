@@ -7,13 +7,21 @@ use crate::config::limits::{
     CLIPBOARD_KIB, FPS, HISTORY_ROWS, MILLIS, PERCENT, POSITIVE_32, POSITIVE_64, QUANTUM, WORKERS,
 };
 
-/// What the monitor alone is handed: what its limits return.
-const MONITOR: Given = &[Artefact::Monitor];
+/// What the two monitors alone are handed: what their limits return.
+const MONITOR: Given = &[Artefact::Monitor, Artefact::WebMonitor];
 /// What the relay alone is handed: what its limits return.
 const RELAY: Given = &[Artefact::Relay];
-/// What the session daemon is handed for assembling notifications and for
-/// the largest clipboard copy, which the monitor reads too.
-const ASSEMBLY: Given = &[Artefact::Cli, Artefact::SessionDaemon, Artefact::Monitor];
+/// What the session daemon is handed for assembling notifications.
+const ASSEMBLY: Given = &[
+    Artefact::Cli,
+    Artefact::SessionDaemon,
+    Artefact::Monitor,
+    Artefact::WebMonitor,
+];
+
+/// What the session daemon is handed for the largest clipboard copy, which
+/// the monitor reads too.
+const CLIPBOARD: Given = &[Artefact::Cli, Artefact::SessionDaemon, Artefact::Monitor];
 
 /// The monitor's own groups before the shared ones: `memory` and
 /// `history`.
@@ -332,7 +340,11 @@ macro_rules! shared {
 pub(super) const MONITOR_SHARED: [Setting; 46] = shared!(
     "monitor.limits",
     MONITOR,
-    &[Artefact::ClientLibrary, Artefact::Monitor],
+    &[
+        Artefact::ClientLibrary,
+        Artefact::Monitor,
+        Artefact::WebMonitor
+    ],
     payload: [
         Setting::integer(
             "monitor.limits.payload.assembly_records",
@@ -354,7 +366,7 @@ pub(super) const MONITOR_SHARED: [Setting; 46] = shared!(
             1024,
             "Largest clipboard copy a new session holds and a monitor fetches, in units of 1024 bytes.",
         )
-        .to(ASSEMBLY)
+        .to(CLIPBOARD)
     ],
     scheduling: [
         Setting::integer(

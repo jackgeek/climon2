@@ -56,10 +56,10 @@ fn assert_named(layout: &Layout) -> String {
 fn a_nested_start_asks_first_then_starts_with_its_annotations() {
     let layout = Layout::new();
     let mut terminal = nested_exec(&layout, &NAMED);
-    terminal.wait_for_text(PROMPT, TIMEOUT).unwrap();
+    terminal.wait_for_text(PROMPT).unwrap();
     assert_eq!(session_traces(&layout), Vec::<String>::new());
     terminal.send("\r").unwrap();
-    terminal.wait_for_text("FIXTURE_READY", TIMEOUT).unwrap();
+    terminal.wait_for_text("FIXTURE_READY").unwrap();
     assert_named(&layout);
     end_hold(&mut terminal);
     layout.clean();
@@ -80,7 +80,7 @@ fn a_detached_start_has_its_annotations_once_its_id_is_printed() {
         ]
         .concat(),
     );
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(terminal.wait_exit().unwrap(), 0);
     assert_eq!(
         fs::read_to_string(errors).unwrap(),
         format!("{NESTED_WARNING}\n")

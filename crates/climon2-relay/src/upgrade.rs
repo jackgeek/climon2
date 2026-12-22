@@ -2,13 +2,15 @@
 //! A relay runs the version that was current when it started. When
 //! `current` names another, the relay restarts into it at once, even with a
 //! hub monitor linked, unless an invitation is live: then it waits until
-//! none is, at most 5 minutes. The watch on `current` and the restart in
-//! place, the Unix way and the Windows way, are shared code
-//! (`climon2_platform::upgrade`); what holds a restart back, and what the
-//! relay closes first, are the relay's.
+//! none is, at most 5 minutes. The watch on `current` is shared code
+//! (`climon2_platform::upgrade`), and the restart itself is the hand-over
+//! seam's (`climon2_platform::handover`): on macOS and Linux the new
+//! version's relay replaces this process; on Windows this relay starts it,
+//! waits for it and exits with its status. What holds a restart back, and
+//! what the relay closes first, are the relay's.
 
 use crate::{host::Ending, start};
-use climon2_platform::{handover::Handover, upgrade};
+use climon2_platform::handover::Handover;
 use std::{io, process::Command, time::Duration};
 
 pub(crate) use climon2_platform::upgrade::{Coming as Shown, Restart, Watch as Upgrade};
@@ -21,8 +23,7 @@ pub(crate) const WAIT: Duration = Duration::from_secs(300);
 /// as "restarting for an upgrade" and every client is left, `release` gives
 /// the terminal back to the shell, and the launcher runs the new version's
 /// relay in this one's place, started with the same arguments and handed
-/// the listener and the home's lock. On macOS and Linux it replaces this
-/// process; on Windows this relay waits for it and exits with its status.
+/// the listener and the home's lock ([`Handover::restart`]).
 /// A termination signal or console event that came meanwhile stops the
 /// relay instead, with its ending. Returns otherwise only when the restart
 /// fails; nothing falls back to this version.
@@ -46,7 +47,12 @@ pub(crate) fn restarted(
         return Ok(ending);
     }
     eprintln!("climon2: relay restarting into climon2 {into} for an upgrade");
-    let error = upgrade::in_place(command, handover);
+    // On macOS and Linux the new relay raises the user's own limit, not
+    // this one's (#1256): the restart puts it back first.
+    let error = match handover {
+        Ok(handover) => handover.restart(command),
+        Err(error) => error,
+    };
     Err(io::Error::new(
         error.kind(),
         format!("cannot restart the relay into climon2 {into}: {error}"),

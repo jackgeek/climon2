@@ -7,12 +7,13 @@ use std::path::{Path, PathBuf};
 pub const LAUNCHER: &str = "c2";
 
 /// The executables a release places in its version folder.
-const COMPANIONS: [&str; 5] = [
+const COMPANIONS: [&str; 6] = [
     "climon2-cli",
     "climon2-daemon",
     "climon2-client",
     "climon2-monitor",
     "climon2-relay",
+    "climon2-web",
 ];
 
 /// Every file a release places in its version folder, in installation order:

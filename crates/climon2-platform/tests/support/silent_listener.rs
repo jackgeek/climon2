@@ -26,11 +26,13 @@ fn address(socket: &socket2::Socket) -> SocketAddr {
 /// further dial, on Linux and macOS alike. Its queue is one connection
 /// long, which Linux and macOS both take as one or two: a queue of zero
 /// is the system's longest on macOS, which takes a backlog of 0 as
-/// `somaxconn` (128) (#1091), so eight dials never filled it.
+/// `somaxconn` (128) (#1091), so eight dials never filled it. The fillers
+/// dial without waiting, so the listener is handed out only once the
+/// system says its queue is full (#1800).
 #[cfg(unix)]
 mod native {
     use socket2::{Domain, Socket, Type};
-    use std::{net::SocketAddr, thread, time::Duration};
+    use std::net::SocketAddr;
 
     pub fn silent_listener() -> (Vec<Socket>, SocketAddr) {
         let silent = Socket::new(Domain::IPV4, Type::STREAM, None).expect("a socket");
@@ -49,9 +51,100 @@ mod native {
                 filler
             })
             .collect();
-        thread::sleep(Duration::from_millis(100));
+        crate::give_up::wait_for("the silent listener's queue to fill", || {
+            queue::full(&silent).then_some(())
+        });
         held.push(silent);
         (held, address)
+    }
+
+    /// Linux reports a listener's queue in its `TCP_INFO`: how many
+    /// connections wait in `tcpi_unacked`, and the backlog in
+    /// `tcpi_sacked`. It drops a dial while the first is above the second.
+    #[cfg(target_os = "linux")]
+    mod queue {
+        use socket2::Socket;
+        use std::os::fd::AsRawFd;
+
+        pub fn full(listener: &Socket) -> bool {
+            // An all-zero `tcp_info` is a valid value of it.
+            let mut info: libc::tcp_info = unsafe { std::mem::zeroed() };
+            let mut length = size_of::<libc::tcp_info>() as libc::socklen_t;
+            // `info` is a live `tcp_info` of the stated length.
+            let status = unsafe {
+                libc::getsockopt(
+                    listener.as_raw_fd(),
+                    libc::IPPROTO_TCP,
+                    libc::TCP_INFO,
+                    (&raw mut info).cast(),
+                    &raw mut length,
+                )
+            };
+            assert_eq!(status, 0, "{}", std::io::Error::last_os_error());
+            info.tcpi_unacked > info.tcpi_sacked
+        }
+    }
+
+    /// macOS reports a listener's queue in its socket information
+    /// (`proc_pidfdinfo`): how many connections it holds, how many of
+    /// those are still shaking hands, and its limit. It refuses a dial
+    /// while it holds its limit, unless one still shaking hands can make
+    /// room, so it is full once it holds its limit and all have connected.
+    #[cfg(target_os = "macos")]
+    mod queue {
+        use socket2::Socket;
+        use std::os::fd::AsRawFd;
+
+        /// `PROC_PIDFDSOCKETINFO` of `<sys/proc_info.h>`.
+        const SOCKET_INFO: libc::c_int = 3;
+
+        /// The head of `struct socket_fdinfo`, up to the queue's fields,
+        /// then room for the rest of it.
+        #[repr(C)]
+        #[allow(
+            dead_code,
+            reason = "the system writes every field; the queue's are read"
+        )]
+        struct SocketFdInfo {
+            /// `struct proc_fileinfo`.
+            file: [u64; 3],
+            /// `struct vinfo_stat`.
+            stat: [u64; 17],
+            so: u64,
+            pcb: u64,
+            kind: libc::c_int,
+            protocol: libc::c_int,
+            family: libc::c_int,
+            options: libc::c_short,
+            linger: libc::c_short,
+            state: libc::c_short,
+            qlen: libc::c_short,
+            incqlen: libc::c_short,
+            qlimit: libc::c_short,
+            rest: [u64; 128],
+        }
+
+        pub fn full(listener: &Socket) -> bool {
+            // An all-zero `SocketFdInfo` is a valid value of it.
+            let mut info: SocketFdInfo = unsafe { std::mem::zeroed() };
+            // `info` is live and as long as the size passed.
+            let written = unsafe {
+                libc::proc_pidfdinfo(
+                    std::process::id() as libc::c_int,
+                    listener.as_raw_fd(),
+                    SOCKET_INFO,
+                    (&raw mut info).cast(),
+                    size_of::<SocketFdInfo>() as libc::c_int,
+                )
+            };
+            assert!(written > 0, "{}", std::io::Error::last_os_error());
+            assert_eq!(
+                (info.family, info.protocol),
+                (libc::AF_INET, libc::IPPROTO_TCP),
+                "the socket information is read as laid out"
+            );
+            info.incqlen == 0 && info.qlen >= info.qlimit
+        }
     }
 }
 

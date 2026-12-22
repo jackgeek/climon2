@@ -25,12 +25,10 @@ flowchart TB
             daemon["climon2-daemon<br/>session daemon executable"]
             monitor["climon2-monitor<br/>monitor executable; Ratatui TUI"]
             relay["climon2-relay<br/>relay executable; Ratatui TUI; macOS and Linux"]
+            web["climon2-web<br/>web monitor executable; no terminal interface"]
             library[["libclimon2_client.dylib / .so<br/>Rust cdylib; C ABI bootstrap"]]
         end
         command(["Session command<br/>external executable"])
-        subgraph planned["Planned executables of version v"]
-            web["climon2-web<br/>web monitor executable; planned"]
-        end
         browser(["Browser with xterm.js<br/>future external consumer"])
 
         launcher -->|"execs current version"| cli
@@ -47,7 +45,7 @@ flowchart TB
         monitor -->|"hub monitor: monitor links carrying advertisement over TCP/IP"| relay
         monitor -->|"hub monitor: session streams over monitor links, one per remote session's client"| relay
         web -.->|"hub monitor: monitor link over TCP/IP; planned"| relay
-        cli -.->|"web: execs own version; planned"| web
+        cli -->|"web / w: execs own version"| web
         cli -->|"relay / r: execs own version"| relay
         relay -->|"upgrade restart: execs the launcher, handing over its listener and lock"| launcher
         web -.->|"hello probes for discovery; planned"| daemon
@@ -57,7 +55,6 @@ flowchart TB
         browser -.->|"web view over WebSocket; planned"| web
     end
 
-    style web stroke-dasharray: 5 5
     style browser stroke-dasharray: 5 5
 ```
 
@@ -334,19 +331,25 @@ through `climon2_fixtures::stand_in`, into a test-only library, exact or with
 one defect: xtask's release-check tests
 load it through the same release checks as the real library, and
 `climon2-platform`'s loader tests load it, as the faulty library, through the
-loader. The client executable's tests put it beside the executable as the
+loader. On Windows, MSVC's C compiler builds it as a DLL with the C runtime
+linked statically, as the shipped library has it (#1627). The client
+executable's tests put it beside the executable as the
 faulty library, and, with its `RECORD_STARTUP` probe, to record the limits
 the executable passes (#101). It is never shipped.
 
 **Current (#97):** the [second-release fixture](../../../GLOSSARY.md#testing) is
-two test-only artifacts of the `climon2-second-release` crate, both release
+three test-only artifacts of the `climon2-second-release` crate, all release
 0.0.97: its library, the `cdylib` of `climon2-client`'s library source built
-without test hooks, which Cargo leaves in `deps/`; and its session daemon,
+without test hooks, which Cargo leaves in `deps/`; its session daemon,
 `climon2-second-release-daemon`, the `climon2-daemon` library behind a thin
 main that serves only 0.0.97 and gives its session's command
-`CLIMON2_SECOND_RELEASE_DAEMON`. The mixed-release Library-layer tests package
+`CLIMON2_SECOND_RELEASE_DAEMON`; and, on Unix, its installer,
+`climon2-second-release-install`, the `climon2-install` library behind a thin
+main that installs the release beside it as 0.0.97, or as the version its
+`--as` option names (#1580, #1594). The mixed-release Library-layer tests package
 both with this build's other executables as a 0.0.97 release and install it
-with the real installer in a sibling version folder, so that folder's CLI
+in a sibling version folder with the fixture's installer, which runs the real
+installer's library as a process of its own, so that folder's CLI
 starts 0.0.97 sessions served by the fixture's daemon, and its client
 executable, this build's, kills them through that folder's 0.0.97 library
 (#100). One library host loads
@@ -355,7 +358,11 @@ instances open passive monitor connections to their own release's daemons.
 xtask's tests run the release checks on the library as 0.0.97's. The
 packaged controlled-versions test runs this build's client executable from a
 0.0.97 folder beside that library, so that it attaches to a 0.0.97 session
-(#101). Neither is ever shipped. The developer accepted this fixture on 2026-11-15
+(#101), and installs that release over the live executable home with the
+fixture's installer too. Every test that installs a release over a live
+executable home does so through that separate process, so that no file it
+installs is open for writing in the test's process while the test's other
+threads fork (#1580, #1594). None is ever shipped. The developer accepted this fixture on 2026-11-15
 ([decision on #97](https://github.com/jackgeek/climon2/issues/97#issuecomment-6892644920); [ADR 0004](../../adr/0004-crate-layout-and-dependency-direction.md)).
 
 **Current (#74):** every version folder ships the `climon2-monitor` executable,
@@ -429,7 +436,23 @@ No native client library is assumed inside a browser. How a browser signs in
 and what it exchanges with the web monitor are agreed, and unimplemented, in
 the [web view protocol](../protocol/web-view/README.md);
 same-[UID](../protocol/TERMS.md#uid)/private-directory local checks do not define
-them. No implementation of a web monitor is claimed.
+them. Of the web monitor only its start is built (#1325, below): it shows no
+session yet, and each dashed arrow at `climon2-web` is still planned.
+
+**Current (#1325):** every version folder on macOS and x86-64 GNU/Linux ships
+the `climon2-web` executable. `c2 web` and `c2 w` reach it through the
+launcher and the current version's CLI, which execs its own version's web
+monitor with the arguments it was given, as it execs the relay. Nothing else
+starts it. It needs no terminal and runs in the foreground until a signal
+stops it. At its start it checks every table of `config.toml`, takes the web
+monitor lock of its climon2 home (`web/web.lock`) and listens on TCP at
+`127.0.0.1` and `::1`, on the port `web.port` sets and on no other address. While it
+runs, `web/state.json` in the home holds its process ID, its port, when it
+started and its version. The `web` folder and both files are readable by
+their owner alone, and they are private to climon2: their form can change
+with any version. It answers every HTTP request with one fixed refusal. On
+Windows no version folder holds a `climon2-web.exe` yet
+([#1433](https://github.com/jackgeek/climon2/issues/1433)).
 
 **Current (#499):** every version folder on macOS and x86-64 GNU/Linux ships
 the `climon2-relay` executable. `c2 relay` and `c2 r` reach it through the
@@ -454,11 +477,16 @@ gives its terminal back, and execs the launcher with `relay` and its original
 arguments, so the launcher and the new version's CLI start the new version's
 relay in the same process and terminal. The listening socket and the home's
 relay lock stay open across the exec and the new relay takes them over, so the
-port never closes. A library load or a client that does not end holds the
+port never closes. On every platform they are for the new relay alone: no
+other program the old relay starts may hold the lock or a listener
+([#1742](https://github.com/jackgeek/climon2/issues/1742) for macOS and Linux,
+[#1763](https://github.com/jackgeek/climon2/issues/1763) for Windows). A library load or a client that does not end holds the
 restart up for a limited time
 ([operational limits](../behaviour/monitor/operational-limits.md#the-relays-limits)),
-and then ends with the exec. The Windows form of the restart comes with
-[#551](https://github.com/jackgeek/climon2/issues/551).
+and then ends with the exec. On Windows the old relay starts the new one and
+waits for it, and the new relay takes the socket and the lock from it without
+any process inheriting them
+([Windows lifecycle, "Hand-offs"](../windows/lifecycle.md#hand-offs)).
 
 **Current (#501):** `c2 monitor pair <host:port>`, or `c2 m p`, reaches the
 current version's monitor executable as bare `c2 monitor` does, with the verb

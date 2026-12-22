@@ -16,7 +16,29 @@ pub fn now() -> Instant {
     #[cfg(feature = "test-hooks")]
     return crate::hooks::shutdown_now();
     #[cfg(not(feature = "test-hooks"))]
-    Instant::now()
+    crate::Clock::now(&crate::System)
+}
+
+/// The clock the shutdown deadline runs on, as [`now`] reads it: what a
+/// consumer gives a monitor ([`crate::Inputs::shutdown_clock`]) and steps
+/// its exit by. In a test build a packaged scenario's log says when the
+/// deadline was looked at and kept.
+pub struct Shutdown;
+
+impl crate::Clock for Shutdown {
+    fn now(&self) -> Instant {
+        now()
+    }
+
+    fn wall(&self) -> std::time::SystemTime {
+        crate::Clock::wall(&crate::System)
+    }
+
+    fn kept(&self, what: &'static str, now: Instant) {
+        let _ = (what, now);
+        #[cfg(feature = "test-hooks")]
+        crate::hooks::shutdown_waits();
+    }
 }
 
 /// What is wrong with `terminal`'s Leave, if anything. A relay session

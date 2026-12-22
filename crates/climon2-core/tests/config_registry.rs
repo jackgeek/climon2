@@ -22,7 +22,10 @@
 use climon2_core::{
     config::{
         AttachConfig, ConfigError, ExecConfig, MonitorConfig, RelayConfig,
-        registry::{self, Artefact, Kind, Read, Replacement, Retired, Setting, SettingDefault},
+        registry::{
+            self, Artefact, Example, Kind, Read, Replacement, Retired, Setting, SettingDefault,
+        },
+        web::WebConfig,
     },
     startup_envelope::StartupEnvelope,
 };
@@ -31,17 +34,19 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// What every read of `text` reports, merged in the file's own shape:
 /// `exec` for `scrollback` and `runtime`, the monitor for `client`, `monitor` and `tui`,
-/// and the relay for `relay.limits`.
+/// the relay for `relay.limits`, and the web monitor for `web`.
 fn effective(text: &str) -> Result<Value, String> {
     let bytes = text.as_bytes();
     let exec = ExecConfig::parse(bytes).map_err(|error| format!("exec: {error}"))?;
     let monitor = MonitorConfig::parse(bytes).map_err(|error| format!("monitor: {error}"))?;
     let relay = RelayConfig::parse(bytes).map_err(|error| format!("relay: {error}"))?;
+    let web = WebConfig::parse(bytes).map_err(|error| format!("web: {error}"))?;
     let mut report = serde_json::to_value(&monitor).unwrap();
     report["scrollback"] = serde_json::to_value(exec.scrollback).unwrap();
     report["runtime"] = serde_json::to_value(&exec.runtime).unwrap();
     report["tui"] = serde_json::to_value(monitor.tui()).unwrap();
     report["relay"] = json!({ "limits": relay.limits });
+    report["web"] = serde_json::to_value(web.web()).unwrap();
     Ok(report)
 }
 
@@ -134,13 +139,26 @@ fn every_setting_the_registry_lists_is_unique_and_found_by_its_path() {
     assert!(registry::find("scrollback.max_rows.x").is_none());
 }
 
+/// `example` written as TOML: the platform's folder as an absolute path
+/// on this system, whose root is the current directory's.
+fn example_value(example: Example) -> String {
+    match example {
+        Example::Toml(example) => example.to_owned(),
+        Example::Folder => {
+            let current = std::env::current_dir().unwrap();
+            let root = current.ancestors().last().unwrap().join("c2-run");
+            toml::Value::String(root.display().to_string()).to_string()
+        }
+    }
+}
+
 /// Values of `setting`'s type other than its default, each written as
 /// TOML, in the order they are tried.
 fn others(setting: &Setting) -> Vec<String> {
     let quoted = |text: &str| format!("\"{text}\"");
     let default = match &setting.default {
         SettingDefault::Value(value) => serde_json::to_value(value).unwrap(),
-        SettingDefault::Unset { example, .. } => return vec![(*example).to_owned()],
+        SettingDefault::Unset { example, .. } => return vec![example_value(*example)],
     };
     match setting.kind {
         Kind::Integer { min, max } => {
@@ -161,7 +179,10 @@ fn others(setting: &Setting) -> Vec<String> {
         Kind::Color | Kind::Background => vec![quoted("#123456")],
         Kind::Style => vec!["{ color = \"#123456\", italic = true }".to_owned()],
         Kind::Border => vec!["{ color = \"#123456\" }".to_owned()],
-        Kind::Directory | Kind::StatusItems => Vec::new(),
+        Kind::Origins { .. } => vec![r#"["https://example.com:8443"]"#.to_owned()],
+        Kind::Hosts => vec![r#"["push.example.com"]"#.to_owned()],
+        Kind::Plugin => vec![quoted("tailscale")],
+        Kind::Directory | Kind::StatusItems | Kind::WebItems => Vec::new(),
     }
 }
 
@@ -227,11 +248,15 @@ fn listed_kind(kind: Kind) -> String {
         Kind::Border => "border".to_owned(),
         Kind::Directory => "absolute path".to_owned(),
         Kind::StatusItems => "status bar items".to_owned(),
+        Kind::Origins { most } => format!("at most {most} https origins"),
+        Kind::Hosts => "host names".to_owned(),
+        Kind::Plugin => "none or a transport plugin name".to_owned(),
+        Kind::WebItems => "status items with widths in CSS pixels".to_owned(),
     }
 }
 
 /// Whether `now` accepts at least what `then` did: the same text, a range
-/// no narrower, or the same choices and more.
+/// no narrower, the same choices and more, or a list no shorter.
 fn accepts_at_least(then: &str, now: &str) -> bool {
     let range = |text: &str| -> Option<(u64, u64)> {
         let (min, max) = text.strip_prefix("integer ")?.split_once(" to ")?;
@@ -245,13 +270,20 @@ fn accepts_at_least(then: &str, now: &str) -> bool {
         let rest = text.strip_prefix("width of at least ")?;
         rest.strip_suffix(" cells or a percentage")?.parse().ok()
     };
+    let most = |text: &str| -> Option<(u64, String)> {
+        let (most, kind) = text.strip_prefix("at most ")?.split_once(' ')?;
+        Some((most.parse().ok()?, kind.to_owned()))
+    };
     match (range(then), range(now)) {
         (Some((then_min, then_max)), Some((min, max))) => min <= then_min && max >= then_max,
         _ => match (choices(then), choices(now)) {
             (Some(then), Some(now)) => now.is_superset(&then),
             _ => match (least(then), least(now)) {
                 (Some(then), Some(now)) => now <= then,
-                _ => then == now,
+                _ => match (most(then), most(now)) {
+                    (Some((then, listed)), Some((now, kind))) => now >= then && listed == kind,
+                    _ => then == now,
+                },
             },
         },
     }
@@ -267,6 +299,22 @@ fn a_narrower_range_is_not_accepted() {
     let width = |least| format!("width of at least {least} cells or a percentage");
     assert!(accepts_at_least(&width(8), &width(1)));
     assert!(!accepts_at_least(&width(8), &width(9)));
+    assert!(accepts_at_least(
+        "at most 16 https origins",
+        "at most 32 https origins"
+    ));
+    assert!(accepts_at_least(
+        "at most 16 https origins",
+        "at most 16 https origins"
+    ));
+    assert!(!accepts_at_least(
+        "at most 16 https origins",
+        "at most 15 https origins"
+    ));
+    assert!(!accepts_at_least(
+        "at most 16 https origins",
+        "at most 16 host names"
+    ));
     assert!(!accepts_at_least("boolean", "colour"));
     assert!(!accepts_at_least("integer 1 to 10", "boolean"));
 }
@@ -497,11 +545,12 @@ fn wrong_type(kind: Kind) -> &'static str {
 /// The reads that refuse `text`, naming `path`.
 fn refusing(path: &str, text: &str) -> BTreeSet<Read> {
     let bytes = text.as_bytes();
-    let reads: [(Read, Result<(), ConfigError>); 4] = [
+    let reads: [(Read, Result<(), ConfigError>); 5] = [
         (Read::Exec, ExecConfig::parse(bytes).map(drop)),
         (Read::Attach, AttachConfig::parse(bytes).map(drop)),
         (Read::Monitor, MonitorConfig::parse(bytes).map(drop)),
         (Read::Relay, RelayConfig::parse(bytes).map(drop)),
+        (Read::Web, WebConfig::parse(bytes).map(drop)),
     ];
     reads
         .into_iter()
@@ -547,13 +596,17 @@ fn a_wrong_checked_by_is_a_fault() {
 /// client its startup envelope from each; the client library the monitor's
 /// and the relay's `cm1_limits`, the take-control key and the runtime
 /// directory; the session daemon its start arguments; the monitor what its configuration and its
-/// limits' accessors return; the relay what its limits' accessors return.
+/// limits' accessors return; the relay what its limits' accessors return;
+/// the web monitor the keys, the key mode, the key hints, the runtime
+/// directory and the limits' accessors of its monitor configuration, and
+/// its `web` section (#1142, items 17 and 23).
 fn handed(text: &str) -> Result<BTreeMap<Artefact, String>, String> {
     let bytes = text.as_bytes();
     let exec = ExecConfig::parse(bytes).map_err(|error| format!("exec: {error}"))?;
     let attach = AttachConfig::parse(bytes).map_err(|error| format!("attach: {error}"))?;
     let monitor = MonitorConfig::parse(bytes).map_err(|error| format!("monitor: {error}"))?;
     let relay = RelayConfig::parse(bytes).map_err(|error| format!("relay: {error}"))?;
+    let web = WebConfig::parse(bytes).map_err(|error| format!("web: {error}"))?;
     let limits = &monitor.settings().limits;
     let envelope = |client| StartupEnvelope::Attach(client).to_json();
     let accessors = format!(
@@ -623,7 +676,36 @@ fn handed(text: &str) -> Result<BTreeMap<Artefact, String>, String> {
             ),
         ),
         (Artefact::Relay, relay_accessors),
+        (Artefact::WebMonitor, web_monitor(&web)),
     ]))
+}
+
+/// What the web monitor is handed of `web`.
+fn web_monitor(web: &WebConfig) -> String {
+    let monitor = web.monitor();
+    let limits = &monitor.settings().limits;
+    format!(
+        "{} {} {:?} {} {:?} {:?} {:?}",
+        monitor.escape_prefix(),
+        monitor.take_control_key(),
+        monitor.tui().keys,
+        monitor.tui().show_key_hints,
+        monitor.runtime(),
+        (
+            limits.library(),
+            limits.discovery(),
+            limits.model(),
+            limits.retry(),
+            limits.memory(),
+            limits.cadence(),
+            limits.search_bytes(),
+            limits.lanes(),
+            limits.admission(),
+            limits.assembly(),
+            limits.history_rows(),
+        ),
+        web.web(),
+    )
 }
 
 /// `path` set to `value` as one line of TOML.

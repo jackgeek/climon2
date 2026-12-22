@@ -16,7 +16,7 @@ use base64::Engine;
 use climon2_test_term::{Terminal, controlled_bash, give_up};
 use serde_json::{Value, json};
 use std::{fs, path::Path, process::Stdio};
-use support::{Package, TIMEOUT, detach, scripted_to, type_until};
+use support::{Package, detach, scripted_to, type_until};
 
 const ROWS: u16 = 30;
 const COLS: u16 = 120;
@@ -40,7 +40,7 @@ fn exec_bash(package: &Package, bash: &Path) -> Terminal {
     command.args(["--noprofile", "--norc", "-i"]);
     command.env("PS1", "COPY> ");
     let mut terminal = Terminal::spawn(command, ROWS, COLS).unwrap();
-    terminal.wait_for_text("COPY> ", TIMEOUT).unwrap();
+    terminal.wait_for_text("COPY> ").unwrap();
     terminal
 }
 
@@ -78,10 +78,10 @@ fn direct_attach_strips_every_clipboard_write() {
     let mut command = package.command("c2");
     command.args(["attach", &id]);
     let mut attach = Terminal::spawn(command, ROWS, COLS).unwrap();
-    attach.wait_for_text("exec-done", TIMEOUT).unwrap();
+    attach.wait_for_text("exec-done").unwrap();
     assert_copies_stripped(&mut attach, "attach");
     attach.send("exit 3\n").unwrap();
-    assert_eq!(attach.wait_exit(TIMEOUT).unwrap(), 3);
+    assert_eq!(attach.wait_exit().unwrap(), 3);
     drop(attach);
     assert!(package.list().is_empty());
     package.assert_clean();
@@ -175,9 +175,7 @@ fn stores_are(terminal: &Terminal, expected: &[&str]) {
 /// Waits until the host shows every one of `texts`.
 fn shows(terminal: &mut Terminal, texts: &[&str]) {
     terminal
-        .wait_for_screen(TIMEOUT, |screen| {
-            texts.iter().all(|text| screen.contains(text))
-        })
+        .wait_for_screen(|screen| texts.iter().all(|text| screen.contains(text)))
         .unwrap_or_else(|_| panic!("{texts:?} never shown:\n{}", terminal.screen()));
 }
 
@@ -191,7 +189,7 @@ fn monitor_with_two(package: &Package) -> Terminal {
     copying(package, "Beta");
     terminal.send("\x1dg").unwrap();
     terminal
-        .wait_for_screen(TIMEOUT, |screen| {
+        .wait_for_screen(|screen| {
             let listed = |label| {
                 screen
                     .lines()
@@ -207,7 +205,7 @@ fn monitor_with_two(package: &Package) -> Terminal {
 fn chosen(terminal: &mut Terminal, label: &str) {
     terminal.send("\r").unwrap();
     terminal
-        .wait_for_screen(TIMEOUT, |screen| {
+        .wait_for_screen(|screen| {
             screen
                 .lines()
                 .next()
@@ -309,7 +307,7 @@ fn the_monitor_offers_each_copy_and_writes_one_only_on_the_copy_key() {
     terminal.send("\x19").unwrap();
     terminal.send("\r").unwrap();
     terminal
-        .wait_for_screen(TIMEOUT, |screen| !screen.contains("Delete session"))
+        .wait_for_screen(|screen| !screen.contains("Delete session"))
         .unwrap();
     terminal.send("\x1b\x1b[I\x19").unwrap();
     stores_are(&terminal, &["Hello", "Newer", "Newer", "Newer"]);
@@ -318,7 +316,7 @@ fn the_monitor_offers_each_copy_and_writes_one_only_on_the_copy_key() {
         assert!(!screen.contains(text), "{text} drawn:\n{screen}");
     }
     terminal.send("\x1dx").unwrap();
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(terminal.wait_exit().unwrap(), 0);
     assert_eq!(stores(&terminal).len(), 4);
     finish(&package);
     package.assert_clean();
@@ -343,7 +341,7 @@ fn a_retired_passthrough_setting_leaves_direct_attach_stripping_copies() {
     let mut exec = exec_bash(&package, &bash);
     assert_copies_stripped(&mut exec, "exec");
     exec.send("exit 4\n").unwrap();
-    assert_eq!(exec.wait_exit(TIMEOUT).unwrap(), 4);
+    assert_eq!(exec.wait_exit().unwrap(), 4);
     drop(exec);
     package.assert_clean();
 }
@@ -370,7 +368,7 @@ fn a_retired_passthrough_setting_still_offers_the_session_on_screen() {
     shows(&mut terminal, &[&copied]);
     assert_eq!(stores(&terminal), [stored("Shown")]);
     terminal.send("\x1dx").unwrap();
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(terminal.wait_exit().unwrap(), 0);
     assert_eq!(stores(&terminal).len(), 1);
     finish(&package);
     package.assert_clean();
@@ -393,7 +391,7 @@ fn a_monitor_that_starts_later_pulls_the_copy_the_daemon_holds() {
     command.arg("monitor");
     let mut terminal = Terminal::spawn(command, ROWS, COLS).unwrap();
     terminal
-        .wait_for_screen(TIMEOUT, |screen| {
+        .wait_for_screen(|screen| {
             let top = screen.lines().next().unwrap_or_default();
             top.starts_with("Early") && top.contains("Controlling")
         })
@@ -417,7 +415,7 @@ fn a_monitor_that_starts_later_pulls_the_copy_the_daemon_holds() {
     terminal.send("\x19").unwrap();
     stores_are(&terminal, &[&large, "Later!"]);
     terminal.send("\x1dx").unwrap();
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(terminal.wait_exit().unwrap(), 0);
     assert_eq!(stores(&terminal).len(), 2);
     finish(&package);
     package.assert_clean();

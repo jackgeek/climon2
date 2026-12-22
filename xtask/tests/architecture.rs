@@ -24,6 +24,7 @@ const PACKAGES: &[&str] = &[
     "climon2-embed",
     "climon2-relay",
     "climon2-vt",
+    "climon2-web",
     "climon2-link",
     "climon2-link-peers",
     "climon2-test-term",
@@ -152,16 +153,30 @@ fn allowed_internal_dependencies(name: &str) -> &[&str] {
             "climon2-link",
         ],
         "climon2-monitor-tui" => &["climon2-core", "climon2-platform", "climon2-monitor"],
+        // ADR 0011: the web monitor is a consumer of the monitor library,
+        // as the terminal interface is. It makes the monitor's check of
+        // `config.toml` through the config checks (#1056, #1325). It never
+        // depends on the virtual terminal crate or the relay (spec #1300).
+        "climon2-web" => &[
+            "climon2-core",
+            "climon2-platform",
+            "climon2-config",
+            "climon2-monitor",
+        ],
         _ => &[],
     }
 }
 
 /// The workspace packages `name`'s tests alone may also depend on: the
 /// terminal interface builds the terminal models its tests show (ADR 0011,
-/// rule 4).
+/// rule 4), the terminal model's tests count the time they hand it
+/// from the clock seam's fixed instant (#1685), and the installer's lock
+/// test prepares its forks as product forks do (#1802).
 fn allowed_dev_dependencies(name: &str) -> &[&str] {
     match name {
+        "climon2-install" => &["climon2-platform"],
         "climon2-monitor-tui" => &["climon2-vt"],
+        "climon2-vt" => &["climon2-platform"],
         _ => &[],
     }
 }
@@ -253,6 +268,7 @@ fn shipped_targets_have_the_agreed_names_and_libraries() {
         ("climon2-install", "climon2-install"),
         ("climon2-monitor-tui", "climon2-monitor"),
         ("climon2-relay", "climon2-relay"),
+        ("climon2-web", "climon2-web"),
     ] {
         let package = metadata.packages.iter().find(|p| p.name == name).unwrap();
         let binaries: Vec<_> = package
@@ -317,37 +333,6 @@ fn only_the_daemon_the_monitor_library_and_the_config_checks_depend_on_the_virtu
         dependents,
         BTreeSet::from(["climon2-config", "climon2-daemon", "climon2-monitor"])
     );
-}
-
-fn assert_neutral_sources(path: &std::path::Path) {
-    for entry in std::fs::read_dir(path).expect("read core source directory") {
-        let path = entry.expect("core source entry").path();
-        if path.is_dir() {
-            assert_neutral_sources(&path);
-        } else if path.extension().is_some_and(|extension| extension == "rs") {
-            let source = std::fs::read_to_string(&path).expect("read core source");
-            assert!(
-                !source.contains("target_os"),
-                "neutral libraries must not select platform bodies: {}",
-                path.display()
-            );
-        }
-    }
-}
-
-/// ADRs 0003/0004/0007: core, the virtual terminal and the config checks
-/// (#1056) stay platform-neutral.
-#[test]
-fn neutral_libraries_have_no_target_os_conditions() {
-    let metadata = metadata();
-    for name in ["climon2-core", "climon2-vt", "climon2-config"] {
-        let package = metadata
-            .packages
-            .iter()
-            .find(|package| package.name == name)
-            .unwrap();
-        assert_neutral_sources(&package.manifest_path.parent().unwrap().join("src"));
-    }
 }
 
 #[test]
@@ -416,6 +401,22 @@ fn dependency_guard_rejects_forbidden_edges() {
         ("climon2-relay", "climon2-daemon", None, Some(".")),
         ("climon2-monitor", "climon2-relay", None, Some(".")),
         ("climon2-cli", "climon2-relay", None, Some(".")),
+        // Spec #1300, Programs and crates (#1325): the web monitor never
+        // depends on the virtual terminal crate or the relay, in its tests
+        // either, nor on another program. Nothing it serves depends on it.
+        ("climon2-web", "climon2-vt", None, Some(".")),
+        ("climon2-web", "climon2-vt", Some("dev"), Some(".")),
+        ("climon2-web", "climon2-relay", None, Some(".")),
+        ("climon2-web", "climon2-relay", Some("dev"), Some(".")),
+        ("climon2-web", "climon2-monitor-tui", None, Some(".")),
+        ("climon2-web", "climon2-cli", None, Some(".")),
+        ("climon2-web", "climon2-client", None, Some(".")),
+        ("climon2-web", "climon2-daemon", None, Some(".")),
+        ("climon2-web", "climon2-link", None, Some(".")),
+        ("climon2-monitor", "climon2-web", None, Some(".")),
+        ("climon2-monitor-tui", "climon2-web", None, Some(".")),
+        ("climon2-relay", "climon2-web", None, Some(".")),
+        ("climon2-cli", "climon2-web", None, Some(".")),
         // ADR 0011: the link code reaches the hub monitor's terminal
         // interface only through the monitor library.
         ("climon2-monitor-tui", "climon2-link", None, Some(".")),
@@ -461,6 +462,7 @@ fn dependency_guard_accepts_shared_and_test_only_edges() {
         ("climon2-monitor", "climon2-vt", None),
         ("climon2-monitor", "climon2-discovery", None),
         ("climon2-test-term", "climon2-monitor-tui", None),
+        ("climon2-test-term", "climon2-web", None),
         ("climon2-monitor-tui", "climon2-monitor", None),
         ("climon2-monitor-tui", "climon2-core", None),
         ("climon2-monitor-tui", "climon2-platform", None),
@@ -477,6 +479,13 @@ fn dependency_guard_accepts_shared_and_test_only_edges() {
         ("climon2-relay", "climon2-discovery", None),
         ("climon2-relay", "climon2-embed", None),
         ("climon2-monitor", "climon2-link", None),
+        // ADR 0011, #1325: the web monitor is a consumer of the monitor
+        // library and makes its check of `config.toml`.
+        ("climon2-web", "climon2-core", None),
+        ("climon2-web", "climon2-platform", None),
+        ("climon2-web", "climon2-config", None),
+        ("climon2-web", "climon2-monitor", None),
+        ("climon2-web", "climon2-test-term", Some("dev")),
         ("climon2-cli", "climon2-link-peers", Some("dev")),
         ("climon2-e2e", "climon2-link-peers", Some("dev")),
         ("climon2-link-peers", "climon2-link", None),

@@ -1,21 +1,12 @@
 //! Shared platform seams from ADR 0003.
 pub mod clock;
-#[cfg(windows)]
-#[path = "command/windows.rs"]
 pub mod command;
 pub mod connection;
 pub mod daemon;
 pub mod descriptor_limit;
 pub mod enclosing;
-#[cfg(windows)]
-#[path = "handoff/windows.rs"]
 pub mod handoff;
-#[cfg(unix)]
 pub mod handover;
-#[cfg(windows)]
-#[path = "handover/windows.rs"]
-pub mod handover;
-mod handover_value;
 pub mod home;
 pub mod home_lock;
 #[cfg(feature = "test-hooks")]
@@ -25,6 +16,7 @@ pub mod key_storage;
 pub mod library;
 pub mod link_socket;
 pub mod logging;
+pub mod loopback;
 pub mod native_path;
 pub mod notifier;
 pub mod origin;
@@ -37,8 +29,13 @@ pub mod process;
 pub mod pty;
 pub mod randomness;
 pub mod runtime;
-#[cfg(unix)]
 mod syscall;
 pub mod terminal;
+#[cfg(unix)]
+#[path = "lib.unix.rs"]
+mod unix;
 pub mod upgrade;
 pub mod waiting;
+#[cfg(windows)]
+#[path = "lib.windows.rs"]
+mod windows;

@@ -1,7 +1,7 @@
 //! `tui` (docs/for-humans/guide/configuration.md, "The terminal interface"):
 //! the terminal interface's settings, its theme and its key mode. A theme
 //! style and the status bar's item list are one setting each.
-use super::{Artefact, Given, Kind, Setting, SettingDefault, Value};
+use super::{Artefact, Example, Given, Kind, Setting, SettingDefault, Value};
 use crate::config::{
     Range,
     tui::{DRAWER_CELLS, MOST_MARGIN, MOST_MS},
@@ -30,8 +30,10 @@ const POSITIONS: &[&str] = &[
     "bottom-right",
 ];
 
-/// Only the monitor is handed a `tui` setting.
+/// Only the monitor is handed most `tui` settings.
 const MONITOR: Given = &[Artefact::Monitor];
+/// The web monitor is handed the two it shares (#1142, item 23).
+const SHARED: Given = &[Artefact::Monitor, Artefact::WebMonitor];
 
 const fn animation(path: &'static str, default: u64, description: &'static str) -> Setting {
     Setting::integer(path, MILLISECONDS, default, description).to(MONITOR)
@@ -45,7 +47,7 @@ pub(super) const TUI: [Setting; 15] = [
         Value::Boolean(true),
         "Whether the command palette hint and the first-run toast show.",
     )
-    .to(MONITOR),
+    .to(SHARED),
     Setting::new(
         "tui.animations",
         Kind::Boolean,
@@ -130,7 +132,7 @@ pub(super) const TUI: [Setting; 15] = [
         kind: Kind::StatusItems,
         default: SettingDefault::Unset {
             meaning: "The status drawer and the status bar show their default items.",
-            example: r#"[{ item = "status" }, { item = "label", width = "50%" }]"#,
+            example: Example::Toml(r#"[{ item = "status" }, { item = "label", width = "50%" }]"#),
         },
         description: "What the status drawer and the status bar show, in order, and how wide.",
         checked_by: &[],
@@ -380,4 +382,4 @@ pub(super) const KEYS: [Setting; 1] = [Setting::new(
     Value::Text("direct"),
     "The key mode the monitor starts in: commands on their own keys, or after the prefix.",
 )
-.to(MONITOR)];
+.to(SHARED)];
