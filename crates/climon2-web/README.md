@@ -131,3 +131,21 @@ the effect, never for time to pass. A release build reads no such file:
 `cargo test -p xtask --test test_hooks` checks that the variable is named
 only in code a test build compiles, and that a packaged test that sets it
 says what it does against a release archive.
+
+## Executed scenarios
+
+The scenarios of the acceptance documents that tests run so far, each with
+the layer its tests prove and the part they cover. A row starts with the
+scenario's ID and its layers before the first colon, and names each test in
+backticks: `cargo test -p xtask qualify::web` fails when a row names a
+scenario the documents do not list, a layer the scenario does not require,
+no layer, or a test no crate defines. A crate's own tests of part of a
+scenario say `supplement` there instead of a layer.
+
+| Scenario | Named test |
+|---|---|
+| WREQ-01 Web: `c2 web` listens on TCP loopback only, IPv4 and IPv6, and speaks plain HTTP, whatever the other `web` settings say | `wreq_01_c2_web_listens_on_tcp_loopback_only_and_speaks_plain_http` (`climon2-e2e/tests/web.rs`) |
+| WREQ-01 Web: with the port taken on either loopback address, it refuses to start, says so, and tries no other port | `wreq_01_with_the_port_taken_c2_web_refuses_to_start_and_tries_no_other` (`climon2-e2e/tests/web.rs`) |
+| WLIFE-01 Web: a second web monitor in a home, on the same port or another, fails with the climon2 error code naming the first's process and port, and changes nothing; two homes do not affect each other | `wlife_01_a_second_web_monitor_in_a_home_fails_naming_the_first` (`climon2-e2e/tests/web.rs`) |
+| WCMD-08 Web, `c2 web`'s part: each end of each `web` setting's range is accepted; one past it, the wrong type and a wrong form stop it with the registry's message; a mistake in any table stops it; left out, `web.port` is 7280 | `wcmd_08_c2_web_takes_each_end_of_each_range_and_nothing_past_it`, `wcmd_08_c2_web_takes_each_end_of_the_port_range`, `wcmd_08_c2_web_checks_every_other_web_setting`, `wcmd_08_a_mistake_in_any_table_stops_c2_web`, `wcmd_08_with_no_config_file_c2_web_uses_port_7280` (`climon2-e2e/tests/web.rs`) |
+| WLOG-01 Web, the "still running" record: the run's log gets one when 24 hours have passed on the test's clock, and none before | `wlog_01_a_still_running_record_comes_at_24_hours_and_not_before` (`climon2-e2e/tests/web.rs`) |
