@@ -17,6 +17,7 @@ pub mod dialog;
 pub mod drawer;
 #[cfg(unix)]
 mod exit;
+mod fixture;
 pub mod give_up;
 #[cfg(unix)]
 mod hello;
@@ -32,6 +33,7 @@ mod ownership;
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 pub mod ptrace;
 pub mod refusing;
+pub mod release_timing;
 #[cfg(unix)]
 mod shell;
 pub mod shown;
@@ -45,14 +47,15 @@ mod windows;
 
 pub use cell::{AnsiColor, Cell, Color, Cursor, CursorShape, Rendition, Underline, Width};
 #[cfg(unix)]
-pub use exit::{ChildProcess, exit_within};
+pub use exit::{ChildProcess, exited, exited_polled};
+pub use fixture::fixture_args;
 #[cfg(unix)]
 pub use hello::hello_peer;
 pub use input::{Click, Mouse, MouseButton, MouseModifiers};
 pub use inside::inside_session;
 #[cfg(unix)]
 pub use isolation::{Isolation, bin_path, client_library_path, copy_executable, process_command};
-pub use output::output_within;
+pub use output::output;
 #[cfg(unix)]
 pub use shell::controlled_bash;
 pub use signals::HostSignal;
@@ -62,12 +65,12 @@ pub use temp_home::{TempHome, runtime_directory, temp_root};
 pub use terminal::InputTerminal;
 #[cfg(unix)]
 pub use terminal::harness_shell;
-pub use terminal::{Modes, Options, Terminal};
+pub use terminal::{Modes, Options, Terminal, Timer};
 pub use test_name::current_test_name;
 #[cfg(windows)]
 pub use windows::{
     App, ConPty, Finished, HostModel, HostSettings, Isolation, JobShape, Key, LocalAppData,
-    Modifiers, Outside, PWSH_PROMPT, SESSION_VARIABLES, SHORT_ROOT, controlled_pwsh, end_process,
-    local_app_data, outside_any_session, process_command, process_outside_any_session, pwsh,
-    relay_outside, rerun_outside, sweep_local_app_data,
+    Modifiers, Outside, PWSH_PROMPT, SESSION_VARIABLES, SHORT_ROOT, WINDOWS_TIMEOUT,
+    controlled_pwsh, end_process, local_app_data, outside_any_session, process_command,
+    process_outside_any_session, pwsh, relay_outside, rerun_outside, sweep_local_app_data,
 };

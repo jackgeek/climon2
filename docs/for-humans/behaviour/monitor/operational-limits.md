@@ -10,7 +10,11 @@ model and recent page
 ([#167](https://github.com/jackgeek/climon2/issues/167)). `exec` passes the
 notification assembly limits to the session daemon, which enforces them
 with the release-constant notification text and record bounds
-([#98](https://github.com/jackgeek/climon2/issues/98)). Operating-system
+([#98](https://github.com/jackgeek/climon2/issues/98)). `exec` also passes
+it `payload.clipboard_kib`, the largest clipboard copy it holds, and the
+monitor pulls no larger copy and keeps the pull allowance within
+`memory.total_bytes`
+([#1273](https://github.com/jackgeek/climon2/issues/1273)). Operating-system
 limits are checked at admission
 ([#120](https://github.com/jackgeek/climon2/issues/120)). The client library
 rejects native instance limits it cannot honour, bounds worker cleanup by
@@ -93,7 +97,9 @@ configuration, under `monitor.limits`. Read and validate one snapshot before
 changing the [host](../../../../GLOSSARY.md#sessions) terminal. No live reload is implied.
 Tables below name fields relative to `monitor.limits`; omitted fields use their
 listed defaults. Byte fields use [bytes](../../protocol/TERMS.md#byte), duration fields
-milliseconds, other counts integers, and jitter integer percentages.
+milliseconds, other counts integers, and jitter integer percentages. One
+field is in units of 1,024 bytes and says so in its name,
+`payload.clipboard_kib`.
 [MiB](../../protocol/TERMS.md#mib) in explanatory tables is not a configuration suffix.
 
 Null, wrong types, duplicate known fields, overflow and inconsistent settings
@@ -128,18 +134,20 @@ the first 1000-row history chunk, which holds its recent page and is admitted
 at the first scroll (12,115,200 bytes), beside the monitor's one shared vte
 parser (2,097,152 bytes,
 [#166](https://github.com/jackgeek/climon2/issues/166)).
-`memory.client_bytes` is split between the session's client library, its
-held clipboard copy and its terminal model
-([#119](https://github.com/jackgeek/climon2/issues/119),
-[#476](https://github.com/jackgeek/climon2/issues/476)): the
+`memory.client_bytes` is split between the session's client library and
+its terminal model
+([#119](https://github.com/jackgeek/climon2/issues/119)): the
 library's `client_bytes` is its request and event queues, one wire frame
 and its 1,048,576-byte instance allocation (3,407,872 bytes by default),
-the copy takes the 65,536-byte release bound of one copy, both must fit
-`memory.client_bytes`, and the model may hold the rest,
-never a second allowance. `memory.total_bytes` must hold the parser, the
-model and page, the library's share and the copy, 22,536,647 bytes by
-default; `memory.client_bytes` the model, page, library share and copy,
-20,439,495 bytes by default, since the parser is the monitor's, not a client's;
+which must fit `memory.client_bytes`, and the model may hold the rest,
+never a second allowance. A monitor holds no
+[clipboard copy](../../../../GLOSSARY.md#status-and-attention) for a
+session, so none is counted here
+([ADR 0023](../../../adr/0023-clipboard-copy-is-held-by-the-session-daemon-and-pulled.md)).
+`memory.total_bytes` must hold the parser, the
+model and page and the library's share, 22,471,111 bytes by
+default; `memory.client_bytes` the model, page and library share,
+20,373,959 bytes by default, since the parser is the monitor's, not a client's;
 `memory.history_bytes_total`, then `history_bytes_per_session`, must hold
 the page. Each total is checked before the budgets it contains, so a refusal
 names the limit to raise, with both byte counts. `exec` does not make this
@@ -205,8 +213,9 @@ An illustrative override is:
 The monitor and `exec` validate this configuration, the monitor alone also
 against its terminal models' mandatory allocation (above); only the limits
 the status above lists are enforced. Only `exec` passes `payload.assembly_records`,
-`payload.assembly_bytes` and `deadlines.assembly_ms` on, to the daemon it
-starts (#98); a monitor's configuration never reconfigures a running daemon,
+`payload.assembly_bytes`, `deadlines.assembly_ms` (#98) and
+`payload.clipboard_kib` (#1273) on, to the daemon it
+starts; a monitor's configuration never reconfigures a running daemon,
 and it does not modify daemon `scrollback.max_rows`.
 
 ### Limits the file leaves unset
@@ -227,6 +236,10 @@ documented order, and the first broken rule is mended, until none is broken:
   `history_bytes_per_session` rises to hold them. Nothing in them is
   lowered, and the share is checked before any queue in it could fall to fit
   a smaller budget.
+- **The pull allowance** ([Payloads and parser state](#payloads-and-parser-state)):
+  an unset `payload.clipboard_kib` falls to the largest copy that a
+  `memory.total_bytes` the file sets can hold. A set `clipboard_kib` raises
+  an unset total, which the default never needs.
 
 The file is refused when two values it sets break a rule, when a ceiling it
 sets is too low for what must fit inside it (the refusal names the least
@@ -249,7 +262,7 @@ from the defaults can squeeze unset limits to useless values without an error.
 | Field | Default |
 |---|---:|
 | `memory.total_bytes` | 603979776 (576 MiB) |
-| `memory.client_bytes` | 67174400 (64 MiB per client/session, including its monitor model, plus the 64 KiB held clipboard copy, #476) |
+| `memory.client_bytes` | 67174400 (64 MiB and 64 KiB per client/session, including its monitor model) |
 | `memory.history_bytes_per_session` | 16777216 (16 MiB) |
 | `memory.history_bytes_total` | 268435456 (256 MiB) |
 | `history.max_rows` | 10000 |
@@ -497,8 +510,9 @@ when more outcomes wait undrained than fit: beside a full queue of output that
 takes 16 of them at the default limits.
 
 The largest record must always fit beside the kept room: 304 bytes plus the
-greatest of `transfer.chunk_bytes`, `payload.metadata_record_bytes` and one
-clipboard copy (65,536 bytes, or `transfer.drain_payload_bytes` if less). Under
+greater of `transfer.chunk_bytes` and `payload.metadata_record_bytes`. A
+pulled clipboard copy arrives in records of at most `transfer.chunk_bytes`,
+so no copy sets this size. Under
 limits too small for both, the library keeps less room, and waiting output can
 make it refuse a request before its operations are full. At the other default
 limits that happens below 398,384 bytes of `queues.event_bytes` or 49
@@ -539,8 +553,8 @@ refuse them, and the default limits never need it:
 
 - **Display.** The library splits a chunk into smaller records, as large as
   the room beside the outcomes of the requests then outstanding.
-- **A clipboard copy** cannot be split. One that is larger than that room
-  arrives as too large to offer.
+- **A pulled clipboard copy.** The library splits its chunks the same way:
+  a copy is never refused for want of room in the queue.
 - **Metadata.** One outcome and one record of `payload.metadata_record_bytes`
   always fit side by side. Where the allowance outside the progress reserve
   cannot hold both, the reserve gives way. Where the whole allowance cannot,
@@ -609,6 +623,7 @@ paint readiness still apply.
 | `payload.assembly_records` | 32 incomplete notification assemblies |
 | `payload.assembly_bytes` | 65536 total incomplete assembly allocation |
 | `deadlines.assembly_ms` | 5000 from assembly creation |
+| `payload.clipboard_kib` | 1024, the largest clipboard copy in units of 1,024 bytes (1 MiB); 1 through 65536 |
 
 Validate lengths before copying or allocating, including nested assembly state
 and library-owned deliveries. [UTF-8](../../protocol/TERMS.md#unicode-and-utf-8) limits
@@ -624,6 +639,49 @@ completed notification. Individual fragments must satisfy existing token limits;
 the completed notification must also fit its text and metadata-record ceilings.
 Charge serialized daemon parsing allocations to the client budget; this does not
 prescribe a serialized monitor-client parser.
+
+### The largest clipboard copy
+
+`payload.clipboard_kib` is the largest
+[clipboard copy](../../../../GLOSSARY.md#status-and-attention), and the one
+limit in the file that is not in bytes
+([ADR 0023](../../../adr/0023-clipboard-copy-is-held-by-the-session-daemon-and-pulled.md),
+[#1273](https://github.com/jackgeek/climon2/issues/1273)). No value turns
+copies off. Two programs read it, each when it starts:
+
+- **`c2 exec`** validates it and passes it on to the
+  [session daemon](../../../../GLOSSARY.md#sessions) it starts. The daemon
+  holds the session's last copy up to that size for as long as the session
+  lives, and the limit is fixed for that time: changing the file changes
+  only sessions started afterwards. A command's write past the limit
+  replaces nothing, and its notice names the session's limit. Sessions
+  started under different settings have different limits.
+- **A monitor** reads it as the largest copy it pulls. A session may hold a
+  copy larger than a monitor accepts. That monitor refuses the copy from
+  its notice, without pulling it, and applies the same limit to the size a
+  pull's answer states and to the bytes that arrive. Another monitor with a
+  larger limit can still pull it. The relay has no such limit: it holds no
+  copy.
+
+A monitor holds no copy between pulls and pulls one copy at a time, so it
+keeps room for exactly one: the **pull allowance**. It is 2,392 bytes for
+each unit of `clipboard_kib`, and 8 more: the copy's own 1,024 bytes and
+the 1,368 bytes of its base64 in the one write to the host, then the 8
+bytes around that write. At the default that is 2,449,416 bytes, and at the
+largest limit 156,762,120.
+
+`memory.total_bytes` must hold the pull allowance. Stated for the limit:
+`payload.clipboard_kib` may not exceed `memory.total_bytes` less 8, divided
+by 2,392 and rounded down. The default total holds the largest limit there
+is. The monitor always counts the allowance in what it tracks against
+`memory.total_bytes`, whether or not a pull is under way, so starting a
+pull changes nothing that histories may keep. `memory.client_bytes` counts nothing for a copy.
+
+The session daemon's own use is about 2.4 times its limit: the copy it
+holds and one write being read. While it still sends a pull of a copy that
+has since been replaced, it holds that copy too. Sending a pull raises no
+frame ceiling and no queue bound: the copy goes out in chunks of at most
+65,535 bytes, only as the connection takes them.
 
 ## Annotations
 

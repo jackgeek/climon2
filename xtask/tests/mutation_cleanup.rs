@@ -3,6 +3,10 @@
 //! ended, so the mutator waited for it for hours (#401). `tools/test-mutation.py` must end
 //! a hung run at its timeout, and either way leave no process behind.
 
+#[path = "../../crates/climon2-test-term/src/give_up.rs"]
+mod give_up;
+
+use give_up::wait_for;
 use std::{
     env, fs,
     io::Read,
@@ -10,11 +14,13 @@ use std::{
     process::{Child, Command, ExitStatus, Stdio},
     sync::mpsc,
     thread,
-    time::{Duration, Instant},
 };
 
 /// Set for the stand-in daemon, which then never ends by itself.
 const STAND_IN: &str = "MUTATION_CLEANUP_STAND_IN";
+
+/// The variable that names the runner's hook clock file (`tools/test-mutation.py`).
+const CLOCK: &str = "CLIMON2_MUTATION_CLOCK";
 
 /// A stand-in for Cargo. Its test run starts the stand-in daemon through a process that
 /// exits at once, so the daemon has no live parent; on Unix the daemon leads a session of
@@ -22,7 +28,8 @@ const STAND_IN: &str = "MUTATION_CLEANUP_STAND_IN";
 /// hangs when `MUTATION_CLEANUP_MODE` is `hang`. When it is `reap`, the run kills the
 /// daemon and fails unless it is gone within five seconds, as `climon2-fixtures`' leak
 /// tests wait for the orphans they kill. Otherwise the run passes. Each test run records
-/// its temporary-folder variables in `temp.txt`.
+/// its temporary-folder variables in `temp.txt`, and a run that hangs writes `hanging`
+/// once it has started the daemon, then waits forever.
 const CARGO: &str = r#"
 import os
 from pathlib import Path
@@ -50,7 +57,9 @@ if sys.argv[1:] == ["start"]:
     raise SystemExit(0)
 subprocess.run([sys.executable, __file__, "start"], check=True)
 if os.environ["MUTATION_CLEANUP_MODE"] == "hang":
-    time.sleep(600)
+    Path("hanging").write_text("")
+    while True:
+        time.sleep(3600)
 if os.environ["MUTATION_CLEANUP_MODE"] == "reap":
     daemon = int(Path("daemon.pid").read_text())
     os.kill(daemon, signal.SIGKILL)
@@ -72,7 +81,7 @@ if os.environ["MUTATION_CLEANUP_MODE"] == "reap":
 fn stand_in_daemon() {
     if env::var_os(STAND_IN).is_some() {
         loop {
-            thread::sleep(Duration::from_secs(60));
+            thread::park();
         }
     }
 }
@@ -113,15 +122,17 @@ impl Fixture {
     /// A mutant's run in `mode`, under `timeouts` when given, with its output piped as the
     /// mutator pipes it.
     fn run(&self, mode: &str, timeouts: Option<&str>) -> Run {
-        self.run_with(mode, timeouts, |_| {})
+        self.run_with(mode, timeouts, |_| {}, || {})
     }
 
-    /// As [`Fixture::run`], with `configure` applied to the runner's command.
+    /// As [`Fixture::run`], with `configure` applied to the runner's command, and `during`
+    /// called once the runner has started.
     fn run_with(
         &self,
         mode: &str,
         timeouts: Option<&str>,
         configure: impl FnOnce(&mut Command),
+        during: impl FnOnce(),
     ) -> Run {
         let script = Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
@@ -149,36 +160,68 @@ impl Fixture {
             command.env("CLIMON2_MUTATION_STAGE_TIMEOUTS", path);
         }
         in_own_group(&mut command);
+        command.env_remove(CLOCK);
         configure(&mut command);
-        let started = Instant::now();
-        let mut child = command.spawn().unwrap();
-        let output = drain(&mut child);
-        let status = wait(&mut child, started + Duration::from_secs(60));
-        let seconds = started.elapsed().as_secs_f64();
-        // The mutator reads until every holder of its pipe has closed it.
-        let output = output.recv_timeout(Duration::from_secs(10));
-        let daemon = fs::read_to_string(self.workspace().join("daemon.pid")).unwrap();
-        let daemon_survived = !gone(&daemon);
-        let status = status.expect("the run outlived its deadline");
-        let output = output.unwrap_or_else(|_| {
-            panic!("a process still holds the run's output; daemon {daemon} survived: {daemon_survived}")
-        });
-        assert!(
-            !daemon_survived,
-            "the stand-in daemon {daemon} outlived the run: {output}"
+        let mut runner = Started(command.spawn().unwrap());
+        let output = drain(&mut runner.0);
+        during();
+        let status = wait_for("the run's end", || runner.0.try_wait().unwrap());
+        let daemon = Daemon(fs::read_to_string(self.workspace().join("daemon.pid")).unwrap());
+        // The run sweeps the daemon before it ends; the system may take a moment to remove it.
+        wait_for(
+            &format!("the stand-in daemon {} to be gone", daemon.0),
+            || (!exists(&daemon.0)).then_some(()),
         );
-        Run {
-            status,
-            seconds,
-            output,
-        }
+        // The mutator reads until every holder of its pipe has closed it.
+        let output = wait_for("every holder of the run's output to close it", || {
+            output.try_recv().ok()
+        });
+        Run { status, output }
+    }
+
+    /// The hook clock file of a run that [`Fixture::set_clock`] moves.
+    fn clock(&self) -> PathBuf {
+        self.temp.path().join("clock")
+    }
+
+    /// From now on, the clock of a run whose hook names [`Fixture::clock`] stands `millis`
+    /// milliseconds past its origin. The file holds that all at once: no reading finds it
+    /// half written, and a rename that a reader holding the file blocks on Windows is tried
+    /// again.
+    fn set_clock(&self, millis: u64) {
+        let written = self.clock().with_extension("new");
+        wait_for("the clock's file to be written", || {
+            fs::write(&written, format!("={millis}")).ok()?;
+            fs::rename(&written, self.clock()).ok()
+        });
     }
 }
 
 struct Run {
     status: ExitStatus,
-    seconds: f64,
     output: String,
+}
+
+/// A process the test started, killed when the test ends however it ends.
+struct Started(Child);
+
+impl Drop for Started {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// The stand-in daemon's process ID, its process killed when the test ends if it is still
+/// there.
+struct Daemon(String);
+
+impl Drop for Daemon {
+    fn drop(&mut self) {
+        if exists(&self.0) {
+            terminate(&self.0);
+        }
+    }
 }
 
 /// Reads the child's stdout and stderr to their ends, on threads, and sends both once done.
@@ -197,34 +240,6 @@ fn drain(child: &mut Child) -> mpsc::Receiver<String> {
         let _ = sender.send(text + &errors.join().unwrap());
     });
     receiver
-}
-
-/// The child's status, or None once it is killed at `deadline`.
-fn wait(child: &mut Child, deadline: Instant) -> Option<ExitStatus> {
-    loop {
-        if let Some(status) = child.try_wait().unwrap() {
-            return Some(status);
-        }
-        if Instant::now() >= deadline {
-            child.kill().unwrap();
-            child.wait().unwrap();
-            return None;
-        }
-        thread::sleep(Duration::from_millis(20));
-    }
-}
-
-/// Waits up to ten seconds for `pid` to be gone, and kills it if it is not.
-fn gone(pid: &str) -> bool {
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while exists(pid) {
-        if Instant::now() >= deadline {
-            terminate(pid);
-            return false;
-        }
-        thread::sleep(Duration::from_millis(50));
-    }
-    true
 }
 
 #[cfg(unix)]
@@ -314,14 +329,26 @@ fn terminate(pid: &str) {
 }
 
 /// #401: a run that hangs ends at the suite's timeout, counts as killed, and takes the
-/// detached daemon its tests started with it.
+/// detached daemon its tests started with it. The run's clock stands still until the
+/// stage hangs, so all three seconds are left for it however slow the machine (#1722);
+/// then the test moves the clock to the timeout, which alone ends the run.
 #[test]
 fn a_hung_run_ends_at_its_timeout_with_every_process_it_started() {
     let fixture = Fixture::new();
-    let run = fixture.run("hang", Some(r#"{"suite": 3.0}"#));
+    fixture.set_clock(0);
+    let run = fixture.run_with(
+        "hang",
+        Some(r#"{"suite": 3.0}"#),
+        |command| {
+            command.env(CLOCK, fixture.clock());
+        },
+        || {
+            let hanging = fixture.workspace().join("hanging");
+            wait_for("the stage to hang", || hanging.exists().then_some(()));
+            fixture.set_clock(3_000);
+        },
+    );
     assert_eq!(run.status.code(), Some(124), "{}", run.output);
-    assert!(run.seconds >= 3.0, "cut early at {}s", run.seconds);
-    assert!(run.seconds < 20.0, "cut at {}s", run.seconds);
     assert!(
         run.output
             .contains("`--workspace` outlived its 3.0s stage timeout"),
@@ -338,7 +365,6 @@ fn a_passing_run_leaves_no_process_behind() {
         let fixture = Fixture::new();
         let run = fixture.run("pass", timeouts);
         assert!(run.status.success(), "{timeouts:?}: {}", run.output);
-        assert!(run.seconds < 20.0, "{timeouts:?}: took {}s", run.seconds);
     }
 }
 
@@ -365,11 +391,16 @@ fn the_tests_private_temporary_folder_is_at_most_four_bytes_longer_than_the_call
     let fixture = Fixture::new();
     let caller = fixture.temp.path().join("caller-temp");
     fs::create_dir(&caller).unwrap();
-    let run = fixture.run_with("pass", None, |command| {
-        for name in ["TMPDIR", "TMP", "TEMP"] {
-            command.env(name, &caller);
-        }
-    });
+    let run = fixture.run_with(
+        "pass",
+        None,
+        |command| {
+            for name in ["TMPDIR", "TMP", "TEMP"] {
+                command.env(name, &caller);
+            }
+        },
+        || {},
+    );
     assert!(run.status.success(), "{}", run.output);
 
     let recorded = fs::read_to_string(fixture.workspace().join("temp.txt")).unwrap();
@@ -395,7 +426,7 @@ fn a_process_whose_name_is_not_utf8_leaves_the_sweep_intact() {
         .path()
         .join(std::ffi::OsStr::from_bytes(b"name-\xff"));
     std::os::unix::fs::symlink(env::current_exe().unwrap(), &link).unwrap();
-    let bystander = Bystander(
+    let bystander = Started(
         Command::new(&link)
             .args(["--exact", "stand_in_daemon", "--ignored"])
             .env(STAND_IN, "1")
@@ -404,37 +435,20 @@ fn a_process_whose_name_is_not_utf8_leaves_the_sweep_intact() {
             .spawn()
             .unwrap(),
     );
-    let name = renamed(bystander.0.id());
-    assert!(name.contains(&0xff), "{name:?}");
+    renamed(bystander.0.id());
 
     let run = fixture.run("pass", None);
     assert!(run.status.success(), "{}", run.output);
 }
 
-/// The name of process `pid` once its exec has renamed it, or after ten seconds whatever
-/// name it has. `spawn` returns once the child's exec has let go of the parent's memory,
-/// which the kernel does before it renames the child, so a first read can still find the
-/// forked test thread's name.
+/// Waits until the exec of process `pid` has given it its name that is not UTF-8. `spawn`
+/// returns once the child's exec has let go of the parent's memory, which the kernel does
+/// before it renames the child, so a first read can still find the forked test thread's
+/// name.
 #[cfg(target_os = "linux")]
-fn renamed(pid: u32) -> Vec<u8> {
-    let deadline = Instant::now() + Duration::from_secs(10);
-    loop {
+fn renamed(pid: u32) {
+    wait_for("the bystander's exec to rename it", || {
         let name = fs::read(format!("/proc/{pid}/comm")).unwrap();
-        if name.contains(&0xff) || Instant::now() >= deadline {
-            return name;
-        }
-        thread::sleep(Duration::from_millis(10));
-    }
-}
-
-/// A process the test started, killed when the test ends however it ends.
-#[cfg(target_os = "linux")]
-struct Bystander(Child);
-
-#[cfg(target_os = "linux")]
-impl Drop for Bystander {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
+        name.contains(&0xff).then_some(())
+    });
 }

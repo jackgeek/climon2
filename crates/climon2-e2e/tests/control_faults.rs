@@ -1045,6 +1045,8 @@ fn installed_library_fails_a_stalled_delivery_without_timing_out_its_commands() 
         "metadata_record_bytes": metadata,
         "event_bytes": reserve + one_display + CHARGE + 128,
         "progress_bytes": 1,
+        // The room kept for outcomes is one request's, the Ready's.
+        "operations": 1,
         "operation_ms": 3000,
         "delivery_stall_ms": 6000,
     });
@@ -1152,12 +1154,13 @@ fn installed_library_keeps_a_final_the_daemon_sent_before_a_write_failed() {
     let mut peer = attached_peer(json!({}));
     peer["open"] = json!(records);
     // Room for the attach's records, one chunk and one outcome, never two
-    // chunks.
+    // chunks: the room kept for outcomes is one request's.
     let limits = json!({
         "chunk_bytes": chunk,
         "metadata_record_bytes": metadata,
         "event_bytes": 12 * CHARGE + 2048 + one_display + reserve,
         "progress_bytes": 1,
+        "operations": 1,
         "delivery_stall_ms": 5000,
     });
     let focus = json!({ "tag": "focus", "request_id": 2, "authority": [1, PERIOD, 2], "value": 1 });

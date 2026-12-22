@@ -3,6 +3,7 @@
 //! are those of the protocol's Hello and Close pages.
 
 use crate::layout::{self, Field, layout};
+use std::collections::BTreeSet;
 use std::fmt;
 
 /// The tag of a Hello record.
@@ -49,14 +50,15 @@ impl MonitorInstance {
     }
 }
 
-/// What each end states in its Hello: its release, its suggested name, the
-/// longest record it accepts and its monitor instance ID. Link revision 1
-/// publishes no capability token, so a Hello made here lists none and
-/// tokens received are ignored.
+/// What each end states in its Hello: its release, its suggested name, its
+/// link capability tokens, the longest record it accepts and its monitor
+/// instance ID. Link revision 1 publishes no capability token yet: a Hello
+/// lists none unless [`Hello::listing`] says otherwise.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Hello {
     release: String,
     name: String,
+    capabilities: BTreeSet<String>,
     largest_record: u32,
     monitor_instance: MonitorInstance,
 }
@@ -73,6 +75,7 @@ impl Hello {
         valid.then(|| Self {
             release: release.to_owned(),
             name: name.to_owned(),
+            capabilities: BTreeSet::new(),
             largest_record,
             monitor_instance: MonitorInstance::RELAY,
         })
@@ -84,6 +87,34 @@ impl Hello {
             monitor_instance: instance,
             ..self
         }
+    }
+
+    /// This Hello listing the link capability tokens `tokens`, each once,
+    /// or nothing when they break a limit: at most 64 tokens of at most 64
+    /// bytes, in a Hello record of at most 4,096 bytes.
+    pub fn listing<'a>(self, tokens: impl IntoIterator<Item = &'a str>) -> Option<Self> {
+        let capabilities: BTreeSet<String> = tokens.into_iter().map(str::to_owned).collect();
+        let listed = Self {
+            capabilities,
+            ..self
+        };
+        let valid = within(listed.capabilities.iter()) && listed.encode().len() <= HELLO_MOST;
+        valid.then_some(listed)
+    }
+
+    /// The link capability tokens the sender lists, each once. Hostile
+    /// text when received: a token this end does not list means nothing.
+    pub fn capabilities(&self) -> &BTreeSet<String> {
+        &self.capabilities
+    }
+
+    /// The link capabilities in use between the end that states this
+    /// Hello and the end that states `theirs`: the tokens both list.
+    pub fn shared(&self, theirs: &Hello) -> BTreeSet<String> {
+        self.capabilities
+            .intersection(&theirs.capabilities)
+            .cloned()
+            .collect()
     }
 
     /// The sender's monitor instance ID; a relay's is
@@ -107,13 +138,13 @@ impl Hello {
         self.largest_record
     }
 
-    /// The Hello record: its tag, then its body. It lists no capability.
+    /// The Hello record: its tag, then its body.
     pub(crate) fn encode(&self) -> Vec<u8> {
         let mut record = vec![HELLO];
         HelloLayout {
             release: self.release.clone(),
             name: self.name.clone(),
-            capabilities: Vec::new(),
+            capabilities: self.capabilities.iter().cloned().collect(),
             largest_record: self.largest_record,
             monitor_instance: self.monitor_instance.0,
         }
@@ -122,18 +153,26 @@ impl Hello {
     }
 
     /// The Hello whose body is `body`, or nothing when the body breaks the
-    /// layout or a limit in any way. The capabilities it lists are read
-    /// and ignored.
+    /// layout or a limit in any way. A token listed twice is kept once.
     pub(crate) fn decode(body: &[u8]) -> Option<Self> {
         let hello = layout::decode(body, HelloLayout::take)?;
-        let tokens = &hello.capabilities;
-        let listed = tokens.len() <= TOKENS_MOST && tokens.iter().all(|t| t.len() <= TEXT_MOST);
         let instance = MonitorInstance(hello.monitor_instance);
-        listed
+        let valid = within(hello.capabilities.iter());
+        let capabilities = hello.capabilities.into_iter().collect();
+        valid
             .then(|| Hello::new(&hello.release, &hello.name, hello.largest_record))
             .flatten()
-            .map(|stated| stated.from_monitor(instance))
+            .map(|stated| Self {
+                capabilities,
+                ..stated.from_monitor(instance)
+            })
     }
+}
+
+/// Whether `tokens` keep to a Hello's limits on capability tokens: at
+/// most 64, each at most 64 bytes.
+fn within<'a>(tokens: impl ExactSizeIterator<Item = &'a String>) -> bool {
+    tokens.len() <= TOKENS_MOST && tokens.into_iter().all(|t| t.len() <= TEXT_MOST)
 }
 
 layout! {

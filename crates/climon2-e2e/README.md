@@ -178,7 +178,7 @@ fixture, held at points by its `await-file` action) and reads their hello
 `state` to show that a passive connection never acquires control. The Fault
 cases use the host's clearly labelled fake daemon peer, an adversarial
 fixture that serves scripted hello and daemon wire revision 1 traffic
-(malformed, slow, bytewise, coalesced, oversized or truncated frames, lost or
+(malformed, slow, coalesced, oversized or truncated frames, lost or
 late answers, a peer that closes mid-conversation) and records every frame
 the library sent, so a replay or an early Open shows. Ordering uses trigger
 files and observable completion, never sleeps; every peer wait is bounded and
@@ -243,7 +243,7 @@ request with the plain answer of its kind.
 
 ## Session continuity scenarios
 
-Detach and reattach, takeover and hand-back, the placeholder, kill, listing
+Detach and reattach, takeover and hand-back, the take control screen, kill, listing
 state, restoration and release are packaged scenarios driven through controlled
 bash 5 outer terminals (section 6.1 of
 `docs/agents/session-continuity-plan.reviewed.gao.reviewed.md`). Each asserts
@@ -257,6 +257,21 @@ continuity scenarios and the packaged attach, kill, leave-policy and
 termination scenarios run unchanged on it: together they are the COM-01
 Monitor parity case and, after the retirement, the COM-01 Contract after
 retirement case for `list`, `attach` and `kill`.
+
+## The macOS smoke test and platform scenario
+
+macOS keeps two end-to-end files of its own (#1588, #1660), each built only on
+macOS and run against the final archive by the archive job:
+
+- `tests/smoke_macos.rs`, the smoke test:
+  `installer_built_bash_smoke_lists_one_session_and_preserves_exit_seven`.
+- `tests/scenarios_macos.rs`, the one macOS platform scenario, Apple's vim
+  and `less` in a session: `installed_real_vim_edits_and_saves` and
+  `installed_real_less_navigates_and_resizes`.
+
+Until the macOS switch, their twins in `tests/packaged.rs` run too, on
+Linux and macOS. At the switch `packaged.rs` becomes Linux-only and these
+two files are all macOS runs of this crate.
 
 ## Specification mapping
 
@@ -354,7 +369,8 @@ the owner thread.
 | COM-03 Library: `request_records`, `request_bytes`, `operations`, `event_records` and `event_bytes` at the limit and one past; full rejections consume no ID | `installed_library_bounds_requests_by_every_queue_limit` (`passive_admission.rs`) |
 | LIB-04 Library: one delivery allowed, `queue_full` while it is outstanding, its records unchanged and charged until released | `installed_library_holds_each_delivery_until_released` (`passive_admission.rs`) |
 | LIB-04 Fault: deliveries stop before `drain_payload_bytes`, which always holds a whole record | `installed_library_batches_records_within_drain_payload_bytes` (`passive_admission.rs`) |
-| COM-02 and LIB-04 Fault: frames split bytewise or coalesced; daemon records wait while the event queue is full, never dropped or overrunning it | `installed_library_holds_daemon_records_while_the_event_queue_is_full` (`passive_admission.rs`) |
+| COM-02 and LIB-04 Fault: frames coalesced; daemon records wait while the event queue is full, never dropped or overrunning it | `installed_library_holds_daemon_records_while_the_event_queue_is_full` (`passive_admission.rs`) |
+| COM-02 Fault: frames split anywhere, down to a byte at a read, are reassembled exactly | `frames_split_anywhere_or_coalesced_are_reassembled_exactly` (`climon2-client`'s `library/link.rs`) |
 | LIB-04 Fault: each record charged its header twice (the `cm1_record` and the library's copy) and the bytes it owns once | `installed_library_charges_each_record_its_header_and_the_bytes_it_owns` (`passive_admission.rs`) |
 
 ### Library layer: control and display (`tests/control*.rs`, #94)
@@ -419,15 +435,17 @@ before it.
 | STA-06 Library: exact native mapping, notification text exactly at `notification_title_bytes` and `notification_body_bytes` with multi-byte characters, a body alone, no episode; progress states and percentages, an unknown percentage absent; a queued notification charged its record and text, progress its record alone | `installed_library_maps_notifications_and_progress_exactly_at_their_bounds` |
 | STA-06 Fault and LIM-01 Library: notification title or body one byte past its bound `resource_limit`, never truncated; a notification with neither title nor body, a notification or progress before the Initial metadata, progress without `progress-v1`, Initial metadata progress against the selection `invalid_record` | `installed_library_fails_the_connection_on_notification_and_progress_faults` |
 
-### Library layer: clipboard copies (`tests/clipboard_library.rs`, #476)
+### Library layer: clipboard copies (`tests/clipboard_library.rs`, #476, #1273)
 
 | Scenario | Named test |
 |---|---|
-| CLP-02 Library: exact native mapping of wire Clipboard to `CM1_CLIPBOARD`, text, bytes that are not UTF-8, too large and the 65,536-byte copy, each charged its record and bytes | `installed_library_maps_clipboard_copies_exactly` |
-| CLP-02 Fault: unselected, early, empty, unknown-kind and trailing records `invalid_record`; a copy past 65,536 bytes `resource_limit` | `installed_library_fails_the_connection_on_clipboard_faults` |
-| CLP-02 Library: `clipboard-v1` requested with the default `drain_payload_bytes`, withheld with one byte less | `installed_library_offers_copies_only_when_a_delivery_holds_one` |
+| CLP-02 Library: exact native mapping of wire Clipboard to `CM1_CLIPBOARD`: the copy held at opening, a new copy and a write too large as notices with numbers and sizes and no bytes; `CM1_PULL_CLIPBOARD` and its `CM1_CLIPBOARD_RESULT`; the pulled bytes as chunks, bytes that are not UTF-8 and a full 65,535-byte chunk included, and their end; a pull of a session with no copy; a chunk charged its record and bytes | `installed_library_maps_notices_and_a_pulled_copy_exactly` |
+| CLP-02 Library (#1267): a pulled copy's bytes are cut to `chunk_bytes`, in order and exact | `installed_library_cuts_a_pulled_copys_bytes_to_the_chunk_limit` |
+| CLP-02 Fault: unselected, early, empty, unknown-kind, zero, short and trailing records, and bytes or an end that answer no pull, `invalid_record` | `installed_library_fails_the_connection_on_clipboard_faults` |
+| CLP-02 Fault: a pull's bytes past the size its answer named, or ended before it, `invalid_record` | `installed_library_fails_the_connection_when_a_pull_breaks_its_stated_size` |
+| CLP-02 Library: `clipboard-v1` is requested whatever `drain_payload_bytes` is | `installed_library_offers_the_clipboard_family_whatever_a_delivery_holds` |
 
-### Clipboard copies (`tests/clipboard.rs`, #476)
+### Clipboard copies (`tests/clipboard.rs`, #476, #1273)
 
 Packaged, against real daemons, with no test hook, so each runs in a test
 build and against a release archive. The host is the test terminal, which
@@ -435,9 +453,10 @@ records every clipboard store it is asked for.
 
 | Scenario | Named packaged test |
 |---|---|
-| CLP-01 Monitor: toasts name the session and size, never the text; nothing stored before prefix+c, nothing with no copy held; prefix+c over the session list stores the highlighted session's copy and says so; newer copies replace older ones per session; too large keeps the copy; two presses store twice | `the_monitor_offers_each_copy_and_writes_one_only_on_prefix_c` |
+| CLP-01 Monitor: toasts name the session and size, never the text; nothing stored before the copy command, which says a session has no copy when it has none; over the session list it pulls and stores the highlighted session's copy and says so; newer copies replace older ones per session; a write past the session's limit keeps the copy; each press pulls and stores again | `the_monitor_offers_each_copy_and_writes_one_only_on_the_copy_key` |
+| CLP-02 Monitor: a monitor that starts after a copy was made raises no toast for it and still pulls it, whole, from the session's daemon; the next copy is announced | `a_monitor_that_starts_later_pulls_the_copy_the_daemon_holds` |
 | CLP-02 Monitor, item 10: `c2 exec` and `c2 attach` strip every write, a long one included | `direct_attach_strips_every_clipboard_write` |
-| CLP-03 Monitor: a config file still holding the removed `client.clipboard` `"passthrough"` is accepted; `c2 exec` strips every write, and the monitor holds and toasts the session on screen's copy and another's, writing one only on prefix+c | `a_retired_passthrough_setting_leaves_direct_attach_stripping_copies`, `a_retired_passthrough_setting_still_offers_the_session_on_screen` |
+| CLP-03 Monitor: a config file still holding the removed `client.clipboard` `"passthrough"` is accepted; `c2 exec` strips every write, and the monitor toasts the session on screen's copy and another's, writing one only on the copy command | `a_retired_passthrough_setting_leaves_direct_attach_stripping_copies`, `a_retired_passthrough_setting_still_offers_the_session_on_screen` |
 
 ### Library layer: limits and accounting (`tests/limits.rs`, #99)
 
@@ -452,9 +471,9 @@ records every clipboard store it is asked for.
 | LIM-02 Library: submitted work's outcome room excludes the progress reserve: two Leaves at the limit, a third `queue_full` though the whole allowance holds it (records and bytes) | `installed_library_keeps_the_progress_reserve_from_submitted_work` |
 | LIM-02 Library and Fault: a Display at the ordinary limit, then a Command final queued into the reserve with nothing drained, and the next Display, one past, waiting until a release, in order | `installed_library_serves_protected_records_from_the_progress_reserve` |
 | LIM-02 Library and Fault (#1227): at the default limits undrained Displays fill their room to the byte and more wait; a Ready, a Resize, a Focus and Inputs are accepted up to `operations`, one past is `queue_full` with its ID not consumed, and every Display and answer then arrives in order; the room is the same after the first flood is released, with protected records queued | `installed_library_accepts_requests_while_display_fills_its_room`, `installed_library_keeps_the_room_of_requests_through_repeated_floods` |
-| LIM-02 Fault (#1227, #1296), test builds only: a relayed session's flood fills its client on the relay while the link has no credit; sixteen Inputs sent then are all answered, none refused. The session daemon's `CLIMON2_DAEMON_NO_PROGRESS_MS` hook keeps the relay's client, which reads nothing until the credit, for ten minutes | `lim_02_a_relayed_flood_never_makes_the_relay_refuse_a_request` (`relay_limits.rs`) |
+| LIM-02 Fault (#1227, #1296), test builds only: a relayed session's flood fills its client on the relay while the link has no credit; sixteen Inputs sent then are all answered, none refused. The session daemon reads a controllable clock nothing advances (`CLIMON2_DAEMON_CLOCK`), so it never loses the relay's client, which reads nothing until the credit | `lim_02_a_relayed_flood_never_makes_the_relay_refuse_a_request` (`relay_limits.rs`) |
 | LIM-02, CTL-05, FOC-01 Monitor and Fault (#1266): with the session's daemon stopped and its operations full of typing, opening the sessions drawer brings a Resize, Focus and Set viewing that find no room; once the daemon answers, the session is narrowed and gets the focus-out, and the typing refused never arrives | `lim_02_what_opening_the_drawer_brings_reaches_a_session_whose_operations_were_full` (`sessions_drawer.rs`) |
-| LIM-02 Library and Fault (#1267): with a chunk or a metadata record as large as the event allowance outside the progress reserve, or one record outside it, a whole Display arrives before and after an Input's answer, split where it must be, and the connection detaches cleanly; a copy one byte too large for the allowance arrives as too large | `installed_library_delivers_the_largest_chunk_at_the_tightest_limits`, `installed_library_reports_a_copy_the_event_allowance_cannot_hold_as_too_large` (`clipboard_library.rs`) |
+| LIM-02 Library and Fault (#1267): with a chunk or a metadata record as large as the event allowance outside the progress reserve, or one record outside it, a whole Display arrives before and after an Input's answer, split where it must be, and the connection detaches cleanly | `installed_library_delivers_the_largest_chunk_at_the_tightest_limits` |
 | LIM-01 Library and Fault: Displays within `restoration_stall_ms` keep a restoration alive past it and it completes; a stop fails with library `timeout` at the stall deadline; a restoration within `restoration_total_ms` completes and one past it fails the same way though no gap stalls; retry passive; once complete or revoked, the connection outlives the stall deadline with no Display and detaches cleanly | `installed_library_bounds_a_restoration_by_its_stall_and_total_deadlines` |
 | LIM-02 Fault: a delivery-deadline failure states the two records still undelivered | `installed_library_fails_a_stalled_delivery_without_timing_out_its_commands` (`control_faults.rs`) |
 | LIM-01 and LIM-02 Library (earlier evidence): request, event, operation and delivery queues at the limit and one past; drains within `drain_payload_bytes`; daemon records wait, never dropped, while the event queue is full; drained-but-unreleased deliveries stay charged; frames and titles at and one past their limits; a stalled delivery fails `delivery_stalled`; shutdown stays callable with full queues | `installed_library_bounds_requests_by_every_queue_limit`, `installed_library_batches_records_within_drain_payload_bytes`, `installed_library_holds_daemon_records_while_the_event_queue_is_full`, `installed_library_holds_each_delivery_until_released` (`passive_admission.rs`), `installed_library_accepts_records_exactly_at_their_limits`, `installed_library_fails_the_connection_on_traffic_revision_one_forbids` (`passive_faults.rs`), `installed_library_fails_a_stalled_delivery_without_timing_out_its_commands` (`control_faults.rs`) |
@@ -513,7 +532,7 @@ earlier run would, so they open on the empty state.
 | ENT-01 `c2 monitor` and `c2 m` open the same installed monitor through the launcher: top row, empty state, exact host modes, prefix+x exits 0 with the prefix read alone | `installed_monitor_and_m_open_the_same_monitor` |
 | INP-01 configured prefix hint and exit 0, null take-control key accepted; once read, Ctrl+C and the default prefix+x are not exits (SIGTERM then gives 143) | `installed_monitor_hints_and_exits_with_the_configured_prefix` |
 | INP-01 an escape prefix turned off and invalid keys refused before terminal changes | `installed_monitor_refuses_a_prefix_turned_off_and_invalid_keys` |
-| INP-01 (takeover, #187) the placeholder another client's attach leaves names the configured take-control key (Ctrl+B), which takes control back; the default Ctrl+T is then an ordinary key | `the_placeholder_names_the_configured_take_control_key` |
+| INP-01 (takeover, #187) the take control screen another client's attach leaves names the configured take-control key (Ctrl+B), which takes control back; the default Ctrl+T is then an ordinary key | `the_take_control_screen_names_the_configured_take_control_key` |
 | CFG-01 and SET-01 unreadable and malformed TOML, wrong type, repeated key, overflow, out-of-range and inconsistent settings and bad `tui` settings: one diagnostic, 125, no terminal change | `installed_monitor_refuses_every_invalid_configuration_before_the_terminal_changes` |
 | CFG-01 limits one byte short of the monitor's parser and one 500x200 session's documented current model and recent page (total), of the model and page (client budget) or recent page (history total, then per-session history budget): one diagnostic naming that limit, 125, no terminal change; at those limits the monitor opens and prefix+x exits 0 (#167) | `installed_monitor_refuses_limits_that_cannot_hold_the_largest_session_model` |
 | CFG-01 `tui.show_key_hints` false hides the empty state's hint, prefix+x still exits; unknown and unrelated settings ignored | `installed_monitor_without_key_hints_shows_none_and_still_exits` |
@@ -550,12 +569,12 @@ earlier run would, so they open on the empty state.
 | COM-04 (Fault; #1281) with `chunk_bytes` as large as `request_bytes`, a paste of a full chunk is cut to fit with the request's cost: its first chunk arrives and the session stays open to typing | `a_paste_of_a_chunk_as_large_as_the_request_queue_is_cut_to_fit` |
 | INP-04 (Fault) revocation, a new restoration and a too-small host in the middle of a paste, and revocation with a prefix pending, discard the rest and the prefix; after the restoration (once ready) and the too-small host (at once) the application gets the end marker (owner decision on #111) | `a_target_change_discards_the_rest_of_a_paste_and_a_pending_prefix` |
 | INP-04 (Fault: disconnect) the selected session's daemon killed with a prefix pending discards the prefix; the next key is no exit and reaches no other session | `a_disconnect_discards_a_pending_prefix` |
-| REC-01 (Fault: transport loss), REC-02 (Fault), COM-03, COM-05, DSC-05 (#116) a fake daemon's lost connection keeps its history read-only under exactly `Reconnecting...` while the retry is scheduled and while it runs; the reconnect shows the placeholder and the new client was sent nothing but its Leave | `a_lost_connection_keeps_its_history_read_only_while_its_retry_is_scheduled`, `a_lost_connection_keeps_its_history_read_only_until_a_passive_reconnect` |
+| REC-01 (Fault: transport loss), REC-02 (Fault), COM-03, COM-05, DSC-05 (#116) a fake daemon's lost connection keeps its history read-only under exactly `Reconnecting...` while the retry is scheduled and while it runs; the reconnect shows the take control screen and the new client was sent nothing but its Leave | `a_lost_connection_keeps_its_history_read_only_while_its_retry_is_scheduled`, `a_lost_connection_keeps_its_history_read_only_until_a_passive_reconnect` |
 | REC-02, REC-01, HDL-01, COM-06, DSC-05 (#116) a killed daemon's history read-only under `Reconnecting...`, then `Session no longer exists` with retries stopped, the wheel scrolling it; `c2 kill` leaves a final row selectable read-only with no content, never retried; discovery continues | `killed_and_ended_sessions_stay_read_only_and_are_never_retried` |
 | REC-01 (Fault: missing library, repaired installation, permanent rejection, backoff with jitter and cap), LIB-02, DSC-05 (Fault) (#116) | `failed_clients_retry_with_backoff_until_repaired_or_rejected_for_good` |
 | REC-01 (Fault: contained panic), LIB-05 (#116; hooked only) | `a_contained_panic_is_retried_on_its_own_row` |
 | REC-01 (Monitor, Fault: missing metadata, #293, #985, #1095; hooked only): a session that ends while the monitor's client is held before its Open (`hold-open:` hook) leaves the monitor connecting with nothing selected, is listed Unavailable and, selected, says `Session no longer exists`; no screen shows an outcome | `a_session_that_ends_while_the_monitor_connects_shows_as_gone` (`gone_at_connect.rs`) |
-| LIM-03 (Monitor, Fault: rejected updates), LIM-01 (Monitor: the model's share of the client budget), REC-01, REC-02 (#119; owner decisions: passive retry, the budget split): at the largest session's mandatory client budget a fake session's model refuses more combining marks than its 16,966,087-byte share holds; the session becomes Unavailable with its accepted lines read-only under `Reconnecting...` and the model's error in the top row, is retried passively to the placeholder, and another session's client goes on | `a_session_over_its_memory_limit_becomes_unavailable_read_only_and_is_retried` |
+| LIM-03 (Monitor, Fault: rejected updates), LIM-01 (Monitor: the model's share of the client budget), REC-01, REC-02 (#119; owner decisions: passive retry, the budget split): at the largest session's mandatory client budget a fake session's model refuses more combining marks than its 16,966,087-byte share holds; the session becomes Unavailable with its accepted lines read-only under `Reconnecting...` and the model's error in the top row, is retried passively to the take control screen, and another session's client goes on | `a_session_over_its_memory_limit_becomes_unavailable_read_only_and_is_retried` |
 | LIM-03 (Monitor, #119): with the least `history_bytes_per_session`, 8,000 lines keep only the newest, under the truncation notice, the live page intact | `history_past_its_byte_budget_is_discarded_oldest_first_with_its_notice` |
 | LIM-06 (Monitor: render cadence, #119): 5 fps under 50 lines a second, while the large sessions drawer opens and prefix+x exits | `rendering_keeps_to_its_frame_rate_while_input_the_large_drawer_and_exit_respond` |
 | LIM-06 (Monitor: notification work), NOT-02 (#119): 200 attention episodes from eight fake sessions ring at most five toasts while the large sessions drawer and exit respond | `a_notification_storm_stays_within_the_toast_bound_while_input_responds` |
@@ -613,6 +632,23 @@ rows appearing in the sessions drawer ([#106](https://github.com/jackgeek/climon
 and `c2 kill` leaving an independently running monitor's row in place
 ([#116](https://github.com/jackgeek/climon2/issues/116)).
 
+### Pair layer: the Linux form of scenarios Windows also runs (#1626)
+
+These scenarios had a whole-product run only in `climon2-cli`'s Windows
+tests. Each test here is that test's platform-neutral half, on Linux and
+macOS. The monitor-link scenarios are
+`docs/for-humans/behaviour/monitor-link/acceptance.md`'s.
+
+| Scenario | Named test |
+|---|---|
+| STO-01 Pair: each side keeps its pairing in its own files, with exactly the specified fields | `tests/security.rs`: `sto_01_each_side_keeps_its_pairing_in_its_own_files` |
+| SEC-01 Pair: two links of one pairing share no key or ciphertext | `tests/security.rs`: `sec_01_two_links_of_one_pairing_share_no_key_or_ciphertext` |
+| SEC-02 Pair: an altered transport unit ends the link and the hub monitor redials | `tests/security.rs`: `sec_02_an_altered_unit_ends_the_link_and_the_hub_monitor_redials` |
+| SEC-06 Pair: only the pinned key links, wherever the relay is; an impostor at the remembered address changes nothing | `tests/security.rs`: `sec_06_only_the_pinned_key_links_wherever_the_relay_is` |
+| ADV-02 Pair: each advertised session carries what it ran and nothing private, read by a stand-in hub monitor on a clock that stands still | `tests/advertisement.rs`: `adv_02_each_advertised_session_carries_what_it_ran_and_nothing_private` |
+| LOSS-02 and AUTH-04 Pair: the upgrade restart leaves each session to its succession, and the hub monitor links again without a PIN | `tests/upgrade.rs`: `loss_02_the_upgrade_restart_leaves_each_session_to_its_succession` |
+| PAIR-07 Pair: a hub monitor stopped by Ctrl+C before its first link never says paired and remembers nothing; the relay consumed the invitation and keeps it | `tests/pair.rs`: `pair_07_a_hub_monitor_stopped_before_its_first_link_is_kept_by_the_relay` |
+
 ### Deliberately reused preceding boundary evidence
 
 This crate closes cross-component gaps rather than duplicating every existing
@@ -621,11 +657,11 @@ remain in those crates' READMEs and test doc comments. In particular:
 
 - Unsafe runtime directory refusal:
   `issue18_private_directory_refuses_symlink_file_and_permissive_mode_without_repair`
-  in platform `tests/runtime.rs`.
+  in platform `tests/private_unix.rs`.
 - Empty readiness pipe and absolute deadlines:
   `issue19_empty_readiness_kills_daemon_and_cleans_metadata_before_socket` and
-  `issue19_readiness_uses_real_five_second_absolute_deadline` in platform
-  `tests/daemon.rs`. There is no public packaged empty-readiness hook.
+  `issue19_readiness_uses_a_five_second_absolute_deadline` in platform
+  `tests/daemon_unix.rs`. There is no public packaged empty-readiness hook.
 - Actual stalled-producer/lossless 8 MiB backpressure:
   `saturation_backpressures_the_pty_without_blocking_probes_or_losing_bytes` in
   daemon `tests/revision1/terminal.rs`, and

@@ -302,9 +302,7 @@ fn left_by(package: &Package, options: Options, exit: Exit) -> Vec<u8> {
         Exit::Panic => 101,
     };
     if matches!(exit, Exit::Panic) {
-        terminal
-            .wait_for_text("OUTER-DONE=101", support::TIMEOUT)
-            .unwrap();
+        terminal.wait_for_text("OUTER-DONE=101").unwrap();
         return terminal.received();
     }
     assert_released(package, &mut terminal, status);

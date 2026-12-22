@@ -503,7 +503,7 @@ fn derived_restoration_keeps_the_prologue_modes_and_skips_pending_wrap() {
 #[test]
 fn synchronized_output_is_never_buffered_by_the_engine() {
     let mut vt = vt(10, 2, 10);
-    let start = std::time::Instant::now();
+    let start = climon2_platform::clock::epoch();
     vt.feed(b"\x1b[?2026hvisible", start);
     assert!(vt.tick(start + std::time::Duration::from_millis(150)));
     assert_eq!(screen(&host(10, 2, &restored(&mut vt))), ["visible", ""]);

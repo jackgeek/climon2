@@ -50,7 +50,7 @@ mod tests {
     /// overran.
     #[test]
     fn frames_are_due_at_most_once_per_frame_interval() {
-        let start = Instant::now();
+        let start = climon2_platform::clock::epoch();
         let nanosecond = Duration::from_nanos(1);
         for (fps, nanos) in [(30, 33_333_333), (1, 1_000_000_000), (120, 8_333_333)] {
             let mut frames = Frames::new(fps);
@@ -75,7 +75,7 @@ mod tests {
     /// frame due early.
     #[test]
     fn an_earlier_instant_is_never_due() {
-        let start = Instant::now() + Duration::from_secs(1);
+        let start = climon2_platform::clock::epoch() + Duration::from_secs(1);
         let mut frames = Frames::new(30);
         frames.painted(start);
         assert!(!frames.due(start - Duration::from_millis(500)));

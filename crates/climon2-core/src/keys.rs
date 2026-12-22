@@ -44,7 +44,7 @@ impl fmt::Display for ControlKey {
 /// The take-control key (`client.take_control_key`; #851): any key one
 /// byte sends, a control key or a printable ASCII character other than a
 /// space, so every client still carries it as one byte. It acts only while
-/// a session shows the placeholder, where typed keys reach no session, so a
+/// a session shows the take control screen, where typed keys reach no session, so a
 /// plain `t` never steals a key from one.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct TakeControlKey(u8);

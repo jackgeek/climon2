@@ -597,7 +597,7 @@ A recording of one scripted real session, holding the client interface events it
 _Avoid_: Session capture, sample data
 
 **Second-release fixture**:
-A clearly labelled, test-only second release, installed beside the release under test in a sibling version folder: the client library source built with its own release identity and without test hooks, and a session daemon with its release compiled in and a private behaviour of its own, so that a call or a connection crossing releases shows. Its daemon does not offer `annotations-v1`, as a release from before that family would. It is never shipped.
+A clearly labelled, test-only second release, installed beside the release under test in a sibling version folder: the client library source built with its own release identity and without test hooks, a session daemon with its release compiled in and a private behaviour of its own, and an installer that installs it as that release, so that a call or a connection crossing releases shows. Its daemon does not offer `annotations-v1`, as a release from before that family would. It is never shipped.
 _Avoid_: Fake release, old version
 
 **Terminal oracle**:
@@ -612,8 +612,20 @@ The test harness's description of how one qualified host terminal creates, feeds
 _Avoid_: Host profile, host emulation
 
 **Smoke test**:
-The single end-to-end check that a freshly installed climon2 can start a bash session from bash, be listed, exit with the command's status, and leave nothing behind.
+The one end-to-end check per operating system that a freshly installed climon2 can start a session of that system's shell from that shell, be listed, be reattached, exit with the command's status, and leave nothing behind.
 _Avoid_: Sanity test, canary
+
+**Platform seam**:
+One platform-specific concern behind an interface that is the same on every platform.
+_Avoid_: Piece, native module
+
+**Platform file**:
+A source file that holds the code for one operating system, or the code Linux and macOS share, named by its suffix.
+_Avoid_: Native source, OS file
+
+**Platform scenario**:
+A whole-product scenario that only one operating system has, run on that system at release and whenever its platform files change.
+_Avoid_: Native scenario, OS test
 
 **Release gate**:
 A check that must pass before a version can be released.

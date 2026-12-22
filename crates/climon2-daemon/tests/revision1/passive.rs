@@ -16,10 +16,7 @@ use climon2_core::{
         SetViewing, Success,
     },
 };
-use std::{
-    fs, io::Write, net::Shutdown, num::NonZeroU32, os::unix::net::UnixStream, thread,
-    time::Duration,
-};
+use std::{fs, io::Write, net::Shutdown, num::NonZeroU32, os::unix::net::UnixStream, thread};
 
 /// The exact Initial metadata of a session that has never set a title, for a
 /// monitor that selected `title-v1` and for one that did not.
@@ -96,9 +93,7 @@ fn end_controlled(mut session: Session, mut controlling: Attached) {
 fn hello_advertises_revision1_beside_the_frozen_tokens_and_state() {
     let mut session = Session::start("exit");
     let mut probe = UnixStream::connect(&session.socket).unwrap();
-    probe
-        .set_read_timeout(Some(Duration::from_secs(20)))
-        .unwrap();
+    climon2_test_term::give_up::limit_reads(&probe);
     crate::send_hello(&mut probe);
     let reply = read_frame(&mut probe).unwrap();
     assert_eq!(reply.type_code(), 0x01);
@@ -107,7 +102,7 @@ fn hello_advertises_revision1_beside_the_frozen_tokens_and_state() {
             r#"{{"session_id":"{}","climon2_version":"{}","protocol":1,"#,
             r#""capabilities":["attach","kill","state-v1","client-startup-v1","#,
             r#""daemon-wire-v1","monitor-v1","title-v1","status-v1","notification-v1","#,
-            r#""progress-v1","focus-v1","clipboard-v1","annotations-v1"],"#,
+            r#""progress-v1","focus-v1","clipboard-v1","annotations-v1","yield-v1"],"#,
             r#""state":{{"lifecycle":"starting","attachments":0,"controlled":false}},"#,
             r#""daemon_wire_v1":{{"max_request_frame_bytes":1048576,"max_server_frame_bytes":1048576}},"#,
             r#""annotations":{{"name":null,"color":null,"note":null}}}}"#
@@ -402,6 +397,7 @@ fn a_monitor_registers_and_leaves_during_committed_termination() {
         (Lifecycle::Terminating, 1, true)
     );
     leave(&mut watching, 2);
+    session.pass_grace();
     assert_killed(&mut killer, &signalled(9));
     controlling.ended(&signalled(9));
     session.finish();
@@ -486,7 +482,7 @@ fn revision1_traffic_that_breaks_the_rules_is_connection_fatal() {
         (vec![0, 0, 0, 0], "invalid_frame_length"),
         (vec![0, 0x10, 0, 1], "frame_too_large"),
         (raw_frame(0x41, b"{}"), "wrong_direction"),
-        (raw_frame(0x3c, b"{}"), "unknown_message_type"),
+        (raw_frame(0x3f, b"{}"), "unknown_message_type"),
         (
             raw_frame(0x10, br#"{"cols":80,"rows":24}"#),
             "unknown_message_type",
@@ -552,9 +548,7 @@ fn a_request_at_the_frame_limit_is_served_and_one_byte_more_is_fatal() {
 fn coalesced_and_fragmented_revision1_frames_are_each_answered_in_order() {
     let (session, controlling) = controlled();
     let mut coalesced = UnixStream::connect(&session.socket).unwrap();
-    coalesced
-        .set_read_timeout(Some(Duration::from_secs(20)))
-        .unwrap();
+    climon2_test_term::give_up::limit_reads(&coalesced);
     let mut bytes = Vec::new();
     bytes.extend(raw_frame(0x01, br#"{"protocol":1}"#));
     bytes.extend(encoded(

@@ -3,11 +3,13 @@
 //! and return one structured outcome per entry. It never prints or logs;
 //! callers own scheduling, presentation and logging.
 
+mod clock;
 mod hello;
 mod incremental;
 mod metadata;
 mod outcome;
 
+pub use clock::{Clock, System};
 pub use incremental::{Batch, Continuation, Incomplete, Progress, Scan};
 pub use metadata::{InvalidMetadata, InvalidReason, MetadataLimits};
 pub use outcome::{Cleanup, LiveSession, Outcome, Uncertainty};
@@ -45,8 +47,13 @@ pub struct Pass {
 /// `home` is the layout of a resolved, canonical climon2 home. Fails only when its sessions
 /// directory cannot be listed or a probe panics.
 pub fn discover(home: &HomeLayout, options: Options) -> io::Result<Pass> {
+    discover_on(home, options, &System)
+}
+
+/// [`discover`], with every hello deadline set and checked on `clock`.
+pub fn discover_on(home: &HomeLayout, options: Options, clock: &dyn Clock) -> io::Result<Pass> {
     let entries = metadata::entries(home, options.limits)?;
-    let mut sessions = outcome::probe_all(home, entries.valid, options.stale)?;
+    let mut sessions = outcome::probe_all(home, entries.valid, options.stale, clock)?;
     sessions.sort_by(newest_first);
     Ok(Pass {
         sessions,

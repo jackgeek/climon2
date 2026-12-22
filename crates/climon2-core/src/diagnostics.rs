@@ -1,10 +1,20 @@
 //! Content-free diagnostics; callers log lifecycle facts, never session data.
 
 use std::{
+    fmt,
     io::{self, Write},
     sync::{Arc, Mutex},
+    time::Duration,
 };
-use tracing_subscriber::{EnvFilter, fmt::MakeWriter};
+use time::{OffsetDateTime, format_description::well_known::Rfc3339};
+use tracing_subscriber::{
+    EnvFilter,
+    fmt::{
+        MakeWriter,
+        format::Writer,
+        time::{FormatTime, UtcTime},
+    },
+};
 
 pub const LOG_LIMIT: usize = 8 * 1024 * 1024;
 const LIMIT_NOTICE: &[u8] = b"\nlog limit reached\n";
@@ -111,16 +121,47 @@ pub fn subscriber<W: Write + Send + 'static>(
     Filter::parse(filter.unwrap_or(default_filter())).map(|filter| dispatch(writer, filter))
 }
 
+/// [`subscriber`], each record dated as `dated` says.
+pub fn subscriber_dated<W: Write + Send + 'static>(
+    writer: CappedWriter<W>,
+    filter: Option<&str>,
+    dated: Dated,
+) -> io::Result<tracing::Dispatch> {
+    Filter::parse(filter.unwrap_or(default_filter())).map(|filter| timed(writer, filter, dated))
+}
+
 /// Plain-text, UTC-timestamped records that pass `filter`, written to `writer`.
 pub fn dispatch<W: Write + Send + 'static>(
     writer: CappedWriter<W>,
     filter: Filter,
 ) -> tracing::Dispatch {
+    timed(writer, filter, UtcTime::rfc_3339())
+}
+
+fn timed<W: Write + Send + 'static>(
+    writer: CappedWriter<W>,
+    filter: Filter,
+    timer: impl FormatTime + Send + Sync + 'static,
+) -> tracing::Dispatch {
     let subscriber = tracing_subscriber::fmt()
         .with_env_filter(filter.0)
         .with_ansi(false)
-        .with_timer(tracing_subscriber::fmt::time::UtcTime::rfc_3339())
+        .with_timer(timer)
         .with_writer(writer)
         .finish();
     tracing::Dispatch::new(subscriber)
+}
+
+/// Dates each record in UTC, as RFC 3339, at the time its function gives
+/// since the Unix epoch: a process's own wall clock, which a test build may
+/// put where a test says.
+#[derive(Clone, Copy)]
+pub struct Dated(pub fn() -> Duration);
+
+impl FormatTime for Dated {
+    fn format_time(&self, writer: &mut Writer<'_>) -> fmt::Result {
+        let at = OffsetDateTime::UNIX_EPOCH + (self.0)();
+        let text = at.format(&Rfc3339).map_err(|_| fmt::Error)?;
+        writer.write_str(&text)
+    }
 }

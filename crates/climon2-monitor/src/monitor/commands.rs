@@ -6,7 +6,7 @@ use crate::{
     action::{Action, Choice, Drive},
     command::{self, Command, Context, LibraryCommand, Situation, Unavailable},
     machine::SessionAt,
-    session::placeholder,
+    session::take_control_screen,
 };
 
 impl Monitor {
@@ -19,15 +19,52 @@ impl Monitor {
     /// Whether `command` can run now, and if not, why: under a modal
     /// element only exit, the jump and the element's own commands act, an
     /// element's commands only inside it, a session command only with a
-    /// target, and take control only on the placeholder.
+    /// target, and take control only on the take control screen.
     pub fn available(&self, command: Command, context: &Context) -> Result<(), Unavailable> {
-        let placeholder = |id: &SessionAt| {
+        self.situated(command, context, self.selected.as_ref())
+    }
+
+    /// [`Monitor::available`] for a consumer that keeps its own session
+    /// in place of the monitor's selected one, as a web view does, or as a
+    /// command palette keeps the session that was the target when it
+    /// opened: `session`, unless the monitor no longer lists it, in which
+    /// case a session command has none and does not run.
+    pub fn available_on(
+        &self,
+        command: Command,
+        context: &Context,
+        session: Option<&SessionAt>,
+    ) -> Result<(), Unavailable> {
+        let listed = session.filter(|id| self.listed(id));
+        self.situated(command, context, listed)
+    }
+
+    /// Every command, in the palette's order, with whether it can run for
+    /// `session` in `context` and, if not, why: the list a palette shows,
+    /// the same everywhere.
+    pub fn availability(
+        &self,
+        context: &Context,
+        session: Option<&SessionAt>,
+    ) -> Vec<(Command, Result<(), Unavailable>)> {
+        let each = |command| (command, self.available_on(command, context, session));
+        Command::all().map(each).collect()
+    }
+
+    /// Whether `command` can run with `selected` the selected session.
+    fn situated(
+        &self,
+        command: Command,
+        context: &Context,
+        selected: Option<&SessionAt>,
+    ) -> Result<(), Unavailable> {
+        let shows = |id: &SessionAt| {
             let kind = self.registry.kind(id);
-            kind.is_some_and(|kind| placeholder(kind, self.control(id)))
+            kind.is_some_and(|kind| take_control_screen(kind, self.control(id)))
         };
         let situation = Situation {
-            selected: self.selected.as_ref(),
-            placeholder: &placeholder,
+            selected,
+            take_control_screen: &shows,
         };
         command::availability(command, context, &situation)
     }

@@ -15,35 +15,35 @@ use climon2_monitor::{
     Toasting, Verdict,
 };
 use common::*;
-use std::{
-    thread,
-    time::{Duration, Instant},
-};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 /// One round of a consumer: a step, then a painted frame.
 fn round(monitor: &mut Monitor) -> Vec<Event> {
     let mut events = monitor.step(&Clock, &Fake);
-    monitor.frame(Instant::now(), &Fake);
+    monitor.frame(now(), &Fake);
     events.extend(monitor.painted(&Fake));
     events
 }
 
 /// Runs rounds until `done` holds of `monitor`, gathering their events.
 fn until(monitor: &mut Monitor, done: impl Fn(&Monitor) -> bool) -> Vec<Event> {
-    let deadline = Instant::now() + GENEROUS;
     let mut events = Vec::new();
-    while !done(monitor) {
-        assert!(Instant::now() < deadline, "rows {:?}", monitor.rows());
+    let reached = give_up::poll_for(|| {
+        if done(monitor) {
+            return Some(());
+        }
         events.extend(round(monitor));
-        thread::sleep(Duration::from_millis(10));
-    }
+        None
+    });
+    assert!(reached.is_some(), "rows {:?}", monitor.rows());
     events
 }
 
 /// Types `bytes` into `monitor`'s selected session.
 fn types(monitor: &mut Monitor, bytes: &[u8]) {
     let typed = Action::Drive(Drive::Input(bytes.to_vec()));
-    monitor.act(typed, Instant::now(), &Fake);
+    monitor.act(typed, now(), &Fake);
 }
 
 /// Whether `monitor` takes input for its selected session: it controls
@@ -146,34 +146,6 @@ fn every_log(root: &std::path::Path) -> String {
     text
 }
 
-/// LOG-07 (R18) through the library: text a remote session copies, offered
-/// and then sent to the host's clipboard, appears in no log, with the
-/// monitor logging at trace level.
-#[test]
-fn log_07_a_remote_copy_reaches_no_log_at_any_level() {
-    let (_directory, root) = home();
-    let relay = TestRelay::answering(Streams::PLAY);
-    let (stored, own) = record(&relay, "buildbox");
-    remember(&root, &[stored]);
-    let served = relay.serve(own.public());
-    let clock: std::sync::Arc<dyn climon2_monitor::Clock + Send + Sync> =
-        std::sync::Arc::new(Clock);
-    let mut monitor = started_logging(&root, CONFIG, clock, "trace");
-    served.say(session(1, "vim"));
-    until(&mut monitor, taking);
-    copying(&served, native::COPIED, b"COPY-SECRET-logged");
-    toasted(&mut monitor);
-    let sent = monitor.act(Action::Choose(Choice::Copy), Instant::now(), &Fake);
-    assert_eq!(
-        sent,
-        [Event::Clipboard(b"COPY-SECRET-logged".to_vec().into())]
-    );
-    assert_eq!(leave(&mut monitor), Verdict::Clean);
-    let logged = every_log(&root);
-    assert!(logged.contains("relay linked"), "{logged}");
-    assert!(!logged.contains("COPY-SECRET"), "{logged}");
-}
-
 fn running(monitor: &Monitor) -> bool {
     monitor.rows().iter().any(|row| row.status == "Running")
 }
@@ -231,7 +203,7 @@ fn str_01_a_remote_session_is_listed_acquired_typed_into_and_deleted() {
     assert!(granted > 0, "credit is granted back as events are drained");
 
     let delete = Action::Choose(Choice::Delete(remote.clone()));
-    monitor.act(delete, Instant::now(), &Fake);
+    monitor.act(delete, now(), &Fake);
     let events = until(&mut monitor, |monitor| !monitor.listed(&remote));
     assert!(
         events
@@ -316,6 +288,48 @@ fn event(served: &Served, data: client::Data) {
     );
 }
 
+/// Whether the selected session shows that its client will never be
+/// started again: rejected for good, so no retry is scheduled.
+fn rejected(monitor: &Monitor) -> bool {
+    let rows = monitor.rows();
+    let session = monitor.session(&rows);
+    session.is_some_and(|session| {
+        matches!(
+            session.canvas,
+            Canvas::NoContent(_, Some(Recovery::Rejected(_)))
+                | Canvas::Retained(_, Some(Recovery::Rejected(_)))
+        )
+    })
+}
+
+/// Where the selected session's view has its cursor.
+fn cursor(monitor: &Monitor) -> Option<climon2_vt::view::Cursor> {
+    let rows = monitor.rows();
+    let session = monitor.session(&rows)?;
+    match session.canvas {
+        Canvas::View(view) => Some(view.cursor()),
+        _ => None,
+    }
+}
+
+/// Has the played client of the controlled session print one more
+/// character, and waits until its cursor moves: a stream's records are
+/// taken in in order, so everything the relay sent on it before has been
+/// taken in too (#1704).
+fn fenced(monitor: &mut Monitor, served: &Served) {
+    let before = cursor(monitor);
+    assert!(before.is_some(), "the session is not shown");
+    let display = client::Display {
+        authority: client::Barrier {
+            period: 1,
+            restoration_id: 1,
+        },
+        bytes: b"!".to_vec(),
+    };
+    event(served, client::Data::Display(display));
+    until(monitor, |monitor| cursor(monitor) != before);
+}
+
 /// STR-05 through the library (A): a remote session's status arrives
 /// through its own stream, as a local client's does, and a notification
 /// is read as a local client's is, changing no row and raising no toast.
@@ -332,7 +346,7 @@ fn str_05_status_arrives_on_the_stream_and_a_reconnect_takes_the_current_one() {
         served,
         ..
     } = playing();
-    until(&mut monitor, running);
+    until(&mut monitor, taking);
     let attention = client::Status {
         state: native::NEEDS_ATTENTION,
         episode_present: 1,
@@ -362,7 +376,7 @@ fn str_05_status_arrives_on_the_stream_and_a_reconnect_takes_the_current_one() {
             body: text(0, ""),
         }),
     );
-    settle(&mut monitor);
+    fenced(&mut monitor, &served);
     assert!(needs(&monitor), "{:?}", monitor.rows());
     let toasted_before = monitor.toasts().shown().map(|toast| toast.label.clone());
 
@@ -403,7 +417,10 @@ fn str_04_a_refused_stream_is_a_failed_start_retried_as_its_cause_says() {
         if retried {
             until(&mut monitor, |_| opened(&served.heard()).len() > 1);
         } else {
-            settle(&mut monitor);
+            // Selecting a row with no client only shows its recovery.
+            let remote = SessionAt::remote(relay.identity.public(), id(1));
+            monitor.act(Action::Choose(Choice::Select(remote)), now(), &Fake);
+            until(&mut monitor, rejected);
             let opened = opened(&served.heard()).len();
             assert_eq!(opened, 1, "{cause:?}");
         }
@@ -414,7 +431,9 @@ fn str_04_a_refused_stream_is_a_failed_start_retried_as_its_cause_says() {
 /// LIM-09 through the library (LM7): a stream the relay refuses as out of
 /// resources leaves the row `Awaiting resources`, saying why, and is
 /// opened again at the monitor's admission rate (`retry.admission_ms`),
-/// not after a passive retry's backoff, which is an hour here.
+/// not after a passive retry's backoff, which is an hour here. The
+/// supervisor schedules on a clock the test moves: each refused stream
+/// waits out its whole interval, and is opened again once it has passed.
 #[test]
 fn lim_09_a_relay_out_of_resources_is_awaited_at_the_admission_rate() {
     let (_directory, root) = home();
@@ -424,22 +443,39 @@ fn lim_09_a_relay_out_of_resources_is_awaited_at_the_admission_rate() {
     let served = relay.serve(own.public());
     let config =
         "monitor.limits.retry = { initial_ms = 3600000, cap_ms = 3600000, admission_ms = 200 }";
-    let mut monitor = started_with(&root, config);
-    let since = Instant::now();
+    let schedule = Manual::new();
+    let clocks = Clocks {
+        link: Arc::new(Clock),
+        look: Arc::new(Clock),
+        schedule: Arc::new(schedule.clone()),
+        shutdown: Arc::new(climon2_monitor::Shutdown),
+    };
+    let mut monitor = started_clocked(&root, config, clocks, "info");
     served.say(session(1, "vim"));
     until_rows(&mut monitor, &["Awaiting resources|buildbox|vim"]);
-    until(&mut monitor, |monitor| {
+    let available = |monitor: &Monitor| {
         let rows = monitor.rows();
         assert!(
             !rows.iter().any(|row| row.status == "Unavailable"),
             "{rows:?}"
         );
-        opened(&served.heard()).len() >= 4
-    });
-    // Counted from before the first of the four streams, so however slow
-    // the machine is, three admission waits have passed.
-    let took = since.elapsed();
-    assert!(took >= Duration::from_millis(600), "{took:?}");
+    };
+    for streams in 1..4 {
+        // The refused stream waits from where the clock stands...
+        schedule.waits("admission interval");
+        // ...and still waits a millisecond short of its interval.
+        schedule.advance(Duration::from_millis(199));
+        schedule.waits("admission interval");
+        round(&mut monitor);
+        available(&monitor);
+        assert_eq!(opened(&served.heard()).len(), streams);
+        schedule.advance(Duration::from_millis(1));
+        until(&mut monitor, |monitor| {
+            available(monitor);
+            opened(&served.heard()).len() > streams
+        });
+    }
+    assert_eq!(opened(&served.heard()).len(), 4);
     assert_eq!(leave(&mut monitor), Verdict::Clean);
 }
 
@@ -636,16 +672,30 @@ fn a_stream_its_relay_never_ends_is_given_up_at_the_shutdown_deadline() {
 retry.initial_ms = 200
 deadlines.shutdown_ms = 1500
 ";
-    let mut monitor = started_with(&root, config);
+    let deadlines = Manual::new();
+    let clocks = Clocks {
+        link: Arc::new(Clock),
+        look: Arc::new(Clock),
+        schedule: Arc::new(Clock),
+        shutdown: Arc::new(deadlines.clone()),
+    };
+    let mut monitor = started_clocked(&root, config, clocks, "info");
     served.say(session(1, "vim"));
     until(&mut monitor, running);
     let remote = SessionAt::remote(relay.identity.public(), id(1));
-    let started = Instant::now();
-    let verdict = leave(&mut monitor);
-    let took = started.elapsed();
+    monitor.shut_down();
+    // The stream is still held when its deadline comes...
+    deadlines.advance(Duration::from_millis(1500));
+    deadlines.waits("shutdown deadline");
+    // ...its Close stream long written, as it is on a deadline that takes
+    // real time: the link writes what is queued a tick later, and once the
+    // stream is given up the links stop, with whatever is still queued.
+    served.heard_until(|heard| heard.iter().any(|record| record.record == HubStream::Close));
+    // ...and given up once it has passed.
+    deadlines.advance(Duration::from_millis(1));
+    let verdict = left_on(&mut monitor, &deadlines);
     let why = format!("monitor shutdown unconfirmed: session {remote}: Leave unconfirmed");
     assert_eq!(verdict, Verdict::Failed(why));
-    assert!(took >= Duration::from_millis(1500), "{took:?}");
     let heard = served.heard();
     assert!(heard.iter().any(|record| record.record == HubStream::Close));
 }
@@ -669,9 +719,9 @@ fn loss_05_a_dropped_link_keeps_history_read_only_and_replays_nothing() {
     until(&mut monitor, taking);
     served.drop_link();
     let typed = Action::Drive(Drive::Input(b"in the gap\r".to_vec()));
-    monitor.act(typed, Instant::now(), &Fake);
+    monitor.act(typed, now(), &Fake);
     let delete = Action::Choose(Choice::Delete(remote.clone()));
-    monitor.act(delete, Instant::now(), &Fake);
+    monitor.act(delete, now(), &Fake);
     until(&mut monitor, |monitor| {
         let rows = monitor.rows();
         let shown = monitor.session(&rows);
@@ -687,11 +737,7 @@ fn loss_05_a_dropped_link_keeps_history_read_only_and_replays_nothing() {
     let again = relay.serve(own);
     again.say(session(1, "vim"));
     until(&mut monitor, running);
-    let deadline = Instant::now() + Duration::from_secs(1);
-    while Instant::now() < deadline {
-        round(&mut monitor);
-        thread::sleep(Duration::from_millis(20));
-    }
+    settle(&mut monitor);
     for request in requests(&again.heard()) {
         let replayed = match &request.arguments {
             client::Arguments::Input(input) => input.bytes == b"in the gap\r",
@@ -710,11 +756,11 @@ fn takes_control(heard: &[HubRecord]) -> bool {
         .any(|request| matches!(request.arguments, client::Arguments::TakeControl(_)))
 }
 
-/// Whether the selected session shows the non-controller placeholder.
-fn shows_placeholder(monitor: &Monitor) -> bool {
+/// Whether the selected session shows the take control screen.
+fn shows_take_control_screen(monitor: &Monitor) -> bool {
     let rows = monitor.rows();
     let session = monitor.session(&rows);
-    session.is_some_and(|session| matches!(session.canvas, Canvas::Placeholder(_)))
+    session.is_some_and(|session| matches!(session.canvas, Canvas::TakeControlScreen(_)))
 }
 
 /// Whether the selected session is Disconnected, its history shown while
@@ -730,14 +776,10 @@ fn redialled(monitor: &Monitor) -> bool {
     })
 }
 
-/// Rounds for a second more, so anything the monitor was going to do by
-/// itself has been done.
+/// Runs rounds until everything they caused has been written, heard by
+/// the relay and answered, and taken in ([`quiet`]).
 fn settle(monitor: &mut Monitor) {
-    let deadline = Instant::now() + Duration::from_secs(1);
-    while Instant::now() < deadline {
-        round(monitor);
-        thread::sleep(Duration::from_millis(20));
-    }
+    quiet(monitor, |monitor| drop(round(monitor)));
 }
 
 /// LOSS-06 through the library (L9): when the link drops while the
@@ -767,12 +809,12 @@ fn loss_06_control_held_at_the_drop_is_taken_back_after_the_reconnect() {
 }
 
 /// After the reconnect, recovery is passive: the selected session shows
-/// the placeholder, and nothing on the new link takes control.
+/// the take control screen, and nothing on the new link takes control.
 fn passive(monitor: &mut Monitor, again: &Served) {
     until(monitor, running);
     settle(monitor);
     assert!(!taking(monitor));
-    assert!(shows_placeholder(monitor));
+    assert!(shows_take_control_screen(monitor));
     assert!(!takes_control(&again.heard()), "{:?}", again.heard());
 }
 
@@ -799,7 +841,7 @@ fn loss_06_a_session_not_controlled_at_the_drop_recovers_passively() {
         data: client::Data::Revoked(revoked),
     };
     served.send(1, climon2_link::RelayStream::Event(event));
-    until(&mut monitor, shows_placeholder);
+    until(&mut monitor, shows_take_control_screen);
     served.drop_link();
     until(&mut monitor, redialled);
     let again = relay.serve(own);
@@ -853,13 +895,13 @@ fn loss_06_a_selection_change_leaves_recovery_passive() {
         let local = SessionAt::local(id(2));
         let select = |id: &SessionAt| Action::Choose(Choice::Select(id.clone()));
         if !away_and_back {
-            monitor.act(select(&local), Instant::now(), &Fake);
+            monitor.act(select(&local), now(), &Fake);
         }
         served.drop_link();
         until(&mut monitor, |monitor| !running(monitor));
         if away_and_back {
-            monitor.act(select(&local), Instant::now(), &Fake);
-            monitor.act(select(&remote), Instant::now(), &Fake);
+            monitor.act(select(&local), now(), &Fake);
+            monitor.act(select(&remote), now(), &Fake);
         }
         let again = relay.serve(own);
         again.say(session(1, "vim"));
@@ -867,63 +909,9 @@ fn loss_06_a_selection_change_leaves_recovery_passive() {
         settle(&mut monitor);
         assert!(!taking(&monitor), "{away_and_back}");
         assert!(!takes_control(&again.heard()), "{:?}", again.heard());
-        assert_eq!(shows_placeholder(&monitor), away_and_back);
+        assert_eq!(shows_take_control_screen(&monitor), away_and_back);
         assert_eq!(leave(&mut monitor), Verdict::Clean, "{away_and_back}");
     }
-}
-
-/// A Clipboard event on `generation` 1 for the stream 1 of `served`.
-fn copying(served: &Served, kind: u32, bytes: &[u8]) {
-    let data = client::Data::Clipboard(client::Clipboard {
-        kind,
-        bytes: bytes.to_vec(),
-    });
-    served.send(
-        1,
-        RelayStream::Event(client::Event {
-            generation: 1,
-            data,
-        }),
-    );
-}
-
-/// The shown toast's label and hint, once there is one.
-fn toasted(monitor: &mut Monitor) -> (String, Option<String>) {
-    let mut events = Vec::new();
-    until(monitor, |monitor| monitor.toasts().shown().is_some());
-    events.extend(round(monitor));
-    assert!(
-        !events
-            .iter()
-            .any(|event| matches!(event, Event::Clipboard(_)))
-    );
-    let shown = monitor.toasts().shown().unwrap();
-    (shown.label.clone(), shown.detail.clone())
-}
-
-/// Runs rounds until `monitor` has heard every record sent to it so far,
-/// gathering their events. A link keeps its records in order, so once the
-/// title sent here shows, everything sent before it was heard.
-fn heard_all(served: &Served, monitor: &mut Monitor, title: &str) -> Vec<Event> {
-    let state = native::VALUE;
-    let value = title.as_bytes().to_vec();
-    event(served, client::Data::Title(client::Title { state, value }));
-    until(monitor, |monitor| monitor.rows()[0].label == title)
-}
-
-/// What every toast queued in `monitor` says, in turn, and the events of
-/// showing them. Each is dismissed at `now`, a time before it began, so it
-/// goes at once and the next one begins: no real time passes.
-fn all_toasts(monitor: &mut Monitor, now: Instant) -> (Vec<String>, Vec<Event>) {
-    let (mut said, mut events) = (Vec::new(), Vec::new());
-    while let Some(toast) = monitor.toasts().shown() {
-        said.push(format!("{} {:?}", toast.label, toast.detail));
-        assert!(said.len() < 5, "more than a queue holds: {said:?}");
-        let dismiss = Action::Look(Look::Toast(Toasting::Dismiss));
-        events.extend(monitor.act(dismiss, now, &Fake));
-        monitor.frame(now, &Fake);
-    }
-    (said, events)
 }
 
 /// STR-02 (C11) and STR-08 (AN1): a hub monitor asks for `clipboard-v1`
@@ -1007,145 +995,5 @@ fn ann_06_a_lost_connection_answers_the_saves_it_leaves() {
     assert_eq!(leave(&mut monitor), Verdict::Clean);
 }
 
-/// STR-07 (C11, #476 item 5): a copy made in a remote session arrives as
-/// an ordinary session-stream record and raises a toast that names the
-/// session, its machine and the size, never the text. The hub monitor
-/// applies its own 65,536-byte bound: the largest copy is offered and one
-/// byte more is too large, with the previous copy kept. Nothing is sent to
-/// the user's clipboard until the copy command (#851), which then sends
-/// the copy exactly.
-#[test]
-fn str_07_a_remote_copy_is_offered_within_the_hub_monitors_bound() {
-    let cases: [(&[u8], &str, bool); 4] = [
-        (b"Hello", "remote-title on buildbox: copied 5 B", true),
-        (
-            &[b'x'; 65_536],
-            "remote-title on buildbox: copied 64 KiB",
-            true,
-        ),
-        (
-            &[b'x'; 65_537],
-            "remote-title on buildbox: copy too large to offer (over 64 KiB)",
-            false,
-        ),
-        (&[0, 255, 7], "remote-title on buildbox: copied 3 B", true),
-    ];
-    for (bytes, label, held) in cases {
-        let Playing {
-            _directory,
-            mut monitor,
-            served,
-            ..
-        } = playing();
-        until(&mut monitor, taking);
-        copying(&served, native::COPIED, bytes);
-        let (shown, hint) = toasted(&mut monitor);
-        assert_eq!(shown, label);
-        assert_eq!(hint, None, "the copy key is the consumer's to name");
-        let copy = Action::Choose(Choice::Copy);
-        let sent = monitor.act(copy, Instant::now(), &Fake);
-        let expected: Vec<Event> = if held {
-            vec![Event::Clipboard(bytes.into())]
-        } else {
-            Vec::new()
-        };
-        assert_eq!(sent, expected);
-        assert_eq!(leave(&mut monitor), Verdict::Clean);
-    }
-}
-
-/// STR-07: a too-large copy keeps the session's previous copy, which
-/// prefix+c still sends.
-#[test]
-fn str_07_a_too_large_remote_copy_keeps_the_previous_one() {
-    let Playing {
-        _directory,
-        mut monitor,
-        served,
-        ..
-    } = playing();
-    until(&mut monitor, taking);
-    copying(&served, native::COPIED, b"first");
-    toasted(&mut monitor);
-    copying(&served, native::COPIED, &[b'x'; 65_537]);
-    heard_all(&served, &mut monitor, "sent after the copies");
-    let sent = monitor.act(Action::Choose(Choice::Copy), Instant::now(), &Fake);
-    assert_eq!(sent, [Event::Clipboard(b"first"[..].into())]);
-    assert_eq!(leave(&mut monitor), Verdict::Clean);
-}
-
-/// STR-07: a copy made while the link is down is lost: the relay cannot
-/// send it, the new link's stream is a new client that reports none, and
-/// prefix+c has nothing to send.
-#[test]
-fn str_07_a_copy_during_a_link_gap_is_lost() {
-    let Playing {
-        _directory,
-        mut monitor,
-        relay,
-        own,
-        served,
-        ..
-    } = playing();
-    until(&mut monitor, running);
-    served.drop_link();
-    until(&mut monitor, |monitor| {
-        monitor.rows().iter().any(|row| row.status == "Link lost")
-    });
-    let again = relay.serve(own);
-    again.say(session(1, "vim"));
-    until(&mut monitor, running);
-    for _ in 0..20 {
-        round(&mut monitor);
-        thread::sleep(Duration::from_millis(10));
-    }
-    assert!(monitor.toasts().shown().is_none());
-    let sent = monitor.act(Action::Choose(Choice::Copy), Instant::now(), &Fake);
-    assert_eq!(sent, []);
-    assert_eq!(leave(&mut monitor), Verdict::Clean);
-}
-
-/// HOS-03 (T9, C11): copy records sent repeatedly and at every size, an
-/// empty one and unknown kinds among them, never reach the user's
-/// clipboard without prefix+c and never show their text in a toast. No
-/// setting lets them through (pass-through was removed on 2026-11-30).
-#[test]
-fn hos_03_remote_copies_never_write_the_clipboard_unasked() {
-    const SECRET: &[u8] = b"SECRET-TEXT-0123";
-    let Playing {
-        _directory,
-        mut monitor,
-        served,
-        ..
-    } = playing_with(|_| {}, CONFIG);
-    until(&mut monitor, taking);
-    let now = Instant::now();
-    let mut events = Vec::new();
-    let mut sizes = vec![1, 2, 100, 65_535, 65_536, 65_537, 200_000];
-    sizes.extend([1, 65_536]);
-    for (turn, size) in sizes.into_iter().enumerate() {
-        let mut bytes = vec![b'x'; size];
-        bytes[..SECRET.len().min(size)].copy_from_slice(&SECRET[..SECRET.len().min(size)]);
-        copying(&served, native::COPIED, &bytes);
-        copying(&served, native::COPIED, b"");
-        copying(&served, 3, SECRET);
-        copying(&served, native::COPY_TOO_LARGE, SECRET);
-        events.extend(heard_all(&served, &mut monitor, &format!("turn {turn}")));
-        // The queue holds three toasts and drops what comes after, so each
-        // turn's are read before the next: the copy and the too-large one.
-        let (said, shown) = all_toasts(&mut monitor, now);
-        events.extend(shown);
-        assert_eq!(said.len(), 2, "{said:?}");
-        let told = said.iter().any(|text| text.contains("SECRET"));
-        assert!(!told, "{said:?}");
-    }
-    assert!(
-        !events
-            .iter()
-            .any(|event| matches!(event, Event::Clipboard(_))),
-        "nothing is written unasked"
-    );
-    let sent = monitor.act(Action::Choose(Choice::Copy), now, &Fake);
-    assert!(matches!(&sent[..], [Event::Clipboard(_)]), "{sent:?}");
-    assert_eq!(leave(&mut monitor), Verdict::Clean);
-}
+#[path = "streams/copies.rs"]
+mod copies;

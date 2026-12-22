@@ -90,6 +90,9 @@ pub const KILL: u32 = 9;
 pub const FOCUS: u32 = 10;
 pub const BREAK: u32 = 11;
 pub const SET_ANNOTATIONS: u32 = 12;
+/// Fetches the copy the session daemon holds (ADR 0023): it has no
+/// argument.
+pub const PULL_CLIPBOARD: u32 = 13;
 
 pub const RESULT_NONE: u32 = 0;
 pub const OPENED: u32 = 1;
@@ -105,6 +108,7 @@ pub const FOCUS_RESULT: u32 = 10;
 pub const KNOWN_FINAL: u32 = 11;
 pub const BREAK_SENT: u32 = 12;
 pub const ANNOTATIONS_RESULT: u32 = 13;
+pub const CLIPBOARD_RESULT: u32 = 14;
 
 pub const RESPONSE: u32 = 1;
 pub const INITIAL_METADATA: u32 = 2;
@@ -134,6 +138,9 @@ pub const OSC99: u32 = 2;
 pub const OSC777: u32 = 3;
 pub const COPIED: u32 = 1;
 pub const COPY_TOO_LARGE: u32 = 2;
+pub const COPY_CHUNK: u32 = 3;
+pub const COPY_END: u32 = 4;
+pub const COPY_HELD: u32 = 5;
 /// [`SetAnnotations::fields`] bits (#607).
 pub const ANNOTATION_NAME: u32 = 1;
 pub const ANNOTATION_COLOR: u32 = 2;
@@ -562,6 +569,17 @@ pub struct Termination {
     pub reserved: u32,
 }
 
+/// Pull clipboard's result (ADR 0023): whether the session holds a copy
+/// and, if it does, the number and size of the one whose chunks follow.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct CopyResult {
+    pub held: u8,
+    pub reserved: [u8; 7],
+    pub number: u64,
+    pub size: u64,
+}
+
 /// The active result member named by [`Response::result_tag`].
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -574,6 +592,7 @@ pub union ResponseResult {
     pub attachment_detached: u8,
     pub termination: Termination,
     pub known_final: CommandResult,
+    pub copy: CopyResult,
 }
 
 #[repr(C)]
@@ -652,13 +671,19 @@ pub struct Final {
     pub status: AvailableStatus,
 }
 
-/// A clipboard copy (#476): [`COPIED`] with its bytes, or
-/// [`COPY_TOO_LARGE`] with none.
+/// What the session daemon says of the copy it holds (ADR 0023):
+/// [`COPIED`] with the new copy's `number` and `size`, or [`COPY_HELD`]
+/// the same way for the copy held when the role opened;
+/// [`COPY_TOO_LARGE`] with the session's limit as `size`; [`COPY_CHUNK`]
+/// with the next `bytes` of a pulled copy; or [`COPY_END`]. A field its
+/// kind does not name is zero, and `bytes` null.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Clipboard {
     pub kind: u32,
     pub reserved: u32,
+    pub number: u64,
+    pub size: u64,
     pub bytes: Bytes,
 }
 

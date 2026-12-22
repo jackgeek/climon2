@@ -347,6 +347,11 @@ impl Attachments {
         }
     }
 
+    /// Whether `conn` is one of the attachments, controlling or not.
+    pub fn holds(&self, conn: ConnectionId) -> bool {
+        self.controller.conn() == conn || self.position(conn).is_some()
+    }
+
     /// A non-controlling attachment takes control at once; nothing changes
     /// for anyone else.
     pub fn take_control(
@@ -452,5 +457,117 @@ impl Attachments {
         let effects = self.controller.end_admission();
         let released = self.others.iter().map(|other| other.conn).collect();
         (Members::new(self.controller.conn(), released), effects)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::control::{tests::support::*, *};
+
+    #[test]
+    fn input_is_admitted_only_after_ready_for_the_complete_current_restoration() {
+        let mut control = ordinary(host());
+        let authority = granted(control.attach(A, host()).unwrap());
+        assert_eq!(control.ready(A, authority.restoration), NONE);
+        control.restored(A, authority);
+        assert_eq!(control.controlling(A), controlling(1, 1, RESTORED));
+        assert!(!control.admits_input(A));
+        assert_eq!(control.ready(A, Restoration(2)), NONE);
+        assert_eq!(control.ready(B, authority.restoration), NONE);
+        assert_eq!(
+            control.ready(A, authority.restoration),
+            [EnableInput { conn: A }]
+        );
+        assert!(control.admits_input(A));
+        assert!(!control.admits_input(B));
+        assert_eq!(control.ready(A, authority.restoration), NONE);
+        assert_eq!(control.controlling(A), controlling(1, 1, Phase::Ready));
+    }
+
+    #[test]
+    fn only_the_current_restoration_of_the_controller_completes() {
+        let mut control = ordinary(host());
+        let current = granted(control.attach(A, host()).unwrap());
+        control.restored(B, current);
+        control.restored(A, authority(1, 2));
+        control.restored(A, authority(2, 1));
+        assert_eq!(control.controlling(A), controlling(1, 1, RESTORING));
+        control.restored(A, current);
+        assert_eq!(control.controlling(A), controlling(1, 1, RESTORED));
+    }
+
+    #[test]
+    fn a_stale_or_foreign_ready_is_ignored() {
+        let mut control = session(&[A]);
+        let authority = granted(control.attach(B, host()).unwrap());
+        control.restored(B, authority);
+        assert_eq!(control.ready(B, Restoration(1)), NONE);
+        assert_eq!(control.ready(A, Restoration(2)), NONE);
+        assert!(!control.admits_input(A));
+        assert!(!control.admits_input(B));
+        assert_eq!(control.ready(B, Restoration(2)), [EnableInput { conn: B }]);
+    }
+
+    #[test]
+    fn desired_focus_is_known_for_the_control_period_and_reported_when_it_changes() {
+        let mut control = session(&[A, B]);
+        assert_eq!(control.desired_focus(), None);
+        assert!(!control.focus(A, true));
+        assert_eq!(control.desired_focus(), None);
+        assert!(control.focus(B, true));
+        assert!(!control.focus(B, true));
+        assert!(control.focus(B, false));
+        assert_eq!(control.desired_focus(), Some(false));
+        control.resize(B, size(100, 30)).unwrap();
+        control.apply_pending();
+        assert_eq!(control.desired_focus(), Some(false));
+        let authority = granted(control.acquire(A).1);
+        assert_eq!(control.desired_focus(), None);
+        assert!(control.focus(A, false));
+        control.resize(A, size(90, 30)).unwrap();
+        assert!(matches!(
+            control.apply_pending()[..],
+            [ResizeSession { .. }, Restore { .. }]
+        ));
+        assert_eq!(control.desired_focus(), Some(false));
+        assert_eq!(
+            control.controlling(A),
+            controlling(authority.period.0, 4, RESTORING)
+        );
+    }
+
+    #[test]
+    fn a_restoration_deadline_loses_the_restoring_controller() {
+        let mut control = session(&[A]);
+        let authority = granted(control.attach(B, host()).unwrap());
+        control.restored(B, authority);
+        assert_eq!(
+            control.restore_deadline(B, authority),
+            [Disconnect { conn: B }, grant(A, (3, 3), host(), HandBack)]
+        );
+        assert_eq!(control.snapshot(), state(Attached, 1, true));
+    }
+
+    #[test]
+    fn a_restoration_deadline_of_the_only_attachment_begins_shutdown() {
+        let mut control = ordinary(host());
+        let authority = granted(control.attach(A, host()).unwrap());
+        assert_eq!(
+            control.restore_deadline(A, authority),
+            [Disconnect { conn: A }, BeginShutdown]
+        );
+        assert_eq!(control.snapshot(), state(Terminating, 0, false));
+    }
+
+    #[test]
+    fn a_stale_restoration_deadline_is_ignored() {
+        assert_eq!(ordinary(host()).restore_deadline(A, authority(1, 1)), NONE);
+        let mut control = session(&[A]);
+        assert_eq!(control.restore_deadline(A, authority(1, 1)), NONE);
+        let current = granted(control.attach(B, host()).unwrap());
+        assert_eq!(control.restore_deadline(A, current), NONE);
+        assert_eq!(control.restore_deadline(B, authority(1, 1)), NONE);
+        assert_eq!(control.restore_deadline(B, authority(2, 1)), NONE);
+        assert_eq!(control.snapshot(), state(Attached, 2, true));
     }
 }

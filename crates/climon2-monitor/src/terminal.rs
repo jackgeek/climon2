@@ -413,7 +413,7 @@ impl Terminal {
                 self.held.is_some_and(|held| held.authority == authority)
             }
             // Its refusal is told to its consumer, never shown here.
-            Request::Annotate(_) => false,
+            Request::Annotate(_) | Request::PullClipboard => false,
         }
     }
 
@@ -667,7 +667,7 @@ impl Terminal {
     }
 
     /// Whether another client took control from this monitor (#400): only
-    /// then does its placeholder say the session is viewed elsewhere.
+    /// then does its take control screen say the session is viewed elsewhere.
     pub(crate) fn taken_over(&self) -> bool {
         self.taken
     }

@@ -10,7 +10,6 @@ use std::{
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     thread,
-    time::Duration,
 };
 
 /// Set in the processes this test starts: what each one is.
@@ -21,7 +20,7 @@ const TEST: &str = "wlnk07_only_the_holder_has_the_lock_until_it_is_terminated";
 /// Starts this test binary again as `role`, on the lock at `path`.
 fn start(role: &str, path: &Path) -> Child {
     Command::new(std::env::current_exe().unwrap())
-        .args([TEST, "--exact", "--nocapture", "--test-threads=1"])
+        .args(climon2_test_term::fixture_args(TEST))
         .env(ROLE, role)
         .env(LOCK, path)
         .stdout(Stdio::piped())
@@ -33,7 +32,6 @@ fn start(role: &str, path: &Path) -> Child {
 fn line(child: &mut Child, prefix: &str) -> String {
     let mut lines = BufReader::new(child.stdout.as_mut().unwrap()).lines();
     lines
-        // libtest's own `test <name> ... ` may share the line.
         .find_map(|line| {
             line.unwrap()
                 .split_once(prefix)
@@ -61,7 +59,7 @@ fn hold(path: &Path) -> ! {
         child.id()
     );
     loop {
-        thread::sleep(Duration::from_secs(60));
+        thread::park();
     }
 }
 
@@ -73,7 +71,7 @@ fn child(path: &Path) -> ! {
     };
     println!("child busy: {}", found.replace(' ', "_"));
     loop {
-        thread::sleep(Duration::from_secs(60));
+        thread::park();
     }
 }
 

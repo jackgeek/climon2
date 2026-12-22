@@ -116,13 +116,13 @@ viewing, Acknowledge and Leave (detach); a command the library has no room
 for waits, and so does the
 terminal. The library never interprets Input as keys: the executable owns the
 host terminal, raw mode, escape-prefix routing, detach, the take-control key,
-the placeholder and presentation release. A controller waits for Control
+the take control screen and presentation release. A controller waits for Control
 granted, writes the restoration and live output, drains and discards input
 typed during restoration (a replacement Restoration begin included), then
 sends Ready once typed-ahead keys are drained and the restoration is written;
 application input is sent only after that. An observer holds no authority to
 resize under, so the session hears its size once it holds control again. A revoked client shows the
-placeholder: the first line `This session is being viewed elsewhere.` and, when
+take control screen: the first line `This session is being viewed elsewhere.` and, when
 a take-control key is configured, `Press <key> to take control`. It is redrawn
 on resize. That key takes control; observer input is never sent. The escape
 prefix (default Ctrl+]) followed by `d` requests an explicit detach (Leave)
@@ -179,10 +179,10 @@ are restored on normal exit, errors, signals, and unwinding. Leave policy
 belongs exclusively to the daemon.
 
 The daemon's release bytes return the terminal to its normal-shell baseline. A
-shown placeholder is ended below itself (cursor to the last row, CR LF) when the
+shown take control screen is ended below itself (cursor to the last row, CR LF) when the
 stream ends (the command's status, a detach or an error), and with one
 non-blocking attempt on a termination signal. A session-ending revocation
-takes control away without a placeholder.
+takes control away without a take control screen.
 Only when no daemon response arrives (unexpected connection loss, or the
 five-second deadline expiring) does the client write its conservative reset:
 synchronized update ended, `CSI 0 m`, cursor shown, mouse, focus and bracketed
@@ -218,10 +218,10 @@ until process exit, and the same pointer on every call:
 - `capabilities`: `daemon-wire-v1`, `monitor-v1`, `title-v1`, `status-v1`,
   `notification-v1`, `progress-v1`, `focus-v1`, `break-v1`, `clipboard-v1`
   and `annotations-v1`, exactly the families the library relays (#93, #94,
-  #95, #98, #326, #476 and #850, `src/library/families.rs`): every
+  #95, #98, #326, #476, #850 and #1273, `src/library/families.rs`): every
   revision-1 family.
-  An optional `clipboard-v1` is requested only when `drain_payload_bytes`
-  holds a 65,536-byte copy.
+  An optional `clipboard-v1` is requested whatever the limits: no record
+  carries a whole copy (ADR 0023).
 - `requirements`: bounded values. Each equals its default `monitor.limits`
   reservation where one exists, plus 1 MiB of instance-local allocation, so a
   default-configured monitor admits the release without raising a reservation.
@@ -470,7 +470,8 @@ Under limits that cannot also hold the largest record, less is kept, so that
 an empty queue always takes any one record. Nothing is read while a record
 waits, so one that could never fit would end the connection (#1267). Under
 limits that small, the oldest waiting record is therefore cut to the room
-beside the outstanding outcomes (a Display split, a copy reported too large),
+beside the outstanding outcomes (a Display split, and a pulled copy's chunk
+split the same way),
 `submit` leaves room for one metadata record, and the progress reserve, then
 the largest metadata frame, gives way until two such records fit.
 
@@ -594,17 +595,35 @@ before the Initial metadata or without its family selected, and an Initial
 metadata whose progress availability differs from the selection, fail the
 connection with transport `invalid_record` (`src/library/stream.rs`).
 
-### Clipboard copies (#476)
+### Clipboard copies (#476, ADR 0023, #1273)
 
-With `clipboard-v1` selected, each Clipboard after the Initial metadata is
-delivered as a `CM1_CLIPBOARD` record whatever the role holds:
-`CM1_COPIED` with the copy's exact bytes, owned by the record and charged
-with it, or `CM1_COPY_TOO_LARGE` with none. A Clipboard is bounded by its
-copy fitting one delivery's `drain_payload_bytes`, not by
-`metadata_record_bytes`, and a larger one fails the connection with library
-`resource_limit` (`src/library/connection.rs`). One before the Initial
-metadata or without the family selected, and one the shared codec refuses,
-fail it with transport `invalid_record`.
+The session daemon holds the copy; the library relays its notices and pulls
+it on request, and holds no copy itself. With `clipboard-v1` selected, each
+Clipboard after the Initial metadata is delivered as a `CM1_CLIPBOARD`
+record whatever the role holds (`src/library/records/clipboard.rs`):
+
+- `CM1_COPIED` and `CM1_COPY_HELD` carry a copy's `number` and `size` and no
+  bytes; `CM1_COPY_TOO_LARGE` carries the session's limit as its `size`.
+- `CM1_COPY_CHUNK` carries the next bytes of a pulled copy, exact, owned by
+  the record and charged with it; `CM1_COPY_END` carries nothing.
+
+`CM1_PULL_CLIPBOARD` has no arguments. Like Set annotations it names no
+generation, waits for the initial barrier, and is rejected
+`unsupported_capability`, unsent, without `clipboard-v1` selected. Its
+success is `CM1_CLIPBOARD_RESULT`, a `cm1_copy_result`: `held` 1 with the
+`number` and `size` of the copy whose chunks follow, or all zero when the
+session holds none (`src/library/request.rs`).
+
+A Clipboard frame is bounded like a Display's, by the daemon's server
+frames, and a chunk is delivered in records of at most `chunk_bytes`, so no
+limit of the instance has to hold a whole copy and `clipboard-v1` is
+requested whatever the limits. The library checks the daemon's pull against
+its answer (`src/library/stream.rs`): chunks only after a success that named
+a copy, never more bytes than its size, an end only when exactly that many
+came, and no second naming success while bytes are still to come. Anything
+else, a Clipboard before the Initial metadata or without the family
+selected, and one the shared codec refuses fail the connection with
+transport `invalid_record`. A copy's bytes are never logged.
 
 ### Annotations (#850)
 
@@ -634,7 +653,7 @@ specifies. The macOS library's install name is its build path; nothing links
 against it.
 
 On Linux the library target links the GCC unwinder (`gcc_eh`) statically, from
-the Linux-only `src/library/linux.rs`, because Rust's standard library would
+the Linux-only `src/library.linux.rs`, because Rust's standard library would
 otherwise need the shared `libgcc_s.so.1`; unwinding never leaves the library.
 The `.so` therefore needs only `libc.so.6` and the dynamic loader, exports only
 the bootstrap, and has no soname, RPATH or RUNPATH, as library embedding
@@ -735,9 +754,10 @@ Windows status's full 32 bits, so after `c2 kill` an attached client exits
 with the command's close status, such as `0xC000013A` (#322, #323). The library's
 notification descriptor is a manual-reset event (ADR 0008), its paths cross as
 `CM1_NATIVE_WINDOWS`, and its waker is a loopback UDP socket, all through
-`climon2-platform`'s seams. `tests/library_windows.rs` checks the built
-library's exports and imports and loads it, and altered copies of it, through
-the shared loader: by exact path, never freed, two same-named copies as two
+`climon2-platform`'s seams. The built library's exports, imports and static C
+runtime are checked where the Windows archive is built (`cargo xtask dist`).
+`tests/library_windows.rs` loads it, and altered copies of it, through the
+shared loader: by exact path, never freed, two same-named copies as two
 modules, its dependencies found only beside it or in System32, and each
 failure classified. `climon2-cli`'s `tests/exec_windows.rs` proves `c2 kill`
 end to end and the console preflight, and its `tests/packaged_windows.rs`
@@ -767,13 +787,13 @@ packaged scenarios in `climon2-e2e`.
 |---|---|
 | COM-01 parity: byte transparency (binary, Ctrl-C/Ctrl-Z, paste), raw mode only after the Open succeeds, the Open requiring only `daemon-wire-v1`, status from Command final | `raw_bridge_preserves_bytes_and_restores_termios_after_final_output`, `one_way_descriptors_are_bridged_and_restored`, `fragmented_frames_and_coalesced_resize_preserve_the_stream` |
 | COM-01 parity: keys typed during a restoration, or a replacement restoration, are dropped; Ready waits for typed-ahead keys and the written restoration | `input_typed_before_restore_end_is_drained_and_never_replayed`, `a_replacement_restoration_drops_typed_keys_until_ready`, `ready_waits_until_the_restoration_is_written`, `ready_waits_until_typed_ahead_keys_are_drained` |
-| COM-01 parity: the placeholder, its redraw on resize, the take-control key (Acquire), and an observer's size reaching the session once it holds control | `a_revoked_client_shows_the_placeholder_until_the_session_ends`, `a_resized_observer_tells_the_session_its_size_once_it_holds_control` |
+| COM-01 parity: the take control screen, its redraw on resize, the take-control key (Acquire), and an observer's size reaching the session once it holds control | `a_revoked_client_shows_the_take_control_screen_until_the_session_ends`, `a_resized_observer_tells_the_session_its_size_once_it_holds_control` |
 | COM-01 parity: paste discard across role changes | `a_paste_spanning_role_changes_is_never_replayed_or_read_as_keys` |
-| COM-01 parity: detach, confirmed or unconfirmed within the five-second deadline, from either role | `a_confirmed_leave_detaches_with_the_notice`, `unconfirmed_detach_exits_after_five_seconds_and_restores_terminal`, `pending_detach_while_stdout_is_blocked_ends_within_the_bound`, `an_observer_detaching_ignores_resizes_and_ends_the_placeholder` |
-| COM-01 parity: signals (HUP/TERM/INT, before and after the Open's answer, while observing) and terminal EOF/EIO | `raw_client_signals_restore_termios_close_connection_and_return_signal_status`, `termination_before_attached_does_not_enter_raw_mode_or_report_error`, `a_signal_while_observing_ends_the_placeholder_and_keeps_the_signal_status`, `terminal_eof_or_eio_is_silent_status_129_and_closes_connection`, `terminal_eio_is_silent_status_129_and_restores_termios`, `input_consumed_by_another_reader_after_poll_is_not_a_hang_up` |
+| COM-01 parity: detach, confirmed or unconfirmed within the five-second deadline, from either role | `a_confirmed_leave_detaches_with_the_notice`, `unconfirmed_detach_exits_after_five_seconds_and_restores_terminal`, `pending_detach_while_stdout_is_blocked_ends_within_the_bound`, `an_observer_detaching_ignores_resizes_and_ends_the_take_control_screen` |
+| COM-01 parity: signals (HUP/TERM/INT, before and after the Open's answer, while observing) and terminal EOF/EIO | `raw_client_signals_restore_termios_close_connection_and_return_signal_status`, `termination_before_attached_does_not_enter_raw_mode_or_report_error`, `a_signal_while_observing_ends_the_take_control_screen_and_keeps_the_signal_status`, `terminal_eof_or_eio_is_silent_status_129_and_closes_connection`, `terminal_eio_is_silent_status_129_and_restores_termios`, `input_consumed_by_another_reader_after_poll_is_not_a_hang_up` |
 | Exit statuses unchanged: the exit code, 128 plus a signal's number (125 on overflow), a result known at the Open | `a_signalled_command_ends_the_client_with_128_plus_the_signal`, `a_result_known_at_the_open_ends_the_client_with_that_status`, `separate_stdin_and_stdout_descriptions_both_get_their_flags_back` |
 | COM-01 parity: output and input backpressure, blocked-terminal deadlines and the bounded read-ahead | `bounded_output_backpressure_drains_every_byte_before_exit`, `input_backpressure_is_bounded_and_lossless`, `hung_up_session_during_blocked_output_sleeps_then_delivers_everything`, `hang_up_behind_blocked_output_and_input_keeps_output_and_leaves_keys`, `a_hang_up_behind_blocked_output_and_held_input_ends_within_the_closing_deadline`, `lost_session_while_stdout_is_blocked_ends_within_the_closing_deadline`, `exit_read_while_stdout_is_blocked_ends_within_the_closing_deadline`, `output_read_ahead_of_a_blocked_terminal_is_bounded`, `an_idle_client_sleeps` |
-| COM-01 parity: failures restore before one diagnostic; only a lost connection (between or inside frames) resets conservatively | `protocol_error_lost_connection_and_panic_restore_before_one_line_diagnosis`, `an_error_while_observing_ends_the_placeholder_before_the_diagnostic`, `a_lost_connection_while_observing_resets_conservatively_and_ends_the_placeholder`, `a_close_inside_a_frame_is_a_lost_connection`, `invalid_length_prefix_closes_immediately_without_a_type_byte` |
+| COM-01 parity: failures restore before one diagnostic; only a lost connection (between or inside frames) resets conservatively | `protocol_error_lost_connection_and_panic_restore_before_one_line_diagnosis`, `an_error_while_observing_ends_the_take_control_screen_before_the_diagnostic`, `a_lost_connection_while_observing_resets_conservatively_and_ends_the_take_control_screen`, `a_close_inside_a_frame_is_a_lost_connection`, `invalid_length_prefix_closes_immediately_without_a_type_byte` |
 | COM-01 parity: hello and Open refusals before raw mode (session, protocol, release, no revision 1, malformed or late hello, a refused Open, an early record, a disconnect, an unreachable socket) | `hello_rejects_mismatched_session_protocol_version_and_unexpected_frames`, `hello_deadline_is_absolute_across_partial_reply`, `attach_refusal_or_unexpected_reply_fails_without_raw_mode`, `disconnect_before_attached_names_the_session`, `nonexistent_socket_and_bad_metadata_fail_without_touching_termios` |
 | LIB-02 executable case, attach: a missing library fails before any connection | `a_missing_library_fails_attach_before_any_connection` |
 | Derived: the executable passes exactly the published `cm1_limits` table | `attach_passes_exactly_the_published_limits_table` |
@@ -816,8 +836,12 @@ The bridge holds an Escape, and the bytes after it while they could still
 begin a paste marker, until the next byte arrives; with the platform's
 `terminal::LONE_ESCAPE` (50 ms on Windows, none on Unix) it passes them on by
 themselves once that long passes with no byte after them (#328). With
-`test-hooks`, `CLIMON2_CLIENT_LONE_ESCAPE_MS` sets the delay, so the Unix
-bridge tests cover the timed release too.
+`test-hooks`, `CLIMON2_CLIENT_LONE_ESCAPE=released` gives a Unix client
+Windows' delay on its own clock, so the Unix bridge tests cover the timed
+release too by moving that clock. While that clock stands still and the bytes
+are held, the log says `test hook: lone escape kept at N ms on a clock
+standing still` once for each reading, so a test knows the bridge held them
+by that reading before it moves the clock on.
 
 The client executable's only fault injection, `CLIMON2_CLIENT_FAULT=panic`
 (with `test-hooks` only), panics after entering raw mode; the client library's

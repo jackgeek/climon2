@@ -5,10 +5,12 @@
 //! library's batch escaping, and an argument `cmd.exe` cannot represent is
 //! refused.
 #![cfg(windows)]
+use climon2_core::exit::ExitStatus;
 use climon2_platform::{
     command::{self, Refusal},
-    pty::{self, ConPty},
+    pty::{Clock, Hosted, Start, Startup},
 };
+use climon2_test_term::give_up::wait_for;
 use std::{
     ffi::{OsStr, OsString},
     fs,
@@ -38,155 +40,6 @@ impl Folders {
         fs::write(&path, b"").unwrap();
         path
     }
-
-    /// A `PATH` value naming `folders`, in order.
-    fn path(&self, folders: &[&str]) -> OsString {
-        std::env::join_paths(folders.iter().map(|folder| self.at(folder))).unwrap()
-    }
-
-    fn search(&self, command: &str, path: &OsStr, pathext: Option<&str>) -> Option<PathBuf> {
-        command::search(
-            OsStr::new(command),
-            &self.at("work"),
-            Some(path),
-            pathext.map(OsStr::new),
-        )
-    }
-}
-
-/// Windows compares names without case, and the extension found is spelled
-/// as `PATHEXT` spells it.
-#[track_caller]
-fn assert_found(found: Option<PathBuf>, expected: &Path) {
-    let found = found.unwrap_or_else(|| panic!("{} was not found", expected.display()));
-    assert!(
-        found
-            .to_string_lossy()
-            .eq_ignore_ascii_case(&expected.to_string_lossy()),
-        "found {}, expected {}",
-        found.display(),
-        expected.display()
-    );
-}
-
-#[test]
-fn each_path_folder_is_searched_in_order_and_in_each_the_pathext_extensions_in_order() {
-    let folders = Folders::new();
-    let first = folders.file(r"a\tool.cmd");
-    folders.file(r"a\tool.bat");
-    folders.file(r"b\tool.exe");
-    let path = folders.path(&["a", "b"]);
-    // The earlier folder wins over an earlier extension.
-    assert_found(
-        folders.search("tool", &path, Some(".EXE;.CMD;.BAT")),
-        &first,
-    );
-    assert_found(
-        folders.search("tool", &path, Some(".BAT;.CMD")),
-        &folders.at(r"a\tool.bat"),
-    );
-    assert_found(
-        folders.search("tool", &path, Some(".EXE;;.COM")),
-        &folders.at(r"b\tool.exe"),
-    );
-    assert_eq!(folders.search("tool", &path, Some(".COM;.PS1")), None);
-}
-
-#[test]
-fn the_current_directory_and_relative_path_entries_are_never_searched() {
-    let folders = Folders::new();
-    folders.file(r"work\tool.exe");
-    for path in ["", ".", "work", r".\work", ";;"] {
-        assert_eq!(
-            folders.search("tool", OsStr::new(path), Some(".EXE")),
-            None,
-            "PATH={path}"
-        );
-    }
-    assert_eq!(
-        command::search(OsStr::new("tool"), &folders.at("work"), None, None),
-        None
-    );
-}
-
-#[test]
-fn a_name_with_an_extension_is_tried_as_typed_first_and_one_without_never_is() {
-    let folders = Folders::new();
-    folders.file(r"a\npm");
-    let script = folders.file(r"a\npm.cmd");
-    folders.file(r"a\run.exe");
-    folders.file(r"a\run.exe.cmd");
-    let path = folders.path(&["a"]);
-    assert_found(folders.search("npm", &path, Some(".EXE;.CMD")), &script);
-    assert_found(
-        folders.search("run.exe", &path, Some(".CMD")),
-        &folders.at(r"a\run.exe"),
-    );
-    folders.file(r"a\notes.txt");
-    assert_found(
-        folders.search("notes.txt", &path, Some(".EXE")),
-        &folders.at(r"a\notes.txt"),
-    );
-}
-
-#[test]
-fn a_folder_is_not_a_command() {
-    let folders = Folders::new();
-    fs::create_dir(folders.at(r"a\tool.exe")).unwrap();
-    let program = folders.file(r"b\tool.exe");
-    assert_found(
-        folders.search("tool", &folders.path(&["a", "b"]), Some(".EXE")),
-        &program,
-    );
-}
-
-#[test]
-fn a_command_with_a_folder_is_found_from_the_working_directory_and_not_on_path() {
-    let folders = Folders::new();
-    fs::create_dir(folders.at(r"work\sub")).unwrap();
-    let relative = folders.file(r"work\sub\tool.cmd");
-    let absolute = folders.file(r"b\other.exe");
-    folders.file(r"a\tool.cmd");
-    let path = folders.path(&["a"]);
-    for typed in [r"sub\tool", "sub/tool", r".\sub\tool.cmd"] {
-        assert_found(folders.search(typed, &path, Some(".CMD")), &relative);
-    }
-    assert_found(
-        folders.search(
-            &folders.at(r"b\other").to_string_lossy(),
-            &path,
-            Some(".EXE"),
-        ),
-        &absolute,
-    );
-    assert_eq!(folders.search(r"..\a\missing", &path, Some(".CMD")), None);
-}
-
-#[test]
-fn without_pathext_the_extensions_are_com_exe_bat_and_cmd() {
-    let folders = Folders::new();
-    let path = folders.path(&["a"]);
-    folders.file(r"a\tool.ps1");
-    for pathext in [None, Some("")] {
-        assert_eq!(folders.search("tool", &path, pathext), None);
-    }
-    for extension in ["com", "exe", "bat", "cmd"] {
-        let program = folders.file(&format!(r"a\tool.{extension}"));
-        assert_found(folders.search("tool", &path, None), &program);
-        fs::remove_file(program).unwrap();
-    }
-}
-
-#[test]
-fn quoted_path_entries_are_searched_without_their_quotes() {
-    let folders = Folders::new();
-    fs::create_dir(folders.at("with space")).unwrap();
-    let program = folders.file(r"with space\tool.exe");
-    let path = format!("\"{}\"", folders.at("with space").display());
-    assert_found(
-        folders.search("tool", OsStr::new(&path), Some(".EXE")),
-        &program,
-    );
 }
 
 #[test]
@@ -210,6 +63,38 @@ fn a_missing_command_is_not_found_and_a_batch_argument_cmd_cannot_represent_is_r
     }
     let launch = command::launch(OsStr::new(r".\program"), &[OsString::from("a\nb")], &work);
     assert!(launch.is_ok());
+}
+
+/// The CLI's check before `exec` (`WIN-07`): only a batch argument
+/// `cmd.exe` cannot pass fails it; a missing command and a program's
+/// argument pass, for the daemon to start or report.
+#[test]
+fn only_a_batch_argument_cmd_cannot_represent_is_unrepresentable() {
+    let folders = Folders::new();
+    let work = folders.at("work");
+    folders.file(r"work\script.cmd");
+    folders.file(r"work\program.exe");
+    let feed = [OsString::from("line\nfeed")];
+    assert!(!command::representable(
+        OsStr::new(r".\script.cmd"),
+        &feed,
+        &work
+    ));
+    assert!(command::representable(
+        OsStr::new(r".\script.cmd"),
+        &[OsString::from("fine")],
+        &work
+    ));
+    assert!(command::representable(
+        OsStr::new(r".\program.exe"),
+        &feed,
+        &work
+    ));
+    assert!(command::representable(
+        OsStr::new(r".\climon2-missing"),
+        &feed,
+        &work
+    ));
 }
 
 /// Every character `cmd.exe` treats specially, a trailing backslash,
@@ -273,33 +158,50 @@ fn round_trip_script(folder: &Path) -> PathBuf {
          @>\"%~dp0line.txt\" echo(!CMDCMDLINE!\r\n\
          @endlocal\r\n\
          @set \"CLIMON2_ECHO_ARGUMENTS=%~dp0echoed.json\"\r\n\
-         @\"{}\" --exact climon2_echo_arguments --nocapture --test-threads=1 -- %*\r\n",
-        echo.display()
+         @\"{}\" {} -- %*\r\n",
+        echo.display(),
+        climon2_test_term::fixture_args("climon2_echo_arguments").join(" ")
     );
     fs::write(&script, text).unwrap();
     script
 }
 
-fn conpty() -> ConPty {
-    ConPty::load(climon2_test_term::ConPty::pinned().unwrap().folder()).unwrap()
+/// The start waits on no clock on Windows.
+struct Unused;
+
+impl Clock for Unused {
+    fn now(&self) -> Instant {
+        unreachable!("Windows confirms no start")
+    }
+
+    fn look_again(&self, _period: Duration) {
+        unreachable!("Windows confirms no start")
+    }
 }
 
-/// Runs `launch` in a pseudoconsole, as the daemon does, until it exits.
-fn run(launch: &command::Launch, cwd: &Path) -> u32 {
-    let hosted = pty::open(conpty(), 24, 80)
-        .unwrap()
-        .start(launch, cwd, &[])
-        .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(300);
-    loop {
+/// Runs `command` with `arguments` in `cwd` in a pseudoconsole of the pinned
+/// ConPTY, as the daemon does, until it exits.
+fn run(command: &OsStr, arguments: &[OsString], cwd: &Path) -> u32 {
+    let folder = climon2_test_term::ConPty::pinned().unwrap().folder();
+    let start = Start {
+        command,
+        arguments,
+        cwd,
+        rows: 24,
+        cols: 80,
+        helper: Command::new(folder.join("climon2-daemon.exe")),
+    };
+    let startup = Startup::bind(Path::new("unused"), "id", climon2_platform::clock::epoch());
+    let mut hosted = Hosted::start(start, startup.unwrap(), &Unused).unwrap();
+    let status = wait_for("the script to end", || {
         // The pseudoconsole's output must keep flowing for the script to end.
         let _ = hosted.read(&mut [0u8; 4096]);
-        if let Some(status) = hosted.try_wait().unwrap() {
-            return status;
-        }
-        assert!(Instant::now() < deadline, "the script did not end");
-        hosted.wait_readable(Duration::from_millis(20));
-    }
+        hosted.try_wait().unwrap()
+    });
+    let ExitStatus::Command(code) = status else {
+        panic!("{status:?}")
+    };
+    code
 }
 
 /// The command line the script recorded. `echo` writes in its console's code
@@ -327,8 +229,8 @@ fn a_batch_files_arguments_round_trip_with_the_standard_librarys_escaping() {
     let by_std = recorded_line(&folders);
     fs::remove_file(folders.at(r"work\echoed.json")).unwrap();
 
-    let launch = command::launch(script.as_os_str(), &arguments, &folders.at("a")).unwrap();
-    assert_eq!(run(&launch, &folders.at("a")), 0);
+    assert!(command::launch(script.as_os_str(), &arguments, &folders.at("a")).is_ok());
+    assert_eq!(run(script.as_os_str(), &arguments, &folders.at("a")), 0);
     assert_eq!(recorded_line(&folders), by_std);
     let echoed: Vec<String> =
         serde_json::from_slice(&fs::read(folders.at(r"work\echoed.json")).unwrap()).unwrap();
@@ -346,8 +248,8 @@ fn a_program_is_started_by_its_resolved_path_and_sees_its_first_argument_as_type
         "[Environment]::CommandLine | Set-Content seen.txt",
     ]
     .map(OsString::from);
-    let launch = command::launch(OsStr::new(typed), &arguments, &folders.at("work")).unwrap();
-    assert_eq!(run(&launch, &folders.at("work")), 0);
+    assert!(command::launch(OsStr::new(typed), &arguments, &folders.at("work")).is_ok());
+    assert_eq!(run(OsStr::new(typed), &arguments, &folders.at("work")), 0);
     let seen = fs::read_to_string(folders.at(r"work\seen.txt")).unwrap();
     assert!(
         seen.starts_with("PowerShell -NoLogo -NoProfile -Command \"["),

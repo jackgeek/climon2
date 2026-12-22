@@ -57,16 +57,9 @@ pub(super) fn supports(advertisement: &Advertisement, role: Role) -> bool {
 }
 
 /// The Open to send: every required family, and the optional ones the
-/// daemon advertises; `clipboard-v1` only when a delivery can hold a whole
-/// copy (#476).
-pub(super) fn offered(
-    advertisement: &Advertisement,
-    requested: &Requested,
-    copies: bool,
-) -> Requested {
-    let clipboard = Family::ClipboardV1.token();
-    requested
-        .retain_optional(|token| advertised(advertisement, token) && (copies || token != clipboard))
+/// daemon advertises.
+pub(super) fn offered(advertisement: &Advertisement, requested: &Requested) -> Requested {
+    requested.retain_optional(|token| advertised(advertisement, token))
 }
 
 /// The families a daemon selected, in its order, held inline: a request

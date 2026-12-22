@@ -17,6 +17,12 @@
 //! socket is found only for its own peer's segments. Any other SYN to its
 //! port finds no socket, which every system answers with a reset
 //! (RFC 9293, 3.10.7.1).
+//!
+//! [`release_timing`] marks the moments of a real-time bound for the
+//! release-timing suite (#1820): a scenario's test and the fixture
+//! programs it runs mark them alike.
+
+pub mod release_timing;
 
 use socket2::{Domain, Socket, Type};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener};

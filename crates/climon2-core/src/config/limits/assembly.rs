@@ -125,9 +125,9 @@ impl Groups {
         let causes = [page_causes.clone(), self.shared().library_causes(MONITOR)].concat();
         let model_and_page = Named::sum(
             format!(
-                "the current model and recent page of {session}, its client library's share and its clipboard copy"
+                "the current model and recent page of {session} and its client library's share"
             ),
-            mandatory.current_model + mandatory.recent_page + self.session_share(),
+            mandatory.current_model + mandatory.recent_page + self.shared().library_share(),
             causes.clone(),
         );
         let with_parser = Named::sum(

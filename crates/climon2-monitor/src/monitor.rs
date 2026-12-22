@@ -24,7 +24,7 @@ use crate::{
     relayed::Relays,
     relays::{Paired, RelayView},
     remote::{Dialling, Heard, LinkClock, LinkState, Links, Remote, Standing},
-    session::{Session, control, placeholder, retained, selected, shown},
+    session::{Session, control, retained, selected, shown, take_control_screen},
     shutdown::{self, Verdict},
     subject::Subject,
     supervisor::{self, Context, Supervisor},
@@ -59,6 +59,22 @@ pub trait Clock {
 
     /// Now, as a date and time.
     fn wall(&self) -> SystemTime;
+
+    /// A wait for `what` was looked at, at `now`, a reading of this clock,
+    /// and its moment had not come. The system's clock lets it pass; a
+    /// test's clock may keep a record, so that the test knows the wait was
+    /// looked at, and kept, at the time it set.
+    fn kept(&self, what: &'static str, now: Instant) {
+        let _ = (what, now);
+    }
+
+    /// How long a wait with `left` to go on this clock waits before it
+    /// reads the clock again: all of it on a clock that runs. A test's
+    /// clock that stands still looks sooner, so the wait sees the test move
+    /// it.
+    fn look(&self, left: Duration) -> Duration {
+        left
+    }
 }
 
 /// The system's clocks.
@@ -71,6 +87,15 @@ impl Clock for System {
 
     fn wall(&self) -> SystemTime {
         SystemTime::now()
+    }
+}
+
+impl System {
+    /// Waits `period` on the system's clock: the pause a consumer takes
+    /// between two rounds when it has nothing else to wait on, such as the
+    /// terminal interface's exit screen once its host has failed.
+    pub fn pause(&self, period: Duration) {
+        std::thread::sleep(period);
     }
 }
 
@@ -97,6 +122,15 @@ pub struct Inputs {
     /// second (#788). A consumer gives the system's clock; a test can give
     /// one it moves itself, to hold that second on it.
     pub look_clock: Arc<dyn Clock + Send + Sync>,
+    /// The clock the client supervisor schedules by: admission intervals,
+    /// retry backoffs, slow loads, unanswered starts and congestion. A
+    /// consumer gives the system's clock; a test can give one it moves
+    /// itself.
+    pub schedule_clock: Arc<dyn Clock + Send + Sync>,
+    /// The clock the shutdown deadline runs on, which the consumer steps
+    /// its exit by ([`Monitor::waiting`]). A consumer gives
+    /// [`crate::Shutdown`]; a test can give one it moves itself.
+    pub shutdown_clock: Arc<dyn Clock + Send + Sync>,
     /// How long each toast's border draws and erases, holds and fades: the
     /// terminal interface gives its `tui.animation_ms` values (#859).
     pub toasts: Timings,
@@ -124,7 +158,8 @@ pub enum Event {
     /// What a link action its consumer asked for came to (#512).
     Link(LinkNews),
     /// Bytes for the user's clipboard, exactly as a session copied them
-    /// (#476): sent by prefix+c, and by nothing else.
+    /// (#476): one whole copy the copy command pulled (ADR 0023), sent by
+    /// nothing else. The monitor keeps none of it.
     Clipboard(Box<[u8]>),
     /// What a save of this session's annotations came to, or that another
     /// monitor changed them (#861).
@@ -203,6 +238,9 @@ pub struct Monitor {
     toasts: Toasts,
     /// Each session's held clipboard copy and what copies do (#476).
     clipboard: Clipboard,
+    /// The memory one pulled copy may take (`payload.clipboard_kib`),
+    /// which `memory.total_bytes` always keeps room for.
+    copy_allowance: usize,
     /// Each session's annotations (#861).
     annotations: annotations::Store,
     /// Client reports waiting to be applied, in fair turns within the work
@@ -260,6 +298,8 @@ impl Monitor {
             dispatch,
             link_clock,
             look_clock,
+            schedule_clock,
+            shutdown_clock,
             toasts,
         } = inputs;
         let limits = &config.settings().limits;
@@ -267,7 +307,8 @@ impl Monitor {
         let clocks = (link_clock, look_clock);
         let remote = remote(&home, limits, clocks, &dispatch, links.clone())?;
         let relayed = (remote.streams(), links);
-        let supervisor = supervised(&home, load, &config, filter, relayed, dispatch)?;
+        let supervising = (load, filter, (schedule_clock, shutdown_clock));
+        let supervisor = supervised(&home, supervising, &config, relayed, dispatch)?;
         let registry = registry(own, &remote);
         let discovery = Discovery::start(home, limits.discovery())?;
         let model = limits.model();
@@ -291,7 +332,8 @@ impl Monitor {
             notice: Notice::default(),
             host_report: HostReport::default(),
             toasts: Toasts::new(toasts),
-            clipboard: Clipboard::default(),
+            clipboard: Clipboard::new(limits.clipboard().bytes()),
+            copy_allowance: within(limits.clipboard().pull_bytes()),
             annotations: annotations::Store::default(),
             work: work(limits.cadence()),
             memory: limits.memory(),
@@ -373,6 +415,19 @@ impl Monitor {
             Toasting::Notice(kind, text) => self.toasts.notice(kind, text),
             Toasting::Requeue => self.toasts.requeue(now),
         }
+    }
+
+    /// A barrier for tests (#1704): how many commands this monitor has given
+    /// its client supervisor, once every request an open client accepted
+    /// has been answered and every report a step took in has been
+    /// processed; none while any is in flight. Two readings with a round
+    /// between that give the same count mean that round gave nothing new
+    /// and took in every answer to what came before: nothing it caused is
+    /// still to be written, heard or answered. The monitor never reads it
+    /// itself; it waits for the supervisor thread's reply.
+    pub fn answered(&self) -> Option<u64> {
+        let answered = self.work.idle() && self.supervisor.answered();
+        answered.then(|| self.supervisor.given())
     }
 
     /// Every remembered relay, as the links dialog lists it (#512).
@@ -610,13 +665,13 @@ impl Monitor {
     }
 
     /// Taking control acquires the selected session while it shows the
-    /// non-controller placeholder; the monitor never takes control back by
+    /// take control screen; the monitor never takes control back by
     /// itself.
     fn take_control(&mut self, consumer: &dyn Consumer) {
         let revoked = self.selected.clone().filter(|id| {
             self.registry
                 .kind(id)
-                .is_some_and(|kind| placeholder(kind, self.control(id)))
+                .is_some_and(|kind| take_control_screen(kind, self.control(id)))
         });
         if let Some(id) = revoked {
             self.acquire(&id, consumer);
@@ -655,12 +710,17 @@ impl Monitor {
             histories: within(self.memory.history_bytes_total),
             total: within(self.memory.total_bytes),
         };
-        // Beside the models: the one parser, every unapplied report and
-        // every admitted reservation (#120).
+        // Beside the models: the one parser, every unapplied report, every
+        // admitted reservation (#120) and the room for one pulled copy.
         let reserved = within(self.supervisor.reserved());
-        let fixed = [Parser::BYTES, self.supervisor.backlog(), reserved]
-            .into_iter()
-            .sum();
+        let fixed = [
+            Parser::BYTES,
+            self.supervisor.backlog(),
+            reserved,
+            self.copy_allowance,
+        ]
+        .into_iter()
+        .sum();
         let caches = self.caches();
         pressure::relieve(&mut self.terminals, &caches, fixed, budgets);
     }
@@ -745,10 +805,22 @@ impl Monitor {
         self.initial.late(&self.registry)
     }
 
-    /// The attention jump's notice that no session needs attention, while
-    /// it shows at `now`.
-    pub fn notice(&self, now: Instant) -> Option<&'static str> {
+    /// What the monitor says at `now`: that the copy command's pull is
+    /// still arriving, once it has been for a second (ADR 0023); else the
+    /// newest notice while it shows, as the attention jump's that no
+    /// session needs attention or how the copy command ended.
+    pub fn notice(&self, now: Instant) -> Option<&str> {
+        if self.clipboard.fetching(now) {
+            return Some(crate::clipboard::FETCHING);
+        }
         self.notice.text(now)
+    }
+
+    /// Its consumer says `text` at `now`, as a notice: what came of an act
+    /// only the consumer can finish, as writing a copy to the user's
+    /// clipboard ([`Event::Clipboard`]).
+    pub fn notify(&mut self, now: Instant, text: &'static str) {
+        self.notice.say(now, text);
     }
 
     /// The toasts, for a consumer to place and draw the shown one.
@@ -797,22 +869,29 @@ fn terminal<'a>(
 /// What the supervisor's instances share, from the started configuration.
 /// Starts the supervisor, which runs local sessions and the relayed
 /// streams in `relayed`, in the context the configuration gives it.
+/// What the client supervisor runs with but the monitor's home and
+/// configuration: its loader, its log filter, and the clocks it schedules
+/// and keeps the shutdown deadline by.
+type Supervising = (
+    Load,
+    String,
+    (Arc<dyn Clock + Send + Sync>, Arc<dyn Clock + Send + Sync>),
+);
+
 fn supervised(
     home: &HomeLayout,
-    load: Load,
+    supervising: Supervising,
     config: &MonitorConfig,
-    filter: String,
     relayed: (Relays, Links),
     dispatch: tracing::Dispatch,
 ) -> io::Result<Supervisor> {
-    Supervisor::start(context(home, load, config, filter, relayed)?, dispatch)
+    Supervisor::start(context(home, supervising, config, relayed)?, dispatch)
 }
 
 fn context(
     home: &HomeLayout,
-    load: Load,
+    (load, filter, (clock, deadlines)): Supervising,
     config: &MonitorConfig,
-    filter: String,
     (relays, links): (Relays, Links),
 ) -> io::Result<Context> {
     let limits = &config.settings().limits;
@@ -834,6 +913,8 @@ fn context(
         outside: crate::startup::OUTSIDE.bytes,
         links,
         relays,
+        clock,
+        deadlines,
     })
 }
 
@@ -926,7 +1007,7 @@ mod tests {
     fn only_a_disconnected_cache_yields_and_only_the_selected_one_yields_last() {
         let id = SessionAt::local("0d5c0000-0000-4000-8000-000000000001".parse().unwrap());
         let other = SessionAt::local("0d5c0000-0000-4000-8000-000000000002".parse().unwrap());
-        let inspected = Some(Instant::now());
+        let inspected = Some(climon2_platform::clock::epoch());
         let kinds = [
             (Some(Kind::Connected), false),
             (Some(Kind::Unconnected), true),

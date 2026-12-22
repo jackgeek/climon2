@@ -31,4 +31,4 @@ appears.
 | [report-clear.md](report-clear.md) | Clear the monitor's status advertising when it exits. |
 | [title.md](title.md) | Planned: set the host's title to `🔗 climon2 (n)`, saving and restoring the host's own title. |
 | [bell.md](bell.md) | Ring one host bell per toast the monitor presents. |
-| [clipboard-write.md](clipboard-write.md) | Write a session's copy to the host's clipboard on the consent key, or, planned, a text selection the user copies. |
+| [clipboard-write.md](clipboard-write.md) | Write a session's copy to the host's clipboard when the copy command has pulled it, or, planned, a text selection the user copies. |

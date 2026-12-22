@@ -4,7 +4,7 @@
 //! values are written here by hand from the header, the native contract and
 //! the daemon wire reference.
 
-use super::{Package, TIMEOUT, passive::*};
+use super::{Package, passive::*};
 use climon2_test_term::Terminal;
 use serde_json::{Value, json};
 use std::{
@@ -173,7 +173,7 @@ impl Session {
         command.arg(&end);
         command.args(then);
         let mut terminal = Terminal::spawn(command, 30, 120).unwrap();
-        terminal.wait_for_text("ECHO-READY", TIMEOUT).unwrap();
+        terminal.wait_for_text("ECHO-READY").unwrap();
         let metadata = package.metadata();
         let id = metadata.session_id.to_string();
         Self {
@@ -194,12 +194,9 @@ impl Session {
     pub fn detached(package: &Package, root: &Path) -> Self {
         let mut session = Self::idle(package, root);
         session.terminal.send(super::DETACH).unwrap();
-        assert_eq!(session.terminal.wait_exit(TIMEOUT).unwrap(), 0);
+        assert_eq!(session.terminal.wait_exit().unwrap(), 0);
         let notice = format!("climon2: detached from session {}", session.id);
-        session
-            .terminal
-            .wait_for_bytes(notice.as_bytes(), TIMEOUT)
-            .unwrap();
+        session.terminal.wait_for_bytes(notice.as_bytes()).unwrap();
         session
     }
 

@@ -15,22 +15,41 @@
 //!   the stream can take more or has bytes. Windows has no
 //!   `TCP_NOTSENT_LOWAT` and takes a whole write while its buffer has any
 //!   room, so there the short writes alone keep it short (#548).
+//! - [`firewall_may_block`] says whether the system's own firewall may
+//!   block a listener on an address, which only Windows' may, and never on
+//!   loopback.
 //!
 //! Every expired deadline is a `TimedOut` error, and a zero deadline is
 //! refused as `InvalidInput` by `dial` and `read`.
 //!
-//! The deadline rules are shared. Binding a listener, watching a socket and
-//! limiting unsent bytes are each platform's: on Windows the listener claims
-//! its port with `SO_EXCLUSIVEADDRUSE` before it binds (ADR 0013), sockets
-//! are watched through `WSAPoll`, and unsent bytes are left as Windows
-//! buffers them (`link_socket/windows.rs`).
+//! The deadline rules are shared, and are what a caller sees on every
+//! platform. Two Windows facts shape them, and no caller sees either:
+//!
+//! - A blocking receive or send that times out leaves a Windows socket in
+//!   no known state: a later receive on a healthy link failed with error
+//!   997 (#718), and a timed-out send may have sent some of its bytes
+//!   (#548). So no read or write here blocks with a timeout: each waits for
+//!   the socket to be ready, then reads or writes without blocking.
+//! - A Windows timeout can fire about 8 ms before the time it was given. So
+//!   a wait that ends early is waited out to its deadline, by `waiting::wait`
+//!   for every wait on a socket, and here, on the monotonic clock
+//!   (`clock.rs`), for a dial and a read: none is given up on sooner than it
+//!   says.
+//!
+//! Binding a listener, watching a socket, limiting unsent bytes and reading
+//! whether a handed socket listens are each platform's: on Unix
+//! (`link_socket.unix.rs`) with Linux's and macOS's own option numbers and
+//! listening checks (`link_socket.linux.rs`, `link_socket.macos.rs`); on
+//! Windows (`link_socket.windows.rs`) the listener claims its port with
+//! `SO_EXCLUSIVEADDRUSE` before it binds (ADR 0013), sockets are watched
+//! through `WSAPoll`, and unsent bytes are left as Windows buffers them.
 
 use crate::waiting::{self, Interest};
 use std::{
     io::{self, Read, Write},
     net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs},
     sync::atomic::{AtomicBool, AtomicUsize, Ordering},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 /// A bound, listening TCP socket.
@@ -55,20 +74,30 @@ const LINGER: Duration = Duration::from_millis(250);
 /// once: a relay turning a connection away waits for nothing (SEC-05).
 impl Drop for LinkStream {
     fn drop(&mut self) {
-        if !self.2.load(Ordering::Relaxed) || self.0.shutdown(std::net::Shutdown::Write).is_err() {
+        self.close(crate::clock::monotonic);
+    }
+}
+
+impl LinkStream {
+    /// Ends a stream that has written as [`Drop`] says, with `now` the
+    /// time; a stream that never wrote, or was closed already, is left as
+    /// it is.
+    fn close(&mut self, now: impl Fn() -> Duration) {
+        let wrote = self.2.swap(false, Ordering::Relaxed);
+        if !wrote || self.0.shutdown(std::net::Shutdown::Write).is_err() {
             return;
         }
-        discard(&mut self.0, Instant::now() + LINGER);
+        discard(&mut self.0, now() + LINGER, now);
     }
 }
 
 /// Reads and discards what `stream`'s peer sends until the peer ends, the
-/// stream fails or `end` passes.
-fn discard(stream: &mut TcpStream, end: Instant) {
+/// stream fails or `now` reads `end`.
+fn discard(stream: &mut TcpStream, end: Duration, now: impl Fn() -> Duration) {
     // Spelled `0u8`: what is read is never looked at, so any first value
     // would do, an equivalent mutant.
     let mut discarded = [0u8; 4096];
-    let remaining = || end.checked_duration_since(Instant::now());
+    let remaining = || end.checked_sub(now());
     while let Some(left) = remaining().filter(|left| !left.is_zero()) {
         let read = stream
             .set_read_timeout(Some(left))
@@ -103,7 +132,7 @@ impl From<TcpStream> for LinkStream {
 /// Listens on `address`. Port 0 takes any free port, which
 /// [`LinkListener::local_address`] then reports.
 pub fn listen(address: SocketAddr) -> io::Result<LinkListener> {
-    let listener = native::bind(address)?;
+    let listener = os::bind(address)?;
     // A connection that is reset, or taken by another caller, between
     // becoming ready and being accepted must not leave `accept` waiting
     // past its deadline.
@@ -111,10 +140,22 @@ pub fn listen(address: SocketAddr) -> io::Result<LinkListener> {
     Ok(LinkListener(listener))
 }
 
+/// Whether a firewall that comes with the system may block a listener on
+/// `address` by default, so the relay's screen warns of it. climon2
+/// changes no firewall rule. On macOS and Linux none climon2 knows of
+/// does; on Windows, Windows Defender Firewall may, but never on loopback
+/// (ADR 0013, decision 8; WLNK-05).
+pub fn firewall_may_block(address: SocketAddr) -> bool {
+    os::firewall_may_block(address)
+}
+
 /// Connects to `address`, giving up with `TimedOut` when no answer comes
 /// within `deadline`.
 pub fn dial(address: SocketAddr, deadline: Duration) -> io::Result<LinkStream> {
-    whole(deadline, |left| TcpStream::connect_timeout(&address, left)).map(LinkStream::from)
+    whole(crate::clock::monotonic, deadline, |left| {
+        TcpStream::connect_timeout(&address, left)
+    })
+    .map(LinkStream::from)
 }
 
 /// Connects to `address` as its user typed it: a host name or an IP literal,
@@ -187,7 +228,7 @@ impl LinkListener {
     pub fn accept_any(listeners: &[Self], deadline: Duration) -> io::Result<LinkStream> {
         let mut watches: Vec<_> = listeners
             .iter()
-            .map(|listener| native::watch(&listener.0, Interest::Read))
+            .map(|listener| os::watch(&listener.0, Interest::Read))
             .collect();
         if waiting::wait(&mut watches, deadline)? == 0 {
             return Err(expired(io::ErrorKind::TimedOut.into()));
@@ -208,6 +249,36 @@ impl LinkListener {
     }
 }
 
+/// A listener can be handed to the relay that takes this one's place
+/// (`handover.rs`, #509; on Windows `handover.windows.rs`, #551): it stays
+/// bound for as long as any process keeps it open. A handed socket is named
+/// in an error by its descriptor on Unix and by its handle on Windows.
+impl LinkListener {
+    /// The listening socket, which stays bound for as long as it stays
+    /// open, in this process or in one it is handed to.
+    pub(crate) fn into_socket(self) -> TcpListener {
+        self.0
+    }
+
+    /// Whether `socket`, a socket this process was handed, is a bound,
+    /// listening TCP socket. Nothing about it is changed.
+    pub(crate) fn check_handed(socket: &TcpListener) -> io::Result<()> {
+        if socket.local_addr().is_err() || !os::listening(socket)? {
+            return Err(io::Error::other(format!(
+                "{} is not a listening TCP socket",
+                os::named(socket)
+            )));
+        }
+        Ok(())
+    }
+
+    /// The listener `socket` is, once it has passed [`Self::check_handed`].
+    pub(crate) fn from_handed(socket: TcpListener) -> io::Result<Self> {
+        socket.set_nonblocking(true)?;
+        Ok(Self(socket))
+    }
+}
+
 impl LinkStream {
     /// The address of the other end.
     pub fn peer_address(&self) -> io::Result<SocketAddr> {
@@ -222,8 +293,8 @@ impl LinkStream {
     /// that times out leaves a Windows socket in no known state, and a
     /// later receive on a healthy link failed there with error 997 (#718).
     pub fn read(&mut self, buffer: &mut [u8], deadline: Duration) -> io::Result<usize> {
-        whole(deadline, |left| {
-            let mut watches = [native::watch(&self.0, Interest::Read)];
+        whole(crate::clock::monotonic, deadline, |left| {
+            let mut watches = [os::watch(&self.0, Interest::Read)];
             if waiting::wait(&mut watches, left)? == 0 {
                 return Err(expired(io::ErrorKind::TimedOut.into()));
             }
@@ -254,14 +325,14 @@ impl LinkStream {
     pub fn limit_unsent(&self, bytes: u32) -> io::Result<()> {
         let most = usize::try_from(bytes).unwrap_or(usize::MAX);
         self.1.store(most, Ordering::Relaxed);
-        native::limit_unsent(&self.0, bytes)
+        os::limit_unsent(&self.0, bytes)
     }
 
     /// Waits no longer than `deadline` until bytes have arrived or the
     /// connection can take more, and says whether bytes have arrived. With
     /// neither, the wait is `TimedOut`.
     pub fn wait_to_send_or_read(&self, deadline: Duration) -> io::Result<bool> {
-        let mut watches = [native::watch(&self.0, Interest::ReadWrite)];
+        let mut watches = [os::watch(&self.0, Interest::ReadWrite)];
         if waiting::wait(&mut watches, deadline)? == 0 {
             return Err(expired(io::ErrorKind::TimedOut.into()));
         }
@@ -276,7 +347,7 @@ impl LinkStream {
     /// out leaves a Windows socket in no known state, some of its bytes sent
     /// (#548).
     pub fn write_some(&mut self, bytes: &[u8], deadline: Duration) -> io::Result<usize> {
-        let mut watches = [native::watch(&self.0, Interest::Write)];
+        let mut watches = [os::watch(&self.0, Interest::Write)];
         if waiting::wait(&mut watches, deadline)? == 0 {
             return Ok(0);
         }
@@ -305,21 +376,23 @@ fn taken(written: io::Result<usize>) -> io::Result<usize> {
     }
 }
 
-/// Runs `attempt` with what is left of `deadline` until it does anything but
-/// time out, or the whole deadline has passed. A system's timer can end a
-/// socket's wait up to a tick early, as Windows' does by about 8 ms, and a
-/// deadline is never given up on sooner than it says.
+/// Runs `attempt` with what is left of `deadline`, as `now` reads the
+/// time, until it does anything but time out, or the whole deadline has
+/// passed. A system's timer can end a socket's wait up to a tick early, as
+/// Windows' does by about 8 ms, and a deadline is never given up on sooner
+/// than it says.
 fn whole<T>(
+    now: impl Fn() -> Duration,
     deadline: Duration,
     mut attempt: impl FnMut(Duration) -> io::Result<T>,
 ) -> io::Result<T> {
-    let end = Instant::now() + deadline;
+    let end = now() + deadline;
     let mut left = deadline;
     loop {
         match attempt(left) {
             Err(error) if error.kind() == io::ErrorKind::TimedOut => {
                 left = end
-                    .checked_duration_since(Instant::now())
+                    .checked_sub(now())
                     .filter(|rest| !rest.is_zero())
                     .ok_or(error)?;
             }
@@ -342,46 +415,127 @@ fn expired(error: io::Error) -> io::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::RefCell;
+    use std::{
+        cell::{Cell, RefCell},
+        collections::VecDeque,
+    };
 
     fn timed_out() -> io::Error {
         io::ErrorKind::TimedOut.into()
     }
 
+    fn millis(millis: u64) -> Duration {
+        Duration::from_millis(millis)
+    }
+
+    /// A clock the test moves: it reads `readings` in turn, then reads as
+    /// late as a clock can, which ends every deadline.
+    struct Moved {
+        readings: RefCell<VecDeque<Duration>>,
+        read: Cell<usize>,
+    }
+
+    impl Moved {
+        fn reading(readings: impl IntoIterator<Item = Duration>) -> Self {
+            Self {
+                readings: RefCell::new(readings.into_iter().collect()),
+                read: Cell::new(0),
+            }
+        }
+
+        fn now(&self) -> Duration {
+            self.read.set(self.read.get() + 1);
+            self.readings
+                .borrow_mut()
+                .pop_front()
+                .unwrap_or(Duration::MAX)
+        }
+
+        /// How many times it was read.
+        fn read(&self) -> usize {
+            self.read.get()
+        }
+    }
+
+    /// A clock the attempts of a wait move, each by `step`, as if each
+    /// waited that long.
+    struct Stepped(Cell<Duration>);
+
+    impl Stepped {
+        fn now(&self) -> Duration {
+            self.0.get()
+        }
+
+        fn pass(&self, step: Duration) {
+            self.0.set(self.0.get() + step);
+        }
+    }
+
+    /// Windows can end a wait about 8 ms early: what is left of the
+    /// deadline is waited for again, each time no longer than what is left,
+    /// until the clock reaches the deadline, and never with nothing left.
     #[test]
     fn a_wait_that_ends_early_waits_out_the_rest_of_its_deadline() {
-        let deadline = Duration::from_millis(60);
+        let clock = Stepped(Cell::new(millis(1000)));
         let given = RefCell::new(Vec::new());
-        let started = Instant::now();
 
-        let outcome = whole(deadline, |left| -> io::Result<()> {
-            given.borrow_mut().push(left);
-            Err(timed_out())
-        });
+        let outcome = whole(
+            || clock.now(),
+            millis(60),
+            |left| -> io::Result<()> {
+                given.borrow_mut().push(left);
+                clock.pass(left.min(millis(25)));
+                Err(timed_out())
+            },
+        );
 
         assert_eq!(outcome.unwrap_err().kind(), io::ErrorKind::TimedOut);
-        assert!(started.elapsed() >= deadline);
-        let given = given.into_inner();
-        assert_eq!(given[0], deadline);
-        assert!(given.len() > 1);
-        assert!(given.windows(2).all(|pair| pair[1] <= pair[0]));
-        assert!(given.iter().all(|left| !left.is_zero()));
+        assert_eq!(given.into_inner(), [millis(60), millis(35), millis(10)]);
+        assert_eq!(clock.now(), millis(1060));
+    }
+
+    /// A wait that ends exactly at its deadline has nothing left to wait.
+    #[test]
+    fn a_wait_that_reaches_its_deadline_is_not_tried_again() {
+        let clock = Stepped(Cell::new(Duration::ZERO));
+        let given = RefCell::new(Vec::new());
+
+        let outcome = whole(
+            || clock.now(),
+            millis(60),
+            |left| -> io::Result<()> {
+                given.borrow_mut().push(left);
+                clock.pass(millis(30));
+                Err(timed_out())
+            },
+        );
+
+        assert_eq!(outcome.unwrap_err().kind(), io::ErrorKind::TimedOut);
+        assert_eq!(given.into_inner(), [millis(60), millis(30)]);
     }
 
     #[test]
     fn anything_but_a_timeout_ends_the_wait_at_once() {
+        let clock = Moved::reading([Duration::ZERO; 2]);
         let attempts = RefCell::new(0);
-        let refused = whole(Duration::from_secs(5), |_| -> io::Result<()> {
-            *attempts.borrow_mut() += 1;
-            Err(io::ErrorKind::ConnectionRefused.into())
-        });
+        let refused = whole(
+            || clock.now(),
+            Duration::from_secs(5),
+            |_| -> io::Result<()> {
+                *attempts.borrow_mut() += 1;
+                Err(io::ErrorKind::ConnectionRefused.into())
+            },
+        );
         assert_eq!(
             refused.unwrap_err().kind(),
             io::ErrorKind::ConnectionRefused
         );
         assert_eq!(attempts.into_inner(), 1);
 
-        assert_eq!(whole(Duration::from_secs(5), |_| Ok(7)).unwrap(), 7);
+        assert_eq!(
+            whole(|| clock.now(), Duration::from_secs(5), |_| Ok(7)).unwrap(),
+            7
+        );
     }
 
     /// A stream on loopback, and its peer as a plain socket.
@@ -474,40 +628,56 @@ mod tests {
         writes_whole_once_the_peer_reads(stream, peer, filled);
     }
 
+    /// The clock a stream's close reads: when it closes, one moment before
+    /// its linger ends, and as the linger ends.
+    fn lingering() -> Moved {
+        Moved::reading([Duration::ZERO, LINGER - millis(1), LINGER])
+    }
+
     /// A stream that wrote only what the connection took at once has
-    /// written, and waits [`LINGER`] for a silent peer as any other.
+    /// written, and waits out [`LINGER`] for a silent peer as any other.
     #[test]
-    fn a_dropped_stream_that_wrote_some_waits_for_a_silent_peer() {
+    fn a_closed_stream_that_wrote_some_waits_for_a_silent_peer() {
         let (mut closing, _peer) = with_peer();
         assert_eq!(closing.write_some(b"goodbye", LINGER).unwrap(), 7);
-        let started = Instant::now();
-        drop(closing);
-        let waited = started.elapsed();
-        assert!(waited >= LINGER, "waited only {waited:?}");
+        let clock = lingering();
+        closing.close(|| clock.now());
+        assert_eq!(clock.read(), 3);
     }
 
-    /// A dropped stream that has written waits [`LINGER`] for a peer that
-    /// neither sends nor ends.
+    /// A closed stream that has written waits out [`LINGER`] for a peer
+    /// that neither sends nor ends, and only once.
     #[test]
-    fn a_dropped_stream_that_wrote_waits_for_a_silent_peer() {
+    fn a_closed_stream_that_wrote_waits_for_a_silent_peer() {
         let (mut closing, _peer) = with_peer();
         closing.write_all(b"goodbye").unwrap();
-        let started = Instant::now();
-        drop(closing);
-        let waited = started.elapsed();
-        assert!(waited >= LINGER, "waited only {waited:?}");
+        let clock = lingering();
+        closing.close(|| clock.now());
+        assert_eq!(clock.read(), 3);
+        closing.close(|| clock.now());
+        assert_eq!(clock.read(), 3);
     }
 
-    /// Discarding goes on while the peer still sends, until the time is up.
+    /// A stream that never wrote has nothing to deliver, and closes without
+    /// waiting for anything, however its peer behaves: a relay turning a
+    /// connection away waits for nothing (SEC-05).
     #[test]
-    fn discarding_goes_on_while_the_peer_sends() {
+    fn a_stream_that_never_wrote_closes_at_once() {
+        let (mut closing, _peer) = with_peer();
+        let clock = lingering();
+        closing.close(|| clock.now());
+        assert_eq!(clock.read(), 0);
+    }
+
+    /// Discarding goes on while the peer still sends, and while it is
+    /// silent, until the time is up.
+    #[test]
+    fn discarding_goes_on_while_the_peer_sends_until_its_time_is_up() {
         let (mut stream, mut peer) = with_peer();
         peer.write_all(b"still talking").unwrap();
-        let started = Instant::now();
-        let wait = Duration::from_millis(300);
-        discard(&mut stream.0, started + wait);
-        let waited = started.elapsed();
-        assert!(waited >= wait, "gave up after {waited:?}");
+        let clock = Moved::reading([Duration::ZERO, millis(299), millis(300)]);
+        discard(&mut stream.0, millis(300), || clock.now());
+        assert_eq!(clock.read(), 3);
     }
 
     /// Discarding ends as soon as the peer ends, long before its time is up,
@@ -517,12 +687,9 @@ mod tests {
         let (mut stream, mut peer) = with_peer();
         peer.write_all(b"last words").unwrap();
         drop(peer);
-        // An hour, which no slow machine reaches: only a discard that waits
-        // out its time takes half of it.
-        let started = Instant::now();
-        discard(&mut stream.0, started + Duration::from_secs(3600));
-        let waited = started.elapsed();
-        assert!(waited < Duration::from_secs(1800), "waited {waited:?}");
+        let clock = Moved::reading([Duration::ZERO; 1000]);
+        discard(&mut stream.0, Duration::from_secs(3600), || clock.now());
+        assert!(clock.read() < 10, "read the clock {} times", clock.read());
     }
 
     /// Discarding goes on after bytes and after a timeout, which Windows
@@ -549,10 +716,21 @@ mod tests {
     }
 }
 
+#[cfg(target_os = "linux")]
+#[path = "link_socket.linux.rs"]
+mod linux;
 #[cfg(unix)]
-#[path = "link_socket/unix.rs"]
-mod native;
-
+#[path = "link_socket.unix.rs"]
+mod unix;
+#[cfg(target_os = "linux")]
+use linux as os;
+#[cfg(target_os = "macos")]
+#[path = "link_socket.macos.rs"]
+mod macos;
+#[cfg(target_os = "macos")]
+use macos as os;
 #[cfg(windows)]
-#[path = "link_socket/windows.rs"]
-mod native;
+#[path = "link_socket.windows.rs"]
+mod windows;
+#[cfg(windows)]
+use windows as os;
