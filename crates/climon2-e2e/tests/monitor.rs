@@ -10308,16 +10308,20 @@ fn a_session_ending_while_asked_is_only_removed_after_its_cleanup() {
 /// #118): the dropped row's client is still waiting for its Open when
 /// prefix+x asks it to leave, and the held daemon never answers, so its
 /// cleanup is unconfirmed at the shutdown deadline and the monitor
-/// fail-stops with the climon2 error code, naming that session.
+/// fail-stops with the climon2 error code, naming that session. With test
+/// hooks the deadline runs on a clock the test moves (#1935): it stands
+/// still until only the held client is waited for, and again a millisecond
+/// past the deadline, inside the grace the client supervisor has to report
+/// in, so the diagnostic is the supervisor's however slow the machine is.
 #[test]
 fn a_dialog_whose_row_is_dropped_closes_without_retargeting() {
     const HELD: &str = "0d5c0000-0000-4000-8000-0000000000e6";
     const STAY: &str = "0d5c0000-0000-4000-8000-0000000000e7";
     let package = Package::new();
     without_first_run_toast(&package);
-    // The held client's start outlasts the test and its shutdown. The
-    // shutdown deadline leaves a loaded host time to finish everything
-    // else, so only the held client is unconfirmed.
+    // The held client's start outlasts the test and its shutdown. In a
+    // release archive, whose clock is real, the shutdown deadline leaves a
+    // loaded host time to finish everything else.
     limits_config(
         &package,
         serde_json::json!({"deadlines": {"start_ms": 120_000, "shutdown_ms": 10_000}}),
@@ -10337,7 +10341,10 @@ fn a_dialog_whose_row_is_dropped_closes_without_retargeting() {
         Turns::answer(vec![titled_turn("Stay", Vec::new())]),
         &ear,
     );
-    let mut terminal = outer(&package, "c2 monitor");
+    let file = package.isolation.home().join("shutdown-clock");
+    let clock = (!archive()).then(|| StillClock::stopped(file.clone()));
+    let hook = format!("CLIMON2_MONITOR_SHUTDOWN_CLOCK={}", quote(&file));
+    let mut terminal = outer(&package, &format!("{hook} c2 monitor"));
     listed_on_reopening(&mut terminal, "Unavailable", "Stay");
     let label = format!("fake {HELD}");
     highlight_on(&mut terminal, &label);
@@ -10362,6 +10369,12 @@ fn a_dialog_whose_row_is_dropped_closes_without_retargeting() {
     searching(&terminal, "st");
     listed_with(&terminal, "Unavailable", "Stay");
     terminal.send("\x1dx").unwrap();
+    if let Some(clock) = clock {
+        terminal
+            .wait_for_text("Exiting: waiting for 1 session")
+            .unwrap();
+        clock.set(10_001);
+    }
     assert_diagnosed_after_release(
         &mut terminal,
         &format!(
@@ -10598,7 +10611,10 @@ fn unconfirmed_worker_cleanup_fail_stops_without_claiming_it() {
 /// that never ends (`CLIMON2_MONITOR_FAULT=discovery`) is never joined or
 /// claimed: at the half-second shutdown deadline the monitor restores and
 /// clears the host and fail-stops with the climon2 error code and one
-/// diagnostic naming the unfinished pass.
+/// diagnostic naming the unfinished pass. The deadline runs on a clock the
+/// test moves (#1935): a millisecond past the tick the pass is waited for,
+/// inside the grace the client supervisor has to report in, so the pass
+/// alone is named however slow the machine is.
 #[test]
 fn debug_hook_stalled_discovery_fail_stops_at_the_deadline() {
     if archive() {
@@ -10607,9 +10623,18 @@ fn debug_hook_stalled_discovery_fail_stops_at_the_deadline() {
     let package = Package::new();
     without_first_run_toast(&package);
     limits_config(&package, json!({"deadlines": {"shutdown_ms": 500}}));
-    let mut terminal = outer(&package, "CLIMON2_MONITOR_FAULT=discovery c2 monitor");
+    let clock = StillClock::stopped(package.isolation.home().join("shutdown-clock"));
+    let hooks = format!(
+        "CLIMON2_MONITOR_FAULT=discovery CLIMON2_MONITOR_SHUTDOWN_CLOCK={}",
+        quote(clock.file())
+    );
+    let mut terminal = outer(&package, &format!("{hooks} c2 monitor"));
     terminal.wait_for_text("Connecting to 0 sessions").unwrap();
     terminal.send("\x1dx").unwrap();
+    terminal
+        .wait_for_text("Exiting: waiting for 0 sessions")
+        .unwrap();
+    clock.set(521);
     assert_diagnosed_after_release(
         &mut terminal,
         "climon2: error: monitor shutdown unconfirmed: discovery pass unfinished (logs: ",
