@@ -442,7 +442,7 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   order with every other event, so a fresh terminal fed the restoration
   and then these bytes holds what the model holds, but for the
   [state no restoration carries](../climon2-vt/README.md#monitor-models),
-  such as a scroll region the program set before it. A Display can end
+  such as hyperlinks. A Display can end
   inside an escape sequence or a character: the restoration then ends with
   its beginning and the next bytes finish it. Bytes a staged restoration
   takes never come. When the model changes other than by

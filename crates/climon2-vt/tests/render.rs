@@ -13,7 +13,7 @@ fn painted(source: &str) -> String {
     let mut vt = vt(20, 1, 0);
     feed(&mut vt, source.as_bytes());
     let prefix = text(&restored(&mut vt));
-    let lead = "\x1b[?2026l\x1b[r\x1b[?6l\x1b[4l\x1b[20l\x1b[?7h\x1b[0m\x1b[1;1H\n\x1b[1;1H";
+    let lead = "\x1b[?2026l\x1b[r\x1b[?6l\x1b[4l\x1b[20l\x1b[?7h\x1b[0m\x0f\x1b(B\x1b)B\x1b[?5W\x1b[1;1H\n\x1b[1;1H";
     let screen = prefix.strip_prefix(lead).unwrap();
     screen[..screen.find("\x1b[1;1H\x1b[0m\x1b7").unwrap()].to_owned()
 }
@@ -164,7 +164,7 @@ fn a_derived_row_is_painted_at_its_session_position() {
     feed(&mut vt, b"top\r\n\x1b[2;3Hlow");
     let prefix = text(&restore(&mut vt, &mut Presentation::new(30, 5)));
     assert!(
-        prefix.starts_with("\x1b[?2026l\x1b[r\x1b[?6l\x1b[4l\x1b[20l\x1b[?7h\x1b[0m\x1b[5;1H\n\n\n\n\n\x1b[1;1H\x1b[0mtop\x1b[0m\x1b[2;1H\x1b[0m  low\x1b[0m"),
+        prefix.starts_with("\x1b[?2026l\x1b[r\x1b[?6l\x1b[4l\x1b[20l\x1b[?7h\x1b[0m\x0f\x1b(B\x1b)B\x1b[?5W\x1b[5;1H\n\n\n\n\n\x1b[1;1H\x1b[0mtop\x1b[0m\x1b[2;1H\x1b[0m  low\x1b[0m"),
         "{prefix:?}"
     );
 }
