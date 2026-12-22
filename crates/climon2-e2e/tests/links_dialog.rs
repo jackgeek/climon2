@@ -15,16 +15,16 @@ use climon2_link::{Advertisement, Session};
 use climon2_test_term::{
     Terminal,
     dialog::{LINKS, boxed},
+    give_up,
     refusing::Refusing,
 };
 use serde_json::Value;
-use std::fs;
+use std::{fs, io::Read};
 use support::{
     Package, UNTIMED, kill_session,
     pair::{
-        RelayHome, StillLinks, disconnect, fingerprint, framed_monitor, framed_monitor_in,
-        framed_monitor_on, host_name, kept, leave, links, links_file, lists, pair, pair_piped,
-        rename, second_host_name,
+        StillLinks, disconnect, fingerprint, framed_monitor_in, framed_monitor_on, host_name, kept,
+        leave, links, links_file, lists, pair, pair_piped, rename, second_host_name,
     },
     proxy::Proxy,
     remote::RELAYED,
@@ -171,7 +171,7 @@ fn names(hub: &Package) -> Vec<String> {
 fn dlg_01_the_dialog_lists_every_relay_in_its_state() {
     let hub = Package::new();
     let local = kept(&hub, LOCAL);
-    let mut monitor = framed_monitor_on(&hub, DIALOG_COLS);
+    let mut monitor = framed_monitor_on(&hub, DIALOG_COLS, &[]);
     lists(&mut monitor, &[&[LOCAL_COMMAND]]);
     let empty = open(&mut monitor);
     assert_eq!(
@@ -199,7 +199,8 @@ fn dlg_01_the_dialog_lists_every_relay_in_its_state() {
         .unwrap_or_else(|_| panic!("{}", monitor.screen()));
     leave(monitor);
 
-    let mut yak = RelayHome::start();
+    let still = StillLinks::new(&hub);
+    let mut yak = still.relay();
     pair(&hub, &mut yak);
     let held = StandInRelay::refusing_after(1, climon2_link::RelayClose::OnHold, || {
         Box::new(|_: &mut climon2_link::RelayEnd| climon2_link::Next::Wait)
@@ -226,7 +227,7 @@ fn dlg_01_the_dialog_lists_every_relay_in_its_state() {
     };
     let addresses: Vec<_> = (0..5).map(address).collect();
 
-    let mut monitor = framed_monitor_on(&hub, DIALOG_COLS);
+    let mut monitor = framed_monitor_on(&hub, DIALOG_COLS, &still.monitor());
     lists(
         &mut monitor,
         &[&["local", LOCAL_COMMAND], &["yak", RELAYED]],
@@ -368,13 +369,14 @@ fn dlg_01_the_dialog_lists_every_relay_in_its_state() {
 #[test]
 fn dlg_02_one_form_edits_a_relay_and_forget_asks_first() {
     let hub = Package::new();
-    let mut yak = RelayHome::start();
+    let still = StillLinks::new(&hub);
+    let mut yak = still.relay();
     pair(&hub, &mut yak);
     let pi = StandInRelay::advertising(vec![advertised(1, "pi-cmd")]);
     paired(&hub, &pi);
     rename(&hub, &["yak", "pi"]);
     let address = yak.listen().to_string();
-    let mut monitor = framed_monitor(&hub);
+    let mut monitor = framed_monitor_in(&hub, serde_json::json!({}), &still.monitor());
     lists(&mut monitor, &[&["yak", RELAYED], &["pi", "pi-cmd"]]);
     open(&mut monitor);
 
@@ -475,12 +477,13 @@ fn pair_09_the_dialog_pairs_names_and_pairs_again() {
     paired(&hub, &taken);
     let host = host_name();
     rename(&hub, &[&host]);
-    let mut relay = RelayHome::start();
+    let still = StillLinks::new(&hub);
+    let mut relay = still.relay();
     let address = relay.listen().to_string();
     // Held to the end: a port let go can become a parallel test's (#1178).
     let nothing = Refusing::bind();
     let unreachable = nothing.address().to_string();
-    let mut monitor = framed_monitor(&hub);
+    let mut monitor = framed_monitor_in(&hub, serde_json::json!({}), &still.monitor());
     open(&mut monitor);
     let failures = [
         (
@@ -661,7 +664,8 @@ fn rev_05_each_relays_release_is_shown_as_it_was_stated() {
         })
         .collect();
     rename(&hub, &["older", "newer", "malformed"]);
-    let mut monitor = framed_monitor(&hub);
+    let still = StillLinks::new(&hub);
+    let mut monitor = framed_monitor_in(&hub, serde_json::json!({}), &still.monitor());
     open(&mut monitor);
     for (name, shown) in [
         ("older", "0.0.1"),
@@ -682,7 +686,8 @@ fn rev_05_each_relays_release_is_shown_as_it_was_stated() {
 /// strip over them `○ <relay>: dialling`, where they said Disconnected;
 /// once the dial fails they say `Link lost`. The relay's new address
 /// takes the connection and never answers, so the dial lasts its opening's
-/// 10 seconds.
+/// 10 seconds, which in a test build pass on the links' still clock
+/// ([`StillLinks`]).
 #[test]
 fn a_reconnected_relays_rows_say_dialling_until_the_dial_ends() {
     let hub = Package::new();
@@ -691,7 +696,8 @@ fn a_reconnected_relays_rows_say_dialling_until_the_dial_ends() {
     rename(&hub, &["slow"]);
     let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let address = silent.local_addr().unwrap().to_string();
-    let mut monitor = framed_monitor(&hub);
+    let still = StillLinks::new(&hub);
+    let mut monitor = framed_monitor_in(&hub, serde_json::json!({}), &still.monitor());
     lists(&mut monitor, &[&["slow", "slow-cmd"]]);
     open(&mut monitor);
     monitor.send("d").unwrap();
@@ -733,10 +739,21 @@ fn a_reconnected_relays_rows_say_dialling_until_the_dial_ends() {
     if monitor.wait_for_screen(dialling).is_err() {
         panic!("{}", monitor.screen());
     }
+    // The wait for an answer runs from the opening's first bytes: once
+    // they have come, it ends 10 seconds on.
+    silent.set_nonblocking(true).unwrap();
+    let accepted = || silent.accept().ok().map(|(stream, _)| stream);
+    let mut dialled = give_up::wait_for("the reconnect's dial", accepted);
+    dialled.set_nonblocking(false).unwrap();
+    give_up::limit_tcp_reads(&dialled);
+    dialled.read_exact(&mut [0; 26]).unwrap();
+    if let Some(clock) = still.monitor_clock() {
+        clock.set(10_000);
+    }
     lists(&mut monitor, &[&["Link lost", "slow", "slow-cmd"]]);
 
     leave(monitor);
-    drop(silent);
+    drop((dialled, silent));
     relay.finish();
     hub.assert_clean();
 }

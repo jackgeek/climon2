@@ -103,9 +103,9 @@ pub fn framed_monitor_in(hub: &Package, monitor: Value, env: &[(&str, &str)]) ->
 }
 
 /// [`framed_monitor`] on a host `cols` wide: the links dialog's columns
-/// grow with the host.
-pub fn framed_monitor_on(hub: &Package, cols: u16) -> Terminal {
-    spawn_hub(hub, (serde_json::json!({}), &[]), (true, cols))
+/// grow with the host. Its process is given the environment `env` adds.
+pub fn framed_monitor_on(hub: &Package, cols: u16, env: &[(&str, &str)]) -> Terminal {
+    spawn_hub(hub, (serde_json::json!({}), env), (true, cols))
 }
 
 /// How long a hub monitor here lets its clients take to shut down, unless a test
@@ -571,8 +571,10 @@ impl RelayHome {
 /// that no wait on a link's clock runs out however slow the machine is: a
 /// refusing relay's minute, a backoff, or 15 seconds of silence. A relay
 /// on a still clock sends no keepalives, so the two stand still together
-/// (#1600). Against a release archive there are none, and time is real
-/// (#1715, #1746).
+/// (#1600). A link peer stand-in's clock stands still in a test build too
+/// (#1798), so every hub monitor that faces one runs on these (#1877).
+/// Against a release archive there are none, and time is real (#1715,
+/// #1746).
 pub struct StillLinks {
     /// The clock of the hub monitors' links.
     monitor: Option<StillClock>,
@@ -637,12 +639,18 @@ impl StillLinks {
     /// its other links. A release archive has no hook, and its backoff runs
     /// out in real time.
     pub fn redial(&self, hub: &Package) {
+        self.redial_all(hub, 1);
+    }
+
+    /// [`StillLinks::redial`] for a monitor that waits to dial `waiting`
+    /// relays again, once each of them waits.
+    pub fn redial_all(&self, hub: &Package, waiting: usize) {
         let Some(clock) = &self.monitor else {
             return;
         };
         let at = self.monitor_at.get();
         let line = format!("test hook: redial wait kept at {at} ms on a clock standing still");
-        says(hub, "monitor", &line, 1);
+        says(hub, "monitor", &line, waiting);
         let at = at + PAST_FIRST_DELAY;
         clock.set(at);
         self.monitor_at.set(at);

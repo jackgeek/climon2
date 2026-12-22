@@ -9,6 +9,8 @@ use std::{fs, path::Path};
 
 #[path = "workflows/archives.rs"]
 mod archives;
+#[path = "workflows/dependencies.rs"]
+mod dependencies;
 #[path = "workflows/gate_order.rs"]
 mod gate_order;
 #[path = "workflows/macos.rs"]
@@ -681,6 +683,52 @@ fn the_linux_gates_record_the_machines_load_while_they_mutate() {
         );
         assert!(summary < printed && summary < recorded, "{lines:#?}");
         assert!(lines[recorded].contains("$load\" >> \"$GITHUB_STEP_SUMMARY\""));
+    }
+}
+
+/// Each of those runs also says how its mutation workers spent their time, whether it passed
+/// or failed, and keeps the timings file: a gate that took twice as long as the same run by
+/// hand had a log that could not show why (#1878).
+#[test]
+fn the_linux_gates_summarize_and_keep_their_mutation_timings() {
+    for (text, mutation, file) in [
+        (
+            workflow("quality.yml"),
+            "cargo xtask mutate ||",
+            "${{ runner.temp }}/mutation-timings.tsv",
+        ),
+        (
+            workflow("quality-slice.yml"),
+            "cargo xtask mutate --mutate-slice",
+            "${{ runner.temp }}/full-run/mutation-timings.tsv",
+        ),
+    ] {
+        let lines = job(&text, "linux");
+        let at = |wanted: &str| {
+            lines
+                .iter()
+                .position(|line| line.trim_start().starts_with(wanted))
+                .unwrap_or_else(|| panic!("{wanted}: {lines:#?}"))
+        };
+        let named = at(&format!("CLIMON2_MUTATION_TIMINGS: {file}"));
+        // The runner keeps its folders, so an earlier run's stages would count too.
+        let removed = at("rm -f \"$RUNNER_TEMP/machine-load\" \"$CLIMON2_MUTATION_TIMINGS\"");
+        let mutate = at(mutation);
+        assert!(lines[mutate].ends_with("|| status=$?"), "{}", lines[mutate]);
+        // A failed summary changes no gate's result.
+        let summary =
+            at("python3 tools/mutation-timings.py summary \"$CLIMON2_MUTATION_TIMINGS\" || true");
+        let exit = at("exit \"$status\"");
+        assert!(
+            named < removed && removed < mutate && mutate < summary && summary < exit,
+            "{lines:#?}"
+        );
+        let kept = lines.iter().skip(exit).any(|line| {
+            line.trim_start()
+                .strip_prefix("path: ")
+                .is_some_and(|path| file.starts_with(path))
+        });
+        assert!(kept, "{file} is not uploaded: {lines:#?}");
     }
 }
 

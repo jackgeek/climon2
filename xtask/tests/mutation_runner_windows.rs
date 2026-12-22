@@ -413,3 +413,48 @@ fn a_run_moved_first_follows_the_builds_of_the_runs_it_moved_past() {
         assert_eq!(call.target(), fixture.kept().join("t"), "{call:?}");
     }
 }
+
+/// #1886: what tests write in the warm build comes and goes while a worker copies it, so
+/// the copy leaves it out; and a run says how it ended, as any failure of it looks like a
+/// kill to the mutator.
+#[test]
+fn the_copy_leaves_out_the_tests_folders_and_a_run_records_how_it_ended() {
+    let mut fixture = Fixture::new();
+    let root = fixture.root();
+    let scratch = root.join("target/mutation-tests/tmp");
+    fs::create_dir_all(scratch.join("packaged-one")).unwrap();
+    let record = root.join("record");
+    let source = "crates/alpha/src/lib.rs";
+    fs::create_dir_all(root.join(source).parent().unwrap()).unwrap();
+    fs::write(root.join(source), "original").unwrap();
+    // A build Cargo made, one it failed, and an overlay the runner cannot make sense of.
+    for (failure, broken, end) in [
+        (None, false, "passed"),
+        (Some("test"), false, "killed test -p alpha exit 1"),
+        (None, true, "failed RuntimeError"),
+    ] {
+        let _ = fs::remove_dir_all(&record);
+        fs::create_dir(&record).unwrap();
+        fixture.failure = failure;
+        let overlay = fixture.overlay("one", source);
+        if broken {
+            fs::remove_file(overlay.join(source)).unwrap();
+        }
+        let output = fixture
+            .command(&[], &overlay)
+            .env("CLIMON2_MUTATION_RECORD", &record)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.success(), end == "passed", "{output:?}");
+        let run = fs::read_dir(&record)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .find(|path| path.extension().is_some_and(|extension| extension == "run"))
+            .unwrap();
+        let text = fs::read_to_string(run).unwrap();
+        assert!(text.lines().last().unwrap().starts_with(end), "{text}");
+    }
+    let copy = fixture.kept().join("t");
+    assert_eq!(fs::read_to_string(copy.join("seed")).unwrap(), "baseline");
+    assert_eq!(fs::read_dir(copy.join("tmp")).unwrap().count(), 0);
+}
