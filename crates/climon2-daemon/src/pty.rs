@@ -1,18 +1,20 @@
+//! The session's command on its terminal, the same on every platform: the
+//! mechanism is `climon2_platform::pty`'s `Hosted` (#1659; the decision on
+//! where native code lives, #1587). The daemon keeps its policy here: the
+//! fault hooks and the test trickle, the command's result as the wire carries
+//! it, the pacing of job looks, the hang-up grace when the loop fails, the
+//! log lines, and how a start failure ends the session. The command inherits
+//! the daemon's environment, the session's that `exec` built, and the
+//! platform adds the session's terminal.
 use crate::{args::Options, startup::Failure};
-use climon2_core::{enclosing::TERMINAL_VARIABLE, exit::ExitStatus, wire::CommandResult};
-use climon2_platform::{
-    enclosing, peer,
-    process::unix as process,
-    runtime,
-    waiting::{self, Interest, Watch},
+use climon2_core::{
+    exit::ExitStatus,
+    protocol::TerminalSize,
+    wire::{CommandResult, Family},
 };
-use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
+use climon2_platform::pty::{self, Hosted, Start, StartFailure};
 use std::{
-    ffi::OsString,
-    fs::File,
-    io::{self, Read, Write},
-    os::{fd::BorrowedFd, unix::process::CommandExt},
-    path::PathBuf,
+    io,
     process::Command,
     time::{Duration, Instant},
 };
@@ -21,77 +23,55 @@ const OBSERVE_JOBS: Duration = Duration::from_millis(100);
 /// How long a command has to start, inside the launcher's five seconds.
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(4);
 
+/// Hello advertises `break-v1` only where a console has Ctrl+Break: on
+/// Windows, never on Unix (#326).
+pub(crate) const BREAK: Option<Family> = if pty::CTRL_BREAK {
+    Some(Family::BreakV1)
+} else {
+    None
+};
+
 pub(crate) struct Pty {
-    master: Option<Box<dyn MasterPty + Send>>,
-    /// The command's output and input, through an owned duplicate of the master. Not
-    /// portable-pty's writer, whose drop types a newline and end-of-file key.
-    master_io: Option<File>,
-    pid: u32,
-    session: process::TerminalSession,
+    hosted: Hosted,
     job_looks: Paced,
-    /// The reaped command's result; `None` until it is reaped.
+    /// The command's result; `None` until its leader has exited.
     status: Option<CommandResult>,
 }
 
 impl Pty {
     pub fn spawn(options: &Options, startup: ExecListener) -> Result<Self, Failure> {
-        let (pair, terminal) = open_pair(options.size)?;
-        let pid = start_command(pair.slave.as_ref(), options, &startup.path, terminal)?;
-        drop(pair.slave);
-        let pty = Self::from_master(pair.master, pid, terminal)?;
-        tracing::debug!(command_pid = pid, "command terminal created");
-        startup.confirm().map(|()| pty)
-    }
-
-    fn from_master(
-        master: Box<dyn MasterPty + Send>,
-        pid: u32,
-        terminal: process::Terminal,
-    ) -> Result<Self, Failure> {
-        let session = process::TerminalSession::new(pid, terminal)
-            .map_err(|_| Failure::own("cannot identify command session"))?;
-        let mut pty = Self {
-            master: Some(master),
-            master_io: None,
-            pid,
-            session,
+        let start = Start {
+            command: &options.command,
+            arguments: &options.arguments,
+            cwd: &options.cwd,
+            rows: options.size.rows,
+            cols: options.size.cols,
+            helper: own_executable()?,
+        };
+        let hosted = Hosted::start(start, startup.0, &Timers).map_err(failure)?;
+        tracing::debug!(command_pid = hosted.pid(), "command terminal created");
+        Ok(Self {
+            hosted,
             job_looks: Paced::new(OBSERVE_JOBS, crate::timers::now()),
             status: None,
-        };
-        // The master stays open as long as `pty` holds it, so the borrow is valid.
-        let master = unsafe { BorrowedFd::borrow_raw(pty.fd()) };
-        pty.master_io = Some(File::from(
-            master
-                .try_clone_to_owned()
-                .map_err(|_| Failure::own("cannot open terminal input"))?,
-        ));
-        climon2_platform::pty::set_nonblocking(master)
-            .map_err(|_| Failure::own("cannot configure command terminal"))?;
-        Ok(pty)
+        })
     }
 
     pub fn pid(&self) -> u32 {
-        self.pid
+        self.hosted.pid()
     }
-    fn master(&self) -> &dyn MasterPty {
-        self.master.as_ref().expect("live PTY").as_ref()
+
+    pub fn resize(&self, value: TerminalSize) -> io::Result<()> {
+        self.hosted.resize(value.rows, value.cols)
     }
-    fn fd(&self) -> i32 {
-        self.master().as_raw_fd().expect("macOS PTY descriptor")
+
+    /// Ctrl+Break for the command's console, through the daemon's own
+    /// executable as the helper. A console without one, as on Unix, where
+    /// hello never offers `break-v1` (#326), answers that it is unsupported.
+    pub fn send_break(&self) -> io::Result<()> {
+        self.hosted.breaker().map_or_else(no_break, send_break)
     }
-    /// After hang-up there is no terminal left to resize.
-    pub fn resize(&self, value: climon2_core::protocol::TerminalSize) -> io::Result<()> {
-        let Some(master) = &self.master else {
-            return Ok(());
-        };
-        master
-            .resize(size(value))
-            .map_err(|_| super::io_error("terminal resize failed"))
-    }
-    /// Never reached: without `break-v1` no Open selects it (#326).
-    pub fn send_break(&mut self) -> io::Result<()> {
-        Err(io::ErrorKind::Unsupported.into())
-    }
+
     pub fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         #[cfg(feature = "test-hooks")]
         if crate::startup::selected_fault("pty-write") {
@@ -99,62 +79,47 @@ impl Pty {
         }
         #[cfg(feature = "test-hooks")]
         let bytes = trickle(bytes);
-        // After hang-up nothing reads the terminal; pending bytes are dropped.
-        let Some(master_io) = &mut self.master_io else {
-            return Ok(bytes.len());
-        };
-        master_io.write(bytes)
+        self.hosted.write(bytes)
     }
-    /// Waits at most `timeout` for output (or hangup) without reading it.
-    pub fn wait_readable(&self, timeout: std::time::Duration) {
-        if self.master.is_none() {
+
+    /// Waits at most `timeout` for output (or hangup) without reading it;
+    /// after hang-up, with no terminal to wait on, on the daemon's clock.
+    pub fn wait_readable(&self, timeout: Duration) {
+        if !self.hosted.wait_readable(timeout) {
             crate::timers::look_again(timeout);
-            return;
         }
-        // The master stays open while `self` holds it, so the borrow is valid.
-        let master = unsafe { BorrowedFd::borrow_raw(self.fd()) };
-        // An interrupted or failed wait only ends this wait early; the next read reports errors.
-        let _ = waiting::wait(&mut [Watch::new(master, Interest::Read)], timeout);
     }
-    /// Only the session output pump calls this, while the terminal is open. Reading through
-    /// the input duplicate adds no master handle that hanging up would have to close.
+
+    /// Only the session output pump calls this, while the terminal is open.
     pub fn read_output(&self, bytes: &mut [u8]) -> io::Result<usize> {
-        let mut master_io = self.master_io.as_ref().expect("live PTY");
-        master_io.read(bytes)
+        self.hosted.read(bytes)
     }
+
     pub fn try_wait(&mut self) -> io::Result<Option<CommandResult>> {
-        if self.status.is_none() {
-            self.reap()?;
+        if self.status.is_none()
+            && let Some(status) = self.hosted.try_wait()?
+        {
+            self.exited(status)?;
         }
         Ok(self.status.clone())
     }
+
     /// The reaped command's result, without reaping.
     pub fn result(&self) -> Option<CommandResult> {
         self.status.clone()
     }
-    fn reap(&mut self) -> io::Result<()> {
-        if let Some(status) = process::try_wait(self.pid)? {
-            self.exited(status)?;
-        }
-        Ok(())
-    }
-    /// Records the reaped command's result.
+
+    /// Records the command's result.
     fn exited(&mut self, status: ExitStatus) -> io::Result<CommandResult> {
         let result = command_result(status)?;
         self.status = Some(result.clone());
         Ok(result)
     }
-    fn close_master(&mut self) {
-        close(&mut self.master, &mut self.master_io);
-    }
+
     /// Closes the terminal without waiting; `end_hangup` follows once the
     /// hang-up grace has elapsed.
     pub fn hang_up(&mut self) -> io::Result<()> {
-        if self.status.is_none() {
-            self.session.observe()?;
-        }
-        self.close_master();
-        Ok(())
+        self.hosted.hang_up()
     }
 
     /// Kills what remains of the command session; the command's result.
@@ -163,14 +128,7 @@ impl Pty {
         if crate::startup::selected_fault("end-hangup") {
             return Err(super::io_error("controlled hang-up fault"));
         }
-        match self.status.clone() {
-            Some(result) => self.session.kill().map(|()| result),
-            None => self.reap_hung_up(),
-        }
-    }
-
-    fn reap_hung_up(&mut self) -> io::Result<CommandResult> {
-        let status = process::end_hangup(&mut self.session)?;
+        let status = self.hosted.end_hangup()?;
         self.exited(status)
     }
 
@@ -182,139 +140,60 @@ impl Pty {
     }
 
     pub fn finish(&mut self) -> io::Result<()> {
-        self.close_master();
-        self.session.kill()
+        self.hosted.finish()
     }
 
     /// Records the command session's job groups while its leader may still hold the terminal;
     /// at most every `OBSERVE_JOBS`, as each look lists the terminal's processes.
     pub fn observe_jobs(&mut self) -> io::Result<()> {
-        let session = &mut self.session;
-        self.job_looks.run(crate::timers::now, || session.observe())
+        let hosted = &mut self.hosted;
+        self.job_looks
+            .run(crate::timers::now, || hosted.observe_jobs())
     }
 }
 
-/// A reaped command's result: a normal exit keeps its raw status and a
-/// signal its number, never folded together.
+/// The daemon's own executable, which the platform runs as its helpers.
+fn own_executable() -> Result<Command, Failure> {
+    std::env::current_exe()
+        .map(Command::new)
+        .map_err(|_| Failure::own("cannot locate daemon executable"))
+}
+
+/// Ctrl+Break through a console's breaker, with the daemon's own executable
+/// as the helper.
+fn send_break(breaker: pty::Breaker<'_>) -> io::Result<()> {
+    let sent = std::env::current_exe()
+        .map(Command::new)
+        .and_then(|helper| breaker.send(helper));
+    sent.inspect_err(|error| tracing::error!(%error, "the Ctrl+Break helper cannot start"))
+}
+
+/// The answer of a console that has no Ctrl+Break.
+fn no_break() -> io::Result<()> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "the command's console has no Ctrl+Break",
+    ))
+}
+
+/// A start failure ends the session with the platform's status and message.
+fn failure(failure: StartFailure) -> Failure {
+    Failure {
+        code: failure.status,
+        message: failure.message,
+    }
+}
+
+/// A reaped command's result: a normal exit keeps its raw status, logged in
+/// full, and a signal its number, never folded together.
 fn command_result(status: ExitStatus) -> io::Result<CommandResult> {
     match status {
-        ExitStatus::Command(code) => Ok(CommandResult::Exit { code }),
+        ExitStatus::Command(code) => {
+            tracing::info!(status = format!("{code:#010x}"), "command exited");
+            Ok(CommandResult::Exit { code })
+        }
         ExitStatus::Signal(number) => Ok(CommandResult::Signal { number, name: None }),
         _ => Err(super::io_error("not a command's wait status")),
-    }
-}
-
-/// Closes every master handle, the input duplicate first, without writing to it.
-fn close(master: &mut Option<Box<dyn MasterPty + Send>>, master_io: &mut Option<File>) {
-    master_io.take();
-    master.take();
-}
-
-/// The allocation lock is held only while the pair is opened. The slave's device is
-/// captured now, while it exists, to scope every later session kill to this terminal.
-fn open_pair(
-    terminal: climon2_core::protocol::TerminalSize,
-) -> Result<(portable_pty::PtyPair, process::Terminal), Failure> {
-    let pair = {
-        let _allocation = climon2_platform::pty::allocation()
-            .map_err(|_| Failure::own("cannot lock terminal allocation"))?;
-        native_pty_system().openpty(size(terminal))
-    }
-    .map_err(|_| Failure::own("cannot allocate command terminal"))?;
-    let device = slave_terminal(pair.master.as_ref())?;
-    Ok((pair, device))
-}
-
-fn slave_terminal(master: &dyn MasterPty) -> Result<process::Terminal, Failure> {
-    let path = master
-        .tty_name()
-        .ok_or_else(|| Failure::own("cannot identify command terminal"))?;
-    process::Terminal::from_path(&path)
-        .map_err(|_| Failure::own("cannot identify command terminal"))
-}
-
-fn start_command(
-    slave: &dyn portable_pty::SlavePty,
-    options: &Options,
-    startup_path: &std::path::Path,
-    terminal: process::Terminal,
-) -> Result<u32, Failure> {
-    let mut command = command_builder(options, startup_path)?;
-    let terminal = enclosing::terminal(terminal.device())
-        .map_err(|_| Failure::own("cannot identify command terminal"))?;
-    command.env(TERMINAL_VARIABLE, terminal.to_string());
-    spawn_child(slave, command, options)
-}
-
-fn command_builder(
-    options: &Options,
-    startup_path: &std::path::Path,
-) -> Result<CommandBuilder, Failure> {
-    let mut command = CommandBuilder::new(
-        std::env::current_exe().map_err(|_| Failure::own("cannot locate daemon executable"))?,
-    );
-    command.args([
-        "--exec-command",
-        startup_path
-            .to_str()
-            .ok_or_else(|| Failure::own("invalid startup path"))?,
-        shell_policy(),
-    ]);
-    command.arg(&options.cwd);
-    command.arg(&options.command);
-    command.args(&options.arguments);
-    command.cwd(&options.cwd);
-    command.env_clear();
-    for (key, value) in std::env::vars_os() {
-        command.env(key, value);
-    }
-    Ok(command)
-}
-
-/// portable-pty always supplies SHELL, so the helper must know whether it was really set.
-fn shell_policy() -> &'static str {
-    if std::env::var_os("SHELL").is_none() {
-        return "unset-shell";
-    }
-    "keep-shell"
-}
-
-fn spawn_child(
-    slave: &dyn portable_pty::SlavePty,
-    command: CommandBuilder,
-    options: &Options,
-) -> Result<u32, Failure> {
-    process::validate_cwd(&options.cwd).map_err(|_| Failure {
-        code: 126,
-        message: "command working directory is not accessible",
-    })?;
-    process::before_fork();
-    let child = slave
-        .spawn_command(command)
-        .map_err(|_| Failure::own("cannot start command terminal"))?;
-    let pid = child
-        .process_id()
-        .ok_or_else(|| Failure::own("command process identity unavailable"))?;
-    drop(child);
-    Ok(pid)
-}
-
-impl Drop for Pty {
-    fn drop(&mut self) {
-        self.close_master();
-        if self.status.is_none() {
-            let _ = self.session.kill();
-            let _ = process::wait(self.pid);
-        }
-    }
-}
-
-fn size(value: climon2_core::protocol::TerminalSize) -> PtySize {
-    PtySize {
-        rows: value.rows,
-        cols: value.cols,
-        pixel_width: 0,
-        pixel_height: 0,
     }
 }
 
@@ -331,153 +210,30 @@ fn command_timeout() -> Duration {
     COMMAND_TIMEOUT
 }
 
-pub(crate) struct ExecListener {
-    listener: runtime::SocketListener,
-    path: PathBuf,
-    deadline: Instant,
-}
+/// What the command's start waits on, made before the daemon's diagnostics
+/// are captured: the command must have started within [`command_timeout`]
+/// of it.
+pub(crate) struct ExecListener(pty::Startup);
 
 impl ExecListener {
-    /// Beside the session's socket, in the directory [`Resources::prepare`]
-    /// found private.
-    ///
-    /// [`Resources::prepare`]: super::startup::Resources::prepare
     pub fn bind(options: &Options) -> Result<Self, Failure> {
-        let path = options
-            .socket
-            .with_file_name(format!("{}.exec", options.id));
-        let listener =
-            runtime::bind(&path).map_err(|_| Failure::own("cannot bind command startup socket"))?;
-        let startup = Self {
-            listener,
-            path,
-            deadline: crate::timers::now() + command_timeout(),
-        };
-        startup
-            .listener
-            .set_nonblocking(true)
-            .map_err(|_| Failure::own("cannot configure command startup socket"))?;
-        Ok(startup)
-    }
-
-    fn confirm(&self) -> Result<(), Failure> {
-        let mut stream = self.accept()?;
-        stream
-            .set_nonblocking(true)
-            .map_err(|_| Failure::own("cannot configure command startup confirmation"))?;
-        confirm_exec(&mut stream, self.deadline)
-    }
-
-    fn accept(&self) -> Result<runtime::SocketStream, Failure> {
-        while !super::passed(self.deadline, crate::timers::now()) {
-            if let Some(stream) = super::unless_would_block(peer::accept(&self.listener))
-                .map_err(|_| Failure::own("command startup connection failed"))?
-            {
-                return Ok(stream);
-            }
-            crate::timers::look_again(Duration::from_millis(2));
-        }
-        Err(Failure::own("command startup deadline exceeded"))
+        let deadline = crate::timers::now() + command_timeout();
+        pty::Startup::bind(&options.socket, options.id.as_str(), deadline)
+            .map(Self)
+            .map_err(failure)
     }
 }
 
-impl Drop for ExecListener {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.path);
+/// The daemon's clock, which a test build may move.
+struct Timers;
+
+impl pty::Clock for Timers {
+    fn now(&self) -> Instant {
+        crate::timers::now()
     }
-}
 
-pub fn exec_command(arguments: &[OsString]) -> u8 {
-    exec(arguments).unwrap_or(125)
-}
-
-/// Unix terminals have no Ctrl+Break, so hello never advertises `break-v1`
-/// (#326).
-pub(crate) const BREAK: Option<climon2_core::wire::Family> = None;
-
-/// Windows' Ctrl+Break helper; nothing starts the daemon this way on Unix.
-pub fn break_command(_arguments: &[OsString]) -> u8 {
-    125
-}
-
-fn exec(arguments: &[OsString]) -> io::Result<u8> {
-    if arguments.len() < 4 {
-        return Err(super::io_error("invalid command invocation"));
-    }
-    let mut stream = runtime::SocketStream::connect(&arguments[0])?;
-    peer::authenticate(&stream)?;
-    stream.write_all(&[0])?;
-    execute(arguments, &mut stream)
-}
-
-/// Returns only when exec failed; success replaces this process.
-fn execute(arguments: &[OsString], stream: &mut runtime::SocketStream) -> io::Result<u8> {
-    let error = command(arguments).exec();
-    let code = launch_code(&error, std::path::Path::new(&arguments[2]));
-    stream.write_all(&[code])?;
-    Ok(code)
-}
-
-fn command(arguments: &[OsString]) -> Command {
-    let mut command = Command::new(&arguments[3]);
-    command.args(&arguments[4..]);
-    command.current_dir(&arguments[2]);
-    if arguments[1] == "unset-shell" {
-        command.env_remove("SHELL");
-    }
-    command
-}
-
-/// 127 only for a missing command in a usable cwd; any other exec failure is 126.
-fn launch_code(error: &io::Error, cwd: &std::path::Path) -> u8 {
-    if error.kind() == io::ErrorKind::NotFound && cwd.is_dir() {
-        return 127;
-    }
-    126
-}
-
-fn confirm_exec(stream: &mut runtime::SocketStream, deadline: Instant) -> Result<(), Failure> {
-    let mut bytes = [u8::default(); 2];
-    let mut length = 0;
-    while !super::passed(deadline, crate::timers::now()) {
-        let code = confirmation_read(stream, &mut bytes, &mut length)
-            .map_err(|_| Failure::own("command startup confirmation failed"))?;
-        if let Some(code) = code {
-            return launched(code);
-        }
-        crate::timers::look_again(Duration::from_millis(2));
-    }
-    Err(Failure::own("command startup deadline exceeded"))
-}
-
-fn launched(code: u8) -> Result<(), Failure> {
-    if code == 0 {
-        return Ok(());
-    }
-    Err(Failure::launch(u32::from(code)))
-}
-
-/// A 0-byte read is EOF: the helper's CLOEXEC connection closed.
-fn confirmation_read(
-    stream: &mut runtime::SocketStream,
-    bytes: &mut [u8; 2],
-    length: &mut usize,
-) -> io::Result<Option<u8>> {
-    match super::unless_would_block(stream.read(&mut bytes[*length..]))? {
-        Some(count) => {
-            *length += count;
-            confirmation(&bytes[..*length], count == 0)
-        }
-        None => Ok(None),
-    }
-}
-
-fn confirmation(bytes: &[u8], eof: bool) -> io::Result<Option<u8>> {
-    match (eof, bytes) {
-        (false, [] | [0]) => Ok(None),
-        (true, [0]) => Ok(Some(0)),
-        (_, [0, code @ (126 | 127)]) => Ok(Some(*code)),
-        _ => Err(super::io_error("invalid command confirmation")),
+    fn look_again(&self, period: Duration) {
+        crate::timers::look_again(period);
     }
 }
 
@@ -521,15 +277,25 @@ impl Paced {
 
 #[cfg(test)]
 mod tests {
-    use super::Paced;
+    use super::{
+        CommandResult, ExitStatus, Paced, StartFailure, command_result, failure, no_break,
+    };
+    use climon2_platform::clock::epoch;
     use std::{
         cell::{Cell, RefCell},
         io,
+        num::NonZeroU32,
         time::{Duration, Instant},
     };
 
     const PERIOD: Duration = Duration::from_millis(100);
     const TICK: Duration = Duration::from_nanos(1);
+
+    #[test]
+    fn a_console_without_ctrl_break_answers_unsupported() {
+        let error = no_break().unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::Unsupported);
+    }
 
     /// A clock the test moves, and the times at which the action ran.
     struct Turns {
@@ -540,7 +306,7 @@ mod tests {
 
     impl Turns {
         fn new() -> Self {
-            let start = Instant::now();
+            let start = epoch();
             Self {
                 start,
                 now: Cell::new(start),
@@ -604,10 +370,39 @@ mod tests {
 
     #[test]
     fn a_failed_action_is_returned() {
-        let mut paced = Paced::new(PERIOD, Instant::now() - PERIOD);
+        let start = epoch();
+        let mut paced = Paced::new(PERIOD, start);
         let error = paced
-            .run(Instant::now, || Err(io::Error::other("look failed")))
+            .run(|| start + PERIOD, || Err(io::Error::other("look failed")))
             .unwrap_err();
         assert_eq!(error.to_string(), "look failed");
+    }
+
+    /// An exit keeps its status in full, as Windows reports it, and a
+    /// signal its number; nothing else is a command's end.
+    #[test]
+    fn a_command_ends_with_its_full_status_or_its_signal() {
+        assert_eq!(
+            command_result(ExitStatus::Command(0xC000_013A)).unwrap(),
+            CommandResult::Exit { code: 0xC000_013A }
+        );
+        let hangup = NonZeroU32::new(1).unwrap();
+        assert_eq!(
+            command_result(ExitStatus::Signal(hangup)).unwrap(),
+            CommandResult::Signal {
+                number: hangup,
+                name: None
+            }
+        );
+        assert!(command_result(ExitStatus::OwnFailure).is_err());
+    }
+
+    #[test]
+    fn a_start_failure_keeps_its_status_and_message() {
+        let mapped = failure(StartFailure {
+            status: 127,
+            message: "command not found",
+        });
+        assert_eq!((mapped.code, mapped.message), (127, "command not found"));
     }
 }

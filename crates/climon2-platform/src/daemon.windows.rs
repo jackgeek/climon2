@@ -9,7 +9,7 @@
 //! Breakaway leaves only the innermost job, so a daemon still in a job
 //! afterwards is ended and refused: it would die with its host.
 use super::{Deadline, Readiness};
-use crate::pty::{Attributes, check, command_line, started, wide};
+use crate::windows::{Attributes, check, command_line, started, wide};
 use std::{
     ffi::OsStr,
     fs::File,

@@ -33,7 +33,7 @@ use super::{Handover, VARIABLE};
 use crate::{
     home_lock::Held,
     link_socket::LinkListener,
-    pty::{Attributes, check, command_line, started, wide},
+    windows::{Attributes, check, command_line, started, wide},
 };
 use std::{
     ffi::{OsStr, OsString},

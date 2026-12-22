@@ -113,9 +113,9 @@ process:
 - `STARTF_USESTDHANDLES` with null standard handles, so the command uses the
   pseudoconsole. Without it, the command takes the daemon's `NUL` handles,
   reads end-of-file and exits at once.
-- Before the call, the daemon sets `TERM=xterm-256color`,
-  `COLORTERM=truecolor`, `CLIMON2_SESSION_ID` and `CLIMON2_SESSION_TERMINAL`
-  in its own environment and
+- Before the call, the daemon sets `CLIMON2_SESSION_TERMINAL` in its own
+  environment, which already holds the session's variables (`TERM`,
+  `COLORTERM`, `CLIMON2_SESSION_ID`) from `exec`, as on Unix, and
   calls `SetConsoleCtrlHandler(NULL, FALSE)`, so an inherited "ignore Ctrl+C"
   cannot reach the command. The command inherits that environment and gets
   the session's working directory.

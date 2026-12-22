@@ -3745,7 +3745,6 @@ No selected line holds a mutation site; nothing to mutate.
                 "crates/climon2-launcher/src/handoff/windows.rs",
                 cfg!(windows),
             ),
-            ("crates/climon2-daemon/src/pty/windows.rs", cfg!(windows)),
             ("crates/climon2-install/src/windows.rs", cfg!(windows)),
             (
                 "crates/climon2-install/src/user_path/windows.rs",

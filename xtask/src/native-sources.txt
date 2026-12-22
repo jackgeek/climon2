@@ -1,6 +1,5 @@
 linux crates/climon2-install/src/platform/linux.rs
 macos crates/climon2-install/src/platform/macos.rs
 windows crates/climon2-launcher/src/handoff/windows.rs
-windows crates/climon2-daemon/src/pty/windows.rs
 windows crates/climon2-install/src/windows.rs
 windows crates/climon2-install/src/user_path/windows.rs

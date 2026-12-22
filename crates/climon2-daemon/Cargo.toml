@@ -16,10 +16,6 @@ climon2-vt = { path = "../climon2-vt" }
 tracing = "0.1.44"
 uuid = { workspace = true, features = ["v4"] }
 
-# The Unix PTY; Windows uses the bundled ConPTY through climon2-platform.
-[target.'cfg(unix)'.dependencies]
-portable-pty = { version = "0.9.0", default-features = false }
-
 [dev-dependencies]
 libc = "0.2.191"
 # The harness's hosted commands, which the Windows tests build.

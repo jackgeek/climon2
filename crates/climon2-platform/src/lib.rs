@@ -34,3 +34,6 @@ pub mod terminal;
 #[path = "lib.unix.rs"]
 mod unix;
 pub mod waiting;
+#[cfg(windows)]
+#[path = "lib.windows.rs"]
+mod windows;
