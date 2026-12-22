@@ -200,10 +200,16 @@ jobs:
         run: cargo xtask setup-quality
       # The machine's load, CPU busy share and memory in use are sampled through
       # the gate and summarized in its log and summary, so the next step in its
-      # load is chosen from data (#1563).
+      # load is chosen from data (#1563). So is how the mutation workers spent
+      # their time, whether the gate passes or fails (#1878). Each worker copies
+      # the warm build for every file it mutates, so its size is logged first, and
+      # that of the test folders left in it, which copies took before #1886.
       - name: Qualify changed host source
+        env:
+          CLIMON2_MUTATION_TIMINGS: ${{ runner.temp }}/mutation-timings.tsv
         run: |
-          rm -f "$RUNNER_TEMP/machine-load"
+          rm -f "$RUNNER_TEMP/machine-load" "$CLIMON2_MUTATION_TIMINGS"
+          du -sh target/mutation-tests target/mutation-tests/tmp || true
           python3 tools/machine-load.py sample "$RUNNER_TEMP/machine-load" &
           sampler=$!
           started=$SECONDS
@@ -213,7 +219,17 @@ jobs:
           load=$(python3 tools/machine-load.py summary "$RUNNER_TEMP/machine-load")
           echo "$load"
           echo "- Linux gate on $(hostname): exit $status after $(( (SECONDS - started + 59) / 60 )) min. $load" >> "$GITHUB_STEP_SUMMARY"
+          python3 tools/mutation-timings.py summary "$CLIMON2_MUTATION_TIMINGS" || true
           exit "$status"
+      - name: Upload the mutation timings
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: mutation-timings-linux
+          path: ${{ runner.temp }}/mutation-timings.tsv
+          if-no-files-found: ignore
+          overwrite: true
       - name: End the gate's processes
         if: always()
         continue-on-error: true
