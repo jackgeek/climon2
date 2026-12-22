@@ -332,9 +332,9 @@ fn macos_runners(event: &str, reference: Option<&str>, release: Option<&str>) ->
 /// #1914: GitHub ends a macOS job it has no runner for, and a job cannot
 /// change machine while it waits. Rerunning the failed jobs starts the next
 /// attempt, and each attempt of a pull request's or of main's macOS jobs asks
-/// for the next hosted machine in turn: `macos-15`, then `macos-26`, both
-/// Apple silicon, and round again, for every attempt GitHub allows (50
-/// reruns).
+/// for the next hosted machine in turn: `macos-15`, then `macos-26` (both
+/// Apple silicon), then `macos-15-intel`, and round again, for every attempt
+/// GitHub allows (50 reruns).
 #[test]
 fn each_attempt_of_a_pull_request_or_of_main_asks_for_the_next_hosted_macos_machine() {
     for (event, reference) in [
@@ -345,7 +345,7 @@ fn each_attempt_of_a_pull_request_or_of_main_asks_for_the_next_hosted_macos_mach
             let runners = macos_runners(event, Some(reference), release);
             assert_eq!(runners.len(), 51, "{event}");
             for (at, runner) in runners.iter().enumerate() {
-                let expected = ["macos-15", "macos-26"][at % 2];
+                let expected = ["macos-15", "macos-26", "macos-15-intel"][at % 3];
                 assert_eq!(runner, expected, "{event} attempt {}", at + 1);
             }
         }

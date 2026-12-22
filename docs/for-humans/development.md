@@ -72,13 +72,13 @@ systems, and the end-to-end tests against their final archives, so a
 difference that shows only on one of them is found on `main`.
 
 A pull request's macOS jobs ask for `macos-15` first. When GitHub has no
-such runner, rerunning the failed jobs asks for `macos-26`, which is also
-Apple silicon
+such runner, rerunning the failed jobs asks for `macos-26`, and then for
+`macos-15-intel`
 ([Quality runners](quality-runners.md#when-github-has-no-macos-runner)); each
-job's name or summary says where it ran. No pull request job runs on Intel
-macOS; only
+job's name or summary says where it ran. Apart from that, Intel macOS is
+tested only by
 [release qualification](distribution.md#release-qualification) and the
-Measure workflow do. Each platform tests the archive its own build uploaded,
+Measure workflow. Each platform tests the archive its own build uploaded,
 without waiting for another platform's build.
 
 Three documents describe Windows support:

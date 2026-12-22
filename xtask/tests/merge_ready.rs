@@ -581,17 +581,22 @@ fn a_pass_on_another_macos_machine_counts_and_the_status_names_it() {
             ["macos-26"; 3],
             "; macOS jobs on macos-26 (Apple silicon)",
         ),
+        (
+            "macos-15-intel",
+            ["macos-15-intel"; 3],
+            "; macOS jobs on macos-15-intel (Intel)",
+        ),
         // The archive's job names no machine: its labels alone say.
         (
-            "macos-26",
+            "macos-15-intel",
             ["macos-15"; 3],
-            "; macOS jobs on macos-26 (Apple silicon)",
+            "; macOS jobs on macos-15-intel (Intel)",
         ),
         // A rerun of one failed job leaves the others where they passed.
         (
             "macos-15",
-            ["macos-26", "macos-15", "macos-15"],
-            "; macOS jobs on macos-26 (Apple silicon)",
+            ["macos-15-intel", "macos-15", "macos-26"],
+            "; macOS jobs on macos-26 (Apple silicon), macos-15-intel (Intel)",
         ),
     ] {
         let status = publish(macos_on(artifact, machines));
@@ -609,7 +614,7 @@ fn a_pass_on_another_macos_machine_counts_and_the_status_names_it() {
 /// have passed.
 #[test]
 fn every_macos_job_is_still_required_on_another_machine() {
-    for machine in ["macos-26"] {
+    for machine in ["macos-26", "macos-15-intel"] {
         let passed = macos_on(machine, [machine; 3]);
         for kind in ["Smoke", "Platform", "Scenarios"] {
             let name = format!("{kind} / {machine}");
@@ -635,7 +640,7 @@ fn every_macos_job_is_still_required_on_another_machine() {
 /// its name says, such as a machine of the owner's, is refused by name.
 #[test]
 fn a_macos_job_on_a_machine_the_rule_does_not_name_never_counts() {
-    for machine in ["macos-14", "macos-15-intel", "self-hosted", "ubuntu-24.04"] {
+    for machine in ["macos-14", "macos-26-intel", "self-hosted", "ubuntu-24.04"] {
         let status = publish(macos_on("macos-15", [machine, "macos-15", "macos-15"]));
         assert_eq!(status["state"], "failure", "{machine}");
         assert_eq!(
@@ -653,7 +658,7 @@ fn a_macos_job_on_a_machine_the_rule_does_not_name_never_counts() {
         for labels in [
             json!(["self-hosted", "macOS", "X64", "climon2-quality"]),
             json!(["self-hosted"]),
-            json!(["macos-15-intel"]),
+            json!(["macos-26-intel"]),
             json!(["macos-15", "macos-26"]),
             json!([]),
             json!("macos-15"),
