@@ -225,6 +225,9 @@ fn ann_01_each_field_is_saved_and_shown() {
         got(&package, "editee").is_empty(),
         "nothing typed reached the session"
     );
+    // The session samples its size, so each one is waited for before the
+    // next change could hide it.
+    sized(&package, "editee", ROWS - 5, COLS - 4);
     let mut other = monitor(&package, ROWS);
     started(&other, "api • editee");
     shows(&other, "the green frame", |_| {
@@ -234,17 +237,19 @@ fn ann_01_each_field_is_saved_and_shown() {
     shows(&other, "the note stored", |screen| {
         editing(screen, "api • editee") && noted(screen, 0, "first") && noted(screen, 1, "second")
     });
+    // The second monitor took control of the session as it started, so its
+    // editor resizes the session too.
+    sized(&package, "editee", ROWS - 5 - 6, COLS - 4);
     other.send(ESCAPE).unwrap();
     shows(&other, "the second editor closed", |screen| {
         labelled(screen, "api • editee")
     });
-    // The second monitor does not control the session, so its editor never
-    // resized it: only the first's opening and closing did.
-    let size = |rows: u16| format!("{rows} {}", COLS - 4);
     sized(&package, "editee", ROWS - 5, COLS - 4);
+    let rows = [6, 0, 6, 0].map(|editor| format!("{} {}", ROWS - 5 - editor, COLS - 4));
     assert_eq!(
         sizes(&package, "editee")[before..],
-        [size(ROWS - 5 - 6), size(ROWS - 5)]
+        rows,
+        "once as each editor opens and once as it closes"
     );
     exited(other);
     exited(terminal);
@@ -628,31 +633,34 @@ fn ann_02_the_editor_resizes_the_session_and_its_note_scrolls() {
         let line = screen.lines().nth(row).unwrap_or_default();
         line.chars().skip(24).collect()
     };
-    let opens = |top: usize| {
-        move |screen: &str| {
-            beside(screen, top - 1).starts_with("▀▀▀▀")
-                && beside(screen, top).starts_with("  Annotations  beside")
-                && beside(screen, top + 2).starts_with("  [ ")
-        }
+    let opens = |screen: &str, top: usize, label: &str| {
+        beside(screen, top - 1).starts_with("▀▀▀▀")
+            && beside(screen, top).trim_end() == format!("  Annotations  {label}")
+            && beside(screen, top + 2).starts_with("  [ ")
     };
-    shows(&terminal, "the editor beside the drawer", opens(24));
+    shows(&terminal, "the editor beside the drawer", |screen| {
+        opens(screen, 24, "beside")
+    });
     sized(&package, "beside", ROWS - 5 - 6, cols);
     terminal.send("n".repeat(65)).unwrap();
     shows(&terminal, "the message on its own row", |screen| {
-        opens(23)(screen) && beside(screen, 29).starts_with("  Names are at most 64 characters")
+        opens(screen, 23, "beside")
+            && beside(screen, 29).starts_with("  Names are at most 64 characters")
     });
     sized(&package, "beside", ROWS - 5 - 7, cols);
     terminal.send("\x7f").unwrap();
     shows(&terminal, "the message gone", |screen| {
-        opens(24)(screen) && !screen.contains("Names are at most")
+        opens(screen, 24, "beside") && !screen.contains("Names are at most")
     });
     sized(&package, "beside", ROWS - 5 - 6, cols);
-    // Prefix+h, then on to the note: the drawers stay.
+    // Prefix+h, then on to the note: the drawers stay. Leaving the name
+    // saves it, so the heading ends up naming the session by it.
     terminal.send("\x1dh\t\r").unwrap();
     let words: Vec<String> = (10..80).map(|word| format!("word{word}")).collect();
     terminal.send(words.join(" ")).unwrap();
+    let saved = format!("{} • beside", "n".repeat(63));
     shows(&terminal, "the end of the note", |screen| {
-        opens(24)(screen)
+        opens(screen, 24, &saved)
             && !screen.contains("word10 ")
             && beside(screen, 29).contains("word79 ")
             && !screen.lines().next().unwrap_or_default().trim().is_empty()
