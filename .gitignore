@@ -26,3 +26,5 @@ __pycache__/
 # for the page's own tests. The build of climon2-web never reads them: it
 # installs its own copy under Cargo's output folder (ADR 0021).
 /crates/climon2-web/page/node_modules/
+# The same for StrykerJS's: the quality gate installs its own copy under target/.
+/tools/page-gate/node_modules/

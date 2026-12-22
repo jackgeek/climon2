@@ -10,6 +10,8 @@
 //! qualified host does (#320, `windows`).
 
 pub mod blanket;
+#[cfg(unix)]
+pub mod browser;
 mod cell;
 #[cfg(unix)]
 pub mod daemon_clock;

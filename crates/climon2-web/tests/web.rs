@@ -10,7 +10,15 @@ use climon2_test_term::{
     web::{self, Answer, WebClock, WebMonitor},
 };
 use nix::sys::signal::Signal;
-use std::{fs, net::TcpListener, process::Output};
+use std::{
+    ffi::CString,
+    fs::{self, File, OpenOptions},
+    io::{self, Write},
+    net::TcpListener,
+    os::unix::{ffi::OsStrExt, fs::OpenOptionsExt},
+    path::Path,
+    process::Output,
+};
 
 const WEB: &str = env!("CARGO_BIN_EXE_climon2-web");
 
@@ -43,10 +51,10 @@ fn text(bytes: &[u8]) -> String {
 /// 128 + the signal, leaving no state file.
 #[test]
 fn it_serves_on_loopback_until_a_signal_stops_it() {
-    for (signal, status) in [
-        (Signal::SIGINT, 130),
-        (Signal::SIGTERM, 143),
-        (Signal::SIGHUP, 129),
+    for (signal, status, cause) in [
+        (Signal::SIGINT, 130, "Ctrl+C"),
+        (Signal::SIGTERM, 143, "a termination signal"),
+        (Signal::SIGHUP, 129, "its terminal closed"),
     ] {
         let home = Isolation::new();
         let web = started(&home);
@@ -61,15 +69,12 @@ fn it_serves_on_loopback_until_a_signal_stops_it() {
             }
         }
         let state_file = web.state_file().to_owned();
-        let listed: Vec<_> = addresses.iter().map(ToString::to_string).collect();
+        let start_line = web::start_line(web.port());
         let stopped = web.stop(signal);
         assert_eq!(stopped.status.code(), Some(status), "{signal}");
         assert_eq!(
-            text(&stopped.stdout),
-            format!(
-                "c2 web: listening on {}. Press Ctrl+C to stop.\n",
-                listed.join(" and ")
-            ),
+            web::lines(&stopped.stdout),
+            [start_line, format!("c2 web: stopped: {cause}")],
             "{signal}"
         );
         assert_eq!(text(&stopped.stderr), "", "{signal}");
@@ -189,14 +194,140 @@ fn a_still_running_record_comes_every_24_hours_on_the_tests_clock() {
     home.assert_clean();
 }
 
-/// A log that cannot be opened leaves the web monitor serving.
+/// D2, D14: the log of a run has one start record, with the settings of
+/// `config.toml` and the release's limits, and one stop record. The two
+/// lines on the terminal are dated in local time, here five and a half hours
+/// ahead of UTC, by the clock that dates the state file.
+#[test]
+fn a_run_records_its_start_and_its_stop_and_dates_its_lines_in_local_time() {
+    let home = Isolation::new();
+    let folder = tempfile::tempdir().unwrap();
+    let clock = WebClock::stopped(folder.path().join("clock"));
+    let mut command = home.command(WEB);
+    command.env("CLIMON2_WEB_CLOCK", clock.file());
+    command.env("TZ", "XXX-5:30");
+    let config = |port| format!("web.port = {port}\nweb.pairing_days = 7\n");
+    let mut web = WebMonitor::start_on_free_port(&home, &command, config)
+        .unwrap_or_else(|refused| panic!("the web monitor did not start: {refused:?}"));
+    web.move_clock(&clock, 90_000);
+    let (port, since) = (web.port(), web.state().since);
+    let log = web.log_file();
+    let stopped = web.stop(Signal::SIGTERM);
+    let log = fs::read_to_string(log).unwrap();
+    let records = |what: &str| -> Vec<&str> {
+        let records = log.lines().filter(|line| line.contains(what));
+        records.collect()
+    };
+    let started = records("web monitor started");
+    assert_eq!(started.len(), 1, "{log}");
+    for field in [
+        " INFO ".to_owned(),
+        format!(" version=\"{}\"", env!("CARGO_PKG_VERSION")),
+        format!(" listen=127.0.0.1:{port}"),
+        "\"web.pairing_days\":7".to_owned(),
+        format!("\"web.port\":{port}"),
+        "\"monitor.limits.memory.total_bytes\":".to_owned(),
+        " visitors_most=64".to_owned(),
+        " request_head_bytes_most=32768".to_owned(),
+    ] {
+        assert!(started[0].contains(&field), "{field}: {log}");
+    }
+    let ended = records("web monitor stopped");
+    assert_eq!(ended.len(), 1, "{log}");
+    let said = " status=143 cause=\"a termination signal\"";
+    assert!(ended[0].ends_with(said), "{log}");
+
+    let printed = text(&stopped.stdout);
+    let times: Vec<&str> = printed.lines().map(|line| &line[11..19]).collect();
+    let local = |past: u64| {
+        let seconds = (since + past + 5 * 3600 + 1800) % 86_400;
+        let (hours, minutes) = (seconds / 3600, seconds / 60 % 60);
+        format!("{hours:02}:{minutes:02}:{:02}", seconds % 60)
+    };
+    assert_eq!(times, [local(0), local(90)], "{printed}");
+    home.assert_clean();
+}
+
+/// D13: a log that cannot be opened leaves the web monitor serving, and the
+/// terminal says so once.
 #[test]
 fn a_log_that_cannot_be_opened_leaves_it_serving() {
     let home = Isolation::new();
     fs::write(home.climon2_home().join("logs"), "not a folder").unwrap();
     let web = started(&home);
-    let answer = web::ask(web.addresses()[0], b"GET / HTTP/1.1\r\n\r\n");
+    let answer = web::ask(
+        web.addresses()[0],
+        b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n",
+    );
     assert!(Answer::parse(&answer).is_some(), "{answer:?}");
-    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    let stopped = web.stop(Signal::SIGTERM);
+    assert_eq!(stopped.status.code(), Some(143));
+    let lines = web::lines(&stopped.stdout);
+    assert_eq!(lines.len(), 3, "{lines:?}");
+    let said = &lines[1];
+    assert!(said.starts_with("c2 web: this run has no log ("), "{said}");
+    assert!(
+        said.ends_with("). The web monitor keeps serving."),
+        "{said}"
+    );
+    assert_eq!(text(&stopped.stderr), "");
+    home.assert_clean();
+}
+
+/// A pipe at `path` that is full and that nobody reads. A write to it waits,
+/// as one to a stopped terminal does, for as long as the test holds it.
+fn full_pipe(path: &Path) -> File {
+    let name = CString::new(path.as_os_str().as_bytes()).unwrap();
+    // SAFETY: `name` is a C string that outlives the call.
+    assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+    let mut pipe = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(path)
+        .unwrap();
+    for piece in [&[b'x'; 4096][..], b"x"] {
+        let full = loop {
+            if let Err(error) = pipe.write(piece) {
+                break error;
+            }
+        };
+        assert_eq!(full.kind(), io::ErrorKind::WouldBlock);
+    }
+    pipe
+}
+
+/// An output that takes nothing costs the lines and nothing else: the web
+/// monitor serves, turns, stops on a signal with its status, and records
+/// its start and its stop.
+#[test]
+fn an_output_that_takes_nothing_holds_up_neither_serving_nor_the_stop() {
+    let home = Isolation::new();
+    let folder = tempfile::tempdir().unwrap();
+    let output = folder.path().join("output");
+    let _held = full_pipe(&output);
+    let clock = WebClock::stopped(folder.path().join("clock"));
+    let mut command = home.command("/bin/sh");
+    command.args(["-c", "exec \"$0\" >\"$1\"", WEB]);
+    command.arg(&output);
+    command.env("CLIMON2_WEB_CLOCK", clock.file());
+    let mut web = WebMonitor::start_on_free_port(&home, &command, port_only)
+        .unwrap_or_else(|refused| panic!("the web monitor did not start: {refused:?}"));
+    web.move_clock(&clock, DAY);
+    let answer = web::ask(
+        web.addresses()[0],
+        b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n",
+    );
+    let answer = Answer::parse(&answer).expect("an HTTP answer");
+    assert_eq!(answer.status, "HTTP/1.1 200 OK");
+    let log = web.log_file();
+    let stopped = web.stop(Signal::SIGTERM);
+    assert_eq!(stopped.status.code(), Some(143));
+    assert_eq!(text(&stopped.stderr), "");
+    let log = fs::read_to_string(log).unwrap();
+    for record in ["started", "still running", "stopped"] {
+        let said = format!("web monitor {record} ");
+        assert_eq!(log.matches(&said).count(), 1, "{record}: {log}");
+    }
     home.assert_clean();
 }

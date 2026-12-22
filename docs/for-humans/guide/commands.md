@@ -443,7 +443,8 @@ answers `404 Not Found`.
 
 ```text
 $ c2 web
-c2 web: listening on 127.0.0.1:7280 and [::1]:7280. Press Ctrl+C to stop.
+2026-12-22 14:03:05 c2 web: listening on 127.0.0.1:7280 and [::1]:7280. Press Ctrl+C to stop.
+^C2026-12-22 14:20:41 c2 web: stopped: Ctrl+C
 ```
 
 It runs in the foreground, with or without a terminal, until you press
@@ -483,6 +484,12 @@ Its only option is `--force` (see
   `state.json`: the web monitor's process ID, its port, when it started and
   its version. These files are climon2's own, and their form can change
   with any version.
+- **Its log.** Each run has its own file, whose name starts with `web-`, in
+  the folder `logs/general` of the climon2 home. It says when the web monitor
+  started, with which settings, and when and why it stopped.
+  [Diagnostics](terminals.md#diagnostics) says how long logs are kept. If the log is full or
+  cannot be written, the terminal says so once and the web monitor keeps
+  running.
 
 On Windows the web monitor is not available yet, and `c2 web` fails there.
 

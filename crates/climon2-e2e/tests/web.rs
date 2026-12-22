@@ -2,15 +2,18 @@
 //! test home, at the Web layer: real programs, no browser. The scenarios
 //! are rows of the web monitor acceptance documents
 //! (`docs/for-humans/behaviour/web-monitor/`): WREQ-01, WLIFE-01,
-//! WCMD-08 for `c2 web`, and the "still running" record of WLOG-01. Every expectation is written here from those rows
-//! and the specification's settings table, never taken from the code under
-//! test.
+//! WCMD-08 for `c2 web`, the "still running" record of WLOG-01, and
+//! WLOG-06. Every expectation is written here from those rows and the
+//! specification's settings table, never taken from the code under test.
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
 #[allow(dead_code)]
 mod support;
 
-use climon2_test_term::web::{self, Answer, WebClock, WebMonitor};
+use climon2_test_term::{
+    browser::{Request, Visitor},
+    web::{self, WebClock, WebMonitor},
+};
 use nix::sys::signal::Signal;
 use std::{
     fs,
@@ -24,32 +27,14 @@ use support::{
     web::{c2, config, refusal, refused, started},
 };
 
-/// A request for a path that the web monitor has nothing at.
-const GET: &[u8] = b"GET /nothing HTTP/1.1\r\nHost: localhost\r\n\r\n";
-
-/// The one refusal of every request that is not for a file of the page
-/// (`web_page.rs`): a whole plain-HTTP answer that says nothing of the web
-/// monitor or of the request.
-fn assert_refused(address: SocketAddr, request: &[u8]) {
-    let bytes = web::ask(address, request);
-    let answer = Answer::parse(&bytes).unwrap_or_else(|| {
-        panic!(
-            "{address} did not answer in HTTP: {:?}",
-            bytes.escape_ascii().to_string()
-        )
-    });
-    assert_eq!(answer.status, "HTTP/1.1 404 Not Found", "{address}");
-    assert_eq!(
-        answer.headers,
-        [
-            ("Content-Type", "text/plain; charset=utf-8"),
-            ("Content-Length", "10"),
-            ("Connection", "close"),
-        ]
-        .map(|(name, value)| (name.to_owned(), value.to_owned())),
-        "{address}"
-    );
-    assert_eq!(answer.body, b"Not found\n", "{address}");
+/// The one refusal of a request for a path the web monitor has nothing
+/// at: a whole plain-HTTP answer, which the browser stand-in checks, that
+/// says nothing of the request (`web_requests.rs` holds the rest).
+fn assert_refused(address: SocketAddr) {
+    let nothing = Request::new("GET", "/nothing").host("localhost");
+    let answer = Visitor::at(address).ask(&nothing);
+    assert_eq!(answer.status, "404 Not Found", "{address}");
+    assert_eq!(answer.text(), "Not found\n", "{address}");
 }
 
 fn mode(path: &Path) -> u32 {
@@ -80,7 +65,7 @@ fn wreq_01_c2_web_listens_on_tcp_loopback_only_and_speaks_plain_http() {
         assert!(addresses.iter().all(|address| address.ip().is_loopback()));
         assert_eq!(addresses.len(), 1 + usize::from(web::has_ipv6_loopback()));
         for address in addresses {
-            assert_refused(address, GET);
+            assert_refused(address);
         }
         let stopped = web.stop(Signal::SIGTERM);
         assert_eq!(stopped.status.code(), Some(143), "c2 {launched}");
@@ -136,34 +121,6 @@ fn wreq_01_with_the_port_taken_c2_web_refuses_to_start_and_tries_no_other() {
     package.isolation.assert_clean();
 }
 
-/// #1325, #1329: every request that is not a `GET` or a `HEAD` of a file
-/// of the page gets the one fixed refusal, whatever its method, path or
-/// headers, and what is not HTTP gets no answer.
-#[test]
-fn every_other_request_gets_the_one_fixed_refusal() {
-    let package = Package::new();
-    let web = started(&package, "");
-    let address = web.addresses()[0];
-    for request in [
-        GET,
-        b"GET /socket HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\n\
-          Connection: Upgrade\r\nSec-WebSocket-Version: 13\r\n\r\n",
-        b"POST /pair HTTP/1.1\r\nHost: web.example.com\r\nContent-Length: 2\r\n\r\n{}",
-        b"OPTIONS * HTTP/1.1\r\nOrigin: https://other.example\r\n\r\n",
-        b"GET /app.js HTTP/1.0\r\n\r\n",
-        b"POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\n\r\n",
-        b"DELETE /manifest.webmanifest HTTP/1.1\r\nHost: localhost\r\n\r\n",
-        b"OPTIONS / HTTP/1.1\r\nHost: localhost\r\n\r\n",
-        b"GET /index.html HTTP/1.1\r\nHost: localhost\r\n\r\n",
-    ] {
-        assert_refused(address, request);
-    }
-    assert_eq!(web::ask(address, b"\x16\x03\x01\x00\x05hello"), b"");
-    assert_refused(address, GET);
-    assert_eq!(web.stop(Signal::SIGINT).status.code(), Some(130));
-    package.isolation.assert_clean();
-}
-
 /// #1325 (PS5): a running web monitor's folder, lock and state file are
 /// readable by their owner alone; the state file names the process, the
 /// port and the version. Ctrl+C stops it with 130 and removes the state
@@ -190,15 +147,8 @@ fn c2_web_keeps_owner_only_files_and_stops_on_ctrl_c() {
     let stopped = web.stop(Signal::SIGINT);
     assert_eq!(stopped.status.code(), Some(130));
     assert_eq!(
-        String::from_utf8(stopped.stdout).unwrap(),
-        format!(
-            "c2 web: listening on {}. Press Ctrl+C to stop.\n",
-            web::loopback_addresses(port)
-                .iter()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>()
-                .join(" and ")
-        )
+        web::lines(&stopped.stdout),
+        [web::start_line(port), "c2 web: stopped: Ctrl+C".to_owned()]
     );
     assert_eq!(String::from_utf8(stopped.stderr).unwrap(), "");
     assert!(!folder.join("state.json").exists());
@@ -231,7 +181,7 @@ fn wlife_01_a_second_web_monitor_in_a_home_fails_naming_the_first() {
         assert_eq!(said, named, "port {port}");
         let after = (left("state.json"), left("web.lock"), first.listeners());
         assert_eq!(after, before, "port {port}");
-        assert_refused(first.addresses()[0], GET);
+        assert_refused(first.addresses()[0]);
     }
 
     // Another home runs its own, and stopping either leaves the other.
@@ -240,9 +190,9 @@ fn wlife_01_a_second_web_monitor_in_a_home_fails_naming_the_first() {
     assert_ne!(second.port(), first.port());
     assert_ne!(second.pid(), first.pid());
     assert_eq!(first.listeners(), before.2);
-    assert_refused(second.addresses()[0], GET);
+    assert_refused(second.addresses()[0]);
     assert_eq!(first.stop(Signal::SIGTERM).status.code(), Some(143));
-    assert_refused(second.addresses()[0], GET);
+    assert_refused(second.addresses()[0]);
     assert_eq!(second.stop(Signal::SIGTERM).status.code(), Some(143));
 
     // With the first gone, the home starts another.
@@ -536,5 +486,99 @@ fn wlog_01_a_still_running_record_comes_at_24_hours_and_not_before() {
         assert!(record.ends_with(" hours=24"), "{record}");
     }
     assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    package.isolation.assert_clean();
+}
+
+/// Moves the web monitor's clock on by three days, a "still running" record
+/// at a time, and has a request answered after each. A release archive has
+/// no clock hook, so no `clock` to move: only the requests are made.
+fn serves_on(web: &mut WebMonitor, clock: Option<&WebClock>) {
+    for day in 1..=3 {
+        if let Some(clock) = clock {
+            web.move_clock(clock, day * DAY);
+        }
+        assert_refused(web.addresses()[0]);
+    }
+}
+
+/// The one line about the log among what a stopped web monitor printed: it
+/// printed its start line, that line and its stop line, and nothing else
+/// about the log, on stderr either.
+fn told_of_the_log(stopped: &std::process::Output, port: u16) -> String {
+    assert_eq!(stopped.status.code(), Some(143), "{stopped:?}");
+    let lines = web::lines(&stopped.stdout);
+    let [start, told, stop] = lines.as_slice() else {
+        panic!("not three lines: {lines:?}");
+    };
+    assert_eq!(start, &web::start_line(port));
+    assert_eq!(stop, "c2 web: stopped: a termination signal");
+    let stderr = String::from_utf8_lossy(&stopped.stderr);
+    assert!(!stderr.contains("event"), "{stderr}");
+    told.clone()
+}
+
+/// WLOG-06 (D13): a log that is full, and whose file is then taken away,
+/// is told of once on the terminal, and the web monitor keeps serving. The
+/// start record holds the settings, so a list of push hosts longer than the
+/// log's 8 MiB fills it.
+#[test]
+fn wlog_06_a_full_log_is_told_once_and_c2_web_keeps_serving() {
+    let package = Package::new();
+    let folder = tempfile::tempdir().unwrap();
+    let clock = WebClock::stopped(folder.path().join("web-clock"));
+    let mut command = c2(&package, &["web"]);
+    command.env("CLIMON2_WEB_CLOCK", clock.file());
+    let label = "a".repeat(60);
+    let hosts: Vec<String> = (0..34_000)
+        .map(|n| format!("\"h{n:05}.{label}.{label}.{label}.{label}\""))
+        .collect();
+    let rest = format!(
+        "web.notifications.extra_push_hosts = [{}]",
+        hosts.join(", ")
+    );
+    let mut web =
+        WebMonitor::start_on_free_port(&package.isolation, &command, |port| config(port, &rest))
+            .unwrap_or_else(|refused| panic!("c2 web did not start: {:?}", refused.status));
+    assert_refused(web.addresses()[0]);
+    let (port, file) = (web.port(), web.log_file());
+    let log = fs::read_to_string(&file).unwrap();
+    assert_eq!(log.len(), 8 * 1024 * 1024);
+    assert!(log.ends_with("\nlog limit reached\n"));
+    fs::remove_dir_all(file.parent().unwrap()).unwrap();
+    serves_on(&mut web, (!archive()).then_some(&clock));
+    assert_eq!(
+        told_of_the_log(&web.stop(Signal::SIGTERM), port),
+        "c2 web: the log is full, and nothing more is written to it. The web monitor keeps \
+         serving."
+    );
+    package.isolation.assert_clean();
+}
+
+/// WLOG-06 (D13): a log whose file can no longer be written is told of once
+/// on the terminal, however many records are lost, and the web monitor keeps
+/// serving. The operating system lets the process write no file past its
+/// first 512 bytes, which the log's first line and the state file fit in.
+#[test]
+fn wlog_06_an_unwritable_log_is_told_once_and_c2_web_keeps_serving() {
+    let package = Package::new();
+    let folder = tempfile::tempdir().unwrap();
+    let clock = WebClock::stopped(folder.path().join("web-clock"));
+    let mut command = package.command("/bin/sh");
+    command.args(["-c", "trap '' XFSZ; ulimit -f 1; exec \"$0\" web"]);
+    command.arg(package.executable_home().join("c2"));
+    command.env("CLIMON2_WEB_CLOCK", clock.file());
+    let mut web =
+        WebMonitor::start_on_free_port(&package.isolation, &command, |port| config(port, ""))
+            .unwrap_or_else(|refused| panic!("c2 web did not start: {refused:?}"));
+    serves_on(&mut web, (!archive()).then_some(&clock));
+    let (port, log) = (web.port(), web.log());
+    assert!(log.contains(" role=web "), "{log}");
+    assert_eq!(still_running(&log), Vec::<&str>::new(), "{log}");
+    let told = told_of_the_log(&web.stop(Signal::SIGTERM), port);
+    assert!(
+        told.starts_with("c2 web: the log cannot be written (")
+            && told.ends_with("), so records may be missing. The web monitor keeps serving."),
+        "{told}"
+    );
     package.isolation.assert_clean();
 }

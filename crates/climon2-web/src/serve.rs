@@ -2,8 +2,8 @@
 //! attends to its visitors until it is told to stop. Nothing in it waits
 //! on one connection, so no visitor holds up another or the stop.
 use crate::{
-    clock::{Clock, Now},
-    running::StillRunning,
+    clock::Clock,
+    records::Records,
     visitors::{MOST, Visitors},
 };
 use climon2_platform::waiting::{self, Interest, Watch};
@@ -17,26 +17,44 @@ use std::{
 /// is checked again.
 const TICK: Duration = Duration::from_millis(20);
 
-/// Serves on `listeners`, from the start at `started` on `clock`, until
-/// `stopped` names the signal that stops the web monitor, and returns that
-/// signal. Each turn reads the clock once, at its start, and records what
-/// is due then.
+/// Serves on `listeners` until `stopped` names the signal that stops the
+/// web monitor, and returns that signal. Each turn reads `clock` once, at
+/// its start, and `records` records what is due then.
 pub(crate) fn until_stopped(
     listeners: &[TcpListener],
     clock: &mut dyn Clock,
-    started: Now,
+    records: &mut Records,
+    stopped: impl FnMut() -> Option<u32>,
+) -> io::Result<u32> {
+    let visitors = Visitors::of(port(listeners)?);
+    turns(listeners, visitors, records, clock, stopped)
+}
+
+/// Takes turns until `stopped` names a signal, and returns it.
+fn turns(
+    listeners: &[TcpListener],
+    mut visitors: Visitors,
+    records: &mut Records,
+    clock: &mut dyn Clock,
     mut stopped: impl FnMut() -> Option<u32>,
 ) -> io::Result<u32> {
-    let mut visitors = Visitors::default();
-    let mut running = StillRunning::since(started.monotonic);
     loop {
         if let Some(signal) = stopped() {
             return Ok(signal);
         }
-        running.record(clock.now().monotonic);
+        records.turn(clock.now());
         turn(listeners, &mut visitors)?;
         clock.turn_ended()?;
     }
+}
+
+/// The web monitor's own port: the one its listeners are bound to, which
+/// is one port on every address (`listen.rs`).
+fn port(listeners: &[TcpListener]) -> io::Result<u16> {
+    let Some(listener) = listeners.first() else {
+        return Err(io::Error::other("the web monitor has no listener"));
+    };
+    Ok(listener.local_addr()?.port())
 }
 
 /// One turn: waits a tick for a new connection or a visitor's bytes, then
@@ -90,7 +108,13 @@ fn waiting_on(listener: &TcpListener) -> Option<TcpStream> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::visitors::{HEAD_MOST, REFUSAL};
+    use crate::{
+        answers::{self, Refusal},
+        clock::Now,
+        records::tests::{printing, unread},
+        terminal::tests::stopped,
+        visitors::HEAD_MOST,
+    };
     use climon2_platform::loopback::Loopback;
     use climon2_test_term::give_up;
     use std::{
@@ -99,6 +123,16 @@ mod tests {
         sync::atomic::{AtomicU32, Ordering},
         thread,
     };
+
+    /// The bytes of `answer` as they are sent.
+    fn sent(answer: answers::Answer) -> Vec<u8> {
+        [&answer.head[..], answer.body].concat()
+    }
+
+    /// The fixed refusal of what is not on the closed list.
+    fn not_found() -> Vec<u8> {
+        sent(Refusal::PATH.answer(true))
+    }
 
     /// A request for what is no file of the page.
     const REQUEST: &[u8] = b"GET /nothing HTTP/1.1\r\nHost: localhost\r\n\r\n";
@@ -111,9 +145,12 @@ mod tests {
         let stop = AtomicU32::new(0);
         thread::scope(|scope| {
             let serving = scope.spawn(|| {
-                until_stopped(&[listener], &mut Turns::default(), START, || {
-                    Some(stop.load(Ordering::SeqCst)).filter(|signal| *signal != 0)
-                })
+                until_stopped(
+                    &[listener],
+                    &mut Turns::default(),
+                    &mut unread(START),
+                    || Some(stop.load(Ordering::SeqCst)).filter(|signal| *signal != 0),
+                )
             });
             let visited = visit(address);
             stop.store(15, Ordering::SeqCst);
@@ -155,8 +192,7 @@ mod tests {
                 })
                 .collect();
             for (file, stream) in asked.iter().rev() {
-                let expected = page::answer(page::FILES, "GET", file.path, Accepts::default());
-                let expected = expected.expect("a file of the page is answered");
+                let expected = file.answer(Accepts::default(), true);
                 assert_eq!(expected.body, file.plain);
                 let answer = answer(stream);
                 assert_eq!(
@@ -167,6 +203,35 @@ mod tests {
                 );
             }
         });
+    }
+
+    /// A stopped terminal holds up neither the visitors nor the stop, with
+    /// a line being written, as many waiting as may and more said.
+    #[test]
+    fn a_stopped_terminal_holds_up_neither_the_visitors_nor_the_stop() {
+        let (lines, hold) = stopped();
+        let mut records = printing(START, lines);
+        records.stopped(START, 15);
+        hold.wait_for_a_write();
+        for _ in 0..40 {
+            records.stopped(START, 15);
+        }
+        let listener = Loopback::V4.listen(0).unwrap().expect("IPv4 loopback");
+        let address = listener.local_addr().unwrap();
+        let asking = thread::spawn(move || {
+            let mut stream = visitor(address);
+            stream.write_all(REQUEST).unwrap();
+            answer(&stream)
+        });
+        let stopped = until_stopped(&[listener], &mut Turns::default(), &mut records, || {
+            asking.is_finished().then_some(15)
+        });
+        assert_eq!(stopped.unwrap(), 15);
+        assert_eq!(asking.join().unwrap(), not_found());
+        records.stopped(START, 15);
+        drop(records);
+        assert_eq!(hold.printed.text(), "");
+        hold.let_go();
     }
 
     /// A visitor that asks for the page's largest file and reads none of
@@ -181,44 +246,86 @@ mod tests {
             .unwrap();
         served(|address| {
             let mut slow = visitor(address);
-            let request = format!("GET {} HTTP/1.1\r\n\r\n", largest.path);
+            let request = format!("GET {} HTTP/1.1\r\nHost: localhost\r\n\r\n", largest.path);
             slow.write_all(request.as_bytes()).unwrap();
             for _ in 0..3 {
                 let mut stream = visitor(address);
                 stream.write_all(REQUEST).unwrap();
-                assert_eq!(answer(&stream), REFUSAL);
+                assert_eq!(answer(&stream), not_found());
                 let mut stream = visitor(address);
-                stream.write_all(b"GET / HTTP/1.1\r\n\r\n").unwrap();
+                stream
+                    .write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
+                    .unwrap();
                 assert!(answer(&stream).starts_with(b"HTTP/1.1 200 OK\r\n"));
             }
             assert!(answer(&slow).ends_with(largest.plain));
         });
     }
 
-    /// Every request that is not for a file of the page gets the one fixed
-    /// refusal, whatever it asks for and however its bytes arrive, and
-    /// then the connection ends.
+    /// Over a real connection, each request gets the answer its checks
+    /// give, however its bytes arrive, and then the connection ends: a
+    /// refusal for the first check it fails, or the redirect to
+    /// `localhost` on the port the web monitor listens on.
     #[test]
-    fn every_other_request_gets_the_fixed_refusal() {
+    fn every_request_gets_its_checked_answer() {
         served(|address| {
-            for request in [
-                REQUEST,
-                b"GET /index.html HTTP/1.1\r\nHost: localhost\r\n\r\n",
-                b"GET /socket?build=1 HTTP/1.1\r\nHost: example.com\r\n\r\n",
-                b"POST /pair HTTP/1.1\r\nHost: localhost\r\nContent-Length: 4\r\n\r\nbody",
-                b"DELETE /../etc HTTP/1.0\r\n\r\n",
-            ] {
+            let requests: [(&[u8], Vec<u8>); 9] = [
+                (REQUEST, not_found()),
+                (
+                    b"GET /index.html HTTP/1.1\r\nHost: localhost\r\n\r\n",
+                    not_found(),
+                ),
+                (b"DELETE / HTTP/1.1\r\nHost: localhost\r\n\r\n", not_found()),
+                (
+                    b"GET / HTTP/1.1\r\nHost: example.com\r\n\r\n",
+                    sent(Refusal::ADDRESS.answer(true)),
+                ),
+                (
+                    b"GET / HTTP/1.0\r\n\r\n",
+                    sent(Refusal::ADDRESS.answer(true)),
+                ),
+                (
+                    b"GET /socket?build=1 HTTP/1.1\r\nHost: localhost\r\n\r\n",
+                    sent(Refusal::ORIGIN.answer(true)),
+                ),
+                (
+                    b"GET / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 4\r\n\r\nbody",
+                    sent(Refusal::BODY.answer(true)),
+                ),
+                (
+                    b"GET /x HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+                    sent(answers::redirect(address.port(), true)),
+                ),
+                (
+                    b"HEAD /x HTTP/1.1\r\nHost: [::1]:1\r\n\r\n",
+                    sent(answers::redirect(address.port(), false)),
+                ),
+            ];
+            for (request, expected) in &requests {
                 let mut stream = visitor(address);
                 stream.write_all(request).unwrap();
-                assert_eq!(answer(&stream), REFUSAL, "{}", request.escape_ascii());
+                assert_eq!(&answer(&stream), expected, "{}", request.escape_ascii());
+                // A byte at a time.
+                let mut stream = visitor(address);
+                for byte in *request {
+                    stream.write_all(&[*byte]).unwrap();
+                }
+                assert_eq!(&answer(&stream), expected, "{}", request.escape_ascii());
             }
-            // A byte at a time.
-            let mut stream = visitor(address);
-            for byte in REQUEST {
-                stream.write_all(&[*byte]).unwrap();
-            }
-            assert_eq!(answer(&stream), REFUSAL);
         });
+    }
+
+    /// The port is the listeners' own, and a web monitor with no listener
+    /// does not serve.
+    #[test]
+    fn the_port_is_the_listeners_own() {
+        let listener = Loopback::V4.listen(0).unwrap().expect("IPv4 loopback");
+        let bound = listener.local_addr().unwrap().port();
+        assert_eq!(port(&[listener]).unwrap(), bound);
+        let none = port(&[]).unwrap_err();
+        assert_eq!(none.to_string(), "the web monitor has no listener");
+        let stopped = until_stopped(&[], &mut Turns::default(), &mut unread(START), || Some(15));
+        assert_eq!(stopped.unwrap_err().to_string(), none.to_string());
     }
 
     /// What follows a request on its connection is discarded, and gets no
@@ -228,9 +335,9 @@ mod tests {
         served(|address| {
             let mut stream = visitor(address);
             stream.write_all(REQUEST).unwrap();
-            let mut first = vec![0; REFUSAL.len()];
+            let mut first = vec![0; not_found().len()];
             stream.read_exact(&mut first).unwrap();
-            assert_eq!(first, REFUSAL);
+            assert_eq!(first, not_found());
             stream.write_all(REQUEST).unwrap();
             assert_eq!(answer(&stream), b"");
         });
@@ -251,30 +358,31 @@ mod tests {
             drop(left);
             let mut stream = visitor(address);
             stream.write_all(REQUEST).unwrap();
-            assert_eq!(answer(&stream), REFUSAL);
+            assert_eq!(answer(&stream), not_found());
         });
     }
 
-    /// A request's head of exactly 32 KiB is answered, and one byte more
-    /// ends the connection unanswered.
+    /// A request's head of exactly 32 KiB is answered as any other, and
+    /// one byte more is refused as too large, even when the visitor
+    /// sends on.
     #[test]
-    fn a_head_over_32_kib_ends_the_connection_unanswered() {
+    fn a_head_over_32_kib_is_refused_as_too_large() {
         let head_of = |bytes: usize| {
-            let fixed = "GET /x HTTP/1.1\r\nX: \r\n\r\n".len();
-            format!(
-                "GET /x HTTP/1.1\r\nX: {}\r\n\r\n",
-                "a".repeat(bytes - fixed)
-            )
+            let fixed = "GET /x HTTP/1.1\r\nHost: localhost\r\nX: \r\n\r\n".len();
+            let filler = "a".repeat(bytes - fixed);
+            format!("GET /x HTTP/1.1\r\nHost: localhost\r\nX: {filler}\r\n\r\n")
         };
+        let too_large = sent(Refusal::HEADERS.answer(true));
         served(|address| {
             let mut stream = visitor(address);
             stream.write_all(head_of(HEAD_MOST).as_bytes()).unwrap();
-            assert_eq!(answer(&stream), REFUSAL);
+            assert_eq!(answer(&stream), not_found());
             let mut stream = visitor(address);
-            // The web monitor may end the connection before the last byte
-            // is written.
-            let _ = stream.write_all(head_of(HEAD_MOST + 1).as_bytes());
-            assert_eq!(answer(&stream), b"");
+            stream.write_all(head_of(HEAD_MOST + 1).as_bytes()).unwrap();
+            assert_eq!(answer(&stream), too_large);
+            let mut stream = visitor(address);
+            stream.write_all(head_of(3 * HEAD_MOST).as_bytes()).unwrap();
+            assert_eq!(answer(&stream), too_large);
         });
     }
 
@@ -287,7 +395,7 @@ mod tests {
             assert_eq!(answer(&visitors[0]), b"");
             for visitor in &mut visitors[1..] {
                 visitor.write_all(REQUEST).unwrap();
-                assert_eq!(answer(visitor), REFUSAL);
+                assert_eq!(answer(visitor), not_found());
             }
         });
     }
@@ -299,7 +407,7 @@ mod tests {
         let listener = Loopback::V4.listen(0).unwrap().expect("IPv4 loopback");
         let address = listener.local_addr().unwrap();
         let listeners = [listener];
-        let mut visitors = Visitors::default();
+        let mut visitors = Visitors::of(7280);
         let mut stream = TcpStream::connect(address).unwrap();
         stream.write_all(REQUEST).unwrap();
         stream.set_nonblocking(true).unwrap();
@@ -317,7 +425,7 @@ mod tests {
                 Err(error) => panic!("{error}"),
             }
         });
-        assert_eq!(answer, REFUSAL);
+        assert_eq!(answer, not_found());
         assert_eq!(visitors.len(), 1);
         drop(stream);
         give_up::wait_for("the connection to be dropped", || {
@@ -334,7 +442,7 @@ mod tests {
         let listener = Loopback::V4.listen(0).unwrap().expect("IPv4 loopback");
         let address = listener.local_addr().unwrap();
         let listeners = [listener];
-        let mut visitors = Visitors::default();
+        let mut visitors = Visitors::of(7280);
         let waiting: Vec<_> = (0..MOST + 6)
             .map(|_| {
                 let stream = TcpStream::connect(address).unwrap();
@@ -367,7 +475,7 @@ mod tests {
             (client, listener.accept().unwrap().0)
         };
         let (_clients, mut waiting): (Vec<_>, Vec<_>) = (0..70).map(|_| connected()).unzip();
-        let mut visitors = Visitors::default();
+        let mut visitors = Visitors::of(7280);
         admit(|| waiting.pop(), &mut visitors);
         assert_eq!((waiting.len(), visitors.len()), (6, 64));
         let mut asked = 0;
@@ -387,7 +495,7 @@ mod tests {
     fn a_stop_is_checked_first() {
         let listener = Loopback::V4.listen(0).unwrap().expect("IPv4 loopback");
         let mut clock = Turns::default();
-        let stopped = until_stopped(&[listener], &mut clock, START, || Some(2));
+        let stopped = until_stopped(&[listener], &mut clock, &mut unread(START), || Some(2));
         assert_eq!(stopped.unwrap(), 2);
         assert_eq!((clock.read, clock.ended), (0, 0));
     }
@@ -399,7 +507,7 @@ mod tests {
         let listener = Loopback::V4.listen(0).unwrap().expect("IPv4 loopback");
         let mut clock = Turns::default();
         let checks = std::cell::Cell::new(0);
-        let stopped = until_stopped(&[listener], &mut clock, START, || {
+        let stopped = until_stopped(&[listener], &mut clock, &mut unread(START), || {
             checks.set(checks.get() + 1);
             (checks.get() > 3).then_some(15)
         });
@@ -411,7 +519,7 @@ mod tests {
             failing: true,
             ..Turns::default()
         };
-        let failed = until_stopped(&[listener], &mut failing, START, || None);
+        let failed = until_stopped(&[listener], &mut failing, &mut unread(START), || None);
         assert_eq!(failed.unwrap_err().to_string(), "turn not ended");
         assert_eq!((failing.read, failing.ended), (1, 1));
     }

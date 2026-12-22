@@ -57,6 +57,7 @@ Page tests are written in TypeScript and run on Node, at a pinned version.
 Everything else is Rust. Nothing needs Node to build or run climon2. The page
 itself is built by Bun
 ([ADR 0021](../../../adr/0021-web-view-runs-only-its-own-code-and-xterm-js.md)).
+[Page tests](../../development.md#page-tests) says how to run them.
 Page tests start the packaged programs through their public commands, and use
 the same stand-ins as the Web layer.
 
@@ -134,12 +135,14 @@ monitor's two languages alike.
   keys, reconnecting, parts, searching, drafts and everything else that
   decides something. No function scores above 5, and no mutant of a changed
   function survives the page's unit tests.
-- **The page's drawing code** is exempt from mutation. It is a list of files
-  named in the repository. A file on it decides nothing, and Page scenarios
-  cover it.
+- **The page's drawing code** is exempt from both. It is a list of files
+  named in the repository,
+  [`drawing.txt`](../../../../crates/climon2-web/page/drawing.txt). A file on
+  it decides nothing, and Page scenarios cover it.
 
-The planned tool for TypeScript mutants is StrykerJS, in the mode that runs a
-plain command for each mutant.
+StrykerJS makes the TypeScript mutants, in the mode that runs a plain command
+for each one. The gate mutates all the page's logic every time, not only the
+functions a change touches.
 
 ## Security goals
 
@@ -307,13 +310,6 @@ Each of these must be built before the scenarios that need it can run:
 
 - the four stand-ins, and a way for the packaged web monitor to trust the
   transport and push service stand-ins in test builds only;
-- the web monitor's clock hook, and a way to move it together with the page's
-  clock;
-- the Playwright harness, with Node, Playwright and its browsers pinned as the
-  repository's other tools are, and a runner where WebKit starts. On the
-  owner's Arch Linux machine it did not start, for want of two system
-  libraries;
 - the file of key and search cases generated from the monitor library;
 - a comparison of drawn cells in a browser with expected ones;
-- coverage, CRAP scores and mutation for TypeScript in the quality gate;
 - the axe-core rules engine, pinned, for tests only.

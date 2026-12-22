@@ -1,0 +1,25 @@
+# What the web monitor's page tests run on (spec #1300, Testing Decisions):
+# Node, Playwright and the browsers that Playwright 1.66.0 names in its own
+# browsers.json. Nothing else in the repository needs them, and none ships.
+# `cargo xtask page-tests` (xtask/src/page_tests/tools.rs) downloads each
+# archive, checks it against its hash below, and unpacks it into its folder
+# under target/page-tools. x86-64 GNU/Linux only: page tests run nowhere else.
+# Each line is the folder, the archive and the archive's SHA-256 in lowercase
+# hex. A .zip is unpacked whole; a tar archive without its one top folder.
+# How each hash was vouched for:
+# - Node: the release's SHASUMS256.txt, signed with the Node.js release key
+#   5BE8A3F6C8A5C01D106C0AD820B1A390B168D356.
+# - The npm packages: the registry's signed integrity of each version. They
+#   have no other dependency and no install script is run.
+# - The browsers: nobody publishes hashes. Two hosts served the same bytes on
+#   2026-12-22: cdn.playwright.dev, and playwright.download.prss.microsoft.com
+#   (Chromium: Google's chrome-for-testing-public).
+# An upgrade is a deliberate change with its own review. The browsers'
+# numbers must be those of the new Playwright, or it does not find them.
+node https://nodejs.org/dist/v26.15.0/node-v26.15.0-linux-x64.tar.xz 8cca2e7a67e8e7d21ba7929638b18c5ad1c77a3229c1105b687dd1522b7c3fc6
+node_modules/@playwright/test https://registry.npmjs.org/@playwright/test/-/test-1.66.0.tgz 9bfe244027a8a9dcc0cbdce8d990b7e67794845bf412900dd908146b991fc456
+node_modules/playwright https://registry.npmjs.org/playwright/-/playwright-1.66.0.tgz b32ea4c01fcedb2ed06dbb1c220834880fd7429f5f34070430fd44f0d1ea4569
+node_modules/playwright-core https://registry.npmjs.org/playwright-core/-/playwright-core-1.66.0.tgz 48c71e982a7bfa578df2dd534f26aab915d19e85ea7aa931ea550da25ef30890
+browsers/chromium_headless_shell-1259 https://cdn.playwright.dev/builds/cft/160.0.8195.19/linux64/chrome-headless-shell-linux64.zip 0809928b7d89fff5fbb0f135afd93b950be8d4260631eda83f9ab7bda23e5e2b
+browsers/firefox-1586 https://cdn.playwright.dev/dbazure/download/playwright/builds/firefox/1586/firefox-ubuntu-24.04.zip 3a677e1bbb2e1f600d2156baeb2e1fe03e5a61a086268f25db42349a6f4ca0c1
+browsers/webkit-2405 https://cdn.playwright.dev/dbazure/download/playwright/builds/webkit/2405/webkit-ubuntu-24.04.zip bd2d7c00456cbf4457fa6c11b32537816cf8f6ce741d66fc22750df6e41cf54c

@@ -17,7 +17,9 @@ fails on platform code anywhere else and names where it should go.
 
 ```sh
 cargo test --workspace --locked
+cargo xtask page-tests
 cargo xtask setup-quality
+cargo xtask page-gate
 cargo xtask check
 cargo xtask check --print-mutation-plan
 cargo xtask check --full
@@ -95,10 +97,60 @@ is ignored by Git and by the build. To change Bun itself, update every line of `
 release's signed `SHASUMS256.txt`. Either change is reviewed as a change to
 code that the page trusts.
 
+## Page tests
+
+The **page tests** show the web monitor's page in real browsers. They are the
+Page layer of the
+[web monitor's acceptance criteria](behaviour/web-monitor/acceptance.md#evidence-policy).
+[Playwright](https://playwright.dev/), a test runner that drives browsers,
+starts each browser with no window, and each test starts its own `c2 web`.
+
+```sh
+cargo xtask page-tests
+cargo xtask page-tests --project chromium
+cargo xtask page-tests -g "timer of the page"
+```
+
+Arguments go to `playwright test`: `--project` chooses `chromium`, `firefox`
+or `webkit`, and `-g` the tests whose title matches. The command needs x86-64
+GNU/Linux, `curl`, `unzip`, and a `tar` that reads `.tar.xz`. It does this:
+
+1. The first time, it downloads Node, Playwright and Playwright's builds of
+   the three browsers, about 400 MB, into `target/page-tools`. It checks each
+   archive against the SHA-256 hash in `pins/page-tests.txt`, and unpacks
+   none that differs. Nothing goes to your home folder or your system, and no
+   other command needs these tools. A changed pin file fetches them all
+   again and removes the old ones.
+2. It builds the workspace's programs with their test hooks, and installs
+   them into a temporary folder under `target`.
+3. It runs the tests in `crates/climon2-e2e/browser/tests`. A failed test's
+   `trace.zip`, a recording of what the browser did, goes to
+   `target/page-tests/browser`. Open it at
+   [trace.playwright.dev](https://trace.playwright.dev), which reads the file
+   in your browser and uploads nothing.
+
+WebKit needs system libraries that your machine may lack, and Playwright then
+names them. The step `Install Linux packages` in
+`.github/workflows/check.yml` lists their Ubuntu packages.
+
+To write a page test, import `test` from `crates/climon2-e2e/browser/harness.ts`:
+
+- `web` is the test's web monitor, and `web.address` the page's address.
+- `clocks` holds the page's clock and the web monitor's. Both stand still
+  from the start, and `clocks.advance` moves them together. A page test uses
+  no other time, and [the quality gate](#the-quality-gate) checks that.
+- A test runs in Chromium. With `@all` in its title it runs in all three
+  browsers: use it for a scenario of the layer `Page, all`.
+
+To upgrade, replace the addresses and hashes in `pins/page-tests.txt`. The
+browsers' build numbers are those that the new Playwright's `browsers.json`
+names.
+
 ## What CI runs
 
-On Linux, CI runs the full runtime tests, real-terminal tests and tests of the
-packaged build.
+On Linux, CI runs the full runtime tests, real-terminal tests, tests of the
+packaged build, and the [page tests](#page-tests). The page tests run in the
+job that has just built the programs, and on no other system.
 
 On macOS arm64 (`macos-15`) and on Windows (`windows-2025`), a pull request
 runs only what tests that system's own code:
@@ -281,6 +333,50 @@ It comes in two levels:
 `--mutate-all` mutates every shipped file whole, at either level.
 `cargo xtask mutate`, which the [quality runners](quality-runners.md) run,
 chooses as the ticket gate does, and does not measure load.
+
+**The web monitor's page.** The page's logic is TypeScript, and the gate holds
+it to the same two rules. It also holds the page's tests to no real time. The Linux gate does so first, in `cargo xtask check`
+and in `cargo xtask mutate`. To run this part alone, which takes seconds:
+
+```sh
+cargo xtask setup-quality   # once
+cargo xtask page-gate
+```
+
+- **What is logic:** every TypeScript file under `crates/climon2-web/page/src`,
+  except the drawing files listed in `crates/climon2-web/page/drawing.txt`. A
+  drawing file only puts things on the screen and decides nothing. The gate
+  neither scores nor mutates it. A name on the list that matches no file
+  fails the gate.
+- **Unit tests:** `crates/climon2-web/page/tests/*.test.ts`, which import
+  `test` and `expect` from `bun:test`. The
+  [pinned Bun](#bun-for-the-web-monitors-page) runs them with coverage. They
+  have no browser. A test of a timer moves Bun's fake timers.
+- **CRAP:** the score of a function counts the lines the tests ran. A
+  one-line arrow function that is never called counts as covered, because its
+  line ran. Its mutants still survive.
+- **Mutation:** StrykerJS changes all the logic, not only what your change
+  touches, and runs the unit tests for each mutant. No comment can exempt a
+  mutant: one that StrykerJS is told to ignore fails the gate.
+- **No real time in tests:** ESLint, which checks source code against rules,
+  reads the unit tests and the [page tests](#page-tests). It fails on a sleep,
+  a read of the real clock, a limit that a test chooses, and a page test
+  whose `test` is not the harness's. Code that a page test runs in the page is
+  free to use the page's stopped clock. Only `playwright.config.ts` sets
+  limits, each at least 60 seconds and written as a number. The rules are in
+  `tools/page-gate/eslint.config.js`, and no comment turns one off. For Rust
+  tests, `cargo test -p xtask --test test_timing` does the same.
+- **The gate proves itself** at every run. On a small page in
+  `xtask/tests/fixtures/page-gate` it must refuse an uncovered function and a
+  survivor, and accept both once their files are listed as drawing code. In
+  the tests of `xtask/tests/fixtures/page-timing`, it must find the faults that
+  the comments name, each at its line, and no other.
+
+The gate works on a copy of the page in `target/page-gate`. The first run
+downloads StrykerJS and ESLint there from `registry.npmjs.org`, at the versions
+and hashes in `tools/page-gate/bun.lock`. To upgrade one, edit `package.json` in
+`tools/page-gate`, run the pinned Bun's `install` there and commit the new
+lockfile.
 
 **Platform files.** A **platform file** holds code for one kind of operating
 system and is named by its suffix: `.unix.rs`, `.linux.rs`, `.macos.rs` or
