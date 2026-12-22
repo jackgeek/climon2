@@ -25,14 +25,11 @@ use std::{
     env,
     path::{Path, PathBuf},
     process::Command,
-    time::Duration,
 };
 use support::{Home, Package, enter, pwsh_arguments, quoted, wait};
 
 climon2_test_term::outside_relay!();
 
-/// How long one whole test may take outside every job.
-const OUTSIDE: Duration = Duration::from_secs(900);
 /// The escape prefix, Ctrl+], then `d`.
 const DETACH: &[u8] = b"\x1dd";
 /// `0xC000013A`, `STATUS_CONTROL_C_EXIT`, as both shells show a status: a
@@ -40,8 +37,10 @@ const DETACH: &[u8] = b"\x1dd";
 const CLOSED: &str = "-1073741510";
 /// A program that runs until interrupted, the same line in both shells. It
 /// shows `Reply from` (on an English Windows, as CI runs) once it is
-/// running, so Ctrl+C reaches it rather than the shell starting it.
-const LONG_RUNNING: &str = "ping -n 600 127.0.0.1";
+/// running, so Ctrl+C reaches it rather than the shell starting it. `-t`
+/// pings until stopped: a count could run out first on a loaded machine
+/// (#1760).
+const LONG_RUNNING: &str = "ping -t 127.0.0.1";
 
 /// A shell of the subset, by its qualified profile
 /// (qualification.md, "Shell profiles").
@@ -164,7 +163,7 @@ fn the_shell_subset(shell: Shell) {
     terminal.press(Key::Char('c'), Modifiers::CTRL).unwrap();
     // Windows PowerShell drops what was typed before its prompt is back.
     terminal
-        .wait_for_screen(support::TIMEOUT, |screen| {
+        .wait_for_screen(|screen| {
             screen
                 .lines()
                 .map(str::trim)
@@ -212,7 +211,7 @@ fn the_shell_subset(shell: Shell) {
 
 #[test]
 fn windows_powershell_passes_the_shell_subset_as_outer_and_session_shell() {
-    if rerun_outside(OUTSIDE) {
+    if rerun_outside() {
         return;
     }
     the_shell_subset(Shell::PowerShell);
@@ -220,7 +219,7 @@ fn windows_powershell_passes_the_shell_subset_as_outer_and_session_shell() {
 
 #[test]
 fn cmd_passes_the_shell_subset_as_outer_and_session_shell() {
-    if rerun_outside(OUTSIDE) {
+    if rerun_outside() {
         return;
     }
     the_shell_subset(Shell::Cmd);
@@ -228,35 +227,33 @@ fn cmd_passes_the_shell_subset_as_outer_and_session_shell() {
 
 /// The home's one session, once its metadata is written.
 fn one_session(home: &Home) -> climon2_core::metadata::SessionMetadata {
-    let deadline = std::time::Instant::now() + support::TIMEOUT;
-    loop {
+    climon2_test_term::give_up::until(|gave_up| {
         if let Ok([session]) = <[_; 1]>::try_from(home.sessions()) {
-            return session;
+            return Some(session);
         }
-        assert!(std::time::Instant::now() < deadline, "{}", home.logs());
-        std::thread::sleep(Duration::from_millis(50));
-    }
+        assert!(!gave_up, "{}", home.logs());
+        None
+    })
 }
 
 /// Types a line that shows a number until the session shows it: keys typed
 /// before the attaching client reads its console do not reach the session.
 fn input_reaches_the_session(terminal: &mut Terminal, shell: Shell) {
-    for attempt in 1..=10 {
-        let line = match shell {
-            Shell::PowerShell => format!("3000000 + {attempt}"),
-            Shell::Cmd => format!("set /a 3000000+{attempt}"),
-        };
-        enter(terminal, &line);
-        let shown = (3_000_000 + attempt).to_string();
-        if terminal
-            .wait_for_text(&shown, Duration::from_secs(2))
-            .is_ok()
-        {
-            return;
+    let mut shown = Vec::new();
+    climon2_test_term::give_up::retrying("typed input to reach the session", |again| {
+        if again {
+            let attempt = shown.len() + 1;
+            let line = match shell {
+                Shell::PowerShell => format!("3000000 + {attempt}"),
+                Shell::Cmd => format!("set /a 3000000+{attempt}"),
+            };
+            enter(terminal, &line);
+            shown.push((3_000_000 + attempt).to_string());
         }
-    }
-    panic!(
-        "typed input never reached the session: {}",
-        terminal.screen()
-    );
+        let screen = terminal.screen();
+        shown
+            .iter()
+            .any(|shown| screen.contains(shown))
+            .then_some(())
+    });
 }

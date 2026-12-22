@@ -82,9 +82,12 @@ One line of text, cut with `…` at a cell-safe width, inside the border:
 - **Notices:** the notice text.
 
 There is no hint row: the jump hint goes, as do the key hints of the planned
-copy toasts ([#476](https://github.com/jackgeek/climon2/issues/476)). The copy
-too large toast keeps its second line, `the previous copy is still
-available`, which is information, not a key hint, and so is 4 rows tall.
+copy toasts ([#476](https://github.com/jackgeek/climon2/issues/476)). The
+toast for a copy too large for its session keeps its second line, `the
+previous copy is still available`, when the monitor knows of an earlier
+copy. That line is information, not a key hint, and makes the toast 4 rows
+tall. [Clipboard copy toasts](selector.md#clipboard-copy-toasts) lists what
+each copy toast says.
 
 ## Toasts not about a session
 

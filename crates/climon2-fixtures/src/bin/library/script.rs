@@ -45,9 +45,11 @@
 //! - `finish`: run's report, drains to terminal evidence, handle releases,
 //!   destroy and join.
 //!
-//! Each step reports its calls, with `elapsed_us` for the calls the contract
-//! keeps bounded and free of daemon I/O; `started_us` has when each step
-//! started.
+//! Each step reports its calls. How long a call took is not reported: a
+//! bound on it holds only in real time, which this suite does not keep.
+//! Instead each `submit`, `drain`, `release_delivery` and `snapshot` step's
+//! call is marked as called and as returned for the release-timing suite
+//! ([`timed`]), which holds LIB-05's promptness on them (#1820).
 
 use super::{
     abi::{Api, Drain, Handles},
@@ -60,15 +62,11 @@ use climon2_core::{
     native,
     protocol::{self, HelloRequest},
 };
+use climon2_test_net::release_timing;
 use serde_json::{Map, Value, json};
 use std::{
-    collections::BTreeMap,
-    fs,
-    os::unix::net::UnixStream,
-    path::Path,
+    collections::BTreeMap, fs, ops::ControlFlow, os::unix::net::UnixStream, path::Path,
     sync::mpsc::Receiver,
-    thread,
-    time::{Duration, Instant},
 };
 
 struct Instance {
@@ -102,15 +100,7 @@ pub fn script(setup: &Setup) -> Value {
         descriptors: None,
     };
     let steps = setup.input["steps"].as_array().expect("steps");
-    let started = Instant::now();
-    let mut starts = Vec::new();
-    let reports: Vec<Value> = steps
-        .iter()
-        .map(|step| {
-            starts.push(started.elapsed().as_micros() as u64);
-            world.step(step)
-        })
-        .collect();
+    let reports: Vec<Value> = steps.iter().map(|step| world.step(step)).collect();
     let api = setup.api;
     let peers: Map<String, Value> = world
         .instances
@@ -119,19 +109,10 @@ pub fn script(setup: &Setup) -> Value {
         .collect();
     json!({
         "steps": reports,
-        "started_us": starts,
         "peers": peers,
         "timeline": api.timeline.report(),
         "ledger": api.ledger.report(),
     })
-}
-
-/// A call's report with how long it took.
-fn timed(call: impl FnOnce() -> Value) -> Value {
-    let started = Instant::now();
-    let mut value = call();
-    value["elapsed_us"] = json!(started.elapsed().as_micros() as u64);
-    value
 }
 
 impl World<'_> {
@@ -169,7 +150,10 @@ impl World<'_> {
             "drain" => drain(api, instance, step),
             "observe" => Value::Array(instance.kept.iter().map(Drain::observe_again).collect()),
             "release" => release(api, instance),
-            "snapshot" => json!(timed_pair(|| api.snapshot(handles(instance)))),
+            "snapshot" => {
+                let (call, output) = timed("snapshot", || api.snapshot(handles(instance)));
+                json!({ "call": call, "output": output })
+            }
             "await_snapshot" => await_snapshot(api, instance, step),
             "notification" => json!(api.notification(handles(instance)).0),
             "shutdown" => api.shutdown(handles(instance)),
@@ -217,6 +201,15 @@ impl World<'_> {
     }
 }
 
+/// `call`, marked for the release-timing suite as `library <name> called`
+/// before it and `library <name> returned` after it.
+fn timed<T>(name: &str, call: impl FnOnce() -> T) -> T {
+    release_timing::mark(&format!("library {name} called"));
+    let returned = call();
+    release_timing::mark(&format!("library {name} returned"));
+    returned
+}
+
 fn handles(instance: &Instance) -> Handles {
     instance.handles.expect("the instance was created")
 }
@@ -228,12 +221,6 @@ fn owner(instance: &Instance) -> &Owner {
         .expect("the owner thread is not joined yet")
 }
 
-fn timed_pair(call: impl FnOnce() -> (Value, Value)) -> Value {
-    let started = Instant::now();
-    let (call, output) = call();
-    json!({ "call": call, "output": output, "elapsed_us": started.elapsed().as_micros() as u64 })
-}
-
 /// Submits `request` from caller memory, or a null request for `null`.
 fn submit(api: Api, instance: &Instance, request: &Value) -> Value {
     let mut arena = Arena::new();
@@ -242,7 +229,7 @@ fn submit(api: Api, instance: &Instance, request: &Value) -> Value {
     } else {
         requests::build(&mut arena, &substituted(instance, request))
     };
-    let call = timed(|| api.submit(handles(instance), built));
+    let call = timed("submit", || api.submit(handles(instance), built));
     arena.scramble_and_unmap();
     call
 }
@@ -363,42 +350,35 @@ fn drain(api: Api, instance: &mut Instance, step: &Value) -> Value {
     let descriptor = api.notification(handles).1;
     let keep = step["keep"].as_bool().unwrap_or(false);
     let (mut drains, mut records, mut terminal) = (Vec::new(), Vec::new(), false);
-    let deadline = probe::deadline();
-    while !terminal
-        && !met(&step["until"], &drains, &records, terminal)
-        && Instant::now() < deadline
-    {
-        let started = Instant::now();
-        let (call, drained) = api.drain(handles);
-        let elapsed = started.elapsed().as_micros() as u64;
+    climon2_fixtures::step_until_done(descriptor, || {
+        if terminal || met(&step["until"], &drains, &records, terminal) {
+            return ControlFlow::Break(());
+        }
+        let (call, drained) = timed("drain", || api.drain(handles));
         let ok = call["code"] == native::SUCCESS;
         if let Some(found) = drained.observed["records"].as_array() {
             track(instance, found);
             records.extend(found.iter().cloned());
         }
         terminal |= drained.kind == native::TERMINAL;
-        let mut entry =
-            json!({ "call": call, "drained": drained.observed.clone(), "elapsed_us": elapsed });
+        let mut entry = json!({ "call": call, "drained": drained.observed.clone() });
         match drained.delivery {
             Some(delivery) if !keep => {
-                let started = Instant::now();
-                let (released, ()) = attempts(|| (api.release_delivery(delivery), ()));
-                entry["release"] = json!({
-                    "calls": released,
-                    "elapsed_us": started.elapsed().as_micros() as u64,
+                let (released, ()) = timed("release", || {
+                    attempts(|| (api.release_delivery(delivery), ()))
                 });
+                entry["release"] = json!({ "calls": released });
             }
             Some(_) => instance.kept.push(drained),
             None => {}
         }
         drains.push(entry);
         if !ok {
-            break;
+            return ControlFlow::Break(());
         }
-        if drained_nothing(&drains) && !met(&step["until"], &drains, &records, terminal) {
-            probe::wait_readable(descriptor, deadline);
-        }
-    }
+        let waits = drained_nothing(&drains) && !met(&step["until"], &drains, &records, terminal);
+        ControlFlow::Continue(waits)
+    });
     json!({ "drains": drains, "records": records, "terminal": terminal })
 }
 
@@ -413,7 +393,7 @@ fn release(api: Api, instance: &mut Instance) -> Value {
         .kept
         .drain(..)
         .filter_map(|drain| drain.delivery)
-        .map(|delivery| timed(|| api.release_delivery(delivery)))
+        .map(|delivery| timed("release", || api.release_delivery(delivery)))
         .collect();
     Value::Array(released)
 }
@@ -421,14 +401,11 @@ fn release(api: Api, instance: &mut Instance) -> Value {
 /// Snapshots until `gauge` reaches `value`, bounded: the last snapshot.
 fn await_snapshot(api: Api, instance: &Instance, step: &Value) -> Value {
     let gauge = step["gauge"].as_str().expect("a gauge");
-    let deadline = probe::deadline();
-    loop {
+    climon2_fixtures::until(|gave_up| {
         let (call, output) = api.snapshot(handles(instance));
-        if output[gauge] == step["value"] || Instant::now() >= deadline {
-            return json!({ "call": call, "output": output });
-        }
-        thread::sleep(Duration::from_millis(5));
-    }
+        (output[gauge] == step["value"] || gave_up)
+            .then(|| json!({ "call": call, "output": output }))
+    })
 }
 
 fn touch(step: &Value) -> Value {
@@ -437,18 +414,11 @@ fn touch(step: &Value) -> Value {
     json!("touched")
 }
 
-/// Whether `path` appeared within 30 s: the test made it once what the
-/// following steps wait for happened outside the host.
+/// Whether `path` appeared before give-up code gave up: the test made it
+/// once what the following steps wait for happened outside the host.
 fn await_file(step: &Value) -> Value {
     let path = Path::new(step["path"].as_str().expect("a path"));
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while !path.exists() {
-        if Instant::now() >= deadline {
-            return json!(false);
-        }
-        thread::sleep(Duration::from_millis(2));
-    }
-    json!(true)
+    json!(climon2_fixtures::poll_for(|| path.exists().then_some(())).is_some())
 }
 
 /// Stops, resumes or kills a process, such as a real session daemon.
@@ -476,14 +446,8 @@ fn clock(step: &Value) -> Value {
     fs::rename(&staged, path).expect("the clock value is published");
     let acknowledged = format!("{path}.ack");
     // A daemon turn under the gate's parallel load can take seconds.
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while fs::read_to_string(&acknowledged).unwrap_or_default() != value {
-        if Instant::now() >= deadline {
-            return json!(false);
-        }
-        thread::sleep(Duration::from_millis(2));
-    }
-    json!(true)
+    let acknowledge = || fs::read_to_string(&acknowledged).unwrap_or_default() == value;
+    json!(climon2_fixtures::poll_for(|| acknowledge().then_some(())).is_some())
 }
 
 fn await_peer(instance: &Instance, step: &Value) -> Value {
@@ -497,9 +461,7 @@ fn hello_state(socket: &Path) -> Value {
     let Ok(mut stream) = UnixStream::connect(socket) else {
         return json!({ "error": "connect" });
     };
-    stream
-        .set_read_timeout(Some(Duration::from_secs(10)))
-        .expect("a read timeout");
+    climon2_fixtures::limit_reads(&stream);
     let hello = HelloRequest {
         protocol: protocol::PROTOCOL_VERSION,
     }

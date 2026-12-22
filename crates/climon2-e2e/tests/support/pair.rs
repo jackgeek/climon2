@@ -3,8 +3,8 @@
 //! climon2 home, joined over loopback TCP, with a real session daemon behind
 //! the relay. Each home is a [`Package`] of the one installed release.
 
-use super::{Package, TIMEOUT, scripted};
-use climon2_test_term::{Terminal, process_command};
+use super::{Package, library::archive, scripted};
+use climon2_test_term::{Terminal, give_up, hook_clock::StillClock, process_command};
 use portable_pty::CommandBuilder;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -14,8 +14,6 @@ use std::{
     net::SocketAddr,
     path::PathBuf,
     process::{Command, Output, Stdio},
-    thread,
-    time::{Duration, Instant},
 };
 
 const ROWS: u16 = 24;
@@ -160,7 +158,7 @@ fn spawn_hub(
         .check_on_drop(move |output| climon2_test_term::blanket::check_output(&checked, output));
     terminal.send("\x1dg").unwrap();
     terminal
-        .wait_for_screen(TIMEOUT, |screen| drawn(screen).is_some())
+        .wait_for_screen(|screen| drawn(screen).is_some())
         .unwrap();
     terminal
 }
@@ -220,8 +218,18 @@ pub fn lists(terminal: &mut Terminal, wanted: &[&[&str]]) -> Vec<String> {
 /// where the monitor printed why it failed (#831).
 pub fn leave(mut terminal: Terminal) {
     terminal.send("\x1dx").unwrap();
-    let status = terminal.wait_exit(TIMEOUT).unwrap();
+    let status = terminal.wait_exit().unwrap();
     assert_eq!(status, 0, "{}", terminal.screen());
+}
+
+/// `c2 <args>` in `package`'s home, with `env` set over its environment.
+fn relay_command(package: &Package, args: &[&str], env: &[(String, String)]) -> CommandBuilder {
+    let mut relay = package.command("c2");
+    relay.args(args);
+    for (name, value) in env {
+        relay.env(name, value);
+    }
+    relay
 }
 
 /// A relay running in a terminal of its own, in a home of its own that has
@@ -231,6 +239,9 @@ pub struct RelayHome {
     terminal: Terminal,
     listen: SocketAddr,
     session: String,
+    /// What the relay's environment adds each time it starts, such as a
+    /// test hook it reads.
+    env: Vec<(String, String)>,
 }
 
 impl RelayHome {
@@ -249,11 +260,17 @@ impl RelayHome {
     /// As [`RelayHome::start`], with `config` as the relay home's
     /// `config.toml`, written before anything runs there.
     pub fn start_configured(config: &str) -> Self {
+        Self::start_configured_with(config, &[])
+    }
+
+    /// As [`RelayHome::start_configured`], with `env` set for the relay,
+    /// such as a test hook it reads.
+    pub fn start_configured_with(config: &str, env: &[(&str, &str)]) -> Self {
         let package = Package::new();
         let home = package.isolation.climon2_home();
         fs::create_dir_all(&home).unwrap();
         fs::write(home.join("config.toml"), config).unwrap();
-        Self::started_in(package, &["relay", "--listen", "127.0.0.1:0"])
+        Self::launched(package, &["relay", "--listen", "127.0.0.1:0"], env)
     }
 
     /// As [`RelayHome::start`], in an installation of its own, which the
@@ -298,21 +315,19 @@ impl RelayHome {
         let mut shell = package.command("/bin/sh");
         let relay = format!("ulimit -Sn {soft} && exec c2 relay --listen 127.0.0.1:0");
         shell.args(["-c", &relay]);
-        Self::shown(package, shell)
+        Self::shown(package, shell, Vec::new())
     }
 
     fn launched(package: Package, args: &[&str], env: &[(&str, &str)]) -> Self {
-        let mut relay = package.command("c2");
-        relay.args(args);
-        for (name, value) in env {
-            relay.env(name, value);
-        }
-        Self::shown(package, relay)
+        let owned = |&(name, value): &(&str, &str)| (name.to_owned(), value.to_owned());
+        let env: Vec<_> = env.iter().map(owned).collect();
+        let relay = relay_command(&package, args, &env);
+        Self::shown(package, relay, env)
     }
 
     /// The home whose relay the command `relay` starts, once the relay
     /// shows the address it listens on.
-    fn shown(package: Package, relay: CommandBuilder) -> Self {
+    fn shown(package: Package, relay: CommandBuilder, env: Vec<(String, String)>) -> Self {
         let session = kept_session(&package);
         let mut terminal = Terminal::spawn(relay, ROWS, COLS).unwrap();
         let listen = listening(&mut terminal);
@@ -321,6 +336,20 @@ impl RelayHome {
             terminal,
             listen,
             session,
+            env,
+        }
+    }
+
+    /// Starts the relay again on the address it listened on, with the
+    /// environment it first started with.
+    fn relaunch(&mut self, pause: impl FnOnce(&mut Terminal)) {
+        let listen = self.listen.to_string();
+        let args = ["relay", "--listen", &listen];
+        let relay = relay_command(&self.package, &args, &self.env);
+        self.terminal = Terminal::spawn(relay, ROWS, COLS).unwrap();
+        pause(&mut self.terminal);
+        if let Some(address) = listening_or_linked(&mut self.terminal) {
+            assert_eq!(address, self.listen);
         }
     }
 
@@ -335,10 +364,7 @@ impl RelayHome {
     pub fn restart(&mut self, between: impl FnOnce(&Package)) {
         self.quit();
         between(&self.package);
-        let mut relay = self.package.command("c2");
-        relay.args(["relay", "--listen", &self.listen.to_string()]);
-        self.terminal = Terminal::spawn(relay, ROWS, COLS).unwrap();
-        assert_eq!(listening(&mut self.terminal), self.listen);
+        self.relaunch(|_| ());
     }
 
     /// Kills the relay outright, as a crash or a power loss ends it: it
@@ -350,16 +376,21 @@ impl RelayHome {
             nix::sys::signal::Signal::SIGKILL,
         )
         .unwrap();
-        assert_eq!(self.terminal.wait_exit(TIMEOUT).unwrap(), 137);
+        assert_eq!(self.terminal.wait_exit().unwrap(), 137);
     }
 
     /// Starts the relay again on the address it listened on, after it was
     /// killed.
     pub fn start_again(&mut self) {
-        let mut relay = self.package.command("c2");
-        relay.args(["relay", "--listen", &self.listen.to_string()]);
-        self.terminal = Terminal::spawn(relay, ROWS, COLS).unwrap();
-        assert_eq!(listening(&mut self.terminal), self.listen);
+        self.start_again_after(|_| ());
+    }
+
+    /// As [`RelayHome::start_again`], with `pause` run on the new relay's
+    /// terminal before the test first looks at its screen: a test that
+    /// holds it there until a hub monitor has redialled stands for a
+    /// loaded machine that looks late (#1821).
+    pub fn start_again_after(&mut self, pause: impl FnOnce(&mut Terminal)) {
+        self.relaunch(pause);
     }
 
     /// The relay's process, by its ID.
@@ -375,7 +406,7 @@ impl RelayHome {
 
     /// Waits until `done` holds of the relay's whole screen.
     pub fn wait_for_screen(&mut self, done: impl Fn(&str) -> bool) {
-        if self.terminal.wait_for_screen(TIMEOUT, done).is_err() {
+        if self.terminal.wait_for_screen(done).is_err() {
             panic!("the relay's screen is {:?}", self.screen());
         }
     }
@@ -383,7 +414,7 @@ impl RelayHome {
     /// Waits until the relay's terminal closes, and gives its status and
     /// what is left on its screen.
     pub fn exited(&mut self) -> (i32, String) {
-        let status = self.terminal.wait_exit(TIMEOUT).unwrap();
+        let status = self.terminal.wait_exit().unwrap();
         (status, self.terminal.screen())
     }
 
@@ -415,7 +446,7 @@ impl RelayHome {
     /// the listen address as a hint: a new one, as minting again revokes
     /// the PIN shown before.
     pub fn mint(&mut self) -> String {
-        let minted = climon2_test_term::invitation::mint(&mut self.terminal, TIMEOUT);
+        let minted = climon2_test_term::invitation::mint(&mut self.terminal);
         let pin = minted.unwrap_or_else(|error| panic!("no new PIN shown: {error}"));
         self.wait_for(&format!("│ Address {} (a hint)", self.listen));
         climon2_test_term::blanket::pin(&pin);
@@ -426,7 +457,7 @@ impl RelayHome {
     /// monitor is linked (RT13), and waits for it to exit cleanly.
     fn quit(&mut self) {
         self.press_stop();
-        assert_eq!(self.terminal.wait_exit(TIMEOUT).unwrap(), 0);
+        assert_eq!(self.terminal.wait_exit().unwrap(), 0);
     }
 
     /// Presses the stop key, and confirms the stop if the relay asks,
@@ -436,20 +467,20 @@ impl RelayHome {
     /// half drawn: a link established as the key is pressed opens the box.
     pub fn press_stop(&mut self) {
         self.terminal.send("s").unwrap();
-        let deadline = Instant::now() + TIMEOUT;
-        while self.terminal.modes().alternate_screen {
-            if self.screen().contains("┌ Stop the relay? ") {
+        let asked = give_up::poll_for(|| {
+            if !self.terminal.modes().alternate_screen {
+                return Some(false);
+            }
+            self.screen().contains("┌ Stop the relay? ").then_some(true)
+        });
+        match asked {
+            Some(true) => {
                 self.terminal.send("\x1b[C").unwrap();
                 self.wait_for("│   Cancel     [ Stop ]");
                 self.terminal.send("\r").unwrap();
-                return;
             }
-            assert!(
-                Instant::now() < deadline,
-                "the relay neither stopped nor asked:\n{}",
-                self.screen()
-            );
-            thread::sleep(Duration::from_millis(10));
+            Some(false) => {}
+            None => panic!("the relay neither stopped nor asked:\n{}", self.screen()),
         }
     }
 
@@ -459,7 +490,7 @@ impl RelayHome {
     }
 
     pub fn wait_for(&mut self, text: &str) {
-        if self.terminal.wait_for_text(text, TIMEOUT).is_err() {
+        if self.terminal.wait_for_text(text).is_err() {
             panic!("{text:?} never shown:\n{}", self.terminal.screen());
         }
     }
@@ -469,28 +500,40 @@ impl RelayHome {
     /// down to it, chooses it, moves to Forget and confirms.
     pub fn forget(&mut self, print: &str) {
         self.press("f");
-        self.wait_for("┌ Forget a hub monitor ");
+        // The box's key line is its last: the box is whole once it shows.
+        self.wait_for("│ ↑/↓ Choose  Enter Forget  Esc Cancel");
         let highlighted = |screen: &str| {
             let lines: Vec<_> = screen.lines().collect();
             lines
                 .windows(2)
                 .any(|pair| pair[0].contains("│ > ") && pair[1].contains(print))
         };
-        let deadline = Instant::now() + TIMEOUT;
+        // Each Down is pressed once the box shows where the one before it
+        // moved the highlight, so none is pressed past the hub monitor.
+        let chosen = |screen: &str| {
+            screen
+                .lines()
+                .find(|line| line.contains("│ > "))
+                .map(str::to_owned)
+        };
         while !highlighted(&self.screen()) {
-            assert!(Instant::now() < deadline, "{}", self.screen());
+            let before = chosen(&self.screen());
             self.press("\x1b[B");
-            thread::sleep(Duration::from_millis(300));
+            let moved = give_up::poll_for(|| {
+                let screen = self.screen();
+                (highlighted(&screen) || chosen(&screen) != before).then_some(())
+            });
+            if moved.is_none() {
+                panic!("the highlight never moved:\n{}", self.screen());
+            }
         }
         self.press("\r");
         self.wait_for("│ Are you sure you want to forget ");
         self.press("\x1b[C");
         self.wait_for("│   Cancel     [ Forget ]");
         self.press("\r");
-        let deadline = Instant::now() + TIMEOUT;
-        while self.screen().contains("Are you sure") {
-            assert!(Instant::now() < deadline, "{}", self.screen());
-            thread::sleep(Duration::from_millis(20));
+        if give_up::poll_for(|| (!self.screen().contains("Are you sure")).then_some(())).is_none() {
+            panic!("{}", self.screen());
         }
     }
 
@@ -523,6 +566,114 @@ impl RelayHome {
     }
 }
 
+/// The hook clocks of the links between a hub's monitors and their relay,
+/// in a test build: each stands still from before its process starts, so
+/// that no wait on a link's clock runs out however slow the machine is: a
+/// refusing relay's minute, a backoff, or 15 seconds of silence. A relay
+/// on a still clock sends no keepalives, so the two stand still together
+/// (#1600). Against a release archive there are none, and time is real
+/// (#1715, #1746).
+pub struct StillLinks {
+    /// The clock of the hub monitors' links.
+    monitor: Option<StillClock>,
+    /// Where the scenario last set the monitors' clock.
+    monitor_at: std::cell::Cell<u64>,
+    /// The relay's clock.
+    relay: Option<StillClock>,
+}
+
+/// Further on the links' clock than any wait of the default backoff, whose
+/// cap is 8 seconds.
+const PAST_BACKOFF: u64 = 30_000;
+
+/// Further on the links' clock than the first delay of a backoff that
+/// starts at 1 second or less, with its jitter of up to 20 percent, and
+/// short of the 15 seconds of silence that lose a link.
+const PAST_FIRST_DELAY: u64 = 5_000;
+
+impl StillLinks {
+    /// Both clocks, their files in `hub`'s home.
+    pub fn new(hub: &Package) -> Self {
+        let still =
+            |name: &str| (!archive()).then(|| StillClock::stopped(hub.isolation.home().join(name)));
+        Self {
+            monitor: still("monitor-link-clock"),
+            monitor_at: std::cell::Cell::new(0),
+            relay: still("relay-clock"),
+        }
+    }
+
+    /// The hub monitors' links' clock, which a scenario moves; none
+    /// against a release archive.
+    pub fn monitor_clock(&self) -> Option<&StillClock> {
+        self.monitor.as_ref()
+    }
+
+    /// Holds that a hub monitor of `hub`, whose record of its relay waits
+    /// for a new pairing or a reconnect, does not dial it however long it
+    /// waits. In a test build the monitors' links' clock moves past any
+    /// backoff, and the scenario waits until the relay's link thread has
+    /// looked at the record at that reading and still waited (its `record
+    /// wait` line): a dial on a timer would have come by then. A release
+    /// archive has no hook, so there this holds nothing: the real-time quiet
+    /// window belongs to the release-timing suite (#1820).
+    pub fn record_waits(&self, hub: &Package) {
+        let Some(clock) = &self.monitor else {
+            return;
+        };
+        let at = self.monitor_at.get() + PAST_BACKOFF;
+        clock.set(at);
+        self.monitor_at.set(at);
+        let line = format!("test hook: record wait kept at {at} ms on a clock standing still");
+        says(hub, "monitor", &line, 1);
+    }
+
+    /// Lets a hub monitor of `hub` dial again a relay whose link it lost
+    /// on a backoff that starts at 1 second or less. In a test build the
+    /// backoff waits on the monitors' links' clock, so once the log shows
+    /// the wait at the clock's reading (moved sooner, the wait would start
+    /// from the new one), the clock moves past its first delay but stays
+    /// short of the 15 seconds of silence after which the monitor drops
+    /// its other links. A release archive has no hook, and its backoff runs
+    /// out in real time.
+    pub fn redial(&self, hub: &Package) {
+        let Some(clock) = &self.monitor else {
+            return;
+        };
+        let at = self.monitor_at.get();
+        let line = format!("test hook: redial wait kept at {at} ms on a clock standing still");
+        says(hub, "monitor", &line, 1);
+        let at = at + PAST_FIRST_DELAY;
+        clock.set(at);
+        self.monitor_at.set(at);
+    }
+
+    /// What names the links' clock to a hub monitor: nothing against a
+    /// release archive, whose binaries read no hook.
+    pub fn monitor(&self) -> Vec<(&str, &str)> {
+        if archive() {
+            return Vec::new();
+        }
+        hook("CLIMON2_MONITOR_LINK_CLOCK", self.monitor.as_ref())
+    }
+
+    /// A relay, in a home of its own, whose clock stands still with the
+    /// monitors' (kept by [`RelayHome::start_again`]); against a release
+    /// archive, whose binaries read no hook, a relay on real time.
+    pub fn relay(&self) -> RelayHome {
+        if archive() {
+            return RelayHome::start_with(&[]);
+        }
+        RelayHome::start_with(&hook("CLIMON2_RELAY_CLOCK", self.relay.as_ref()))
+    }
+}
+
+/// The hook variable `name` naming `clock`'s file, if there is a clock.
+fn hook<'a>(name: &'a str, clock: Option<&'a StillClock>) -> Vec<(&'a str, &'a str)> {
+    let file = clock.map(|clock| clock.file().to_str().unwrap());
+    file.map(|file| (name, file)).into_iter().collect()
+}
+
 /// The command line process `pid` runs: its program, as it was started,
 /// and its arguments. A relay restarting for an upgrade keeps its pid
 /// while the launcher and the CLI run in it on the way to the new relay.
@@ -534,15 +685,54 @@ pub fn command_line(pid: i32) -> String {
     String::from_utf8(output.stdout).unwrap().trim().to_owned()
 }
 
+/// Whether process `pid` runs a command line that ends with `end`. Once
+/// the process has ended, as a relay does whose upgrade restart could not
+/// run the new version, the test fails at once, not at the give-up of the
+/// wait that asks (#1594).
+pub fn runs(pid: i32, end: &str) -> bool {
+    let line = command_line(pid);
+    assert!(
+        !line.is_empty() && !line.ends_with("<defunct>"),
+        "process {pid} ended before it ran {end:?}"
+    );
+    line.ends_with(end)
+}
+
 /// Waits until a relay shows the address it listens on, and gives it.
 fn listening(terminal: &mut Terminal) -> SocketAddr {
     terminal
-        .wait_for_screen(TIMEOUT, |screen| {
+        .wait_for_screen(|screen| {
             let rows: Vec<_> = screen.lines().map(str::trim_end).collect();
             rows.first() == Some(&" Listening") && rows.last() == Some(&KEYS)
         })
         .unwrap();
     listen_address(&terminal.row(1))
+}
+
+/// Waits until a relay started again shows the address it listens on, and
+/// gives it, or shows a hub monitor linked, and gives none. Its hub
+/// monitors redial it by themselves, and one may link before the test
+/// first looks: the Listening screen is gone by then, and the relay may
+/// even link before it first draws (#1821). A hub monitor reaches only the
+/// address it paired with, the one the relay was started again on, itself
+/// or through a test's proxy to it, so a link shows that the relay listens
+/// there.
+fn listening_or_linked(terminal: &mut Terminal) -> Option<SocketAddr> {
+    let seen = std::cell::RefCell::new(None);
+    terminal
+        .wait_for_screen(|screen| {
+            let rows: Vec<_> = screen.lines().map(str::trim_end).collect();
+            let listening = rows.first() == Some(&" Listening") && rows.last() == Some(&KEYS);
+            let linked = rows
+                .first()
+                .is_some_and(|row| row.starts_with(" Linked with "));
+            if listening {
+                *seen.borrow_mut() = Some(listen_address(rows[1]));
+            }
+            listening || linked
+        })
+        .unwrap();
+    seen.into_inner()
 }
 
 /// The listen address a relay's detail row starts with.
@@ -610,13 +800,9 @@ fn finished(mut command: Command, stdin: &str) -> Output {
         .unwrap()
         .write_all(stdin.as_bytes())
         .unwrap();
-    let deadline = Instant::now() + TIMEOUT * 2;
-    while child.try_wait().unwrap().is_none() {
-        if Instant::now() >= deadline {
-            child.kill().unwrap();
-            panic!("c2 monitor pair was still running after {:?}", TIMEOUT * 2);
-        }
-        thread::sleep(Duration::from_millis(10));
+    if give_up::poll_for(|| child.try_wait().unwrap()).is_none() {
+        child.kill().unwrap();
+        panic!("c2 monitor pair was still running when its wait was given up");
     }
     child.wait_with_output().unwrap()
 }
@@ -650,15 +836,12 @@ pub fn times(package: &Package, role: &str, text: &str) -> usize {
 
 /// Waits until `package`'s `role` logs say `text` `count` times.
 pub fn says(package: &Package, role: &str, text: &str, count: usize) {
-    let deadline = Instant::now() + TIMEOUT;
-    while times(package, role, text) < count {
-        assert!(
-            Instant::now() < deadline,
+    if give_up::poll_for(|| (times(package, role, text) >= count).then_some(())).is_none() {
+        panic!(
             "{text:?} logged {} times, not {count}:\n{}",
             times(package, role, text),
             logged(package, role)
         );
-        thread::sleep(Duration::from_millis(20));
     }
 }
 

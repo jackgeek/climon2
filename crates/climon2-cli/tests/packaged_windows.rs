@@ -4,11 +4,12 @@
 //! shows the session, `c2 attach` restores its screen, and `exit 7` in the
 //! session reaches the outer shell.
 //!
-//! #324: `WIN-03`, the three job shapes (qualification.md, "Host models").
+//! #324: `WIN-03`, the job-shape scenarios (qualification.md, "Host models").
 //! From a shell in a job that allows breakaway, `exec` starts a session that
-//! survives the host. From one in a job that refuses it, and through
-//! `Start-Process -Wait` from each PowerShell, `exec` exits 125 and leaves no
-//! session. Also the Windows forms of two Unix scenarios: nested `pwsh`
+//! survives the host. From one in a job that refuses it, and through `pwsh`'s
+//! `Start-Process -Wait`, `exec` exits 125 and leaves no session. Through
+//! Windows PowerShell 5.1's, which puts `c2` in its job late (#1711), no
+//! daemon is left in the job. Also the Windows forms of two Unix scenarios: nested `pwsh`
 //! sessions, whose inner daemon leaves the outer session's job, and the
 //! refusal of a session attaching to itself.
 //!
@@ -48,7 +49,6 @@ use std::{
     os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
     path::{Path, PathBuf},
     process::Command,
-    time::{Duration, Instant},
 };
 use windows_sys::Win32::System::{
     JobObjects::IsProcessInJob,
@@ -57,11 +57,6 @@ use windows_sys::Win32::System::{
 
 climon2_test_term::outside_relay!();
 
-/// Every step waits this long at most; a failed hand-off can spend the
-/// five-second start-up and leave budgets.
-const TIMEOUT: Duration = Duration::from_secs(300);
-/// How long the whole test may take outside every job.
-const OUTSIDE: Duration = Duration::from_secs(900);
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// The escape prefix, Ctrl+], then `d`.
 const DETACH: &[u8] = b"\x1dd";
@@ -298,7 +293,7 @@ fn quoted(text: &str) -> String {
 
 /// Waits until `text` shows; a failure names every log.
 fn wait(terminal: &mut Terminal, home: &Home, text: &str) {
-    if let Err(error) = terminal.wait_for_text(text, TIMEOUT) {
+    if let Err(error) = terminal.wait_for_text(text) {
         panic!(
             "{error}
 LOGS:
@@ -312,7 +307,7 @@ LOGS:
 fn clear(terminal: &mut Terminal) {
     enter(terminal, "Clear-Host");
     terminal
-        .wait_for_screen(TIMEOUT, |screen| !screen.contains("42-ok"))
+        .wait_for_screen(|screen| !screen.contains("42-ok"))
         .unwrap();
 }
 
@@ -323,7 +318,7 @@ fn enter(terminal: &mut Terminal, line: &str) {
 
 #[test]
 fn pwsh_from_pwsh_detaches_lists_reattaches_restored_and_exits_seven() {
-    if rerun_outside(OUTSIDE) {
+    if rerun_outside() {
         return;
     }
     let Some(pwsh) = controlled_pwsh() else {
@@ -383,7 +378,7 @@ fn pwsh_from_pwsh_detaches_lists_reattaches_restored_and_exits_seven() {
     wait(&mut terminal, &home, "42-ok");
     wait(&mut terminal, &home, "INNER> ");
     enter(&mut terminal, "exit 7");
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 7);
+    assert_eq!(terminal.wait_exit().unwrap(), 7);
     assert!(
         terminal.screen().contains("OUTER-STATUS=7"),
         "{}",
@@ -397,7 +392,7 @@ fn pwsh_from_pwsh_detaches_lists_reattaches_restored_and_exits_seven() {
 /// and the session survives the host ending every process in that job.
 #[test]
 fn from_a_job_that_allows_breakaway_exec_starts_a_session_that_survives_the_host() {
-    if rerun_outside(OUTSIDE) {
+    if rerun_outside() {
         return;
     }
     let Some(pwsh) = controlled_pwsh() else {
@@ -418,7 +413,7 @@ fn from_a_job_that_allows_breakaway_exec_starts_a_session_that_survives_the_host
 /// and leaves no session.
 #[test]
 fn from_a_job_that_refuses_breakaway_exec_exits_125() {
-    if rerun_outside(OUTSIDE) {
+    if rerun_outside() {
         return;
     }
     let Some(pwsh) = controlled_pwsh() else {
@@ -439,38 +434,84 @@ fn from_a_job_that_refuses_breakaway_exec_exits_125() {
     assert!(home.sessions().is_empty());
 }
 
-/// `WIN-03`: `c2` run through `Start-Process -Wait`, which puts it in a job
-/// that refuses breakaway, exits 125 and leaves no session, from `pwsh` and
-/// from Windows PowerShell 5.1.
+/// `WIN-03`: `c2` run through `pwsh`'s `Start-Process -Wait`, which puts it
+/// in a job that refuses breakaway before it runs, exits 125 and leaves no
+/// session.
 #[test]
-fn through_start_process_wait_from_each_powershell_exec_exits_125() {
-    if rerun_outside(OUTSIDE) {
+fn through_start_process_wait_from_pwsh_exec_exits_125() {
+    if rerun_outside() {
         return;
     }
     let Some(pwsh) = controlled_pwsh() else {
         return;
     };
-    for shell in [pwsh, windows_powershell()] {
-        let (package, home) = (Package::new(), Home::new());
-        let mut terminal = host(&package, &home, &shell, JobShape::None);
-        enter(
-            &mut terminal,
-            "$c2 = Start-Process -Wait -PassThru -NoNewWindow c2 \
-             -ArgumentList 'exec','--detached','--','cmd','/d'; \
-             \"EXEC-STATUS=$($c2.ExitCode)\"",
-        );
-        wait(&mut terminal, &home, "EXEC-STATUS=125");
-        assert!(
-            terminal
-                .screen()
-                .replace('\n', "")
-                .contains("cannot leave the job"),
-            "{}: {}",
-            shell.display(),
-            terminal.screen()
-        );
-        assert!(home.sessions().is_empty(), "{}", shell.display());
+    let (package, home) = (Package::new(), Home::new());
+    let mut terminal = host(&package, &home, &pwsh, JobShape::None);
+    enter(&mut terminal, START_PROCESS_WAIT_EXEC);
+    wait(&mut terminal, &home, "EXEC-STATUS=125");
+    assert_refused(&terminal, &home);
+}
+
+/// `WIN-03` from Windows PowerShell 5.1, whose `Start-Process -Wait` puts
+/// `c2` in its job only after `c2` has started running (#1711). `exec` exits
+/// 125 and leaves no session when `c2` is in that job by the time it starts
+/// the daemon; when it is not yet, the daemon starts outside every job and
+/// `exec` exits 0. Either way, no daemon is ever left in the job.
+#[test]
+fn through_start_process_wait_from_windows_powershell_no_daemon_stays_in_the_job() {
+    if rerun_outside() {
+        return;
     }
+    if controlled_pwsh().is_none() {
+        return;
+    }
+    let (package, home) = (Package::new(), Home::new());
+    let mut terminal = host(&package, &home, &windows_powershell(), JobShape::None);
+    enter(&mut terminal, START_PROCESS_WAIT_EXEC);
+    let ended = terminal.wait_for_screen(|screen| exec_status(screen).is_some());
+    if let Err(error) = ended {
+        panic!("{error}\nLOGS:\n{}", home.logs());
+    }
+    let screen = terminal.screen();
+    let status = exec_status(&screen).unwrap();
+    if status == "125" {
+        assert_refused(&terminal, &home);
+        return;
+    }
+    assert_eq!(status, "0", "{screen}");
+    let [session] = home.sessions().try_into().unwrap();
+    assert_eq!(process::is_same_daemon(&session).ok(), Some(true));
+    assert!(!in_any_job(session.daemon_pid));
+}
+
+/// Typed in a hosted shell: `c2 exec --detached` through
+/// `Start-Process -Wait`, then the status it exited with.
+const START_PROCESS_WAIT_EXEC: &str = "$c2 = Start-Process -Wait -PassThru -NoNewWindow c2 \
+     -ArgumentList 'exec','--detached','--','cmd','/d'; \
+     \"EXEC-STATUS=$($c2.ExitCode)\"";
+
+/// The status `START_PROCESS_WAIT_EXEC` printed, once the next prompt shows
+/// after it, so the line is whole. The typed command's own
+/// `EXEC-STATUS=$(...)` holds no digits, so it never counts.
+fn exec_status(screen: &str) -> Option<&str> {
+    let (_, after) = screen.rsplit_once("EXEC-STATUS=")?;
+    let (status, rest) = after.split_once('\n')?;
+    let status = status.trim_end();
+    let whole = !status.is_empty() && status.bytes().all(|byte| byte.is_ascii_digit());
+    (whole && rest.contains("OUTER> ")).then_some(status)
+}
+
+/// `exec` said its daemon cannot leave the job and left no session.
+fn assert_refused(terminal: &Terminal, home: &Home) {
+    assert!(
+        terminal
+            .screen()
+            .replace('\n', "")
+            .contains("cannot leave the job"),
+        "{}",
+        terminal.screen()
+    );
+    assert!(home.sessions().is_empty());
 }
 
 /// The Windows form of the nested bash scenario: `c2 exec pwsh` inside a
@@ -479,7 +520,7 @@ fn through_start_process_wait_from_each_powershell_exec_exits_125() {
 /// that started it.
 #[test]
 fn nested_pwsh_sessions_are_both_listed_leave_the_outer_job_and_route_exit_status() {
-    if rerun_outside(OUTSIDE) {
+    if rerun_outside() {
         return;
     }
     let Some(pwsh) = controlled_pwsh() else {
@@ -529,7 +570,7 @@ fn nested_pwsh_sessions_are_both_listed_leave_the_outer_job_and_route_exit_statu
     wait(&mut terminal, &home, "NESTED-STATUS=7");
     assert_eq!(home.sessions().len(), 1);
     enter(&mut terminal, "exit 9");
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 9);
+    assert_eq!(terminal.wait_exit().unwrap(), 9);
     drop(terminal);
     assert!(home.sessions().is_empty());
 }
@@ -540,7 +581,7 @@ fn nested_pwsh_sessions_are_both_listed_leave_the_outer_job_and_route_exit_statu
 /// one of an editor started in the session, attaches to it (#681).
 #[test]
 fn a_session_attaching_to_itself_is_refused_with_125_and_carries_on() {
-    if rerun_outside(OUTSIDE) {
+    if rerun_outside() {
         return;
     }
     let Some(pwsh) = controlled_pwsh() else {
@@ -593,8 +634,8 @@ fn a_session_attaching_to_itself_is_refused_with_125_and_carries_on() {
     let mut elsewhere = Terminal::spawn(command, 30, 120).unwrap();
     wait(&mut elsewhere, &home, "still-2");
     enter(&mut elsewhere, "exit 0");
-    assert_eq!(elsewhere.wait_exit(TIMEOUT).unwrap(), 0);
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(elsewhere.wait_exit().unwrap(), 0);
+    assert_eq!(terminal.wait_exit().unwrap(), 0);
     drop(terminal);
     assert!(home.sessions().is_empty());
 }
@@ -660,25 +701,44 @@ impl Home {
             .unwrap()
     }
 
+    /// Waits until `c2 list --json` shows the session `id` detached, with
+    /// no client: its daemon has taken its client's leaving and applied its
+    /// leave policy, which for a kept session leaves it running.
+    fn listed_detached(&self, package: &Package, id: &str) {
+        let detached =
+            serde_json::json!({"lifecycle": "detached", "attachments": 0, "controlled": false});
+        let state = || {
+            let output = self.run(package, &[OsStr::new("list"), OsStr::new("--json")]);
+            assert!(output.status.success(), "{output:?}");
+            let sessions: Vec<serde_json::Value> = serde_json::from_slice(&output.stdout).unwrap();
+            let listed = sessions.iter().find(|session| session["session_id"] == id);
+            listed.map(|session| session["state"].clone())
+        };
+        // A session that ended is not listed: that is no wait to go on with.
+        let shown = climon2_test_term::give_up::poll_for(|| match state() {
+            Some(state) if state != detached => None,
+            state => Some(state),
+        });
+        assert_eq!(shown, Some(Some(detached)));
+    }
+
     /// The one session, once its metadata is written.
     fn session(&self) -> SessionMetadata {
-        let deadline = Instant::now() + TIMEOUT;
-        loop {
+        climon2_test_term::give_up::until(|gave_up| {
             if let Ok([session]) = <[_; 1]>::try_from(self.sessions()) {
-                return session;
+                return Some(session);
             }
-            assert!(Instant::now() < deadline, "{}", self.logs());
-            std::thread::sleep(Duration::from_millis(50));
-        }
+            assert!(!gave_up, "{}", self.logs());
+            None
+        })
     }
 
     /// Waits until no session is left and `session`'s daemon has ended.
     fn wait_until_ended(&self, session: &SessionMetadata) {
-        let deadline = Instant::now() + TIMEOUT;
-        while !self.sessions().is_empty() || process::is_same_daemon(session).unwrap() {
-            assert!(Instant::now() < deadline, "{}", self.logs());
-            std::thread::sleep(Duration::from_millis(50));
-        }
+        let reached = climon2_test_term::give_up::poll_for(|| {
+            (self.sessions().is_empty() && !process::is_same_daemon(session).unwrap()).then_some(())
+        });
+        assert!(reached.is_some(), "{}", self.logs());
     }
 }
 
@@ -708,15 +768,13 @@ fn attach_arguments(id: &str) -> Vec<OsString> {
 /// `0xC000013A`, `STATUS_CONTROL_C_EXIT`: how each shell ends when its
 /// console closes.
 const CONTROL_C_EXIT: u32 = 0xC000_013A;
-/// Longer than the hang-up grace, with room for a session that ends late.
-const PAST_GRACE: Duration = Duration::from_secs(8);
 
 /// WIN-02 and #323: `c2 kill` hangs a session up, and every client attached
 /// to it exits with the command's status: the shell's status when its
 /// console closes, through the client, the CLI and the launcher unchanged.
 #[test]
 fn kill_ends_every_attached_client_with_the_shells_close_status() {
-    if rerun_outside(OUTSIDE) {
+    if rerun_outside() {
         return;
     }
     for shell in Profile::ALL {
@@ -732,7 +790,7 @@ fn kill_ends_every_attached_client_with_the_shells_close_status() {
         assert_eq!(killed.status.code(), Some(0), "{shell:?} {killed:?}");
         for client in [&mut first, &mut second] {
             assert_eq!(
-                client.wait_exit(TIMEOUT).unwrap(),
+                client.wait_exit().unwrap(),
                 CONTROL_C_EXIT,
                 "{shell:?}: {}",
                 client.screen()
@@ -747,7 +805,7 @@ fn kill_ends_every_attached_client_with_the_shells_close_status() {
 /// hung up and ends.
 #[test]
 fn closing_the_host_ends_the_client_with_129_and_the_ordinary_session_with_it() {
-    if rerun_outside(OUTSIDE) {
+    if rerun_outside() {
         return;
     }
     let (shell, path) = Profile::session();
@@ -756,7 +814,7 @@ fn closing_the_host_ends_the_client_with_129_and_the_ordinary_session_with_it() 
     let session = home.session();
 
     host.close();
-    assert_eq!(host.wait_exit(TIMEOUT).unwrap(), 129, "{}", host.screen());
+    assert_eq!(host.wait_exit().unwrap(), 129, "{}", host.screen());
     home.wait_until_ended(&session);
 }
 
@@ -765,7 +823,7 @@ fn closing_the_host_ends_the_client_with_129_and_the_ordinary_session_with_it() 
 /// to be attached again.
 #[test]
 fn closing_the_host_of_a_kept_sessions_client_leaves_the_session_running() {
-    if rerun_outside(OUTSIDE) {
+    if rerun_outside() {
         return;
     }
     let (shell, path) = Profile::session();
@@ -779,13 +837,14 @@ fn closing_the_host_of_a_kept_sessions_client_leaves_the_session_running() {
 
     let mut host = hosted(&package, &home, &attach_arguments(&id), "INNER> ");
     host.close();
-    assert_eq!(host.wait_exit(TIMEOUT).unwrap(), 129, "{}", host.screen());
-    std::thread::sleep(PAST_GRACE);
+    assert_eq!(host.wait_exit().unwrap(), 129, "{}", host.screen());
+    // Its daemon has applied the leave policy, which kept it.
+    home.listed_detached(&package, &id);
     assert!(process::is_same_daemon(&home.session()).unwrap());
 
     let mut again = hosted(&package, &home, &attach_arguments(&id), "INNER> ");
     enter(&mut again, "exit 7");
-    assert_eq!(again.wait_exit(TIMEOUT).unwrap(), 7, "{}", again.screen());
+    assert_eq!(again.wait_exit().unwrap(), 7, "{}", again.screen());
     home.wait_until_ended(&session);
 }
 
@@ -793,7 +852,7 @@ fn closing_the_host_of_a_kept_sessions_client_leaves_the_session_running() {
 /// the host closing, and attaching again restores its screen.
 #[test]
 fn a_detached_session_survives_its_host_closing_and_reattaches() {
-    if rerun_outside(OUTSIDE) {
+    if rerun_outside() {
         return;
     }
     let (shell, path) = Profile::session();
@@ -822,14 +881,15 @@ fn a_detached_session_survives_its_host_closing_and_reattaches() {
     wait(&mut host, &home, "OUTER> ");
 
     host.close();
-    host.wait_exit(TIMEOUT).unwrap();
+    host.wait_exit().unwrap();
     drop(host);
-    std::thread::sleep(PAST_GRACE);
+    // Its daemon holds the explicit detach, which keeps it.
+    home.listed_detached(&package, &id);
     assert!(process::is_same_daemon(&home.session()).unwrap());
 
     let mut again = hosted(&package, &home, &attach_arguments(&id), "42-ok");
     enter(&mut again, "exit 7");
-    assert_eq!(again.wait_exit(TIMEOUT).unwrap(), 7, "{}", again.screen());
+    assert_eq!(again.wait_exit().unwrap(), 7, "{}", again.screen());
     home.wait_until_ended(&session);
 }
 /// #322, `WIN-10`: a command's full 32-bit status, including 259, which
@@ -837,7 +897,7 @@ fn a_detached_session_survives_its_host_closing_and_reattaches() {
 /// through the client, the CLI and the launcher.
 #[test]
 fn full_width_statuses_pass_through_the_client_the_cli_and_the_launcher() {
-    if rerun_outside(OUTSIDE) {
+    if rerun_outside() {
         return;
     }
     let (package, home) = (Package::new(), Home::new());
@@ -851,7 +911,7 @@ fn full_width_statuses_pass_through_the_client_the_cli_and_the_launcher() {
         command.env("LOCALAPPDATA", home.local());
         let mut terminal = Terminal::spawn(command, 24, 80).unwrap();
         let ended = terminal
-            .wait_exit(TIMEOUT)
+            .wait_exit()
             .unwrap_or_else(|error| panic!("{error}\nLOGS:\n{}", home.logs()));
         assert_eq!(ended, status, "{status:#x}: {}", terminal.screen());
     }
@@ -865,7 +925,7 @@ fn full_width_statuses_pass_through_the_client_the_cli_and_the_launcher() {
 /// session's shell, survives.
 #[test]
 fn ctrl_break_reaches_the_program_in_the_session_and_the_shell_survives() {
-    if rerun_outside(OUTSIDE) {
+    if rerun_outside() {
         return;
     }
     let (package, home) = (Package::new(), Home::new());
@@ -882,7 +942,7 @@ fn ctrl_break_reaches_the_program_in_the_session_and_the_shell_survives() {
     terminal.press(Key::Break, Modifiers::CTRL).unwrap();
     wait(&mut terminal, &home, "Control-Break");
     terminal
-        .wait_for_screen(TIMEOUT, |screen| {
+        .wait_for_screen(|screen| {
             screen
                 .split("Control-Break")
                 .nth(1)
@@ -900,18 +960,29 @@ fn ctrl_break_reaches_the_program_in_the_session_and_the_shell_survives() {
 
     enter(&mut terminal, "cls");
     terminal
-        .wait_for_screen(TIMEOUT, |screen| !screen.contains("Control-C"))
+        .wait_for_screen(|screen| !screen.contains("Control-C"))
         .unwrap();
-    enter(&mut terminal, "timeout /t 60");
+    // `timeout`'s longest wait, over a day: a short one could end before
+    // Ctrl+Break reaches it on a loaded machine (#1760). Under `/t -1`, the
+    // wait with no limit, it was still waiting after Ctrl+Break.
+    enter(
+        &mut terminal,
+        &format!("{} /t 99999", climon2_test_term::WINDOWS_TIMEOUT),
+    );
     wait(&mut terminal, &home, "press a key");
     terminal.press(Key::Break, Modifiers::CTRL).unwrap();
+    // The prompt is back once Ctrl+Break has ended it: a key typed sooner
+    // would end it first.
+    terminal
+        .wait_for_screen(|screen| {
+            screen
+                .split("press a key")
+                .nth(1)
+                .is_some_and(|after| after.contains("INNER>"))
+        })
+        .unwrap_or_else(|error| panic!("{error}\nLOGS:\n{}", home.logs()));
     enter(&mut terminal, "echo BREAK-STATUS=%ERRORLEVEL%");
     wait(&mut terminal, &home, "BREAK-STATUS=-1073741510");
     enter(&mut terminal, "exit 0");
-    assert_eq!(
-        terminal.wait_exit(TIMEOUT).unwrap(),
-        0,
-        "{}",
-        terminal.screen()
-    );
+    assert_eq!(terminal.wait_exit().unwrap(), 0, "{}", terminal.screen());
 }

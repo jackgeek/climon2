@@ -41,7 +41,10 @@ The daemon sends Annotations changed at two points:
   atomically, and any interactive
   [grant](../../../../GLOSSARY.md#attachment-and-control) follows them. A
   connection that did not select the family gets neither this record nor
-  later ones, and its annotations are unavailable.
+  later ones, and its annotations are unavailable. Where the connection also
+  selected `clipboard-v1` and the daemon already holds a copy, the
+  [Clipboard](event-clipboard.md) notice of that copy follows this record
+  ([#1273](https://github.com/jackgeek/climon2/issues/1273)).
 - **Each change.** After each [Set annotations](request-set-annotations.md)
   that changed a stored value, to every connection that selected the family,
   the sender included. On the sender's connection it precedes that request's

@@ -7,16 +7,14 @@ use climon2_test_term::{
     ConPty, HostModel, HostSettings, JobShape, Key, Modifiers, Options, PWSH_PROMPT, Terminal,
     controlled_pwsh, pwsh,
 };
-use std::{fs, time::Duration};
-
-const TIMEOUT: Duration = Duration::from_secs(30);
+use std::fs;
 
 /// `pwsh` at its prompt under `settings`, or `None` where it is missing locally.
 fn shell(settings: HostSettings) -> Option<Terminal> {
     let path = controlled_pwsh()?;
     let mut terminal =
         Terminal::spawn_hosted(pwsh(&path), 30, 120, Options::default(), settings).unwrap();
-    terminal.wait_for_text(PWSH_PROMPT, TIMEOUT).unwrap();
+    terminal.wait_for_text(PWSH_PROMPT).unwrap();
     Some(terminal)
 }
 
@@ -45,7 +43,7 @@ fn pwsh_starts_at_the_fixed_prompt_on_the_pinned_conpty_and_runs_typed_commands(
         ),
     );
     terminal
-        .wait_for_screen(TIMEOUT, |screen| {
+        .wait_for_screen(|screen| {
             screen
                 .lines()
                 .any(|line| line.starts_with("HOSTED=") && line.trim_end() != "HOSTED=0")
@@ -65,9 +63,9 @@ fn shift_enter_reaches_the_program_as_a_key_record_with_shift() {
         &mut terminal,
         "'rea' + 'ding'; $k = [Console]::ReadKey($true); 'KEY=' + $k.Key + '+' + $k.Modifiers",
     );
-    terminal.wait_for_text("reading", TIMEOUT).unwrap();
+    terminal.wait_for_text("reading").unwrap();
     terminal.press(Key::Enter, Modifiers::SHIFT).unwrap();
-    terminal.wait_for_text("KEY=Enter+Shift", TIMEOUT).unwrap();
+    terminal.wait_for_text("KEY=Enter+Shift").unwrap();
 }
 
 #[test]
@@ -79,14 +77,14 @@ fn ctrl_c_interrupts_the_running_command_and_the_shell_carries_on() {
         &mut terminal,
         "'sle' + 'eping'; Start-Sleep -Seconds 60; 'sl' + 'ept'",
     );
-    terminal.wait_for_text("sleeping", TIMEOUT).unwrap();
+    terminal.wait_for_text("sleeping").unwrap();
     terminal.press(Key::Char('c'), Modifiers::CTRL).unwrap();
     // Keys typed before the next prompt may be discarded with the command.
     terminal
-        .wait_for_screen(TIMEOUT, |screen| screen.matches(PWSH_PROMPT).count() == 2)
+        .wait_for_screen(|screen| screen.matches(PWSH_PROMPT).count() == 2)
         .unwrap();
     run(&mut terminal, "'after-' + 'ctrl-c'");
-    terminal.wait_for_text("after-ctrl-c", TIMEOUT).unwrap();
+    terminal.wait_for_text("after-ctrl-c").unwrap();
     assert!(
         !terminal.screen().contains("slept"),
         "{}",
@@ -101,7 +99,7 @@ fn a_resize_reaches_the_program() {
     };
     terminal.resize(20, 100).unwrap();
     run(&mut terminal, "'W=' + $Host.UI.RawUI.WindowSize.Width");
-    terminal.wait_for_text("W=100", TIMEOUT).unwrap();
+    terminal.wait_for_text("W=100").unwrap();
 }
 
 #[test]
@@ -115,7 +113,7 @@ fn closing_the_pseudoconsole_ends_pwsh_with_the_close_status() {
     terminal.close();
     terminal.close();
     // STATUS_CONTROL_C_EXIT: pwsh's measured status for CTRL_CLOSE_EVENT.
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 0xC000_013A);
+    assert_eq!(terminal.wait_exit().unwrap(), 0xC000_013A);
 }
 
 /// The VS Code model sends plain VT keys, so Shift+Enter arrives as Enter
@@ -134,9 +132,9 @@ fn the_vs_code_model_types_plain_vt_and_closes_by_ending_the_shell() {
         &mut terminal,
         "'rea' + 'ding'; $k = [Console]::ReadKey($true); 'KEY=' + $k.Key + '+' + $k.Modifiers",
     );
-    terminal.wait_for_text("reading", TIMEOUT).unwrap();
+    terminal.wait_for_text("reading").unwrap();
     terminal.press(Key::Enter, Modifiers::SHIFT).unwrap();
-    terminal.wait_for_text("KEY=Enter+", TIMEOUT).unwrap();
+    terminal.wait_for_text("KEY=Enter+").unwrap();
     assert!(
         !terminal.screen().contains("KEY=Enter+Shift"),
         "{}",
@@ -144,7 +142,7 @@ fn the_vs_code_model_types_plain_vt_and_closes_by_ending_the_shell() {
     );
     terminal.close();
     terminal.close();
-    let status = terminal.wait_exit(TIMEOUT).unwrap();
+    let status = terminal.wait_exit().unwrap();
     // The shell may end on the close event before it is ended.
     assert!([1, 0xC000_013A].contains(&status), "{status:#x}");
 }
@@ -155,7 +153,7 @@ fn an_exit_status_passes_through_in_full() {
         return;
     };
     run(&mut terminal, "exit 7");
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 7);
+    assert_eq!(terminal.wait_exit().unwrap(), 7);
 }
 
 /// A PowerShell script that prints whether its process is in a job and the
@@ -223,7 +221,7 @@ fn probe_job(job: JobShape) -> Option<(bool, u32)> {
         ),
     );
     terminal
-        .wait_for_screen(TIMEOUT, |screen| screen.contains(" BREAKAWAY="))
+        .wait_for_screen(|screen| screen.contains(" BREAKAWAY="))
         .unwrap();
     let screen = terminal.screen();
     let report = screen

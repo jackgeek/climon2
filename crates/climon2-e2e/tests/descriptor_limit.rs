@@ -9,7 +9,7 @@ mod support;
 
 use climon2_test_term::{Terminal, give_up};
 use std::{fs, path::Path, process::Command};
-use support::{Package, TIMEOUT, assert_released, outer, remote::logged, wait_file};
+use support::{Package, assert_released, outer, remote::logged, wait_file};
 
 /// What the large sessions drawer says of a session it has connected.
 const ROW: &str = "Idle";
@@ -102,7 +102,7 @@ fn issue1256_the_monitor_alone_gets_the_limit_it_raised() {
         "descriptor limit needed=1240 from=256 to=1240"
     );
     terminal.send("\x1dg").unwrap();
-    terminal.wait_for_text(ROW, TIMEOUT).unwrap();
+    terminal.wait_for_text(ROW).unwrap();
     assert_eq!(read(&package, "session"), "256");
     let monitor = monitor(&package);
     assert_eq!(children(monitor), [""; 0]);
@@ -126,7 +126,7 @@ fn issue1256_the_monitor_goes_on_within_a_low_hard_limit() {
         "descriptor limit needed=1240 from=256 to=600"
     );
     terminal.send("\x1dg").unwrap();
-    terminal.wait_for_text(ROW, TIMEOUT).unwrap();
+    terminal.wait_for_text(ROW).unwrap();
     assert_eq!(read(&package, "session"), "256");
     leave(&package, terminal);
 }

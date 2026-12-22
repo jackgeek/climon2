@@ -109,7 +109,7 @@ Records on a session stream:
 | [Stream ended](stream-ended.md) | `0x24` | Relay -> hub monitor | Report the client's end. Always the stream's last record. |
 | [Credit](credit.md) | `0x25` | Hub monitor -> relay | Grant more event bytes. |
 | [Request refused](request-refused.md) | `0x26` | Relay -> hub monitor | Report a request the client library did not accept. |
-| [Request](request.md) | `0x41` to `0x4c` | Hub monitor -> relay | One client interface request. |
+| [Request](request.md) | `0x41` to `0x4d` | Hub monitor -> relay | One client interface request. |
 | [Event](event.md) | `0x81` to `0x90` | Relay -> hub monitor | One client interface event. |
 
 ## Connection lifecycle
@@ -444,10 +444,19 @@ These are part of link revision 1 and are the same in every release.
 
 ## Capabilities
 
-Each Hello lists the sender's link capability tokens. A capability is in use
-when both ends list it. Unknown tokens are ignored. Capabilities are the only
-way to add a record without a new link revision. Link revision 1 publishes
-none.
+Each Hello lists the sender's link capability tokens. Each end keeps the
+tokens the other end lists. A capability is in use when both ends list it, so
+both ends of a link hold the same set of capabilities in use. A token an end
+does not list itself means nothing to it and is ignored. Capabilities are the
+only way to add a record without a new link revision. Link revision 1 defines
+none yet, so no release lists one.
+
+Before any release, link revision 1 was changed in place so that each end
+learns the other's tokens
+([#1311](https://github.com/jackgeek/climon2/issues/1311)). Before, a Hello
+listed none and tokens received were dropped. The bytes on the wire did not
+change. The first capability planned is the one that carries Yield and
+Retake ([ADR 0019](../../../adr/0019-control-follows-showing.md)).
 
 Link capabilities are separate from the client library's capabilities, which
 [Stream opened](stream-opened.md) passes through for each session. A
@@ -456,7 +465,12 @@ no link capability: the planned
 [`annotations-v1`](../monitor-client/event-annotations.md) family joined link
 revision 1 in place, before any release, as the Set annotations
 [request](request.md) `0x4c` and the Annotations [event](event.md) `0x90`
-([#616](https://github.com/jackgeek/climon2/issues/616)).
+([#616](https://github.com/jackgeek/climon2/issues/616)). The `clipboard-v1`
+family did the same when
+[ADR 0023](../../../adr/0023-clipboard-copy-is-held-by-the-session-daemon-and-pulled.md)
+rewrote it: the Pull clipboard request `0x4d`, its Clipboard result and the
+Clipboard event `0x8f`
+([#1273](https://github.com/jackgeek/climon2/issues/1273)).
 
 ## Owning decisions
 
@@ -475,3 +489,4 @@ revision 1 in place, before any release, as the Set annotations
 | Keepalive and redial | [#477](https://github.com/jackgeek/climon2/issues/477) |
 | Bytes, records and layouts | [#480](https://github.com/jackgeek/climon2/issues/480) |
 | Annotations across a link | [#616](https://github.com/jackgeek/climon2/issues/616) |
+| A clipboard copy is held by the session daemon and pulled across a link | [ADR 0023](../../../adr/0023-clipboard-copy-is-held-by-the-session-daemon-and-pulled.md) |

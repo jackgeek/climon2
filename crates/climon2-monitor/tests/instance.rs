@@ -12,8 +12,7 @@ use common::*;
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
-    thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 /// A monitor in a home of its own, on a clock the test moves.
@@ -75,14 +74,16 @@ fn home_03_a_monitor_states_one_instance_on_every_dial_to_every_relay() {
 
     served.drop_link();
     let key = first.identity.public();
-    let deadline = Instant::now() + GENEROUS;
     let redialling =
         |monitor: &Monitor| matches!(monitor.link_state(&key), Some(LinkState::Redialling { .. }));
-    while !redialling(&started.monitor) {
-        assert!(Instant::now() < deadline, "the link is not lost");
+    let reached = give_up::poll_for(|| {
+        if redialling(&started.monitor) {
+            return Some(());
+        }
         started.monitor.step(&climon2_monitor::System, &Fake);
-        thread::yield_now();
-    }
+        None
+    });
+    assert!(reached.is_some(), "the link is not lost");
     let again = first.serve(started.own[0]);
     started.clock.advance(Duration::from_secs(3_600));
     assert_eq!(again.instance(), stated, "every dial");

@@ -265,7 +265,7 @@ architecture guard's allowlist. None has been audited.
 |---|---|---|
 | `pakery-cpace`, `pakery-crypto` | 0.6.2 | CPace on ristretto255 with SHA-512, following `draft-irtf-cfrg-cpace-21` |
 | `rand_core` | 0.10.1 | The traits `pakery` draws the caller's randomness through; it holds no generator |
-| `hkdf`, `hmac`, `sha2` | 0.13.0, 0.13.0, 0.11.2 | The pairing key schedule and the confirmation |
+| `hkdf`, `hmac`, `sha2` | 0.13.0, 0.13.0, 0.11.3 | The pairing key schedule and the confirmation |
 | `chacha20poly1305` | 0.11.0 | The box that carries each end's key and name |
 
 The known-answer tests catch an upgrade that changes a byte:
@@ -609,7 +609,10 @@ operating system adds files. A changed byte in a recorded file is a failure
 to explain, not a reason to record again. When Stream opened gained its
 Largest input (#1281), the field's four bytes, 65,536 as the default limits
 give, were added to that one record of each file, and nothing was recorded
-again.
+again. When a clipboard copy stopped crossing by value (ADR 0023, #1273),
+the one Clipboard event of the Windows `clipboard` file, and its record, were
+rewritten by hand as the notice of copy 1, five bytes long. The Linux and
+macOS files hold no Clipboard event, and nothing was recorded again.
 
 ## Arbitrary bytes
 

@@ -396,15 +396,18 @@ fn installed_library_batches_records_within_drain_payload_bytes() {
     package.assert_clean();
 }
 
-/// COM-02 Fault (frames split anywhere or coalesced are reassembled
-/// exactly) and LIB-04 Fault (the event queue is bounded, and the daemon's
-/// records wait for room instead of being dropped or overrunning it): a
-/// fake daemon sends its Open response and Initial metadata a byte at a
-/// time, then eight Title changed records in one write, to an instance
-/// whose event queue holds three ordinary records beside a one-record
-/// progress reserve, which a Title may not use (#99). The queue fills to three and
-/// stays there until drained; then every title arrives, in order, with no
-/// gap, and the queue never held more.
+/// COM-02 Fault (frames coalesced are reassembled exactly) and LIB-04
+/// Fault (the event queue is bounded, and the daemon's records wait for
+/// room instead of being dropped or overrunning it): a fake daemon sends
+/// its Open response and Initial metadata, then eight Title changed
+/// records in one write, to an instance whose event queue holds three
+/// ordinary records beside a one-record progress reserve, which a Title
+/// may not use (#99). The queue fills to three and stays there until
+/// drained; then every title arrives, in order, with no gap, and the queue
+/// never held more. Frames split anywhere, down to a byte at a read, are
+/// the library's unit test's (`library::link`'s
+/// `frames_split_anywhere_or_coalesced_are_reassembled_exactly`): a socket
+/// splits reads only as the machine's timing has it (#1798).
 #[test]
 fn installed_library_holds_daemon_records_while_the_event_queue_is_full() {
     let package = Package::new();
@@ -414,8 +417,8 @@ fn installed_library_holds_daemon_records_while_the_event_queue_is_full() {
         .collect();
     let peer = json!({
         "open": [
-            { "bytewise": opened(&SELECTED) },
-            { "bytewise": initial(json!("t")) },
+            opened(&SELECTED),
+            initial(json!("t")),
             { "together": titles },
         ],
         "leave": [leave_answer("ok", false, Value::Null)],

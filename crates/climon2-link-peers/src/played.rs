@@ -103,7 +103,9 @@ pub enum Played {
     /// As `Titled`, but never answers Close stream with Stream ended.
     Withholding(&'static [u8]),
     /// As `Titled`, and delivers every [`copies`] record after its Open,
-    /// and an empty and an unknown copy with each Viewing request.
+    /// bytes and an unknown record that answer nothing with each Viewing
+    /// request, and answers Pull clipboard with [`pulled`]. Its Open's
+    /// records and each pull's end with a [`mark`].
     Copying(&'static [u8]),
     /// As `Titled`, and sends the Annotations record of [`annotated`]'s
     /// case after Initial metadata, or before it, selecting
@@ -229,21 +231,31 @@ pub fn played_request(how: Played, request: &client::Request) -> Vec<Data> {
     let (title, hijacking) = match how {
         Played::Titled(title) => (title, false),
         Played::Hijacking(title) => (title, true),
-        Played::Withholding(title) | Played::Copying(title) => (title, false),
+        Played::Withholding(title) => (title, false),
+        Played::Copying(title) => return copying(title, request),
         Played::Annotated(title, case) => return annotating(title, case, request),
         Played::Refused => return Vec::new(),
     };
     let mut delivered = answered(title, request);
-    if matches!(how, Played::Copying(_)) {
-        match request.arguments {
-            Arguments::Open(_) => delivered.extend(copies()),
-            Arguments::Viewing(_) => delivered.extend([copy(native::COPIED, b""), copy(3, SECRET)]),
-            _ => {}
-        }
-    }
     if hijacking && matches!(request.arguments, Arguments::Open(_)) {
         delivered.extend(hijack());
     }
+    delivered
+}
+
+/// What a copying client of a session titled `title` answers to
+/// `request`: [`copies`] after its Open, bytes and an unknown record that
+/// answer nothing with each Viewing request, and [`pulled`] for a Pull
+/// clipboard.
+fn copying(title: &[u8], request: &client::Request) -> Vec<Data> {
+    let unasked = match request.arguments {
+        Arguments::Open(_) => copies(),
+        Arguments::Viewing(_) => vec![chunk(SECRET), copy(9, 9, 9, SECRET)],
+        Arguments::PullClipboard => return pulled(request),
+        _ => Vec::new(),
+    };
+    let mut delivered = answered(title, request);
+    delivered.extend(unasked);
     delivered
 }
 
@@ -274,35 +286,98 @@ fn annotating(title: &[u8], case: usize, request: &client::Request) -> Vec<Data>
     delivered
 }
 
-/// The text every hostile copy starts with: it must never be drawn.
+/// The text every hostile copy record carries: it must never be drawn.
 pub const SECRET: &[u8] = b"COPY-SECRET-";
-/// The copy a hostile relay ends with, and the one prefix+c then sends.
+/// The copy a hostile relay's last notice names, and the one the copy
+/// command then pulls.
 pub const LAST: &[u8] = b"COPY-SECRET-last";
+/// The size the notice of a copy far larger than any monitor's limit
+/// names, in bytes.
+pub const HUGE: u64 = 1 << 40;
+/// The copy number of [`LAST`].
+const LAST_NUMBER: u64 = 3;
+/// The size the [`mark`] that ends [`copies`] names, in bytes.
+pub const OPENED: u64 = 3 << 20;
+/// The size the [`mark`] that ends [`pulled`] names, in bytes.
+pub const PULLED: u64 = 4 << 20;
 
-/// A clipboard record of `kind` carrying `bytes`.
-pub fn copy(kind: u32, bytes: &[u8]) -> Data {
+/// A clipboard record of `kind` naming copy `number` of `size` bytes and
+/// carrying `bytes`.
+pub fn copy(kind: u32, number: u64, size: u64, bytes: &[u8]) -> Data {
     Data::Clipboard(client::Clipboard {
         kind,
+        number,
+        size,
         bytes: bytes.to_vec(),
     })
 }
 
-/// Copies at every size from one byte to well past the bound, the limits
-/// themselves among them, then a too-large report that smuggles text, an
-/// empty copy, one of an unknown kind and [`LAST`].
+/// A chunk of a pulled copy carrying `bytes`.
+pub fn chunk(bytes: &[u8]) -> Data {
+    copy(native::COPY_CHUNK, 0, 0, bytes)
+}
+
+/// The last record of what a copying client sends at one time: the notice
+/// of a write of over `size` bytes, too large to hold, which carries no
+/// text and changes no copy. The hub monitor reads a stream's records in
+/// order and logs this notice with its size, so once its log holds it, it
+/// has read every record sent before it. A test waits for that before its
+/// next step: bytes that answer nothing and are still on their way end
+/// the run of a copy command they arrive in (#1573).
+pub fn mark(size: u64) -> Data {
+    copy(native::COPY_TOO_LARGE, 0, size, b"")
+}
+
+/// What a copying client says after its Open, none of it asked for: a
+/// notice that smuggles text, notices that name nothing, an unknown kind,
+/// a too-large notice that smuggles text, bytes of every size from one to
+/// well past any chunk and an end that answer no pull, the notice of a
+/// copy of [`HUGE`] bytes, the notice of [`LAST`], and an older notice
+/// again. The [`mark`] of [`OPENED`] ends them.
 pub fn copies() -> Vec<Data> {
-    let mut sent = Vec::new();
-    for size in [1, 2, 100, 65_535, 65_536, 65_537, 200_000] {
+    let mut sent = vec![
+        copy(native::COPIED, 1, 5, SECRET),
+        copy(native::COPIED, 0, 5, SECRET),
+        copy(native::COPIED, 9, 0, SECRET),
+        copy(native::COPY_HELD, 0, 0, SECRET),
+        copy(9, 9, 9, SECRET),
+        copy(native::COPY_TOO_LARGE, 0, 2 << 20, SECRET),
+    ];
+    for size in [1, 100, 65_535, 65_536, 200_000] {
         let mut bytes = vec![b'x'; size];
         let text = &SECRET[..SECRET.len().min(size)];
         bytes[..text.len()].copy_from_slice(text);
-        sent.push(copy(native::COPIED, &bytes));
+        sent.push(chunk(&bytes));
     }
-    sent.push(copy(native::COPY_TOO_LARGE, SECRET));
-    sent.push(copy(native::COPIED, b""));
-    sent.push(copy(3, SECRET));
-    sent.push(copy(native::COPIED, LAST));
+    sent.push(copy(native::COPY_END, 0, 0, SECRET));
+    sent.push(copy(native::COPIED, 2, HUGE, b""));
+    sent.push(copy(native::COPIED, LAST_NUMBER, LAST.len() as u64, b""));
+    sent.push(copy(native::COPIED, 1, 5, b""));
+    sent.push(mark(OPENED));
     sent
+}
+
+/// What a copying client answers to the Pull clipboard `request`: its
+/// answer names [`LAST`], whose bytes follow in two chunks and end; then
+/// more bytes and a second end that answer nothing, and the [`mark`] of
+/// [`PULLED`].
+pub fn pulled(request: &client::Request) -> Vec<Data> {
+    let named = client::CopyResult {
+        held: 1,
+        number: LAST_NUMBER,
+        size: LAST.len() as u64,
+    };
+    let end = || copy(native::COPY_END, 0, 0, b"");
+    let (head, tail) = LAST.split_at(7);
+    vec![
+        accepted(request, Answer::Clipboard(named)),
+        chunk(head),
+        chunk(tail),
+        end(),
+        chunk(SECRET),
+        end(),
+        mark(PULLED),
+    ]
 }
 
 /// Control granted, unasked, and a restoration of [`HIJACKED`].

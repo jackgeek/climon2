@@ -64,7 +64,7 @@ const SHARED: [(&str, (u64, u64)); 36] = [
 ];
 
 /// The monitor's own settings, with their ranges.
-const MONITOR_ONLY: [(&str, (u64, u64)); 22] = [
+const MONITOR_ONLY: [(&str, (u64, u64)); 23] = [
     ("memory.total_bytes", BYTES64),
     ("memory.client_bytes", BYTES64),
     ("memory.history_bytes_per_session", BYTES64),
@@ -72,6 +72,7 @@ const MONITOR_ONLY: [(&str, (u64, u64)); 22] = [
     ("history.max_rows", (200, 100_000)),
     ("payload.assembly_records", COUNT32),
     ("payload.assembly_bytes", BYTES64),
+    ("payload.clipboard_kib", (1, 65_536)),
     ("scheduling.loads", COUNT32),
     ("scheduling.starts", COUNT32),
     ("scheduling.newer_start_burst", COUNT32),
@@ -555,7 +556,7 @@ fn unset_budgets_rise_to_hold_the_terminal_model() {
     let page = 700_000_000;
     let text = "monitor.limits.history.max_rows = 100000";
     let rows = "monitor.limits.history.max_rows";
-    let model = page + 4_850_887 + 3_407_872 + 65_536;
+    let model = page + 4_850_887 + 3_407_872;
     assert_eq!(
         held(text, page).unwrap(),
         [
@@ -573,8 +574,8 @@ fn unset_budgets_rise_to_hold_the_terminal_model() {
     assert_eq!(
         held(&text, page),
         Err(ConfigError::Invalid(format!(
-            "the current model and recent page of a 500x200 session, its client library's \
-             share and its clipboard copy ({model}) may not exceed \
+            "the current model and recent page of a 500x200 session and its client \
+             library's share ({model}) may not exceed \
              monitor.limits.memory.client_bytes ({page})"
         )))
     );
@@ -606,8 +607,8 @@ fn a_deleted_queue_total_no_longer_lets_a_small_client_budget_hold_a_session() {
         assert_eq!(
             held(&format!("{small}{queued}"), 12_115_200),
             Err(ConfigError::Invalid(
-                "the current model and recent page of a 500x200 session, its client \
-                 library's share and its clipboard copy (20439495) may not exceed \
+                "the current model and recent page of a 500x200 session and its client \
+                 library's share (20373959) may not exceed \
                  monitor.limits.memory.client_bytes (20000000)"
                     .to_owned()
             )),
@@ -650,4 +651,80 @@ fn a_limit_moved_by_one_rule_keeps_moving_the_same_way_for_the_next() {
         let event = fitted(&section.full("queues.event_bytes"), events, &fits);
         assert!(moved.contains(&event), "{moved:?}");
     }
+}
+
+/// A client library's share small enough that a total of two million bytes
+/// holds it: the rule that comes before the pull allowance's.
+const SMALL_SHARE: [(&str, u64); 3] = [
+    ("queues.request_bytes", 65_536),
+    ("queues.event_bytes", 262_144),
+    ("payload.wire_frame_bytes", 65_536),
+];
+
+/// The monitor's limits with [`SMALL_SHARE`] and `settings`.
+fn with_small_share(settings: &[(&'static str, u64)]) -> Vec<(&'static str, u64)> {
+    SMALL_SHARE.iter().chain(settings).copied().collect()
+}
+
+/// ADR 0023 (#1273), a new rule between limits: `memory.total_bytes` holds
+/// the one pull allowance, 2,392 bytes for each 1,024 of the largest copy
+/// and 8 more. A copy limit the file leaves unset falls to the largest the
+/// total it sets holds, and the loader reports it; the default total holds
+/// the largest limit there is, so a file that sets only the limit moves
+/// nothing.
+#[test]
+fn an_unset_clipboard_limit_falls_to_what_a_set_total_holds() {
+    let total = 2_000_000;
+    let (limits, moved) =
+        Section::Monitor.loads(&with_small_share(&[("memory.total_bytes", total)]));
+    assert_eq!(value(&limits, "payload.clipboard_kib"), 836);
+    assert_eq!((836 * 2392 + 8, 837 * 2392 + 8), (1_999_720, 2_002_112));
+    assert!(moved.contains(&fitted(
+        "monitor.limits.payload.clipboard_kib",
+        836,
+        "monitor.limits.memory.total_bytes"
+    )));
+    let exact = 1024 * 2392 + 8;
+    for (total, moves) in [(exact, false), (exact - 1, true)] {
+        let set = with_small_share(&[("memory.total_bytes", total)]);
+        let (limits, moved) = Section::Monitor.loads(&set);
+        let fell = moved
+            .iter()
+            .any(|fitted| fitted.path == "monitor.limits.payload.clipboard_kib");
+        assert_eq!(fell, moves, "{total}");
+        let expected = if moves { 1023 } else { 1024 };
+        assert_eq!(value(&limits, "payload.clipboard_kib"), expected);
+    }
+    for kib in [1, 65_536] {
+        let (limits, moved) = Section::Monitor.loads(&[("payload.clipboard_kib", kib)]);
+        assert_eq!(value(&limits, "payload.clipboard_kib"), kib);
+        assert_eq!(moved, []);
+    }
+}
+
+/// ADR 0023 (#1273): a file that sets both the copy limit and a total that
+/// cannot hold its pull allowance is refused, naming both with the largest
+/// limit the total holds; at that limit it loads, with nothing moved for
+/// it.
+#[test]
+fn a_set_clipboard_limit_past_what_a_set_total_holds_is_refused() {
+    let both = |kib| {
+        with_small_share(&[
+            ("memory.total_bytes", 2_000_000),
+            ("payload.clipboard_kib", kib),
+        ])
+    };
+    assert_eq!(
+        Section::Monitor.refused(&both(837)),
+        "monitor.limits.payload.clipboard_kib (837) may not exceed the largest copy, in \
+         units of 1024 bytes, that monitor.limits.memory.total_bytes holds with its \
+         encoding for the host (2392 bytes each and 8 more) (836)"
+    );
+    let (limits, moved) = Section::Monitor.loads(&both(836));
+    assert_eq!(value(&limits, "payload.clipboard_kib"), 836);
+    assert!(
+        moved
+            .iter()
+            .all(|fitted| fitted.path != "monitor.limits.payload.clipboard_kib")
+    );
 }

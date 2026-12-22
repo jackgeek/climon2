@@ -10,15 +10,14 @@ use climon2_core::{
     keys::{ControlKey, TakeControlKey},
 };
 use climon2_monitor::{
-    Action, Choice,
+    Action, Choice, Monitor, SessionAt, System,
     command::{
         Command, ConsumerCommand, Context, Key, KeyMode, Keymap, LibraryCommand, Modal, Resolved,
         Scope, Source, Unavailable,
     },
 };
-use common::*;
+use common::{give_up, *};
 use std::collections::BTreeSet;
-use std::time::Instant;
 
 const DIRECT: KeyMode = KeyMode::Direct;
 const PREFIXED: KeyMode = KeyMode::Prefixed;
@@ -434,17 +433,132 @@ fn next_and_previous_session_select_the_neighbouring_row() {
     assert_eq!(monitor.command(previous, &context), select(1));
     monitor.act(
         Action::Choose(Choice::Select(rows[0].clone())),
-        Instant::now(),
+        now(),
         &Fake,
     );
     assert_eq!(monitor.command(next, &context), select(1));
     assert_eq!(monitor.command(previous, &context), None);
     monitor.act(
         Action::Choose(Choice::Select(rows[1].clone())),
-        Instant::now(),
+        now(),
         &Fake,
     );
     assert_eq!(monitor.command(next, &context), None);
     assert_eq!(monitor.command(previous, &context), select(0));
     assert_eq!(monitor.acted_on(&context), Some(rows[1].clone()));
+}
+
+/// Steps `monitor` until it lists every one of `ids`.
+fn listing(monitor: &mut Monitor, ids: &[&SessionAt]) {
+    give_up::wait_for("the sessions listed", || {
+        monitor.step(&System, &Fake);
+        ids.iter().all(|id| monitor.listed(id)).then_some(())
+    });
+}
+
+/// WKEY-06 (Library supplement, #1320): a consumer that keeps its own
+/// session, as a web view does or as a palette keeps the target it opened
+/// on, asks whether each command can run for that session, not the
+/// monitor's selected one. A session the monitor no longer lists counts as
+/// none, so a session command does not run; take control needs that
+/// session to show the take control screen; the drawer's highlighted row is still
+/// the target while the drawer has the focus.
+#[test]
+fn wkey_06_a_command_is_available_for_the_session_a_consumer_names() {
+    let (_directory, root) = home();
+    uncertain(&root, &id(1), "top");
+    uncertain(&root, &id(2), "htop");
+    let (one, two) = (SessionAt::local(id(1)), SessionAt::local(id(2)));
+    let mut monitor = started(&root);
+    listing(&mut monitor, &[&one, &two]);
+    let nowhere = Context::default();
+    let copy = Command::Library(LibraryCommand::Copy);
+    let take = Command::Library(LibraryCommand::TakeControl);
+    assert_eq!(monitor.selected(), None);
+    assert_eq!(
+        monitor.available(copy, &nowhere),
+        Err(Unavailable::NoSession)
+    );
+    assert_eq!(monitor.available_on(copy, &nowhere, Some(&one)), Ok(()));
+    assert_eq!(
+        monitor.available_on(copy, &nowhere, None),
+        Err(Unavailable::NoSession)
+    );
+    let gone = SessionAt::local(id(9));
+    assert_eq!(
+        monitor.available_on(copy, &nowhere, Some(&gone)),
+        Err(Unavailable::NoSession)
+    );
+    assert_eq!(
+        monitor.available_on(take, &nowhere, Some(&one)),
+        Err(Unavailable::NoTakeControlScreen)
+    );
+    let focused = Context {
+        drawer_focused: true,
+        highlighted: Some(two.clone()),
+        ..Context::default()
+    };
+    assert_eq!(monitor.available_on(copy, &focused, Some(&gone)), Ok(()));
+    let covered = Context {
+        modal: Some(Modal::KeyBindings),
+        ..Context::default()
+    };
+    assert_eq!(
+        monitor.available_on(copy, &covered, Some(&one)),
+        Err(Unavailable::Covered)
+    );
+}
+
+/// WKEY-06 (Library supplement, #1320): the library lists every command,
+/// in the palette's order, with whether it can run for a session and, if
+/// not, why, so every palette lists the same commands.
+#[test]
+fn wkey_06_the_library_lists_every_command_with_why_it_cannot_run() {
+    let (_directory, root) = home();
+    uncertain(&root, &id(1), "top");
+    let one = SessionAt::local(id(1));
+    let mut monitor = started(&root);
+    listing(&mut monitor, &[&one]);
+    for (context, session) in [
+        (Context::default(), Some(&one)),
+        (Context::default(), None),
+        (
+            Context {
+                modal: Some(Modal::LinksDialog),
+                ..Context::default()
+            },
+            Some(&one),
+        ),
+    ] {
+        let listed = monitor.availability(&context, session);
+        let commands: Vec<Command> = listed.iter().map(|(command, _)| *command).collect();
+        assert_eq!(commands, Command::all().collect::<Vec<_>>());
+        for (command, available) in listed {
+            let expected = monitor.available_on(command, &context, session);
+            assert_eq!(available, expected, "{}", command.id());
+        }
+    }
+    let reasons = |session| {
+        let listed = monitor.availability(&Context::default(), session);
+        let find = |id: &str| {
+            listed
+                .iter()
+                .find(|(each, _)| *each == command(id))
+                .unwrap()
+                .1
+        };
+        [find("clipboard.copy"), find("links.pair"), find("exit")]
+    };
+    assert_eq!(
+        reasons(Some(&one)),
+        [Ok(()), Err(Unavailable::InLinksDialogOnly), Ok(())]
+    );
+    assert_eq!(
+        reasons(None),
+        [
+            Err(Unavailable::NoSession),
+            Err(Unavailable::InLinksDialogOnly),
+            Ok(())
+        ]
+    );
 }

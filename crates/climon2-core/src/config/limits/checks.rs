@@ -2,7 +2,7 @@
 //! relay's limits share, their ranges and rules and what the client
 //! library and discovery take from them, then `monitor.limits` as a whole.
 use super::{
-    Admission, DiscoveryLimits, FPS, Groups, HELD_COPY_BYTES, HISTORY_ROWS, LIBRARY_INSTANCE_BYTES,
+    Admission, CLIPBOARD_KIB, DiscoveryLimits, FPS, Groups, HISTORY_ROWS, LIBRARY_INSTANCE_BYTES,
     Limited, MILLIS, MONITOR, Named, PERCENT, POSITIVE_32, POSITIVE_64, QUANTUM, Range, Rule,
     Shared, WORKERS, at_most, below, library_share_name,
 };
@@ -238,14 +238,6 @@ impl Groups {
             deadlines: self.deadlines.shared(),
         }
     }
-
-    /// What a session's client budget holds beside its terminal model: the
-    /// client library's share and the session's held clipboard copy (#476).
-    pub(super) fn session_share(&self) -> u64 {
-        self.shared()
-            .library_share()
-            .saturating_add(HELD_COPY_BYTES)
-    }
 }
 
 impl Limited for Groups {
@@ -276,6 +268,7 @@ impl Limited for Groups {
         let after = [
             (named!(section, payload.assembly_records), POSITIVE_32),
             (named!(section, payload.assembly_bytes), POSITIVE_64),
+            (named!(section, payload.clipboard_kib), CLIPBOARD_KIB),
             (named!(section, scheduling.loads), POSITIVE_32),
             (named!(section, scheduling.starts), POSITIVE_32),
             (named!(section, scheduling.newer_start_burst), POSITIVE_32),
@@ -296,8 +289,9 @@ impl Limited for Groups {
         before.into_iter().chain(shared).chain(after).collect()
     }
 
-    /// In this order: the client and history budgets fit the total, and the
-    /// client library's whole share fits the client's budget (#970); then
+    /// In this order: the client and history budgets fit the total, the
+    /// client library's whole share fits the client's budget (#970), and
+    /// the total holds the one pull allowance (ADR 0023); then
     /// reservations and every other monitor byte budget fit the totals that
     /// include them (each client's queues fit the client's own; the daemon's
     /// notification assembly limits are not monitor budgets); then [`Shared::flow`]; the
@@ -320,17 +314,15 @@ impl Limited for Groups {
         let request = named!(section, queues.request_bytes);
         let events = named!(section, queues.event_bytes);
         let share = Named::sum(
-            format!(
-                "{} and its {HELD_COPY_BYTES}-byte clipboard copy",
-                library_share_name(section)
-            ),
-            self.session_share(),
+            library_share_name(section),
+            shared.library_share(),
             shared.library_causes(section),
         );
         let totals = [
             at_most(&client, &total),
             at_most(&history, &total),
             at_most(&share, &client),
+            self.pull_allowance(),
         ];
         let budgets = [
             at_most(&named!(section, ui.search_bytes), &total),

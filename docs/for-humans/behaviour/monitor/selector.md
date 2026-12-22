@@ -397,22 +397,44 @@ Animation never blocks session switching, selector input, resize or exit.
 ### Clipboard copy toasts
 
 **Implemented ([#476](https://github.com/jackgeek/climon2/issues/476), owner
-decisions of 2026-11-29 and 2026-11-30).** Every
-[clipboard copy](../../../../GLOSSARY.md#status-and-attention) a connected
-session reports raises a toast through the same queue, viewed or not, with
-no deduplication. Its title names the session and the size, never the copied
-text: `<label>: copied <size>`, the size in bytes below 1 KiB (`512 B`) and
-otherwise in KiB to one decimal place (`1.2 KiB`, `64 KiB`). Its hint row
-says how to send it: `<prefix> then c sends it to your clipboard` for the
-active session (the selected one, or the selector's highlighted row while
-the selector is open), and `select it and press <prefix> then c` for another
-one. A copy too large to offer toasts `<label>: copy too large to offer
-(over 64 KiB)`, with the row `the previous copy is still available` when the
-session still holds one. `tui.show_key_hints` false drops the key hints,
-not that row. Prefix+c's `Sent to your terminal's clipboard` is a notice in
-the top row's error slot, like prefix+j's, not a toast. Every session's
-copies toast this way: there is no setting that lets a copy reach the
-host's clipboard without prefix+c (pass-through was removed on 2026-11-30).
+decisions of 2026-11-29 and 2026-11-30;
+[ADR 0023](../../../adr/0023-clipboard-copy-is-held-by-the-session-daemon-and-pulled.md),
+[#1273](https://github.com/jackgeek/climon2/issues/1273)).** A session's
+[session daemon](../../../../GLOSSARY.md#sessions) holds its last
+[clipboard copy](../../../../GLOSSARY.md#status-and-attention) and gives the
+monitor a notice of each copy: its copy number and its size, never its
+text. The monitor holds no copy.
+
+- **When a notice toasts.** A notice raises one toast through the same
+  queue, viewed or not, when it names a copy number newer than the one the
+  monitor knew for that session. A copy already there when the monitor
+  first connects to a session raises none. A copy made while the monitor's
+  connection to the session, or the link to its machine, was down raises
+  one when the connection is back. A second copy before the first is pulled
+  has its own toast.
+- **What it says.** `<label>: copied <size>`. Sizes are in bytes below
+  1,024 (`512 B`) and otherwise in KiB, at every size and never in MiB, to
+  one decimal place (`1.2 KiB`, `1024 KiB`). A remote session's label is
+  followed by ` on ` and its machine's name.
+- **Too large for the session.** A write larger than the session's limit
+  toasts `<label>: copy too large to offer (over <limit>)` with the
+  session's own limit, and the row `the previous copy is still available`
+  when the monitor knows of an earlier copy.
+- **Too large for this monitor.** A copy larger than the monitor's own
+  limit ([`payload.clipboard_kib`](operational-limits.md#the-largest-clipboard-copy))
+  toasts `<label>: copy too large for this monitor (<size>, limit <limit>)`.
+  The size is rounded up, so it never reads as the limit.
+
+Only the copy command pulls a copy and writes it, and it says how it ended
+as a notice in the top row's error slot, like the attention jump's, not as
+a toast: [clipboard write](../../protocol/monitor-host/README.md) lists
+each ending. Nothing is pulled ahead of the command, and every run pulls
+again. The monitor has room for one pull: the newest run wins, and a run
+for the session whose copy is already arriving is served by that pull.
+Every session's copies are announced this way: there is no setting that
+lets a copy reach the host's clipboard without the copy command
+(pass-through was removed on 2026-11-30). The toast carries no key hint
+([toasts](toasts.md)).
 
 Accepted prototype timings are 400 ms drawing, 2 seconds title hold,
 300 ms text fade, then 400 ms erasure, and the monitor uses them (#115). The

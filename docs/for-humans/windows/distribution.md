@@ -91,8 +91,8 @@ README.md
 `target\dist` on an x86_64 Windows host. It writes the release's version into
 the one `$Version = '…'` line of the checked-in
 [`install.ps1`](../../../install.ps1), as the Unix dist stamps `install.sh`. The Windows Dist job runs it on `windows-2025` on
-every run of the checks, even when the Windows test switch is off
-([Windows quality](quality.md#the-switch)), and keeps the result as a
+every run of the checks that runs Windows at all
+([Windows quality](quality.md#pull-request-jobs)), and keeps the result as a
 workflow artifact. The Release workflow publishes that zip and its stamped
 `install.ps1` with the release
 ([#330](https://github.com/jackgeek/climon2/issues/330)).
@@ -115,10 +115,15 @@ It is the quick way to install a local build; see
 - **Format check.** Every program and library must be 64-bit x86 Windows code
   of the expected kind: the `.exe` files programs and the `.dll` files
   libraries. climon2's own files may not contain test-hook markers, as on the
-  other platforms, and the client library must export only its bootstrap
-  symbol.
+  other platforms.
+- **Client library check.** The client library must export only its bootstrap
+  symbol, and must import only DLLs that Windows ships: the `api-ms-win-*`
+  API sets and files in System32. It may not import the Universal C Runtime
+  either (`ucrtbase.dll` or `api-ms-win-crt-*`), so every release that a
+  client loads keeps its own C runtime state.
 - **Exact contents.** The build lists the finished zip and fails unless it
-  holds exactly the files above, so a `.pdb` or any other stray file cannot
+  holds exactly the files above, in one folder named
+  `climon2-<version>-windows-x86_64-msvc`, so a `.pdb` or any other stray file cannot
   ship. On Windows the client program and the client library both write
   debug symbols to `climon2_client.pdb`, and Cargo warns about the clash;
   the build copies each shipped file by its own name and checks its kind, so

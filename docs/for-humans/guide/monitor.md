@@ -169,35 +169,61 @@ the key hints from toasts and the rest of the screen.
 When a program in a session copies text, it asks the terminal to put the
 text on the clipboard. Agent CLIs such as Claude Code and Copilot CLI copy
 this way, with an escape sequence called OSC 52. climon2 never lets a
-session set your clipboard by itself. Instead the monitor holds each
-session's last copy and shows a toast naming the session and the copy's
-size, never its text:
+session set your clipboard by itself. Instead the session keeps its last
+copy, for as long as the session lives, and the monitor shows a toast
+naming the session and the copy's size, never its text:
+`Copilot: copied 1.2 KiB`.
 
-- `Copilot: copied 1.2 KiB`, then `Ctrl+] then c sends it to your
-  clipboard`, for the session you are viewing (or the one highlighted in the
-  session list);
-- `select it and press Ctrl+] then c` in place of that line, for any other
-  session.
+`Ctrl+Y`, the Copy session clipboard command, fetches the copy from the
+session you are viewing (or the one highlighted in the session list) and
+writes it to your terminal's clipboard. The monitor keeps no copy itself:
+it fetches the copy each time you press the key, and never before. It then
+says how that went:
 
-The escape prefix then `c` writes the copy to your terminal's clipboard. It
-works from anywhere, the session list and the key introduction included, and
-then says `Sent to your terminal's clipboard`. Press it again to copy again.
-With no copy held it does nothing. A newer copy from the same session
-replaces the one it holds; the copy goes when you delete the session or exit
-the monitor. A copy over 64 KiB is not offered: its toast says
-`copy too large to offer (over 64 KiB)`, and the session keeps its previous
-copy.
+| The monitor says | What happened |
+|---|---|
+| `Sent to your terminal's clipboard` | The whole copy was written to your terminal. |
+| `Sent to your terminal's clipboard. Check it: some terminals cut or drop a copy this large` | The same, for a copy over about 439 KiB. See the [terminals guide](terminals.md#large-copies). |
+| `Fetching the copy…` | The copy has been arriving for a second. Wait, or press the key for another session to give up on this one. |
+| `This session has no copy` | Nothing has been copied in the session. |
+| `The copy went with the session` | The session has ended. A copy lasts only as long as its session. |
+| `Cannot reach the session` | The monitor is not connected to the session just now. Try again when it is. |
+| `The copy did not arrive` | The connection dropped part way. Nothing was written. Try again. |
+| `Copy too large for this monitor (1228.8 KiB, limit 1024 KiB)` | The copy is larger than this monitor accepts. See below. |
+| `Copy too large: more arrived than its size` | More arrived than the session said the copy holds. Nothing was written. |
+
+Nothing is ever written in part. A newer copy from the same session
+replaces the one before it. Sizes are shown in bytes below 1,024 and in KiB
+above, whatever the size.
+
+**The largest copy** is `monitor.limits.payload.clipboard_kib` in
+[`config.toml`](configuration.md), in units of 1,024 bytes: 1024 by
+default, which is 1 MiB, and at most 65536. It is read twice:
+
+- **When a session starts**, by `c2 exec`. The session keeps no larger copy
+  for the rest of its life. A program that copies more gets nothing kept:
+  the toast says `copy too large to offer (over 1024 KiB)`, with the
+  session's own limit, and the session's previous copy stays. Changing the
+  setting affects only sessions started afterwards.
+- **When a monitor starts**, as the largest copy that monitor fetches. For
+  a larger one its toast says
+  `copy too large for this monitor (1228.8 KiB, limit 1024 KiB)`, and
+  `Ctrl+Y` says the same without fetching anything.
+
+A monitor started after a copy was made shows no toast for it, and `Ctrl+Y`
+still fetches it. A copy made while the monitor had lost its connection to
+the session shows its toast when the connection is back.
 
 The monitor cannot tell whether your terminal accepted the copy. Some
-terminals need clipboard writes switched on first; the
-[terminals guide](terminals.md#clipboard-copies) lists them. Plain `c2 exec`
-and `c2 attach` never pass a copy on, and no setting lets a copy reach
-your terminal without the prefix then `c`.
+terminals need clipboard writes switched on first, and some cut or drop a
+large one; the [terminals guide](terminals.md#clipboard-copies) lists them.
+Plain `c2 exec` and `c2 attach` never pass a copy on, and no setting lets a
+copy reach your terminal without the key.
 
 A copy made inside a session on another machine, reached through a link,
 is offered the same way, and its toast names the machine
-(`Alpha on yak: copied 5 B`). The monitor applies its own 64 KiB limit, and
-a copy made while the link is down is lost.
+(`Alpha on yak: copied 5 B`). The copy stays on that machine until you
+press the key. This monitor's own limit applies to it.
 
 ## The key introduction
 

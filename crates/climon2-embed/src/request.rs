@@ -45,6 +45,9 @@ pub enum Request {
     /// Sets the fields `Change` names of the session's annotations
     /// (`annotations-v1`; #861): any monitor may, controlling or not.
     Annotate(Change),
+    /// Asks for the session's clipboard copy (`clipboard-v1`; ADR 0023):
+    /// any monitor may, controlling or not.
+    PullClipboard,
 }
 
 /// Part of a paste, as the application receives it.

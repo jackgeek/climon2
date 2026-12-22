@@ -15,15 +15,12 @@
 mod support;
 
 use climon2_test_term::{HostModel, HostSettings, JobShape, Options, Terminal};
-use std::{
-    fs, thread,
-    time::{Duration, Instant},
-};
+use std::fs;
 use support::{
-    TIMEOUT, VERSION,
+    VERSION,
     hub::{Hub, lists},
     pair::{RELAYED, RelayHome, host_name, links_file, logged, outside},
-    processes,
+    processes, relay_note,
     release::{SECOND, install_second_release, make_current},
     wait,
 };
@@ -43,11 +40,8 @@ fn restarting_line() -> String {
 
 /// Waits until `done` holds, saying `what` if it never does.
 fn wait_until(what: &str, done: impl Fn() -> bool) {
-    let deadline = Instant::now() + TIMEOUT;
-    while !done() {
-        assert!(Instant::now() < deadline, "{what}");
-        thread::sleep(Duration::from_millis(50));
-    }
+    let reached = climon2_test_term::give_up::poll_for(|| (done()).then_some(()));
+    assert!(reached.is_some(), "{what}");
 }
 
 /// A relay of the release under test with the second-release fixture
@@ -113,11 +107,8 @@ fn rev_08_w_the_relay_restarts_into_the_new_version_and_relinks_without_a_pin() 
         restarted(&mut relay, RELINKED);
         lists(&mut monitor, &[&["yak", RELAYED]]);
         assert_eq!(
-            fs::read_to_string(relay.home.home().join(r"links\relay.lock"))
-                .unwrap()
-                .split(", listening on ")
-                .nth(1),
-            Some(address.to_string().as_str()),
+            relay_note(&relay.home).1,
+            address.to_string(),
             "the same port"
         );
         let linked =
@@ -201,18 +192,25 @@ fn rev_08_w_a_live_invitation_holds_the_restart_until_it_ends() {
         relay.wait_for(&format!(
             " Restarting into climon2 {SECOND} once the invitation ends"
         ));
-        thread::sleep(Duration::from_secs(1));
-        assert!(relays_of(&relay, SECOND).is_empty(), "restarted early");
-        assert!(relay.screen().contains(RELINKED));
+        let still_waits = |relay: &RelayHome| {
+            assert!(relays_of(relay, SECOND).is_empty(), "restarted early");
+            assert!(relay.screen().contains(RELINKED));
+        };
+        still_waits(&relay);
 
         let stranger = Hub::new(serde_json::json!({})).unwrap();
         let mut digits: Vec<u8> = pin.bytes().filter(u8::is_ascii_digit).collect();
         let last = digits.last_mut().unwrap();
         *last = b'0' + (*last - b'0' + 1) % 10;
         let wrong = format!("{}\n", String::from_utf8(digits).unwrap());
-        for _ in 0..3 {
+        for attempt in 1..=3 {
             let refused = stranger.c2(&["monitor", "pair", &relay.listen().to_string()], &wrong);
             assert_ne!(refused.status.code(), Some(0), "{refused:?}");
+            // Each refusal before the third, the old relay's answer while
+            // the invitation is still live, finds it still waiting.
+            if attempt < 3 {
+                still_waits(&relay);
+            }
         }
         restarted(&mut relay, RELINKED);
         lists(&mut monitor, &[&["yak", RELAYED]]);

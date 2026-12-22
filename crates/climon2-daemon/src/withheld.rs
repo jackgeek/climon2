@@ -1,7 +1,9 @@
 //! A family a daemon does not offer (#943): the second-release fixture's
 //! daemon, which is never shipped, withholds `annotations-v1`, as a release
 //! from before the family would, so that a session behind a relay can lack
-//! it (STR-10). The shipped daemon withholds nothing.
+//! it (STR-10). The shipped daemon withholds nothing. A test build's daemon
+//! withholds the family its test hook names, so that a test meets a daemon
+//! without `yield-v1` (ADR 0019).
 use climon2_core::wire::Family;
 use std::sync::OnceLock;
 
@@ -15,7 +17,20 @@ pub fn withhold(family: Family) {
 
 /// `families` without the one this process withholds, if any.
 pub(crate) fn offered(families: impl IntoIterator<Item = Family>) -> Vec<Family> {
-    without(families, WITHHELD.get().copied())
+    without(families, WITHHELD.get().copied().or_else(hooked))
+}
+
+/// `CLIMON2_DAEMON_WITHHOLD=<token>`: the daemon withholds that family.
+#[cfg(feature = "test-hooks")]
+fn hooked() -> Option<Family> {
+    let token = std::env::var("CLIMON2_DAEMON_WITHHOLD").ok()?;
+    Some(Family::from_token(&token).expect("CLIMON2_DAEMON_WITHHOLD names a family"))
+}
+
+/// The shipped daemon has no hook.
+#[cfg(not(feature = "test-hooks"))]
+fn hooked() -> Option<Family> {
+    None
 }
 
 fn without(families: impl IntoIterator<Item = Family>, withheld: Option<Family>) -> Vec<Family> {
