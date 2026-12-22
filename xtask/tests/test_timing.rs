@@ -75,14 +75,8 @@
 //! ([`TOOLS`]): `climon2-measure`, whose job is measuring real time, and
 //! `xtask`.
 //!
-//! Code written before the check breaks these rules, so the baseline
-//! beside this file allows each file its count for each rule. A count may
-//! only go down: more faults than the baseline fail, and so do fewer, until
-//! the baseline is lowered. Write it afresh with
-//!
-//! ```sh
-//! CLIMON2_TEST_TIMING_BASELINE=write cargo test -p xtask --test test_timing
-//! ```
+//! Any fault fails the test, and each is named with the rule it breaks
+//! and the sentence of `AGENTS.md` that states it.
 
 #[path = "support/timing_os_clock.rs"]
 mod os_clock;
@@ -100,18 +94,6 @@ use std::{
 };
 use timing::{Kind, Rule, Source, Violation, violations};
 use trees::{CLOCKED, HELPED, HOOKED, RESOLVED};
-
-/// Set to write the baseline from the tree as it stands.
-const REGENERATE: &str = "CLIMON2_TEST_TIMING_BASELINE";
-const BASELINE: &str = "xtask/tests/test_timing_baseline.txt";
-const HEADER: &str = "\
-# The timing faults each file may still have, as `<file> <rule> <count>`.
-# `cargo test -p xtask --test test_timing` fails when a file has more than
-# its count, and when it has fewer: then lower the count, or write this file
-# afresh with
-#   CLIMON2_TEST_TIMING_BASELINE=write cargo test -p xtask --test test_timing
-# A count never goes up: mend the test. xtask/tests/test_timing.rs has the rules.
-";
 
 /// The crates that may depend on a test-support crate outside their tests.
 const TOOLS: [&str; 2] = ["climon2-measure", "xtask"];
@@ -222,69 +204,25 @@ fn tree_violations(root: &Path) -> Vec<Violation> {
     violations(&tree)
 }
 
-fn counts(found: &[Violation]) -> BTreeMap<(String, Rule), usize> {
-    let mut counts = BTreeMap::new();
+/// Every fault in `found`, grouped by file and rule: each group with its
+/// count and the sentence of `AGENTS.md` it breaks, and each fault named.
+fn problems(found: &[Violation]) -> Vec<String> {
+    let mut counts: BTreeMap<(String, Rule), usize> = BTreeMap::new();
     for violation in found {
         *counts
             .entry((violation.path.clone(), violation.rule))
             .or_default() += 1;
     }
     counts
-}
-
-/// The baseline that allows exactly `found`.
-fn baseline(found: &[Violation]) -> String {
-    let mut text = HEADER.to_owned();
-    for ((path, rule), count) in counts(found) {
-        text.push_str(&format!("{path} {} {count}\n", rule.name()));
-    }
-    text
-}
-
-/// The counts a baseline allows.
-fn allowed(baseline: &str) -> BTreeMap<(String, Rule), usize> {
-    let lines = baseline
-        .lines()
-        .filter(|line| !line.starts_with('#') && !line.trim().is_empty());
-    lines
-        .map(|line| {
-            let parts: Vec<&str> = line.split_whitespace().collect();
-            let [path, rule, count] = parts[..] else {
-                panic!("baseline line {line:?} is not `<file> <rule> <count>`");
-            };
-            let rule = Rule::ALL.into_iter().find(|known| known.name() == rule);
-            let rule = rule.unwrap_or_else(|| panic!("baseline line {line:?} names no rule"));
-            let count = count.parse().expect("a baseline count");
-            ((path.to_owned(), rule), count)
-        })
-        .collect()
-}
-
-/// What `found` and the baseline disagree on: a file with more faults of a
-/// rule than its count, each fault named, and a file with fewer.
-fn ratchet(found: &[Violation], baseline: &str) -> Vec<String> {
-    let (found_counts, allowed) = (counts(found), allowed(baseline));
-    let mut keys: Vec<&(String, Rule)> = found_counts.keys().chain(allowed.keys()).collect();
-    keys.sort();
-    keys.dedup();
-    keys.into_iter()
-        .filter_map(|key| {
-            let has = found_counts.get(key).copied().unwrap_or(0);
-            let allows = allowed.get(key).copied().unwrap_or(0);
-            let (path, rule) = key;
-            let counted = format!(
-                "{path}: {} has {has}, the baseline allows {allows}",
-                rule.name()
-            );
-            match has.cmp(&allows) {
-                std::cmp::Ordering::Equal => None,
-                std::cmp::Ordering::Less => Some(format!("{counted}: lower the baseline to {has}")),
-                std::cmp::Ordering::Greater => Some(format!(
-                    "{counted}. AGENTS.md: {}{}",
-                    rule.sentence(),
-                    named(found, key)
-                )),
-            }
+        .into_iter()
+        .map(|(key, has)| {
+            let (path, rule) = &key;
+            format!(
+                "{path}: {} has {has}. AGENTS.md: {}{}",
+                rule.name(),
+                rule.sentence(),
+                named(found, &key)
+            )
         })
         .collect()
 }
@@ -299,15 +237,8 @@ fn named(found: &[Violation], (path, rule): &(String, Rule)) -> String {
 }
 
 #[test]
-fn test_code_keeps_the_timing_rules_or_its_baseline() {
-    let found = tree_violations(&repository());
-    let file = repository().join(BASELINE);
-    if std::env::var_os(REGENERATE).is_some() {
-        std::fs::write(&file, baseline(&found)).expect("write the baseline");
-        return;
-    }
-    let allowed = std::fs::read_to_string(&file).expect("read the baseline");
-    let problems = ratchet(&found, &allowed);
+fn test_code_keeps_the_timing_rules() {
+    let problems = problems(&tree_violations(&repository()));
     assert!(
         problems.is_empty(),
         "test timing rules (xtask/tests/test_timing.rs):\n{}",
@@ -333,7 +264,7 @@ fn faults(path: &str, text: &str) -> Vec<String> {
     named.collect()
 }
 
-/// One fault found by hand, for the ratchet's tests.
+/// One fault found by hand, for the report's tests.
 fn fault(path: &str, line: usize, rule: Rule) -> Violation {
     Violation {
         path: path.to_owned(),
@@ -873,25 +804,28 @@ fn no_shipped_crate_depends_on_a_test_support_crate_outside_its_tests() {
 }
 
 #[test]
-fn ratchet_names_each_fault_of_a_file_with_more_than_its_baseline() {
+fn any_fault_fails_and_each_is_named_under_its_file_and_rule() {
     let found = [
         fault("crates/a/tests/a.rs", 4, Rule::RealTime),
         fault("crates/a/tests/a.rs", 9, Rule::RealTime),
         fault("crates/a/tests/a.rs", 12, Rule::GiveUpLimit),
         fault("crates/a/tests/b.rs", 3, Rule::GiveUpSleep),
     ];
-    let allowed =
-        "# a comment\n\ncrates/a/tests/a.rs real-time 1\ncrates/a/tests/a.rs give-up-limit 1\n";
     assert_eq!(
-        ratchet(&found, allowed),
+        problems(&found),
         [
             format!(
-                "crates/a/tests/a.rs: real-time has 2, the baseline allows 1. AGENTS.md: {}\
+                "crates/a/tests/a.rs: real-time has 2. AGENTS.md: {}\
                  \n  crates/a/tests/a.rs:4: a fault\n  crates/a/tests/a.rs:9: a fault",
                 Rule::RealTime.sentence()
             ),
             format!(
-                "crates/a/tests/b.rs: give-up-sleep has 1, the baseline allows 0. AGENTS.md: {}\
+                "crates/a/tests/a.rs: give-up-limit has 1. AGENTS.md: {}\
+                 \n  crates/a/tests/a.rs:12: a fault",
+                Rule::GiveUpLimit.sentence()
+            ),
+            format!(
+                "crates/a/tests/b.rs: give-up-sleep has 1. AGENTS.md: {}\
                  \n  crates/a/tests/b.rs:3: a fault",
                 Rule::GiveUpSleep.sentence()
             ),
@@ -902,34 +836,7 @@ fn ratchet_names_each_fault_of_a_file_with_more_than_its_baseline() {
             .sentence()
             .starts_with("\"Tests use no real timers.\"")
     );
-}
-
-#[test]
-fn ratchet_asks_for_a_lower_baseline_when_a_file_has_fewer() {
-    let found = [fault("crates/a/tests/a.rs", 4, Rule::RealTime)];
-    let allowed = "crates/a/tests/a.rs real-time 3\ncrates/a/tests/gone.rs give-up-parameter 2\n";
-    assert_eq!(
-        ratchet(&found, allowed),
-        [
-            "crates/a/tests/a.rs: real-time has 1, the baseline allows 3: lower the baseline to 1",
-            "crates/a/tests/gone.rs: give-up-parameter has 0, the baseline allows 2: lower the baseline to 0",
-        ]
-    );
-}
-
-#[test]
-fn a_written_baseline_allows_exactly_what_was_found() {
-    let found = [
-        fault("crates/a/tests/a.rs", 4, Rule::RealTime),
-        fault("crates/a/tests/a.rs", 9, Rule::RealTime),
-        fault("crates/a/tests/a.rs", 12, Rule::GiveUpSleep),
-    ];
-    let written = baseline(&found);
-    assert_eq!(
-        written.strip_prefix(HEADER),
-        Some("crates/a/tests/a.rs real-time 2\ncrates/a/tests/a.rs give-up-sleep 1\n")
-    );
-    assert_eq!(ratchet(&found, &written), Vec::<String>::new());
+    assert_eq!(problems(&[]), Vec::<String>::new());
 }
 
 #[test]

@@ -1,6 +1,0 @@
-# The timing faults each file may still have, as `<file> <rule> <count>`.
-# `cargo test -p xtask --test test_timing` fails when a file has more than
-# its count, and when it has fewer: then lower the count, or write this file
-# afresh with
-#   CLIMON2_TEST_TIMING_BASELINE=write cargo test -p xtask --test test_timing
-# A count never goes up: mend the test. xtask/tests/test_timing.rs has the rules.

@@ -12,16 +12,7 @@
 //! file-level conditions are checked. Linux alone gives the verdict for
 //! every platform's files, since the test reads source and builds none.
 //!
-//! Code written before the rules breaks them, so the baseline beside this
-//! file allows each file its count of faults. A count may only go down: more
-//! faults than the baseline fail, and so do fewer, until the baseline is
-//! lowered; a file it does not name may have none. Write it afresh with
-//!
-//! ```sh
-//! CLIMON2_PLATFORM_FILES_BASELINE=write cargo test -p xtask --test platform_files
-//! ```
-//!
-//! and delete it when it is empty.
+//! Any fault fails the test, and each is named with where its code goes.
 
 #[path = "support/platform_rules.rs"]
 mod rules;
@@ -34,20 +25,6 @@ use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
 };
-
-/// Set to write the baseline from the tree as it stands.
-const REGENERATE: &str = "CLIMON2_PLATFORM_FILES_BASELINE";
-const BASELINE: &str = "xtask/tests/platform_files_baseline.txt";
-const HEADER: &str = "\
-# The platform file faults each file may still have, as `<file> <count>`.
-# `cargo test -p xtask --test platform_files` fails when a file has more than
-# its count, and when it has fewer: then lower the count, or write this file
-# afresh with
-#   CLIMON2_PLATFORM_FILES_BASELINE=write cargo test -p xtask --test platform_files
-# A count never goes up, and a file not named here may have no fault.
-# Delete this file when it is empty.
-# docs/for-humans/architecture/platform-files.md says where the code goes.
-";
 
 /// The packages under `crates` the rules do not cover: the launcher and the
 /// installer, which keep their own layout (ADR 0003), and the crates that
@@ -135,64 +112,16 @@ fn tree_faults(root: &Path) -> Vec<Fault> {
     faults(&sources)
 }
 
-fn counts(found: &[Fault]) -> BTreeMap<String, usize> {
-    let mut counts = BTreeMap::new();
+/// Every fault in `found`, grouped by file: each file with its count and
+/// each fault named with where its code goes.
+fn problems(found: &[Fault]) -> Vec<String> {
+    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
     for fault in found {
-        *counts.entry(fault.path.clone()).or_default() += 1;
+        *counts.entry(fault.path.as_str()).or_default() += 1;
     }
     counts
-}
-
-/// The baseline that allows exactly `found`, or none when there is nothing
-/// to allow.
-fn baseline(found: &[Fault]) -> Option<String> {
-    let counts = counts(found);
-    if counts.is_empty() {
-        return None;
-    }
-    let mut text = HEADER.to_owned();
-    for (path, count) in counts {
-        text.push_str(&format!("{path} {count}\n"));
-    }
-    Some(text)
-}
-
-/// The counts a baseline allows.
-fn allowed(baseline: &str) -> BTreeMap<String, usize> {
-    let lines = baseline
-        .lines()
-        .filter(|line| !line.starts_with('#') && !line.trim().is_empty());
-    lines
-        .map(|line| {
-            let parts: Vec<&str> = line.split_whitespace().collect();
-            let [path, count] = parts[..] else {
-                panic!("baseline line {line:?} is not `<file> <count>`");
-            };
-            (path.to_owned(), count.parse().expect("a baseline count"))
-        })
-        .collect()
-}
-
-/// What `found` and the baseline disagree on: a file with more faults than
-/// its count, each fault named with where its code goes, and a file with
-/// fewer.
-fn ratchet(found: &[Fault], baseline: &str) -> Vec<String> {
-    let (found_counts, allowed) = (counts(found), allowed(baseline));
-    let mut paths: Vec<&String> = found_counts.keys().chain(allowed.keys()).collect();
-    paths.sort();
-    paths.dedup();
-    paths
         .into_iter()
-        .filter_map(|path| {
-            let has = found_counts.get(path).copied().unwrap_or(0);
-            let allows = allowed.get(path).copied().unwrap_or(0);
-            let counted = format!("{path}: {has} faults, the baseline allows {allows}");
-            match has.cmp(&allows) {
-                std::cmp::Ordering::Equal => None,
-                std::cmp::Ordering::Less => Some(format!("{counted}: lower the baseline to {has}")),
-                std::cmp::Ordering::Greater => Some(format!("{counted}:{}", named(found, path))),
-            }
-        })
+        .map(|(path, has)| format!("{path}: {has} faults:{}", named(found, path)))
         .collect()
 }
 
@@ -206,20 +135,8 @@ fn named(found: &[Fault], path: &str) -> String {
 }
 
 #[test]
-fn shipped_source_keeps_the_platform_file_rules_or_its_baseline() {
-    let found = tree_faults(&repository());
-    let file = repository().join(BASELINE);
-    if std::env::var_os(REGENERATE).is_some() {
-        match baseline(&found) {
-            Some(text) => std::fs::write(&file, text).expect("write the baseline"),
-            None => {
-                let _ = std::fs::remove_file(&file);
-            }
-        }
-        return;
-    }
-    let allowed = std::fs::read_to_string(&file).unwrap_or_default();
-    let problems = ratchet(&found, &allowed);
+fn shipped_source_keeps_the_platform_file_rules() {
+    let problems = problems(&tree_faults(&repository()));
     assert!(
         problems.is_empty(),
         "platform file rules (xtask/tests/platform_files.rs, \
@@ -627,29 +544,13 @@ fn fault(path: &str) -> Fault {
 }
 
 #[test]
-fn a_count_above_the_baseline_fails_and_names_each_fault() {
-    let found = [fault("a.rs"), fault("a.rs"), fault("b.rs")];
-    let problems = ratchet(&found, "# a header\na.rs 1\nb.rs 1\n");
-    assert_eq!(problems.len(), 1);
-    assert!(problems[0].starts_with("a.rs: 2 faults, the baseline allows 1:\n  a.rs:3: "));
-    assert!(problems[0].contains("platform-files.md"));
-}
-
-#[test]
-fn a_file_the_baseline_does_not_name_may_have_no_fault() {
-    let problems = ratchet(&[fault("new.rs")], "a.rs 1\n");
-    assert_eq!(problems.len(), 2);
-    assert!(problems[0].starts_with("a.rs: 0 faults, the baseline allows 1: lower"));
-    assert!(problems[1].starts_with("new.rs: 1 faults, the baseline allows 0:"));
-}
-
-#[test]
-fn the_baseline_allows_exactly_what_it_was_written_from_and_goes_when_empty() {
+fn any_fault_fails_and_each_is_named_under_its_file() {
     let found = [fault("a.rs"), fault("b.rs"), fault("a.rs")];
-    let written = baseline(&found).unwrap();
-    assert!(written.starts_with(HEADER));
-    assert!(written.ends_with("a.rs 2\nb.rs 1\n"));
-    assert!(ratchet(&found, &written).is_empty());
-    assert_eq!(baseline(&[]), None);
-    assert!(ratchet(&[], "").is_empty());
+    let said = problems(&found);
+    assert_eq!(said.len(), 2);
+    assert!(said[0].starts_with("a.rs: 2 faults:\n  a.rs:3: "));
+    assert_eq!(said[0].matches("\n  a.rs:3: ").count(), 2);
+    assert!(said[0].contains("platform-files.md"));
+    assert!(said[1].starts_with("b.rs: 1 faults:\n  b.rs:3: "));
+    assert!(problems(&[]).is_empty());
 }

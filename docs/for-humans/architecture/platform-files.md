@@ -119,13 +119,5 @@ and builds nothing, so it runs on Linux, in `cargo xtask test`, and gives the
 verdict for every platform's files. Each fault names its file and line and
 says where the code goes.
 
-Code written before the rules breaks them, so
-`xtask/tests/platform_files_baseline.txt` allows each file its count of
-faults. A count may only go down, and a file it does not name may have none.
-When a change removes faults, lower the count, or write the file afresh:
-
-```sh
-CLIMON2_PLATFORM_FILES_BASELINE=write cargo test -p xtask --test platform_files
-```
-
-Never raise a count: move the code instead. The file goes when it is empty.
+Any fault fails the check: move the code to where the fault says. No file
+is allowed a count of faults.

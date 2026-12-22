@@ -18,7 +18,7 @@ pub use shipped::CLOCKS;
 use std::{collections::BTreeMap, path::Path};
 use syn::{BinOp, Expr, spanned::Spanned, visit::Visit};
 
-/// One kind of fault; the baseline counts each kind for each file.
+/// One kind of fault; the check reports each kind for each file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Rule {
     /// Test code outside give-up code reads the real clock or sets a real
@@ -56,7 +56,7 @@ impl Rule {
         Rule::ShippedRealClock,
     ];
 
-    /// The rule's name in the baseline.
+    /// The rule's name in the check's report.
     pub fn name(self) -> &'static str {
         [
             "real-time",
