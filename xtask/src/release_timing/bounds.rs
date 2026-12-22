@@ -143,6 +143,12 @@ const GRACE_WINDOWS: Scenario = windows(
     "a_client_ended_by_terminate_process_leaves_the_session_to_the_leave_policy",
 );
 
+/// LIM-01's restoration deadlines, whose fake daemon paces its records.
+const RESTORATION_DEADLINES: Scenario = e2e(
+    "limits",
+    "installed_library_bounds_a_restoration_by_its_stall_and_total_deadlines",
+);
+
 /// LIB-05 (`climon2-e2e/tests/passive.rs`): the library host marks each
 /// call (`climon2-fixtures/src/bin/library/script.rs`).
 const STALLED_INSTANCE: Scenario = Scenario {
@@ -492,7 +498,7 @@ pub(crate) const BOUNDS: [Bound; 28] = [
 
 /// Waits in real time a test once slept through, to hold that something
 /// did not happen meanwhile.
-pub(crate) const HOLDS: [Hold; 14] = [
+pub(crate) const HOLDS: [Hold; 16] = [
     // Was `thread::sleep(8 s)` in records_windows.rs, before the relay
     // starts again: three refused dials take that long on Windows (#1826
     // dropped it).
@@ -611,5 +617,20 @@ pub(crate) const HOLDS: [Hold; 14] = [
         ),
         "adv-04 stopped",
         Duration::from_secs(6),
+    ),
+    // Was the fake daemon's `pause_ms` of 250 and of 4,000 in limits.rs:
+    // a test build's library now stands its clock still and the daemon
+    // moves it on (#1798).
+    hold(
+        "LIM-01: the fake daemon pauses 250 ms after each paced Display of a restoration",
+        RESTORATION_DEADLINES,
+        "lim-01 paced",
+        Duration::from_millis(250),
+    ),
+    hold(
+        "LIM-01: the fake daemon pauses 4 s before each later Title changed",
+        RESTORATION_DEADLINES,
+        "lim-01 later",
+        Duration::from_secs(4),
     ),
 ];

@@ -34,10 +34,15 @@
 //! body is followed by `count` copies of that byte, for bodies too long to
 //! spell in an argument), `{"raw": hex}` (bytes as they are),
 //! `{"together": [action, ...]}` (several actions' bytes in one write),
-//! `{"bytewise": action}` (an action's bytes one at a time),
 //! `{"wait": "<path>"}` (until that file exists, bounded; an expired wait is
-//! recorded as `wait_expired`), `{"pause_ms": n}` (let `n` milliseconds
-//! pass, for the library's deadlines to measure, #99),
+//! recorded as `wait_expired`), `{"pause": {"until_ms": n, "after": path,
+//! "hold": mark}}` (let the library's time pass until `n` milliseconds
+//! past its clock's origin, for its deadlines to measure, #99: in a test
+//! build, whose host names the library's clock in `CLIMON2_CLIENT_CLOCK`,
+//! once the file `after` names exists, if it names one, the clock is set
+//! to stand still there; a release archive's library has no hook clock,
+//! so there the release-timing suite holds `mark` for real time instead,
+//! as `xtask/src/release_timing/bounds.rs` says, #1798),
 //! `"close"` (recorded as `closed` once the connection is dropped),
 //! `"reset"` (a close once bytes the library sent wait unread, so the
 //! library's read meets a reset, as a daemon closing on a request it never
@@ -50,6 +55,7 @@ use climon2_core::{
     protocol::{self, HelloRequest},
     wire::{FrameLimit, read_frame},
 };
+use climon2_test_net::release_timing;
 use serde_json::{Map, Value, json};
 use std::{
     fs,
@@ -61,7 +67,6 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
     thread::{self, JoinHandle},
-    time::Duration,
 };
 
 const DEFAULT_SESSION: &str = "0123456789abcdef0123456789abcdef";
@@ -312,7 +317,7 @@ impl Serving {
                         .expect("an object")
                         .remove(member.as_str().expect("a member name"));
                 }
-                self.write(stream, &frame(1, body.to_string().as_bytes()), false)
+                self.write(stream, &frame(1, body.to_string().as_bytes()))
             }
         }
     }
@@ -401,14 +406,12 @@ impl Serving {
                     self.wait(path);
                     return Next::Continue;
                 }
-                if let Some(pause) = action["pause_ms"].as_u64() {
-                    thread::sleep(Duration::from_millis(pause));
+                if let Some(pause) = action.get("pause") {
+                    self.pause(pause);
                     return Next::Continue;
                 }
-                let bytewise = action.get("bytewise").is_some();
-                let action = action.get("bytewise").unwrap_or(action);
                 let bytes = self.bytes(action);
-                self.write(stream, &bytes, bytewise)
+                self.write(stream, &bytes)
             }
         }
     }
@@ -456,20 +459,27 @@ impl Serving {
         }
     }
 
-    fn write(&self, stream: &mut UnixStream, bytes: &[u8], bytewise: bool) -> Next {
-        let written = if bytewise {
-            bytes.chunks(1).try_for_each(|byte| {
-                stream.write_all(byte)?;
-                stream.flush()?;
-                thread::sleep(Duration::from_millis(2));
-                Ok::<(), std::io::Error>(())
-            })
-        } else {
-            stream.write_all(bytes)
-        };
-        match written {
+    fn write(&self, stream: &mut UnixStream, bytes: &[u8]) -> Next {
+        match stream.write_all(bytes) {
             Ok(()) => Next::Continue,
             Err(_) => Next::Close,
+        }
+    }
+
+    /// Lets the library's time pass to `pause`'s `until_ms`: on the hook
+    /// clock a test build's host names, once the file `after` names exists,
+    /// or, against a release archive, as long as the release-timing suite
+    /// holds `hold`.
+    fn pause(&self, pause: &Value) {
+        if let Some(clock) = std::env::var_os(CLIENT_CLOCK) {
+            if let Some(path) = pause["after"].as_str() {
+                self.wait(path);
+            }
+            let until = pause["until_ms"].as_u64().expect("a time");
+            set_clock(Path::new(&clock), until);
+        }
+        if let Some(mark) = pause["hold"].as_str() {
+            release_timing::hold(mark);
         }
     }
 }
@@ -532,6 +542,17 @@ fn hold(stream: &mut UnixStream, received: &Mutex<Vec<Value>>) -> bool {
 fn unread(stream: &UnixStream) -> bool {
     use std::os::fd::AsRawFd;
     climon2_fixtures::readable(stream.as_raw_fd())
+}
+
+/// The variable naming the file of the library's hook clock.
+const CLIENT_CLOCK: &str = "CLIMON2_CLIENT_CLOCK";
+
+/// Stands the hook clock of `file` still `millis` past its origin, the
+/// file replaced whole so that no reading finds it half written.
+fn set_clock(file: &Path, millis: u64) {
+    let staged = file.with_extension("staged");
+    fs::write(&staged, format!("={millis}")).expect("the clock is written");
+    fs::rename(&staged, file).expect("the clock is set");
 }
 
 /// Waits, bounded, for `path` to exist: whether it does.
