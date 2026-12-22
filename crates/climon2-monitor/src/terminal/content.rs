@@ -1,6 +1,6 @@
 //! What a session terminal's model holds: its views, its history and the
 //! memory they take.
-use super::Terminal;
+use super::{Control, Terminal};
 use climon2_vt::{Geometry, Model, view::View};
 
 impl Terminal {
@@ -50,6 +50,14 @@ impl Terminal {
             let base = Model::mandatory(model.geometry(), rows).current_model;
             model.footprint().saturating_sub(base)
         })
+    }
+
+    /// Whether the monitor holds control on this connection that it would
+    /// take back on the next one: control held or being restored, unless
+    /// the monitor dropped this connection's client itself, for an update
+    /// the model refused (#119).
+    pub(crate) fn takes_back(&self) -> bool {
+        !self.dropped && matches!(self.control(), Control::Restoring | Control::Controlling)
     }
 
     /// Gives up the model's oldest history chunk, never the one holding its
@@ -129,6 +137,7 @@ mod tests {
         let marks = "\u{301}".repeat(10_000);
         terminal.present(&mut parser, Presentation::Display(marks.into()));
         let why = terminal.take_rejection().expect("the client is dropped");
+        assert!(!terminal.takes_back(), "a dropped client is not taken back");
         assert!(why.starts_with("terminal model over its limit: "), "{why}");
         assert_eq!(terminal.error(), Some(why.as_str()));
         assert_eq!(terminal.take_rejection(), None);

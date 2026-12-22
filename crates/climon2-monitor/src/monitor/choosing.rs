@@ -1,8 +1,9 @@
 //! What choosing a session does to control (spec #73, "Enter"; ADR 0019):
 //! the session chosen is selected and taken, and the one selected before is
-//! no longer shown, so it is yielded. A session its user chooses is taken
-//! afresh, whoever controls it (owner decision, 2026-12-22). One the
-//! selection falls to is only retaken, if nobody controlled it since.
+//! no longer shown, so it is yielded. Whenever the monitor comes to show
+//! a session it takes control of it afresh, whoever controls it: when its
+//! user chooses it, and when the selection falls to it (owner decisions,
+//! 2026-12-22).
 use super::*;
 use crate::machine::Machine;
 
@@ -41,16 +42,17 @@ impl Monitor {
         self.select(Some(id));
     }
 
-    /// The selection falls to `id` because the row selected went away:
-    /// the monitor chose it, not its user, so it takes nothing from
-    /// another client. A session this monitor yielded is retaken by the
-    /// period it held ([`Terminal::back`]), which the session daemon
-    /// declines if anyone controlled it since; any other is left as it is.
+    /// The selection falls to `id` because the row selected went away.
+    /// The monitor now shows it, so it takes control of it as Enter on its
+    /// row would, whoever controls it (owner decision, 2026-12-22): a
+    /// connected row is acquired, and any other is selected read-only.
+    /// Its size follows with its grant.
     pub(super) fn fall(&mut self, id: Option<SessionAt>) {
         self.select(id.clone());
-        if let Some(id) = id {
-            let retake = self.terminals.get_mut(&id).and_then(Terminal::back);
-            self.request(&id, retake);
+        let connected = id.filter(|id| self.registry.kind(id) == Some(Kind::Connected));
+        if let Some(id) = connected {
+            let request = self.terminal(&id).acquire();
+            self.request(&id, Some(request));
         }
     }
 
@@ -61,22 +63,20 @@ impl Monitor {
         if self.selected != id {
             self.reacquire.moved();
             if let Some(left) = self.selected.take() {
-                self.leave(&left, true);
+                self.leave(&left);
             }
         }
         self.selected = id;
     }
 
     /// `id` is not shown (ADR 0019): its client yields it, if it owes a
-    /// Yield ([`Terminal::leave`]). Control held while it was `shown`
-    /// until now is retaken if the selection later falls to it
-    /// ([`Monitor::fall`]). A remote session is
+    /// Yield ([`Terminal::leave`]). A remote session is
     /// never yielded, whatever its relay says its client selected: the
     /// monitor link carries no Yield until #1312.
-    pub(super) fn leave(&mut self, id: &SessionAt, shown: bool) {
+    pub(super) fn leave(&mut self, id: &SessionAt) {
         let terminal = self.terminals.get_mut(id);
         let local = terminal.filter(|_| id.machine == Machine::Local);
-        let owed = local.and_then(|terminal| terminal.leave(shown));
+        let owed = local.and_then(Terminal::leave);
         self.request(id, owed);
     }
 
@@ -302,13 +302,13 @@ mod tests {
         assert_eq!(monitor.control(&alpha), Control::Acquiring);
     }
 
-    /// CTL-02 and CTL-09 (Contract): a selection that falls to a session,
-    /// because the row selected went away, is the monitor's choice and not
-    /// its user's. It retakes a session this monitor yielded by the period
-    /// it held, once, and asks nothing of any other: it never takes a
-    /// session from another client by itself.
+    /// CTL-02 (Contract): a selection that falls to a session, because
+    /// the row selected went away, shows that session, so the monitor
+    /// takes control of it as it does of one its user chooses, whether or
+    /// not it ever controlled it (owner decision, 2026-12-22). With no
+    /// row left nothing is selected and nothing asked.
     #[test]
-    fn a_selection_that_falls_to_a_session_retakes_it_and_never_acquires_it() {
+    fn a_selection_that_falls_to_a_session_takes_control_of_it() {
         let (_home, mut monitor) = monitor();
         let (alpha, beta) = (discovered(&mut monitor, 1), discovered(&mut monitor, 2));
         let gamma = discovered(&mut monitor, 3);
@@ -320,22 +320,56 @@ mod tests {
 
         monitor.dismiss(&beta);
         assert_eq!(monitor.selected(), Some(&gamma), "the row now at its place");
-        assert_eq!(asked(&mut monitor), [], "never yielded: nothing to retake");
-        assert_eq!(monitor.control(&gamma), Control::NotControlling);
+        assert_eq!(asked(&mut monitor), [(gamma.clone(), Request::Acquire)]);
+        assert_eq!(monitor.control(&gamma), Control::Acquiring);
 
         monitor.dismiss(&gamma);
         assert_eq!(monitor.selected(), Some(&alpha), "the row before it");
-        assert_eq!(asked(&mut monitor), [(alpha.clone(), Request::Retake(4))]);
-        assert_eq!(monitor.control(&alpha), Control::Acquiring);
-        monitor.fall(None);
-        monitor.fall(Some(alpha.clone()));
-        assert_eq!(asked(&mut monitor), [], "a period is retaken once");
+        assert_eq!(asked(&mut monitor), [(alpha.clone(), Request::Acquire)]);
+        monitor.dismiss(&alpha);
+        assert_eq!(monitor.selected(), None);
+        assert_eq!(asked(&mut monitor), []);
+    }
+
+    /// `at`'s connection ends, and its next client opens.
+    fn reconnects(monitor: &mut Monitor, at: &SessionAt) {
+        monitor.report(at, ClientEvent::Ended, AT, &Viewing);
+        opens(monitor, at);
+    }
+
+    /// LOSS-06 (Contract; owner decision, 2026-12-22): the selected
+    /// session's connection ends while the monitor controls it. As its
+    /// next client opens the monitor takes control of it again, once. A
+    /// session whose control another client had taken is not taken back,
+    /// nor is one that is not selected.
+    #[test]
+    fn a_selected_session_controlled_when_its_connection_ended_is_taken_again() {
+        let (_home, mut monitor) = monitor();
+        let (alpha, beta) = (discovered(&mut monitor, 1), discovered(&mut monitor, 2));
+        enters(&mut monitor, &alpha);
+        granted(&mut monitor, &alpha, 4);
+        asked(&mut monitor);
+        reconnects(&mut monitor, &alpha);
+        assert_eq!(asked(&mut monitor), [(alpha.clone(), Request::Acquire)]);
+        granted(&mut monitor, &alpha, 5);
+        says(
+            &mut monitor,
+            &alpha,
+            Presentation::Answered(Request::Acquire, Ok(())),
+        );
+        reconnects(&mut monitor, &beta);
+        assert_eq!(asked(&mut monitor), [], "Beta is not selected");
+
+        let taken = Presentation::Revoked(crate::terminal::Revocation::Takeover);
+        says(&mut monitor, &alpha, taken);
+        reconnects(&mut monitor, &alpha);
+        assert_eq!(asked(&mut monitor), [], "another client took it");
+        assert_eq!(monitor.control(&alpha), Control::NotControlling);
     }
 
     /// CTL-04 (Contract): control granted for a session that is not shown
-    /// is yielded at once, and that yield leaves nothing to retake.
-    /// Choosing that session later takes control of it, as any choice
-    /// does.
+    /// is yielded at once. Choosing that session later takes control of
+    /// it, as any choice does.
     #[test]
     fn ctl_04_a_promotion_for_a_session_not_shown_is_yielded_at_once() {
         let (_home, mut monitor) = monitor();
@@ -348,30 +382,15 @@ mod tests {
         assert_eq!(monitor.control(&beta), Control::NotControlling);
         assert_eq!(monitor.control(&alpha), Control::Restoring);
 
-        monitor.fall(Some(beta.clone()));
-        assert_eq!(
-            asked(&mut monitor),
-            [(alpha.clone(), Request::Yield)],
-            "nothing to retake"
-        );
-        assert_eq!(monitor.control(&beta), Control::NotControlling);
-        monitor.act(
-            Action::Drive(Drive::TakeControl),
-            crate::clipboard::tests::epoch(),
-            &Viewing,
-        );
-        assert_eq!(asked(&mut monitor), [(beta.clone(), Request::Acquire)]);
-        assert_eq!(monitor.control(&beta), Control::Acquiring);
-        enters(&mut monitor, &alpha);
         enters(&mut monitor, &beta);
         assert_eq!(
             asked(&mut monitor),
             [
-                (alpha.clone(), Request::Acquire),
+                (alpha.clone(), Request::Yield),
                 (beta.clone(), Request::Acquire)
-            ],
-            "a choice takes control"
+            ]
         );
+        assert_eq!(monitor.control(&beta), Control::Acquiring);
     }
 
     /// A selection that falls away yields the session it leaves, and the
@@ -388,6 +407,35 @@ mod tests {
         assert_eq!(monitor.selected(), None);
         monitor.select(None);
         assert_eq!(asked(&mut monitor), []);
+    }
+
+    /// The attention jump takes control of the session it selects, as any
+    /// choice of its user does, and asks for nothing where the monitor
+    /// already controls the session.
+    #[test]
+    fn the_attention_jump_takes_control_unless_it_is_held() {
+        let (_home, mut monitor) = monitor();
+        let (alpha, beta) = (discovered(&mut monitor, 1), discovered(&mut monitor, 2));
+        monitor.fall(Some(alpha));
+        let status = registry::Status {
+            state: registry::State::NeedsAttention,
+            changed: AT,
+            episode: Some(1),
+        };
+        let needs = ClientEvent::Report(registry::Report::Status(status));
+        monitor.report(&beta, needs, AT, &Viewing);
+        let _ = asked(&mut monitor);
+        let jumps = |monitor: &mut Monitor| {
+            let now = crate::clipboard::tests::epoch();
+            monitor.act(Action::Choose(Choice::Jump), now, &Viewing);
+        };
+        jumps(&mut monitor);
+        assert_eq!(monitor.selected(), Some(&beta));
+        assert_eq!(asked(&mut monitor), [(beta.clone(), Request::Acquire)]);
+        granted(&mut monitor, &beta, 5);
+        jumps(&mut monitor);
+        let again = asked(&mut monitor);
+        assert!(!again.contains(&(beta, Request::Acquire)), "{again:?}");
     }
 
     /// Remote sessions stay as they are until the monitor link carries

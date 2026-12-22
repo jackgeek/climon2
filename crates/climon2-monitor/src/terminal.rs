@@ -177,7 +177,6 @@ impl Terminal {
     pub(crate) fn acquire(&mut self) -> Request {
         self.acquiring = Acquiring::Awaited;
         self.error = None;
-        self.yielding.asked();
         Request::Acquire
     }
 

@@ -783,9 +783,9 @@ fn settle(monitor: &mut Monitor) {
 }
 
 /// LOSS-06 through the library (L9): when the link drops while the
-/// monitor controls its selected remote session, and the relay, linked
-/// again, found the session with no controller, the monitor takes control
-/// of it again by itself, once its new client is open.
+/// monitor controls its selected remote session, and the relay links
+/// again, the monitor takes control of it again by itself, once its new
+/// client is open.
 #[test]
 fn loss_06_control_held_at_the_drop_is_taken_back_after_the_reconnect() {
     let Playing {
@@ -852,16 +852,17 @@ fn loss_06_a_session_not_controlled_at_the_drop_recovers_passively() {
 
 /// LOSS-06 through the library: a session the relay, linked again, found
 /// with a controller, as when a local client took control during the gap,
-/// is not taken back.
+/// is taken back all the same: the monitor shows it, so it takes control
+/// of it (owner decision, 2026-12-22).
 #[test]
-fn loss_06_a_session_controlled_since_the_drop_recovers_passively() {
+fn loss_06_a_session_controlled_since_the_drop_is_taken_back_too() {
     let Playing {
         _directory,
         mut monitor,
         mut relay,
         own,
         served,
-        ..
+        remote,
     } = playing();
     until(&mut monitor, taking);
     served.drop_link();
@@ -869,7 +870,9 @@ fn loss_06_a_session_controlled_since_the_drop_recovers_passively() {
     relay.answer(Streams::Play { controlled: true });
     let again = relay.serve(own);
     again.say(session(1, "vim"));
-    passive(&mut monitor, &again);
+    until(&mut monitor, taking);
+    assert_eq!(monitor.selected(), Some(&remote));
+    assert!(takes_control(&again.heard()));
     assert_eq!(leave(&mut monitor), Verdict::Clean);
 }
 

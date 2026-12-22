@@ -413,7 +413,7 @@ whose selected session has reached displayed
 [readiness](../../../GLOSSARY.md#protocol-and-plugin-concepts) can count as viewing.
 A [monitor](../../../GLOSSARY.md#sessions)
 [yields](../../../GLOSSARY.md#attachment-and-control) a session it stops
-showing, and takes control of it again when its user chooses it
+showing, and takes control of it again when it next shows it
 ([control follows showing](monitor/lifecycle.md#control-follows-showing)).
 A background client retains control without viewing only where it cannot
 yield: with a session daemon that lacks `yield-v1`, and for a remote

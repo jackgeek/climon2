@@ -1,14 +1,15 @@
-//! Taking control back after a reconnect (#505; resolution #198, item 9):
-//! pure. The hub monitor takes control of a remote session again by itself
-//! only when all three hold: it controlled the session when its relay's
-//! link ended, nobody has controlled it since, and it is still the
-//! selected session, with no selection change in between. Its relay says
-//! whether it found the session with a controller when it started the new
-//! client; one that did, or could not tell, leaves recovery passive. A
-//! client that took control and left again during the gap leaves no
-//! controller behind, so it goes unseen and control is taken back. Local
-//! sessions always recover passively. At most one session waits: the one
-//! selected when its link ended. The end of a client that went with its
+//! Taking control back after a reconnect (#505; resolution #198, item 9;
+//! owner decision of 2026-12-22 on #1310): pure. The monitor takes control
+//! of a session again by itself when both hold: it controlled the session
+//! when its connection ended, and it is still the selected session, with
+//! no selection change in between. It does so whoever has controlled the
+//! session since: the monitor shows the session, so it takes control of
+//! it, and the last takeover wins. A session whose control another client
+//! had taken before the connection ended is not taken back: losing control
+//! to another client is never by itself a reason to take it back. A local
+//! session is taken back as its new client opens. A remote one waits for
+//! its relay to link again and to start its new client. At most one
+//! session waits: the one selected when its connection ended. The end of a client that went with its
 //! link can be heard later than the link's end, even after its relay has
 //! linked again (#1163). Whichever end is heard first settles which session
 //! was selected, so every selection change after it counts (#737); the
@@ -29,7 +30,8 @@ pub(crate) struct Reacquire {
 
 struct Held {
     id: SessionAt,
-    relay: PublicKey,
+    /// The relay of a remote session; none for a local one.
+    relay: Option<PublicKey>,
     stage: Stage,
 }
 
@@ -40,8 +42,8 @@ enum Stage {
     Lost,
     /// Its relay has linked again.
     Relinked,
-    /// The relay found it with no controller when it started the new
-    /// client.
+    /// Its new client may be taken as it opens: a local session's at
+    /// once, a remote one's since its relay started it after the relink.
     Free,
 }
 
@@ -71,15 +73,18 @@ impl Reacquire {
         }
     }
 
-    /// `id` waits to be taken back, if it is a remote session.
+    /// `id` waits to be taken back: a remote session until its relay
+    /// links again, a local one only until its new client opens.
     fn wait(&mut self, id: &SessionAt) {
-        if let Machine::Relay(relay) = id.machine {
-            self.held = Some(Held {
-                id: id.clone(),
-                relay,
-                stage: Stage::Lost,
-            });
-        }
+        let (relay, stage) = match id.machine {
+            Machine::Relay(relay) => (Some(relay), Stage::Lost),
+            Machine::Local => (None, Stage::Free),
+        };
+        self.held = Some(Held {
+            id: id.clone(),
+            relay,
+            stage,
+        });
     }
 
     /// The selection changed: nothing is taken back.
@@ -89,20 +94,22 @@ impl Reacquire {
 
     /// `relay` has linked again.
     pub(crate) fn relinked(&mut self, relay: PublicKey) {
-        if let Some(held) = self.held.as_mut().filter(|held| held.relay == relay) {
+        if let Some(held) = self.held.as_mut().filter(|held| held.relay == Some(relay)) {
             held.stage = held.stage.after_relink();
         }
     }
 
-    /// The relay found `id` `controlled` or not when it started its client.
-    /// A session found with one, found before a reconnect, or whose old
-    /// client never said it ended under control, is not taken back.
-    pub(crate) fn found(&mut self, id: &SessionAt, controlled: bool) {
+    /// The relay of `id` started its client, and said whether it found
+    /// the session with a controller, which no longer decides anything
+    /// (ADR 0019). A session whose client was started before a reconnect,
+    /// or whose old client never said it ended under control, is not
+    /// taken back.
+    pub(crate) fn found(&mut self, id: &SessionAt) {
         let ended = !self.unheard.remove(id);
         let Some(held) = self.held.as_mut().filter(|held| held.id == *id) else {
             return;
         };
-        if ended && held.stage == Stage::Relinked && !controlled {
+        if ended && held.stage == Stage::Relinked {
             held.stage = Stage::Free;
         } else {
             self.held = None;
@@ -153,43 +160,59 @@ mod tests {
     }
 
     /// LOSS-06: a remote session lost while selected and controlled is
-    /// taken back once its relay links again, finds it with no controller
-    /// and its client opens; once only.
+    /// taken back once its relay links again and its new client opens,
+    /// whatever the relay found; once only.
     #[test]
     fn loss_06_a_session_controlled_at_the_drop_is_taken_back_once() {
         let mut reacquire = relinked();
-        reacquire.found(&remote(1), false);
+        reacquire.found(&remote(1));
         assert!(!reacquire.opened(&remote(2)), "another session");
         assert!(reacquire.opened(&remote(1)));
         assert!(!reacquire.opened(&remote(1)), "once");
     }
 
+    /// LOSS-06: a local session lost while selected and controlled is
+    /// taken back as its new client opens, once, with no relay to wait
+    /// for; not one that was not controlled or not selected, and not after
+    /// a selection change.
+    #[test]
+    fn loss_06_a_local_session_controlled_at_the_drop_is_taken_back_once() {
+        let local = SessionAt::local(id(1));
+        let mut reacquire = Reacquire::default();
+        reacquire.lost(&local, true, true);
+        assert!(!reacquire.opened(&remote(1)), "another session");
+        assert!(reacquire.opened(&local));
+        assert!(!reacquire.opened(&local), "once");
+        for (selected, controlled) in [(true, false), (false, true)] {
+            reacquire.lost(&local, selected, controlled);
+            assert!(!reacquire.opened(&local), "{selected} {controlled}");
+        }
+        reacquire.lost(&local, true, true);
+        reacquire.moved();
+        assert!(!reacquire.opened(&local), "the selection changed");
+    }
+
     /// LOSS-06: nothing is taken back of a session not controlled or not
-    /// selected at the drop, nor of a local session.
+    /// selected at the drop.
     #[test]
     fn loss_06_only_a_selected_controlled_remote_session_waits() {
-        let local = SessionAt::local(id(1));
-        let lost = [
-            (remote(1), true, false),
-            (remote(1), false, true),
-            (local.clone(), true, true),
-        ];
+        let lost = [(remote(1), true, false), (remote(1), false, true)];
         for (id, selected, controlled) in lost {
             let mut reacquire = Reacquire::default();
             reacquire.lost(&id, selected, controlled);
             reacquire.relinked(relay(1));
-            reacquire.found(&id, false);
+            reacquire.found(&id);
             assert!(!reacquire.opened(&id), "{id:?} {selected} {controlled}");
         }
     }
 
-    /// LOSS-06: a session the relay found with a controller, or could not
-    /// tell, recovers passively.
+    /// LOSS-06: a client started a second time with no reconnect in
+    /// between recovers passively.
     #[test]
-    fn loss_06_a_session_found_controlled_is_not_taken_back() {
+    fn loss_06_a_client_started_again_without_a_reconnect_is_not_taken_back() {
         let mut reacquire = relinked();
-        reacquire.found(&remote(1), true);
-        reacquire.found(&remote(1), false);
+        reacquire.found(&remote(1));
+        reacquire.found(&remote(1));
         assert!(!reacquire.opened(&remote(1)));
     }
 
@@ -201,11 +224,11 @@ mod tests {
         before_relink.lost(&remote(1), true, true);
         before_relink.moved();
         before_relink.relinked(relay(1));
-        before_relink.found(&remote(1), false);
+        before_relink.found(&remote(1));
         assert!(!before_relink.opened(&remote(1)));
 
         let mut before_open = relinked();
-        before_open.found(&remote(1), false);
+        before_open.found(&remote(1));
         before_open.moved();
         assert!(!before_open.opened(&remote(1)));
     }
@@ -218,9 +241,9 @@ mod tests {
         let mut no_relink = Reacquire::default();
         no_relink.lost(&remote(1), true, true);
         no_relink.relinked(relay(2));
-        no_relink.found(&remote(1), false);
+        no_relink.found(&remote(1));
         no_relink.relinked(relay(1));
-        no_relink.found(&remote(1), false);
+        no_relink.found(&remote(1));
         assert!(!no_relink.opened(&remote(1)));
     }
 
@@ -229,9 +252,9 @@ mod tests {
     #[test]
     fn another_sessions_word_changes_nothing() {
         let mut reacquire = relinked();
-        reacquire.found(&remote(2), true);
+        reacquire.found(&remote(2));
         reacquire.lost(&remote(2), false, true);
-        reacquire.found(&remote(1), false);
+        reacquire.found(&remote(1));
         reacquire.relinked(relay(1));
         assert!(reacquire.opened(&remote(1)));
     }
@@ -255,7 +278,7 @@ mod tests {
             reacquire.relinked(relay(1));
             reacquire.lost(&remote(2), false, false);
             reacquire.lost(&remote(1), true, controlled);
-            reacquire.found(&remote(1), false);
+            reacquire.found(&remote(1));
             assert_eq!(reacquire.opened(&remote(1)), controlled);
         }
     }
@@ -274,7 +297,7 @@ mod tests {
         for mut reacquire in [again, since] {
             reacquire.lost(&remote(1), true, true);
             reacquire.relinked(relay(1));
-            reacquire.found(&remote(1), false);
+            reacquire.found(&remote(1));
             assert!(!reacquire.opened(&remote(1)));
         }
     }
@@ -291,10 +314,10 @@ mod tests {
             if old_end_heard {
                 reacquire.lost(&remote(1), true, false);
             }
-            reacquire.found(&remote(1), false);
+            reacquire.found(&remote(1));
             assert!(!reacquire.opened(&remote(1)), "{old_end_heard}");
             reacquire.lost(&remote(1), true, true);
-            reacquire.found(&remote(1), false);
+            reacquire.found(&remote(1));
             assert!(!reacquire.opened(&remote(1)), "{old_end_heard}");
         }
     }
@@ -305,7 +328,7 @@ mod tests {
     fn an_open_before_the_relays_word_takes_nothing_back() {
         let mut reacquire = relinked();
         assert!(!reacquire.opened(&remote(1)));
-        reacquire.found(&remote(1), false);
+        reacquire.found(&remote(1));
         assert!(reacquire.opened(&remote(1)));
     }
 }

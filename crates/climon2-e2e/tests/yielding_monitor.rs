@@ -1,11 +1,12 @@
 //! Control follows showing (ADR 0019; #1310) through the packaged monitor,
 //! real client libraries and real session daemons: CTL-02, CTL-04 and
 //! CTL-08 to CTL-10 at the Monitor layer. Switching away yields the session
-//! left. Choosing a session takes control of it, whoever controls it. A
-//! session the selection falls to is retaken only if nobody controlled it
-//! since. A promotion for a session not shown is yielded at once, and a
-//! session daemon that does not offer `yield-v1` keeps the earlier
-//! behaviour.
+//! left. Whenever the monitor comes to show a session it takes control of
+//! it, whoever controls it: when its user chooses it and when the
+//! selection falls to it. A monitor that loses control to another client
+//! takes nothing back by itself. A promotion for a session not shown is
+//! yielded at once, and a session daemon that does not offer `yield-v1`
+//! keeps the earlier behaviour.
 //! Nothing here waits on real time: each step waits for its effect.
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
@@ -28,7 +29,6 @@ use support::{
     },
 };
 
-const NOT_CONTROLLED_HERE: &str = "This session is not controlled here.";
 const NO_CONTENT: &str = "No terminal content is available.";
 /// The capability family a session daemon here may withhold.
 const YIELD: &str = "yield-v1";
@@ -217,13 +217,13 @@ fn deletes(monitor: &mut Terminal, title: &str) {
     monitor.send("\x1b\x1b[I").unwrap();
 }
 
-/// CTL-09 (Monitor): the monitor chooses a session by itself when the
-/// row selected goes away and the selection falls to another. It then
-/// retakes a session it yielded, since nobody controlled it meanwhile,
-/// and takes nothing from a client that controls it now: the monitor
-/// shows the placeholder, and that client keeps its control and its keys.
+/// CTL-02 (Monitor): when the row selected goes away the selection
+/// falls to another session, which the monitor now shows, so it takes
+/// control of it: of a session it yielded, and of one another client
+/// controls, which then shows that the session is viewed elsewhere (owner
+/// decision, 2026-12-22).
 #[test]
-fn ctl_09_a_selection_that_falls_to_a_yielded_session_retakes_it_unless_controlled_since() {
+fn ctl_02_a_selection_that_falls_to_a_session_takes_control_of_it() {
     let package = Package::new();
     let alpha = watched(&package, "Alpha");
     watched(&package, "Beta");
@@ -242,24 +242,65 @@ fn ctl_09_a_selection_that_falls_to_a_yielded_session_retakes_it_unless_controll
     let mut other = attach(&package, &alpha);
     state_is(&package, &alpha, &controlled());
     deletes(&mut monitor, "Gamma");
-    shows(&mut monitor, NOT_CONTROLLED_HERE);
-    monitor.send("m").unwrap();
-    past_restoration(&package, &mut other, "Alpha", "five");
-    assert!(
-        !other.screen().contains(VIEWED_ELSEWHERE),
-        "{}",
-        other.screen()
-    );
-    other.send("o").unwrap();
-    received_by(&package, "Alpha", b"ao");
-    state_is(&package, &alpha, &controlled());
-
-    monitor.send(TAKE_CONTROL).unwrap();
-    ready(&package, &mut monitor, "Alpha", "six");
+    ready(&package, &mut monitor, "Alpha", "five");
     shows(&mut other, VIEWED_ELSEWHERE);
-    types(&package, &mut monitor, "t", ("Alpha", b"aot"));
+    types(&package, &mut monitor, "m", ("Alpha", b"am"));
+
     support::detach(&mut other, &alpha);
+    state_is(&package, &alpha, &controlled());
     leave(monitor);
+    finished(&package);
+}
+
+/// Whether `monitor`'s top row says it controls `title`.
+fn controlling(monitor: &Terminal, title: &str) -> bool {
+    let screen = monitor.screen();
+    let top = screen.lines().next().unwrap_or_default();
+    top.starts_with(title) && top.contains("Controlling")
+}
+
+/// CTL-09 (Monitor): two monitors show the same session. The one whose
+/// user chose it last controls it. The other shows that the session is
+/// viewed elsewhere and takes nothing back by itself, whatever the session
+/// prints and whatever is typed: losing control to another client is never
+/// a reason to take it back, so the two settle. The take-control key in
+/// the monitor that lost it takes it again, and then that one keeps it.
+#[test]
+fn ctl_09_two_monitors_showing_one_session_settle() {
+    let package = Package::new();
+    let alpha = watched(&package, "Alpha");
+    let both = json!({"lifecycle": "attached", "attachments": 2, "controlled": true});
+    let mut first = local_monitor(&package);
+    controls(&package, &mut first, "Alpha", "one");
+    let mut second = local_monitor(&package);
+    controls(&package, &mut second, "Alpha", "two");
+    shows(&mut first, VIEWED_ELSEWHERE);
+    state_is(&package, &alpha, &both);
+
+    first.send("x").unwrap();
+    types(&package, &mut second, "a", ("Alpha", b"a"));
+    past_restoration(&package, &mut second, "Alpha", "three");
+    types(&package, &mut second, "b", ("Alpha", b"ab"));
+    assert!(controlling(&second, "Alpha"), "{}", second.screen());
+    let lost = first.screen();
+    assert!(lost.contains(VIEWED_ELSEWHERE), "{lost}");
+    assert!(!lost.contains("three"), "{lost}");
+
+    first.send(TAKE_CONTROL).unwrap();
+    ready(&package, &mut first, "Alpha", "four");
+    shows(&mut second, VIEWED_ELSEWHERE);
+    second.send("y").unwrap();
+    types(&package, &mut first, "c", ("Alpha", b"abc"));
+    past_restoration(&package, &mut first, "Alpha", "five");
+    types(&package, &mut first, "d", ("Alpha", b"abcd"));
+    assert!(controlling(&first, "Alpha"), "{}", first.screen());
+    let lost = second.screen();
+    assert!(lost.contains(VIEWED_ELSEWHERE), "{lost}");
+    assert!(!lost.contains("five"), "{lost}");
+    state_is(&package, &alpha, &both);
+
+    leave(first);
+    leave(second);
     finished(&package);
 }
 
