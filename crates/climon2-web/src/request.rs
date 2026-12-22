@@ -36,6 +36,7 @@
 //! gets the 404 until its ticket builds it
 //! ([#1362](https://github.com/jackgeek/climon2/issues/1362)).
 mod host;
+mod opening;
 use crate::{
     answers::{self, Answer, Refusal},
     page::{Accepts, File},
@@ -270,22 +271,6 @@ impl<'a> Request<'a> {
         stated.and_then(|query| query.strip_prefix("build=")) == Some(build)
     }
 
-    /// The socket that a request to `host` opens, when it is a WebSocket
-    /// upgrade: it has each of the headers of one exactly once, and
-    /// `tungstenite` accepts them.
-    fn opening(&self, host: Host<'_>, build: &str) -> Result<Served, &'static Refusal> {
-        let mut values = [&b""[..]; 4];
-        for (value, name) in values.iter_mut().zip(socket::UPGRADE_HEADERS) {
-            *value = self.one(name).ok_or(&Refusal::OBJECT)?;
-        }
-        let accept = socket::accept(self.minor, values).ok_or(&Refusal::OBJECT)?;
-        Ok(Served::Socket(Opening {
-            address: format!("http://{}", host.named),
-            accept,
-            current: self.states(build),
-        }))
-    }
-
     /// The address the request was sent to, when it is one this web
     /// monitor knows and every forwarded host header says the same.
     fn address(&self) -> Option<Host<'a>> {
@@ -382,15 +367,16 @@ pub(crate) mod tests {
     pub(crate) const PORT: u16 = 7280;
 
     /// The web monitor's own build in these tests.
-    const BUILD: &str = "0123456789abcdef";
+    pub(crate) const BUILD: &str = "0123456789abcdef";
 
     /// What the request `text` holds comes to: its first line and headers.
-    fn met(text: &str) -> Asked {
+    pub(crate) fn met(text: &str) -> Asked {
         let mut headers = [httparse::EMPTY_HEADER; 16];
         let mut parsed = httparse::Request::new(&mut headers);
         let status = parsed.parse(text.as_bytes()).expect("an HTTP request");
         assert!(status.is_complete(), "{text:?}");
         let request = Request {
+            minor: parsed.version.unwrap(),
             method: parsed.method.unwrap(),
             target: parsed.path.unwrap(),
             headers: parsed.headers,
@@ -404,6 +390,7 @@ pub(crate) mod tests {
         match met(text) {
             Asked::Answer(answer) => answer,
             Asked::Post(posting) => panic!("{text:?} waits for its body: {posting:?}"),
+            Asked::Socket(opening) => panic!("{text:?} opens the socket: {opening:?}"),
         }
     }
 
@@ -417,10 +404,17 @@ pub(crate) mod tests {
                 status.strip_prefix("HTTP/1.1 ").unwrap().to_owned()
             }
             Asked::Post(_) => POSTING.to_owned(),
+            Asked::Socket(_) => OPENING.to_owned(),
         }
     }
 
     /// Stands for the status of a `POST` that waits for its body.
+    /// Stands for the status of a request that opens the socket.
+    pub(crate) const OPENING: &str = "the socket opens";
+    /// The status of a request for the socket that is no WebSocket
+    /// upgrade, and of a `POST` whose body is not the object its path
+    /// expects.
+    const NOT_EXPECTED: &str = "400 Bad Request";
     const POSTING: &str = "its body is awaited";
     const OTHER_BUILD: &str = "409 Conflict";
 
@@ -428,8 +422,8 @@ pub(crate) mod tests {
     pub(crate) const REDIRECT: &str = "307 Temporary Redirect";
     pub(crate) const WRONG_ADDRESS: &str = "421 Misdirected Request";
     pub(crate) const NOT_FOUND: &str = "404 Not Found";
-    const FORBIDDEN: &str = "403 Forbidden";
-    const TOO_LARGE: &str = "413 Content Too Large";
+    pub(crate) const FORBIDDEN: &str = "403 Forbidden";
+    pub(crate) const TOO_LARGE: &str = "413 Content Too Large";
 
     pub(crate) fn host(value: &str) -> String {
         format!("Host: {value}\r\n")
@@ -523,6 +517,7 @@ pub(crate) mod tests {
         match (path, build) {
             ("/pair" | "/pair/status", true) => POSTING,
             ("/pair" | "/pair/status", false) => OTHER_BUILD,
+            ("/socket", _) => NOT_EXPECTED,
             _ => NOT_FOUND,
         }
     }
@@ -603,7 +598,7 @@ pub(crate) mod tests {
             let headers = format!("{}Origin: http://{own}\r\n{rest}", host(own));
             match met(&format!("POST {target} HTTP/1.1\r\n{headers}\r\n")) {
                 Asked::Post(posting) => posting,
-                Asked::Answer(answer) => panic!("{target} at {own}: {answer:?}"),
+                other => panic!("{target} at {own}: {other:?}"),
             }
         };
         let pair = posting(
@@ -846,7 +841,7 @@ pub(crate) mod tests {
             }
         }
         for (method, target) in [("GET", "/"), ("HEAD", "/"), ("GET", "/socket")] {
-            let unbodied = if target == "/" { OK } else { NOT_FOUND };
+            let unbodied = if target == "/" { OK } else { NOT_EXPECTED };
             for passing in ["", "Content-Length: 0\r\n", "Content-Length: 000\r\n"] {
                 assert_eq!(
                     declared(method, target, passing),
@@ -905,6 +900,7 @@ pub(crate) mod tests {
                       Accept-Encoding: gzip\r\n\r\n";
         parsed.parse(bytes).unwrap();
         let request = Request {
+            minor: 1,
             method: "GET",
             target: "/",
             headers: parsed.headers,
