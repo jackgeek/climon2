@@ -3794,7 +3794,7 @@ fn the_selected_session_fills_the_host_below_one_top_row_at_its_effective_geomet
 /// selected controller. Selecting a session, initially or explicitly, sizes
 /// it to the host less the top row; after another is selected, host resizes
 /// reach only that one, the first having been yielded (ADR 0019);
-/// selecting the first again retakes it and sizes it to the host as it is
+/// selecting the first again takes control of it and sizes it to the host as it is
 /// then.
 #[test]
 fn host_resizes_reach_only_the_selected_controller() {
@@ -4756,7 +4756,7 @@ fn uncontrolled_screen(label: &str, status: &str, says: &str) -> String {
 /// Beta then yields Alpha (ADR 0019), which its daemon reports with no
 /// attachment, and typed keys reach only the selected session. Alpha's
 /// title updates while it is yielded, under the large drawer, and switching
-/// back retakes Alpha, as nobody controlled it since. When another client attaches,
+/// back takes control of Alpha again. When another client attaches,
 /// the last acquisition wins: the selection stays on Alpha, which shows
 /// only the placeholder with its takeover hint, never its cached output;
 /// typed keys and a host resize reach no session, the take-control key does
@@ -4856,7 +4856,7 @@ fn a_revoked_selection_shows_only_the_placeholder_until_the_take_control_key() {
     terminal.send("td").unwrap();
     received_by(&package, "Alpha", b"actd");
     // Beta, yielded all along, received nothing more: once selected and
-    // retaken, what it receives next follows anything sent before.
+    // taken again, what it receives next follows anything sent before.
     terminal.send("\x1dg").unwrap();
     enter_on(&mut terminal, "Beta");
     top_row_is(&mut terminal, &controlled("Beta", RUNNING));
@@ -8404,10 +8404,7 @@ fn glance(terminal: &mut Terminal, status: &str, label: &str) {
 /// `done`, controlled in the background, so never acquired again. Another
 /// client's attach takes Alpha over, and from Alpha's placeholder prefix+j
 /// jumps to Gamma once Gamma reports `done`; then, once Alpha reports
-/// `blocked` while the other client shows it, prefix+j selects Alpha and
-/// takes nothing from that client (ADR 0019): Alpha shows the placeholder
-/// and is not acknowledged, until the take-control key acquires it and
-/// prefix+j, with Alpha controlled, acknowledges it.
+/// `blocked` while the other client shows it, prefix+j takes Alpha back.
 /// Beta's daemon killed after Beta reported `done` leaves it Disconnected,
 /// which never qualifies, so prefix+j keeps Alpha selected and says so in
 /// the top row's error slot. Each jump's acknowledgement shows only once
@@ -8455,17 +8452,8 @@ fn prefix_j_jumps_to_the_newest_connected_attention_and_acknowledges_it_once_rea
     report_state(&package, "Alpha", "blocked");
     glance(&mut terminal, ATTENTION, "Alpha");
     terminal.send("\x1dj").unwrap();
-    shows(&mut terminal, &not_controlled_screen("Alpha", ATTENTION));
-    assert!(
-        !other.screen().contains(VIEWED_ELSEWHERE),
-        "{}",
-        other.screen()
-    );
-    terminal.send("t").unwrap();
-    other.wait_for_text(VIEWED_ELSEWHERE).unwrap();
-    ready_at(&mut terminal, "Alpha", ATTENTION, "29 120");
-    terminal.send("\x1dj").unwrap();
     ready_at(&mut terminal, "Alpha", ACKNOWLEDGED, "29 120");
+    other.wait_for_text(VIEWED_ELSEWHERE).unwrap();
 
     report_state(&package, "Beta", "done");
     glance(&mut terminal, ATTENTION, "Beta");

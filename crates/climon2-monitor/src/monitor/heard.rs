@@ -251,7 +251,9 @@ impl Monitor {
     /// and its retained cache discarded. A selected row's selection falls
     /// back to the row now at its place, else the one before it, else none,
     /// and its consumer hears of the removal to move its own highlight;
-    /// neither acquires anything.
+    /// neither acquires anything. A row the selection falls to is retaken
+    /// only if this monitor yielded it and nobody controlled it since
+    /// ([`Monitor::fall`]).
     pub(super) fn dismiss(&mut self, id: &SessionAt) {
         let before = self.registry.rows();
         self.registry.dismiss(id);
@@ -260,7 +262,7 @@ impl Monitor {
         self.annotations.forget(id);
         let after = self.registry.rows();
         if self.selected.as_ref() == Some(id) {
-            self.select(delete::fallback(id, &ids(&before), &ids(&after)));
+            self.fall(delete::fallback(id, &ids(&before), &ids(&after)));
         }
         self.events.push(Event::Removed {
             id: id.clone(),

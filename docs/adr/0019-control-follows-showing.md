@@ -20,3 +20,7 @@ A [monitor](../../GLOSSARY.md#sessions) used to keep control of every session it
 - A passive monitor connection still receives status, notifications, title and progress, so a monitor still raises toasts for a session it yielded.
 - A web monitor waits 15 seconds after the last web view showing a session drops before yielding; a deliberate switch yields at once. Before an upgrade restart it yields everything at once and passes the remembered periods to the new process, never to disk.
 - Stream opened's Controlled field stays in link revision 1 but no longer decides the retake after a reconnect.
+
+## Amendment, 2026-12-22: a user's choice takes control
+
+The owner decided on [#1310](https://github.com/jackgeek/climon2/issues/1310): "if the user intends on viewing a session it should take control automatically." A monitor therefore sends Retake only for a session the monitor itself chose to show, as when the selection falls to it because the row selected went away. A session its user chooses is taken afresh with Take control, whoever controls it and whether or not anyone controlled it since the yield: the last takeover wins. This is the rule [#1137](https://github.com/jackgeek/climon2/issues/1137) gave the web view. Where this record says a monitor retakes a session "when it is shown again", read it with that distinction. Yield, Retake and the session daemon's rule for granting a Retake are unchanged.

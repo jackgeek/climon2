@@ -1,9 +1,11 @@
 //! Control follows showing (ADR 0019; #1310) through the packaged monitor,
 //! real client libraries and real session daemons: CTL-02, CTL-04 and
 //! CTL-08 to CTL-10 at the Monitor layer. Switching away yields the session
-//! left, switching back retakes it only if nobody controlled it since, a
-//! promotion for a session not shown is yielded at once, and a session
-//! daemon that does not offer `yield-v1` keeps the earlier behaviour.
+//! left. Choosing a session takes control of it, whoever controls it. A
+//! session the selection falls to is retaken only if nobody controlled it
+//! since. A promotion for a session not shown is yielded at once, and a
+//! session daemon that does not offer `yield-v1` keeps the earlier
+//! behaviour.
 //! Nothing here waits on real time: each step waits for its effect.
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
@@ -126,12 +128,11 @@ fn types(package: &Package, monitor: &mut Terminal, keys: &str, (title, expected
 
 /// CTL-02 (Monitor): choosing Beta yields Alpha, which its daemon then
 /// reports with no attachment and no controller, and keys reach only the
-/// session shown. Choosing Alpha again retakes it, since nobody controlled
-/// it meanwhile. Another client then controls Beta and leaves it: choosing
-/// Beta shows the placeholder, with nothing taken and no key delivered,
-/// until the take-control key acquires it.
+/// session shown. Choosing Alpha again takes control of it. Another client
+/// then controls Beta and leaves it: choosing Beta takes control of it all
+/// the same, because its user chose it (owner decision, 2026-12-22).
 #[test]
-fn ctl_02_switching_away_yields_and_switching_back_retakes_unless_controlled_since() {
+fn ctl_02_switching_away_yields_and_choosing_again_takes_control() {
     let package = Package::new();
     let alpha = watched(&package, "Alpha");
     let beta = watched(&package, "Beta");
@@ -153,13 +154,8 @@ fn ctl_02_switching_away_yields_and_switching_back_retakes_unless_controlled_sin
     let mut other = attach(&package, &beta);
     support::detach(&mut other, &beta);
     state_is(&package, &beta, &free());
-    enter(&mut monitor, "Beta");
-    shows(&mut monitor, NOT_CONTROLLED_HERE);
+    controls(&package, &mut monitor, "Beta", "four");
     state_is(&package, &alpha, &free());
-    state_is(&package, &beta, &free());
-    monitor.send("x").unwrap();
-    monitor.send(TAKE_CONTROL).unwrap();
-    ready(&package, &mut monitor, "Beta", "four");
     state_is(&package, &beta, &controlled());
     types(&package, &mut monitor, "d", ("Beta", b"bd"));
     received_by(&package, "Alpha", b"ac");
@@ -169,11 +165,12 @@ fn ctl_02_switching_away_yields_and_switching_back_retakes_unless_controlled_sin
 }
 
 /// CTL-09 (Monitor): while another client controls the session the
-/// monitor yielded, choosing it again takes nothing from that client: the
-/// monitor shows the placeholder, and the other client keeps its control
-/// and its keys.
+/// monitor yielded, choosing it again takes control of it from that
+/// client, as choosing any session does: the last takeover wins. The
+/// other client shows that the session is viewed elsewhere, and the keys
+/// go to the monitor's.
 #[test]
-fn ctl_09_a_declined_retake_takes_nothing_from_the_client_in_control() {
+fn ctl_09_choosing_a_session_another_client_controls_takes_control_of_it() {
     let package = Package::new();
     let alpha = watched(&package, "Alpha");
     watched(&package, "Beta");
@@ -184,19 +181,83 @@ fn ctl_09_a_declined_retake_takes_nothing_from_the_client_in_control() {
 
     let mut other = attach(&package, &alpha);
     state_is(&package, &alpha, &controlled());
-    enter(&mut monitor, "Alpha");
+    controls(&package, &mut monitor, "Alpha", "three");
+    shows(&mut other, VIEWED_ELSEWHERE);
+    types(&package, &mut monitor, "m", ("Alpha", b"m"));
+
+    support::detach(&mut other, &alpha);
+    state_is(&package, &alpha, &controlled());
+    leave(monitor);
+    finished(&package);
+}
+
+/// Deletes the running session `title` in `monitor`: its row, the one
+/// match of a search for it, is highlighted, the Delete key asks, and
+/// Terminate and remove is confirmed. Returns once its row is gone, which
+/// leaves only the search for it, and closes the drawer.
+fn deletes(monitor: &mut Terminal, title: &str) {
+    monitor.send("\x1dg").unwrap();
+    monitor.send(title).unwrap();
+    lists(monitor, &[&["Running", title]]);
+    monitor.send("\x1b[B\x1b[3~").unwrap();
+    shows(monitor, "Delete session");
+    monitor.send("\t").unwrap();
+    shows(monitor, "[ Terminate and remove ]");
+    monitor.send("\r").unwrap();
+    give_up::until(|gave_up| {
+        let screen = monitor.screen();
+        let listed = |row: &str| row.contains("Running") && row.contains(title);
+        if !screen.contains("Delete session") && !screen.lines().any(listed) {
+            return Some(());
+        }
+        assert!(!gave_up, "{title} never removed:\n{screen}");
+        None
+    });
+    // A lone Escape is told from a sequence by the focus report after it.
+    monitor.send("\x1b\x1b[I").unwrap();
+}
+
+/// CTL-09 (Monitor): the monitor chooses a session by itself when the
+/// row selected goes away and the selection falls to another. It then
+/// retakes a session it yielded, since nobody controlled it meanwhile,
+/// and takes nothing from a client that controls it now: the monitor
+/// shows the placeholder, and that client keeps its control and its keys.
+#[test]
+fn ctl_09_a_selection_that_falls_to_a_yielded_session_retakes_it_unless_controlled_since() {
+    let package = Package::new();
+    let alpha = watched(&package, "Alpha");
+    watched(&package, "Beta");
+    let mut monitor = local_monitor(&package);
+    controls(&package, &mut monitor, "Alpha", "one");
+    controls(&package, &mut monitor, "Beta", "two");
+    state_is(&package, &alpha, &free());
+    deletes(&mut monitor, "Beta");
+    ready(&package, &mut monitor, "Alpha", "three");
+    state_is(&package, &alpha, &controlled());
+    types(&package, &mut monitor, "a", ("Alpha", b"a"));
+
+    watched(&package, "Gamma");
+    controls(&package, &mut monitor, "Gamma", "four");
+    state_is(&package, &alpha, &free());
+    let mut other = attach(&package, &alpha);
+    state_is(&package, &alpha, &controlled());
+    deletes(&mut monitor, "Gamma");
     shows(&mut monitor, NOT_CONTROLLED_HERE);
     monitor.send("m").unwrap();
-    past_restoration(&package, &mut other, "Alpha", "three");
+    past_restoration(&package, &mut other, "Alpha", "five");
     assert!(
         !other.screen().contains(VIEWED_ELSEWHERE),
         "{}",
         other.screen()
     );
     other.send("o").unwrap();
-    received_by(&package, "Alpha", b"o");
+    received_by(&package, "Alpha", b"ao");
     state_is(&package, &alpha, &controlled());
 
+    monitor.send(TAKE_CONTROL).unwrap();
+    ready(&package, &mut monitor, "Alpha", "six");
+    shows(&mut other, VIEWED_ELSEWHERE);
+    types(&package, &mut monitor, "t", ("Alpha", b"aot"));
     support::detach(&mut other, &alpha);
     leave(monitor);
     finished(&package);
@@ -227,10 +288,11 @@ fn stopped(pid: Pid) {
 /// answered: Alpha's daemon is stopped while the monitor leaves Alpha and
 /// returns to it, so neither request is answered meanwhile. The monitor
 /// holds nothing of Alpha at once: it shows no content of it and delivers
-/// no key. Once the daemon runs again it serves the Yield, then the Retake
-/// behind it, and the monitor controls Alpha in a new control period.
+/// no key. Once the daemon runs again it serves the Yield, then the Take
+/// control behind it, and the monitor controls Alpha in a new control
+/// period.
 #[test]
-fn ctl_09_a_switch_away_and_back_before_the_yield_is_answered_retakes() {
+fn ctl_09_a_switch_away_and_back_before_the_yield_is_answered_takes_control() {
     let package = Package::new();
     let alpha = watched(&package, "Alpha");
     watched(&package, "Beta");
@@ -260,8 +322,8 @@ fn ctl_09_a_switch_away_and_back_before_the_yield_is_answered_retakes() {
 /// detaches, so its daemon promotes the monitor's passive connection. The
 /// monitor is showing Other, so it yields Promoted at once: its daemon
 /// reports it with no attachment. Other keeps the selection and the keys.
-/// Choosing Promoted later shows the placeholder, with nothing to retake,
-/// until the take-control key acquires it.
+/// Choosing Promoted later takes control of it, as choosing any session
+/// does.
 #[test]
 fn ctl_04_a_promotion_for_a_session_not_shown_is_yielded_at_once() {
     let package = Package::new();
@@ -276,11 +338,7 @@ fn ctl_04_a_promotion_for_a_session_not_shown_is_yielded_at_once() {
     state_is(&package, &promoted, &free());
     types(&package, &mut monitor, "o", ("Other", b"o"));
 
-    enter(&mut monitor, "Promoted");
-    shows(&mut monitor, NOT_CONTROLLED_HERE);
-    state_is(&package, &promoted, &free());
-    monitor.send(TAKE_CONTROL).unwrap();
-    ready(&package, &mut monitor, "Promoted", "two");
+    controls(&package, &mut monitor, "Promoted", "two");
     state_is(&package, &promoted, &controlled());
     types(&package, &mut monitor, "p", ("Promoted", b"p"));
     received_by(&package, "Other", b"o");

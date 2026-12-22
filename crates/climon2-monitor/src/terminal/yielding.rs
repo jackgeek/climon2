@@ -1,28 +1,13 @@
 //! Control follows showing (ADR 0019; #1310): what a session terminal
 //! remembers of the session it stopped showing. Pure, and kept in memory
-//! only. A monitor yields a session it stops showing, and on showing it
-//! again retakes it by the control period it held, which the session daemon
-//! grants only if nobody controlled the session since. Nothing here
-//! applies to a connection that did not select `yield-v1`: it keeps its
-//! control in the background, as before.
+//! only. A monitor yields a session it stops showing. When its user
+//! chooses the session again it takes control afresh, as any choice does
+//! (owner decision, 2026-12-22). When the monitor itself shows it again,
+//! because the selection fell to it, it retakes it by the control period
+//! it held, which the session daemon grants only if nobody controlled the
+//! session since. Nothing here applies to a connection that did not select
+//! `yield-v1`: it keeps its control in the background, as before.
 use super::{Acquiring, Declined, Request, Terminal};
-
-/// What showing the session again does.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(crate) enum Return {
-    /// The monitor never yielded it: it is taken as an explicit choice
-    /// takes it.
-    #[default]
-    Fresh,
-    /// The monitor yielded it while it showed it under this control
-    /// period: it is retaken by that period.
-    Period(u64),
-    /// The monitor yielded it and has nothing to retake: it was granted
-    /// control it had not asked for, another client had taken it, or its
-    /// Retake was already used. It stays uncontrolled until its user takes
-    /// control.
-    Nothing,
-}
 
 /// Where the Yield of a session no longer shown stands.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -44,7 +29,11 @@ pub(super) struct Yielding {
     /// session daemon counts it as an attachment, controlling or not.
     attached: bool,
     leaving: Leaving,
-    returning: Return,
+    /// The control period to retake when the monitor shows the session
+    /// again by itself: the one it yielded while it showed the session.
+    /// None when it yielded nothing, was granted control it had not asked
+    /// for, had lost it to another client, or used its Retake already.
+    returning: Option<u64>,
     /// How many requests for control the monitor's user made that are not
     /// answered: a grant that comes meanwhile is one they asked for.
     asked: u32,
@@ -102,9 +91,7 @@ impl Yielding {
         if owed {
             let wanted = shown || self.asked > 0;
             self.leaving = Leaving::Submitted;
-            self.returning = held
-                .filter(|_| wanted)
-                .map_or(Return::Nothing, Return::Period);
+            self.returning = held.filter(|_| wanted);
         }
         owed
     }
@@ -129,7 +116,7 @@ impl Yielding {
             return;
         }
         if refused.is_some() {
-            self.returning = Return::Nothing;
+            self.returning = None;
         }
         self.leaving = Leaving::No;
         self.attached = false;
@@ -145,33 +132,26 @@ impl Yielding {
         goes
     }
 
-    /// The session is shown again: what that does. A period is retaken
-    /// once.
-    pub(super) fn back(&mut self) -> Return {
-        let returning = self.returning;
-        if matches!(returning, Return::Period(_)) {
-            self.returning = Return::Nothing;
-        }
-        returning
+    /// The monitor shows the session again by itself: the period to
+    /// retake, once.
+    pub(super) fn back(&mut self) -> Option<u64> {
+        self.returning.take()
     }
 }
 
 impl Terminal {
-    /// The session is shown again (ADR 0019): the request that brings its
+    /// The monitor shows the session again by itself, as when the
+    /// selection falls to it (ADR 0019): the request that brings its
     /// control back, awaited as an Acquire is. A session the monitor
     /// yielded is retaken by the period it held, which the session daemon
-    /// declines if anyone controlled it since; one it has nothing to retake
-    /// of asks for nothing, and stays uncontrolled until its user takes
-    /// control. One it never yielded is acquired.
+    /// declines if anyone controlled it since. With nothing to retake it
+    /// asks for nothing, and the session stays uncontrolled until its user
+    /// chooses it: the monitor never takes a session from another client
+    /// by itself.
     pub(crate) fn back(&mut self) -> Option<Request> {
-        match self.yielding.back() {
-            Return::Fresh => Some(self.acquire()),
-            Return::Period(period) => {
-                self.acquire();
-                Some(Request::Retake(period))
-            }
-            Return::Nothing => None,
-        }
+        let period = self.yielding.back()?;
+        self.acquire();
+        Some(Request::Retake(period))
     }
 
     /// The session is not shown (ADR 0019): the Yield its connection owes,
@@ -378,17 +358,20 @@ mod tests {
         assert_eq!(terminal.back(), None);
     }
 
-    /// A session the monitor never yielded is taken as an explicit choice
-    /// takes it, and an Acquire still awaited when it is no longer shown
-    /// owes no Yield: its grant does, when it comes. That grant is one the
-    /// user asked for, so its period is retaken, as is the period of a
-    /// Retake granted after the user looked away again.
+    /// A session the monitor never yielded has nothing to retake: only
+    /// its user's choice acquires it. An Acquire still awaited when the
+    /// session is no longer shown owes no Yield: its grant does, when it
+    /// comes. That grant is one the user asked for, so its period is
+    /// retaken, as is the period of a Retake granted after the user looked
+    /// away again.
     #[test]
     fn a_grant_asked_for_that_comes_after_looking_away_is_retaken() {
         let mut terminal = yielding();
-        assert_eq!(terminal.back(), Some(Request::Acquire));
+        assert_eq!(terminal.back(), None, "never yielded");
+        assert_eq!(terminal.control(), Control::NotControlling);
+        assert_eq!(terminal.acquire(), Request::Acquire);
         assert_eq!(terminal.leave(true), None);
-        assert_eq!(terminal.back(), Some(Request::Acquire));
+        assert_eq!(terminal.acquire(), Request::Acquire);
         grant(&mut terminal, 4);
         assert_eq!(terminal.leave(false), Some(Request::Yield));
         answered(&mut terminal, Request::Acquire, Ok(()));
@@ -418,7 +401,7 @@ mod tests {
 
     /// CTL-10 (pure supplement): a connection that did not select
     /// `yield-v1` yields nothing: control stays in the background, and
-    /// showing the session again acquires it, as before.
+    /// there is nothing to retake when the monitor shows it again.
     #[test]
     fn without_the_family_control_is_kept_and_nothing_is_yielded() {
         let mut terminal = Terminal::new(LIMITS);
@@ -428,7 +411,8 @@ mod tests {
         assert_eq!(terminal.leave(false), None);
         assert_eq!(terminal.control(), Control::Controlling);
         assert_eq!(terminal.authority(), Some(authority(4)));
-        assert_eq!(terminal.back(), Some(Request::Acquire));
+        assert_eq!(terminal.back(), None);
+        assert_eq!(terminal.control(), Control::Controlling);
     }
 
     /// A Yield refused for want of room goes again once an answer frees

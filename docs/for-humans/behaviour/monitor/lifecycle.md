@@ -91,20 +91,43 @@ not wait for the Yield's answer to do so, because no
 Yield. The connection stays open and its row keeps its title, status and
 toasts.
 
-**Returning to a session.** Choosing a session the monitor yielded
+**Returning to a session.** What returning does depends on who chose the
+session (owner decision, 2026-12-22: "if the user intends on viewing a
+session it should take control automatically").
+
+**The user chose it.** The monitor takes control of it afresh, from
+whoever has it, and the last takeover wins. It does so whether or not this
+monitor yielded the session, and whether or not another client controlled
+it since. These are the user's choices:
+
+- Enter or a click on a row of the sessions list, including the row of the
+  session already selected;
+- the keys that switch to the next or the previous session;
+- the attention jump, which then acknowledges the session's attention once
+  it is viewed;
+- the take-control key on the placeholder.
+
+Initial selection, when the monitor starts, takes control too, as before.
+
+**The monitor chose it.** The monitor takes nothing from another client.
+This is the case when the row selected goes away, by a confirmed Delete or
+a forgotten relay, and the selection falls to another session. If the
+monitor yielded that session, it
 [retakes](../../../../GLOSSARY.md#attachment-and-control) it by the
-[control period](../../../../GLOSSARY.md#attachment-and-control) the monitor
-held when it yielded. The session daemon decides:
+[control period](../../../../GLOSSARY.md#attachment-and-control) it held
+when it yielded. The session daemon decides:
 
 - **Granted**, if nobody controlled the session since. The session's
   restoration follows and it is shown live.
 - **Declined** otherwise. The session shows the
   [placeholder](../../../../GLOSSARY.md#attachment-and-control), saying it
-  is not controlled here, until the take-control key acquires it.
+  is not controlled here, until its user chooses it or presses the
+  take-control key.
 
 A period is retaken once. The monitor has nothing to retake, and asks for
-nothing on returning, when:
+nothing when the selection falls to a session, when:
 
+- it never yielded the session;
 - it was granted control it had not asked for while it was not showing
   the session, as a
   [promotion](../../../../GLOSSARY.md#attachment-and-control) does: it
@@ -112,11 +135,13 @@ nothing on returning, when:
 - another client had taken its control before it left;
 - its Retake was declined, or failed.
 
-The session then shows the placeholder until the take-control key acquires
-it. Three choices are explicit and acquire as before, taking control from
-whoever has it: the first choice of a session this monitor never yielded,
-Enter on the row of the session already selected, and the take-control key.
-Initial selection is unchanged.
+A promotion and a reconnect are the monitor's doing too, and neither takes
+control from anyone: a promotion for a session not shown is yielded at
+once, and a local connection that comes back asks for nothing.
+
+Stepping quickly past several sessions with the switch keys takes control
+of each in turn and yields it again, so a client that controlled one of
+them loses its control for that moment and does not get it back by itself.
 
 **What the monitor remembers.** Control periods are kept in memory, for the
 run. Nothing is written to disk, and a monitor that is started again
@@ -127,10 +152,10 @@ their records come back in the session daemon's order:
 
 | Race | What it comes to |
 |---|---|
-| The session is left and chosen again before the Yield is answered. | The Retake follows the Yield. A grant that arrives before the Yield's answer is one the Yield ends, so the monitor does not hold it. |
-| Another client takes control between the Yield and the Retake. | The Retake is declined: the placeholder. |
-| Control is granted for a session not shown. | It is yielded at once. A promotion gives nothing to retake. A grant that answers the user's own choice of that session, arriving after they chose another, is retaken by its period like any other. |
-| The connection or the session daemon ends in between. | The Yield ends with the connection, and recovery stays passive: the monitor sends no Retake by itself. Choosing the session again retakes it by the period, which the session daemon judges alone, on any connection. |
+| The session is left and chosen again before the Yield is answered. | The Take control follows the Yield. A grant that arrives before the Yield's answer is one the Yield ends, so the monitor does not hold it. |
+| Another client takes control after the Yield. | Chosen by its user, the session is taken from that client. If the selection fell to it, the Retake is declined: the placeholder. |
+| Control is granted for a session not shown. | It is yielded at once. A promotion gives nothing to retake. A grant that answers the user's own choice of that session, arriving after they chose another, is yielded at once too, and its period is kept for a Retake like any other. |
+| The connection or the session daemon ends in between. | The Yield ends with the connection, and recovery stays passive: the monitor sends no Retake by itself. Choosing the session again takes control of it. A period kept is still good for a Retake on the new connection, since the session daemon judges it alone. |
 | The session's command ends while it is yielded. | Its row shows the outcome. The monitor received none of its output since the yield, so it has no terminal content to show. |
 | The Yield finds no room among the requests awaiting answers. | It goes once an answer frees room. Until it is answered the monitor holds no grant for the session. |
 | The Yield is refused for another reason. | The monitor logs it, holds nothing and retakes nothing. The session daemon may still count the monitor as the controller until another client takes control. |
@@ -190,8 +215,9 @@ Recovery is passive: refresh metadata and reconcile retained state, but never
 automatically request takeover or replay indeterminate requests/input. The one
 exception, for remote sessions only, is
 [taking control back after a reconnect](#taking-control-back-after-a-reconnect).
-A session the monitor yielded is retaken only when its user chooses it
-again ([control follows showing](#control-follows-showing)).
+A session the monitor yielded is taken again when its user chooses it, and
+retaken by its period when the selection falls to it
+([control follows showing](#control-follows-showing)).
 Remove the
 reconnection overlay after reconnect; a selected non-controller shows its
 connected placeholder until explicit acquisition. Daemon-initiated passive

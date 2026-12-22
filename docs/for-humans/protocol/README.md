@@ -443,7 +443,11 @@ daemon that offers `yield-v1`:
   [passive monitor connection](../../../GLOSSARY.md#attachment-and-control).
   From the moment it stops showing the session it treats its control as
   over: it does not wait for the answer.
-- Shown again, the session is
+- Shown again because its user chose it, the session is taken with
+  [Take control](monitor-client/request-take-control.md), whoever controls
+  it (owner decision, 2026-12-22).
+- Shown again because the monitor chose it, as when the selection falls to
+  it, the session is
   [retaken](../../../GLOSSARY.md#attachment-and-control) with
   [Retake](monitor-client/request-retake.md), which names the
   [control period](../../../GLOSSARY.md#attachment-and-control) the monitor
@@ -464,7 +468,8 @@ until the monitor link carries the two requests
 In every case, background clients receive neither application input nor
 monitor resize requests. A revoked client shows a placeholder, not live
 screen mirroring, and must not automatically take control back. A Retake is
-the one exception, and it takes nothing from a client that controlled the
+the one exception, sent only for a session the monitor itself chose to
+show, and it takes nothing from a client that controlled the
 session since: the session daemon checks the period and grants in one step.
 Core title/status data continues
 to flow regardless of control, as does structured notification/progress

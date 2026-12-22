@@ -1,14 +1,16 @@
 //! What choosing a session does to control (spec #73, "Enter"; ADR 0019):
 //! the session chosen is selected and taken, and the one selected before is
-//! no longer shown, so it is yielded.
+//! no longer shown, so it is yielded. A session its user chooses is taken
+//! afresh, whoever controls it (owner decision, 2026-12-22). One the
+//! selection falls to is only retaken, if nobody controlled it since.
 use super::*;
 use crate::machine::Machine;
 
 impl Monitor {
     /// Enter acts on the row's condition when pressed (spec #73, "Enter"):
-    /// a connected row not known to be final is selected and taken
-    /// ([`Monitor::take`]): acquired, or retaken if this monitor yielded
-    /// it (ADR 0019); a
+    /// a connected row not known to be final is selected and acquired,
+    /// whether or not this monitor yielded it and whoever controls it now
+    /// (ADR 0019); a
     /// Starting or Unavailable row with no connected client, and a
     /// disconnected or final row, are selected without acquiring, read-only
     /// (#116). This monitor's own session has no row (owner decision on
@@ -19,8 +21,8 @@ impl Monitor {
         match self.registry.kind(&id) {
             Some(Kind::Connected) => {
                 self.dismiss_toast(&id, now, consumer);
-                let returning = self.choose(id.clone());
-                self.take(&id, returning, consumer);
+                self.choose(id.clone());
+                self.acquire(&id, consumer);
                 self.defer_acknowledgement();
             }
             Some(Kind::Unconnected | Kind::Retained) => {
@@ -30,17 +32,26 @@ impl Monitor {
         }
     }
 
-    /// Selects `id`, which its consumer hears: whether that changed the
-    /// selection, so that `id` is shown again and not chosen where it
-    /// already shows. A session selected before is yielded
-    /// ([`Monitor::select`]), and nothing is selected automatically any
-    /// more.
-    pub(super) fn choose(&mut self, id: SessionAt) -> bool {
+    /// Selects `id`, which its consumer hears. A session selected before
+    /// is yielded ([`Monitor::select`]), and nothing is selected
+    /// automatically any more.
+    pub(super) fn choose(&mut self, id: SessionAt) {
         self.events.push(Event::Selected);
         self.initial.selected();
-        let returning = self.selected.as_ref() != Some(&id);
         self.select(Some(id));
-        returning
+    }
+
+    /// The selection falls to `id` because the row selected went away:
+    /// the monitor chose it, not its user, so it takes nothing from
+    /// another client. A session this monitor yielded is retaken by the
+    /// period it held ([`Terminal::back`]), which the session daemon
+    /// declines if anyone controlled it since; any other is left as it is.
+    pub(super) fn fall(&mut self, id: Option<SessionAt>) {
+        self.select(id.clone());
+        if let Some(id) = id {
+            let retake = self.terminals.get_mut(&id).and_then(Terminal::back);
+            self.request(&id, retake);
+        }
     }
 
     /// Makes `id` the selection: a change of it means no session is taken
@@ -58,7 +69,8 @@ impl Monitor {
 
     /// `id` is not shown (ADR 0019): its client yields it, if it owes a
     /// Yield ([`Terminal::leave`]). Control held while it was `shown`
-    /// until now is retaken when it is shown again. A remote session is
+    /// until now is retaken if the selection later falls to it
+    /// ([`Monitor::fall`]). A remote session is
     /// never yielded, whatever its relay says its client selected: the
     /// monitor link carries no Yield until #1312.
     pub(super) fn leave(&mut self, id: &SessionAt, shown: bool) {
@@ -78,26 +90,12 @@ impl Monitor {
         }
     }
 
-    /// Takes control of `id` explicitly, then keeps the selected
+    /// Takes control of `id` explicitly, as its user chose, whoever
+    /// controls it: the last takeover wins. Then keeps the selected
     /// controller's size.
     pub(super) fn acquire(&mut self, id: &SessionAt, consumer: &dyn Consumer) {
-        self.take(id, false, consumer);
-    }
-
-    /// Asks for control of `id`, then keeps the selected controller's
-    /// size. Chosen where it already shows, it is taken explicitly. When
-    /// the choice is `returning` to it from another session, it is taken
-    /// as [`Terminal::back`] says: a session this monitor yielded is
-    /// retaken only if nobody controlled it since, and otherwise shows the
-    /// placeholder (ADR 0019).
-    pub(super) fn take(&mut self, id: &SessionAt, returning: bool, consumer: &dyn Consumer) {
-        let terminal = self.terminal(id);
-        let request = if returning {
-            terminal.back()
-        } else {
-            Some(terminal.acquire())
-        };
-        self.request(id, request);
+        let request = self.terminal(id).acquire();
+        self.request(id, Some(request));
         self.resize(consumer);
     }
 
@@ -253,11 +251,11 @@ mod tests {
     }
 
     /// CTL-02 (Contract): choosing another session yields the one shown
-    /// until then, and choosing it again retakes it by the period it was
-    /// held in, once. A session never yielded is acquired, and so is one
-    /// chosen where it already shows.
+    /// until then, and choosing it again takes control of it afresh, as
+    /// choosing any session does: one never yielded, and one chosen where
+    /// it already shows (owner decision, 2026-12-22).
     #[test]
-    fn ctl_02_switching_away_yields_and_switching_back_retakes_by_period() {
+    fn ctl_02_switching_away_yields_and_choosing_again_takes_control_afresh() {
         let (_home, mut monitor) = monitor();
         let (alpha, beta) = (discovered(&mut monitor, 1), discovered(&mut monitor, 2));
         enters(&mut monitor, &alpha);
@@ -298,23 +296,46 @@ mod tests {
             asked(&mut monitor),
             [
                 (beta.clone(), Request::Yield),
-                (alpha.clone(), Request::Retake(4))
+                (alpha.clone(), Request::Acquire)
             ]
-        );
-        assert_eq!(monitor.control(&alpha), Control::Acquiring);
-        enters(&mut monitor, &beta);
-        enters(&mut monitor, &alpha);
-        assert_eq!(
-            asked(&mut monitor),
-            [(beta.clone(), Request::Retake(9))],
-            "Alpha's Retake is still awaited, and its period is retaken once"
         );
         assert_eq!(monitor.control(&alpha), Control::Acquiring);
     }
 
+    /// CTL-02 and CTL-09 (Contract): a selection that falls to a session,
+    /// because the row selected went away, is the monitor's choice and not
+    /// its user's. It retakes a session this monitor yielded by the period
+    /// it held, once, and asks nothing of any other: it never takes a
+    /// session from another client by itself.
+    #[test]
+    fn a_selection_that_falls_to_a_session_retakes_it_and_never_acquires_it() {
+        let (_home, mut monitor) = monitor();
+        let (alpha, beta) = (discovered(&mut monitor, 1), discovered(&mut monitor, 2));
+        let gamma = discovered(&mut monitor, 3);
+        enters(&mut monitor, &alpha);
+        granted(&mut monitor, &alpha, 4);
+        enters(&mut monitor, &beta);
+        granted(&mut monitor, &beta, 9);
+        asked(&mut monitor);
+
+        monitor.dismiss(&beta);
+        assert_eq!(monitor.selected(), Some(&gamma), "the row now at its place");
+        assert_eq!(asked(&mut monitor), [], "never yielded: nothing to retake");
+        assert_eq!(monitor.control(&gamma), Control::NotControlling);
+
+        monitor.dismiss(&gamma);
+        assert_eq!(monitor.selected(), Some(&alpha), "the row before it");
+        assert_eq!(asked(&mut monitor), [(alpha.clone(), Request::Retake(4))]);
+        assert_eq!(monitor.control(&alpha), Control::Acquiring);
+        monitor.fall(None);
+        monitor.fall(Some(alpha.clone()));
+        assert_eq!(asked(&mut monitor), [], "a period is retaken once");
+    }
+
     /// CTL-04 (Contract): control granted for a session that is not shown
-    /// is yielded at once. Choosing that session later asks for nothing:
-    /// it shows the placeholder until the take-control key acquires it.
+    /// is yielded at once, and that yield leaves nothing to retake.
+    /// Choosing that session later takes control of it, as any choice
+    /// does.
     #[test]
     fn ctl_04_a_promotion_for_a_session_not_shown_is_yielded_at_once() {
         let (_home, mut monitor) = monitor();
@@ -327,8 +348,12 @@ mod tests {
         assert_eq!(monitor.control(&beta), Control::NotControlling);
         assert_eq!(monitor.control(&alpha), Control::Restoring);
 
-        enters(&mut monitor, &beta);
-        assert_eq!(asked(&mut monitor), [(alpha.clone(), Request::Yield)]);
+        monitor.fall(Some(beta.clone()));
+        assert_eq!(
+            asked(&mut monitor),
+            [(alpha.clone(), Request::Yield)],
+            "nothing to retake"
+        );
         assert_eq!(monitor.control(&beta), Control::NotControlling);
         monitor.act(
             Action::Drive(Drive::TakeControl),
@@ -337,6 +362,16 @@ mod tests {
         );
         assert_eq!(asked(&mut monitor), [(beta.clone(), Request::Acquire)]);
         assert_eq!(monitor.control(&beta), Control::Acquiring);
+        enters(&mut monitor, &alpha);
+        enters(&mut monitor, &beta);
+        assert_eq!(
+            asked(&mut monitor),
+            [
+                (alpha.clone(), Request::Acquire),
+                (beta.clone(), Request::Acquire)
+            ],
+            "a choice takes control"
+        );
     }
 
     /// A selection that falls away yields the session it leaves, and the
