@@ -469,8 +469,10 @@ fn debug_hook_startup_panic_and_never_ready_report_and_clean_up() {
         command.arg(&report);
         command.env("CLIMON2_DAEMON_FAULT", fault);
         if fault == "never-ready" {
-            // The product's own five seconds, on the system's clock, where other tests stand still.
+            // The product's own five seconds, on the system's clock, where other tests
+            // stand the CLI's clock and the daemon's start-up still.
             command.env_remove(give_up::daemon_startup().0);
+            command.env_remove(give_up::cli_deadlines().0);
         }
         let started = std::time::Instant::now();
         let mut terminal = Terminal::spawn(command, 40, 240).unwrap();
