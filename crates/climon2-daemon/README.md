@@ -830,6 +830,10 @@ of the session loop last an hour while `<path>` exists, so only output from the
 command, or its end, is sure to start the next turn (a signal that comes just
 before the wait does not): the saturation test's 8 MiB then
 arrive only if the loop reads again as soon as output is waiting.
+Once SIGTERM has closed the terminal, ticks are no longer held. On a timers
+clock standing still any wait is cut to 20 ms, so the log names the length the
+loop asked for, whenever it changes (`looks again after 2 ms`): the SIGTERM
+tests read it to see that the hold has ended.
 `CLIMON2_DAEMON_ISSUED=<period>,<restoration>` starts the session as if
 these were the control period and restoration ID issued last, so a test
 reaches their exhaustion.
