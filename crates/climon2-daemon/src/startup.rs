@@ -20,14 +20,6 @@ impl Failure {
     pub fn own(message: &'static str) -> Self {
         Self { code: 125, message }
     }
-    pub fn launch(code: u32) -> Self {
-        let message = if code == 127 {
-            "command not found"
-        } else {
-            "command cannot be executed"
-        };
-        Self { code, message }
-    }
 }
 
 /// Takes the annotations `exec` hands this daemon (#600) out of its
@@ -271,8 +263,11 @@ pub(crate) fn held() -> bool {
 }
 
 /// `CLIMON2_DAEMON_TICK_HOLD=<path>`: while `<path>` exists a tick of the
-/// session loop lasts an hour, so only the command's output, or its end,
-/// starts the next turn.
+/// session loop lasts an hour while the command's terminal is open, so only
+/// the command's output, or its end, is sure to start the next turn: a
+/// signal does so only if it comes during the wait, not just before it
+/// (#1872). Once a hang-up closed the terminal, ticks are no longer held
+/// (#1837).
 #[cfg(feature = "test-hooks")]
 pub(crate) fn ticks_held() -> bool {
     std::env::var_os("CLIMON2_DAEMON_TICK_HOLD").is_some_and(|hold| PathBuf::from(hold).exists())
@@ -297,6 +292,8 @@ pub(crate) fn issued(control: crate::control::Control) -> crate::control::Contro
 }
 
 #[cfg(feature = "test-hooks")]
-fn never_ready() {
-    std::thread::sleep(std::time::Duration::MAX);
+fn never_ready() -> ! {
+    loop {
+        std::thread::park();
+    }
 }

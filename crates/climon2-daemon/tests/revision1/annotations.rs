@@ -168,6 +168,7 @@ fn annotations_follow_initial_metadata_and_each_change_reaches_every_subscriber(
     );
     assert_eq!(first.response(), stored(true));
     let mut killer = committed_kill(&session);
+    session.pass_grace();
     let record = message(&mut unsubscribed);
     assert!(
         matches!(record, ServerMessage::CommandFinal(_)),
@@ -298,6 +299,7 @@ fn committed_termination_rejects_a_set() {
     let mut killer = committed_kill(&session);
     ask(&mut sender, |id| set(id, text("late"), None, None));
     rejected(sender.response(), "session_terminating");
+    session.pass_grace();
     super::assert_killed(&mut killer, &signalled(9));
     session.finish();
 }

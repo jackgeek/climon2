@@ -1,0 +1,264 @@
+name: Release timing
+
+# The real-time bounds that only a release archive can show (#1820): a
+# release archive has no test hooks, so no test clock drives it, and the
+# suites check against it only that a thing happens. `cargo xtask
+# release-timing` runs each scenario that holds such a bound against the
+# exact archive, on the owner's own machines, and fails the job when a bound
+# fails; its fix gets its own queue-jumping ticket. The bounds are in
+# xtask/src/release_timing/bounds.rs (docs/for-humans/quality-runners.md,
+# "Release timing").
+#
+# It runs on every push to main and on every release (release.yml calls it
+# with the release's own archives), never on pull requests: as with the
+# Quality gates, a fork's pull request could rewrite the workflow that guards
+# the machines, and only people with write access can push.
+#
+# Each system's job runs only while its platform is listed in the repository
+# variable CLIMON2_OWN_RUNNERS, and only while no Quality gate loads its
+# machine, for the bounds are real time. Each gate job of quality.yml has a
+# concurrency group of its own, which queues and never cancels:
+#
+#   own-hardware-linux-gate     the Linux gate, on the Omarchy PC
+#   own-hardware-windows-gate   the Windows gate, in that PC's VM
+#   own-hardware-macos-gate     the macOS gate, on the MacBook
+#
+# A runner runs one job at a time, so a job on a gate's runner never runs
+# with that gate. The Linux and Windows gates share the PC but start at once
+# (#1789), so they cannot share a group; instead the Linux job takes the
+# Linux runner and the Windows gate's group, and the Windows job, after it,
+# takes the Windows runner and the Linux gate's group. The macOS job takes
+# the MacBook's runner and its gate's group.
+on:
+  push:
+    branches: [main]
+  workflow_call:
+    inputs:
+      candidate_built:
+        description: The calling run already uploaded release-dist-* artifacts
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TARGET_DIR: target/release-timing
+
+jobs:
+  # The archives, on hosted runners: a release brings its own.
+  dist:
+    name: Release artifact / ${{ matrix.platform }}
+    if: ${{ !inputs.candidate_built }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            platform: macos-universal
+          - runner: ubuntu-24.04
+            platform: linux-x86_64-gnu
+          - runner: windows-2025
+            platform: windows-x86_64-msvc
+    runs-on: ${{ matrix.runner }}
+    env:
+      CARGO_TARGET_DIR: target
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: dist-${{ matrix.platform }}
+      - name: Require native architecture and install target slices
+        run: |
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            test "$PROCESSOR_ARCHITECTURE" = AMD64
+            rustup show active-toolchain
+          elif [[ "$RUNNER_OS" == Linux ]]; then
+            test "$(uname -m)" = x86_64
+            sudo apt-get update -qq
+            sudo apt-get install -y clang libclang-dev
+            rustup target add x86_64-unknown-linux-gnu
+          else
+            test "$(uname -m)" = arm64
+            rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          fi
+      - name: Build and verify the release artifact
+        run: cargo xtask dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-dist-${{ matrix.platform }}
+          path: target/dist/*
+          if-no-files-found: error
+
+  linux:
+    name: Linux release timing / own hardware
+    needs: dist
+    if: >-
+      !cancelled()
+      && (needs.dist.result == 'success' || needs.dist.result == 'skipped')
+      && contains(vars.CLIMON2_OWN_RUNNERS, 'linux')
+    runs-on: [self-hosted, Linux, X64, climon2-quality]
+    # The Linux runner keeps the Linux gate out; the group keeps the
+    # Windows gate, which shares the PC, out.
+    concurrency:
+      group: own-hardware-windows-gate
+      queue: max
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          clean: false
+      # As quality.yml's gates: a crate folder another branch left with no
+      # Cargo.toml breaks the workspace.
+      - name: Remove crate folders without a manifest
+        run: |
+          for dir in crates/*/; do [ -f "${dir}Cargo.toml" ] || rm -rf "$dir"; done
+      - name: Install pinned Rust toolchain
+        run: rustup show active-toolchain
+      - uses: ./.github/actions/controlled-bash
+      - name: End processes earlier jobs left
+        continue-on-error: true
+        run: python3 tools/test-mutation.py sweep target
+      - name: Clear stale test directories
+        continue-on-error: true
+        run: cargo xtask clear-test-tmp
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-dist-linux-x86_64-gnu
+          path: target/release-timing-dist
+      - name: Verify and name the exact downloaded artifact
+        run: |
+          cd target/release-timing-dist
+          sha256sum -c SHA256SUMS
+          archives=(climon2-*-linux-x86_64-gnu.tar.gz)
+          test "${#archives[@]}" = 1
+          echo "CLIMON2_RELEASE_TIMING_ARCHIVE=$PWD/${archives[0]}" >> "$GITHUB_ENV"
+      # The end-to-end suite runs the workspace's own binaries beside the
+      # archive's, so the whole workspace is built first.
+      - name: Build test harnesses and debug siblings without substituting archive binaries
+        run: cargo test --workspace --locked --no-run
+      - name: Check every real-time bound on this exact archive
+        run: cargo xtask release-timing --archive "$CLIMON2_RELEASE_TIMING_ARCHIVE"
+      - name: End the job's processes
+        if: always()
+        continue-on-error: true
+        run: python3 tools/test-mutation.py sweep target
+      - name: Clear the job's test directories
+        if: always()
+        continue-on-error: true
+        run: cargo xtask clear-test-tmp
+
+  windows:
+    name: Windows release timing / own hardware
+    needs: [dist, linux]
+    if: >-
+      !cancelled()
+      && (needs.dist.result == 'success' || needs.dist.result == 'skipped')
+      && contains(vars.CLIMON2_OWN_RUNNERS, 'windows')
+    runs-on: [self-hosted, Windows, X64, climon2-quality]
+    # The Windows runner keeps the Windows gate out; the group keeps the
+    # Linux gate, which shares the PC, out.
+    concurrency:
+      group: own-hardware-linux-gate
+      queue: max
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          clean: false
+      - name: Remove crate folders without a manifest
+        run: |
+          for dir in crates/*/; do [ -f "${dir}Cargo.toml" ] || rm -rf "$dir"; done
+      - name: Install pinned Rust toolchain
+        run: rustup show active-toolchain
+      - name: End processes earlier jobs left
+        continue-on-error: true
+        run: |
+          "$CLIMON2_QUALITY_PYTHON" tools/test-mutation.py sweep target
+      - name: Clear stale test directories
+        continue-on-error: true
+        run: cargo xtask clear-test-tmp
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-dist-windows-x86_64-msvc
+          path: target/release-timing-dist
+      - name: Verify and name the exact downloaded artifact
+        run: |
+          cd target/release-timing-dist
+          sha256sum -c SHA256SUMS
+          archives=(climon2-*-windows-x86_64-msvc.zip)
+          test "${#archives[@]}" = 1
+          echo "CLIMON2_RELEASE_TIMING_ARCHIVE=$(cygpath -aw "${archives[0]}")" >> "$GITHUB_ENV"
+      - name: Check every real-time bound on this exact archive
+        run: cargo xtask release-timing --archive "$CLIMON2_RELEASE_TIMING_ARCHIVE"
+      - name: End the job's processes
+        if: always()
+        continue-on-error: true
+        run: |
+          "$CLIMON2_QUALITY_PYTHON" tools/test-mutation.py sweep target
+      - name: Clear the job's test directories
+        if: always()
+        continue-on-error: true
+        run: cargo xtask clear-test-tmp
+
+  macos:
+    name: macOS release timing / own hardware
+    needs: dist
+    if: >-
+      !cancelled()
+      && (needs.dist.result == 'success' || needs.dist.result == 'skipped')
+      && contains(vars.CLIMON2_OWN_RUNNERS, 'macos')
+    runs-on: [self-hosted, macOS, X64, climon2-quality]
+    # The MacBook runs only the macOS gate; its runner and its group keep
+    # it out.
+    concurrency:
+      group: own-hardware-macos-gate
+      queue: max
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          clean: false
+      - name: Remove crate folders without a manifest
+        run: |
+          for dir in crates/*/; do [ -f "${dir}Cargo.toml" ] || rm -rf "$dir"; done
+      - name: Install pinned Rust toolchain
+        run: rustup show active-toolchain
+      - uses: ./.github/actions/controlled-bash
+      - name: End processes earlier jobs left
+        continue-on-error: true
+        run: python3 tools/test-mutation.py sweep target
+      - name: Clear stale test directories
+        continue-on-error: true
+        run: cargo xtask clear-test-tmp
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-dist-macos-universal
+          path: target/release-timing-dist
+      - name: Verify and name the exact downloaded artifact
+        run: |
+          cd target/release-timing-dist
+          shasum -a 256 -c SHA256SUMS
+          archives=(climon2-*-macos-universal.tar.gz)
+          test "${#archives[@]}" = 1
+          echo "CLIMON2_RELEASE_TIMING_ARCHIVE=$PWD/${archives[0]}" >> "$GITHUB_ENV"
+      - name: Build test harnesses and debug siblings without substituting archive binaries
+        run: cargo test --workspace --locked --no-run
+      - name: Check every real-time bound on this exact archive
+        run: cargo xtask release-timing --archive "$CLIMON2_RELEASE_TIMING_ARCHIVE"
+      - name: End the job's processes
+        if: always()
+        continue-on-error: true
+        run: python3 tools/test-mutation.py sweep target
+      - name: Clear the job's test directories
+        if: always()
+        continue-on-error: true
+        run: cargo xtask clear-test-tmp

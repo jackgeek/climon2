@@ -71,6 +71,7 @@ extern "C" {
 #define CM1_FOCUS UINT32_C(10)
 #define CM1_BREAK UINT32_C(11)
 #define CM1_SET_ANNOTATIONS UINT32_C(12)
+#define CM1_PULL_CLIPBOARD UINT32_C(13)
 
 #define CM1_RESULT_NONE UINT32_C(0)
 #define CM1_OPENED UINT32_C(1)
@@ -86,6 +87,7 @@ extern "C" {
 #define CM1_KNOWN_FINAL UINT32_C(11)
 #define CM1_BREAK_SENT UINT32_C(12)
 #define CM1_ANNOTATIONS_RESULT UINT32_C(13)
+#define CM1_CLIPBOARD_RESULT UINT32_C(14)
 
 #define CM1_RESPONSE UINT32_C(1)
 #define CM1_INITIAL_METADATA UINT32_C(2)
@@ -115,6 +117,9 @@ extern "C" {
 #define CM1_OSC777 UINT32_C(3)
 #define CM1_COPIED UINT32_C(1)
 #define CM1_COPY_TOO_LARGE UINT32_C(2)
+#define CM1_COPY_CHUNK UINT32_C(3)
+#define CM1_COPY_END UINT32_C(4)
+#define CM1_COPY_HELD UINT32_C(5)
 #define CM1_ANNOTATION_NAME UINT32_C(1)
 #define CM1_ANNOTATION_COLOR UINT32_C(2)
 #define CM1_ANNOTATION_NOTE UINT32_C(4)
@@ -362,6 +367,12 @@ typedef struct {
     uint32_t reserved;
 } cm1_termination;
 typedef struct {
+    uint8_t held;
+    uint8_t reserved[7];
+    uint64_t number;
+    uint64_t size;
+} cm1_copy_result;
+typedef struct {
     uint64_t request_id;
     uint32_t outcome;
     uint32_t result_tag;
@@ -375,6 +386,7 @@ typedef struct {
         uint8_t attachment_detached;
         cm1_termination termination;
         cm1_command_result known_final;
+        cm1_copy_result copy;
     } result;
 } cm1_response;
 typedef struct {
@@ -410,9 +422,12 @@ typedef struct {
     cm1_command_result command_result;
     cm1_available_status status;
 } cm1_final;
+/* A field its kind does not name is zero, and bytes null. */
 typedef struct {
     uint32_t kind;
     uint32_t reserved;
+    uint64_t number;
+    uint64_t size;
     cm1_bytes bytes;
 } cm1_clipboard;
 typedef struct {

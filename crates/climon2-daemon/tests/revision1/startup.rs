@@ -17,7 +17,6 @@ use std::{
     fs,
     io::{ErrorKind, Read, Write},
     os::unix::{fs::PermissionsExt, net::UnixStream},
-    time::{Duration, Instant},
 };
 
 /// COM-06 (Contract: Command final is the last record).
@@ -127,31 +126,40 @@ fn assert_closed_without_hello(stream: &mut UnixStream) {
 /// and COM-03 (Contract: an interactive Open takes control).
 /// #20/#27 over revision 1: probes and a hello that never finishes never
 /// hold the session's revision-1 controller. Eight probes are answered
-/// while a hello trickles a byte every 50 ms, and a second interactive
-/// Open takes control at once. The trickling hello is closed without a
-/// byte no sooner than two seconds after it connected, its deadline
-/// running from accept however recently it wrote. The first attachment,
+/// while a hello is under way, and a second interactive Open takes control
+/// at once. The hello goes on a byte at a time as the daemon's timers clock
+/// moves: one byte after the daemon kept it at 1,000 ms, another after it
+/// kept it at 1,999 ms. It is closed without a byte at two seconds, its
+/// deadline running from accept however recently it wrote: a deadline that
+/// ran from the last byte would keep it open until 3,000 ms at least, and
+/// the test would hang. The first attachment,
 /// revoked by the takeover, can no longer type (`not_controller`); the
 /// second's input reaches the command, and both get its Command final.
 #[test]
 fn probes_and_an_unfinished_hello_never_hold_a_revision1_controller() {
-    let mut session = Session::start("exit");
+    let (mut session, clock) = crate::timed("exit");
     drop(session.connect());
     assert!(session.metadata.exists());
     let mut first = ready_attachment(&session, &[]);
-    // Taken before the connect, so that no pause after it makes the daemon's
-    // two seconds look short.
-    let connecting = Instant::now();
     let mut slow = UnixStream::connect(&session.socket).unwrap();
-    let trickle = crate::trickle(slow.try_clone().unwrap());
+    // A 65,536-byte control frame's prefix and type: a hello that never
+    // finishes.
+    slow.write_all(&[0, 1, 0, 0, 0x01]).unwrap();
     for _ in 0..8 {
         drop(session.connect());
     }
     let mut second = ready_attachment(&session, &[]);
     first.revoked(RevocationReason::Takeover);
+    // Each byte is written after the daemon read the clock at the time
+    // before it, so it reads that byte at that time or later. Still open
+    // at the hello's last millisecond, however recently it wrote; closed
+    // at two seconds.
+    for at in [1_000, 1_999] {
+        slow.write_all(b" ").unwrap();
+        crate::kept_at(&session, &clock, "hello", at);
+    }
+    clock.set(2_000);
     assert_closed_without_hello(&mut slow);
-    assert!(connecting.elapsed() >= Duration::from_secs(2));
-    trickle.join().unwrap();
     rejected(first.input(b"ignored\n"), "not_controller");
     second.typed(b"go\n");
     second.ended(&exited(42));
@@ -316,6 +324,11 @@ fn runtime_argv_cwd_and_inherited_environment_are_exact_not_display_metadata() {
         );
         expected.insert(b"SECRET_ENVIRONMENT".to_vec(), b"private-\xfe".to_vec());
         expected.insert(b"CLIMON2_LOG".to_vec(), b"trace".to_vec());
+        // Every session's daemon has a timers clock the test may move.
+        expected.insert(
+            crate::TIMERS_CLOCK.as_bytes().to_vec(),
+            home.join(crate::TIMERS).as_os_str().as_bytes().to_vec(),
+        );
         for (name, limit) in climon2_test_term::give_up::session_limits() {
             expected.insert(name.into(), limit.into());
         }

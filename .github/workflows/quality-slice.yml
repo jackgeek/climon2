@@ -38,7 +38,7 @@ jobs:
     timeout-minutes: 300
     # As quality.yml's Linux gate, which shares the PC with the Windows gate.
     env:
-      CLIMON2_MUTATION_WORKERS: "2"
+      CLIMON2_MUTATION_WORKERS: "8"
       CLIMON2_MUTATION_WORKER_JOBS: "4"
       CARGO_BUILD_JOBS: "4"
       RUST_TEST_THREADS: "4"
@@ -63,6 +63,11 @@ jobs:
       - id: bash
         uses: ./.github/actions/controlled-bash
         continue-on-error: true
+      # As quality.yml's gates: what a cancelled run left running from this
+      # workspace's build ends, here and after the pass (#1748).
+      - name: End processes earlier runs left
+        continue-on-error: true
+        run: python3 tools/test-mutation.py sweep target
       - id: workers
         name: Remove leftover mutation workers
         continue-on-error: true
@@ -90,12 +95,22 @@ jobs:
         timeout-minutes: 225
         run: |
           echo started > "$RUNNER_TEMP/full-run/status"
+          rm -f "$RUNNER_TEMP/machine-load"
+          python3 tools/machine-load.py sample "$RUNNER_TEMP/machine-load" &
+          sampler=$!
           started=$SECONDS
           status=0
           cargo xtask mutate --mutate-slice "$SLICE" 2>&1 | tee "$RUNNER_TEMP/full-run/gate.log" || status=$?
+          kill "$sampler"
           echo "$status" > "$RUNNER_TEMP/full-run/status"
-          echo "- Linux slice $SLICE on $(hostname): exit $status after $(( (SECONDS - started + 59) / 60 )) min" >> "$GITHUB_STEP_SUMMARY"
+          load=$(python3 tools/machine-load.py summary "$RUNNER_TEMP/machine-load")
+          echo "$load"
+          echo "- Linux slice $SLICE on $(hostname): exit $status after $(( (SECONDS - started + 59) / 60 )) min. $load" >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
+      - name: End the pass's processes
+        if: always()
+        continue-on-error: true
+        run: python3 tools/test-mutation.py sweep target
       - name: Clear the pass's test directories
         if: always()
         continue-on-error: true
@@ -140,6 +155,12 @@ jobs:
         name: Install pinned Rust toolchain
         continue-on-error: true
         run: rustup show active-toolchain
+      # As quality.yml's gates: what a cancelled run left running from this
+      # workspace's build ends, here and after the pass (#1748).
+      - name: End processes earlier runs left
+        continue-on-error: true
+        run: |
+          "$CLIMON2_QUALITY_PYTHON" tools/test-mutation.py sweep target
       - id: workers
         name: Remove leftover mutation workers
         continue-on-error: true
@@ -170,6 +191,11 @@ jobs:
           echo "$status" > "$RUNNER_TEMP/full-run/status"
           echo "- Windows slice $SLICE on $(hostname): exit $status after $(( (SECONDS - started + 59) / 60 )) min" >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
+      - name: End the pass's processes
+        if: always()
+        continue-on-error: true
+        run: |
+          "$CLIMON2_QUALITY_PYTHON" tools/test-mutation.py sweep target
       - name: Clear the pass's test directories
         if: always()
         continue-on-error: true
@@ -218,6 +244,11 @@ jobs:
       - id: bash
         uses: ./.github/actions/controlled-bash
         continue-on-error: true
+      # As quality.yml's gates: what a cancelled run left running from this
+      # workspace's build ends, here and after the pass (#1748).
+      - name: End processes earlier runs left
+        continue-on-error: true
+        run: python3 tools/test-mutation.py sweep target
       - id: workers
         name: Remove leftover mutation workers
         continue-on-error: true
@@ -254,6 +285,10 @@ jobs:
           echo "$status" > "$RUNNER_TEMP/full-run/status"
           echo "- macOS slice $SLICE on $(hostname), $(sw_vers -productVersion) $(uname -m): exit $status after $(( (SECONDS - started + 59) / 60 )) min" >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
+      - name: End the pass's processes
+        if: always()
+        continue-on-error: true
+        run: python3 tools/test-mutation.py sweep target
       - name: Clear the pass's test directories
         if: always()
         continue-on-error: true

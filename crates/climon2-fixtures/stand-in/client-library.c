@@ -1,5 +1,6 @@
 /*
- * Test-only stand-in for the client library (libclimon2_client.dylib or .so),
+ * Test-only stand-in for the client library (libclimon2_client.dylib or .so,
+ * or climon2_client.dll, built by MSVC),
  * never shipped. It is also the faulty-library fixture: xtask's release-check
  * tests and climon2-platform's loader tests compile it, exact or with one
  * defect chosen by a macro, to prove that each check refuses that defect.
@@ -35,7 +36,18 @@
 #include "client-v1.h"
 
 /* The calls ignore their arguments: they abort. */
+#ifdef _MSC_VER
+#pragma warning(disable : 4100 4505)
+#else
 #pragma GCC diagnostic ignored "-Wunused-parameter"
+#endif
+
+/* MSVC keeps a static it compiles; a DLL exports only what its linker is told. */
+#ifdef _MSC_VER
+#define USED
+#else
+#define USED __attribute__((used))
+#endif
 
 #ifndef REVISION
 #define REVISION CM1_REVISION
@@ -154,7 +166,7 @@ static const cm1_bytes capabilities[] = {
 #define CAPABILITIES {capabilities, 3}
 #endif
 
-__attribute__((used)) static const cm1_description description = {
+USED static const cm1_description description = {
     .revision = REVISION,
     .reserved = RESERVED,
     .release = RELEASE_TEXT,
@@ -188,6 +200,9 @@ __attribute__((used)) static const cm1_description description = {
 #define BOOTSTRAP climon2_client_get_interface_missing
 #else
 #define BOOTSTRAP climon2_client_get_interface
+#ifdef _MSC_VER
+#pragma comment(linker, "/EXPORT:climon2_client_get_interface")
+#endif
 #endif
 
 uint32_t BOOTSTRAP(uint32_t revision, const cm1_description **out)
@@ -215,6 +230,9 @@ uint32_t BOOTSTRAP(uint32_t revision, const cm1_description **out)
 }
 
 #ifdef EXTRA_EXPORT
+#ifdef _MSC_VER
+#pragma comment(linker, "/EXPORT:climon2_client_extra_export")
+#endif
 uint32_t climon2_client_extra_export(void)
 {
     return 0;
@@ -222,5 +240,5 @@ uint32_t climon2_client_extra_export(void)
 #endif
 
 #ifdef HOOK_MARKER
-__attribute__((used)) static const char marker[] = "CLIMON2_TEST_HOOKS_ENABLED";
+USED static const char marker[] = "CLIMON2_TEST_HOOKS_ENABLED";
 #endif

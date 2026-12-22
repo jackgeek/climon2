@@ -109,11 +109,21 @@ impl Withdrawn {
 /// dial that ends without giving anything is an error.
 pub(super) fn abandonable<T: Send + 'static>(
     dial: impl FnOnce() -> T + Send + 'static,
+    abandoned: impl FnMut() -> bool,
+) -> io::Result<Option<T>> {
+    polled(dial, abandoned, |dialled| dialled.recv_timeout(TICK))
+}
+
+/// Runs `dial` on a thread of its own and waits for what it gives, asking
+/// whether it is `abandoned` each time one `wait` for it times out.
+fn polled<T: Send + 'static>(
+    dial: impl FnOnce() -> T + Send + 'static,
     mut abandoned: impl FnMut() -> bool,
+    mut wait: impl FnMut(&mpsc::Receiver<T>) -> Result<T, RecvTimeoutError>,
 ) -> io::Result<Option<T>> {
     let dialled = started(dial)?;
     loop {
-        match waited(&dialled) {
+        match waited(wait(&dialled)) {
             Ok(None) if !abandoned() => {}
             settled => return settled,
         }
@@ -132,10 +142,10 @@ fn started<T: Send + 'static>(
     Ok(dialled)
 }
 
-/// What the dial gives on `dialled` within one [`TICK`], if it gives
-/// anything by then; an error once it has ended without giving anything.
-fn waited<T>(dialled: &mpsc::Receiver<T>) -> io::Result<Option<T>> {
-    match dialled.recv_timeout(TICK) {
+/// What one wait for the dial gave, if it gave anything before it timed
+/// out; an error once the dial has ended without giving anything.
+fn waited<T>(wait: Result<T, RecvTimeoutError>) -> io::Result<Option<T>> {
+    match wait {
         Ok(dialled) => Ok(Some(dialled)),
         Err(RecvTimeoutError::Timeout) => Ok(None),
         Err(RecvTimeoutError::Disconnected) => {
@@ -148,6 +158,7 @@ fn waited<T>(dialled: &mpsc::Receiver<T>) -> io::Result<Option<T>> {
 mod tests {
     use super::*;
     use climon2_core::pairing::{PrivateKey, PublicKey as Stored};
+    use std::cell::Cell;
 
     /// A record of the relay with key byte 3, paired with the hub monitor
     /// key byte `own`.
@@ -243,9 +254,23 @@ mod tests {
         );
     }
 
+    /// A wait for the dial that times out at once, before it gives
+    /// anything: the dial cannot give before the test lets it go.
+    fn timed_out<T>(_: &mpsc::Receiver<T>) -> Result<T, RecvTimeoutError> {
+        Err(RecvTimeoutError::Timeout)
+    }
+
+    /// A wait for the dial that lasts until it gives, or ends.
+    fn until_given<T>(dialled: &mpsc::Receiver<T>) -> Result<T, RecvTimeoutError> {
+        dialled.recv().map_err(|_| RecvTimeoutError::Disconnected)
+    }
+
     /// #762: a dial under way is abandoned as soon as it is asked for,
     /// while the dial itself has not ended; one that is not abandoned
     /// gives what it dialled; and one that ends with nothing is an error.
+    /// Each wait for the dial times out when the test says, so no real
+    /// tick and no other thread's speed sets how often it is asked
+    /// (#1566).
     #[test]
     fn a_dial_under_way_is_abandoned_without_waiting_for_it_to_end() {
         // This dial ends only once the test lets it, after the abandon.
@@ -256,28 +281,36 @@ mod tests {
             ended.send(()).unwrap();
             7
         };
-        assert_eq!(abandonable(dial, || true).unwrap(), None);
+        assert_eq!(polled(dial, || true, timed_out).unwrap(), None);
         assert!(end.try_recv().is_err(), "the dial had ended");
         let_go.send(()).unwrap();
         end.recv().unwrap();
 
         // Asked twice, and not abandoned, it waits for the dial.
         let (let_go, held) = mpsc::channel::<()>();
-        let mut asked = 0;
-        let dialled = abandonable(
+        let asked = Cell::new(0);
+        let dialled = polled(
             move || held.recv().map(|()| 7),
             || {
-                asked += 1;
-                if asked == 2 {
+                asked.set(asked.get() + 1);
+                if asked.get() == 2 {
                     let_go.send(()).unwrap();
                 }
                 false
             },
+            |dialled| match asked.get() {
+                2 => until_given(dialled),
+                _ => timed_out(dialled),
+            },
         );
         assert_eq!(dialled.unwrap(), Some(Ok(7)));
-        assert_eq!(asked, 2);
+        assert_eq!(asked.get(), 2);
 
-        let nothing = abandonable(|| -> u8 { panic!("this dial gives nothing") }, || false);
+        let nothing = polled(
+            || -> u8 { panic!("this dial gives nothing") },
+            || false,
+            until_given,
+        );
         let error = nothing.unwrap_err().to_string();
         assert_eq!(error, "the dial ended without a result");
     }

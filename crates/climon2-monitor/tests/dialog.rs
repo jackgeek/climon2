@@ -13,18 +13,20 @@ use climon2_monitor::{
 };
 use climon2_test_net::Refusing;
 use common::*;
-use std::{thread, time::Duration, time::Instant};
+use std::time::Duration;
 
 /// Steps `monitor` until `done` holds of it, at most [`WAIT`], and gives
 /// every event the steps brought.
 fn until(monitor: &mut Monitor, done: impl Fn(&Monitor) -> bool) -> Vec<Event> {
-    let deadline = Instant::now() + WAIT;
     let mut events = Vec::new();
-    while !done(monitor) {
-        assert!(Instant::now() < deadline, "relays {:?}", monitor.relays());
+    let reached = give_up::poll_for(|| {
+        if done(monitor) {
+            return Some(());
+        }
         events.extend(monitor.step(&Clock, &Fake));
-        thread::sleep(Duration::from_millis(5));
-    }
+        None
+    });
+    assert!(reached.is_some(), "relays {:?}", monitor.relays());
     events
 }
 
@@ -46,7 +48,7 @@ fn listed(monitor: &mut Monitor, state: &str) -> RelayView {
 }
 
 fn ask(monitor: &mut Monitor, linking: Linking) -> Vec<Event> {
-    monitor.act(Action::Link(linking), Instant::now(), &Fake)
+    monitor.act(Action::Link(linking), now(), &Fake)
 }
 
 /// DLG-01 and REV-05 (#474, items 2 and 3): a linked relay is listed with
@@ -61,10 +63,14 @@ fn dlg_01_each_relay_is_listed_with_its_state_release_and_offers() {
     let relay = TestRelay::answering(Streams::PLAY);
     let (stored, own) = record(&relay, "buildbox");
     remember(&root, std::slice::from_ref(&stored));
-    let mut monitor = started(&root);
+    // The links' clock stands still on a date of the test's own, so the
+    // day the link is recorded on is known.
+    let linked_at = 20_786 * 86_400 + 3_600;
+    let dated = std::time::UNIX_EPOCH + Duration::from_secs(linked_at);
+    let mut monitor = started_on(&root, CONFIG, std::sync::Arc::new(Manual::dated(dated)));
     let served = relay.serve_release("1.2.3-\u{1b}[31mred", own.public());
 
-    let today = climon2_core::calendar::date(climon2_platform::clock::wall().as_secs());
+    let today = climon2_core::calendar::date(linked_at);
     // The link thread writes the last-linked time before it reports
     // Linked, and the dialog shows the store's value from the watcher's
     // next look after that write (#791), which may come a step later.
@@ -163,7 +169,7 @@ fn dlg_01_each_relay_is_listed_with_its_state_release_and_offers() {
     let why = "the relay no longer remembers this monitor: pair with it again";
     assert_eq!(refused, [Event::Link(LinkNews::Refused(why.to_owned()))]);
     assert_eq!(monitor.relays()[0].state, "Pair again");
-    assert!(!relay.dialled_within(Duration::from_millis(600)));
+    assert!(!relay.dialled_yet());
     leave(&mut monitor);
 }
 
@@ -232,10 +238,7 @@ fn dlg_02_an_edit_renames_and_moves_a_relay_and_refuses_a_taken_name() {
         monitor.relays()[0].address == address
     });
     assert_eq!(records(&root)[0].address, address);
-    assert!(
-        moved.dialled_within(Duration::from_secs(5)),
-        "dialled at once"
-    );
+    moved.dialled();
     leave(&mut monitor);
 }
 
@@ -251,7 +254,7 @@ fn loss_08_reconnect_dials_a_waiting_or_disconnected_relay_at_once() {
     remember(&root, std::slice::from_ref(&stored));
     let mut monitor = started_with(&root, SLOW);
     assert_eq!(monitor.relays()[0].state, "Disconnected");
-    assert!(!relay.dialled_within(Duration::from_millis(600)));
+    assert!(!relay.dialled_yet());
 
     let key = relay.identity.public();
     let news = ask(&mut monitor, Linking::Relay(key, Change::Reconnect));
@@ -259,19 +262,13 @@ fn loss_08_reconnect_dials_a_waiting_or_disconnected_relay_at_once() {
     // Shown once the look and the link thread's report arrive (#789).
     listed(&mut monitor, "Dialling");
     assert!(!records(&root)[0].disconnected);
-    assert!(
-        relay.dialled_within(Duration::from_secs(5)),
-        "dialled at once"
-    );
+    relay.dialled();
     // That dial fails: the relay waits a minute to be dialled again.
     let lost = listed(&mut monitor, "Link lost");
     assert!(lost.offers.reconnect && lost.offers.disconnect);
-    assert!(!relay.dialled_within(Duration::from_millis(600)));
+    assert!(!relay.dialled_yet());
     ask(&mut monitor, Linking::Relay(key, Change::Reconnect));
-    assert!(
-        relay.dialled_within(Duration::from_secs(5)),
-        "dialled at once"
-    );
+    relay.dialled();
     leave(&mut monitor);
 }
 
@@ -296,12 +293,14 @@ fn a_forgotten_relay_leaves_the_list_the_dialog_and_the_store() {
     );
     // The rows go with the watcher's next look, which this monitor's own
     // write asks for at once (#788).
-    let deadline = Instant::now() + GENEROUS;
-    while events.len() < 2 {
-        assert!(Instant::now() < deadline, "{events:?}");
+    let reached = give_up::poll_for(|| {
+        if events.len() >= 2 {
+            return Some(());
+        }
         events.extend(monitor.step(&Clock, &Fake));
-        thread::sleep(Duration::from_millis(5));
-    }
+        None
+    });
+    assert!(reached.is_some(), "{events:?}");
     let [
         Event::Link(LinkNews::Changed),
         Event::Removed { id, before, after },
@@ -318,10 +317,8 @@ fn a_forgotten_relay_leaves_the_list_the_dialog_and_the_store() {
     let Link::Ended(Ended::Closed(HubClose::Forgotten)) = served.ended() else {
         panic!("the link closes as forgotten");
     };
-    for _ in 0..20 {
-        monitor.step(&Clock, &Fake);
-        thread::sleep(Duration::from_millis(20));
-    }
+    // Whatever the forget caused has been done, and nothing came back.
+    quiet(&mut monitor, |monitor| drop(monitor.step(&Clock, &Fake)));
     assert!(monitor.rows().is_empty() && monitor.relays().is_empty());
     let again = ask(
         &mut monitor,
@@ -426,12 +423,14 @@ fn pair_04_a_dialog_pairing_reports_an_unreachable_relay() {
     let refused = LinkNews::Unpaired("a pairing is already under way".to_owned());
     assert_eq!(busy, [Event::Link(refused)]);
     let mut events = Vec::new();
-    let deadline = Instant::now() + WAIT;
-    while events.is_empty() {
-        assert!(Instant::now() < deadline);
+    let reached = give_up::poll_for(|| {
+        if !events.is_empty() {
+            return Some(());
+        }
         events.extend(monitor.step(&Clock, &Fake));
-        thread::sleep(Duration::from_millis(5));
-    }
+        None
+    });
+    assert!(reached.is_some());
     let [Event::Link(LinkNews::Unpaired(why))] = events.as_slice() else {
         panic!("{events:?}");
     };
@@ -532,15 +531,13 @@ fn log_06_each_change_the_dialog_makes_is_recorded() {
         let address = nothing.address().to_string();
         let pin = climon2_monitor::Pin::parse("1357-2468").unwrap();
         ask(&mut monitor, Linking::Pair { address, pin });
-        let deadline = Instant::now() + WAIT;
-        while !monitor
-            .step(&Clock, &Fake)
-            .iter()
-            .any(|event| matches!(event, Event::Link(_)))
-        {
-            assert!(Instant::now() < deadline);
-            thread::sleep(Duration::from_millis(5));
-        }
+        give_up::wait_for("link news", || {
+            let events = monitor.step(&Clock, &Fake);
+            events
+                .iter()
+                .any(|event| matches!(event, Event::Link(_)))
+                .then_some(())
+        });
     });
     // The pairing ran on a thread of the monitor's, which logs to its own
     // log beside the test's.
@@ -600,29 +597,24 @@ fn a_starting_monitor_shows_each_relay_it_dials_as_dialling() {
             .map(|relay| (relay.name, relay.state, relay.down))
             .collect()
     };
-    for _ in 0..20 {
-        monitor.step(&Clock, &Fake);
-        thread::sleep(Duration::from_millis(10));
-    }
-    assert_eq!(
-        states(&monitor),
-        [
-            ("buildbox".to_owned(), "Dialling", None),
-            (
-                "yak".to_owned(),
-                "Disconnected",
-                Some("disconnected; not dialling until you reconnect it".to_owned())
+    let expected = [
+        ("buildbox".to_owned(), "Dialling", None),
+        (
+            "yak".to_owned(),
+            "Disconnected",
+            Some("disconnected; not dialling until you reconnect it".to_owned()),
+        ),
+        (
+            "pi".to_owned(),
+            "Pair again",
+            Some(
+                "the relay no longer remembers this monitor; not dialling until you pair again"
+                    .to_owned(),
             ),
-            (
-                "pi".to_owned(),
-                "Pair again",
-                Some(
-                    "the relay no longer remembers this monitor; not dialling until you pair again"
-                        .to_owned()
-                )
-            ),
-        ]
-    );
+        ),
+    ];
+    until(&mut monitor, |monitor| states(monitor) == expected);
+    assert_eq!(states(&monitor), expected);
     assert_eq!(
         monitor.strip(None).as_deref(),
         Some("○ buildbox  ○ yak  ○ pi")

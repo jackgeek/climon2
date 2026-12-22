@@ -3,14 +3,14 @@
 use super::{command, optional_command};
 use climon2_core::native;
 use climon2_embed::instance::{slice, text};
-use climon2_link::client::{Answer, AuthorityResult, FlagResult, Opened, Termination};
+use climon2_link::client::{Answer, AuthorityResult, CopyResult, FlagResult, Opened, Termination};
 
 /// Reads one result; its tag names the active member.
 type AnswerReader = unsafe fn(&native::ResponseResult) -> Answer;
 
 /// Each result the client interface defines, by its result tag.
 // SAFETY (every reader): as for [`DATA`].
-const ANSWERS: [(u32, AnswerReader); 14] = [
+const ANSWERS: [(u32, AnswerReader); 15] = [
     (native::RESULT_NONE, |_| Answer::None),
     (native::OPENED, |result| unsafe {
         Answer::Opened(opened(&result.opened))
@@ -47,6 +47,9 @@ const ANSWERS: [(u32, AnswerReader); 14] = [
     (native::ANNOTATIONS_RESULT, |result| unsafe {
         Answer::Annotations(result.changed)
     }),
+    (native::CLIPBOARD_RESULT, |result| unsafe {
+        Answer::Clipboard(copy_result(result.copy))
+    }),
 ];
 
 /// The answer `tag` selects, unless it is a tag the interface does not
@@ -70,6 +73,15 @@ unsafe fn opened(opened: &native::Opened) -> Opened {
             .iter()
             .map(|token| unsafe { text(*token) })
             .collect(),
+    }
+}
+
+/// A pull's result (ADR 0023), passed on as the library gave it.
+fn copy_result(result: native::CopyResult) -> CopyResult {
+    CopyResult {
+        held: result.held,
+        number: result.number,
+        size: result.size,
     }
 }
 
@@ -233,6 +245,22 @@ mod tests {
                 native::ANNOTATIONS_RESULT,
                 native::ResponseResult { changed: 1 },
                 Answer::Annotations(1),
+            ),
+            (
+                native::CLIPBOARD_RESULT,
+                native::ResponseResult {
+                    copy: native::CopyResult {
+                        held: 1,
+                        reserved: [0; 7],
+                        number: 4,
+                        size: 9,
+                    },
+                },
+                Answer::Clipboard(CopyResult {
+                    held: 1,
+                    number: 4,
+                    size: 9,
+                }),
             ),
         ];
         for (tag, result, answer) in cases {

@@ -88,6 +88,34 @@ pub fn query_clock() -> std::sync::Arc<dyn crate::Clock + Send + Sync> {
     std::sync::Arc::new(Moved::new(clock))
 }
 
+/// The clock the terminal interface paints, animates and acts by in a
+/// test build, as the file `CLIMON2_MONITOR_INTERFACE_CLOCK` names says,
+/// read as [`link_clock`] reads its file: standing still, no frame comes
+/// due by the cadence until the file moves it, so a scenario counts the
+/// frames each move allows, however slow the machine (#1797).
+pub fn interface_clock() -> std::sync::Arc<dyn crate::Clock + Send + Sync> {
+    let clock = HookClock::named_by("CLIMON2_MONITOR_INTERFACE_CLOCK");
+    std::sync::Arc::new(Moved::new(clock))
+}
+
+/// The clock the client supervisor schedules by in a test build, as the
+/// file `CLIMON2_MONITOR_SUPERVISOR_CLOCK` names says, read as
+/// [`link_clock`] reads its file: standing still, no admission interval,
+/// backoff or delivery stall runs out until the file moves it (#1797).
+pub fn supervisor_clock() -> std::sync::Arc<dyn crate::Clock + Send + Sync> {
+    let clock = HookClock::named_by("CLIMON2_MONITOR_SUPERVISOR_CLOCK");
+    std::sync::Arc::new(Moved::new(clock))
+}
+
+/// The clock discovery's cadence runs on in a test build, as the file
+/// `CLIMON2_MONITOR_DISCOVERY_CLOCK` names says, read as [`link_clock`]
+/// reads its file: standing still, the pause after a pass ends only when
+/// the file moves it a second past the reading the pass ended at.
+pub(crate) fn discovery_clock() -> std::sync::Arc<dyn crate::Clock + Send + Sync> {
+    let clock = HookClock::named_by("CLIMON2_MONITOR_DISCOVERY_CLOCK");
+    std::sync::Arc::new(Moved::new(clock))
+}
+
 /// Now on the clock the shutdown deadline runs on in a test build, as the
 /// file `CLIMON2_MONITOR_SHUTDOWN_CLOCK` names says, read as [`link_clock`]
 /// reads its file. The supervisor and the terminal interface's exit screen
@@ -107,11 +135,17 @@ pub(crate) fn shutdown_waits() {
     hook_clock::kept("shutdown", still);
 }
 
+/// The longest a wait on a [`Moved`] clock that stands still waits before
+/// it reads the clock again.
+const LOOK: Duration = Duration::from_millis(20);
+
 /// The system's clock, as a hook file says.
 struct Moved {
     /// When it was made: the hook clock counts the system's time from then.
     made: Instant,
     clock: HookClock,
+    /// The system's clock: [`crate::System`], or a unit test's own.
+    system: std::sync::Arc<dyn crate::Clock + Send + Sync>,
 }
 
 thread_local! {
@@ -122,14 +156,28 @@ thread_local! {
 
 impl Moved {
     fn new(clock: HookClock) -> Self {
-        let made = Instant::now();
-        Self { made, clock }
+        Self::on(clock, std::sync::Arc::new(crate::System))
+    }
+
+    /// How long the system's clock has run since this clock was made.
+    fn run(&self) -> Duration {
+        self.system.now().saturating_duration_since(self.made)
+    }
+
+    /// The clock `clock` says, counting from `system`'s readings.
+    fn on(clock: HookClock, system: std::sync::Arc<dyn crate::Clock + Send + Sync>) -> Self {
+        let made = system.now();
+        Self {
+            made,
+            clock,
+            system,
+        }
     }
 }
 
 impl crate::Clock for Moved {
     fn now(&self) -> Instant {
-        let reading = self.clock.read(self.made.elapsed());
+        let reading = self.clock.read(self.run());
         // A file may name a time no clock reaches.
         let now = self.made.checked_add(reading.time).unwrap_or(self.made);
         READ.set(Some((now, reading.still)));
@@ -137,7 +185,20 @@ impl crate::Clock for Moved {
     }
 
     fn wall(&self) -> std::time::SystemTime {
-        std::time::SystemTime::now()
+        self.system.wall()
+    }
+
+    /// On a clock that stands still the log says that the wait was kept,
+    /// once for each reading at which its moment had not come.
+    fn kept(&self, what: &'static str, now: Instant) {
+        hook_clock::kept(what, stood(now));
+    }
+
+    /// A [`LOOK`] while the clock stands still, whatever is left: only the
+    /// file moves it.
+    fn look(&self, left: Duration) -> Duration {
+        let still = self.clock.read(self.run()).still;
+        if still.is_some() { LOOK } else { left }
     }
 }
 
@@ -164,13 +225,12 @@ pub(crate) fn link_kept(quiet: Option<Duration>) {
     hook_clock::link_kept(hook_clock::stepped(), quiet);
 }
 
-/// This thread compared `now`, a reading of the links' clock, with the
-/// moment to dial a relay again, which was `due` or not. On a clock that
-/// stands still the log says that the wait was kept, once for each reading
-/// at which the moment had not come.
-pub(crate) fn redial_evaluated(now: Instant, due: bool) {
-    let waits = stood(now).filter(|_| !due);
-    hook_clock::kept("redial wait", waits);
+/// Whether to take control of the session `id` back was settled, `taken`
+/// or not, as its new client opened: the log says so, so that a packaged
+/// scenario knows the monitor takes nothing more of it by itself until
+/// another client of it opens (#1797).
+pub(crate) fn take_back(id: &climon2_core::SessionId, taken: bool) {
+    tracing::info!(session = %id, taken, "test hook: take-back settled");
 }
 
 #[cfg(test)]
@@ -178,55 +238,164 @@ mod tests {
     use super::*;
     use crate::Clock;
 
-    /// The links' clock of a file that holds `text`, the file and its
-    /// folder.
-    fn holding(text: &str) -> (Moved, std::path::PathBuf, tempfile::TempDir) {
+    /// A settled take-back is logged with its session and whether it took.
+    #[test]
+    fn a_settled_take_back_is_logged() {
+        let id: climon2_core::SessionId = "0d5c0000-0000-4000-8000-000000000001".parse().unwrap();
+        let log = crate::tests::logged(|| take_back(&id, true));
+        let line = "test hook: take-back settled session=0d5c0000-0000-4000-8000-000000000001 \
+                    taken=true";
+        assert!(log.contains(line), "{log}");
+    }
+
+    /// The system's clock of a test: it stands still until the test moves
+    /// it.
+    struct Base(std::sync::Mutex<Instant>);
+
+    impl Base {
+        fn new() -> std::sync::Arc<Self> {
+            let epoch = climon2_platform::clock::epoch();
+            std::sync::Arc::new(Self(std::sync::Mutex::new(epoch)))
+        }
+
+        fn advance(&self, by: Duration) {
+            *self.0.lock().unwrap() += by;
+        }
+    }
+
+    impl Clock for Base {
+        fn now(&self) -> Instant {
+            *self.0.lock().unwrap()
+        }
+
+        fn wall(&self) -> std::time::SystemTime {
+            let run = self.now() - climon2_platform::clock::epoch();
+            std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000) + run
+        }
+    }
+
+    /// The links' clock of a file that holds `text`, counting from `base`,
+    /// the file and its folder.
+    fn holding_on(
+        text: &str,
+        base: &std::sync::Arc<Base>,
+    ) -> (Moved, std::path::PathBuf, tempfile::TempDir) {
         let folder = tempfile::tempdir().unwrap();
         let file = folder.path().join("clock");
         std::fs::write(&file, text).unwrap();
-        let clock = Moved::new(HookClock::of(Some(file.clone())));
+        let system = std::sync::Arc::clone(base) as std::sync::Arc<dyn Clock + Send + Sync>;
+        let clock = Moved::on(HookClock::of(Some(file.clone())), system);
         (clock, file, folder)
     }
 
+    /// The links' clock of a file that holds `text`, the file and its
+    /// folder.
+    fn holding(text: &str) -> (Moved, std::path::PathBuf, tempfile::TempDir) {
+        holding_on(text, &Base::new())
+    }
+
     /// No unit test sets `CLIMON2_MONITOR_LINK_CLOCK`, so the links' clock
-    /// is the system's.
+    /// is the system's: it reads what the system's clock reads, as it
+    /// moves, and the system's date.
     #[test]
     fn without_the_variable_the_links_clock_is_the_systems() {
         assert_eq!(std::env::var_os("CLIMON2_MONITOR_LINK_CLOCK"), None);
-        let clock = link_clock();
-        let before = Instant::now();
+        assert_eq!(stood(link_clock().now()), None);
+        let base = Base::new();
+        let system = std::sync::Arc::clone(&base) as std::sync::Arc<dyn Clock + Send + Sync>;
+        let clock = Moved::on(HookClock::named_by("CLIMON2_MONITOR_LINK_CLOCK"), system);
         let now = clock.now();
-        assert!(before <= now && now <= Instant::now());
+        assert_eq!(now, base.now());
         assert_eq!(stood(now), None);
-        let wall = std::time::SystemTime::now();
-        assert!(clock.wall() >= wall);
+        base.advance(Duration::from_millis(1500));
+        assert_eq!(clock.now(), now + Duration::from_millis(1500));
+        assert_eq!(clock.wall(), base.wall());
     }
 
     #[test]
     fn a_number_moves_the_links_clock_on() {
-        let (clock, _file, _folder) = holding("3600000");
-        let before = Instant::now() + Duration::from_secs(3600);
+        let base = Base::new();
+        let (clock, _file, _folder) = holding_on("3600000", &base);
+        let hour = Duration::from_secs(3600);
         let now = clock.now();
-        assert!(before <= now, "{:?}", now - Instant::now());
-        assert!(now <= Instant::now() + Duration::from_secs(3600));
+        assert_eq!(now, base.now() + hour);
         assert_eq!(stood(now), None);
+        base.advance(Duration::from_secs(1));
+        assert_eq!(clock.now(), base.now() + hour);
     }
 
     /// A clock that stands still reads the same until the file names
     /// another number, then that much later.
     #[test]
     fn a_standstill_stops_the_links_clock_until_the_file_moves_it() {
-        let (clock, file, _folder) = holding("=0");
+        let base = Base::new();
+        base.advance(Duration::from_secs(7));
+        let (clock, file, _folder) = holding_on("=0", &base);
+        base.advance(Duration::from_secs(2));
         let origin = clock.now();
-        assert!(origin <= Instant::now());
+        assert_eq!(origin, base.now(), "it stands where it first stood still");
         assert_eq!(stood(origin), Some(Duration::ZERO));
-        while Instant::now() == origin {}
+        base.advance(Duration::from_secs(1));
         assert_eq!(clock.now(), origin);
         std::fs::write(&file, "=14999").unwrap();
         let later = clock.now();
         assert_eq!(later - origin, Duration::from_millis(14_999));
         assert_eq!(stood(later), Some(Duration::from_millis(14_999)));
         assert_eq!(stood(origin), None, "not the reading it last gave");
+    }
+
+    /// A wait on the links' clock looks again when all that is left has
+    /// gone while the clock runs, and after a [`LOOK`] while it stands
+    /// still, so it sees the file move the clock.
+    #[test]
+    fn a_wait_on_a_standstill_looks_again_soon() {
+        let hour = Duration::from_secs(3600);
+        let (clock, file, _folder) = holding("5");
+        assert_eq!(clock.look(hour), hour);
+        std::fs::write(&file, "=0").unwrap();
+        assert_eq!(clock.look(hour), LOOK);
+        assert_eq!(clock.look(Duration::ZERO), LOOK);
+    }
+
+    /// No unit test sets `CLIMON2_MONITOR_DISCOVERY_CLOCK`, so discovery's
+    /// clock is the system's: it runs, and a wait on it waits what is left.
+    #[test]
+    fn without_the_variable_discoverys_clock_is_the_systems() {
+        assert_eq!(std::env::var_os("CLIMON2_MONITOR_DISCOVERY_CLOCK"), None);
+        let clock = discovery_clock();
+        let now = clock.now();
+        assert_eq!(stood(now), None);
+        assert!(clock.now() >= now);
+        let hour = Duration::from_secs(3600);
+        assert_eq!(clock.look(hour), hour);
+    }
+
+    /// No unit test sets `CLIMON2_MONITOR_INTERFACE_CLOCK`, so the
+    /// interface's clock is the system's: it runs, and a wait on it waits
+    /// what is left.
+    #[test]
+    fn without_the_variable_the_interfaces_clock_is_the_systems() {
+        assert_eq!(std::env::var_os("CLIMON2_MONITOR_INTERFACE_CLOCK"), None);
+        let clock = interface_clock();
+        let now = clock.now();
+        assert_eq!(stood(now), None);
+        assert!(clock.now() >= now);
+        let hour = Duration::from_secs(3600);
+        assert_eq!(clock.look(hour), hour);
+    }
+
+    /// No unit test sets `CLIMON2_MONITOR_SUPERVISOR_CLOCK`, so the
+    /// supervisor's clock is the system's: it runs, and a wait on it waits
+    /// what is left.
+    #[test]
+    fn without_the_variable_the_supervisors_clock_is_the_systems() {
+        assert_eq!(std::env::var_os("CLIMON2_MONITOR_SUPERVISOR_CLOCK"), None);
+        let clock = supervisor_clock();
+        let now = clock.now();
+        assert_eq!(stood(now), None);
+        assert!(clock.now() >= now);
+        let hour = Duration::from_secs(3600);
+        assert_eq!(clock.look(hour), hour);
     }
 
     /// No unit test sets `CLIMON2_MONITOR_SHUTDOWN_CLOCK`, so the shutdown's
@@ -250,7 +419,7 @@ mod tests {
     }
 
     /// A step at a reading that stands still, which leaves its link
-    /// established, and a redial not yet due at one, are each said once;
+    /// established, and a wait kept at one, are each said once;
     /// at a reading the clock did not give, nothing is.
     #[test]
     fn what_a_standstill_kept_is_said_once() {
@@ -265,13 +434,12 @@ mod tests {
         link_kept(quiet);
         let again = hook_clock::link_kept_line(hook_clock::stepped(), quiet);
         assert_eq!(again, None, "said by link_kept");
-        redial_evaluated(now, true);
-        redial_evaluated(now + Duration::from_millis(1), false);
+        clock.kept("redial wait", now + Duration::from_millis(1));
         let unsaid = hook_clock::kept_line("redial wait", stood(now));
-        assert!(unsaid.is_some(), "a redial that is due waits for nothing");
+        assert!(unsaid.is_some(), "a reading the clock did not give");
         assert!(hook_clock::kept_line("probe", stood(now)).is_some());
-        redial_evaluated(now, false);
+        clock.kept("redial wait", now);
         let again = hook_clock::kept_line("redial wait", stood(now));
-        assert_eq!(again, None, "said by redial_evaluated");
+        assert_eq!(again, None, "said by kept");
     }
 }

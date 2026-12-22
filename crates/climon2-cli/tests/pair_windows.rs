@@ -21,9 +21,8 @@ use climon2_link_peers::{
 };
 use climon2_test_term::HostModel;
 use serde_json::Value;
-use std::{process::Output, time::Duration};
+use std::process::Output;
 use support::{
-    TIMEOUT,
     hub::{Hub, lists},
     pair::{
         RELAYED, RelayHome, fingerprint, host_name, interrupter, links_file, messages, outside,
@@ -301,16 +300,14 @@ fn pair_07_a_hub_monitor_stopped_before_its_first_link_is_kept_by_the_relay() {
         let mut terminal = pair_in_terminal(&hub, MODEL, &proxy.address().to_string());
         terminal.send(format!("{pin}\r")).unwrap();
         relay.wait_for(&format!(" paired with {} ", host_name()));
-        let deadline = std::time::Instant::now() + TIMEOUT;
-        while proxy.carried().len() < 2 {
-            assert!(std::time::Instant::now() < deadline, "no link was dialled");
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        let reached =
+            climon2_test_term::give_up::poll_for(|| (proxy.carried().len() >= 2).then_some(()));
+        assert!(reached.is_some(), "no link was dialled");
         terminal.send("\x03").unwrap();
         // The outer `pwsh` hears the Ctrl+C too and drops the rest of
         // its line, so it is asked for the status at its next prompt.
         let prompted = |screen: &str| screen.matches("OUTER> ").count() == 2;
-        if terminal.wait_for_screen(TIMEOUT, prompted).is_err() {
+        if terminal.wait_for_screen(prompted).is_err() {
             panic!("no prompt again:\n{}", terminal.screen());
         }
         support::enter(&mut terminal, "\"AFTER=$LASTEXITCODE\"");

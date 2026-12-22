@@ -364,16 +364,18 @@ fn exit_immediately_ends_the_process_with_its_status() {
     if let Some(code) = std::env::var_os(EXIT_NOW) {
         let code: i32 = code.to_str().unwrap().parse().unwrap();
         // A thread that would hold an orderly exit back.
-        std::thread::spawn(|| std::thread::sleep(Duration::MAX));
+        std::thread::spawn(|| {
+            loop {
+                std::thread::park();
+            }
+        });
         process::exit_immediately(code);
     }
     for code in [7, -1073741510] {
         let status = Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
+            .args(climon2_test_term::fixture_args(
                 "exit_immediately_ends_the_process_with_its_status",
-                "--nocapture",
-            ])
+            ))
             .env(EXIT_NOW, code.to_string())
             .stdout(Stdio::null())
             .stderr(Stdio::null())

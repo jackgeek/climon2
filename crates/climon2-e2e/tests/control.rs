@@ -11,7 +11,7 @@
 mod support;
 
 use serde_json::{Value, json};
-use support::{Package, TIMEOUT, control::*, passive::*};
+use support::{Package, control::*, passive::*};
 
 /// Literal `00 ff 41`, a NUL, invalid UTF-8 (`c3 28`, `fe`, a lone
 /// continuation `80`) and `ff` again.
@@ -112,7 +112,7 @@ fn installed_library_attaches_and_relays_binary_input_and_display_unchanged() {
     }
     assert_all_released(&report["ledger"]);
     session.end();
-    assert_eq!(session.terminal.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(session.terminal.wait_exit().unwrap(), 0);
     package.assert_clean();
 }
 
@@ -256,7 +256,7 @@ fn installed_library_stale_authority_never_re_enables_input() {
     assert_eq!(terminal["leave"], LEAVE_CONFIRMED, "{terminal:#}");
     assert_all_released(&report["ledger"]);
     session.end();
-    assert_eq!(session.terminal.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(session.terminal.wait_exit().unwrap(), 0);
     package.assert_clean();
 }
 
@@ -347,7 +347,7 @@ fn installed_library_focus_has_no_duplicates_and_resynchronizes_on_new_readiness
     assert_eq!(terminal["leave"], LEAVE_CONFIRMED, "{terminal:#}");
     assert_all_released(&report["ledger"]);
     session.end();
-    assert_eq!(session.terminal.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(session.terminal.wait_exit().unwrap(), 0);
     package.assert_clean();
 }
 
@@ -479,7 +479,7 @@ fn installed_library_acquisition_switches_and_takeover_keep_the_last_accepted() 
     assert_detached(terminal, 3);
     assert_all_released(&report["ledger"]);
     session.end();
-    assert_eq!(session.terminal.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(session.terminal.wait_exit().unwrap(), 0);
     package.assert_clean();
 }
 
@@ -600,7 +600,7 @@ fn installed_library_relays_the_command_final_before_the_release_and_session_end
         None,
     );
     assert_all_released(&report["ledger"]);
-    assert_eq!(session.terminal.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(session.terminal.wait_exit().unwrap(), 0);
     package.assert_clean();
 }
 

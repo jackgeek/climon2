@@ -3,16 +3,12 @@
 mod attach;
 mod client;
 mod config;
+mod deadlines;
 mod exec;
 mod kill;
 pub mod list;
-#[cfg(unix)]
-#[path = "unix.rs"]
-mod native;
-#[cfg(windows)]
-#[path = "windows.rs"]
-mod native;
 mod ownership;
+mod pace;
 mod sibling;
 
 use climon2_core::{
@@ -27,11 +23,11 @@ use climon2_core::{
     wire::Annotations,
 };
 use climon2_platform::{
-    home,
+    clock, command, home,
     logging::{self, LogFile},
     owner,
 };
-use std::{ffi::OsString, io, path::Path, time::SystemTime};
+use std::{ffi::OsString, io, path::Path, time::UNIX_EPOCH};
 
 /// How the CLI fails: the thin main prints it and exits with its code.
 pub use climon2_core::failure::Failure as Error;
@@ -46,7 +42,7 @@ pub fn run(arguments: impl IntoIterator<Item = OsString>) -> Result<u32, Error> 
         return unowned(|home, _, _| ownership::run(home, action));
     }
     match work(arguments) {
-        Ok(work) => native::logged_run(work, force),
+        Ok(work) => logged_run(work, force),
         Err(answered) => answered,
     }
 }
@@ -94,6 +90,73 @@ enum Handoff {
     Kill(Selector),
     Monitor(MonitorArgs),
     Relay(RelayArgs),
+}
+
+/// Runs `work` inside the invocation's climon2 home. An `exec` whose
+/// command cannot be given its arguments unchanged is a usage error first,
+/// before the home is touched (#322).
+fn logged_run(work: Work, force: bool) -> Result<u32, Error> {
+    if let Work::Exec(.., command) = &work {
+        representable(command)?;
+    }
+    logged(force, |home, general, filter| {
+        work.run(force, home, general, filter)
+    })
+}
+
+/// Resolves `command` as the daemon will; only an argument a batch file
+/// cannot be given unchanged stops `exec` here, which happens only on
+/// Windows. The daemon reports a command it cannot find or start.
+fn representable(arguments: &CommandArgs) -> Result<(), Error> {
+    let cwd = std::env::current_dir().unwrap_or_default();
+    if command::representable(&arguments.command, &arguments.args, &cwd) {
+        return Ok(());
+    }
+    Err(Error::new(
+        2,
+        "cmd.exe cannot pass these arguments to a batch file unchanged",
+    ))
+}
+
+impl Work {
+    fn run(
+        self,
+        force: bool,
+        home: &Path,
+        general: &LogFile,
+        filter: Option<&str>,
+    ) -> Result<u32, Error> {
+        match self {
+            Self::Exec(start, nested, annotations, command) => exec::run(
+                home,
+                (start, force),
+                nested,
+                (annotations, command),
+                general,
+                filter,
+            ),
+            Self::List { json } => list(home, json),
+            Self::Handoff(handoff) => handoff.run(home),
+        }
+    }
+}
+
+impl Handoff {
+    fn run(self, home: &Path) -> Result<u32, Error> {
+        match self {
+            Self::Attach(selector) => attach::run(home, selector),
+            Self::Kill(selector) => kill::run(home, &selector),
+            Self::Monitor(arguments) => sibling::monitor(&arguments),
+            Self::Relay(arguments) => sibling::relay(&arguments),
+        }
+    }
+}
+
+/// Hands this process's place to `client`: replaces it on Unix, and on
+/// Windows starts it, waits and exits with its status. Returns only the
+/// reason it could not.
+fn hand_off(client: std::process::Command) -> Error {
+    Error::from(climon2_platform::handoff::replace(client))
 }
 
 fn work(arguments: CliArgs) -> Result<Work, Answered> {
@@ -167,7 +230,7 @@ fn forced(home: &Path, force: bool) -> Result<(), Refusal> {
             tracing::warn!(%refusal, "--force uses this climon2 home without claiming it");
             eprintln!("{}", climon2_core::owner::forced_warning(&refusal));
         }
-        None => logging::prune(home, SystemTime::now()),
+        None => logging::prune(home, UNIX_EPOCH + clock::wall()),
     }
     Ok(())
 }
