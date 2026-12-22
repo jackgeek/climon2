@@ -239,6 +239,13 @@ impl Home {
         self.wait_for_session_log(id, CLIENT_ATTACHED);
     }
 
+    /// Waits until session `id`'s client is its ready controller, as the
+    /// client's log says. Keys typed before, while it restores the screen,
+    /// are dropped, the escape prefix and `d` among them (#1854).
+    fn wait_for_client_ready(&self, id: &str) {
+        self.wait_for_session_log(id, CLIENT_READY);
+    }
+
     fn wait_for_session_log(&self, id: &str, text: &str) {
         explained(
             text,
@@ -1046,7 +1053,7 @@ fn an_ordinary_exec_that_cannot_start_its_client_stops_its_daemon() {
 /// launch, slow under load, is not charged to kill's deadline (#450).
 fn warm_the_client(install: &Install, home: &Home, id: &str) {
     let mut attaching = hosted_cli(install, home, &["attach", &id[..8]]);
-    home.wait_for_client_attached(id);
+    home.wait_for_client_ready(id);
     attaching.press(Key::Char(']'), Modifiers::CTRL).unwrap();
     attaching.type_text("d").unwrap();
     assert_eq!(attaching.wait_exit().unwrap(), 0, "{}", attaching.screen());
@@ -1084,6 +1091,9 @@ fn nested_command(
 
 /// What the client logs once its session has admitted it.
 const CLIENT_ATTACHED: &str = "client attached";
+
+/// What the client logs once it is the ready controller, which reads keys.
+const CLIENT_READY: &str = "client ready";
 
 /// What a client's library logs once its instance exists.
 const CLIENT_INSTANCE: &str = "client instance created";

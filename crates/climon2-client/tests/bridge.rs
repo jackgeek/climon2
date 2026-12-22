@@ -1283,6 +1283,46 @@ fn a_confirmed_leave_detaches_with_the_notice() {
     );
 }
 
+/// #1854: the escape prefix and `d` typed once the client is attached but
+/// still restoring are dropped with the other typed-ahead keys, so the
+/// client sends Ready and no Leave. The client logs `client ready` before
+/// the Ready leaves, and never before; the same keys typed after that line
+/// detach. A test that detaches waits for the line, not `client attached`.
+#[test]
+fn a_detach_typed_while_restoring_is_dropped_and_one_after_client_ready_detaches() {
+    let (home, metadata, listener) = setup();
+    let mut pty = Pty::spawn(home.path(), &metadata, None);
+    let mut peer = Peer::accept(&listener);
+    peer.attach();
+    pty.wait_raw();
+    assert!(client_log(home.path()).contains("client attached"));
+
+    pty.type_consumed(b"\x1dd");
+    assert!(!client_log(home.path()).contains(CLIENT_READY));
+    peer.grant(FIRST, "attach");
+    peer.complete(FIRST);
+    peer.ready(FIRST);
+    let log = client_log(home.path());
+    assert_eq!(log.matches(CLIENT_READY).count(), 1, "{log}");
+
+    pty.master.write_all(b"\x1dd").unwrap();
+    let leave = peer.json(0x37);
+    peer.answer(
+        &leave,
+        json!({ "kind": "left", "attachment_detached": true }),
+    );
+    drop(peer);
+    let (bytes, error) = pty.finish(0);
+    assert!(bytes.is_empty());
+    assert_eq!(
+        error,
+        format!("climon2: detached from session {ID}; reattach with: c2 attach {ID}\n")
+    );
+}
+
+/// What the client logs once it is the ready controller (#1854).
+const CLIENT_READY: &str = "client ready";
+
 /// COM-01 Monitor parity case (#19/#20): signals are statuses even while
 /// waiting for the Open's answer, never errors.
 #[test]

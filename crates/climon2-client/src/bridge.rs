@@ -737,7 +737,10 @@ impl Bridge {
     }
 
     /// The ready controller is viewing, focus assumed (#102); an explicit
-    /// attach or takeover then acknowledges pending attention, once.
+    /// attach or takeover then acknowledges pending attention, once. Keys
+    /// read from here on are the controller's, the escape prefix and `d`
+    /// among them; every key read before was dropped. The log line says so
+    /// before the Ready leaves, so a test that types waits for it (#1854).
     fn ready(&mut self, authority: Authority) {
         self.filter.role_changed();
         self.held(authority, Held::Confirm(Confirm::Ready));
@@ -746,6 +749,7 @@ impl Bridge {
             self.held(authority, Held::Confirm(Confirm::Acknowledge));
         }
         self.role = Role::Controlling(authority);
+        tracing::debug!("client ready");
     }
 
     fn read_terminal(&mut self, bytes: &mut [u8]) -> io::Result<Option<usize>> {
