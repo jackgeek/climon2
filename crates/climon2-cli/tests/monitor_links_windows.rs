@@ -22,7 +22,7 @@ use climon2_link_peers::{
         id,
     },
     proxy::Proxy,
-    stand_in::{Defect, Script, StandInRelay},
+    stand_in::{Defect, Script, StandInRelay, archive},
 };
 use climon2_test_term::{HostModel, HostSettings, JobShape, Options, Terminal, rerun_outside};
 use portable_pty::CommandBuilder;
@@ -37,6 +37,7 @@ use support::{
     Home, Package, drawer,
     hub::{Hub, LINKS, boxed, dialog_room, dialog_shown, escape, in_box, lists, shows, strip_says},
     requests::{Baseline, untouched},
+    still::StillLinks,
     wait,
 };
 
@@ -217,12 +218,13 @@ fn sel_04_local_and_relayed_sessions_share_one_list(model: HostModel) {
         return;
     };
     hub.local("Alpha");
+    let still = StillLinks::new(archive());
     let north = StandInRelay::advertising(vec![advertised(1, "north-cmd")]);
     paired(&hub, &north, "north");
     let south = StandInRelay::advertising(vec![advertised(2, "south-cmd")]);
     paired(&hub, &south, "south");
 
-    let mut monitor = hub.monitor(model);
+    let mut monitor = hub.monitor_with(model, &still.monitor());
     lists(
         &mut monitor,
         &[
@@ -262,6 +264,7 @@ fn sel_05_to_sel_07_each_down_relay_says_why(model: HostModel) {
     let Some(hub) = Hub::new(serde_json::json!({})) else {
         return;
     };
+    let still = StillLinks::new(archive());
     let (lost, cut) = (Arc::default(), Arc::default());
     let yak = losing(advertised(1, "lost-cmd"), &lost);
     paired(&hub, &yak, "yak");
@@ -272,7 +275,7 @@ fn sel_05_to_sel_07_each_down_relay_says_why(model: HostModel) {
     let gone = StandInRelay::advertising(vec![advertised(4, "gone-cmd")]);
     paired(&hub, &gone, "gone");
 
-    let mut monitor = hub.monitor(model);
+    let mut monitor = hub.monitor_with(model, &still.monitor());
     lists(
         &mut monitor,
         &[
@@ -289,6 +292,8 @@ fn sel_05_to_sel_07_each_down_relay_says_why(model: HostModel) {
     cut.store(true, Ordering::Relaxed);
     newer.refuse();
     hub.ran(&["monitor", "disconnect", "gone"]);
+    // Only a redial finds that a relay shares no link revision.
+    still.redial(&hub, 3);
     lists(
         &mut monitor,
         &[
@@ -365,15 +370,16 @@ fn sel_08_a_relay_keeps_its_suggested_name_until_renamed(model: HostModel) {
     let Some(hub) = Hub::new(serde_json::json!({})) else {
         return;
     };
+    let still = StillLinks::new(archive());
     let relay = StandInRelay::advertising(vec![advertised(5, "named-cmd")]);
     let proxy = Proxy::faithful(relay.address());
     hub.pair(&proxy.address().to_string(), relay.pin());
 
-    let mut monitor = hub.monitor(model);
+    let mut monitor = hub.monitor_with(model, &still.monitor());
     lists(&mut monitor, &[&["stand-in", "named-cmd"]]);
     hub.leave(monitor);
     hub.ran(&["monitor", "edit", "stand-in", "--name", chosen]);
-    let mut monitor = hub.monitor(model);
+    let mut monitor = hub.monitor_with(model, &still.monitor());
     lists(&mut monitor, &[&[chosen, "named-cmd"]]);
     hub.leave(monitor);
 
@@ -441,10 +447,11 @@ fn sel_09_the_sessions_drawer_has_no_link_actions(model: HostModel) {
     let Some(hub) = Hub::new(serde_json::json!({})) else {
         return;
     };
+    let still = StillLinks::new(archive());
     let relay = StandInRelay::advertising(vec![advertised(6, "yak-cmd")]);
     paired(&hub, &relay, "yak");
     let before = unlinked(hub.relays());
-    let mut monitor = hub.monitor(model);
+    let mut monitor = hub.monitor_with(model, &still.monitor());
     lists(&mut monitor, &[&["yak", "yak-cmd"]]);
 
     // The links dialog is not the sessions drawer (#512, #853).
@@ -573,6 +580,7 @@ fn dlg_01_the_dialog_lists_every_relay_in_its_state(model: HostModel) {
     lists_monitor_links(&mut monitor);
     hub.leave(monitor);
 
+    let still = StillLinks::new(archive());
     let lost = Arc::default();
     let yak = losing(advertised(1, "yak-cmd"), &lost);
     paired(&hub, &yak, "yak");
@@ -591,7 +599,7 @@ fn dlg_01_the_dialog_lists_every_relay_in_its_state(model: HostModel) {
         .map(|relay| relay.address().to_string())
         .collect();
 
-    let mut monitor = hub.framed(model);
+    let mut monitor = hub.framed_with(model, &still.monitor());
     lists(&mut monitor, &[&["local", "Alpha"], &["yak", "yak-cmd"]]);
     open(&mut monitor);
     let lines = in_box(&mut monitor, LINKS, &["yak                   Linked"]);
@@ -721,12 +729,13 @@ fn dlg_02_one_form_edits_a_relay_and_forget_asks_first(model: HostModel) {
     let Some(hub) = Hub::new(serde_json::json!({})) else {
         return;
     };
+    let still = StillLinks::new(archive());
     let yak = StandInRelay::advertising(vec![advertised(1, "yak-cmd")]);
     paired(&hub, &yak, "yak");
     let pi = StandInRelay::advertising(vec![advertised(2, "pi-cmd")]);
     paired(&hub, &pi, "pi");
     let address = yak.address().to_string();
-    let mut monitor = hub.framed(model);
+    let mut monitor = hub.framed_with(model, &still.monitor());
     lists(&mut monitor, &[&["yak", "yak-cmd"], &["pi", "pi-cmd"]]);
     open(&mut monitor);
 
@@ -882,7 +891,10 @@ fn hos_01_a_hostile_relays_text_reaches_the_hub_monitor_as_inert_text(model: Hos
     );
     assert_eq!(controls(&reported), Vec::<char>::new(), "{reported:?}");
 
-    let mut monitor = hub.framed_with(model, &[("CLIMON2_LOG", "trace")]);
+    let still = StillLinks::new(archive());
+    let mut env = still.monitor();
+    env.push(("CLIMON2_LOG", "trace"));
+    let mut monitor = hub.framed_with(model, &env);
     let baseline = Baseline::of(&monitor);
     toasted(&hub, [first, second]);
     lists(

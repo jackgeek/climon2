@@ -25,6 +25,7 @@ mod library;
 mod measure;
 mod mutant_runs;
 mod mutation_plan;
+mod mutation_record;
 mod mutation_slice;
 // Only the Windows dist reads PE files; the reader's tests run everywhere.
 #[cfg_attr(unix, allow(dead_code))]

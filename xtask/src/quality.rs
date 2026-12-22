@@ -1,6 +1,7 @@
 use crate::{
     coverage::Coverage,
     mutation_plan::{ChangedItem, Changes, changed_items},
+    mutation_record,
     mutation_slice::Selection,
     platform_file,
 };
@@ -1389,7 +1390,10 @@ fn mutate(
     stage_timeouts: &Path,
 ) -> io::Result<()> {
     clear_mutation_history(root)?;
+    let record = root.join(mutation_record::FOLDER);
+    mutation_record::prepare(&record)?;
     let mut mutation = mutation_command(root)?;
+    mutation.env(mutation_record::VARIABLE, &record);
     let paths = run_plan
         .targets
         .iter()
@@ -1408,12 +1412,29 @@ fn mutate(
             mutation.arg("--file-lines").arg(file_lines);
         }
     }
-    run(mutation.args(
+    mutation.args(
         run_plan
             .targets
             .into_iter()
             .map(|planned| planned.target.path),
-    ))
+    );
+    eprintln!("> {mutation:?}");
+    // The mutator prints its results when it ends. They are shown once they are proven.
+    let ended = mutation.stderr(Stdio::inherit()).output()?;
+    let log = String::from_utf8_lossy(&ended.stdout);
+    if let Err(error) = mutation_record::verify(&record, &log) {
+        // Nor may a later run of the mutator carry them forward.
+        clear_mutation_history(root)?;
+        return Err(error);
+    }
+    print!("{log}");
+    if ended.status.success() {
+        return Ok(());
+    }
+    Err(io::Error::other(format!(
+        "{mutation:?} failed with {}",
+        ended.status
+    )))
 }
 
 /// Removes the mutator's per-file history, so no outcome of an earlier run is carried forward and
@@ -2098,6 +2119,8 @@ mod tests {
     struct Gate {
         scope: &'static str,
         load_fails: bool,
+        /// The mutant's copy of the warm build fails, which the mutator reports as a kill.
+        copy_fails: bool,
         changed: bool,
         /// A three-line shipped source the diff adds, mutated whole beside the changed one.
         added: bool,
@@ -2115,6 +2138,8 @@ mod tests {
         events: Vec<String>,
         /// Each test-building tool started, with the build environment it was given.
         environments: Vec<String>,
+        /// Whether the mutator's saved results are still there.
+        history: bool,
     }
 
     #[cfg(unix)]
@@ -2274,6 +2299,14 @@ case "$*" in
         printf 'mutation-stage-timeouts %s\n' "$CLIMON2_MUTATION_STAGE_TIMEOUTS" >> "$events"
         shift 2
         printf 'mutation %s\n' "$*" >> "$events"
+        mkdir -p .metrics/mutate
+        echo "KILLED    $LOAD_GATE_SOURCE:1 1 -> 0"
+        if [ "$LOAD_GATE_COPY_FAILS" = yes ]; then
+            end='failed cp: no room'
+        else
+            end='killed test --lib exit 101'
+        fi
+        printf '%s:1\n%s\n' "$LOAD_GATE_SOURCE" "$end" > "$CLIMON2_MUTATION_RECORD/one.run"
         ;;
     *test-mutation.py*)
         build_environment stages
@@ -2308,6 +2341,10 @@ esac
             )
             .env("LOAD_GATE_CHANGED", if gate.changed { "yes" } else { "no" })
             .env("LOAD_GATE_FAIL", if gate.load_fails { "yes" } else { "no" })
+            .env(
+                "LOAD_GATE_COPY_FAILS",
+                if gate.copy_fails { "yes" } else { "no" },
+            )
             .env("PATH", env::join_paths(path).unwrap())
             .env_remove("CLIMON2_MUTATION_BASE")
             .env("CLIMON2_MUTATION_WORKER_JOBS", "3")
@@ -2337,6 +2374,7 @@ esac
             output: fs::read_to_string(output).unwrap(),
             events: lines("events"),
             environments: lines("environments"),
+            history: root.join(".metrics/mutate").exists(),
         }
     }
 
@@ -2346,6 +2384,7 @@ esac
         let run = run_gate(Gate {
             scope: "full",
             load_fails: false,
+            copy_fails: false,
             changed: true,
             added: false,
             added_path: None,
@@ -2397,6 +2436,7 @@ esac
         let run = run_gate(Gate {
             scope: "full",
             load_fails: true,
+            copy_fails: false,
             changed: true,
             added: false,
             added_path: None,
@@ -2413,6 +2453,7 @@ esac
         let run = run_gate(Gate {
             scope: "full",
             load_fails: true,
+            copy_fails: false,
             changed: false,
             added: false,
             added_path: None,
@@ -2423,6 +2464,7 @@ esac
         let run = run_gate(Gate {
             scope: "full",
             load_fails: false,
+            copy_fails: false,
             changed: false,
             added: false,
             added_path: None,
@@ -2441,6 +2483,7 @@ esac
             let run = run_gate(Gate {
                 scope,
                 load_fails: true,
+                copy_fails: false,
                 changed: true,
                 added: false,
                 added_path: None,
@@ -2456,6 +2499,42 @@ esac
         }
     }
 
+    /// #1886: the mutator counts any failure of its test command as a kill. On every system
+    /// the gate shows a kill only where a build or test made it; for any other failure it
+    /// fails with the reason, shows no kill and leaves no result for a later run.
+    #[cfg(unix)]
+    #[test]
+    fn a_kill_no_build_or_test_made_fails_the_gate() {
+        for (os, scope) in [("linux", "host"), ("macos", "native")] {
+            for copy_fails in [false, true] {
+                let run = run_gate_as(
+                    os,
+                    Gate {
+                        scope,
+                        copy_fails,
+                        changed: true,
+                        ..Gate::default()
+                    },
+                );
+                assert!(run.started("mutation").is_some(), "{os}: {:?}", run.events);
+                assert_eq!(run.success, !copy_fails, "{os}: {}", run.output);
+                assert_eq!(run.history, !copy_fails, "{os}: {}", run.output);
+                assert_eq!(
+                    run.output.contains("KILLED"),
+                    !copy_fails,
+                    "{os}: {}",
+                    run.output
+                );
+                assert_eq!(
+                    run.output.contains(":1: cp: no room"),
+                    copy_fails,
+                    "{os}: {}",
+                    run.output
+                );
+            }
+        }
+    }
+
     /// 2026-11-13 owner decision: the full gate keeps five load rounds and whole-file mutation.
     #[cfg(unix)]
     #[test]
@@ -2463,6 +2542,7 @@ esac
         let run = run_gate(Gate {
             scope: "full",
             load_fails: false,
+            copy_fails: false,
             changed: true,
             added: false,
             added_path: None,
@@ -2486,6 +2566,7 @@ esac
         let run = run_gate(Gate {
             scope: "ticket",
             load_fails: false,
+            copy_fails: false,
             changed: true,
             added: false,
             added_path: None,
@@ -2505,6 +2586,7 @@ esac
         let run = run_gate(Gate {
             scope: "ticket",
             load_fails: false,
+            copy_fails: false,
             changed: false,
             added: false,
             added_path: None,

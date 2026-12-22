@@ -10,7 +10,7 @@
 pub mod fixture;
 #[allow(dead_code, reason = "only `wait_for` is used here")]
 #[path = "../../../climon2-test-term/src/give_up.rs"]
-mod give_up;
+pub mod give_up;
 
 use climon2_platform::process::{self, unix};
 use std::os::unix::process::ExitStatusExt;
