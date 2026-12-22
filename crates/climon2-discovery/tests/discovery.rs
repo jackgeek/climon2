@@ -12,8 +12,8 @@ use climon2_core::{
     },
 };
 use climon2_discovery::{
-    Batch, Cleanup, Continuation, Incomplete, InvalidReason, MetadataLimits, Options, Outcome,
-    Pass, Progress, Scan, StaleMetadata, Uncertainty, discover,
+    Batch, Cleanup, Clock, Continuation, Incomplete, InvalidReason, MetadataLimits, Options,
+    Outcome, Pass, Progress, Scan, StaleMetadata, Uncertainty, discover,
 };
 use climon2_platform::{
     daemon::{self, Readiness},
@@ -900,6 +900,83 @@ fn incremental_passes_report_every_entry_once_in_bounded_batches() {
         assert!(matches!(progress, Progress::Complete), "{progress:?}");
     }
     assert!(files.iter().all(|file| file.exists()));
+}
+
+/// A pass's clock: it reads `start` the first time it is read, when the pass
+/// sets its deadline, and `then` every time after.
+struct Stepped {
+    start: Duration,
+    then: Duration,
+    read: std::sync::atomic::AtomicBool,
+}
+
+impl Stepped {
+    fn new(start: Duration, then: Duration) -> Self {
+        Self {
+            start,
+            then,
+            read: std::sync::atomic::AtomicBool::new(false),
+        }
+    }
+}
+
+impl Clock for Stepped {
+    fn now(&self) -> Duration {
+        let read = self.read.swap(true, std::sync::atomic::Ordering::SeqCst);
+        [self.start, self.then][usize::from(read)]
+    }
+}
+
+/// Two entries, each a batch of its own, that no probe reads: malformed
+/// names cost no probe and no clock reading but the pass's own.
+fn two_unprobed_batches(home: &HomeLayout) -> Scan {
+    let sessions = home.root().join("sessions");
+    fs::create_dir_all(&sessions).unwrap();
+    for name in ["0.pty", "1.pty"] {
+        fs::write(sessions.join(name), b"{}").unwrap();
+    }
+    Scan {
+        batch_records: records(1),
+        pass_time: Duration::ZERO,
+        ..BROAD
+    }
+}
+
+/// DSC-04 Contract case (bounded passes; the pass deadline at its bound): a pass whose
+/// clock stands exactly at its deadline goes on, since only a deadline that has passed
+/// stops it, and reports both batches.
+#[test]
+fn a_pass_at_its_deadline_exactly_goes_on() {
+    let (_directory, home) = home();
+    let scan = two_unprobed_batches(&home);
+    let at = Duration::from_secs(5);
+    let mut reported = Vec::new();
+    let progress = Continuation::default().pass_on(&home, &scan, &Stepped::new(at, at), |batch| {
+        reported.push(batch)
+    });
+    assert!(matches!(progress, Progress::Complete), "{progress:?}");
+    assert_eq!(reported.len(), 2, "{reported:?}");
+}
+
+/// DSC-04 Contract case (bounded passes; the pass deadline just passed): a pass whose
+/// clock reads a nanosecond past its deadline once it started still reports its first
+/// batch, since a pass always makes progress, and then stops at the deadline.
+#[test]
+fn a_pass_past_its_deadline_stops_after_its_first_batch() {
+    let (_directory, home) = home();
+    let scan = two_unprobed_batches(&home);
+    let at = Duration::from_secs(5);
+    let past = at + Duration::from_nanos(1);
+    let mut reported = Vec::new();
+    let progress =
+        Continuation::default().pass_on(&home, &scan, &Stepped::new(at, past), |batch| {
+            reported.push(batch)
+        });
+    assert!(
+        matches!(progress, Progress::Incomplete(Incomplete::Deadline)),
+        "{progress:?}"
+    );
+    assert_eq!(reported.len(), 1, "{reported:?}");
 }
 
 /// DSC-04 Contract case (bounded passes; batch byte budget at its bound): an entry

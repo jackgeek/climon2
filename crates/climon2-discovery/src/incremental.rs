@@ -4,10 +4,10 @@
 //! listing, reading and probing one bounded batch at a time, so it never holds
 //! more than one batch of entries. It never deletes metadata.
 use crate::{
-    InvalidMetadata, MetadataLimits, Outcome, StaleMetadata, metadata, newest_first, outcome,
+    Clock, InvalidMetadata, MetadataLimits, Outcome, StaleMetadata, System, metadata, newest_first,
+    outcome,
 };
 use climon2_core::{layout::HomeLayout, metadata::SessionMetadata};
-use climon2_platform::clock::monotonic;
 use std::{
     collections::BinaryHeap,
     ffi::{OsStr, OsString},
@@ -75,17 +75,24 @@ impl Continuation {
     /// One pass, giving `report` each batch once it is probed. The pass
     /// reaches names after its start, then wraps to those up to its start, so
     /// entries added behind its position wait for the next pass.
-    pub fn pass(
+    pub fn pass(&mut self, home: &HomeLayout, scan: &Scan, report: impl FnMut(Batch)) -> Progress {
+        self.pass_on(home, scan, &System, report)
+    }
+
+    /// [`Continuation::pass`], its deadline set and checked on `clock`.
+    pub fn pass_on(
         &mut self,
         home: &HomeLayout,
         scan: &Scan,
+        clock: &dyn Clock,
         mut report: impl FnMut(Batch),
     ) -> Progress {
         let walk = Walk {
             home,
             sessions: home.sessions(),
             scan,
-            deadline: monotonic().saturating_add(scan.pass_time),
+            clock,
+            deadline: clock.now().saturating_add(scan.pass_time),
             progressed: AtomicBool::new(false),
         };
         let start = self.after.take();
@@ -133,6 +140,8 @@ struct Walk<'a> {
     home: &'a HomeLayout,
     sessions: std::path::PathBuf,
     scan: &'a Scan,
+    /// The clock the deadline is set and checked on.
+    clock: &'a dyn Clock,
     /// The pass deadline, from the pass's start.
     deadline: Duration,
     /// Whether this pass has reached an entry or started a probe: until it
@@ -180,7 +189,7 @@ impl Walk<'_> {
     /// instant the deadline is reached exactly cannot be told apart from
     /// either side of it, so only a deadline that has passed stops it.
     fn late(&self) -> bool {
-        self.progressed.load(Ordering::Relaxed) && monotonic() > self.deadline
+        self.progressed.load(Ordering::Relaxed) && self.clock.now() > self.deadline
     }
 
     /// The first `batch_records` metadata names in `range`, ascending, kept in
