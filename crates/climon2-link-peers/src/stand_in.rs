@@ -4,6 +4,7 @@
 //! code's own relay end, so an exact stand-in is an honest relay with no
 //! terminal, no store and no sessions.
 
+use crate::peer_timing::Started;
 use climon2_link::{
     Advertisement, Carrier, Hello, Introduction, Invitation, Invitations, Link, Next, PublicKey,
     Randomness, RelayClose, RelayEnd, RelayRecord, Revisions, StaticKey, Time, drive,
@@ -386,24 +387,49 @@ impl Carrier for Wire {
 /// pairing ended as well as any later one.
 pub const MINTED: Time = Time::since_start(Duration::ZERO);
 
-/// A link peer's link clock (#1796, #1798): it reads no real time. It
-/// stands still at its start until it follows the file of a test's hook
-/// clock (`climon2_test_term::hook_clock::StillClock`), the file a hub
-/// monitor's `CLIMON2_MONITOR_LINK_CLOCK` or a relay's
+/// A link peer's link clock (#1796, #1798). In a test build's run it reads
+/// no real time: it stands still at its start until it follows the file of
+/// a test's hook clock (`climon2_test_term::hook_clock::StillClock`), the
+/// file a hub monitor's `CLIMON2_MONITOR_LINK_CLOCK` or a relay's
 /// `CLIMON2_RELAY_CLOCK` names: from then on it reads what the test set
 /// there, so the test moves the peer and the process it faces together. A
 /// peer on a clock that stands still sends no keepalive and notices no
 /// silence, so the process it faces must stand still too, or move with it.
+///
+/// Against a release archive ([`archive`]) the process it faces reads no
+/// hook and keeps real time, so a new clock keeps real time as well, as
+/// the real peer it plays would (owner, Q15): its keepalives keep the link
+/// up past 15 s. A clock told to follow a file follows it in either run.
 /// Every connection of one peer shares it.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct LinkClock(Arc<Mutex<Reading>>);
 
-/// What a [`LinkClock`] reads: the file it follows, if it follows one, and
-/// the time it last read there.
+/// What a [`LinkClock`] reads: the file it follows, if it follows one; when
+/// it started in real time, if it keeps real time; and the time it last
+/// read.
 #[derive(Debug, Default)]
 struct Reading {
     file: Option<PathBuf>,
+    started: Option<Started>,
     at: Duration,
+}
+
+/// Whether the tests run against a release archive, which
+/// `CLIMON2_E2E_ARCHIVE` names: its processes read no hook clock.
+pub fn archive() -> bool {
+    std::env::var_os("CLIMON2_E2E_ARCHIVE").is_some()
+}
+
+impl Default for LinkClock {
+    /// A clock that keeps real time against a release archive, and that
+    /// otherwise stands still at its start.
+    fn default() -> Self {
+        if archive() {
+            Self::real()
+        } else {
+            Self::still()
+        }
+    }
 }
 
 /// The longest a peer's wait for bytes lasts before it reads its clock
@@ -411,9 +437,24 @@ struct Reading {
 const LOOK: Duration = Duration::from_millis(20);
 
 impl LinkClock {
+    /// A clock that stands still at its start until it follows a file.
+    pub fn still() -> Self {
+        Self(Arc::default())
+    }
+
+    /// A clock that keeps real time from now until it follows a file, as
+    /// the real peer a stand-in plays against a release archive does.
+    pub fn real() -> Self {
+        let reading = Reading {
+            started: Some(Started::now()),
+            ..Reading::default()
+        };
+        Self(Arc::new(Mutex::new(reading)))
+    }
+
     /// A clock that follows the hook clock file `file` from the start.
     pub fn following(file: &Path) -> Self {
-        let clock = Self::default();
+        let clock = Self::still();
         clock.follow(file);
         clock
     }
@@ -429,11 +470,15 @@ impl LinkClock {
     }
 
     /// How far past its start this clock is now: what its file last said,
-    /// or nothing. A file being replaced, or that says no time, leaves it
-    /// where it was, and it never goes back.
+    /// or the real time since it started if it keeps real time and follows
+    /// no file, or nothing. A file being replaced, or that says no time,
+    /// leaves it where it was, and it never goes back.
     pub fn running(&self) -> Duration {
         let mut reading = self.0.lock().unwrap();
-        let said = reading.file.as_deref().and_then(said);
+        let said = match &reading.file {
+            Some(file) => said(file),
+            None => reading.started.map(Started::running),
+        };
         if let Some(said) = said {
             reading.at = reading.at.max(said);
         }
@@ -497,7 +542,7 @@ mod tests {
         assert_eq!(stream.peek(&mut [0]).unwrap(), 1);
         let mut wire = Wire {
             stream: stream.into(),
-            clock: LinkClock::default(),
+            clock: LinkClock::still(),
         };
         wire.send(b"close").unwrap();
         let closing = thread::spawn(move || drop(wire));

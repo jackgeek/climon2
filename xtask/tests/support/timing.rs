@@ -127,12 +127,18 @@ pub enum Kind {
     Tool,
 }
 
-/// The one exception to rule 1: test code that models the timing of a
-/// real host, which the harness reproduces and no test waits on. VS Code's
-/// integrated terminal waits 250 ms as it closes a tab before it closes the
-/// pseudoconsole (docs/for-humans/windows/qualification.md, "Host
-/// models"). Its pauses are neither faults nor helpers that use real time.
-pub const HOST_TIMINGS: [&str; 1] = ["crates/climon2-test-term/src/windows/host_timing.rs"];
+/// The exceptions to rule 1: test code that models the timing of a real
+/// host or peer, which the harness reproduces and no test waits on. VS
+/// Code's integrated terminal waits 250 ms as it closes a tab before it
+/// closes the pseudoconsole (docs/for-humans/windows/qualification.md,
+/// "Host models"). A link peer stand-in keeps a real relay's or hub
+/// monitor's time against a release archive, whose monitor keeps real time
+/// and drops a link it hears nothing on for 15 s (owner, Q15). Their pauses
+/// and readings are neither faults nor helpers that use real time.
+pub const HOST_TIMINGS: [&str; 2] = [
+    "crates/climon2-test-term/src/windows/host_timing.rs",
+    "crates/climon2-link-peers/src/peer_timing.rs",
+];
 
 /// A source file by its path in the repository, `/` between its parts.
 pub struct Source<'a> {

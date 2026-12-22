@@ -2,6 +2,8 @@
 //! moves one clock file, which the packaged hub monitor reads through its
 //! `CLIMON2_MONITOR_LINK_CLOCK` hook and the stand-in follows, so both ends
 //! of the link keep the same time and no real time passes on either.
+//! Against a release archive, whose hub monitor reads no hook and keeps
+//! real time, the stand-in keeps real time too (owner, Q15).
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
 #[allow(dead_code)]
@@ -9,9 +11,12 @@ mod support;
 
 use climon2_link::{Advertisement, Session};
 use climon2_test_term::{give_up, hook_clock::StillClock};
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
 };
 use support::{
     Package,
@@ -93,5 +98,47 @@ fn a_hub_monitor_loses_a_silent_stand_in_15_seconds_after_it_last_heard_it() {
 
     leave(monitor);
     drop(proxy);
+    stand_in.finish();
+}
+
+/// Against a release archive (owner, Q15): a hub monitor that keeps real
+/// time keeps its link to an idle stand-in past the 15 seconds it allows a
+/// silent link, for the stand-in keeps real time too and sends its
+/// keepalives as they fall due. The test waits, through give-up code, until
+/// the stand-in's own link clock is past the silence limit; the link it
+/// first made is the one still up. A test build's run holds the same
+/// limit on one still clock in the test above.
+#[test]
+fn a_release_hub_monitor_keeps_its_link_to_an_idle_stand_in_past_15_seconds() {
+    if !archive() {
+        return;
+    }
+    let hub = Package::new();
+    let stand_in = StandInRelay::advertising(vec![advertised()]);
+    let pin = format!("{}\n", stand_in.pin());
+    let output = pair_piped(&hub, &stand_in.address().to_string(), &pin, &[]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let mut monitor = hub_monitor_in(&hub, serde_json::json!({}), &[]);
+    lists(&mut monitor, &[&["stand-in", "quiet-cmd"]]);
+    let dials = stand_in.dials();
+
+    let past = Duration::from_millis(SILENCE * 3 / 2);
+    give_up::wait_for("the stand-in's clock past the silence limit", || {
+        (stand_in.clock().running() > past).then_some(())
+    });
+    lists(&mut monitor, &[&["stand-in", "quiet-cmd"]]);
+    assert!(
+        !monitor.screen().contains("Link lost"),
+        "lost the idle stand-in:\n{}",
+        monitor.screen()
+    );
+    assert!(
+        !logged(&hub, "monitor").contains("link lost"),
+        "lost the idle stand-in:\n{}",
+        logged(&hub, "monitor")
+    );
+    assert_eq!(stand_in.dials(), dials, "relinked to the idle stand-in");
+
+    leave(monitor);
     stand_in.finish();
 }

@@ -45,10 +45,12 @@
 //!    `LinkClock` (`climon2-relay/src/wire.rs`); and the CLI's `rest`
 //!    (`climon2-cli/src/pace.rs`).
 //!
-//! One file of test code is exempt from rules 1 and 3, by name
-//! ([`timing::HOST_TIMINGS`]): the timing of a real host the harness
-//! models, VS Code's 250 ms wait as it closes a tab. It stands for what the
-//! host does, not a timer of a test.
+//! Two files of test code are exempt from rules 1 and 3, by name
+//! ([`timing::HOST_TIMINGS`]): the timing of a real host or peer the
+//! harness models, VS Code's 250 ms wait as it closes a tab, and the real
+//! time a link peer stand-in keeps against a release archive's monitor
+//! (owner, Q15). Each stands for what the host or peer does, not a timer
+//! of a test.
 //!
 //! The functions of test code whose subject is the operating system's
 //! own clock are exempt from rules 1 and 3 as well, each by name and with
@@ -370,7 +372,7 @@ fn the_release_timing_suite_is_outside_the_rules_by_name() {
 fn a_host_timing_file_may_pause_and_its_callers_use_no_real_time() {
     let model = "pub(super) fn vs_code_close_wait() { thread::sleep(WAIT); }";
     let caller = "fn close() { host_timing::vs_code_close_wait(); }";
-    let [file] = timing::HOST_TIMINGS;
+    let [file, peer] = timing::HOST_TIMINGS;
     let tree = [
         Source {
             path: file,
@@ -384,6 +386,25 @@ fn a_host_timing_file_may_pause_and_its_callers_use_no_real_time() {
         },
     ];
     assert!(violations(&tree).is_empty());
+    let started = "pub(crate) fn running(start: Instant) -> Duration { start.elapsed() }";
+    let reading = "fn now() -> Duration { peer_timing::running(START) }";
+    let tree = [
+        Source {
+            path: peer,
+            text: started,
+            kind: Kind::Support,
+        },
+        Source {
+            path: "crates/climon2-link-peers/src/stand_in.rs",
+            text: reading,
+            kind: Kind::Support,
+        },
+    ];
+    assert!(violations(&tree).is_empty());
+    assert_eq!(
+        faults("crates/climon2-link-peers/src/hub.rs", started),
+        ["1 real-time"]
+    );
     assert_eq!(
         faults("crates/climon2-test-term/src/windows/other.rs", model),
         ["1 real-time"]
