@@ -39,6 +39,15 @@ stall and admission ledgers take any session key, so a hub monitor names a
 remote session by its machine too, and `admission::stream` is what a session
 stream reserves.
 
+A consumer gives up a session it stops showing with `Request::Yield`, and
+takes it back with `Request::Retake` and the control period it last held
+([ADR 0019](../../docs/adr/0019-control-follows-showing.md), #1309). A local
+monitor Open asks for `yield-v1`. The answer's result tag says whether a
+Retake was granted or declined; without the family selected, each is answered
+rejected `unsupported_capability`. A session stream asks for no `yield-v1`,
+and its adapter declines both requests at `submit`: the monitor link does not
+carry them until #1312.
+
 ## Rules
 
 The architecture guard (`xtask/tests/architecture.rs`) enforces ADR 0011's
@@ -59,7 +68,7 @@ cargo test -p climon2-embed
 | Layer | Tests |
 | --- | --- |
 | Pure, in each module | Admission's reservations and amounts (`src/admission.rs`); the backlog (`src/backlog.rs`); the stall deadline (`src/stall.rs`); chunked input and pastes (`src/stream.rs`); native requests, terminal evidence, run reports, retry classes, Leave codes and failed calls (`src/instance.rs`); what each refusal means (`src/load.rs`); control periods (`src/request.rs`). |
-| Over a fake library | `tests/local.rs` drives a local instance on its owner thread through a table of fake native calls: the startup create receives, the order of calls from create to destroy, both first requests, a refused first request, a refused create, a failed run, failed calls, and that an instance is never destroyed before its handles are released. |
+| Over a fake library | `tests/local.rs` drives a local instance on its owner thread through a table of fake native calls: the startup create receives, the order of calls from create to destroy, both first requests, a refused first request, a refused create, a failed run, failed calls, and that an instance is never destroyed before its handles are released. `tests/local/yielding.rs` submits Yield and Retake (ADR 0019), and is declined by a library that knows neither. The fake library is `tests/local/fake.rs`. |
 | Over the stand-in | `tests/load.rs` (macOS and Linux) loads the [client library stand-in](../../GLOSSARY.md#testing) from a private executable home and reads a missing library's refusal. |
 
 The monitor's own tests drive the same code through its supervisor, and the

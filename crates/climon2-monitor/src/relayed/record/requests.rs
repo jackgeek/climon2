@@ -10,12 +10,13 @@ use climon2_link::client::{
 
 /// The request a session's client submits, as the Request that carries it
 /// across the link: input and a paste's part as input, and taking control
-/// in `generation`, the stream's.
+/// in `generation`, the stream's. None for Yield and Retake, which no link
+/// record carries yet (ADR 0019, #1312).
 pub(crate) fn request(
     id: u64,
     request: &climon2_embed::request::Request,
     generation: u64,
-) -> Request {
+) -> Option<Request> {
     use climon2_embed::request::{Paste, Request as Asked};
     let arguments = match request {
         Asked::Acquire => Arguments::TakeControl(generation),
@@ -26,9 +27,10 @@ pub(crate) fn request(
             })
         }
         Asked::Annotate(_) | Asked::PullClipboard => unauthorized(request),
+        Asked::Yield | Asked::Retake(_) => return None,
         held => authorized(held),
     };
-    Request { id, arguments }
+    Some(Request { id, arguments })
 }
 
 /// A request that carries no authority: Set annotations with its change,
@@ -194,7 +196,16 @@ mod tests {
             ),
         ];
         for (asked, arguments) in cases {
-            assert_eq!(request(9, &asked, 3), Request { id: 9, arguments });
+            let crossed = Request { id: 9, arguments };
+            assert_eq!(request(9, &asked, 3), Some(crossed));
+        }
+    }
+
+    /// ADR 0019: no link record carries Yield or Retake yet (#1312).
+    #[test]
+    fn yield_and_retake_have_no_record() {
+        for asked in [Asked::Yield, Asked::Retake(4)] {
+            assert_eq!(request(9, &asked, 3), None, "{asked:?}");
         }
     }
 
@@ -231,7 +242,8 @@ mod tests {
         for (change, set) in cases {
             let arguments = Arguments::SetAnnotations(set);
             let asked = Asked::Annotate(change);
-            assert_eq!(request(12, &asked, 3), Request { id: 12, arguments });
+            let crossed = Request { id: 12, arguments };
+            assert_eq!(request(12, &asked, 3), Some(crossed));
         }
     }
 }

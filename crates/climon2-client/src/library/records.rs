@@ -290,6 +290,16 @@ impl Response {
         )
     }
 
+    /// What it does to a restoration under way (#99): a Yield's success
+    /// ends one, for no complete or revocation follows it.
+    pub(super) fn restoring(&self) -> Restoring {
+        if self.yielded() {
+            Restoring::Ends
+        } else {
+            Restoring::Neither
+        }
+    }
+
     fn unanswered(id: u64, outcome: Outcome) -> Self {
         Self {
             id,
@@ -1187,20 +1197,30 @@ mod tests {
     }
 
     /// ADR 0019: only a Yield's success ends the control the connection
-    /// held; a refused Yield, and any other success, end nothing.
+    /// held and any restoration of it; a refused Yield, and any other
+    /// success, end neither.
     #[test]
-    fn only_a_yields_success_ends_control() {
+    fn only_a_yields_success_ends_control_and_its_restoration() {
         let response = |outcome, done| Response {
             id: 3,
             outcome,
             answer: Some(Answer::Done(done)),
         };
+        let fault = || super::super::failure::Fault::library("x", "y");
         let yielded = Done::Changed(Changed::Yielded(true));
-        assert!(response(Outcome::Ok, yielded).yielded());
-        let refused = Outcome::Rejected(super::super::failure::Fault::library("x", "y"));
-        assert!(!response(refused, yielded).yielded());
         let acknowledged = Done::Changed(Changed::Acknowledged(true));
-        assert!(!response(Outcome::Ok, acknowledged).yielded());
-        assert!(!Response::rejected(3, super::super::failure::Fault::library("x", "y")).yielded());
+        let ends = |response: Response| (response.yielded(), response.restoring());
+        assert_eq!(
+            ends(response(Outcome::Ok, yielded)),
+            (true, Restoring::Ends)
+        );
+        let neither = [
+            response(Outcome::Rejected(fault()), yielded),
+            response(Outcome::Ok, acknowledged),
+            Response::rejected(3, fault()),
+        ];
+        for response in neither {
+            assert_eq!(ends(response), (false, Restoring::Neither));
+        }
     }
 }

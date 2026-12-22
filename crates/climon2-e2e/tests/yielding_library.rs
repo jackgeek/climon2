@@ -1,5 +1,5 @@
 //! Library layer (ADR 0019, #1309): Yield and Retake through the installed
-//! client library's frozen C ABI, the client-instance interface, against
+//! client library's frozen C ABI, against
 //! real session daemons started through the packaged CLI, and against the
 //! host's fake daemon peer, a stand-in daemon without `yield-v1`. Expected
 //! values come from the native header and the daemon wire reference's
@@ -9,7 +9,13 @@
 mod support;
 
 use serde_json::{Value, json};
-use support::{Package, TIMEOUT, control::*, library::archive, passive::*};
+use std::path::Path;
+use support::{
+    Package,
+    control::*,
+    library::{archive, observe, scenario_command},
+    passive::*,
+};
 
 /// `CM1_YIELDED`, `CM1_RETAKEN`, `CM1_RETAKE_DECLINED` and the grant reason
 /// `CM1_RETAKE_CONTROL`.
@@ -51,6 +57,18 @@ fn register(name: &str, startup: Value) -> Vec<Value> {
             json!({ "do": "drain", "until": { "tag": INITIAL_METADATA }, "as": format!("opened-{name}") }),
         ),
     ]
+}
+
+/// One `script` run over the installed library, whose clock stands still
+/// unless a peer moves it, so no deadline of the library's passes because
+/// the machine is slow; a release archive's library has no such clock.
+fn run(package: &Package, root: &Path, steps: &[Value]) -> Value {
+    let input = json!({ "root": root.to_str().unwrap(), "steps": steps });
+    let mut host = scenario_command(package, "script", &input);
+    if !archive() {
+        host.env("CLIMON2_CLIENT_CLOCK", package.client_clock().file());
+    }
+    observe(host)
 }
 
 /// The families the Open the step `label` drained selected, sorted.
@@ -150,7 +168,7 @@ fn installed_library_yields_and_retakes_by_the_period_it_held() {
         on("a", json!({ "do": "shutdown" })),
         on("a", json!({ "do": "finish", "as": "finished" })),
     ]);
-    let report = script(&package, &root, json!(steps));
+    let report = run(&package, &root, &steps);
     assert_eq!(
         selected(&report, &steps, "opened-a"),
         ["daemon-wire-v1", "monitor-v1", YIELD_FAMILY]
@@ -207,7 +225,7 @@ fn installed_library_hands_back_on_a_yield_and_declines_a_later_retake() {
         on("a", json!({ "do": "shutdown" })),
         on("a", json!({ "do": "finish", "as": "finished" })),
     ]);
-    let report = script(&package, &root, json!(steps));
+    let report = run(&package, &root, &steps);
     let held = acquired(&report, &steps);
     assert_yielded(&drained(&report, &steps, "yielded"), 3, held);
     let handed_back = json!({ "lifecycle": "attached", "attachments": 1, "controlled": true });
@@ -225,7 +243,7 @@ fn installed_library_hands_back_on_a_yield_and_declines_a_later_retake() {
     assert_left(terminal, 1);
     assert_all_released(&report["ledger"]);
     session.end();
-    assert_eq!(session.terminal.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(session.terminal.wait_exit().unwrap(), 0);
     package.assert_clean();
 }
 
@@ -281,7 +299,7 @@ fn installed_library_never_sends_yield_or_retake_to_a_daemon_without_the_family(
         on("a", json!({ "do": "shutdown" })),
         on("a", json!({ "do": "finish" })),
     ]);
-    let report = script(&package, &root, json!(steps));
+    let report = run(&package, &root, &steps);
     let frames = report["peers"]["a"]["frames"].as_array().unwrap();
     assert_eq!(
         frames[1]["body"]["optional_capabilities"],
@@ -316,7 +334,7 @@ fn installed_library_rejects_yield_and_retake_when_the_daemon_withholds_the_fami
         on("a", json!({ "do": "shutdown" })),
         on("a", json!({ "do": "finish" })),
     ]);
-    let report = script(&package, &root, json!(steps));
+    let report = run(&package, &root, &steps);
     assert_eq!(
         selected(&report, &steps, "opened-a"),
         ["daemon-wire-v1", "monitor-v1"]
@@ -324,5 +342,85 @@ fn installed_library_rejects_yield_and_retake_when_the_daemon_withholds_the_fami
     assert_unsupported(&report, &steps);
     assert_all_released(&report["ledger"]);
     session.end();
+    package.assert_clean();
+}
+
+/// ADR 0019 Library (a Yield during a restoration, #99's deadlines): a
+/// Yield's success ends the restoration under way, though no complete or
+/// revocation follows it: the connection outlives the restoration's stall
+/// and total deadlines, reports what the daemon then sends, and leaves
+/// cleanly. A release archive's library has no clock to move, so archive
+/// mode skips it.
+#[test]
+fn installed_library_ends_a_restoration_with_a_yield() {
+    if archive() {
+        return;
+    }
+    let package = Package::new();
+    let root = root(&package);
+    // Each is past the default stall deadline, and the second past the
+    // total too, once the host has drained what came before.
+    let pause = |until: u64, after: &Path| {
+        let after = after.to_str().unwrap();
+        json!({ "pause": { "until_ms": until, "after": after } })
+    };
+    let (yielded, titled) = (root.join("yielded"), root.join("titled"));
+    let selected = ["daemon-wire-v1", "monitor-v1", "title-v1", YIELD_FAMILY];
+    let advertised: Vec<&str> = ADVERTISED.into_iter().chain([YIELD_FAMILY]).collect();
+    let acquired = json!({ "kind": "acquired", "changed": true, "period": "2",
+        "restoration_id": "2" });
+    let peer = json!({
+        "hello": { "json": { "capabilities": advertised } },
+        "open": [opened(&selected), initial(json!("t"))],
+        "acquire": [
+            granted(PERIOD, 2, "acquire"),
+            begin(PERIOD, 2),
+            response("$acquire", "ok", acquired, Value::Null),
+        ],
+        "yield": [
+            response("$yield", "ok", json!({ "kind": "yielded", "changed": true }), Value::Null),
+            pause(6_000, &yielded),
+            title_changed(json!("a")),
+            pause(120_000, &titled),
+            title_changed(json!("b")),
+        ],
+        "leave": [leave_answer("ok", false, Value::Null)],
+    });
+    let title = |label: &str| {
+        on(
+            "a",
+            json!({ "do": "drain", "until": { "tag": TITLE }, "as": label }),
+        )
+    };
+    let steps = [
+        json!({ "do": "create", "instance": "a", "peer": peer }),
+        on(
+            "a",
+            json!({ "do": "submit", "request": open(1, &REQUIRED, &["title-v1", YIELD_FAMILY]) }),
+        ),
+        on("a", json!({ "do": "run" })),
+        on("a", json!({ "do": "submit", "request": acquire(2, 1) })),
+        answered_as(2, "restoring"),
+        on("a", json!({ "do": "submit", "request": yielding(3, 1) })),
+        answered_as(3, "yielded"),
+        json!({ "do": "touch", "path": yielded }),
+        title("past the stall"),
+        json!({ "do": "touch", "path": titled }),
+        title("past the total"),
+        on("a", json!({ "do": "shutdown" })),
+        on("a", json!({ "do": "finish", "as": "finished" })),
+    ];
+    let report = run(&package, &root, &steps);
+    let restoring = tags(&drained(&report, &steps, "restoring"));
+    assert!(restoring.contains(&RESTORATION_BEGIN), "{restoring:?}");
+    let records = drained(&report, &steps, "yielded");
+    assert_eq!(assert_ok(&records[0], 1, 3, YIELDED)["changed"], 1);
+    for label in ["past the stall", "past the total"] {
+        assert_eq!(tags(&drained(&report, &steps, label)), [TITLE], "{label}");
+    }
+    let (rest, terminal) = finished(labelled(&report, &steps, "finished"));
+    assert!(rest.is_empty(), "{rest:#?}");
+    assert_left(terminal, 1);
+    assert_all_released(&report["ledger"]);
     package.assert_clean();
 }
