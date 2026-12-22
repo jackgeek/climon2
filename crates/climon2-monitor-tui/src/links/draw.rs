@@ -1,13 +1,11 @@
-//! How the links dialog looks (links-dialog.md, "The look"; #863): a box
-//! just below the status drawer or bar, centred, 80% of the host's width
-//! and as tall as its content up to the host's height minus 4. With chrome
-//! on it has a rounded bright black border with ` links ` set into its top;
-//! with chrome off no frame, on the drawer tint. Inside: the table of
-//! relays (name, state, release, address and when each last linked) under
-//! bold headings, the highlighted row reversed but for its state; after a
-//! separator the detail strip and any message; after another the key bar,
+//! How the links dialog looks (links-dialog.md, "The look"; #863): a
+//! [dialog](crate::dialog) titled `links`, at most 92 cells wide and as
+//! tall as its content up to the host's height minus 4. Inside: the table
+//! of relays (name, state, release, address and when each last linked)
+//! under bold headings, the highlighted row reversed but for its state;
+//! after a rule the detail strip and any message; after another the key bar,
 //! while key hints are on. With no relays, what a relay is and how to get a
-//! PIN. A form replaces all but the border, its focused field showing the
+//! PIN. A form replaces all but the frame, its focused field showing the
 //! terminal's cursor; the forget confirmation is a box of its own over the
 //! dialog. Every text is cut with `…` to the room it has, and every
 //! relay's text arrives from the monitor library already shown literally.
@@ -16,21 +14,27 @@ use super::{
     field::Field,
     forms::{Editing, Forgetting, Form, Naming, Pairing},
 };
-use crate::{keys::select_key, paint::HostCursor, theme::Theme};
+use crate::{
+    dialog::{self, Inside, cells},
+    keys::select_key,
+    paint::HostCursor,
+    theme::Theme,
+};
 use climon2_core::keys::ControlKey;
 use climon2_monitor::{RelayView, command::ConsumerCommand, truncate};
 use ratatui::{
     buffer::Buffer,
-    layout::{Constraint, Margin, Rect},
-    style::{Color, Style},
-    symbols::border::ROUNDED,
+    layout::Rect,
+    style::Style,
     text::{Line, Span},
-    widgets::{Block, Clear, Padding, Paragraph, Widget},
 };
 use unicode_width::UnicodeWidthStr;
 
-/// The dialog's title, set into its top border with chrome on.
-const TITLE: &str = " links ";
+const TITLE: &str = "links";
+/// The dialog's most cells across.
+const WIDEST: u16 = 92;
+/// The host's rows the dialog leaves free.
+const SPARE: u16 = 4;
 
 /// The table's headings.
 const HEADINGS: [&str; 5] = ["NAME", "STATE", "VERSION", "ADDRESS", "LAST LINKED"];
@@ -51,13 +55,8 @@ const LABEL: usize = 8;
 pub(crate) struct Look<'a> {
     pub(crate) relays: &'a [RelayView],
     pub(crate) theme: Theme,
-    /// Chrome on draws its frame.
-    pub(crate) chrome: bool,
-    /// The drawers' background with chrome off, if it can be made.
-    pub(crate) tint: Option<Color>,
-    /// The selected session's colour, which the border takes; bright
-    /// black without one (#861).
-    pub(crate) border: Option<Color>,
+    /// How every dialog is drawn.
+    pub(crate) dialog: dialog::Look,
 }
 
 /// What a drawn dialog tells the frame: where the forget confirmation is,
@@ -72,8 +71,8 @@ pub(crate) struct Drawn {
 /// One line of the dialog's content.
 enum Part {
     Text(Line<'static>),
-    /// A `─` separator across the content.
-    Separator,
+    /// A rule across the dialog, joined to its line.
+    Rule,
     /// A table row, `highlighted` or not, its state label's cells drawn in
     /// its state's style alone, if it has one.
     Row {
@@ -91,18 +90,23 @@ enum Part {
 }
 
 impl LinksDialog {
-    /// Draws the dialog over `area`, the host below the status drawer or
-    /// bar, while it is open; then any forget confirmation over it.
-    pub(crate) fn render(&self, look: Look<'_>, area: Rect, buffer: &mut Buffer) -> Drawn {
+    /// Draws the dialog in `under`, the host below the band, while it is
+    /// open; then any forget confirmation over it.
+    pub(crate) fn render(&self, look: Look<'_>, under: Rect, buffer: &mut Buffer) -> Drawn {
         self.table.set(None);
         if !self.open {
             return Drawn::default();
         }
-        let frame = Frame::new(area, look.chrome);
-        let parts = self.parts(look, frame);
-        let content = frame.draw(parts.len(), look, buffer);
-        let cursor = draw_parts(parts, &content, look.theme, buffer);
-        let confirmation = self.forgetting().map(|asked| boxed(asked, area, buffer));
+        let space = Space::new(under, look.dialog.lined);
+        let (parts, listed) = self.parts(look, space);
+        let area = space.area(parts.len());
+        let content = look.dialog.draw(area, TITLE, buffer);
+        self.table
+            .set(listed.map(|(count, first)| (rows(content.across, count), first)));
+        let cursor = draw_parts(parts, (area, &content), look.dialog, buffer);
+        let confirmation = self
+            .forgetting()
+            .map(|asked| boxed(asked, look.dialog, under, buffer));
         Drawn {
             confirmation,
             cursor,
@@ -110,15 +114,16 @@ impl LinksDialog {
     }
 
     /// What the dialog's box holds: the open form, or the table under no
-    /// form or the forget confirmation, which draws its own box.
-    fn parts(&self, look: Look<'_>, frame: Frame) -> Vec<Part> {
+    /// form or the forget confirmation, which draws its own box; and with
+    /// the table, what it lists.
+    fn parts(&self, look: Look<'_>, space: Space) -> (Vec<Part>, Listed) {
         let (title, form) = match &self.form {
             Some(Form::Pair(pairing)) => (pairing.title(), pairing.parts(self.prefix)),
             Some(Form::Naming(naming)) => ("Name the relay", naming.parts(self.prefix)),
             Some(Form::Edit(editing)) => ("Edit the relay", editing.parts(self.prefix)),
-            _ => return self.table_parts(look, frame),
+            _ => return self.table_parts(look, space),
         };
-        self.form_parts(title, form, frame.room())
+        (self.form_parts(title, form, space.room()), None)
     }
 
     /// The forget confirmation, while it is open.
@@ -130,12 +135,13 @@ impl LinksDialog {
     }
 
     /// The table, the detail strip, the message and the key bar, as many
-    /// relays' rows as `frame` has room for, the highlighted one in view.
-    fn table_parts(&self, look: Look<'_>, frame: Frame) -> Vec<Part> {
-        let room = frame.room();
+    /// relays' rows as `space` has room for, the highlighted one in view.
+    fn table_parts(&self, look: Look<'_>, space: Space) -> (Vec<Part>, Listed) {
+        let room = space.room();
         let highlighted = self.highlighted(look.relays);
         let after = self.after(highlighted, room);
         let mut parts = Vec::new();
+        let mut listed = None;
         if look.relays.is_empty() {
             let pair = self.key_of(ConsumerCommand::Pair).unwrap_or("P");
             parts.extend(
@@ -147,7 +153,7 @@ impl LinksDialog {
             let widths = widths(room);
             let heading = Line::from(row(&HEADINGS.map(str::to_owned), widths));
             parts.push(Part::Text(fit(heading, room).style(Style::new().bold())));
-            let visible = frame.lines().saturating_sub(after.len() + 1).max(1);
+            let visible = space.lines().saturating_sub(after.len() + 1).max(1);
             let at = self.index(look.relays);
             let first = (at + 1).saturating_sub(visible);
             let shown = look.relays.iter().enumerate().skip(first).take(visible);
@@ -156,14 +162,14 @@ impl LinksDialog {
                     table_row(relay, (look.theme, widths, room), index == at)
                 }),
             );
-            self.table.set(Some((frame.rows(1, visible), first)));
+            listed = Some((visible, first));
         }
         parts.extend(after);
-        parts
+        (parts, listed)
     }
 
     /// What follows the table: the detail strip and any message after a
-    /// separator, then the key bar after another while key hints are on.
+    /// rule, then the key bar after another while key hints are on.
     fn after(&self, highlighted: Option<&RelayView>, room: usize) -> Vec<Part> {
         let mut after = Vec::new();
         let detail = highlighted.map_or_else(Vec::new, |relay| detail(relay, room));
@@ -173,12 +179,12 @@ impl LinksDialog {
             .map(|said| Part::Text(clipped(said, room)))
             .collect();
         if !detail.is_empty() || !messages.is_empty() {
-            after.push(Part::Separator);
+            after.push(Part::Rule);
         }
         after.extend(detail);
         after.extend(messages);
         if self.hints {
-            after.push(Part::Separator);
+            after.push(Part::Rule);
             after.push(Part::Text(clipped(&self.key_bar(highlighted), room)));
         }
         after
@@ -229,37 +235,35 @@ impl LinksDialog {
     }
 }
 
-/// Draws `parts`, one to a row of `content`, as many as it holds; returns
-/// where the focused field's cursor is.
+/// Draws `parts`, one to a row of the `content` of the dialog in `area`, as
+/// many as it holds; returns where the focused field's cursor is.
 fn draw_parts(
     parts: Vec<Part>,
-    content: &Content,
-    theme: Theme,
+    (area, content): (Rect, &Inside),
+    look: dialog::Look,
     buffer: &mut Buffer,
 ) -> Option<HostCursor> {
     let rows = content.text.rows().zip(content.across.rows());
     let cursors = rows
         .zip(parts)
-        .map(|(rows, part)| draw_part(part, rows, theme, buffer));
+        .map(|((row, across), part)| draw_part(part, (row, across, area), look, buffer));
     cursors.fold(None, Option::or)
 }
 
-/// Draws `part` on `row`, `across` being its row across the box; returns
-/// where the cursor is if it is the focused field.
+/// Draws `part` on `row`, `across` being its row across the inside of the
+/// dialog in `area`; returns where the cursor is if it is the focused
+/// field.
 fn draw_part(
     part: Part,
-    (row, across): (Rect, Rect),
-    theme: Theme,
+    (row, across, area): (Rect, Rect, Rect),
+    look: dialog::Look,
     buffer: &mut Buffer,
 ) -> Option<HostCursor> {
     match part {
         Part::Text(line) => {
             buffer.set_line(row.x, row.y, &line, row.width);
         }
-        Part::Separator => {
-            let line = "─".repeat(row.width.into());
-            buffer.set_string(row.x, row.y, line, theme.separator());
-        }
+        Part::Rule => look.rule(area, row.y, buffer),
         Part::Row {
             line,
             highlighted,
@@ -317,93 +321,63 @@ fn draw_field(
     })
 }
 
-/// Where the dialog sits in an area: its box at its tallest, and whether
-/// it has a frame.
+/// The relays a table lists: how many rows, and the first's index.
+type Listed = Option<(usize, usize)>;
+
+/// The room the dialog has in `under`, the host below the band: its most
+/// cells across and rows, and whether chrome draws its line.
 #[derive(Clone, Copy)]
-struct Frame {
-    tallest: Rect,
-    chrome: bool,
+struct Space {
+    under: Rect,
+    width: u16,
+    tallest: u16,
+    lined: bool,
 }
 
-/// Where a drawn dialog's lines go: `text`, inside the padding, and
-/// `across`, the box's width inside any border, which a highlight spans.
-struct Content {
-    text: Rect,
-    across: Rect,
-}
-
-impl Frame {
-    /// The dialog's box in `area`, the host below the status drawer or
-    /// bar: 80% of its width, centred, from its top down to the host's
-    /// height minus 4 at most.
-    fn new(area: Rect, chrome: bool) -> Self {
-        let width = u16::try_from(u32::from(area.width) * 4 / 5).unwrap_or(area.width);
-        let bottom = area.bottom().saturating_sub(4).max(area.y);
-        let tallest = Rect {
-            x: area.x + (area.width - width) / 2,
-            width,
-            height: bottom - area.y,
-            ..area
-        };
-        Self { tallest, chrome }
+impl Space {
+    fn new(under: Rect, lined: bool) -> Self {
+        let most = under.bottom().saturating_sub(SPARE);
+        Self {
+            under,
+            width: dialog::across(under.width, WIDEST),
+            tallest: dialog::tallest(under, most),
+            lined,
+        }
     }
 
-    /// The box's lines inside any border, at their most.
+    /// The dialog's inside at its tallest, wherever it is.
+    fn inside(self) -> Inside {
+        let whole = Rect::new(0, 0, self.width, self.tallest);
+        dialog::inside(whole, true, self.lined)
+    }
+
+    /// The lines inside at their most.
     fn lines(self) -> usize {
-        usize::from(self.inside(self.tallest).height)
+        self.inside().across.height.into()
     }
 
-    /// The cells each line has, inside any border and the padding.
+    /// The cells each line has.
     fn room(self) -> usize {
-        usize::from(self.text(self.tallest).width)
+        self.inside().text.width.into()
     }
 
-    fn inside(self, area: Rect) -> Rect {
-        let border = u16::from(self.chrome);
-        area.inner(Margin::new(border, border))
+    /// The dialog as tall as `count` lines need.
+    fn area(self, count: usize) -> Rect {
+        let frame = dialog::frame_rows(true, self.lined);
+        let height = cells(count).saturating_add(frame).min(self.tallest);
+        dialog::centred(self.under, (self.width, height))
     }
+}
 
-    fn text(self, area: Rect) -> Rect {
-        self.inside(area).inner(Margin::new(1, 0))
-    }
-
-    /// `count` lines from line `from` of the text, across the box.
-    fn rows(self, from: usize, count: usize) -> Rect {
-        let inside = self.inside(self.tallest);
-        let rows = Rect {
-            y: inside.y.saturating_add(cells(from)),
-            height: cells(count),
-            ..inside
-        };
-        rows.intersection(inside)
-    }
-
-    /// Draws the box as tall as `count` lines need, cleared, with its
-    /// border and title with chrome on and on the tint without; returns
-    /// where its lines go.
-    fn draw(self, count: usize, look: Look<'_>, buffer: &mut Buffer) -> Content {
-        let border = 2 * u16::from(self.chrome);
-        let area = Rect {
-            height: cells(count).saturating_add(border).min(self.tallest.height),
-            ..self.tallest
-        };
-        Clear.render(area, buffer);
-        if self.chrome {
-            let line = Style::new().fg(look.theme.colour(look.border.unwrap_or(Color::DarkGray)));
-            Block::bordered()
-                .border_set(ROUNDED)
-                .border_style(line)
-                .render(area, buffer);
-            let width = area.width.saturating_sub(4);
-            buffer.set_stringn(area.x + 2, area.y, TITLE, width.into(), Style::new());
-        } else if let Some(tint) = look.tint {
-            buffer.set_style(area, Style::new().bg(tint));
-        }
-        Content {
-            text: self.text(area),
-            across: self.inside(area),
-        }
-    }
+/// The table's `count` rows, under its headings on the first row `across`
+/// the dialog.
+fn rows(across: Rect, count: usize) -> Rect {
+    let rows = Rect {
+        y: across.y.saturating_add(1),
+        height: cells(count),
+        ..across
+    };
+    rows.intersection(across)
 }
 
 /// With no relays (#474, item 5), `pair` being Pair relay's key.
@@ -607,38 +581,14 @@ fn fit(line: Line<'static>, room: usize) -> Line<'static> {
     Line::from(spans.collect::<Vec<_>>()).style(line.style)
 }
 
-fn cells(count: usize) -> u16 {
-    u16::try_from(count).unwrap_or(u16::MAX)
-}
-
-/// Draws the forget confirmation in a bordered box, centred in `area` over
-/// whatever `buffer` holds there, as tall and wide as it needs and `area`
-/// allows; returns where.
-fn boxed(forgetting: &Forgetting, area: Rect, buffer: &mut Buffer) -> Rect {
-    let title = " Forget the relay ";
-    let room = usize::from(area.width.saturating_sub(4));
-    let lines: Vec<_> = forgetting
-        .lines()
-        .into_iter()
-        .map(|line| fit(line, room))
-        .collect();
-    // Each side has a border and a column of space.
-    let width = lines.iter().map(Line::width).max().unwrap_or_default() + 4;
-    let width = width.max(title.width() + 2);
-    let dialog = area.centered(length(width), length(lines.len() + 2));
-    Clear.render(dialog, buffer);
-    Paragraph::new(lines)
-        .block(
-            Block::bordered()
-                .title(title)
-                .padding(Padding::horizontal(1)),
-        )
-        .render(dialog, buffer);
-    dialog
-}
-
-fn length(cells: usize) -> Constraint {
-    Constraint::Length(u16::try_from(cells).unwrap_or(u16::MAX))
+/// Draws the forget confirmation centred over whatever `buffer` holds, as
+/// tall and wide as it needs and `under`, the host below the band, allows;
+/// returns where.
+fn boxed(forgetting: &Forgetting, look: dialog::Look, under: Rect, buffer: &mut Buffer) -> Rect {
+    let room = look.room(under);
+    let lines = forgetting.lines();
+    let lines = lines.into_iter().map(|line| fit(line, room)).collect();
+    look.confirm(("Forget the relay", lines), under, buffer)
 }
 
 #[cfg(test)]
@@ -685,10 +635,10 @@ mod tests {
     fn lnk_04_a_field_one_cell_wide_still_takes_the_cursor() {
         let mut dialog = opened();
         dialog.pair(None);
-        let (buffer, drawn) = painted(&dialog, &[], 7, 20);
+        let (buffer, drawn) = painted(&dialog, &[], 5, 20);
         let cursor = drawn.cursor.unwrap_or_else(|| panic!("{buffer:?}"));
-        assert_eq!(cursor.column, 3, "the one cell of room");
-        let (_, drawn) = painted(&dialog, &[], 6, 20);
+        assert_eq!(cursor.column, 2, "the one cell of room");
+        let (_, drawn) = painted(&dialog, &[], 4, 20);
         assert!(drawn.cursor.is_none());
     }
 }

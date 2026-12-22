@@ -261,6 +261,38 @@ mod tests {
         assert_eq!(open.buffer[(15, 14)].fg, Color::DarkGray);
     }
 
+    /// CHR-11 and CHR-12 (pure supplement, #1484, #1493): the sessions list
+    /// is centred as every dialog is, over the rows the editor takes, so
+    /// while it slides out it stays whole over an editor just opened.
+    #[test]
+    fn chr_12_the_sessions_list_leaves_over_the_editor() {
+        let values = Annotations::default();
+        let editor = Editor::open(id(), Part::Name, &values);
+        let mut host = host((80, 30), true, 0);
+        host.1.enlarge(&[], None);
+        frame(&mut host, None, None);
+        host.1.close_large();
+        let leaving = frame(&mut host, Some((&editor, &values)), None);
+        let row = |y| text(&leaving.buffer, y);
+        assert!(row(28).contains('╯'), "{}", row(28));
+        assert!(!row(24).contains("Annotations"), "{}", row(24));
+        let gone = framed_in(
+            &mut host.0,
+            (&model(80, 40, b"x"), &host.1, &[][..]),
+            instant() + Duration::from_millis(150),
+            (
+                &Colours::new(None),
+                Some(Editing {
+                    editor: &editor,
+                    values: &values,
+                    message: None,
+                    label: "Paint".to_owned(),
+                }),
+            ),
+        );
+        assert!(text(&gone.buffer, 24).starts_with("  Annotations  Paint"));
+    }
+
     /// CHR-04 (pure supplement, #1493): the editor opened as the hidden
     /// drawers come back leaves the band its slide, and takes its rows at
     /// once.

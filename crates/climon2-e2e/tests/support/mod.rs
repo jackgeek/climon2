@@ -62,7 +62,8 @@ pub const HELD_UNREAD: usize = 1022;
 pub struct Untimed {
     /// The command and its arguments, for `c2 exec`.
     pub argv: [&'static str; 5],
-    /// The command line the sessions drawer shows.
+    /// The start of the command line, which the sessions drawer shows
+    /// however it cuts the rest.
     pub command: &'static str,
     /// Text that finds this command's row alone, typed into the drawer's
     /// search.
@@ -74,7 +75,7 @@ macro_rules! untimed {
     ($lines:literal) => {
         Untimed {
             argv: ["/usr/bin/tail", "-n", $lines, "-f", "/dev/null"],
-            command: concat!("/usr/bin/tail -n ", $lines, " -f /dev/null"),
+            command: concat!("/usr/bin/tail -n ", $lines),
             search: concat!("-n ", $lines),
         }
     };

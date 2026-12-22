@@ -723,8 +723,10 @@ mod tests {
         assert_eq!(placed(host, HIDDEN, small, (12, false)), whole);
         let narrow = (None, Rect::new(2, 3, 13, 7));
         assert_eq!(placed((17, 12), ON, small, (12, false)), narrow);
-        let large = (Some(Rect::new(0, 1, 60, 11)), Rect::new(2, 3, 56, 7));
-        assert_eq!(placed(host, ON, None, (60, true)), large);
+        let large = (Some(Rect::new(1, 1, 58, 10)), Rect::new(2, 3, 56, 7));
+        assert_eq!(placed(host, ON, None, (58, true)), large);
+        let bare = (Some(Rect::new(1, 1, 58, 10)), Rect::new(0, 0, 60, 12));
+        assert_eq!(placed(host, HIDDEN, None, (58, true)), bare, "no band");
         for size in [(60, 3), (4, 12)] {
             assert_eq!(placed(size, ON, None, (60, true)).0, None, "{size:?}");
         }

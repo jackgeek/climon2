@@ -77,7 +77,7 @@ mod tests {
             assert_eq!(rows, 9, "the rows that fit");
             reversed.trim().split(' ').next().unwrap().to_owned()
         };
-        assert_eq!(highlighted(&dialog), "relay-01-with-…");
+        assert_eq!(highlighted(&dialog), "relay-01-with-a-lon…");
         let moves = [
             (vec![UP], "relay-01"),
             (vec![DOWN, DOWN], "relay-03"),
@@ -110,22 +110,23 @@ mod tests {
         let relay = |dialog: &LinksDialog| dialog.relay(&listed).unwrap().relay;
         rendered(&dialog, &listed, 100, 20);
         for nothing in [
-            click(0, 50, 1, false),
-            click(0, 50, 5, false),
-            click(0, 5, 3, false),
-            click(64, 50, 3, false),
-            click(0, 50, 3, true),
+            click(0, 50, 6, false),
+            click(0, 50, 10, false),
+            click(0, 4, 8, false),
+            click(0, 95, 8, false),
+            click(64, 50, 8, false),
+            click(0, 50, 8, true),
         ] {
             assert_eq!(dialog.input(&nothing, &listed), None);
             assert_eq!(relay(&dialog), listed[0].relay);
         }
-        dialog.input(&click(0, 88, 3, false), &listed);
+        dialog.input(&click(0, 94, 8, false), &listed);
         assert_eq!(relay(&dialog), listed[1].relay);
-        dialog.input(&click(0, 11, 4, false), &listed);
+        dialog.input(&click(0, 5, 9, false), &listed);
         assert_eq!(relay(&dialog), listed[2].relay);
         dialog.edit(&listed[2]);
         rendered(&dialog, &listed, 100, 20);
-        dialog.input(&click(0, 50, 2, false), &listed);
+        dialog.input(&click(0, 50, 7, false), &listed);
         assert_eq!(relay(&dialog), listed[2].relay, "a form is open");
     }
 }

@@ -232,7 +232,7 @@ mod tests {
             format!("╭─ n001 {}╮", "─".repeat(47)),
             inside(" Unavailable"),
             format!("╰{}╯", "─".repeat(54)),
-            format!("╭{}╮", "─".repeat(54)),
+            format!("╭─ sessions {}╮", "─".repeat(43)),
             inside(" s001"),
             format!("├{}┤", "─".repeat(54)),
             inside("▌Unavailable  …asure workload --title n001"),
@@ -275,7 +275,7 @@ mod tests {
         let column = relay.len().max("local".len());
         let pane = "─".repeat(31);
         let mut lines = vec![
-            format!("╭{}╮", "─".repeat(list + 32)),
+            format!("╭─ sessions {}╮", "─".repeat(list + 21)),
             format!("│ {:<1$}│", "r006", list + 31),
             format!("├{}┬{pane}┤", "─".repeat(list)),
         ];
@@ -313,7 +313,8 @@ mod tests {
                       printf '\\033[2J\\033[Hclosed'; cat";
         command.args(["-c", script, &screen]);
         let options = crate::harness::options(&[]);
-        let terminal = Terminal::spawn_with(command, 24, 80, options).unwrap();
+        // As wide as the drawer, which a host shows centred.
+        let terminal = Terminal::spawn_with(command, 9, 56, options).unwrap();
         climon2_test_term::give_up::wait_for("the open drawer", || {
             large(&terminal.screen()).map(drop)
         });

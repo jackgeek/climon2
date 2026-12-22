@@ -108,9 +108,13 @@ impl Theme {
 
 /// Draws the cells of `area` in `style` alone, whatever style they had: a
 /// status label's cells take only its state's style, even on a reversed
-/// row.
+/// row. A tint behind them stays.
 pub(crate) fn restyle(buffer: &mut Buffer, area: Rect, style: Style) {
-    buffer.set_style(area, Style::reset());
+    let plain = Style {
+        bg: None,
+        ..Style::reset()
+    };
+    buffer.set_style(area, plain);
     buffer.set_style(area, style);
 }
 
@@ -119,6 +123,17 @@ pub(crate) fn restyle(buffer: &mut Buffer, area: Rect, style: Style) {
 pub(crate) struct Colours {
     palette: Palette,
     theme: Theme,
+    /// Whether the host takes 24-bit colour.
+    direct: bool,
+}
+
+/// How far a dialog's line is from the foreground toward the background.
+const LINE: f64 = 0.35;
+
+/// Whether `colorterm`, the `COLORTERM` environment variable, says the
+/// host takes 24-bit colour: `truecolor` or `24bit`.
+fn direct(colorterm: Option<&OsStr>) -> bool {
+    colorterm.is_some_and(|value| value == "truecolor" || value == "24bit")
 }
 
 impl Colours {
@@ -127,7 +142,26 @@ impl Colours {
         Self {
             palette: Palette::default(),
             theme: Theme::new(no_color),
+            direct: false,
         }
+    }
+
+    /// These colours on a host that takes 24-bit colour as `colorterm`,
+    /// the `COLORTERM` environment variable, says.
+    pub(crate) fn on(self, colorterm: Option<&OsStr>) -> Self {
+        Self {
+            direct: direct(colorterm),
+            ..self
+        }
+    }
+
+    /// The gray of every dialog's line (chrome.md, "Dialogs"): the default
+    /// foreground moved 35% toward the background where the host reported
+    /// both and takes 24-bit colour, bright black otherwise, and no colour
+    /// in monochrome. Never a session's colour.
+    pub(crate) fn dialog_line(&self) -> Color {
+        let gray = self.faded(Color::Reset, LINE).filter(|_| self.direct);
+        gray.unwrap_or_else(|| self.theme.colour(BRIGHT_BLACK))
     }
 
     /// Keeps the colour a host reply reported, whenever it arrives.
@@ -261,6 +295,57 @@ mod tests {
             rgb: [0; 3],
         });
         palette
+    }
+
+    /// CHR-11 (pure supplement; chrome.md, "Dialogs"): a dialog's line is
+    /// the default foreground moved 35% into the background on a host that
+    /// reported both and takes 24-bit colour, bright black on any other,
+    /// and the default foreground in monochrome.
+    #[test]
+    fn chr_11_a_dialogs_line_is_the_foreground_35_percent_into_the_background() {
+        let line = |no_color: Option<&str>, colorterm: Option<&str>, slots: &[Slot]| {
+            let colours = Colours::new(no_color.map(OsStr::new));
+            let mut colours = colours.on(colorterm.map(OsStr::new));
+            for slot in slots {
+                let rgb = match slot {
+                    Slot::Foreground => [200, 220, 240],
+                    _ => [0, 20, 100],
+                };
+                colours.reply(Reply { slot: *slot, rgb });
+            }
+            colours.dialog_line()
+        };
+        let both = [Slot::Foreground, Slot::Background];
+        for direct in ["truecolor", "24bit"] {
+            let wanted = Color::Rgb(130, 150, 191);
+            assert_eq!(line(None, Some(direct), &both), wanted, "{direct}");
+        }
+        for (colorterm, slots) in [
+            (None, &both[..]),
+            (Some(""), &both),
+            (Some("yes"), &both),
+            (Some("truecolor"), &both[..1]),
+            (Some("truecolor"), &both[1..]),
+            (Some("truecolor"), &[]),
+        ] {
+            let shown = line(None, colorterm, slots);
+            assert_eq!(shown, Color::DarkGray, "{colorterm:?} {slots:?}");
+        }
+        assert_eq!(line(Some("1"), Some("truecolor"), &both), Color::Reset);
+    }
+
+    /// STA-09 (pure supplement): restyling a label leaves the tint behind
+    /// it and takes only the new style's colour and modifiers.
+    #[test]
+    fn sta_09_a_restyled_label_keeps_the_tint_behind_it() {
+        let area = Rect::new(0, 0, 2, 1);
+        let mut buffer = Buffer::empty(area);
+        let tint = Color::Rgb(1, 2, 3);
+        buffer.set_style(area, Style::new().fg(Color::Blue).bg(tint).reversed());
+        restyle(&mut buffer, area, style(Color::Red, Modifier::BOLD));
+        let cell = &buffer[(1, 0)];
+        assert_eq!((cell.fg, cell.bg), (Color::Red, tint));
+        assert_eq!(cell.modifier, Modifier::BOLD);
     }
 
     /// STA-09 (pure supplement): each state's label takes the colour and

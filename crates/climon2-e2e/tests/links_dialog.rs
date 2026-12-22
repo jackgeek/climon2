@@ -107,7 +107,7 @@ fn row(monitor: &mut Terminal, cells: &[&str]) {
 
 /// The table row whose cells are `cells`, padded as the dialog pads them.
 fn table_row(cells: &[&str]) -> String {
-    let widths = [20, 12, 14, 59, 11];
+    let widths = [20, 12, 14, 23, 11];
     let padded: Vec<_> = cells
         .iter()
         .zip(widths)
@@ -181,7 +181,7 @@ fn dlg_01_the_dialog_lists_every_relay_in_its_state() {
             "A relay serves another machine's sessions to this monitor.",
             "To pair with one, run c2 relay on that machine and press p there",
             "for a PIN, then press P here and type the relay's address and PIN.",
-            &"─".repeat(124),
+            &"─".repeat(90),
             "P Pair  Esc Close",
         ]
     );
@@ -435,7 +435,7 @@ fn dlg_02_one_form_edits_a_relay_and_forget_asks_first() {
         ]
     );
     monitor.send("\r").unwrap();
-    let cancelled = |screen: &str| !screen.contains("┌ Forget the relay ");
+    let cancelled = |screen: &str| !screen.contains("╭─ Forget the relay ");
     monitor.wait_for_screen(cancelled).unwrap();
     assert_eq!(names(&hub), ["box", "pi"], "Cancel forgets nothing");
     monitor.send("\x1b[3~").unwrap();

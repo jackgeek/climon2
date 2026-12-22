@@ -2926,9 +2926,9 @@ fn the_own_session_is_hidden_while_nested_and_controlled_sessions_appear() {
 type Rows<'a> = &'a [(&'a str, &'a str)];
 
 /// The host row of the large drawer's first list line, with chrome off on
-/// the default host: below the status bar, the search and the line under
-/// it.
-const FIRST: usize = 3;
+/// the default host: below the status bar, the heading, the search and the
+/// rule under it.
+const FIRST: usize = 4;
 
 /// The host rows of the open large drawer's rows whose cells are
 /// reversed: the highlighted one, as every status label's cells take its
@@ -3101,7 +3101,7 @@ fn drw_06_the_search_filters_by_status_and_title_in_row_order() {
         drawer_shows(terminal, (search, None), rows, lit);
     };
     searched(&terminal, "", &[replica, build, fox, wide], &[FIRST]);
-    cursor_at(&terminal, 1, 1);
+    search_at(&terminal, 1);
     // Each step: keys typed, the search then shown, the rows it lists and
     // the search cursor's column.
     let steps: [(&str, &str, Rows, usize); 7] = [
@@ -3117,19 +3117,19 @@ fn drw_06_the_search_filters_by_status_and_title_in_row_order() {
         terminal.send(typed).unwrap();
         let highlighted: &[usize] = if rows.is_empty() { &[] } else { &[FIRST] };
         searched(&terminal, search, rows, highlighted);
-        cursor_at(&terminal, 1, column);
+        search_at(&terminal, column);
     }
     terminal.send("\x7f\x7f\x7fbr\x1b[Da").unwrap();
     searched(&terminal, "bar", &[fox], &[FIRST]);
-    cursor_at(&terminal, 1, 3);
+    search_at(&terminal, 3);
     terminal.send("\x1b[Ho \x1b[F").unwrap();
     searched(&terminal, "o bar", &[fox], &[FIRST]);
-    cursor_at(&terminal, 1, 6);
+    search_at(&terminal, 6);
     terminal.send("\x7f".repeat(5)).unwrap();
     searched(&terminal, "", &[replica, build, fox, wide], &[FIRST + 2]);
     terminal.paste("f\x1dx\r\nb").unwrap();
     searched(&terminal, "fx b", &[fox], &[FIRST]);
-    cursor_at(&terminal, 1, 5);
+    search_at(&terminal, 5);
     terminal.send("\r").unwrap();
     top_row_is(&mut terminal, &controlled("fox bar", RUNNING));
     drawer_closed(&terminal);
@@ -3146,17 +3146,17 @@ const NARROW: (u16, u16) = (9, 40);
 
 /// DRW-02 (Monitor: narrow and large hosts, scrolling, cell-safe clipping),
 /// DRW-03 (Monitor: navigation and Tab) and DRW-04 (Monitor: clicks and the
-/// wheel; #858): on a 40x9 host the large drawer is 30 columns wide and its
-/// list shows six of eight rows; a long title and a wide one end in "…"
+/// wheel; #858): on a 40x9 host the large drawer fills the area under the
+/// status bar (#1484) and its list shows five of eight rows; a long title and a wide one end in "…"
 /// without splitting a character (owner decision on #112). Tab and
 /// Shift+Tab change nothing; Down, PageDown, PageUp and Up move the
 /// highlight a row or a page, never wrapping, scrolling to keep it in view.
 /// The wheel scrolls the list a row a notch, as far as it goes, without
-/// moving the highlight; clicks on the search line or the drawer's edge,
-/// or with the right button, do nothing. A left click on a row selects and
-/// acquires it, closing the drawer; reopened, it highlights that row, and a
-/// click outside it does nothing. Resized to 200x60, the open drawer lists
-/// every row whole.
+/// moving the highlight; clicks on the heading, the search line or the
+/// rule under it, or with the right button, do nothing. A left click on a
+/// row selects and acquires it, closing the drawer; reopened, it highlights
+/// that row. Resized to 200x60, the open drawer lists every row whole, and
+/// a click outside it does nothing.
 #[test]
 fn drw_04_navigation_clicks_and_the_wheel_on_narrow_and_large_hosts() {
     let package = Package::new();
@@ -3180,34 +3180,34 @@ fn drw_04_navigation_clicks_and_the_wheel_on_narrow_and_large_hosts() {
     listed_as(&package, "]2;S8", &controlled_here);
     terminal.send("\x1dg").unwrap();
     let names: Vec<String> = (3..=8).rev().map(|index| format!("S{index}")).collect();
-    let clipped_wide = format!("S2 {}…", "日 ".repeat(7));
+    let clipped_wide = format!("S2 {}…", "日 ".repeat(12));
     let mut rows: Vec<(&str, &str)> = names.iter().map(|name| (RUNNING, name.as_str())).collect();
     rows.push((RUNNING, &clipped_wide));
-    rows.push((RUNNING, "S1 with a title f…"));
+    rows.push((RUNNING, "S1 with a title far too long…"));
     let window = |terminal: &Terminal, first: usize, lit: &[usize]| {
-        drawer_shows(terminal, ("", None), &rows[first..first + 6], lit);
+        drawer_shows(terminal, ("", None), &rows[first..first + 5], lit);
     };
     window(&terminal, 0, &[FIRST]);
     let steps: [(&[u8], usize, &[usize]); 7] = [
         (b"\t\x1b[Z", 0, &[FIRST]),
         (b"\x1b[B\x1b[B", 0, &[FIRST + 2]),
-        (b"\x1b[6~", 2, &[FIRST + 5]),
-        (b"\x1b[6~\x1b[B", 2, &[FIRST + 5]),
-        (b"\x1b[5~", 1, &[FIRST]),
-        (b"\x1b[A", 0, &[FIRST]),
-        (b"\x1b[A", 0, &[FIRST]),
+        (b"\x1b[6~", 3, &[FIRST + 4]),
+        (b"\x1b[6~\x1b[B", 3, &[FIRST + 4]),
+        (b"\x1b[5~", 2, &[FIRST]),
+        (b"\x1b[A", 1, &[FIRST]),
+        (b"\x1b[A\x1b[A", 0, &[FIRST]),
     ];
     for (keys, first, highlighted) in steps {
         terminal.send(keys).unwrap();
         window(&terminal, first, highlighted);
     }
-    for _ in 0..3 {
+    for _ in 0..4 {
         terminal.mouse(Mouse::WheelDown, 4, 5).unwrap();
     }
-    window(&terminal, 2, &[]);
+    window(&terminal, 3, &[]);
     terminal.mouse(Mouse::WheelUp, 4, 5).unwrap();
-    window(&terminal, 1, &[]);
-    for (row, column) in [(1, 5), (2, 5), (5, 29)] {
+    window(&terminal, 2, &[]);
+    for (row, column) in [(1, 5), (2, 5), (3, 5)] {
         click(&mut terminal, row, column);
     }
     terminal
@@ -3224,7 +3224,6 @@ fn drw_04_navigation_clicks_and_the_wheel_on_narrow_and_large_hosts() {
     drawer_closed(&terminal);
     terminal.send("\x1dg").unwrap();
     window(&terminal, 0, &[FIRST + 2]);
-    click(&mut terminal, 4, 35);
     terminal.send("\x1b[A").unwrap();
     window(&terminal, 0, &[FIRST + 1]);
     terminal.resize(60, 200).unwrap();
@@ -3233,6 +3232,9 @@ fn drw_04_navigation_clicks_and_the_wheel_on_narrow_and_large_hosts() {
     whole.push((RUNNING, &full_wide));
     whole.push((RUNNING, long));
     drawer_shows(&terminal, ("", None), &whole, &[FIRST + 1]);
+    click(&mut terminal, 30, 10);
+    terminal.send("\x1b[A").unwrap();
+    drawer_shows(&terminal, ("", None), &whole, &[FIRST]);
     terminal.send("\x1dx").unwrap();
     support::assert_released(&package, &mut terminal, 0);
     finish_sessions(&package, "finish");
@@ -3455,12 +3457,12 @@ fn key_04_the_key_bindings_command_does_nothing_over_the_large_drawer() {
     terminal.send("a\x1b[A").unwrap();
     let rows = [(RUNNING, "Alpha"), (RUNNING, "Beta")];
     drawer_shows(&terminal, ("a", None), &rows, &[FIRST]);
-    cursor_at(&terminal, 1, 2);
+    search_at(&terminal, 2);
     say(&package, "Beta");
     terminal.send("\x1d?").unwrap();
     terminal.send("l").unwrap();
     drawer_shows(&terminal, ("al", None), &[(RUNNING, "Alpha")], &[FIRST]);
-    cursor_at(&terminal, 1, 3);
+    search_at(&terminal, 3);
     terminal.send(ESCAPE).unwrap();
     drawer_closed(&terminal);
     first_row_starts(&terminal, "RAW SAID");
@@ -3510,13 +3512,13 @@ fn search_text_past_its_byte_limit_is_refused_visibly() {
     for (typed, search, strip, column) in steps {
         terminal.send(typed).unwrap();
         searched(&terminal, search, strip);
-        cursor_at(&terminal, 1, column);
+        search_at(&terminal, column);
     }
     terminal.paste("xyzw").unwrap();
     searched(&terminal, "abc", refused);
     terminal.paste("x\ty").unwrap();
     searched(&terminal, "abcx y", None);
-    cursor_at(&terminal, 1, 7);
+    search_at(&terminal, 7);
     terminal.send(ESCAPE).unwrap();
     drawer_closed(&terminal);
     terminal.send("q").unwrap();
@@ -3592,6 +3594,13 @@ fn top_row_is(terminal: &mut Terminal, expected: &str) {
     whole_frame_shows(terminal, expected, |screen| {
         screen.lines().next() == Some(expected)
     });
+}
+
+/// Waits until the host's cursor is before the character `column`, from
+/// 1, of the open large drawer's search, on the default host with chrome
+/// off: 80% wide and centred, the drawer's text starts at column 13.
+fn search_at(terminal: &Terminal, column: usize) {
+    cursor_at(terminal, 2, column + 12);
 }
 
 /// Waits until the host shows its cursor at `row` and `column`: a frame's
@@ -5786,9 +5795,9 @@ fn real_sessions_show_their_effective_status_and_final_outcomes_in_order() {
     // The large drawer opened on whichever row was first then; Up without
     // wrapping brings the highlight to the top.
     terminal.send("\x1b[A".repeat(rows.len())).unwrap();
-    highlights(&terminal, 3);
+    highlights(&terminal, FIRST);
     terminal.send("\x1b[B".repeat(3)).unwrap();
-    highlights(&terminal, 6);
+    highlights(&terminal, FIRST + 3);
     step(&package, "running", 2);
     let mut reordered = vec![
         ("Needs attention", "waiting"),
@@ -5798,7 +5807,7 @@ fn real_sessions_show_their_effective_status_and_final_outcomes_in_order() {
     ];
     reordered.extend(finals);
     lists(&terminal, &ended, &reordered);
-    highlights(&terminal, 5);
+    highlights(&terminal, FIRST + 2);
     terminal.send("\x1dx").unwrap();
     // Its many frames can outgrow the oracle's recent bytes, so only the
     // title itself is checked.
@@ -6099,9 +6108,9 @@ fn rows_order_by_status_group_daemon_change_time_and_full_session_id() {
     // The large drawer opened on whichever row was first then; Up without
     // wrapping brings the highlight to the top.
     terminal.send("\x1b[A".repeat(rows.len())).unwrap();
-    highlights(&terminal, 3);
+    highlights(&terminal, FIRST);
     terminal.send("\x1b[B".repeat(5)).unwrap();
-    highlights(&terminal, 8);
+    highlights(&terminal, FIRST + 5);
 
     fs::write(&delayed_go, b"").unwrap();
     rows.pop();
@@ -6115,13 +6124,13 @@ fn rows_order_by_status_group_daemon_change_time_and_full_session_id() {
         &["Needs attention", "Acquiring", SESSIONS_HINT],
     ));
     lists(&terminal, &selected, &rows);
-    highlights(&terminal, 9);
+    highlights(&terminal, FIRST + 6);
 
     fs::write(&idle_go, b"").unwrap();
     rows.remove(6);
     rows.insert(3, ("Running", "idle"));
     lists(&terminal, &selected, &rows);
-    highlights(&terminal, 6);
+    highlights(&terminal, FIRST + 3);
     terminal.send("\x1dx").unwrap();
     assert_released(&package, &mut terminal, 0);
     drop(daemons);
@@ -10148,7 +10157,7 @@ const CANCEL_FOCUSED: &str = "[ Cancel ]";
 const TERMINATE_FOCUSED: &str = "[ Terminate and remove ]";
 const REMOVE_FOCUSED: &str = "[ Remove ]";
 
-/// The Delete confirmation's four lines inside its border for `label`,
+/// The Delete confirmation's four lines inside its box for `label`,
 /// `status` and `offer`, as `label` and `status` would show if they were
 /// the widest (#117). An inverted status has a space each side (#848).
 fn confirmation(label: &str, status: &str, offer: &str) -> [String; 4] {
@@ -10161,7 +10170,7 @@ fn confirmation(label: &str, status: &str, offer: &str) -> [String; 4] {
         .map(|line| line.chars().count())
         .max()
         .unwrap();
-    [label, status, "", buttons.as_str()].map(|line| format!("│ {line:<width$} │"))
+    [label, status, "", buttons.as_str()].map(|line| format!(" {line:<width$} "))
 }
 
 /// Waits until a whole frame shows the Delete confirmation, titled, for
@@ -10172,7 +10181,7 @@ fn asks(terminal: &Terminal, (label, status): (&str, Option<&str>), offer: &str,
     let reversed = |screen: &str| {
         let rows: Vec<_> = screen.lines().collect();
         let at = rows.windows(5).position(|window| {
-            window[0].contains("┌ Delete session")
+            window[0].contains(" Delete session ")
                 && window[1].contains(lines[0].as_str())
                 && status.is_none_or(|_| window[2].contains(lines[1].as_str()))
                 && window[4].contains(lines[3].as_str())
@@ -10645,11 +10654,9 @@ fn a_session_ending_while_asked_is_only_removed_after_its_cleanup() {
         REMOVE_FOCUSED,
     );
     whole_frame_shows(&terminal, "Ending first", |screen| {
-        let first = screen
-            .lines()
-            .nth(FIRST)
-            .map(|line| line.chars().skip(1).collect::<String>());
-        first.is_some_and(|line| squeezed(&line).starts_with("Succeeded Ending"))
+        let large = support::drawer::large(screen);
+        let first = large.and_then(|large| large.texts().first().map(|row| squeezed(row)));
+        first.is_some_and(|row| row.trim_start().starts_with("Succeeded Ending"))
     });
     terminal.send("\r").unwrap();
     listed_with(&terminal, "Removing", "Ending");

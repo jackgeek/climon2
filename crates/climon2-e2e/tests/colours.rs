@@ -283,7 +283,7 @@ fn sta_09_each_label_is_drawn_in_its_states_colour_and_style() {
         let lines: Vec<_> = screen.lines().collect();
         let at = lines
             .iter()
-            .position(|line| line.contains("┌ Delete session"))?;
+            .position(|line| line.contains(" Delete session "))?;
         let line = lines[at + 2];
         let status = alive.as_str();
         let column = line.find(&format!(" {status} "))? + 1;

@@ -123,8 +123,7 @@ fn open(monitor: &mut Terminal) {
 /// title, no form so headed.
 fn closed(monitor: &mut Terminal, title: &str) {
     let top = match title {
-        LINKS => format!("╭─{title}"),
-        " Forget the relay " => format!("┌{title}"),
+        LINKS | " Forget the relay " => format!("╭─{title}"),
         form => form.trim().to_owned(),
     };
     let gone = |screen: &str| !screen.contains(&top);
@@ -144,7 +143,7 @@ fn close(monitor: &mut Terminal, title: &str) {
 /// and one too long for its column cut with `…` as the dialog cuts it
 /// (LNK-02): a host name may be longer than the NAME column (#1038).
 fn table_row(cells: &[&str]) -> String {
-    let widths = [20, 12, 14, 59, 11];
+    let widths = [20, 12, 14, 23, 11];
     let cut = |cell: &str, width: usize| -> String {
         if cell.chars().count() > width {
             cell.chars().take(width - 1).chain(['…']).collect()

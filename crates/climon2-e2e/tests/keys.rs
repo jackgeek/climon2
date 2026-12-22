@@ -7,7 +7,7 @@
 #[allow(dead_code)]
 mod support;
 
-use climon2_test_term::Terminal;
+use climon2_test_term::{Terminal, dialog::palette as open_palette};
 use std::{fs, process::Stdio};
 use support::{Package, scripted_to};
 
@@ -147,44 +147,18 @@ fn key_06_the_key_mode_switches_at_once_and_is_kept_across_a_restart() {
     finished(&package);
 }
 
-/// The left border's column of the command palette: 60% of the host's
-/// width, centred.
-const PALETTE_LEFT: usize = 24;
-
-/// The palette's entries on `screen`, trimmed: each row below the query
-/// line inside its border.
-fn palette_entries(screen: &str) -> Vec<String> {
-    let inner = usize::from(COLS) * 3 / 5 - 2;
-    screen
-        .lines()
-        .skip(3)
-        .map(|line| line.chars().skip(PALETTE_LEFT).collect::<Vec<_>>())
-        .take_while(|cells| cells.first() == Some(&'│'))
-        .map(|cells| {
-            cells[1..=inner]
-                .iter()
-                .collect::<String>()
-                .trim()
-                .to_owned()
-        })
-        .collect()
-}
-
 /// Waits until the palette is open with `query` and its first entries are
 /// `first`.
 fn palette_shows(terminal: &mut Terminal, query: &str, first: &[&str]) {
     terminal
         .wait_for_screen(|screen| {
-            let lines: Vec<&str> = screen.lines().collect();
-            let titled = lines
-                .get(1)
-                .is_some_and(|line| line.contains("┌ commands "));
-            let typed = lines.get(2).is_some_and(|line| {
-                let cells: String = line.chars().skip(PALETTE_LEFT + 1).collect();
-                cells.trim_end_matches([' ', '│']) == query
-            });
-            let entries = palette_entries(screen);
-            titled && typed && entries.len() >= first.len() && entries[..first.len()] == *first
+            let Some(palette) = open_palette(screen) else {
+                return false;
+            };
+            let entries: Vec<_> = palette.entries.iter().map(|(_, text)| text).collect();
+            palette.query == query
+                && entries.len() >= first.len()
+                && entries[..first.len()] == *first
         })
         .unwrap_or_else(|_| panic!("never showed {query:?} {first:?}:\n{}", terminal.screen()));
 }
@@ -192,20 +166,21 @@ fn palette_shows(terminal: &mut Terminal, query: &str, first: &[&str]) {
 /// Waits until the palette is gone.
 fn palette_closed(terminal: &mut Terminal) {
     terminal
-        .wait_for_screen(|screen| !screen.contains("┌ commands "))
+        .wait_for_screen(|screen| open_palette(screen).is_none())
         .unwrap_or_else(|_| panic!("the palette stayed:\n{}", terminal.screen()));
 }
 
+/// The palette's text cells with chrome off: 72 less a cell each side.
+const PALETTE: usize = 70;
+
 fn entry(name: &str, keys: &str) -> String {
-    let inner = usize::from(COLS) * 3 / 5 - 2;
-    format!(
-        "{name}{}{keys}",
-        " ".repeat(inner - name.len() - keys.len())
-    )
+    let gap = " ".repeat(PALETTE - name.len() - keys.len());
+    format!("{name}{gap}{keys}")
 }
 
-/// KEY-07 (Monitor): Ctrl+P opens the palette below the top row, every
-/// command in table order with its keys. A typed query lists the names it
+/// KEY-07 (Monitor): Ctrl+P opens the palette, untitled and centred, its
+/// field `[  Type a command ]` over a rule, then every command in table
+/// order with its keys. A typed query lists the names it
 /// matches; Enter on Take control, which cannot run while the monitor
 /// controls the session, does nothing. A pasted query is one line; Enter
 /// runs the highlighted entry as its key does, here switching the mode.
@@ -242,7 +217,10 @@ fn key_07_the_palette_finds_and_runs_commands() {
     let direct = entry("Direct keys mode", "Ctrl+5 then 1");
     palette_shows(&mut terminal, "", &[&prefixed, &palette, &direct]);
     terminal.send("\x1b[<0;2;26M\x1b[<0;2;26m").unwrap();
-    terminal.send("\x1b[<0;40;6M\x1b[<0;40;6m").unwrap();
+    let row = open_palette(&terminal.screen()).unwrap().entries[2].0 + 1;
+    terminal
+        .send(format!("\x1b[<0;40;{row}M\x1b[<0;40;{row}m"))
+        .unwrap();
     palette_closed(&mut terminal);
     top_row(&mut terminal, "Direct", "Ctrl+P: Commands");
 
