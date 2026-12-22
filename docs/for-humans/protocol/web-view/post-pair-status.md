@@ -28,6 +28,7 @@ Status 200 with `Cache-Control: no-store` and one JSON object,
 |---|---|
 | `waiting` | This key entered the code and waits for approval. |
 | `paired` | This key was approved, by the latest approval since the web monitor started. The browser can open the socket and sign in. |
+| `unanswered` | This key entered the code and nobody approved it or cancelled within five minutes. It is not paired. The answer lasts until another pairing starts or the web monitor restarts; then it is `ended`. |
 | `ended` | Anything else: the pairing was cancelled or replaced, the key never entered a code, or the web monitor restarted. |
 
 ## Rules

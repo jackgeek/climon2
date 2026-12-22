@@ -1,0 +1,293 @@
+//! The terminal and the web monitor's connection of one `c2 web pair`:
+//! where its dialogue is carried ([`super::Place`]). One loop waits on
+//! both, so the command reads nothing of the terminal until the approval
+//! dialog is open.
+//!
+//! While the dialog is open the terminal is raw, shows its other screen,
+//! wraps no line and, where both buttons are shown whole, reports clicks.
+//! All of that is undone when the dialog closes and when the command
+//! ends, however it ends: by a step of the dialogue, by a failure, by a
+//! signal, which is only recorded and then ends the command in order, or
+//! by a panic, which unwinds through this value. What was typed or
+//! clicked before the dialog was drawn is read and dropped.
+use super::{
+    Input, Lines, Place,
+    approval::{Frame, Size},
+};
+use climon2_platform::{
+    runtime::SocketStream,
+    terminal::{self, Bridged, RawModeGuard, ScreenOutput, Signals},
+    waiting::{self, Interest, Watch},
+};
+use serde_json::Value;
+use std::{
+    collections::VecDeque,
+    fs::File,
+    io::{self, Read, Write},
+    time::Duration,
+};
+
+/// How long one wait lasts before the signals are looked at again.
+const TICK: Duration = Duration::from_millis(20);
+const READ_BYTES: usize = 4096;
+
+/// The terminal's other screen, with no line wrapped: every line of the
+/// dialog stays on its own row.
+const OPEN: &str = "\u{1b}[?1049h\u{1b}[?7l";
+/// The screen and the wrapping the terminal had before.
+const CLOSE: &str = "\u{1b}[?7h\u{1b}[?1049l";
+/// Reports of the mouse's buttons, with their place in decimal.
+const MOUSE_ON: &str = "\u{1b}[?1000h\u{1b}[?1006h";
+const MOUSE_OFF: &str = "\u{1b}[?1006l\u{1b}[?1000l";
+
+/// The terminal while the approval dialog is open.
+struct Dialog {
+    _raw: RawModeGuard,
+    input: Bridged,
+    /// Whether the terminal reports clicks.
+    mouse: bool,
+}
+
+impl Dialog {
+    /// What the user typed or clicked, if anything is there to read. A
+    /// terminal that is gone has left.
+    fn read(&mut self) -> Option<Input> {
+        let mut buffer = [0; READ_BYTES];
+        let read = self.input.read(&mut buffer);
+        if read.as_ref().is_err_and(later) {
+            return None;
+        }
+        let read = read.unwrap_or(0);
+        Some(if read == 0 {
+            Input::Left
+        } else {
+            Input::Keys(buffer[..read].to_vec())
+        })
+    }
+}
+
+/// The terminal and the connection of one command.
+pub(super) struct Console {
+    stream: SocketStream,
+    lines: Lines,
+    /// What happened and is not yet given.
+    queued: VecDeque<Input>,
+    signals: Signals,
+    output: ScreenOutput,
+    /// The terminal, to ask its size of.
+    sized: File,
+    dialog: Option<Dialog>,
+}
+
+/// Whether a read that failed with `error` only has nothing to take for
+/// now.
+fn later(error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::WouldBlock
+}
+
+/// A wait that a signal interrupted found nothing.
+fn waited(waited: io::Result<usize>) -> io::Result<()> {
+    match waited {
+        Err(error) if error.kind() != io::ErrorKind::Interrupted => Err(error),
+        _ => Ok(()),
+    }
+}
+
+impl Console {
+    /// The console of a command that talks to the web monitor over
+    /// `stream`. From here on a signal that would stop the command is
+    /// recorded and ends it in order.
+    pub(super) fn open(stream: SocketStream) -> io::Result<Self> {
+        Ok(Self {
+            stream,
+            lines: Lines::default(),
+            queued: VecDeque::new(),
+            signals: Signals::client()?,
+            output: terminal::screen_output()?,
+            sized: terminal::output()?,
+            dialog: None,
+        })
+    }
+
+    /// Writes `text` to the terminal.
+    fn show(&mut self, text: &str) -> io::Result<()> {
+        self.output.write_all(text.as_bytes())?;
+        self.output.flush()
+    }
+
+    /// Waits a tick for the web monitor to send something or, while the
+    /// dialog is open, for the user to type or click, and queues what
+    /// came.
+    fn wait(&mut self) -> io::Result<()> {
+        let mut watches = vec![Watch::new(&self.stream, Interest::Read)];
+        let typing = self
+            .dialog
+            .as_ref()
+            .map(|dialog| dialog.input.watch_input());
+        watches.extend(typing);
+        waited(waiting::wait(&mut watches, TICK))?;
+        let told = watches[0].ready();
+        let typed = watches.get(1).is_some_and(Watch::ready);
+        drop(watches);
+        if told {
+            self.hear();
+        }
+        if typed {
+            self.read_keys();
+        }
+        Ok(())
+    }
+
+    /// Reads what the web monitor sent, which it is known to have sent
+    /// something. Its connection ended or failed is the web monitor lost.
+    fn hear(&mut self) {
+        let mut buffer = [0; READ_BYTES];
+        match (&self.stream).read(&mut buffer) {
+            Ok(read) if read > 0 => self.queued.extend(self.lines.take(&buffer[..read])),
+            _ => self.queued.push_back(Input::Lost),
+        }
+    }
+
+    /// Reads what the user typed or clicked.
+    fn read_keys(&mut self) {
+        let typed = self.dialog.as_mut().and_then(Dialog::read);
+        self.queued.extend(typed);
+    }
+
+    /// What happened and waits to be given: something queued, else a
+    /// signal that ends the command, else a new size of the terminal.
+    fn pending(&mut self) -> Option<Input> {
+        let queued = self.queued.pop_front();
+        let stopped = || self.signals.termination_signal().map(Input::Stopped);
+        let queued = queued.or_else(stopped);
+        queued.or_else(|| self.signals.take_resize().then_some(Input::Resized))
+    }
+
+    /// Draws `frame` on the open dialog.
+    fn shown(&mut self, frame: &Frame) -> io::Result<()> {
+        self.report_clicks(frame.clickable)?;
+        self.show(&frame.text)
+    }
+
+    /// Makes the terminal raw and shows its other screen.
+    fn open_dialog(&mut self) -> io::Result<()> {
+        let input = terminal::input()?;
+        let raw = RawModeGuard::new(&input)?;
+        self.dialog = Some(Dialog {
+            _raw: raw,
+            input: Bridged::new(input)?,
+            mouse: false,
+        });
+        self.show(OPEN)
+    }
+
+    /// Reads and drops what the terminal holds: what was typed before the
+    /// dialog was drawn.
+    fn drop_typed_ahead(&mut self) {
+        let Some(dialog) = &mut self.dialog else {
+            return;
+        };
+        let mut buffer = [0; READ_BYTES];
+        while dialog.input.read(&mut buffer).is_ok_and(|read| read > 0) {}
+    }
+
+    /// Turns the reports of clicks on or off, when they are not already
+    /// as `wanted`.
+    fn report_clicks(&mut self, wanted: bool) -> io::Result<()> {
+        let Some(dialog) = &mut self.dialog else {
+            return Ok(());
+        };
+        if dialog.mouse == wanted {
+            return Ok(());
+        }
+        dialog.mouse = wanted;
+        self.show(if wanted { MOUSE_ON } else { MOUSE_OFF })
+    }
+}
+
+impl Place for Console {
+    /// The terminal's size, or the usual one when it does not say.
+    fn size(&self) -> Size {
+        let size = terminal::size(&self.sized);
+        size.map_or(
+            Size {
+                columns: 80,
+                rows: 24,
+            },
+            |size| Size {
+                columns: size.cols,
+                rows: size.rows,
+            },
+        )
+    }
+
+    fn next(&mut self) -> io::Result<Input> {
+        loop {
+            if let Some(input) = self.pending() {
+                return Ok(input);
+            }
+            self.wait()?;
+        }
+    }
+
+    fn say(&mut self, text: &str) -> io::Result<()> {
+        self.show(text)
+    }
+
+    /// Sends `message` as one line. The command sends three short
+    /// messages in all, which the connection always has room for.
+    fn send(&mut self, message: &Value) -> io::Result<()> {
+        (&self.stream).write_all(format!("{message}\n").as_bytes())
+    }
+
+    /// Draws `frame`. The first one opens the dialog, and what was typed
+    /// before it was drawn is dropped.
+    fn draw(&mut self, frame: &Frame) -> io::Result<()> {
+        if self.dialog.is_some() {
+            return self.shown(frame);
+        }
+        self.open_dialog()?;
+        self.shown(frame)?;
+        self.drop_typed_ahead();
+        Ok(())
+    }
+
+    /// Closes the dialog, when it is open: clicks are reported no more,
+    /// the terminal shows what it showed before and is raw no more.
+    fn close(&mut self) -> io::Result<()> {
+        if self.dialog.is_none() {
+            return Ok(());
+        }
+        let quiet = self.report_clicks(false);
+        let closed = self.show(CLOSE);
+        self.dialog = None;
+        quiet.and(closed)
+    }
+}
+
+/// However the command ends, the terminal is given back as it was.
+impl Drop for Console {
+    fn drop(&mut self) {
+        let _ = self.close();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Only a read that found nothing yet is tried again later: any
+    /// other failure is the terminal gone. A wait that a signal
+    /// interrupted found nothing, and any other failed wait fails.
+    #[test]
+    fn only_nothing_to_read_yet_is_tried_again_later() {
+        assert!(later(&io::Error::from(io::ErrorKind::WouldBlock)));
+        for kind in [io::ErrorKind::Interrupted, io::ErrorKind::BrokenPipe] {
+            assert!(!later(&io::Error::from(kind)), "{kind:?}");
+        }
+        assert!(waited(Ok(1)).is_ok());
+        assert!(waited(Err(io::Error::from(io::ErrorKind::Interrupted))).is_ok());
+        let failed = waited(Err(io::Error::from(io::ErrorKind::BrokenPipe)));
+        assert_eq!(failed.unwrap_err().kind(), io::ErrorKind::BrokenPipe);
+    }
+}

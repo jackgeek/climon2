@@ -12,13 +12,20 @@
 #[allow(dead_code)]
 mod support;
 
-use climon2_test_term::{Terminal, browser_pairing::Browser, give_up, web::WebMonitor};
+use climon2_test_term::{
+    Mouse, MouseButton, Terminal,
+    browser_pairing::Browser,
+    give_up,
+    web::{WebClock, WebMonitor},
+};
 use nix::sys::signal::Signal;
 use serde_json::{Value, json};
 use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf, process::Stdio};
 use support::{
-    Package, found, scripted_to,
-    web::{c2, started},
+    Package, found,
+    library::archive,
+    scripted_to,
+    web::{c2, config, started},
 };
 
 /// The characters a pairing code is made of.
@@ -85,11 +92,25 @@ fn records(log: &str) -> String {
 /// What the browser's user types for the code that is shown.
 type Typed = fn(&str) -> String;
 
+/// How the terminal's user presses Approve.
+#[derive(Clone, Copy)]
+enum Press {
+    /// A click on the button.
+    Click,
+    /// Tab, then Enter.
+    Keys,
+}
+
+/// The row of the dialog's buttons and a column of each, counted from 0.
+const BUTTONS: usize = 10;
+const APPROVE: usize = 8;
+
 /// One pairing from the code to the approval. `typed` turns the code as
 /// shown into what the browser's user types; `named` is what the
-/// terminal's user answers when asked for a name, and `name` the name the
-/// browser is then paired under.
-fn pair(package: &Package, web: &WebMonitor, typed: Typed, named: &str, name: &str) {
+/// terminal's user types in place of the suggested name, when anything;
+/// `name` is the name the browser is then paired under; and `press` how
+/// Approve is pressed.
+fn pair(package: &Package, web: &WebMonitor, typed: Typed, named: &str, name: &str, press: Press) {
     let address = format!("http://localhost:{}", web.port());
     let before = paired(package);
     let browser = Browser::open(web.addresses()[0]);
@@ -108,8 +129,7 @@ fn pair(package: &Package, web: &WebMonitor, typed: Typed, named: &str, name: &s
     // the command shows the address the browser used.
     let number = browser.check_number();
     assert_eq!(number.len(), 6);
-    let asked = "Name for this browser, or Enter for \"Safari, iPhone\": ";
-    command.wait_for_text(asked).unwrap();
+    command.wait_for_text("[> Cancel <]").unwrap();
     let screen = command.screen();
     assert!(
         screen.contains(&format!("Check number:    {}", grouped(&number))),
@@ -119,20 +139,36 @@ fn pair(package: &Package, web: &WebMonitor, typed: Typed, named: &str, name: &s
         screen.contains(&format!("Address it used: \"{address}\"")),
         "{screen}"
     );
+    assert!(screen.contains("Name: \"Safari, iPhone\""), "{screen}");
     // Entering the code admits nobody.
     assert_eq!(browser.status(), "waiting");
     assert_eq!(paired(package), before);
 
-    command.send(format!("{named}\r")).unwrap();
-    let question = format!(
-        "Approve \"{name}\" with check number {}? Type yes to approve; anything else cancels: ",
-        grouped(&number)
-    );
-    command.wait_for_text(&question).unwrap();
-    assert_eq!(browser.status(), "waiting", "a name is no approval");
+    if !named.is_empty() {
+        command.send([0x7f; "Safari, iPhone".len()]).unwrap();
+        command.send(named).unwrap();
+        command
+            .wait_for_text(&format!("Name: \"{named}\""))
+            .unwrap();
+    }
+    // A name is no approval, and neither is choosing the button.
+    match press {
+        Press::Click => {
+            let down = Mouse::Press(MouseButton::Left);
+            command.mouse(down, BUTTONS, APPROVE).unwrap();
+        }
+        Press::Keys => command.send("\t").unwrap(),
+    }
+    command.wait_for_text("[> Approve <]").unwrap();
+    assert_eq!(browser.status(), "waiting");
     assert_eq!(paired(package), before);
-
-    command.send("yes\r").unwrap();
+    match press {
+        Press::Click => {
+            let up = Mouse::Release(MouseButton::Left);
+            command.mouse(up, BUTTONS, APPROVE).unwrap();
+        }
+        Press::Keys => command.send("\r").unwrap(),
+    }
     let id = browser.browser_id();
     command
         .wait_for_text(&format!("Paired \"{name}\" (browser ID {id})."))
@@ -186,18 +222,29 @@ fn pair(package: &Package, web: &WebMonitor, typed: Typed, named: &str, name: &s
 fn wsign_04_a_browser_is_paired_once_the_command_approves_it() {
     let package = Package::new();
     let web = started(&package, "");
-    let forms: [(Typed, &str, &str); 4] = [
-        (|code| code.to_owned(), "", "Safari, iPhone"),
-        (|code| code.replace(' ', "-"), "My phone", "My phone"),
+    let forms: [(Typed, &str, &str, Press); 4] = [
+        (|code| code.to_owned(), "", "Safari, iPhone", Press::Click),
+        (
+            |code| code.replace(' ', "-"),
+            "My phone",
+            "My phone",
+            Press::Keys,
+        ),
         (
             |code| code.replace(' ', "").to_lowercase(),
             "  Büro-Laptop  ",
             "Büro-Laptop",
+            Press::Click,
         ),
-        (|code| format!("  {code}\n"), " ", "Safari, iPhone"),
+        (
+            |code| format!("  {code}\n"),
+            " ",
+            "Safari, iPhone",
+            Press::Keys,
+        ),
     ];
-    for (typed, named, name) in forms {
-        pair(&package, &web, typed, named, name);
+    for (typed, named, name, press) in forms {
+        pair(&package, &web, typed, named, name, press);
     }
     assert_eq!(paired(&package).len(), 4);
     let stopped = web.stop(Signal::SIGTERM);
@@ -231,13 +278,15 @@ fn wsign_04_a_browser_that_is_not_approved_is_not_paired() {
     assert_eq!(browser.status(), "ended");
     assert!(!command.screen().contains("Check number"));
 
-    // The right code, and the user answers no.
+    // The right code, and the user presses Enter with Cancel chosen, as
+    // it is from the start. What was typed before the dialog was drawn,
+    // which would have chosen Approve and pressed it, is dropped.
+    command.send("\t\r").unwrap();
     let entered = browser.enter(&code, "Phone");
     assert_eq!(entered, json!({ "result": "waiting", "started_by": null }));
-    command.wait_for_text("or Enter for \"Phone\": ").unwrap();
-    command.send("\r").unwrap();
-    command.wait_for_text("anything else cancels: ").unwrap();
-    command.send("no\r").unwrap();
+    command.wait_for_text("[> Cancel <]").unwrap();
+    assert_eq!(browser.status(), "waiting");
+    command.send("yes\r").unwrap();
     command
         .wait_for_text("climon2: error: the pairing was cancelled; no browser was paired")
         .unwrap();
@@ -268,6 +317,57 @@ fn wsign_04_a_browser_that_is_not_approved_is_not_paired() {
 
     assert_eq!(paired(&package), Vec::<Value>::new());
     assert!(!browsers_file(&package).exists());
+    web.stop(Signal::SIGTERM);
+    package.isolation.assert_clean();
+}
+
+/// WSIGN-04 (owner, 2026-12-22): a pairing that nobody answers ends by
+/// itself five minutes after the browser entered the code, on the test's
+/// clock and not a millisecond before. Nobody is paired, the code is worth
+/// nothing, and both sides say that the time ran out. A release archive
+/// has no clock to move, so the scenario does not run against one.
+#[test]
+fn wsign_04_an_unanswered_pairing_ends_at_five_minutes() {
+    if archive() {
+        return;
+    }
+    let package = Package::new();
+    let folder = tempfile::tempdir().unwrap();
+    let clock = WebClock::stopped(folder.path().join("web-clock"));
+    let mut start = c2(&package, &["web"]);
+    start.env("CLIMON2_WEB_CLOCK", clock.file());
+    let mut web =
+        WebMonitor::start_on_free_port(&package.isolation, &start, |port| config(port, ""))
+            .unwrap_or_else(|refused| panic!("c2 web did not start: {refused:?}"));
+    let browser = Browser::open(web.addresses()[0]);
+    let mut command = terminal(&package, &["web", "pair"]);
+    let code = shown_code(&mut command);
+    // The code is entered a second before its two minutes are up: the
+    // five minutes count from here.
+    web.move_clock(&clock, 119_000);
+    let entered = browser.enter(&code, "Phone");
+    assert_eq!(entered, json!({ "result": "waiting", "started_by": null }));
+    command.wait_for_text("[> Cancel <]").unwrap();
+
+    web.move_clock(&clock, 418_999);
+    assert_eq!(browser.status(), "waiting");
+    assert!(command.screen().contains("[> Cancel <]"));
+    web.move_clock(&clock, 419_000);
+    assert_eq!(browser.status(), "unanswered");
+    command
+        .wait_for_text(
+            "climon2: error: nobody approved the browser within five minutes, so the pairing \
+             ended; no browser was paired",
+        )
+        .unwrap();
+    assert_eq!(command.wait_exit().unwrap(), 125);
+    assert_eq!(
+        browser.enter(&code, "Phone"),
+        json!({ "result": "refused" })
+    );
+    assert_eq!(paired(&package), Vec::<Value>::new());
+    let log = logged(&web, "pairing ended result=\"unanswered\"");
+    assert!(!log.contains("browser paired"), "{log}");
     web.stop(Signal::SIGTERM);
     package.isolation.assert_clean();
 }

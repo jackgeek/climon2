@@ -42,7 +42,8 @@ Sent at once.
 ### check
 
 Sent when a browser has entered the code. The pairing now waits for
-[approve](approve.md) or [cancel](cancel.md), and no longer expires.
+[approve](approve.md) or [cancel](cancel.md), for five minutes at most. The
+code's own two minutes no longer count.
 
 | Field | Type | Meaning |
 |---|---|---|
@@ -73,6 +74,7 @@ connection.
 | `cancelled` | The command sent `cancel`. |
 | `replaced` | A newer pairing was started. Only one code is outstanding at a time. |
 | `wrong_codes` | Five wrong codes were entered. |
+| `unanswered` | A browser entered the code, and neither `approve` nor `cancel` came within five minutes of `check`. Nobody was paired. |
 | `failed` | The browser was approved and could not be saved, so it was not paired. The web monitor's log says why. |
 
 ## Rules

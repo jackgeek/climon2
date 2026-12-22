@@ -63,12 +63,19 @@ removes the code from the address bar at once.
    The place that started the pairing also shows the address the new browser
    used.
 4. The new browser sends [`POST /pair/status`](post-pair-status.md) with
-   `key` every 2 seconds. The answer is `waiting`, `paired` or `ended`.
+   `key` every 2 seconds. The answer is `waiting`, `paired`, `unanswered`
+   or `ended`.
 5. On `paired` it opens the socket and signs in.
 
 Sending `POST /pair` again with the same code and key while it waits gives the
 same answer, so a lost answer costs nothing. Five wrong codes cancel the
 pairing.
+
+A browser waits five minutes for its approval at most, counted from the
+`POST /pair` that was first answered `waiting`. Then the pairing ends with
+nobody paired, the answer to its `POST /pair/status` is `unanswered`, and
+the place that started the pairing says that the time ran out too. A new
+pairing needs a new code.
 
 ### The check number
 

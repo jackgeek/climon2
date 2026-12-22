@@ -6,8 +6,9 @@
 #![cfg(unix)]
 
 use climon2_test_term::{
-    Isolation, Terminal,
+    Isolation, Mouse, MouseButton, Terminal,
     browser_pairing::Browser,
+    give_up,
     web::{self, Answer, WebClock, WebMonitor},
 };
 use nix::sys::signal::Signal;
@@ -144,14 +145,10 @@ fn pair_needs_a_running_web_monitor_and_a_terminal() {
     assert!(!state.socket.exists(), "the command socket is left behind");
 }
 
-/// In a terminal, `pair` shows the code, then the check number of the
-/// browser that entered it, which is the one the browser stand-in works out
-/// for itself, and pairs that browser once the user has said yes: status 0
-/// and its browser ID.
-#[test]
-fn pair_in_a_terminal_pairs_the_browser_the_user_approves() {
-    let home = Isolation::new();
-    let web = started(&home);
+/// `pair` in a terminal of `home`, whose web monitor is `web`, up to the
+/// approval dialog for a browser that calls itself Phone. Before the
+/// browser enters the code, `ahead` is typed.
+fn asked_to_approve(home: &Isolation, web: &WebMonitor, ahead: &str) -> (Terminal, Browser) {
     let mut command = home.command(WEB);
     command.arg("pair");
     let mut terminal = Terminal::spawn(command, 30, 120).unwrap();
@@ -161,20 +158,227 @@ fn pair_in_a_terminal_pairs_the_browser_the_user_approves() {
     let screen = terminal.screen();
     let (_, code) = screen.split_once("Pairing code: ").expect("a code");
     let code = code.lines().next().unwrap().trim().to_owned();
+    let modes = terminal.modes();
+    assert!(!modes.mouse && !modes.alternate_screen && modes.autowrap);
+    terminal.send(ahead).unwrap();
     let browser = Browser::open(web.addresses()[0]);
     assert_eq!(browser.enter(&code, "Phone")["result"], "waiting");
+    terminal.wait_for_text("[> Cancel <]").unwrap();
+    (terminal, browser)
+}
+
+/// The rows of the dialog as the terminal shows them.
+fn dialog(terminal: &Terminal) -> Vec<String> {
+    (0..14)
+        .map(|row| terminal.row(row).trim_end().to_owned())
+        .collect()
+}
+
+/// The terminal is as it was before the dialog: its first screen, which
+/// still shows the code, wrapping lines and reporting no clicks.
+fn assert_given_back(terminal: &Terminal) {
+    let modes = terminal.modes();
+    assert!(!modes.alternate_screen, "{modes:?}");
+    assert!(!modes.mouse && !modes.sgr_mouse, "{modes:?}");
+    assert!(modes.autowrap, "{modes:?}");
+    let screen = terminal.screen();
+    assert!(screen.contains("Pairing code: "), "{screen}");
+    assert!(!screen.contains("[> "), "{screen}");
+}
+
+/// In a terminal, `pair` shows the code, then a dialog on the terminal's
+/// other screen with the check number of the browser that entered it,
+/// which is the one the browser stand-in works out for itself, the
+/// address it used, its name and two buttons, Cancel chosen. Clicks are
+/// reported only while the dialog is open. A click on Approve pairs the
+/// browser under the name it suggested: status 0 and its browser ID, with
+/// the terminal as it was before.
+#[test]
+fn pair_in_a_terminal_pairs_the_browser_whose_approve_button_is_clicked() {
+    let home = Isolation::new();
+    let web = started(&home);
+    // What is typed before the dialog is drawn presses nothing in it.
+    let (mut terminal, browser) = asked_to_approve(&home, &web, "\t\r\t\r");
     let number = browser.check_number();
-    let shown = format!("Check number:    {} {}", &number[..3], &number[3..]);
-    terminal.wait_for_text(&shown).unwrap();
-    terminal.wait_for_text("or Enter for \"Phone\": ").unwrap();
-    terminal.send("\r").unwrap();
-    terminal.wait_for_text("anything else cancels: ").unwrap();
+    let address = format!("http://localhost:{}", web.port());
+    assert_eq!(
+        dialog(&terminal),
+        [
+            "A browser entered the pairing code.",
+            "",
+            &format!("  Address it used: \"{address}\""),
+            &format!("  Check number:    {} {}", &number[..3], &number[3..]),
+            "",
+            "Approve only if that browser shows the same check number.",
+            "",
+            "  Name: \"Phone\"",
+            "        Type to change the name.",
+            "",
+            "  [  Approve  ]   [> Cancel <]",
+            "",
+            "Tab or an arrow key chooses a button, and Enter presses it. A click presses one too.",
+            "Escape or Ctrl+C cancels.",
+        ]
+    );
+    let modes = terminal.modes();
+    assert!(
+        modes.alternate_screen && modes.sgr_mouse && modes.mouse,
+        "{modes:?}"
+    );
+    assert!(
+        !modes.autowrap && !modes.mouse_drag && !modes.mouse_motion,
+        "{modes:?}"
+    );
     assert_eq!(browser.status(), "waiting");
-    terminal.send("yes\r").unwrap();
+    // A click beside the buttons presses nothing.
+    for (row, column) in [(10, 16), (9, 5), (11, 5)] {
+        terminal
+            .mouse(Mouse::Press(MouseButton::Left), row, column)
+            .unwrap();
+        terminal
+            .mouse(Mouse::Release(MouseButton::Left), row, column)
+            .unwrap();
+    }
+    terminal.send("!").unwrap();
+    terminal.wait_for_text("  Name: \"Phone!\"").unwrap();
+    assert_eq!(browser.status(), "waiting");
+    terminal.send([0x7f]).unwrap();
+    terminal
+        .mouse(Mouse::Press(MouseButton::Left), 10, 4)
+        .unwrap();
+    terminal.wait_for_text("[> Approve <]").unwrap();
+    assert_eq!(browser.status(), "waiting", "the button is not let go yet");
+    terminal
+        .mouse(Mouse::Release(MouseButton::Left), 10, 4)
+        .unwrap();
     let paired = format!("Paired \"Phone\" (browser ID {}).", browser.browser_id());
     terminal.wait_for_text(&paired).unwrap();
     assert_eq!(terminal.wait_exit().unwrap(), 0);
+    assert_given_back(&terminal);
     assert_eq!(browser.status(), "paired");
+    web.stop(Signal::SIGTERM);
+}
+
+/// The dialog works by the keyboard alone: typing changes the name, Tab
+/// chooses Approve and Enter presses it. Enter alone, with Cancel chosen
+/// as it is at the start, pairs nobody, and neither does Escape.
+#[test]
+fn pair_in_a_terminal_works_by_the_keyboard_alone() {
+    let home = Isolation::new();
+    let web = started(&home);
+    let (mut terminal, browser) = asked_to_approve(&home, &web, "");
+    terminal.send([0x7f; 5]).unwrap();
+    terminal.send("My phone").unwrap();
+    terminal.wait_for_text("  Name: \"My phone\"").unwrap();
+    terminal.send("\t").unwrap();
+    terminal.wait_for_text("[> Approve <]").unwrap();
+    assert_eq!(browser.status(), "waiting");
+    terminal.send("\r").unwrap();
+    let paired = format!("Paired \"My phone\" (browser ID {}).", browser.browser_id());
+    terminal.wait_for_text(&paired).unwrap();
+    assert_eq!(terminal.wait_exit().unwrap(), 0);
+    assert_given_back(&terminal);
+
+    for cancels in ["\r", "\u{1b}"] {
+        let (mut terminal, browser) = asked_to_approve(&home, &web, "");
+        terminal.send(cancels).unwrap();
+        terminal
+            .wait_for_text("climon2: error: the pairing was cancelled; no browser was paired")
+            .unwrap();
+        assert_eq!(terminal.wait_exit().unwrap(), 125);
+        assert_given_back(&terminal);
+        assert_eq!(browser.status(), "ended");
+    }
+    web.stop(Signal::SIGTERM);
+}
+
+/// Ctrl+C ends the command with 130, while it waits for a browser and in
+/// the dialog, and gives the terminal back. The pairing is cancelled.
+#[test]
+fn ctrl_c_ends_pair_with_130_and_gives_the_terminal_back() {
+    let home = Isolation::new();
+    let web = started(&home);
+    let (mut terminal, browser) = asked_to_approve(&home, &web, "");
+    terminal.send([3]).unwrap();
+    assert_eq!(terminal.wait_exit().unwrap(), 130);
+    assert_given_back(&terminal);
+    give_up::wait_for("the pairing to be cancelled", || {
+        web.log()
+            .contains("pairing ended result=\"cancelled\"")
+            .then_some(())
+    });
+    assert_eq!(browser.status(), "ended");
+
+    let mut command = home.command(WEB);
+    command.arg("pair");
+    let mut terminal = Terminal::spawn(command, 30, 120).unwrap();
+    terminal
+        .wait_for_text("Waiting for the browser...")
+        .unwrap();
+    terminal.send([3]).unwrap();
+    assert_eq!(terminal.wait_exit().unwrap(), 130);
+    web.stop(Signal::SIGTERM);
+}
+
+/// A terminal too small to show both buttons whole reports no clicks, and
+/// the keyboard still works.
+#[test]
+fn pair_in_a_small_terminal_reports_no_clicks() {
+    let home = Isolation::new();
+    let web = started(&home);
+    let mut command = home.command(WEB);
+    command.arg("pair");
+    let mut terminal = Terminal::spawn(command, 10, 80).unwrap();
+    terminal
+        .wait_for_text("Waiting for the browser...")
+        .unwrap();
+    let screen = terminal.screen();
+    let (_, code) = screen.split_once("Pairing code: ").expect("a code");
+    let code = code.lines().next().unwrap().trim().to_owned();
+    let browser = Browser::open(web.addresses()[0]);
+    assert_eq!(browser.enter(&code, "Phone")["result"], "waiting");
+    terminal.wait_for_text("  Name: \"Phone\"").unwrap();
+    let modes = terminal.modes();
+    assert!(
+        modes.alternate_screen && !modes.mouse && !modes.sgr_mouse,
+        "{modes:?}"
+    );
+    terminal.send("\t\r").unwrap();
+    terminal.wait_for_text("Paired \"Phone\"").unwrap();
+    assert_eq!(terminal.wait_exit().unwrap(), 0);
+    web.stop(Signal::SIGTERM);
+}
+
+/// On a clock the test moves, a browser that entered the code waits five
+/// minutes for its approval and not a millisecond less. Then the pairing
+/// ends by itself: the dialog closes, the command says that the time ran
+/// out and fails, the browser is told the same, and nobody is paired.
+#[test]
+fn an_unanswered_pairing_ends_at_five_minutes_on_the_tests_clock() {
+    let home = Isolation::new();
+    let folder = tempfile::tempdir().unwrap();
+    let clock = WebClock::stopped(folder.path().join("clock"));
+    let mut command = home.command(WEB);
+    command.env("CLIMON2_WEB_CLOCK", clock.file());
+    let mut web = WebMonitor::start_on_free_port(&home, &command, port_only)
+        .unwrap_or_else(|refused| panic!("the web monitor did not start: {refused:?}"));
+    let (mut terminal, browser) = asked_to_approve(&home, &web, "");
+    web.move_clock(&clock, 299_999);
+    assert_eq!(browser.status(), "waiting");
+    assert!(terminal.modes().alternate_screen);
+    web.move_clock(&clock, 300_000);
+    assert_eq!(browser.status(), "unanswered");
+    terminal
+        .wait_for_text(
+            "climon2: error: nobody approved the browser within five minutes, so the pairing \
+             ended; no browser was paired",
+        )
+        .unwrap();
+    assert_eq!(terminal.wait_exit().unwrap(), 125);
+    assert_given_back(&terminal);
+    assert!(!home.climon2_home().join("web/browsers.json").exists());
+    let log = web.log();
+    assert!(log.contains("pairing ended result=\"unanswered\""), "{log}");
     web.stop(Signal::SIGTERM);
 }
 

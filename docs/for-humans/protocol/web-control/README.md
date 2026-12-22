@@ -79,7 +79,7 @@ The messages of a pairing:
 |---|---|
 | `code` | `code`, `expires_ms`, `link` (the text of the QR code, null at `localhost`) |
 | `check` | `check_number`, `suggested_name`, `address` (the one the new browser used) |
-| `ended` | `result`: `paired`, `expired`, `cancelled`, `replaced`, `wrong_codes`, `failed` or `full`; `browser`, the new browser ID, when paired |
+| `ended` | `result`: `paired`, `expired`, `cancelled`, `replaced`, `wrong_codes`, `unanswered`, `failed` or `full`; `browser`, the new browser ID, when paired |
 
 ## Rules
 

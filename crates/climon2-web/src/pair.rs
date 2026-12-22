@@ -1,82 +1,58 @@
 //! `c2 web pair` (resolution #1142, items 8 to 10): pairs a browser with
 //! the web monitor that runs for the climon2 home, over its command socket
-//! ([`crate::control`]). It shows the pairing code, then the check number
-//! of the browser that entered it and the address that browser used, and
-//! approves only when the user says so, under a name the user can change.
+//! ([`crate::control`]). It shows the pairing code, then a dialog with
+//! the check number of the browser that entered it, the address that
+//! browser used and its name, and approves only when the user presses
+//! Approve there ([`approval`]).
 //!
 //! - It needs a web monitor that runs and a terminal, and says so with
 //!   the climon2 error code when either is missing. Nothing is started
 //!   then.
-//! - What is typed before a question is asked is not taken as its answer.
+//! - What is typed or clicked before the dialog is drawn is dropped, and
+//!   never presses a button.
 //! - Ending the command closes its connection, which cancels the pairing:
 //!   no code is left behind.
 //! - Text that came from a browser is cleaned again before it is shown,
 //!   and shown in quotes.
-use crate::{Error, json, page, state, supplied::Supplied};
+//! - The terminal is given back as it was however the command ends
+//!   ([`console`]).
+use crate::{Error, page, state};
+use approval::{Frame, Size};
 use climon2_core::{exit, layout::HomeLayout};
-use climon2_platform::{connection, peer, runtime::SocketStream, terminal};
-use serde_json::{Value, json};
+use climon2_platform::{connection, peer, runtime::SocketStream};
+use dialogue::{Dialogue, Outcome, Step};
+use serde_json::Value;
 use std::{
-    io::{self, BufRead, BufReader, IsTerminal, Read, Write},
+    io::{self, IsTerminal},
     path::Path,
-    sync::{
-        Arc,
-        mpsc::{self, Sender},
-    },
-    thread,
 };
 
+mod approval;
+mod console;
+mod dialogue;
+
 /// The most bytes of one message of the command socket.
-const LINE_MOST: u64 = 65_536;
+const LINE_MOST: usize = 65_536;
 
 const NO_WEB_MONITOR: &str = "no web monitor is running; start one with c2 web";
 const NO_TERMINAL: &str =
     "c2 web pair needs a terminal: it shows a pairing code, and a check number to compare";
-const NOT_UNDERSTOOD: &str =
-    "the web monitor sent something this command does not understand; no browser was paired";
-const WENT_AWAY: &str = "the web monitor went away before the pairing ended";
 
 fn failure(message: impl std::fmt::Display) -> Error {
     Error::new(exit::CLIMON2_ERROR, message)
 }
 
 /// Runs `c2 web pair` in the canonical climon2 home `home`. Returns 0 once
-/// a browser is paired; every other ending is a failure with the climon2
+/// a browser is paired, and 128 more than the signal that stopped it, as
+/// a shell reports it; every other ending is a failure with the climon2
 /// error code and its reason.
 pub(crate) fn pair(home: &Path) -> Result<u32, Error> {
     let home = HomeLayout::at(home).map_err(failure)?;
     let (stream, port) = connected(&home.web())?;
-    at_a_terminal()?;
-    talk(stream, format!("http://localhost:{port}"))
-}
-
-/// Checks that the command has a terminal, and has Ctrl+C end it with
-/// 130, and its connection with it.
-fn at_a_terminal() -> Result<(), Error> {
     needs_terminal(io::stdin().is_terminal(), io::stdout().is_terminal())?;
-    Ok(terminal::end_on_interrupt(exit::INTERRUPTED)?)
-}
-
-/// Carries the dialogue for a pairing at `address` over `stream`, between
-/// the web monitor and the terminal's user.
-fn talk(stream: SocketStream, address: String) -> Result<u32, Error> {
-    let (sender, inputs) = mpsc::channel();
-    let stream = Arc::new(stream);
-    let (reading, from_web) = (Heard(Arc::clone(&stream)), sender.clone());
-    thread::spawn(move || told(BufReader::new(reading), &from_web));
-    thread::spawn(move || typed(io::stdin().lock(), &sender));
-    let dialogue = Dialogue::at(address, page::BUILD);
-    converse(dialogue, inputs, &mut io::stdout(), &mut &*stream)
-}
-
-/// The web monitor's side of the connection, read on a thread of its own
-/// while the command writes to it.
-struct Heard(Arc<SocketStream>);
-
-impl Read for Heard {
-    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
-        (&*self.0).read(buffer)
-    }
+    let mut console = console::Console::open(stream)?;
+    let dialogue = Dialogue::at(format!("http://localhost:{port}"), page::BUILD);
+    converse(dialogue, &mut console)
 }
 
 /// A connection to the command socket of the web monitor that the `web`
@@ -117,829 +93,327 @@ fn needs_terminal(input: bool, output: bool) -> Result<(), Error> {
 
 /// Something the dialogue acts on.
 #[derive(Debug, Eq, PartialEq)]
-enum Input {
+pub(crate) enum Input {
     /// A message of the web monitor.
     Told(Value),
     /// The web monitor's connection ended, or what it sent is no message.
     Lost,
-    /// A line the user typed, without its line end.
-    Typed(String),
+    /// What the user typed or clicked while the dialog is open, as the
+    /// terminal sent it.
+    Keys(Vec<u8>),
     /// The terminal's input ended.
     Left,
+    /// The terminal has another size.
+    Resized,
+    /// A signal stops the command.
+    Stopped(u32),
 }
 
-/// Sends each message that `web` holds, a line of JSON each, then that the
-/// connection is lost.
-fn told(mut web: impl BufRead, inputs: &Sender<Input>) {
-    loop {
-        let mut line = String::new();
-        let read = web.by_ref().take(LINE_MOST).read_line(&mut line);
-        let message = read.ok().filter(|_| line.ends_with('\n'));
-        let message = message.and_then(|_| serde_json::from_str(&line).ok());
-        let Some(message) = message else {
-            let _ = inputs.send(Input::Lost);
-            return;
-        };
-        if inputs.send(Input::Told(message)).is_err() {
-            return;
+/// The messages that the bytes of the command socket hold, a line of JSON
+/// each.
+#[derive(Debug, Default)]
+pub(crate) struct Lines {
+    /// The bytes of a line that has not ended yet.
+    partial: Vec<u8>,
+}
+
+impl Lines {
+    /// Takes `bytes` that the web monitor sent, and gives each message
+    /// that is whole now. A line that is no JSON, and one over
+    /// [`LINE_MOST`] bytes, is the connection lost: nothing after it is
+    /// read.
+    pub(crate) fn take(&mut self, bytes: &[u8]) -> Vec<Input> {
+        self.partial.extend_from_slice(bytes);
+        let mut inputs = Vec::new();
+        while let Some(end) = self.partial.iter().position(|byte| *byte == b'\n') {
+            let line: Vec<u8> = self.partial.drain(..=end).collect();
+            let message = serde_json::from_slice(&line).ok();
+            let whole = message.filter(|_| line.len() <= LINE_MOST);
+            inputs.push(whole.map_or(Input::Lost, Input::Told));
         }
+        if self.partial.len() >= LINE_MOST {
+            inputs.push(Input::Lost);
+        }
+        let lost = inputs.iter().position(|input| *input == Input::Lost);
+        inputs.truncate(lost.map_or(inputs.len(), |lost| lost + 1));
+        inputs
     }
 }
 
-/// Sends each line that `terminal` holds, without its line end, then that
-/// it ended.
-fn typed(terminal: impl BufRead, inputs: &Sender<Input>) {
-    let lines = terminal.lines().map_while(Result::ok).map(Input::Typed);
-    for input in lines.chain([Input::Left]) {
-        if inputs.send(input).is_err() {
-            return;
-        }
+/// Where a dialogue is carried: the terminal and the web monitor's
+/// connection.
+pub(crate) trait Place {
+    /// The terminal's size.
+    fn size(&self) -> Size;
+    /// What happens next, waited for.
+    fn next(&mut self) -> io::Result<Input>;
+    fn say(&mut self, text: &str) -> io::Result<()>;
+    fn send(&mut self, message: &Value) -> io::Result<()>;
+    fn draw(&mut self, frame: &Frame) -> io::Result<()>;
+    fn close(&mut self) -> io::Result<()>;
+}
+
+/// Carries `dialogue` at `place` until it ends. The dialog is closed
+/// before the command ends, whatever ended it.
+fn converse(mut dialogue: Dialogue, place: &mut dyn Place) -> Result<u32, Error> {
+    let carried = carried(&mut dialogue, place);
+    let closed = place.close();
+    let outcome = carried.and_then(|outcome| closed.map(|()| outcome))?;
+    match outcome {
+        Outcome::Paired => Ok(0),
+        Outcome::Failed(reason) => Err(failure(reason)),
+        Outcome::Stopped(signal) => Ok(128 + signal),
     }
 }
 
-/// What the dialogue does next.
-#[derive(Debug, Eq, PartialEq)]
-enum Step {
-    /// Shows text on the terminal.
-    Say(String),
-    /// Sends a message to the web monitor.
-    Send(Value),
-    /// Ends the command: with the browser paired, or with why not.
-    End(Result<(), String>),
-}
-
-/// Carries `dialogue` through `inputs` until it ends: what it says goes
-/// to `terminal`, and what it sends to `web`. Inputs that end before the
-/// dialogue does are the web monitor gone.
-fn converse(
-    mut dialogue: Dialogue,
-    inputs: impl IntoIterator<Item = Input>,
-    terminal: &mut impl Write,
-    web: &mut impl Write,
-) -> Result<u32, Error> {
-    let mut inputs = inputs.into_iter();
+/// Takes each step of `dialogue` and gives it each input of `place`,
+/// until a step ends the command.
+fn carried(dialogue: &mut Dialogue, place: &mut dyn Place) -> io::Result<Outcome> {
     let mut steps = vec![dialogue.open()];
     loop {
-        for step in steps {
-            if let Some(ended) = taken(step, terminal, web)? {
-                return ended.map(|()| 0).map_err(failure);
-            }
+        if let Some(outcome) = all_taken(steps, place)? {
+            return Ok(outcome);
         }
-        // Being lost ends every dialogue, so this loop ends.
-        steps = dialogue.take(inputs.next().unwrap_or(Input::Lost));
+        let input = place.next()?;
+        steps = dialogue.take(input, place.size());
     }
 }
 
-/// Takes one `step`: shows it, sends it, or gives how the command ends.
-fn taken(
-    step: Step,
-    terminal: &mut impl Write,
-    web: &mut impl Write,
-) -> io::Result<Option<Result<(), String>>> {
+/// Carries out `steps` in order, up to the one that ends the command.
+fn all_taken(steps: Vec<Step>, place: &mut dyn Place) -> io::Result<Option<Outcome>> {
+    for step in steps {
+        let ended = taken(step, place)?;
+        if ended.is_some() {
+            return Ok(ended);
+        }
+    }
+    Ok(None)
+}
+
+/// Takes one `step` at `place`, or gives how the command ends.
+fn taken(step: Step, place: &mut dyn Place) -> io::Result<Option<Outcome>> {
     match step {
-        Step::Say(text) => {
-            let shown = terminal.write_all(text.as_bytes());
-            shown.and_then(|()| terminal.flush()).map(|()| None)
-        }
-        Step::Send(message) => {
-            let sent = web.write_all(format!("{message}\n").as_bytes());
-            sent.map(|()| None)
-        }
-        Step::End(ended) => Ok(Some(ended)),
+        Step::End(outcome) => Ok(Some(outcome)),
+        Step::Say(text) => place.say(&text).map(|()| None),
+        Step::Send(message) => place.send(&message).map(|()| None),
+        other => drawn(other, place).map(|()| None),
     }
 }
 
-/// How far the dialogue has come.
-#[derive(Clone, Debug, Eq, PartialEq)]
-enum Stage {
-    /// The opening was sent.
-    Opening,
-    /// `pair` was sent.
-    Starting,
-    /// The code is shown: a browser is waited for.
-    Waiting,
-    /// The check number is shown: the user is asked for a name. It holds
-    /// the check number, as shown, and the name the browser suggested.
-    Naming(String, Supplied),
-    /// The user is asked to approve under the name held.
-    Approving(Supplied),
-    /// The approval or the cancellation was sent, with the name held.
-    Ending(Supplied),
-}
-
-/// The dialogue of one `c2 web pair` with its web monitor and its user.
-/// Pure: it reads and writes nothing itself.
-#[derive(Debug)]
-struct Dialogue {
-    stage: Stage,
-    /// The address the pairing is started for.
-    address: String,
-    /// This command's build.
-    build: &'static str,
-}
-
-/// The text of the member `name` of `message`.
-fn text<'a>(message: &'a Value, name: &str) -> Option<&'a str> {
-    message.get(name)?.as_str()
-}
-
-/// `digits` in two groups, when it is `length` characters that `allowed`
-/// admits: a code or a check number as the user reads it.
-fn grouped(digits: &str, length: usize, allowed: fn(&char) -> bool) -> Option<String> {
-    let exact = digits.chars().count() == length && digits.chars().all(|digit| allowed(&digit));
-    let (first, second) = digits.split_at_checked(length / 2)?;
-    exact.then(|| format!("{first} {second}"))
-}
-
-impl Dialogue {
-    fn at(address: String, build: &'static str) -> Self {
-        Self {
-            stage: Stage::Opening,
-            address,
-            build,
-        }
+/// Carries out a step that changes what the terminal shows as a whole:
+/// draws the dialog, or closes it.
+fn drawn(step: Step, place: &mut dyn Place) -> io::Result<()> {
+    match step {
+        Step::Draw(frame) => place.draw(&frame),
+        _ => place.close(),
     }
-
-    /// The opening: this command states its build.
-    fn open(&self) -> Step {
-        Step::Send(json!({ "type": "hello", "build": self.build }))
-    }
-
-    /// What `input` leads to.
-    fn take(&mut self, input: Input) -> Vec<Step> {
-        match input {
-            Input::Told(message) => self.told(&message).unwrap_or_else(|| ended(NOT_UNDERSTOOD)),
-            Input::Lost => ended(WENT_AWAY),
-            Input::Typed(line) => self.typed(Some(&line)),
-            Input::Left => self.typed(None),
-        }
-    }
-
-    /// What a message of the web monitor leads to. None when it is not
-    /// one that is in order.
-    fn told(&mut self, message: &Value) -> Option<Vec<Step>> {
-        match (&self.stage, text(message, "type").unwrap_or_default()) {
-            (Stage::Opening, "hello") => self.greeted(message),
-            (Stage::Starting, "code") => self.coded(message),
-            (Stage::Waiting, "check") => self.checked(message),
-            (_, kind) => self.over(kind, message),
-        }
-    }
-
-    /// What any other message leads to: once the opening is done, `ended`
-    /// ends the pairing as it says. Nothing else is in order.
-    fn over(&mut self, kind: &str, message: &Value) -> Option<Vec<Step>> {
-        let ended = kind == "ended" && self.stage != Stage::Opening;
-        ended.then(|| self.ended(message)).flatten()
-    }
-
-    /// The web monitor answered the opening. One of another build is not
-    /// asked for anything: its messages may mean something else.
-    fn greeted(&mut self, message: &Value) -> Option<Vec<Step>> {
-        let version = Supplied::new(text(message, "version")?);
-        if text(message, "build")? != self.build {
-            return Some(ended(&format!(
-                "the web monitor that is running is climon2 {version}, another version than \
-                 this command's ({}); stop it and start c2 web again to pair a browser",
-                env!("CARGO_PKG_VERSION")
-            )));
-        }
-        self.stage = Stage::Starting;
-        let pair = json!({ "type": "pair", "address": self.address });
-        Some(vec![Step::Send(pair)])
-    }
-
-    /// The pairing is started: the code is shown.
-    fn coded(&mut self, message: &Value) -> Option<Vec<Step>> {
-        let code = grouped(text(message, "code")?, 8, char::is_ascii_alphanumeric)?;
-        let minutes = message.get("expires_ms")?.as_u64()? / 60_000;
-        self.stage = Stage::Waiting;
-        Some(vec![Step::Say(format!(
-            "Pairing code: {code}\n\n\
-             Open {} in the browser to pair, and enter the code there.\n\
-             The code is good for {minutes} minutes and for one browser. Ctrl+C cancels.\n\
-             Waiting for the browser...\n",
-            self.address
-        ))])
-    }
-
-    /// A browser entered the code: its check number and the address it
-    /// used are shown, and the user is asked for its name.
-    fn checked(&mut self, message: &Value) -> Option<Vec<Step>> {
-        let members = ["check_number", "address", "suggested_name"];
-        let [number, address, suggested] = json::texts(message, members)?;
-        let number = grouped(number, 6, char::is_ascii_digit)?;
-        let (address, suggested) = (Supplied::new(address), Supplied::name(suggested)?);
-        let asked = format!(
-            "\nA browser entered the code.\n  Address it used: {address}\n  \
-             Check number:    {number}\n\n\
-             Approve only if that browser shows the same check number.\n\
-             Name for this browser, or Enter for {suggested}: "
-        );
-        self.stage = Stage::Naming(number, suggested);
-        Some(vec![Step::Say(asked)])
-    }
-
-    /// What a typed line leads to, or the terminal's input ending. Only
-    /// an answer to a question that was asked is taken: anything typed
-    /// earlier is dropped. Input that ends at a question cancels.
-    fn typed(&mut self, line: Option<&str>) -> Vec<Step> {
-        match (self.stage.clone(), line) {
-            (Stage::Naming(number, suggested), Some(line)) => {
-                let name = Supplied::name(line).unwrap_or(suggested);
-                let asked = format!(
-                    "Approve {name} with check number {number}? Type yes to approve; \
-                     anything else cancels: "
-                );
-                self.stage = Stage::Approving(name);
-                vec![Step::Say(asked)]
-            }
-            (Stage::Approving(name), Some(line)) => self.answered(name, line),
-            (Stage::Naming(_, name) | Stage::Approving(name), None) => self.answered(name, ""),
-            _ => Vec::new(),
-        }
-    }
-
-    /// The user answered `line` to the question of approving under `name`:
-    /// only `yes` or `y`, in either case, approves.
-    fn answered(&mut self, name: Supplied, line: &str) -> Vec<Step> {
-        let answer = line.trim().to_ascii_lowercase();
-        let message = if matches!(answer.as_str(), "yes" | "y") {
-            json!({ "type": "approve", "name": name.text() })
-        } else {
-            json!({ "type": "cancel" })
-        };
-        self.stage = Stage::Ending(name);
-        vec![Step::Send(message)]
-    }
-
-    /// The pairing ended.
-    fn ended(&mut self, message: &Value) -> Option<Vec<Step>> {
-        let result = text(message, "result")?;
-        if result != "paired" {
-            return Some(ended(unpaired(result)));
-        }
-        let Stage::Ending(name) = &self.stage else {
-            return None;
-        };
-        let id = text(message, "browser")?;
-        let hexadecimal = id.len() == 8 && id.chars().all(|digit| digit.is_ascii_hexdigit());
-        hexadecimal.then(|| {
-            vec![
-                Step::Say(format!("Paired {name} (browser ID {id}).\n")),
-                Step::End(Ok(())),
-            ]
-        })
-    }
-}
-
-/// The steps that end the command as failed for `reason`, on a line of
-/// its own.
-fn ended(reason: &str) -> Vec<Step> {
-    vec![
-        Step::Say("\n".to_owned()),
-        Step::End(Err(reason.to_owned())),
-    ]
-}
-
-/// Why a pairing paired nobody, for each result that says so.
-const UNPAIRED: [(&str, &str); 5] = [
-    ("expired", "the pairing code expired; no browser was paired"),
-    (
-        "cancelled",
-        "the pairing was cancelled; no browser was paired",
-    ),
-    (
-        "replaced",
-        "a newer pairing took this one's place; no browser was paired",
-    ),
-    (
-        "wrong_codes",
-        "five wrong codes were entered, so the pairing was cancelled; no browser was paired",
-    ),
-    (
-        "failed",
-        "the browser could not be saved, so it was not paired; the web monitor's log says why",
-    ),
-];
-
-/// Why a pairing that ended as `result` paired nobody.
-fn unpaired(result: &str) -> &'static str {
-    let known = UNPAIRED.iter().find(|(word, _)| *word == result);
-    known.map_or("the pairing ended; no browser was paired", |(_, why)| why)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use std::io::Cursor;
+    use super::{
+        approval::tests::{WIDE, shown},
+        dialogue::{
+            WENT_AWAY,
+            tests::{BUILD, check, code, dialogue, ended, hello, keys, paired},
+        },
+        *,
+    };
+    use serde_json::json;
+    use std::collections::VecDeque;
 
-    const BUILD: &str = "0123456789abcdef";
-    const HERE: &str = "http://localhost:7280";
-
-    fn dialogue() -> Dialogue {
-        Dialogue::at(HERE.to_owned(), BUILD)
+    /// A place that gives the inputs it was made with, then the web monitor
+    /// lost, and keeps what was done at it.
+    #[derive(Default)]
+    struct Fake {
+        inputs: VecDeque<Input>,
+        /// What was said, sent and drawn, and each time the dialog was closed
+        /// while it was open.
+        done: Vec<String>,
+        open: bool,
+        /// Whether the terminal fails from now on.
+        broken: bool,
     }
 
-    fn hello(build: &str) -> Input {
-        Input::Told(json!({ "type": "hello", "build": build, "version": "0.1.0" }))
-    }
-
-    fn code() -> Input {
-        Input::Told(json!({
-            "type": "code", "code": "7KQ2M4XP", "expires_ms": 120_000, "link": null,
-        }))
-    }
-
-    fn check(name: &str) -> Input {
-        Input::Told(json!({
-            "type": "check",
-            "check_number": "041977",
-            "suggested_name": name,
-            "address": HERE,
-        }))
-    }
-
-    fn ended(result: &str) -> Input {
-        Input::Told(json!({ "type": "ended", "result": result }))
-    }
-
-    fn paired() -> Input {
-        Input::Told(json!({ "type": "ended", "result": "paired", "browser": "9ce2277e" }))
-    }
-
-    fn typed(line: &str) -> Input {
-        Input::Typed(line.to_owned())
-    }
-
-    fn say(text: &str) -> Step {
-        Step::Say(text.to_owned())
-    }
-
-    /// The steps that end the command as failed for `reason`.
-    fn failed(reason: &str) -> Vec<Step> {
-        vec![say("\n"), Step::End(Err(reason.to_owned()))]
-    }
-
-    /// A dialogue that took `inputs`.
-    fn after(inputs: impl IntoIterator<Item = Input>) -> Dialogue {
-        let mut dialogue = dialogue();
-        for input in inputs {
-            dialogue.take(input);
-        }
-        dialogue
-    }
-
-    /// WCMD-03: the whole dialogue. The code is shown in two groups with
-    /// the address to open; the check number in two groups with the
-    /// address the browser used; the name is asked for, then the
-    /// approval; and only `yes` approves, under the name the user chose.
-    #[test]
-    fn the_dialogue_shows_the_code_and_the_check_number_and_asks_before_it_approves() {
-        let mut dialogue = dialogue();
-        assert_eq!(
-            dialogue.open(),
-            Step::Send(json!({ "type": "hello", "build": BUILD }))
-        );
-        assert_eq!(
-            dialogue.take(hello(BUILD)),
-            [Step::Send(json!({ "type": "pair", "address": HERE }))]
-        );
-        assert_eq!(
-            dialogue.take(code()),
-            [say("Pairing code: 7KQ2 M4XP\n\n\
-                 Open http://localhost:7280 in the browser to pair, and enter the code there.\n\
-                 The code is good for 2 minutes and for one browser. Ctrl+C cancels.\n\
-                 Waiting for the browser...\n")]
-        );
-        assert_eq!(
-            dialogue.take(check("Safari, iPhone")),
-            [say(
-                "\nA browser entered the code.\n  Address it used: \"http://localhost:7280\"\n  \
-                 Check number:    041 977\n\n\
-                 Approve only if that browser shows the same check number.\n\
-                 Name for this browser, or Enter for \"Safari, iPhone\": "
-            )]
-        );
-        assert_eq!(
-            dialogue.take(typed("  My phone ")),
-            [say(
-                "Approve \"My phone\" with check number 041 977? Type yes to approve; \
-                 anything else cancels: "
-            )]
-        );
-        assert_eq!(
-            dialogue.take(typed("yes")),
-            [Step::Send(json!({ "type": "approve", "name": "My phone" }))]
-        );
-        assert_eq!(
-            dialogue.take(paired()),
-            [
-                say("Paired \"My phone\" (browser ID 9ce2277e).\n"),
-                Step::End(Ok(()))
-            ]
-        );
-    }
-
-    /// Enter alone keeps the name the browser suggested, and a name of
-    /// nothing but spaces does too.
-    #[test]
-    fn enter_keeps_the_suggested_name() {
-        for line in ["", "   ", "\u{1b}"] {
-            let mut dialogue = after([hello(BUILD), code(), check("Safari"), typed(line)]);
-            assert_eq!(
-                dialogue.take(typed("y")),
-                [Step::Send(json!({ "type": "approve", "name": "Safari" }))],
-                "{line:?}"
-            );
-        }
-    }
-
-    /// Only `yes` or `y`, in either case and with spaces around, approves:
-    /// anything else cancels, and so does input that ends at either
-    /// question.
-    #[test]
-    fn only_yes_approves() {
-        let asked = || after([hello(BUILD), code(), check("Safari"), typed("")]);
-        for yes in ["yes", "y", "YES", "Y", " Yes "] {
-            let sent = asked().take(typed(yes));
-            assert_eq!(
-                sent,
-                [Step::Send(json!({ "type": "approve", "name": "Safari" }))]
-            );
-        }
-        let cancel = [Step::Send(json!({ "type": "cancel" }))];
-        for no in [
-            "",
-            "n",
-            "no",
-            "yess",
-            "ye",
-            "yes please",
-            "approve",
-            "Safari",
-        ] {
-            assert_eq!(asked().take(typed(no)), cancel, "{no:?}");
-        }
-        assert_eq!(asked().take(Input::Left), cancel);
-        let naming = after([hello(BUILD), code(), check("Safari")]).take(Input::Left);
-        assert_eq!(naming, cancel);
-    }
-
-    /// What is typed before a question is asked, or after the last one is
-    /// answered, is not an answer: it is dropped, and approves nothing.
-    #[test]
-    fn what_is_typed_before_a_question_is_asked_is_dropped() {
-        let stages = [
-            vec![],
-            vec![hello(BUILD)],
-            vec![hello(BUILD), code()],
-            vec![
-                hello(BUILD),
-                code(),
-                check("Safari"),
-                typed(""),
-                typed("no"),
-            ],
-        ];
-        for taken in stages {
-            let mut dialogue = after(taken);
-            let before = dialogue.stage.clone();
-            for input in [typed("yes"), typed(""), Input::Left] {
-                assert_eq!(dialogue.take(input), [], "{before:?}");
-            }
-            assert_eq!(dialogue.stage, before);
-        }
-        // Typed ahead of the check number, `yes` names nothing and
-        // approves nothing: the questions are still asked.
-        let mut dialogue = after([hello(BUILD), code(), typed("yes"), typed("yes")]);
-        let asked = dialogue.take(check("Safari"));
-        assert!(matches!(&asked[..], [Step::Say(_)]), "{asked:?}");
-        assert!(matches!(dialogue.stage, Stage::Naming(..)));
-    }
-
-    /// A web monitor of another build is asked for nothing: the command
-    /// ends naming the version that runs, cleaned.
-    #[test]
-    fn a_web_monitor_of_another_build_is_asked_for_nothing() {
-        let other = json!({
-            "type": "hello", "build": "fedcba9876543210", "version": "0.2.0\u{1b}[2J",
-        });
-        let reason = format!(
-            "the web monitor that is running is climon2 \"0.2.0[2J\", another version than \
-             this command's ({}); stop it and start c2 web again to pair a browser",
-            env!("CARGO_PKG_VERSION")
-        );
-        assert_eq!(dialogue().take(Input::Told(other)), failed(&reason));
-    }
-
-    /// Each ending that pairs nobody ends the command with its reason,
-    /// whenever it comes once the opening is done.
-    #[test]
-    fn each_ending_that_pairs_nobody_has_its_reason() {
-        for (result, reason) in [
-            ("expired", "the pairing code expired; no browser was paired"),
-            (
-                "cancelled",
-                "the pairing was cancelled; no browser was paired",
-            ),
-            (
-                "replaced",
-                "a newer pairing took this one's place; no browser was paired",
-            ),
-            (
-                "wrong_codes",
-                "five wrong codes were entered, so the pairing was cancelled; no browser was \
-                 paired",
-            ),
-            (
-                "failed",
-                "the browser could not be saved, so it was not paired; the web monitor's log \
-                 says why",
-            ),
-            ("full", "the pairing ended; no browser was paired"),
-        ] {
-            let stages = [
-                vec![hello(BUILD)],
-                vec![hello(BUILD), code()],
-                vec![hello(BUILD), code(), check("Safari")],
-                vec![hello(BUILD), code(), check("Safari"), typed("")],
-                vec![hello(BUILD), code(), check("Safari"), typed(""), typed("y")],
-            ];
-            for taken in stages {
-                assert_eq!(after(taken).take(ended(result)), failed(reason), "{result}");
+    impl Fake {
+        fn with(inputs: Vec<Input>) -> Self {
+            Self {
+                inputs: inputs.into(),
+                ..Self::default()
             }
         }
-    }
 
-    /// A message that is out of order, or not shaped as this command
-    /// expects, ends the command: it pairs nobody and says so. The
-    /// browser is reported as paired only after an approval was sent.
-    #[test]
-    fn a_message_that_is_not_understood_ends_the_command() {
-        let told = |message: Value| Input::Told(message);
-        let approved = || vec![hello(BUILD), code(), check("Safari"), typed(""), typed("y")];
-        let cases = [
-            (vec![], code()),
-            (vec![], ended("expired")),
-            (vec![], told(json!({ "build": BUILD, "version": "1" }))),
-            (vec![], told(json!({ "type": "hello", "build": BUILD }))),
-            (vec![], told(json!({ "type": "hello", "version": "1" }))),
-            (
-                vec![],
-                told(json!({ "type": "hello", "build": 7, "version": "1" })),
-            ),
-            (vec![], told(json!("hello"))),
-            (vec![hello(BUILD)], hello(BUILD)),
-            (vec![hello(BUILD)], check("Safari")),
-            (
-                vec![hello(BUILD)],
-                told(json!({ "type": "code", "expires_ms": 1 })),
-            ),
-            (
-                vec![hello(BUILD)],
-                told(json!({ "type": "code", "code": "7KQ2M4XP" })),
-            ),
-            (
-                vec![hello(BUILD)],
-                told(json!({ "type": "code", "code": "7KQ2M4XP", "expires_ms": "1" })),
-            ),
-            (
-                vec![hello(BUILD)],
-                told(json!({ "type": "code", "code": "7KQ2M4X", "expires_ms": 1 })),
-            ),
-            (
-                vec![hello(BUILD)],
-                told(json!({ "type": "code", "code": "7KQ2M4XPQ", "expires_ms": 1 })),
-            ),
-            (
-                vec![hello(BUILD)],
-                told(json!({ "type": "code", "code": "7KQ2\u{1b}4XP", "expires_ms": 1 })),
-            ),
-            (
-                vec![hello(BUILD)],
-                told(json!({ "type": "code", "code": "7KQ2M4Xé", "expires_ms": 1 })),
-            ),
-            (vec![hello(BUILD), code()], code()),
-            (vec![hello(BUILD), code()], paired()),
-            (
-                vec![hello(BUILD), code()],
-                told(
-                    json!({ "type": "check", "check_number": "04197", "suggested_name": "S", "address": HERE }),
-                ),
-            ),
-            (
-                vec![hello(BUILD), code()],
-                told(
-                    json!({ "type": "check", "check_number": "0419777", "suggested_name": "S", "address": HERE }),
-                ),
-            ),
-            (
-                vec![hello(BUILD), code()],
-                told(
-                    json!({ "type": "check", "check_number": "04197a", "suggested_name": "S", "address": HERE }),
-                ),
-            ),
-            (
-                vec![hello(BUILD), code()],
-                told(
-                    json!({ "type": "check", "check_number": 41977, "suggested_name": "S", "address": HERE }),
-                ),
-            ),
-            (
-                vec![hello(BUILD), code()],
-                told(
-                    json!({ "type": "check", "check_number": "041977", "suggested_name": "", "address": HERE }),
-                ),
-            ),
-            (
-                vec![hello(BUILD), code()],
-                told(json!({ "type": "check", "check_number": "041977", "address": HERE })),
-            ),
-            (
-                vec![hello(BUILD), code()],
-                told(json!({ "type": "check", "check_number": "041977", "suggested_name": "S" })),
-            ),
-            (vec![hello(BUILD), code(), check("Safari")], check("Safari")),
-            (vec![hello(BUILD), code(), check("Safari")], paired()),
-            (
-                vec![hello(BUILD), code(), check("Safari"), typed("")],
-                paired(),
-            ),
-            (approved(), told(json!({ "type": "ended" }))),
-            (
-                approved(),
-                told(json!({ "type": "ended", "result": "paired" })),
-            ),
-            (
-                approved(),
-                told(json!({ "type": "ended", "result": "paired", "browser": "9ce2277" })),
-            ),
-            (
-                approved(),
-                told(json!({ "type": "ended", "result": "paired", "browser": "9ce2277e0" })),
-            ),
-            (
-                approved(),
-                told(json!({ "type": "ended", "result": "paired", "browser": "9ce2277g" })),
-            ),
-            (approved(), told(json!({ "type": "unpaired" }))),
-            (approved(), told(json!(null))),
-        ];
-        for (taken, input) in cases {
-            let shown = format!("{input:?}");
-            assert_eq!(after(taken).take(input), failed(NOT_UNDERSTOOD), "{shown}");
+        fn did(&mut self, what: String) -> io::Result<()> {
+            if self.broken {
+                return Err(io::Error::other("the terminal is gone"));
+            }
+            self.done.push(what);
+            Ok(())
         }
-        assert_eq!(after(approved()).take(Input::Lost), failed(WENT_AWAY));
     }
 
-    /// Text that came from a browser is cleaned before it is shown, and
-    /// shown in quotes.
-    #[test]
-    fn text_from_a_browser_is_cleaned_before_it_is_shown() {
-        let mut dialogue = after([hello(BUILD), code()]);
-        let hostile = json!({
-            "type": "check",
-            "check_number": "041977",
-            "suggested_name": "\u{1b}[2JEvil\"\r\nApprove",
-            "address": "http://localhost:7280\r\n\u{1b}[1A",
-        });
-        let [Step::Say(asked)] = &dialogue.take(Input::Told(hostile))[..] else {
-            panic!("it asks for a name");
-        };
-        assert!(
-            asked.contains("Address it used: \"http://localhost:7280[1A\"\n"),
-            "{asked}"
-        );
-        assert!(
-            asked.ends_with("Enter for \"[2JEvil\\\"Approve\": "),
-            "{asked}"
-        );
-        assert!(!asked.contains(['\u{1b}', '\r']), "{asked}");
-    }
-
-    /// Groups of half the length each, and nothing for text of another
-    /// length or with a character that is not allowed.
-    #[test]
-    fn a_code_is_grouped_only_when_it_is_whole() {
-        let digit: fn(&char) -> bool = char::is_ascii_digit;
-        assert_eq!(grouped("041977", 6, digit).as_deref(), Some("041 977"));
-        assert_eq!(grouped("12345678", 8, digit).as_deref(), Some("1234 5678"));
-        for other in [
-            "",
-            "04197",
-            "0419777",
-            "04197x",
-            "０４１９７７",
-            "é4197",
-            "0é197",
-        ] {
-            assert_eq!(grouped(other, 6, digit), None, "{other}");
+    impl Place for Fake {
+        fn size(&self) -> Size {
+            WIDE
         }
+
+        fn next(&mut self) -> io::Result<Input> {
+            Ok(self.inputs.pop_front().unwrap_or(Input::Lost))
+        }
+
+        fn say(&mut self, text: &str) -> io::Result<()> {
+            assert!(!self.open, "said over the dialog: {text:?}");
+            self.did(format!("say {text}"))
+        }
+
+        fn send(&mut self, message: &Value) -> io::Result<()> {
+            self.did(format!("send {message}"))
+        }
+
+        fn draw(&mut self, frame: &Frame) -> io::Result<()> {
+            self.open = true;
+            self.did(format!("draw {}", shown(frame)[10]))
+        }
+
+        fn close(&mut self) -> io::Result<()> {
+            if !self.open {
+                return Ok(());
+            }
+            self.open = false;
+            self.done.push("close".to_owned());
+            Ok(())
+        }
+    }
+
+    /// What carrying the dialogue through `inputs` came to, and what was
+    /// done at its place.
+    fn run(inputs: Vec<Input>) -> (Result<u32, (u32, String)>, Vec<String>) {
+        let mut place = Fake::with(inputs);
+        let ended = converse(dialogue(), &mut place);
+        assert!(!place.open, "the dialog is closed when the command ends");
+        (
+            ended.map_err(|error| (error.code, error.to_string())),
+            place.done,
+        )
     }
 
     /// What the dialogue says goes to the terminal and what it sends to
-    /// the web monitor, a line each, until it ends: with status 0 when a
-    /// browser is paired, and else with the climon2 error code and the
-    /// reason. Inputs that end first are the web monitor gone.
+    /// the web monitor, until it ends: with status 0 when a browser is
+    /// paired, with 128 more than a signal that stopped it, and else with
+    /// the climon2 error code and the reason. The dialog is closed before
+    /// anything is said after it and before the command ends.
     #[test]
     fn the_dialogue_is_carried_until_it_ends() {
-        let run = |inputs: Vec<Input>| {
-            let (mut terminal, mut web) = (Vec::new(), Vec::new());
-            let ended = converse(dialogue(), inputs, &mut terminal, &mut web);
-            let ended = ended.map_err(|error| (error.code, error.to_string()));
-            let text = |bytes: Vec<u8>| String::from_utf8(bytes).unwrap();
-            (ended, text(terminal), text(web))
-        };
         let inputs = vec![
             hello(BUILD),
             code(),
             check("Safari"),
-            typed(""),
-            typed("yes"),
+            keys(b"\t"),
+            keys(b"\r"),
             paired(),
-            typed("ignored"),
+            keys(b"ignored"),
         ];
-        let (status, terminal, web) = run(inputs);
+        let (status, done) = run(inputs);
         assert_eq!(status, Ok(0));
         assert!(
-            terminal.starts_with("Pairing code: 7KQ2 M4XP\n"),
-            "{terminal}"
+            done[2].starts_with("say Pairing code: 7KQ2 M4XP\n"),
+            "{done:?}"
         );
-        assert!(terminal.ends_with("Paired \"Safari\" (browser ID 9ce2277e).\n"));
         assert_eq!(
-            web,
-            "{\"build\":\"0123456789abcdef\",\"type\":\"hello\"}\n\
-             {\"address\":\"http://localhost:7280\",\"type\":\"pair\"}\n\
-             {\"name\":\"Safari\",\"type\":\"approve\"}\n"
-        );
-
-        let (status, terminal, web) = run(vec![hello(BUILD), code(), ended("expired")]);
-        let reason = "the pairing code expired; no browser was paired".to_owned();
-        assert_eq!(status, Err((125, reason)));
-        assert!(
-            terminal.ends_with("Waiting for the browser...\n\n"),
-            "{terminal}"
-        );
-        assert_eq!(web.lines().count(), 2);
-
-        let (status, _, web) = run(vec![hello(BUILD)]);
-        assert_eq!(status, Err((125, WENT_AWAY.to_owned())));
-        assert_eq!(web.lines().count(), 2);
-        let (status, terminal, web) = run(vec![]);
-        assert_eq!(status, Err((125, WENT_AWAY.to_owned())));
-        assert_eq!((terminal.as_str(), web.lines().count()), ("\n", 1));
-    }
-
-    fn inputs(read: impl FnOnce(&Sender<Input>)) -> Vec<Input> {
-        let (sender, inputs) = mpsc::channel();
-        read(&sender);
-        drop(sender);
-        inputs.into_iter().collect()
-    }
-
-    /// Each line of the web monitor is a message; the end of its
-    /// connection, a line that is no JSON, one that has no end and one
-    /// over 65,536 bytes each end the reading as lost.
-    #[test]
-    fn the_web_monitors_lines_are_messages_until_one_is_not() {
-        let told = |text: String| inputs(|sender| told(Cursor::new(text), sender));
-        let hello = Input::Told(json!({ "type": "hello" }));
-        assert_eq!(
-            told("{\"type\":\"hello\"}\n[1]\n".to_owned()),
-            [hello, Input::Told(json!([1])), Input::Lost]
-        );
-        assert_eq!(told(String::new()), [Input::Lost]);
-        assert_eq!(told("not json\n{}\n".to_owned()), [Input::Lost]);
-        assert_eq!(told("{}".to_owned()), [Input::Lost]);
-        let padded = |bytes: usize| format!("{{}}{}\n{{}}\n", " ".repeat(bytes - 3));
-        let most = usize::try_from(LINE_MOST).unwrap();
-        assert_eq!(told(padded(most)).len(), 3);
-        assert_eq!(told(padded(most + 1)), [Input::Lost]);
-        // Nobody listens any more: the reading ends.
-        let (sender, receiver) = mpsc::channel();
-        drop(receiver);
-        super::told(Cursor::new("{}\n{}\n"), &sender);
-    }
-
-    /// Each line typed is an input, without its line end, and the end of
-    /// the terminal's input is one too.
-    #[test]
-    fn typed_lines_are_inputs_until_the_input_ends() {
-        let lines = inputs(|sender| super::typed(Cursor::new("yes\r\n\n My phone \nlast"), sender));
-        assert_eq!(
-            lines,
+            [&done[..2], &done[3..]].concat(),
             [
-                typed("yes"),
-                typed(""),
-                typed(" My phone "),
-                typed("last"),
-                Input::Left
+                "send {\"build\":\"0123456789abcdef\",\"type\":\"hello\"}",
+                "send {\"address\":\"http://localhost:7280\",\"type\":\"pair\"}",
+                "draw   [  Approve  ]   [> Cancel <]",
+                "draw   [> Approve <]   [  Cancel  ]",
+                "close",
+                "send {\"name\":\"Safari\",\"type\":\"approve\"}",
+                "say Paired \"Safari\" (browser ID 9ce2277e).\n",
             ]
         );
-        let (sender, receiver) = mpsc::channel();
-        drop(receiver);
-        super::typed(Cursor::new("a\nb\n"), &sender);
+
+        let (status, done) = run(vec![hello(BUILD), code(), ended("expired")]);
+        let reason = "the pairing code expired; no browser was paired".to_owned();
+        assert_eq!(status, Err((125, reason)));
+        assert_eq!(done.len(), 4);
+        assert_eq!(done[3], "say \n");
+
+        // The time to approve ran out while the dialog was open.
+        let (status, done) = run(vec![
+            hello(BUILD),
+            code(),
+            check("Safari"),
+            ended("unanswered"),
+        ]);
+        assert_eq!(status.unwrap_err().0, 125);
+        assert_eq!(done[4..], ["close", "say \n"]);
+
+        let (status, done) = run(vec![hello(BUILD), code(), check("Safari"), keys(b"\x03")]);
+        assert_eq!(status, Ok(130));
+        assert_eq!(done[4..], ["close", "say \n"]);
+        let (status, _) = run(vec![hello(BUILD), Input::Stopped(15)]);
+        assert_eq!(status, Ok(143));
+
+        let (status, done) = run(vec![hello(BUILD)]);
+        assert_eq!(status, Err((125, WENT_AWAY.to_owned())));
+        assert_eq!(done.len(), 3);
+        let (status, done) = run(vec![]);
+        assert_eq!(status, Err((125, WENT_AWAY.to_owned())));
+        assert_eq!(done.len(), 2);
+    }
+
+    /// A terminal that fails ends the command with that failure, and the
+    /// dialog is still closed.
+    #[test]
+    fn a_failing_terminal_ends_the_command_with_the_dialog_closed() {
+        let mut place = Fake::with(vec![hello(BUILD), code(), check("Safari")]);
+        let mut dialogue = dialogue();
+        let mut steps = vec![dialogue.open()];
+        for _ in 0..3 {
+            for step in steps {
+                assert_eq!(taken(step, &mut place).unwrap(), None);
+            }
+            steps = dialogue.take(place.next().unwrap(), WIDE);
+        }
+        for step in steps {
+            taken(step, &mut place).unwrap();
+        }
+        assert!(place.open);
+        place.broken = true;
+        place.inputs.push_back(keys(b"\t"));
+        let failed = converse(dialogue, &mut place).unwrap_err();
+        assert_eq!(failed.to_string(), "the terminal is gone");
+        assert!(!place.open);
+    }
+
+    /// Each line of the web monitor is a message, however its bytes come.
+    /// A line that is no JSON and one over 65,536 bytes are the connection
+    /// lost, and nothing after that is read.
+    #[test]
+    fn the_web_monitors_lines_are_messages_until_one_is_not() {
+        let hello = || Input::Told(json!({ "type": "hello" }));
+        let mut lines = Lines::default();
+        assert_eq!(
+            lines.take(b"{\"type\":\"hello\"}\n[1]\n{\"ty"),
+            [hello(), Input::Told(json!([1]))]
+        );
+        assert_eq!(lines.take(b"pe\":\"hel"), []);
+        assert_eq!(lines.take(b"lo\"}\n"), [hello()]);
+        assert_eq!(lines.take(b""), []);
+        assert_eq!(
+            Lines::default().take(b"{}\nnot json\n{}\n"),
+            [Input::Told(json!({})), Input::Lost]
+        );
+        let padded = |bytes: usize| format!("{{}}{}\n{{}}\n", " ".repeat(bytes - 3));
+        assert_eq!(Lines::default().take(padded(LINE_MOST).as_bytes()).len(), 2);
+        assert_eq!(
+            Lines::default().take(padded(LINE_MOST + 1).as_bytes()),
+            [Input::Lost]
+        );
+        // A line that has not ended is lost once it cannot end in time.
+        let mut lines = Lines::default();
+        assert_eq!(lines.take(&vec![b' '; LINE_MOST - 1]), []);
+        assert_eq!(lines.take(b" "), [Input::Lost]);
     }
 
     /// WCMD-03: with no web monitor running the command says so with the

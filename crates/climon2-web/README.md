@@ -85,13 +85,15 @@ say. The parts:
 
 | File | What it holds |
 |---|---|
-| `src/pairing.rs` | The pairing itself, as a state machine with no I/O: one outstanding code, its two minutes, the five wrong codes, the browser that waits, and who may approve. |
+| `src/pairing.rs` | The pairing itself, as a state machine with no I/O: one outstanding code, its two minutes, the five wrong codes, the browser that waits and its five minutes, and who may approve. |
 | `src/code.rs` | A pairing code: drawn from the operating system's randomness with every character equally likely, and compared in constant time. |
 | `src/key.rs` | A browser's public key, accepted only as a point on the curve in the one encoding, and the check number and browser ID worked out from it. |
 | `src/browsers.rs` | `web/browsers.json`, the owner-only file of paired browsers: the name, the public key, the address and the time of each. |
 | `src/site.rs` | What joins them: the answers to `POST /pair` and `POST /pair/status`, and the start, approval and cancellation that the command socket asks for. |
 | `src/control.rs` | The command socket: the peer check, the opening, and `pair`, `approve` and `cancel`. |
 | `src/pair.rs` | The command: what it shows, what it asks, and what it sends. Its dialogue is a pure function of what it is told and what is typed. |
+| `src/pair/approval.rs` | The approval dialog, with no I/O: its text, where its buttons are, which keys and clicks press them, and the name as it is edited. |
+| `src/pair/console.rs` | The terminal the dialog is drawn on: the other screen, raw input and click reports while the dialog is open, and their restoration. |
 
 The order of events for one browser:
 
@@ -104,8 +106,13 @@ The order of events for one browser:
 3. A browser's `POST /pair` with that code makes it the browser that waits.
    The command shows the check number and the address the browser used, both
    in quotes where they came from the browser.
-4. The user names the browser and types `yes`. `approve` saves the browser to
-   the file, and only a saved browser is told `paired`.
+4. The command draws its approval dialog on the terminal's other screen:
+   the address, the check number, the name and two buttons. `approve` is
+   sent only when the user presses Approve, by a click or by choosing it
+   and pressing Enter; Cancel is the one chosen at the start. `approve`
+   saves the browser to the file, and only a saved browser is told
+   `paired`. Five minutes after the browser entered the code, an
+   unanswered pairing ends by itself with `unanswered`.
 5. A command that ends, for any reason, closes its connection, and that
    cancels its pairing.
 
@@ -125,12 +132,12 @@ times of every climon2 log. So far it holds, at the normal level:
 
 | Record | Fields |
 |---|---|
-| `web monitor started` | `version`; `listen`, the addresses; `settings`; and the release's own limits: `visitors_most`, `request_head_bytes_most`, `request_headers_most`, `request_body_bytes_most`, `pairing_code_ms_most`, `pairing_wrong_codes_most`, `commands_most` and `command_message_bytes_most` |
+| `web monitor started` | `version`; `listen`, the addresses; `settings`; and the release's own limits: `visitors_most`, `request_head_bytes_most`, `request_headers_most`, `request_body_bytes_most`, `pairing_code_ms_most`, `pairing_wrong_codes_most`, `pairing_approval_ms_most`, `commands_most` and `command_message_bytes_most` |
 | `web monitor still running` | `hours` |
 | `pairing started` | `address`, and `by`: `this machine` |
 | `wrong pairing code` | `address`, the one the request came to |
 | `browser paired` | `browser`, its name; `id`, its browser ID; `address`; and `method`: `a pairing code` |
-| `pairing ended` | `result`: `expired`, `cancelled`, `replaced` or `wrong_codes` |
+| `pairing ended` | `result`: `expired`, `cancelled`, `replaced`, `wrong_codes` or `unanswered` |
 | `pairing failed: the browser could not be saved` | `error`. This one is at the error level. |
 | `web monitor stopped` | `status`, and `cause`: `Ctrl+C`, `a termination signal` or `its terminal closed` |
 
@@ -312,9 +319,18 @@ Two builds of the same sources give the same files, byte for byte.
 - A pairing code works once, for one key, for two minutes, and the fifth
   wrong code cancels it. One is outstanding at a time. It is shown on the
   terminal of the command that asked and written nowhere.
-- A code that a browser entered waits for the user's answer without a time
-  limit. It ends when the user answers, the command ends or a newer pairing
-  starts.
+- A code that a browser entered waits five minutes for the user's answer.
+  It ends when the user answers, the command ends, a newer pairing starts
+  or the five minutes are up, and in the last case nobody is paired. The
+  browser that waited is told that its time ran out; no other browser is.
+- `c2 web pair` sends an approval only for a press of its Approve button:
+  a click that goes down and comes up on the button, or Enter with the
+  button chosen. Cancel is chosen at the start. What was typed or clicked
+  before the buttons were drawn is dropped. The buttons stay where they
+  are whatever the browser called itself, and the terminal reports clicks
+  only while they are on screen.
+- The command gives the terminal back as it was when it ends, a signal and
+  a panic included. A process that is killed outright cannot.
 - `browsers.json` holds public keys only. A file that cannot be read as the
   list is a failure, never an empty list: nothing is paired and nothing in
   it is changed.
@@ -471,5 +487,6 @@ scenario say `supplement` there instead of a layer.
 | WREQ-09 Web, except the notification worker's answer, which does not exist yet: every answer of WREQ-02, 03 and 08, errors and redirects included, carries the exact policy and every fixed header with an exact content type, and none that must never be sent | `wreq_09_every_answer_carries_the_fixed_headers_and_none_that_must_never_be_sent` (`climon2-e2e/tests/web_requests.rs`) |
 | WLIM-05 Web: request headers of exactly 32 KiB are accepted and one byte over is refused; a pairing body of 16 KiB is read whole and one byte over is refused for its size; a body where none is allowed is refused; thousands of page loads in a row are each answered | `wlim_05_exactly_the_cap_is_accepted_one_over_is_refused_and_none_for_arriving_too_often` (`climon2-e2e/tests/web_requests.rs`) |
 | WSIGN-04 Web, for a pairing that `c2 web pair` starts: the code is 8 characters of the alphabet and is accepted with a space, with a hyphen, in lower case and pasted; both sides show the same six-digit check number, each by its own reckoning, and the command shows the address the new browser used; only the approval admits, under the name the user chose; the pairing is in an owner-only file that holds the public key only; the browser ID is the one the stand-in works out from its key | `wsign_04_a_browser_is_paired_once_the_command_approves_it` (`climon2-e2e/tests/web_pairing.rs`) |
-| WSIGN-04 Web, what admits nobody: another code, an answer that is not yes, and a command that ended | `wsign_04_a_browser_that_is_not_approved_is_not_paired` (`climon2-e2e/tests/web_pairing.rs`) |
+| WSIGN-04 Web, what admits nobody: another code, Enter with Cancel chosen as it is at the start, keys typed before the buttons were drawn, and a command that ended | `wsign_04_a_browser_that_is_not_approved_is_not_paired` (`climon2-e2e/tests/web_pairing.rs`) |
+| WSIGN-04 Web, the time limit: on the test's clock a browser still waits 299,999 ms after it entered the code, and at 300,000 ms the pairing has ended with nobody paired, the code refused, and the command and the browser each saying that the time ran out | `wsign_04_an_unanswered_pairing_ends_at_five_minutes` (`climon2-e2e/tests/web_pairing.rs`) |
 | WCMD-03 Web, the parts at `localhost`: the code in two groups, the address to open and no QR code; with no web monitor, and with no terminal, it exits 125 with its reason and starts nothing | `wcmd_03_pair_needs_a_running_web_monitor_and_a_terminal` (`climon2-e2e/tests/web_pairing.rs`) |

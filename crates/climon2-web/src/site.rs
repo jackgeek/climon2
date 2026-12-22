@@ -34,6 +34,8 @@ const REFUSED: &str = "{\"result\":\"refused\"}";
 const WAITING: &str = "{\"result\":\"waiting\"}";
 const PAIRED: &str = "{\"result\":\"paired\"}";
 const ENDED: &str = "{\"result\":\"ended\"}";
+/// The answer to the browser whose time to be approved ran out.
+const UNANSWERED: &str = "{\"result\":\"unanswered\"}";
 
 /// What a browser that gives itself no name is called until the user
 /// names it.
@@ -66,6 +68,7 @@ fn said(status: Status) -> &'static str {
     match status {
         Status::Waiting => WAITING,
         Status::Paired => PAIRED,
+        Status::Unanswered => UNANSWERED,
         Status::Ended => ENDED,
     }
 }
@@ -230,6 +233,35 @@ pub(crate) mod tests {
             "HTTP/1.1 400 Bad Request".to_owned(),
             "Bad request\n".to_owned(),
         )
+    }
+
+    /// A browser that entered the code is told that it waits until five
+    /// minutes have passed, and then that its time ran out. Nobody is
+    /// paired, nothing is left to approve, and the place that started the
+    /// pairing is told why it ended.
+    #[test]
+    fn an_unanswered_pairing_ends_at_five_minutes_with_nobody_paired() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut site = site(&folder);
+        site.start(COMMAND, HERE, AT).unwrap().unwrap();
+        pair(&mut site, "22222222", BASE_POINT, "Phone");
+        site.events();
+        let at = |monotonic: Duration| Now { monotonic, ..AT };
+        let end = AT.monotonic + Duration::from_secs(300);
+        site.turn(at(end - Duration::from_millis(1)));
+        assert_eq!(status(&mut site, BASE_POINT), "{\"result\":\"waiting\"}");
+        assert_eq!(site.events(), []);
+        site.turn(at(end));
+        assert_eq!(status(&mut site, BASE_POINT), "{\"result\":\"unanswered\"}");
+        assert_eq!(status(&mut site, DOUBLED), "{\"result\":\"ended\"}");
+        let ended = Happened::Ended(Ending::Unpaired(Why::Unanswered));
+        assert_eq!(site.events().pop().map(|event| event.happened), Some(ended));
+        assert!(!site.approve(COMMAND, "Phone", at(end)));
+        assert_eq!(browsers::read(folder.path()).unwrap(), []);
+        assert_eq!(
+            pair(&mut site, "22222222", BASE_POINT, "Phone"),
+            ok("{\"result\":\"refused\"}")
+        );
     }
 
     /// WSIGN-04, in the web monitor's own code: a pairing is started for

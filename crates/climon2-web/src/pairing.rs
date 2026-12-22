@@ -8,12 +8,16 @@
 //!   approval admits the browser: entering the code admits nobody.
 //! - One code is outstanding at a time. It is good for one browser, for
 //!   two minutes, and five wrong codes cancel it.
+//! - A browser that entered the code waits five minutes for its approval
+//!   at most. Then the pairing ends by itself, with nobody paired.
 //! - Every refusal of a code is the one same answer.
 use crate::{code::Code, key::PublicKey, supplied::Supplied};
 use std::time::Duration;
 
 /// How long a code is good for.
 pub(crate) const CODE_LASTS: Duration = Duration::from_secs(120);
+/// How long a browser that entered the code waits for its approval.
+pub(crate) const APPROVAL_WITHIN: Duration = Duration::from_secs(300);
 /// The wrong codes that cancel a pairing.
 pub(crate) const WRONG_MOST: u8 = 5;
 
@@ -45,12 +49,21 @@ pub(crate) enum Why {
     Replaced,
     /// Five wrong codes were entered.
     WrongCodes,
+    /// A browser entered the code, and nobody approved it or cancelled
+    /// within five minutes.
+    Unanswered,
 }
 
 impl Why {
     /// The word for it in an `ended` message and in a record.
     pub(crate) fn word(self) -> &'static str {
-        ["expired", "cancelled", "replaced", "wrong_codes"][self as usize]
+        [
+            "expired",
+            "cancelled",
+            "replaced",
+            "wrong_codes",
+            "unanswered",
+        ][self as usize]
     }
 
     /// What a terminal line says of it.
@@ -60,6 +73,7 @@ impl Why {
             "it was cancelled",
             "a newer pairing took its place",
             "five wrong codes were entered",
+            "nobody approved the browser within five minutes",
         ][self as usize]
     }
 }
@@ -108,6 +122,8 @@ pub(crate) enum Entry {
 pub(crate) enum Status {
     Waiting,
     Paired,
+    /// Its time to be approved ran out.
+    Unanswered,
     Ended,
 }
 
@@ -131,6 +147,8 @@ enum Stage {
         starter: Starter,
         code: Code,
         browser: Browser,
+        /// The monotonic reading at which it waits no longer.
+        expires: Duration,
     },
 }
 
@@ -142,6 +160,10 @@ pub(crate) struct Pairing {
     /// The key the latest completed pairing of this run admitted: the one
     /// browser that is told `paired` when it asks.
     admitted: Option<PublicKey>,
+    /// The key of the browser whose time to be approved ran out, until
+    /// another pairing starts: the one browser that is told so when it
+    /// asks.
+    unanswered: Option<PublicKey>,
     events: Vec<Event>,
 }
 
@@ -151,6 +173,7 @@ impl Pairing {
         Self {
             stage: Stage::Idle,
             admitted: None,
+            unanswered: None,
             events: Vec::new(),
         }
     }
@@ -186,6 +209,7 @@ impl Pairing {
         now: Duration,
     ) -> Duration {
         self.end(Ending::Unpaired(Why::Replaced));
+        self.unanswered = None;
         self.stage = Stage::Code {
             starter,
             code,
@@ -197,10 +221,20 @@ impl Pairing {
     }
 
     /// The monotonic reading is `now`: a code that has reached its two
-    /// minutes is no longer good.
+    /// minutes is no longer good, and a browser that has waited five
+    /// minutes for its approval waits no longer.
     pub(crate) fn turn(&mut self, now: Duration) {
-        if matches!(&self.stage, Stage::Code { expires, .. } if now >= *expires) {
-            self.end(Ending::Unpaired(Why::Expired));
+        match &self.stage {
+            Stage::Code { expires, .. } if now >= *expires => {
+                self.end(Ending::Unpaired(Why::Expired));
+            }
+            Stage::Check {
+                expires, browser, ..
+            } if now >= *expires => {
+                self.unanswered = Some(browser.key);
+                self.end(Ending::Unpaired(Why::Unanswered));
+            }
+            _ => {}
         }
     }
 
@@ -221,7 +255,7 @@ impl Pairing {
             return Entry::Refused;
         };
         if code.is(typed) {
-            self.entered(starter, code, browser)
+            self.entered(starter, code, browser, now)
         } else {
             self.wrong(starter, browser.address)
         }
@@ -242,13 +276,15 @@ impl Pairing {
         }
     }
 
-    /// `browser` entered the outstanding `code`: it waits for approval
-    /// from now on, and the code is spent.
-    fn entered(&mut self, starter: Starter, code: Code, browser: Browser) -> Entry {
+    /// `browser` entered the outstanding `code` at `now`: it waits for
+    /// approval from now on, for five minutes at most, and the code is
+    /// spent.
+    fn entered(&mut self, starter: Starter, code: Code, browser: Browser, now: Duration) -> Entry {
         self.stage = Stage::Check {
             starter,
             code,
             browser: browser.clone(),
+            expires: now.saturating_add(APPROVAL_WITHIN),
         };
         self.happened(starter, Happened::Entered(browser));
         Entry::Waiting
@@ -272,12 +308,14 @@ impl Pairing {
 
     /// What the browser with `key` is told of its pairing: that it waits
     /// while it is the one waiting for approval, that it is paired when
-    /// the latest approval admitted it, and otherwise only that the
-    /// pairing ended.
+    /// the latest approval admitted it, that its time ran out when it
+    /// waited five minutes unanswered and no pairing was started since,
+    /// and otherwise only that the pairing ended.
     pub(crate) fn status(&self, key: &PublicKey) -> Status {
         match &self.stage {
             Stage::Check { browser, .. } if browser.key == *key => Status::Waiting,
             _ if self.admitted.as_ref() == Some(key) => Status::Paired,
+            _ if self.unanswered.as_ref() == Some(key) => Status::Unanswered,
             _ => Status::Ended,
         }
     }
@@ -532,17 +570,59 @@ pub(crate) mod tests {
         assert_eq!(pairing.events(), [], "once");
     }
 
-    /// A browser that entered the code in time does not lose its place
-    /// when the code's two minutes pass: the code is spent, and the user
-    /// is comparing the check number.
+    /// The code's two minutes do not end a browser's wait: it waits five
+    /// minutes from the moment it entered the code, and not a millisecond
+    /// less. Sending its code again meanwhile gives it no more time.
     #[test]
-    fn a_browser_that_waits_for_approval_does_not_expire() {
-        let mut pairing = entered();
-        pairing.turn(START + 10 * CODE_LASTS);
+    fn a_browser_waits_five_minutes_for_approval_and_not_a_millisecond_less() {
+        let entered_at = START + CODE_LASTS - MILLI;
+        let last = entered_at + APPROVAL_WITHIN - MILLI;
+        let mut pairing = started();
+        assert_eq!(pairing.enter(CODE, phone(), entered_at), Entry::Waiting);
+        pairing.events();
+        pairing.turn(START + 2 * CODE_LASTS);
+        assert_eq!(pairing.enter(CODE, phone(), last), Entry::Waiting);
+        pairing.turn(last);
         assert_eq!(pairing.events(), []);
         assert_eq!(pairing.status(&phone().key), Status::Waiting);
-        let again = pairing.enter(CODE, phone(), START + 10 * CODE_LASTS);
-        assert_eq!(again, Entry::Waiting);
+        assert!(pairing.approve(COMMAND, None).is_some(), "still approvable");
+    }
+
+    /// At five minutes the pairing ends by itself: nobody is paired, the
+    /// place that started it is told why, the browser that waited is told
+    /// that its time ran out, and no other browser is. The code is worth
+    /// nothing, and nothing is left to approve.
+    #[test]
+    fn at_five_minutes_an_unanswered_pairing_ends_with_nobody_paired() {
+        let mut pairing = entered();
+        let end = START + APPROVAL_WITHIN;
+        pairing.turn(end);
+        assert_eq!(
+            pairing.events(),
+            [ended(COMMAND, Ending::Unpaired(Why::Unanswered))]
+        );
+        assert_eq!(pairing.status(&phone().key), Status::Unanswered);
+        assert_eq!(pairing.status(&stranger().key), Status::Ended);
+        assert_eq!(pairing.approve(COMMAND, None), None);
+        assert!(!pairing.cancel(COMMAND));
+        assert_eq!(pairing.enter(CODE, phone(), end), Entry::Refused);
+        assert_eq!(pairing.enter(CODE, stranger(), end), Entry::Refused);
+        pairing.turn(end + APPROVAL_WITHIN);
+        assert_eq!(pairing.events(), [], "it ended once");
+        // Entering the code is what ends the wait, too.
+        let mut late = entered();
+        assert_eq!(late.enter(CODE, phone(), end), Entry::Refused);
+        assert_eq!(late.status(&phone().key), Status::Unanswered);
+        // The next pairing leaves nothing of it.
+        pairing.start(COMMAND, code(CODE), HERE, end);
+        assert_eq!(pairing.status(&phone().key), Status::Ended);
+        // A browser that was approved in time is never told its time ran
+        // out.
+        let mut approved = entered();
+        let browser = approved.approve(COMMAND, None).unwrap();
+        approved.saved(browser, Ok(()));
+        approved.turn(end);
+        assert_eq!(approved.status(&phone().key), Status::Paired);
     }
 
     /// M15: a newer pairing replaces the one under way, at either stage,
@@ -572,10 +652,22 @@ pub(crate) mod tests {
     /// record, and its words for a line.
     #[test]
     fn each_ending_has_its_word() {
-        let endings = [Why::Expired, Why::Cancelled, Why::Replaced, Why::WrongCodes];
+        let endings = [
+            Why::Expired,
+            Why::Cancelled,
+            Why::Replaced,
+            Why::WrongCodes,
+            Why::Unanswered,
+        ];
         assert_eq!(
             endings.map(Why::word),
-            ["expired", "cancelled", "replaced", "wrong_codes"]
+            [
+                "expired",
+                "cancelled",
+                "replaced",
+                "wrong_codes",
+                "unanswered"
+            ]
         );
         assert_eq!(
             endings.map(Why::said),
@@ -584,6 +676,7 @@ pub(crate) mod tests {
                 "it was cancelled",
                 "a newer pairing took its place",
                 "five wrong codes were entered",
+                "nobody approved the browser within five minutes",
             ]
         );
     }

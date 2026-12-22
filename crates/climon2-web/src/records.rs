@@ -49,6 +49,7 @@ impl Records {
             request_body_bytes_most = request::BODY_MOST,
             pairing_code_ms_most = pairing::CODE_LASTS.as_millis(),
             pairing_wrong_codes_most = pairing::WRONG_MOST,
+            pairing_approval_ms_most = pairing::APPROVAL_WITHIN.as_millis(),
             commands_most = control::MOST,
             command_message_bytes_most = control::LINE_MOST,
             "web monitor started"
@@ -221,6 +222,7 @@ pub(crate) mod tests {
         assert_eq!(field(&log, "request_body_bytes_most"), "16384");
         assert_eq!(field(&log, "pairing_code_ms_most"), "120000");
         assert_eq!(field(&log, "pairing_wrong_codes_most"), "5");
+        assert_eq!(field(&log, "pairing_approval_ms_most"), "300000");
         assert_eq!(field(&log, "commands_most"), "16");
         assert_eq!(field(&log, "command_message_bytes_most").trim(), "65536");
         assert_eq!(
@@ -323,6 +325,11 @@ pub(crate) mod tests {
                 Why::WrongCodes,
                 "wrong_codes",
                 "five wrong codes were entered",
+            ),
+            (
+                Why::Unanswered,
+                "unanswered",
+                "nobody approved the browser within five minutes",
             ),
         ] {
             assert_eq!(

@@ -519,15 +519,32 @@ Pairing code: 7KQ2 MZ4T
 Open http://localhost:7280 in the browser to pair, and enter the code there.
 The code is good for 2 minutes and for one browser. Ctrl+C cancels.
 Waiting for the browser...
+```
 
-A browser entered the code.
+When a browser has entered the code, the command shows this in place of
+everything else on the terminal:
+
+```text
+A browser entered the pairing code.
+
   Address it used: "http://localhost:7280"
   Check number:    041 977
 
 Approve only if that browser shows the same check number.
-Name for this browser, or Enter for "Safari, iPhone": My phone
-Approve "My phone" with check number 041 977? Type yes to approve; anything else cancels: yes
-Paired "My phone" (browser ID 5f2c91ab).
+
+  Name: "Safari, iPhone"
+        Type to change the name.
+
+  [  Approve  ]   [> Cancel <]
+
+Tab or an arrow key chooses a button, and Enter presses it. A click presses one too.
+Escape or Ctrl+C cancels.
+```
+
+After Approve, the terminal shows what it showed before, and one more line:
+
+```text
+Paired "Safari, iPhone" (browser ID 5f2c91ab).
 ```
 
 1. **The code.** Enter the **pairing code** in the browser. Capitals, spaces
@@ -537,9 +554,24 @@ Paired "My phone" (browser ID 5f2c91ab).
    the **check number**, which each works out from the browser's key. Compare
    them. If they differ, or if you did not just enter the code yourself,
    another browser took the code: do not approve.
-3. **The approval.** Choose a name, then type `yes`. Only this pairs the
-   browser. Any other answer cancels, and so does Ctrl+C. Nothing you typed
-   before a question appeared counts as its answer.
+3. **The approval.** Press **Approve**: click it, or choose it with Tab or
+   an arrow key and press Enter. Only this pairs the browser. The marks
+   `>` and `<` show the chosen button, and at the start that is **Cancel**,
+   so Enter alone pairs nobody. Cancel, Escape and Ctrl+C all end the
+   pairing with nobody paired. Nothing you typed or clicked before the
+   buttons appeared counts.
+4. **The name.** The browser is paired under the name it gave itself,
+   unless you change it first: Backspace removes a character and typing
+   adds one. The name can be changed later.
+
+You have five minutes to answer from the moment the browser entered the
+code. After that the pairing ends by itself with nobody paired, and the
+command and the browser both say that the time ran out. Run `c2 web pair`
+again for a new code.
+
+A click works where the terminal reports clicks to programs, and only while
+the buttons are on screen: the keys always work. In a terminal too small to
+show both buttons whole, use the keys.
 
 The command ends with 0 once the browser is paired, and prints the
 **browser ID**: eight characters that tell this browser from the others in
