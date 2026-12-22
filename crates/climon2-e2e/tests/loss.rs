@@ -33,15 +33,16 @@ use support::{
     Package,
     library::archive,
     pair::{
-        RelayHome, host_name, hub_monitor, hub_monitor_in, hub_size, leave, links_file, lists,
-        pair, pair_piped, rename, says, strip,
+        RelayHome, disconnect, host_name, hub_monitor, hub_monitor_in, hub_size, leave, links_file,
+        lists, pair, pair_piped, rename, says, strip,
     },
     proxy::{Direction, Proxy},
     remote::*,
     stand_in::{Script, StandInRelay},
 };
 
-const RECONNECTING: &str = "Reconnecting...";
+/// The read-only history tab of a session whose relay is redialled.
+const RECONNECTING: &str = "Link lost · Reconnecting... · read-only history";
 
 /// The silence threshold of link revision 1.
 const SILENCE: u64 = 15_000;
@@ -389,7 +390,8 @@ fn redials(clock: Option<&StillClock>, hub: &Package, at: u64) -> u64 {
 /// LOSS-01 and LOSS-05 at the Pair and Fault layers, with LOSS-09's
 /// screen (K1-4, L8, U19-20): the proxy stops carrying the relay's bytes,
 /// and the hub monitor, hearing nothing, loses the link within 15 seconds;
-/// its session keeps its history read-only under `Reconnecting...`, and
+/// its session keeps its history read-only, the control slot saying so,
+/// under the tab `Link lost · Reconnecting... · read-only history`, and
 /// what is typed meanwhile never arrives. The relay learns of it as the
 /// connection closes, shows that it waits for the hub monitor, and takes
 /// the redial. Then the proxy stops carrying the hub monitor's bytes and
@@ -427,6 +429,7 @@ fn loss_01_a_link_silent_one_way_is_lost_within_15_seconds_by_either_end() {
     );
     release_timing::mark("loss-01 hub lost");
     assert!(monitor.screen().contains(&hub_size()), "history kept");
+    assert!(monitor.row(0).contains(" Read-only "), "{}", monitor.row(0));
     monitor.send("in the gap").unwrap();
     let lost = format!(" Link lost, waiting for {}", host_name());
     relay.wait_for(&lost);
@@ -458,6 +461,38 @@ fn loss_01_a_link_silent_one_way_is_lost_within_15_seconds_by_either_end() {
     leave(monitor);
     finish(&relay.package);
     drop(cutting);
+    relay.stop();
+    hub.assert_clean();
+}
+
+/// SEL-07 (Monitor), LOSS-05 and REC-02 (#1483): a session the hub monitor
+/// showed keeps its history read-only once its user disconnects its relay,
+/// under a tab that says it is not reconnecting and why, the control slot
+/// reading `Read-only` and the error slot naming the relay and the reason.
+#[test]
+fn sel_07_a_disconnected_relays_history_says_it_is_not_reconnecting() {
+    let clocks = Clocks::new();
+    let (hub, relay) = linked_on(&clocks);
+    watched(&relay.package, "Alpha");
+    let mut monitor = hub_monitor_in(&hub, json!({}), &clocks.hub_hook());
+    lists(
+        &mut monitor,
+        &[&["Running", "yak", "Alpha"], &["yak", RELAYED]],
+    );
+    chosen(&mut monitor, "Alpha");
+    shows(&mut monitor, &hub_size());
+    disconnect(&hub, 0, true);
+    let tab = " Disconnected · Not reconnecting: yak: disconnected · read-only history ";
+    shows(&mut monitor, tab);
+    let screen = monitor.screen();
+    let lines: Vec<_> = screen.lines().collect();
+    assert!(lines[1].starts_with(tab), "{screen}");
+    assert!(lines[2].starts_with(&hub_size()), "history kept: {screen}");
+    for slot in ["Disconnected", "Read-only", "yak: disconnected"] {
+        assert!(lines[0].contains(slot), "{slot}: {screen}");
+    }
+    leave(monitor);
+    finish(&relay.package);
     relay.stop();
     hub.assert_clean();
 }

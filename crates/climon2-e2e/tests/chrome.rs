@@ -11,7 +11,7 @@
 #[allow(dead_code)]
 mod support;
 
-use climon2_test_term::{Mouse, MouseButton, Terminal, give_up};
+use climon2_test_term::{AnsiColor, Color, Mouse, MouseButton, Terminal, give_up};
 use std::{fs, process::Stdio};
 use support::{Package, scripted_to};
 
@@ -195,6 +195,61 @@ fn chr_01_the_band_tops_the_framed_session() {
     assert_eq!(bottom.trim_end(), "▀".repeat(usize::from(COLS)));
     exited(terminal);
     finished(&package);
+}
+
+/// CHR-01 and REC-02 (Monitor, #1483): once Alpha ends, its history stays,
+/// with a tab two cells into the session frame's top edge, bold and
+/// reversed in the frame's bright black, that names its outcome, and the
+/// control slot reads `Read-only`; none of the history is covered. With
+/// chrome off the tab takes the history's top row, and so it does on a
+/// host under 8 rows.
+#[test]
+fn chr_01_a_finished_sessions_history_has_its_tab_and_reads_read_only() {
+    let package = Package::new();
+    configure(&package, "");
+    let script = "printf '\\033]7501;state=working\\033\\\\\\033]2;Alpha\\007first\\nsecond\\n'; \
+                  until [ -e \"$HOME/finish\" ]; do sleep 0.05; done; exit 2";
+    let args = ["exec", "--detached", "/bin/bash", "-c", script];
+    let output = scripted_to(&package, "c2", &args, Stdio::piped());
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let mut terminal = monitor(&package, ROWS);
+    rows_are(&terminal, &band());
+    fs::write(package.isolation.home().join("finish"), b"").unwrap();
+    let slots = format!(
+        "{:<5}   {:<18}   {:<15}   {:<8}",
+        "Alpha", "Failed (exit 2)", "Read-only", "Direct"
+    );
+    let width = usize::from(COLS) - 2 - HINT.len();
+    let mut rows = framed(&format!("{slots:<width$}{HINT}"));
+    let tab = " Failed (exit 2) · read-only history ";
+    let rest = usize::from(COLS) - 2 - tab.chars().count();
+    rows[1] = format!("▄▄{tab}{}", "▄".repeat(rest));
+    rows.extend(["first", "second"].map(|line| format!("█ {line:<116} █")));
+    rows_are(&terminal, &rows);
+    let style = |column| {
+        let cell = terminal.cells(1).swap_remove(column);
+        (cell.foreground, cell.rendition.bold, cell.rendition.inverse)
+    };
+    let gray = Color::Ansi(AnsiColor::BrightBlack);
+    assert_eq!(style(1), (gray, false, false));
+    assert_eq!(style(2), (gray, true, true));
+    assert_eq!(style(1 + tab.chars().count()), (gray, true, true));
+    assert_eq!(style(2 + tab.chars().count()), (gray, false, false));
+
+    palette(&mut terminal, "Toggle chrome");
+    let covered = |terminal: &Terminal| {
+        give_up::wait_for("the tab on the history's top row", || {
+            let rows = [terminal.row(1), terminal.row(2)];
+            (rows[0].trim_end() == tab.trim_end() && rows[1].trim_end() == "second").then_some(())
+        });
+    };
+    covered(&terminal);
+    palette(&mut terminal, "Toggle chrome");
+    rows_are(&terminal, &rows);
+    terminal.resize(7, COLS).unwrap();
+    covered(&terminal);
+    exited(terminal);
+    package.assert_clean();
 }
 
 /// CHR-03 (Monitor, #855, #1475): Toggle chrome, from the palette, shows

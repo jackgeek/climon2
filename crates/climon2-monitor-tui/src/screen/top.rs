@@ -50,17 +50,14 @@ pub(crate) fn named(
     )
 }
 
-/// The control slot (chrome.md, "In each monitor state"): `History` while
-/// scrolled back, blank for a session not connected or ended, otherwise
-/// the control held.
+/// The control slot (chrome.md, "In each monitor state"): `Read-only` over
+/// retained history, `History` while a live session is scrolled back, blank
+/// for a session with no content, otherwise the control held.
 pub(super) fn control_slot<'a>(session: &Session<'a>) -> &'a str {
-    let shown = control(session);
-    let inactive = matches!(session.canvas, Canvas::NoContent(..) | Canvas::Retained(..))
-        || session.control == climon2_monitor::Control::Ended.label();
-    if inactive && shown != HISTORY {
-        ""
-    } else {
-        shown
+    match session.canvas {
+        _ if history::read_only(session) => READ_ONLY,
+        Canvas::NoContent(..) => "",
+        _ => control(session),
     }
 }
 
@@ -118,11 +115,11 @@ mod tests {
 
     /// CHR-01 (pure supplement; chrome.md, "In each monitor state"): the
     /// control slot shows the control held while acquiring, restoring,
-    /// controlling or on the take control screen, `History` once scrolled back, and
-    /// is blank for a session not connected, its retained history or a
-    /// final one.
+    /// controlling or on the take control screen, `History` once scrolled
+    /// back, `Read-only` over a lost or final session's retained history,
+    /// scrolled back or not, and is blank for a session with no content.
     #[test]
-    fn chr_01_the_control_slot_is_blank_unless_the_session_is_connected() {
+    fn chr_01_the_control_slot_says_who_controls_or_which_history_shows() {
         fn shown(control: &str, canvas: Canvas<'_>) -> String {
             control_slot(&session(&id(), control, canvas)).to_owned()
         }
@@ -138,20 +135,24 @@ mod tests {
         );
         assert_eq!(
             shown("Not controlling", Canvas::Retained(model.view(), None)),
-            ""
+            READ_ONLY
         );
         assert_eq!(
             shown(Control::Ended.label(), Canvas::View(model.view())),
-            ""
+            READ_ONLY
         );
+        let nothing = Canvas::NoContent("Succeeded", None);
+        assert_eq!(shown(Control::Ended.label(), nothing), "");
         model.scroll(1);
+        let live = Canvas::View(model.view());
+        assert_eq!(shown("Controlling", live), "History");
         assert_eq!(
             shown("Not controlling", Canvas::Retained(model.view(), None)),
-            HISTORY
+            READ_ONLY
         );
         assert_eq!(
             shown(Control::Ended.label(), Canvas::View(model.view())),
-            HISTORY
+            READ_ONLY
         );
     }
 

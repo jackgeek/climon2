@@ -7,10 +7,12 @@
 > placement and bell setting with [toasts](toasts.md). This page stays the
 > specification of what ships until then.
 >
+> The [read-only history tab](chrome.md#read-only-history), whose words are in
+> [lifecycle](lifecycle.md#history-and-passive-recovery), has replaced this
+> page's history overlay
+> ([#1483](https://github.com/jackgeek/climon2/issues/1483)).
 > [#1455](https://github.com/jackgeek/climon2/issues/1455), agreed and not
-> implemented, also replaces this page's history overlay with the
-> [read-only history tab](chrome.md#read-only-history), whose words are in
-> [lifecycle](lifecycle.md#history-and-passive-recovery), and shows a remote
+> implemented, also shows a remote
 > session's machine in toasts, copy toasts included, as a
 > [machine chip](chrome.md#the-machine-chip) before the label, in place of
 > the machine's name in the text.

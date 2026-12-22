@@ -29,6 +29,7 @@ mod editing;
 mod fade;
 mod frame;
 mod growing;
+mod history;
 mod layout;
 mod slide;
 mod status;
@@ -75,8 +76,8 @@ const NOT_CONTROLLED: &str = "This session is not controlled here.";
 /// A selected session with no terminal content to show (spec #73,
 /// "Placeholders and states").
 const NO_CONTENT: &str = "No terminal content is available.";
-/// Over a lost session's retained history while a passive retry is
-/// scheduled or running (spec #73, "Placeholders and states").
+/// Of a lost session while a passive retry is scheduled or running (spec
+/// #73, "Placeholders and states").
 const RECONNECTING: &str = "Reconnecting...";
 /// The smallest host that shows a session (owner decision, 2026-11-14):
 /// any host under four rows or five columns is too small.
@@ -90,6 +91,9 @@ const CONTROL_SLOT: u16 = 15;
 /// The control slot while the canvas is scrolled back into the session's
 /// history (owner decision on #112, 2026-11-16).
 const HISTORY: &str = "History";
+/// The control slot over a session's retained history (chrome.md, "The
+/// band"), scrolled back or not.
+const READ_ONLY: &str = "Read-only";
 /// The glossary's truncation notice, above the oldest history row kept
 /// once older rows were discarded (owner decision on #112, 2026-11-16).
 const NOTICE: &str = "[climon2: older session scrollback was discarded]";
@@ -110,9 +114,9 @@ fn says(screen: TakeControlScreen) -> &'static str {
     }
 }
 
-/// The overlay over a lost session's retained history or its no-content
-/// state: exactly `Reconnecting...` while a retry is scheduled or running,
-/// otherwise why recovery stopped.
+/// What a lost session's read-only history tab or its no-content state says
+/// of its recovery: exactly `Reconnecting...` while a retry is scheduled or
+/// running, otherwise why recovery stopped.
 fn overlay(recovery: &Recovery) -> String {
     match recovery {
         Recovery::Retrying(_) => RECONNECTING.to_owned(),

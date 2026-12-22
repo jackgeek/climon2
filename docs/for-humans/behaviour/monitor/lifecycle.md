@@ -66,15 +66,15 @@ No persisted startup archive is implied.
 
 ## History and passive recovery
 
-Disconnected sessions expose their retained terminal/history read-only. Overlay
-exactly `Reconnecting...` while an automatic passive attempt is scheduled or
-running. If permanent rejection stops recovery, show an explicit disconnected/
-error overlay instead. Missing cache says so truthfully. Completed and
+Disconnected sessions expose their retained terminal/history read-only, under
+the read-only history tab. Missing cache says so truthfully, with exactly
+`Reconnecting...` under it while an automatic passive attempt is scheduled or
+running, or why recovery stopped. Completed and
 failed sessions allow retained history without retry.
 
 **The read-only history tab** (agreed in
-[#1455](https://github.com/jackgeek/climon2/issues/1455), not implemented)
-replaces that overlay, the banner reversed over the top row: a tab over a
+[#1455](https://github.com/jackgeek/climon2/issues/1455), implemented by
+[#1483](https://github.com/jackgeek/climon2/issues/1483)) is a tab over a
 final, disconnected or link-lost session's retained history, which names its
 status, what happens next (`Reconnecting...` during a scheduled or running
 attempt, `Not reconnecting: <why>` once recovery stops) and
@@ -166,10 +166,10 @@ relay that is killed outright leaves nothing, so an ordinary session whose
 only participant it was ends, as it does when a monitor is killed.
 
 On the hub monitor, every remote session of that relay becomes Disconnected
-and keeps its retained history read-only, under exactly `Reconnecting...`
-while the relay is redialled, or under the reason once the ending is final
-(agreed in #1455: in the [read-only history tab](#history-and-passive-recovery),
-`Link lost · Reconnecting... · read-only history` and so on).
+and keeps its retained history read-only, under the
+[read-only history tab](#history-and-passive-recovery):
+`Link lost · Reconnecting... · read-only history` while the relay is
+redialled, or the reason once the ending is final.
 Input typed during the gap is discarded, and a Kill in flight is never
 replayed: its outcome is learned passively after the reconnect.
 

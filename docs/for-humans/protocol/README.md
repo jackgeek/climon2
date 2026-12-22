@@ -373,16 +373,13 @@ clears viewing but retains ready keyboard input; host focus-in/toast disappearan
 never acknowledges. Application focus uses optional non-user core Focus.
 
 The monitor retains a per-session `climon2-vt` model and bounded local scrollback
-for disconnected read-only inspection. Overlay exactly `Reconnecting...` while
-automatic passive recovery is scheduled or active. Permanent rejection instead
-shows an explicit disconnected/error overlay. Agreed in
-[#1455](https://github.com/jackgeek/climon2/issues/1455), not yet
-implemented: the overlay becomes the
-[read-only history tab](../behaviour/monitor/chrome.md#read-only-history), for
-example `Disconnected · Reconnecting... · read-only history`, or
+for disconnected read-only inspection. The
+[read-only history tab](../behaviour/monitor/chrome.md#read-only-history) over
+it reads, for example, `Disconnected · Reconnecting... · read-only history`
+while automatic passive recovery is scheduled or active, or
 `<label> · Not reconnecting: <why> · read-only history` once recovery stops.
 Connected revoked cache has no
-inspection route; reconnect removes the overlay but leaves a non-controller's
+inspection route; reconnect removes the tab but leaves a non-controller's
 take control screen until explicit acquisition. No prefix+h/prefix+r binding is added.
 Automatic exponential backoff covers uncertain transport loss, recoverable
 startup failure (including missing libraries), and safe worker panics.

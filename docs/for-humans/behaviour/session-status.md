@@ -549,13 +549,14 @@ number, in decimal. The one exception is an exit code with its high bit set
 (2147483648 or more). Only Windows gives one: it is an NTSTATUS, a Windows
 status code such as `0xC000013A` for a console closed by Ctrl+C, and it shows
 as Windows documents it, in hexadecimal with eight upper-case digits:
-`Failed (0xC000013A)`. Every Unix exit status, 0 to 255, stays decimal. Recovery of a lost row adds an overlay to its view, not another label:
+`Failed (0xC000013A)`. Every Unix exit status, 0 to 255, stays decimal.
+Recovery of a lost row adds words to its view, not another label:
 `Reconnecting...` while a retry is scheduled or running,
 `Not reconnecting: <reason>` once a permanent rejection stops recovery, and
-`Session no longer exists` once discovery proves its daemon gone. The
-redesigned monitor interface moves this wording into the
-[read-only history](monitor/chrome.md#read-only-history) tab, agreed and not
-yet built.
+`Session no longer exists` once discovery proves its daemon gone. Over
+retained history the
+[read-only history](monitor/chrome.md#read-only-history) tab holds this
+wording.
 
 Initial choice remains pinned while it starts. The later
 [lifecycle amendment](monitor/lifecycle.md#monitor-and-selection-lifetime)
@@ -723,12 +724,13 @@ passive recovery may still establish an indeterminate Kill's outcome.
 Every fresh authoritative restoration replaces the whole model/history
 transactionally, not union/dedup; absent older local history may be discarded.
 Partial/superseded models never become current. Disconnected cache is read-only;
-selector Enter explicitly opens it without Acquire or acknowledgement. Overlay
-exactly `Reconnecting...` while recovery is scheduled or active,
+selector Enter explicitly opens it without Acquire or acknowledgement. The
+[read-only history](monitor/chrome.md#read-only-history) tab over it says
+`Reconnecting...` while recovery is scheduled or active,
 `Not reconnecting: <reason>` when permanent rejection stops recovery, or
 `Session no longer exists` when discovery proves the daemon gone. Connected
 revoked selection shows the take control screen: no revoked-cache inspection
-route exists. Remove the reconnect overlay on recovery; a non-controller still
+route exists. Remove the tab on recovery; a non-controller still
 shows the take control screen until explicit acquisition. Completed/failed content may
 display retained output directly read-only. Passive without a cache says none
 available. No prefix+h/prefix+r or extra history/retry binding is added.

@@ -376,25 +376,24 @@ capture, alternate wheel becomes arrows only when alternate-scroll mode is on;
 otherwise it does not scroll normal history.
 
 Disconnected retained output is read-only; selector Enter explicitly opens it
-without Acquire or acknowledgement. Overlay exactly `Reconnecting...` while
-automatic passive recovery is scheduled or active. Permanent rejection instead
-shows an explicit disconnected/error overlay. Connected revoked selection shows
+without Acquire or acknowledgement. Connected revoked selection shows
 the take control screen, with no separate revoked-cache inspection route.
 Completed/failed sessions may show retained terminal content directly read-only.
 Passive clients with no cache say no terminal content is available.
-On reconnect remove the overlay; a non-controller shows its take control
+On reconnect remove the tab; a non-controller shows its take control
 screen until explicit acquisition.
 
-**Agreed in [#1455](https://github.com/jackgeek/climon2/issues/1455), not
-implemented:** the overlay becomes a tab in the session frame's top edge, the
-[read-only history tab](../behaviour/monitor/chrome.md#read-only-history),
-over every final, disconnected or link-lost session's retained history. It
-says the status, what happens next and `read-only history`: for example
+The [read-only history tab](../behaviour/monitor/chrome.md#read-only-history)
+sits in the session frame's top edge over every final, disconnected or
+link-lost session's retained history
+([#1483](https://github.com/jackgeek/climon2/issues/1483)). It says the
+status, what happens next and `read-only history`: for example
 `Disconnected · Reconnecting... · read-only history` while recovery is
 scheduled or active, and `<label> · Not reconnecting: <why> · read-only history`
 once it stops. The control slot reads `Read-only` over retained history.
-Keys meant for the session that reach none flash the tab; they are still
-never buffered or sent. Cache alone cannot become a live model.
+Keys meant for the session that reach none are never buffered or sent; agreed
+in [#1455](https://github.com/jackgeek/climon2/issues/1455) and not
+implemented, they will flash the tab. Cache alone cannot become a live model.
 The [lifecycle contract](../behaviour/monitor/lifecycle.md) keeps the monitor open through
 empty/all-final states, preserves selected identity and forbids automatic
 replacement acquisition. Recovery is automatic exponential passive backoff for

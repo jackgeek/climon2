@@ -3956,7 +3956,8 @@ fn a_revoked_session_shows_no_cached_output_until_enter_takes_control_again() {
 fn a_finished_session_keeps_its_last_screen_and_cannot_be_acquired() {
     let package = Package::new();
     without_first_run_toast(&package);
-    let script = "printf '\\033]2;Done\\007FINAL OUTPUT'; until [ -e \"$HOME/end\" ] || [ -e \"$HOME/finish\" ]; do sleep 0.05; done; exit 3";
+    // The read-only history tab covers the first row.
+    let script = "printf '\\033]2;Done\\007\\nFINAL OUTPUT'; until [ -e \"$HOME/end\" ] || [ -e \"$HOME/finish\" ]; do sleep 0.05; done; exit 3";
     kept(&package, &working(script), "finish");
     let mut terminal = outer(&package, "c2 monitor");
     // Initial selection acquires Done, the only session (#266).
@@ -3972,10 +3973,12 @@ fn a_finished_session_keeps_its_last_screen_and_cannot_be_acquired() {
     let ended = session_top_row(
         usize::from(COLS),
         "Done",
-        &["Failed (exit 3)", "", SESSIONS_HINT],
+        &["Failed (exit 3)", READ_ONLY, SESSIONS_HINT],
     );
     top_row_is(&mut terminal, &ended);
-    assert_eq!(terminal.row(1).trim_end(), "FINAL OUTPUT");
+    let tab = " Failed (exit 3) · read-only history";
+    assert_eq!(terminal.row(1).trim_end(), tab);
+    assert_eq!(terminal.row(2).trim_end(), "FINAL OUTPUT");
     terminal.send("\x1dg").unwrap();
     shows_row(&mut terminal, "║Failed (exit 3) Done");
     terminal.send("\r").unwrap();
@@ -3983,7 +3986,7 @@ fn a_finished_session_keeps_its_last_screen_and_cannot_be_acquired() {
     // The drawer slides out over the canvas before the last screen shows
     // whole again (#911, #1002).
     whole_frame_shows(&terminal, "the last screen uncovered", |screen| {
-        let row = screen.lines().nth(1).map(str::trim_end);
+        let row = screen.lines().nth(2).map(str::trim_end);
         !support::drawer::any(screen) && row == Some("FINAL OUTPUT")
     });
     assert_eq!(terminal.row(0), ended);
@@ -5698,7 +5701,7 @@ fn real_sessions_show_their_effective_status_and_final_outcomes_in_order() {
     let ended = beneath(&session_top_row(
         usize::from(COLS),
         "signal",
-        &["Failed (signal 15)", "", SESSIONS_HINT],
+        &["Failed (signal 15)", READ_ONLY, SESSIONS_HINT],
     ));
     lists(&terminal, &ended, &rows);
     // Past waiting's attention time, any status the hidden change caused
@@ -6482,8 +6485,7 @@ fn a_disconnect_discards_a_pending_prefix() {
     package.assert_clean();
 }
 
-/// Over a lost session's retained history, while a passive retry is
-/// scheduled or running (#116).
+/// Of a lost session, while a passive retry is scheduled or running (#116).
 const RECONNECTING: &str = "Reconnecting...";
 /// A lost session's daemon proven gone (owner decision on #116).
 const GONE: &str = "Session no longer exists";
@@ -6529,13 +6531,16 @@ fn read_only_frame(
     });
 }
 
-/// The middle canvas row of a 30-row host holds only `overlay`, centred.
-fn overlaid_by(lines: &[&str], overlay: &str) -> bool {
-    let middle = lines.get(15).copied().unwrap_or_default();
-    let start = (usize::from(COLS) - overlay.len() - 2) / 2 + 1;
-    middle
-        .get(start..)
-        .is_some_and(|rest| rest.trim_end() == overlay)
+/// The control slot over a session's retained history.
+const READ_ONLY: &str = "Read-only";
+/// The read-only history tab of a session whose connection was lost, while
+/// a passive retry is scheduled or running.
+const LOST_TAB: &str = "Disconnected · Reconnecting... · read-only history";
+
+/// With chrome off, the canvas's top row starts with the read-only history
+/// tab saying `tab`.
+fn tabbed(lines: &[&str], tab: &str) -> bool {
+    lines[1].starts_with(&format!(" {tab} "))
 }
 
 /// The session [`lost_while_selected`] loses.
@@ -6543,7 +6548,8 @@ const LOST: &str = "0d5c0000-0000-4000-8000-0000000000d1";
 
 /// A monitor whose selected session, [`LOST`], titled Kept, just lost its
 /// connection to a fake daemon: its first client was granted control by
-/// succession in the background and restored to two lines, then selected,
+/// succession in the background and restored to two lines, under a blank
+/// one that the read-only history tab covers, then selected,
 /// so the monitor's Acquire was left unanswered, and the daemon hung up.
 /// The retry comes `retry_ms` later, and the daemon serves it `later`.
 fn lost_while_selected(
@@ -6563,7 +6569,7 @@ fn lost_while_selected(
         }),
     );
     let drop = package.isolation.home().join("drop");
-    let mut first = restored_by_succession("Kept", b"CACHED-LINE\r\nsecond");
+    let mut first = restored_by_succession("Kept", b"\r\nCACHED-LINE\r\nsecond");
     first.extend([Act::Await(drop.clone()), Act::Close]);
     let fake = FakeDaemon::start(
         package,
@@ -6590,16 +6596,18 @@ fn lost_while_selected(
     (fake, terminal)
 }
 
-/// The two lines [`lost_while_selected`] restored are the canvas's first.
+/// The two lines [`lost_while_selected`] restored are the canvas's second
+/// and third.
 fn keeps_both_lines(lines: &[&str]) -> bool {
-    lines[1].starts_with("CACHED-LINE") && lines[2].trim_end() == "second"
+    lines[2].trim_end() == "CACHED-LINE" && lines[3].trim_end() == "second"
 }
 
 /// REC-01 (Monitor, Fault: transport loss), REC-02 (Monitor, Fault: full
 /// history, reconnecting while scheduled) and DSC-05 (Monitor, Fault: loss
 /// keeps the selection): a selected session that loses its connection
-/// stays selected, Disconnected, its retained history read-only under
-/// exactly `Reconnecting...` while its retry is scheduled. The retry is an
+/// stays selected, Disconnected, its retained history read-only under the
+/// tab `Disconnected · Reconnecting... · read-only history` while its retry
+/// is scheduled. The retry is an
 /// hour away, so the state lasts however slowly the test looks (#1217),
 /// and no second client reaches the daemon before it.
 #[test]
@@ -6610,9 +6618,9 @@ fn a_lost_connection_keeps_its_history_read_only_while_its_retry_is_scheduled() 
     let (fake, mut terminal) = lost_while_selected(&package, 3_600_000, later, &ear);
     read_only_frame(
         &terminal,
-        ("Disconnected", ""),
+        ("Disconnected", READ_ONLY),
         "the retained history, reconnecting",
-        |lines| keeps_both_lines(lines) && overlaid_by(lines, RECONNECTING),
+        |lines| keeps_both_lines(lines) && tabbed(lines, LOST_TAB),
     );
     terminal.send("\x1dx").unwrap();
     support::assert_released(&package, &mut terminal, 0);
@@ -6630,8 +6638,8 @@ fn a_lost_connection_keeps_its_history_read_only_while_its_retry_is_scheduled() 
 /// (derived scenario): the retry of a lost connection
 /// ([`lost_while_selected`]) reaches the daemon by itself, which holds its
 /// Open. Meanwhile the row is Starting and stays selected, its retained
-/// history read-only under exactly `Reconnecting...`. Typed keys reach no
-/// session. Once the new client opens, the overlay and the cache give way
+/// history read-only under the same tab. Typed keys reach no
+/// session. Once the new client opens, the tab and the cache give way
 /// to the take control screen: the second client was never sent the
 /// Acquire, Ready or any input, only its Leave at exit.
 #[test]
@@ -6651,9 +6659,9 @@ fn a_lost_connection_keeps_its_history_read_only_until_a_passive_reconnect() {
     });
     read_only_frame(
         &terminal,
-        ("Starting", ""),
+        ("Starting", READ_ONLY),
         "the retained history while the retry is held",
-        |lines| keeps_both_lines(lines) && overlaid_by(lines, RECONNECTING),
+        |lines| keeps_both_lines(lines) && tabbed(lines, LOST_TAB),
     );
     terminal.send("typed\r").unwrap();
     fs::write(answer, b"").unwrap();
@@ -6687,8 +6695,8 @@ fn a_lost_connection_keeps_its_history_read_only_until_a_passive_reconnect() {
 /// keeps discovering) and Enter on final rows (derived scenario): after an
 /// empty start, Lost is selected and acquired, writes forty lines and its
 /// daemon is killed. Lost stays selected with its retained history
-/// read-only under exactly `Reconnecting...` while retries run, then, once
-/// discovery proves its daemon gone, under `Session no longer exists`,
+/// read-only under its `Reconnecting...` tab while retries run, then, once
+/// discovery proves its daemon gone, under the tab `Session no longer exists`,
 /// which its top row's error slot also says, and retries stop. A wheel
 /// notch scrolls the read-only history; one on the small sessions drawer
 /// beside it does not. `c2 kill` from another
@@ -6717,22 +6725,26 @@ fn killed_and_ended_sessions_stay_read_only_and_are_never_retried() {
     drawer_closed(&terminal);
     kill(Pid::from_raw(daemon_of(&package, &lost)), Signal::SIGKILL).unwrap();
     let reached = climon2_test_term::give_up::poll_for(|| {
-        (contains(&terminal.received(), RECONNECTING.as_bytes())).then_some(())
+        contains(&terminal.received(), LOST_TAB.as_bytes()).then_some(())
     });
     assert!(reached.is_some(), "never reconnecting");
     let history = |lines: &[&str], first: &str| {
-        lines[1].starts_with(first) && lines[29].starts_with("line40")
+        lines[2].starts_with(first) && lines[29].starts_with("line40")
     };
     let gone = |status: &str| {
         let label = format!("Lost | {GONE}");
-        session_top_row(usize::from(COLS), &label, &[status, "", SESSIONS_HINT])
+        session_top_row(
+            usize::from(COLS),
+            &label,
+            &[status, READ_ONLY, SESSIONS_HINT],
+        )
     };
     whole_frame_shows(&terminal, "the gone session's history", |screen| {
         let lines: Vec<_> = screen.lines().collect();
         if lines.len() != usize::from(ROWS) {
             return false;
         }
-        lines[0] == gone("Disconnected") && history(&lines, "line12") && overlaid_by(&lines, GONE)
+        lines[0] == gone("Disconnected") && history(&lines, "line13") && tabbed(&lines, GONE)
     });
     let monitor = monitor_process(&package).0;
     let logs = instances(&package, &lost, monitor);
@@ -6743,9 +6755,7 @@ fn killed_and_ended_sessions_stay_read_only_and_are_never_retried() {
         if lines.len() != usize::from(ROWS) {
             return false;
         }
-        lines[0].contains("   History ")
-            && lines[1].starts_with("line11")
-            && overlaid_by(&lines, GONE)
+        lines[0].contains("   Read-only ") && lines[2].starts_with("line12") && tabbed(&lines, GONE)
     });
     // CHR-06 and DRW-04 (#1475): a wheel notch on the small sessions
     // drawer scrolls the drawer, never the read-only history beside it.
@@ -6753,8 +6763,9 @@ fn killed_and_ended_sessions_stay_read_only_and_are_never_retried() {
     // was read.
     terminal.send("\x13").unwrap();
     whole_frame_shows(&terminal, "the small drawer beside the history", |screen| {
-        let row = screen.lines().nth(1).unwrap_or_default();
-        row.starts_with("──") && row.contains("line11")
+        let mut rows = screen.lines().skip(1);
+        rows.next().is_some_and(|row| row.starts_with("──"))
+            && rows.next().is_some_and(|row| row.contains("line12"))
     });
     terminal.mouse(Mouse::WheelUp, 10, 2).unwrap();
     terminal.send("\x13").unwrap();
@@ -6762,17 +6773,14 @@ fn killed_and_ended_sessions_stay_read_only_and_are_never_retried() {
         &terminal,
         "the history unscrolled by the drawer",
         |screen| {
-            let row = screen.lines().nth(1).unwrap_or_default();
-            row.starts_with("line")
-                && screen
-                    .lines()
-                    .next()
-                    .unwrap_or_default()
-                    .contains("History")
+            let lines: Vec<_> = screen.lines().collect();
+            lines.len() == usize::from(ROWS)
+                && lines[0].contains("   Read-only ")
+                && lines[2].starts_with("line")
         },
     );
     assert!(
-        terminal.row(1).starts_with("line11"),
+        terminal.row(2).starts_with("line12"),
         "{}",
         terminal.screen()
     );
@@ -7052,8 +7060,8 @@ fn restored_by_succession(title: &str, text: &[u8]) -> Vec<Act> {
 /// the first, with more combining marks on one cell than that limit holds
 /// (1,280,000, 16 bytes each). The session becomes unavailable: its row
 /// keeps the lines its applied restoration and output left read-only, the
-/// refused restoration never shown, under exactly
-/// `Reconnecting...`, its top row's error slot says the model is over its
+/// refused restoration never shown, under the tab
+/// `Unavailable · Reconnecting... · read-only history`, its top row's error slot says the model is over its
 /// 16,966,087-byte limit, and its client is retried passively in a new
 /// instance. The daemon holds that instance's Open until the test has seen
 /// the dropped session, so however slowly the test looks, the retry has not
@@ -7068,7 +7076,7 @@ fn a_session_over_its_memory_limit_becomes_unavailable_read_only_and_is_retried(
     without_first_run_toast(&package);
     tight_model(&package);
     let home = package.isolation.home();
-    let mut first = restored_by_succession("Bloated", b"SAFE-LINE");
+    let mut first = restored_by_succession("Bloated", b"\r\nSAFE-LINE");
     first.push(Act::Await(home.join("bloat")));
     first.push(display(b"\r\nLIVE-LINE"));
     first.push(Act::Send(
@@ -7118,18 +7126,18 @@ fn a_session_over_its_memory_limit_becomes_unavailable_read_only_and_is_retried(
         &terminal,
         ("Unavailable", "Restoring"),
         "the background restoration",
-        |lines| lines[1].trim_end() == "SAFE-LINE",
+        |lines| lines[2].trim_end() == "SAFE-LINE",
     );
     fs::write(home.join("bloat"), b"").unwrap();
     let error = "Bloated | terminal model over its limit: ";
     let kept =
-        |lines: &[&str]| lines[1].trim_end() == "SAFE-LINE" && lines[2].trim_end() == "LIVE-LINE";
+        |lines: &[&str]| lines[2].trim_end() == "SAFE-LINE" && lines[3].trim_end() == "LIVE-LINE";
     whole_frame_shows(&terminal, "the dropped session read-only", |screen| {
         let lines: Vec<_> = screen.lines().collect();
         lines.len() == usize::from(ROWS)
             && top_says(lines[0], error)
             && kept(&lines)
-            && overlaid_by(&lines, RECONNECTING)
+            && tabbed(&lines, "Unavailable · Reconnecting... · read-only history")
     });
     let reasons = monitor_logs(&package);
     assert!(
@@ -7164,7 +7172,7 @@ fn a_session_over_its_memory_limit_becomes_unavailable_read_only_and_is_retried(
 /// every client: the first, in generation 18,446,744,073,709,551,614,
 /// restores Kept in the background and is lost once selected; its passive
 /// retry, in the last generation, is lost too. The next attempt is never
-/// made: Kept keeps its restored line read-only under exactly `Not
+/// made: Kept keeps its restored line read-only under a tab saying `Not
 /// reconnecting: connection generations are exhausted`, which its top
 /// row's error slot also says, and no third client ever reaches the daemon
 /// or makes a library log.
@@ -7184,7 +7192,7 @@ fn a_session_whose_generations_are_exhausted_keeps_its_cache_and_stops() {
         }),
     );
     let home = package.isolation.home();
-    let mut first = restored_by_succession("Kept", b"CACHED-LINE");
+    let mut first = restored_by_succession("Kept", b"\r\nCACHED-LINE");
     first.extend([Act::Await(home.join("drop")), Act::Close]);
     let later = vec![
         opened_selecting(false, false),
@@ -7209,7 +7217,7 @@ fn a_session_whose_generations_are_exhausted_keeps_its_cache_and_stops() {
     drawer_closed(&terminal);
     terminal.send("\x1dg").unwrap();
     enter_on(&mut terminal, "Kept");
-    let cached = |lines: &[&str]| lines[1].trim_end() == "CACHED-LINE";
+    let cached = |lines: &[&str]| lines[2].trim_end() == "CACHED-LINE";
     read_only_frame(
         &terminal,
         ("Unavailable", "Restoring"),
@@ -7218,18 +7226,18 @@ fn a_session_whose_generations_are_exhausted_keeps_its_cache_and_stops() {
     );
     fs::write(home.join("drop"), b"").unwrap();
     let exhausted = "connection generations are exhausted";
-    let overlay = format!("Not reconnecting: {exhausted}");
+    let tab = format!("Unavailable · Not reconnecting: {exhausted} · read-only history");
     let top = session_top_row(
         usize::from(COLS),
         &format!("Kept | {exhausted}"),
-        &["Unavailable", "", SESSIONS_HINT],
+        &["Unavailable", READ_ONLY, SESSIONS_HINT],
     );
     whole_frame_shows(&terminal, "the exhausted session read-only", |screen| {
         let lines: Vec<_> = screen.lines().collect();
         lines.len() == usize::from(ROWS)
             && lines[0] == top
             && cached(&lines)
-            && overlaid_by(&lines, &overlay)
+            && tabbed(&lines, &tab)
     });
     let monitor = monitor_process(&package).0;
     // Two retries were scheduled: the passive retry, and the one that
@@ -9036,7 +9044,7 @@ fn notifications_toast_once_per_episode_and_progress_never_does() {
     let ended = session_top_row(
         usize::from(COLS),
         "Done",
-        &["Failed (exit 3)", "", SESSIONS_HINT],
+        &["Failed (exit 3)", READ_ONLY, SESSIONS_HINT],
     );
     top_row_is(&mut terminal, &ended);
     glance(&mut terminal, "Failed (exit 3)", "Done");

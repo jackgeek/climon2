@@ -96,6 +96,9 @@ impl Screen {
         if self.top() == Top::Band {
             band::below(buffer, slid, line);
         }
+        let tab = scene.session.as_ref().and_then(history::tab);
+        let area = self.tab_area(slid, below, scene.editing.is_none());
+        history::draw(tab, buffer, area, line);
         let shows = |cursor: &HostCursor| below.contains((cursor.column, cursor.row).into());
         cursor.filter(shows)
     }
@@ -228,11 +231,8 @@ impl Screen {
     ) -> Option<HostCursor> {
         match canvas {
             Canvas::View(view) => return self.view(id, view, buffer, underlines, below),
-            Canvas::Retained(view, recovery) => {
+            Canvas::Retained(view, _) => {
                 painted(view, (buffer, (below.x, below.y)), underlines);
-                if let Some(recovery) = recovery {
-                    banner(&overlay(recovery), buffer, below);
-                }
             }
             text => {
                 let lines = self.text(text);
@@ -384,16 +384,6 @@ pub(super) fn centred(lines: &[&str], buffer: &mut Buffer, area: Rect) {
         .render(area.centered_vertically(height), buffer);
 }
 
-/// `text` reversed, with a space either side, on the middle row of `area`
-/// and centred across it: an overlay that leaves the rest in view.
-fn banner(text: &str, buffer: &mut Buffer, area: Rect) {
-    let text = format!(" {text} ");
-    let width = (text.width() as u16).min(area.width);
-    let x = area.x + (area.width - width) / 2;
-    let y = area.y + area.height / 2;
-    buffer.set_stringn(x, y, text, width.into(), Style::new().reversed());
-}
-
 #[cfg(test)]
 pub(super) mod tests {
     use super::super::tests::{below, id, keymap, model};
@@ -493,35 +483,19 @@ pub(super) mod tests {
     }
 
     /// REC-02 (pure supplement; owner decisions on #116): a lost session's
-    /// retained history is painted read-only, with no cursor, under exactly
-    /// `Reconnecting...` while a retry is scheduled or running, why
-    /// recovery stopped once rejected, or that the session no longer
-    /// exists; with no history, the no-content state carries the same
-    /// overlay under its condition. The control slot says `History` once
-    /// scrolled back.
+    /// retained history is painted read-only, with no cursor and nothing
+    /// over it; with no history, the no-content state says under its
+    /// condition exactly `Reconnecting...` while a retry is scheduled or
+    /// running, why recovery stopped once rejected, or that the session no
+    /// longer exists.
     #[test]
-    fn a_lost_session_shows_its_history_read_only_under_its_overlay() {
-        let mut model = model(50, 5, b"one\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix");
+    fn a_lost_session_shows_its_history_or_what_its_recovery_does() {
+        let model = model(50, 5, b"one\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix");
         let retrying = Recovery::Retrying("transport io_error: reset".into());
         let rejected = Recovery::Rejected("unsupported_capability".into());
-        let history = |recovery| shown("t", true, &Canvas::Retained(model.view(), recovery));
         assert_eq!(
-            history(Some(&retrying)),
-            [
-                "two",
-                "three",
-                &format!("{:<17}Reconnecting...", "four"),
-                "five",
-                "six"
-            ]
-        );
-        assert_eq!(history(None), ["two", "three", "four", "five", "six"]);
-        let long = Recovery::Rejected("x".repeat(60));
-        let clipped = format!(" Not reconnecting: {}", "x".repeat(31));
-        assert_eq!(history(Some(&long))[2], clipped, "clipped to the canvas");
-        assert_eq!(
-            history(Some(&Recovery::Gone))[2],
-            format!("{:<13}Session no longer exists", "four")
+            shown("t", true, &Canvas::Retained(model.view(), Some(&retrying))),
+            ["two", "three", "four", "five", "six"]
         );
         let none = |recovery| shown("t", true, &Canvas::NoContent("Disconnected", recovery));
         let centred =
@@ -547,18 +521,6 @@ pub(super) mod tests {
         assert_eq!(diagnostic(&retrying), "transport io_error: reset");
         assert_eq!(diagnostic(&rejected), "unsupported_capability");
         assert_eq!(diagnostic(&Recovery::Gone), "Session no longer exists");
-        model.scroll(1);
-        let session = Session {
-            id: &id(),
-            label: "Lost",
-            annotations: &EMPTY,
-            status: "Disconnected",
-            state: SessionState::Disconnected,
-            control: "Not controlling",
-            error: Some(diagnostic(&retrying)),
-            canvas: Canvas::Retained(model.view(), Some(&retrying)),
-        };
-        assert_eq!(control_slot(&session), HISTORY);
     }
 
     /// DSC-01 (initial-selection case, pure supplement) and the owner's
@@ -736,10 +698,36 @@ pub(super) mod tests {
         (colours, editing): (&crate::theme::Colours, Option<Editing<'_>>),
         toasts: &Toasts,
     ) -> Frame {
+        let session = Session {
+            id: &status::links_slot::tests::on(1),
+            label: "Paint",
+            annotations: &EMPTY,
+            status: "Idle",
+            state: SessionState::Idle,
+            control: "Controlling",
+            error: None,
+            canvas: Canvas::View(model.view()),
+        };
+        framed_session(
+            screen,
+            (session, drawer, rows),
+            now,
+            (colours, editing),
+            toasts,
+        )
+    }
+
+    /// The frame `screen` draws of `session`, as [`framed_toasting`] does.
+    fn framed_session(
+        screen: &mut Screen,
+        (session, drawer, rows): (Session<'_>, &crate::drawer::SessionsDrawer, &[View]),
+        now: Instant,
+        (colours, editing): (&crate::theme::Colours, Option<Editing<'_>>),
+        toasts: &Toasts,
+    ) -> Frame {
         let prefix = ControlKey::from_byte(0x1d).unwrap();
         let home = tempfile::tempdir().unwrap();
         let layout = climon2_core::layout::HomeLayout::at(home.path()).unwrap();
-        let id = status::links_slot::tests::on(1);
         let relays = [status::links_slot::tests::relay(1, "laptop", None)];
         let links = crate::links::LinksDialog::new(prefix, &keymap("t"), true);
         let bindings = crate::bindings::tests::closed(&layout);
@@ -768,16 +756,7 @@ pub(super) mod tests {
             toasts,
             colours,
             now,
-            session: Some(Session {
-                id: &id,
-                label: "Paint",
-                annotations: &EMPTY,
-                status: "Idle",
-                state: SessionState::Idle,
-                control: "Controlling",
-                error: None,
-                canvas: Canvas::View(model.view()),
-            }),
+            session: Some(session),
             theme: Theme::new(None),
             mode: KeyMode::Direct,
             store_notice: false,
@@ -785,6 +764,73 @@ pub(super) mod tests {
             editing,
         };
         screen.frame(&scene)
+    }
+
+    /// REC-02 and CHR-01 (pure supplement; chrome.md, "Read-only history"):
+    /// over retained history the control slot reads `Read-only` and the tab
+    /// sits in the session frame's top edge in its colour, right of the
+    /// small drawer, covering none of the history; with chrome off it takes
+    /// the history's top row. A live session has neither.
+    #[test]
+    fn rec_02_retained_history_shows_its_tab_and_reads_read_only() {
+        let model = model(44, 7, b"one\r\ntwo");
+        let retrying = Recovery::Retrying("link lost".into());
+        let on = Chrome {
+            on: true,
+            hidden: false,
+        };
+        let off = Chrome { on: false, ..on };
+        let drawn = |chrome, canvas| {
+            let mut screen = Screen::new(TerminalSize { cols: 60, rows: 10 }, &keymap("t"), true);
+            screen.chrome(chrome);
+            let drawer = crate::drawer::SessionsDrawer::new(true, Width::Cells(12));
+            screen.sessions(drawer.committed());
+            let colours = crate::theme::Colours::new(None);
+            let session = Session {
+                id: &id(),
+                label: "",
+                annotations: &EMPTY,
+                status: "Link lost",
+                state: SessionState::LinkLost,
+                control: "Not controlling",
+                error: None,
+                canvas,
+            };
+            let shown = (session, &drawer, &[][..]);
+            let look = (&colours, None);
+            framed_session(&mut screen, shown, instant(), look, &Toasts::default()).buffer
+        };
+        let retained = || Canvas::Retained(model.view(), Some(&retrying));
+        let framed = drawn(on, retained());
+        assert!(
+            text(&framed, 0).contains(" Read-only "),
+            "{}",
+            text(&framed, 0)
+        );
+        let edge = format!(
+            "{}▄▄ Link lost · Reconnecting... · read-only hi…▄▄",
+            "─".repeat(12)
+        );
+        assert_eq!(text(&framed, 1), edge);
+        let bold = Modifier::BOLD | Modifier::REVERSED;
+        let look = |x: u16| (framed[(x, 1)].fg, framed[(x, 1)].modifier);
+        assert_eq!(look(14), (Color::DarkGray, bold));
+        assert_eq!(look(57), (Color::DarkGray, bold));
+        assert_eq!(look(13), (Color::DarkGray, Modifier::empty()));
+        assert!(text(&framed, 3).contains("█ one "), "{}", text(&framed, 3));
+        let bare = drawn(off, retained());
+        let row = text(&bare, 1);
+        assert!(
+            row.ends_with("─ Link lost · Reconnecting... · read-only histor…"),
+            "{row}"
+        );
+        assert!(text(&bare, 2).contains("two"), "{}", text(&bare, 2));
+        let live = drawn(on, Canvas::View(model.view()));
+        assert_eq!(
+            text(&live, 1),
+            format!("{}{}", "─".repeat(12), "▄".repeat(48))
+        );
+        assert!(!text(&live, 0).contains("Read-only"));
     }
 
     /// TST-05 (pure supplement): a session's toast names its row's machine

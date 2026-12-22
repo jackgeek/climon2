@@ -288,8 +288,9 @@ empty screen shows these messages instead.
 
 ## When things go wrong
 
-If the monitor loses a session, that session's view shows `Reconnecting...`
-while it tries again, waiting a little longer each time. It stops trying when
+If the monitor loses a session, that session's last output stays, labelled
+`Disconnected · Reconnecting... · read-only history` while it tries
+again, waiting a little longer each time. It stops trying when
 the session refuses for good or the config file is bad. It never resends
 typing, requests or kills that may already have arrived. The monitor stays
 open when there are no sessions, or all of them have finished.
