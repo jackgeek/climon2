@@ -60,19 +60,29 @@ fn start(argv: &[&str]) -> Hosted {
 
 /// Output read until `done` holds for it, or a read fails; the read that
 /// stopped it is returned too. Each look reads all there is.
+/// The output up to the first read after which `done` holds, the read's
+/// end, or all of it once the session ends or the wait gives up. Reads take
+/// a few bytes at a time and stop as soon as `done` holds, so the text never
+/// runs on into what the pseudoconsole writes as it closes after the
+/// command ends (`?1004l`, `?9001l`).
 fn read_until(hosted: &Hosted, done: impl Fn(&str) -> bool) -> (String, io::Result<usize>) {
     let mut text = Vec::new();
     give_up::until(|gave_up| {
-        let read = loop {
-            let mut buffer = [0u8; 4096];
-            match hosted.read(&mut buffer) {
-                Ok(count) => text.extend_from_slice(&buffer[..count]),
-                other => break other,
+        loop {
+            let mut buffer = [0u8; 7];
+            let read = hosted.read(&mut buffer);
+            if let Ok(count) = read {
+                text.extend_from_slice(&buffer[..count]);
             }
-        };
-        let shown = String::from_utf8_lossy(&text).into_owned();
-        let failed = matches!(&read, Err(error) if error.kind() != io::ErrorKind::WouldBlock);
-        (done(&shown) || failed || gave_up).then_some((shown, read))
+            let shown = String::from_utf8_lossy(&text).into_owned();
+            let waiting = matches!(&read, Err(error) if error.kind() == io::ErrorKind::WouldBlock);
+            if done(&shown) || read.is_err() && !waiting {
+                return Some((shown, read));
+            }
+            if waiting {
+                return gave_up.then_some((shown, read));
+            }
+        }
     })
 }
 
