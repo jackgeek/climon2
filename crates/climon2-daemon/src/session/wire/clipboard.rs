@@ -166,7 +166,7 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
         let pulling = self
             .opened
             .iter()
-            .filter(|(_, opened)| opened.pull.is_some());
+            .filter(|(_, opened)| opened.pulling());
         let pulling: Vec<u64> = pulling.map(|(id, _)| *id).collect();
         for id in pulling {
             self.deliver_copy(id);

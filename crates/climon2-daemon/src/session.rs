@@ -375,13 +375,14 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
         !self.running() || self.finish_deadline.is_some()
     }
 
-    /// Input on its way to the command; a restoration or a resize on its
-    /// way to a connection; or a connection with output queued or still
-    /// without its hello.
+    /// Input on its way to the command; a restoration, a resize or a
+    /// clipboard copy on its way to a connection; or a connection with
+    /// output queued, still without its hello, or closing.
     fn delivering(&self) -> bool {
         !self.pty_writes.idle()
             || !self.pending_restorations.is_empty()
             || self.deliveries.values().any(Delivery::timed)
+            || self.opened.values().any(wire::Opened::pulling)
             || self.connections.values().any(Connection::timed)
     }
 

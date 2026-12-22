@@ -238,10 +238,10 @@ impl Connection {
         !self.close_when_empty
     }
 
-    /// Work the session loop looks at every tick: output queued, or a
-    /// hello still due.
+    /// Work the session loop looks at every tick: output queued, a hello
+    /// still due, or a close it has yet to make.
     pub fn timed(&self) -> bool {
-        !self.available() || self.protocol == Protocol::AwaitingHello
+        !self.available() || !self.receiving() || self.protocol == Protocol::AwaitingHello
     }
 
     /// What the session loop's wait watches the connection for: frames
@@ -513,7 +513,8 @@ mod tests {
     }
 
     /// #1461: the session loop looks every tick at a connection still
-    /// without its hello or with output queued; otherwise it sleeps until its frames arrive. A connection that receives is watched for
+    /// without its hello, with output queued, or closing; otherwise it
+    /// sleeps until its frames arrive. A connection that receives is watched for
     /// frames, and also for room while output is queued; one closing is
     /// watched only for room, and not at all once its output is written.
     #[test]
@@ -532,6 +533,7 @@ mod tests {
         connection.close_after_flush();
         assert_eq!(woken(&connection), Some((true, false)));
         connection.flush().unwrap();
+        assert!(connection.timed());
         assert_eq!(woken(&connection), None);
     }
 }
