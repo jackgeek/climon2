@@ -46,8 +46,10 @@ a time.
     states what it reads.
   - A browser test moves the page's time with the test framework's fake
     timers (Playwright's `page.clock`) and waits for an effect, with
-    timeouts that are give-up limits, minutes long. The xtask check does not
-    read browser tests, so review holds them to this.
+    timeouts that are give-up limits, minutes long, set only in Playwright's
+    configuration. `cargo xtask page-gate`, a part of `cargo xtask check`,
+    checks this in the TypeScript tests with ESLint;
+    `tools/page-gate/eslint.config.js` states what it reads.
 
 - Claim every ADR number and acceptance scenario ID (such as `CFG-02`) before you
   write it: `main` does not show what other sessions' open branches hold. The

@@ -2,7 +2,6 @@
 // the pinned Node, Playwright and browsers, and names the installed programs
 // and the folder for what a failed test leaves.
 import { defineConfig } from "@playwright/test";
-import { GIVE_UP } from "./give-up";
 
 /**
  * The tag of a scenario whose layer is `Page, all` in the acceptance
@@ -18,8 +17,11 @@ export default defineConfig({
   forbidOnly: true,
   retries: 0,
   reporter: "list",
-  timeout: GIVE_UP,
-  expect: { timeout: GIVE_UP },
+  // The one place that names real time, as `give_up.rs` is for the Rust tests:
+  // a test waits for an effect, and these limits, five minutes, only end one
+  // that hangs. ESLint fails on a shorter one.
+  timeout: 300_000,
+  expect: { timeout: 300_000 },
   use: { trace: "retain-on-failure" },
   projects: [
     { name: "chromium", use: { browserName: "chromium" } },

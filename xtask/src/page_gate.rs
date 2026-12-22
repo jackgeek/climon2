@@ -14,6 +14,10 @@
 //! All the logic is mutated each time, not only what changed: a mutant takes
 //! milliseconds, so there is no choice of functions to get wrong, and a test
 //! that grows weaker is caught as well as a function that changes.
+//!
+//! The gate also holds the page's tests to no real timers ([`timing`]).
+mod timing;
+
 #[allow(dead_code, reason = "the page's build uses the rest")]
 #[path = "../../crates/climon2-web/builder/bun.rs"]
 mod bun;
@@ -32,8 +36,13 @@ const BUN_PIN: &str = include_str!("../../pins/bun.txt");
 const DRAWING: &str = "drawing.txt";
 /// What of a page the gate copies, where it has it.
 const PAGE: [&str; 5] = ["package.json", "bun.lock", "bunfig.toml", "src", "tests"];
-/// StrykerJS's packages.
-const TOOLS: [&str; 3] = ["package.json", "bun.lock", "bunfig.toml"];
+/// The packages of StrykerJS and ESLint, and ESLint's rules.
+const TOOLS: [&str; 4] = [
+    "package.json",
+    "bun.lock",
+    "bunfig.toml",
+    "eslint.config.js",
+];
 /// How long a mutant's test run may take past the unchanged one's before it
 /// counts as hung, and so as caught: a thousand times what a run takes, so
 /// that a slow machine never passes for a caught mutant.
@@ -57,6 +66,7 @@ pub(crate) fn check(
     workers: &str,
 ) -> io::Result<()> {
     let gate = Gate::prepare(root, crapper, limit, workers)?;
+    timing::check(root, |folder| gate.eslint(folder))?;
     prove(root, &gate)?;
     let page = root.join("crates/climon2-web/page");
     let verdict = gate.judge(&page, &drawing(&page)?)?;
@@ -124,7 +134,7 @@ struct Verdict {
 /// The gate's tools, ready to run.
 struct Gate<'a, C> {
     bun: PathBuf,
-    /// Holds StrykerJS, Bun's package cache and the copy of the page.
+    /// Holds StrykerJS, ESLint, Bun's package cache and the copy of the page.
     work: PathBuf,
     crapper: C,
     limit: &'a str,
@@ -132,8 +142,8 @@ struct Gate<'a, C> {
 }
 
 impl<'a, C: Fn() -> Command> Gate<'a, C> {
-    /// Installs StrykerJS as its lockfile pins it, under `target`. Once it
-    /// is there this downloads nothing.
+    /// Installs StrykerJS and ESLint as their lockfile pins them, under
+    /// `target`. Once they are there this downloads nothing.
     fn prepare(root: &Path, crapper: C, limit: &'a str, workers: &'a str) -> io::Result<Self> {
         let work = root.join("target/page-gate");
         let bun = bun::pinned(BUN_PIN, |name| env::var_os(name), &work.join("bun"))?;
@@ -170,6 +180,18 @@ impl<'a, C: Fn() -> Command> Gate<'a, C> {
                 .args(["install", "--frozen-lockfile", "--ignore-scripts"])
                 .args(["--no-progress", "--no-summary"]),
         )
+    }
+
+    /// ESLint with the gate's rules, to run in `folder`.
+    fn eslint(&self, folder: &Path) -> Command {
+        let tools = self.tools();
+        let mut command = self.bun(folder);
+        command
+            .arg("--bun")
+            .arg(tools.join("node_modules/eslint/bin/eslint.js"))
+            .arg("--config")
+            .arg(tools.join("eslint.config.js"));
+        command
     }
 
     /// Judges the page of the folder `page`, whose files `drawing` are
