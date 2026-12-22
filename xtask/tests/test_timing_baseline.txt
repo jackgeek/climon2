@@ -7,16 +7,11 @@
 crates/climon2-cli/tests/gaps_windows.rs real-time 1
 crates/climon2-cli/tests/gaps_windows.rs real-time-helper 3
 crates/climon2-cli/tests/limits_windows.rs real-time-helper 2
-crates/climon2-client/src/embedded.rs shipped-real-clock 1
-crates/climon2-client/src/library/hooks.rs shipped-real-clock 1
 crates/climon2-daemon/src/pty.rs duration-hook 1
 crates/climon2-daemon/src/session.rs duration-hook 1
 crates/climon2-discovery/tests/discovery.rs real-time 6
 crates/climon2-e2e/tests/relay_limits.rs real-time 10
 crates/climon2-e2e/tests/relay_limits.rs real-time-helper 6
-crates/climon2-fixtures/src/bin/library/peer.rs real-time 2
-crates/climon2-fixtures/src/bin/library/peer.rs real-time-helper 8
-crates/climon2-fixtures/src/bin/library/script.rs real-time-helper 3
 crates/climon2-link-peers/src/reader.rs real-time 3
 crates/climon2-link-peers/src/reader.rs real-time-helper 1
 crates/climon2-platform/src/daemon.rs real-time 1

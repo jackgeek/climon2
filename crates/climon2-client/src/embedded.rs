@@ -17,7 +17,7 @@ use climon2_core::{
 use climon2_platform::{
     daemon,
     library::{Functions, Library, Loader},
-    logging::library_log_name,
+    logging::{self, library_log_name},
     native_path::NativePath,
     notifier,
 };
@@ -28,7 +28,7 @@ use std::{
     slice,
     sync::mpsc::{self, Receiver, Sender},
     thread::{self, JoinHandle},
-    time::{Duration, SystemTime},
+    time::Duration,
 };
 
 /// The executable's fixed `cm1_limits` (spec #73, Client executable): the
@@ -114,7 +114,7 @@ pub(crate) fn session_instance(
 ) -> io::Result<Embedded> {
     let (library, release) = own_library()?;
     let socket = Path::new(metadata.socket_path.as_str());
-    let log = library_log_name(SystemTime::now(), std::process::id())?;
+    let log = library_log_name(logging::now(), std::process::id())?;
     let startup = Startup {
         session: metadata.session_id.bytes(),
         release,

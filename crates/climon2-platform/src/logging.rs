@@ -64,7 +64,7 @@ impl Role {
 }
 
 /// The time a log is named or dated by, from the clock seam.
-fn now() -> SystemTime {
+pub fn now() -> SystemTime {
     SystemTime::UNIX_EPOCH + crate::clock::wall()
 }
 
