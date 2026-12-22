@@ -91,9 +91,12 @@ fn work(home: &Home) -> PathBuf {
     home.0.path().join("work")
 }
 
-/// The outer `pwsh` at the prompt `OUTER> `, hosted under `model`.
+/// The outer `pwsh` at the prompt `OUTER> `, hosted under `model`. What it
+/// starts logs at debug level: a release archive logs from info up unless
+/// told, and then never writes the lines a test waits for (#1868).
 fn outer(package: &Package, home: &Home, pwsh: &Path, model: HostModel) -> Terminal {
-    let shell = home.pwsh(package, pwsh, "OUTER");
+    let mut shell = home.pwsh(package, pwsh, "OUTER");
+    shell.env("CLIMON2_LOG", "debug");
     let mut terminal =
         Terminal::spawn_hosted(shell, ROWS, COLS, Options::default(), hosted(model)).unwrap();
     wait(&mut terminal, home, "OUTER> ");
@@ -482,9 +485,14 @@ fn a_vs_code_hosted_client_detaches_and_ends_when_its_session_is_killed() {
     wait(&mut terminal, &home, "INNER> ");
     // The prompt can be part of the screen the client restores, and keys
     // typed while it restores are dropped, the detach among them (#1854).
-    climon2_test_term::give_up::wait_for("the client to be ready", || {
-        home.logs().contains("client ready").then_some(())
-    });
+    let ready =
+        climon2_test_term::give_up::poll_for(|| home.logs().contains("client ready").then_some(()));
+    assert!(
+        ready.is_some(),
+        "the client never logged that it is ready:\n{}\nLOGS:\n{}",
+        terminal.screen(),
+        home.logs()
+    );
     let [session] = home.sessions().try_into().unwrap();
     let id = session.session_id.to_string();
     terminal.send(DETACH).unwrap();

@@ -39,6 +39,7 @@ use std::{
 use support::{
     Home, Package, VERSION,
     hub::{Hub, hub_size, lists},
+    noted_relay,
     pair::{RELAYED, RelayHome, host_name, logged, outside},
     processes,
     release::{SECOND, install_second_release, make_current},
@@ -172,6 +173,15 @@ fn restarted_relay() -> Option<RelayHome> {
             .is_some_and(|bar| bar.starts_with(" Listening"))
     });
     Some(relay)
+}
+
+/// #1867: a relay's note read while the relay rewrites it, when it is empty
+/// or only begun, is read again until it is whole.
+#[test]
+fn a_relays_note_is_read_again_until_it_is_whole() {
+    let mut reads = ["", "pid 12", "pid 1234, listening on 127.0.0.1:7"].into_iter();
+    let noted = noted_relay(|| reads.next().expect("a whole note ends the wait").to_owned());
+    assert_eq!(noted, (1234, "127.0.0.1:7".to_owned()));
 }
 
 /// Waits until no relay of either version runs.
