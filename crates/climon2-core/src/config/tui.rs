@@ -230,6 +230,8 @@ pub struct AnimationMs {
     pub toast_border: u16,
     pub toast_hold: u16,
     pub toast_fade: u16,
+    /// How long a dropped key's flash lasts, with animations off too.
+    pub key_dropped: u16,
 }
 
 impl Default for AnimationMs {
@@ -241,6 +243,7 @@ impl Default for AnimationMs {
             toast_border: 400,
             toast_hold: 2000,
             toast_fade: 300,
+            key_dropped: 350,
         }
     }
 }
@@ -263,6 +266,7 @@ impl AnimationMs {
                 &|s| ms("toast_border", &mut s.toast_border),
                 &|s| ms("toast_hold", &mut s.toast_hold),
                 &|s| ms("toast_fade", &mut s.toast_fade),
+                &|s| ms("key_dropped", &mut s.key_dropped),
             ],
         )
     }

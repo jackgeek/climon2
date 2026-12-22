@@ -48,8 +48,9 @@ pub(crate) enum Routed {
     /// prefix a doubled prefix is.
     Key(Key),
     /// The prefix byte and a key that runs no command: an application
-    /// receives both, a modal neither.
-    Unknown(u8, Key),
+    /// receives both, a modal neither. Last, the key it names, decoded
+    /// from the kitty keyboard protocol on a kitty host (#1503).
+    Unknown(u8, Key, Option<climon2_monitor::command::Key>),
     /// The rest of a key whose Escape was released to the application
     /// before the rest arrived: an application receives the key without its
     /// leading Escape, a modal nothing.
@@ -345,7 +346,7 @@ impl Router {
                 None
             }
             Resolved::Run(command) => Some(Routed::Command(command)),
-            Resolved::SendPrefixed => Some(Routed::Unknown(self.prefix, key)),
+            Resolved::SendPrefixed => Some(Routed::Unknown(self.prefix, key, decoded)),
             Resolved::Send => Some(Routed::Key(self.literal(pending, key))),
         }
     }
@@ -384,6 +385,12 @@ mod tests {
     pub(super) const HELP: Routed = consumer(ConsumerCommand::KeyBindings);
     pub(super) const LINKS: Routed = consumer(ConsumerCommand::Links);
     pub(super) const ESCAPE: Routed = Routed::Key(Key::Escape);
+
+    /// The prefix byte and an unbound key a legacy host sent.
+    pub(super) fn unbound(prefix: u8, key: Key) -> Routed {
+        let named = crate::keys::decode(&key);
+        Routed::Unknown(prefix, key, named)
+    }
 
     pub(super) fn moded(prefix: &str, mode: KeyMode) -> Router {
         let prefix = ControlKey::from_name(prefix).unwrap();
@@ -535,7 +542,7 @@ mod tests {
         );
         assert_eq!(
             router("Ctrl+]").read(b"\x1dL"),
-            [Routed::Unknown(0x1d, Key::Bytes(b"L".to_vec()))]
+            [unbound(0x1d, Key::Bytes(b"L".to_vec()))]
         );
         assert_eq!(router("Ctrl+B").read(b"\x02g\x02x"), [LIST, EXIT]);
         assert_eq!(router("Ctrl+B").read(b"\x1dx"), typed(b"\x1dx"));
@@ -609,7 +616,7 @@ mod tests {
         let mut router = router("Ctrl+]");
         let unknown: Vec<_> = b"fmqzJSXC\x14 \r"
             .iter()
-            .map(|byte| Routed::Unknown(0x1d, Key::Bytes(vec![*byte])))
+            .map(|byte| unbound(0x1d, Key::Bytes(vec![*byte])))
             .collect();
         let read: Vec<u8> = b"fmqzJSXC\x14 \r"
             .iter()
@@ -618,11 +625,11 @@ mod tests {
         assert_eq!(router.read(&read), unknown);
         assert_eq!(
             router.read(b"\x1d\x1b[Cx"),
-            [Routed::Unknown(0x1d, Key::Cursor(b'C')), bytes(b"x")]
+            [unbound(0x1d, Key::Cursor(b'C')), bytes(b"x")]
         );
         assert_eq!(
             router.read(b"\x1d\x1bx"),
-            [Routed::Unknown(0x1d, Key::Escape), bytes(b"x")]
+            [unbound(0x1d, Key::Escape), bytes(b"x")]
         );
     }
 
@@ -699,7 +706,7 @@ mod tests {
             router.read(b"\x1b[A\x1bz"),
             [
                 Routed::Key(Key::Cursor(b'A')),
-                Routed::Unknown(0x1b, Key::Bytes(b"z".to_vec()))
+                unbound(0x1b, Key::Bytes(b"z".to_vec()))
             ]
         );
     }

@@ -407,7 +407,7 @@ mod tests {
         assert_eq!(router.read(b"\x1b[27u"), [ESCAPE]);
         assert_eq!(
             router.read(b"\x1b[91;5u\x1b[27u"),
-            [Routed::Unknown(0x1b, Key::Escape)]
+            [Routed::Unknown(0x1b, Key::Escape, None)]
         );
         assert_eq!(router.read(b"\x1b[91;5u\x1b[91;5u"), typed(b"\x1b"));
         assert_eq!(router.read(b"\x1b[120;3u"), [bytes(b"\x1bx")]);

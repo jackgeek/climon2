@@ -40,7 +40,7 @@ impl Interface {
 
     /// Whether `command` runs now: this interface offers it and the library
     /// says it is available in `context`.
-    fn runnable(&self, command: Command, context: &Context) -> bool {
+    pub(super) fn runnable(&self, command: Command, context: &Context) -> bool {
         keys::offered(command) && self.monitor.available(command, context).is_ok()
     }
 

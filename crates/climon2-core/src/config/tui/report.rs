@@ -87,6 +87,7 @@ impl AnimationMs {
             toast_border,
             toast_hold,
             toast_fade,
+            key_dropped,
         } = self;
         json!({
             "drawer_slide": drawer_slide,
@@ -95,6 +96,7 @@ impl AnimationMs {
             "toast_border": toast_border,
             "toast_hold": toast_hold,
             "toast_fade": toast_fade,
+            "key_dropped": key_dropped,
         })
     }
 }

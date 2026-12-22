@@ -16,7 +16,7 @@ use ratatui::{
     buffer::{Buffer, CellDiffOption},
     layout::{Constraint, Rect},
     style::{Color, Modifier, Style},
-    text::Line,
+    text::{Line, Span},
     widgets::{Paragraph, Widget},
 };
 use std::{io, num::NonZeroU16, time::Instant};
@@ -176,6 +176,8 @@ pub(crate) struct Scene<'a> {
     /// The host's colours, which a toast's text fades toward (#859).
     pub(crate) colours: &'a Colours,
     pub(crate) now: Instant,
+    /// Whether a dropped key is flashing the reason on screen (#1503).
+    pub(crate) flash: bool,
     pub(crate) session: Option<Session<'a>>,
     /// How the monitor colours its own cells (#848).
     pub(crate) theme: Theme,
@@ -484,7 +486,7 @@ impl Screen {
     fn exit_frame(&self, waiting: usize) -> Frame {
         let area = Rect::new(0, 0, self.size.cols, self.size.rows);
         let mut buffer = Buffer::empty(area);
-        centred(&[&exiting(waiting)], &mut buffer, area);
+        centred(vec![exiting(waiting).into()], &mut buffer, area);
         Frame {
             buffer,
             ..Frame::default()

@@ -48,14 +48,20 @@ fn says(label: &str, recovery: Option<&Recovery>) -> String {
 }
 
 /// Draws the `tab`, if there is one, a space either side and cut with `…`,
-/// from the left of the row `area`, bold and reversed in the frame's `line`.
-pub(super) fn draw(tab: Option<String>, buffer: &mut Buffer, area: Rect, line: Style) {
+/// from the left of the row `area`, bold and reversed in the frame's `line`,
+/// or plain in it during a dropped key's `flash` (#1503).
+pub(super) fn draw(
+    tab: Option<String>,
+    buffer: &mut Buffer,
+    area: Rect,
+    (line, flash): (Style, bool),
+) {
     let Some(text) = tab else {
         return;
     };
     let text = format!(" {text} ");
     let cells = usize::from(area.width);
-    let style = line.bold().reversed();
+    let style = [line.bold().reversed(), line][usize::from(flash)];
     buffer.set_stringn(area.x, area.y, truncate(&text, cells), cells, style);
 }
 
@@ -185,7 +191,12 @@ mod tests {
         let line = Style::new().fg(Color::Green);
         let row = Rect::new(0, 0, 14, 1);
         let mut buffer = Buffer::empty(row);
-        draw(Some("ab".into()), &mut buffer, Rect::new(2, 0, 9, 1), line);
+        draw(
+            Some("ab".into()),
+            &mut buffer,
+            Rect::new(2, 0, 9, 1),
+            (line, false),
+        );
         let mut expected = Buffer::empty(row);
         let style = line.add_modifier(Modifier::BOLD | Modifier::REVERSED);
         expected.set_string(2, 0, " ab ", style);
@@ -194,14 +205,19 @@ mod tests {
             Some("abcdefghij".into()),
             &mut buffer,
             Rect::new(2, 0, 9, 1),
-            line,
+            (line, false),
         );
         expected.set_string(2, 0, " abcdefg…", style);
         assert_eq!(buffer, expected);
         let mut narrow = Buffer::empty(row);
-        draw(Some("ab".into()), &mut narrow, Rect::new(2, 0, 0, 1), line);
+        draw(
+            Some("ab".into()),
+            &mut narrow,
+            Rect::new(2, 0, 0, 1),
+            (line, false),
+        );
         assert_eq!(narrow, Buffer::empty(row));
-        draw(None, &mut narrow, row, line);
+        draw(None, &mut narrow, row, (line, false));
         assert_eq!(narrow, Buffer::empty(row));
     }
 

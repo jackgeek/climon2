@@ -306,6 +306,8 @@ Linux and macOS print; Windows prints one of its own.
 # toast_hold = 2000
 # Milliseconds a toast takes to fade; 0 is immediate. 0 to 5000.
 # toast_fade = 300
+# Milliseconds a key that goes nowhere flashes the reason on screen, with animations off too; 0 turns the flash off. 0 to 5000.
+# key_dropped = 350
 
 [tui.toast]
 # Where toasts sit: top, center or bottom, then -left, -middle or -right. "top-left", "top-middle", "top-right", "center-left", "center-middle", "center-right", "bottom-left", "bottom-middle" or "bottom-right".
@@ -703,7 +705,9 @@ file.
 
 **Animations.** `animations` (true or false) turns every animation on or off.
 Each `animation_ms` value is a whole number from 0 to 5000 milliseconds; 0
-makes that step immediate.
+makes that step immediate. `key_dropped` is how long a key that goes nowhere
+flashes the reason on screen: it applies even with `animations` off, and 0
+turns the flash off.
 
 **Toasts.** `toast.position` is one of nine places: `top`, `center` or
 `bottom`, then `-left`, `-middle` or `-right`. `toast.margin` keeps toasts

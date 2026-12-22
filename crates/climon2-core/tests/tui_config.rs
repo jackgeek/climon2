@@ -74,9 +74,10 @@ fn set02_every_default_is_the_documented_one() {
             ms.drawer_text_fade_in,
             ms.toast_border,
             ms.toast_hold,
-            ms.toast_fade
+            ms.toast_fade,
+            ms.key_dropped
         ],
-        [150, 100, 100, 400, 2000, 300]
+        [150, 100, 100, 400, 2000, 300, 350]
     );
     assert_eq!(
         defaults.toast.position,
@@ -204,6 +205,7 @@ fn set01_every_setting_accepts_its_limits() {
         toast_border = 5000
         toast_hold = 0
         toast_fade = 5000
+        key_dropped = 0
         [tui.toast]
         position = "top-left"
         margin = { rows = 0, columns = 10 }
@@ -232,9 +234,10 @@ fn set01_every_setting_accepts_its_limits() {
             ms.drawer_text_fade_in,
             ms.toast_border,
             ms.toast_hold,
-            ms.toast_fade
+            ms.toast_fade,
+            ms.key_dropped
         ],
-        [0, 5000, 0, 5000, 0, 5000]
+        [0, 5000, 0, 5000, 0, 5000, 0]
     );
     assert_eq!(settings.toast.position, (Vertical::Top, Horizontal::Left));
     assert_eq!(
@@ -375,6 +378,7 @@ fn set01_each_fault_is_refused_with_the_listed_message() {
         "toast_border",
         "toast_hold",
         "toast_fade",
+        "key_dropped",
     ] {
         let expected = format!("tui.animation_ms.{name} must be an integer from 0 to 5000");
         for wrong in ["5001", "-1", "\"100\"", "1.5"] {

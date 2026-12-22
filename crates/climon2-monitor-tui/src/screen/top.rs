@@ -14,10 +14,10 @@ pub(crate) fn error<'a>(
     notice.or(own).or(late.then_some(LATE_INCOMPLETE))
 }
 
-/// The host's top row reversed: `text` from the left, clipped by display
-/// cell.
-pub(super) fn top_row(buffer: &mut Buffer, text: &str) {
-    let style = Style::new().reversed();
+/// The host's top row reversed, or plain during a dropped key's `flash`
+/// (#1503): `text` from the left, clipped by display cell.
+pub(super) fn top_row(buffer: &mut Buffer, text: &str, flash: bool) {
+    let style = [Style::new().reversed(), Style::new()][usize::from(flash)];
     let blank = " ".repeat(buffer.area.width.into());
     for text in [&blank, text] {
         buffer.set_string(0, 0, text, style);
@@ -106,7 +106,7 @@ mod tests {
         for (cols, said) in [(20, "Terminal too small  "), (4, "Term")] {
             let host = Rect::new(0, 0, cols, 2);
             let mut shown = Buffer::empty(host);
-            top_row(&mut shown, TOO_SMALL);
+            top_row(&mut shown, TOO_SMALL, false);
             let mut expected = Buffer::empty(host);
             expected.set_string(0, 0, said, reversed);
             assert_eq!(shown, expected);

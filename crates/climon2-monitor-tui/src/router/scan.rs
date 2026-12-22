@@ -306,7 +306,7 @@ mod tests {
                 ESCAPE,
                 ESCAPE,
                 bytes(b"x"),
-                Routed::Unknown(0x1d, Key::Bytes(b"J".to_vec())),
+                unbound(0x1d, Key::Bytes(b"J".to_vec())),
                 bytes(b"\xff"),
                 bytes(b"\x00"),
             ]

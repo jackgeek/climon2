@@ -252,6 +252,8 @@ KEY-14 covers this section.
 
 ## Dropped keys
 
+Implemented by [#1503](https://github.com/jackgeek/climon2/issues/1503).
+
 A key meant for the session that goes nowhere flashes the reason already on
 screen: it turns reversed for one beat.
 
@@ -260,13 +262,16 @@ screen: it turns reversed for one beat.
 | The take control screen | Its text |
 | [Read-only history](chrome.md#read-only-history) of a final, disconnected or link-lost session | The history tab, which turns plain for the beat |
 | A session not yet connected | `No terminal content is available.` |
-| A host too small for the session | `Terminal too small` |
+| A host too small for the session | `Terminal too small`, whose row is reversed already and turns plain for the beat |
 
 The take-control key on a screen where it cannot act flashes in the same way.
 No bell rings and nothing moves.
 
 Only one flash shows at a time. A key pressed during a flash neither restarts
-nor lengthens it, so a held key blinks slowly. A paste counts as one key.
+nor lengthens it, so a held key blinks slowly: the next flash begins only once
+the screen has been drawn without the last. A paste counts as one key. On a
+terminal without the kitty keyboard protocol, a lone Escape flashes only when
+the next key arrives, because until then it may be the start of another key.
 
 `tui.animation_ms.key_dropped` sets the beat: 0 to 5000 milliseconds, 350 by
 default, and 0 turns the flash off. It still applies when `tui.animations` is
@@ -276,9 +281,13 @@ The prefix, then a key bound to nothing, shows the notice
 `No command on Ctrl+5 then X` when the sessions drawer or a dialog has the
 keys, or the session cannot take input. It is spelled for the actual prefix,
 as [the prefix is shown](#showing-the-prefix) everywhere, merges with an
-identical notice as every notice does, and replaces the flash. When the
-session takes input, the prefix and the key are still sent to it, with no
-message, because a program in the session may want them.
+identical notice as every notice does, and replaces the flash. On a host too
+small for a toast it waits until there is room, as every toast does. The
+notice calls Enter, Tab, Space, Backspace and Esc by those names, any other key
+what the key bindings screen calls it, and a key the monitor has no name for,
+such as `F5`, `that key`. When the session takes input, the prefix and the key
+are still sent to it, with no message, because a program in the session may
+want them.
 
 INP-06 covers this section.
 

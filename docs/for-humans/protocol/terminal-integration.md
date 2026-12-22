@@ -391,9 +391,8 @@ status, what happens next and `read-only history`: for example
 `Disconnected · Reconnecting... · read-only history` while recovery is
 scheduled or active, and `<label> · Not reconnecting: <why> · read-only history`
 once it stops. The control slot reads `Read-only` over retained history.
-Keys meant for the session that reach none are never buffered or sent; agreed
-in [#1455](https://github.com/jackgeek/climon2/issues/1455) and not
-implemented, they will flash the tab. Cache alone cannot become a live model.
+Keys meant for the session that reach none are never buffered or sent; they
+[flash the tab](../behaviour/monitor/keys.md#dropped-keys). Cache alone cannot become a live model.
 The [lifecycle contract](../behaviour/monitor/lifecycle.md) keeps the monitor open through
 empty/all-final states, preserves selected identity and forbids automatic
 replacement acquisition. Recovery is automatic exponential passive backoff for

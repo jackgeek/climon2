@@ -78,7 +78,7 @@ impl Screen {
         slid: (u16, u16),
     ) -> Option<HostCursor> {
         if self.desire().is_none() {
-            top_row(buffer, TOO_SMALL);
+            top_row(buffer, TOO_SMALL, scene.flash);
             return None;
         }
         let status = self.shown(scene);
@@ -87,7 +87,10 @@ impl Screen {
         self.spots = spots;
         let below = self.canvas_area(slid);
         let cursor = match &scene.session {
-            Some(session) => self.canvas(session.id, &session.canvas, (buffer, underlines), below),
+            Some(session) => {
+                let canvas = (&session.canvas, scene.flash);
+                self.canvas(session.id, canvas, (buffer, underlines), below)
+            }
             None => {
                 self.body(scene, buffer, below);
                 None
@@ -98,7 +101,7 @@ impl Screen {
         }
         let tab = scene.session.as_ref().and_then(history::tab);
         let area = self.tab_area(slid, below, scene.editing.is_none());
-        history::draw(tab, buffer, area, line);
+        history::draw(tab, buffer, area, (line, scene.flash));
         let shows = |cursor: &HostCursor| below.contains((cursor.column, cursor.row).into());
         cursor.filter(shows)
     }
@@ -216,16 +219,18 @@ impl Screen {
         let lines: Vec<_> = std::iter::once(state)
             .chain(note)
             .chain(incomplete.iter().map(String::as_str))
+            .map(Line::from)
             .collect();
-        centred(&lines, buffer, below);
+        centred(lines, buffer, below);
     }
 
-    /// The selected session's canvas below the top row; returns the
-    /// cursor its view shows, if any.
+    /// The selected session's canvas below the top row, what it says
+    /// reversed during a dropped key's `flash`; returns the cursor its view
+    /// shows, if any.
     fn canvas(
         &mut self,
         id: &SessionAt,
-        canvas: &Canvas<'_>,
+        (canvas, flash): (&Canvas<'_>, bool),
         (buffer, underlines): (&mut Buffer, &mut Underlines),
         below: Rect,
     ) -> Option<HostCursor> {
@@ -234,28 +239,28 @@ impl Screen {
             Canvas::Retained(view, _) => {
                 painted(view, (buffer, (below.x, below.y)), underlines);
             }
-            text => {
-                let lines = self.text(text);
-                let lines: Vec<_> = lines.iter().map(String::as_str).collect();
-                centred(&lines, buffer, below);
-            }
+            text => centred(self.text(text, flash), buffer, below),
         }
         None
     }
 
     /// The lines a canvas with no view says, centred: the take control screen with
-    /// any takeover hint, or no content, the condition and any overlay.
-    fn text(&self, canvas: &Canvas<'_>) -> Vec<String> {
+    /// any takeover hint, or no content, the condition and any overlay. A
+    /// dropped key's `flash` reverses the whole take control screen, and of
+    /// a session with no content only that it has none (#1503).
+    fn text<'a>(&'a self, canvas: &Canvas<'a>, flash: bool) -> Vec<Line<'a>> {
+        let why = [Style::new(), Style::new().reversed()][usize::from(flash)];
         match canvas {
             Canvas::TakeControlScreen(screen) => std::iter::once(says(*screen))
                 .chain(self.takeover.as_deref())
-                .map(str::to_owned)
+                .map(|line| Span::styled(line, why).into())
                 .collect(),
-            Canvas::NoContent(condition, recovery) => [NO_CONTENT, condition]
-                .map(str::to_owned)
-                .into_iter()
-                .chain(recovery.map(overlay))
-                .collect(),
+            Canvas::NoContent(condition, recovery) => {
+                [Span::styled(NO_CONTENT, why).into(), Line::from(*condition)]
+                    .into_iter()
+                    .chain(recovery.map(|recovery| overlay(recovery).into()))
+                    .collect()
+            }
             _ => Vec::new(),
         }
     }
@@ -376,9 +381,8 @@ fn incomplete(pass: Option<&str>, late: bool) -> Vec<String> {
 }
 
 /// `lines`, each centred, in the middle of `area`.
-pub(super) fn centred(lines: &[&str], buffer: &mut Buffer, area: Rect) {
+pub(super) fn centred(lines: Vec<Line<'_>>, buffer: &mut Buffer, area: Rect) {
     let height = Constraint::Length(lines.len() as u16);
-    let lines: Vec<_> = lines.iter().copied().map(Line::from).collect();
     Paragraph::new(lines)
         .centered()
         .render(area.centered_vertically(height), buffer);
@@ -425,7 +429,10 @@ pub(super) mod tests {
         let mut buffer = Buffer::empty(Rect::new(0, 0, 50, 6));
         let below = Rect::new(0, 1, 50, 5);
         let canvas_of = (&mut buffer, &mut Underlines::new());
-        assert_eq!(screen.canvas(&id(), canvas, canvas_of, below), None);
+        assert_eq!(
+            screen.canvas(&id(), (canvas, false), canvas_of, below),
+            None
+        );
         (1..6)
             .map(|y| {
                 let row: String = (0..50).map(|x| buffer[(x, y)].symbol()).collect();
@@ -619,6 +626,7 @@ pub(super) mod tests {
             toasts: &toasts,
             colours: &colours,
             now: instant(),
+            flash: false,
             session: Some(Session {
                 id: &id,
                 label: "Paint",
@@ -711,7 +719,7 @@ pub(super) mod tests {
         framed_session(
             screen,
             (session, drawer, rows),
-            now,
+            (now, false),
             (colours, editing),
             toasts,
         )
@@ -721,7 +729,7 @@ pub(super) mod tests {
     fn framed_session(
         screen: &mut Screen,
         (session, drawer, rows): (Session<'_>, &crate::drawer::SessionsDrawer, &[View]),
-        now: Instant,
+        (now, flash): (Instant, bool),
         (colours, editing): (&crate::theme::Colours, Option<Editing<'_>>),
         toasts: &Toasts,
     ) -> Frame {
@@ -756,6 +764,7 @@ pub(super) mod tests {
             toasts,
             colours,
             now,
+            flash,
             session: Some(session),
             theme: Theme::new(None),
             mode: KeyMode::Direct,
@@ -798,7 +807,14 @@ pub(super) mod tests {
             };
             let shown = (session, &drawer, &[][..]);
             let look = (&colours, None);
-            framed_session(&mut screen, shown, instant(), look, &Toasts::default()).buffer
+            framed_session(
+                &mut screen,
+                shown,
+                (instant(), false),
+                look,
+                &Toasts::default(),
+            )
+            .buffer
         };
         let retained = || Canvas::Retained(model.view(), Some(&retrying));
         let framed = drawn(on, retained());
@@ -831,6 +847,89 @@ pub(super) mod tests {
             format!("{}{}", "─".repeat(12), "▄".repeat(48))
         );
         assert!(!text(&live, 0).contains("Read-only"));
+    }
+
+    /// INP-06 and TRM-04 (pure supplement; keys.md, "Dropped keys"): a
+    /// flash turns the take control screen's text, that a session has no
+    /// content, but neither its condition nor its recovery, reversed, and
+    /// what is reversed already, the read-only history tab and the
+    /// too-small row, plain. Nothing moves, and a live session's screen
+    /// does not change.
+    #[test]
+    fn inp_06_a_flash_reverses_the_reason_and_moves_nothing() {
+        fn drawn(rows: u16, canvas: Canvas<'_>, flash: bool) -> Buffer {
+            let mut screen = Screen::new(TerminalSize { cols: 60, rows }, &keymap("t"), true);
+            screen.chrome(Chrome {
+                on: true,
+                hidden: false,
+            });
+            let drawer = crate::drawer::SessionsDrawer::new(false, Width::Cells(12));
+            let session = Session {
+                id: &id(),
+                label: "",
+                annotations: &EMPTY,
+                status: "Link lost",
+                state: SessionState::LinkLost,
+                control: "Not controlling",
+                error: None,
+                canvas,
+            };
+            let shown = (session, &drawer, &[][..]);
+            let look = (&crate::theme::Colours::new(None), None);
+            let at = (instant(), flash);
+            framed_session(&mut screen, shown, at, look, &Toasts::default()).buffer
+        }
+        let model = model(56, 5, b"one");
+        let retrying = Recovery::Retrying("link lost".into());
+        // The text whose cells change, and their modifiers before and in
+        // the flash.
+        let flashed = |rows, [before, during]: [Canvas<'_>; 2]| {
+            let (before, during) = (drawn(rows, before, false), drawn(rows, during, true));
+            let cells = before.content.iter().zip(&during.content);
+            let mut said = String::new();
+            let mut looks = Vec::new();
+            for (before, during) in cells {
+                assert_eq!(before.symbol(), during.symbol(), "nothing moves");
+                if before != during {
+                    said.push_str(before.symbol());
+                    looks.push((before.modifier, during.modifier));
+                }
+            }
+            looks.dedup();
+            (said, looks)
+        };
+        let (plain, reversed) = (Modifier::empty(), Modifier::REVERSED);
+        assert_eq!(
+            flashed(
+                12,
+                [(); 2].map(|()| Canvas::TakeControlScreen(TakeControlScreen::NotControlled))
+            ),
+            (
+                "This session is not controlled here.Press T to take control".to_owned(),
+                vec![(plain, reversed)]
+            )
+        );
+        assert_eq!(
+            flashed(
+                12,
+                [(); 2].map(|()| Canvas::NoContent("Starting", Some(&retrying)))
+            ),
+            (NO_CONTENT.to_owned(), vec![(plain, reversed)])
+        );
+        assert_eq!(
+            flashed(
+                12,
+                [(); 2].map(|()| Canvas::Retained(model.view(), Some(&retrying)))
+            ),
+            (
+                " Link lost · Reconnecting... · read-only history ".to_owned(),
+                vec![(Modifier::BOLD | reversed, plain)]
+            )
+        );
+        let small = flashed(3, [(); 2].map(|()| Canvas::View(model.view())));
+        assert_eq!(small, (format!("{TOO_SMALL:<60}"), vec![(reversed, plain)]));
+        let live = flashed(12, [(); 2].map(|()| Canvas::View(model.view())));
+        assert_eq!(live, (String::new(), vec![]));
     }
 
     /// TST-05 (pure supplement): a session's toast names its row's machine

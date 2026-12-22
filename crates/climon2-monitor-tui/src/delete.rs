@@ -295,7 +295,7 @@ mod tests {
                 row: 1,
                 released: false,
             }),
-            Routed::Unknown(0x1d, Key::Bytes(b"\r".to_vec())),
+            Routed::Unknown(0x1d, Key::Bytes(b"\r".to_vec()), None),
             Routed::Rest(Key::Bytes(b"\r".to_vec())),
             Routed::Focus(true),
         ];

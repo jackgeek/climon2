@@ -121,6 +121,7 @@ impl Interface {
         }
         if starts {
             typed.extend(pasted.begin.prefix());
+            self.pasted();
         }
         self.submit(typed);
         let part = library::Paste {
@@ -228,11 +229,16 @@ impl Interface {
     }
 
     /// Runs a command, or gives other input to the open modal element;
-    /// keys nothing claims do nothing.
-    fn unencoded(&mut self, routed: Routed) -> io::Result<Option<Ending>> {
+    /// keys nothing claims flash why they went nowhere, or, after the
+    /// prefix, say so ([`super::dropped`]).
+    pub(super) fn unencoded(&mut self, routed: Routed) -> io::Result<Option<Ending>> {
         match routed {
             Routed::Command(command) => Ok(self.command(command)),
-            Routed::Unknown(..) | Routed::Rest(_) => Ok(None),
+            Routed::Unknown(_, key, named) => {
+                self.unbound(&key, named);
+                Ok(None)
+            }
+            Routed::Rest(_) => Ok(None),
             input => self.modal(&input),
         }
     }
@@ -254,7 +260,7 @@ impl Interface {
     /// The target taking application input, as the library says, unless
     /// the small sessions drawer has the focus: then keys, pastes and the
     /// mouse reach no session (#857).
-    fn taking(&self) -> Option<library::Taking> {
+    pub(super) fn taking(&self) -> Option<library::Taking> {
         let taking = self.monitor.taking(&self.device);
         taking.filter(|_| !self.device.drawer.is_focused())
     }

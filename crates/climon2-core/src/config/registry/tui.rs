@@ -38,7 +38,7 @@ const fn animation(path: &'static str, default: u64, description: &'static str) 
 }
 
 /// Everything under `tui` before the theme.
-pub(super) const TUI: [Setting; 15] = [
+pub(super) const TUI: [Setting; 16] = [
     Setting::new(
         "tui.show_key_hints",
         Kind::Boolean,
@@ -103,6 +103,11 @@ pub(super) const TUI: [Setting; 15] = [
         "tui.animation_ms.toast_fade",
         300,
         "Milliseconds a toast takes to fade; 0 is immediate.",
+    ),
+    animation(
+        "tui.animation_ms.key_dropped",
+        350,
+        "Milliseconds a key that goes nowhere flashes the reason on screen, with animations off too; 0 turns the flash off.",
     ),
     Setting::new(
         "tui.toast.position",

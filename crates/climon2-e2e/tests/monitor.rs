@@ -8145,6 +8145,203 @@ fn moving(
     });
 }
 
+/// Whether every cell of `said` on the host's `row` is reversed (true) or
+/// none is (false); none while the row does not say it.
+fn reversed(terminal: &Terminal, row: usize, said: &str) -> Option<bool> {
+    let cells = terminal.cells(row);
+    let text: Vec<_> = said.chars().map(String::from).collect();
+    let at = cells
+        .windows(text.len())
+        .position(|window| window.iter().map(|cell| &cell.text).eq(&text))?;
+    let cells = &cells[at..at + text.len()];
+    let first = cells[0].rendition.inverse;
+    cells
+        .iter()
+        .all(|cell| cell.rendition.inverse == first)
+        .then_some(first)
+}
+
+/// Types `keys`, which no session takes, and holds that `said`, on the
+/// host's `row`, flashes for one beat of the interface's `clock`: from
+/// whether it is reversed `rest`ing to the opposite, with nothing on the
+/// host moved and no bell. The keys typed again before the beat is over do
+/// not lengthen it.
+fn flashes(
+    (package, terminal): (&Package, &mut Terminal),
+    (clock, from): (&StillClock, &mut u64),
+    keys: &[u8],
+    (row, said, rest): (usize, &str, bool),
+) {
+    let looks = |terminal: &Terminal, look: bool| {
+        whole_frame_shows(terminal, &format!("{said}, reversed: {look}"), |_| {
+            reversed(terminal, row, said) == Some(look)
+        });
+    };
+    looks(terminal, rest);
+    let (screen, heard) = (terminal.screen(), monitor_signals(terminal));
+    terminal.send(keys).unwrap();
+    looks(terminal, !rest);
+    *from += 349;
+    clock.set(*from);
+    read_alone(terminal, monitor_process(package).0, keys);
+    looks(terminal, !rest);
+    // Past the beat, and past when the next frame is due.
+    *from += 100;
+    clock.set(*from);
+    looks(terminal, rest);
+    assert_eq!(terminal.screen(), screen, "nothing moves");
+    assert_eq!(monitor_signals(terminal), heard, "no bell");
+}
+
+/// INP-06, INP-01 (unknown suffix), TRM-04 (typing while too small) and
+/// SET-01 (`key_dropped`'s default, animations off) (Monitor): a key, a
+/// paste and the take-control key where it cannot act flash the reason
+/// already on screen for one beat, `Terminal too small`, the take control
+/// screen's text and the read-only history tab in turn. The prefix then an
+/// unbound key goes to a session that takes input with no message, and
+/// with one that cannot, or the palette open, is one notice naming the
+/// prefix's digit, without a flash.
+///
+/// The interface's clock stands still, and the scenario moves it, so a
+/// release archive, which has no hook, is not asked.
+#[test]
+fn inp_06_a_dropped_key_flashes_the_reason_on_screen_for_one_beat() {
+    if archive() {
+        return;
+    }
+    let package = Package::new();
+    without_first_run_toast(&package);
+    let config = fs::read_to_string(config_file(&package)).unwrap();
+    let still = format!("tui.animations = false\n{config}");
+    fs::write(config_file(&package), still).unwrap();
+    let alpha = kept(&package, &watched("Alpha"), "finish");
+    let file = package.isolation.home().join("interface-clock");
+    let clock = StillClock::stopped(file.clone());
+    let hook = format!("CLIMON2_MONITOR_INTERFACE_CLOCK={}", quote(&file));
+    let mut terminal = outer(&package, &format!("{hook} c2 monitor"));
+    let mut from = 0;
+    let live = controlled("Alpha", RUNNING);
+    moving(Some(&clock), &mut from, &terminal, |screen| {
+        screen.lines().next() == Some(live.as_str()) && screen.contains("RAW")
+    });
+    terminal.send("\x1dv").unwrap();
+    received_by(&package, "Alpha", b"\x1dv");
+
+    terminal.resize(3, COLS).unwrap();
+    let small = format!("{:<120}", "Terminal too small");
+    top_row_is(&mut terminal, &small);
+    for keys in [&b"u"[..], b"t", b"\x1b[200~one\x1b[201~"] {
+        let at = (0, "Terminal too small", true);
+        flashes((&package, &mut terminal), (&clock, &mut from), keys, at);
+    }
+    terminal.resize(ROWS, COLS).unwrap();
+    moving(Some(&clock), &mut from, &terminal, |screen| {
+        screen.lines().next() == Some(live.as_str()) && screen.contains("RAW")
+    });
+    assert!(
+        !terminal.screen().contains("No command on"),
+        "{}",
+        terminal.screen()
+    );
+
+    let mut other = attach(&package, &alpha);
+    moving(Some(&clock), &mut from, &terminal, |screen| {
+        screen == take_control_screen("Alpha", RUNNING)
+    });
+    let screen = terminal.screen();
+    let on = |said: &str| screen.lines().position(|line| line.contains(said)).unwrap();
+    for said in [VIEWED_ELSEWHERE, TAKEOVER_HINT] {
+        let at = (on(said), said, false);
+        flashes((&package, &mut terminal), (&clock, &mut from), b"u", at);
+    }
+    let notices = |screen: &str, key: &str| {
+        let notice = format!("No command on Ctrl+5 then {key}");
+        screen.matches(&notice).count()
+    };
+    terminal.send("\x1dv\x1dv").unwrap();
+    moving(Some(&clock), &mut from, &terminal, |screen| {
+        notices(screen, "V") == 1
+    });
+    let says = on(VIEWED_ELSEWHERE);
+    assert_eq!(reversed(&terminal, says, VIEWED_ELSEWHERE), Some(false));
+    terminal.send("\x10\x1dW").unwrap();
+    moving(Some(&clock), &mut from, &terminal, |screen| {
+        notices(screen, "Shift+W") == 1
+    });
+    terminal.send(ESCAPE).unwrap();
+    moving(Some(&clock), &mut from, &terminal, |screen| {
+        screen == take_control_screen("Alpha", RUNNING)
+    });
+    other.send("\x1dd").unwrap();
+    assert_eq!(other.wait_exit().unwrap(), 0);
+
+    fs::write(package.isolation.home().join("finish"), b"").unwrap();
+    let tab = "Succeeded · read-only history";
+    moving(Some(&clock), &mut from, &terminal, |screen| {
+        tabbed(&screen.lines().collect::<Vec<_>>(), tab)
+            && !screen.contains("Alpha succeeded")
+            && !screen.contains('╭')
+    });
+    for keys in [&b"u"[..], b"t"] {
+        let at = (1, tab, true);
+        flashes((&package, &mut terminal), (&clock, &mut from), keys, at);
+    }
+    received_by(&package, "Alpha", b"\x1dv");
+    terminal.send("\x1dx").unwrap();
+    assert_released(&package, &mut terminal, 0);
+    finish_sessions(&package, "finish");
+    package.assert_clean();
+}
+
+/// INP-06 (Monitor): a key typed for a session that has not connected yet
+/// flashes `No terminal content is available.`, and not its condition
+/// below it. The interface's clock stands still, as above.
+#[test]
+fn inp_06_a_dropped_key_flashes_that_a_session_has_no_content_yet() {
+    const HELD: &str = "0d5c0000-0000-4000-8000-0000000000c2";
+    if archive() {
+        return;
+    }
+    let package = Package::new();
+    without_first_run_toast(&package);
+    limits_config(&package, json!({"deadlines": {"start_ms": 600_000}}));
+    let ear = Ear::default();
+    let held = FakeDaemon::start(
+        &package,
+        HELD,
+        "2099-01-01T00:00:00.000Z",
+        Answer::Held(HELD),
+        &ear,
+    );
+    let file = package.isolation.home().join("interface-clock");
+    let clock = StillClock::stopped(file.clone());
+    let hook = format!("CLIMON2_MONITOR_INTERFACE_CLOCK={}", quote(&file));
+    let mut terminal = outer(&package, &format!("{hook} c2 monitor"));
+    let mut from = 0;
+    terminal.send("\x1dg").unwrap();
+    moving(Some(&clock), &mut from, &terminal, |screen| {
+        drawer_row(screen, |row| row.starts_with("Starting"))
+    });
+    terminal.send("\r").unwrap();
+    moving(Some(&clock), &mut from, &terminal, |screen| {
+        screen.contains(NO_CONTENT) && !support::drawer::any(screen)
+    });
+    let screen = terminal.screen();
+    let row = screen.lines().position(|line| line.contains(NO_CONTENT));
+    let at = (row.unwrap(), NO_CONTENT, false);
+    flashes((&package, &mut terminal), (&clock, &mut from), b"u", at);
+    terminal.send("u").unwrap();
+    whole_frame_shows(&terminal, "the flash", |_| {
+        reversed(&terminal, at.0, NO_CONTENT) == Some(true)
+    });
+    assert_eq!(reversed(&terminal, at.0 + 1, "Starting"), Some(false));
+    // Its client ends at exit only once its daemon has gone.
+    drop(held);
+    terminal.send("\x1dx").unwrap();
+    assert_released(&package, &mut terminal, 0);
+    package.assert_clean();
+}
+
 /// Bash that titles its session `title`, keeps what it is typed in
 /// `$HOME/<title>.got`, and until `$HOME/finish` exists prints `tick <n>`
 /// lines every 20 ms, each once `n` is in `$HOME/<title>.tick`: frames

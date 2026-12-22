@@ -96,9 +96,9 @@ Selector Enter retains its agreed behavior: acquire a connected nonfinal session
 or explicitly open disconnected/final retained history read-only. Read-only
 inspection sends no application input, acquisition or acknowledgement.
 
-Agreed in #1455, not implemented: a key meant for the session that goes
-nowhere flashes the reason already on screen, as [dropped
-keys](keys.md#dropped-keys) describes. That holds on the take control screen
+A key meant for the session that goes nowhere flashes the reason already on
+screen, as [dropped keys](keys.md#dropped-keys) describes
+([#1503](https://github.com/jackgeek/climon2/issues/1503)). That holds on the take control screen
 (the take-control key included, where it cannot act), over read-only history,
 on a session not yet connected and on a host too small. The key is still
 thrown away.

@@ -66,20 +66,20 @@ impl Interface {
     }
 
     /// Input with no dialog open: for the confirmation, the focused
-    /// sessions drawer, or the take control screen's command.
+    /// sessions drawer, or the session ([`Interface::session_key`]).
     fn below_dialogs(&mut self, input: &Routed) -> Option<Ending> {
         if self.device.deleting.is_some() {
             self.confirmation_input(input);
         } else if self.device.drawer.is_focused() {
             self.drawer_key(input);
-        } else if let Some(command) = self.take_control_command(input) {
-            return self.command(command);
+        } else {
+            return self.session_key(input);
         }
         None
     }
 
     /// The command a key runs on the take control screen: the take-control key's.
-    fn take_control_command(&self, input: &Routed) -> Option<Command> {
+    pub(super) fn take_control_command(&self, input: &Routed) -> Option<Command> {
         let Routed::Key(key) = input else {
             return None;
         };

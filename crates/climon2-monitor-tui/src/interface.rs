@@ -5,6 +5,7 @@ use super::*;
 mod annotations;
 mod commands;
 mod drawer;
+mod dropped;
 mod input;
 mod modals;
 mod notices;
@@ -46,6 +47,8 @@ pub(super) struct Interface {
     /// The error slot's notice last raised as a toast while the drawers
     /// are hidden (CHR-05).
     said: Option<String>,
+    /// The flash of a key that goes nowhere (#1503).
+    flash: dropped::Flash,
     /// The relays and the store notice as the link toasts last heard them
     /// (LNK-08).
     watch: links::Watch,
@@ -169,6 +172,7 @@ impl Interface {
         let timings = timings(config.tui());
         let slide = slide_time(config.tui());
         let fades = text_fades(config.tui());
+        let beat = Duration::from_millis(config.tui().animation_ms.key_dropped.into());
         let items = config.tui().status_bar.clone();
         let monitor = Monitor::start(Inputs {
             load: library::load::loader(startup.executable),
@@ -204,6 +208,7 @@ impl Interface {
             asked,
             clock: interface_clock(),
             said: None,
+            flash: dropped::Flash::new(beat),
             watch: links::Watch::default(),
             // Nothing to resize yet. Spelled without a literal, as `true`
             // is equivalent: the first read's extra Resize asks for the size
@@ -498,6 +503,7 @@ impl Interface {
             toasts: self.monitor.toasts(),
             colours: &device.colours,
             now,
+            flash: self.flash.shows(now),
             session: self.monitor.session(&rows),
             theme: device.colours.theme(),
             mode: self.mode,
@@ -962,7 +968,18 @@ mod tests {
 
     /// The interface's clock in a test: it stands still at what the test
     /// sets.
-    struct Still(std::sync::Mutex<std::time::Instant>);
+    pub(super) struct Still(std::sync::Mutex<std::time::Instant>);
+
+    impl Still {
+        pub(super) fn at(now: std::time::Instant) -> Self {
+            Self(std::sync::Mutex::new(now))
+        }
+
+        /// The clock is `on` further on.
+        pub(super) fn moved(&self, on: std::time::Duration) {
+            *self.0.lock().unwrap() += on;
+        }
+    }
 
     impl climon2_monitor::Clock for Still {
         fn now(&self) -> std::time::Instant {
