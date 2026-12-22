@@ -252,13 +252,16 @@ fn read_only(why: library::annotations::ReadOnly, edited: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::super::tests::{Runtime, Stopping, started, started_with};
-    use super::read_only;
+    use super::{HOST_TOO_SMALL, read_only};
     use crate::{
-        annotations::{Editor, Part},
+        annotations::{Editor, Part, Press},
         host::Event,
     };
     use climon2_core::protocol::TerminalSize;
-    use climon2_monitor::{SessionAt, SessionState, View, annotations::ReadOnly};
+    use climon2_monitor::{
+        SessionAt, SessionState, View,
+        annotations::{Annotated, Annotations, ReadOnly},
+    };
 
     /// ANN-08 (pure supplement): a lost connection with a draft says it
     /// will not be saved; otherwise the reason says why.
@@ -308,6 +311,55 @@ mod tests {
         for event in [Event::Idle, Event::Input(b"")] {
             assert!(interface.handle(event).unwrap().is_none());
         }
+    }
+
+    /// ANN-10 (Monitor supplement, #1494): a host that shrinks under 5 rows
+    /// neither closes the editor nor raises a toast while a failed save's
+    /// draft is pending; once it is saved the editor closes with the toast.
+    #[test]
+    fn ann_10_a_failed_draft_holds_the_toast_back() {
+        let directory = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(directory.path()).unwrap();
+        let runtime = Runtime::prepared(&home);
+        let mut stopping = Stopping(started(&home), runtime);
+        let interface = &mut stopping.0;
+        let id = SessionAt::local("00000000-0000-4000-8000-000000000001".parse().unwrap());
+        let values = Annotations::default();
+        interface.device.editor = Some(Editor::open(id.clone(), Part::Name, &values));
+        let toasts = |interface: &super::Interface| {
+            let toasts = interface.monitor.toasts();
+            let all = toasts.shown().into_iter().chain(toasts.waiting());
+            // The first-run hint's toast may be there too.
+            all.filter(|toast| toast.label == HOST_TOO_SMALL).count()
+        };
+        // The name typed, then left for the picker: the change it saves.
+        let left = |interface: &mut super::Interface, press| {
+            let editor = interface.device.editor.as_mut().unwrap();
+            editor.key(press, &values, true);
+            editor.key(Press::Tab, &values, true).saves.remove(0)
+        };
+        let change = left(interface, Press::Typed(b"api"));
+        let result = Err("lost".to_owned());
+        interface.annotated(&id, Annotated::Saved { change, result });
+        for rows in [4, 3, 4] {
+            interface
+                .device
+                .screen
+                .resize(TerminalSize { cols: 60, rows });
+            interface.shrunk();
+            assert!(interface.device.editor.is_some());
+            assert_eq!(toasts(interface), 0, "{rows} rows");
+        }
+        let change = left(interface, Press::Typed(b"2"));
+        interface.annotated(
+            &id,
+            Annotated::Saved {
+                change,
+                result: Ok(()),
+            },
+        );
+        assert!(interface.device.editor.is_none());
+        assert_eq!(toasts(interface), 1);
     }
 
     /// ANN-01 and DRW-11 (Monitor supplement, #1493): a small drawer that

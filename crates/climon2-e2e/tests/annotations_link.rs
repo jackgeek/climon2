@@ -13,11 +13,15 @@ mod support;
 
 use climon2_fixtures::second_release::VERSION as SECOND;
 use climon2_test_term::{Terminal, give_up};
+use nix::{
+    sys::signal::{Signal, kill},
+    unistd::Pid,
+};
 use support::{
     Package,
     forker::Forker,
     library::install_second_release,
-    pair::{RelayHome, hub_monitor, hub_monitor_with, leave, lists, pair, rename},
+    pair::{HUB_COLS, RelayHome, hub_monitor, hub_monitor_with, leave, lists, pair, rename},
     remote::*,
 };
 
@@ -351,6 +355,121 @@ fn loss_10_a_lost_link_keeps_the_last_values_read_only_until_it_returns() {
 
     leave(monitor);
     exit(local);
+    finish(&relay.package);
+    relay.stop();
+    hub.assert_clean();
+}
+
+/// Has the save of the name `name`, typed into `monitor`'s editor, fail: the
+/// relay is stopped before Tab sends it, so it is unanswered when the relay
+/// is killed.
+fn save_fails(monitor: &mut Terminal, relay: &mut RelayHome, name: &str) {
+    let named = format!("[ {name} ");
+    monitor.send(name).unwrap();
+    waits(monitor, "the draft", |screen| {
+        row(screen, 1).contains(&named)
+    });
+    let process = Pid::from_raw(relay.pid());
+    kill(process, Signal::SIGSTOP).unwrap();
+    give_up::wait_for("the relay stopped", || {
+        let pid = process.to_string();
+        let output = std::process::Command::new("/bin/ps")
+            .args(["-o", "stat=", "-p", &pid])
+            .output()
+            .unwrap();
+        output.stdout.trim_ascii().starts_with(b"T").then_some(())
+    });
+    monitor.send("\t").unwrap();
+    give_up::wait_for("the picker focused, the save sent", || {
+        monitor.cells(2)[2].rendition.bold.then_some(())
+    });
+    relay.kill();
+    waits(monitor, "the save failed", |screen| {
+        row(screen, 1).contains(&named) && row(screen, 4).starts_with("  Name not saved: ")
+    });
+}
+
+/// ANN-10 (Monitor, Pair, Fault, #1494): on a 5-row host a save of a remote
+/// session's name fails as its link is lost, and Escape warns. Shrunk to 4
+/// rows the editor stays, with no `Host too small`: the bar, the name and
+/// the message; under 4 rows the too-small screen covers it; grown back it
+/// shows again with the draft. A second Escape at 4 rows discards the draft
+/// and closes with no toast. Failed again, and saved at 4 rows once the
+/// link is back, the editor closes with the toast.
+#[test]
+fn ann_10_a_failed_draft_outlives_a_host_too_small() {
+    const DISCARD: &str = "  Not saved. Esc again discards it";
+    let (hub, mut relay) = linked(&["yak"]);
+    watched(&relay.package, "Epsilon");
+    let mut monitor = hub_monitor(&hub);
+    selected(&mut monitor, "Epsilon");
+    let resized = |monitor: &mut Terminal, rows: u16| monitor.resize(rows, HUB_COLS).unwrap();
+    let small = |screen: &str| screen.contains("Host too small");
+    let alone = |screen: &str, draft: &str, message: &str| {
+        let shown = row(screen, 0).contains("Epsilon")
+            && row(screen, 2).starts_with(&format!("  Name   [ {draft} "))
+            && row(screen, 3).starts_with(message);
+        shown && !screen.contains("Colour") && !small(screen)
+    };
+    resized(&mut monitor, 5);
+    // The session's own size says that the monitor has taken the resize.
+    let five = format!("SIZE 4 {HUB_COLS}");
+    waits(&monitor, "5 rows", |screen| screen.contains(&five));
+    monitor.send("\x1dr").unwrap();
+    waits(&monitor, "the editor", |screen| {
+        row(screen, 1).starts_with("  Name   [ ") && row(screen, 4).starts_with("  Note   [ ")
+    });
+    save_fails(&mut monitor, &mut relay, "doomed");
+    monitor.send(ESCAPE).unwrap();
+    let warned = |screen: &str| {
+        row(screen, 1).starts_with("  Name   [ doomed ") && row(screen, 4).starts_with(DISCARD)
+    };
+    waits(&monitor, "the warning", warned);
+    resized(&mut monitor, 4);
+    waits(&monitor, "the name and the warning alone", |screen| {
+        alone(screen, "doomed", DISCARD)
+    });
+    resized(&mut monitor, 3);
+    waits(&monitor, "the too-small screen", |screen| {
+        row(screen, 0).starts_with("Terminal too small") && !screen.contains("doomed")
+    });
+    resized(&mut monitor, 5);
+    waits(&monitor, "the draft and the warning again", warned);
+    resized(&mut monitor, 4);
+    waits(&monitor, "alone again", |screen| {
+        alone(screen, "doomed", DISCARD)
+    });
+    monitor.send(ESCAPE).unwrap();
+    let closed = waits(&monitor, "discarded", |screen| {
+        !screen.contains("Name") && row(screen, 0).contains("Epsilon")
+    });
+    assert!(!small(&closed) && !closed.contains("doomed"), "{closed}");
+
+    relay.start_again();
+    waits(&monitor, "the session back", |screen| {
+        row(screen, 0).contains("Running")
+    });
+    resized(&mut monitor, 5);
+    waits(&monitor, "5 rows again", |screen| screen.contains(&five));
+    monitor.send("\x1dr").unwrap();
+    waits(&monitor, "the editor again, nothing saved", |screen| {
+        row(screen, 1).starts_with("  Name   [    ") && row(screen, 4).starts_with("  Note   [ ")
+    });
+    save_fails(&mut monitor, &mut relay, "kept");
+    resized(&mut monitor, 4);
+    waits(&monitor, "the name and the failure alone", |screen| {
+        alone(screen, "kept", "  Name not saved: ")
+    });
+    relay.start_again();
+    waits(&monitor, "the session back under the draft", |screen| {
+        row(screen, 0).contains("Running") && row(screen, 2).contains("[ kept ")
+    });
+    monitor.send("\t").unwrap();
+    waits(&monitor, "saved and closed, saying why", |screen| {
+        row(screen, 0).contains("kept • Epsilon") && small(screen) && !screen.contains("Name")
+    });
+
+    leave(monitor);
     finish(&relay.package);
     relay.stop();
     hub.assert_clean();

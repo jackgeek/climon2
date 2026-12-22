@@ -14,9 +14,10 @@ impl Screen {
     }
 
     /// Where the sessions drawer is drawn `shown` columns wide: the small
-    /// one from below the band to the bottom of the host, nowhere while it
-    /// takes no columns; the `large` one, which covers the session without
-    /// taking any (#858), centred as every dialog is.
+    /// one from below the band to the bottom of the host, or to an
+    /// annotations editor under it, nowhere while it takes no columns; the
+    /// `large` one, which covers the session without taking any (#858),
+    /// centred as every dialog is.
     pub(crate) fn drawer(&self, (shown, large): (u16, bool)) -> Option<crate::drawer::Place> {
         self.desire()?;
         let under = self.dialogs().0;
@@ -38,12 +39,15 @@ impl Screen {
         }
     }
 
-    /// The small sessions drawer `shown` columns wide in `area`, ruled
-    /// along its top, beside the session frame while it shows.
+    /// The small sessions drawer `shown` columns wide in `area`, which
+    /// reaches the bottom of the host, less the rows of an annotations
+    /// editor under it: ruled along its top, beside the session frame while
+    /// it shows.
     pub(super) fn small_in(&self, area: Rect, shown: u16) -> crate::drawer::Place {
         crate::drawer::Place {
             area: Rect {
                 width: shown.min(area.width),
+                height: area.height.saturating_sub(self.under_drawer()),
                 ..area
             },
             edge: crate::drawer::Edge::Ruled {
