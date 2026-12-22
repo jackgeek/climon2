@@ -262,6 +262,17 @@ pub(crate) fn held() -> bool {
     true
 }
 
+/// Whether a hook the session loop finds by looking at a file is
+/// configured, `CLIMON2_DAEMON_HOLD` or `CLIMON2_DAEMON_TICK_HOLD`: the
+/// loop then waits only on the command's output, a tick at a time or for
+/// as long as ticks are held.
+#[cfg(feature = "test-hooks")]
+pub(crate) fn polled() -> bool {
+    ["CLIMON2_DAEMON_HOLD", "CLIMON2_DAEMON_TICK_HOLD"]
+        .into_iter()
+        .any(|hook| std::env::var_os(hook).is_some())
+}
+
 /// `CLIMON2_DAEMON_TICK_HOLD=<path>`: while `<path>` exists a tick of the
 /// session loop lasts an hour while the command's terminal is open, so only
 /// the command's output, or its end, is sure to start the next turn: a

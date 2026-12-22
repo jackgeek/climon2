@@ -20,6 +20,7 @@
 //! no startup socket. Ctrl+Break reaches the command's console through the
 //! daemon's own executable, started as a short-lived helper (#317, #326;
 //! `pty.windows.rs`, `pty.start.windows.rs`).
+use crate::waiting::Watch;
 use climon2_core::exit::ExitStatus;
 use std::{
     ffi::{OsStr, OsString},
@@ -173,6 +174,16 @@ impl Hosted {
     /// passes `timeout` itself once nothing reads the output.
     pub fn wait_readable(&self, timeout: Duration) -> bool {
         self.0.wait_readable(timeout)
+    }
+
+    /// Waits at most `timeout` for output or its end, without reading it, or
+    /// for any of `others`: everything the session loop's next turn may have
+    /// work from (#1461). A failed or interrupted wait only ends early. After
+    /// hang-up on Unix only `others` are watched. Windows cannot wait on the
+    /// console's output and on sockets at once, so there it waits for output
+    /// alone, and never longer than 2 ms, for the caller to look at `others`.
+    pub fn wait<'a>(&'a self, others: Vec<Watch<'a>>, timeout: Duration) {
+        self.0.wait(others, timeout);
     }
 
     /// The command's status once its leader has exited, without waiting.

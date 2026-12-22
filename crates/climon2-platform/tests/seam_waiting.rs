@@ -58,6 +58,26 @@ fn issue310_one_wait_reports_each_ready_handle_until_the_timeout() {
     assert!(watches[0].readable());
 }
 
+/// A listener is ready to read once a client waits to be accepted, and stays
+/// ready until it is (#1461).
+#[test]
+fn a_listener_is_ready_while_a_client_waits_to_be_accepted() {
+    let folder = folder();
+    let path = folder.path().join("s.sock");
+    let listener = runtime::bind(&path).unwrap();
+    let ready = |timeout| {
+        let mut watches = [Watch::new(&listener, Interest::Read)];
+        waiting::wait(&mut watches, timeout).unwrap();
+        watches[0].readable()
+    };
+    assert!(!ready(Duration::ZERO));
+    let _client = SocketStream::connect(&path).unwrap();
+    assert!(ready(READY));
+    assert!(ready(READY), "still waiting to be accepted");
+    let _accepted = listener.accept().unwrap();
+    assert!(!ready(Duration::ZERO));
+}
+
 /// A peer that hangs up makes the handle ready without data to read.
 #[test]
 fn issue310_a_hung_up_peer_is_ready() {

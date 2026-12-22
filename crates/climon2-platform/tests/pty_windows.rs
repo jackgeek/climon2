@@ -381,5 +381,7 @@ fn after_a_hang_up_a_program_writing_on_the_close_ends_with_its_own_status() {
     // The wait then passes its time itself (unit-tested on a clock of its
     // own: `once_the_output_is_dropped_a_wait_passes_its_whole_timeout`).
     assert!(hosted.wait_readable(Duration::ZERO));
+    // A wait beside other handles ends by itself: it cannot hear them (#1461).
+    hosted.wait(Vec::new(), Duration::MAX);
     assert_eq!(hosted.end_hangup().unwrap(), ExitStatus::Command(9));
 }

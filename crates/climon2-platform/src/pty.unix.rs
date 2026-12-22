@@ -6,7 +6,11 @@
 //! Linux takes it too: a test holds it to keep a daemon from starting its
 //! command until the test is ready.
 use super::{Clock, Start, StartFailure};
-use crate::{enclosing, process::unix as process};
+use crate::{
+    enclosing,
+    process::unix as process,
+    waiting::{Interest, Watch, wait},
+};
 use climon2_core::{enclosing::TERMINAL_VARIABLE, exit::ExitStatus};
 use portable_pty::{CommandBuilder, MasterPty, PtyPair, PtySize, SlavePty, native_pty_system};
 use std::{
@@ -201,16 +205,27 @@ impl Hosted {
         master_io.read(bytes)
     }
 
-    pub(super) fn wait_readable(&self, timeout: Duration) -> bool {
-        use crate::waiting::{Interest, Watch, wait};
-        if self.master.is_none() {
-            return false;
-        }
+    /// The command's output, or its end, while the terminal is open.
+    fn output(&self) -> Option<Watch<'_>> {
+        self.master.as_ref()?;
         // The master stays open while `self` holds it, so the borrow is valid.
         let master = unsafe { BorrowedFd::borrow_raw(self.fd()) };
+        Some(Watch::new(master, Interest::Read))
+    }
+
+    pub(super) fn wait_readable(&self, timeout: Duration) -> bool {
+        let Some(output) = self.output() else {
+            return false;
+        };
         // An interrupted or failed wait only ends this wait early; the next read reports errors.
-        let _ = wait(&mut [Watch::new(master, Interest::Read)], timeout);
+        let _ = wait(&mut [output], timeout);
         true
+    }
+
+    pub(super) fn wait<'a>(&'a self, mut watches: Vec<Watch<'a>>, timeout: Duration) {
+        watches.extend(self.output());
+        // As in `wait_readable`: the caller's next turn reports errors.
+        let _ = wait(&mut watches, timeout);
     }
 
     pub(super) fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {

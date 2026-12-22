@@ -2,9 +2,10 @@
 //! use the real clock; test builds can substitute a controllable one.
 use super::{Now, Random};
 use climon2_core::wire::{Counter, Utc};
+use climon2_platform::waiting::Watch;
 use std::{
     io,
-    time::{Instant, SystemTime},
+    time::{Duration, Instant, SystemTime},
 };
 
 /// The clock a daemon turn reads once, at its start.
@@ -15,6 +16,18 @@ pub trait Clock {
     }
 
     fn now(&mut self) -> Now;
+
+    /// Ready when the session loop should take a turn to read the clock
+    /// again; the real clock needs no such wake.
+    fn wake(&self) -> Option<Watch<'_>> {
+        None
+    }
+
+    /// How long the loop may sleep, with nothing under way, when its next
+    /// deadline on this clock is `left` away.
+    fn rest(&mut self, left: Duration) -> Duration {
+        left
+    }
 
     /// The turn that read the clock ended: its effects are queued.
     fn turn_ended(&mut self) -> io::Result<()> {
@@ -81,6 +94,10 @@ pub fn first_episode() -> Counter {
 mod hooked {
     use super::{Clock, Now};
     use climon2_core::wire::Utc;
+    use climon2_platform::{
+        runtime::{self, SocketListener},
+        waiting::{Interest, Watch},
+    };
     use std::{
         ffi::OsString,
         fs, io,
@@ -96,13 +113,29 @@ mod hooked {
     /// While a `.hold` sibling exists the next turn does not start, and a
     /// `.held` sibling says so: whatever arrives meanwhile is served in the
     /// same turn, at the clock the test sets before removing `.hold`.
+    ///
+    /// The daemon listens on the socket `.wake`. A test that connects to it
+    /// whenever it changes a clock or sets `.hold` lets the daemon sleep
+    /// while idle, as time moves only when the test moves it (#1461). Until
+    /// its first connection the daemon reads the file every [`PAUSE`], for
+    /// tests that set the clock without waking it. The turns started so far
+    /// and the sleeps the loop took with nothing under way are written to a
+    /// `.turns` sibling just before `.ack`.
     pub struct HookedClock {
         path: PathBuf,
         millis: u64,
         acknowledged: Option<u64>,
+        /// The turns started so far.
+        turns: u64,
+        /// The sleeps the loop took with nothing under way.
+        sleeps: u64,
+        /// The test woke the daemon at least once.
+        woken: bool,
+        wake: Option<SocketListener>,
     }
 
-    /// The pause between two looks for the `.hold` file.
+    /// The pause between two looks for the `.hold` file, and between two
+    /// turns of an idle daemon its test never woke.
     const PAUSE: Duration = Duration::from_millis(2);
 
     /// `path` with `suffix` appended to its file name.
@@ -112,9 +145,22 @@ mod hooked {
         name.into()
     }
 
+    /// The wake-up socket at `path`; none where it cannot be made, as when
+    /// the path is too long or another daemon reads the same clock, and the
+    /// daemon then reads the clock every [`PAUSE`].
+    fn listening(path: &Path) -> Option<SocketListener> {
+        let listener = runtime::bind(path).ok()?;
+        listener.set_nonblocking(true).ok()?;
+        Some(listener)
+    }
+
     impl HookedClock {
         pub fn new(path: PathBuf) -> Self {
             Self {
+                wake: listening(&sibling(&path, ".wake")),
+                turns: u64::default(),
+                sleeps: u64::default(),
+                woken: false,
                 path,
                 millis: u64::default(),
                 acknowledged: None,
@@ -129,11 +175,27 @@ mod hooked {
 
     impl Clock for HookedClock {
         fn turn_starting(&mut self) -> io::Result<()> {
+            while self.wake.as_ref().is_some_and(|wake| wake.accept().is_ok()) {
+                self.woken = true;
+            }
             while sibling(&self.path, ".hold").try_exists()? {
                 fs::write(sibling(&self.path, ".held"), b"")?;
                 std::thread::sleep(PAUSE);
             }
+            self.turns += 1;
             Ok(())
+        }
+
+        fn wake(&self) -> Option<Watch<'_>> {
+            let wake = self.wake.as_ref()?;
+            Some(Watch::new(wake, Interest::Read))
+        }
+
+        /// Time moves only when the test moves it, and one that woke the
+        /// daemon wakes it then: no deadline here comes by itself.
+        fn rest(&mut self, _left: Duration) -> Duration {
+            self.sleeps += 1;
+            if self.woken { Duration::MAX } else { PAUSE }
         }
 
         fn now(&mut self) -> Now {
@@ -146,10 +208,49 @@ mod hooked {
 
         fn turn_ended(&mut self) -> io::Result<()> {
             if self.acknowledged != Some(self.millis) {
+                let counts = format!("{} {}", self.turns, self.sleeps);
+                fs::write(sibling(&self.path, ".turns"), counts)?;
                 fs::write(sibling(&self.path, ".ack"), self.millis.to_string())?;
                 self.acknowledged = Some(self.millis);
             }
             Ok(())
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use climon2_platform::{runtime::SocketStream, waiting};
+
+        fn turn(clock: &mut HookedClock, millis: &str) -> String {
+            fs::write(&clock.path, millis).unwrap();
+            clock.turn_starting().unwrap();
+            clock.now();
+            clock.turn_ended().unwrap();
+            fs::read_to_string(sibling(&clock.path, ".turns")).unwrap()
+        }
+
+        /// #1461: the turns and the idle sleeps are counted from none and
+        /// written with each acknowledgement, and the loop sleeps until
+        /// woken only once the test woke it, reading the clock every pause
+        /// until then. A wake is ready until the next turn takes it.
+        #[test]
+        fn the_clock_counts_turns_and_sleeps_until_woken_once_woken() {
+            let home = tempfile::tempdir().unwrap();
+            let path = home.path().join("clock");
+            let mut clock = HookedClock::new(path.clone());
+            assert_eq!(clock.now().monotonic, Duration::ZERO);
+            assert_eq!(turn(&mut clock, "1000"), "1 0");
+            assert_eq!(clock.rest(Duration::from_secs(9)), PAUSE);
+            let ready = |clock: &HookedClock| {
+                waiting::wait(&mut [clock.wake().unwrap()], Duration::ZERO).unwrap()
+            };
+            assert_eq!(ready(&clock), 0);
+            SocketStream::connect(sibling(&path, ".wake")).unwrap();
+            assert_eq!(ready(&clock), 1);
+            assert_eq!(turn(&mut clock, "2000"), "2 1");
+            assert_eq!(ready(&clock), 0);
+            assert_eq!(clock.rest(Duration::from_secs(9)), Duration::MAX);
         }
     }
 }

@@ -33,6 +33,7 @@
 //! daemon's plain values and its helpers, is `pty.start.windows.rs`.
 use crate::{
     command::Launch,
+    waiting::Watch,
     windows::{Attributes, check, started, wide},
 };
 use climon2_core::exit::ExitStatus;
@@ -88,6 +89,9 @@ use windows_sys::{
 
 /// The most output one read takes, and the most input one write queues.
 const CHUNK: usize = 32 * 1024;
+/// How long [`Hosted::wait`] waits for output before its caller looks at
+/// what the wait cannot watch.
+const LOOK: Duration = Duration::from_millis(2);
 /// Chunks a channel holds before its writer waits (output) or input is
 /// refused as `WouldBlock`.
 const QUEUED: usize = 4;
@@ -469,6 +473,12 @@ impl Hosted {
     pub(super) fn wait_readable(&self, timeout: Duration) -> bool {
         self.output.wait(timeout);
         true
+    }
+
+    /// The console's output cannot be waited on together with sockets, so
+    /// this waits for it alone, briefly, and the caller looks at the rest.
+    pub(super) fn wait(&self, _others: Vec<Watch<'_>>, timeout: Duration) {
+        self.output.wait(timeout.min(LOOK));
     }
 
     pub(super) fn resize(&self, rows: u16, cols: u16) -> io::Result<()> {

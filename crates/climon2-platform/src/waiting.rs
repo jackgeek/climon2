@@ -5,7 +5,7 @@
 //! `WSAPoll` watches sockets and `WaitForMultipleObjects` watches waitable
 //! handles such as events, and one wait watches one kind or the other,
 //! never both (`waiting.windows.rs`).
-use crate::runtime::SocketStream;
+use crate::runtime::{SocketListener, SocketStream};
 use std::{io, time::Duration};
 
 /// What a wait wants from one handle.
@@ -16,8 +16,8 @@ pub enum Interest {
     ReadWrite,
 }
 
-/// A handle a slot of a wait watches: a connected socket, as every platform
-/// names it, or a handle of the platform's own, which only platform files
+/// A handle a slot of a wait watches: a connected or listening socket, as
+/// every platform names it, or a handle of the platform's own, which only platform files
 /// can name and convert (a descriptor on Unix; a socket, or a waitable
 /// handle such as an event, on Windows).
 pub struct Watched<'a>(os::Watched<'a>);
@@ -25,6 +25,14 @@ pub struct Watched<'a>(os::Watched<'a>);
 impl<'a> From<&'a SocketStream> for Watched<'a> {
     fn from(stream: &'a SocketStream) -> Self {
         Self(os::Watched::stream(stream))
+    }
+}
+
+/// A listening socket is ready, and readable, while a connection waits to
+/// be accepted.
+impl<'a> From<&'a SocketListener> for Watched<'a> {
+    fn from(listener: &'a SocketListener) -> Self {
+        Self(os::Watched::listener(listener))
     }
 }
 

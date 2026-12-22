@@ -231,6 +231,17 @@ impl Delivery {
             .is_some_and(|granted| granted.restoration.is_some())
     }
 
+    /// Work the session loop looks at every tick: a restoration in
+    /// progress or awaiting `Ready` under its deadline, or a host resize
+    /// to present.
+    pub fn timed(&self) -> bool {
+        self.resized.is_some()
+            || self
+                .granted
+                .as_ref()
+                .is_some_and(|granted| granted.awaiting_ready.is_some() || self.restoring())
+    }
+
     /// The authority whose restoration deadline (section 1.10) passed
     /// without `Ready` by `now` on the turn clock.
     pub fn expired(&self, now: Duration) -> Option<Authority> {
@@ -464,6 +475,29 @@ mod tests {
         let presented = text(&delivery.produce(&mut vt, 0, false));
         assert!(presented.starts_with("L[\x1b[?2026l"), "{presented}");
         assert_eq!(delivery.live(&vt, b"x".to_vec(), 0), Ok(Vec::new()));
+    }
+
+    /// #1461: the session loop looks every tick while a delivery has work
+    /// it does not wait for output to do: a restoration in progress, one
+    /// awaiting `Ready` under its deadline, or a host resize to present.
+    #[test]
+    fn a_delivery_is_timed_while_restoring_awaiting_ready_or_resized() {
+        let mut vt = vt(20, 4);
+        assert!(!Delivery::new(size(20, 4)).timed());
+        let mut delivery = granted(&mut vt, size(20, 4));
+        delivery.ready();
+        assert!(delivery.timed());
+        restore(&mut delivery, &mut vt);
+        assert!(!delivery.timed());
+        let mut delivery = granted(&mut vt, size(20, 4));
+        restore(&mut delivery, &mut vt);
+        assert!(delivery.timed());
+        delivery.ready();
+        assert!(!delivery.timed());
+        delivery.resize(size(30, 6));
+        assert!(delivery.timed());
+        delivery.produce(&mut vt, 0, false);
+        assert!(!delivery.timed());
     }
 
     #[test]

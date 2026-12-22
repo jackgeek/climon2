@@ -525,8 +525,12 @@ link code uses none of them: its callers do, and pass time and randomness in.
   (`Answer::or_ended`), so one arriving with or after Enter still ends exec.
   `termination_signal()` and `take_resize()` are polled by the event loop,
   which must reread the size and suppress unchanged resizes.
-  `Signals::daemon()` ignores HUP/INT/PIPE and defers TERM. Registrations are
-  unregistered on drop; no terminal operations run in signal handlers.
+  `Signals::daemon()` ignores HUP/INT/PIPE and defers TERM. TERM and CHLD
+  also write to a self-pipe, which `watch()` watches and `take_wakes()`
+  empties, so the session loop's wait never sleeps through a termination or
+  the command's exit, even one that came just before the wait began (#1461).
+  Registrations are unregistered on drop; no terminal operations run in
+  signal handlers.
 - On Unix, `Bridged` holds a private `Nonblocking` (`src/terminal.unix.rs`)
   that makes both terminal handles nonblocking. It saves both flags before
   changing either, because stdin and stdout may share one open-file

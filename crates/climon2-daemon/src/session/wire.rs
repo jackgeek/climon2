@@ -84,6 +84,15 @@ pub(super) struct Opened {
     pull: Option<clipboard::Pull>,
 }
 
+impl Opened {
+    /// Whether a clipboard copy is still on its way to it: its next bytes
+    /// are queued by a turn once it has room, which nothing announces when
+    /// it read all that was queued (#1461).
+    pub(super) fn pulling(&self) -> bool {
+        self.pull.is_some()
+    }
+}
+
 enum Role {
     /// A passive monitor connection: registered, not an attachment until
     /// its Acquire or a promotion converts it.

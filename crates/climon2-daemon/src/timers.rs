@@ -21,6 +21,13 @@ pub(crate) fn look_again(period: Duration) {
     std::thread::sleep(period);
 }
 
+/// How long until the clock reads `deadline`: how long the session loop may
+/// sleep when nothing else is due before it.
+#[cfg(not(feature = "test-hooks"))]
+pub(crate) fn left(deadline: Instant) -> Duration {
+    deadline.saturating_duration_since(now())
+}
+
 /// Waits until the clock has moved `period` on: all at once on a clock
 /// that runs, a look at a time on one that stands still.
 pub(crate) fn pause(period: Duration) {
@@ -46,7 +53,7 @@ fn pause_on(period: Duration, now: impl Fn() -> Instant, mut look_again: impl Fn
 pub(crate) fn kept(_what: &'static str, _now: Instant) {}
 
 #[cfg(feature = "test-hooks")]
-pub(crate) use hooked::{kept, look_again, now};
+pub(crate) use hooked::{kept, left, look_again, now};
 
 #[cfg(feature = "test-hooks")]
 mod hooked {
@@ -91,6 +98,17 @@ mod hooked {
             now
         }
 
+        /// How long until the clock reads `deadline`: for ever while it
+        /// stands still short of it, as only its file moves it.
+        fn left(&self, deadline: Instant) -> Duration {
+            let left = deadline.saturating_duration_since(self.now());
+            let still = self.clock.read(self.made.elapsed()).still.is_some();
+            if still && !left.is_zero() {
+                return Duration::MAX;
+            }
+            left
+        }
+
         /// Waits `period` before a loop looks again: at most a [`LOOK`]
         /// while the clock stands still.
         fn look_again(&self, period: Duration) {
@@ -113,6 +131,13 @@ mod hooked {
     /// system's.
     pub(crate) fn now() -> Instant {
         clock().now()
+    }
+
+    /// How long until that clock reads `deadline`: for ever while it stands
+    /// still short of it, so a test that moves it to a deadline of an idle
+    /// session wakes the daemon too (`status::clock`).
+    pub(crate) fn left(deadline: Instant) -> Duration {
+        clock().left(deadline)
     }
 
     /// A deadline of `what` had not passed at `now`. When `now` is the
@@ -166,6 +191,30 @@ mod hooked {
             assert_eq!(READ.get(), Some((origin, Some(Duration::ZERO))));
             std::fs::write(&file, "=5000").unwrap();
             assert_eq!(clock.now() - origin, Duration::from_secs(5));
+        }
+
+        /// What is left until a deadline is all of it on a clock that
+        /// runs, nothing once it passed, and for ever on one that stands
+        /// still before it.
+        #[test]
+        fn a_deadline_ahead_of_a_standstill_never_comes_by_itself() {
+            let (clock, file, _folder) = holding("0");
+            let hour = Duration::from_secs(3_600);
+            let ahead = clock.now() + hour;
+            let left = clock.left(ahead);
+            assert!(!left.is_zero() && left <= hour, "{left:?}");
+            std::fs::write(&file, "=0").unwrap();
+            let origin = clock.now();
+            assert_eq!(clock.left(origin), Duration::ZERO);
+            assert_eq!(clock.left(origin + hour), Duration::MAX);
+            std::fs::write(&file, "=3600000").unwrap();
+            assert_eq!(clock.left(origin + hour), Duration::ZERO);
+            assert_eq!(left_of_the_system(), Duration::ZERO);
+        }
+
+        /// No unit test names a file, so this is the system's clock.
+        fn left_of_the_system() -> Duration {
+            left(climon2_platform::clock::epoch())
         }
 
         /// A look again on a clock that stands still lasts a [`LOOK`] at
