@@ -5,9 +5,20 @@ import { START, expect, test } from "../harness";
 
 const DAY = 24 * 60 * 60 * 1000;
 
+/**
+ * The two features that the page's permissions policy denies and that
+ * Chromium has on Windows and macOS and not on Linux, where these tests
+ * run. It says so in the console, once for each, in the policy's order.
+ * Nothing else may be written there.
+ */
+const NOT_IN_CHROMIUM_ON_LINUX = ["bluetooth", "web-share"].map(
+  (feature) => `Error with Permissions-Policy header: Unrecognized feature: '${feature}'.`,
+);
+
 test("the browser loads the document and its script draws the terminal @all", async ({
   page,
   web,
+  browserName,
 }) => {
   const failures: string[] = [];
   page.on("pageerror", (error) => failures.push(`${error}`));
@@ -25,7 +36,7 @@ test("the browser loads the document and its script draws the terminal @all", as
   await expect(page).toHaveTitle("climon2");
   await expect(page.locator("html")).toHaveAttribute("data-build", /^[0-9a-f]{16}$/);
   await expect(page.locator("#terminal .xterm-screen")).toBeVisible();
-  expect(failures).toEqual([]);
+  expect(failures).toEqual(browserName === "chromium" ? NOT_IN_CHROMIUM_ON_LINUX : []);
 });
 
 test("a timer of the page fires at its time and not before @all", async ({ page, web, clocks }) => {

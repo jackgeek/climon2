@@ -179,9 +179,15 @@ Two builds of the same sources give the same files, byte for byte.
   who is asking: the credential will
   ([#1333](https://github.com/jackgeek/climon2/issues/1333)).
 - The content security policy forbids the page's script to turn text into
-  markup or script, in browsers that support that rule. Whether the page as
-  it is now runs under it in each browser is shown by the Page layer, which
-  comes with [#1334](https://github.com/jackgeek/climon2/issues/1334).
+  markup or script, in browsers that support that rule. A page test
+  (`crates/climon2-e2e/browser/tests/policy.spec.ts`) loads the page in
+  Chromium, Firefox and WebKit, types into it and resizes it: the page
+  breaks none of its policy, and the browser refuses text turned into
+  markup.
+- The permissions policy names only features that a browser has on some
+  platform. Chromium on Linux has no Web Bluetooth and no Web Share, and
+  says in its console that it does not know those two names. They stay
+  denied, because Chromium has both on Windows and macOS.
 - A connection that never finishes its request holds one of the 64 places
   until a newer one takes it: the 10-second limit comes with
   [#1364](https://github.com/jackgeek/climon2/issues/1364).

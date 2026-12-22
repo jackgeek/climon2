@@ -32,17 +32,23 @@ pub(crate) const POLICY: &str = "default-src 'none'; script-src 'self'; \
     trusted-types climon2-worker";
 
 /// What the page may ask a browser for: reading and writing the clipboard
-/// and passkeys, at its own address. Every other feature a browser lets a
-/// page be denied is denied.
-pub(crate) const PERMISSIONS: &str = "accelerometer=(), ambient-light-sensor=(), autoplay=(), \
-    bluetooth=(), browsing-topics=(), camera=(), compute-pressure=(), \
-    cross-origin-isolated=(), display-capture=(), encrypted-media=(), fullscreen=(), \
-    gamepad=(), geolocation=(), gyroscope=(), hid=(), identity-credentials-get=(), \
-    idle-detection=(), local-fonts=(), magnetometer=(), microphone=(), midi=(), \
-    otp-credentials=(), payment=(), picture-in-picture=(), screen-wake-lock=(), serial=(), \
-    speaker-selection=(), storage-access=(), usb=(), web-share=(), window-management=(), \
-    xr-spatial-tracking=(), clipboard-read=(self), clipboard-write=(self), \
-    publickey-credentials-create=(self), publickey-credentials-get=(self)";
+/// and passkeys, at its own address. Every other feature named here is
+/// denied.
+///
+/// A browser says in its console that it does not know a name it has no
+/// feature for, so the list holds only names that a browser knows on some
+/// platform. `bluetooth` and `web-share` stay although Chromium on Linux
+/// has neither feature: it has both on Windows and macOS, where the denial
+/// counts.
+pub(crate) const PERMISSIONS: &str = "accelerometer=(), autoplay=(), bluetooth=(), camera=(), \
+    compute-pressure=(), cross-origin-isolated=(), display-capture=(), encrypted-media=(), \
+    fullscreen=(), gamepad=(), geolocation=(), gyroscope=(), hid=(), \
+    identity-credentials-get=(), idle-detection=(), local-fonts=(), magnetometer=(), \
+    microphone=(), midi=(), otp-credentials=(), payment=(), picture-in-picture=(), \
+    screen-wake-lock=(), serial=(), speaker-selection=(), storage-access=(), usb=(), \
+    web-share=(), window-management=(), xr-spatial-tracking=(), clipboard-read=(self), \
+    clipboard-write=(self), publickey-credentials-create=(self), \
+    publickey-credentials-get=(self)";
 
 /// The headers every answer carries besides its own, in the order sent.
 pub(crate) const FIXED: [(&str, &str); 8] = [
@@ -305,9 +311,16 @@ pub(crate) mod tests {
             "geolocation",
             "display-capture",
             "usb",
+            "bluetooth",
+            "web-share",
         ] {
             assert!(names.contains(&denied), "{denied}");
         }
+        // Names that no browser has a feature for on any platform.
+        for unknown in ["ambient-light-sensor", "browsing-topics"] {
+            assert!(!names.contains(&unknown), "{unknown}");
+        }
+        assert_eq!(names.len(), 34);
         let count = names.len();
         names.sort_unstable();
         names.dedup();
