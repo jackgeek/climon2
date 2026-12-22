@@ -933,6 +933,43 @@ mod tests {
         assert!(!path.exists(), "{}", path.display());
     }
 
+    /// TST-01 (Monitor supplement, #859 and #861): a toast is placed for
+    /// what it says, its own session's machine and name, not another
+    /// session's.
+    #[test]
+    fn a_toast_is_placed_with_its_own_sessions_machine_and_name() {
+        use climon2_monitor::{PublicKey, SessionAt, toast::Kind};
+        let directory = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(directory.path()).unwrap();
+        let runtime = Runtime::prepared(&home);
+        let mut stopping = Stopping(started(&home), runtime);
+        let device = &mut stopping.0.device;
+        let local = SessionAt::local("00000000-0000-4000-8000-000000000001".parse().unwrap());
+        let other = SessionAt::remote(PublicKey::from_bytes([1; 32]), local.id.clone());
+        let named = |machine: &str, name: &str| (Some(machine.to_owned()), Some(name.to_owned()));
+        let (far, near) = (named("a-faraway-machine", "long name"), named("pi", "x"));
+        device.machines = vec![
+            (other.clone(), far.0, far.1),
+            (local.clone(), near.0, near.1),
+        ];
+        let toast = climon2_monitor::toast::Toast {
+            kind: Kind::Attention,
+            session: Some(local),
+            label: "vim".to_owned(),
+            detail: None,
+        };
+        let own = crate::toast::lines(&toast, (Some("pi"), Some("x")));
+        let placed = device.place(&toast);
+        assert!(placed.is_some(), "the toast has room");
+        assert_eq!(placed, device.screen.place(&own));
+        let theirs = crate::toast::lines(&toast, (Some("a-faraway-machine"), Some("long name")));
+        assert_ne!(
+            placed,
+            device.screen.place(&theirs),
+            "placed for what it says"
+        );
+    }
+
     /// The interface's clock in a test: it stands still at what the test
     /// sets.
     struct Still(std::sync::Mutex<std::time::Instant>);
