@@ -16,8 +16,10 @@ for its limits by
 [Define the web monitor's limits and how web views count against the monitor's](https://github.com/jackgeek/climon2/issues/1134),
 for relays in a web view by
 [Define how remote sessions, link states and link management appear in the web view](https://github.com/jackgeek/climon2/issues/1135),
-and for annotations and typed text by
-[Define the rules of the annotations drawer in the web view](https://github.com/jackgeek/climon2/issues/1138).
+for annotations and typed text by
+[Define the rules of the annotations drawer in the web view](https://github.com/jackgeek/climon2/issues/1138),
+and for what a monitor writes to its host's title and clipboard by
+[Give the TUI the web view's look](https://github.com/jackgeek/climon2/issues/1455).
 
 This document says who climon2 defends the user against, who it trusts, and
 what it promises. It covers the
@@ -525,6 +527,47 @@ device's keyboard are the user's own, which this model does not defend
 against, and either may keep or learn words typed into a page whatever the
 page asks. A user who does not want typed words kept turns those features off
 in the browser and in the keyboard's settings.
+
+## What a monitor writes to its host's title and clipboard
+
+Decided on
+[Give the TUI the web view's look](https://github.com/jackgeek/climon2/issues/1455),
+not yet built. A monitor's [host](../../GLOSSARY.md#sessions) is the terminal
+it runs in. The monitor writes the host's window title and, at the user's
+request, the host's clipboard. The web view follows the same rules for its
+page's title and the browser's clipboard.
+
+- The monitor sets the host's title only to its own fixed text:
+  `🔗 climon2 (n)`, where n is the number of sessions that need attention, or
+  `🔗 climon2` when none do. No session's title, name or note, and nothing a
+  relay supplies, ever reaches the host's title. So no session or relay can
+  rename the user's window or put text there. What a session can change is
+  only the count, by needing attention.
+- The monitor saves the host's title when it starts and restores it at an
+  orderly exit. It never asks the host for its title.
+- The monitor writes the host's clipboard for a
+  [text selection](../../GLOSSARY.md#restoration-and-presentation) only when
+  the user asks: a right-click on the text selection, or the Copy selection
+  command. In [Snapshot mode](../../GLOSSARY.md#restoration-and-presentation)
+  the same acts with nothing selected copy the whole screen. Nothing writes
+  the clipboard on a press or a drag alone.
+- A copy is what is shown, as plain text, and at most 64 KiB; a larger one
+  writes nothing. A concealed cell becomes a space and characters that draw
+  nothing are left out, so a copy holds no text the screen did not show.
+- Selecting and copying send nothing to the session, and the monitor never
+  reads the host's clipboard.
+- A remote session's machine is drawn as a reversed chip, and the monitor
+  never draws text from a session or a relay reversed as a run of its own, so
+  no title or name can pass for another machine's chip.
+- A session's own clipboard writes still reach the host only through the
+  user's copy command, as a
+  [clipboard copy](../../GLOSSARY.md#status-and-attention).
+
+Three limits are stated. Anyone who can see the user's window list sees how
+many sessions need attention. A host that cannot save titles keeps the
+monitor's title after it exits. And what is shown may come from a session or
+a relay, which are untrusted: a copy carries that text as it is, and pasting
+it anywhere is the user's own act.
 
 ## Decisions still open
 

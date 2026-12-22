@@ -30,7 +30,7 @@ planning; this handoff does not restate them.
 | File | Decides |
 |---|---|
 | [colours.md](colours.md) | Palette, state colours, colour queries, monochrome |
-| [drawers.md](drawers.md) | Status and sessions drawers, and the annotations editor grown from the status drawer; chrome on and off; animation |
+| [drawers.md](drawers.md) | Status and sessions drawers, and the annotations editor (grown from the status drawer, until #1455 moved it under the session); chrome on and off; animation |
 | [keyboard.md](keyboard.md) | Key modes, commands, kitty protocol, palette, remapping |
 | [annotations.md](annotations.md) | Session name, colour and note, and `annotations-v1` |
 | [terminal-queries.md](terminal-queries.md) | Host queries, replies, the kitty flag and key re-encoding |
@@ -93,12 +93,20 @@ the owner, before the code that depends on it:
 - **Done:** the [annotations editor specification](../for-humans/behaviour/monitor/annotations.md)
   with ANN-01 to ANN-10. The [owner decision on #861](https://github.com/jackgeek/climon2/issues/861#issuecomment-7622684574)
   moved it from a bottom drawer into the status drawer, which grows downward
-  to hold it; there is no bottom drawer.
+  to hold it; there is no bottom drawer. [#1455](https://github.com/jackgeek/climon2/issues/1455)
+  then moved it under the session's frame, where it resizes the session.
+- **Done:** [#1455](https://github.com/jackgeek/climon2/issues/1455) gives
+  the TUI the web view's look. It amends the chrome, sessions drawer,
+  annotations, keys, toasts, links dialog, lifecycle and saved-files
+  specifications and adds [text selection](../for-humans/behaviour/monitor/text-selection.md).
+  Where it overturns a design file here (the drawer rows, the `▌` marker, the
+  annotations editor's place, the dialogs' frames, the default keys), the
+  specification pages win.
 - **The remaining key hints (MON TRM-03 and CFG-01)**: rewrite for the single
   palette hint.
 - **The take-control key** (cfg-02, err-06, key-18, MON INP-05 and CTL-02):
   `client.take_control_key` defaults to `t` and accepts a plain character,
-  which acts only on the placeholder, in the monitor and in `c2 attach`
+  which acts only on the take control screen, in the monitor and in `c2 attach`
   (the attach behaviour spec changes too).
 - **The prefix's name**: hints and messages spell `Ctrl+]` as `Ctrl+5`, and
   settings accept both (see keyboard.md, "Showing the prefix").

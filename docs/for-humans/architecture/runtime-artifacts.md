@@ -287,11 +287,14 @@ scrollback inspection and reconnects passively without automatic takeover.
 Known completion stops retries. These relationships do not introduce a session
 survival guarantee or a persisted archive of completed sessions.
 The [agreed lifecycle](../behaviour/monitor/lifecycle.md), implemented by #116 to #118, adds exponential
-passive recovery, read-only disconnected history with a `Reconnecting...` overlay,
+passive recovery, read-only disconnected history with a `Reconnecting...` overlay
+(agreed in [#1455](https://github.com/jackgeek/climon2/issues/1455) to move
+into the read-only history tab, as
+`Disconnected · Reconnecting... · read-only history`),
 and coordinated concurrent shutdown. Local instance cleanup and joins precede
 run-local selector dismissal; stalled cleanup ends the whole monitor process,
 never an individual thread or loaded library. Connected revoked sessions show
-their placeholder, not cached history. Selector Delete uses the existing Kill
+their take control screen, not cached history. Selector Delete uses the existing Kill
 semantics and adds confirmed termination/removal, not another runtime artifact.
 
 The agreed [operational limits](../behaviour/monitor/operational-limits.md), implemented as

@@ -63,7 +63,7 @@ acquiring (no terminal content, its condition), and the monitor's own
 session has no row; Enter on disconnected and final rows selects them
 read-only ([#116](https://github.com/jackgeek/climon2/issues/116)). A
 selected connected session the monitor does not control shows only the
-[placeholder](../../../GLOSSARY.md#attachment-and-control) (with the
+[take control screen](../../../GLOSSARY.md#attachment-and-control) (with the
 [take-control key](../../../GLOSSARY.md#attachment-and-control)'s hint while
 one is bound and key hints are on), never its cache; that key, unprefixed,
 acquires it and is consumed, even on a host too small to show it (owner
@@ -279,7 +279,7 @@ Background [controllers](../../../GLOSSARY.md#attachment-and-control) apply fres
 restorations and maintain live models without
 selection or paint. Passive clients that have never controlled have no terminal
 history. [Revocation](../../../GLOSSARY.md#attachment-and-control) still means a
-[placeholder](../../../GLOSSARY.md#attachment-and-control), not live core mirroring.
+[take control screen](../../../GLOSSARY.md#attachment-and-control), not live core mirroring.
 
 ## Host canvas, geometry, and coherent readiness
 
@@ -379,11 +379,22 @@ Disconnected retained output is read-only; selector Enter explicitly opens it
 without Acquire or acknowledgement. Overlay exactly `Reconnecting...` while
 automatic passive recovery is scheduled or active. Permanent rejection instead
 shows an explicit disconnected/error overlay. Connected revoked selection shows
-the placeholder, with no separate revoked-cache inspection route.
+the take control screen, with no separate revoked-cache inspection route.
 Completed/failed sessions may show retained terminal content directly read-only.
 Passive clients with no cache say no terminal content is available.
-On reconnect remove the overlay; a non-controller shows its placeholder until
-explicit acquisition. Cache alone cannot become a live model.
+On reconnect remove the overlay; a non-controller shows its take control
+screen until explicit acquisition.
+
+**Agreed in [#1455](https://github.com/jackgeek/climon2/issues/1455), not
+implemented:** the overlay becomes a tab in the session frame's top edge, the
+[read-only history tab](../behaviour/monitor/chrome.md#read-only-history),
+over every final, disconnected or link-lost session's retained history. It
+says the status, what happens next and `read-only history`: for example
+`Disconnected · Reconnecting... · read-only history` while recovery is
+scheduled or active, and `<label> · Not reconnecting: <why> · read-only history`
+once it stops. The control slot reads `Read-only` over retained history.
+Keys meant for the session that reach none flash the tab; they are still
+never buffered or sent. Cache alone cannot become a live model.
 The [lifecycle contract](../behaviour/monitor/lifecycle.md) keeps the monitor open through
 empty/all-final states, preserves selected identity and forbids automatic
 replacement acquisition. Recovery is automatic exponential passive backoff for
@@ -402,7 +413,12 @@ it ends with `…` at the available width, and truncation respects
 [display cells](TERMS.md#display-cell), including wide/combining characters.
 Status/control/error information stays stationary.
 Full details remain accessible in the selector. Session titles are inert labels,
-not host-title updates.
+not host-title updates: no session's own title ever reaches the host's
+title. **Agreed in [#1455](https://github.com/jackgeek/climon2/issues/1455),
+not implemented:** the monitor sets the host's title to its own fixed text,
+`🔗 climon2 (n)` or `🔗 climon2`, saving the host's title at start and
+restoring it at orderly exit, as the [title page](monitor-host/title.md)
+says. Until then it never changes the host title.
 
 Support the qualified cursor's position, visibility, shape, and blink. Hide it
 when the live cursor is outside the scrolled viewport, covered, or unavailable;
@@ -410,8 +426,23 @@ never place it in chrome.
 
 Native host selection/copy is allowed through the host's mouse-capture bypass
 gesture, for example Shift-drag where supported. It copies visible text only.
-There is no multipage selection engine, and no promise that every host's
-default drag or bypass gesture is identical.
+There is no promise that every host's default drag or bypass gesture is
+identical. Today there is no multipage selection engine.
+
+**Agreed in [#1455](https://github.com/jackgeek/climon2/issues/1455), not
+implemented:** the monitor gains its own
+[text selection](../../../GLOSSARY.md#restoration-and-presentation), as the
+[text selection specification](../behaviour/monitor/text-selection.md) says.
+It selects in the session only while the session's application takes no mouse
+reports; while it takes them, every press goes to the application, and no
+modifier changes that. The host's bypass gesture stays the host's own: the
+monitor never sees it. A drag held past the session's edge scrolls normal
+history, so a text selection can span more than a screen.
+[Snapshot mode](../../../GLOSSARY.md#restoration-and-presentation) freezes the
+whole screen so that every press selects, even over an application that takes
+the mouse. A copy, by right-click or Copy selection, is one
+[clipboard write](monitor-host/README.md) of the text as shown, at most
+64 KiB; nothing reaches the session.
 
 ### Session clipboard copies
 
@@ -434,8 +465,9 @@ the user runs the monitor's copy command does the monitor pull the active
 session's copy from the daemon, and once every byte has arrived it writes
 it to the host as one [clipboard write](monitor-host/README.md). Each run
 pulls again, and nothing is pulled ahead of the command. Nothing else ever
-writes a copy, nothing partial is ever written, and the monitor never
-reads the host's clipboard or asks whether the host honours the write.
+writes a session's copy (the agreed text selection copies above write only
+what the user selected), nothing partial is ever written, and the monitor
+never reads the host's clipboard or asks whether the host honours the write.
 Session clipboard reads stay stripped and unanswered. No setting lets a
 copy through without the command: every session's copies are announced and
 pulled this way. A monitor refuses a copy larger than its own limit without
@@ -515,7 +547,12 @@ or gesture to another session/generation/authority.
 Hit-test the application rectangle and translate coordinates past the top row
 before encoding supported application mouse modes. Chrome and selector input
 never goes to the application. Wheel follows application capture when enabled,
-otherwise the normal/alternate rules above.
+otherwise the normal/alternate rules above. Under the agreed
+[text selection](#chrome-cursor-and-host-copy) of
+[#1455](https://github.com/jackgeek/climon2/issues/1455), a press in the
+session selects only while the application takes no mouse reports, and goes
+to the application otherwise; in Snapshot mode every press selects and
+nothing goes to the application.
 
 Each gesture owns its initial target. A newly appearing
 [toast](TERMS.md#toast) does not steal an existing application drag. A new click
@@ -565,7 +602,7 @@ connected `needs_attention` session at keypress time, by newest daemon status-ch
 time (attention time), with the existing ascending full
 [GUID](TERMS.md#guid) tie-breaker. Exclude acknowledged, final, and stale/disconnected
 rows; never use an old toast's session as the decision.
-It works from selector, cache, placeholder, and empty screens. Close overlays,
+It works from selector, cache, take control, and empty screens. Close overlays,
 explicitly select, acquire only if needed, restore/apply/paint, then submit pending
 acknowledgement once unobstructed and ready. Cancel deferred acknowledgement if
 the target context changes. No eligible session keeps selection and visibly says
@@ -577,7 +614,7 @@ The hint describes a dynamic jump to the most recent attention, not necessarily
 the toast's own session. `tui.show_key_hints` is a boolean setting,
 default `true`, controlling **all implicit monitor hints** in toast, chrome,
 selector, and empty UI. It changes neither bindings nor application text.
-The monitor honors it in its empty state, top row, placeholder, selector
+The monitor honors it in its empty state, top row, take control screen, selector
 footer, startup key introduction and toasts
 ([#82](https://github.com/jackgeek/climon2/issues/82) to
 [#115](https://github.com/jackgeek/climon2/issues/115)).
@@ -619,8 +656,9 @@ Automated end-to-end tests must drive the real monitor host and shell/
 - Capped/rapid resize, stable host-relative overlays, retained transition frames,
   applied-versus-painted gates, too-small recovery and responsive global commands.
 - Background promotion/restoration, passive absence of history, revoked
-  placeholders without a cache-inspection route, disconnected read-only cache/
-  exact reconnect overlay, superseded restorations and late authority.
+  take control screens without a cache-inspection route, disconnected
+  read-only cache/exact reconnect wording, superseded restorations and late
+  authority.
 - Host/application focus, disabled/newly enabled reporting, truthful Focus
   outcomes, focus-in not acknowledging, scrollback/toast focus retention.
 - Gesture ownership under toast appearance, new toast clicks without takeover,
@@ -636,6 +674,10 @@ Automated end-to-end tests must drive the real monitor host and shell/
   bell, and initial/transition-only monitor OSC 7501 advertising/exit clearing.
 - Parser/presentation/render failures, exact invalid-UTF-8 binary handling,
   bounded backpressure, and independent selector/exit/other-client progress.
+- Agreed in [#1455](https://github.com/jackgeek/climon2/issues/1455): text
+  selection and Snapshot mode, with the exact OSC 52 write of each copy and
+  presses reaching an application that takes the mouse; the exact OSC 2
+  title, its push and pop, and no session title reaching the host.
 
 Containable per-target presentation/parser incompatibility makes that target
 explicitly unavailable, with app input/viewing off and disconnected retained

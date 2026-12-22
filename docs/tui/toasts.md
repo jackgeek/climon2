@@ -47,6 +47,9 @@ One toast shows at a time, with today's queue of three and the overflow toast
 
 ## Border colour
 
+Every toast has a rounded border (`╭─╮│╰╯`) in its colour, as dialogs have
+([#1455](https://github.com/jackgeek/climon2/issues/1455)).
+
 | Raised by | Border | Setting |
 |---|---|---|
 | Attention | ST-01's colour, yellow | `theme.status.needs_attention` |
@@ -54,12 +57,33 @@ One toast shows at a time, with today's queue of three and the overflow toast
 | A succeeded outcome | ST-07's colour, green | `theme.status.succeeded` |
 | A clipboard copy | cyan | `theme.toast.copy` |
 | The overflow toast | bright black | `theme.toast.overflow` |
-| A notice shown while drawers are hidden | bright black | `theme.toast.notice` |
+| A link toast about a relay's link or `Pair again` | its label's colour | the label's `theme.status` entry |
+| Any other notice | bright black | `theme.toast.notice` |
 | The first-run hint | magenta | `theme.toast.hint` |
 
-A border uses only the colour, never the state's bold or inverted style. A
-session with its own [colour](annotations.md#colour) has its name drawn in
-that colour in the toast's text; the border keeps the colour above.
+A border uses only the colour, never the state's bold, inverted or fill
+style. A session with its own [colour](annotations.md#colour) has its name
+drawn in that colour in the toast's text; the border keeps the colour above.
+
+## Machine chips
+
+Decided with the owner on 2026-12-18
+([#1455](https://github.com/jackgeek/climon2/issues/1455)), to match the web
+view. A remote machine is a chip: reversed in the default colours, padded one
+space each side, styled by `tui.theme.machine` (default `{ inverted = true }`).
+A toast about a remote session shows the chip, a space, then the label, in
+place of the old `laptop: ` prefix; a copy toast names the relay the same way.
+A link toast shows the relay as a chip, then its label: ` buildbox ` then
+`Link lost`. No text from a session or relay is drawn reversed in the chrome,
+so a title cannot pass for a chip. The full rules are in
+[chrome](../for-humans/behaviour/monitor/chrome.md#the-machine-chip).
+
+## Behind dialogs and in Snapshot mode
+
+Also from 2026-12-18. Toasts stay on top of dialogs and are not darkened with
+the backdrop. While Snapshot mode freezes the screen, new toasts wait until it
+ends; the bell still rings meanwhile
+([text selection](../for-humans/behaviour/monitor/text-selection.md#snapshot-mode)).
 
 ## Animation
 
