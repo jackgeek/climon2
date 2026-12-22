@@ -293,15 +293,7 @@ impl Screen {
             .flatten()
             .find(|each| each.is_large());
         behind(drawing, slides, None, buffer);
-        if let Some(large) = large.filter(|_| drawing.fading) {
-            let x = edge.max(large.area.x);
-            let ahead = Rect {
-                x,
-                width: large.area.right().saturating_sub(x),
-                ..large.area
-            };
-            fade::ahead(buffer, ahead, (edge, base), drawing.colours);
-        }
+        fade_ahead(drawing, large, (edge, base), buffer);
         if slides {
             self.sliding_large(drawing, (place, edge), buffer);
         } else if let Some(place) = place {
@@ -443,6 +435,25 @@ fn between(old: Rect, new: Rect, edge: u16) -> Rect {
         y,
         width: edge.saturating_sub(x),
         height: at(old.bottom(), new.bottom()).saturating_sub(y),
+    }
+}
+
+/// Fades the cells the `large` drawer will cover as its moving `edge`,
+/// which set out from column `base`, reaches them.
+fn fade_ahead(
+    drawing: &Drawing<'_, '_>,
+    large: Option<Place>,
+    (edge, base): (u16, u16),
+    buffer: &mut Buffer,
+) {
+    if let Some(large) = large.filter(|_| drawing.fading) {
+        let x = edge.max(large.area.x);
+        let ahead = Rect {
+            x,
+            width: large.area.right().saturating_sub(x),
+            ..large.area
+        };
+        fade::ahead(buffer, ahead, (edge, base), drawing.colours);
     }
 }
 
