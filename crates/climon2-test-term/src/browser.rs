@@ -63,7 +63,8 @@ pub const FIXED: [(&str, &str); 8] = [
 ];
 
 /// The exact content types an answer may have.
-pub const CONTENT_TYPES: [&str; 7] = [
+pub const CONTENT_TYPES: [&str; 8] = [
+    "application/json",
     "text/html; charset=utf-8",
     "text/javascript; charset=utf-8",
     "text/css; charset=utf-8",

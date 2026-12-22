@@ -324,14 +324,14 @@ static SUBCOMMANDS: [Subcommand; 9] = [
         syntax: Syntax {
             name: "web",
             shortcut: "w",
-            operands: "",
-            summary: "Run the web monitor on this machine's loopback addresses",
+            operands: "[<verb>]",
+            summary: "Run the web monitor on this machine's loopback addresses, or pair a browser with it",
             flags: &[FORCE],
         },
         parse: |arguments| Ok(CliArgs::Web(WebArgs::parse(arguments)?)),
         forcible: true,
         reach: Reach::Anywhere,
-        verbs: no_verbs,
+        verbs: crate::web::verbs,
     },
     Subcommand {
         syntax: Syntax {

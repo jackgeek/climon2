@@ -1,9 +1,11 @@
 //! Everything that can refuse the web monitor, checked in order: the one
-//! configuration snapshot, the home's lock, the listeners and the state
-//! file. A web monitor that started holds the lock and the bound listeners
-//! until it ends.
+//! configuration snapshot, the home's lock, the listeners, the command
+//! socket and the state file. A web monitor that started holds the lock,
+//! the bound listeners and the socket until it ends.
 use crate::{
+    control::Control,
     listen::{self, Bind},
+    serve::Doors,
     state::{self, LOCK, Running, StateFile},
 };
 use climon2_core::{
@@ -13,25 +15,51 @@ use climon2_core::{
 use climon2_platform::{
     home_lock::{self, Held, Taken},
     private,
+    runtime::RuntimeDirectory,
 };
-use std::{io, net::TcpListener, path::Path, time::Duration};
+use std::{
+    io,
+    net::TcpListener,
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+/// The command socket's name in the runtime directory. A session's socket
+/// there is named by its session ID, which this is not.
+const SOCKET: &str = "web.sock";
 
 /// A web monitor that has started. Field order is drop order: the
-/// listeners close and the state file goes before the home's lock does.
+/// listeners close, the command socket and the state file go, and then
+/// the home's lock does.
 #[derive(Debug)]
 pub(crate) struct Serving {
     /// Bound once, for the web monitor's whole life.
     listeners: Vec<TcpListener>,
+    /// The command socket, in the private runtime directory.
+    control: Control,
     /// The one configuration snapshot.
     config: WebConfig,
+    /// The home's `web` folder.
+    folder: PathBuf,
     _state: StateFile,
     /// One web monitor per climon2 home.
     _lock: Held,
 }
 
 impl Serving {
+    #[cfg(test)]
     pub(crate) fn listeners(&self) -> &[TcpListener] {
         &self.listeners
+    }
+
+    /// Where it is reached and where it keeps what it remembers, for the
+    /// loop that serves.
+    pub(crate) fn doors(&mut self) -> Doors<'_> {
+        Doors {
+            listeners: &self.listeners,
+            control: &mut self.control,
+            folder: &self.folder,
+        }
     }
 
     /// The addresses listened on, as text.
@@ -53,13 +81,25 @@ pub(crate) fn start(home: &Path, bind: Bind<'_>, now: Duration) -> io::Result<Se
         pid: std::process::id(),
         port: config.web().port,
         since: now.as_secs(),
+        socket: socket(&home, &config)?,
     };
     Serving::begin(&home.web(), config, &running, bind)
 }
 
+/// Where the command socket goes: in the runtime directory that the
+/// configuration chooses for the home, which is made private when it is
+/// missing and refused, never repaired, when it is not this user's alone.
+fn socket(home: &HomeLayout, config: &WebConfig) -> io::Result<String> {
+    let runtime = RuntimeDirectory::configured(home.root(), config.monitor().runtime())?;
+    let path = runtime.path().join(SOCKET).into_os_string();
+    let unwritable = |_| io::Error::other("the runtime directory's path is not Unicode text");
+    path.into_string().map_err(unwritable)
+}
+
 impl Serving {
     /// Takes what a web monitor holds while it runs, in the home's `web`
-    /// folder `folder`: the lock, then the listeners, then the state file.
+    /// folder `folder`: the lock, then the listeners, then the command
+    /// socket, then the state file, which names that socket.
     fn begin(
         folder: &Path,
         config: WebConfig,
@@ -69,10 +109,13 @@ impl Serving {
         private::private_directory(folder)?;
         let lock = lock(folder, running)?;
         let listeners = listen::loopback(running.port, bind)?;
+        let control = Control::listen(Path::new(&running.socket))?;
         let state = StateFile::write(folder, running)?;
         Ok(Self {
             listeners,
+            control,
             config,
+            folder: folder.to_owned(),
             _state: state,
             _lock: lock,
         })
@@ -103,18 +146,41 @@ fn lock(folder: &Path, running: &Running) -> io::Result<Held> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::{key_files, listen::tests::any_port};
+    use climon2_platform::runtime::SocketStream;
     use std::{fs, net::TcpStream};
 
     const NOW: Duration = Duration::from_secs(1_797_498_720);
 
-    fn home() -> tempfile::TempDir {
-        tempfile::tempdir().unwrap()
+    /// A climon2 home of a test's own, whose runtime directory goes when
+    /// it does.
+    pub(crate) struct Home(tempfile::TempDir);
+
+    impl Home {
+        pub(crate) fn path(&self) -> &Path {
+            self.0.path()
+        }
+
+        /// Where its runtime directory is, made or not.
+        fn runtime(&self) -> PathBuf {
+            let runtime = RuntimeDirectory::prepare(self.path()).unwrap();
+            runtime.path().to_owned()
+        }
     }
 
-    fn configured(home: &tempfile::TempDir, text: &str) {
+    impl Drop for Home {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(self.runtime());
+        }
+    }
+
+    pub(crate) fn home() -> Home {
+        Home(tempfile::tempdir().unwrap())
+    }
+
+    fn configured(home: &Home, text: &str) {
         fs::write(home.path().join("config.toml"), text).unwrap();
     }
 
@@ -122,7 +188,7 @@ mod tests {
         started.expect_err("the start is refused").to_string()
     }
 
-    fn state(home: &tempfile::TempDir) -> String {
+    fn state(home: &Home) -> String {
         fs::read_to_string(home.path().join("web/state.json")).unwrap()
     }
 
@@ -153,19 +219,53 @@ mod tests {
             fs::read_to_string(web.join("web.lock")).unwrap(),
             format!("process {pid}, port 7280")
         );
+        let socket = home.runtime().join("web.sock");
         assert_eq!(
             state(&home),
             format!(
-                "{{\"pid\":{pid},\"port\":7280,\"since\":1797498720,\"version\":\"{}\"}}\n",
+                "{{\"pid\":{pid},\"port\":7280,\"since\":1797498720,\"socket\":{:?},\
+                 \"version\":\"{}\"}}\n",
+                socket.to_str().unwrap(),
                 env!("CARGO_PKG_VERSION")
             )
         );
         for listener in serving.listeners() {
             TcpStream::connect(listener.local_addr().unwrap()).expect("it listens");
         }
+        key_files::assert_owner_only_folder(&home.runtime());
+        SocketStream::connect(&socket).expect("its command socket listens");
         drop(serving);
         assert!(!web.join("state.json").exists());
+        assert!(!socket.exists(), "the command socket is left behind");
         start(home.path(), &any_port, NOW).expect("the home is free again");
+    }
+
+    /// The command socket goes in the runtime directory that the
+    /// configuration names. A socket that a killed web monitor left there
+    /// is replaced; anything else at its path refuses the start, is left
+    /// as it is, and leaves no state file.
+    #[test]
+    fn the_command_socket_is_in_the_configured_runtime_directory() {
+        let (home, runtime) = (home(), tempfile::tempdir().unwrap());
+        let chosen = runtime.path().join("sockets");
+        configured(&home, &format!("[runtime]\ndirectory = {chosen:?}\n"));
+        let socket = chosen.join("web.sock");
+        let serving = start(home.path(), &any_port, NOW).unwrap();
+        key_files::assert_owner_only_folder(&chosen);
+        assert!(state(&home).contains(&format!("\"socket\":{socket:?},")));
+        // Killed: its socket stays.
+        std::mem::forget(serving.control);
+        drop((serving.listeners, serving._state, serving._lock));
+        assert!(socket.exists());
+        let again = start(home.path(), &any_port, NOW).expect("the stale socket is replaced");
+        SocketStream::connect(&socket).expect("the new socket listens");
+        drop(again);
+
+        fs::write(&socket, "not a socket").unwrap();
+        let refused = start(home.path(), &any_port, NOW);
+        assert!(refused.is_err(), "{refused:?}");
+        assert_eq!(fs::read_to_string(&socket).unwrap(), "not a socket");
+        assert!(!home.path().join("web/state.json").exists());
     }
 
     /// What it listens on names each address, and the configuration it

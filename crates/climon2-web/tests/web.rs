@@ -88,19 +88,59 @@ fn it_serves_on_loopback_until_a_signal_stops_it() {
 #[test]
 fn an_argument_is_a_usage_error_that_touches_no_home() {
     let home = Isolation::new();
-    for args in [&["--port", "1"][..], &["status"], &["--force"]] {
+    for args in [
+        &["--port", "1"][..],
+        &["status"],
+        &["--force"],
+        &["pair", "now"],
+    ] {
         let refused = refused(&home, args);
         assert_eq!(refused.status.code(), Some(2), "{args:?}");
         assert_eq!(text(&refused.stdout), "", "{args:?}");
         let said = text(&refused.stderr);
         assert!(said.starts_with("climon2: error: "), "{said}");
         assert!(
-            said.ends_with("\nusage: c2 web [-f]\nRun 'c2 web --help' for more.\n"),
+            said.ends_with("\nusage: c2 web [-f] [<verb>]\nRun 'c2 web --help' for more.\n"),
             "{said}"
         );
     }
     let left: Vec<_> = fs::read_dir(home.climon2_home()).unwrap().collect();
     assert!(left.is_empty(), "{left:?}");
+}
+
+/// `pair`, by its name or its shortcut, needs a web monitor that runs in
+/// the home and a terminal: without either it fails with the climon2
+/// error code and one line that says which, and starts no pairing. The
+/// web monitor is looked for first.
+#[test]
+fn pair_needs_a_running_web_monitor_and_a_terminal() {
+    let home = Isolation::new();
+    let none = "climon2: error: no web monitor is running; start one with c2 web\n";
+    for verb in ["pair", "p"] {
+        let refused = refused(&home, &[verb]);
+        assert_eq!(refused.status.code(), Some(125), "{verb}");
+        assert_eq!(
+            (
+                text(&refused.stdout).as_str(),
+                text(&refused.stderr).as_str()
+            ),
+            ("", none)
+        );
+    }
+    let web = started(&home);
+    let refused = refused(&home, &["pair"]);
+    assert_eq!(refused.status.code(), Some(125));
+    assert_eq!(text(&refused.stdout), "");
+    assert_eq!(
+        text(&refused.stderr),
+        "climon2: error: c2 web pair needs a terminal: it shows a pairing code, and a check \
+         number to compare\n"
+    );
+    assert!(!web.log().contains("pairing started"), "{}", web.log());
+    let state = web.state().clone();
+    assert!(state.socket.exists(), "{state:?}");
+    web.stop(Signal::SIGTERM);
+    assert!(!state.socket.exists(), "the command socket is left behind");
 }
 
 /// A start that is refused fails with the climon2 error code and one line

@@ -10,11 +10,13 @@
 //! is at most [`HEAD_MOST`] bytes; an answer is written only as fast as
 //! the visitor takes it, at most [`TURN_MOST`] bytes a turn, and its body
 //! is the compiled-in file itself, never a copy; and at most [`MOST`]
-//! visitors exist at once, the newest taking the place of the oldest.
+//! visitors exist at once, the newest taking the place of the oldest. A
+//! pairing request's body is read for no more than the bytes it declared,
+//! [`request::BODY_MOST`] at most, and answered once those have arrived.
 use crate::{
     answers::{Answer, Refusal},
     page,
-    request::{self, Request},
+    request::{self, Asked, Posting, Request},
 };
 use climon2_platform::waiting::{Interest, Watch};
 use std::{
@@ -43,6 +45,9 @@ enum Head {
     /// The answer to the request: its head is whole, or is already more
     /// than this web monitor reads.
     Complete(Answer),
+    /// A pairing request whose head is whole, and where its body begins
+    /// in the bytes read.
+    Post(Posting, usize),
     /// More bytes are needed to tell.
     Partial,
     /// Not an HTTP request: it gets no answer.
@@ -64,7 +69,10 @@ fn head(bytes: &[u8], port: u16) -> Head {
                 target: parsed.path.unwrap_or(""),
                 headers: parsed.headers,
             };
-            Head::Complete(request::answer(&request, port, page::FILES))
+            match request::asked(&request, port, page::FILES, page::BUILD) {
+                Asked::Answer(answer) => Head::Complete(answer),
+                Asked::Post(posting) => Head::Post(posting, length),
+            }
         }
         Ok(httparse::Status::Partial) if bytes.len() < HEAD_MOST => Head::Partial,
         Ok(_) | Err(httparse::Error::TooManyHeaders) => Head::Complete(too_large(bytes)),
@@ -124,6 +132,8 @@ impl Sending {
 enum Stage {
     /// What it has sent of its request's head.
     Asking(Vec<u8>),
+    /// A pairing request, and what it has sent of its body.
+    Posting(Posting, Vec<u8>),
     /// Its answer, not yet all written. What it sends meanwhile is
     /// discarded.
     Answering(Sending),
@@ -142,41 +152,68 @@ impl Visitor {
     /// Reads what the visitor has sent, without waiting for more and for
     /// no more than a turn's worth, answers its request once the head is
     /// whole, and writes what the visitor takes of the answer. False when
-    /// the connection is over.
-    fn attend(&mut self, port: u16) -> bool {
+    /// the connection is over. `posts` answers a pairing request.
+    fn attend(&mut self, port: u16, posts: Posts<'_>) -> bool {
         let mut buffer = [u8::default(); READ_BYTES];
-        turn(|| self.read(&mut buffer, port)) && self.send()
+        turn(|| self.read(&mut buffer, port, posts)) && self.send()
     }
 
     /// Reads once, without waiting, and takes what was read.
-    fn read(&mut self, buffer: &mut [u8], port: u16) -> Step {
+    fn read(&mut self, buffer: &mut [u8], port: u16, posts: Posts<'_>) -> Step {
         match self.stream.read(buffer) {
-            Ok(read) => self.take(&buffer[..read], port),
+            Ok(read) => self.take(&buffer[..read], port, posts),
             Err(error) => failed(&error),
         }
     }
 
     /// Takes `bytes` the visitor sent: none when it ended its side.
-    fn take(&mut self, bytes: &[u8], port: u16) -> Step {
+    fn take(&mut self, bytes: &[u8], port: u16, posts: Posts<'_>) -> Step {
         if bytes.is_empty() {
             return self.end();
         }
-        let Stage::Asking(asked) = &mut self.stage else {
-            return Step::More;
-        };
-        asked.extend_from_slice(bytes);
-        match head(asked, port) {
-            Head::Complete(answer) => {
-                self.stage = Stage::Answering(Sending {
-                    answer,
-                    sent: 0,
-                    ended: false,
-                });
-                Step::More
+        match &mut self.stage {
+            Stage::Asking(asked) => {
+                asked.extend_from_slice(bytes);
+                match head(asked, port) {
+                    Head::Complete(answer) => self.answer(answer),
+                    Head::Post(posting, begins) => {
+                        let body = asked.split_off(begins);
+                        self.stage = Stage::Posting(posting, body);
+                        self.posted(posts);
+                    }
+                    Head::Partial => {}
+                    Head::Malformed => return Step::Over,
+                }
             }
-            Head::Partial => Step::More,
-            Head::Malformed => Step::Over,
+            Stage::Posting(_, body) => {
+                body.extend_from_slice(bytes);
+                self.posted(posts);
+            }
+            Stage::Answering(_) | Stage::Answered => {}
         }
+        Step::More
+    }
+
+    /// Answers a pairing request once the body it declared has arrived.
+    /// What it sent beyond that is not read.
+    fn posted(&mut self, posts: Posts<'_>) {
+        let Stage::Posting(posting, body) = &mut self.stage else {
+            return;
+        };
+        if body.len() < posting.length {
+            return;
+        }
+        let answer = posts(posting, &body[..posting.length]);
+        self.answer(answer);
+    }
+
+    /// `answer` is on its way to the visitor from now on.
+    fn answer(&mut self, answer: Answer) {
+        self.stage = Stage::Answering(Sending {
+            answer,
+            sent: 0,
+            ended: false,
+        });
     }
 
     /// The visitor ended its side. Its connection is over, unless an
@@ -220,7 +257,7 @@ impl Visitor {
         match &self.stage {
             Stage::Answering(Sending { ended: true, .. }) => Interest::Write,
             Stage::Answering(_) => Interest::ReadWrite,
-            Stage::Asking(_) | Stage::Answered => Interest::Read,
+            Stage::Asking(_) | Stage::Posting(..) | Stage::Answered => Interest::Read,
         }
     }
 
@@ -230,6 +267,10 @@ impl Visitor {
         matches!(self.stage, Stage::Answering(_))
     }
 }
+
+/// What answers a pairing request that passed every check, given its body:
+/// exactly the bytes it declared.
+pub(crate) type Posts<'a> = &'a mut dyn FnMut(&Posting, &[u8]) -> Answer;
 
 /// One visitor's turn: takes a `step` at a time until one is not
 /// [`Step::More`], and [`TURN_READS`] of them at most. What is left after
@@ -290,15 +331,17 @@ impl Visitors {
 
     /// Attends to each visitor whose slot of `ready`, in the order of
     /// [`Self::watches`], says it has something to read or room for more
-    /// of its answer, and drops those whose connections are over.
-    pub(crate) fn attend(&mut self, ready: &[bool]) {
+    /// of its answer, and drops those whose connections are over. `posts`
+    /// answers each pairing request whose body has arrived.
+    pub(crate) fn attend(&mut self, ready: &[bool], posts: Posts<'_>) {
         let mut ready = ready.iter().copied();
         let port = self.port;
-        self.visitors
-            .retain_mut(|visitor| !ready.next().unwrap_or(false) || visitor.attend(port));
+        self.visitors.retain_mut(|visitor| {
+            !ready.next().unwrap_or(false) || visitor.attend(port, &mut *posts)
+        });
     }
 
-    #[cfg(test)]
+    /// How many visitors are held.
     pub(crate) fn len(&self) -> usize {
         self.visitors.len()
     }
@@ -316,6 +359,11 @@ mod tests {
 
     fn head(bytes: &[u8]) -> Head {
         super::head(bytes, PORT)
+    }
+
+    /// Attends to the one visitor, which sends no pairing request.
+    fn attend(visitors: &mut Visitors) {
+        visitors.attend(&[true], &mut |posting, _| panic!("{posting:?} was posted"));
     }
 
     /// Whether `bytes` are a whole head.
@@ -352,6 +400,110 @@ mod tests {
 
     fn not_found() -> Head {
         Head::Complete(Refusal::PATH.answer(true))
+    }
+
+    /// A pairing request with a body of `length` bytes declared, from the
+    /// page of this build.
+    fn pairing(length: usize) -> String {
+        format!(
+            "POST /pair?build={} HTTP/1.1\r\nHost: localhost:{PORT}\r\n\
+             Origin: http://localhost:{PORT}\r\nSec-Fetch-Site: same-origin\r\n\
+             Content-Type: application/json\r\nContent-Length: {length}\r\n\r\n",
+            page::BUILD
+        )
+    }
+
+    /// The head of a pairing request that passed every check names the
+    /// request and where its body begins, whatever follows the head.
+    #[test]
+    fn a_pairing_requests_head_says_where_its_body_begins() {
+        let request = pairing(9);
+        let posting = Posting {
+            post: crate::request::Post::Pair,
+            address: format!("http://localhost:{PORT}"),
+            length: 9,
+        };
+        for body in ["", "{\"a\":1}", "{\"a\":12}", "{\"a\":12} and more"] {
+            let whole = format!("{request}{body}");
+            let expected = Head::Post(posting.clone(), request.len());
+            assert_eq!(head(whole.as_bytes()), expected, "{body}");
+        }
+    }
+
+    /// What the web monitor sent the visitor, once it has ended its side.
+    fn sent(visitor: &mut TcpStream, visitors: &mut Visitors, posts: Posts<'_>) -> Vec<u8> {
+        visitor.set_nonblocking(true).unwrap();
+        let mut answer = Vec::new();
+        give_up::wait_for("the answer and its end", || {
+            visitors.attend(&[true], &mut *posts);
+            let mut buffer = [0; READ_BYTES];
+            match visitor.read(&mut buffer) {
+                Ok(0) => Some(()),
+                Ok(read) => {
+                    answer.extend_from_slice(&buffer[..read]);
+                    None
+                }
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => None,
+                Err(error) => panic!("{error}"),
+            }
+        });
+        visitor.set_nonblocking(false).unwrap();
+        answer
+    }
+
+    /// A pairing request is answered once the body it declared has
+    /// arrived, however its bytes come, with exactly those bytes: what
+    /// follows them is not part of it. It is answered once.
+    #[test]
+    fn a_pairing_request_is_answered_once_its_declared_body_has_arrived() {
+        let body = "{\"key\":\"k\"}";
+        let request = format!("{}{body} and more", pairing(body.len()));
+        let answer = Refusal::OBJECT.answer(true);
+        let expected = [&answer.head[..], answer.body].concat();
+        for pieces in [request.len(), 1, 7] {
+            let (mut visitor, mut visitors) = visited();
+            let mut posted = Vec::new();
+            let mut posts = |posting: &Posting, body: &[u8]| {
+                posted.push((posting.clone(), body.to_vec()));
+                Refusal::OBJECT.answer(true)
+            };
+            for piece in request.as_bytes().chunks(pieces) {
+                visitor.write_all(piece).unwrap();
+                visitors.attend(&[true], &mut posts);
+            }
+            assert_eq!(sent(&mut visitor, &mut visitors, &mut posts), expected);
+            assert_eq!(posted.len(), 1, "{pieces}");
+            assert_eq!(posted[0].0.length, body.len());
+            assert_eq!(posted[0].1, body.as_bytes(), "{pieces}");
+        }
+    }
+
+    /// A pairing request with no body is answered at its head, and one
+    /// whose visitor leaves before the declared body is whole is not
+    /// answered and holds no place.
+    #[test]
+    fn a_pairing_request_cut_short_is_not_answered() {
+        let (mut visitor, mut visitors) = visited();
+        visitor.write_all(pairing(0).as_bytes()).unwrap();
+        let bodies = std::cell::RefCell::new(Vec::new());
+        let mut posts = |_: &Posting, body: &[u8]| {
+            bodies.borrow_mut().push(body.to_vec());
+            Refusal::OBJECT.answer(true)
+        };
+        assert!(!sent(&mut visitor, &mut visitors, &mut posts).is_empty());
+        assert_eq!(*bodies.borrow(), [b""]);
+
+        let (mut visitor, mut visitors) = visited();
+        let request = format!("{}{{\"key\"", pairing(9));
+        visitor.write_all(request.as_bytes()).unwrap();
+        give_up::wait_for("the request", || ready(&visitors).then_some(()));
+        attend(&mut visitors);
+        assert_eq!(visitors.len(), 1);
+        assert!(!ready(&visitors), "it waits for the rest of the body");
+        visitor.shutdown(Shutdown::Write).unwrap();
+        assert_eq!(sent(&mut visitor, &mut visitors, &mut posts), b"");
+        assert_eq!(visitors.len(), 0);
+        assert_eq!(bodies.borrow().len(), 1);
     }
 
     /// 32 KiB of first line and headers is read, and not one byte more,
@@ -512,14 +664,14 @@ mod tests {
         // connection takes no more, and is then no further on.
         let sent =
             |visitors: &Visitors| match &visitors.visitors.front().expect("the visitor").stage {
-                Stage::Asking(_) => None,
+                Stage::Asking(_) | Stage::Posting(..) => None,
                 Stage::Answering(sending) => Some(sending.sent),
                 Stage::Answered => panic!("the connection took the whole answer unread"),
             };
         let mut before = None;
         let stalled = give_up::wait_for("the connection to take no more", || {
             let from = sent(&visitors);
-            visitors.attend(&[true]);
+            attend(&mut visitors);
             let now = sent(&visitors);
             // One turn writes 64 KiB at most.
             assert!(now.unwrap_or(0) - from.unwrap_or(0) <= TURN_MOST);
@@ -540,7 +692,7 @@ mod tests {
         let mut answer = Vec::new();
         visitor.set_nonblocking(true).unwrap();
         give_up::wait_for("the whole answer", || {
-            visitors.attend(&[true]);
+            attend(&mut visitors);
             let mut buffer = [0; READ_BYTES];
             match visitor.read(&mut buffer) {
                 Ok(0) => Some(()),
@@ -575,7 +727,7 @@ mod tests {
         // The web monitor reads the request and the end, and writes until
         // the connection takes no more. Then it has nothing to do.
         give_up::wait_for("nothing more to do for the visitor", || {
-            visitors.attend(&[true]);
+            attend(&mut visitors);
             assert_eq!(visitors.len(), 1, "the visitor lost its answer");
             (!ready(&visitors)).then_some(())
         });
@@ -588,7 +740,7 @@ mod tests {
         let mut answer = Vec::new();
         visitor.set_nonblocking(true).unwrap();
         give_up::wait_for("the whole answer", || {
-            visitors.attend(&[true]);
+            attend(&mut visitors);
             let mut buffer = [0; READ_BYTES];
             match visitor.read(&mut buffer) {
                 Ok(0) => Some(()),
@@ -605,7 +757,7 @@ mod tests {
         assert!(answer.starts_with(&expected.head));
         assert!(answer.ends_with(file.plain));
         // Both sides have ended: the next turn finds the connection over.
-        visitors.attend(&[true]);
+        attend(&mut visitors);
         assert_eq!(visitors.len(), 0);
     }
 
@@ -619,7 +771,7 @@ mod tests {
         let request = format!("GET {} HTTP/1.1\r\nHost: localhost\r\n\r\n", script().path);
         visitor.write_all(request.as_bytes()).unwrap();
         give_up::wait_for("the request", || ready(&visitors).then_some(()));
-        visitors.attend(&[true]);
+        attend(&mut visitors);
         // The answer is on its way and the connection has room, or will
         // once the visitor reads.
         assert!(visitors.visitors.front().unwrap().answering());
@@ -640,7 +792,7 @@ mod tests {
         visitor.write_all(request.as_bytes()).unwrap();
         // The visitor reads nothing, so the connection soon takes no more.
         let stalled = |visitors: &mut Visitors| {
-            visitors.attend(&[true]);
+            attend(visitors);
             (visitors.visitors.front().unwrap().answering() && !ready(visitors)).then_some(())
         };
         give_up::wait_for("the connection to take no more", || stalled(&mut visitors));
@@ -727,15 +879,15 @@ mod tests {
         };
         give_up::wait_for("the request", || arrived(&visitors));
         // Only a visitor said to have something to read is read.
-        visitors.attend(&[]);
-        visitors.attend(&[false]);
+        visitors.attend(&[], &mut |_, _| panic!());
+        visitors.attend(&[false], &mut |_, _| panic!());
         let stage = |visitors: &Visitors| match visitors.visitors.front().unwrap().stage {
-            Stage::Asking(_) => "asking",
+            Stage::Asking(_) | Stage::Posting(..) => "asking",
             Stage::Answering(_) => "answering",
             Stage::Answered => "answered",
         };
         assert_eq!(stage(&visitors), "asking");
-        visitors.attend(&[true]);
+        attend(&mut visitors);
         // Answered, and still there with more to discard.
         assert_eq!(visitors.len(), 1);
         assert_eq!(stage(&visitors), "answered");

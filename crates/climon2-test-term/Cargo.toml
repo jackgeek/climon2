@@ -21,6 +21,12 @@ serde_json.workspace = true
 tempfile = "3"
 # An address that refuses every dial (#1178, #1180).
 climon2-test-net = { path = "../climon2-test-net" }
+# The browser stand-in's own key, and its own reckoning of the check number
+# and the browser ID from it (#1332). Also SHA-256 for the pinned ConPTY
+# check on Windows.
+base64 = "0.22.1"
+p256 = { version = "0.14", default-features = false, features = ["ecdsa", "ecdh", "getrandom"] }
+sha2 = "0.10"
 
 # The product crates with their test hooks, for the Unix PTY host and its
 # suites. The Windows host (src/windows.rs) needs only the CLI's, below.
@@ -36,11 +42,9 @@ libc = "0.2.191"
 nix = { version = "0.31", features = ["signal", "process", "term", "fs", "user"] }
 
 # Windows: only the CLI's test hooks, for the hand-off hold
-# (CLIMON2_CLI_HOLD) that the Windows exec tests use, and SHA-256 for the
-# pinned ConPTY check.
+# (CLIMON2_CLI_HOLD) that the Windows exec tests use.
 [target.'cfg(windows)'.dependencies]
 climon2-cli = { path = "../climon2-cli", features = ["test-hooks"] }
-sha2 = "0.10"
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Security",

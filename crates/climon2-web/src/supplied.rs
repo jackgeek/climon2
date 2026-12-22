@@ -28,6 +28,21 @@ impl Supplied {
         }
         Self(kept)
     }
+
+    /// The name of a paired browser that `text` gives: cleaned and cut,
+    /// without the spaces around it. None when nothing is left to name
+    /// the browser by.
+    pub(crate) fn name(text: &str) -> Option<Self> {
+        let name = Self::new(text.trim());
+        let name = Self(name.0.trim_end().to_owned());
+        (!name.0.is_empty()).then_some(name)
+    }
+
+    /// The cleaned text itself, for where it is data and no line: a field
+    /// of JSON, which is escaped as JSON is.
+    pub(crate) fn text(&self) -> &str {
+        &self.0
+    }
 }
 
 impl fmt::Display for Supplied {
@@ -86,6 +101,25 @@ mod tests {
             ('\u{e0041}', r"\u{e0041}"),
         ] {
             assert_eq!(shown(&format!("a{hidden}b")), format!("\"a{written}b\""));
+        }
+    }
+
+    /// P8: a browser's name is its text cleaned and cut, without the spaces
+    /// around it, those a cut leaves included. Text with nothing to show
+    /// names no browser.
+    #[test]
+    fn a_name_is_cleaned_cut_and_trimmed_and_never_empty() {
+        let name = |text: &str| Supplied::name(text).map(|name| name.text().to_owned());
+        assert_eq!(name("Safari, iPhone").as_deref(), Some("Safari, iPhone"));
+        assert_eq!(name("  My phone\t\n").as_deref(), Some("My phone"));
+        assert_eq!(
+            name("\u{1b}[2JMy\u{7} phone").as_deref(),
+            Some("[2JMy phone")
+        );
+        let cut = format!("{} b", "a".repeat(63));
+        assert_eq!(name(&cut), Some("a".repeat(63)));
+        for nothing in ["", " ", "\t\r\n", "\u{1b}\u{7}", " \u{0} "] {
+            assert_eq!(name(nothing), None, "{nothing:?}");
         }
     }
 

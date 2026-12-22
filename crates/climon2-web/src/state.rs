@@ -1,13 +1,13 @@
 //! What a running web monitor leaves in its home's `web` folder (spec
 //! #1300, Serving; resolution #238, items 2, 3 and 5): the note on its
-//! lock, which a second start names it by, and its state file, which
-//! `c2 web status` will read. Both are private to climon2: no other program
-//! should read them, and their form may change with any version.
+//! lock, which a second start names it by, and its state file, which the
+//! `c2 web` commands read to find it. Both are private to climon2: no other
+//! program should read them, and their form may change with any version.
 use climon2_platform::private;
-use serde_json::json;
+use serde_json::{Value, json};
 use std::{
     fs,
-    io::{self, Write},
+    io::{self, Read, Write},
     path::{Path, PathBuf},
 };
 
@@ -19,7 +19,7 @@ const STATE: &str = "state.json";
 const FRESH: &str = "state.json.new";
 
 /// What a running web monitor says of itself.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct Running {
     /// Its process ID.
     pub(crate) pid: u32,
@@ -27,6 +27,9 @@ pub(crate) struct Running {
     pub(crate) port: u16,
     /// When it started, in seconds since the Unix epoch.
     pub(crate) since: u64,
+    /// Its command socket, in the private runtime directory (web-control
+    /// protocol, The socket).
+    pub(crate) socket: String,
 }
 
 impl Running {
@@ -41,10 +44,47 @@ impl Running {
             "pid": self.pid,
             "port": self.port,
             "since": self.since,
+            "socket": self.socket,
             "version": env!("CARGO_PKG_VERSION"),
         });
         format!("{state}\n")
     }
+}
+
+/// The most bytes of a state file that are read: far more than one holds.
+const STATE_MOST: u64 = 64 * 1024;
+
+/// Where a command finds the web monitor that a state file names.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct Found {
+    /// The port it serves on loopback.
+    pub(crate) port: u16,
+    /// Its command socket.
+    pub(crate) socket: PathBuf,
+}
+
+/// What the state file of the `web` folder `folder` says, and none when
+/// there is no such file: no web monitor runs, or one was never started. A
+/// file that is there and is not a state file is a failure. The file is
+/// opened only when it is a plain file, never through a link.
+pub(crate) fn found(folder: &Path) -> io::Result<Option<Found>> {
+    let mut file = match private::open_plain_file(&folder.join(STATE)) {
+        Ok(file) => file.take(STATE_MOST),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let mut text = String::new();
+    file.read_to_string(&mut text)?;
+    let unreadable = || io::Error::new(io::ErrorKind::InvalidData, "the state file is damaged");
+    read(&text).map(Some).ok_or_else(unreadable)
+}
+
+/// What the state file's `text` names.
+fn read(text: &str) -> Option<Found> {
+    let state: Value = serde_json::from_str(text).ok()?;
+    let port = u16::try_from(state.get("port")?.as_u64()?).ok()?;
+    let socket = PathBuf::from(state.get("socket")?.as_str()?);
+    (port != 0 && socket.is_absolute()).then_some(Found { port, socket })
 }
 
 /// The refusal of a second start; `holder` is the running web monitor's
@@ -97,19 +137,24 @@ mod tests {
     use super::*;
     use crate::key_files;
 
-    const RUNNING: Running = Running {
-        pid: 41873,
-        port: 7280,
-        since: 1_797_498_720,
-    };
+    const SOCKET: &str = "/tmp/climon2-1000-0a1b2c3d/web.sock";
+
+    fn running() -> Running {
+        Running {
+            pid: 41873,
+            port: 7280,
+            since: 1_797_498_720,
+            socket: SOCKET.to_owned(),
+        }
+    }
 
     /// PS3: the note, and the refusal that repeats it, name the running
     /// web monitor's process and port.
     #[test]
     fn a_second_start_is_told_the_firsts_process_and_port() {
-        assert_eq!(RUNNING.note(), "process 41873, port 7280");
+        assert_eq!(running().note(), "process 41873, port 7280");
         assert_eq!(
-            already_running(&RUNNING.note()),
+            already_running(&running().note()),
             "a web monitor is already running in this climon2 home (process 41873, port 7280)"
         );
         assert_eq!(
@@ -119,23 +164,63 @@ mod tests {
     }
 
     /// PS5: the state file is one line of JSON with the process, the port,
-    /// the start time and the version, readable by its owner alone, and it
-    /// goes when the web monitor stops.
+    /// the start time, the command socket and the version, readable by its
+    /// owner alone, and it goes when the web monitor stops. A command finds
+    /// the port and the socket in it, and nothing once it is gone.
     #[test]
     fn the_state_file_is_owner_only_and_goes_with_the_web_monitor() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("state.json");
-        let state = StateFile::write(folder.path(), &RUNNING).unwrap();
+        let state = StateFile::write(folder.path(), &running()).unwrap();
         let text = fs::read_to_string(&path).unwrap();
         let expected = format!(
-            "{{\"pid\":41873,\"port\":7280,\"since\":1797498720,\"version\":\"{}\"}}\n",
+            "{{\"pid\":41873,\"port\":7280,\"since\":1797498720,\
+             \"socket\":\"{SOCKET}\",\"version\":\"{}\"}}\n",
             env!("CARGO_PKG_VERSION")
         );
         assert_eq!(text, expected);
         key_files::assert_owner_only_file(&path);
         assert!(!folder.path().join("state.json.new").exists());
+        let named = Found {
+            port: 7280,
+            socket: PathBuf::from(SOCKET),
+        };
+        assert_eq!(found(folder.path()).unwrap(), Some(named));
         drop(state);
         assert!(!path.exists());
+        assert_eq!(found(folder.path()).unwrap(), None);
+    }
+
+    /// A state file that is damaged, names no port or names a socket by a
+    /// path that is not absolute is a failure, never "no web monitor". So
+    /// is one that is no plain file.
+    #[test]
+    fn a_state_file_that_is_no_state_file_is_a_failure() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("state.json");
+        for damaged in [
+            "",
+            "{",
+            "[]",
+            "{\"port\":7280}",
+            "{\"socket\":\"/tmp/web.sock\"}",
+            "{\"port\":0,\"socket\":\"/tmp/web.sock\"}",
+            "{\"port\":65536,\"socket\":\"/tmp/web.sock\"}",
+            "{\"port\":\"7280\",\"socket\":\"/tmp/web.sock\"}",
+            "{\"port\":7280,\"socket\":\"web.sock\"}",
+            "{\"port\":7280,\"socket\":7}",
+        ] {
+            fs::write(&path, damaged).unwrap();
+            let failed = found(folder.path()).unwrap_err();
+            assert_eq!(failed.kind(), io::ErrorKind::InvalidData, "{damaged}");
+            assert_eq!(failed.to_string(), "the state file is damaged");
+        }
+        fs::write(&path, "{\"port\":1,\"socket\":\"/s\",\"later\":true}").unwrap();
+        let named = found(folder.path()).unwrap().unwrap();
+        assert_eq!((named.port, named.socket), (1, PathBuf::from("/s")));
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        assert!(found(folder.path()).is_err());
     }
 
     /// A state file that a killed web monitor left, or a half-written new
@@ -147,9 +232,9 @@ mod tests {
             let path = folder.path().join(left);
             key_files::hand_made_file(&path, b"left behind");
         }
-        let state = StateFile::write(folder.path(), &RUNNING).unwrap();
+        let state = StateFile::write(folder.path(), &running()).unwrap();
         let path = folder.path().join("state.json");
-        assert_eq!(fs::read_to_string(&path).unwrap(), RUNNING.text());
+        assert_eq!(fs::read_to_string(&path).unwrap(), running().text());
         key_files::assert_owner_only_file(&path);
         drop(state);
     }
@@ -160,11 +245,11 @@ mod tests {
     fn a_state_file_that_cannot_be_written_is_a_failure() {
         let folder = tempfile::tempdir().unwrap();
         let missing = folder.path().join("no such folder");
-        let failed = StateFile::write(&missing, &RUNNING).unwrap_err();
+        let failed = StateFile::write(&missing, &running()).unwrap_err();
         assert_eq!(failed.kind(), io::ErrorKind::NotFound);
         // A folder where the new file goes cannot be removed as a file.
         fs::create_dir(folder.path().join("state.json.new")).unwrap();
-        assert!(StateFile::write(folder.path(), &RUNNING).is_err());
+        assert!(StateFile::write(folder.path(), &running()).is_err());
         assert!(cleared(Ok(())).is_ok());
         assert!(cleared(Err(io::Error::from(io::ErrorKind::NotFound))).is_ok());
         let denied = cleared(Err(io::Error::from(io::ErrorKind::PermissionDenied)));

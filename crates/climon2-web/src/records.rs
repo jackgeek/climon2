@@ -5,8 +5,16 @@
 //! anything of a session but its ID, and text that a browser supplied goes
 //! through [`crate::supplied`] first.
 use crate::{
-    clock::Now, log::Log, request, running::StillRunning, settings, start::Serving,
-    terminal::Lines, visitors,
+    clock::Now,
+    control,
+    log::Log,
+    pairing::{self, Ending, Event, Happened},
+    request,
+    running::StillRunning,
+    settings,
+    start::Serving,
+    terminal::Lines,
+    visitors,
 };
 use std::io;
 
@@ -39,6 +47,10 @@ impl Records {
             request_head_bytes_most = visitors::HEAD_MOST,
             request_headers_most = visitors::HEADERS_MOST,
             request_body_bytes_most = request::BODY_MOST,
+            pairing_code_ms_most = pairing::CODE_LASTS.as_millis(),
+            pairing_wrong_codes_most = pairing::WRONG_MOST,
+            commands_most = control::MOST,
+            command_message_bytes_most = control::LINE_MOST,
             "web monitor started"
         );
         let line = format!("listening on {listening}. Press Ctrl+C to stop.");
@@ -62,6 +74,48 @@ impl Records {
         self.say(now, &format!("stopped: {cause}"));
     }
 
+    /// Something happened to a pairing at `now` (D2, D6, D14; P9). A
+    /// pairing that is started, each wrong code and each ending is one
+    /// record; a start and an ending are one line each. No record and no
+    /// line holds a pairing code, a check number or a key (D9).
+    pub(crate) fn pairing(&mut self, now: Now, event: &Event) {
+        match &event.happened {
+            Happened::Started(address) => {
+                tracing::info!(%address, by = SERVING_MACHINE, "pairing started");
+                let line = format!("pairing started on {SERVING_MACHINE} for {address}");
+                self.say(now, &line);
+            }
+            Happened::WrongCode(address) => tracing::info!(%address, "wrong pairing code"),
+            // It is told to the place that approves, and admits nobody.
+            Happened::Entered(_) => {}
+            Happened::Ended(ending) => self.pairing_ended(now, ending),
+        }
+        self.tell_trouble(now);
+    }
+
+    /// A pairing ended. A completed one names the browser, its browser
+    /// ID, the address it was paired at and the method (P9).
+    fn pairing_ended(&mut self, now: Now, ending: &Ending) {
+        match ending {
+            Ending::Paired(browser) => {
+                let id = browser.key.browser_id();
+                let (name, address) = (&browser.name, &browser.address);
+                tracing::info!(browser = %name, %id, %address, method = CODE, "browser paired");
+                let line = format!("paired {name} ({id}) at {address}, with {CODE}");
+                self.say(now, &line);
+            }
+            Ending::Unpaired(why) => {
+                tracing::info!(result = why.word(), "pairing ended");
+                self.say(now, &format!("pairing ended: {}", why.said()));
+            }
+            Ending::Failed(error) => {
+                tracing::error!(%error, "pairing failed: the browser could not be saved");
+                let line = "pairing failed: the browser could not be saved. The log says why.";
+                self.say(now, line);
+            }
+        }
+    }
+
     /// Says on the terminal, once, that the log is full or cannot be
     /// written (D13).
     fn tell_trouble(&mut self, now: Now) {
@@ -74,6 +128,11 @@ impl Records {
         self.terminal.say(now.wall, line);
     }
 }
+
+/// Where a pairing is started with `c2 web pair`.
+const SERVING_MACHINE: &str = "this machine";
+/// The method of a pairing that a code started.
+const CODE: &str = "a pairing code";
 
 /// What stopped a web monitor that ended on `signal`.
 fn cause(signal: u32) -> &'static str {
@@ -138,7 +197,7 @@ pub(crate) mod tests {
     /// line that names the addresses.
     #[test]
     fn a_start_is_one_record_with_its_settings_and_limits_and_one_line() {
-        let home = tempfile::tempdir().unwrap();
+        let home = start::tests::home();
         fs::write(home.path().join("config.toml"), "web.pairing_days = 7\n").unwrap();
         let serving = start::start(home.path(), &any_port, Duration::ZERO).unwrap();
         let listening = serving.listening().unwrap();
@@ -159,7 +218,11 @@ pub(crate) mod tests {
         assert_eq!(field(&log, "visitors_most"), "64");
         assert_eq!(field(&log, "request_head_bytes_most"), "32768");
         assert_eq!(field(&log, "request_headers_most"), "64");
-        assert_eq!(field(&log, "request_body_bytes_most").trim(), "16384");
+        assert_eq!(field(&log, "request_body_bytes_most"), "16384");
+        assert_eq!(field(&log, "pairing_code_ms_most"), "120000");
+        assert_eq!(field(&log, "pairing_wrong_codes_most"), "5");
+        assert_eq!(field(&log, "commands_most"), "16");
+        assert_eq!(field(&log, "command_message_bytes_most").trim(), "65536");
         assert_eq!(
             printed,
             format!(
@@ -186,6 +249,154 @@ pub(crate) mod tests {
             let line = format!("2026-12-23 01:05:09 c2 web: stopped: {cause}\n");
             assert_eq!(printed, line);
         }
+    }
+
+    fn event(happened: Happened) -> Event {
+        Event {
+            starter: crate::pairing::Starter(1),
+            happened,
+        }
+    }
+
+    /// What one pairing event leaves in the log, after its level, and on
+    /// the terminal, after its time.
+    fn pairing_recorded(happened: Happened) -> (String, String) {
+        let (log, printed) = recorded(usize::MAX, |records| {
+            records.pairing(after(HOUR), &event(happened));
+        });
+        assert!(log.lines().count() <= 1, "{log}");
+        let record = log.split_once(" INFO ").or(log.split_once(" ERROR "));
+        let record = record.map(|(_, record)| record.replace("climon2_web::records: ", ""));
+        let line = printed.strip_prefix("2026-12-23 01:05:09 c2 web: ");
+        assert!(printed.is_empty() || line.is_some(), "{printed}");
+        (
+            record.unwrap_or_default(),
+            line.unwrap_or_default().to_owned(),
+        )
+    }
+
+    /// D2, D6, D14, P9: a pairing that is started, each wrong code and
+    /// each ending is one record; a start and an ending are one line. A
+    /// completed pairing names the browser, its browser ID, the address
+    /// it was paired at and the method. A browser that only entered the
+    /// code leaves nothing.
+    #[test]
+    fn a_pairing_is_recorded_from_its_start_to_its_end() {
+        use crate::pairing::{Ending, Why, tests::browser};
+        const HERE: &str = "http://localhost:7280";
+        let phone = || browser(crate::key::tests::BASE_POINT, "My \"phone\"\u{1b}[2J");
+        assert_eq!(
+            pairing_recorded(Happened::Started(HERE.to_owned())),
+            (
+                format!("pairing started address={HERE} by=\"this machine\"\n"),
+                format!("pairing started on this machine for {HERE}\n")
+            )
+        );
+        assert_eq!(
+            pairing_recorded(Happened::WrongCode(HERE.to_owned())),
+            (
+                format!("wrong pairing code address={HERE}\n"),
+                String::new()
+            )
+        );
+        assert_eq!(
+            pairing_recorded(Happened::Entered(phone())),
+            (String::new(), String::new())
+        );
+        let named = "\"My \\\"phone\\\"[2J\"";
+        let address = &phone().address;
+        assert_eq!(
+            pairing_recorded(Happened::Ended(Ending::Paired(phone()))),
+            (
+                format!(
+                    "browser paired browser={named} id=9ce2277e address={address} \
+                     method=\"a pairing code\"\n"
+                ),
+                format!("paired {named} (9ce2277e) at {address}, with a pairing code\n")
+            )
+        );
+        for (why, word, said) in [
+            (Why::Expired, "expired", "the code expired"),
+            (Why::Cancelled, "cancelled", "it was cancelled"),
+            (Why::Replaced, "replaced", "a newer pairing took its place"),
+            (
+                Why::WrongCodes,
+                "wrong_codes",
+                "five wrong codes were entered",
+            ),
+        ] {
+            assert_eq!(
+                pairing_recorded(Happened::Ended(Ending::Unpaired(why))),
+                (
+                    format!("pairing ended result=\"{word}\"\n"),
+                    format!("pairing ended: {said}\n")
+                )
+            );
+        }
+        let failed = Ending::Failed("no room".to_owned());
+        assert_eq!(
+            pairing_recorded(Happened::Ended(failed)),
+            (
+                "pairing failed: the browser could not be saved error=no room\n".to_owned(),
+                "pairing failed: the browser could not be saved. The log says why.\n".to_owned()
+            )
+        );
+    }
+
+    /// D9: no record and no line of a whole pairing holds the code, the
+    /// check number or the key. D13: a pairing record that is lost is
+    /// told on the terminal as any other.
+    #[test]
+    fn no_pairing_record_holds_the_code_the_check_number_or_the_key() {
+        use crate::{
+            key::tests::{BASE_POINT, CHECK_OF_BASE, text},
+            pairing::Starter,
+            request::{Post, Posting},
+            site::{Site, tests::zeros},
+        };
+        let folder = tempfile::tempdir().unwrap();
+        let mut site = Site::new(folder.path(), 7280, zeros);
+        let post = |site: &mut Site, code: &str| {
+            let body = json!({ "code": code, "key": text(BASE_POINT), "name": "Phone" });
+            let body = body.to_string();
+            let posting = Posting {
+                post: Post::Pair,
+                address: "http://localhost:7280".to_owned(),
+                length: body.len(),
+            };
+            site.post(&posting, body.as_bytes(), after(0));
+        };
+        let (code, _) = site
+            .start(Starter(1), "http://localhost:7280", after(0))
+            .unwrap()
+            .unwrap();
+        post(&mut site, "33333333");
+        post(&mut site, &code.text());
+        assert!(site.approve(Starter(1), "Phone", after(0)));
+        let events = site.events();
+        assert_eq!(events.len(), 4);
+        let (log, printed) = recorded(usize::MAX, |records| {
+            for event in &events {
+                records.pairing(after(0), event);
+            }
+        });
+        assert_eq!((log.lines().count(), printed.lines().count()), (3, 2));
+        for secret in [
+            code.text(),
+            "33333333".to_owned(),
+            CHECK_OF_BASE.to_owned(),
+            text(BASE_POINT),
+        ] {
+            assert!(
+                !log.contains(&secret) && !printed.contains(&secret),
+                "{secret}"
+            );
+        }
+
+        let (_, printed) = recorded(0, |records| records.pairing(after(0), &events[0]));
+        let lines: Vec<_> = printed.lines().collect();
+        assert_eq!(lines.len(), 2, "{printed}");
+        assert!(lines[1].contains("the log cannot be written"), "{printed}");
     }
 
     /// D13: the terminal says once that the log cannot be written, at the
@@ -235,7 +446,7 @@ pub(crate) mod tests {
     /// D13: a start whose own record is lost says so right after its line.
     #[test]
     fn a_log_that_fails_at_the_start_is_told_after_the_start_line() {
-        let home = tempfile::tempdir().unwrap();
+        let home = start::tests::home();
         let serving = start::start(home.path(), &any_port, Duration::ZERO).unwrap();
         let (_, printed) = recorded(0, |records| {
             records.started(after(0), &serving).unwrap();

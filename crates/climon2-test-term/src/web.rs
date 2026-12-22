@@ -58,19 +58,22 @@ pub struct State {
     pub port: u16,
     /// When it started, in seconds since the Unix epoch.
     pub since: u64,
+    /// Where its command socket is.
+    pub socket: PathBuf,
     pub version: String,
 }
 
 impl State {
-    /// The state `text` holds: one JSON object with exactly these four
+    /// The state `text` holds: one JSON object with exactly these five
     /// members. `None` for anything else.
     pub fn parse(text: &str) -> Option<Self> {
         let value: serde_json::Value = serde_json::from_str(text).ok()?;
-        let object = value.as_object().filter(|object| object.len() == 4)?;
+        let object = value.as_object().filter(|object| object.len() == 5)?;
         Some(Self {
             pid: u32::try_from(object.get("pid")?.as_u64()?).ok()?,
             port: u16::try_from(object.get("port")?.as_u64()?).ok()?,
             since: object.get("since")?.as_u64()?,
+            socket: PathBuf::from(object.get("socket")?.as_str()?),
             version: object.get("version")?.as_str()?.to_owned(),
         })
     }
@@ -536,12 +539,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_state_is_exactly_its_four_members() {
-        let text = "{\"pid\":41873,\"port\":7280,\"since\":1797498720,\"version\":\"1.2.3\"}\n";
+    fn a_state_is_exactly_its_five_members() {
+        let text = "{\"pid\":41873,\"port\":7280,\"since\":1797498720,\
+                    \"socket\":\"/run/user/1000/climon2/web.sock\",\"version\":\"1.2.3\"}\n";
         let state = State {
             pid: 41873,
             port: 7280,
             since: 1_797_498_720,
+            socket: PathBuf::from("/run/user/1000/climon2/web.sock"),
             version: "1.2.3".to_owned(),
         };
         assert_eq!(State::parse(text), Some(state));
@@ -549,11 +554,13 @@ mod tests {
             "",
             "{}",
             "[]",
-            "{\"pid\":41873,\"port\":7280,\"since\":1,\"version\":\"1.2.3\",\"more\":1}",
-            "{\"pid\":41873,\"port\":65536,\"since\":1,\"version\":\"1.2.3\"}",
-            "{\"pid\":\"41873\",\"port\":7280,\"since\":1,\"version\":\"1.2.3\"}",
-            "{\"pid\":41873,\"port\":7280,\"since\":1,\"version\":1}",
-            "{\"pid\":41873,\"port\":7280,\"since\":1}",
+            "{\"pid\":41873,\"port\":7280,\"since\":1,\"socket\":\"/s\",\"version\":\"1.2.3\",\"more\":1}",
+            "{\"pid\":41873,\"port\":65536,\"since\":1,\"socket\":\"/s\",\"version\":\"1.2.3\"}",
+            "{\"pid\":\"41873\",\"port\":7280,\"since\":1,\"socket\":\"/s\",\"version\":\"1.2.3\"}",
+            "{\"pid\":41873,\"port\":7280,\"since\":1,\"socket\":\"/s\",\"version\":1}",
+            "{\"pid\":41873,\"port\":7280,\"since\":1,\"socket\":7,\"version\":\"1.2.3\"}",
+            "{\"pid\":41873,\"port\":7280,\"since\":1,\"version\":\"1.2.3\"}",
+            "{\"pid\":41873,\"port\":7280,\"since\":1,\"socket\":\"/s\"}",
         ] {
             assert_eq!(State::parse(wrong), None, "{wrong}");
         }

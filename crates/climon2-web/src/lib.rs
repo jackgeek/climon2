@@ -16,25 +16,25 @@
 //! [#1433](https://github.com/jackgeek/climon2/issues/1433).
 
 mod answers;
+mod browsers;
 mod clock;
+mod code;
+mod control;
+mod key;
 mod listen;
 mod log;
 mod page;
+mod pair;
+mod pairing;
 mod records;
 mod request;
 mod run;
 mod running;
 mod serve;
 mod settings;
+mod site;
 mod start;
 mod state;
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the first text of a browser comes with pairing (#1300)"
-    )
-)]
 mod supplied;
 mod terminal;
 mod visitors;
