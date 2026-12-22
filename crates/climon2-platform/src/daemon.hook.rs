@@ -18,36 +18,33 @@ pub(super) fn pace(command: &Command) -> Option<Box<dyn Pace>> {
         .get_envs()
         .find(|(name, _)| *name == STARTUP_CLOCK)?;
     let clock = HookClock::of(file.map(PathBuf::from));
-    Some(Box::new(Hooked {
-        clock,
-        still: false,
-    }))
+    Some(Box::new(Hooked(clock)))
 }
 
 /// A startup's pace on a hook clock.
-struct Hooked {
-    clock: HookClock,
-    /// Whether the clock stood still at its last reading.
-    still: bool,
+struct Hooked(HookClock);
+
+impl Hooked {
+    fn read(&self) -> crate::hook_clock::Reading {
+        self.0.read(crate::clock::monotonic())
+    }
 }
 
 impl Pace for Hooked {
     fn now(&mut self) -> Duration {
-        let reading = self.clock.read(crate::clock::monotonic());
-        self.still = reading.still.is_some();
-        reading.time
+        self.read().time
     }
 
-    /// All of `timeout` on a clock that ran at its last reading, at most a
-    /// [`LOOK`] on one that stood still.
+    /// All of `timeout` on a clock that runs, at most a [`LOOK`] on one that
+    /// stands still.
     fn wait(
         &mut self,
         timeout: Duration,
         look: &mut dyn FnMut(Duration) -> io::Result<bool>,
     ) -> io::Result<bool> {
-        match self.still {
-            true => look(timeout.min(LOOK)),
-            false => look(timeout),
+        match self.read().still {
+            Some(_) => look(timeout.min(LOOK)),
+            None => look(timeout),
         }
     }
 }
