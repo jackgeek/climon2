@@ -107,8 +107,18 @@ fn row(monitor: &mut Terminal, cells: &[&str]) {
 
 /// The table row whose cells are `cells`, padded as the dialog pads them.
 fn table_row(cells: &[&str]) -> String {
-    let widths = [20, 12, 14, 23, 11];
-    let padded: Vec<_> = cells
+    // Every state but `Linked` is a status label, padded one space each
+    // side (#1473); the heading is not.
+    let shown = |cells: &[&str]| -> Vec<String> {
+        let state = |(at, cell): (usize, &&str)| match (at, *cell) {
+            (1, state) if !["Linked", "STATE"].contains(&state) => format!(" {state} "),
+            (_, cell) => cell.to_owned(),
+        };
+        cells.iter().enumerate().map(state).collect()
+    };
+    // STATE holds `Disconnected` and a space each side (#1473).
+    let widths = [20, 14, 14, 21, 11];
+    let padded: Vec<_> = shown(cells)
         .iter()
         .zip(widths)
         .map(|(cell, width)| format!("{cell:width$}"))

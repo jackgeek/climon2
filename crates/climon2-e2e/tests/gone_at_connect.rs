@@ -98,12 +98,12 @@ fn a_session_that_ends_while_the_monitor_connects_shows_as_gone() {
     });
     terminal.send("\x1dg").unwrap();
     shows(&terminal, "the session listed Unavailable", |screen| {
-        screen.contains("│ Unavailable /bin/bash") && no_outcome(screen)
+        screen.contains("│  Unavailable  /bin/bash") && no_outcome(screen)
     });
     terminal.send("\r").unwrap();
     shows(&terminal, "the session selected, gone", |screen| {
         let band = screen.lines().next().unwrap_or_default();
-        band.contains("   Unavailable ")
+        band.contains("    Unavailable  ")
             && band.contains("Session no longer exists")
             && no_outcome(screen)
     });

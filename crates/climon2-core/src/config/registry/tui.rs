@@ -146,7 +146,7 @@ pub(super) const TUI: [Setting; 16] = [
 const fn style(
     path: &'static str,
     color: &'static str,
-    [bold, inverted, italic]: [bool; 3],
+    [bold, inverted, italic, fill]: [bool; 4],
     description: &'static str,
 ) -> Setting {
     let default = Value::Style {
@@ -154,6 +154,7 @@ const fn style(
         bold,
         inverted,
         italic,
+        fill,
     };
     Setting::new(path, Kind::Style, default, description).to(MONITOR)
 }
@@ -162,35 +163,36 @@ const fn border(path: &'static str, color: &'static str, description: &'static s
     Setting::new(path, Kind::Border, Value::Border { color }, description).to(MONITOR)
 }
 
-const PLAIN: [bool; 3] = [false, false, false];
-const BOLD: [bool; 3] = [true, false, false];
-const INVERTED: [bool; 3] = [false, true, false];
-const ITALIC: [bool; 3] = [false, false, true];
+const PLAIN: [bool; 4] = [false, false, false, false];
+const BOLD: [bool; 4] = [true, false, false, false];
+const INVERTED: [bool; 4] = [false, true, false, false];
+const ITALIC: [bool; 4] = [false, false, true, false];
+const FILL: [bool; 4] = [false, false, false, true];
 
 /// `tui.theme`: 35 settings, one for each style.
 pub(super) const THEME: [Setting; 35] = [
     style(
         "tui.theme.status.needs_attention",
         "yellow",
-        [true, true, false],
+        [true, true, false, false],
         "How a session that needs attention is drawn.",
     ),
     style(
         "tui.theme.status.acknowledged",
         "cyan",
-        INVERTED,
+        PLAIN,
         "How a session whose attention was acknowledged is drawn.",
     ),
     style(
         "tui.theme.status.running",
-        "blue",
-        INVERTED,
+        "green",
+        FILL,
         "How a running session is drawn.",
     ),
     style(
         "tui.theme.status.idle",
-        "default",
-        INVERTED,
+        "white",
+        PLAIN,
         "How an idle session is drawn.",
     ),
     style(
@@ -225,7 +227,7 @@ pub(super) const THEME: [Setting; 35] = [
     ),
     style(
         "tui.theme.status.disconnected",
-        "bright-black",
+        "white",
         PLAIN,
         "How a session whose daemon is not connected is drawn.",
     ),
@@ -249,13 +251,13 @@ pub(super) const THEME: [Setting; 35] = [
     ),
     style(
         "tui.theme.status.link_disconnected",
-        "bright-black",
+        "white",
         PLAIN,
         "How a session whose link is disconnected is drawn.",
     ),
     style(
         "tui.theme.status.dialling",
-        "cyan",
+        "white",
         PLAIN,
         "How a session whose link is dialling is drawn.",
     ),
@@ -279,7 +281,7 @@ pub(super) const THEME: [Setting; 35] = [
     ),
     style(
         "tui.theme.status.pair_again",
-        "bright-black",
+        "white",
         PLAIN,
         "How a session whose link must be paired again is drawn.",
     ),

@@ -81,9 +81,10 @@ impl Device {
         (size, prefix, bindings): (TerminalSize, climon2_core::keys::ControlKey, KeyBindings),
         preferences: preferences::Preferences,
         (hints, search): (bool, usize),
-        (background, widths): (
+        (background, widths, colours): (
             climon2_core::config::tui::Background,
             climon2_core::config::tui::DrawerWidths,
+            theme::Settings,
         ),
     ) -> Self {
         let keymap = &bindings.keymap().clone();
@@ -101,8 +102,7 @@ impl Device {
             drawer,
             deleting: None,
             host_focused: true,
-            colours: theme::Colours::new(std::env::var_os("NO_COLOR").as_deref())
-                .on(std::env::var_os("COLORTERM").as_deref()),
+            colours: theme::Colours::with(colours),
             background,
             machines: Vec::new(),
             editor: None,
@@ -171,6 +171,10 @@ impl Interface {
         let search = usize::try_from(limits.search_bytes()).unwrap_or(usize::MAX);
         let fps = limits.cadence().fps;
         let background = config.tui().theme.drawer.background;
+        let environment = |name| std::env::var_os(name);
+        let (no_color, colorterm) = (environment("NO_COLOR"), environment("COLORTERM"));
+        let colours =
+            theme::Settings::of(config.tui(), (no_color.as_deref(), colorterm.as_deref()));
         let widths = config.tui().session_drawer;
         let (toast_settings, toast_colours) = (config.tui().toast, config.tui().theme.toast);
         let timings = timings(config.tui());
@@ -197,7 +201,7 @@ impl Interface {
                 (size, prefix, bindings),
                 preferences,
                 (hints, search),
-                (background, widths),
+                (background, widths, colours),
             ),
             router: Router::new(prefix, keymap.clone(), mode),
             keymap,

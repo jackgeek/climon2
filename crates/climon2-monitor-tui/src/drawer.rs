@@ -615,7 +615,7 @@ pub(super) mod tests {
     /// line, title and a bright black separator; a remote session's
     /// machine sits on the right one space from the border, a local one's
     /// nowhere; the machine is cut first, then the label, with `…`;
-    /// inverted labels take their width and a space each side; the border
+    /// every label takes its width and a space each side; the border
     /// is rounded and bright black with ` sessions ` in its top.
     #[test]
     fn drw_02_small_rows_are_status_title_and_separator() {
@@ -654,10 +654,10 @@ pub(super) mod tests {
                 "│  Running  laptop │",
                 "│ vim notes        │",
                 "│ ─────────────────│",
-                "│ Failed (exit 2)  │",
+                "│  Failed (exit 2) │",
                 "│ make test        │",
                 "│ ─────────────────│",
-                "│ Awaiting resourc…│",
+                "│  Awaiting resou… │",
                 "│ a very long title│",
                 "│ ─────────────────│",
                 "│  Idle            │",
@@ -672,11 +672,11 @@ pub(super) mod tests {
         assert_eq!(buffer[(0, 0)].fg, Color::DarkGray);
         assert_eq!(buffer[(3, 3)].fg, Color::DarkGray, "separator");
         let label = &buffer[(2, 1)];
-        assert!(
-            label.modifier.contains(Modifier::REVERSED),
-            "inverted label"
+        assert_eq!(
+            (label.fg, label.modifier),
+            (Color::Green, Modifier::empty())
         );
-        assert!(!buffer[(11, 1)].modifier.contains(Modifier::REVERSED));
+        assert_eq!(buffer[(11, 1)].fg, Color::Reset, "the machine");
         let narrow = Place {
             area: Rect::new(0, 0, 20, 5),
             edge: crate::drawer::Edge::Dialog { lined: true },
@@ -685,6 +685,13 @@ pub(super) mod tests {
         short[0].machine = Some("a-long-machine".to_owned());
         let buffer = drawn(&drawer, &short, narrow, (None, None));
         assert_eq!(lines(&buffer)[1], "│  Running  a-lon… │");
+        // One cell of room left for the machine shows its `…`.
+        let one = Place {
+            area: Rect::new(0, 0, 15, 5),
+            ..narrow
+        };
+        let buffer = drawn(&drawer, &short, one, (None, None));
+        assert_eq!(lines(&buffer)[1], "│  Running  … │");
     }
 
     /// CHR-02, CHR-03 and CHR-08 (pure supplement; chrome.md, "The band"):

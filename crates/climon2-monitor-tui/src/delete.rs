@@ -314,8 +314,8 @@ mod tests {
     /// and centred, showing the row's label and status, then Cancel,
     /// focused first, and the offer: Terminate and remove, or Remove; the
     /// focus is reversed. A label too long for the host ends in `…`.
-    /// STA-09 (pure supplement, #848): the status is drawn in its state's
-    /// style, an inverted one with a space on each side.
+    /// STA-09 (pure supplement, #848, #1473): the status is drawn in its
+    /// state's style with a space on each side.
     #[test]
     fn the_confirmation_shows_the_label_status_and_offer_with_cancel_focused() {
         let mut confirmation = Confirmation::new(id());
@@ -340,14 +340,14 @@ mod tests {
             ]
             .map(|line| format!("{line:<40}"))
         );
-        assert_eq!(reversed, " Running [ Cancel ]");
+        assert_eq!(reversed, "[ Cancel ]");
         let mut buffer = Buffer::empty(area);
         let running = row(("Running", SessionState::Running), "Build");
         let asked = (&running, Offer::TerminateAndRemove);
         confirmation.render(asked, area, (Theme::new(None), LINED), &mut buffer);
-        let blue = |x| buffer[(x, 3)].fg == ratatui::style::Color::Blue;
+        let green = |x| buffer[(x, 3)].fg == ratatui::style::Color::Green;
         assert_eq!(
-            (1..12).filter(|x| blue(*x)).collect::<Vec<_>>(),
+            (1..12).filter(|x| green(*x)).collect::<Vec<_>>(),
             (2..11).collect::<Vec<_>>()
         );
         confirmation.input(&key(b"\t"));
