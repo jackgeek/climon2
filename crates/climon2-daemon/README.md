@@ -774,6 +774,9 @@ across the exit
 run on both: the daemon has read all of the command's output before they
 stop it, so nothing is left to discard.
 
+On Unix `climon2-test-term` enables `test-hooks`; on Windows this package's
+dev-dependency on itself does, so `cargo test -p climon2-daemon --test windows`
+builds a hooked `climon2-daemon.exe` (#1827).
 With `test-hooks` only, `CLIMON2_DAEMON_FAULT=panic|never-ready` injects named
 pre-command startup faults. Their test checks capped panic capture, real
 five-second startup timeout and absence of spawned command/files.
@@ -824,7 +827,8 @@ releases frames it wrote on several connections into one pass
 nothing: a request stays unanswered through two held passes, then is answered
 once the hold is removed). `CLIMON2_DAEMON_TICK_HOLD=<path>` makes every tick
 of the session loop last an hour while `<path>` exists, so only output from the
-command, or its end, starts the next turn: the saturation test's 8 MiB then
+command, or its end, is sure to start the next turn (a signal that comes just
+before the wait does not): the saturation test's 8 MiB then
 arrive only if the loop reads again as soon as output is waiting.
 `CLIMON2_DAEMON_ISSUED=<period>,<restoration>` starts the session as if
 these were the control period and restoration ID issued last, so a test

@@ -12,12 +12,13 @@
 //!
 //! A pull request is `smoke`, or `platform` when its change affects Windows.
 //! Only a push to main, a tag or a release is `full`, which also runs the
-//! full Windows test job. The Windows archive job runs where the change
+//! full Windows test job, against the zip, and the test hooks job, against
+//! programs built with their test hooks (#1827). The Windows archive job runs where the change
 //! affects Windows and the archive jobs are in scope. `CLIMON2_WINDOWS_TESTS`
 //! and the Windows scope job are retired, and so is the neutral job's Windows
 //! leg.
 use super::{job, workflow};
-use std::{fs, path::Path};
+use std::{collections::BTreeSet, fs, path::Path};
 
 /// The job's one-line `if:` condition.
 fn condition<'a>(lines: &[&'a str]) -> &'a str {
@@ -217,5 +218,152 @@ fn no_workflow_or_tool_reads_the_retired_windows_switch() {
                 );
             }
         }
+    }
+}
+
+/// The Windows test files of every package that ask whether they run against
+/// a release archive, as `package/file stem`: in the file itself or in its
+/// module folder, outside comments.
+fn suites_that_ask_for_an_archive() -> BTreeSet<String> {
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("../crates");
+    let mut found = BTreeSet::new();
+    for package in fs::read_dir(crates).unwrap() {
+        let package = package.unwrap().path();
+        for file in fs::read_dir(package.join("tests")).into_iter().flatten() {
+            let file = file.unwrap().path();
+            let stem = file.file_stem().unwrap().to_str().unwrap().to_owned();
+            if file.extension().is_none_or(|extension| extension != "rs")
+                || !stem.contains("_windows")
+            {
+                continue;
+            }
+            let modules = fs::read_dir(file.with_extension("")).into_iter().flatten();
+            let mut files: Vec<_> = modules.map(|module| module.unwrap().path()).collect();
+            files.push(file);
+            if files.iter().any(|file| asks_for_an_archive(file)) {
+                let package = package.file_name().unwrap().to_str().unwrap();
+                found.insert(format!("{package}/{stem}"));
+            }
+        }
+    }
+    found
+}
+
+/// Whether the code of `file` reads `CLIMON2_E2E_ARCHIVE` or calls an
+/// `archive()` that does.
+fn asks_for_an_archive(file: &Path) -> bool {
+    fs::read_to_string(file)
+        .unwrap()
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("//"))
+        .any(|line| line.contains("CLIMON2_E2E_ARCHIVE") || line.contains("archive()"))
+}
+
+/// #1827: a suite that asks whether it runs against a release archive has a
+/// branch only a test build takes, such as LOSS-07's backoff checked to the
+/// millisecond on a hook clock. The Windows test job runs the CLI's suites
+/// against the zip, so the test hooks job runs every such suite against this
+/// build's programs. A suite that starts to ask must join the job's list.
+#[test]
+fn the_test_hooks_job_runs_every_suite_with_a_branch_only_a_test_build_takes() {
+    let mut asking = suites_that_ask_for_an_archive();
+    // Without an archive the installer's archive tests pass without running
+    // (`Test the installer`): their other branch checks nothing.
+    assert!(asking.remove("climon2-install/archive_windows"));
+    let check = workflow("check.yml");
+    let lines = job(&check, "windows-test-hooks");
+    let tests = lines
+        .iter()
+        .find_map(|line| line.strip_prefix("        run: cargo test --locked -p climon2-cli "))
+        .and_then(|tests| tests.strip_suffix(" --no-fail-fast"))
+        .unwrap_or_else(|| panic!("no run of the CLI's suites: {lines:#?}"));
+    let run: BTreeSet<_> = tests
+        .split(" --test ")
+        .map(|suite| format!("climon2-cli/{}", suite.trim_start_matches("--test ")))
+        .collect();
+    assert_eq!(run, asking);
+
+    // What the suites share asks only which product to install. A helper that
+    // asked for more would give every suite that uses it such a branch.
+    let support = Path::new(env!("CARGO_MANIFEST_DIR")).join("../crates/climon2-cli/tests/support");
+    let shared: Vec<_> = fs::read_dir(support)
+        .unwrap()
+        .map(|file| file.unwrap().path())
+        .filter(|file| asks_for_an_archive(file))
+        .map(|file| file.file_name().unwrap().to_owned())
+        .collect();
+    assert_eq!(shared, ["mod.rs"]);
+}
+
+/// #1827 (owner decision): a job of its own, beside the Windows test and
+/// archive jobs, so it waits for no zip. It runs where the suites it covers
+/// run, in the `full` tier, and never names an archive to them.
+#[test]
+fn the_test_hooks_job_runs_beside_the_full_windows_tests_and_names_no_archive() {
+    let check = workflow("check.yml");
+    let lines = job(&check, "windows-test-hooks");
+    assert!(lines.contains(&"    name: Windows test hooks / windows-2025"));
+    assert!(lines.contains(&"    runs-on: windows-2025"));
+    assert_eq!(needs(&lines), "platforms");
+    assert_eq!(condition(&lines), FULL);
+    for absent in ["ARCHIVE", "download-artifact", "*windows-on-archive"] {
+        assert!(
+            !lines.iter().any(|line| line.contains(absent)),
+            "{absent}: {lines:#?}"
+        );
+    }
+    // Shared with the smoke job, whose artifacts the job's KIND names too.
+    assert!(lines.contains(&"      KIND: test-hooks"));
+    for step in [
+        "*conpty-cache",
+        "*crash-dumps",
+        "*second-release",
+        "*test-evidence",
+        "*collect-crash-evidence",
+        "*crash-evidence",
+    ] {
+        assert!(
+            lines.contains(&format!("      - {step}").as_str()),
+            "{step}: {lines:#?}"
+        );
+    }
+}
+
+/// #1827: the suites install the programs beside the CLI's, so the job builds
+/// each from a test build of its own package first, and on Windows that build
+/// turns the package's test hooks on. A program without them ignores the hook
+/// clock, and its suite waits until it gives up.
+#[test]
+fn the_test_hooks_job_builds_the_programs_with_their_test_hooks_first() {
+    let check = workflow("check.yml");
+    let lines = job(&check, "windows-test-hooks");
+    let position = |wanted: &str| {
+        lines
+            .iter()
+            .position(|line| line.trim().starts_with(wanted))
+            .unwrap_or_else(|| panic!("no {wanted:?}: {lines:#?}"))
+    };
+    let suites = position("run: cargo test --locked -p climon2-cli ");
+    for build in [
+        "cargo test --locked -p climon2-daemon --test windows --no-run",
+        "cargo test --locked -p climon2-client --test library_windows --no-run",
+        "cargo test --locked -p climon2-launcher -p climon2-monitor-tui -p climon2-relay --no-run",
+        "- *second-release",
+    ] {
+        assert!(position(build) < suites, "{build}");
+    }
+    for package in ["climon2-daemon", "climon2-monitor-tui", "climon2-relay"] {
+        let manifest = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../crates")
+            .join(package)
+            .join("Cargo.toml");
+        let text = fs::read_to_string(manifest).unwrap().replace("\r\n", "\n");
+        let windows = text
+            .split("[target.'cfg(windows)'.dev-dependencies]\n")
+            .nth(1)
+            .and_then(|rest| rest.split("\n[").next())
+            .unwrap_or_default();
+        let hooked = format!("{package} = {{ path = \".\", features = [\"test-hooks\"] }}");
+        assert!(windows.lines().any(|line| line == hooked), "{package}");
     }
 }

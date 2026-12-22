@@ -500,8 +500,11 @@ A scenario whose Windows behaviour differs is run as its Windows form instead:
 `RLY-02-W`, `REV-06-W`, `REV-08-W` and `SEC-07-W`. The Windows-only scenarios
 `WLNK-nn` are in the same document.
 
-To run the Pair scenarios in a test build, build the monitor and the relay
-with their test hooks first, then run the CLI's test file:
+The Windows Test hooks job runs the scenario files that check more in a test
+build than against the zip ([Windows quality](quality.md#pull-request-jobs),
+[#1827](https://github.com/jackgeek/climon2/issues/1827)). To run the
+Pair scenarios in a test build yourself, build the monitor and the relay with
+their test hooks first, then run the CLI's test file:
 
 ```sh
 cargo test --locked -p climon2-monitor-tui -p climon2-relay --no-run

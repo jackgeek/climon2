@@ -364,8 +364,8 @@ A `v<workspace version>` tag runs:
 
 The same final macOS archive must pass on both architectures. The Linux
 archive must pass on Ubuntu 24.04, under bash 5, with vim and less. The
-Windows zip must pass on `windows-2025`, with the Windows Test and Archive
-jobs and the native-only gate over every Windows-only file
+Windows zip must pass on `windows-2025`, with the Windows Test, Test hooks
+and Archive jobs and the native-only gate over every Windows-only file
 ([Windows quality](windows/quality.md#release)). Every platform must pass
 before one GitHub Release is published, with the Windows zip, `install.ps1`
 and a provenance attestation for each file.

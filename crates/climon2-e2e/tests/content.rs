@@ -19,7 +19,7 @@ use std::{
 use support::{
     Package,
     pair::{StillLinks, leave, pair_piped, rename},
-    replay::{self, Replay},
+    replay::{self, GoOn, Replay},
     stand_in::StandInRelay,
 };
 
@@ -30,13 +30,26 @@ const SUPPRESSED: &str = "version = 1\nfirst_run_hint_shown = true\nchrome = fal
 /// 30 cells showing the session it controls, and holds its terminal to
 /// `expected`.
 fn replayed(script: &str, expected: impl Fn(&mut Shown)) {
+    replays(script, |replay| (replay, GoOn::default()), expected);
+}
+
+/// [`replayed`], each replay stopping in front of the first output that
+/// prints `before` until `expected` calls [`Shown::go_on`]. What the
+/// recording shows only up to there then lasts until `expected` has seen it.
+fn replayed_held(script: &str, before: &str, expected: impl Fn(&mut Shown)) {
+    replays(script, |replay| replay.held(before), expected);
+}
+
+/// Runs `expected` on each recording of `script`, its replay held as `held`
+/// says.
+fn replays(script: &str, held: impl Fn(Replay) -> (Replay, GoOn), expected: impl Fn(&mut Shown)) {
     let fixtures: Vec<Fixture> = content::recorded()
         .into_iter()
         .filter(|fixture| fixture.script == script)
         .collect();
     assert!(!fixtures.is_empty(), "no recording of {script}");
     for fixture in fixtures {
-        let replay = replay_of(&fixture);
+        let (replay, go_on) = held(replay_of(&fixture));
         let heard = Arc::new(Mutex::new(Vec::new()));
         let log = Arc::clone(&heard);
         let stand_in =
@@ -51,6 +64,7 @@ fn replayed(script: &str, expected: impl Fn(&mut Shown)) {
             platform: fixture.platform.clone(),
             terminal: watching(&hub),
             heard,
+            go_on,
         };
         expected(&mut shown);
         leave(shown.terminal);
@@ -93,6 +107,7 @@ struct Shown {
     platform: String,
     terminal: Terminal,
     heard: replay::Heard,
+    go_on: GoOn,
 }
 
 impl Shown {
@@ -100,6 +115,11 @@ impl Shown {
     /// scripts and Microsoft Edit, which print through a ConPTY.
     fn windows(&self) -> bool {
         self.platform == "windows"
+    }
+
+    /// Lets a held replay go on.
+    fn go_on(&self) {
+        self.go_on.go_on();
     }
 
     /// Waits until the screen holds `text` anywhere.
@@ -167,9 +187,13 @@ impl Shown {
 /// non-ASCII arguments and the one that is not UTF-8 show as the fixture
 /// printed them, with U+FFFD for the byte that is not UTF-8, and no title
 /// of the session's ever becomes the hub monitor's terminal's own.
+///
+/// The recorded session sets a second title right before it prints
+/// `second`, which on Windows replaces the first on the screen, so the
+/// replay is held there until the first has been seen (#1860).
 #[test]
 fn a_recorded_sessions_paths_and_titles_are_shown_as_inert_text() {
-    replayed("paths-and-titles", |shown| {
+    replayed_held("paths-and-titles", "second", |shown| {
         if shown.windows() {
             // The argument that is not valid text on Windows is UTF-16 with
             // an unpaired surrogate, which shows as U+FFFD.
@@ -179,7 +203,13 @@ fn a_recorded_sessions_paths_and_titles_are_shown_as_inert_text() {
             shown.row(0, &["t\u{ef}tle-one \u{2713}", "Idle", "Controlling"]);
             shown.row(1, &["na\u{ef}ve \u{2713} caf\u{fffd}"]);
         }
+        shown.go_on();
         shown.row(2, &["second"]);
+        if shown.windows() {
+            // The unpaired surrogate in the second title shows as U+FFFD.
+            // The status is the recording's last record, after that title.
+            shown.row(0, &["t\u{ef}tle-\u{fffd}-two", "Running", "Controlling"]);
+        }
         // The rows' labels are the sessions' titles, so the monitor has read
         // every title by now, and writes its own terminal in order: a title
         // or a request it passed on would have arrived before these rows.

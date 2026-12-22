@@ -78,11 +78,11 @@ permissions:
 # tools/affected.py decides whether a pull request's change affects a system.
 # A push to main, a tag and a release run every job of both systems and the
 # full test suites as well: the macOS leg of the test job, the Windows test
-# job and the final archives' end-to-end runs (owner decisions on #1662 and
-# #1663, 2026-12-21), so a difference that shows only on one system is caught
-# on main. The Windows archive job, the installer's tests on the exact zip,
-# runs when the change affects Windows and the Archive scope says the archive
-# jobs run.
+# job, the Windows test hooks job beside it (#1827) and the final archives'
+# end-to-end runs (owner decisions on #1662 and #1663, 2026-12-21), so a
+# difference that shows only on one system is caught on main. The Windows
+# archive job, the installer's tests on the exact zip, runs when the change
+# affects Windows and the Archive scope says the archive jobs run.
 #
 # A pull request into a feature branch, feature/*, runs the platform tier of
 # each system its change affects and no job of any other (#1612 point 11). A
@@ -787,7 +787,8 @@ jobs:
       # The harness fetches the pinned ConPTY package and the pinned
       # full-screen apps itself and verifies them against pins/; the caches
       # only save the downloads.
-      - uses: actions/cache@v4
+      - &conpty-cache
+        uses: actions/cache@v4
         with:
           path: target/conpty
           key: conpty-${{ hashFiles('pins/conpty.txt') }}
@@ -812,7 +813,8 @@ jobs:
       # A program that leaves with an access violation writes no log line
       # (PR #716): Windows writes a small dump of each program that crashes,
       # and a failed job uploads the climon2 programs' dumps below.
-      - name: Keep a small dump of every program that crashes
+      - &crash-dumps
+        name: Keep a small dump of every program that crashes
         shell: powershell
         run: |
           $key = 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps'
@@ -825,21 +827,24 @@ jobs:
       # REV-06-W installs the second-release fixture beside the release under
       # test (#550); a dependency's binaries are not built by its dependents'
       # tests.
-      - name: Build the second-release fixture
+      - &second-release
+        name: Build the second-release fixture
         run: cargo build --locked -p climon2-second-release
       - name: Test this exact archive
         env:
           CLIMON2_TEST_EVIDENCE: ${{ runner.temp }}/test-evidence
         # TESTS holds one `--test <file>` pair per test file.
         run: cargo test --locked -p climon2-cli $TESTS --no-fail-fast
-      - name: Upload failed tests' evidence
+      - &test-evidence
+        name: Upload failed tests' evidence
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: test-evidence-${{ env.KIND }}-windows-2025
           path: ${{ runner.temp }}/test-evidence
           if-no-files-found: ignore
-      - name: Collect the climon2 programs' crash evidence
+      - &collect-crash-evidence
+        name: Collect the climon2 programs' crash evidence
         if: failure()
         shell: powershell
         run: |
@@ -849,7 +854,8 @@ jobs:
           Get-ChildItem $dumps -Include 'c2.exe.*.dmp', 'climon2*.dmp' -Recurse -ErrorAction SilentlyContinue |
             Copy-Item -Destination $evidence
           Get-ChildItem $evidence | Format-Table Name, Length
-      - name: Upload the crash evidence
+      - &crash-evidence
+        name: Upload the crash evidence
         if: failure()
         uses: actions/upload-artifact@v4
         with:
@@ -869,6 +875,49 @@ jobs:
       KIND: scenarios
       TESTS: --test scenarios_windows --test scenarios_windows_relays
     steps: *windows-on-archive
+  # The CLI's Windows suites that ask whether they run against a release
+  # archive, here against this build's programs with their test hooks: the
+  # branches only a test build takes, such as a backoff checked to the
+  # millisecond on a hook clock (#1827, owner decision). The Windows test job
+  # runs the same suites against the zip, where they show only what real time
+  # can show. This job runs where that one does and beside it, and waits for
+  # no zip. No step here may set CLIMON2_E2E_ARCHIVE. xtask's workflow tests
+  # fail when a suite with such a branch is missing from the list.
+  windows-test-hooks:
+    name: Windows test hooks / windows-2025
+    needs: platforms
+    if: needs.platforms.outputs.windows == 'full'
+    runs-on: windows-2025
+    defaults:
+      run:
+        shell: bash
+    env:
+      KIND: test-hooks
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned Rust toolchain
+        run: rustup show active-toolchain
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: windows-2025-test-hooks
+      - *conpty-cache
+      - *crash-dumps
+      # The suites install these beside the CLI. Each comes from a test build
+      # of its own package, which on Windows turns on the hooks of the daemon,
+      # the monitor and the relay; a plain `cargo build` leaves them out.
+      - name: Build the programs with their test hooks
+        run: |
+          cargo test --locked -p climon2-daemon --test windows --no-run
+          cargo test --locked -p climon2-client --test library_windows --no-run
+          cargo test --locked -p climon2-launcher -p climon2-monitor-tui -p climon2-relay --no-run
+      - *second-release
+      - name: Test the suites with a branch only a test build takes
+        env:
+          CLIMON2_TEST_EVIDENCE: ${{ runner.temp }}/test-evidence
+        run: cargo test --locked -p climon2-cli --test content_windows --test gaps_windows --test limits_windows --test loss_windows --test packaged_windows --test records_windows --test sessions_windows --test shared_home_windows --test streams_windows --no-fail-fast
+      - *test-evidence
+      - *collect-crash-evidence
+      - *crash-evidence
   # The climon2-platform package with no list of test files, and the
   # launcher's and the installer's tests, when the change affects Windows
   # (#1612, #1663). A mutant of a `.windows.rs` file is judged by the same

@@ -7,7 +7,7 @@
 //!
 //! The Unix suites' harness is `climon2-e2e`'s `support/pair.rs`; the two
 //! share the link peers (`climon2-link-peers`), not this file.
-use super::{Home, Package, enter, hub::Hub, wait};
+use super::{Home, Package, enter, hub::Hub, relay_note, wait};
 use climon2_test_term::{
     HostModel, HostSettings, JobShape, Options, Terminal, controlled_pwsh, give_up,
 };
@@ -359,12 +359,11 @@ impl RelayHome {
         self.wait_for_screen(|screen| screen.replace('\n', "").contains(&text));
     }
 
-    /// The relay's process, by the note on its home's lock.
+    /// The relay's process, by the note on its home's lock. While a relay
+    /// restarts into a new version this is the old one until the new one has
+    /// noted its own: a test that means the new one waits until it is.
     pub fn pid(&self) -> u32 {
-        let note = fs::read_to_string(self.home.home().join(r"links\relay.lock")).unwrap();
-        let pid = note.trim_start_matches("pid ").split(',').next().unwrap();
-        pid.parse()
-            .unwrap_or_else(|_| panic!("the lock's note names no pid: {note:?}"))
+        relay_note(&self.home).0
     }
 
     /// Sends the relay's console `event` (`CTRL_C_EVENT` or

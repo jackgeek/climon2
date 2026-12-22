@@ -12,10 +12,10 @@ mod support;
 
 use climon2_link_peers::{
     content::{self, Entry, Fixture},
-    replay::{self, Replay},
-    stand_in::StandInRelay,
+    replay::{self, GoOn, Replay},
+    stand_in::{StandInRelay, archive},
 };
-use climon2_test_term::{HostModel, HostSignal, Terminal};
+use climon2_test_term::{HostModel, HostSignal, Terminal, hook_clock::StillClock};
 use std::sync::{Arc, Mutex};
 use support::{
     hub::{Hub, escape},
@@ -30,13 +30,26 @@ const MODEL: HostModel = HostModel::WindowsTerminal;
 /// as [`Hub`] makes it, showing the session it controls, and holds its terminal to
 /// `expected`.
 fn replayed(script: &str, expected: impl Fn(&mut Shown)) {
+    replays(script, |replay| (replay, GoOn::default()), expected);
+}
+
+/// [`replayed`], each replay stopping in front of the first output that
+/// prints `before` until `expected` calls [`Shown::go_on`]. What the
+/// recording shows only up to there then lasts until `expected` has seen it.
+fn replayed_held(script: &str, before: &str, expected: impl Fn(&mut Shown)) {
+    replays(script, |replay| replay.held(before), expected);
+}
+
+/// Runs `expected` on each recording of `script`, its replay held as `held`
+/// says.
+fn replays(script: &str, held: impl Fn(Replay) -> (Replay, GoOn), expected: impl Fn(&mut Shown)) {
     let fixtures: Vec<Fixture> = content::recorded()
         .into_iter()
         .filter(|fixture| fixture.script == script)
         .collect();
     assert!(!fixtures.is_empty(), "no recording of {script}");
     for fixture in fixtures {
-        let replay = replay_of(&fixture);
+        let (replay, go_on) = held(replay_of(&fixture));
         let heard = Arc::new(Mutex::new(Vec::new()));
         let log = Arc::clone(&heard);
         let stand_in =
@@ -44,18 +57,33 @@ fn replayed(script: &str, expected: impl Fn(&mut Shown)) {
         let hub = Hub::new(serde_json::json!({})).unwrap();
         hub.pair(&stand_in.address().to_string(), stand_in.pin());
         hub.ran(&["monitor", "edit", "stand-in", "--name", "recorded"]);
-        let mut terminal = hub.monitor(MODEL);
+        let mut terminal = watching(&hub);
         escape(&mut terminal);
         let mut shown = Shown {
             name: fixture.name(),
             platform: fixture.platform.clone(),
             terminal,
             heard,
+            go_on,
         };
         expected(&mut shown);
         hub.leave(shown.terminal);
         stand_in.finish();
     }
+}
+
+/// `hub`'s monitor. The stand-in's link clock stands still in a test build,
+/// so it sends no keepalive: the monitor's links stand still too, or once
+/// 15 seconds have passed on it, as they do on a loaded machine, it finds
+/// the stand-in's link silent and drops it. A release archive has no hook,
+/// and there both keep real time.
+fn watching(hub: &Hub) -> Terminal {
+    if archive() {
+        return hub.monitor(MODEL);
+    }
+    let still = StillClock::stopped(hub.home.0.path().join("monitor-link-clock"));
+    let file = still.file().to_str().unwrap();
+    hub.monitor_with(MODEL, &[("CLIMON2_MONITOR_LINK_CLOCK", file)])
 }
 
 /// Whether `screen` shows the links dialog of a hub monitor with chrome
@@ -83,11 +111,17 @@ struct Shown {
     platform: String,
     terminal: Terminal,
     heard: replay::Heard,
+    go_on: GoOn,
 }
 
 impl Shown {
     fn windows(&self) -> bool {
         self.platform == "windows"
+    }
+
+    /// Lets a held replay go on.
+    fn go_on(&self) {
+        self.go_on.go_on();
     }
 
     /// Waits until row `row` holds each of `texts`, in order.
@@ -172,10 +206,14 @@ impl Shown {
 /// non-ASCII text and the argument that is not valid text show as the
 /// session printed them, with U+FFFD for what is not, and no title of the
 /// session's ever becomes the hub monitor's terminal's own.
+///
+/// The recorded session sets a second title right before it prints
+/// `second`, which on Windows replaces the first on the screen, so the
+/// replay is held there until the first has been seen (#1860).
 #[test]
 fn wlnk_06_a_recorded_sessions_paths_and_titles_are_shown_as_inert_text() {
     outside(|| {
-        replayed("paths-and-titles", |shown| {
+        replayed_held("paths-and-titles", "second", |shown| {
             shown.row(0, &["t\u{ef}tle-one \u{2713}", "Controlling"]);
             let printed = if shown.windows() {
                 "na\u{ef}ve \u{2713} caf\u{e9}-\u{fffd}"
@@ -183,7 +221,13 @@ fn wlnk_06_a_recorded_sessions_paths_and_titles_are_shown_as_inert_text() {
                 "na\u{ef}ve \u{2713} caf\u{fffd}"
             };
             shown.row(1, &[printed]);
+            shown.go_on();
             shown.row(2, &["second"]);
+            if shown.windows() {
+                // The unpaired surrogate in the second title shows as U+FFFD.
+                // The status is the recording's last record, after that title.
+                shown.row(0, &["t\u{ef}tle-\u{fffd}-two", "Running", "Controlling"]);
+            }
             shown.settle();
             let title = shown.terminal.title().unwrap_or_default();
             assert!(!title.contains("tle-"), "{}: titled {title:?}", shown.name);

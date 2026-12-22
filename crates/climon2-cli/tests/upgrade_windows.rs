@@ -20,7 +20,7 @@ use support::{
     VERSION,
     hub::{Hub, lists},
     pair::{RELAYED, RelayHome, host_name, links_file, logged, outside},
-    processes,
+    processes, relay_note,
     release::{SECOND, install_second_release, make_current},
     wait,
 };
@@ -107,11 +107,8 @@ fn rev_08_w_the_relay_restarts_into_the_new_version_and_relinks_without_a_pin() 
         restarted(&mut relay, RELINKED);
         lists(&mut monitor, &[&["yak", RELAYED]]);
         assert_eq!(
-            fs::read_to_string(relay.home.home().join(r"links\relay.lock"))
-                .unwrap()
-                .split(", listening on ")
-                .nth(1),
-            Some(address.to_string().as_str()),
+            relay_note(&relay.home).1,
+            address.to_string(),
             "the same port"
         );
         let linked =

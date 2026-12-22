@@ -546,12 +546,10 @@ mod tests {
         let whole_workspace = |step: &[&str]| step[0] == "test" && step.contains(&"--workspace");
         assert!(!SOURCE_STEPS.iter().any(|step| whole_workspace(step)));
         assert!(whole_workspace(WORKSPACE_TESTS));
-        if cfg!(target_os = "linux") {
-            let mut covered = vec!["test"];
-            covered.extend(quality::SUITE.iter().flat_map(|selection| selection.iter()));
-            covered.extend(["--locked", "--no-fail-fast"]);
-            assert_eq!(WORKSPACE_TESTS, covered);
-        }
+        let mut covered = vec!["test"];
+        covered.extend(quality::suite("linux").iter().copied().flatten());
+        covered.extend(["--locked", "--no-fail-fast"]);
+        assert_eq!(WORKSPACE_TESTS, covered);
     }
 
     /// The packages `cargo test` arguments name with `-p`.

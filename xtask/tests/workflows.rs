@@ -797,7 +797,7 @@ fn a_final_tag_takes_its_latest_release_candidate() {
     );
 }
 
-/// #330: the release gate requires the Windows Test and Archive jobs and
+/// #330: the release gate requires the Windows Test, Test hooks (#1827) and Archive jobs and
 /// the native-only gate over every registered Windows file, after its
 /// probes: Release calls the checks with `mutate_all`, which runs the
 /// Windows Quality job whatever `CLIMON2_WINDOWS_QUALITY` says, and a tag or
@@ -806,7 +806,12 @@ fn a_final_tag_takes_its_latest_release_candidate() {
 #[test]
 fn the_release_gate_needs_windows_test_archive_and_mutate_all() {
     let check = workflow("check.yml");
-    for name in ["windows-test", "windows-archive", "windows-quality"] {
+    for name in [
+        "windows-test",
+        "windows-test-hooks",
+        "windows-archive",
+        "windows-quality",
+    ] {
         assert!(
             job(&check, name)
                 .iter()
