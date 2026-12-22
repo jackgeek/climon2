@@ -196,8 +196,8 @@ impl Signals {
         let Some(mut wakes) = self.wakes.as_ref() else {
             return;
         };
-        // Any wakes left over only start one more turn, which takes them.
-        let _ = wakes.read(&mut [0; 64]);
+        // Ends once the pipe is empty, with the error that says so.
+        let _ = io::copy(&mut wakes, &mut io::sink());
     }
 
     fn empty() -> Self {

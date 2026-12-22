@@ -352,6 +352,8 @@ fn owned_terminal_fixture() {
                 let mut watches = [signals.watch()];
                 waiting::wait(&mut watches, std::time::Duration::ZERO).unwrap() == 1
             };
+            // With nothing to take it does not wait.
+            signals.take_wakes();
             assert!(!woken());
             assert_eq!(unsafe { libc::raise(libc::SIGCHLD) }, 0);
             assert!(woken());
