@@ -1,5 +1,5 @@
-//! The web monitor's clock, read once at the start of each turn of its
-//! loop. A shipped web monitor reads the system's clocks. A test build
+//! The web monitor's clock, read once in each turn of its loop, when the
+//! turn's wait is over. A shipped web monitor reads the system's clocks. A test build
 //! reads the clock a test sets through the file `CLIMON2_WEB_CLOCK` names,
 //! as the session daemon reads `CLIMON2_DAEMON_CLOCK`: compiled only with
 //! `test-hooks`, which release builds never enable (ADR 0004).
@@ -17,7 +17,7 @@ pub(crate) struct Now {
     pub(crate) wall: Duration,
 }
 
-/// The clock a turn reads once, at its start.
+/// The clock a turn reads once, when its wait is over.
 pub(crate) trait Clock {
     fn now(&mut self) -> Now;
 

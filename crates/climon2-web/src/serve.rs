@@ -57,8 +57,8 @@ impl<'a> Hall<'a> {
 }
 
 /// Serves behind `doors` until `stopped` names the signal that stops the
-/// web monitor, and returns that signal. Each turn reads `clock` once, at
-/// its start, and `records` records what is due then.
+/// web monitor, and returns that signal. Each turn reads `clock` once, after
+/// its wait, and `records` records what is due then.
 pub(crate) fn until_stopped(
     doors: Doors<'_>,
     clock: &mut dyn Clock,
@@ -74,12 +74,27 @@ pub(crate) fn until_stopped(
     }
 }
 
-/// One turn at the time `clock` reads at its start, which is told when the
-/// turn has ended.
+/// One turn at the time `clock` reads once its wait is over, which is told
+/// when the turn has ended.
 fn timed(hall: &mut Hall<'_>, clock: &mut dyn Clock, records: &mut Records) -> io::Result<()> {
+    timed_after(ready, hall, clock, records)
+}
+
+/// One turn that waits with `wait`. The clock is read only once the wait
+/// is over, so everything the turn judges by time, a code's two minutes
+/// and an approval's five among it, is judged at the time the turn acts.
+/// A web monitor that stood still during its wait, stopped and continued
+/// by a signal for one, judges by the time it is when it goes on.
+fn timed_after(
+    wait: impl FnOnce(&Hall<'_>) -> io::Result<Vec<bool>>,
+    hall: &mut Hall<'_>,
+    clock: &mut dyn Clock,
+    records: &mut Records,
+) -> io::Result<()> {
+    let ready = wait(hall)?;
     let now = clock.now();
     records.turn(now);
-    turn(hall, now, records)?;
+    turn(hall, &ready, now, records)?;
     clock.turn_ended()
 }
 
@@ -92,13 +107,11 @@ fn port(listeners: &[TcpListener]) -> io::Result<u16> {
     Ok(listener.local_addr()?.port())
 }
 
-/// One turn, at `now`: waits a tick for a new connection, a visitor's
-/// bytes or a command's, then does what is due at `now`, attends to the
-/// visitors and the commands that sent some and admits the new
-/// connections. What happened to a pairing meanwhile is recorded and told
+/// One turn, at `now`, which was read after the wait that found `ready`:
+/// does what is due at `now`, attends to the visitors and the commands
+/// that sent some and admits the new connections. What happened to a pairing meanwhile is recorded and told
 /// to the command that started it.
-fn turn(hall: &mut Hall<'_>, now: Now, records: &mut Records) -> io::Result<()> {
-    let ready = ready(hall)?;
+fn turn(hall: &mut Hall<'_>, ready: &[bool], now: Now, records: &mut Records) -> io::Result<()> {
     let (accepting, calling) = ready.split_at(hall.listeners.len());
     let (visiting, commanding) = calling.split_at(hall.visitors.len());
     let site = &mut hall.site;
@@ -484,7 +497,10 @@ pub(crate) mod tests {
         let address = listener.local_addr().unwrap();
         let (listeners, mut place) = ([listener], Place::new());
         let mut hall = Hall::behind(place.doors(&listeners)).unwrap();
-        let turn = |hall: &mut Hall<'_>| turn(hall, START, &mut unread(START)).unwrap();
+        let turn = |hall: &mut Hall<'_>| {
+            let ready = ready(hall).unwrap();
+            turn(hall, &ready, START, &mut unread(START)).unwrap();
+        };
         let mut stream = TcpStream::connect(address).unwrap();
         stream.write_all(REQUEST).unwrap();
         stream.set_nonblocking(true).unwrap();
@@ -520,7 +536,10 @@ pub(crate) mod tests {
         let address = listener.local_addr().unwrap();
         let (listeners, mut place) = ([listener], Place::new());
         let mut hall = Hall::behind(place.doors(&listeners)).unwrap();
-        let turn = |hall: &mut Hall<'_>| turn(hall, START, &mut unread(START)).unwrap();
+        let turn = |hall: &mut Hall<'_>| {
+            let ready = ready(hall).unwrap();
+            turn(hall, &ready, START, &mut unread(START)).unwrap();
+        };
         let waiting: Vec<_> = (0..MOST + 6)
             .map(|_| {
                 let stream = TcpStream::connect(address).unwrap();
@@ -580,7 +599,7 @@ pub(crate) mod tests {
         assert_eq!((clock.read, clock.ended), (0, 0));
     }
 
-    /// Each turn reads the clock once, at its start, and tells it when the
+    /// Each turn reads the clock once, after its wait, and tells it when the
     /// turn ends. A turn's end that fails stops the loop with that failure.
     #[test]
     fn each_turn_reads_the_clock_once_and_ends_it() {
@@ -606,6 +625,87 @@ pub(crate) mod tests {
         let failed = until_stopped(doors, &mut failing, &mut unread(START), || None);
         assert_eq!(failed.unwrap_err().to_string(), "turn not ended");
         assert_eq!((failing.read, failing.ended), (1, 1));
+    }
+
+    /// A clock that reads what the test last set.
+    struct Set<'a>(&'a std::cell::Cell<Now>);
+
+    impl Clock for Set<'_> {
+        fn now(&mut self) -> Now {
+            self.0.get()
+        }
+    }
+
+    /// A turn judges time as it is once its wait is over. A code whose two
+    /// minutes ran out while the web monitor waited is refused by the very
+    /// turn that reads the request, and its pairing has ended.
+    #[test]
+    fn a_turn_judges_time_as_it_is_after_its_wait() {
+        use crate::{
+            key::tests::{BASE_POINT, text as key_text},
+            pairing::{CODE_LASTS, Starter},
+        };
+        let listener = Loopback::V4.listen(0).unwrap().expect("IPv4 loopback");
+        let address = listener.local_addr().unwrap();
+        let (listeners, mut place) = ([listener], Place::new());
+        let mut hall = Hall::behind(place.doors(&listeners)).unwrap();
+        let time = std::cell::Cell::new(START);
+        let mut clock = Set(&time);
+        let mut records = unread(START);
+        let here = format!("localhost:{}", address.port());
+        let started = hall
+            .site
+            .start(Starter(1), &format!("http://{here}"), START);
+        let (code, _) = started.unwrap().expect("this address");
+        let body = serde_json::json!({
+            "code": code.text(), "key": key_text(BASE_POINT), "name": "Phone",
+        })
+        .to_string();
+        let request = format!(
+            "POST /pair?build={} HTTP/1.1\r\nHost: {here}\r\nOrigin: http://{here}\r\n\
+             Content-Length: {}\r\n\r\n{body}",
+            page::BUILD,
+            body.len()
+        );
+        let mut stream = TcpStream::connect(address).unwrap();
+        stream.write_all(request.as_bytes()).unwrap();
+        stream.set_nonblocking(true).unwrap();
+        // The connection is admitted, and its request is not read yet.
+        give_up::wait_for("the visitor to be admitted", || {
+            timed(&mut hall, &mut clock, &mut records).unwrap();
+            (hall.visitors.len() == 1).then_some(())
+        });
+        // The next turn finds the request, and the clock passes the code's
+        // two minutes while that turn waits.
+        let late = Now {
+            monotonic: START.monotonic + CODE_LASTS,
+            ..START
+        };
+        let wait = |hall: &Hall<'_>| {
+            let found = give_up::wait_for("the request to arrive", || {
+                let ready = ready(hall).unwrap();
+                ready.contains(&true).then_some(ready)
+            });
+            time.set(late);
+            Ok(found)
+        };
+        timed_after(wait, &mut hall, &mut clock, &mut records).unwrap();
+        let mut answer = Vec::new();
+        give_up::wait_for("the answer and its end", || {
+            timed(&mut hall, &mut clock, &mut records).unwrap();
+            let mut buffer = [0; 2048];
+            match stream.read(&mut buffer) {
+                Ok(0) => Some(()),
+                Ok(read) => {
+                    answer.extend_from_slice(&buffer[..read]);
+                    None
+                }
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => None,
+                Err(error) => panic!("{error}"),
+            }
+        });
+        let answer = String::from_utf8(answer).unwrap();
+        assert!(answer.ends_with("{\"result\":\"refused\"}"), "{answer}");
     }
 
     const START: Now = Now {
