@@ -421,9 +421,7 @@ impl Terminal {
     /// Ready that waited, once any answer but a want of room frees some.
     fn answered(&mut self, request: Request, answer: Result<(), Declined>) -> Option<Request> {
         self.full = answer.as_ref().is_err_and(|declined| declined.full);
-        if request == Request::Yield {
-            self.yielding.answered(answer.as_ref().err());
-        }
+        self.yielding.settle(&request, answer.as_ref().err());
         let current = self.current(&request);
         self.settled(&request);
         match answer {
@@ -452,10 +450,7 @@ impl Terminal {
     /// Set viewing lets the next of its kind go.
     fn settled(&mut self, request: &Request) {
         match request {
-            Request::Acquire | Request::Retake(_) => {
-                self.acquiring = Acquiring::No;
-                self.yielding.settled();
-            }
+            Request::Acquire | Request::Retake(_) => self.acquiring = Acquiring::No,
             Request::Focus(..) => self.focused.unanswered = false,
             Request::Viewing(..) => self.viewed.unanswered = false,
             _ => {}

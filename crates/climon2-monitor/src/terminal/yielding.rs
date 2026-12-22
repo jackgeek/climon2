@@ -5,7 +5,7 @@
 //! grants only if nobody controlled the session since. Nothing here
 //! applies to a connection that did not select `yield-v1`: it keeps its
 //! control in the background, as before.
-use super::Declined;
+use super::{Declined, Request};
 
 /// What showing the session again does.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -71,9 +71,14 @@ impl Yielding {
         self.asked = self.asked.saturating_add(1);
     }
 
-    /// A request for control was answered.
-    pub(super) fn settled(&mut self) {
-        self.asked = self.asked.saturating_sub(1);
+    /// A request was answered, `refused` or not: a request for control is
+    /// no longer awaited, and a Yield is [answered](Self::answered).
+    pub(super) fn settle(&mut self, request: &Request, refused: Option<&Declined>) {
+        match request {
+            Request::Acquire | Request::Retake(_) => self.asked = self.asked.saturating_sub(1),
+            Request::Yield => self.answered(refused),
+            _ => {}
+        }
     }
 
     /// A grant arrived: whether it is held. One that comes before a Yield's
@@ -93,7 +98,7 @@ impl Yielding {
     /// had looked away. Control nobody asked for, as a promotion gives, is
     /// never retaken.
     pub(super) fn leave(&mut self, shown: bool, held: Option<u64>, over: bool) -> bool {
-        let owed = self.offered && self.attached && self.leaving == Leaving::No && !over;
+        let owed = self.owing() && !over;
         if owed {
             let wanted = shown || self.asked > 0;
             self.leaving = Leaving::Submitted;
@@ -104,12 +109,18 @@ impl Yielding {
         owed
     }
 
+    /// Whether the connection is an attachment that has no Yield under
+    /// way, where the family is selected.
+    fn owing(&self) -> bool {
+        self.offered && self.attached && self.leaving == Leaving::No
+    }
+
     /// The Yield submitted was answered: accepted, or `refused`. Accepted,
     /// the connection is no attachment any more. Refused for want of room,
     /// it waits. Refused otherwise it is given up, and nothing is retaken
     /// for it. An answer that comes once the connection has ended says
     /// nothing of the next one.
-    pub(super) fn answered(&mut self, refused: Option<&Declined>) {
+    fn answered(&mut self, refused: Option<&Declined>) {
         if self.leaving == Leaving::No {
             return;
         }
@@ -147,7 +158,7 @@ impl Yielding {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Authority, Control, Presentation, Request, Terminal};
+    use super::super::{Authority, Control, Presentation, Terminal};
     use super::*;
     use climon2_vt::{Geometry, Limits, Parser};
 

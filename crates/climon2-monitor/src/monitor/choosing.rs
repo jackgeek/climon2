@@ -233,7 +233,7 @@ mod tests {
     fn enters(monitor: &mut Monitor, at: &SessionAt) {
         monitor.act(
             Action::Choose(Choice::Select(at.clone())),
-            Instant::now(),
+            crate::clipboard::tests::epoch(),
             &Viewing,
         );
     }
@@ -263,6 +263,11 @@ mod tests {
         enters(&mut monitor, &alpha);
         assert_eq!(asked(&mut monitor), [(alpha.clone(), Request::Acquire)]);
         granted(&mut monitor, &alpha, 4);
+        says(
+            &mut monitor,
+            &alpha,
+            Presentation::Answered(Request::Acquire, Ok(())),
+        );
         assert_eq!(asked(&mut monitor), [], "a shown session is not yielded");
         assert_eq!(monitor.control(&alpha), Control::Restoring);
 
@@ -276,6 +281,11 @@ mod tests {
         );
         assert_eq!(monitor.control(&alpha), Control::NotControlling);
         granted(&mut monitor, &beta, 9);
+        says(
+            &mut monitor,
+            &beta,
+            Presentation::Answered(Request::Acquire, Ok(())),
+        );
         enters(&mut monitor, &beta);
         assert_eq!(
             asked(&mut monitor),
@@ -320,7 +330,11 @@ mod tests {
         enters(&mut monitor, &beta);
         assert_eq!(asked(&mut monitor), [(alpha.clone(), Request::Yield)]);
         assert_eq!(monitor.control(&beta), Control::NotControlling);
-        monitor.act(Action::Drive(Drive::TakeControl), Instant::now(), &Viewing);
+        monitor.act(
+            Action::Drive(Drive::TakeControl),
+            crate::clipboard::tests::epoch(),
+            &Viewing,
+        );
         assert_eq!(asked(&mut monitor), [(beta.clone(), Request::Acquire)]);
         assert_eq!(monitor.control(&beta), Control::Acquiring);
     }
