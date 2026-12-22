@@ -12,7 +12,7 @@ use climon2_core::{
     native::{self, Bytes},
 };
 pub(super) use climon2_embed::instance::OPEN_ID;
-use climon2_embed::instance::{self, Retry, slice};
+use climon2_embed::instance::{self, Declined, Retry, slice};
 use climon2_vt::Geometry;
 use std::time::SystemTime;
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
@@ -217,7 +217,7 @@ fn answer(response: &native::Response) -> Answer {
     let why = || text(response.error.message);
     let verdict = match response.outcome {
         native::OK => Verdict::Accepted,
-        native::REJECTED => Verdict::Rejected(why().into()),
+        native::REJECTED => Verdict::Rejected(Declined::rejected(why())),
         _ => Verdict::Uncertain(why()),
     };
     Answer {
@@ -614,11 +614,14 @@ mod tests {
         };
         assert_eq!(
             answered(native::REJECTED, b"ended", native::KNOWN_FINAL, known),
-            event(Verdict::Rejected("ended".into()), Some(Outcome::Exit(0)))
+            event(
+                Verdict::Rejected(Declined::rejected("ended".into())),
+                Some(Outcome::Exit(0))
+            )
         );
         assert_eq!(
             answered(native::REJECTED, b"stale", native::RESULT_NONE, none),
-            event(Verdict::Rejected("stale".into()), None)
+            event(Verdict::Rejected(Declined::rejected("stale".into())), None)
         );
         let flag = native::ResponseResult {
             flag: native::FlagResult {

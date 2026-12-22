@@ -5538,6 +5538,62 @@ fn keys_and_resizes_during_a_restoration_reach_no_session() {
     package.assert_clean();
 }
 
+/// CTL-05 and INP-04 (Monitor, #1919): keys typed after a host resize and
+/// before its restoration takes input reach the session in order, each
+/// once, and a prefix pressed before a resize still waits for its key after
+/// it. The interface's clock stands still
+/// (`CLIMON2_MONITOR_INTERFACE_CLOCK`), so once the session has its new
+/// size no frame shows the new restoration, and it takes no input, until a
+/// key is read: the first key always comes too early. Release archives lack
+/// the hook, so it returns early in archive mode.
+#[test]
+fn keys_and_a_prefix_typed_around_a_host_resize_reach_the_session() {
+    if archive() {
+        return;
+    }
+    let package = Package::new();
+    without_first_run_toast(&package);
+    kept(&package, &watched("Alpha"), "finish");
+    let file = package.isolation.home().join("interface-clock");
+    let clock = StillClock::stopped(file.clone());
+    let hook = format!("CLIMON2_MONITOR_INTERFACE_CLOCK={}", quote(&file));
+    let mut terminal = outer(&package, &format!("{hook} c2 monitor"));
+    let mut from = 0;
+    let mut ready = |terminal: &mut Terminal, cols: u16, size: &str| {
+        let top = session_top_row(
+            usize::from(cols),
+            "Alpha",
+            &[RUNNING, CONTROLLING, SESSIONS_HINT],
+        );
+        let line = format!("SIZE {size}");
+        moving(Some(&clock), &mut from, terminal, |screen| {
+            let mut rows = screen.lines();
+            rows.next() == Some(top.as_str())
+                && rows.nth(1).is_some_and(|row| row.starts_with(&line))
+        });
+        ready_on(terminal, cols, ("Alpha", RUNNING), size);
+    };
+    ready(&mut terminal, COLS, "29 120");
+
+    terminal.resize(40, 100).unwrap();
+    sized_to(&package, "Alpha", &["24 80", "29 120", "39 100"]);
+    terminal.send("k").unwrap();
+    terminal.send("l").unwrap();
+    ready(&mut terminal, 100, "39 100");
+    // Its prefix waits, read with a key the session has received.
+    terminal.send("m\x1d").unwrap();
+    received_by(&package, "Alpha", b"klm");
+    terminal.resize(30, 100).unwrap();
+    ready(&mut terminal, 100, "29 100");
+    terminal.send("\x1d").unwrap();
+    received_by(&package, "Alpha", b"klm\x1d");
+
+    terminal.send("\x1dx").unwrap();
+    support::assert_released(&package, &mut terminal, 0);
+    finish_sessions(&package, "finish");
+    package.assert_clean();
+}
+
 /// Bash that titles its session `name`, then runs each of `steps` once
 /// `$HOME/<name>.<n>` exists, `n` counting from 1, or skips straight
 /// through them once `$HOME/finish` exists.

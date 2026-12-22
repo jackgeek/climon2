@@ -20,12 +20,12 @@ pub(crate) fn request(
     use climon2_embed::request::{Paste, Request as Asked};
     let arguments = match request {
         Asked::Acquire => Some(Arguments::TakeControl(generation)),
-        Asked::Input(held, bytes) | Asked::Paste(held, Paste { bytes, .. }) => {
-            Some(Arguments::Input(Input {
-                authority: authority(held),
-                bytes: bytes.clone(),
-            }))
-        }
+        Asked::Input(held, bytes)
+        | Asked::Pointer(held, bytes)
+        | Asked::Paste(held, Paste { bytes, .. }) => Some(Arguments::Input(Input {
+            authority: authority(held),
+            bytes: bytes.clone(),
+        })),
         Asked::Annotate(_) | Asked::PullClipboard | Asked::Yield | Asked::Retake(_) => {
             unauthorized(request)
         }
@@ -172,6 +172,13 @@ mod tests {
                 Arguments::Input(Input {
                     authority: link_held(),
                     bytes: b"ls\r".to_vec(),
+                }),
+            ),
+            (
+                Asked::Pointer(held(), b"report".to_vec()),
+                Arguments::Input(Input {
+                    authority: link_held(),
+                    bytes: b"report".to_vec(),
                 }),
             ),
             (
