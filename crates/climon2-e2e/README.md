@@ -513,6 +513,12 @@ records every clipboard store it is asked for.
 | 6.1.15 `TERM`/`COLORTERM` overrides | `installed_generic_fixture_preserves_runtime_contract_and_log_privacy` (`tests/packaged.rs`) |
 | 6.1.17 previous-release compatibility | `actual_previous_release_remains_live_across_current_archive_install` (`tests/packaged.rs`) |
 
+### A restoration on demand (`tests/restoration_library.rs`, #1317)
+
+| Behaviour | Test |
+|---|---|
+| Story 61 Contract, with a real session daemon: copies made from restorations the monitor library gives before, while and after a session writes, each fed the presentation after it, paint what the library's own model paints after every step: Displays cut inside sequences and characters, a resize between that supersedes the copies, and the view frozen at the command's end | `copies_fed_restorations_and_then_the_presentation_paint_what_the_model_paints` |
+
 ### Monitor (#74, spec #73)
 
 `tests/monitor.rs` drives the installed `c2 monitor`/`m` on macOS and Linux, from outer shells that title the host and record

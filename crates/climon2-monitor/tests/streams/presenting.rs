@@ -116,11 +116,16 @@ fn a_copy_fed_the_restoration_and_then_the_presentation_paints_what_the_model_pa
     let events = stepped.heard_all(&served, "before");
     assert_eq!(presented(&events, &id), Vec::<Vec<u8>>::new());
 
+    // The client library may cut a Display anywhere: the restoration is
+    // asked for inside a sequence, whose end comes after it.
+    display(&served, 1, b"\r\n\x1b[4;3");
+    stepped.heard_all(&served, "cut");
     let restoration = stepped.monitor.restoration(&id, usize::MAX).unwrap();
     assert_eq!((restoration.cols, restoration.rows), (80, 23));
     let mut copy = copied(&restoration);
     assert_eq!(Some(painted(&copy.view())), canvas(&stepped.monitor));
-    let batches: [&[&[u8]]; 3] = [
+    let batches: [&[&[u8]]; 4] = [
+        &[b"2munderlined green"],
         &[b"\r\n\x1b[31mred", b"\x1b[0m and \x1b[1;44mbold on blue"],
         &[b"\x1b[?25l\x1b[5;10Hplaced", b"\x1b[3 q"],
         &[&b"\r\nscrolled".repeat(30), b"\x1b[?1049h\x1b[2Jalternate"],

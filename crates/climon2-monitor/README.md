@@ -397,7 +397,7 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   background when another is selected. Enter on other rows is #110's
   (below), and on disconnected and final rows
   [#116's](#disconnection-read-only-history-and-passive-recovery-116).
-- **Terminals** (`terminal.rs`, pure): each session has one `climon2-vt`
+- **Terminals** (`terminal.rs` and `terminal/`, pure): each session has one `climon2-vt`
   model, kept by session ID for the whole run and bounded by
   `memory.client_bytes` and `history.max_rows`: the model holds what the
   library's share leaves of that budget, never a second allowance (#119,
@@ -440,8 +440,12 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   does not fit; `older_omitted` when history was left out). From then on
   each Display the current model takes comes as `Event::Presentation`, in
   order with every other event, so a fresh terminal fed the restoration
-  and then these bytes holds what the model holds. Bytes a staged
-  restoration takes never come. When the model changes other than by
+  and then these bytes holds what the model holds, but for the
+  [state no restoration carries](../climon2-vt/README.md#monitor-models),
+  such as a scroll region the program set before it. A Display can end
+  inside an escape sequence or a character: the restoration then ends with
+  its beginning and the next bytes finish it. Bytes a staged restoration
+  takes never come. When the model changes other than by
   taking bytes (a restoration from the daemon is applied, or output is
   refused part-way) `Event::Superseded` comes once and the bytes stop until
   a consumer asks again. Shortening history for memory relief does not

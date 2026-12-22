@@ -19,7 +19,8 @@ impl Monitor {
     /// [`Event::Presentation`] for the bytes the model takes, in order, and
     /// [`Event::Superseded`] once it can follow the model no more. Asking
     /// again gives a new restoration, and the bytes that follow it are the
-    /// same events.
+    /// same events. The restoration holds what the events already returned
+    /// brought: a new copy is fed only those returned after it.
     pub fn restoration(
         &mut self,
         id: &SessionAt,
