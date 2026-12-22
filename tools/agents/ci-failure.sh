@@ -7,9 +7,9 @@
 # failures (a runner lost or never acquired, a package mirror refusing apt or
 # too slow for its step's time limit) are rerun, at most 3 times per head. A
 # cancelled job is left alone: someone cancelled it on purpose, so it is
-# reported, never rerun (owner decision, 2026-12-12). Failing tests go in a ledger, $COORD_DIR/ci-failures.tsv
-# (date, pr, job, test, first panic line, job id), which says where each
-# failed before.
+# reported, never rerun (owner decision, 2026-12-12). Failing tests go in a
+# ledger, $COORD_DIR/ci-failures.tsv (date, pr, job, test, first panic line,
+# job id), which says where each failed before.
 # Usage: ci-failure.sh [--dry-run] <pr>     (--dry-run reruns and records nothing)
 # Exit: 0 green, 1 a real failure or a cancelled job, 2 only infra failures and rerun,
 #       3 still running or a workflow its files start has no run yet, 4 only infra failures but this head's reruns are used up.
