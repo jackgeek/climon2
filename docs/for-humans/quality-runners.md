@@ -332,6 +332,14 @@ has announced for autumn 2027, and supports no Intel Mac after that
 ([announcement](https://github.blog/changelog/2025-09-19-github-actions-macos-13-runner-image-is-closing-down/)).
 The third machine then has to change.
 
+Homebrew has no ready-made bash for Intel Macs and built it from source in
+every job there, which took ten minutes in one job and hung in another. So on
+a hosted Intel Mac the `controlled-bash` action builds the GNU bash that
+`pins/bash.txt` names, from the official source archive checked against the
+pinned SHA-256, and keeps the program in the Actions cache for later jobs.
+The step has a 15-minute limit in `check.yml`. A machine with bash 5 already
+installed, as the owner's MacBook has, uses that and builds nothing.
+
 The release timing workflow's own macOS release build
 ([Release timing](#release-timing)) still asks for `macos-15` alone.
 

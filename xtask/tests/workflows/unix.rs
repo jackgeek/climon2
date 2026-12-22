@@ -163,3 +163,67 @@ fn the_hosted_macos_quality_job_runs_for_release_qualification_only() {
         )
     );
 }
+
+/// #1914: Homebrew has no ready-made bash for Intel Macs and built it from
+/// source in every job there. A hosted Intel Mac instead builds the GNU bash
+/// pinned in `pins/bash.txt` from its official source archive, checked
+/// against the pinned SHA-256 before it is opened, and keeps the program in
+/// the Actions cache. An installed bash 5 is used first, so a machine of the
+/// owner's builds nothing. In check.yml the step has a time limit.
+#[test]
+fn a_hosted_intel_mac_builds_the_pinned_bash_once_and_checks_its_hash() {
+    let pin = repo_file("pins/bash.txt");
+    let fields: Vec<Vec<&str>> = pin
+        .lines()
+        .filter(|line| !line.starts_with('#') && !line.trim().is_empty())
+        .map(|line| line.split_whitespace().collect())
+        .collect();
+    assert_eq!(fields.len(), 2, "{pin}");
+    assert_eq!(fields[0][0], "version");
+    assert!(fields[0][1].starts_with("5."), "bash 5.x: {pin}");
+    assert_eq!(fields[1][0], "source");
+    assert_eq!(fields[1][1].len(), 64, "a SHA-256 in hex");
+    assert!(
+        fields[1][1]
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+    );
+
+    let action = repo_file(".github/actions/controlled-bash/action.yml");
+    let only_hosted_intel = "if: steps.installed.outputs.path == '' && runner.arch == 'X64' && runner.environment == 'github-hosted'";
+    for needle in [
+        "for candidate in /opt/homebrew/bin/bash /usr/local/bin/bash; do",
+        "pins/bash.txt",
+        "uses: actions/cache@v4",
+        "path: ${{ runner.temp }}/climon2-bash",
+        "key: bash-${{ hashFiles('pins/bash.txt') }}-${{ runner.os }}-${{ runner.arch }}",
+        "https://ftp.gnu.org/gnu/bash/$name",
+        "if [[ \"$actual\" != \"$sha256\" ]]; then",
+        "\"GNU bash, version 5.\"*) ;;",
+        "echo \"CLIMON2_TEST_BASH=$bash_path\" >> \"$GITHUB_ENV\"",
+    ] {
+        assert!(action.contains(needle), "action lacks {needle}");
+    }
+    // Both the cache and the build are for a hosted Intel Mac with no bash 5.
+    assert_eq!(action.matches(only_hosted_intel).count(), 2, "{action}");
+    let order = |needle: &str| {
+        action
+            .find(needle)
+            .unwrap_or_else(|| panic!("action lacks {needle}"))
+    };
+    assert!(order("id: installed") < order("id: pinned"));
+    assert!(order("if [[ \"$actual\" != \"$sha256\" ]]") < order("tar -xzf"));
+    assert!(order("tar -xzf") < order("brew install bash"));
+
+    let check = workflow("check.yml");
+    let lines: Vec<_> = check.lines().collect();
+    let uses: Vec<_> = lines
+        .iter()
+        .enumerate()
+        .filter(|(_, line)| line.trim() == "- uses: ./.github/actions/controlled-bash")
+        .collect();
+    assert_eq!(uses.len(), 4);
+    for (at, _) in uses {
+        assert_eq!(lines[at + 1].trim(), "timeout-minutes: 15");
+    }
+}
