@@ -194,7 +194,9 @@ fn rev_05_relays_of_other_releases_are_listed_alike() {
         })
         .collect();
     rename(&hub, &["older", "newer", "odd"]);
-    let mut monitor = hub_monitor(&hub);
+    // Every relay links once however long the scenario takes (#1877).
+    let still = StillLinks::new(&hub);
+    let mut monitor = hub_monitor_in(&hub, json!({}), &still.monitor());
     lists(
         &mut monitor,
         &[
