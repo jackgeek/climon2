@@ -131,14 +131,32 @@ their records come back in the session daemon's order:
 | Another client takes control between the Yield and the Retake. | The Retake is declined: the placeholder. |
 | Control is granted for a session not shown. | It is yielded at once. A promotion gives nothing to retake. A grant that answers the user's own choice of that session, arriving after they chose another, is retaken by its period like any other. |
 | The connection or the session daemon ends in between. | The Yield ends with the connection, and recovery stays passive: the monitor sends no Retake by itself. Choosing the session again retakes it by the period, which the session daemon judges alone, on any connection. |
-| The session's command ends while it is yielded. | Its row shows the outcome. The monitor received none of its output since the yield, so it has no terminal content to show. |
+| The session's command ends while it is yielded. | Its row shows the outcome, and the session shows its last screen (below). |
 | The Yield finds no room among the requests awaiting answers. | It goes once an answer frees room. Until it is answered the monitor holds no grant for the session. |
 | The Yield is refused for another reason. | The monitor logs it, holds nothing and retakes nothing. The session daemon may still count the monitor as the controller until another client takes control. |
 
 **Consequences.** A yielded session runs on with no controller. An
 [ordinary session](../../../../GLOSSARY.md#sessions) whose only monitor
-yielded it keeps running when that monitor exits or is killed. A session
-that ends while yielded shows no terminal content in this monitor.
+yielded it keeps running when that monitor exits or is killed.
+
+**The last screen**
+([#1913](https://github.com/jackgeek/climon2/issues/1913)). While a yielded
+session runs, the monitor receives none of its output. When its command
+ends, its session daemon sends the monitor the session's final screen and
+history once, before the outcome, and the monitor shows it read-only, as it
+shows any session that ended.
+
+| Question | Answer |
+|---|---|
+| Who receives it? | Only the connection that yielded control of the session last, while nobody has controlled the session since, and while that connection is still open. |
+| Who does not? | A monitor that never controlled the session. A monitor whose yielded session another client controlled afterwards, even if that client has gone too. A monitor that connected again after yielding: its new connection yielded nothing. |
+| What does it grant? | Nothing: no control, no attachment and no input. The monitor answers it with no Ready and never shows the session as controlled. |
+| When is it shown? | Once the outcome is known. A last screen cut short by the end of the connection is dropped. |
+| What if it is too large? | A last screen over the session daemon's bound of 8 MiB for that connection, or over the monitor's memory limits, is not shown. The session then shows its outcome and no terminal content. |
+| Can a monitor that reads slowly, or not at all, hold the session up? | No. The session daemon queues it in one step and waits for no reader, as for the outcome itself. |
+
+A session whose monitor is owed no last screen shows its outcome and no
+terminal content, as does a session that ends without a confirmed result.
 
 **A session daemon without `yield-v1`.** The monitor sends neither request.
 It keeps its control in the background until another client takes it, and

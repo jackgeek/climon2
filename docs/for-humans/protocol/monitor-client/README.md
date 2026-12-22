@@ -139,6 +139,7 @@ shutdown/handle release, notification and measurements are indexed in
 | [Restoration start](event-restoration-start.md) | Client -> monitor | Begin a distinct restoration. |
 | [Display](event-display.md) | Client -> monitor | Deliver ordered presentation updates. |
 | [Restoration completion](event-restoration-complete.md) | Client -> monitor | End the identified restoration. |
+| [Last screen](event-last-screen.md) | Client -> monitor | Begin the last screen of a session that ends while the monitor has yielded it; it comes with no control. |
 | [Geometry](event-geometry.md) | Client -> monitor | Report actual geometry. |
 | [Title state/change](event-title.md) | Daemon core -> client -> monitor | Supply current daemon title and ongoing changes regardless of control. |
 | [Session status](event-session-status.md) | Daemon core -> client -> monitor | Supply effective activity/attention status and its change timestamp. |
@@ -532,6 +533,7 @@ public request ID except the correlated Response payload.
 | `CM1_GRANTED` / `granted` | Nonzero period/restoration, effective geometry, reason attach/take-control/hand-back/successor; [wire `0x46`](../daemon-client/event-control-granted.md). |
 | `CM1_REVOKED` / `revoked` | Period/restoration and reason takeover/session-ending; [wire `0x47`](../daemon-client/event-control-revoked.md). Membership persists. |
 | `CM1_RESTORATION_BEGIN` / `restoration` | Period/restoration plus effective geometry; [wire `0x48`](../daemon-client/event-restoration-begin.md). |
+| `CM1_LAST_SCREEN_BEGIN` / `restoration` | Period/restoration plus session geometry of a [last screen](event-last-screen.md), with no grant and no authority; [wire `0x48`](../daemon-client/event-restoration-begin.md#last-screen) with `last_screen` true; `yield-v1`. |
 | `CM1_DISPLAY` / `display` | Period/restoration and nonempty exact binary bytes; [wire `0x49`](../daemon-client/event-display.md). |
 | `CM1_RESTORATION_COMPLETE` / `barrier` | Matching period/restoration; [wire `0x4a`](../daemon-client/event-restoration-complete.md). Sent, not applied/painted. |
 | `CM1_GEOMETRY` / `geometry` | Period and effective geometry, no restoration field; [wire `0x4b`](../daemon-client/event-geometry.md). |

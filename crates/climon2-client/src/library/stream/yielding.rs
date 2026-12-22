@@ -57,10 +57,18 @@ pub(super) enum LastScreen {
 }
 
 impl Stream {
+    /// A beginning: the last screen's, which says so, or a restoration's.
+    pub(super) fn begins(&mut self, begin: wire::RestorationBegin) -> Result<Screen, Fault> {
+        if begin.last_screen {
+            return self.begin_last(begin);
+        }
+        self.begin(begin)
+    }
+
     /// The last screen's beginning (#1913): once, with `yield-v1`
     /// selected, while no control is held. It starts no period: the role
     /// holds nothing after it.
-    pub(super) fn begin_last(&mut self, begin: wire::RestorationBegin) -> Result<Screen, Fault> {
+    fn begin_last(&mut self, begin: wire::RestorationBegin) -> Result<Screen, Fault> {
         let owed = self.held.is_none()
             && self.last_screen == LastScreen::None
             && self.selects(Family::YieldV1);
@@ -78,6 +86,14 @@ impl Stream {
             self.holds(authority)?;
         }
         Ok(Screen::Complete(authority))
+    }
+
+    /// Whether a Display or a complete under `authority` is in place: it
+    /// names the restoration held, or the last screen begun.
+    pub(super) fn holds(&self, authority: AuthorityIds) -> Result<(), Fault> {
+        let shown =
+            self.authority() == Some(authority) || self.last_screen == LastScreen::Begun(authority);
+        require(shown, UNHELD)
     }
 
     pub(super) fn last_begun(&self) -> bool {

@@ -206,12 +206,21 @@ impl Terminal {
         None
     }
 
-    /// `focus-v1` or `status-v1` support, or a change of control.
+    /// `focus-v1` or `status-v1` support, the last screen's beginning, or
+    /// a change of control.
     fn reported(&mut self, presentation: Presentation) {
         match presentation {
             Presentation::Focusable => self.focusable = true,
             Presentation::Viewable => self.viewable = true,
             Presentation::Yielding => self.yielding.offered(),
+            other => self.shown(other),
+        }
+    }
+
+    /// The last screen's beginning, or a change of control.
+    fn shown(&mut self, presentation: Presentation) {
+        match presentation {
+            Presentation::Last(geometry) => self.last_begins(geometry),
             other => self.control_changed(other),
         }
     }
@@ -221,7 +230,6 @@ impl Terminal {
         match presentation {
             Presentation::Granted(authority, geometry) => self.granted(authority, geometry),
             Presentation::Begin(authority, geometry) => self.begin(authority, geometry),
-            Presentation::Last(geometry) => self.last_begins(geometry),
             Presentation::Geometry(geometry) => self.reshaped(geometry),
             other => self.ended(&other),
         }

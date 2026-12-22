@@ -60,14 +60,10 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
     /// is not sent at all, nor is any while a synchronized update is
     /// pending. It grants nothing: the connection stays passive.
     pub(super) fn send_last_screen(&mut self) {
-        let Some((ConnectionId(id), authority)) = self.control.last_screen() else {
+        let settled = !self.vt.sync_pending(crate::timers::now());
+        let Some((ConnectionId(id), authority)) = self.control.last_screen(settled) else {
             return;
         };
-        let passive =
-            (self.opened.get(&id)).is_some_and(|opened| opened.role.attachment().is_none());
-        if !passive || self.vt.sync_pending(crate::timers::now()) {
-            return;
-        }
         if let Some(chunks) = self.last_screen(self.queued(id)) {
             self.queue_last_screen(id, authority, chunks);
         }

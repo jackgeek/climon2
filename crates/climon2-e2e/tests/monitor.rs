@@ -7032,7 +7032,7 @@ fn restored_by_succession(title: &str, text: &[u8]) -> Vec<Act> {
         ),
         Act::Send(
             0x48,
-            json!({"period": "1", "restoration_id": "1", "geometry": geometry}),
+            json!({"period": "1", "restoration_id": "1", "geometry": geometry, "last_screen": false}),
         ),
         display(text),
         Act::Send(0x4a, authority),
@@ -7070,7 +7070,7 @@ fn a_session_over_its_memory_limit_becomes_unavailable_read_only_and_is_retried(
     first.push(display(b"\r\nLIVE-LINE"));
     first.push(Act::Send(
         0x48,
-        json!({"period": "1", "restoration_id": "2", "geometry": {"cols": 120, "rows": 29}}),
+        json!({"period": "1", "restoration_id": "2", "geometry": {"cols": 120, "rows": 29}, "last_screen": false}),
     ));
     let marks = "\u{301}".repeat(32_000);
     first.push(display_of(2, format!("e{marks}").as_bytes()));

@@ -78,3 +78,7 @@ session. Local acceptance only queues the request; a lost Response is
 See [wire Yield](../daemon-client/request-yield.md),
 [Retake](request-retake.md) and
 [ownership/errors](README.md#function-calls-and-ownership).
+
+If the session ends while nobody has controlled it since this Yield, the
+monitor receives its [last screen](event-last-screen.md) once, before
+`CM1_FINAL`.

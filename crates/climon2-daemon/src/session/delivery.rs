@@ -328,6 +328,17 @@ mod tests {
         delivery
     }
 
+    /// #1913: a last screen is sent only while it brings its connection's
+    /// queue to at most 8 MiB, half the live queue limit.
+    #[test]
+    fn a_last_screen_fits_up_to_half_the_live_queue_limit() {
+        const EIGHT_MIB: usize = 8 * 1024 * 1024;
+        assert!(last_screen_fits(0));
+        assert!(last_screen_fits(EIGHT_MIB));
+        assert!(!last_screen_fits(EIGHT_MIB + 1));
+        assert!(within_limit(2 * EIGHT_MIB).is_ok());
+    }
+
     #[test]
     fn live_output_waits_in_the_backlog_until_restore_end() {
         let mut vt = vt(20, 4);

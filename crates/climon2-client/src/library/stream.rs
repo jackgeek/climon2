@@ -824,8 +824,7 @@ impl Stream {
     /// Display or a complete names the current restoration.
     fn screen(&mut self, message: ServerMessage) -> Result<Screen, Fault> {
         match message {
-            ServerMessage::RestorationBegin(begin) if begin.last_screen => self.begin_last(begin),
-            ServerMessage::RestorationBegin(begin) => self.begin(begin),
+            ServerMessage::RestorationBegin(begin) => self.begins(begin),
             ServerMessage::Display(display) => self.display(display),
             ServerMessage::RestorationComplete(complete) => self.complete(complete.authority),
             _ => Err(UNEXPECTED),
@@ -849,14 +848,6 @@ impl Stream {
             display.authority,
             display.payload.into_boxed_slice(),
         ))
-    }
-
-    /// Whether a Display or a complete under `authority` is in place: it
-    /// names the restoration held, or the last screen begun.
-    fn holds(&self, authority: AuthorityIds) -> Result<(), Fault> {
-        let shown =
-            self.authority() == Some(authority) || self.last_screen == LastScreen::Begun(authority);
-        require(shown, UNHELD)
     }
 
     /// The period and restoration held, if any.

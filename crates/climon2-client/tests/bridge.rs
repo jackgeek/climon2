@@ -864,6 +864,7 @@ impl Peer {
         self.send(0x46, &granted);
         let mut begin = ids(authority);
         begin["geometry"] = geometry;
+        begin["last_screen"] = false.into();
         self.send(0x48, &begin);
     }
 
@@ -2531,6 +2532,7 @@ fn a_replacement_restoration_drops_typed_keys_until_ready() {
     let replacement = (1, 2);
     let mut begin = ids(replacement);
     begin["geometry"] = json!({ "cols": 97, "rows": 31 });
+    begin["last_screen"] = false.into();
     peer.send(0x48, &begin);
     peer.display(replacement, b"redrawn");
     pty.read_until(b"redrawn");
@@ -2742,6 +2744,7 @@ fn ordinary_attach_reports_viewing_and_acknowledges_once_ready_after_attach_and_
     let replaced = (1, 2);
     let mut begin = ids(replaced);
     begin["geometry"] = json!({ "cols": 97, "rows": 31 });
+    begin["last_screen"] = false.into();
     peer.send(0x48, &begin);
     peer.complete(replaced);
     peer.ready(replaced);

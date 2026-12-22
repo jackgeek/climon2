@@ -481,7 +481,7 @@ control was given up or kept.
 | CTL-08 Monitor: an ordinary and a kept session, each left by the monitor that was its only attachment, run on with no controller; the row of the one left still follows its status; both outlive the monitor's exit and can be attached again | `ctl_08_a_session_left_with_no_attachment_runs_on_and_outlives_the_monitor` |
 | CTL-09 Monitor: while another client controls a yielded session, choosing it takes nothing from that client, which keeps its control and its keys | `ctl_09_a_declined_retake_takes_nothing_from_the_client_in_control` |
 | CTL-09 Monitor and Fault, a switch away and back before the Yield is answered (the session daemon stopped meanwhile): the monitor shows none of the session's content and delivers no key until the daemon serves the Yield and then the Retake | `ctl_09_a_switch_away_and_back_before_the_yield_is_answered_retakes` |
-| CTL-09 Monitor: a session that ends while yielded shows its outcome and no terminal content | `ctl_09_a_session_that_ends_while_yielded_shows_its_outcome_and_no_content` |
+| CTL-09 Monitor (#1913): a session that ends while yielded shows its outcome and its last screen, with what it printed after the yield; one the monitor never controlled shows its outcome and no terminal content | `ctl_09_a_session_that_ends_while_yielded_shows_its_outcome_and_last_screen` |
 | CTL-10 Monitor and Fault, session daemons that withhold `yield-v1` by their test hook (test build only): switching keeps control in the background, a promotion stays controlled in the background, and choosing either again shows it | `ctl_10_a_daemon_without_the_family_keeps_control_in_the_background` |
 
 ### Clipboard copies (`tests/clipboard.rs`, #476, #1273)

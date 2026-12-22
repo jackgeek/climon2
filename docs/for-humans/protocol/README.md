@@ -454,6 +454,12 @@ daemon that offers `yield-v1`:
 - A monitor granted control of a session it is not showing, as a
   [promotion](../../../GLOSSARY.md#attachment-and-control) does, yields at
   once, and that yield gives it nothing to retake.
+- A yielded session sends the monitor none of its output while it runs. If
+  it ends while nobody has controlled it since the yield, its session
+  daemon sends that monitor its
+  [last screen](monitor-client/event-last-screen.md) once, with no control
+  ([#1913](https://github.com/jackgeek/climon2/issues/1913)). The monitor
+  shows it read-only, as it shows any session that ended.
 
 Switching away retains a client and its existing control until
 [revocation](../../../GLOSSARY.md#attachment-and-control) in two cases: with

@@ -88,6 +88,7 @@ fn attach_records(selected: &[&str], status: Value) -> Vec<Value> {
     begun["geometry"] = json!({ "cols": 80, "rows": 24 });
     let mut granted = begun.clone();
     granted["reason"] = json!("attach");
+    begun["last_screen"] = json!(false);
     vec![
         opened(selected),
         metadata(status, Value::Null),

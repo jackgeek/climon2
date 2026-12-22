@@ -358,10 +358,12 @@ impl Control {
     /// nobody has controlled the session since and it is still connected
     /// as a passive monitor connection. The authority is a new restoration
     /// of the period it yielded. It admits nothing: the connection stays
-    /// passive, with no control, no attachment and no input.
-    pub fn last_screen(&mut self) -> Option<(ConnectionId, Authority)> {
-        self.yielder
-            .last_screen(&mut self.grants.issued, &self.registrations)
+    /// passive, with no control, no attachment and no input. `settled`
+    /// says that no synchronized update is pending: a screen in the
+    /// middle of one is never sent.
+    pub fn last_screen(&mut self, settled: bool) -> Option<(ConnectionId, Authority)> {
+        let (issued, registrations) = (&mut self.grants.issued, &self.registrations);
+        self.yielder.last_screen(issued, registrations, settled)
     }
 
     /// Retake: the passive monitor connection `conn` takes back the control

@@ -138,6 +138,25 @@ mod tests {
         assert_eq!(terminal.input(), None);
     }
 
+    /// A last screen is the session's retained content from then on, also
+    /// where the monitor never applied a restoration of the session, as
+    /// after a promotion it yielded at once.
+    #[test]
+    fn a_last_screen_is_retained_where_no_restoration_was_applied() {
+        let mut terminal = Terminal::new(LIMITS);
+        says(&mut terminal, Presentation::Yielding);
+        let granted = Presentation::Granted(authority(2, 3), geometry(10, 3));
+        says(&mut terminal, granted);
+        assert_eq!(terminal.leave(true), Some(Request::Yield));
+        says(
+            &mut terminal,
+            Presentation::Answered(Request::Yield, Ok(())),
+        );
+        assert!(terminal.retained().is_none());
+        last(&mut terminal, b"final");
+        assert!(terminal.retained().is_some());
+    }
+
     /// CTL-09 (pure supplement): with no last screen, or one that is not
     /// complete when the end is known, the session shows no content.
     /// Display that no last screen began is not content either.

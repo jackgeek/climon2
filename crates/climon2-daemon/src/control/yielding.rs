@@ -51,16 +51,17 @@ impl Yielder {
     /// the one that yielded control last, while no control period has
     /// started since and it is still a passive monitor connection. It is
     /// a new restoration of the period that connection yielded, and
-    /// brings no control. `None` when nobody is owed it, or no new
-    /// restoration can be issued.
+    /// brings no control. `None` when nobody is owed it, when the screen
+    /// is not `settled`, or when no new restoration can be issued.
     pub(super) fn last_screen(
         &mut self,
         issued: &mut Issued,
         registrations: &Registrations,
+        settled: bool,
     ) -> Option<(ConnectionId, Authority)> {
         let (conn, period) = self.0.take()?;
-        let owed = period == issued.period && registrations.holds(conn) && issued.can_restore();
-        owed.then(|| (conn, issued.restore(period)))
+        let owed = period == issued.period && registrations.holds(conn);
+        (owed && settled && issued.can_restore()).then(|| (conn, issued.restore(period)))
     }
 }
 
@@ -251,11 +252,11 @@ mod tests {
     fn the_last_screen_goes_once_to_who_yielded_control_last_and_grants_nothing() {
         let mut control = ordinary(host());
         control.register(N);
-        assert_eq!(control.last_screen(), None, "nobody yielded");
+        assert_eq!(control.last_screen(true), None, "nobody yielded");
         acquiring(&mut control, M);
         control.yield_control(M).0.unwrap();
-        assert_eq!(control.last_screen(), Some((M, authority(1, 2))));
-        assert_eq!(control.last_screen(), None, "it goes once");
+        assert_eq!(control.last_screen(true), Some((M, authority(1, 2))));
+        assert_eq!(control.last_screen(true), None, "it goes once");
         assert_eq!(control.snapshot(), state(Detached, 0, false));
         assert_eq!(control.controlling(M), Err(OperationalCode::NotAttached));
         assert!(!control.admits_input(M));
@@ -275,34 +276,34 @@ mod tests {
         taken.yield_control(M).0.unwrap();
         taken.register(N);
         taken.acquire(N).0.unwrap();
-        assert_eq!(taken.last_screen(), None, "another client controls");
+        assert_eq!(taken.last_screen(true), None, "another client controls");
 
         let mut retaken = ordinary(host());
         acquiring(&mut retaken, M);
         retaken.yield_control(M).0.unwrap();
         retaken.retake(M, Period(1)).0.unwrap();
-        assert_eq!(retaken.last_screen(), None, "it controls again");
+        assert_eq!(retaken.last_screen(true), None, "it controls again");
 
         let mut later = ordinary(host());
         acquiring(&mut later, M);
         later.yield_control(M).0.unwrap();
         acquiring(&mut later, N);
         later.yield_control(N).0.unwrap();
-        assert_eq!(later.last_screen(), Some((N, authority(2, 3))));
+        assert_eq!(later.last_screen(true), Some((N, authority(2, 3))));
 
         for gone in [Control::lost, Control::leave] {
             let mut control = ordinary(host());
             acquiring(&mut control, M);
             control.yield_control(M).0.unwrap();
             gone(&mut control, M);
-            assert_eq!(control.last_screen(), None, "it is gone");
+            assert_eq!(control.last_screen(true), None, "it is gone");
         }
 
         let mut revoked = session(&[A, B]);
         acquiring(&mut revoked, M);
         acquiring(&mut revoked, N);
         revoked.yield_control(M).0.unwrap();
-        assert_eq!(revoked.last_screen(), None, "it yielded no control");
+        assert_eq!(revoked.last_screen(true), None, "it yielded no control");
     }
 
     /// #1913 and LIM-05 (pure decision): with no restoration left to
@@ -314,8 +315,19 @@ mod tests {
             assert_eq!(acquiring(&mut control, M), authority(start + 1, start + 1));
             control.yield_control(M).0.unwrap();
             let owed = owed.map(|restoration| (M, authority(start + 1, restoration)));
-            assert_eq!(control.last_screen(), owed);
+            assert_eq!(control.last_screen(true), owed);
         }
+    }
+
+    /// #1913 and COM-05 (pure decision): a screen in the middle of a
+    /// synchronized update is not sent, and none is owed afterwards.
+    #[test]
+    fn the_last_screen_is_not_sent_while_the_screen_is_not_settled() {
+        let mut control = with_attachments(issued(0, 0), &[]);
+        assert_eq!(acquiring(&mut control, M), authority(1, 1));
+        control.yield_control(M).0.unwrap();
+        assert_eq!(control.last_screen(false), None);
+        assert_eq!(control.last_screen(true), None, "it was owed once");
     }
 
     /// CTL-07 (pure decision): a Retake naming the period that was yielded

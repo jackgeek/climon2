@@ -135,3 +135,12 @@ time, before or after a yield. Who may connect is unchanged: the
 Related: [Retake](request-retake.md), [Acquire](request-acquire.md),
 [Leave](request-leave.md) and
 [membership and succession](README.md#membership-and-succession).
+
+## The last screen
+
+If the session ends while nobody has controlled it since this connection
+yielded its control, and the connection is still open, the session daemon
+sends it the session's
+[last screen](event-restoration-begin.md#last-screen) once, before its
+Command final. While the session runs, the yielded connection receives none
+of its output.

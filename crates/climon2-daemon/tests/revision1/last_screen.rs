@@ -144,3 +144,22 @@ fn a_monitor_that_reads_nothing_delays_neither_the_end_nor_another_connection() 
     session.finish();
     drop(stopped);
 }
+
+/// #1913 (Contract, the size bound): a session that keeps 40,000 rows of
+/// history holds more than the last screen's bound of 8 MiB. It sends
+/// none of it: the monitor that yielded it receives the Command final
+/// alone.
+#[test]
+fn a_last_screen_over_its_bound_is_not_sent() {
+    let mut session = Session::start("retain-40000");
+    let mut shown = yielding(&session);
+    shown.acquire(geometry(91, 37));
+    shown.confirm_ready();
+    yielded(&mut shown);
+    crate::script(&session, "colors 30000");
+
+    crate::issue(&session, "exit");
+    assert_eq!(message(&mut shown.stream), command_final(&exited(0)));
+    assert_closed(&mut shown.stream);
+    session.finish();
+}
