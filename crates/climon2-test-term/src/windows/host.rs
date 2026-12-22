@@ -234,7 +234,10 @@ impl Terminal {
     /// sequence, `CSI 27 u`.
     pub fn disambiguates_escape(&self) -> bool {
         let screen = self.screen.0.lock().expect("screen lock");
-        screen.term.mode().contains(TermMode::DISAMBIGUATE_ESC_CODES)
+        screen
+            .term
+            .mode()
+            .contains(TermMode::DISAMBIGUATE_ESC_CODES)
     }
 
     /// Presses and releases `key` with `modifiers` held, sent in the host
@@ -247,9 +250,9 @@ impl Terminal {
 
     /// Presses and releases `key` with `modifiers` held as win32-input-mode
     /// key records, whatever the host model: ConPTY reads a record as the
-    /// one key it is whatever follows it in the same read, which a raw
-    /// Escape byte is not. For a key whose host encoding is not what a
-    /// scenario tests, such as the Escape that closes a modal. Fails unless
+    /// one key it is whatever follows it in the same read, but drops a raw
+    /// Escape byte with a focus report right behind it (#1853). For a key
+    /// whose host encoding is not what a scenario tests. Fails unless
     /// ConPTY has asked for win32-input-mode.
     pub fn press_as_record(&mut self, key: Key, modifiers: Modifiers) -> io::Result<()> {
         if !self.win32_input_mode() {

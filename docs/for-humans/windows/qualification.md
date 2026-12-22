@@ -70,9 +70,17 @@ process abruptly.
 | | Windows Terminal model | VS Code model |
 | --- | --- | --- |
 | Creation flags | `0x08` | `0` |
-| Key input | win32-input-mode: the model honours ConPTY's `CSI ? 9001 h` and sends keys in that encoding | plain VT sequences |
+| Key input | win32-input-mode: the model honours ConPTY's `CSI ? 9001 h` and sends keys in that encoding | plain VT sequences, or the [kitty keyboard protocol](../protocol/TERMS.md#kitty-keyboard-protocol)'s once a program turns that on |
 | Close | closes the pseudoconsole | waits 250 ms, closes the pseudoconsole, then ends the shell with `TerminateProcess(shell, 1)` |
 | Job around the shell | none | none |
+
+The VS Code model follows VS Code's default settings, which answer the kitty
+keyboard protocol and leave win32-input-mode off
+(`terminal.integrated.enableKittyKeyboardProtocol` and
+`terminal.integrated.enableWin32InputMode`). The monitor turns the protocol on,
+so VS Code sends it Escape as `CSI 27 u`. That matters because ConPTY drops a
+plain Escape byte when a focus report is right behind it in one read
+([#1853](https://github.com/jackgeek/climon2/issues/1853)).
 
 Both models load the same pinned ConPTY package that climon2 ships: one
 version and one hash for the product and the harness. The real hosts ship
