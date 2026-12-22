@@ -260,14 +260,16 @@ fn a_wait_ends_on_output_or_on_another_handle() {
 /// A command that closed its terminal and goes on: nothing waits to be read,
 /// so a wait is not ended by it, only by what a process prints there again,
 /// be it a job that kept the terminal open or the command once it opened it
-/// anew. The output ends with the command (#1909).
+/// anew. The output ends with the command (#1909). The command holds `go`
+/// open for writing too, so its second read never ends at the first line's
+/// writer closing late.
 #[test]
 fn a_command_that_closed_its_terminal_has_output_again_until_it_ends() {
     let script = "mkfifo job go
         (read line < job; echo job; exec <&- >&- 2>&-; : > closed) &
-        exec <&- >&- 2>&-
-        read line < go; echo again > /dev/tty
-        read line < go; exit 7";
+        exec 3<>go <&- >&- 2>&-
+        read line <&3; echo again > /dev/tty
+        read line <&3; exit 7";
     let folder = tempfile::tempdir().unwrap();
     let mut hosted = started(&["sh", "-c", script], folder.path()).unwrap();
     let tell = |pipe: &str| {

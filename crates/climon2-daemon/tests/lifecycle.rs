@@ -549,10 +549,12 @@ const CLIPBOARD: [&str; 2] = ["--clipboard-kib", "1024"];
 /// Closes its terminal, then does as the test asks through the pipe `go`:
 /// prints a line on the terminal, which it opens again for that alone, or
 /// exits 7. It records its process ID, as [`fixture_child`] does, once the
-/// terminal is closed.
-const CLOSES_TERMINAL: &str = "mkfifo go; exec <&- >&- 2>&-; \
+/// terminal is closed. It holds `go` open for writing too: opened anew for
+/// each word, `go` could still have the last word's writer, whose close then
+/// read as the end of the words, and the command ended.
+const CLOSES_TERMINAL: &str = "mkfifo go; exec 3<>go <&- >&- 2>&-; \
      printf %s $$ > pid.new; mv pid.new fixture-pid; \
-     while read -r word < go; do \
+     while read -r word <&3; do \
          [ \"$word\" = exit ] && exit 7; \
          echo \"$word\" > /dev/tty; \
      done";
