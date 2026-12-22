@@ -92,10 +92,13 @@ mod tests {
         );
     }
 
-    /// A reader thread that panicked says so.
+    /// A reader thread that panicked says so. Its join's error is built,
+    /// not caused: a real panic on any thread hands back the raw terminal
+    /// of a prompt test running beside this one, which then waits forever
+    /// for bytes a cooked terminal never gives (#1818).
     #[test]
     fn a_reader_that_panicked_reports_it() {
-        let joined = std::thread::spawn(|| -> io::Result<()> { panic!("reader") }).join();
+        let joined: std::thread::Result<io::Result<()>> = Err(Box::new("reader"));
         assert_eq!(
             reader_failure(joined).as_deref(),
             Some("daemon log reader panicked")

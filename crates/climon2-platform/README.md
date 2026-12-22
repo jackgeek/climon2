@@ -1205,7 +1205,11 @@ and an interrupt, and a screen output writes all it is given.
 `a_prompt_reads_a_lost_terminal_as_gone`,
 `a_prompt_keeps_ignored_signals_and_puts_back_each_disposition`,
 `a_prompt_answers_with_a_recorded_signal_over_enter`,
-`a_hang_up_anywhere_in_a_prompt_answers_gone` (#139). `tests/terminal_windows.rs`
+`a_hang_up_anywhere_in_a_prompt_answers_gone` (#139). A panic on any thread
+hands a raw terminal back, so a test that panics on purpose holds the raw
+tests' lock, and the program runs no tests but its own
+(`a_panic_on_another_thread_hands_back_the_prompts_terminal`,
+`this_program_runs_only_this_files_tests`, #1818). `tests/terminal_windows.rs`
 adds `a_prompt_discards_type_ahead_takes_keys_singly_and_ends_restored_on_ctrl_break`,
 `a_hang_up_opening_a_prompt_answers_gone`
 (#139).
