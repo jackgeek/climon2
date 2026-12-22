@@ -216,6 +216,8 @@ mod tests {
         assert!(beside(13).starts_with("  Annotations  Paint  "));
         assert!(beside(19).starts_with("  Why  "));
         assert_eq!(host.0.session_area(), Rect::new(14, 3, 84, 8));
+        let toasts = Rect::new(0, 3, 100, 17);
+        assert_eq!(host.0.overlay(), toasts, "a toast may cover the editor");
         assert_eq!(open.cursor.map(|at| (at.column, at.row)), Some((16, 15)));
         assert_eq!(host.0.on_status((12, 12)), Some(None), "the frame");
         assert_eq!(host.0.on_status((12, 13)), None, "the editor");

@@ -526,6 +526,32 @@ mod tests {
         assert_eq!(bar(&status(&without), 40).trim_end(), "vim");
     }
 
+    /// CHR-02 and KEY-15 (pure supplement; chrome.md, "Too narrow"): one
+    /// cell counts as any other: the hint goes for an error of one cell
+    /// that has no room beside it, and a cue set to one cell stays, the
+    /// label cut beside it.
+    #[test]
+    fn chr_02_an_item_of_one_cell_keeps_its_place() {
+        let status = Status {
+            label: "v".to_owned(),
+            error: Some("!"),
+            ..running()
+        };
+        assert!(bar(&status, 74).ends_with("Direct     !   Ctrl+P: Commands"));
+        assert!(bar(&status, 73).trim_end().ends_with("Direct     !"));
+        let items = [
+            entry(StatusItemKind::Label, None),
+            entry(StatusItemKind::KeyMode, Some(SetWidth::Cells(1))),
+        ];
+        let waiting = Status {
+            label: "notes".to_owned(),
+            waiting: true,
+            items: Some(&items),
+            ..running()
+        };
+        assert_eq!(bar(&waiting, 7), "no…   …");
+    }
+
     /// KEY-15 (pure supplement): the cue is bold, over the status bar's
     /// tint or reversed with the bar, and nothing else is.
     #[test]
