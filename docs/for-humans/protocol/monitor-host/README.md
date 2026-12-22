@@ -27,4 +27,4 @@ appears.
 | [report-monitoring.md](report-monitoring.md) | Report continued monitoring with no session needing attention. |
 | [report-clear.md](report-clear.md) | Clear the monitor's status advertising when it exits. |
 | [bell.md](bell.md) | Ring one host bell per toast the monitor presents. |
-| [clipboard-write.md](clipboard-write.md) | Write a session's copy to the host's clipboard on the consent key. |
+| [clipboard-write.md](clipboard-write.md) | Write a session's copy to the host's clipboard when the copy command has pulled it. |

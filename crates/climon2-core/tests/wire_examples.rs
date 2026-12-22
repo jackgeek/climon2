@@ -5,12 +5,12 @@
 //! strictness sweeps (COM-02).
 use climon2_core::wire::{
     Acknowledge, Acquire, ActualGeometry, Available, Break, Clipboard, CommandFinal, CommandResult,
-    ControlGranted, ControlRecord, ControlRevoked, Copied, Display, Error, FatalCode, FatalError,
-    Focus, FocusBytes, Frame, GrantReason, InitialMetadata, Input, Kill, Leave, Mode, Notification,
-    NotificationSource, Open, OperationalCode, Outcome, Progress, ProgressChanged, ProgressState,
-    Ready, Rejection, Request, Requested, Resize, Response, RestorationBegin, RestorationComplete,
-    RevocationReason, ServerMessage, SetViewing, Status, StatusChanged, StatusState, Success,
-    TitleChanged, read_frame, write_frame,
+    ControlGranted, ControlRecord, ControlRevoked, CopyChunk, CopyNotice, Display, Error,
+    FatalCode, FatalError, Focus, FocusBytes, Frame, GrantReason, HeldCopy, InitialMetadata, Input,
+    Kill, Leave, Mode, Notification, NotificationSource, Open, OperationalCode, Outcome, Progress,
+    ProgressChanged, ProgressState, Ready, Rejection, Request, Requested, Resize, Response,
+    RestorationBegin, RestorationComplete, Retake, RevocationReason, ServerMessage, SetViewing,
+    Status, StatusChanged, StatusState, Success, TitleChanged, Yield, read_frame, write_frame,
 };
 use climon2_core::{
     hello::{
@@ -208,6 +208,61 @@ fn published_break_examples_round_trip_byte_identically() {
     assert_eq!(expected.to_frame(), frame);
 }
 
+/// The Response of request `request_id` that `body` holds, which must
+/// re-encode to the same bytes.
+fn response(body: String, request_id: u64, outcome: Outcome) {
+    let frame = Frame::new(0x40, body.into_bytes());
+    let expected = Response {
+        request_id: counter(request_id),
+        outcome,
+    };
+    assert_eq!(
+        ServerMessage::from_frame(&frame),
+        Ok(ServerMessage::Response(expected.clone()))
+    );
+    assert_eq!(expected.to_frame(), frame);
+}
+
+/// DOC-01: Yield `0x3c` and Retake `0x3d` (`yield-v1`, ADR 0019), with
+/// Yield's accepted and rejected Responses and Retake's granted and
+/// declined ones.
+#[test]
+fn published_yield_and_retake_examples_round_trip_byte_identically() {
+    let [request, yielded, rejected]: [String; 3] =
+        page_examples("request-yield.md").try_into().unwrap();
+    let frame = Frame::new(0x3c, request.into_bytes());
+    let expected = Yield {
+        request_id: counter(12),
+    };
+    assert_eq!(Request::from_frame(&frame), Ok(Request::Yield(expected)));
+    assert_eq!(expected.to_frame(), frame);
+    response(yielded, 12, Outcome::Ok(Success::Yielded { changed: true }));
+    let unselected = Rejection {
+        error: Error {
+            code: OperationalCode::UnsupportedCapability.into(),
+            message: "yield-v1 was not selected".into(),
+        },
+        known_final: None,
+    };
+    response(rejected, 12, Outcome::Rejected(unselected));
+
+    let [request, granted, declined]: [String; 3] =
+        page_examples("request-retake.md").try_into().unwrap();
+    let frame = Frame::new(0x3d, request.into_bytes());
+    let expected = Retake {
+        request_id: counter(13),
+        period: counter(4),
+    };
+    assert_eq!(Request::from_frame(&frame), Ok(Request::Retake(expected)));
+    assert_eq!(expected.to_frame(), frame);
+    let retaken = Success::Retaken {
+        period: counter(5),
+        restoration_id: counter(9),
+    };
+    response(granted, 13, Outcome::Ok(retaken));
+    response(declined, 13, Outcome::Ok(Success::RetakeDeclined {}));
+}
+
 fn server(code: u8, page: &str) -> (ServerMessage, Frame) {
     let frame = Frame::new(code, example(page).into_bytes());
     (ServerMessage::from_frame(&frame).unwrap(), frame)
@@ -397,14 +452,24 @@ fn published_binary_examples_round_trip_byte_identically() {
     assert_eq!(written(&expected.to_frame()), bytes);
 }
 
-/// DOC-01 and #476: Clipboard `0x4e` publishes a copy of `Hello` and a
-/// too-large report as whole frames; each decodes to its documented record
-/// and re-encodes to the same bytes.
+/// DOC-01 and ADR 0023: Clipboard `0x4e` publishes the notice of a new
+/// copy, the notice of one held when a connection opened, a too-large
+/// notice, a chunk of `Hello` and an end as whole frames; each
+/// decodes to its documented record and re-encodes to the same bytes.
 #[test]
 fn published_clipboard_examples_round_trip_byte_identically() {
     let expected = [
-        Clipboard::Copy(Copied::new(b"Hello".to_vec()).unwrap()),
-        Clipboard::TooLarge,
+        Clipboard::Notice(CopyNotice::Copied(HeldCopy {
+            number: counter(3),
+            size: 5.try_into().unwrap(),
+        })),
+        Clipboard::Notice(CopyNotice::Held(HeldCopy {
+            number: counter(3),
+            size: 5.try_into().unwrap(),
+        })),
+        Clipboard::Notice(CopyNotice::TooLarge(1_048_576.try_into().unwrap())),
+        Clipboard::Chunk(CopyChunk::new(b"Hello".to_vec()).unwrap()),
+        Clipboard::End,
     ];
     let dumps = page_dumps("event-clipboard.md");
     assert_eq!(dumps.len(), expected.len());
@@ -507,7 +572,7 @@ fn published_hello_reply_examples_decode_and_the_encoded_ones_round_trip() {
 fn decode(code: u8, body: &str) -> Result<(), FatalCode> {
     let frame = Frame::new(code, body.as_bytes().to_vec());
     match code {
-        0x30..=0x3b => Request::from_frame(&frame).map(drop),
+        0x30..=0x3e => Request::from_frame(&frame).map(drop),
         _ => ServerMessage::from_frame(&frame).map(drop),
     }
 }
@@ -518,7 +583,7 @@ fn ok(result: &str) -> String {
 
 /// Every daemon wire page that publishes JSON examples, with the type of each
 /// example in page order. The frozen hello pages have their own tests.
-const JSON_PAGES: [(&str, &[u8]); 25] = [
+const JSON_PAGES: [(&str, &[u8]); 28] = [
     ("request-open.md", &[0x30]),
     ("request-resize.md", &[0x32]),
     ("request-acquire.md", &[0x33]),
@@ -530,6 +595,9 @@ const JSON_PAGES: [(&str, &[u8]); 25] = [
     ("request-focus.md", &[0x39, 0x40, 0x40]),
     ("request-break.md", &[0x3a, 0x40, 0x40]),
     ("request-set-annotations.md", &[0x3b, 0x3b, 0x40, 0x40]),
+    ("request-yield.md", &[0x3c, 0x40, 0x40]),
+    ("request-retake.md", &[0x3d, 0x40, 0x40]),
+    ("request-pull-clipboard.md", &[0x3e, 0x40, 0x40, 0x40]),
     ("response.md", &[0x40]),
     ("event-initial-metadata.md", &[0x41]),
     ("event-title-changed.md", &[0x42]),
@@ -768,11 +836,12 @@ fn string_members_accept_only_json_strings() {
 
 /// Every documented `kind`: the success results, a rejection's known final
 /// result, a Kill's partial termination and the command results.
-const KINDS: [&str; 15] = [
+const KINDS: [&str; 19] = [
     "acknowledgement",
     "acquired",
     "annotations",
     "break_sent",
+    "clipboard",
     "exit",
     "focus",
     "input_accepted",
@@ -781,9 +850,12 @@ const KINDS: [&str; 15] = [
     "opened",
     "ready",
     "resize_accepted",
+    "retake_declined",
+    "retaken",
     "signal",
     "termination",
     "viewing",
+    "yielded",
 ];
 
 /// COM-02 (codec case): a result's `kind`, and a command result's, is only
@@ -877,7 +949,8 @@ fn only_requests_and_responses_carry_request_ids() {
     assert_eq!(
         correlated,
         BTreeSet::from([
-            0x30, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3a, 0x3b, 0x40
+            0x30, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3a, 0x3b, 0x3c, 0x3d, 0x3e,
+            0x40
         ]),
         "every JSON request and the Response"
     );
@@ -925,10 +998,10 @@ fn every_period_and_restoration_id_is_a_counter_at_both_bounds() {
     assert_eq!(
         carriers,
         BTreeSet::from([
-            0x32, 0x34, 0x35, 0x36, 0x39, 0x3a, 0x40, 0x46, 0x47, 0x48, 0x4a, 0x4b
+            0x32, 0x34, 0x35, 0x36, 0x39, 0x3a, 0x3d, 0x40, 0x46, 0x47, 0x48, 0x4a, 0x4b
         ]),
-        "Resize, Ready, Set viewing, Acknowledge, Focus, Break, the Acquire and Ready results, \
-         Control granted and revoked, Restoration begin and complete, and Geometry"
+        "Resize, Ready, Set viewing, Acknowledge, Focus, Break, Retake, the Acquire, Ready and \
+         Retake results, Control granted and revoked, Restoration begin and complete, and Geometry"
     );
 }
 

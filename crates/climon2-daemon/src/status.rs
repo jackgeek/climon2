@@ -220,7 +220,6 @@ impl Live {
     /// When the next poll has work: the user window's end, or the next
     /// sample while samples are taken. Nothing is due otherwise, as in
     /// explicit detection or during prompt rendering.
-    #[cfg(unix)]
     fn next_due(&self) -> Option<Duration> {
         let window = match self.activity {
             Activity::User { until } => Some(until),
@@ -515,7 +514,6 @@ impl<R: Random> Detector<R> {
     /// When [`Detector::poll`] next has timer or sample work, on the turn
     /// clock; `None` once nothing is due without an event, as after the
     /// command's final result. A poll before then changes nothing.
-    #[cfg(unix)]
     pub fn next_due(&self) -> Option<Duration> {
         match &self.phase {
             Phase::Live(live) => live.next_due(),
@@ -903,7 +901,6 @@ mod tests {
     /// the drawn delay; the user window's end comes first; explicit
     /// detection, prompt rendering and the final result have none.
     #[test]
-    #[cfg(unix)]
     fn the_next_due_work_is_the_next_sample_or_the_user_windows_end() {
         let ms = Duration::from_millis;
         let mut detector = detector_from(&[300, 0], 1);

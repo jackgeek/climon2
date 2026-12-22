@@ -101,6 +101,20 @@ impl Bindings {
         })
     }
 
+    /// [`Bindings::check`] for a key a consumer names in the text
+    /// `keybindings.toml` uses, as a web view names the key it captured:
+    /// text that names no key in the shared vocabulary is outside it, and
+    /// a key the terminal or the shell keeps is refused with the same
+    /// reasons, after the prefix, as a key the host sent.
+    pub fn check_named(
+        &self,
+        command: Command,
+        name: &str,
+        enhanced: bool,
+    ) -> Result<Capture, Refusal> {
+        self.check(command, named(Key::parse(name)), enhanced)
+    }
+
     /// `key`, if `command` may have it.
     fn allowed(&self, command: Command, key: Option<Key>) -> Result<Key, Refusal> {
         if command == TAKE {
@@ -395,6 +409,15 @@ fn saved_key(id: &str, text: &str) -> Result<Key, String> {
         KeyError::Invalid => format!("{id}: invalid key string \"{text}\""),
         KeyError::Unbindable(key, why) => format!("{id}: {key} cannot be bound: {why}"),
     })
+}
+
+/// The key a parsed name is, bindable or not, or none for a name the
+/// vocabulary does not have.
+fn named(parsed: Result<Key, KeyError>) -> Option<Key> {
+    match parsed {
+        Ok(key) | Err(KeyError::Unbindable(key, _)) => Some(key),
+        Err(KeyError::Invalid) => None,
+    }
 }
 
 /// Why a captured key that is not bindable is refused.

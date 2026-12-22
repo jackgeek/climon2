@@ -15,6 +15,7 @@ use crate::rules::{Rules, Verdict};
 use crate::stream::{HubRecord, RelayRecord, Spoken, Voice};
 use crate::unit::{Allowed, CONTROL, Fault, Received, Units};
 use crate::{Input, Output, Randomness, Time};
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 /// How long a relay allows from accepting a connection to receiving the hub
@@ -34,6 +35,9 @@ pub struct Peer {
     pub key: PublicKey,
     /// What it stated in its Hello.
     pub hello: Hello,
+    /// The link capabilities in use: the tokens both Hellos list. Both
+    /// ends of a link hold the same set.
+    pub shared: BTreeSet<String>,
 }
 
 /// How far one end's link has got. `Ours` is the reason this end may close
@@ -414,6 +418,7 @@ impl<Ours: Reason + Voice, Theirs: Reason> Conversation<Ours, Theirs> {
         }
         self.link = Link::Established(Peer {
             key: self.key,
+            shared: self.own.shared(&hello),
             hello,
         });
     }
@@ -1035,6 +1040,7 @@ mod tests {
         conversation.link = Link::Established(Peer {
             key: conversation.key,
             hello: hello(),
+            shared: BTreeSet::new(),
         });
     }
 

@@ -3,8 +3,9 @@
 //! verdict, whatever the machine's load.
 //!
 //! 1. `real-time`: test code neither reads the real clock nor sets a real
-//!    timer, in any position: `Instant::now`, `SystemTime::now`,
-//!    `.elapsed()`, a sleep, a wait with a timeout. A test that needs time
+//!    timer, in any position: `Instant::now`, `SystemTime::now`, the
+//!    clock seam's `clock::monotonic` and `clock::wall`, `.elapsed()`, a
+//!    sleep, a wait with a timeout. A test that needs time
 //!    to pass moves a clock it owns, and one that waits for an effect calls
 //!    give-up code.
 //! 2. Give-up code, a file named `give_up.rs` among test code, is the one
@@ -20,8 +21,9 @@
 //!    body uses real time, itself or through another such call, but
 //!    give-up code. Each call counts where it is made, as a call of
 //!    `wait_contents` does in `crates/climon2-daemon/tests/lifecycle.rs`.
-//!    Calls are matched by name and reach, as `support/timing_helpers.rs`
-//!    says: a method only when called on `self`.
+//!    Calls are resolved by path, `use` and reach, as
+//!    `support/timing_helpers.rs` says: a method when called on `self` or
+//!    on a local or parameter whose type the source names.
 //! 4. `duration-hook`: shipped code reads no environment variable or test
 //!    hook into a period. A function that reads the environment and gives
 //!    a `Duration` is a fault, and so is a string naming a variable
@@ -30,10 +32,43 @@
 //! 5. `shipped-real-clock`: shipped code reads `Instant::now` or
 //!    `SystemTime::now`, or sleeps, only inside its clock wrappers, so that
 //!    a test can move the time it reads. The wrappers ([`timing::CLOCKS`])
-//!    are `climon2_platform::clock::{monotonic, wall}`; the daemon's
+//!    are `climon2_platform::clock::{monotonic, wall, rest}`; the daemon's
 //!    `RealClock`, `daemon_clock` and `HookedClock`
-//!    (`climon2-daemon/src/status/clock.rs`); and the monitor's `System`
-//!    (`monitor.rs`) and `Moved` (`hooks.rs`) clocks.
+//!    (`climon2-daemon/src/status/clock.rs`); the monitor's `System`
+//!    (`monitor.rs`) and `Moved` (`hooks.rs`) clocks; the client library's
+//!    `now` and `Moved` (`climon2-client/src/library/clock.rs`); the
+//!    installer's Windows folder swap's `Real` (`climon2-install/src/swap.rs`);
+//!    the launcher's Windows hand-off's `System` (`handoff/windows.rs`); the
+//!    platform crate's (`handoff.windows.rs`); the Windows pseudoconsole's
+//!    `System` (`climon2-platform/src/pty.windows.rs`); the Windows wait's
+//!    `System` (`climon2-platform/src/waiting.windows.rs`); the relay's
+//!    `LinkClock` (`climon2-relay/src/wire.rs`); and the CLI's `rest`
+//!    (`climon2-cli/src/pace.rs`).
+//!
+//! Two files of test code are exempt from rules 1 and 3, by name
+//! ([`timing::HOST_TIMINGS`]): the timing of a real host or peer the
+//! harness models, VS Code's 250 ms wait as it closes a tab, and the real
+//! time a link peer stand-in keeps against a release archive's monitor
+//! (owner, Q15). Each stands for what the host or peer does, not a timer
+//! of a test.
+//!
+//! The functions of test code whose subject is the operating system's
+//! own clock are exempt from rules 1 and 3 as well, each by name and with
+//! its reason ([`os_clock::OS_CLOCK_SUBJECTS`]): the clock seam's contract
+//! suite, and the tests that hold a process's start time or a retry's
+//! clock against the system's. No clock a test moves can stand in for the
+//! one they check. A call of such a function from any other is still a
+//! fault.
+//!
+//! The release-timing suite is outside the rules, by name
+//! ([`RELEASE_TIMING`]): `cargo xtask release-timing` holds the real-time
+//! bounds that only a release archive can show, for a release archive has
+//! no hooks and no test clock drives it (#1820). It runs each scenario
+//! against an archive on quiet hardware, never among the tests, and stamps
+//! on its own clock the moments the scenario marks with
+//! `climon2_test_term::release_timing::mark`, which reads no clock. The
+//! scenarios and their marks are test code like the rest, and so are the
+//! suite's own unit tests.
 //!
 //! Test code is every file under a crate's `tests` folder, every `mod
 //! tests` and `cfg(test)` module of a crate's `src`, and all of the `src`
@@ -42,15 +77,11 @@
 //! ([`TOOLS`]): `climon2-measure`, whose job is measuring real time, and
 //! `xtask`.
 //!
-//! Code written before the check breaks these rules, so the baseline
-//! beside this file allows each file its count for each rule. A count may
-//! only go down: more faults than the baseline fail, and so do fewer, until
-//! the baseline is lowered. Write it afresh with
-//!
-//! ```sh
-//! CLIMON2_TEST_TIMING_BASELINE=write cargo test -p xtask --test test_timing
-//! ```
+//! Any fault fails the test, and each is named with the rule it breaks
+//! and the sentence of `AGENTS.md` that states it.
 
+#[path = "support/timing_os_clock.rs"]
+mod os_clock;
 #[path = "support/sources.rs"]
 mod sources;
 #[path = "support/timing.rs"]
@@ -58,38 +89,13 @@ mod timing;
 #[path = "support/timing_trees.rs"]
 mod trees;
 
-use sources::repository;
+use sources::{TEST_SUPPORT, repository};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
 };
 use timing::{Kind, Rule, Source, Violation, violations};
-use trees::{CLOCKED, HELPED, HOOKED};
-
-/// Set to write the baseline from the tree as it stands.
-const REGENERATE: &str = "CLIMON2_TEST_TIMING_BASELINE";
-const BASELINE: &str = "xtask/tests/test_timing_baseline.txt";
-const HEADER: &str = "\
-# The timing faults each file may still have, as `<file> <rule> <count>`.
-# `cargo test -p xtask --test test_timing` fails when a file has more than
-# its count, and when it has fewer: then lower the count, or write this file
-# afresh with
-#   CLIMON2_TEST_TIMING_BASELINE=write cargo test -p xtask --test test_timing
-# A count never goes up: mend the test. xtask/tests/test_timing.rs has the rules.
-";
-
-/// The crates that exist only for tests, all of whose `src` is test code:
-/// no shipped crate depends on one outside its own tests. `climon2-measure`
-/// is left out because measuring real time is what it is for, and `xtask`
-/// because it is the build tool; both have their tests checked.
-const TEST_SUPPORT: [&str; 6] = [
-    "climon2-e2e",
-    "climon2-fixtures",
-    "climon2-link-peers",
-    "climon2-second-release",
-    "climon2-test-net",
-    "climon2-test-term",
-];
+use trees::{CLOCKED, HELPED, HOOKED, RESOLVED};
 
 /// The crates that may depend on a test-support crate outside their tests.
 const TOOLS: [&str; 2] = ["climon2-measure", "xtask"];
@@ -117,6 +123,23 @@ fn rust_files(folder: &Path, sources: &mut Vec<PathBuf>) {
         } else if path.extension().is_some_and(|extension| extension == "rs") {
             sources.push(path);
         }
+    }
+}
+
+/// The release-timing suite's files, which read the real clock to check
+/// a release archive's real-time bounds, and are tool code wherever they
+/// are.
+const RELEASE_TIMING: [&str; 2] = [
+    "xtask/src/release_timing.rs",
+    "xtask/src/release_timing/bounds.rs",
+];
+
+/// What the file at `path`, of the crate named `name`, is for.
+fn file_kind(path: &str, name: &str) -> Kind {
+    if RELEASE_TIMING.contains(&path) {
+        Kind::Tool
+    } else {
+        kind(name)
     }
 }
 
@@ -160,10 +183,11 @@ fn crate_files(root: &Path, folder: &Path) -> Vec<Read> {
         .to_string_lossy();
     let read = files.iter().map(|file| {
         let relative = file.strip_prefix(root).expect("a file of the tree");
+        let path = relative.to_string_lossy().replace('\\', "/");
         Read {
-            path: relative.to_string_lossy().replace('\\', "/"),
+            kind: file_kind(&path, &named),
             text: std::fs::read_to_string(file).expect("read source"),
-            kind: kind(&named),
+            path,
         }
     });
     read.collect()
@@ -182,69 +206,25 @@ fn tree_violations(root: &Path) -> Vec<Violation> {
     violations(&tree)
 }
 
-fn counts(found: &[Violation]) -> BTreeMap<(String, Rule), usize> {
-    let mut counts = BTreeMap::new();
+/// Every fault in `found`, grouped by file and rule: each group with its
+/// count and the sentence of `AGENTS.md` it breaks, and each fault named.
+fn problems(found: &[Violation]) -> Vec<String> {
+    let mut counts: BTreeMap<(String, Rule), usize> = BTreeMap::new();
     for violation in found {
         *counts
             .entry((violation.path.clone(), violation.rule))
             .or_default() += 1;
     }
     counts
-}
-
-/// The baseline that allows exactly `found`.
-fn baseline(found: &[Violation]) -> String {
-    let mut text = HEADER.to_owned();
-    for ((path, rule), count) in counts(found) {
-        text.push_str(&format!("{path} {} {count}\n", rule.name()));
-    }
-    text
-}
-
-/// The counts a baseline allows.
-fn allowed(baseline: &str) -> BTreeMap<(String, Rule), usize> {
-    let lines = baseline
-        .lines()
-        .filter(|line| !line.starts_with('#') && !line.trim().is_empty());
-    lines
-        .map(|line| {
-            let parts: Vec<&str> = line.split_whitespace().collect();
-            let [path, rule, count] = parts[..] else {
-                panic!("baseline line {line:?} is not `<file> <rule> <count>`");
-            };
-            let rule = Rule::ALL.into_iter().find(|known| known.name() == rule);
-            let rule = rule.unwrap_or_else(|| panic!("baseline line {line:?} names no rule"));
-            let count = count.parse().expect("a baseline count");
-            ((path.to_owned(), rule), count)
-        })
-        .collect()
-}
-
-/// What `found` and the baseline disagree on: a file with more faults of a
-/// rule than its count, each fault named, and a file with fewer.
-fn ratchet(found: &[Violation], baseline: &str) -> Vec<String> {
-    let (found_counts, allowed) = (counts(found), allowed(baseline));
-    let mut keys: Vec<&(String, Rule)> = found_counts.keys().chain(allowed.keys()).collect();
-    keys.sort();
-    keys.dedup();
-    keys.into_iter()
-        .filter_map(|key| {
-            let has = found_counts.get(key).copied().unwrap_or(0);
-            let allows = allowed.get(key).copied().unwrap_or(0);
-            let (path, rule) = key;
-            let counted = format!(
-                "{path}: {} has {has}, the baseline allows {allows}",
-                rule.name()
-            );
-            match has.cmp(&allows) {
-                std::cmp::Ordering::Equal => None,
-                std::cmp::Ordering::Less => Some(format!("{counted}: lower the baseline to {has}")),
-                std::cmp::Ordering::Greater => Some(format!(
-                    "{counted}. AGENTS.md: {}{}",
-                    rule.sentence(),
-                    named(found, key)
-                )),
-            }
+        .into_iter()
+        .map(|(key, has)| {
+            let (path, rule) = &key;
+            format!(
+                "{path}: {} has {has}. AGENTS.md: {}{}",
+                rule.name(),
+                rule.sentence(),
+                named(found, &key)
+            )
         })
         .collect()
 }
@@ -259,15 +239,8 @@ fn named(found: &[Violation], (path, rule): &(String, Rule)) -> String {
 }
 
 #[test]
-fn test_code_keeps_the_timing_rules_or_its_baseline() {
-    let found = tree_violations(&repository());
-    let file = repository().join(BASELINE);
-    if std::env::var_os(REGENERATE).is_some() {
-        std::fs::write(&file, baseline(&found)).expect("write the baseline");
-        return;
-    }
-    let allowed = std::fs::read_to_string(&file).expect("read the baseline");
-    let problems = ratchet(&found, &allowed);
+fn test_code_keeps_the_timing_rules() {
+    let problems = problems(&tree_violations(&repository()));
     assert!(
         problems.is_empty(),
         "test timing rules (xtask/tests/test_timing.rs):\n{}",
@@ -293,7 +266,7 @@ fn faults(path: &str, text: &str) -> Vec<String> {
     named.collect()
 }
 
-/// One fault found by hand, for the ratchet's tests.
+/// One fault found by hand, for the report's tests.
 fn fault(path: &str, line: usize, rule: Rule) -> Violation {
     Violation {
         path: path.to_owned(),
@@ -334,6 +307,10 @@ const REAL_TIME: &str = r#"
         unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut now) };
         unsafe { WaitForSingleObject(handle, 10_000) };
         thread::sleep_ms(5);
+        nix::poll::poll(&mut fds, PollTimeout::from(100u16)).unwrap();
+        poll(&mut fds, timeout).unwrap();
+        let since = climon2_platform::clock::monotonic();
+        let dated = clock::wall().as_secs();
     }
     fn allowed(clock: &StillClock, stream: &TcpStream) {
         let limit = Duration::from_secs(5);
@@ -344,8 +321,11 @@ const REAL_TIME: &str = r#"
         unsafe { libc::poll(&mut entry, 1, -1) };
         unsafe { WaitForSingleObject(handle, INFINITE) };
         let found = poll();
+        nix::poll::poll(&mut fds, PollTimeout::ZERO).unwrap();
+        poll(&mut fds, PollTimeout::NONE).unwrap();
         thread::park();
         give_up::wait_for("the prompt", || screen.find("$"));
+        let start = climon2_platform::clock::epoch();
     }
 "#;
 
@@ -353,12 +333,158 @@ const REAL_TIME: &str = r#"
 fn real_time_guard_names_every_use_of_the_real_clock_or_a_real_timer() {
     let lines = [
         3, 4, 5, 6, 7, 8, 10, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 21, 22, 23, 24, 25, 26, 27,
-        28,
+        28, 29, 30, 31, 32,
     ];
     assert_eq!(
         faults("crates/a/tests/timed.rs", REAL_TIME),
         lines.map(|line| format!("{line} real-time"))
     );
+}
+
+/// The release-timing suite's files exist, and its real clock is no fault
+/// wherever they are; its unit tests are test code like any.
+#[test]
+fn the_release_timing_suite_is_outside_the_rules_by_name() {
+    for path in RELEASE_TIMING {
+        assert!(repository().join(path).is_file(), "{path}");
+        assert_eq!(file_kind(path, "climon2-e2e"), Kind::Tool, "{path}");
+        let suite = Source {
+            path,
+            text: REAL_TIME,
+            kind: file_kind(path, "climon2-e2e"),
+        };
+        assert!(violations(&[suite]).is_empty(), "{path}");
+    }
+    let tested = "#[cfg(test)] mod tests { fn paced() { thread::sleep(WAIT); } }";
+    let tests = Source {
+        path: RELEASE_TIMING[0],
+        text: tested,
+        kind: file_kind(RELEASE_TIMING[0], "xtask"),
+    };
+    assert_eq!(violations(&[tests]).len(), 1);
+    assert_eq!(
+        file_kind("crates/climon2-cli/src/lib.rs", "climon2-cli"),
+        Kind::Shipped
+    );
+}
+
+#[test]
+fn a_host_timing_file_may_pause_and_its_callers_use_no_real_time() {
+    let model = "pub(super) fn vs_code_close_wait() { thread::sleep(WAIT); }";
+    let caller = "fn close() { host_timing::vs_code_close_wait(); }";
+    let [file, peer] = timing::HOST_TIMINGS;
+    let tree = [
+        Source {
+            path: file,
+            text: model,
+            kind: Kind::Support,
+        },
+        Source {
+            path: "crates/climon2-test-term/src/windows/host.rs",
+            text: caller,
+            kind: Kind::Support,
+        },
+    ];
+    assert!(violations(&tree).is_empty());
+    let started = "pub(crate) fn running(start: Instant) -> Duration { start.elapsed() }";
+    let reading = "fn now() -> Duration { peer_timing::running(START) }";
+    let tree = [
+        Source {
+            path: peer,
+            text: started,
+            kind: Kind::Support,
+        },
+        Source {
+            path: "crates/climon2-link-peers/src/stand_in.rs",
+            text: reading,
+            kind: Kind::Support,
+        },
+    ];
+    assert!(violations(&tree).is_empty());
+    assert_eq!(
+        faults("crates/climon2-link-peers/src/hub.rs", started),
+        ["1 real-time"]
+    );
+    assert_eq!(
+        faults("crates/climon2-test-term/src/windows/other.rs", model),
+        ["1 real-time"]
+    );
+}
+
+/// A function whose subject is the system's clock may read it, and so may
+/// the helpers it calls; the rest of its file, and a function of the same
+/// name in any other file, keep the rules, and so does a call of it.
+#[test]
+fn a_function_whose_subject_is_the_system_clock_may_read_it_by_name() {
+    let text = "
+        fn boot_clock_since_epoch() { unsafe { libc::clock_gettime(BOOT, &mut now) }; }
+        fn linux_identity_handles_arbitrary_name_bytes_and_uses_epoch_microseconds() {
+            let before = boot_clock_since_epoch();
+            thread::sleep(PAUSE);
+        }
+        fn other() { boot_clock_since_epoch(); }
+    ";
+    let listed = "crates/climon2-platform/tests/process_linux.rs";
+    assert!(os_clock::subject(listed, "boot_clock_since_epoch"));
+    assert_eq!(faults(listed, text), ["7 real-time-helper"]);
+    assert_eq!(
+        faults("crates/climon2-platform/tests/process_unix.rs", text),
+        [
+            "2 real-time",
+            "4 real-time-helper",
+            "5 real-time",
+            "7 real-time-helper"
+        ]
+    );
+}
+
+/// The lines of each function named `name` in `text`, at any depth.
+fn function_lines(text: &str, name: &str) -> Vec<std::ops::RangeInclusive<usize>> {
+    use syn::{spanned::Spanned, visit::Visit};
+    struct Found<'a>(&'a str, Vec<std::ops::RangeInclusive<usize>>);
+    impl<'ast> Visit<'ast> for Found<'_> {
+        fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
+            if item.sig.ident == self.0 {
+                let span = item.span();
+                self.1.push(span.start().line..=span.end().line);
+            }
+            syn::visit::visit_item_fn(self, item);
+        }
+    }
+    let mut found = Found(name, Vec::new());
+    found.visit_file(&syn::parse_file(text).expect("Rust"));
+    found.1
+}
+
+/// Each function on the list of the system clock's subjects has its
+/// reason, is listed once, and still reads real time: under any other
+/// name its file has a fault inside it.
+#[test]
+fn each_subject_of_the_system_clock_is_listed_once_with_its_reason() {
+    let listed = &os_clock::OS_CLOCK_SUBJECTS;
+    for (at, entry) in listed.iter().enumerate() {
+        let named = format!("{} {}", entry.file, entry.function);
+        assert!(entry.reason.split_whitespace().count() >= 8, "{named}");
+        let again = listed[at + 1..]
+            .iter()
+            .any(|other| (other.file, other.function) == (entry.file, entry.function));
+        assert!(!again, "{named} is listed twice");
+        let text = std::fs::read_to_string(repository().join(entry.file)).expect("{named}");
+        let functions = function_lines(&text, entry.function);
+        assert!(!functions.is_empty(), "{named}: no such function");
+        let unlisted = entry.file.replace(".rs", ".unlisted.rs");
+        let timed: Vec<usize> = faults(&unlisted, &text)
+            .iter()
+            .filter_map(|fault| {
+                let (line, rule) = fault.split_once(' ')?;
+                rule.starts_with("real-time").then(|| line.parse().ok())?
+            })
+            .collect();
+        for lines in functions {
+            let reads = timed.iter().any(|line| lines.contains(line));
+            assert!(reads, "{named} reads no real time: take it off the list");
+        }
+    }
 }
 
 #[test]
@@ -699,25 +825,28 @@ fn no_shipped_crate_depends_on_a_test_support_crate_outside_its_tests() {
 }
 
 #[test]
-fn ratchet_names_each_fault_of_a_file_with_more_than_its_baseline() {
+fn any_fault_fails_and_each_is_named_under_its_file_and_rule() {
     let found = [
         fault("crates/a/tests/a.rs", 4, Rule::RealTime),
         fault("crates/a/tests/a.rs", 9, Rule::RealTime),
         fault("crates/a/tests/a.rs", 12, Rule::GiveUpLimit),
         fault("crates/a/tests/b.rs", 3, Rule::GiveUpSleep),
     ];
-    let allowed =
-        "# a comment\n\ncrates/a/tests/a.rs real-time 1\ncrates/a/tests/a.rs give-up-limit 1\n";
     assert_eq!(
-        ratchet(&found, allowed),
+        problems(&found),
         [
             format!(
-                "crates/a/tests/a.rs: real-time has 2, the baseline allows 1. AGENTS.md: {}\
+                "crates/a/tests/a.rs: real-time has 2. AGENTS.md: {}\
                  \n  crates/a/tests/a.rs:4: a fault\n  crates/a/tests/a.rs:9: a fault",
                 Rule::RealTime.sentence()
             ),
             format!(
-                "crates/a/tests/b.rs: give-up-sleep has 1, the baseline allows 0. AGENTS.md: {}\
+                "crates/a/tests/a.rs: give-up-limit has 1. AGENTS.md: {}\
+                 \n  crates/a/tests/a.rs:12: a fault",
+                Rule::GiveUpLimit.sentence()
+            ),
+            format!(
+                "crates/a/tests/b.rs: give-up-sleep has 1. AGENTS.md: {}\
                  \n  crates/a/tests/b.rs:3: a fault",
                 Rule::GiveUpSleep.sentence()
             ),
@@ -728,34 +857,7 @@ fn ratchet_names_each_fault_of_a_file_with_more_than_its_baseline() {
             .sentence()
             .starts_with("\"Tests use no real timers.\"")
     );
-}
-
-#[test]
-fn ratchet_asks_for_a_lower_baseline_when_a_file_has_fewer() {
-    let found = [fault("crates/a/tests/a.rs", 4, Rule::RealTime)];
-    let allowed = "crates/a/tests/a.rs real-time 3\ncrates/a/tests/gone.rs give-up-parameter 2\n";
-    assert_eq!(
-        ratchet(&found, allowed),
-        [
-            "crates/a/tests/a.rs: real-time has 1, the baseline allows 3: lower the baseline to 1",
-            "crates/a/tests/gone.rs: give-up-parameter has 0, the baseline allows 2: lower the baseline to 0",
-        ]
-    );
-}
-
-#[test]
-fn a_written_baseline_allows_exactly_what_was_found() {
-    let found = [
-        fault("crates/a/tests/a.rs", 4, Rule::RealTime),
-        fault("crates/a/tests/a.rs", 9, Rule::RealTime),
-        fault("crates/a/tests/a.rs", 12, Rule::GiveUpSleep),
-    ];
-    let written = baseline(&found);
-    assert_eq!(
-        written.strip_prefix(HEADER),
-        Some("crates/a/tests/a.rs real-time 2\ncrates/a/tests/a.rs give-up-sleep 1\n")
-    );
-    assert_eq!(ratchet(&found, &written), Vec::<String>::new());
+    assert_eq!(problems(&[]), Vec::<String>::new());
 }
 
 #[test]
@@ -796,13 +898,33 @@ fn real_time_helper_guard_names_each_call_of_a_helper_that_uses_real_time() {
             .map(|line| format!("crates/a/tests/lifecycle.rs:{line}"));
         each.collect()
     };
-    // `harness.ready()`, on line 20, is a method of a value whose type a
-    // source scan cannot see, so it is not matched.
-    let mut expected = at(&[7, 11, 16, 17, 18, 19, 21, 23]);
+    // `harness.ready()`, on line 20, is a method of a value bound to
+    // `Harness::start()`, so it is matched.
+    let mut expected = at(&[7, 11, 16, 17, 18, 19, 20, 21, 23]);
     // Another test binary reaches the shared `support` folder, but neither
     // the other's helpers nor its own `settled`.
     expected.push("crates/a/tests/other.rs:4".to_owned());
     assert_eq!(tree_faults(&HELPED, Rule::RealTimeHelper), expected);
+}
+
+#[test]
+fn real_time_helper_guard_resolves_support_helpers_by_path_and_type() {
+    // `finish` on line 17 is the support folder's, which reads no clock,
+    // not the private one of `climon2-test-term`; `relay` on line 21 is
+    // bound again to a value of unknown type.
+    let lines = [7, 13, 14, 15, 16, 23, 25];
+    let mut expected = lines
+        .map(|line| format!("crates/climon2-e2e/tests/pair.rs:{line}"))
+        .to_vec();
+    // The helpers' own calls of each other.
+    expected.extend(
+        [
+            "crates/climon2-e2e/tests/support/pair.rs:3",
+            "crates/climon2-e2e/tests/support/pair.rs:5",
+        ]
+        .map(str::to_owned),
+    );
+    assert_eq!(tree_faults(&RESOLVED, Rule::RealTimeHelper), expected);
 }
 
 #[test]

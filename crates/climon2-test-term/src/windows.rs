@@ -9,6 +9,7 @@
 mod apps;
 mod conpty;
 mod host;
+mod host_timing;
 mod isolation;
 mod job;
 mod keys;
@@ -29,3 +30,9 @@ pub use local_app_data::{
 pub use outside::{Finished, Outside, relay_outside, rerun_outside};
 pub use pwsh::{PWSH_PROMPT, controlled_pwsh, pwsh};
 pub use session::{SESSION_VARIABLES, outside_any_session, process_outside_any_session};
+
+/// Windows' own `timeout`, by its full path, for a command line typed into
+/// `cmd`, which expands `%SystemRoot%`. By bare name a `PATH` from Git Bash,
+/// as on the own Windows runner, finds GNU `timeout` first, which refuses
+/// `/t` and ends at once (#1804).
+pub const WINDOWS_TIMEOUT: &str = r"%SystemRoot%\System32\timeout.exe";

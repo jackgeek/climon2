@@ -30,3 +30,14 @@ _Static_assert(CM1_ANNOTATIONS_RESULT == CM1_BREAK_SENT + 1, "next result tag");
 _Static_assert(CM1_ANNOTATIONS == CM1_CLIPBOARD + 1, "next record tag");
 _Static_assert(CM1_COLOR_NONE == 0 && CM1_COLOR_BLACK == 1 && CM1_COLOR_BRIGHT_BLACK == 9 &&
                CM1_COLOR_BRIGHT_WHITE == 16, "colours");
+
+/* clipboard-v1 as ADR 0023 rewrote it, before any release: a notice, a
+   pull and its chunks, which fit the unions they are in. */
+_Static_assert(sizeof(cm1_clipboard) == 40, "kind, number, size, bytes");
+_Static_assert(offsetof(cm1_clipboard, bytes) == 24, "clipboard field order");
+_Static_assert(sizeof(cm1_copy_result) == 24, "held, number, size");
+_Static_assert(sizeof(cm1_response) == 104, "response size unchanged");
+_Static_assert(CM1_PULL_CLIPBOARD == CM1_SET_ANNOTATIONS + 1, "next request tag");
+_Static_assert(CM1_CLIPBOARD_RESULT == CM1_ANNOTATIONS_RESULT + 1, "next result tag");
+_Static_assert(CM1_COPY_CHUNK == 3 && CM1_COPY_END == 4 && CM1_COPY_HELD == 5,
+               "clipboard kinds");

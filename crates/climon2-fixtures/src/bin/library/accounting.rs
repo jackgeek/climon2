@@ -97,7 +97,7 @@ fn connected(
     arena.scramble_and_unmap();
     let descriptor = api.notification(handles).1;
     let ran = owner.start(move || api.run(handles));
-    let readable = probe::wait_readable(descriptor, probe::deadline());
+    let readable = probe::wait_readable(descriptor);
     let shutdown = api.shutdown(handles);
     let run = wait(&ran);
     let (drains, kept) = drain_keeping(api, handles);

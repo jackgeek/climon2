@@ -7,9 +7,11 @@
 mod common;
 
 use climon2_link::{Advertisement, Ended, HubClose, Link, Opening, Revisions};
-use climon2_monitor::{Action, Canvas, Choice, Event, LOCAL, Offer, SessionAt, System as Clock};
+use climon2_monitor::{
+    Action, Canvas, Choice, Event, LOCAL, LinkState, Offer, SessionAt, System as Clock,
+};
 use common::*;
-use std::time::{Duration, Instant};
+use std::{sync::Arc, time::Duration};
 
 /// A redial wait long enough that a dial made without waiting is told
 /// apart from one made after it, with no jitter, which would otherwise
@@ -54,10 +56,7 @@ fn adv_05_remote_sessions_are_listed_beside_local_ones_by_machine() {
     expected.sort();
     assert_eq!(ids, expected);
     let select = Action::Choose(Choice::Select(remote.clone()));
-    assert_eq!(
-        monitor.act(select, Instant::now(), &Fake),
-        [Event::Selected]
-    );
+    assert_eq!(monitor.act(select, now(), &Fake), [Event::Selected]);
     assert_eq!(monitor.selected(), Some(&remote));
     let rows = monitor.rows();
     let selected = monitor.session(&rows).unwrap();
@@ -125,7 +124,9 @@ fn adv_04_a_reconnect_discards_what_the_relay_held_and_follows_its_address() {
     stored.disconnected = true;
     remember(&root, std::slice::from_ref(&stored));
     again.drop_link_if_up();
-    assert!(!moved.dialled_within(Duration::from_secs(1)));
+    let key = relay.identity.public();
+    until_link_state(&mut monitor, &key, LinkState::Over("disconnected"));
+    assert!(!moved.dialled_yet());
     leave(&mut monitor);
 }
 
@@ -142,18 +143,30 @@ fn rev_02_an_incompatible_relay_says_upgrade_and_is_redialled_slowly() {
     let (stored, own) = record(&relay, "buildbox");
     remember(&root, std::slice::from_ref(&stored));
     let served = relay.serve(own.public());
-    let mut monitor = started(&root);
+    let clock = Manual::new();
+    let steady = "monitor.limits.retry = { initial_ms = 200, jitter_percent = 0 }";
+    let mut monitor = started_on(&root, steady, Arc::new(clock.clone()));
     served.say(session(1, "vim"));
     served.say(Advertisement::SnapshotComplete);
     until_rows(&mut monitor, &["Unavailable|buildbox|vim"]);
 
     let refused = relay.refuse_opening(Revisions::new(&[2, 3]).unwrap());
     served.drop_link();
+    let key = relay.identity.public();
+    let pace = Duration::from_millis(200);
+    let next = climon2_monitor::Clock::now(&clock) + pace;
+    let why = "link lost";
+    until_link_state(&mut monitor, &key, LinkState::Redialling { why, next });
+    clock.advance(pace);
     let theirs = Revisions::published();
     assert_eq!(refused.join().unwrap(), Opening::Incompatible { theirs });
     until_rows(&mut monitor, &["Upgrade|buildbox|vim"]);
-    let slow = !relay.dialled_within(Duration::from_secs(2));
-    assert!(slow, "redialled at the ordinary pace");
+    let next = climon2_monitor::Clock::now(&clock) + Duration::from_secs(60);
+    let why = "incompatible";
+    until_link_state(&mut monitor, &key, LinkState::Redialling { why, next });
+    clock.advance(pace);
+    clock.waits("redial wait");
+    assert!(!relay.dialled_yet(), "redialled at the ordinary pace");
     monitor.step(&Clock, &Fake);
     assert_eq!(shown(monitor.rows().remove(0)), "Upgrade|buildbox|vim");
     let kept = (stored.name, stored.address, relay.identity.public());
@@ -215,7 +228,12 @@ fn a_disconnected_relay_is_remembered_but_not_dialled() {
     remember(&root, &[stored]);
     let mut monitor = started(&root);
     until_rows(&mut monitor, &["Unavailable|local|top"]);
-    assert!(!relay.dialled_within(Duration::from_secs(1)));
+    until_link_state(
+        &mut monitor,
+        &relay.identity.public(),
+        LinkState::Over("disconnected"),
+    );
+    assert!(!relay.dialled_yet());
     leave(&mut monitor);
 }
 
@@ -230,7 +248,7 @@ fn a_dial_meant_for_another_relay_is_not_counted() {
     stored.address = relay.address.to_string();
     remember(&root, &[stored]);
     let mut monitor = started(&root);
-    assert!(!relay.dialled_within(Duration::from_secs(1)));
+    assert!(!relay.next_dial_meant());
     leave(&mut monitor);
 }
 
@@ -253,12 +271,15 @@ fn auth_05_a_disconnect_closes_the_link_and_lasts_until_reconnected() {
     remember(&root, std::slice::from_ref(&stored));
     let disconnected = Link::Ended(Ended::Closed(HubClose::Disconnected));
     assert_eq!(served.ended(), disconnected);
-    assert!(!relay.dialled_within(Duration::from_secs(1)));
+    let key = relay.identity.public();
+    until_link_state(&mut monitor, &key, LinkState::Over("disconnected"));
+    assert!(!relay.dialled_yet());
     leave(&mut monitor);
     drop(monitor);
 
     let mut monitor = started(&root);
-    assert!(!relay.dialled_within(Duration::from_secs(1)), "restarted");
+    until_link_state(&mut monitor, &key, LinkState::Over("disconnected"));
+    assert!(!relay.dialled_yet(), "restarted");
     stored.disconnected = false;
     remember(&root, std::slice::from_ref(&stored));
     let again = relay.serve(own.public());
@@ -295,11 +316,18 @@ fn a_link_that_ended_is_dialled_again_after_the_redial_wait() {
     let (stored, own) = record(&relay, "buildbox");
     remember(&root, &[stored]);
     let served = relay.serve(own.public());
-    let mut monitor = started_with(&root, SLOW_REDIAL);
-    let ended = Instant::now();
+    let clock = Manual::new();
+    let mut monitor = started_on(&root, SLOW_REDIAL, Arc::new(clock.clone()));
+    let key = relay.identity.public();
+    until_link_state(&mut monitor, &key, LinkState::Linked);
     served.drop_link();
-    assert!(relay.dialled_within(WAIT), "the relay is dialled again");
-    let waited = ended.elapsed();
-    assert!(waited >= Duration::from_secs(1), "dialled after {waited:?}");
+    let next = climon2_monitor::Clock::now(&clock) + Duration::from_secs(1);
+    let why = "link lost";
+    until_link_state(&mut monitor, &key, LinkState::Redialling { why, next });
+    clock.advance(Duration::from_millis(999));
+    clock.waits("redial wait");
+    assert!(!relay.dialled_yet(), "dialled before the redial wait");
+    clock.advance(Duration::from_millis(1));
+    relay.dialled();
     monitor.shut_down();
 }

@@ -3,7 +3,8 @@
 **Status: agreed and implemented** for interactive attachments
 ([#87](https://github.com/jackgeek/climon2/issues/87)) and monitor-mode
 connections, reason `successor` included
-([#89](https://github.com/jackgeek/climon2/issues/89)), owned by [#67](https://github.com/jackgeek/climon2/issues/67).
+([#89](https://github.com/jackgeek/climon2/issues/89)), and reason `retake`
+([#1308](https://github.com/jackgeek/climon2/issues/1308)), owned by [#67](https://github.com/jackgeek/climon2/issues/67).
 The [session daemon](../../../../GLOSSARY.md#sessions) sends a
 [grant](../../../../GLOSSARY.md#attachment-and-control) of control to the receiving
 [client](../../../../GLOSSARY.md#sessions).
@@ -14,7 +15,9 @@ See the [overview](../README.md), [glossary](../../../../GLOSSARY.md),
 
 One [JSON](../TERMS.md#json) [frame](../TERMS.md#frame), all fields required:
 `period: Counter`, `restoration_id: Counter`, `geometry: Geometry`,
-`reason` one of `attach`, `acquire`, `hand_back`, `successor`.
+`reason` one of `attach`, `acquire`, `hand_back`, `successor`, `retake`.
+`retake` is sent only to a connection that selected `yield-v1`
+([ADR 0019](../../../adr/0019-control-follows-showing.md) amendment).
 
 ```json
 {"period":"2","restoration_id":"3","geometry":{"cols":80,"rows":24},"reason":"successor"}
@@ -34,7 +37,8 @@ Grant is not [readiness](../../../../GLOSSARY.md#protocol-and-plugin-concepts),
 Existing most-recent-control
 [attachments](../../../../GLOSSARY.md#attachment-and-control) win hand-back before newest accepted
 passive successor. [Promotion](../../../../GLOSSARY.md#attachment-and-control) creates ordinary attachment membership, retained
-through switching/[revocation](../../../../GLOSSARY.md#attachment-and-control).
+through [revocation](../../../../GLOSSARY.md#attachment-and-control) until
+the connection leaves or [yields](request-yield.md).
 Inheritance does not select, resize, send input
 or acknowledge. See [succession](README.md#membership-and-succession).
 For monitor-mode connections the supplied geometry also defines canonical
@@ -64,7 +68,11 @@ or when a controller departs, by Leave or by loss, and no attachment remains
 to hand control back to (`successor`): the newest registration is promoted,
 and an older one waits for a later departure. From either grant on it is an
 attachment, so a later departure hands control back to it (`hand_back`)
-before any registration is promoted. Committed termination promotes nobody.
+before any registration is promoted. Committed termination promotes nobody,
+and neither does a [Yield](request-yield.md): a yielding controller hands
+control back (`hand_back`) or leaves the session with no controller. A
+passive monitor connection whose [Retake](request-retake.md) is granted
+receives the grant with reason `retake`, as it would for its own Acquire.
 Each grant's [Restoration begin](event-restoration-begin.md) follows immediately.
 The geometry is the session geometry the grant applies, under the same
 policy as an ordinary attach; for a monitor-mode connection it is always the

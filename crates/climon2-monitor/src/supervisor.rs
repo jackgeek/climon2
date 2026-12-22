@@ -85,6 +85,7 @@ use climon2_platform::{
 };
 use queue::{Condition, Entry, Lane, Queue};
 use std::{
+    cell::Cell,
     collections::{BTreeMap, BTreeSet},
     path::PathBuf,
     sync::{
@@ -258,14 +259,36 @@ pub(crate) struct Context {
     /// their descriptors and buffers count against the same limits
     /// (resolution #412, item 2), as many as are remembered now.
     pub(crate) links: crate::remote::Links,
+    /// The clock the supervisor schedules by: admission intervals,
+    /// retry backoffs, slow loads, unanswered starts and congestion. A
+    /// test moves its own, so whether blocked work is reconsidered never
+    /// depends on how fast the machine runs (#1725).
+    pub(crate) clock: Arc<dyn crate::Clock + Send + Sync>,
+    /// The clock the shutdown deadline and each round's bound run on:
+    /// [`shutdown::Shutdown`], which a consumer steps its exit by. A test
+    /// gives one it moves, so whether a shutdown waited out its deadline
+    /// never depends on how fast the machine runs.
+    pub(crate) deadlines: Deadlines,
 }
+
+/// The clock the shutdown deadline runs on ([`Context::deadlines`]).
+pub(crate) type Deadlines = Arc<dyn crate::Clock + Send + Sync>;
 
 enum Command {
     Start(Box<Subject>),
-    Request(SessionAt, Request),
+    Ask(Asking),
     Retire(Retirement),
     /// Shut down by this deadline.
     Shutdown(Instant),
+}
+
+/// What the UI asks of the open clients.
+enum Asking {
+    /// Submit this through the session's client.
+    Request(SessionAt, Request),
+    /// Say whether every request an open client accepted has been answered
+    /// ([`Supervisor::answered`]).
+    Answered(Sender<bool>),
 }
 
 /// Why a session's clients come to an end.
@@ -289,11 +312,23 @@ struct Shared {
     backlog: Arc<Backlog<SessionAt>>,
     reserved: Arc<AtomicU64>,
     waits: Sender<Vec<SessionAt>>,
+    /// How many rounds the supervisor thread has finished.
+    rounds: Arc<Rounds>,
+}
+
+/// How many rounds the supervisor thread has finished, and in how many of
+/// them a descriptor ended the wait: the tests' barrier.
+#[derive(Default)]
+struct Rounds {
+    finished: AtomicU64,
+    woken: AtomicU64,
 }
 
 /// The running supervisor, as the UI thread holds it.
 pub(crate) struct Supervisor {
     commands: Sender<Command>,
+    /// How many commands the UI thread has given it.
+    given: Cell<u64>,
     pub(crate) reports: Receiver<(SessionAt, ClientEvent)>,
     /// What each client's reports not yet processed hold (#119).
     backlog: Arc<Backlog<SessionAt>>,
@@ -303,6 +338,12 @@ pub(crate) struct Supervisor {
     waiting: Receiver<Vec<SessionAt>>,
     /// `deadlines.shutdown_ms`.
     shutdown: Duration,
+    /// The clock the shutdown deadline runs on.
+    deadlines: Deadlines,
+    /// How many rounds the supervisor thread has finished: the tests'
+    /// barrier.
+    #[cfg(test)]
+    rounds: Arc<Rounds>,
     thread: Option<JoinHandle<shutdown::Report>>,
 }
 
@@ -311,14 +352,16 @@ impl Supervisor {
         let (commands, received) = mpsc::channel();
         let (report, reports) = mpsc::channel();
         let (waits, waiting) = mpsc::channel();
-        let shutdown = context.shutdown;
+        let (shutdown, deadlines) = (context.shutdown, Arc::clone(&context.deadlines));
         let backlog = Arc::new(Backlog::<SessionAt>::default());
         let reserved = Arc::new(AtomicU64::new(0));
+        let rounds = Arc::new(Rounds::default());
         let shared = Shared {
             report,
             backlog: Arc::clone(&backlog),
             reserved: Arc::clone(&reserved),
             waits,
+            rounds: Arc::clone(&rounds),
         };
         let thread = thread::Builder::new()
             .name("supervisor".into())
@@ -329,11 +372,15 @@ impl Supervisor {
             })?;
         Ok(Self {
             commands,
+            given: Cell::new(0),
             reports,
             backlog,
             reserved,
             waiting,
             shutdown,
+            deadlines,
+            #[cfg(test)]
+            rounds,
             thread: Some(thread),
         })
     }
@@ -358,29 +405,27 @@ impl Supervisor {
 
     /// Asks for a passive client for `subject`'s session.
     pub(crate) fn start_client(&self, subject: Subject) {
-        let _ = self.commands.send(Command::Start(Box::new(subject)));
+        self.give(Command::Start(Box::new(subject)));
     }
 
     /// Submits `request` through `id`'s client, local or remote. Its
     /// answer, or why it could not be submitted, is reported as
     /// [`Presentation::Answered`].
     pub(crate) fn request(&self, id: &SessionAt, request: Request) {
-        let _ = self.commands.send(Command::Request(id.clone(), request));
+        self.give(Command::Ask(Asking::Request(id.clone(), request)));
     }
 
     /// Discovery proved `id`'s daemon gone: nothing retries it any more
     /// (owner decision on #116, 2026-11-16).
     pub(crate) fn forget(&self, id: SessionAt) {
-        let _ = self.commands.send(Command::Retire(Retirement::Gone(id)));
+        self.give(Command::Retire(Retirement::Gone(id)));
     }
 
     /// `id`'s relay was forgotten (story 98): nothing retries it, and its
     /// stream ends now, before any exit asked for next, however slowly
     /// its relay answers or its link closes.
     pub(crate) fn relay_forgotten(&self, id: SessionAt) {
-        let _ = self
-            .commands
-            .send(Command::Retire(Retirement::RelayForgotten(id)));
+        self.give(Command::Retire(Retirement::RelayForgotten(id)));
     }
 
     /// A confirmed Delete of `subject`'s session (#117): `kill` it first
@@ -388,7 +433,7 @@ impl Supervisor {
     /// end; [`ClientEvent::Termination`] a Kill that did not end it.
     pub(crate) fn remove(&self, subject: Subject, kill: bool) {
         let deleted = Retirement::Delete(Box::new(subject), kill);
-        let _ = self.commands.send(Command::Retire(deleted));
+        self.give(Command::Retire(deleted));
     }
 
     /// `id`'s terminal model refused an update (#119): its open client is
@@ -396,7 +441,7 @@ impl Supervisor {
     /// stops itself (owner decision on #119, 2026-11-16).
     pub(crate) fn drop_client(&self, id: SessionAt, why: String) {
         let dropped = Retirement::Dropped(id, why);
-        let _ = self.commands.send(Command::Retire(dropped));
+        self.give(Command::Retire(dropped));
     }
 
     /// Begins the coordinated shutdown (#118), which must end by the
@@ -408,8 +453,8 @@ impl Supervisor {
     /// is joined. Instances unconfirmed by the deadline are left, never
     /// destroyed, to the fail-stop.
     pub(crate) fn shut_down(&self) -> Instant {
-        let deadline = shutdown::now() + self.shutdown;
-        let _ = self.commands.send(Command::Shutdown(deadline));
+        let deadline = self.deadlines.now() + self.shutdown;
+        self.give(Command::Shutdown(deadline));
         deadline
     }
 
@@ -417,6 +462,41 @@ impl Supervisor {
     /// since this was last asked.
     pub(crate) fn waiting(&self) -> Option<Vec<SessionAt>> {
         self.waiting.try_iter().last()
+    }
+
+    /// Gives the supervisor thread `command`, counting it.
+    fn give(&self, command: Command) {
+        self.given.set(self.given.get() + 1);
+        let _ = self.commands.send(command);
+    }
+
+    /// How many commands the UI thread has given the supervisor.
+    pub(crate) fn given(&self) -> u64 {
+        self.given.get()
+    }
+
+    /// How many rounds the supervisor thread has finished: each took in
+    /// the commands given before it began.
+    #[cfg(test)]
+    pub(crate) fn rounds(&self) -> u64 {
+        self.rounds.finished.load(Ordering::Relaxed)
+    }
+
+    /// In how many of its rounds a descriptor ended the wait.
+    #[cfg(test)]
+    pub(crate) fn woken(&self) -> u64 {
+        self.rounds.woken.load(Ordering::Relaxed)
+    }
+
+    /// Whether every request an open client accepted has been answered,
+    /// once the supervisor thread has acted on every command given before
+    /// this: none is still to be written, heard or answered (#1704). Its
+    /// answers may still wait to be reported. Waits for the supervisor
+    /// thread's reply; false once that thread has ended.
+    pub(crate) fn answered(&self) -> bool {
+        let (reply, replied) = mpsc::channel();
+        let _ = self.commands.send(Command::Ask(Asking::Answered(reply)));
+        replied.recv() == Ok(true)
     }
 
     /// What the shutdown proved, once the supervisor thread has finished
@@ -690,6 +770,8 @@ struct State {
     ended: Vec<(SessionAt, Evidence)>,
     /// Where shutdown says which sessions it still waits for.
     waits: Sender<Vec<SessionAt>>,
+    /// How many rounds have finished, and how many a descriptor woke.
+    rounds: Arc<Rounds>,
 }
 
 impl State {
@@ -700,6 +782,7 @@ impl State {
             backlog,
             reserved,
             waits,
+            rounds,
         }: Shared,
     ) -> Self {
         let (internal, internals) = mpsc::channel();
@@ -731,6 +814,7 @@ impl State {
             loads: Vec::new(),
             ended: Vec::new(),
             waits,
+            rounds,
         }
     }
 
@@ -766,7 +850,7 @@ impl State {
     fn begin_shutdown(&mut self) {
         self.stopping = true;
         self.internals();
-        self.poll(Some(shutdown::now() + TICK));
+        self.poll(Some(self.deadline_now() + TICK));
         for instance in self.instances.values_mut() {
             instance.evidence.current = !matches!(instance.phase, Phase::Done);
         }
@@ -780,8 +864,8 @@ impl State {
     /// a stuck one holds exit no longer than one operation may take.
     fn settle_input(&mut self, deadline: Instant) {
         let bound = Duration::from_millis(self.context.limits.operation_ms.into());
-        let deadline = deadline.min(shutdown::now() + bound);
-        while self.input_pending() && before(deadline) {
+        let deadline = deadline.min(self.deadline_now() + bound);
+        while self.input_pending() && self.before(deadline) {
             self.internals();
             self.poll(Some(deadline));
         }
@@ -808,7 +892,9 @@ impl State {
                         return Some(deadline);
                     }
                 }
-                Err(error) => return (error == TryRecvError::Disconnected).then(Instant::now),
+                Err(error) => {
+                    return (error == TryRecvError::Disconnected).then(|| self.deadline_now());
+                }
             }
         }
     }
@@ -817,11 +903,28 @@ impl State {
     fn command(&mut self, command: Command) -> Option<Instant> {
         match command {
             Command::Start(subject) => self.wait(*subject),
-            Command::Request(id, request) => self.submit(&id, request),
+            Command::Ask(asking) => self.ask(asking),
             Command::Retire(retirement) => self.retire(retirement),
             Command::Shutdown(deadline) => return Some(deadline),
         }
         None
+    }
+
+    /// Submits a request, or says whether every one is answered.
+    fn ask(&mut self, asking: Asking) {
+        match asking {
+            Asking::Request(id, request) => self.submit(&id, request),
+            Asking::Answered(reply) => drop(reply.send(self.answered())),
+        }
+    }
+
+    /// Whether no open client has an accepted request awaiting its answer.
+    fn answered(&self) -> bool {
+        let open = |instance: &&Instance| matches!(instance.phase, Phase::Open(_));
+        self.instances
+            .values()
+            .filter(open)
+            .all(|instance| instance.pending.is_empty())
     }
 
     fn retire(&mut self, retirement: Retirement) {
@@ -892,7 +995,8 @@ impl State {
     /// learned passively.
     fn unheld(&mut self, id: &SessionAt, kill: Kill) {
         if kill == Kill::Wanted {
-            self.killing.entry(id.clone()).or_insert_with(Instant::now);
+            let now = self.now();
+            self.killing.entry(id.clone()).or_insert(now);
         } else {
             self.unanswered(id, kill);
         }
@@ -1242,7 +1346,7 @@ impl State {
     /// release is loading slowly. A session waiting on its release holds
     /// no start slot.
     fn schedule(&mut self) {
-        let now = Instant::now();
+        let now = self.now();
         self.due();
         self.unanswered_starts(now);
         for version in self.versions() {
@@ -1251,6 +1355,7 @@ impl State {
         self.refusals();
         self.kill_only(now);
         self.starts(now);
+        self.admission_kept(now);
         self.slow(now);
         self.conditions();
         let reserved = [
@@ -1324,6 +1429,19 @@ impl State {
         }
     }
 
+    /// Tells the supervisor's clock that an admission interval was looked
+    /// at, at `now`, and kept, if a resource-blocked session still waits
+    /// one out.
+    fn admission_kept(&mut self, now: Instant) {
+        let mut blocked = self
+            .queue
+            .entries()
+            .filter_map(|entry| entry.blocked.as_ref());
+        if blocked.any(|(_, until)| !passed(*until, now)) {
+            self.context.clock.kept("admission interval", now);
+        }
+    }
+
     /// Reserves `entry`'s instance and starts it, or leaves it
     /// resource-blocked until the next admission interval.
     fn admit(&mut self, mut entry: Entry, now: Instant) {
@@ -1345,6 +1463,34 @@ impl State {
                 self.queue.put(entry);
             }
         }
+    }
+
+    /// Now, on the clock the supervisor schedules by.
+    fn now(&self) -> Instant {
+        self.context.clock.now()
+    }
+
+    /// Now, on the clock the shutdown deadline runs on.
+    fn deadline_now(&self) -> Instant {
+        self.context.deadlines.now()
+    }
+
+    /// Whether the shutdown's `deadline` has not passed yet: if so, its
+    /// clock hears that it was looked at, at the reading taken, and kept.
+    fn holds(&self, deadline: Instant) -> bool {
+        let now = self.deadline_now();
+        let held = deadline.checked_duration_since(now).is_some();
+        if held {
+            self.context.deadlines.kept("shutdown deadline", now);
+        }
+        held
+    }
+
+    /// Whether `deadline`, on the shutdown's clock, has not passed yet.
+    fn before(&self, deadline: Instant) -> bool {
+        deadline
+            .checked_duration_since(self.deadline_now())
+            .is_some()
     }
 
     /// `retry.admission_ms`: the most often anything blocked is
@@ -1495,7 +1641,7 @@ impl State {
         match loaded {
             Ok(library) => {
                 tracing::info!(%version, "client library loaded");
-                self.qualify(&version, library, Instant::now());
+                self.qualify(&version, library, self.now());
             }
             Err(refusal) => self.refuse(version, refusal),
         }
@@ -1567,7 +1713,7 @@ impl State {
                     next: Some(self.context.first.request),
                     stream: Stream::default(),
                     owner,
-                    started: Instant::now(),
+                    started: self.now(),
                     evidence: Evidence::default(),
                 };
                 self.instances.insert(id.clone(), instance);
@@ -1694,7 +1840,7 @@ impl State {
         if self.forgotten.contains(&subject.at()) {
             return;
         }
-        let until = Instant::now() + self.interval();
+        let until = self.now() + self.interval();
         self.queue.push_blocked(subject, Lane::Retry, (why, until));
     }
 
@@ -1709,14 +1855,14 @@ impl State {
         let delay = backoff::delay(self.context.retry, attempt, backoff::random());
         self.attempts.insert(id.clone(), attempt.saturating_add(1));
         tracing::info!(session = %id, delay_ms = delay.as_millis(), "client retry scheduled");
-        self.retrying.insert(id, (Instant::now() + delay, subject));
+        self.retrying.insert(id, (self.now() + delay, subject));
     }
 
     /// Each retry whose backoff has passed starts again: a fresh client
     /// waits for its start, its release loaded again if it was refused
     /// (only a refusal a later load may not repeat is ever retried).
     fn due(&mut self) {
-        let now = Instant::now();
+        let now = self.now();
         let due: Vec<_> = self
             .retrying
             .iter()
@@ -1780,7 +1926,14 @@ impl State {
             // descriptor open, and the table ends with this wait.
             .map(|descriptor| unsafe { notifier::watch_raised(descriptor) })
             .collect();
-        wait(&mut table, deadline.map_or(TICK, within));
+        let now = self.deadline_now();
+        let woken = wait(
+            &mut table,
+            deadline.map_or(TICK, |deadline| within(deadline, now)),
+        );
+        self.rounds
+            .woken
+            .fetch_add(u64::from(woken), Ordering::Relaxed);
         let mut live: Vec<_> = self
             .instances
             .iter()
@@ -1792,17 +1945,22 @@ impl State {
         let start = self.turn % live.len().max(1);
         live.rotate_left(start);
         self.turn += 1;
-        let now = Instant::now();
-        let round = shutdown::now() + TICK;
+        let now = self.now();
+        // A test's clock hears the reading this round weighs congestion at,
+        // before any other clock is read (#1797).
+        self.context.clock.kept("delivery stall", now);
+        let round = self.deadline_now() + TICK;
         let bound = deadline.map_or(round, |deadline| deadline.min(round));
         for id in live {
             if self.throttled(&id) {
                 self.congestion(&id, now);
             } else {
                 self.congested.drained(&id);
-                self.drain_within(&id, bound, deadline.is_none_or(before));
+                let once = deadline.is_none_or(|deadline| self.before(deadline));
+                self.drain_within(&id, bound, once);
             }
         }
+        self.rounds.finished.fetch_add(1, Ordering::Relaxed);
     }
 
     /// Whether `id`'s reporting client has filled its `queues.event_bytes`
@@ -1829,7 +1987,7 @@ impl State {
     /// delivery; at least once if `once`, even past `bound`.
     fn drain_within(&mut self, id: &SessionAt, bound: Instant, once: bool) {
         let mut due = once;
-        while !self.throttled(id) && (due || before(bound)) && self.drain_one(id) {
+        while !self.throttled(id) && (due || self.before(bound)) && self.drain_one(id) {
             due = false;
         }
     }
@@ -2144,9 +2302,7 @@ impl State {
     /// be unreleased.
     fn shut_down(mut self, deadline: Instant) -> shutdown::Report {
         self.ask_shutdown();
-        while !(self.instances.is_empty() && self.loads.is_empty()) && before(deadline) {
-            #[cfg(feature = "test-hooks")]
-            crate::hooks::shutdown_waits();
+        while !(self.instances.is_empty() && self.loads.is_empty()) && self.holds(deadline) {
             self.internals();
             // Asked before the poll too (#462), so an instance `internals`
             // made live is asked before a poll that may run to the
@@ -2239,12 +2395,6 @@ fn rejected(why: String) -> Answer {
     }
 }
 
-/// Whether `deadline`, on the shutdown's clock ([`shutdown::now`]), has not
-/// passed yet.
-fn before(deadline: Instant) -> bool {
-    deadline.checked_duration_since(shutdown::now()).is_some()
-}
-
 /// Whether a lane of `bound` has room beside the `used` slots it holds.
 fn room(used: u32, bound: u32) -> bool {
     used < bound
@@ -2305,7 +2455,7 @@ fn waiting(condition: Option<Condition>) -> ClientEvent {
     }
 }
 
-/// One wait of a round before `deadline`: a tick, or what is left of it if
+/// One wait of a round before `deadline`, it being `now`: a tick, or what is left of it if
 /// that is less, so the last round ends at the deadline, as far as the
 /// platform timer allows (Windows wakes a wait at its scheduler tick, about
 /// 15.6 ms), not a tick past it (#455). It is whole milliseconds rounded up, as a wait is: rounded down,
@@ -2313,19 +2463,19 @@ fn waiting(condition: Option<Condition>) -> ClientEvent {
 /// such as settling input for `deadlines.operation_ms`, short, or spin
 /// through its last millisecond; rounded up, it ends under a millisecond
 /// past the deadline, well inside the UI's handover grace.
-fn within(deadline: Instant) -> Duration {
-    let left = TICK.min(deadline.saturating_duration_since(shutdown::now()));
+fn within(deadline: Instant, now: Instant) -> Duration {
+    let left = TICK.min(deadline.saturating_duration_since(now));
     u64::try_from(left.as_nanos().div_ceil(1_000_000)).map_or(TICK, Duration::from_millis)
 }
 
-/// Waits `bound` for any of `table`'s descriptors, or simply `bound`. A
-/// failed wait only ends it early.
-fn wait(table: &mut [Watch<'_>], bound: Duration) {
+/// Waits `bound` for any of `table`'s descriptors, or simply `bound`:
+/// whether a descriptor ended it. A failed wait only ends it early.
+fn wait(table: &mut [Watch<'_>], bound: Duration) -> bool {
     if table.is_empty() {
-        thread::sleep(bound);
-        return;
+        crate::System.pause(bound);
+        return false;
     }
-    let _ = waiting::wait(table, bound);
+    waiting::wait(table, bound).is_ok_and(|ready| ready > 0)
 }
 
 #[cfg(test)]
@@ -2474,7 +2624,6 @@ mod tests {
         /// Each instance's connection generation, as its startup named it.
         generations: Vec<([u8; 16], u64)>,
         /// When each of `seen` happened.
-        times: Vec<([u8; 16], Seen, Instant)>,
         seen: Vec<([u8; 16], Seen)>,
         unstalled: BTreeSet<[u8; 16]>,
         submitted: Vec<([u8; 16], Submitted)>,
@@ -2499,12 +2648,10 @@ mod tests {
     impl World {
         fn saw(&mut self, id: [u8; 16], seen: Seen) {
             self.seen.push((id, seen));
-            self.times.push((id, seen, Instant::now()));
         }
     }
 
     static WORLD: Mutex<World> = Mutex::new(World {
-        times: Vec::new(),
         scripts: BTreeMap::new(),
         generations: Vec::new(),
         seen: Vec::new(),
@@ -2519,7 +2666,6 @@ mod tests {
         ran: BTreeSet::new(),
     });
     static CHANGED: Condvar = Condvar::new();
-    const WAIT: Duration = Duration::from_secs(20);
 
     fn world() -> std::sync::MutexGuard<'static, World> {
         WORLD.lock().unwrap_or_else(PoisonError::into_inner)
@@ -2530,7 +2676,7 @@ mod tests {
         CHANGED.notify_all();
     }
 
-    /// Waits until `done` holds of the world, at most [`WAIT`].
+    /// Waits until `done` holds of the world.
     fn until(done: impl FnMut(&World) -> bool) {
         assert!(
             waited(done),
@@ -2538,21 +2684,10 @@ mod tests {
         );
     }
 
-    /// Waits until `done` holds of the world, at most [`WAIT`]: whether it
-    /// does.
+    /// Waits until `done` holds of the world: whether it does before the
+    /// give-up limit, which only ends a hung test.
     fn waited(mut done: impl FnMut(&World) -> bool) -> bool {
-        let deadline = Instant::now() + WAIT;
-        let mut world = world();
-        while !done(&world) {
-            let Some(left) = deadline.checked_duration_since(Instant::now()) else {
-                return false;
-            };
-            world = CHANGED
-                .wait_timeout(world, left)
-                .unwrap_or_else(PoisonError::into_inner)
-                .0;
-        }
-        true
+        crate::give_up::poll_for(|| done(&world()).then_some(())).is_some()
     }
 
     fn seen(id: &[u8; 16]) -> Vec<Seen> {
@@ -3174,7 +3309,7 @@ mod tests {
                 world.unstalled.insert(late);
             });
             // An owner that exits without running ends the wait too, and it
-            // lasts at most WAIT, so the test fails rather than hangs (a
+            // lasts only until the give-up limit, so the test fails rather than hangs (a
             // panic here would cross the C boundary and abort).
             let exited = (late, Seen::OwnerExited);
             let _ = waited(|world| world.running.contains(&late) || world.seen.contains(&exited));
@@ -3370,6 +3505,38 @@ mod tests {
         configured(starts, 20_000, load, (limits, NEVER), first, adjust)
     }
 
+    /// A supervisor with one start slot, `shutdown_ms` to shut down in and
+    /// the instance limits `limits`, whose shutdown deadline runs on
+    /// `clock`.
+    fn deadlined(shutdown_ms: u64, limits: native::Limits, clock: &Arc<Still>) -> Supervised {
+        let still = Arc::clone(clock);
+        let first = Identifiers::default();
+        configured(
+            1,
+            shutdown_ms,
+            fake_library(),
+            (limits, NEVER),
+            first,
+            |context| {
+                context.deadlines = still;
+            },
+        )
+    }
+
+    /// What a shutdown begun at `clock`'s present reading proved, once it
+    /// has waited out `bound` on `clock`: it is still under way while the
+    /// clock stands still, and a millisecond short of `bound`, and ends
+    /// once the clock has passed it.
+    fn waited_out(supervisor: &mut Supervisor, clock: &Still, bound: Duration) -> shutdown::Report {
+        supervisor.rounds_pass(2);
+        assert!(supervisor.report().is_none(), "it ended at once");
+        clock.advance(bound - Duration::from_millis(1));
+        supervisor.rounds_pass(2);
+        assert!(supervisor.report().is_none(), "it ended before {bound:?}");
+        clock.advance(Duration::from_millis(2));
+        crate::give_up::wait_for("the supervisor to finish", || supervisor.report())
+    }
+
     /// [`starting_at`], its context changed by `adjust`.
     fn configured(
         starts: u32,
@@ -3425,6 +3592,8 @@ mod tests {
             outside: 0,
             relays: Relays::default(),
             links: crate::remote::Links::new(Amount::default()),
+            clock: Arc::new(crate::System),
+            deadlines: Arc::new(shutdown::Shutdown),
         }
     }
 
@@ -3451,13 +3620,7 @@ mod tests {
             first,
         );
         context.relays = Relays::new(BTreeMap::from([(relay, Arc::clone(&relayed))]));
-        let shared = Shared {
-            report: mpsc::channel().0,
-            backlog: Arc::default(),
-            reserved: Arc::default(),
-            waits: mpsc::channel().0,
-        };
-        let mut state = super::State::new(context, shared);
+        let mut state = super::State::new(context, unshared());
         let session = crate::subject::tests::session(1, *b"2026-11-27T09:30:00.000Z");
         let subject = Subject::Remote(relay, Box::new(session));
         let id = subject.at();
@@ -3483,18 +3646,34 @@ mod tests {
         assert!(state.retrying.contains_key(&id), "not retried");
     }
 
+    /// What a supervisor state a test drives itself, on no thread, shares:
+    /// nobody reads it.
+    fn unshared() -> Shared {
+        Shared {
+            report: mpsc::channel().0,
+            backlog: Arc::default(),
+            reserved: Arc::default(),
+            waits: mpsc::channel().0,
+            rounds: Arc::default(),
+        }
+    }
+
     impl Supervisor {
-        /// Shuts down and waits, at most [`WAIT`], for what that proved.
+        /// Waits until `rounds` whole rounds have passed since this was
+        /// called, each begun after it and taking in every command given
+        /// before it, or the supervisor thread has finished.
+        fn rounds_pass(&self, rounds: u64) {
+            let from = self.rounds();
+            crate::give_up::wait_for("the supervisor's rounds", || {
+                let finished = self.thread.as_ref().is_none_or(JoinHandle::is_finished);
+                (finished || self.rounds() > from + rounds).then_some(())
+            });
+        }
+
+        /// Shuts down and waits for what that proved.
         fn stop(&mut self) -> shutdown::Report {
             self.shut_down();
-            let deadline = Instant::now() + WAIT;
-            loop {
-                if let Some(report) = self.report() {
-                    return report;
-                }
-                assert!(Instant::now() < deadline, "the supervisor never finished");
-                thread::sleep(Duration::from_millis(1));
-            }
+            crate::give_up::wait_for("the supervisor to finish", || self.report())
         }
     }
 
@@ -3502,12 +3681,9 @@ mod tests {
         Box::new(|_| Ok(FAKE_LIBRARY))
     }
 
-    /// The next report, waiting at most [`WAIT`].
+    /// The next report, waited for.
     fn next(supervisor: &Supervisor) -> (SessionAt, ClientEvent) {
-        supervisor
-            .reports
-            .recv_timeout(WAIT)
-            .expect("the supervisor reported nothing")
+        crate::give_up::received("the supervisor's next report", &supervisor.reports)
     }
 
     fn unavailable(event: &ClientEvent) -> &str {
@@ -3644,17 +3820,17 @@ mod tests {
                 ..Script::default()
             },
         );
-        let mut supervised = supervisor(1, 200, fake_library());
+        let clock = Still::new();
+        let limits = climon2_core::config::Limits::default().library();
+        let mut supervised = deadlined(200, limits, &clock);
         let supervisor = &mut supervised.supervisor;
         supervisor.start_client(metadata(&stalled, "2026-11-13T10:00:00.000Z"));
         assert_eq!(
             next(supervisor),
             (stalled.clone(), ClientEvent::Opened { status: false })
         );
-        let started = Instant::now();
-        let report = supervisor.stop();
-        let took = started.elapsed();
-        assert!(took >= Duration::from_millis(200), "{took:?}");
+        supervisor.shut_down();
+        let report = waited_out(supervisor, &clock, Duration::from_millis(200));
         assert_eq!(supervisor.waiting(), Some(vec![stalled.clone()]));
         let unconfirmed = Evidence {
             current: true,
@@ -3680,13 +3856,18 @@ mod tests {
     /// once it has passed.
     #[test]
     fn a_round_waits_no_further_than_the_shutdown_deadline() {
-        let now = Instant::now();
-        assert_eq!(within(now + Duration::from_secs(60)), TICK);
-        assert!(within(now + Duration::from_millis(5)) <= Duration::from_millis(5));
-        assert!(within(now + Duration::from_micros(1500)) <= Duration::from_millis(2));
-        let near = within(now + Duration::from_micros(12_700));
-        assert_eq!(near.subsec_nanos() % 1_000_000, 0, "{near:?}");
-        assert_eq!(within(now), Duration::ZERO);
+        let now = climon2_platform::clock::epoch();
+        assert_eq!(within(now + Duration::from_secs(60), now), TICK);
+        assert_eq!(
+            within(now + Duration::from_millis(5), now),
+            Duration::from_millis(5)
+        );
+        let rounded = within(now + Duration::from_micros(1500), now);
+        assert_eq!(rounded, Duration::from_millis(2));
+        let near = within(now + Duration::from_micros(12_700), now);
+        assert_eq!(near, Duration::from_millis(13), "{near:?}");
+        assert_eq!(within(now, now), Duration::ZERO);
+        assert_eq!(within(now, now + Duration::from_secs(1)), Duration::ZERO);
     }
 
     /// EXT-01 (#118) and AUTH-03: an instance whose connection was lost
@@ -3881,10 +4062,10 @@ mod tests {
     }
 
     /// EXT-02 (Fault, #118; #462): however many instances have deliveries
-    /// without end, a round's drains end a tick after its wait, so a round
-    /// lasts about a tick, not a tick for each (an idle instance, drained
-    /// once a round, counts them), and the supervisor reads the exit
-    /// within about a tick. In shutdown each instance is still drained once
+    /// without end, a round's drains end a tick after its wait on the
+    /// shutdown's clock, so a round lasts about a tick, not a tick for each
+    /// (an idle instance, drained once a round, counts them), and the
+    /// supervisor reads the exit in the round after it is asked. In shutdown each instance is still drained once
     /// a round, so the idle one, whose run lasts until its terminal
     /// evidence is drained, ends confirmed among them. Its owner's exit is
     /// awaited while the floods go on, and only then are they let go: a
@@ -3912,7 +4093,17 @@ mod tests {
                 ..Script::default()
             },
         );
-        let mut supervised = supervisor(49, 10_000, fake_library());
+        // Each reading of the shutdown's clock, which bounds a round's
+        // drains, moves it on by a step: a round's drains end after about
+        // a tick's worth of steps, however slowly the machine runs them.
+        let step = Duration::from_micros(100);
+        let ticking = Arc::new(Ticking::new(step));
+        let first = Identifiers::default();
+        let limits = climon2_core::config::Limits::default().library();
+        let retry = (limits, NEVER);
+        let mut supervised = configured(49, 10_000, fake_library(), retry, first, |context| {
+            context.deadlines = ticking;
+        });
         let all: Vec<_> = flooding.iter().chain([&idle]).cloned().collect();
         let let_go = LetGo(all.iter().map(guid).collect());
         let supervisor = &mut supervised.supervisor;
@@ -3921,19 +4112,46 @@ mod tests {
         }
         all_opened(supervisor, &all);
         let idle_id = guid(&idle);
-        let earlier = world().drains[&idle_id];
-        // About 20 rounds; a tick for each flood would be under one.
-        thread::sleep(20 * TICK);
-        let rounds = world().drains[&idle_id] - earlier;
-        assert!(rounds >= 2, "{rounds} rounds in 20 ticks");
-        let asked = Instant::now();
+        let drains = || {
+            let world = world();
+            let floods = flooding
+                .iter()
+                .map(|id| world.drains[&guid(id)])
+                .sum::<usize>();
+            (floods, world.drains[&idle_id])
+        };
+        let (earlier, (floods_before, idle_before)) = (supervisor.rounds(), drains());
+        let woken_before = supervisor.woken();
+        supervisor.rounds_pass(20);
+        let ((floods_after, idle_after), woken) = (drains(), supervisor.woken() - woken_before);
+        let rounds = usize::try_from(supervisor.rounds() - earlier).unwrap();
+        // Every instance once a round, and the floods no further than the
+        // round's bound, a tick of steps on; a tick for each flood would
+        // be 48 ticks of them.
+        let ticks = usize::try_from(TICK.as_micros() / step.as_micros()).unwrap();
+        let drained = floods_after - floods_before;
+        assert!(
+            drained <= (rounds + 1) * (all.len() + 2 * ticks),
+            "{drained} drains in {rounds} rounds"
+        );
+        let idled = idle_after - idle_before;
+        assert!(
+            idled + 1 >= rounds,
+            "the idle one drained {idled} times in {rounds} rounds"
+        );
+        // The floods' descriptors stay raised, so each round's wait ends at once.
+        assert!(
+            woken + 2 >= rounds as u64,
+            "{woken} of {rounds} rounds woken"
+        );
         supervisor.shut_down();
-        while supervisor.waiting().is_none() {
-            assert!(asked.elapsed() < WAIT, "the exit was never read");
-            thread::sleep(Duration::from_millis(1));
-        }
-        let took = asked.elapsed();
-        assert!(took < 50 * TICK, "{took:?}");
+        // The round under way, then the one that reads the exit, and the
+        // first round of the shutdown says whom it waits for.
+        supervisor.rounds_pass(3);
+        assert!(
+            supervisor.waiting().is_some(),
+            "the exit was not read in the next round"
+        );
         until(|world| world.seen.contains(&(idle_id, Seen::OwnerExited)));
         assert!(
             flooding
@@ -3985,6 +4203,33 @@ mod tests {
         supervisor.stop();
     }
 
+    /// A round's wait is woken only by a raised descriptor: with no
+    /// instance it never is, and one instance whose descriptor stays raised
+    /// wakes every round.
+    #[test]
+    fn only_a_raised_descriptor_wakes_a_round() {
+        let mut supervised = supervisor(1, 20_000, fake_library());
+        let supervisor = &mut supervised.supervisor;
+        supervisor.rounds_pass(3);
+        assert_eq!(supervisor.woken(), 0, "no instance, nothing to wake it");
+        let flood = session(0x4d, 1);
+        script(
+            &flood,
+            Script {
+                floods_at_once: true,
+                ..Script::default()
+            },
+        );
+        supervisor.start_client(metadata(&flood, "2026-11-13T10:00:00.000Z"));
+        all_opened(supervisor, std::slice::from_ref(&flood));
+        let (from, woken) = (supervisor.rounds(), supervisor.woken());
+        supervisor.rounds_pass(5);
+        let rounds = supervisor.rounds() - from;
+        let woke = supervisor.woken() - woken;
+        assert!(woke + 2 >= rounds, "{woke} of {rounds} rounds woken");
+        supervisor.stop();
+    }
+
     /// #462: an instance with nothing to deliver is drained once a round,
     /// not again and again until the round's bound.
     #[test]
@@ -3998,10 +4243,11 @@ mod tests {
             (idle.clone(), ClientEvent::Opened { status: false })
         );
         let id = guid(&idle);
-        let earlier = world().drains[&id];
-        thread::sleep(10 * TICK);
+        let (earlier, from) = (world().drains[&id], supervisor.rounds());
+        supervisor.rounds_pass(10);
         let drained = world().drains[&id] - earlier;
-        assert!(drained < 100, "{drained} drains in about 10 rounds");
+        let rounds = usize::try_from(supervisor.rounds() - from).unwrap();
+        assert!(drained <= rounds + 1, "{drained} drains in {rounds} rounds");
         supervisor.stop();
     }
 
@@ -4223,7 +4469,7 @@ mod tests {
             ..
         } = supervisor(1, 200, stalls);
         supervisor.start_client(metadata(&id, "2026-11-13T10:00:00.000Z"));
-        started.recv_timeout(WAIT).unwrap();
+        crate::give_up::received("the start", &started);
         let report = supervisor.stop();
         assert!(report.instances.is_empty(), "{report:?}");
         assert_eq!(report.unfinished, ["release 0.1.0 load"]);
@@ -4561,6 +4807,46 @@ mod tests {
         );
     }
 
+    /// The tests' barrier (#1704): the supervisor says every request is
+    /// answered only while no open client's request awaits its answer, and
+    /// counts every command the UI gave it; once its thread has ended, it
+    /// never says so.
+    #[test]
+    fn every_request_is_answered_once_none_awaits_its_answer() {
+        let id = session(8, 2);
+        let silent = Script {
+            silent: true,
+            ..Script::default()
+        };
+        let Supervised {
+            mut supervisor,
+            directory: _home,
+            ..
+        } = opened_with(&id, silent);
+        assert!(supervisor.answered(), "nothing was asked");
+        supervisor.request(&id, Asked::Acquire);
+        assert!(!supervisor.answered(), "the Acquire awaits its answer");
+        assert_eq!(supervisor.given(), 2, "the start and the request");
+        supervisor.stop();
+        assert!(!supervisor.answered(), "the thread has ended");
+    }
+
+    /// The tests' barrier (#1704): an answered request awaits nothing.
+    #[test]
+    fn an_answered_request_leaves_every_request_answered() {
+        let id = session(8, 3);
+        let Supervised {
+            mut supervisor,
+            directory: _home,
+            ..
+        } = opened_with(&id, Script::default());
+        supervisor.request(&id, Asked::Acquire);
+        let accepted = presented(Presentation::Answered(Asked::Acquire, Ok(())));
+        assert_eq!(next(&supervisor), (id.clone(), accepted));
+        assert!(supervisor.answered());
+        supervisor.stop();
+    }
+
     /// Client supervisor (#108; core-v1 "bounded pending ledger"): the ledger
     /// holds at most the requests the instance may have accepted (its queued
     /// request records plus its operations); one more is refused at once, never
@@ -4747,23 +5033,25 @@ mod tests {
             );
             let mut limits = climon2_core::config::Limits::default().library();
             limits.operation_ms = operation_ms;
+            // The shutdown's clock stands still until the test moves it.
+            let clock = Still::new();
             let Supervised {
                 mut supervisor,
                 directory: _home,
                 ..
-            } = limited(1, shutdown_ms, fake_library(), limits);
+            } = deadlined(shutdown_ms, limits, &clock);
             supervisor.start_client(metadata(&id, "2026-11-13T10:00:00.000Z"));
             assert_eq!(
                 next(&supervisor),
                 (id.clone(), ClientEvent::Opened { status: false })
             );
             supervisor.request(&id, Asked::Input(held, b"z".to_vec()));
-            let started = Instant::now();
-            let report = supervisor.stop();
-            let took = started.elapsed();
-            if silent {
-                assert!(took >= Duration::from_millis(400), "{took:?}");
-            }
+            let report = if silent {
+                supervisor.shut_down();
+                waited_out(&mut supervisor, &clock, Duration::from_millis(400))
+            } else {
+                supervisor.stop()
+            };
             let joined = report.instances.iter().all(|(_, evidence)| evidence.joined);
             assert_eq!(joined, index != 3, "{report:?}");
             if index == 3 {
@@ -4899,8 +5187,7 @@ mod tests {
     }
 
     /// What `supervisor` reports of each session until `done` holds of all
-    /// of it, waiting at most [`WAIT`] for each report; presentation is
-    /// left out.
+    /// of it; presentation is left out.
     fn reports_until(
         supervisor: &Supervisor,
         mut done: impl FnMut(&BTreeMap<SessionAt, Vec<ClientEvent>>) -> bool,
@@ -4915,15 +5202,30 @@ mod tests {
         reports
     }
 
-    /// When `id`'s instances reached `seen`, in order.
-    fn times(id: &SessionAt, seen: Seen) -> Vec<Instant> {
-        let id = guid(id);
-        let world = world();
-        let times = world.times.iter();
-        times
-            .filter(|(at, what, _)| *at == id && *what == seen)
-            .map(|(_, _, when)| *when)
-            .collect()
+    /// `id`'s `nth` retry, once scheduled, starts its next generation only
+    /// once `clock` has moved its `delay_ms` on: not in the rounds that
+    /// follow while it stands still, nor while a millisecond is left, and
+    /// at once when none is.
+    fn retried_after(
+        supervised: &Supervised,
+        clock: &Still,
+        id: &SessionAt,
+        nth: usize,
+        delay_ms: u64,
+    ) {
+        crate::give_up::wait_for("a scheduled retry", || {
+            (scheduled(&supervised.log(), id).len() >= nth).then_some(())
+        });
+        let before = generations(id);
+        supervised.supervisor.rounds_pass(2);
+        assert_eq!(generations(id), before, "retry {nth} at once");
+        clock.advance(Duration::from_millis(delay_ms - 1));
+        supervised.supervisor.rounds_pass(2);
+        assert_eq!(generations(id), before, "retry {nth} before {delay_ms} ms");
+        clock.advance(Duration::from_millis(1));
+        let mut after = before.clone();
+        after.push(before.last().map_or(1, |last| last + 1));
+        generations_become(id, &after);
     }
 
     /// The delays `log` says the supervisor scheduled for `id`'s retries.
@@ -4936,6 +5238,14 @@ mod tests {
                 delay.split_whitespace().next().unwrap().parse().unwrap()
             })
             .collect()
+    }
+
+    /// How many of `id`'s instances `log` says the supervisor started: it
+    /// says so as it starts each, on its own thread.
+    fn starts(log: &str, id: &SessionAt) -> usize {
+        let session = format!("session={id}");
+        let started = |line: &&str| line.contains("client starting") && line.contains(&session);
+        log.lines().filter(started).count()
     }
 
     /// The connection generation each of `id`'s instances was created in.
@@ -4955,7 +5265,8 @@ mod tests {
     /// a fresh instance in the next connection generation, created only
     /// once the one before was destroyed and its owner joined, after a
     /// backoff from `retry.initial_ms` doubling to `retry.cap_ms` (100, 200,
-    /// then 300 ms at the cap rather than 400). The row hears each failure
+    /// then 300 ms at the cap rather than 400) on the supervisor's clock,
+    /// which stands still until the test moves it. The row hears each failure
     /// with its diagnostic and a retry, then Starting for each attempt,
     /// until one opens; a later loss is retried again from the initial
     /// delay.
@@ -4979,9 +5290,21 @@ mod tests {
             jitter_percent: 0,
         };
         let limits = climon2_core::config::Limits::default().library();
-        let mut supervised = retrying(1, 20_000, fake_library(), (limits, backoff));
+        let clock = Still::new();
+        let still = Arc::clone(&clock);
+        let first = Identifiers::default();
+        let retry = (limits, backoff);
+        let mut supervised = configured(1, 20_000, fake_library(), retry, first, |context| {
+            context.clock = still;
+        });
+        supervised
+            .supervisor
+            .start_client(metadata(&id, "2026-11-13T10:00:00.000Z"));
+        let delays = [100, 200, 300, 100];
+        for (index, delay) in delays.into_iter().enumerate() {
+            retried_after(&supervised, &clock, &id, index + 1, delay);
+        }
         let supervisor = &mut supervised.supervisor;
-        supervisor.start_client(metadata(&id, "2026-11-13T10:00:00.000Z"));
         let opened = ClientEvent::Opened { status: false };
         let reports = reports_until(supervisor, |reports| {
             reports
@@ -5014,15 +5337,6 @@ mod tests {
         let mut lives: Vec<_> = attempt.iter().cycle().take(12).copied().collect();
         lives.push(Seen::Created);
         assert_eq!(seen(&guid(&id)), lives);
-        let (created, exited) = (times(&id, Seen::Created), times(&id, Seen::OwnerExited));
-        let delays = [100, 200, 300, 100];
-        for (index, least) in delays.into_iter().enumerate() {
-            let waited = created[index + 1] - exited[index];
-            assert!(
-                waited >= Duration::from_millis(least),
-                "{index}: {waited:?}"
-            );
-        }
         supervisor.stop();
         assert_eq!(scheduled(&supervised.log(), &id), delays);
     }
@@ -5257,40 +5571,56 @@ mod tests {
     }
 
     /// Owner decision on #116 (2026-11-16): discovery proving a session
-    /// gone drops the retry already scheduled for it.
+    /// gone drops the retry already scheduled for it. The supervisor's
+    /// clock stands still until the test moves it, so the retry cannot
+    /// fall due before `forget`; a second session, failing too, is started
+    /// after `forget` and its retry scheduled, which proves `forget` was
+    /// taken in. Its retry, due at the same moment, starting once the clock
+    /// moves is the round in which the dropped one would have started.
     #[test]
     fn a_scheduled_retry_is_dropped_once_its_session_is_gone() {
-        let id = session(24, 1);
-        let failing = Script {
+        let [id, witness] = [session(24, 1), session(24, 2)];
+        let failing = || Script {
             ends_unopened: Some(b"transport io_error: refused"),
             retry: native::RETRY_PASSIVE,
             ..Script::default()
         };
-        script(&id, failing);
+        script(&id, failing());
+        script(&witness, failing());
         let backoff = Backoff {
             initial_ms: 100,
             cap_ms: 100,
             jitter_percent: 0,
         };
         let limits = climon2_core::config::Limits::default().library();
-        let mut supervised = retrying(1, 20_000, fake_library(), (limits, backoff));
+        let clock = Still::new();
+        let still = Arc::clone(&clock);
+        let first = Identifiers::default();
+        let retry = (limits, backoff);
+        let mut supervised = configured(2, 20_000, fake_library(), retry, first, |context| {
+            context.clock = still;
+        });
+        let created = "2026-11-13T10:00:00.000Z";
+        supervised.supervisor.start_client(metadata(&id, created));
+        crate::give_up::wait_for("a scheduled retry", || {
+            (!scheduled(&supervised.log(), &id).is_empty()).then_some(())
+        });
+        supervised.supervisor.forget(id.clone());
         supervised
             .supervisor
-            .start_client(metadata(&id, "2026-11-13T10:00:00.000Z"));
-        let deadline = Instant::now() + WAIT;
-        while scheduled(&supervised.log(), &id).is_empty() {
-            assert!(Instant::now() < deadline, "no retry was scheduled");
-            thread::sleep(Duration::from_millis(5));
-        }
+            .start_client(metadata(&witness, created));
+        crate::give_up::wait_for("the witness's scheduled retry", || {
+            (!scheduled(&supervised.log(), &witness).is_empty()).then_some(())
+        });
+        clock.advance(Duration::from_millis(backoff.initial_ms.into()));
+        generations_become(&witness, &[1, 2]);
         let supervisor = &mut supervised.supervisor;
-        supervisor.forget(id.clone());
-        // Three times the backoff: a retry still scheduled would start.
-        thread::sleep(Duration::from_millis(300));
         supervisor.stop();
         assert_eq!(generations(&id), [1]);
         let reports: Vec<_> = supervisor
             .reports
             .try_iter()
+            .filter(|(at, _)| *at == id)
             .map(|(_, event)| event)
             .collect();
         assert!(!reports.contains(&ClientEvent::Starting), "{reports:?}");
@@ -5356,11 +5686,8 @@ mod tests {
 
     /// Waits until `id`'s connection generations are `expected`.
     fn generations_become(id: &SessionAt, expected: &[u64]) {
-        let deadline = Instant::now() + WAIT;
-        while generations(id) != expected {
-            assert!(Instant::now() < deadline, "{:?}", generations(id));
-            thread::sleep(Duration::from_millis(5));
-        }
+        let became = crate::give_up::poll_for(|| (generations(id) == expected).then_some(()));
+        assert!(became.is_some(), "{:?}", generations(id));
     }
 
     /// STR-02 and ADV-04 (#503): asking again for a session's client never
@@ -5390,36 +5717,35 @@ mod tests {
         let created = "2026-11-13T10:00:00.000Z";
         let supervisor = &supervised.supervisor;
         supervisor.start_client(metadata(&failing, created));
-        let deadline = Instant::now() + WAIT;
-        while scheduled(&supervised.log(), &failing).is_empty() {
-            assert!(Instant::now() < deadline, "no retry was scheduled");
-            thread::sleep(Duration::from_millis(5));
-        }
+        crate::give_up::wait_for("a scheduled retry", || {
+            (!scheduled(&supervised.log(), &failing).is_empty()).then_some(())
+        });
         let supervisor = &supervised.supervisor;
         supervisor.forget(failing.clone());
         supervisor.start_client(metadata(&failing, created));
         generations_become(&failing, &[1, 2]);
-        let deadline = Instant::now() + WAIT;
-        while scheduled(&supervised.log(), &failing).len() < 2 {
-            assert!(Instant::now() < deadline, "forgetting was not undone");
-            thread::sleep(Duration::from_millis(5));
-        }
+        crate::give_up::wait_for("forgetting to be undone", || {
+            (scheduled(&supervised.log(), &failing).len() >= 2).then_some(())
+        });
         supervisor.start_client(metadata(&failing, created));
         generations_become(&failing, &[1, 2, 3]);
 
         let supervisor = &supervised.supervisor;
         supervisor.start_client(metadata(&live, created));
         supervisor.start_client(metadata(&live, created));
-        let deadline = Instant::now() + WAIT;
         loop {
             let (id, event) = next(supervisor);
             if id == live && event == (ClientEvent::Opened { status: false }) {
                 break;
             }
-            assert!(Instant::now() < deadline);
         }
         supervisor.start_client(metadata(&live, created));
-        thread::sleep(Duration::from_millis(100));
+        supervisor.rounds_pass(2);
+        assert_eq!(
+            starts(&supervised.log(), &live),
+            1,
+            "one start while one lives"
+        );
         assert_eq!(generations(&live), [1], "one instance while one lives");
         supervisor.drop_client(live.clone(), "dropped".into());
         generations_become(&live, &[1, 2]);
@@ -5587,21 +5913,34 @@ mod tests {
         let mut limits = climon2_core::config::Limits::default().library();
         limits.event_bytes = one_report(&id);
         limits.delivery_stall_ms = 200;
-        let mut supervised = limited(1, 20_000, fake_library(), limits);
+        // The supervisor's clock stands still until the test moves it.
+        let clock = Still::new();
+        let still = Arc::clone(&clock);
+        let first = Identifiers::default();
+        let mut supervised = configured(
+            1,
+            20_000,
+            fake_library(),
+            (limits, NEVER),
+            first,
+            |context| {
+                context.clock = still;
+            },
+        );
         let supervisor = &mut supervised.supervisor;
         supervisor.start_client(metadata(&id, "2026-11-13T10:00:00.000Z"));
         let opened = ClientEvent::Opened { status: false };
         assert_eq!(next(supervisor), (id.clone(), opened));
-        let since = Instant::now();
+        supervisor.rounds_pass(2);
+        clock.advance(Duration::from_millis(199));
+        supervisor.rounds_pass(2);
+        let early: Vec<_> = supervisor.reports.try_iter().collect();
+        assert_eq!(early, [], "failed before its stall");
+        clock.advance(Duration::from_millis(1));
         let why = "delivery congestion lasted past 200 ms";
         assert_eq!(
             next(supervisor),
             (id.clone(), ClientEvent::Unavailable(why.into()))
-        );
-        assert!(
-            since.elapsed() >= Duration::from_millis(150),
-            "{:?}",
-            since.elapsed()
         );
         assert_eq!(
             next(supervisor),
@@ -5681,10 +6020,19 @@ mod tests {
         assert_eq!((&id, &event), (&idle, &opened));
         supervisor.processed(&idle, backlog::footprint(&idle, &event));
         let drains = || world().drains.get(&guid(&idle)).copied().unwrap_or(0);
-        let before = drains();
-        thread::sleep(Duration::from_millis(500));
+        // The rounds that took in the idle client's Open, which raised its
+        // descriptor, are over.
+        supervisor.rounds_pass(2);
+        let (before, from, woken) = (drains(), supervisor.rounds(), supervisor.woken());
+        supervisor.rounds_pass(10);
         let drained = drains() - before;
-        assert!(drained < 100, "{drained} drains in 500 ms");
+        let rounds = usize::try_from(supervisor.rounds() - from).unwrap();
+        assert!(drained <= rounds + 1, "{drained} drains in {rounds} rounds");
+        let woke = supervisor.woken() - woken;
+        assert_eq!(
+            woke, 0,
+            "the congested client's notification woke {woke} rounds"
+        );
         supervisor.stop();
     }
 
@@ -5733,7 +6081,10 @@ mod tests {
 
     /// Owner decision on #116 (2026-11-16): once discovery proves a
     /// session gone, nothing retries it, even a client lost after that,
-    /// while another session still starts and opens.
+    /// while another session still starts and opens. The other session is
+    /// started after `forget` and opens before the gone one's client is
+    /// let go, which proves `forget` was taken in before the client is
+    /// lost; the round that hears it lost would also start its retry.
     #[test]
     fn a_session_proven_gone_is_never_retried() {
         let [gone, other] = [session(23, 1), session(23, 2)];
@@ -5756,26 +6107,36 @@ mod tests {
         let id = guid(&gone);
         until(|world| world.seen.contains(&(id, Seen::Created)));
         supervisor.forget(gone.clone());
-        let_go(&gone);
-        until(|world| world.seen.contains(&(id, Seen::OwnerExited)));
         supervisor.start_client(metadata(&other, "2026-11-13T10:00:01.000Z"));
         let opened = ClientEvent::Opened { status: false };
-        let reports = reports_until(supervisor, |reports| {
+        let mut reports = reports_until(supervisor, |reports| {
             reports
                 .get(&other)
                 .is_some_and(|events| events.contains(&opened))
         });
+        let_go(&gone);
+        let retrying = ClientEvent::Recovery(Recovery::Retrying(
+            "the client stopped before it opened".into(),
+        ));
+        while !reports
+            .get(&gone)
+            .is_some_and(|events| events.contains(&retrying))
+        {
+            let (at, event) = next(supervisor);
+            if !matches!(event, ClientEvent::Presentation(_)) {
+                reports.entry(at).or_default().push(event);
+            }
+        }
+        supervisor.stop();
+        let later = supervisor.reports.try_iter();
+        for (at, event) in later.filter(|(_, event)| !matches!(event, ClientEvent::Presentation(_)))
+        {
+            reports.entry(at).or_default().push(event);
+        }
         assert_eq!(
             reports[&gone],
-            [
-                opened.clone(),
-                ClientEvent::Ended,
-                ClientEvent::Recovery(Recovery::Retrying(
-                    "the client stopped before it opened".into()
-                )),
-            ]
+            [opened.clone(), ClientEvent::Ended, retrying]
         );
-        supervisor.stop();
         assert_eq!(generations(&gone), [1]);
     }
 
@@ -5890,8 +6251,8 @@ mod tests {
         supervisor.start_client(metadata(&first, "2026-11-16T10:00:02.000Z"));
         supervisor.start_client(metadata(&second, "2026-11-16T10:00:01.000Z"));
         until(|world| world.seen.contains(&(guid(&first), Seen::OwnerExited)));
-        // Ten ticks: an earlier reconsideration would have started it.
-        thread::sleep(Duration::from_millis(200));
+        // Ten rounds: an earlier reconsideration would have started it.
+        supervisor.rounds_pass(10);
         supervisor.stop();
         assert!(!supervised.started(&second));
         let log = supervised.log();
@@ -5907,7 +6268,7 @@ mod tests {
             .start_client(metadata(&id, "2026-11-16T10:00:00.000Z"));
         let (_, event) = next(&blocked.supervisor);
         assert!(matches!(event, ClientEvent::AwaitingResources(_)));
-        thread::sleep(Duration::from_millis(200));
+        blocked.supervisor.rounds_pass(10);
         blocked.supervisor.stop();
         let log = blocked.log();
         let once = "client library resource-blocked";
@@ -5920,8 +6281,8 @@ mod tests {
     /// What its release reserves once loaded: 64 MiB.
     const RELEASE: u64 = 64 << 20;
 
-    /// `id`'s reports, in order, until `last` (included), each within
-    /// [`WAIT`]; other sessions' reports go to `others`.
+    /// `id`'s reports, in order, until `last` (included); other sessions'
+    /// reports go to `others`.
     fn reports_of(
         supervisor: &Supervisor,
         id: &SessionAt,
@@ -5987,10 +6348,11 @@ mod tests {
     /// is never loaded, its sessions resource-blocked; one whose
     /// configured reservation fits is loaded, then raised to its qualified
     /// 64 MiB before any create. A raise one byte short leaves its session
-    /// resource-blocked, its library loaded once however often it is
-    /// reconsidered; with the raise admitted, an instance one byte short is
-    /// resource-blocked, and at exactly the raised reservation and one
-    /// instance it starts.
+    /// resource-blocked, its library loaded once; with the raise admitted,
+    /// an instance one byte short is resource-blocked, and at exactly the
+    /// raised reservation and one instance it starts. Reconsidering a
+    /// blocked release is
+    /// [`a_blocked_release_is_reconsidered_when_its_admission_interval_passes`]'s.
     #[test]
     fn a_release_is_raised_to_its_qualified_reservation_before_any_create() {
         let loads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -6005,7 +6367,7 @@ mod tests {
             move |context: &mut Context| {
                 context.admission.release_bytes = 1 << 20;
                 context.admission.total_bytes = total;
-                context.admission.admission_ms = 1;
+                context.admission.admission_ms = 3_600_000;
             }
         };
         let id = session(41, 1);
@@ -6024,8 +6386,6 @@ mod tests {
         let why = "not enough memory: 67108864 bytes needed, 67108863 bytes available";
         let blocked = ClientEvent::AwaitingResources(why.into());
         assert_eq!(next(unraised), (id.clone(), blocked));
-        // Reconsidered every millisecond meanwhile.
-        thread::sleep(Duration::from_millis(50));
         unraised.stop();
         assert!(unraised.reports.try_iter().next().is_none());
         assert_eq!(loads.load(Ordering::SeqCst), 1);
@@ -6048,6 +6408,147 @@ mod tests {
         assert_eq!(raised.reserved(), RELEASE + INSTANCE);
         raised.stop();
         assert_eq!(loads.load(Ordering::SeqCst), 3);
+    }
+
+    /// LIM-04 and the admission rate limit (#120, #1725): a resource-blocked
+    /// release is reconsidered once `retry.admission_ms` has passed on the
+    /// supervisor's clock, and not a moment before. One whose configured
+    /// reservation and load thread do not fit is never loaded, however often
+    /// it is reconsidered; one loaded whose raise to its qualified
+    /// reservation does not fit is qualified again, its library loaded once.
+    /// The test moves the clock and drives each round itself, so no slow
+    /// machine changes what it reaches.
+    #[test]
+    fn a_blocked_release_is_reconsidered_when_its_admission_interval_passes() {
+        let interval = Duration::from_secs(60);
+        for (total, loaded) in [((3 << 20) - 1, false), (RELEASE - 1, true)] {
+            let loads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let counted = Arc::clone(&loads);
+            let load: Load = Box::new(move |_| {
+                counted.fetch_add(1, Ordering::SeqCst);
+                Ok(FAKE_LIBRARY)
+            });
+            let (mut state, clock, _home) = on_still(load, |admission| {
+                admission.release_bytes = 1 << 20;
+                admission.total_bytes = total;
+            });
+            let subject = metadata(&session(53, 1), "2026-11-16T10:00:00.000Z");
+            let version = subject.version().unwrap().clone();
+            state.command(Command::Start(Box::new(subject)));
+            state.schedule();
+            for (_, load) in std::mem::take(&mut state.loads) {
+                load.join().unwrap();
+            }
+            state.internals();
+            let until = blocked(&state, &version, loaded);
+            clock.advance(interval - Duration::from_millis(1));
+            state.schedule();
+            assert_eq!(
+                blocked(&state, &version, loaded),
+                until,
+                "reconsidered early"
+            );
+            clock.advance(Duration::from_millis(1));
+            state.schedule();
+            let again = blocked(&state, &version, loaded);
+            assert_eq!(again, until + interval, "not reconsidered");
+            assert_eq!(loads.load(Ordering::SeqCst), usize::from(loaded));
+        }
+    }
+
+    /// LIM-04 and the admission rate limit (#120, #1725): a session whose
+    /// instance waits for admission where it would run is resource-blocked
+    /// until one `retry.admission_ms` from then, on the supervisor's clock.
+    #[test]
+    fn a_session_awaiting_admission_waits_one_interval_on_the_supervisor_clock() {
+        let (mut state, clock, _home) = on_still(fake_library(), |_| {});
+        clock.advance(Duration::from_secs(5));
+        let subject = metadata(&session(54, 1), "2026-11-16T10:00:00.000Z");
+        state.await_admission(subject, "short".into());
+        let entry = state.queue.entries().next().expect("a waiting session");
+        let until = crate::Clock::now(&*clock) + Duration::from_secs(60);
+        assert_eq!(entry.blocked, Some(("short".into(), until)));
+    }
+
+    /// A supervisor state a test drives itself, on no thread, scheduling by
+    /// a clock that stands still until the test moves it, with an admission
+    /// interval of a minute, its admission changed by `adjust`; and its
+    /// climon2 home.
+    fn on_still(
+        load: Load,
+        adjust: impl FnOnce(&mut Admission),
+    ) -> (super::State, Arc<Still>, tempfile::TempDir) {
+        let directory = tempfile::tempdir().unwrap();
+        let limits = climon2_core::config::Limits::default().library();
+        let first = Identifiers::default();
+        let lanes = (8, 20_000);
+        let mut context = context(directory.path(), lanes, load, (limits, NEVER), first);
+        context.admission.admission_ms = 60_000;
+        adjust(&mut context.admission);
+        let clock = Still::new();
+        context.clock = clock.clone();
+        (super::State::new(context, unshared()), clock, directory)
+    }
+
+    /// The supervisor's clock in a test: it stands still, at whatever
+    /// moment it was made, until it is moved.
+    struct Still(std::sync::Mutex<Instant>);
+
+    impl Still {
+        fn new() -> Arc<Self> {
+            Arc::new(Self(std::sync::Mutex::new(crate::Clock::now(
+                &crate::System,
+            ))))
+        }
+
+        fn advance(&self, by: Duration) {
+            *self.0.lock().unwrap() += by;
+        }
+    }
+
+    impl crate::Clock for Still {
+        fn now(&self) -> Instant {
+            *self.0.lock().unwrap()
+        }
+
+        fn wall(&self) -> std::time::SystemTime {
+            std::time::SystemTime::UNIX_EPOCH
+        }
+    }
+
+    /// A clock that moves on by a step each time it is read.
+    struct Ticking {
+        at: std::sync::Mutex<Instant>,
+        step: Duration,
+    }
+
+    impl Ticking {
+        fn new(step: Duration) -> Self {
+            let at = std::sync::Mutex::new(climon2_platform::clock::epoch());
+            Self { at, step }
+        }
+    }
+
+    impl crate::Clock for Ticking {
+        fn now(&self) -> Instant {
+            let mut at = self.at.lock().unwrap();
+            *at += self.step;
+            *at
+        }
+
+        fn wall(&self) -> std::time::SystemTime {
+            std::time::SystemTime::UNIX_EPOCH
+        }
+    }
+
+    /// Until when `version`'s release is resource-blocked, asserting whether
+    /// its library is loaded.
+    fn blocked(state: &super::State, version: &VersionName, loaded: bool) -> Instant {
+        let Some(Release::Blocked { until, library, .. }) = state.releases.get(version) else {
+            panic!("the release is not resource-blocked");
+        };
+        assert_eq!(library.is_some(), loaded);
+        *until
     }
 
     /// Relaxed qualification and LIM-01 (Monitor; #120): a release that
@@ -6353,8 +6854,8 @@ mod tests {
         supervisor.remove(metadata(&open, "2026-11-16T10:00:02.000Z"), true);
         let (_, cleaned) = reported_until(supervisor, &open, &ClientEvent::Removed);
         assert!(cleaned);
-        // Ten ticks: an earlier reconsideration would have started it.
-        thread::sleep(Duration::from_millis(200));
+        // Ten rounds: an earlier reconsideration would have started it.
+        supervisor.rounds_pass(10);
         supervisor.stop();
         assert!(kills(&blocked).is_empty());
         assert!(generations(&blocked).is_empty());
@@ -6380,29 +6881,29 @@ mod tests {
                 ..Script::default()
             },
         );
-        let Supervised {
-            mut supervisor,
-            directory: _home,
-            ..
-        } = supervisor(1, 20_000, fake_library());
+        let mut supervised = supervisor(1, 20_000, fake_library());
+        let supervisor = &mut supervised.supervisor;
         supervisor.start_client(metadata(&opening, "2026-11-16T10:00:02.000Z"));
         let published = guid(&opening);
         until(|world| world.looked_up.contains(&published));
         supervisor.start_client(metadata(&waiting, "2026-11-16T10:00:01.000Z"));
         supervisor.remove(metadata(&waiting, "2026-11-16T10:00:01.000Z"), true);
         supervisor.start_client(metadata(&waiting, "2026-11-16T10:00:01.000Z"));
-        // Ten ticks: a Kill-only instance started meanwhile would have sent
-        // its Kill.
-        thread::sleep(Duration::from_millis(200));
+        // Ten rounds: none started a Kill-only instance meanwhile, which
+        // would have sent its Kill.
+        supervisor.rounds_pass(10);
+        assert_eq!(starts(&supervised.log(), &waiting), 0);
+        let supervisor = &mut supervised.supervisor;
         assert!(kills(&waiting).is_empty());
         let_go(&opening);
-        let (reports, cleaned) = reported_until(&supervisor, &waiting, &ClientEvent::Removed);
+        let (reports, cleaned) = reported_until(supervisor, &waiting, &ClientEvent::Removed);
         assert_eq!(reports, [killed_by(9), ClientEvent::Removed]);
         assert!(cleaned);
         assert_eq!(kills(&waiting), [2]);
-        thread::sleep(Duration::from_millis(200));
+        supervisor.rounds_pass(10);
+        assert_eq!(starts(&supervised.log(), &waiting), 1, "the Kill-only one");
         assert_eq!(opens(&waiting), 0, "no monitoring client after the Delete");
-        supervisor.stop();
+        supervised.supervisor.stop();
     }
 
     /// LIM-05 and DEL-02 (pure supplement over the fake library; #119 with
@@ -6678,11 +7179,9 @@ mod tests {
             reports[&held],
             [opened.clone(), ClientEvent::Ended, retrying.clone()]
         );
-        let deadline = Instant::now() + WAIT;
-        while scheduled(&supervised.log(), &scheduled_retry).is_empty() {
-            assert!(Instant::now() < deadline, "no retry was scheduled");
-            thread::sleep(Duration::from_millis(10));
-        }
+        crate::give_up::wait_for("a scheduled retry", || {
+            (!scheduled(&supervised.log(), &scheduled_retry).is_empty()).then_some(())
+        });
         supervisor.remove(metadata(&held, "2026-11-13T10:00:04.000Z"), true);
         supervisor.remove(metadata(&scheduled_retry, "2026-11-13T10:00:05.000Z"), true);
         let_go(&held);

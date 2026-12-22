@@ -6,6 +6,7 @@ import json
 import re
 import sys
 
+from affected import affected
 from ci_github import ApiError, fixture_api, gh_api
 from quality_paths import gates_for, needs_checks, required_gates
 
@@ -68,24 +69,42 @@ def changed_paths(api, root, pr, comparison):
     return {item[key] for item in files for key in ("filename", "previous_filename") if key in item}
 
 
-def hosted_checks(args, jobs):
+def opted_out(jobs, scope, step):
+    """Whether the scope job ran its opt-out step: a skip alone is no proof."""
+    return any(
+        item["name"] == step and item["conclusion"] == "success"
+        for item in jobs.get(scope, {}).get("steps", [])
+    )
+
+
+# Each system's jobs that run on every pull request, and those that run when its
+# change affects that system (#1612 points 6 and 9, #1662, #1663).
+MACOS_ALWAYS = ["Release artifact / macos-universal", "Smoke / macos-15"]
+MACOS_AFFECTED = ["Platform / macos-15", "Scenarios / macos-15"]
+WINDOWS_ALWAYS = ["Windows dist / windows-2025", "Smoke / windows-2025"]
+WINDOWS_AFFECTED = ["Platform / windows-2025", "Scenarios / windows-2025"]
+
+
+def hosted_checks(args, jobs, paths):
     required = [
         "Platforms", "ubuntu-24.04 / bash 5", "Platform-neutral / ubuntu-24.04",
-        "Platform-neutral / windows-latest", "Windows scope", "Windows dist / windows-2025",
-        "Release artifact / linux-x86_64-gnu", "Release artifact / macos-universal",
-        "Final archive / ubuntu-24.04 / bash 5",
+        "Archive scope", "Release artifact / linux-x86_64-gnu",
+        *MACOS_ALWAYS, *WINDOWS_ALWAYS,
     ]
-    if args.macos_tests == "on":
-        required.extend(["macos-15 / bash 5", "Final archive / macos-15 / bash 5"])
-    # Even with the switch off, xtask can force Windows testing. Accept only
-    # an explicit opt-out from the scope job, never a skipped test by itself.
-    scope = jobs.get("Windows scope", {})
-    excluded = args.windows_tests == "off" and any(
-        step["name"] == "Windows scope excludes runtime tests" and step["conclusion"] == "success"
-        for step in scope.get("steps", [])
-    )
-    if not excluded:
-        required.extend(["Windows test / windows-2025", "Windows archive / windows-2025"])
+    # The same rule the Platforms job asks (tools/affected.py), here over the
+    # pull request's changed paths.
+    systems = affected(paths)
+    if "macos" in systems:
+        required.extend(MACOS_AFFECTED)
+    # Only a change to packaging, a tag or a release runs the archive jobs
+    # (#1794). Accept their skip only from the Archive scope's opt-out.
+    archives = not opted_out(jobs, "Archive scope", "Archive scope excludes the archive jobs")
+    if archives:
+        required.append("Final archive / ubuntu-24.04 / bash 5")
+    if "windows" in systems:
+        required.extend(WINDOWS_AFFECTED)
+        if archives:
+            required.append("Windows archive / windows-2025")
         if args.windows_quality == "on":
             required.append("Windows-only CRAP and mutation / windows-2025")
     return required
@@ -121,7 +140,7 @@ def verdict(api, args, pr):
         url = f"{root}/actions/runs/{run['id']}/jobs?filter=latest&per_page=100"
         jobs = {job["name"]: job for job in api("GET", url)["jobs"]}
         if workflow == "check":
-            names = hosted_checks(args, jobs)
+            names = hosted_checks(args, jobs, paths)
         for name in names:
             job = jobs.get(name)
             if not job or job["status"] != "completed" or job["conclusion"] != "success":
@@ -243,8 +262,6 @@ def main():
     publisher = commands.choices["publish"]
     publisher.add_argument("--run-id", type=int, required=True)
     publisher.add_argument("--own-runners", default="")
-    publisher.add_argument("--macos-tests", default="")
-    publisher.add_argument("--windows-tests", default="")
     publisher.add_argument("--windows-quality", default="")
     activation = commands.choices["activate"]
     activation.set_defaults(head=None)

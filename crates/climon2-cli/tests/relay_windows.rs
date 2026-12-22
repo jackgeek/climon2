@@ -26,10 +26,10 @@ use std::{
     net::{SocketAddr, TcpStream},
     path::{Path, PathBuf},
     process::{Command, Output},
-    thread::{self, JoinHandle},
-    time::{Duration, Instant},
+    sync::atomic::{AtomicBool, Ordering},
+    thread::JoinHandle,
 };
-use support::{Home, Package, TIMEOUT, enter, wait};
+use support::{Home, Package, enter, relay_note, wait};
 use windows_sys::Win32::System::Console::{
     AttachConsole, CTRL_BREAK_EVENT, CTRL_C_EVENT, FreeConsole, GenerateConsoleCtrlEvent,
     SetConsoleCtrlHandler,
@@ -37,8 +37,6 @@ use windows_sys::Win32::System::Console::{
 
 climon2_test_term::outside_relay!();
 
-/// How long one whole test may take outside every job.
-const OUTSIDE: Duration = Duration::from_secs(900);
 const ROWS: u16 = 12;
 const COLS: u16 = 80;
 /// The key bar of a relay nobody is linked to.
@@ -135,7 +133,7 @@ fn relay(
         shown.set(address(screen).filter(|_| drawn(screen)));
         shown.get().is_some()
     };
-    if let Err(error) = terminal.wait_for_screen(TIMEOUT, whole) {
+    if let Err(error) = terminal.wait_for_screen(whole) {
         panic!("{error}\nLOGS:\n{}", home.logs());
     }
     let address = shown.get().expect("the matched screen showed it");
@@ -171,25 +169,25 @@ fn the_relay_listens_and_stops_from_its_menu(model: HostModel) {
         "{}",
         terminal.screen()
     );
-    TcpStream::connect_timeout(&address, TIMEOUT).expect("the listener is bound");
+    TcpStream::connect(address).expect("the listener is bound");
     terminal.send("s").unwrap();
     exited(&mut terminal, &home, 0);
     assert!(
-        TcpStream::connect_timeout(&address, TIMEOUT).is_err(),
+        TcpStream::connect(address).is_err(),
         "a stopped relay listens no more"
     );
 }
 
 #[test]
 fn the_relay_listens_and_stops_from_its_menu_under_windows_terminal() {
-    if !rerun_outside(OUTSIDE) {
+    if !rerun_outside() {
         the_relay_listens_and_stops_from_its_menu(HostModel::WindowsTerminal);
     }
 }
 
 #[test]
 fn the_relay_listens_and_stops_from_its_menu_under_vs_code() {
-    if !rerun_outside(OUTSIDE) {
+    if !rerun_outside() {
         the_relay_listens_and_stops_from_its_menu(HostModel::VsCode);
     }
 }
@@ -197,7 +195,7 @@ fn the_relay_listens_and_stops_from_its_menu_under_vs_code() {
 /// Mints an invitation from the relay's pair key and gives its PIN, once
 /// the pair box shows it whole.
 fn mint(terminal: &mut Terminal, home: &Home) -> String {
-    let minted = climon2_test_term::invitation::mint(terminal, TIMEOUT);
+    let minted = climon2_test_term::invitation::mint(terminal);
     minted.unwrap_or_else(|error| panic!("no PIN shown: {error}\n{}", home.logs()))
 }
 
@@ -206,18 +204,10 @@ fn mint(terminal: &mut Terminal, home: &Home) -> String {
 /// thread gives. Returns once the relay shows the link.
 fn linked(terminal: &mut Terminal, home: &Home, address: SocketAddr) -> JoinHandle<HubLink> {
     let pin = mint(terminal, home);
-    let paired = hub::pair(address, &pin, TIMEOUT).unwrap();
-    let link = hub::link(address, paired, TIMEOUT);
+    let paired = hub::pair(address, &pin).unwrap();
+    let link = hub::link(address, paired);
     wait(terminal, home, " Linked");
     link
-}
-
-/// The relay's own note on its home's lock: `pid <pid>, listening on ...`.
-fn relay_pid(home: &Home) -> u32 {
-    let note = fs::read_to_string(home.home().join(r"links\relay.lock")).unwrap();
-    let pid = note.trim_start_matches("pid ").split(',').next().unwrap();
-    pid.parse()
-        .unwrap_or_else(|_| panic!("the lock's note names no pid: {note:?}"))
 }
 
 /// Set in the copy of this test binary that sends the console of the
@@ -245,21 +235,28 @@ fn climon2_interrupter() {
         SetConsoleCtrlHandler(Some(ignored), 1);
         assert_ne!(GenerateConsoleCtrlEvent(event, 0), 0);
     }
-    // The event reaches this process too, on a thread of its own.
-    thread::sleep(Duration::from_millis(500));
+    // The event reaches this process too, on a thread of its own: it is
+    // sent once that thread has run the handler.
+    climon2_test_term::give_up::wait_for("the console event", || {
+        HEARD.load(Ordering::SeqCst).then_some(())
+    });
 }
 
-/// Handles every console event by ignoring it: the null handler ignores
-/// only Ctrl+C.
+/// Whether [`ignored`] has handled an event in this process.
+static HEARD: AtomicBool = AtomicBool::new(false);
+
+/// Handles every console event by ignoring it, and notes that one came:
+/// the null handler ignores only Ctrl+C.
 unsafe extern "system" fn ignored(_event: u32) -> i32 {
+    HEARD.store(true, Ordering::SeqCst);
     1
 }
 
 /// Sends the console the relay runs in `event`.
 fn interrupt(home: &Home, event: u32) {
     let status = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "climon2_interrupter", "--nocapture"])
-        .env(INTERRUPTER, format!("{} {event}", relay_pid(home)))
+        .args(climon2_test_term::fixture_args("climon2_interrupter"))
+        .env(INTERRUPTER, format!("{} {event}", relay_note(home).0))
         .status()
         .unwrap();
     assert!(status.success(), "the interrupter: {status}");
@@ -277,15 +274,14 @@ fn closed_for_stopping(hub: JoinHandle<HubLink>) {
 /// Every log in `home`, once one records the relay's stop with `status`.
 fn stopped_with(home: &Home, status: u32) -> String {
     let wanted = format!("relay stopped status={status} ");
-    let deadline = Instant::now() + TIMEOUT;
-    loop {
+    climon2_test_term::give_up::until(|gave_up| {
         let logs = home.logs();
         if logs.contains(&wanted) {
-            return logs;
+            return Some(logs);
         }
-        assert!(Instant::now() < deadline, "no {wanted:?} in\n{logs}");
-        thread::sleep(Duration::from_millis(100));
-    }
+        assert!(!gave_up, "no {wanted:?} in\n{logs}");
+        None
+    })
 }
 
 /// RLY-02-W: while a hub monitor is linked, a Ctrl+Break event and a
@@ -321,14 +317,14 @@ fn console_events_stop_the_relay_with_130(model: HostModel) {
 
 #[test]
 fn console_events_stop_the_relay_with_130_under_windows_terminal() {
-    if !rerun_outside(OUTSIDE) {
+    if !rerun_outside() {
         console_events_stop_the_relay_with_130(HostModel::WindowsTerminal);
     }
 }
 
 #[test]
 fn console_events_stop_the_relay_with_130_under_vs_code() {
-    if !rerun_outside(OUTSIDE) {
+    if !rerun_outside() {
         console_events_stop_the_relay_with_130(HostModel::VsCode);
     }
 }
@@ -359,14 +355,14 @@ fn closing_the_console_stops_the_relay_with_129(model: HostModel) {
 
 #[test]
 fn closing_the_console_stops_the_relay_with_129_under_windows_terminal() {
-    if !rerun_outside(OUTSIDE) {
+    if !rerun_outside() {
         closing_the_console_stops_the_relay_with_129(HostModel::WindowsTerminal);
     }
 }
 
 #[test]
 fn closing_the_console_stops_the_relay_with_129_under_vs_code() {
-    if !rerun_outside(OUTSIDE) {
+    if !rerun_outside() {
         closing_the_console_stops_the_relay_with_129(HostModel::VsCode);
     }
 }

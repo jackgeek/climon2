@@ -1,39 +1,96 @@
-//! What the monitor does with the clipboard copies sessions report
-//! (`clipboard-v1`, #476): each goes to [`Clipboard`](crate::clipboard),
-//! which holds it and raises its toast; only prefix+c sends the active
-//! session's held copy, and the notice says it was sent.
+//! What the monitor does about sessions' clipboard copies (`clipboard-v1`,
+//! #476, ADR 0023): a notice of a newer copy raises a toast, and only the
+//! copy command pulls a copy, from the session's daemon, each time it
+//! runs. The whole copy goes to the consumer for the user's clipboard, and
+//! the notice says how any other run ended.
 use super::{Event, Monitor};
 use crate::{
-    clipboard::{self, Copy, Offered},
+    clipboard::{self, Ended, Heard, Notice, Reach},
     consumer::Consumer,
     machine::SessionAt,
+    terminal::Presentation,
 };
+use climon2_embed::request::Request;
 use std::time::Instant;
 
 impl Monitor {
-    /// A clipboard copy `id` reported: held, and a toast says so.
-    pub(super) fn copied(&mut self, id: &SessionAt, copy: Copy) {
+    /// What `id`'s client said of its copy: a notice may raise a toast,
+    /// and anything else belongs to a pull.
+    pub(super) fn copied(&mut self, id: &SessionAt, heard: Heard) {
+        match heard {
+            Heard::Notice(notice) => self.noticed(id, &notice),
+            Heard::Pull(pulled) => self.clipboard.pulling(id, pulled),
+        }
+        self.pull();
+    }
+
+    /// A notice from `id`: its toast, if it is news, names the session and
+    /// the size, never the text.
+    fn noticed(&mut self, id: &SessionAt, notice: &Notice) {
         let label = self.registry.label(id).unwrap_or_default();
         let machine = id.machine.relay().map(|relay| self.remote.name(&relay));
         let label = clipboard::named(&label, machine.as_deref());
-        let Offered { label, hint } = self.clipboard.offer(id, copy, &label);
-        self.toasts.copied(id, label, hint);
+        if let Some(offered) = self.clipboard.noticed(id, notice, &label) {
+            self.toasts.copied(id, offered.label, offered.hint);
+        }
     }
 
-    /// The session prefix+c copies from: the session list's highlighted
-    /// row while it is open, else the selected session.
+    /// The answer to `id`'s Pull clipboard, told to the clipboard; any
+    /// other presentation is none.
+    pub(super) fn pulled(&mut self, id: &SessionAt, presentation: &Presentation) {
+        if let Presentation::Answered(Request::PullClipboard, answer) = presentation {
+            let reach = self.reach(id);
+            self.clipboard.answered(id, answer.is_ok(), reach);
+            self.pull();
+        }
+    }
+
+    /// Whether `id` can be asked for its copy.
+    fn reach(&self, id: &SessionAt) -> Reach {
+        if self.registry.connected(id) {
+            Reach::Connected
+        } else if self.registry.finished(id) {
+            Reach::Finished
+        } else {
+            Reach::Unreachable
+        }
+    }
+
+    /// Sends the Pull clipboard a run waits to send, if its session's
+    /// connection is free for one.
+    fn pull(&mut self) {
+        if let Some(id) = self.clipboard.due() {
+            self.supervisor.request(&id, Request::PullClipboard);
+        }
+    }
+
+    /// The session the copy command copies from: the session list's
+    /// highlighted row while it is open, else the selected session.
     fn active(&self, listing: Option<Option<SessionAt>>) -> Option<SessionAt> {
         listing.unwrap_or_else(|| self.selected.clone())
     }
 
-    /// Prefix+c at `now`: the active session's held copy goes to the
-    /// user's clipboard, and the notice says it was sent; with none held,
-    /// nothing happens.
+    /// The copy command at `now`: the active session's daemon is asked
+    /// for its copy, unless the monitor already knows how that would end.
+    /// With no active session, nothing happens.
     pub(super) fn copy(&mut self, now: Instant, consumer: &dyn Consumer) {
-        let active = self.active(consumer.highlighted(&self.registry.rows()));
-        if let Some(bytes) = active.and_then(|id| self.clipboard.send(&id)) {
-            self.events.push(Event::Clipboard(bytes));
-            self.notice.say(now, clipboard::SENT);
+        let Some(id) = self.active(consumer.highlighted(&self.registry.rows())) else {
+            return;
+        };
+        let reach = self.reach(&id);
+        self.clipboard.run(&id, reach, now);
+        self.pull();
+        self.copy_ended(now);
+    }
+
+    /// A run of the copy command that ended since the last time says how
+    /// at `now`: its whole copy goes to the consumer, which writes it and
+    /// says so, and any other ending is the notice.
+    pub(super) fn copy_ended(&mut self, now: Instant) {
+        match self.clipboard.ended() {
+            Some(Ended::Copy(bytes)) => self.events.push(Event::Clipboard(bytes)),
+            Some(Ended::Said(why)) => self.notice.say(now, why),
+            None => {}
         }
     }
 }

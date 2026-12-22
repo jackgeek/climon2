@@ -56,7 +56,6 @@ impl PtyWrites {
     }
 
     /// Nothing is owed to the PTY.
-    #[cfg(unix)]
     pub fn idle(&self) -> bool {
         self.writing.is_none() && self.daemon.is_empty() && self.input.is_empty()
     }
@@ -113,7 +112,6 @@ mod tests {
 
     /// #1461: the session loop looks every tick while anything is owed to
     /// the PTY: queued input, a reply, or the rest of a started write.
-    #[cfg(unix)]
     #[test]
     fn the_writes_are_idle_only_with_nothing_owed() {
         let mut writes = PtyWrites::default();

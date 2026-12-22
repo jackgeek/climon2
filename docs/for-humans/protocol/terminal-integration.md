@@ -416,20 +416,30 @@ default drag or bypass gesture is identical.
 ### Session clipboard copies
 
 **Amended by [#414](https://github.com/jackgeek/climon2/issues/414),
-implemented ([#476](https://github.com/jackgeek/climon2/issues/476)).** A
+implemented ([#476](https://github.com/jackgeek/climon2/issues/476)), and
+amended again by
+[ADR 0023](../../adr/0023-clipboard-copy-is-held-by-the-session-daemon-and-pulled.md)
+([#1273](https://github.com/jackgeek/climon2/issues/1273)).** A
 session's [OSC](TERMS.md#osc) 52 clipboard write never reaches the host by
-itself. The [session daemon](../../../GLOSSARY.md#sessions) reports it by
-value as a [Clipboard](daemon-client/event-clipboard.md) record under
-`clipboard-v1`, and the monitor holds each session's last
-[clipboard copy](../../../GLOSSARY.md#status-and-attention) in memory. A
-toast names the session and the copy's size, never its text. Only when the
-user presses the prefix then `c` does the monitor write the active
-session's copy to the host, as one
-[clipboard write](monitor-host/README.md); nothing else ever writes one,
-and the monitor never reads the host's clipboard or asks whether the host
-honours the write. Session clipboard reads stay stripped and unanswered.
-No setting lets a copy through without the key press: every session's
-copies are held and offered this way. **The developer's
+itself. The [session daemon](../../../GLOSSARY.md#sessions) holds the
+session's last [clipboard copy](../../../GLOSSARY.md#status-and-attention)
+in memory, for as long as the session lives, up to the session's limit. It
+tells each monitor only that a copy was made and how large it is, in a
+[Clipboard](daemon-client/event-clipboard.md) notice under `clipboard-v1`.
+A monitor holds no copy. Its toast names the session and the copy's size,
+never its text, when it learns of a copy newer than the one it knew: a copy
+already there when it first connects to a session raises none, and one made
+while its connection was down raises one when it connects again. Only when
+the user runs the monitor's copy command does the monitor pull the active
+session's copy from the daemon, and once every byte has arrived it writes
+it to the host as one [clipboard write](monitor-host/README.md). Each run
+pulls again, and nothing is pulled ahead of the command. Nothing else ever
+writes a copy, nothing partial is ever written, and the monitor never
+reads the host's clipboard or asks whether the host honours the write.
+Session clipboard reads stay stripped and unanswered. No setting lets a
+copy through without the command: every session's copies are announced and
+pulled this way. A monitor refuses a copy larger than its own limit without
+pulling it. A copy ends with its session. **The developer's
 acceptance of these limitations is provisional**, subject to implementation trial;
 honest native-selection coverage may require manual checks.
 
