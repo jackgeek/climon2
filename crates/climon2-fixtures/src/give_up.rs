@@ -5,6 +5,7 @@
 use std::{
     fs::{self, File},
     io::{self, Read},
+    ops::ControlFlow,
     path::Path,
     process::{Command, Stdio},
     thread,
@@ -19,6 +20,11 @@ pub const BOUND: Duration = Duration::from_secs(300);
 
 /// The pause between two looks at a running command.
 const PAUSE: Duration = Duration::from_millis(10);
+
+/// [`PAUSE`] as `poll(2)` takes it: the longest one look at a descriptor
+/// waits for it to be readable.
+#[cfg(unix)]
+const PAUSE_MILLISECONDS: i32 = PAUSE.as_millis() as i32;
 
 /// Runs `command` with its output in `log`, waiting at most `BOUND`; a
 /// command still running then is killed and reaped. A failure carries the
@@ -127,4 +133,71 @@ pub fn limit_reads(stream: &std::os::unix::net::UnixStream) {
     stream
         .set_read_timeout(Some(BOUND))
         .expect("limit the stream's reads");
+}
+
+/// Whether `condition` came to hold, asked again and again with nothing
+/// between but a yield, as a thread racing another asks, until [`BOUND`]
+/// passed.
+pub fn spin_until(mut condition: impl FnMut() -> bool) -> bool {
+    let started = Instant::now();
+    loop {
+        if condition() {
+            return true;
+        }
+        if started.elapsed() >= BOUND {
+            return false;
+        }
+        thread::yield_now();
+    }
+}
+
+/// Whether `descriptor` became readable before [`BOUND`] passed.
+#[cfg(unix)]
+pub fn readable(descriptor: std::os::fd::RawFd) -> bool {
+    readable_since(descriptor, Instant::now())
+}
+
+/// Steps `step` until it is done (`Break`), and after a step that asks
+/// (`Continue(true)`) waits for `descriptor` to be readable before the
+/// next, as a library's caller drains an instance and waits on its
+/// notification descriptor while nothing is ready; for at most [`BOUND`]:
+/// whether `step` was done.
+#[cfg(unix)]
+pub fn step_until_done(
+    descriptor: std::os::fd::RawFd,
+    mut step: impl FnMut() -> ControlFlow<(), bool>,
+) -> bool {
+    let started = Instant::now();
+    loop {
+        let ControlFlow::Continue(wait) = step() else {
+            return true;
+        };
+        if started.elapsed() >= BOUND {
+            return false;
+        }
+        if wait {
+            readable_since(descriptor, started);
+        }
+    }
+}
+
+/// Whether `descriptor` became readable before [`BOUND`] passed after
+/// `started`, looking at it every [`PAUSE`] at most.
+#[cfg(unix)]
+fn readable_since(descriptor: std::os::fd::RawFd, started: Instant) -> bool {
+    loop {
+        let mut entry = libc::pollfd {
+            fd: descriptor,
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // SAFETY: one valid `pollfd`, for the length of the call.
+        let ready = unsafe { libc::poll(&mut entry, 1, PAUSE_MILLISECONDS) };
+        if ready == 1 && entry.revents & libc::POLLIN != 0 {
+            return true;
+        }
+        if started.elapsed() >= BOUND {
+            return false;
+        }
+    }
 }

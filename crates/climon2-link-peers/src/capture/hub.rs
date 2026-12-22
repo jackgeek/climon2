@@ -10,8 +10,9 @@ use climon2_link::{
     PairingRun, Pin, PublicKey, Randomness, RelayRecord, RelayStream, Revisions, StaticKey, Time,
     drive,
 };
+use climon2_platform::link_socket::LinkStream;
 use std::{
-    io::{self, ErrorKind, Read, Write},
+    io,
     net::{SocketAddr, TcpStream},
     sync::{
         Arc, Mutex,
@@ -26,6 +27,8 @@ pub struct Hub {
     orders: Sender<HubRecord>,
     journal: Arc<Mutex<Vec<Entry>>>,
     linked: JoinHandle<()>,
+    /// The clock its link runs on.
+    clock: LinkClock,
 }
 
 impl Hub {
@@ -51,8 +54,9 @@ impl Hub {
         let (orders, ordered) = mpsc::channel();
         let journal = Arc::new(Mutex::new(Vec::new()));
         let book = Arc::clone(&journal);
+        let linking = clock.clone();
         let linked = thread::spawn(move || {
-            let mut wire = Wire::dial(relay, &clock);
+            let mut wire = Wire::dial(relay, &linking);
             let between = |end: &mut HubEnd| Ok(follow(end, &ordered, &book, session));
             drive(&mut end, &mut wire, &mut randomness, between).unwrap();
         });
@@ -60,7 +64,14 @@ impl Hub {
             orders,
             journal,
             linked,
+            clock,
         }
+    }
+
+    /// The clock its link runs on, which stands still until its capture
+    /// has it follow the relay's hook clock file.
+    pub fn clock(&self) -> &LinkClock {
+        &self.clock
     }
 
     /// Sends `record` to the relay.
@@ -149,8 +160,10 @@ fn entries(record: &RelayRecord, session: [u8; 16]) -> Vec<Entry> {
     }
 }
 
+/// One link connection, read through the link socket as a hub monitor
+/// reads its link.
 struct Wire {
-    stream: TcpStream,
+    stream: LinkStream,
     clock: LinkClock,
 }
 
@@ -159,7 +172,7 @@ impl Wire {
     /// is refused at once.
     fn dial(relay: SocketAddr, clock: &LinkClock) -> Self {
         Self {
-            stream: TcpStream::connect(relay).unwrap(),
+            stream: TcpStream::connect(relay).unwrap().into(),
             clock: clock.clone(),
         }
     }
@@ -180,13 +193,7 @@ impl Carrier for Wire {
         let wait = wait
             .map_or(tick, |wait| wait.min(tick))
             .max(Duration::from_millis(1));
-        self.stream.set_read_timeout(Some(wait))?;
-        self.stream
-            .read(buffer)
-            .map_err(|error| match error.kind() {
-                ErrorKind::WouldBlock => ErrorKind::TimedOut.into(),
-                _ => error,
-            })
+        self.stream.read(buffer, wait)
     }
 }
 

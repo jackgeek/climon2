@@ -41,7 +41,9 @@ fn assert_owned_until_exit(command: &mut Command) {
 /// from other processes, even the same user's, so their marker is never seen.
 #[test]
 fn marked_process_outside_a_terminal_is_owned_until_it_exits() {
-    assert_owned_until_exit(Command::new(bin_path("climon2-fixture")).args(["sleep", "30000"]));
+    let never = std::env::temp_dir().join("climon2-no-such-folder/never");
+    let mut fixture = Command::new(bin_path("climon2-fixture"));
+    assert_owned_until_exit(fixture.arg("await-file").arg(never));
 }
 
 #[cfg(target_os = "linux")]

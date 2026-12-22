@@ -45,9 +45,9 @@
 //! - `finish`: run's report, drains to terminal evidence, handle releases,
 //!   destroy and join.
 //!
-//! Each step reports its calls, with `elapsed_us` for the calls the contract
-//! keeps bounded and free of daemon I/O; `started_us` has when each step
-//! started.
+//! Each step reports its calls. How long a call took is not reported: a
+//! bound on it holds only in real time, which this suite does not keep
+//! (#1820).
 
 use super::{
     abi::{Api, Drain, Handles},
@@ -62,8 +62,8 @@ use climon2_core::{
 };
 use serde_json::{Map, Value, json};
 use std::{
-    collections::BTreeMap, fs, os::unix::net::UnixStream, path::Path, sync::mpsc::Receiver,
-    time::Instant,
+    collections::BTreeMap, fs, ops::ControlFlow, os::unix::net::UnixStream, path::Path,
+    sync::mpsc::Receiver,
 };
 
 struct Instance {
@@ -97,15 +97,7 @@ pub fn script(setup: &Setup) -> Value {
         descriptors: None,
     };
     let steps = setup.input["steps"].as_array().expect("steps");
-    let started = Instant::now();
-    let mut starts = Vec::new();
-    let reports: Vec<Value> = steps
-        .iter()
-        .map(|step| {
-            starts.push(started.elapsed().as_micros() as u64);
-            world.step(step)
-        })
-        .collect();
+    let reports: Vec<Value> = steps.iter().map(|step| world.step(step)).collect();
     let api = setup.api;
     let peers: Map<String, Value> = world
         .instances
@@ -114,19 +106,10 @@ pub fn script(setup: &Setup) -> Value {
         .collect();
     json!({
         "steps": reports,
-        "started_us": starts,
         "peers": peers,
         "timeline": api.timeline.report(),
         "ledger": api.ledger.report(),
     })
-}
-
-/// A call's report with how long it took.
-fn timed(call: impl FnOnce() -> Value) -> Value {
-    let started = Instant::now();
-    let mut value = call();
-    value["elapsed_us"] = json!(started.elapsed().as_micros() as u64);
-    value
 }
 
 impl World<'_> {
@@ -164,7 +147,10 @@ impl World<'_> {
             "drain" => drain(api, instance, step),
             "observe" => Value::Array(instance.kept.iter().map(Drain::observe_again).collect()),
             "release" => release(api, instance),
-            "snapshot" => json!(timed_pair(|| api.snapshot(handles(instance)))),
+            "snapshot" => {
+                let (call, output) = api.snapshot(handles(instance));
+                json!({ "call": call, "output": output })
+            }
             "await_snapshot" => await_snapshot(api, instance, step),
             "notification" => json!(api.notification(handles(instance)).0),
             "shutdown" => api.shutdown(handles(instance)),
@@ -223,12 +209,6 @@ fn owner(instance: &Instance) -> &Owner {
         .expect("the owner thread is not joined yet")
 }
 
-fn timed_pair(call: impl FnOnce() -> (Value, Value)) -> Value {
-    let started = Instant::now();
-    let (call, output) = call();
-    json!({ "call": call, "output": output, "elapsed_us": started.elapsed().as_micros() as u64 })
-}
-
 /// Submits `request` from caller memory, or a null request for `null`.
 fn submit(api: Api, instance: &Instance, request: &Value) -> Value {
     let mut arena = Arena::new();
@@ -237,7 +217,7 @@ fn submit(api: Api, instance: &Instance, request: &Value) -> Value {
     } else {
         requests::build(&mut arena, &substituted(instance, request))
     };
-    let call = timed(|| api.submit(handles(instance), built));
+    let call = api.submit(handles(instance), built);
     arena.scramble_and_unmap();
     call
 }
@@ -358,42 +338,33 @@ fn drain(api: Api, instance: &mut Instance, step: &Value) -> Value {
     let descriptor = api.notification(handles).1;
     let keep = step["keep"].as_bool().unwrap_or(false);
     let (mut drains, mut records, mut terminal) = (Vec::new(), Vec::new(), false);
-    let deadline = probe::deadline();
-    while !terminal
-        && !met(&step["until"], &drains, &records, terminal)
-        && Instant::now() < deadline
-    {
-        let started = Instant::now();
+    climon2_fixtures::step_until_done(descriptor, || {
+        if terminal || met(&step["until"], &drains, &records, terminal) {
+            return ControlFlow::Break(());
+        }
         let (call, drained) = api.drain(handles);
-        let elapsed = started.elapsed().as_micros() as u64;
         let ok = call["code"] == native::SUCCESS;
         if let Some(found) = drained.observed["records"].as_array() {
             track(instance, found);
             records.extend(found.iter().cloned());
         }
         terminal |= drained.kind == native::TERMINAL;
-        let mut entry =
-            json!({ "call": call, "drained": drained.observed.clone(), "elapsed_us": elapsed });
+        let mut entry = json!({ "call": call, "drained": drained.observed.clone() });
         match drained.delivery {
             Some(delivery) if !keep => {
-                let started = Instant::now();
                 let (released, ()) = attempts(|| (api.release_delivery(delivery), ()));
-                entry["release"] = json!({
-                    "calls": released,
-                    "elapsed_us": started.elapsed().as_micros() as u64,
-                });
+                entry["release"] = json!({ "calls": released });
             }
             Some(_) => instance.kept.push(drained),
             None => {}
         }
         drains.push(entry);
         if !ok {
-            break;
+            return ControlFlow::Break(());
         }
-        if drained_nothing(&drains) && !met(&step["until"], &drains, &records, terminal) {
-            probe::wait_readable(descriptor, deadline);
-        }
-    }
+        let waits = drained_nothing(&drains) && !met(&step["until"], &drains, &records, terminal);
+        ControlFlow::Continue(waits)
+    });
     json!({ "drains": drains, "records": records, "terminal": terminal })
 }
 
@@ -408,7 +379,7 @@ fn release(api: Api, instance: &mut Instance) -> Value {
         .kept
         .drain(..)
         .filter_map(|drain| drain.delivery)
-        .map(|delivery| timed(|| api.release_delivery(delivery)))
+        .map(|delivery| api.release_delivery(delivery))
         .collect();
     Value::Array(released)
 }
