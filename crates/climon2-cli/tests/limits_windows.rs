@@ -13,7 +13,7 @@ use climon2_link_peers::{
     EndReason, RelayStream, Session,
     reader::{self, Reading, STARVING},
 };
-use climon2_test_term::HostModel;
+use climon2_test_term::{HostModel, release_timing};
 use serde_json::{Value, json};
 use std::{env, time::Duration};
 use support::{
@@ -408,7 +408,8 @@ fn lim_11_a_stream_without_credit_is_left_and_its_session_runs_on() {
 /// (`CLIMON2_RELAY_SESSIONS_MOST`), the relay advertises 8 and says on its
 /// screen that 2 are not served, and the hub monitor lists the 8. A release
 /// archive has no test hook: there all 10 are listed, and the screen says
-/// nothing of sessions not served.
+/// nothing of sessions not served, which the release-timing suite holds
+/// for 2 seconds after the listing (#1820).
 #[test]
 fn adv_06_a_relay_with_more_sessions_than_it_may_advertise_says_so() {
     outside(|| {
@@ -427,6 +428,7 @@ fn adv_06_a_relay_with_more_sessions_than_it_may_advertise_says_so() {
             panic!("{}", monitor.screen());
         }
         if archive() {
+            release_timing::hold("adv-06 listed");
             let screen = relay.screen();
             assert!(!screen.contains("not served"), "{screen}");
         } else {

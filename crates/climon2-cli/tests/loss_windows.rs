@@ -13,9 +13,10 @@
 //! before each process starts ([`Clocks`]), and the 15 seconds of silence
 //! and the 60 seconds before a refusing relay is dialled again are checked
 //! to the millisecond on those clocks. A release archive has no hooks:
-//! there each check waits for the loss or the redial, and holds only that
-//! it came no sooner than it may, counted from a moment the test itself
-//! saw.
+//! there each check only waits for the loss or the redial, and the
+//! release-timing suite holds, between the marks the scenarios set, that it
+//! came no sooner than it may and that the backoff's redials came on time
+//! (`xtask/src/release_timing/bounds.rs`, #1820).
 #![cfg(windows)]
 // Each test binary uses part of it.
 #[allow(dead_code)]
@@ -26,7 +27,7 @@ use climon2_link_peers::{
     proxy::{Chunk, Direction, Proxy},
     stand_in::{Script, StandInRelay},
 };
-use climon2_test_term::{HostModel, Terminal, hook_clock::StillClock};
+use climon2_test_term::{HostModel, Terminal, hook_clock::StillClock, release_timing};
 use serde_json::{Value, json};
 use std::{
     env, fs,
@@ -162,7 +163,12 @@ fn found<T>(find: impl Fn() -> Option<T>, evidence: impl Fn() -> String) -> T {
 /// spec states. Each wait gives up after minutes.
 ///
 /// A release archive has no hook, so there the scenario only waits,
-/// giving up after minutes, until the loss shows (#1820).
+/// giving up after minutes, until the loss shows, and the release-timing
+/// suite holds that it showed no sooner than 15 seconds after the end can
+/// have heard its last unit: when the proxy last took a chunk to send on
+/// its way ([`dropping`]), up to the scenario's mark once it showed. It
+/// counts from there and not from the cut, since an end that was slow
+/// before the cut heard its last unit long before it (#1820).
 fn notices_silence(
     clock: Option<&StillClock>,
     log: impl Fn() -> String,
@@ -278,7 +284,10 @@ impl Cutting {
 }
 
 /// What a [`Cutting`] proxy does with each chunk: it drops what `cut`
-/// names, a whole connection or one direction of it.
+/// names, a whole connection or one direction of it. Each chunk it sends
+/// on it marks for the release-timing suite before it sends it, as
+/// [`took`] names it: an end hears a unit no sooner than the proxy took
+/// its last bytes.
 fn dropping(cut: &Cut) -> impl FnMut(Chunk, &[u8]) -> Vec<u8> + Send + 'static {
     let cut = Arc::clone(cut);
     move |chunk: Chunk, bytes: &[u8]| {
@@ -289,8 +298,21 @@ fn dropping(cut: &Cut) -> impl FnMut(Chunk, &[u8]) -> Vec<u8> + Send + 'static {
             }
             None => false,
         };
+        if !dropped {
+            release_timing::mark(&took(chunk));
+        }
         [bytes.to_vec(), Vec::new()][usize::from(dropped)].clone()
     }
+}
+
+/// The release-timing mark of a chunk the proxy sends on: `loss took`, its
+/// connection and its way, as `loss took 0 to hub`.
+fn took(chunk: Chunk) -> String {
+    let way = match chunk.direction {
+        Direction::ToHub => "to hub",
+        Direction::ToRelay => "to relay",
+    };
+    format!("loss took {} {way}", chunk.connection)
 }
 
 /// The keys of the hub monitors `relay` remembers.
@@ -388,6 +410,7 @@ fn loss_01_a_link_silent_one_way_is_lost_within_15_seconds_by_either_end() {
             || monitor.screen(),
             RECONNECTING,
         );
+        release_timing::mark("loss-01 hub lost");
         assert!(monitor.screen().contains(&hub_size()), "history kept");
         monitor.send("in the gap").unwrap();
         let lost = format!(" Link lost, waiting for {}", host_name());
@@ -406,6 +429,7 @@ fn loss_01_a_link_silent_one_way_is_lost_within_15_seconds_by_either_end() {
             || relay.screen(),
             &lost,
         );
+        release_timing::mark("loss-01 relay lost");
         shows(&mut monitor, RECONNECTING);
         cutting.proxy.refuse(false);
         redials(clocks.hub.as_ref(), &hub, at);
@@ -520,6 +544,7 @@ fn loss_02_every_ending_leaves_each_session_to_its_succession() {
             || relay.screen(),
             &lost,
         );
+        release_timing::mark("loss-02 relay lost");
         controlled.left(&relay);
         let log = logged(&relay.home, "relay-");
         let ended = log.matches("session stream ended").count();
@@ -601,7 +626,10 @@ fn loss_04_a_killed_relay_ends_only_the_ordinary_session_it_alone_held() {
 /// the failure.
 ///
 /// A release archive has no hook, so there the scenario only waits, giving
-/// up after minutes, for the five redials (#1820).
+/// up after minutes, for the five redials, and the release-timing suite
+/// holds each gap between the proxy's accepts of the 2nd to the 6th
+/// (`proxy accepted`): no more than 50 ms short of 2, 4, 4 and 4 seconds,
+/// and less than 3 seconds, a refusal's give-up, longer (#1820).
 #[test]
 fn loss_07_a_lost_relay_is_redialled_by_the_backoff_until_it_returns() {
     outside(|| {
@@ -678,6 +706,7 @@ fn closes_busy(closed: &Arc<Mutex<bool>>) -> Script {
             return Next::Wait;
         }
         end.close(RelayClose::Busy).unwrap();
+        release_timing::mark("loss-07 refused as busy");
         *closed.lock().unwrap() = true;
         Next::Step
     })
@@ -760,8 +789,10 @@ fn redials_at(hub: &Hub, proxy: &Proxy, clock: &StillClock, (dials, at): (usize,
 /// the spec states.
 ///
 /// A release archive has no hook, so there the scenario only waits, giving
-/// up after minutes, for the next dial, and the strip says a minute again
-/// (#1820).
+/// up after minutes, for the next dial, and the strip says a minute again;
+/// the release-timing suite holds that the proxy accepted that dial no
+/// sooner than 60 seconds after the stand-in closed as busy, so not on the
+/// backoff, whose first delays are 1 and 2 seconds (#1820).
 #[test]
 fn loss_07_a_refusing_relay_is_redialled_every_60_seconds() {
     outside(|| {

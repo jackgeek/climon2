@@ -46,8 +46,10 @@
 //!   destroy and join.
 //!
 //! Each step reports its calls. How long a call took is not reported: a
-//! bound on it holds only in real time, which this suite does not keep
-//! (#1820).
+//! bound on it holds only in real time, which this suite does not keep.
+//! Instead each `submit`, `drain`, `release_delivery` and `snapshot` step's
+//! call is marked as called and as returned for the release-timing suite
+//! ([`timed`]), which holds LIB-05's promptness on them (#1820).
 
 use super::{
     abi::{Api, Drain, Handles},
@@ -60,6 +62,7 @@ use climon2_core::{
     native,
     protocol::{self, HelloRequest},
 };
+use climon2_test_net::release_timing;
 use serde_json::{Map, Value, json};
 use std::{
     collections::BTreeMap, fs, ops::ControlFlow, os::unix::net::UnixStream, path::Path,
@@ -148,7 +151,7 @@ impl World<'_> {
             "observe" => Value::Array(instance.kept.iter().map(Drain::observe_again).collect()),
             "release" => release(api, instance),
             "snapshot" => {
-                let (call, output) = api.snapshot(handles(instance));
+                let (call, output) = timed("snapshot", || api.snapshot(handles(instance)));
                 json!({ "call": call, "output": output })
             }
             "await_snapshot" => await_snapshot(api, instance, step),
@@ -198,6 +201,15 @@ impl World<'_> {
     }
 }
 
+/// `call`, marked for the release-timing suite as `library <name> called`
+/// before it and `library <name> returned` after it.
+fn timed<T>(name: &str, call: impl FnOnce() -> T) -> T {
+    release_timing::mark(&format!("library {name} called"));
+    let returned = call();
+    release_timing::mark(&format!("library {name} returned"));
+    returned
+}
+
 fn handles(instance: &Instance) -> Handles {
     instance.handles.expect("the instance was created")
 }
@@ -217,7 +229,7 @@ fn submit(api: Api, instance: &Instance, request: &Value) -> Value {
     } else {
         requests::build(&mut arena, &substituted(instance, request))
     };
-    let call = api.submit(handles(instance), built);
+    let call = timed("submit", || api.submit(handles(instance), built));
     arena.scramble_and_unmap();
     call
 }
@@ -342,7 +354,7 @@ fn drain(api: Api, instance: &mut Instance, step: &Value) -> Value {
         if terminal || met(&step["until"], &drains, &records, terminal) {
             return ControlFlow::Break(());
         }
-        let (call, drained) = api.drain(handles);
+        let (call, drained) = timed("drain", || api.drain(handles));
         let ok = call["code"] == native::SUCCESS;
         if let Some(found) = drained.observed["records"].as_array() {
             track(instance, found);
@@ -352,7 +364,9 @@ fn drain(api: Api, instance: &mut Instance, step: &Value) -> Value {
         let mut entry = json!({ "call": call, "drained": drained.observed.clone() });
         match drained.delivery {
             Some(delivery) if !keep => {
-                let (released, ()) = attempts(|| (api.release_delivery(delivery), ()));
+                let (released, ()) = timed("release", || {
+                    attempts(|| (api.release_delivery(delivery), ()))
+                });
                 entry["release"] = json!({ "calls": released });
             }
             Some(_) => instance.kept.push(drained),
@@ -379,7 +393,7 @@ fn release(api: Api, instance: &mut Instance) -> Value {
         .kept
         .drain(..)
         .filter_map(|drain| drain.delivery)
-        .map(|delivery| api.release_delivery(delivery))
+        .map(|delivery| timed("release", || api.release_delivery(delivery)))
         .collect();
     Value::Array(released)
 }
