@@ -687,6 +687,10 @@ deadlines.shutdown_ms = 1500
     // The stream is still held when its deadline comes...
     deadlines.advance(Duration::from_millis(1500));
     deadlines.waits("shutdown deadline");
+    // ...its Close stream long written, as it is on a deadline that takes
+    // real time: the link writes what is queued a tick later, and once the
+    // stream is given up the links stop, with whatever is still queued.
+    served.heard_until(|heard| heard.iter().any(|record| record.record == HubStream::Close));
     // ...and given up once it has passed.
     deadlines.advance(Duration::from_millis(1));
     let verdict = left_on(&mut monitor, &deadlines);

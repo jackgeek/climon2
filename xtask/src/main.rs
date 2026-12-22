@@ -32,12 +32,13 @@ mod platform_file;
 mod qualify;
 mod quality;
 mod release;
+mod release_timing;
 mod test_tmp;
 
 use mutation_slice::{Selection, Slice};
 
 const HELP: &str = "\
-Usage: cargo xtask <check [--full] [--mutate-all] [--print-mutation-plan]|test|dist|install [--dir <directory>]|fixtures-check|setup-quality|mutation-probe|uncovered-platform-mutants|tooling-probe|release-check|clear-test-tmp|mutate [--native-only] [--mutate-all|--mutate-slice <0-9>]|measure --archive <archive> --out <directory> [<flag>...]|qualify run ...|qualify verdict ...|qualify candidate ...>
+Usage: cargo xtask <check [--full] [--mutate-all] [--print-mutation-plan]|test|dist|install [--dir <directory>]|fixtures-check|setup-quality|mutation-probe|uncovered-platform-mutants|tooling-probe|release-check|clear-test-tmp|mutate [--native-only] [--mutate-all|--mutate-slice <0-9>]|measure --archive <archive> --out <directory> [<flag>...]|release-timing --archive <archive>|qualify run ...|qualify verdict ...|qualify candidate ...>
 
 check runs test's checks, append-only fixtures, tooling proofs, coverage, crapper, mutation-load
 measurement and mutation. It runs the workspace tests in its coverage run and again, built
@@ -72,6 +73,9 @@ mutate runs coverage, crapper and mutation checks on shipped source, mutating wh
 and also the functions a changed test names, or the whole file when it names none.
 measure runs the PERF-01 matrix on an exact candidate archive (climon2-measure; see its README):
 a missed target is a failed Measure case in the report, not a failed command.
+release-timing runs, against an exact release archive, each scenario of this system that holds a
+real-time bound only a release archive can show, and fails unless every bound holds
+(xtask/src/release_timing/bounds.rs). It reads the real clock: run it only on a quiet machine.
 qualify run writes one platform's evidence records (#122) for every acceptance-matrix case on this
 native host, from the packaged tests against the exact candidate archive, every workspace test,
 the platform's Measure reports and the manual records; a failed case is a record, not a failure.
@@ -131,6 +135,11 @@ fn main() -> ExitCode {
         quality::mutation_probe(workspace_root())
     } else if args.first().is_some_and(|command| command == "measure") {
         measure::run(workspace_root(), &args[1..])
+    } else if args
+        .first()
+        .is_some_and(|command| command == "release-timing")
+    {
+        release_timing::run(workspace_root(), &args[1..])
     } else if args.first().is_some_and(|command| command == "qualify") {
         qualify::run(workspace_root(), &args[1..])
     } else if args == ["uncovered-platform-mutants"] {

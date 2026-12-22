@@ -21,6 +21,7 @@ use climon2_core::{
 use std::{
     io::{Read, Write},
     os::unix::net::UnixStream,
+    process::Command,
     thread::{self, JoinHandle},
 };
 
@@ -31,9 +32,11 @@ pub(super) const LAST: u64 = u64::MAX;
 /// are `period` and `restoration`, through the `CLIMON2_DAEMON_ISSUED`
 /// test hook.
 pub(super) fn issued(period: u64, restoration: u64) -> Session {
-    Session::configured("lines", |command, _| {
-        command.env("CLIMON2_DAEMON_ISSUED", format!("{period},{restoration}"));
-    })
+    Session::configured("lines", |command, _| issue(command, period, restoration))
+}
+
+fn issue(command: &mut Command, period: u64, restoration: u64) {
+    command.env("CLIMON2_DAEMON_ISSUED", format!("{period},{restoration}"));
 }
 
 pub(super) fn ids(period: u64, restoration: u64) -> AuthorityIds {
@@ -122,10 +125,16 @@ fn the_last_control_period_is_issued_then_new_control_is_refused_without_effects
 /// restoration; the next such Resize is refused with `resource_limit`
 /// without effects, so the session keeps its size. A grant needs a new
 /// restoration ID as well as a new period, so an interactive Open is
-/// refused too, though periods remain.
+/// refused too, though periods remain. The fixture is held until the
+/// session lets it check that it started at 91x37, as a loaded host may
+/// start it that late: the session is ready only after that check, so the
+/// first Resize follows it (#1842, #1844).
 #[test]
 fn the_last_restoration_id_is_issued_then_a_resize_needing_another_is_refused() {
-    let session = issued(5, LAST - 2);
+    let session = Session::configured("lines", |command, _| {
+        issue(command, 5, LAST - 2);
+        command.env(crate::HELD, "1");
+    });
     let mut watching = Attached::registered(&session);
     watching.acquire(geometry(91, 37));
     assert_eq!(watching.authority(), ids(6, LAST - 1));

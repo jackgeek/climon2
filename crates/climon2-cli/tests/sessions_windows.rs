@@ -30,7 +30,7 @@ mod support;
 
 use climon2_core::metadata::SessionMetadata;
 use climon2_test_term::{
-    Terminal, controlled_pwsh, end_process, hook_clock::StillClock, rerun_outside,
+    Terminal, controlled_pwsh, end_process, hook_clock::StillClock, release_timing, rerun_outside,
 };
 use portable_pty::CommandBuilder;
 use std::{
@@ -303,7 +303,9 @@ fn a_command_ended_by_terminate_process_reports_1_and_leaves_no_descendant() {
 /// daemon's log says it kept the grace at that very reading, and the child
 /// still runs; at the grace the job ends. A release archive has no hook,
 /// so there the scenario only waits, giving up after minutes, for the job
-/// to end (#1820).
+/// to end, and the release-timing suite holds that it ended no sooner than
+/// the grace after the client was ended, between the marks this sets
+/// (#1820).
 #[test]
 fn a_client_ended_by_terminate_process_leaves_the_session_to_the_leave_policy() {
     if rerun_outside() {
@@ -315,6 +317,7 @@ fn a_client_ended_by_terminate_process_leaves_the_session_to_the_leave_policy() 
     let [client] = processes_of(&package.version().join("climon2-client.exe"))
         .try_into()
         .unwrap_or_else(|pids| panic!("not one client: {pids:?}"));
+    release_timing::mark("sessions client ended");
     end_process(client);
     // The CLI and the launcher pass the client's status on unchanged.
     assert_eq!(terminal.wait_exit().unwrap(), 1, "{}", terminal.screen());
@@ -327,6 +330,7 @@ fn a_client_ended_by_terminate_process_leaves_the_session_to_the_leave_policy() 
     }
     assert!(leader.ends(), "{}", home.logs());
     assert!(child.ends(), "{}", home.logs());
+    release_timing::mark("sessions job ended");
     no_sessions(&home);
     lists_none(&package, &home);
 }

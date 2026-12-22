@@ -4,8 +4,9 @@
 //! through its tamper before it is sent on, so a test can drop, delay,
 //! reorder, replay, edit or inject bytes; it uses no operating-system
 //! network tooling. It records every connection's bytes in each direction
-//! as it sent them on, and each connection it accepted. It reads no clock.
-//! A holding proxy keeps
+//! as it sent them on, and each connection it accepted. It reads no clock:
+//! it marks each accept for the release-timing suite (`proxy accepted`,
+//! #1820), which times the dials it accepted. A holding proxy keeps
 //! the relay's side of a connection open after the hub monitor closes its
 //! side, as a half-dead path does. A proxy told to refuse closes each new
 //! connection at once and records nothing of it, which keeps a dropped link
@@ -226,6 +227,7 @@ fn accept(listener: &TcpListener, shared: &Shared, stopping: &AtomicBool) {
         if shared.refusing.load(Ordering::SeqCst) {
             continue;
         }
+        climon2_test_term::release_timing::mark("proxy accepted");
         let connection = {
             let mut carried = shared.carried.lock().unwrap();
             carried.push(Carried::default());

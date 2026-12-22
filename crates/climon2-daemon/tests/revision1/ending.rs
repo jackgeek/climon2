@@ -94,6 +94,7 @@ fn a_kill_during_the_hold_publishes_the_held_result_to_every_monitor_once() {
         (Lifecycle::Starting, 0, false)
     );
     let mut killer = committed_kill(&session);
+    session.pass_grace();
     assert_killed(&mut killer, &exited(43));
     assert_eq!(message(&mut later), command_final(&exited(43)));
     assert_closed(&mut later);
@@ -164,6 +165,7 @@ fn the_wait_for_a_first_client_runs_on_the_clock_named_for_it() {
         (Lifecycle::Starting, 0, false)
     );
     attach.set(5_000);
+    session.pass_grace();
     session.finish();
 }
 
@@ -576,6 +578,7 @@ fn hanging_up_types_nothing_into_the_command_terminal() {
         typed.is_empty(),
         "hang-up typed {typed:?} into the terminal"
     );
+    session.pass_grace();
     attached.ended(&signalled(9));
     assert_killed(&mut killer, &signalled(9));
     session.finish();
@@ -592,6 +595,7 @@ fn a_kill_with_an_open_application_paste_still_terminates() {
     let mut attached = ready_attachment(&session, &[]);
     attached.typed(b"\x1b[200~abc");
     let mut killer = committed_kill(&session);
+    super::pass_grace_after_sighup(&session);
     assert_killed(&mut killer, &signalled(1));
     attached.ended(&signalled(1));
     session.finish();
@@ -610,6 +614,7 @@ fn a_pty_write_failure_releases_then_ends_control_with_the_session() {
     });
     let mut attached = ready_attachment(&session, &[]);
     attached.typed(b"go\n");
+    super::pass_grace_after_sighup(&session);
     assert_eq!(attached.next_after_display(), command_final(&signalled(1)));
     let mark = attached.display.len();
     attached.session_ended();
@@ -628,6 +633,7 @@ fn a_kill_after_the_command_exited_confirms_its_result() {
     result_known(&session, &exited(43));
     let mut killer = peer(&session);
     request(&mut killer, &kill(1, 1, &[]));
+    session.pass_grace();
     assert_killed(&mut killer, &exited(43));
     session.finish();
 }

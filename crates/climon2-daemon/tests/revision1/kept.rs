@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{Session, kept};
 use climon2_core::hello::Lifecycle;
-use climon2_test_term::give_up;
+use climon2_test_term::hook_clock::StillClock;
 use std::process::Command;
 
 /// HDL-01 (Contract layer), zero clients from startup: a kept session
@@ -15,23 +15,27 @@ use std::process::Command;
 /// initial attach window. The reference ordinary session starts after it,
 /// so its end at its own initial deadline shows that window has passed for
 /// the kept one, whose command still runs and reports its exit to a
-/// later revision-1 attachment. Both keep the product's own five real
-/// seconds, on the session's clock, where other tests stand the wait still.
+/// later revision-1 attachment. Both wait for a first client on one clock
+/// standing still (`CLIMON2_DAEMON_ATTACH_CLOCK`), which the test moves to the
+/// product's five seconds once the reference has kept its wait 1 ms short.
 #[test]
 fn a_kept_session_advertises_detached_and_outlives_the_initial_attach_window() {
-    let five_seconds = |command: &mut Command| {
-        command.env_remove(give_up::first_attach().0);
+    let folder = tempfile::tempdir().unwrap();
+    let clock = StillClock::stopped(folder.path().join("attach-clock"));
+    let attach = |command: &mut Command| {
+        command.env(climon2_platform::daemon::ATTACH_CLOCK, clock.file());
     };
     let mut session = Session::configured("exit", |command, _| {
         crate::keep(command);
-        five_seconds(command);
+        attach(command);
     });
     assert_eq!(
         crate::advertised_state(&session),
         (Lifecycle::Detached, 0, false)
     );
-    // Not asked for its state: a slow machine could ask after it ended.
-    let mut ordinary = Session::configured("early", |command, _| five_seconds(command));
+    let mut ordinary = Session::configured("early", |command, _| attach(command));
+    crate::kept_at(&ordinary, &clock, "first attach", 4_999);
+    clock.set(5_000);
     ordinary.finish();
     assert_eq!(
         crate::advertised_state(&session),

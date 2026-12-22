@@ -101,14 +101,26 @@ fn read_until(hosted: &Hosted, wanted: &str) -> String {
     })
 }
 
-/// The error that ended the output, once it ended.
-fn output_end(hosted: &Hosted) -> io::Error {
+/// The read that ended the output, once one did: the first that neither
+/// takes bytes nor finds none waiting.
+fn output_end(hosted: &Hosted) -> io::Result<usize> {
     give_up::wait_for("the end of the output", || {
         match hosted.read(&mut [0u8; 4096]) {
-            Err(error) if error.kind() != io::ErrorKind::WouldBlock => Some(error),
-            _ => None,
+            Ok(1..) => None,
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => None,
+            end => Some(end),
         }
     })
+}
+
+/// Whether `read` is the end of the output as the daemon takes it: zero
+/// bytes, as a macOS master reads once the command's side has closed, or
+/// the error `pty::output_ended` names, as Linux's EIO is.
+fn is_output_end(read: &io::Result<usize>) -> bool {
+    match read {
+        Ok(count) => *count == 0,
+        Err(error) => pty::output_ended(error),
+    }
 }
 
 fn ended(hosted: &mut Hosted) -> ExitStatus {
@@ -136,7 +148,8 @@ fn input_reaches_the_command_and_its_output_ends_with_its_exit() {
     assert_eq!(hosted.write(b"hi\n").unwrap(), 3);
     read_until(&hosted, "got:hi");
     assert_eq!(ended(&mut hosted), ExitStatus::Command(7));
-    assert!(pty::output_ended(&output_end(&hosted)));
+    let end = output_end(&hosted);
+    assert!(is_output_end(&end), "{end:?}");
     assert_eq!(hosted.try_wait().unwrap(), Some(ExitStatus::Command(7)));
     assert!(hosted.wait_readable(Duration::ZERO));
     hosted.finish().unwrap();

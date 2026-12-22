@@ -103,10 +103,11 @@ struct Session<'a, C> {
 }
 
 /// The turn clock and its first reading, which opens the session's initial
-/// attach window.
+/// attach window, and when that window closes, on its own clock (`limits`).
 pub(crate) struct Opening {
     clock: Box<dyn Clock>,
     moment: Now,
+    initial_deadline: Duration,
 }
 
 impl Opening {
@@ -116,7 +117,12 @@ impl Opening {
     pub(crate) fn now() -> Self {
         let mut clock = status::daemon_clock();
         let moment = clock.now();
-        Self { clock, moment }
+        let initial_deadline = crate::limits::attach_now(moment.monotonic) + INITIAL_TIMEOUT;
+        Self {
+            clock,
+            moment,
+            initial_deadline,
+        }
     }
 }
 
@@ -125,7 +131,11 @@ pub(crate) fn serve(
     listener: &SocketListener,
     pty: &mut Pty,
     signals: &Signals,
-    Opening { clock, moment }: Opening,
+    Opening {
+        clock,
+        moment,
+        initial_deadline,
+    }: Opening,
     cleanup: impl FnMut() -> io::Result<()>,
 ) -> io::Result<()> {
     let vt = session_vt(options)?;
@@ -150,7 +160,7 @@ pub(crate) fn serve(
         pty_writes: PtyWrites::default(),
         paste: PasteTracker::default(),
         command: Command::Running,
-        initial_deadline: crate::limits::attach_now(moment.monotonic) + INITIAL_TIMEOUT,
+        initial_deadline,
         finish_deadline: None,
         socket_freshness: SocketFreshness::new(&options.socket, crate::timers::now()),
         clock,
@@ -188,13 +198,20 @@ fn copy_bytes(options: &Options) -> usize {
     usize::try_from(options.clipboard.bytes()).expect("at most 64 MiB")
 }
 
-/// How long the loop waits for output before its next turn starts anyway.
-fn tick() -> Duration {
+/// How long the loop waits before its next turn starts anyway: for output
+/// while the terminal is open, and on the daemon's clock once it is closed.
+const TICK: Duration = Duration::from_millis(2);
+
+/// How long the loop waits for output, while the terminal is open, before
+/// its next turn starts anyway: a [`TICK`], or an hour while the test hook
+/// holds ticks. A closed terminal waits a [`TICK`] all the same, so a
+/// hang-up reaches its grace with ticks held (#1837).
+fn open_tick() -> Duration {
     #[cfg(feature = "test-hooks")]
     if crate::startup::ticks_held() {
         return Duration::from_secs(3_600);
     }
-    Duration::from_millis(2)
+    TICK
 }
 
 /// What a status sample reads: the active viewport's characters and size,
@@ -287,7 +304,7 @@ fn end_pty(pty: &mut Pty, result: io::Result<()>) -> io::Result<()> {
 impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
     fn run(&mut self) -> io::Result<()> {
         while !self.tick(crate::timers::now())? {
-            self.pty.wait_readable(tick());
+            self.pty.wait_readable(open_tick(), TICK);
         }
         Ok(())
     }
