@@ -99,8 +99,11 @@ pub(super) fn break_helper(_arguments: &[OsString]) -> u8 {
 pub(super) struct Breaker<'a>(Infallible, PhantomData<&'a ()>);
 
 impl Breaker<'_> {
+    /// Unreachable, as no `Breaker` exists; the pattern names no field by
+    /// number, so nothing here can be mutated (#1613 point 10).
     pub(super) fn send(self, _helper: Command) -> io::Result<()> {
-        match self.0 {}
+        let Self(never, _) = self;
+        match never {}
     }
 }
 
