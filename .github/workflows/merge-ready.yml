@@ -40,9 +40,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
           OWN_RUNNERS: ${{ vars.CLIMON2_OWN_RUNNERS }}
-          WINDOWS_TESTS: ${{ vars.CLIMON2_WINDOWS_TESTS }}
           WINDOWS_QUALITY: ${{ vars.CLIMON2_WINDOWS_QUALITY }}
         run: |
           python3 tools/merge-ready.py publish --repo "$GITHUB_REPOSITORY" \
             --head "$HEAD_SHA" --run-id "$GITHUB_RUN_ID" --own-runners "$OWN_RUNNERS" \
-            --windows-tests "$WINDOWS_TESTS" --windows-quality "$WINDOWS_QUALITY"
+            --windows-quality "$WINDOWS_QUALITY"

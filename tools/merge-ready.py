@@ -77,35 +77,32 @@ def opted_out(jobs, scope, step):
     )
 
 
-# macOS's jobs that run on every pull request, and those that run when its change
-# affects macOS (#1612 points 6 and 9, #1662).
+# Each system's jobs that run on every pull request, and those that run when its
+# change affects that system (#1612 points 6 and 9, #1662, #1663).
 MACOS_ALWAYS = ["Release artifact / macos-universal", "Smoke / macos-15"]
 MACOS_AFFECTED = ["Platform / macos-15", "Scenarios / macos-15"]
+WINDOWS_ALWAYS = ["Windows dist / windows-2025", "Smoke / windows-2025"]
+WINDOWS_AFFECTED = ["Platform / windows-2025", "Scenarios / windows-2025"]
 
 
 def hosted_checks(args, jobs, paths):
     required = [
         "Platforms", "ubuntu-24.04 / bash 5", "Platform-neutral / ubuntu-24.04",
-        "Platform-neutral / windows-latest", "Windows scope", "Archive scope",
-        "Windows dist / windows-2025",
-        "Release artifact / linux-x86_64-gnu", *MACOS_ALWAYS,
+        "Archive scope", "Release artifact / linux-x86_64-gnu",
+        *MACOS_ALWAYS, *WINDOWS_ALWAYS,
     ]
     # The same rule the Platforms job asks (tools/affected.py), here over the
     # pull request's changed paths.
-    if "macos" in affected(paths):
+    systems = affected(paths)
+    if "macos" in systems:
         required.extend(MACOS_AFFECTED)
     # Only a change to packaging, a tag or a release runs the archive jobs
     # (#1794). Accept their skip only from the Archive scope's opt-out.
     archives = not opted_out(jobs, "Archive scope", "Archive scope excludes the archive jobs")
     if archives:
         required.append("Final archive / ubuntu-24.04 / bash 5")
-    # Even with the switch off, xtask can force Windows testing. Accept only
-    # an explicit opt-out from the scope job, never a skipped test by itself.
-    excluded = args.windows_tests == "off" and opted_out(
-        jobs, "Windows scope", "Windows scope excludes runtime tests"
-    )
-    if not excluded:
-        required.append("Windows test / windows-2025")
+    if "windows" in systems:
+        required.extend(WINDOWS_AFFECTED)
         if archives:
             required.append("Windows archive / windows-2025")
         if args.windows_quality == "on":
@@ -265,7 +262,6 @@ def main():
     publisher = commands.choices["publish"]
     publisher.add_argument("--run-id", type=int, required=True)
     publisher.add_argument("--own-runners", default="")
-    publisher.add_argument("--windows-tests", default="")
     publisher.add_argument("--windows-quality", default="")
     activation = commands.choices["activate"]
     activation.set_defaults(head=None)

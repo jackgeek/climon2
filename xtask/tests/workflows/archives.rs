@@ -59,7 +59,7 @@ fn every_archive_job_waits_for_the_archive_scope_and_skips_with_it() {
     }
     assert_eq!(
         condition(&job(&check, "windows-archive")),
-        "needs.archive-scope.outputs.test == 'true' && needs.windows-scope.outputs.test == 'true'"
+        "needs.archive-scope.outputs.test == 'true' && (needs.platforms.outputs.windows == 'platform' || needs.platforms.outputs.windows == 'full')"
     );
     assert_eq!(
         condition(&job(&check, "macos-archive")),

@@ -67,8 +67,9 @@ branch it compares the whole branch with its last common commit with
 
 `tools/affected.py` holds this rule. It also holds the rule for when a
 change **affects** macOS or Windows, which decides the hosted macOS jobs (see
-[Which macOS jobs a run has](#which-macos-jobs-a-run-has)) and the hosted
-Windows jobs below and in [Windows quality](windows/quality.md#the-switch).
+[Which macOS and Windows jobs a run has](#which-macos-and-windows-jobs-a-run-has)) and the hosted
+Windows jobs (see [Which macOS and Windows jobs a run has](#which-macos-and-windows-jobs-a-run-has)
+and [Windows quality](windows/quality.md#when-a-change-affects-windows)).
 Both rules are written there once. The selector, `merge-ready` and the hosted
 jobs read them from there.
 
@@ -155,14 +156,15 @@ file ([#1623](https://github.com/jackgeek/climon2/issues/1623)):
   earlier stage and no other run of the suite.
 - A mutant of a launcher or installer file listed in
   `xtask/src/native-sources.txt`, on macOS or Windows, runs that package's own
-  tests and that system's [smoke test](../../GLOSSARY.md). This starts at each
-  system's switch, when its smoke test exists: macOS has switched, and Windows
-  keeps the suite until it does. On macOS the smoke test installs the
-  workspace's own test build, so the mutant builds the whole workspace first.
+  tests and that system's [smoke test](../../GLOSSARY.md). Both systems have
+  switched. On macOS the smoke test installs the workspace's own test build,
+  so the mutant builds the whole workspace first. On Windows, where the whole
+  workspace does not build, it first makes test builds of the daemon, the
+  client, the launcher, the monitor and the relay, which the smoke test lays
+  out as an installed product.
 - A mutant of any other file runs the suite: the whole workspace on Linux; on
-  macOS the `climon2-platform` package's tests and the launcher's and the
-  installer's, as its Platform job runs them; and the runs listed as
-  `WINDOWS_SUITE` on Windows.
+  macOS and Windows the `climon2-platform` package's tests and the launcher's
+  and the installer's, as their Platform jobs run them (`PLATFORM_SUITE`).
 
 While platform code moves into platform files, a file still listed in
 `xtask/src/native-sources.txt` without a suffix keeps the suite. The gate
@@ -189,16 +191,15 @@ neutral, launcher or installer, an uncovered mutant is skipped as before. The
 [rolling full mutation pass](#the-rolling-full-mutation-pass) lists them all.
 
 **Coverage on each system.** Linux measures coverage over the whole
-workspace. macOS, since its switch, measures it over its suite alone: the
-`climon2-platform` package's tests cover its platform files, and the
-installer's own tests cover the installer's file. The smoke test and the
-platform scenarios count for no coverage. Windows still measures it over
-`WINDOWS_SUITE` until its switch.
+workspace. macOS and Windows, since their switches, measure it over their
+suite alone: the `climon2-platform` package's tests cover their platform
+files, and the launcher's and the installer's own tests cover theirs. The
+smoke test and the platform scenarios count for no coverage.
 
 **The worklist.** `cargo xtask uncovered-platform-mutants` measures coverage
 of `cargo test -p climon2-platform` alone, the suite each system uses after
-its switch. On macOS, which has switched, the gate itself now fails on what it
-lists. It then prints every mutant of this system's own platform
+its switch. On macOS and Windows, which have switched, the gate itself now
+fails on what it lists. It then prints every mutant of this system's own platform
 files, registry-listed ones included, that no test of that package reaches.
 The launcher's and the installer's files are left out, because they keep
 their own package's tests. The command fails on nothing it finds; it is a
@@ -215,29 +216,48 @@ and the plan shows how many each file gains this way. A new file adds all its
 lines to the list, so it can gain the most. Until the mutator takes a list per
 file, the owner keeps this (2026-11-27).
 
-## Which macOS jobs a run has
+## Which macOS and Windows jobs a run has
 
-The hosted checks (`check.yml`) test macOS in four jobs, and on `main` in
-full. Which of them a run has is its **tier**. From `smoke` to `full`, each
-tier runs the jobs of the tier above it in this table and more:
+The hosted checks (`check.yml`) test macOS and Windows each in four jobs,
+and on `main` in full. Which of them a run has is the system's **tier**. From
+`smoke` to `full`, each tier runs the jobs of the tier above it in this table
+and more:
 
 | Tier | Runs | Which runs get it |
 | --- | --- | --- |
-| `smoke` | Release artifact (the archive, and the published native header checked against it), and Smoke (the [smoke test](../../GLOSSARY.md) against that archive) | A pull request whose change does not affect macOS |
-| `platform` | Also Platform (lint and tests of the `climon2-platform` package, the launcher and the installer) and Scenarios (macOS's platform scenarios, Apple's vim and `less` in a session, against that archive) | A pull request whose change affects macOS, as `tools/affected.py` decides |
-| `full` | Also the full test suite on macOS, and the end-to-end tests against the final macOS archive when packaging changed | A push to `main`, a tag and a release |
-| `off` | Nothing on macOS | A pull request into the monitor links or the TUI redo feature's branches |
+| `smoke` | Release artifact (on Windows the Dist job: the archive, and on macOS the published native header checked against it), and Smoke (the [smoke test](../../GLOSSARY.md) against that archive) | A pull request into `main` whose change does not affect the system |
+| `platform` | Also Platform (lint and tests of the `climon2-platform` package, the launcher and the installer) and Scenarios (the system's platform scenarios against that archive: on macOS Apple's vim and `less` in a session, on Windows the console, shell, relay and hub monitor scenarios only Windows has); on Windows also the installer's archive tests when packaging changed | A pull request whose change affects the system, as `tools/affected.py` decides |
+| `full` | Also the full test suite on the system, and the end-to-end tests against its final archive when packaging changed | A push to `main`, a tag and a release |
+| `off` | Nothing on the system | A pull request into a feature branch whose change does not affect the system, and the cases in the feature sections below |
 
-`tools/check-platforms.sh` names the tier, and every macOS job asks for it.
-`merge-ready` requires Release artifact and Smoke of every pull request into
-`main`, and Platform and Scenarios of one whose change affects macOS.
+`tools/check-platforms.sh` names each system's tier, and every macOS and
+Windows job asks for it. `merge-ready` requires each system's Release
+artifact (Windows dist) and Smoke of every pull request into `main`, and
+Platform and Scenarios (and on Windows its archive job, when packaging
+changed) of one whose change affects that system.
 
 The full run on `main` keeps the standing guard the pull requests lost: a
-difference in shared code that shows only on macOS fails on `main` within
-the hour, and its failure gets a ticket of its own (owner decision on
-[#1662](https://github.com/jackgeek/climon2/issues/1662), 2026-12-21). The
-repository variable `CLIMON2_MACOS_TESTS`, which once turned the macOS tests
-on and off, is retired.
+difference in shared code that shows only on macOS or Windows fails on
+`main` within the hour, and its failure gets a ticket of its own (owner
+decisions on [#1662](https://github.com/jackgeek/climon2/issues/1662) and
+[#1663](https://github.com/jackgeek/climon2/issues/1663), 2026-12-21). The
+repository variables `CLIMON2_MACOS_TESTS` and `CLIMON2_WINDOWS_TESTS`, which
+once turned each system's tests on and off, are retired.
+
+## Feature branches
+
+A large feature lands on a feature branch, `feature/<name>`, through pull
+requests into it, and merges into `main` once, when it is complete. A pull
+request into any feature branch runs Linux, plus the platform tier of each
+system its change affects, and no job of a system it does not affect
+([#1612](https://github.com/jackgeek/climon2/issues/1612) point 11,
+[#1663](https://github.com/jackgeek/climon2/issues/1663)). The platform
+tier's Scenarios job tests the archive the Release artifact job builds, so
+that job and Smoke run with it. The pull request that merges a feature
+branch into `main` is where its platform changes are proved, as any pull
+request into `main` is. `feature/web-monitor` and `feature/tui-look` follow
+this rule. The older features below keep named cases for their ticket
+branches until the transition's closing ticket removes them.
 
 ## The monitor links feature's branches
 
@@ -284,12 +304,10 @@ job runs it, and the gates read its answer.
 The feature's pull requests also run fewer hosted checks in
 `.github/workflows/check.yml`. A pull request whose base is
 `feature/monitor-links` or a `monitor-links/*` branch runs no macOS job,
-whatever the repository variables say. Its Windows jobs depend on its head:
+whatever it changes. Its Windows jobs depend on its head:
 
-- From a Stack W branch it runs every Windows job: the neutral job's Windows
-  leg, and the Windows Scope, Test, Dist and Archive jobs, with the scope
-  forced to test.
-- From any other branch it runs the same Windows jobs only when its change
+- From a Stack W branch it runs Windows's platform tier.
+- From any other branch it runs Windows's platform tier only when its change
   affects Windows, as `tools/affected.py` decides against the pull request's
   base, so that a Windows edit never merges untested.
   Otherwise it runs Linux only.
@@ -334,10 +352,11 @@ alongside the monitor links ones.
 The TUI look ([#1455](https://github.com/jackgeek/climon2/issues/1455)) gives
 the monitor's terminal interface the web view's look. It lands as the TUI
 redo did: on the feature branch `feature/tui-look`, through ticket branches
-named `tui-look/<ticket>-<slug>`, for example `tui-look/1460-drawers`. Its
-pull requests are tested on Linux and macOS but not Windows, and the pull
-request that merges the feature branch into `main` is tested on every
-platform (owner decision, 2026-12-18). It has no Stack W: a `win-` in a
+named `tui-look/<ticket>-<slug>`, for example `tui-look/1460-drawers`. Pull
+requests into its ticket branches are tested on Linux and macOS but not
+Windows (owner decision, 2026-12-18); pull requests into the feature branch
+follow the rule of [Feature branches](#feature-branches), and the pull
+request that merges the feature branch into `main` is tested as any other. It has no Stack W: a `win-` in a
 ticket branch's name changes nothing.
 
 The gates on the owner's machines run as follows:
@@ -351,10 +370,12 @@ As for the TUI redo, one manual run on the top branch of a stack gates every
 ticket branch beneath it, and a manual run on `feature/tui-look` is the full
 check before the feature merges into `main`.
 
-In `.github/workflows/check.yml`, a pull request whose base is
-`feature/tui-look` or a `tui-look/*` branch runs no Windows job, whatever it
-changes, Windows-only code included. Its macOS jobs are any pull request's
-([Which macOS jobs a run has](#which-macos-jobs-a-run-has)). Every platform runs on the pull
+In `.github/workflows/check.yml`, a pull request whose base is a
+`tui-look/*` branch runs no Windows job, whatever it changes, Windows-only
+code included. Its macOS jobs are any pull request's
+([Which macOS and Windows jobs a run has](#which-macos-and-windows-jobs-a-run-has)).
+A pull request into `feature/tui-look` itself follows the rule of
+[Feature branches](#feature-branches). Every platform runs on the pull
 request that merges `feature/tui-look` into `main`. The scripts
 `tools/quality-scope.sh` and `tools/check-platforms.sh` hold these rules.
 

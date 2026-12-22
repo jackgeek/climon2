@@ -51,7 +51,7 @@ unparsable base. One mutator run takes every file with a selected site, so the
 workspace baseline runs once; each changed file's --file-lines are the lines holding its own
 selected sites (from mutator --scan).
 On macOS check is the source checks and the native-only gate (mutate --native-only), and
-nothing more, with or without --full.
+nothing more, with or without --full. On macOS and Windows mutate gates only with --native-only.
 check --full is the full gate, run before a feature branch merges to main with
 CLIMON2_MUTATION_BASE=origin/main: 5 load rounds, then mutation of whole files changed
 since that merge base.
@@ -60,7 +60,9 @@ test runs ShellCheck, then fmt, clippy and workspace tests, including packaged a
 the platform_files test of where platform code lives. On macOS it runs, after the same checks,
 what CI runs there: the climon2-platform package, the launcher's and the installer's tests, the
 native layout test, and the smoke test and platform scenarios (on CLIMON2_E2E_ARCHIVE where set).
-test --workspace runs the whole workspace's tests on every system, as main's full macOS run does.
+On Windows it runs what CI runs there and no workspace checks: the Platform job's lint and
+tests, the dist's tests, and the smoke test and platform scenarios (on CLIMON2_E2E_ARCHIVE where
+set). test --workspace runs the whole workspace's tests on every system, as main's full runs do.
 Before the workspace tests it checks that xtask's tests compile in a build of xtask alone, and
 runs the monitor terminal interface's build test alone, against its plain binary.
 setup-quality installs the pinned Python quality tools and cargo-llvm-cov.
@@ -258,10 +260,11 @@ impl CheckOptions {
         }
     }
 
-    /// The gate's scope on the system `os`: on macOS always the native-only gate over its
-    /// own platform files (#1612 point 19, #1662), whatever `--full` says.
+    /// The gate's scope on the system `os`: on macOS and Windows always the native-only
+    /// gate over its own platform files (#1612 point 19, #1662, #1663), whatever `--full`
+    /// says.
     fn scope(&self, os: &str) -> quality::Scope {
-        if os == "macos" {
+        if matches!(os, "macos" | "windows") {
             quality::Scope::Native
         } else if self.full {
             quality::Scope::Full
@@ -371,20 +374,138 @@ const MACOS_TESTS: &[&[&str]] = &[
     ],
 ];
 
+/// `cargo xtask test`'s runs on Windows (#1612 point 18, #1663): what the checks run there
+/// for a change that affects Windows, in the Windows dist, Platform, Smoke and Scenarios
+/// jobs, the Platform job's lint first. The whole workspace does not build on Windows, so
+/// its clippy and tests are not among them. Here the smoke test and the scenarios run on
+/// this build's programs, unless `CLIMON2_E2E_ARCHIVE` names an archive, so test builds of
+/// the packages that make them come first, as the Windows test job builds them.
+const WINDOWS_TESTS: &[&[&str]] = &[
+    &[
+        "clippy",
+        "--locked",
+        "-p",
+        "climon2-platform",
+        "-p",
+        "climon2-launcher",
+        "-p",
+        "climon2-install",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings",
+    ],
+    &[
+        "test",
+        "--locked",
+        "-p",
+        "xtask",
+        "--bin",
+        "xtask",
+        "--no-fail-fast",
+        "--",
+        "pe::",
+        "dist::",
+    ],
+    &[
+        "test",
+        "--locked",
+        "-p",
+        "xtask",
+        "--test",
+        "dist",
+        "--test",
+        "install",
+        "--test",
+        "workflows",
+        "--no-fail-fast",
+    ],
+    &[
+        "test",
+        "--locked",
+        "-p",
+        "climon2-platform",
+        "-p",
+        "climon2-launcher",
+        "-p",
+        "climon2-install",
+        "--no-fail-fast",
+    ],
+    &[
+        "test",
+        "--locked",
+        "-p",
+        "climon2-daemon",
+        "--test",
+        "windows",
+        "--no-run",
+    ],
+    &[
+        "test",
+        "--locked",
+        "-p",
+        "climon2-client",
+        "--test",
+        "library_windows",
+        "--no-run",
+    ],
+    &[
+        "test",
+        "--locked",
+        "-p",
+        "climon2-monitor-tui",
+        "-p",
+        "climon2-relay",
+        "--no-run",
+    ],
+    &["build", "--locked", "-p", "climon2-second-release"],
+    &[
+        "test",
+        "--locked",
+        "-p",
+        "climon2-cli",
+        "--test",
+        "smoke_windows",
+        "--no-fail-fast",
+    ],
+    &[
+        "test",
+        "--locked",
+        "-p",
+        "climon2-cli",
+        "--test",
+        "scenarios_windows",
+        "--test",
+        "scenarios_windows_relays",
+        "--no-fail-fast",
+    ],
+];
+
 /// The test runs of `cargo xtask test` on the system `os`, or of `cargo xtask test
-/// --workspace` where `workspace`: the whole workspace, except on macOS without the flag.
+/// --workspace` where `workspace`: the whole workspace, except on macOS and Windows
+/// without the flag.
 fn test_runs(os: &str, workspace: bool) -> &'static [&'static [&'static str]] {
     const WHOLE: &[&[&str]] = &[WORKSPACE_TESTS];
-    if os == "macos" && !workspace {
-        MACOS_TESTS
-    } else {
-        WHOLE
+    match (os, workspace) {
+        ("macos", false) => MACOS_TESTS,
+        ("windows", false) => WINDOWS_TESTS,
+        _ => WHOLE,
     }
 }
 
+/// Whether `cargo xtask test` runs the workspace's source checks first: everywhere but on
+/// Windows without `--workspace`, where the workspace's clippy cannot build and the
+/// Platform job's own lint is among [`WINDOWS_TESTS`].
+fn checks_sources(os: &str, workspace: bool) -> bool {
+    os != "windows" || workspace
+}
+
 fn test(workspace: bool) -> io::Result<()> {
-    source_checks()?;
-    cargo_steps(test_runs(env::consts::OS, workspace))
+    let os = env::consts::OS;
+    if checks_sources(os, workspace) {
+        source_checks()?;
+    }
+    cargo_steps(test_runs(os, workspace))
 }
 
 /// What `cargo xtask test` checks before its workspace tests: ShellCheck,
@@ -497,19 +618,23 @@ mod tests {
         named
     }
 
-    /// #1613 points 1 and 4: on macOS the gate covers and judges with what the Platform
-    /// job runs, each package on its own, and nothing else.
+    /// #1613 points 1 and 4: on macOS and Windows the gate covers and judges with what
+    /// their Platform jobs run, each package on its own, and nothing else.
     #[test]
-    fn the_macos_gate_runs_what_the_platform_job_runs() {
-        let gate: Vec<_> = quality::MACOS_SUITE
+    fn the_platform_gate_runs_what_the_platform_jobs_run() {
+        let mut gate: Vec<_> = quality::PLATFORM_SUITE
             .iter()
             .flat_map(|selection| packages(selection))
             .collect();
-        let mut gate = gate;
         gate.sort_unstable();
         assert_eq!(gate, packages(MACOS_TESTS[0]));
+        let windows_platform = WINDOWS_TESTS
+            .iter()
+            .find(|run| run[0] == "test" && run.contains(&"climon2-platform"))
+            .unwrap();
+        assert_eq!(gate, packages(windows_platform));
         assert!(
-            quality::MACOS_SUITE
+            quality::PLATFORM_SUITE
                 .iter()
                 .all(|selection| packages(selection).len() == 1)
         );
@@ -531,29 +656,45 @@ mod tests {
         }
     }
 
-    /// #1612 point 18, #1662: `cargo xtask test` on a Mac runs what CI runs there; with
-    /// `--workspace`, and everywhere else, it runs the whole workspace's tests.
+    /// #1612 point 18, #1662, #1663: `cargo xtask test` on a Mac or a Windows machine runs
+    /// what CI runs there; with `--workspace`, and on Linux, it runs the whole workspace's
+    /// tests.
     #[test]
-    fn test_runs_the_whole_workspace_except_on_macos_without_the_flag() {
+    fn test_runs_the_whole_workspace_except_on_macos_and_windows_without_the_flag() {
         for (os, workspace) in [
             ("linux", false),
             ("linux", true),
             ("macos", true),
-            ("windows", false),
+            ("windows", true),
         ] {
             assert_eq!(test_runs(os, workspace), [WORKSPACE_TESTS], "{os}");
         }
         assert_eq!(test_runs("macos", false), MACOS_TESTS);
-        // The end-to-end tests come after the workspace build they install from.
-        let build = MACOS_TESTS
-            .iter()
-            .position(|run| run.contains(&"--no-run"))
-            .unwrap();
-        let first_e2e = MACOS_TESTS
-            .iter()
-            .position(|run| run.contains(&"climon2-e2e"))
-            .unwrap();
-        assert!(build < first_e2e);
+        assert_eq!(test_runs("windows", false), WINDOWS_TESTS);
+        // The end-to-end tests come after the builds they install from.
+        for runs in [MACOS_TESTS, WINDOWS_TESTS] {
+            let last_build = runs
+                .iter()
+                .rposition(|run| run.contains(&"--no-run") || run[0] == "build")
+                .unwrap();
+            let first_e2e = runs
+                .iter()
+                .position(|run| run.iter().any(|arg| arg.starts_with("smoke_")))
+                .unwrap();
+            assert!(last_build < first_e2e);
+        }
+    }
+
+    /// Windows skips the workspace's source checks, whose clippy cannot build there,
+    /// unless `--workspace` asks for the whole workspace; it lints the Platform job's
+    /// packages first instead.
+    #[test]
+    fn only_windows_without_the_flag_skips_the_source_checks() {
+        assert!(checks_sources("linux", false));
+        assert!(checks_sources("macos", false));
+        assert!(checks_sources("windows", true));
+        assert!(!checks_sources("windows", false));
+        assert_eq!(WINDOWS_TESTS[0][0], "clippy");
     }
 
     /// The command line of each macOS test step in check.yml: the jobs that run on
@@ -619,16 +760,87 @@ mod tests {
         assert_eq!(ci, here);
     }
 
+    /// The command line of each Windows test step in check.yml's jobs that run for a pull
+    /// request that affects Windows, with `$TESTS` taken from its job.
+    fn ci_windows_tests() -> Vec<String> {
+        let check = std::fs::read_to_string(workspace_root().join(".github/workflows/check.yml"))
+            .unwrap()
+            .replace("\r\n", "\n");
+        let mut found = Vec::new();
+        for name in [
+            "windows-dist",
+            "windows-platform",
+            "windows-smoke",
+            "windows-scenarios",
+        ] {
+            let body = check
+                .split(&format!("\n  {name}:\n"))
+                .nth(1)
+                .unwrap_or_else(|| panic!("no job {name}"));
+            let lines: Vec<_> = body
+                .lines()
+                .take_while(|line| line.is_empty() || line.starts_with("    "))
+                .collect();
+            let tests = lines
+                .iter()
+                .find_map(|line| line.trim().strip_prefix("TESTS: "))
+                .unwrap_or_default();
+            // The scenarios job's steps are the smoke job's, by anchor.
+            let steps = if name == "windows-scenarios" {
+                let smoke = check.split("\n  windows-smoke:\n").nth(1).unwrap();
+                smoke
+                    .lines()
+                    .take_while(|line| line.is_empty() || line.starts_with("    "))
+                    .collect()
+            } else {
+                lines.clone()
+            };
+            found.extend(
+                steps
+                    .iter()
+                    // A one-line `run:` or a line of a `run: |` block.
+                    .map(|line| line.trim().trim_start_matches("run: "))
+                    .filter(|command| {
+                        command.starts_with("cargo test")
+                            || command.starts_with("cargo clippy")
+                            || command.starts_with("cargo build")
+                    })
+                    .map(|command| command.replace(" $TESTS", &format!(" {tests}"))),
+            );
+        }
+        found
+    }
+
+    /// On Windows `cargo xtask test` runs every test, lint and build command CI's Windows
+    /// pull request jobs run, and besides them only the test builds that stand in for the
+    /// archive those jobs download.
+    #[test]
+    fn test_on_windows_runs_what_ci_runs_there() {
+        let mut ci = ci_windows_tests();
+        let mut here: Vec<_> = WINDOWS_TESTS
+            .iter()
+            .filter(|run| !run.contains(&"--no-run"))
+            .map(|run| format!("cargo {}", run.join(" ")))
+            .collect();
+        ci.sort();
+        // Both archive jobs build the second-release fixture; here it is built once.
+        ci.dedup();
+        here.sort();
+        assert_eq!(ci, here);
+    }
+
     fn parse(args: &[&str]) -> Option<CheckOptions> {
         CheckOptions::parse(&args.iter().map(OsString::from).collect::<Vec<_>>())
     }
 
-    /// #1612 point 19: on macOS `check` is the native-only gate, whatever its flags.
+    /// #1612 point 19: on macOS and Windows `check` is the native-only gate, whatever its
+    /// flags.
     #[test]
-    fn check_on_macos_is_the_native_only_gate() {
+    fn check_on_macos_and_windows_is_the_native_only_gate() {
         for args in [&["check"][..], &["check", "--full"]] {
             let options = parse(args).unwrap();
             assert_eq!(options.scope("macos"), quality::Scope::Native, "{args:?}");
+            assert_eq!(options.scope("windows"), quality::Scope::Native, "{args:?}");
         }
         assert_eq!(
             parse(&["check"]).unwrap().scope("linux"),

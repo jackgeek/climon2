@@ -1,23 +1,25 @@
-//! #488, #544 and #1662: `tools/check-platforms.sh` decides, for one run of
-//! check.yml, which of its macOS and Windows jobs run.
+//! #488, #544, #1662 and #1663: `tools/check-platforms.sh` decides, for one
+//! run of check.yml, which of its macOS and Windows jobs run.
 //!
-//! macOS has four tiers (#1662; owner decision on #1662, 2026-12-21). A run
-//! that is not a pull request (a push to main, a tag, a release) is `full`:
-//! every macOS job, the full test suite among them. A pull request is
-//! `platform` when its change affects macOS, as `tools/affected.py` decides
-//! against its base, and `smoke` (Release artifact and Smoke alone)
-//! otherwise.
+//! Each system has four tiers (#1662, #1663; owner decisions on #1662 and
+//! #1663, 2026-12-21). A run that is not a pull request (a push to main, a
+//! tag, a release) is `full` on both: every job, the full test suite among
+//! them. A pull request is `platform` on a system its change affects, as
+//! `tools/affected.py` decides against its base, and `smoke` (Release
+//! artifact and Smoke alone) on the other. A pull request into a feature
+//! branch, `feature/*`, is `platform` on a system its change affects and
+//! `off` on the other (#1612 point 11).
 //!
 //! A pull request into the monitor links feature branch, or into one of its
-//! ticket branches, skips macOS (owner decision, 2026-11-27). It runs every
-//! Windows job when its head is a Stack W ticket branch
-//! (`monitor-links/win-*`), or when its change affects Windows, and none
-//! otherwise (owner decision, 2026-11-28). A pull request into the TUI redo
-//! feature branch (#845), or into one of its ticket branches, runs neither
-//! macOS nor Windows (owner decision, 2026-12-11). A pull request into the TUI
-//! look feature branch (#1455), or into one of its ticket branches, runs no
-//! Windows job and gets any pull request's macOS tier (owner decision,
-//! 2026-12-18). Any other run leaves Windows to the repository variables.
+//! ticket branches, skips macOS (owner decision, 2026-11-27). It runs
+//! Windows's platform tier when its head is a Stack W ticket branch
+//! (`monitor-links/win-*`), or when its change affects Windows, and no
+//! Windows job otherwise (owner decision, 2026-11-28). A pull request into the
+//! TUI redo feature branch (#845), or into one of its ticket branches, runs
+//! neither macOS nor Windows (owner decision, 2026-12-11). A pull request into
+//! one of the TUI look feature's ticket branches (#1455) runs no Windows job
+//! and gets any pull request's macOS tier (owner decision, 2026-12-18); one
+//! into `feature/tui-look` itself follows the feature-branch rule (#1663).
 #![cfg(unix)]
 
 use std::{
@@ -131,51 +133,77 @@ fn asked_once(run: &Run) {
 }
 
 /// A push to main, a tag and a release are no pull request: they run every
-/// macOS job, the full test suite among them, without asking the rule.
+/// macOS and Windows job, the full test suites among them, without asking the
+/// rule.
 #[test]
-fn a_run_that_is_no_pull_request_runs_the_full_macos_tier() {
+fn a_run_that_is_no_pull_request_runs_the_full_tier_on_both_systems() {
     for event in ["push", "workflow_call", "workflow_dispatch"] {
         let run = platforms(event, "", "", NEITHER);
-        assert_eq!(decided(&run), ("full", "switch"), "{event}");
+        assert_eq!(decided(&run), ("full", "full"), "{event}");
         assert!(run.python.is_empty(), "{event}");
     }
 }
 
-/// A pull request runs the platform tier on macOS only when its change affects
-/// macOS, and otherwise the always tier alone; Windows stays with its switch.
+/// A pull request runs the platform tier on each system only when its change
+/// affects that system, and otherwise that system's always tier alone.
 #[test]
-fn a_pull_request_runs_the_macos_platform_tier_only_when_it_affects_macos() {
+fn a_pull_request_runs_a_systems_platform_tier_only_when_it_affects_that_system() {
     for (base_ref, head) in [
         ("main", "fix/other"),
         ("main", "monitor-links/win-544-windows-ci"),
         ("main", "feature/monitor-links"),
+        ("main", "feature/web-monitor"),
         // A name that only resembles a feature's is not one of its branches.
-        ("feature/monitor-links-2", "monitor-links/503-x"),
         ("x/monitor-links/1", "monitor-links/503-x"),
         ("main", "feature/monitor-ui-redo"),
-        ("feature/monitor-ui-redo-2", "monitor-ui-redo/850-x"),
         ("x/monitor-ui-redo/1", "monitor-ui-redo/850-x"),
         ("main", "feature/tui-look"),
-        ("feature/tui-look-2", "tui-look/1460-x"),
         ("x/tui-look/1", "tui-look/1460-x"),
-        ("feature/web-monitor", "web-monitor/1301-x"),
+        ("bundle/platform-timing-1", "platform/1663-windows-switch"),
+        ("x/feature/1", "fix/other"),
     ] {
-        for (answer, macos) in [(BOTH, "platform"), (NEITHER, "smoke")] {
-            let run = platforms("pull_request", base_ref, head, answer);
-            assert_eq!(decided(&run), (macos, "switch"), "{base_ref} {head}");
+        for (macos, windows) in [(false, false), (true, false), (false, true), (true, true)] {
+            let run = platforms("pull_request", base_ref, head, Affects { macos, windows });
+            let tier = |affected| if affected { "platform" } else { "smoke" };
+            assert_eq!(
+                decided(&run),
+                (tier(macos), tier(windows)),
+                "{base_ref} {head} {macos} {windows}"
+            );
             asked_once(&run);
         }
-        let windows_only = Affects {
-            macos: false,
-            windows: true,
-        };
-        let run = platforms("pull_request", base_ref, head, windows_only);
-        assert_eq!(decided(&run), ("smoke", "switch"), "{base_ref} {head}");
+    }
+}
+
+/// #1612 point 11, #1663: a pull request into any feature branch runs the
+/// platform tier of each system its change affects and nothing of the other,
+/// the web monitor's and the TUI look's among them.
+#[test]
+fn a_feature_pull_request_runs_only_the_platform_tier_of_each_system_it_affects() {
+    for (base_ref, head) in [
+        ("feature/web-monitor", "web-monitor/1301-x"),
+        ("feature/tui-look", "tui-look/1461-dialogs"),
+        ("feature/tui-look", "spec/1455-tui-web-look"),
+        ("feature/tui-look-2", "tui-look/1460-x"),
+        ("feature/monitor-links-2", "monitor-links/503-x"),
+        ("feature/monitor-ui-redo-2", "monitor-ui-redo/850-x"),
+        ("feature/anything", "fix/other"),
+    ] {
+        for (macos, windows) in [(false, false), (true, false), (false, true), (true, true)] {
+            let run = platforms("pull_request", base_ref, head, Affects { macos, windows });
+            let tier = |affected| if affected { "platform" } else { "off" };
+            assert_eq!(
+                decided(&run),
+                (tier(macos), tier(windows)),
+                "{base_ref} {head} {macos} {windows}"
+            );
+            asked_once(&run);
+        }
     }
 }
 
 #[test]
-fn a_stack_w_pull_request_runs_every_windows_job_and_no_macos_job() {
+fn a_stack_w_pull_request_runs_the_windows_platform_tier_and_no_macos_job() {
     for base_ref in ["feature/monitor-links", "monitor-links/win-546-key-storage"] {
         for answer in [BOTH, NEITHER] {
             let run = platforms(
@@ -184,7 +212,7 @@ fn a_stack_w_pull_request_runs_every_windows_job_and_no_macos_job() {
                 "monitor-links/win-547-sockets",
                 answer,
             );
-            assert_eq!(decided(&run), ("off", "on"), "{base_ref}");
+            assert_eq!(decided(&run), ("off", "platform"), "{base_ref}");
         }
     }
 }
@@ -197,7 +225,7 @@ fn another_feature_pull_request_runs_windows_only_when_its_change_affects_window
         "x/monitor-links/win-503",
     ] {
         for base_ref in ["feature/monitor-links", "monitor-links/502-delete"] {
-            for (windows, answer) in [(true, "on"), (false, "off")] {
+            for (windows, answer) in [(true, "platform"), (false, "off")] {
                 // Even a change that affects macOS runs no macOS job.
                 let affects = Affects {
                     macos: true,
@@ -251,11 +279,11 @@ fn a_tui_redo_pull_request_runs_no_macos_or_windows_job() {
 }
 
 #[test]
-fn a_tui_look_pull_request_runs_its_macos_tier_but_no_windows_job() {
-    for base_ref in ["feature/tui-look", "tui-look/1460-drawers"] {
+fn a_tui_look_ticket_pull_request_runs_its_macos_tier_but_no_windows_job() {
+    for base_ref in ["tui-look/1460-drawers", "tui-look/1461-dialogs"] {
         for head in [
-            "tui-look/1461-dialogs",
-            "tui-look/win-1461-dialogs",
+            "tui-look/1462-x",
+            "tui-look/win-1462-x",
             "spec/1455-tui-web-look",
         ] {
             // Even a pull request that changes Windows-only code skips Windows.

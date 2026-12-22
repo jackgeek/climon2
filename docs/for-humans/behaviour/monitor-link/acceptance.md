@@ -537,7 +537,12 @@ The Windows test job runs the whole Link layer and replays every fixture,
 which proves the link code is the same there. It also runs the seam suites,
 the Relay and Pair scenarios specified under [Windows](#windows), and the
 hub-side replay of every platform's content fixtures, Windows' own among them
-(Stack W, #544 to #553). Release qualification records the Relay and Pair
+(Stack W, #544 to #553). That job runs on a push to `main`, a tag and a
+release; a pull request runs none of these on Windows, only Windows's smoke
+test and, when its change affects Windows, its platform scenarios, which hold
+RLY-02-W, REV-06-W, REV-08-W and one hub monitor scenario through a
+pseudoconsole ([#1663](https://github.com/jackgeek/climon2/issues/1663)).
+Release qualification records the Relay and Pair
 scenarios for `windows-x86_64`
 ([Windows host and shell qualification](../../windows/qualification.md#monitor-link-scenarios)).
 

@@ -15,6 +15,8 @@ mod gate_order;
 mod macos;
 #[path = "workflows/unix.rs"]
 mod unix;
+#[path = "workflows/windows.rs"]
+mod windows;
 
 fn workflow(name: &str) -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -196,10 +198,10 @@ fn pull_requests_never_qualify() {
     assert!(!workflow("measure.yml").contains("qualify"));
 }
 
-/// #319: the Windows Dist job builds the zip on `windows-2025`. Unlike the
-/// Windows Test and Quality jobs it does not wait for the Windows scope, so
-/// `CLIMON2_WINDOWS_TESTS=off` never skips it. Only a monitor links or TUI
-/// redo pull request that runs no Windows job (#488, #544, #845) does.
+/// #319, #1663: the Windows Dist job builds the zip on `windows-2025`. It is
+/// one of Windows's always jobs: only a run whose Windows tier is `off`, a
+/// feature pull request that does not affect Windows or a TUI redo one (#488,
+/// #544, #845, #1612 point 11), skips it.
 #[test]
 fn the_windows_dist_job_runs_on_windows_2025_whatever_the_switch_says() {
     let check = workflow("check.yml");
@@ -243,8 +245,8 @@ fn the_platforms_job_asks_the_platforms_script() {
             "the script alone names the {feature} feature's branches"
         );
     }
-    // The Windows Test, Quality and Archive jobs need the scope, so they skip with it.
-    for name in ["windows-scope", "windows-dist"] {
+    // Windows's always jobs skip only when Windows is `off` (#1663).
+    for name in ["windows-dist", "windows-smoke"] {
         let lines = job(&check, name);
         assert!(
             lines.contains(&"    if: needs.platforms.outputs.windows != 'off'"),
@@ -255,20 +257,20 @@ fn the_platforms_job_asks_the_platforms_script() {
         condition(&job(&check, "quality"))
             .starts_with("needs.platforms.outputs.macos != 'off' && "),
     );
-    // The test job's macOS leg runs only in the `full` tier (#1662); the
-    // neutral job's Windows leg skips when Windows is `off`.
-    for (name, key, start) in [
-        (
+    // The test job's macOS leg runs only in the `full` tier (#1662). The
+    // neutral job has no Windows leg since the Windows switch (#1663): main's
+    // full Windows test job runs those contracts there.
+    assert!(
+        job(&check, "neutral").contains(&"        os: [ubuntu-24.04]"),
+        "{:#?}",
+        job(&check, "neutral")
+    );
+    {
+        let (name, key, start) = (
             "macos",
             "runner",
             "fromJSON(needs.platforms.outputs.macos == 'full' && '[\"macos-15\", \"ubuntu-24.04\"]' || ",
-        ),
-        (
-            "neutral",
-            "os",
-            "fromJSON(needs.platforms.outputs.windows == 'off' && '[\"ubuntu-24.04\"]' || ",
-        ),
-    ] {
+        );
         let lines = job(&check, name);
         let at = lines
             .iter()
@@ -285,45 +287,37 @@ fn the_platforms_job_asks_the_platforms_script() {
     }
 }
 
-/// #544 (owner decision, 2026-11-28): when the platforms job says `on`, as
-/// for a Stack W pull request or one that changes Windows-only code, the
-/// Windows scope says test, so the Windows Test and Archive jobs run whatever
-/// `CLIMON2_WINDOWS_TESTS` says. The Windows Quality job does not: such a
-/// pull request is gated on the owner's machines (quality.yml).
+/// #544, #1663: the Windows Quality job runs only where Windows runs its
+/// platform tier or more, and never for a pull request into a feature branch,
+/// whose stack the owner's machines gate (quality.yml). The Windows scope job
+/// is retired.
 #[test]
-fn a_windows_answer_of_on_runs_the_windows_tests_but_not_the_windows_quality_job() {
+fn the_windows_quality_job_runs_only_when_windows_is_affected_and_never_for_a_feature() {
     let check = workflow("check.yml");
-    let scope = job(&check, "windows-scope");
-    assert!(
-        scope.contains(&"      WINDOWS: ${{ needs.platforms.outputs.windows }}"),
-        "{scope:#?}"
-    );
-    assert!(
-        scope.iter().any(|line| line.trim()
-            == "if [[ \"$WINDOWS\" == on || \"$SWITCH\" != off || \"$REF_TYPE\" == tag ]]; then"),
-        "{scope:#?}"
-    );
+    assert!(!check.contains("windows-scope"));
     let quality = job(&check, "windows-quality");
-    assert!(
-        quality.contains(&"    needs: [platforms, windows-scope]"),
-        "{quality:#?}"
-    );
+    assert!(quality.contains(&"    needs: platforms"), "{quality:#?}");
     assert!(
         condition(&quality).starts_with(
-            "needs.platforms.outputs.windows == 'switch' && needs.windows-scope.outputs.test == 'true'"
+            "(needs.platforms.outputs.windows == 'platform' || needs.platforms.outputs.windows == 'full') && !startsWith(github.base_ref, 'feature/')"
         ),
         "{quality:#?}"
     );
 }
 
 /// #321: the Windows Test job runs the smoke test against the zip the Dist
-/// job built, so it waits for that job and names its zip to the tests.
+/// job built, so it waits for that job and names its zip to the tests. Since
+/// the Windows switch it runs only in the `full` tier (#1663).
 #[test]
 fn the_windows_test_job_runs_the_smoke_test_on_the_dist_zip() {
     let check = workflow("check.yml");
     let test = job(&check, "windows-test");
     assert!(
-        test.contains(&"    needs: [windows-scope, windows-dist]"),
+        test.contains(&"    needs: [platforms, windows-dist]"),
+        "{test:#?}"
+    );
+    assert!(
+        test.contains(&"    if: needs.platforms.outputs.windows == 'full'"),
         "{test:#?}"
     );
     assert!(
@@ -548,15 +542,15 @@ fn one_run_shows_every_failing_test() {
 }
 
 /// #329: the Windows Archive job tests the exact zip the Windows Dist job
-/// built, when the Windows scope says the Windows jobs run. Its tests may
-/// change the real user PATH, which only that throwaway runner allows.
+/// built, when the change affects Windows (#1663). Its tests may change the
+/// real user PATH, which only that throwaway runner allows.
 #[test]
 fn the_windows_archive_job_tests_the_windows_dist_jobs_zip() {
     let check = workflow("check.yml");
     let archive = job(&check, "windows-archive");
     for line in [
         "    runs-on: windows-2025",
-        "    needs: [windows-scope, archive-scope, windows-dist]",
+        "    needs: [platforms, archive-scope, windows-dist]",
         "          name: release-dist-windows-x86_64-msvc",
         "          CLIMON2_E2E_REAL_USER_PATH: \"1\"",
         "          cargo test --locked -p climon2-install --test archive_windows --no-fail-fast",
@@ -586,7 +580,7 @@ fn the_windows_quality_job_waits_for_its_switch_except_for_releases() {
         .collect::<Vec<_>>()
         .join(" ");
     for clause in [
-        "needs.windows-scope.outputs.test == 'true'",
+        "needs.platforms.outputs.windows == 'full'",
         "&& (vars.CLIMON2_WINDOWS_QUALITY == 'on' || inputs.mutate_all || startsWith(github.ref, 'refs/tags/'))",
     ] {
         assert!(condition.contains(clause), "{clause} not in {condition}");
@@ -804,23 +798,17 @@ fn a_final_tag_takes_its_latest_release_candidate() {
 /// #330: the release gate requires the Windows Test and Archive jobs and
 /// the native-only gate over every registered Windows file, after its
 /// probes: Release calls the checks with `mutate_all`, which runs the
-/// Windows Quality job whatever `CLIMON2_WINDOWS_QUALITY` says, and a tag
-/// always runs the Windows jobs; publishing needs the checks to pass.
+/// Windows Quality job whatever `CLIMON2_WINDOWS_QUALITY` says, and a tag or
+/// a release call, being no pull request, runs Windows's `full` tier (#1663)
+/// and so every Windows job; publishing needs the checks to pass.
 #[test]
 fn the_release_gate_needs_windows_test_archive_and_mutate_all() {
     let check = workflow("check.yml");
-    let scope = job(&check, "windows-scope");
-    assert!(
-        scope
-            .iter()
-            .any(|line| line.contains("\"$REF_TYPE\" == tag")),
-        "{scope:#?}"
-    );
     for name in ["windows-test", "windows-archive", "windows-quality"] {
         assert!(
             job(&check, name)
                 .iter()
-                .any(|line| line.contains("needs.windows-scope.outputs.test == 'true'")),
+                .any(|line| line.contains("needs.platforms.outputs.windows == 'full'")),
             "{name}"
         );
     }

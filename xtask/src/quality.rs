@@ -104,159 +104,6 @@ pub(crate) const SHIPPED: &[&str] = &[
     "crates/climon2-vt/src",
     "crates/climon2-link/src",
 ];
-/// The test runs that make up the workspace suite on Windows, where only part of the
-/// workspace builds so far: as the Windows Test job runs them.
-pub(crate) const WINDOWS_SUITE: &[&[&str]] = &[
-    // First: it takes seconds, so a mutant of the installer dies before the long runs.
-    &["-p", "climon2-install"],
-    &[
-        "-p",
-        "climon2-core",
-        "-p",
-        "climon2-vt",
-        "-p",
-        "climon2-config",
-    ],
-    &[
-        "-p",
-        "climon2-platform",
-        "--lib",
-        "--test",
-        "home_windows",
-        "--test",
-        "private_windows",
-        "--test",
-        "cross_account_windows",
-        "--test",
-        "presentation_windows",
-        "--test",
-        "connection_windows",
-        "--test",
-        "runtime_windows",
-        "--test",
-        "process_windows",
-        "--test",
-        "pty_windows",
-        "--test",
-        "command_windows",
-        "--test",
-        "seam_command",
-        "--test",
-        "notifier_windows",
-        "--test",
-        "seam_notifier",
-        "--test",
-        "seam_waiting",
-        "--test",
-        "native_path_windows",
-        "--test",
-        "seam_native_path",
-        "--test",
-        "terminal_windows",
-        "--test",
-        "seam_terminal",
-        "--test",
-        "handoff_windows",
-        "--test",
-        "seam_handoff",
-        "--test",
-        "seam_key_storage",
-        "--test",
-        "pairing_store",
-        "--test",
-        "key_storage_windows",
-        "--test",
-        "seam_link_socket",
-        "--test",
-        "seam_home_lock",
-        "--test",
-        "seam_peer",
-        "--test",
-        "seam_host_name",
-        "--test",
-        "seam_home",
-        "--test",
-        "seam_enclosing",
-        "--test",
-        "enclosing_windows",
-        "--test",
-        "seam_private",
-        "--test",
-        "seam_owner",
-        "--test",
-        "owner_windows",
-        "--test",
-        "seam_logging",
-        "--test",
-        "seam_origin",
-        "--test",
-        "seam_runtime",
-        "--test",
-        "seam_clock",
-        "--test",
-        "seam_process",
-        "--test",
-        "seam_randomness",
-        "--test",
-        "seam_presentation",
-        "--test",
-        "link_socket_windows",
-        "--test",
-        "home_lock_windows",
-        "--test",
-        "handover_windows",
-        "--test",
-        "seam_handover",
-        "--test",
-        "library_windows",
-        "--test",
-        "daemon_windows",
-    ],
-    // Builds the daemon binary, which the CLI's exec tests start.
-    &["-p", "climon2-daemon", "--test", "windows"],
-    // Builds the client binary and library, which the CLI's attach, kill and
-    // smoke tests start.
-    &["-p", "climon2-client", "--test", "library_windows"],
-    // Builds the monitor binary, which the CLI's monitor tests start; the
-    // monitor library's and client embedding's own tests run with it.
-    &[
-        "-p",
-        "climon2-monitor-tui",
-        "-p",
-        "climon2-monitor",
-        "-p",
-        "climon2-embed",
-    ],
-    // ONE-04: the Link layer and its protocol transcripts.
-    &["-p", "climon2-link"],
-    &["-p", "climon2-relay"],
-    &["-p", "climon2-launcher"],
-    // The CLI's tests but the end-to-end scenarios #328 ported
-    // (docs/for-humans/windows/qualification.md), which the Windows Test job
-    // runs: none is the only test covering a registered Windows file, so they
-    // stay out of each mutant's run (owner decision, 2026-11-22).
-    &[
-        "-p",
-        "climon2-cli",
-        "--lib",
-        "--bins",
-        "--test",
-        "attach_deadline_windows",
-        "--test",
-        "exec_windows",
-        "--test",
-        "host_models_windows",
-        "--test",
-        "list_windows",
-        "--test",
-        "monitor_windows",
-        "--test",
-        "packaged_windows",
-        "--test",
-        "relay_windows",
-    ],
-];
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Scope {
     /// `cargo xtask check`: changed functions of host source, after one round of mutation load.
@@ -792,22 +639,21 @@ fn test_command(python: &Path) -> io::Result<String> {
     Ok(format!(r#""{python}" tools/test-mutation.py"#))
 }
 
-/// The suite the gate runs on macOS since its switch (#1662, #1613 points 1, 4 and 15):
-/// what the Platform job runs there. The `climon2-platform` package's tests alone cover
-/// and judge its platform files; the installer's and the launcher's own tests cover theirs.
-/// The installer first, as on Windows: it takes seconds.
-pub(crate) const MACOS_SUITE: &[&[&str]] = &[
+/// The suite the gate runs on macOS and Windows since their switches (#1662, #1663, #1613
+/// points 1, 4 and 15): what each one's Platform job runs. The `climon2-platform`
+/// package's tests alone cover and judge its platform files; the installer's and the
+/// launcher's own tests cover theirs. The installer first: it takes seconds, so a mutant
+/// of the installer dies before the long runs.
+pub(crate) const PLATFORM_SUITE: &[&[&str]] = &[
     &["-p", "climon2-install"],
     &["-p", "climon2-launcher"],
     &["-p", "climon2-platform"],
 ];
 
 /// The suite the gate runs, as `cargo test` argument lists: the whole workspace on Linux,
-/// and on macOS and Windows their own suites.
-pub(crate) const SUITE: &[&[&str]] = if cfg!(windows) {
-    WINDOWS_SUITE
-} else if cfg!(target_os = "macos") {
-    MACOS_SUITE
+/// and on macOS and Windows what their Platform jobs run.
+pub(crate) const SUITE: &[&[&str]] = if cfg!(any(windows, target_os = "macos")) {
+    PLATFORM_SUITE
 } else {
     &[&["--workspace"]]
 };
@@ -1273,14 +1119,14 @@ pub fn plan(root: &Path, selection: Selection, scope: Scope) -> io::Result<()> {
     Ok(())
 }
 
-/// Whether the system `os` runs the gate of `scope`: macOS gates only its own platform files
-/// since its switch (#1662). Its suite is what its Platform job runs, which cannot judge
-/// shared source.
+/// Whether the system `os` runs the gate of `scope`: macOS and Windows gate only their own
+/// platform files since their switches (#1662, #1663). Their suite is what their Platform
+/// jobs run, which cannot judge shared source.
 fn gates_on(os: &str, scope: Scope) -> io::Result<()> {
-    if os == "macos" && scope != Scope::Native {
-        return Err(io::Error::other(
-            "macOS gates only its own platform files: run `cargo xtask mutate --native-only`",
-        ));
+    if os != "linux" && scope != Scope::Native {
+        return Err(io::Error::other(format!(
+            "{os} gates only its own platform files: run `cargo xtask mutate --native-only`"
+        )));
     }
     Ok(())
 }
@@ -1437,9 +1283,9 @@ fn coverage_report(root: &Path, suite: &[&[&str]]) -> io::Result<PathBuf> {
     Ok(report)
 }
 
-/// The suite that will judge and cover a platform file once its system switches (#1613
+/// The `climon2-platform` package alone, which judges and covers a platform file (#1613
 /// points 1 and 15).
-const PLATFORM_SUITE: &[&[&str]] = &[&["-p", "climon2-platform"]];
+const PLATFORM_PACKAGE: &[&[&str]] = &[&["-p", "climon2-platform"]];
 
 /// `cargo xtask uncovered-platform-mutants`: prints each mutant of this system's own platform
 /// files, registry-listed ones included, that no test of the `climon2-platform` package alone
@@ -1456,7 +1302,7 @@ pub fn uncovered_platform_worklist(root: &Path) -> io::Result<()> {
     }
     verify_llvm_cov()?;
     verify_tools(root)?;
-    let report = coverage_report(root, PLATFORM_SUITE)?;
+    let report = coverage_report(root, PLATFORM_PACKAGE)?;
     let whole: Vec<_> = files.iter().map(|path| (path.as_path(), None)).collect();
     let uncovered = uncovered_mutants(root, &whole, &report)?;
     for mutant in &uncovered {
@@ -2083,29 +1929,37 @@ fn verify_observation(text: &str) -> io::Result<&'static str> {
 mod tests {
     use super::*;
 
-    /// #1662: macOS runs only the native-only gate; every other system runs any.
+    /// #1662, #1663: macOS and Windows run only the native-only gate; Linux runs any.
     #[test]
-    fn macos_gates_only_its_own_platform_files() {
+    fn macos_and_windows_gate_only_their_own_platform_files() {
         for scope in [Scope::Ticket, Scope::Full, Scope::Host, Scope::Native] {
             assert!(gates_on("linux", scope).is_ok(), "{scope:?}");
-            assert!(gates_on("windows", scope).is_ok(), "{scope:?}");
-            assert_eq!(gates_on("macos", scope).is_ok(), scope == Scope::Native);
+            for os in ["macos", "windows"] {
+                let gated = gates_on(os, scope);
+                assert_eq!(gated.is_ok(), scope == Scope::Native, "{os} {scope:?}");
+                if let Err(error) = gated {
+                    assert!(error.to_string().starts_with(os), "{error}");
+                }
+            }
         }
     }
 
-    /// #1613 points 1, 4 and 15: macOS's gate suite is its Platform job's packages.
+    /// #1613 points 1, 4 and 15: macOS's and Windows's gate suite is their Platform
+    /// jobs' packages.
     #[test]
-    fn the_macos_suite_is_the_platform_package_the_launcher_and_the_installer() {
+    fn the_platform_suite_is_the_platform_package_the_launcher_and_the_installer() {
         assert_eq!(
-            MACOS_SUITE,
+            PLATFORM_SUITE,
             [
                 &["-p", "climon2-install"][..],
                 &["-p", "climon2-launcher"],
                 &["-p", "climon2-platform"],
             ]
         );
-        if cfg!(target_os = "macos") {
-            assert_eq!(SUITE, MACOS_SUITE);
+        if cfg!(any(windows, target_os = "macos")) {
+            assert_eq!(SUITE, PLATFORM_SUITE);
+        } else {
+            assert_eq!(SUITE, [&["--workspace"][..]]);
         }
     }
 

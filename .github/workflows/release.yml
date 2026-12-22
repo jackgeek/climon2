@@ -174,7 +174,8 @@ jobs:
           if-no-files-found: warn
   # The fourth platform (#330): the acceptance matrix, the Windows-only
   # scenarios and the manual checklist on the exact Windows zip, on
-  # windows-2025, whatever CLIMON2_WINDOWS_TESTS says. Every record names
+  # windows-2025, always (owner decision on #1663: every release runs the full
+  # suite on all three systems). Every record names
   # the runner image and the Windows build. A final tag's checklist cases take
   # the latest release candidate's records.
   qualify-windows:

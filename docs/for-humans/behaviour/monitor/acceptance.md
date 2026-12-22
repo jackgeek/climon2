@@ -133,7 +133,13 @@ Windows (agreed, partly implemented,
 client library are full peers in the first Windows release, so x86-64 Windows
 MSVC on `windows-2025` becomes a fourth qualified platform. Every monitor,
 client-library and detached `exec` scenario runs in the Windows Test job, and
-the programs inside its sessions run under `pwsh`. Terminal-facing monitor
+the programs inside its sessions run under `pwsh`. Since the Windows switch
+([#1663](https://github.com/jackgeek/climon2/issues/1663)) that job runs on a
+push to `main`, a tag and a release, and in release qualification; a pull
+request runs Windows's smoke test and, when its change affects Windows,
+Windows's platform scenarios instead, the whole-product scenarios only Windows
+has (`climon2-cli/tests/scenarios_windows.rs` and
+`scenarios_windows_relays.rs`). Terminal-facing monitor
 scenarios (rendering, input routing, resize, the selector, toasts, the bell
 and attention reports) run under both
 [Windows host models](../../windows/qualification.md#host-models);

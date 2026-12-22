@@ -128,7 +128,9 @@ Every scenario runs on x86-64 GNU/Linux, both macOS architectures and
 Windows, except where its row or the [Windows](#windows) section says
 otherwise. No climon2 source decides their outcome differently on macOS, so a
 pull request runs none of them there; a push to `main` and release
-qualification do. That covers the whole Host layer, the hostile catalogue, the
+qualification do. On Windows a pull request runs none of them either, since
+the Windows switch ([#1663](https://github.com/jackgeek/climon2/issues/1663)):
+the full Windows test job on a push to `main`, a tag and a release does. That covers the whole Host layer, the hostile catalogue, the
 conformance kit's own tests, and every Plugin-layer scenario against provider
 stand-ins. Release qualification records the Plugin-layer scenarios for all
 four platforms.

@@ -78,7 +78,7 @@ and the installer's, and macOS's one **platform scenario**, a whole-product
 scenario only macOS has: Apple's vim and `less` in a session, against the
 archive (`climon2-e2e/tests/scenarios_macos.rs`). A push to `main`, a tag and
 a release run the full tests and the final archive's end-to-end tests on
-macOS too ([Quality runners](quality-runners.md#which-macos-jobs-a-run-has)).
+macOS too ([Quality runners](quality-runners.md#which-macos-and-windows-jobs-a-run-has)).
 The checks workflow runs nothing on macOS x86_64
 ([#1133](https://github.com/jackgeek/climon2/issues/1133)).
 Shared and Linux-specific coverage-backed CRAP and mutation, including
