@@ -49,15 +49,10 @@ impl Code {
         let kept = typed
             .bytes()
             .filter(|byte| !byte.is_ascii_whitespace() && *byte != b'-');
-        let mut entered = [0; LENGTH];
-        let mut length = 0;
-        for byte in kept {
-            if length == LENGTH {
-                return false;
-            }
-            entered[length] = byte.to_ascii_uppercase();
-            length += 1;
-        }
+        // One more than a code's length is enough to know it is too long.
+        let entered: Vec<u8> = kept.take(LENGTH + 1).collect();
+        let length = entered.len();
+        let entered = entered.iter().map(u8::to_ascii_uppercase);
         let differing = self.0.iter().zip(entered);
         let different = differing.fold(0, |all, (ours, theirs)| all | (ours ^ theirs));
         length == LENGTH && different == 0

@@ -269,7 +269,8 @@ impl Control {
             listener,
             path: path.to_owned(),
             connections: Vec::new(),
-            next: 1,
+            // Any numbers do, as long as no two connections share one.
+            next: u64::default(),
         })
     }
 
