@@ -469,9 +469,11 @@ fn the_publisher_reacts_to_gate_results_without_running_the_candidate() {
     assert!(!text.contains("pull_request_target"));
 }
 
-/// `checked`, plus a passed run of every own-hardware gate.
-fn gated(path: &str) -> Value {
-    let mut data = checked(path);
+/// `checked(path)` with every macOS and Windows job a change can select, and a
+/// passed run of every own-hardware gate: all that any of these paths needs
+/// but the dependency check.
+fn every_job(path: &str) -> Value {
+    let mut data = with(checked_windows(path), &MACOS_AFFECTED);
     data[runs_path()]["workflow_runs"]
         .as_array_mut()
         .unwrap()
@@ -488,8 +490,13 @@ fn gated(path: &str) -> Value {
 #[test]
 fn a_dependency_change_requires_the_dependency_check() {
     for path in ["Cargo.lock", "crates/climon2-core/Cargo.toml", "deny.toml"] {
-        let mut data = gated(path);
-        assert_eq!(publish(data.clone())["state"], "pending", "{path}");
+        let mut data = every_job(path);
+        let waiting = publish(data.clone());
+        assert_eq!(
+            waiting["state"], "pending",
+            "{path}: {}",
+            waiting["description"]
+        );
         data[runs_path()]["workflow_runs"]
             .as_array_mut()
             .unwrap()
@@ -500,7 +507,7 @@ fn a_dependency_change_requires_the_dependency_check() {
         assert_eq!(publish(data)["state"], "failure", "{path}");
     }
     assert_eq!(
-        publish(gated("crates/climon2-core/src/lib.rs"))["state"],
+        publish(every_job("crates/climon2-core/src/lib.rs"))["state"],
         "success"
     );
 }
