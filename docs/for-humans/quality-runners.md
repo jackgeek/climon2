@@ -156,15 +156,17 @@ file ([#1623](https://github.com/jackgeek/climon2/issues/1623)):
   earlier stage and no other run of the suite.
 - A mutant of a launcher or installer file listed in
   `xtask/src/native-sources.txt`, on macOS or Windows, runs that package's own
-  tests and that system's [smoke test](../../GLOSSARY.md). Both systems have
-  switched. On macOS the smoke test installs the workspace's own test build,
+  tests and that system's [smoke test](../../GLOSSARY.md). An installer
+  mutant builds the launcher first, because the installer's tests install the
+  launcher's own `c2`. Both systems have switched. On macOS the smoke test installs the workspace's own test build,
   so the mutant builds the whole workspace first. On Windows, where the whole
   workspace does not build, it first makes test builds of the daemon, the
   client, the launcher, the monitor and the relay, which the smoke test lays
   out as an installed product.
 - A mutant of any other file runs the suite: the whole workspace on Linux; on
   macOS and Windows the `climon2-platform` package's tests and the launcher's
-  and the installer's, as their Platform jobs run them (`PLATFORM_SUITE`).
+  and the installer's, as their Platform jobs run them (`PLATFORM_SUITE`). The
+  launcher's run comes before the installer's, for the same reason.
 
 While platform code moves into platform files, a file still listed in
 `xtask/src/native-sources.txt` without a suffix keeps the suite. The gate
