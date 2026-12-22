@@ -108,8 +108,12 @@ pub(crate) mod tests {
 
     /// Records for a test of something else, which go nowhere.
     pub(crate) fn unread(started: Now) -> Records {
+        printing(started, Printed::default().lines(|_| 0))
+    }
+
+    /// Records whose lines go to `terminal` and whose log goes nowhere.
+    pub(crate) fn printing(started: Now, terminal: Lines) -> Records {
         let held = Held::with_room(usize::MAX);
-        let terminal = Printed::default().lines(|_| 0);
         logged(&held, |log| Records::since(started, log, terminal))
     }
 

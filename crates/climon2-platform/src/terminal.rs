@@ -4,7 +4,7 @@
 //! is the console, with its own raw mode, threads and control events.
 //!
 //! - [`require_ttys`], [`input`], [`output`] and [`size`] find the
-//!   terminal and its size.
+//!   terminal and its size, and [`takes_output`] whether it is stopped.
 //! - [`RawModeGuard`] holds it raw; [`Signals`] hears what would end or
 //!   resize the program; [`Bridged`] reads and writes it without blocking;
 //!   [`ScreenOutput`] draws whole screens on it.
@@ -61,6 +61,17 @@ pub fn input() -> io::Result<File> {
 /// stdout. On Windows, stdout that is no console output is an error.
 pub fn output() -> io::Result<File> {
     os::output()
+}
+
+/// Whether `output` takes something written to it now, without waiting. One
+/// that is stopped, as by Ctrl+S, or full because nobody reads it does
+/// not. One that is lost does, since a write to it fails at once. It is a
+/// moment's answer and no promise: a blocking write can still wait, for
+/// more room than there is or because the output stopped since. On Windows
+/// it is always true: a console has no such state to ask for, though a
+/// write to one waits while its user selects text.
+pub fn takes_output(output: &File) -> bool {
+    os::takes_output(output)
 }
 
 /// The size of `terminal`, with core's fallback for a zero size. On

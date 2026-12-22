@@ -44,7 +44,8 @@ A start checks these in order, and the first that fails ends it:
    held lock says that one runs.
 
 It then records the start, prints one line that names each address
-([Records](#records)), and serves on one thread.
+([Records](#records)), and serves on one thread. A second thread only writes
+the terminal's lines.
 Nothing in the loop waits on one connection. A connection is read only when
 it has bytes; once its request's first line and headers are whole
 (`httparse`), the request is [checked](#the-request-checks) and gets a file
@@ -94,6 +95,22 @@ user's. A start or a run that fails leaves an error record,
 time in local time: that it listens, and that it stopped and why. When the log
 is full, cannot be written or could not be opened, one more line says so,
 once for each run, and the web monitor keeps serving.
+
+**A terminal that takes nothing**, because it is stopped as by Ctrl+S or
+because nobody reads the output, costs lines and never service. The loop hands
+a line to the thread that writes, and never waits for it:
+
+- At most 16 lines wait besides the one being written. Lines after those are
+  lost, and nothing on the terminal says so. When the terminal takes output
+  again, the lines that waited appear, in order.
+- At its end the web monitor waits for the lines still to be written only
+  while the terminal takes output, and for five seconds at most. It has then
+  freed its port and its home already. If the terminal takes nothing, what
+  waits is lost, the line that says it stopped included.
+- The log has the start and the stop whatever the terminal does. The line that
+  says the log is lost has no other copy, so a stopped terminal can lose it.
+- The one line on stderr of a run that fails is written after all this, and
+  does wait for a stopped terminal. Nothing is served by then.
 
 **Text that a browser supplied** goes through `src/supplied.rs` before it
 reaches a record or a line. Control characters are removed, and it is cut to
@@ -252,6 +269,17 @@ not yet available on Windows, with status 125 (`src/run.rs`,
 serves nothing there yet, and the check comes before anything else. It is not
 in the Windows release. The crate holds no platform code
 ([ADR 0003](../../docs/adr/0003-platform-and-shell-seams.md)).
+
+Three things about the terminal are left for when it serves there:
+
+- `climon2_platform::terminal::takes_output` always answers yes, so a console
+  whose user is selecting text, which holds up a write, would hold up the stop
+  for the five seconds. It needs a real answer.
+- `climon2_platform::terminal::output` refuses output that is no console, so
+  `c2 web` with its output redirected would not start.
+- A process that ends while its thread waits in a console write has to be
+  shown to end.
+
 No page is built for a Windows target: `pins/bun.txt` pins no Bun for
 Windows, and the table compiled in there is empty.
 [#1433](https://github.com/jackgeek/climon2/issues/1433) builds it there.

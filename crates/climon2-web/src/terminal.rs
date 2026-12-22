@@ -1,29 +1,103 @@
 //! What the web monitor prints: plain lines, each with its date and time
 //! in the system's local time (spec #1300, Records; D14). There is no
 //! dashboard, and nothing about what a session does.
+//!
+//! A write to a terminal that is stopped, as by Ctrl+S, waits until it is
+//! let go. So a thread of its own writes the lines, and the web monitor
+//! only hands them over: a terminal that takes nothing costs lines, never
+//! service.
 use climon2_core::calendar;
-use std::{io::Write, time::Duration};
+use std::{
+    io::{self, Write},
+    sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender},
+    thread,
+    time::Duration,
+};
 
-/// The terminal's lines.
+/// The most lines that wait while the terminal takes none, besides the one
+/// being written. A line more is lost.
+const WAITING_MOST: usize = 16;
+
+/// How long the end waits for the last lines before it asks again whether
+/// the terminal takes them.
+const TICK: Duration = Duration::from_millis(20);
+
+/// How many times the end asks, at most: five seconds of ticks. An output
+/// can say that it takes a line and still not take it, as a file on a disk
+/// that does not answer.
+const ASKS_MOST: u32 = 250;
+
+/// The terminal's lines. Dropping it waits until the lines handed over are
+/// written, for as long as the terminal takes them.
 pub(crate) struct Lines {
-    out: Box<dyn Write>,
+    /// Lines for the thread that writes. None once they have ended.
+    waiting: Option<SyncSender<String>>,
+    /// Ends when that thread has written its last line.
+    written: Receiver<()>,
+    /// Whether the terminal takes output, asked once for each tick at the
+    /// end.
+    takes: Box<dyn FnMut() -> bool>,
     /// How many seconds local time is ahead of UTC at a time, in seconds
     /// since the Unix epoch.
     offset: fn(u64) -> i64,
 }
 
 impl Lines {
-    pub(crate) fn new(out: Box<dyn Write>, offset: fn(u64) -> i64) -> Self {
-        Self { out, offset }
+    /// Lines written to `out`, by a thread of their own. `takes` says
+    /// whether `out` takes output now, without waiting.
+    pub(crate) fn new(
+        out: impl Write + Send + 'static,
+        takes: impl Fn() -> bool + 'static,
+        offset: fn(u64) -> i64,
+    ) -> io::Result<Self> {
+        let (waiting, lines) = mpsc::sync_channel(WAITING_MOST);
+        let (done, written) = mpsc::channel();
+        thread::Builder::new()
+            .name("terminal".into())
+            .spawn(move || {
+                write(out, &lines);
+                drop(done);
+            })?;
+        Ok(Self {
+            waiting: Some(waiting),
+            written,
+            takes: Box::new(at_most(ASKS_MOST, takes)),
+            offset,
+        })
     }
 
-    /// Prints `text` as one line, of the date `wall` since the Unix epoch.
-    /// A terminal that is gone does not stop the web monitor.
+    /// Prints `text` as one line, of the date `wall` since the Unix epoch,
+    /// and never waits. The line is lost when the terminal is gone, or
+    /// takes nothing while as many lines wait as may.
     pub(crate) fn say(&mut self, wall: Duration, text: &str) {
         let at = stamp(wall.as_secs(), self.offset);
-        let _ = writeln!(self.out, "{at} c2 web: {}", one_line(text));
-        let _ = self.out.flush();
+        let line = format!("{at} c2 web: {}\n", one_line(text));
+        if let Some(waiting) = &self.waiting {
+            let _ = waiting.try_send(line);
+        }
     }
+}
+
+impl Drop for Lines {
+    fn drop(&mut self) {
+        self.waiting = None;
+        // The thread sends nothing, so anything but a tick is its end.
+        while self.written.recv_timeout(TICK) == Err(RecvTimeoutError::Timeout) && (self.takes)() {}
+    }
+}
+
+/// Writes `lines` to `out`, each at once, until they end. A terminal that
+/// is gone does not stop the web monitor.
+fn write(mut out: impl Write, lines: &Receiver<String>) {
+    for line in lines {
+        let _ = out.write_all(line.as_bytes()).and_then(|()| out.flush());
+    }
+}
+
+/// `takes` for the first `most` times it is asked, and no after that.
+fn at_most(most: u32, takes: impl Fn() -> bool) -> impl FnMut() -> bool {
+    let mut asked = 0..most;
+    move || asked.next().is_some() && takes()
 }
 
 /// `text` with any control character written as an escape, so that it stays
@@ -48,31 +122,99 @@ fn stamp(wall: u64, offset: fn(u64) -> i64) -> String {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use std::{cell::RefCell, io, rc::Rc};
+    use std::sync::{Arc, Mutex};
 
     /// What was printed.
     #[derive(Clone, Default)]
-    pub(crate) struct Printed(Rc<RefCell<Vec<u8>>>);
+    pub(crate) struct Printed(Arc<Mutex<Vec<u8>>>);
 
     impl Printed {
         pub(crate) fn text(&self) -> String {
-            String::from_utf8(self.0.borrow().clone()).unwrap()
+            String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
         }
 
-        /// Lines printed here, in a zone `offset` ahead of UTC.
+        /// Lines printed here, in a zone `offset` ahead of UTC. All are
+        /// here once they are dropped, however long that takes.
         pub(crate) fn lines(&self, offset: fn(u64) -> i64) -> Lines {
-            Lines::new(Box::new(self.clone()), offset)
+            waited_for(self.clone(), offset)
         }
+    }
+
+    /// Lines on `out`, which is waited for without a bound: a test of what
+    /// is printed must not lose a line to a slow machine.
+    fn waited_for(out: impl Write + Send + 'static, offset: fn(u64) -> i64) -> Lines {
+        let mut lines = Lines::new(out, || true, offset).unwrap();
+        lines.takes = Box::new(|| true);
+        lines
+    }
+
+    /// A terminal that takes nothing until it is let go: a write to it
+    /// waits, as one to a stopped terminal does.
+    pub(crate) struct Stopped {
+        printed: Printed,
+        /// Told of each write before it waits.
+        reached: mpsc::Sender<()>,
+        /// Ends when the terminal is let go.
+        held: Receiver<()>,
+    }
+
+    impl Write for Stopped {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            let _ = self.reached.send(());
+            let _ = self.held.recv();
+            self.printed.write(bytes)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// The test's side of a [`Stopped`] terminal.
+    pub(crate) struct Hold {
+        pub(crate) printed: Printed,
+        reached: Receiver<()>,
+        held: mpsc::Sender<()>,
+    }
+
+    impl Hold {
+        /// Returns once a write waits on the terminal.
+        pub(crate) fn wait_for_a_write(&self) {
+            self.reached.recv().expect("a line is written");
+        }
+
+        /// Lets the terminal go.
+        pub(crate) fn let_go(self) {
+            drop(self.held);
+        }
+    }
+
+    /// Lines on a terminal that is stopped, and says so.
+    pub(crate) fn stopped() -> (Lines, Hold) {
+        let (reached, reaches) = mpsc::channel();
+        let (held, holds) = mpsc::channel();
+        let printed = Printed::default();
+        let terminal = Stopped {
+            printed: printed.clone(),
+            reached,
+            held: holds,
+        };
+        let hold = Hold {
+            printed,
+            reached: reaches,
+            held,
+        };
+        (Lines::new(terminal, || false, |_| 0).unwrap(), hold)
     }
 
     impl Write for Printed {
         fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-            self.0.borrow_mut().extend_from_slice(bytes);
+            self.0.lock().unwrap().extend_from_slice(bytes);
             Ok(bytes.len())
         }
 
         fn flush(&mut self) -> io::Result<()> {
-            self.0.borrow_mut().extend_from_slice(b"|");
+            self.0.lock().unwrap().extend_from_slice(b"|");
             Ok(())
         }
     }
@@ -103,10 +245,86 @@ pub(crate) mod tests {
         let printed = Printed::default();
         let mut lines = printed.lines(|_| 0);
         lines.say(Duration::ZERO, "é\n\u{1b}[2J\u{9b}x");
+        drop(lines);
         assert_eq!(
             printed.text(),
             "1970-01-01 00:00:00 c2 web: é\\n\\u{1b}[2J\\u{9b}x\n|"
         );
+    }
+
+    /// Lines are printed in the order they were said, whole and each at
+    /// once, and the end waits for the last.
+    #[test]
+    fn lines_are_printed_in_order_before_the_end() {
+        let printed = Printed::default();
+        let mut lines = printed.lines(|_| 0);
+        for text in ["listening", "no log", "stopped"] {
+            lines.say(Duration::ZERO, text);
+        }
+        drop(lines);
+        let line = |text| format!("1970-01-01 00:00:00 c2 web: {text}\n|");
+        assert_eq!(
+            printed.text(),
+            ["listening", "no log", "stopped"].map(line).concat()
+        );
+    }
+
+    /// A terminal that takes nothing holds up no line that is said and not
+    /// the end. Once it is let go it gets the line it was stopped at and
+    /// the 16 after it. The rest are lost.
+    #[test]
+    fn a_stopped_terminal_costs_lines_and_holds_up_nothing() {
+        let (mut lines, hold) = stopped();
+        lines.say(Duration::ZERO, "0");
+        hold.wait_for_a_write();
+        for line in 1..=40 {
+            lines.say(Duration::ZERO, &line.to_string());
+        }
+        drop(lines);
+        let printed = hold.printed.clone();
+        assert_eq!(printed.text(), "");
+        hold.let_go();
+        // The thread ends, and its side of the text with it, once it has
+        // written what waited.
+        climon2_test_term::give_up::wait_for("the lines that waited", || {
+            (Arc::strong_count(&printed.0) == 1).then_some(())
+        });
+        let text = printed.text();
+        let said: Vec<_> = text
+            .lines()
+            .map(|line| line.rsplit(' ').next().unwrap().parse::<u32>().unwrap())
+            .collect();
+        assert_eq!(said, (0..=16).collect::<Vec<u32>>());
+    }
+
+    /// The end waits for a terminal that takes output, and asks it a
+    /// bounded number of times: one that says it does and never takes the
+    /// line cannot hold up the stop for good.
+    #[test]
+    fn the_end_asks_a_bounded_number_of_times() {
+        let mut taking = at_most(2, || true);
+        assert_eq!([taking(), taking(), taking()], [true, true, false]);
+        let mut stopped = at_most(2, || false);
+        assert!(!stopped());
+        assert_eq!(TICK * ASKS_MOST, Duration::from_secs(5));
+    }
+
+    /// The end goes on waiting while the terminal says that it takes
+    /// output, and stops when it says that it does not.
+    #[test]
+    fn the_end_waits_while_the_terminal_takes_output() {
+        let (mut lines, hold) = stopped();
+        let asked = Arc::new(Mutex::new(0));
+        let count = asked.clone();
+        lines.takes = Box::new(move || {
+            let mut asked = count.lock().unwrap();
+            *asked += 1;
+            *asked < 3
+        });
+        lines.say(Duration::ZERO, "stopped");
+        drop(lines);
+        assert_eq!(*asked.lock().unwrap(), 3);
+        hold.let_go();
     }
 
     /// A terminal that is gone is no failure.
@@ -122,6 +340,6 @@ pub(crate) mod tests {
                 Err(io::ErrorKind::BrokenPipe.into())
             }
         }
-        Lines::new(Box::new(Gone), |_| 0).say(Duration::ZERO, "stopped");
+        waited_for(Gone, |_| 0).say(Duration::ZERO, "stopped");
     }
 }

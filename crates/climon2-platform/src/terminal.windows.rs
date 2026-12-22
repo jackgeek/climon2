@@ -356,6 +356,12 @@ pub(super) fn output() -> io::Result<File> {
     Ok(File::from(stdout.as_handle().try_clone_to_owned()?))
 }
 
+/// A console cannot be asked. The web monitor, which is what asks, is not
+/// built here yet (#1433).
+pub(super) fn takes_output(_output: &File) -> bool {
+    true
+}
+
 /// The console's output, which a write already waits for (#1032).
 pub(super) type ScreenOutput = File;
 

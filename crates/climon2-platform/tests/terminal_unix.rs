@@ -516,6 +516,34 @@ fn read_up_to(master: &mut File, count: usize) -> Vec<u8> {
     read
 }
 
+/// An output takes something until it is stopped and full, and again once
+/// it is let go and read. One whose reader is gone takes it too: the write
+/// fails at once.
+#[test]
+fn a_stopped_full_terminal_takes_no_output_until_it_is_let_go() {
+    use std::io::Write;
+    let (mut master, mut slave) = pty();
+    assert!(terminal::takes_output(&slave));
+    nonblocking(&slave);
+    let flow = |action| assert_eq!(unsafe { libc::tcflow(slave.as_raw_fd(), action) }, 0);
+    flow(libc::TCOOFF);
+    let mut taken = 0;
+    let refused = loop {
+        match (&slave).write(b"xxxxxxxx") {
+            Ok(count) => taken += count,
+            Err(error) => break error,
+        }
+    };
+    assert_eq!(refused.kind(), std::io::ErrorKind::WouldBlock);
+    assert!(!terminal::takes_output(&slave));
+    flow(libc::TCOON);
+    read_up_to(&mut master, taken);
+    assert!(terminal::takes_output(&slave));
+    slave.write_all(b"x").unwrap();
+    drop(master);
+    assert!(terminal::takes_output(&slave));
+}
+
 /// #1032 (the reproduction): a non-blocking terminal output that nobody
 /// reads fills, and an ordinary write of a frame larger than its room then
 /// fails part way with "would block", as the relay's frame did on macOS.

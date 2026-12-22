@@ -504,6 +504,10 @@ link code uses none of them: its callers do, and pass time and randomness in.
 
 - `terminal::require_ttys()` checks stdin/stdout; `input()` duplicates stdin
   into an owned `File`; `size(&File)` uses TIOCGWINSZ and core's 80x24 fallback.
+- `takes_output(&File)` says whether an output takes something now, without
+  waiting: false for a terminal that is stopped or full. On Unix it is one
+  `poll` with no wait; a lost terminal counts as taking, since a write to it
+  fails at once. On Windows it is always true (#1433).
 - `RawModeGuard::new(&File)` enters raw mode only after Attached.
   Drop and a chained panic hook restore termios only. One raw-mode
   owner is permitted in a process. No screen reset sequences are emitted.

@@ -339,6 +339,15 @@ pub(super) fn output() -> io::Result<File> {
     duplicate(1)
 }
 
+/// `poll` for room, with no wait. A lost terminal or a pipe with no reader
+/// is ready, since a write to it fails at once. An output that `poll`
+/// cannot answer for is not known to be stopped, so it counts as taking.
+pub(super) fn takes_output(output: &File) -> bool {
+    let mut room = [Watch::new(output.as_fd(), Interest::Write)];
+    let ready = crate::waiting::wait(&mut room, std::time::Duration::ZERO);
+    !matches!(ready, Ok(0))
+}
+
 /// How long one wait for room on a full terminal lasts before the write
 /// is tried again.
 const ROOM: std::time::Duration = std::time::Duration::from_millis(250);

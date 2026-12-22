@@ -10,7 +10,15 @@ use climon2_test_term::{
     web::{self, Answer, WebClock, WebMonitor},
 };
 use nix::sys::signal::Signal;
-use std::{fs, net::TcpListener, process::Output};
+use std::{
+    ffi::CString,
+    fs::{self, File, OpenOptions},
+    io::{self, Write},
+    net::TcpListener,
+    os::unix::{ffi::OsStrExt, fs::OpenOptionsExt},
+    path::Path,
+    process::Output,
+};
 
 const WEB: &str = env!("CARGO_BIN_EXE_climon2-web");
 
@@ -263,5 +271,63 @@ fn a_log_that_cannot_be_opened_leaves_it_serving() {
         "{said}"
     );
     assert_eq!(text(&stopped.stderr), "");
+    home.assert_clean();
+}
+
+/// A pipe at `path` that is full and that nobody reads. A write to it waits,
+/// as one to a stopped terminal does, for as long as the test holds it.
+fn full_pipe(path: &Path) -> File {
+    let name = CString::new(path.as_os_str().as_bytes()).unwrap();
+    // SAFETY: `name` is a C string that outlives the call.
+    assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+    let mut pipe = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(path)
+        .unwrap();
+    for piece in [&[b'x'; 4096][..], b"x"] {
+        let full = loop {
+            if let Err(error) = pipe.write(piece) {
+                break error;
+            }
+        };
+        assert_eq!(full.kind(), io::ErrorKind::WouldBlock);
+    }
+    pipe
+}
+
+/// An output that takes nothing costs the lines and nothing else: the web
+/// monitor serves, turns, stops on a signal with its status, and records
+/// its start and its stop.
+#[test]
+fn an_output_that_takes_nothing_holds_up_neither_serving_nor_the_stop() {
+    let home = Isolation::new();
+    let folder = tempfile::tempdir().unwrap();
+    let output = folder.path().join("output");
+    let _held = full_pipe(&output);
+    let clock = WebClock::stopped(folder.path().join("clock"));
+    let mut command = home.command("/bin/sh");
+    command.args(["-c", "exec \"$0\" >\"$1\"", WEB]);
+    command.arg(&output);
+    command.env("CLIMON2_WEB_CLOCK", clock.file());
+    let mut web = WebMonitor::start_on_free_port(&home, &command, port_only)
+        .unwrap_or_else(|refused| panic!("the web monitor did not start: {refused:?}"));
+    web.move_clock(&clock, DAY);
+    let answer = web::ask(
+        web.addresses()[0],
+        b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n",
+    );
+    let answer = Answer::parse(&answer).expect("an HTTP answer");
+    assert_eq!(answer.status, "HTTP/1.1 200 OK");
+    let log = web.log_file();
+    let stopped = web.stop(Signal::SIGTERM);
+    assert_eq!(stopped.status.code(), Some(143));
+    assert_eq!(text(&stopped.stderr), "");
+    let log = fs::read_to_string(log).unwrap();
+    for record in ["started", "still running", "stopped"] {
+        let said = format!("web monitor {record} ");
+        assert_eq!(log.matches(&said).count(), 1, "{record}: {log}");
+    }
     home.assert_clean();
 }

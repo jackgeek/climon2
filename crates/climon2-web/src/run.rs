@@ -11,7 +11,7 @@ use climon2_platform::{
     home,
     loopback::{self, Loopback},
     presentation,
-    terminal::Signals,
+    terminal::{self, Signals},
 };
 use std::{ffi::OsString, io, path::Path};
 
@@ -58,8 +58,7 @@ fn web(home: &Path, log: Log) -> io::Result<u32> {
     let signals = Signals::client()?;
     let mut clock = clock::web_clock();
     let started = clock.now();
-    let terminal = Lines::new(Box::new(io::stdout()), presentation::utc_offset);
-    let mut records = Records::since(started, log, terminal);
+    let mut records = Records::since(started, log, printed()?);
     let listen = |family: Loopback, port| family.listen(port);
     let signal = start::start(home, &listen, started.wall)
         .and_then(|serving| {
@@ -71,6 +70,13 @@ fn web(home: &Path, log: Log) -> io::Result<u32> {
         .inspect_err(|error| tracing::error!(%error, "web monitor failed"))?;
     records.stopped(clock.now(), signal);
     Ok(128 + signal)
+}
+
+/// The lines printed on standard output.
+fn printed() -> io::Result<Lines> {
+    let output = terminal::output()?;
+    let takes = move || terminal::takes_output(&output);
+    Lines::new(io::stdout(), takes, presentation::utc_offset)
 }
 
 #[cfg(test)]

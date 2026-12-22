@@ -111,7 +111,8 @@ mod tests {
     use crate::{
         answers::{self, Refusal},
         clock::Now,
-        records::tests::unread,
+        records::tests::{printing, unread},
+        terminal::tests::stopped,
         visitors::HEAD_MOST,
     };
     use climon2_platform::loopback::Loopback;
@@ -202,6 +203,35 @@ mod tests {
                 );
             }
         });
+    }
+
+    /// A stopped terminal holds up neither the visitors nor the stop, with
+    /// a line being written, as many waiting as may and more said.
+    #[test]
+    fn a_stopped_terminal_holds_up_neither_the_visitors_nor_the_stop() {
+        let (lines, hold) = stopped();
+        let mut records = printing(START, lines);
+        records.stopped(START, 15);
+        hold.wait_for_a_write();
+        for _ in 0..40 {
+            records.stopped(START, 15);
+        }
+        let listener = Loopback::V4.listen(0).unwrap().expect("IPv4 loopback");
+        let address = listener.local_addr().unwrap();
+        let asking = thread::spawn(move || {
+            let mut stream = visitor(address);
+            stream.write_all(REQUEST).unwrap();
+            answer(&stream)
+        });
+        let stopped = until_stopped(&[listener], &mut Turns::default(), &mut records, || {
+            asking.is_finished().then_some(15)
+        });
+        assert_eq!(stopped.unwrap(), 15);
+        assert_eq!(asking.join().unwrap(), not_found());
+        records.stopped(START, 15);
+        drop(records);
+        assert_eq!(hold.printed.text(), "");
+        hold.let_go();
     }
 
     /// A visitor that asks for the page's largest file and reads none of
