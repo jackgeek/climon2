@@ -30,6 +30,7 @@ use std::{
 mod approval;
 mod console;
 mod dialogue;
+mod keys;
 
 /// The most bytes of one message of the command socket.
 const LINE_MOST: usize = 65_536;

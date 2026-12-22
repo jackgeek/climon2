@@ -329,10 +329,39 @@ fn ctrl_c_ends_pair_with_130_and_gives_the_terminal_back() {
     web.stop(Signal::SIGTERM);
 }
 
-/// A terminal too small to show both buttons whole reports no clicks, and
-/// the keyboard still works.
+/// The rows that `terminal` shows, without the blanks that end each.
+fn rows(terminal: &Terminal, count: usize) -> Vec<String> {
+    (0..count)
+        .map(|row| terminal.row(row).trim_end().to_owned())
+        .collect()
+}
+
+/// Sends `keys` to a terminal too small for the dialog, and waits until
+/// the command has taken them: it says once more that the terminal is too
+/// small.
+fn sent_while_too_small(terminal: &mut Terminal, keys: &str) {
+    let mark = terminal.received_total();
+    terminal.send(keys).unwrap();
+    terminal
+        .wait_for_bytes_since(mark, b"too small to approve")
+        .unwrap();
+}
+
+const TOO_SMALL: [&str; 3] = [
+    "The terminal is too small to approve here.",
+    "Enlarge it to see the dialog.",
+    "Escape or Ctrl+C cancels.",
+];
+
+/// A terminal too small to show the address, the check number and both
+/// buttons whole shows no part of the dialog: it says that it is too
+/// small, reports no clicks, and no key approves there. Enlarged to just
+/// fit them, it shows the dialog down to its buttons, with Cancel chosen
+/// and nothing drawn over them. A button chosen before the terminal
+/// became too small is not chosen when it is enlarged again, and Approve
+/// can then be pressed.
 #[test]
-fn pair_in_a_small_terminal_reports_no_clicks() {
+fn pair_in_a_small_terminal_approves_only_once_it_is_enlarged() {
     let home = Isolation::new();
     let web = started(&home);
     let mut command = home.command(WEB);
@@ -346,12 +375,64 @@ fn pair_in_a_small_terminal_reports_no_clicks() {
     let code = code.lines().next().unwrap().trim().to_owned();
     let browser = Browser::open(web.addresses()[0]);
     assert_eq!(browser.enter(&code, "Phone")["result"], "waiting");
-    terminal.wait_for_text("  Name: \"Phone\"").unwrap();
+    terminal.wait_for_text(TOO_SMALL[2]).unwrap();
+    let mut too_small = TOO_SMALL.map(str::to_owned).to_vec();
+    too_small.resize(10, String::new());
+    assert_eq!(rows(&terminal, 10), too_small);
     let modes = terminal.modes();
     assert!(
         modes.alternate_screen && !modes.mouse && !modes.sgr_mouse,
         "{modes:?}"
     );
+    // One key at a time, so that each is taken before the terminal is
+    // enlarged.
+    for key in ["\t", "\r", "\u{1b}[D", "\r"] {
+        sent_while_too_small(&mut terminal, key);
+    }
+    assert_eq!(browser.status(), "waiting");
+
+    // Eleven rows show the dialog down to its buttons.
+    terminal.resize(11, 80).unwrap();
+    terminal.wait_for_text("[> Cancel <]").unwrap();
+    let number = browser.check_number();
+    let address = format!("http://localhost:{}", web.port());
+    assert_eq!(
+        rows(&terminal, 11),
+        [
+            "A browser entered the pairing code.",
+            "",
+            &format!("  Address it used: \"{address}\""),
+            &format!("  Check number:    {} {}", &number[..3], &number[3..]),
+            "",
+            "Approve only if that browser shows the same check number.",
+            "",
+            "  Name: \"Phone\"",
+            "        Type to change the name.",
+            "",
+            "  [  Approve  ]   [> Cancel <]",
+        ]
+    );
+    let modes = terminal.modes();
+    assert!(modes.mouse && modes.sgr_mouse, "{modes:?}");
+    assert_eq!(browser.status(), "waiting");
+
+    // Approve is chosen, the terminal becomes too small, and Enter
+    // approves nothing there. Enlarged, it has Cancel chosen again.
+    terminal.send("\t").unwrap();
+    terminal.wait_for_text("[> Approve <]").unwrap();
+    terminal.resize(10, 80).unwrap();
+    terminal.wait_for_text(TOO_SMALL[0]).unwrap();
+    sent_while_too_small(&mut terminal, "\r");
+    assert_eq!(rows(&terminal, 10), too_small);
+    assert_eq!(browser.status(), "waiting");
+    terminal.resize(30, 80).unwrap();
+    terminal.wait_for_text("[> Cancel <]").unwrap();
+    assert_eq!(
+        terminal.row(10).trim_end(),
+        "  [  Approve  ]   [> Cancel <]"
+    );
+    assert_eq!(terminal.row(13).trim_end(), "Escape or Ctrl+C cancels.");
+    assert_eq!(browser.status(), "waiting");
     terminal.send("\t\r").unwrap();
     terminal.wait_for_text("Paired \"Phone\"").unwrap();
     assert_eq!(terminal.wait_exit().unwrap(), 0);

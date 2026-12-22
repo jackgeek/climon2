@@ -16,7 +16,12 @@
 //!   Ctrl+C cancel, and so does input that cannot be read as a key.
 //! - The buttons are always in the same place, whatever a browser called
 //!   itself: no line of the dialog wraps, and its name is on one line.
-//!   A terminal too small to show both buttons whole gets no clicks.
+//! - Approve can be pressed only on a terminal that shows the address, the
+//!   check number and both buttons whole, as the dialog was last drawn. A
+//!   terminal too small for that shows no part of the dialog: it says
+//!   that it is too small, and only Escape and Ctrl+C do anything there.
+//! - A terminal that changed its size shows the dialog with Cancel chosen.
+use super::keys::{Key, keys, unfinished};
 use crate::supplied::Supplied;
 
 /// The size of a terminal.
@@ -24,196 +29,6 @@ use crate::supplied::Supplied;
 pub(crate) struct Size {
     pub(crate) columns: u16,
     pub(crate) rows: u16,
-}
-
-/// Something the user did, as the terminal reports it.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Key {
-    /// A character that was typed.
-    Typed(char),
-    Backspace,
-    Enter,
-    /// Tab, with or without Shift: the other button.
-    Tab,
-    Left,
-    Right,
-    Escape,
-    /// Ctrl+C.
-    Interrupt,
-    /// The left mouse button went down at this column and row, counted
-    /// from 1.
-    Pressed(u16, u16),
-    /// It came up there.
-    Released(u16, u16),
-    /// The terminal's mark before pasted text, and the one after it.
-    PasteBegins,
-    PasteEnds,
-    /// Anything else: it does nothing.
-    Other,
-}
-
-const ESCAPE: u8 = 0x1b;
-
-/// The keys that `bytes` hold: what one read of a terminal in raw mode
-/// gave. An escape that nothing follows is the Escape key, and one that
-/// begins nothing known is taken as the Escape key too, so what cannot be
-/// read cancels.
-pub(crate) fn keys(mut bytes: &[u8]) -> Vec<Key> {
-    let mut keys = Vec::new();
-    while let Some((key, rest)) = key(bytes) {
-        keys.push(key);
-        bytes = rest;
-    }
-    keys
-}
-
-/// The first key of `bytes`, and what follows it.
-fn key(bytes: &[u8]) -> Option<(Key, &[u8])> {
-    let (first, rest) = bytes.split_first()?;
-    let single = SINGLE.iter().find(|(byte, _)| byte == first);
-    Some(match single {
-        Some((_, key)) => (*key, rest),
-        None => longer(*first, bytes, rest),
-    })
-}
-
-/// The key that `bytes` begin with `first`, which is no key of one byte:
-/// an escape and what follows it, a control character, which is no key
-/// here, or a character.
-fn longer<'a>(first: u8, bytes: &'a [u8], rest: &'a [u8]) -> (Key, &'a [u8]) {
-    if first == ESCAPE {
-        escaped(rest)
-    } else if first.is_ascii_control() {
-        (Key::Other, rest)
-    } else {
-        typed(bytes)
-    }
-}
-
-/// The keys that are one byte each.
-const SINGLE: [(u8, Key); 6] = [
-    (b'\r', Key::Enter),
-    (b'\n', Key::Enter),
-    (b'\t', Key::Tab),
-    (0x7f, Key::Backspace),
-    (0x08, Key::Backspace),
-    (0x03, Key::Interrupt),
-];
-
-/// The key that an escape followed by `rest` begins.
-fn escaped(rest: &[u8]) -> (Key, &[u8]) {
-    match rest.split_first() {
-        Some((b'[', sequence)) => control(sequence),
-        Some((b'O', [letter, rest @ ..])) => (arrow(*letter), rest),
-        _ => (Key::Escape, rest),
-    }
-}
-
-/// The key of a cursor sequence's last byte.
-fn arrow(letter: u8) -> Key {
-    match letter {
-        b'C' => Key::Right,
-        b'D' => Key::Left,
-        b'Z' => Key::Tab,
-        _ => Key::Other,
-    }
-}
-
-/// The key of the control sequence whose parameters and last byte begin
-/// `sequence`. One that has no last byte is no key.
-fn control(sequence: &[u8]) -> (Key, &[u8]) {
-    let last = sequence
-        .iter()
-        .position(|byte| (0x40..=0x7e).contains(byte));
-    let Some(last) = last else {
-        return (Key::Other, &[]);
-    };
-    let (parameters, rest) = (&sequence[..last], &sequence[last + 1..]);
-    let key = match parameters.strip_prefix(b"<") {
-        Some(report) => clicked(report, sequence[last]),
-        None => plain(parameters, sequence[last]),
-    };
-    (key, rest)
-}
-
-/// The key of a mouse report with the parameters `report` and the last
-/// byte `letter`: the button went down or came up.
-fn clicked(report: &[u8], letter: u8) -> Key {
-    match letter {
-        b'M' => mouse(report, Key::Pressed),
-        b'm' => mouse(report, Key::Released),
-        _ => Key::Other,
-    }
-}
-
-/// The key of a sequence that is no mouse report, with `parameters` and
-/// the last byte `letter`: one of the two marks around pasted text, a
-/// cursor key, which has no parameters, or no key here.
-fn plain(parameters: &[u8], letter: u8) -> Key {
-    match (parameters, letter) {
-        (b"200", b'~') => Key::PasteBegins,
-        (b"201", b'~') => Key::PasteEnds,
-        (b"", letter) => arrow(letter),
-        _ => Key::Other,
-    }
-}
-
-/// The most bytes of an escape sequence that has not ended and is kept
-/// for the next read.
-const HELD_MOST: usize = 16;
-
-/// Where the escape sequence begins that ends `bytes` unfinished: a lone
-/// escape, or one with parameters and no last byte yet. The length of
-/// `bytes` when they end with none, or with one too long to be a key.
-fn unfinished(bytes: &[u8]) -> usize {
-    let whole = bytes.len();
-    let Some(escape) = bytes.iter().rposition(|byte| *byte == ESCAPE) else {
-        return whole;
-    };
-    if ended(&bytes[escape + 1..]) || whole - escape > HELD_MOST {
-        whole
-    } else {
-        escape
-    }
-}
-
-/// Whether the escape sequence that `after` follows an escape to make has
-/// its last byte.
-fn ended(after: &[u8]) -> bool {
-    match after {
-        [] => false,
-        [b'[', sequence @ ..] => sequence.iter().any(|byte| (0x40..=0x7e).contains(byte)),
-        _ => true,
-    }
-}
-
-/// The key of a mouse report with the parameters `report`: the left
-/// button alone, with no key held, at a column and a row.
-fn mouse(report: &[u8], key: fn(u16, u16) -> Key) -> Key {
-    let text = std::str::from_utf8(report).unwrap_or_default();
-    let mut numbers = text.split(';').map(str::parse::<u16>);
-    match (
-        numbers.next(),
-        numbers.next(),
-        numbers.next(),
-        numbers.next(),
-    ) {
-        (Some(Ok(0)), Some(Ok(column)), Some(Ok(row)), None) => key(column, row),
-        _ => Key::Other,
-    }
-}
-
-/// The character that begins `bytes`, which is no control character. What
-/// is no whole character is skipped a byte at a time.
-fn typed(bytes: &[u8]) -> (Key, &[u8]) {
-    let length =
-        (1..=bytes.len().min(4)).find(|length| std::str::from_utf8(&bytes[..*length]).is_ok());
-    let Some(length) = length else {
-        return (Key::Other, &bytes[1..]);
-    };
-    let text = std::str::from_utf8(&bytes[..length]).unwrap_or_default();
-    let key = text.chars().next().map_or(Key::Other, Key::Typed);
-    (key, &bytes[length..])
 }
 
 /// One of the two buttons.
@@ -286,18 +101,28 @@ pub(crate) enum Verdict {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct Frame {
     /// What to write to the terminal: it clears the screen and draws
-    /// every line at its own row.
+    /// each line at its own row.
     pub(crate) text: String,
-    /// Whether a click can press a button: both are shown whole.
+    /// Whether a click can press a button: the dialog is shown, with both
+    /// buttons whole.
     pub(crate) clickable: bool,
 }
 
 /// The columns before the buttons, and between them.
 const INDENT: u16 = 2;
 const GAP: u16 = 3;
-/// The rows of the name and of the buttons, counted from 1.
+/// The rows of the address, the check number, the name and the buttons,
+/// counted from 1.
+const ADDRESS_ROW: u16 = 3;
+const NUMBER_ROW: u16 = 4;
 const NAME_ROW: u16 = 8;
 const BUTTON_ROW: u16 = 11;
+/// What a terminal too small to show the dialog shows in its place.
+const TOO_SMALL: [&str; 3] = [
+    "The terminal is too small to approve here.",
+    "Enlarge it to see the dialog.",
+    "Escape or Ctrl+C cancels.",
+];
 /// What begins the name's line.
 const NAME: &str = "  Name: ";
 /// The most bytes of a name that is typed: what a paired browser's name
@@ -322,6 +147,10 @@ pub(crate) struct Approval {
     /// The start of an escape sequence that a read ended in the middle
     /// of.
     held: Vec<u8>,
+    /// The size of the terminal that the dialog was last drawn on, when it
+    /// was drawn whole there. None before the first drawing, and after one
+    /// on a terminal too small for it.
+    shown: Option<Size>,
 }
 
 impl Approval {
@@ -337,6 +166,7 @@ impl Approval {
             pressed: None,
             pasting: false,
             held: Vec::new(),
+            shown: None,
         }
     }
 
@@ -346,21 +176,38 @@ impl Approval {
         Supplied::name(&self.name).unwrap_or_else(|| self.suggested.clone())
     }
 
-    /// Whether a terminal of `size` shows both buttons whole, so that a
-    /// click on one can be told from a click elsewhere.
-    fn clickable(size: Size) -> bool {
-        let (_, last) = Button::Cancel.columns();
-        size.rows >= BUTTON_ROW && size.columns >= last
+    /// Whether a terminal of `size` has room to show whole what an
+    /// approval rests on: the address, the check number and both buttons.
+    /// Only then is the dialog drawn.
+    fn fits(&self, size: Size) -> bool {
+        let lines = self.lines();
+        let needed = [ADDRESS_ROW, NUMBER_ROW, BUTTON_ROW].map(|row| &lines[usize::from(row) - 1]);
+        let wide_enough = |line: &&String| line.chars().count() <= usize::from(size.columns);
+        size.rows >= BUTTON_ROW && needed.iter().all(wide_enough)
     }
 
-    /// The button at `column` and `row` of a terminal of `size`.
-    fn button_at(column: u16, row: u16, size: Size) -> Option<Button> {
+    /// Whether a terminal of `size` shows the dialog now: it was last
+    /// drawn whole, on a terminal of this very size. Only then does a key
+    /// or a click do more than cancel.
+    fn shown_on(&self, size: Size) -> bool {
+        self.shown == Some(size)
+    }
+
+    /// The button at `column` and `row` of the dialog.
+    fn button_at(column: u16, row: u16) -> Option<Button> {
         let within = |button: &Button| {
             let (first, last) = button.columns();
             (first..=last).contains(&column)
         };
-        let on_row = row == BUTTON_ROW && Self::clickable(size);
+        let on_row = row == BUTTON_ROW;
         Button::BOTH.into_iter().filter(|_| on_row).find(within)
+    }
+
+    /// The terminal will show something else than it did: Cancel is the
+    /// chosen button, and no click is under way.
+    fn reset(&mut self) {
+        self.chosen = Button::Cancel;
+        self.pressed = None;
     }
 
     /// What pressing `button` decides.
@@ -404,23 +251,47 @@ impl Approval {
     fn heard(&mut self, key: Key, size: Size) -> Option<Verdict> {
         if key == Key::PasteBegins || key == Key::PasteEnds {
             self.pasting = key == Key::PasteBegins;
-        } else if !self.pasting {
-            return self.key(key, size);
-        } else if let Key::Typed(character) = key {
+            None
+        } else if self.pasting {
+            self.pasted(key, size);
+            None
+        } else {
+            self.key(key, size)
+        }
+    }
+
+    /// Takes a key of pasted text: a character goes into the name, on a
+    /// terminal that shows the dialog, and nothing else does anything.
+    fn pasted(&mut self, key: Key, size: Size) {
+        if let Key::Typed(character) = key
+            && self.shown_on(size)
+        {
             self.typed(character);
         }
-        None
     }
 
     /// Takes `key`, which was typed or clicked, in a terminal of `size`,
-    /// and gives what it decided, if anything.
+    /// and gives what it decided, if anything. Escape and Ctrl+C always
+    /// decide. Anything else counts only on a terminal that shows the
+    /// dialog: on one too small for it, and on one that changed its size
+    /// and was not drawn on since, it is dropped.
     pub(crate) fn key(&mut self, key: Key, size: Size) -> Option<Verdict> {
+        if matches!(key, Key::Escape | Key::Interrupt) {
+            return Some(stops(key));
+        }
+        if !self.shown_on(size) {
+            return None;
+        }
+        self.shown_key(key)
+    }
+
+    /// Takes `key` in a terminal that shows the dialog.
+    fn shown_key(&mut self, key: Key) -> Option<Verdict> {
         match key {
             Key::Enter => Some(self.press(self.chosen)),
-            Key::Released(column, row) => self.released(column, row, size),
-            Key::Escape | Key::Interrupt => Some(stops(key)),
+            Key::Released(column, row) => self.released(column, row),
             other => {
-                self.moved(other, size);
+                self.moved(other);
                 None
             }
         }
@@ -428,20 +299,20 @@ impl Approval {
 
     /// Takes a key that decides nothing: one that chooses a button, or
     /// one that changes the name.
-    fn moved(&mut self, key: Key, size: Size) {
+    fn moved(&mut self, key: Key) {
         match key {
             Key::Tab => self.chosen = self.chosen.other(),
             Key::Left => self.chosen = Button::Approve,
             Key::Right => self.chosen = Button::Cancel,
-            other => self.edited(other, size),
+            other => self.edited(other),
         }
     }
 
     /// Takes a key that is none of the keyboard's choosing keys: the
     /// mouse going down, or one that changes the name.
-    fn edited(&mut self, key: Key, size: Size) {
+    fn edited(&mut self, key: Key) {
         match key {
-            Key::Pressed(column, row) => self.pressed(column, row, size),
+            Key::Pressed(column, row) => self.pressed(column, row),
             Key::Typed(character) => self.typed(character),
             Key::Backspace => drop(self.name.pop()),
             _ => {}
@@ -450,8 +321,8 @@ impl Approval {
 
     /// The mouse went down: on a button, that button is chosen, and
     /// anywhere else Cancel is.
-    fn pressed(&mut self, column: u16, row: u16, size: Size) {
-        self.pressed = Self::button_at(column, row, size);
+    fn pressed(&mut self, column: u16, row: u16) {
+        self.pressed = Self::button_at(column, row);
         self.chosen = self.pressed.unwrap_or(Button::Cancel);
     }
 
@@ -459,9 +330,9 @@ impl Approval {
     /// pressed. Anywhere else nothing is pressed and Cancel is the chosen
     /// one again, so a click that slid off Approve leaves no Enter that
     /// approves.
-    fn released(&mut self, column: u16, row: u16, size: Size) -> Option<Verdict> {
+    fn released(&mut self, column: u16, row: u16) -> Option<Verdict> {
         let pressed = self.pressed.take()?;
-        if Self::button_at(column, row, size) == Some(pressed) {
+        if Self::button_at(column, row) == Some(pressed) {
             return Some(self.press(pressed));
         }
         self.chosen = Button::Cancel;
@@ -477,14 +348,9 @@ impl Approval {
     }
 
     /// The lines of the dialog, from the first row down.
-    fn lines(&self, clickable: bool) -> Vec<String> {
+    fn lines(&self) -> Vec<String> {
         let approve = Button::Approve.drawn(self.chosen == Button::Approve);
         let cancel = Button::Cancel.drawn(self.chosen == Button::Cancel);
-        let click = if clickable {
-            " A click presses one too."
-        } else {
-            ""
-        };
         vec![
             "A browser entered the pairing code.".to_owned(),
             String::new(),
@@ -498,25 +364,45 @@ impl Approval {
             String::new(),
             format!("  {approve}   {cancel}"),
             String::new(),
-            format!("Tab or an arrow key chooses a button, and Enter presses it.{click}"),
+            "Tab or an arrow key chooses a button, and Enter presses it. A click presses one too."
+                .to_owned(),
             "Escape or Ctrl+C cancels.".to_owned(),
         ]
     }
 
-    /// The dialog as a terminal of `size` shows it: each line at its own
-    /// row and cut to the terminal's width, and the cursor after the name.
-    pub(crate) fn frame(&self, size: Size) -> Frame {
-        let clickable = Self::clickable(size);
+    /// Draws the dialog for a terminal of `size`, which shows it from now
+    /// on: each line at its own row and cut to the terminal's width, and
+    /// the cursor after the name. Only the rows that the terminal has are
+    /// written, since a terminal puts what is written past its last row
+    /// on that row. A terminal too small to show the dialog gets
+    /// [`TOO_SMALL`] in its place. On a terminal of another size than the
+    /// dialog was last drawn on, Cancel is the chosen button again.
+    pub(crate) fn frame(&mut self, size: Size) -> Frame {
+        let clickable = self.fits(size);
+        if !self.shown_on(size) {
+            self.reset();
+        }
+        self.shown = clickable.then_some(size);
+        let lines = match clickable {
+            true => self.lines(),
+            false => TOO_SMALL.map(str::to_owned).to_vec(),
+        };
         let mut text = "\u{1b}[2J".to_owned();
-        for (row, line) in (1..).zip(self.lines(clickable)) {
+        for (row, line) in (1..=size.rows).zip(lines) {
             let cut: String = line.chars().take(usize::from(size.columns)).collect();
             text.push_str(&format!("\u{1b}[{row};1H{cut}"));
         }
-        let shown = Supplied::new(&self.name).to_string();
-        let after = NAME.len() + shown.chars().count();
-        let column = after.min(usize::from(size.columns));
-        text.push_str(&format!("\u{1b}[{NAME_ROW};{column}H"));
+        let (row, column) = match clickable {
+            true => (NAME_ROW, self.after_name().min(usize::from(size.columns))),
+            false => (1, 1),
+        };
+        text.push_str(&format!("\u{1b}[{row};{column}H"));
         Frame { text, clickable }
+    }
+
+    /// The column after the name as it is shown.
+    fn after_name(&self) -> usize {
+        NAME.len() + Supplied::new(&self.name).to_string().chars().count()
     }
 }
 
@@ -529,7 +415,16 @@ pub(crate) mod tests {
         rows: 30,
     };
 
+    /// The dialog for a browser that suggests `name`, drawn on a terminal
+    /// of [`WIDE`].
     pub(crate) fn approval(name: &str) -> Approval {
+        let mut approval = undrawn(name);
+        approval.frame(WIDE);
+        approval
+    }
+
+    /// The same dialog before it is drawn anywhere.
+    fn undrawn(name: &str) -> Approval {
         Approval::new(
             Supplied::new("http://localhost:7280"),
             "041 977".to_owned(),
@@ -537,16 +432,25 @@ pub(crate) mod tests {
         )
     }
 
-    /// What a terminal shows of `frame`: each line at its row, without
-    /// the sequences that place it.
+    /// What a terminal of `size` shows after it took `text`, row by row,
+    /// without the blanks that end a row: the emulated host terminal that
+    /// the end-to-end tests use, with no line wrapped, as the command has
+    /// it while the dialog is open (`console.rs`).
+    pub(crate) fn screen(text: &str, size: Size) -> Vec<String> {
+        let drawn = format!("\u{1b}[?7l{text}");
+        let rows = climon2_test_term::drawn_rows(drawn.as_bytes(), size.rows, size.columns);
+        rows.iter().map(|row| row.trim_end().to_owned()).collect()
+    }
+
+    /// The lines of `frame` on a terminal with room for all of it.
     pub(crate) fn shown(frame: &Frame) -> Vec<String> {
-        let text = frame.text.strip_prefix("\u{1b}[2J").expect("it clears");
-        let mut lines = Vec::new();
-        for (row, placed) in (1..).zip(text.split("\u{1b}[").skip(1)) {
-            let (place, line) = placed.split_once('H').expect("a place");
-            if place == format!("{row};1") {
-                lines.push(line.to_owned());
-            }
+        let roomy = Size {
+            columns: 200,
+            rows: 50,
+        };
+        let mut lines = screen(&frame.text, roomy);
+        while lines.last().is_some_and(String::is_empty) {
+            lines.pop();
         }
         lines
     }
@@ -612,13 +516,6 @@ pub(crate) mod tests {
             after(&mut approval("Safari"), b"\t\x1b"),
             Some(Verdict::Cancel)
         );
-        assert_eq!(unfinished(b"ab"), 2);
-        assert_eq!(unfinished(b"ab\x1b"), 2);
-        assert_eq!(unfinished(b"\x1b[Dab\x1b[20"), 5);
-        assert_eq!(unfinished(b"\x1b[D"), 3);
-        assert_eq!(unfinished(b"\x1bx"), 2);
-        assert_eq!(unfinished(b"a\x1b[;;;;;;;;;;;;;;"), 1, "16 bytes are kept");
-        assert_eq!(unfinished(b"a\x1b[;;;;;;;;;;;;;;;"), 18, "17 are not");
         let mut dialog = approval("Safari");
         assert_eq!(after(&mut dialog, b"\x1b[;;;;;;;;;;;;;;;"), None);
         assert!(dialog.held.is_empty());
@@ -813,53 +710,167 @@ pub(crate) mod tests {
         assert_eq!(chosen, approve("Safari"));
     }
 
-    /// A terminal that does not show both buttons whole takes no click,
-    /// and says nothing of clicks. Its lines are cut to its width.
+    /// Approve can be pressed, by a key or by a click, only on a terminal
+    /// that shows the address, the check number and both buttons whole. One
+    /// with just room for them shows the dialog down to its buttons, and
+    /// nothing over them. A smaller one shows no part of the dialog: it
+    /// says that it is too small, and only Escape and Ctrl+C do anything,
+    /// which is to cancel.
     #[test]
-    fn a_terminal_too_small_for_the_buttons_takes_no_click() {
+    fn a_terminal_too_small_for_the_dialog_approves_nothing() {
+        let whole = shown(&approval("Safari").frame(WIDE));
+        let needed = [2, 3, 10].map(|line| whole[line].chars().count());
         let fits = Size {
-            columns: 30,
+            columns: *needed.iter().max().unwrap() as u16,
             rows: 11,
         };
-        for (size, clickable) in [
-            (fits, true),
-            (
-                Size {
-                    columns: 29,
-                    ..fits
-                },
-                false,
-            ),
-            (Size { rows: 10, ..fits }, false),
+        let mut dialog = undrawn("Safari");
+        let frame = dialog.frame(fits);
+        assert!(frame.clickable);
+        let cut = |line: &String| line.chars().take(fits.columns.into()).collect::<String>();
+        let expected: Vec<String> = whole[..11].iter().map(cut).collect();
+        assert_eq!(screen(&frame.text, fits), expected);
+        assert_eq!(expected[2], whole[2], "the address is whole");
+        assert_eq!(expected[3], whole[3], "the check number is whole");
+        assert_eq!(expected[10], whole[10], "the buttons are whole");
+        assert_eq!(dialog.take(b"\t\r", fits), approve("Safari"));
+        let mut dialog = undrawn("Safari");
+        dialog.frame(fits);
+        assert_eq!(dialog.take(&click(5, 11), fits), approve("Safari"));
+
+        for size in [
+            Size {
+                columns: fits.columns - 1,
+                ..fits
+            },
+            Size { rows: 10, ..fits },
+            Size { rows: 2, ..fits },
+            Size {
+                columns: 7,
+                rows: 1,
+            },
         ] {
-            let mut dialog = approval("Safari");
+            let mut dialog = undrawn("Safari");
             let frame = dialog.frame(size);
-            assert_eq!(frame.clickable, clickable, "{size:?}");
-            let keys = keys(&click(5, 11));
-            let verdict = keys.into_iter().find_map(|key| dialog.key(key, size));
-            assert_eq!(verdict.is_some(), clickable, "{size:?}");
-            let lines = shown(&frame);
-            assert!(lines.iter().all(|line| line.chars().count() <= 30));
-            assert!(!lines[12].contains("click"));
-            assert_eq!(
-                lines[12],
-                "Tab or an arrow key chooses a "[..usize::from(size.columns)]
-            );
+            assert!(!frame.clickable, "{size:?}");
+            let cut = |line: &&str| line.chars().take(size.columns.into()).collect::<String>();
+            let mut expected: Vec<String> = TOO_SMALL.iter().map(cut).collect();
+            expected.resize(size.rows.into(), String::new());
+            assert_eq!(screen(&frame.text, size), expected, "{size:?}");
+            let clicked = click(5, 11);
+            let pasted = b"\x1b[200~pasted\x1b[201~";
+            let tried: [&[u8]; 6] = [b"\t\r", b"\x1b[D\r", b"\r", b"yes\r", &clicked, pasted];
+            for keys in tried {
+                assert_eq!(dialog.take(keys, size), None, "{size:?} {keys:?}");
+            }
+            assert_eq!(dialog.name, "Safari", "{size:?}");
+            assert_eq!(dialog.chosen, Button::Cancel, "{size:?}");
+            assert_eq!(dialog.take(b"\x1b", size), Some(Verdict::Cancel));
+            assert_eq!(dialog.take(b"\x03", size), Some(Verdict::Interrupt));
         }
+        assert_eq!(
+            TOO_SMALL,
+            [
+                "The terminal is too small to approve here.",
+                "Enlarge it to see the dialog.",
+                "Escape or Ctrl+C cancels.",
+            ]
+        );
+    }
+
+    /// A terminal that was too small and is enlarged shows the dialog
+    /// again with Cancel chosen, whatever was chosen before, and a click
+    /// that began before does not end on a button.
+    #[test]
+    fn an_enlarged_terminal_shows_the_dialog_with_cancel_chosen() {
+        let small = Size { rows: 10, ..WIDE };
+        let mut dialog = approval("Safari");
+        assert_eq!(after(&mut dialog, b"\t"), None);
+        assert_eq!(
+            shown(&dialog.frame(WIDE))[10],
+            "  [> Approve <]   [  Cancel  ]"
+        );
+        dialog.frame(small);
+        assert_eq!(
+            shown(&dialog.frame(WIDE))[10],
+            "  [  Approve  ]   [> Cancel <]"
+        );
+        assert_eq!(after(&mut dialog, b"\r"), Some(Verdict::Cancel));
+
+        let mut dialog = approval("Safari");
+        assert_eq!(after(&mut dialog, b"\x1b[<0;5;11M"), None);
+        dialog.frame(small);
+        dialog.frame(WIDE);
+        assert_eq!(after(&mut dialog, b"\x1b[<0;5;11m"), None);
+        assert_eq!(after(&mut dialog, b"\r"), Some(Verdict::Cancel));
+    }
+
+    /// A key or a click counts only on the terminal the dialog was last
+    /// drawn on. Before the first drawing, and on a terminal that changed
+    /// its size since, whatever it shows, nothing is chosen, pressed or
+    /// typed, and Escape and Ctrl+C still cancel. Drawn again there, the
+    /// dialog has Cancel chosen.
+    #[test]
+    fn a_key_counts_only_where_the_dialog_was_last_drawn() {
+        let other = Size { rows: 29, ..WIDE };
+        let small = Size { rows: 10, ..WIDE };
+        let clicked = click(5, 11);
+        let pasted = b"\x1b[200~pasted\x1b[201~";
+        let tried: [&[u8]; 5] = [b"\t\r", b"\x1b[D\r", b"yes", &clicked, pasted];
+        // Never drawn; drawn on a terminal that was enlarged since; and
+        // drawn whole on a terminal of another size than it has now.
+        let mut never = undrawn("Safari");
+        let mut enlarged = undrawn("Safari");
+        enlarged.frame(small);
+        let mut resized = undrawn("Safari");
+        resized.frame(other);
+        for dialog in [&mut never, &mut enlarged, &mut resized] {
+            for keys in tried {
+                assert_eq!(dialog.take(keys, WIDE), None, "{keys:?}");
+            }
+            assert_eq!(
+                (dialog.name.as_str(), dialog.chosen),
+                ("Safari", Button::Cancel)
+            );
+            assert_eq!(dialog.clone().take(b"\x1b", WIDE), Some(Verdict::Cancel));
+            assert_eq!(dialog.clone().take(b"\x03", WIDE), Some(Verdict::Interrupt));
+            assert!(dialog.frame(WIDE).clickable);
+            assert_eq!(dialog.take(b"\t\r", WIDE), approve("Safari"));
+        }
+        // A choice made on a terminal of one size does not outlast it.
+        let mut dialog = approval("Safari");
+        assert_eq!(after(&mut dialog, b"\t"), None);
+        assert_eq!(dialog.take(b"\r", other), None);
+        assert_eq!(
+            shown(&dialog.frame(other))[10],
+            "  [  Approve  ]   [> Cancel <]"
+        );
+        assert_eq!(dialog.take(b"\r", other), Some(Verdict::Cancel));
+    }
+
+    /// A narrow terminal that still shows the dialog cuts the other lines
+    /// at its width and keeps the cursor on the screen.
+    #[test]
+    fn a_long_name_is_cut_at_the_terminals_width() {
+        let name = "A name that is longer than the widest line of the dialog";
         let narrow = Size {
-            columns: 12,
+            columns: 42,
             rows: 30,
         };
-        let frame = approval("Safari, iPhone").frame(narrow);
-        assert_eq!(shown(&frame)[7], "  Name: \"Saf");
-        assert!(frame.text.ends_with("\u{1b}[8;12H"));
+        let frame = undrawn(name).frame(narrow);
+        assert!(frame.clickable);
+        assert_eq!(
+            screen(&frame.text, narrow)[7],
+            format!("  Name: \"{}", &name[..33])
+        );
+        assert!(frame.text.ends_with("\u{1b}[8;42H"));
     }
 
     /// A browser's own text cannot move the buttons or draw anything: it
     /// is shown cleaned, in quotes, on its one line.
     #[test]
     fn a_browsers_text_is_cleaned_and_stays_on_its_line() {
-        let dialog = Approval::new(
+        let mut dialog = Approval::new(
             Supplied::new("http://localhost:7280\r\n\u{1b}[1A"),
             "041 977".to_owned(),
             Supplied::name("\u{1b}[2JEvil\"\r\n[> Approve <]").unwrap(),
@@ -872,64 +883,5 @@ pub(crate) mod tests {
         assert_eq!(lines[10], "  [  Approve  ]   [> Cancel <]");
         assert_eq!(frame.text.matches('\u{1b}').count(), 16);
         assert!(!frame.text.contains(['\r', '\n']));
-    }
-
-    /// Each key is read from the bytes a terminal sends for it, and what
-    /// is no key this dialog knows does nothing or cancels.
-    #[test]
-    fn keys_are_read_from_the_bytes_a_terminal_sends() {
-        use Key::{Backspace, Enter, Escape, Interrupt, Left, Other, Right, Tab, Typed};
-        assert_eq!(keys(b""), []);
-        assert_eq!(
-            keys("a\u{e9}\u{20ac}\u{1f600} ".as_bytes()),
-            [
-                Typed('a'),
-                Typed('\u{e9}'),
-                Typed('\u{20ac}'),
-                Typed('\u{1f600}'),
-                Typed(' ')
-            ]
-        );
-        assert_eq!(
-            keys(b"\r\n\t\x7f\x08\x03"),
-            [Enter, Enter, Tab, Backspace, Backspace, Interrupt]
-        );
-        assert_eq!(keys(b"\x1b"), [Escape]);
-        assert_eq!(keys(b"\x1b\x1b"), [Escape, Escape]);
-        assert_eq!(keys(b"\x1bx"), [Escape, Typed('x')]);
-        assert_eq!(keys(b"\x1bO"), [Escape, Typed('O')]);
-        assert_eq!(
-            keys(b"\x1b[C\x1b[D\x1b[Z\x1bOC\x1bOD"),
-            [Right, Left, Tab, Right, Left]
-        );
-        assert_eq!(
-            keys(b"\x1b[A\x1b[B\x1bOA\x1b[H"),
-            [Other, Other, Other, Other]
-        );
-        assert_eq!(keys(b"\x1b[1;5C\x1b[3~a"), [Other, Other, Typed('a')]);
-        assert_eq!(
-            keys(b"\x1b[200~\x1b[201~\x1b[20~\x1b[2000~"),
-            [Key::PasteBegins, Key::PasteEnds, Other, Other]
-        );
-        assert_eq!(keys(b"\x1b[<0;5"), [Other], "a sequence cut short");
-        assert_eq!(keys(b"\x1b["), [Other]);
-        assert_eq!(keys(b"\x00\x01\x1f"), [Other, Other, Other]);
-        assert_eq!(keys(b"\xffa\xc3"), [Other, Typed('a'), Other]);
-        assert_eq!(
-            keys(b"\x1b[<0;3;11M\x1b[<0;65535;1m"),
-            [Key::Pressed(3, 11), Key::Released(65535, 1)]
-        );
-        for other in [
-            &b"\x1b[<0;3M"[..],
-            b"\x1b[<0;3;x M",
-            b"\x1b[<0;3;65536M",
-            b"\x1b[<;3;11M",
-            b"\x1b[<32;3;11M",
-            b"\x1b[<0;3;11;M",
-            b"\x1b[0;3;11M",
-            b"\x1b[<0;3;\xff1M",
-        ] {
-            assert_eq!(keys(other)[0], Other, "{other:?}");
-        }
     }
 }
