@@ -156,6 +156,10 @@ struct Stream {
     /// The first 8 digits of the monitor instance whose stream it is, as
     /// each of its records in the log names it (spec #705, G2).
     monitor: String,
+    /// The readings a test build last said it kept the stream at, and
+    /// that its wait began at (`hooks::stream_kept`).
+    #[cfg(feature = "test-hooks")]
+    said: Option<[u128; 2]>,
 }
 
 impl<'a> Streams<'a> {
@@ -317,6 +321,8 @@ impl<'a> Streams<'a> {
             terminal: None,
             stopped: None,
             controls: false,
+            #[cfg(feature = "test-hooks")]
+            said: None,
         })
     }
 
@@ -611,15 +617,33 @@ impl Stream {
     /// Leaves a stream whose events have waited, for credit or room, for
     /// `behind` by `now`: its client is shut down, which attempts a deliberate
     /// Leave, and the stream ends as fallen behind, its session running.
+    /// A stream it keeps is logged as kept in a test build
+    /// (`hooks::stream_kept`).
     fn fall_behind(&mut self, stream: u32, now: Instant, behind: Duration) {
         let waited = self
             .starved
             .map(|since| now.saturating_duration_since(since));
-        if self.reason.is_none() && waited.is_some_and(|waited| waited >= behind) {
+        if self.reason.is_some() {
+            return;
+        }
+        if waited.is_some_and(|waited| waited >= behind) {
             let monitor = &self.monitor;
             tracing::warn!(session = %self.id, monitor, stream, "session stream fell behind");
             self.reason = Some(EndReason::FellBehind);
             self.shut_down();
+            return;
+        }
+        #[cfg(feature = "test-hooks")]
+        self.kept(stream, waited);
+    }
+
+    /// Logs that the stream, its events having `waited`, was kept at the
+    /// reading of a clock standing still its link last stepped at.
+    #[cfg(feature = "test-hooks")]
+    fn kept(&mut self, stream: u32, waited: Option<Duration>) {
+        if let Some(line) = crate::hooks::stream_kept(&mut self.said, waited) {
+            let monitor = &self.monitor;
+            tracing::info!(session = %self.id, monitor, stream, "{line}");
         }
     }
 
@@ -848,8 +872,6 @@ pub(crate) mod tests {
         time::{Duration, Instant},
     };
 
-    const WAIT: Duration = Duration::from_secs(20);
-
     mod several {
         //! The session streams of several linked monitors of one hub home (#708;
         //! spec #705): one relay's embedding and admission, and a connection's
@@ -983,7 +1005,7 @@ pub(crate) mod tests {
             let stated = Arc::new(OnceLock::from(MonitorInstance::from_bytes([0xaa; 16])));
             let mut streams = Streams::new(&relay.embedding, 0).of(stated);
             let mut link = Link::default();
-            let start = Instant::now();
+            let start = climon2_platform::clock::epoch();
             let at = |millis| start + Duration::from_millis(millis);
             let kill = Request {
                 id: 7,
@@ -1673,16 +1695,11 @@ pub(crate) mod tests {
         })
     }
 
+    /// The fake instance of the session `last` names, once one is created.
     pub(crate) fn the_fake(last: u8) -> &'static Fake {
         let id = crate::advertise::tests::id(last).bytes();
-        let deadline = Instant::now() + WAIT;
-        loop {
-            if let Some(fake) = world().fakes.get(&id) {
-                return fake;
-            }
-            assert!(Instant::now() < deadline, "no instance was created");
-            thread::sleep(Duration::from_millis(5));
-        }
+        let what = format!("an instance of session {last:#04x} to be created");
+        wait_for(&what, || world().fakes.get(&id).copied())
     }
 
     /// The name of the log each instance of the session `last` names was
@@ -1736,7 +1753,7 @@ pub(crate) mod tests {
             if done(streams, link) {
                 return Some(());
             }
-            serve(streams, link, Instant::now());
+            serve(streams, link, climon2_platform::clock::epoch());
             None
         });
     }
@@ -1898,7 +1915,7 @@ pub(crate) mod tests {
             tail,
             ["release_communication", "release_control", "destroy"]
         );
-        serve(&mut streams, &mut link, Instant::now());
+        serve(&mut streams, &mut link, climon2_platform::clock::epoch());
         assert!(link.sent.is_empty(), "{:?}", link.sent);
         drop(relay.folder);
     }
@@ -2035,12 +2052,13 @@ pub(crate) mod tests {
         now: Instant,
         mut done: impl FnMut(&mut Streams<'_>, &Link) -> bool,
     ) {
-        let deadline = Instant::now() + WAIT;
-        while !done(streams, link) {
-            assert!(Instant::now() < deadline, "sent {:?}", link.sent);
+        wait_for("what the streams send at one moment", || {
+            if done(streams, link) {
+                return Some(());
+            }
             serve(streams, link, now);
-            thread::sleep(Duration::from_millis(2));
-        }
+            None
+        });
     }
 
     fn shut_down(fake: &Fake) -> bool {
@@ -2067,7 +2085,7 @@ pub(crate) mod tests {
         link.credit.insert(1, EVENT);
         let busy = the_fake(0x31);
         busy.deliver(vec![display(b"one"), display(b"two"), display(b"six")]);
-        let start = Instant::now();
+        let start = climon2_platform::clock::epoch();
         let at = |millis| start + Duration::from_millis(millis);
         serve(&mut streams, &mut link, start);
         assert_eq!(link.on(1), [shown(b"one")]);
@@ -2194,7 +2212,7 @@ pub(crate) mod tests {
         let drains = |fake: &Fake| fake.calls().iter().filter(|call| *call == "drain").count();
         let before = drains(fake);
         for _ in 0..20 {
-            serve(&mut streams, &mut link, Instant::now());
+            serve(&mut streams, &mut link, climon2_platform::clock::epoch());
         }
         assert_eq!(drains(fake), before, "drained while an event waited");
         assert!(link.sent.is_empty());
@@ -2209,6 +2227,12 @@ pub(crate) mod tests {
     /// room for, and the streams take turns: the one that ran out of room
     /// goes after the others in the next pass. With no room, events wait,
     /// while Stream opened, a control record, still goes.
+    ///
+    /// How many passes the wait for stream 3's Stream opened takes depends
+    /// on its owner thread. A pass with no room moves no turn, so that count
+    /// changes nothing here; and the three passes with room after it each
+    /// need the turn to have moved in the pass before, so a turn moved by a
+    /// pass with no room shows in one of them whatever the count was (#1779).
     #[test]
     fn events_go_as_far_as_the_link_has_room_and_streams_take_turns() {
         const EVENT: usize = 1 + 8 + 16 + 4 + 3;
@@ -2220,10 +2244,9 @@ pub(crate) mod tests {
         link.sent.clear();
         link.room = Some(0);
         the_fake(0x61).deliver(vec![display(b"one"), display(b"two"), display(b"six")]);
-        the_fake(0x62).deliver(vec![display(b"ten"), display(b"won")]);
+        the_fake(0x62).deliver(vec![display(b"ten"), display(b"won"), display(b"too")]);
         for _ in 0..20 {
-            streams.serve(&mut link, Instant::now());
-            thread::sleep(Duration::from_millis(2));
+            streams.serve(&mut link, climon2_platform::clock::epoch());
         }
         assert!(link.sent.is_empty(), "{:?}", link.sent);
         streams.hear(vec![open(3, 0x63)], advertised, &mut link);
@@ -2231,22 +2254,121 @@ pub(crate) mod tests {
         assert_eq!(link.on(3), [opened()]);
 
         link.room = Some(2 * EVENT);
-        streams.serve(&mut link, Instant::now());
+        streams.serve(&mut link, climon2_platform::clock::epoch());
         assert_eq!(link.on(1), [shown(b"one"), shown(b"two")]);
         assert_eq!(link.on(2), []);
         link.room = Some(0);
-        streams.serve(&mut link, Instant::now());
+        streams.serve(&mut link, climon2_platform::clock::epoch());
         assert!(link.sent.is_empty(), "a pass with no room is no turn");
         link.room = Some(2 * EVENT);
-        streams.serve(&mut link, Instant::now());
+        streams.serve(&mut link, climon2_platform::clock::epoch());
         assert_eq!(link.on(2), [shown(b"ten"), shown(b"won")]);
         assert_eq!(link.on(1), []);
         link.room = Some(1);
-        streams.serve(&mut link, Instant::now());
+        streams.serve(&mut link, climon2_platform::clock::epoch());
         assert_eq!(link.on(1), [shown(b"six")], "any room takes one event");
+        assert_eq!(link.on(2), [], "stream 2 used the last room before");
+        streams.serve(&mut link, climon2_platform::clock::epoch());
+        assert_eq!(link.on(2), [shown(b"too")], "stream 2's turn again");
         streams.close();
         link.room = None;
         served(&mut streams, &mut link, |streams, _| streams.idle());
+    }
+
+    /// A pass that begins with room and runs out of it hands the first turn
+    /// of the next pass to the stream after the one that used the last of
+    /// the room. Every pass here has room, so no pass without room moves the
+    /// turn, and the time stays fixed.
+    #[test]
+    fn the_stream_after_the_one_that_used_the_last_room_goes_first_next_pass() {
+        const EVENT: usize = 1 + 8 + 16 + 4 + 3;
+        let relay = Relay::new(&["2.4.0"]);
+        let mut streams = Streams::new(&relay.embedding, 0);
+        let mut link = Link::default();
+        streams.hear(vec![open(1, 0x65), open(2, 0x66)], advertised, &mut link);
+        served(&mut streams, &mut link, |_, link| has(link, 2));
+        link.sent.clear();
+        the_fake(0x65).deliver(vec![display(b"one"), display(b"two"), display(b"six")]);
+        the_fake(0x66).deliver(vec![display(b"ten"), display(b"won")]);
+        let now = climon2_platform::clock::epoch();
+
+        link.room = Some(2 * EVENT);
+        serve(&mut streams, &mut link, now);
+        assert_eq!(link.on(1), [shown(b"one"), shown(b"two")]);
+        assert_eq!(link.on(2), []);
+        serve(&mut streams, &mut link, now);
+        assert_eq!(
+            link.on(2),
+            [shown(b"ten"), shown(b"won")],
+            "stream 2's turn"
+        );
+        assert_eq!(link.on(1), [], "stream 1 used the last room before");
+        streams.close();
+        link.room = None;
+        served(&mut streams, &mut link, |streams, _| streams.idle());
+    }
+
+    /// LIM-11 in a test build: a stream whose events wait is logged as kept
+    /// at each reading of a clock standing still its link stepped at, with
+    /// the reading its wait began at, once for each, until it falls behind;
+    /// then it is logged as fallen behind, and as kept no more.
+    #[test]
+    fn lim_11_a_waiting_stream_is_logged_as_kept_until_it_falls_behind() {
+        use climon2_platform::hook_clock::step;
+        let mut relay = Relay::new(&["2.4.0"]);
+        relay.embedding.limits.delivery_stall_ms = 4000;
+        let mut streams = Streams::new(&relay.embedding, 0);
+        let mut link = Link::default();
+        streams.hear(vec![open(1, 0x65)], advertised, &mut link);
+        served(&mut streams, &mut link, |_, link| has(link, 1));
+        link.room = Some(0);
+        let busy = the_fake(0x65);
+        busy.deliver(vec![display(b"one")]);
+        let start = climon2_platform::clock::epoch();
+        let at = |millis| start + Duration::from_millis(millis);
+        let log = crate::tests::logged(|| {
+            step(Some(Duration::ZERO));
+            served_at(&mut streams, &mut link, start, |_, _| {
+                busy.state().queue.is_empty()
+            });
+            streams.serve(&mut link, start);
+            step(Some(Duration::from_millis(2999)));
+            streams.serve(&mut link, at(2999));
+            step(Some(Duration::from_millis(3000)));
+            streams.serve(&mut link, at(3000));
+            streams.serve(&mut link, at(3001));
+        });
+        step(None);
+        let said: Vec<_> = log
+            .lines()
+            .filter_map(|line| line.split_once("session stream "))
+            .map(|(_, said)| said)
+            .collect();
+        let named = format!(" session={} monitor=", crate::advertise::tests::id(0x65));
+        for line in &said {
+            assert!(
+                line.contains(&named) && line.ends_with(" stream=1"),
+                "{log}"
+            );
+        }
+        let said: Vec<_> = said
+            .iter()
+            .filter_map(|line| line.split(&named).next())
+            .collect();
+        assert_eq!(
+            said,
+            [
+                "kept at 0 ms, waiting since 0 ms, on a clock standing still",
+                "kept at 2999 ms, waiting since 0 ms, on a clock standing still",
+                "fell behind",
+            ],
+            "{log}"
+        );
+        streams.close();
+        link.room = None;
+        served_at(&mut streams, &mut link, at(4000), |streams, _| {
+            streams.idle()
+        });
     }
 
     /// LIM-11 (L4, LM11): events that wait for room on the link start the
@@ -2266,7 +2388,7 @@ pub(crate) mod tests {
         link.room = Some(0);
         let busy = the_fake(0x64);
         busy.deliver(vec![display(b"one"), display(b"two")]);
-        let start = Instant::now();
+        let start = climon2_platform::clock::epoch();
         let at = |millis| start + Duration::from_millis(millis);
         served_at(&mut streams, &mut link, start, |_, _| {
             busy.state().queue.is_empty()
@@ -2326,7 +2448,7 @@ pub(crate) mod tests {
         link.on(1);
         the_fake(9).deliver(vec![display(b"unsent")]);
         for _ in 0..5 {
-            serve(&mut streams, &mut link, Instant::now());
+            serve(&mut streams, &mut link, climon2_platform::clock::epoch());
         }
         streams.broken(vec![1]);
         served(&mut streams, &mut link, |streams, link| {
@@ -2364,7 +2486,7 @@ pub(crate) mod tests {
             streams.live[&1].stopped.is_some()
         });
         for _ in 0..5 {
-            serve(&mut streams, &mut link, Instant::now());
+            serve(&mut streams, &mut link, climon2_platform::clock::epoch());
         }
         assert!(link.sent.is_empty(), "{:?}", link.sent);
         assert!(!streams.idle());

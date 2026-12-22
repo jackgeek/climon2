@@ -8,10 +8,12 @@ use alacritty_terminal::{
     term::{Config, cell::Cell, test::TermSize},
     vte::ansi::{Processor, StdSyncHandler},
 };
+use climon2_platform::clock::epoch;
 use climon2_vt::{Geometry, Presentation, Vt, VtConfig};
-use std::time::Instant;
 
 pub const TITLE: &str = "c2 exec app";
+/// The largest clipboard copy the test terminals observe whole.
+pub const COPY_BYTES: usize = 65_536;
 
 pub fn vt(cols: u16, rows: u16, max_history_rows: u32) -> Vt {
     Vt::new(
@@ -19,12 +21,13 @@ pub fn vt(cols: u16, rows: u16, max_history_rows: u32) -> Vt {
         VtConfig {
             max_history_rows,
             default_title: TITLE.into(),
+            clipboard_bytes: COPY_BYTES,
         },
     )
 }
 
 pub fn feed(vt: &mut Vt, bytes: &[u8]) -> Vec<u8> {
-    vt.feed(bytes, Instant::now()).live
+    vt.feed(bytes, epoch()).live
 }
 
 pub fn commit(vt: &mut Vt, presentation: &mut Presentation, bytes: &[u8]) {

@@ -8,6 +8,7 @@
 //! connection.
 
 use super::{
+    clock,
     failure::{CANCELLED, Failed, Fault, require},
     families::Role,
     handshake::{self, Expected, Peer},
@@ -219,7 +220,7 @@ impl<'a> Driver<'a> {
         if self.errand.is_some() {
             return self.reject(id, INVALID_STATE);
         }
-        let started = Instant::now();
+        let started = clock::now();
         let deadline = started + Duration::from_millis(self.shared.limits().kill_ms.into());
         let hello = (started + HELLO_TIMEOUT).min(deadline);
         let connected = handshake::connect(&self.expected(), Role::Kill(&required), hello);
@@ -306,7 +307,7 @@ impl<'a> Driver<'a> {
     /// the frame ceilings is never sent.
     fn send_command(&mut self, id: u64, act: Act) {
         let operation_ms = Duration::from_millis(self.shared.limits().operation_ms.into());
-        let deadline = Instant::now() + operation_ms;
+        let deadline = clock::now() + operation_ms;
         let connection = self.connection.as_mut().expect("a command needs a role");
         match self.stream.command(id, act, connection.peer.send, deadline) {
             Ok(frame) => connection.link.send(&frame),
@@ -330,7 +331,7 @@ impl<'a> Driver<'a> {
     /// [`unsent`](Self::unsent).
     fn send_leave(&mut self, id: Option<u64>) {
         let leave_ms = Duration::from_millis(self.shared.limits().leave_ms.into());
-        let deadline = Instant::now() + leave_ms;
+        let deadline = clock::now() + leave_ms;
         let sent = self.connection.as_mut().map(|connection| {
             let frame = self.stream.leave(id, connection.peer.send, deadline);
             frame.map(|frame| connection.link.send(&frame))
@@ -364,7 +365,7 @@ impl<'a> Driver<'a> {
     fn open(&mut self, id: u64, open: &Open) {
         #[cfg(feature = "test-hooks")]
         super::hooks::hold_open();
-        let started = Instant::now();
+        let started = clock::now();
         let start_ms = Duration::from_millis(self.shared.limits().start_ms.into());
         self.start = Some(started + start_ms);
         let deadline = (started + HELLO_TIMEOUT).min(started + start_ms);
@@ -393,8 +394,7 @@ impl<'a> Driver<'a> {
     }
 
     fn request(&mut self, id: u64, open: &Open, mut link: Link, peer: Peer) {
-        let copies = self.copies_fit();
-        let offered = super::families::offered(&peer.advertisement, &open.requested, copies);
+        let offered = super::families::offered(&peer.advertisement, &open.requested);
         match self.stream.open(id, (open.mode, offered), peer.send) {
             Ok(frame) => {
                 link.send(&frame);
@@ -450,7 +450,7 @@ impl<'a> Driver<'a> {
         }
         if !self.parked.is_empty() {
             let stall_ms = Duration::from_millis(self.shared.limits().delivery_stall_ms.into());
-            self.stall.get_or_insert_with(|| Instant::now() + stall_ms);
+            self.stall.get_or_insert_with(|| clock::now() + stall_ms);
         }
     }
 
@@ -472,7 +472,7 @@ impl<'a> Driver<'a> {
     /// complete or a revocation closes it.
     fn restored(&mut self, step: Restoring) {
         let limits = self.shared.limits();
-        let now = Instant::now();
+        let now = clock::now();
         let stall = now + Duration::from_millis(limits.restoration_stall_ms.into());
         match step {
             Restoring::Begins => {
@@ -585,26 +585,19 @@ impl<'a> Driver<'a> {
 
     /// Every record but a Display or a Clipboard fits
     /// `metadata_record_bytes`, or the less the event allowance can hold
-    /// (#1267), type byte included; none is truncated into a healthy one. A Display is bounded by the daemon's server frames,
-    /// which the hello fitted to `wire_frame_bytes`, and delivered in
-    /// `chunk_bytes` records (#94). A Clipboard's copy, at most 65,536
-    /// bytes, must fit one delivery's `drain_payload_bytes` (#476).
+    /// (#1267), type byte included; none is truncated into a healthy one.
+    /// A Display, and a Clipboard, whose largest carries bytes of a pulled
+    /// copy (ADR 0023), is bounded by the daemon's server frames, which
+    /// the hello fitted to `wire_frame_bytes`, and delivered in
+    /// `chunk_bytes` records (#94).
     fn decode(&mut self, frame: &Frame) -> Result<Effect, Fault> {
         let body = frame.body().len() as u64;
-        let limits = self.shared.limits();
         let fits = match frame.code() {
-            wire::Display::CODE => true,
-            wire::Clipboard::CODE => body <= limits.drain_payload_bytes.saturating_add(1),
+            wire::Display::CODE | wire::Clipboard::CODE => true,
             _ => body < self.shared.largest_metadata(),
         };
         require(fits, OVERSIZED)?;
         self.stream.receive(frame)
-    }
-
-    /// Whether one delivery can hold the largest copy, so an Open may ask
-    /// for `clipboard-v1` (#476).
-    fn copies_fit(&self) -> bool {
-        wire::Clipboard::MAX_BYTES as u64 <= self.shared.limits().drain_payload_bytes
     }
 
     fn apply(&mut self, effect: Effect) {

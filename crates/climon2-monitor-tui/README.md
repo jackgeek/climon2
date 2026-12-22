@@ -34,8 +34,9 @@ changed value, #849, #974), the
 links dialog's table, forms and keys (`src/links/`, #512), where a
 toast sits and what it covers, painting with Ratatui at most `ui.fps` frames
 a second, writing the host attention reports, the bell (unless the saved
-`bell` preference is off) and each clipboard
-copy's OSC 52 write (`src/clipboard.rs`, #476), the exit status,
+`bell` preference is off) and each pulled clipboard
+copy's one OSC 52 write, with a notice to check a write over 600,000 bytes
+(`src/clipboard.rs`, #476, ADR 0023), the exit status,
 and the fail-stop when the library's verdict demands it.
 
 It depends on `climon2-core`, `climon2-platform` and `climon2-monitor`. It

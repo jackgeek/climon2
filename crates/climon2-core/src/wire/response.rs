@@ -3,7 +3,7 @@
 //! result belongs to the request's operation is the connection's to check: a
 //! stateless codec does not know which request a request ID names.
 use super::{
-    AuthorityIds, CommandResult, Counter, Error, Families, Guid,
+    AuthorityIds, CommandResult, Counter, Error, Families, Guid, HeldCopy,
     record::{ControlRecord, by_name, flat_authority, nullable},
 };
 use crate::{ContractError, json::Object};
@@ -115,6 +115,25 @@ pub enum Success {
     /// changed (#607).
     Annotations {
         changed: bool,
+    },
+    /// Yield returned the connection to a passive monitor connection;
+    /// `changed` when it was an attachment until then (ADR 0019).
+    Yielded {
+        changed: bool,
+    },
+    /// Retake was granted: the authority the requester now holds.
+    Retaken {
+        period: Counter,
+        restoration_id: Counter,
+    },
+    /// Retake was declined, with no effect: a control period has started
+    /// since the one it named, or the session has a controller.
+    RetakeDeclined {},
+    /// Pull clipboard's answer: the copy whose bytes follow in Clipboard
+    /// chunks, or null when the session holds none (ADR 0023).
+    Clipboard {
+        #[serde(deserialize_with = "nullable")]
+        copy: Option<HeldCopy>,
     },
 }
 

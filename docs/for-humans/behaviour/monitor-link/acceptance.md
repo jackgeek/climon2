@@ -33,8 +33,10 @@ handshake, framing and relayed records over a plain byte stream. It lives in
 its own crate, `climon2-link`.
 
 Pair is the only end-to-end layer. No scenario needs a second machine or a
-second operating system. Relay and Pair scenarios run on x86-64 GNU/Linux and
-both macOS architectures, as the monitor's scenarios do.
+second operating system. Relay and Pair scenarios are neutral and run as the
+monitor's scenarios do: on x86-64 GNU/Linux for a pull request, and on macOS
+too for a push to `main` and in release qualification on both macOS
+architectures. None runs on macOS for a pull request.
 [What Windows runs](#what-windows-runs) covers Windows.
 
 Two test tools stand for every attacker in the threat model. Both belong to
@@ -169,7 +171,7 @@ hold the numbers the scenarios quote.
 | REV-01 | Dial with a stand-in offering link revisions 1 and a higher unknown one, in each order. Link the same pairing repeatedly. | The opening request is 26 bytes and the reply 20, with the specified layout. The ends use the highest revision they share. Every connection negotiates from scratch and no record of a past revision is kept. | V1, V6, V10, W4 | Link, Fault |
 | REV-02 | Dial with a stand-in that shares no link revision, as hub monitor and as relay, for a link and for a pairing. | The link is refused as incompatible. Each end shows both revision lists and names the machine to upgrade: `Upgrade` on the hub monitor's rows, Incompatible on the relay's status bar. The pairing is kept, and the hub monitor redials every 60 seconds. During pairing, the invitation and its attempts are untouched. | V15-18, RT9 | Link, Monitor, Relay, Fault |
 | REV-03 | The on-path proxy edits the revision lists in either opening message, on a link and on a pairing connection. | The key exchange that follows fails. Neither end falls back to another revision. | V8, T17 | Link, Fault |
-| REV-04 | Send a record with an unknown tag. Send a Hello with unknown capability tokens. | The unknown tag is a protocol error that ends the link and is never skipped. Unknown tokens are ignored. Tokens travel only in Hello, inside the encrypted link, and link revision 1 sends none. | V3-4, W9 | Link, Fault |
+| REV-04 | Send a record with an unknown tag. Send a Hello with unknown capability tokens. | The unknown tag is a protocol error that ends the link and is never skipped. Unknown tokens are ignored: each end learns the tokens the other lists, and a capability is in use only when both list it, so both ends hold the same set. Tokens travel only in Hello, inside the encrypted link, and link revision 1 defines none yet. | V3-4, W9 | Link, Fault |
 | REV-05 | Link with stand-ins that report older, newer and malformed release versions. | Release versions cross only in Hello, inside the encrypted link, and are shown. No behaviour differs between the runs. | V14 | Link, Pair, Fault |
 | REV-06 | On the relay's machine, run sessions from the release under test and from the [second-release fixture](../../../../GLOSSARY.md#testing), then remove one session's version folder. Open each from the hub monitor, which has neither release's libraries for them. | Opening a stream states the client interface revision and passes the library's capability list unchanged. The relay loads each session's own release's client library once. A session with a missing version folder is still advertised; opening it is a failed start that names the cause, as for a local session. The hub monitor needs none of the relay's releases. | V11-13 | Relay, Pair |
 | REV-06-W | REV-06 with the relay on Windows, where a release's version folder cannot be removed while one of its sessions runs, because the session's daemon runs from it. Remove that release's client library instead. | As REV-06, except that the version folder stays: the session with a missing client library is still advertised, and opening it is a failed start naming "the relay cannot load the session's client library". | V11-13 | Relay, Pair |
@@ -198,7 +200,7 @@ hold the numbers the scenarios quote.
 | STR-04 | Open a stream to a session that was just withdrawn, and to one whose client library fails to load. | The stream reports a failed start, as a local client instance does. | A | Pair, Fault |
 | STR-05 | Change a remote session's status and raise notifications before control, in the background, and during a link gap. | Status and notifications arrive through the session's own stream, as for a local session. Advertisement carries no status. After a reconnect the new client's initial metadata carries the current status. Notifications raised during the gap are not replayed. | A | Monitor, Pair |
 | STR-06 | While the hub monitor controls a remote session, take it with a local monitor and with `c2 attach`. Repeat while the on-path proxy has silently stopped carrying bytes and the link is not yet declared lost. | The local client takes control every time: the most recent takeover wins. The hub monitor shows the placeholder. A local client that loses control to the hub monitor sees the ordinary viewed-elsewhere screen with no mention of a remote controller. | U14, and the standing requirement in L | Pair, Fault |
-| STR-07 | Copy to the clipboard inside a remote session, with a copy at the size limit and one above it. Copy during a link gap. | The copy crosses as an ordinary session-stream record. The hub monitor applies its own 65,536-byte bound and offers the copy only through its consent key. A copy made during a gap is lost. | C11 | Monitor, Pair, Fault |
+| STR-07 | Copy to the clipboard inside a remote session, with a copy at the hub monitor's limit and one above it. Copy during a link gap. Run the copy command, drop the link part way through the copy, and send more bytes than the stated size. | Only the copy's number and size cross when it is made; its bytes cross only when the copy command pulls them, as ordinary session-stream records under the stream's credit. The relay holds no copy. The hub monitor applies its own limit, `payload.clipboard_kib`, to the size stated and to the bytes received, and writes the copy only when all of it has arrived, through its copy command. A copy made during a gap is still held by its session daemon and is announced when the link is back. A pull cut short writes nothing and says so. | C11 | Monitor, Pair, Fault |
 | STR-08 | Open a remote session whose daemon has `annotations-v1`. Read its name, colour and note in the hub monitor, save each field, and clear each. Watch the relay's screen. | The hub monitor selects `annotations-v1` in its Open because Stream opened lists it, as for a local session. The values arrive in an Annotations event `0x90` right after Initial metadata, and each save travels as Set annotations `0x4c`, whose own Annotations event comes before its Response with the Changed result. The relay forwards both unchanged; its own screen neither selects nor shows annotations. The drawer behaves as it does for a local session. | AN1-3, AN9, W7-8 | Link, Monitor, Pair |
 | STR-09 | Edit one remote session's note in the hub monitor while a local monitor on the relay's machine saves the same field, and then saves another field. | The last save wins on both monitors. The hub monitor keeps its draft with `Changed on another monitor`, updates the field not being edited in place, and its later save overwrites the other change. Session advertisement carries no annotations; they arrive only on the session's stream. | AN6, AN8 | Monitor, Pair |
 | STR-10 | Behind a relay, run a session whose daemon lacks `annotations-v1`. | The hub monitor does not select the family. Its drawer is read-only with the daemon's reason, `This session's daemon cannot store a name, colour or note.`; there is no reason of the relay's own, and no value is fabricated. | AN4-5 | Monitor, Pair, Fault |
@@ -355,7 +357,7 @@ and check the hub monitor's host terminal with the terminal oracle.
 |---|---|---|---|---|
 | HOS-01 | Send escape sequences and control characters in the relay's name, session titles, commands, arguments and working directories. | They reach the sessions drawer, the status drawer, the links dialog and its forms, toasts and logs as inert text. The host terminal receives none of them as sequences. | T9, R18, [#838](https://github.com/jackgeek/climon2/issues/838) | Monitor, Fault |
 | HOS-02 | Break the protocol on one link while the hub monitor holds other links and local sessions. | That link closes with its reason. The monitor keeps running and its other links and local sessions are unaffected. | T9, LM9 | Monitor, Fault |
-| HOS-03 | Send copy records, repeatedly and at every size. | Nothing reaches the host clipboard until the user presses the consent key, and the copied text is never drawn. | T9, C11 | Monitor, Fault |
+| HOS-03 | Send copy notices, repeatedly and stating every size. Send copy bytes that no pull asked for, more than a pull's answer stated, and fewer. | Nothing reaches the host clipboard until the user runs the copy command and the whole copy has arrived, and the copied text is never drawn. A notice never causes a pull. Bytes that follow no pull of the copy command's are discarded; bytes past the stated size end that run with a notice and write nothing; a copy that ends short writes nothing. | T9, C11 | Monitor, Fault |
 | HOS-04 | Advertise session ids that match another relay's sessions and local sessions, and send records for streams the hub monitor never opened. | No session of another relay, and no local session, changes row, content, status or control. | T9, A | Monitor, Fault |
 | HOS-05 | Feed arbitrary bytes to every decoder in the link code, from a recorded seed and for a bounded number of cases, in the ordinary test run. | No decoder panics, reads past its input or allocates beyond its stated bound. Coverage-guided fuzzing is not a gate. | T9, T5 | Link |
 | HOS-06 | Send Annotations records with a name of 65 scalar values, a note of 4,097 bytes, a control character or escape sequence in the name, one in the note other than line feed and tab, a colour of 17, a present empty value and invalid UTF-8. Send one before Initial metadata and one on a stream that did not select the family. Then send a valid name and note at their limits. | Each bad record ends only its own stream, which the hub monitor closes as a stream violation; nothing is truncated, and the link and other sessions carry on. The record at the limit is accepted and its text reaches the drawer and the sessions drawer as inert text. The host terminal receives no sequence. | AN5, T9 | Link, Monitor, Fault |
@@ -482,7 +484,7 @@ relay, so the test decides when its Close comes, and the test marks the
 record as the monitor answered "not paired" does. The linked monitor keeps
 its link, shows `Pair again` and logs one warning; when the stand-in closes
 the link as "not paired" it ends and the monitor dials no more. Like the
-other Fault rows it runs on Linux and macOS.
+other Fault rows it runs where the Relay and Pair scenarios run.
 
 STO-05 and HOME-09 say each monitor follows a change within one second.
 Each monitor's watcher reads the store again every quarter of a second on a
@@ -535,7 +537,12 @@ The Windows test job runs the whole Link layer and replays every fixture,
 which proves the link code is the same there. It also runs the seam suites,
 the Relay and Pair scenarios specified under [Windows](#windows), and the
 hub-side replay of every platform's content fixtures, Windows' own among them
-(Stack W, #544 to #553). Release qualification records the Relay and Pair
+(Stack W, #544 to #553). That job runs on a push to `main`, a tag and a
+release; a pull request runs none of these on Windows, only Windows's smoke
+test and, when its change affects Windows, its platform scenarios, which hold
+RLY-02-W, REV-06-W, REV-08-W and one hub monitor scenario through a
+pseudoconsole ([#1663](https://github.com/jackgeek/climon2/issues/1663)).
+Release qualification records the Relay and Pair
 scenarios for `windows-x86_64`
 ([Windows host and shell qualification](../../windows/qualification.md#monitor-link-scenarios)).
 
@@ -595,7 +602,7 @@ randomness. Link revision 1 has these:
 |---|---|
 | Opening | An [opening request](../../protocol/monitor-link/opening-request.md) and [reply](../../protocol/monitor-link/opening-reply.md) that choose revision 1, and a refusal with no shared revision. |
 | Pairing | The four pairing messages ([shares](../../protocol/monitor-link/pairing-share.md) and [confirmations](../../protocol/monitor-link/pairing-confirmation.md)) for a correct PIN, a run that fails on a wrong PIN, and a full relay's refusal. |
-| Handshake | The pinned-key handshake ([initiation](../../protocol/monitor-link/handshake-initiation.md) and [reply](../../protocol/monitor-link/handshake-reply.md)) and both [Hello](../../protocol/monitor-link/hello.md) records. |
+| Handshake | The pinned-key handshake ([initiation](../../protocol/monitor-link/handshake-initiation.md) and [reply](../../protocol/monitor-link/handshake-reply.md)) and both [Hello](../../protocol/monitor-link/hello.md) records, once listing no [link capability](../../protocol/monitor-link/README.md#capabilities) and once with each end listing tokens no release defines, one of them shared. |
 | Refusal | A handshake answered by [Close](../../protocol/monitor-link/close.md) alone, once for each refusal reason. |
 | Link | A short link: a snapshot, one stream opened, requests, events split into fragments, [credit](../../protocol/monitor-link/credit.md), a [keepalive](../../protocol/monitor-link/keepalive.md), a stream ending and a Close. |
 
@@ -681,6 +688,7 @@ per-test isolation and the packaged-test route.
 No gate here covers a relay with no terminal, or rendezvous plugins. On
 Windows, the Windows Test job runs the Pair scenarios against the release
 archive, which has no clock hooks, so the upper time bounds of LOSS-01,
-LOSS-02 and LOSS-07 are proven there only by a test build
-([Durations](#durations)). Relay chaining and more
+LOSS-02 and LOSS-07 are proven there only by a test build, which the Windows
+Test hooks job runs ([Durations](#durations),
+[#1827](https://github.com/jackgeek/climon2/issues/1827)). Relay chaining and more
 than one hub monitor per relay at a time are outside the specification.

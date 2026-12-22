@@ -13,6 +13,7 @@ use climon2_link::{
     End, Ended, HubEnd, Input, Link, Opening, PairingRun, Peer, Randomness, RelayEnd, Revisions,
     StaticKey, Time,
 };
+use std::collections::BTreeSet;
 use std::time::Duration;
 use support::pairing::{invited, uninvited};
 use support::{Harness, Seeded};
@@ -63,6 +64,7 @@ fn sec_08_a_link_connection_gives_climon2s_frozen_bytes() {
         &Link::Established(Peer {
             key: relay_key().public(),
             hello: wire::relay_hello(),
+            shared: BTreeSet::new(),
         })
     );
     assert_eq!(
@@ -70,6 +72,7 @@ fn sec_08_a_link_connection_gives_climon2s_frozen_bytes() {
         &Link::Established(Peer {
             key: hub_key().public(),
             hello: hello(),
+            shared: BTreeSet::new(),
         })
     );
     assert_eq!(hub_randomness.draws, [32, 64]);

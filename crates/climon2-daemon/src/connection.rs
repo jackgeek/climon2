@@ -13,21 +13,9 @@ use std::{
 };
 
 const WRITE_WINDOW: usize = 16 * 1024 * 1024;
-const NO_PROGRESS: Duration = Duration::from_secs(5);
 /// How long a reader with queued output may take none of it before it is
-/// lost: five seconds, or with `test-hooks` the milliseconds
-/// `CLIMON2_DAEMON_NO_PROGRESS_MS` gives, so a test whose reader waits on
-/// purpose cannot lose it because the machine is slow.
-fn no_progress() -> Duration {
-    #[cfg(feature = "test-hooks")]
-    if let Some(millis) = std::env::var("CLIMON2_DAEMON_NO_PROGRESS_MS")
-        .ok()
-        .and_then(|text| text.parse().ok())
-    {
-        return Duration::from_millis(millis);
-    }
-    NO_PROGRESS
-}
+/// lost, on the turn clock.
+const NO_PROGRESS: Duration = Duration::from_secs(5);
 
 /// Diagnostic text of every Fatal error; its code says what failed.
 const FATAL_MESSAGE: &str = "connection-fatal revision-1 failure";
@@ -98,21 +86,27 @@ pub(crate) struct Connection {
     incoming: Vec<u8>,
     outgoing: VecDeque<PendingFrame>,
     queued_bytes: usize,
-    last_progress: Instant,
+    /// The turn clock's reading when the reader last took queued output or
+    /// had none queued.
+    last_progress: Duration,
+    /// Output was written since the last [`Connection::stalled`].
+    progressed: bool,
     close_when_empty: bool,
 }
 
 impl Connection {
-    pub fn new(stream: SocketStream) -> io::Result<Self> {
+    /// A connection accepted at `now` on the turn clock.
+    pub fn new(stream: SocketStream, now: Duration) -> io::Result<Self> {
         stream.set_nonblocking(true)?;
         Ok(Self {
             stream,
             protocol: Protocol::AwaitingHello,
-            accepted: Instant::now(),
+            accepted: crate::timers::now(),
             incoming: Vec::new(),
             outgoing: VecDeque::new(),
             queued_bytes: Default::default(),
-            last_progress: Instant::now(),
+            last_progress: now,
+            progressed: false,
             close_when_empty: false,
         })
     }
@@ -127,8 +121,16 @@ impl Connection {
         self.queued_bytes
     }
 
-    pub fn stalled(&self, now: Instant) -> bool {
-        !self.available() && super::passed(self.last_progress + no_progress(), now)
+    /// Whether the reader took none of its queued output for five seconds
+    /// by the turn clock `now`. Asked once a turn: output written since the
+    /// last turn, or an empty queue, starts the five seconds again at `now`,
+    /// so a test's controllable clock decides when a stalled reader is lost.
+    pub fn stalled(&mut self, now: Duration) -> bool {
+        if std::mem::take(&mut self.progressed) || self.available() {
+            self.last_progress = now;
+            return false;
+        }
+        now.saturating_sub(self.last_progress) >= NO_PROGRESS
     }
 
     pub fn should_close(&self) -> bool {
@@ -202,7 +204,7 @@ impl Connection {
                 break;
             };
             frame.written += count;
-            self.last_progress = Instant::now();
+            self.progressed = true;
             if frame.written == frame.bytes.len() {
                 self.queued_bytes -= frame.charge();
                 self.outgoing.pop_front();
@@ -246,8 +248,15 @@ impl Connection {
     }
 
     fn hello_overdue(&self) -> bool {
-        self.protocol == Protocol::AwaitingHello
-            && hello_time_remaining(self.accepted.elapsed()).is_none()
+        if self.protocol != Protocol::AwaitingHello {
+            return false;
+        }
+        let now = crate::timers::now();
+        let overdue = hello_time_remaining(now.saturating_duration_since(self.accepted)).is_none();
+        if !overdue {
+            crate::timers::kept("hello", now);
+        }
+        overdue
     }
 
     fn read_message(&mut self) -> Result<Option<Option<Received>>, Failure> {
@@ -382,9 +391,15 @@ mod tests {
     /// and length) and its written count, 8 bytes each on 64-bit targets.
     const SLOT: usize = 32;
 
+    /// A connection and the stream at its other end, over a socket bound
+    /// in a directory of the test's own.
     fn connection() -> (Connection, SocketStream) {
-        let (ours, peer) = SocketStream::pair().unwrap();
-        (Connection::new(ours).unwrap(), peer)
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("s");
+        let listener = climon2_platform::runtime::bind(&path).unwrap();
+        let peer = SocketStream::connect(&path).unwrap();
+        let (ours, _) = listener.accept().unwrap();
+        (Connection::new(ours, Duration::ZERO).unwrap(), peer)
     }
 
     /// LIM-01 (queue bound, at the limit and one past): the output queue
@@ -411,6 +426,28 @@ mod tests {
         }
         assert_eq!(records.queued_bytes(), SIXTEEN_MIB);
         assert!(records.queue_bytes(Vec::new()).is_err());
+    }
+
+    /// LIM-01 (no-progress bound, on the turn clock): a reader with queued
+    /// output it takes none of is stalled five seconds after it last took
+    /// some, or since it was accepted, not a millisecond sooner; taking
+    /// more starts the five seconds again; a reader with nothing queued is
+    /// never stalled. Frames are queued without being written, so no
+    /// platform's socket buffer decides when output waits.
+    #[test]
+    fn a_reader_taking_none_of_its_queued_output_for_five_seconds_is_stalled() {
+        let ms = Duration::from_millis;
+        let (mut idle, _peer) = connection();
+        assert!(!idle.stalled(ms(3_600_000)));
+        let (mut connection, _peer) = connection();
+        connection.queue_bytes(vec![1; 10]).unwrap();
+        assert!(!connection.stalled(ms(4_999)));
+        assert!(connection.stalled(ms(5_000)));
+        connection.flush().unwrap();
+        connection.queue_bytes(vec![2; 10]).unwrap();
+        assert!(!connection.stalled(ms(7_000)));
+        assert!(!connection.stalled(ms(11_999)));
+        assert!(connection.stalled(ms(12_000)));
     }
 
     /// A frame written whole releases its charge, and a Fatal error that

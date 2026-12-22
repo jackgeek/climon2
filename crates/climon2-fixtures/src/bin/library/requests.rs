@@ -6,7 +6,8 @@
 //!
 //! A request is JSON: `tag` (a number or a name: `"open"`, `"leave"`,
 //! `"acquire"`, `"input"`, `"resize"`, `"ready"`, `"viewing"`,
-//! `"acknowledge"`, `"focus"`, `"break"`, `"set_annotations"` or `"kill"`),
+//! `"acknowledge"`, `"focus"`, `"break"`, `"set_annotations"`,
+//! `"pull_clipboard"` or `"kill"`),
 //! `request_id`, optional `reserved`, `fill` (a byte written over the whole
 //! request first, so inactive storage holds it), and the active member:
 //! `open` (`mode`, `reserved`, `geometry` `[cols, rows]`, token lists
@@ -42,6 +43,7 @@ fn tag(spec: &Value) -> u32 {
         Some("focus") => native::FOCUS,
         Some("break") => native::BREAK,
         Some("set_annotations") => native::SET_ANNOTATIONS,
+        Some("pull_clipboard") => native::PULL_CLIPBOARD,
         Some("kill") => native::KILL,
         _ => number(spec, 0),
     }

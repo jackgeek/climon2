@@ -97,6 +97,13 @@ struct Queued {
     rang: bool,
 }
 
+impl Queued {
+    /// `toast`, newly queued: its bell has not rung.
+    fn new(toast: Toast) -> Self {
+        Self { toast, rang: false }
+    }
+}
+
 /// The toast on screen.
 struct Shown {
     content: Toast,
@@ -205,7 +212,7 @@ impl Toasts {
         if self.more || queued == QUEUED {
             self.more = true;
         } else {
-            self.waiting.push_back(Queued { toast, rang: false });
+            self.waiting.push_back(Queued::new(toast));
         }
     }
 
@@ -225,10 +232,7 @@ impl Toasts {
         }
         let Queued { toast, rang } = self.waiting.pop_front().unwrap_or_else(|| {
             self.more = false;
-            Queued {
-                toast: more,
-                rang: false,
-            }
+            Queued::new(more)
         });
         self.shown = Some(Shown {
             content: toast,
@@ -429,7 +433,7 @@ mod tests {
     /// An arbitrary instant the tests' clock starts from: they move it on
     /// with durations and never wait for real time to pass.
     fn epoch() -> Instant {
-        Instant::now()
+        climon2_platform::clock::epoch()
     }
 
     fn ms(millis: u64) -> Duration {

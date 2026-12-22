@@ -6,8 +6,6 @@ use std::process::Stdio;
 use std::{
     io::{BufRead, BufReader},
     process::Command,
-    thread,
-    time::{Duration, Instant},
 };
 
 fn assert_owned_until_exit(command: &mut Command) {
@@ -27,11 +25,9 @@ fn assert_owned_until_exit(command: &mut Command) {
             BufReader::new(stdout).read_line(&mut ready).unwrap();
             assert_eq!(ready, "READY\n");
         }
-        let deadline = Instant::now() + Duration::from_secs(3);
-        while !isolation.owned_pids().contains(&pid) {
-            assert!(Instant::now() < deadline, "marked process was not owned");
-            thread::sleep(Duration::from_millis(10));
-        }
+        climon2_test_term::give_up::wait_for("the marked process owned", || {
+            isolation.owned_pids().contains(&pid).then_some(())
+        });
         unrelated.assert_clean();
     });
     child.kill().unwrap();
@@ -45,7 +41,9 @@ fn assert_owned_until_exit(command: &mut Command) {
 /// from other processes, even the same user's, so their marker is never seen.
 #[test]
 fn marked_process_outside_a_terminal_is_owned_until_it_exits() {
-    assert_owned_until_exit(Command::new(bin_path("climon2-fixture")).args(["sleep", "30000"]));
+    let never = std::env::temp_dir().join("climon2-no-such-folder/never");
+    let mut fixture = Command::new(bin_path("climon2-fixture"));
+    assert_owned_until_exit(fixture.arg("await-file").arg(never));
 }
 
 #[cfg(target_os = "linux")]
@@ -95,7 +93,7 @@ fn assert_probe_sees_shell(probe: &str, test_process_shell: Option<&str>, expect
         Some(shell) => command.env("SHELL", shell),
         None => command.env_remove("SHELL"),
     };
-    let output = climon2_test_term::output_within(&mut command, Duration::from_secs(30));
+    let output = climon2_test_term::output(&mut command);
     assert!(
         output.status.success(),
         "{probe} with SHELL {test_process_shell:?} did not see {expected:?}:\n{}{}",
@@ -124,7 +122,7 @@ fn terminal_shell_probe() {
     command.args(["-c", "printf 'SHELL=[%s]\\n' \"$SHELL\"; read line"]);
     let mut terminal = climon2_test_term::Terminal::spawn(command, 24, 80).unwrap();
     let seen = format!("SHELL=[{}]", expected.to_str().unwrap());
-    if let Err(error) = terminal.wait_for_text(&seen, Duration::from_secs(5)) {
+    if let Err(error) = terminal.wait_for_text(&seen) {
         panic!("{error}: screen:\n{}", terminal.screen());
     }
 }

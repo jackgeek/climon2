@@ -13,7 +13,6 @@ use std::{
     fs,
     path::{Path, PathBuf},
     thread::{self, JoinHandle},
-    time::Duration,
 };
 
 /// A metadata file plus a socket that answers exactly one hello probe.
@@ -135,7 +134,7 @@ fn attach_in_terminal(
         inside_session(&mut command, id.as_str(), "1");
     }
     let mut terminal = Terminal::spawn(command, 24, 200).unwrap();
-    let status = terminal.wait_exit(Duration::from_secs(30)).unwrap();
+    let status = terminal.wait_exit().unwrap();
     (status, terminal.screen())
 }
 

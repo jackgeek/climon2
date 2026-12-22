@@ -163,9 +163,13 @@ last has it. Closing or losing one monitor leaves the others as they were.
 
 A program in a remote session can copy text as a local one does. The hub
 monitor offers it the same way, and its toast names the machine, for example
-`Alpha on yak: copied 5 B`. Press the escape prefix then `c` to send it to your
-terminal's clipboard. See [Copies](monitor.md#copies). A copy made while the
-link is down is lost.
+`Alpha on yak: copied 5 B`. The copy stays with its session on the other
+machine: only its size crosses the link, until you press `Ctrl+Y`. The hub
+monitor then fetches it over the link and sends it to your terminal's
+clipboard. See [Copies](monitor.md#copies). A copy made while the link is
+down is not lost: its toast shows when the link is back. If the link drops
+while a copy is being fetched, nothing is written and the monitor says
+`The copy did not arrive`.
 
 ## The links dialog
 
@@ -335,7 +339,8 @@ and the status strip names the relay, the reason and what happens next:
 A session keeps running on its own machine when its link is lost. While the
 link is down you can read its history, which is read-only, and the monitor
 connects to the session again when the link returns. Anything you typed while
-the link was down is not sent, and neither is a copy the session made. A relay
+the link was down is not sent. A copy the session made meanwhile is still
+there, and is announced when the link returns. A relay
 that no longer remembers your monitor shows `Pair again`: pair with it again.
 The first monitor the relay answers with "not paired" marks the relay in the
 home's store. Within a second every monitor of the home shows `Pair again`,
@@ -349,8 +354,10 @@ mark for all of them.
 - A relay is linked with one climon2 home at a time, and with at most 8 of
   its monitors. Every monitor of the home links by itself.
 - A relay remembers up to 64 hub monitors and offers up to 128 sessions.
-- A remote session counts against the monitor's own limits like a local one,
-  and a copy over 64 KiB is not offered.
+- A remote session counts against the monitor's own limits like a local one.
+  The hub monitor fetches no copy larger than its own
+  `monitor.limits.payload.clipboard_kib`, whatever the session holds (see
+  [Copies](monitor.md#copies)).
 - Each machine governs its own resources: neither end tells the other its
   limits. The relay's are in `relay.limits` (see
   [configuration](configuration.md#the-relay)), one budget that every

@@ -12,19 +12,16 @@
 mod support;
 
 use climon2_link_peers::proxy::{Direction, Proxy};
-use climon2_test_term::{HostModel, Terminal};
+use climon2_test_term::{HostModel, Terminal, hook_clock::StillClock, release_timing};
 use std::{
     collections::BTreeMap,
-    fs,
+    env, fs,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    thread,
-    time::{Duration, Instant},
 };
 use support::{
-    TIMEOUT,
     hub::{Hub, escape, hub_size, lists},
     pair::{RELAYED, RelayHome, host_name, logged, outside},
     remote::*,
@@ -36,7 +33,12 @@ const MODEL: HostModel = HostModel::WindowsTerminal;
 
 /// A relay, and a hub paired with it that knows it as `yak`.
 fn linked() -> Option<(Hub, RelayHome)> {
-    let mut relay = RelayHome::start(MODEL)?;
+    linked_on(&[])
+}
+
+/// As [`linked`], the relay started with the variables `env`.
+fn linked_on(env: &[(&str, &str)]) -> Option<(Hub, RelayHome)> {
+    let mut relay = RelayHome::start_hooked(MODEL, env)?;
     let hub = Hub::new(serde_json::json!({}))?;
     let pin = relay.mint();
     hub.pair(&relay.listen().to_string(), &pin);
@@ -133,11 +135,10 @@ fn str_02_a_reconnect_means_new_instances_and_new_streams() {
         assert!(library_logs(&relay, &id).is_empty(), "no stream yet");
         let mut monitor = hub.monitor(MODEL);
         lists(&mut monitor, &[&["yak", RELAYED]]);
-        let deadline = Instant::now() + TIMEOUT;
-        while library_logs(&relay, &id).is_empty() {
-            assert!(Instant::now() < deadline, "no instance");
-            thread::sleep(Duration::from_millis(50));
-        }
+        let reached = climon2_test_term::give_up::poll_for(|| {
+            (!library_logs(&relay, &id).is_empty()).then_some(())
+        });
+        assert!(reached.is_some(), "no instance");
         let logs = library_logs(&relay, &id);
         assert!(
             matches!(&logs[..], [one] if one.ends_with("-1.log")),
@@ -145,14 +146,10 @@ fn str_02_a_reconnect_means_new_instances_and_new_streams() {
         );
 
         relay.restart(|| {});
-        let deadline = Instant::now() + TIMEOUT;
-        let logs = loop {
-            let logs = library_logs(&relay, &id);
-            if logs.len() == 2 || Instant::now() > deadline {
-                break logs;
-            }
-            thread::sleep(Duration::from_millis(50));
-        };
+        climon2_test_term::give_up::poll_for(|| {
+            (library_logs(&relay, &id).len() >= 2).then_some(())
+        });
+        let logs = library_logs(&relay, &id);
         assert!(
             matches!(&logs[..], [first, second]
                     if first.ends_with("-1.log") && second.ends_with("-2.log")),
@@ -207,15 +204,10 @@ fn str_04_a_library_that_fails_to_load_is_a_failed_start() {
         // With no stream the row has no title, so it shows the command.
         lists(&mut monitor, &[&["Unavailable", "yak", "pwsh.exe"]]);
         let cause = "the relay cannot load the session's client library";
-        let deadline = Instant::now() + TIMEOUT;
-        while !logged(&hub.home, "monitor-").contains(cause) {
-            assert!(
-                Instant::now() < deadline,
-                "{}",
-                logged(&hub.home, "monitor-")
-            );
-            thread::sleep(Duration::from_millis(50));
-        }
+        let reached = climon2_test_term::give_up::poll_for(|| {
+            (logged(&hub.home, "monitor-").contains(cause)).then_some(())
+        });
+        assert!(reached.is_some(), "{}", logged(&hub.home, "monitor-"));
         let id = relay.session().to_owned();
         assert!(library_logs(&relay, &id).is_empty(), "no instance");
 
@@ -232,10 +224,25 @@ fn str_04_a_library_that_fails_to_load_is_a_failed_start() {
 /// viewed-elsewhere screen, naming no remote controller. With the on-path
 /// proxy silently carrying nothing, the link not yet declared lost, a
 /// local client still takes it at once.
+///
+/// "At once" is two claims. The relay logs no end or loss of its link
+/// before the take. And in a test build, whose relay and hub monitor read
+/// link clocks that stand still from before they start, the take comes
+/// before either link clock reaches 10 seconds: both stand at
+/// [`SHORT_OF_TEN`] through it, once each end's log says it kept the
+/// silent link at that very reading. A release archive has no hook, so
+/// there the release-timing suite holds the take to under 10 seconds in
+/// real time (`xtask/src/release_timing/bounds.rs`), between the marks
+/// this sets (#1820).
 #[test]
 fn str_06_a_local_client_always_takes_a_remote_session_back() {
     outside(|| {
-        let Some((hub, relay)) = linked() else {
+        let folder = tempfile::tempdir().unwrap();
+        let archive = env::var_os("CLIMON2_E2E_ARCHIVE").is_some();
+        let still = |name: &str| (!archive).then(|| StillClock::stopped(folder.path().join(name)));
+        let (relay_clock, hub_clock) = (still("relay-clock"), still("hub-clock"));
+        let Some((hub, relay)) = linked_on(&hook("CLIMON2_RELAY_CLOCK", relay_clock.as_ref()))
+        else {
             return;
         };
         let alpha = watched(&relay, "Alpha");
@@ -260,7 +267,8 @@ fn str_06_a_local_client_always_takes_a_remote_session_back() {
             "--address",
             &proxy.address().to_string(),
         ]);
-        let mut monitor = hub.monitor(MODEL);
+        let hub_hook = hook("CLIMON2_MONITOR_LINK_CLOCK", hub_clock.as_ref());
+        let mut monitor = hub.monitor_with(MODEL, &hub_hook);
         lists(
             &mut monitor,
             &[&["Running", "yak", "Alpha"], &["yak", RELAYED]],
@@ -289,11 +297,27 @@ fn str_06_a_local_client_always_takes_a_remote_session_back() {
         shows(&mut monitor, &hub_size());
         shows(&mut local, VIEWED_ELSEWHERE);
 
+        let ends = || {
+            let log = logged(&relay.home, "relay");
+            let ended = log.matches("relay link ended").count();
+            (ended + log.matches("relay link lost").count(), log)
+        };
+        let (before, _) = ends();
         silent.store(true, Ordering::Relaxed);
+        if let (Some(relay_clock), Some(hub_clock)) = (&relay_clock, &hub_clock) {
+            relay_clock.set(SHORT_OF_TEN);
+            hub_clock.set(SHORT_OF_TEN);
+            link_kept(|| logged(&relay.home, "relay"));
+            link_kept(|| hub.general_logs());
+        }
         attach.send(TAKE_CONTROL).unwrap();
-        let taken = Instant::now();
+        release_timing::mark("str-06 take sent");
         shows(&mut attach, "SIZE 24 80");
-        assert!(taken.elapsed() < Duration::from_secs(10), "taken at once");
+        release_timing::mark("str-06 taken");
+        // Taken at once: before the silent link was declared lost, which
+        // the relay logs as the end of its link.
+        let (after, log) = ends();
+        assert_eq!(after, before, "taken only once the link was lost: {log}");
         past_restoration(&relay, &mut attach, "Alpha", "LIVE-attach");
         // From here only the attachment types.
         forget_received(&relay, "Alpha");
@@ -362,22 +386,20 @@ fn stored(text: &str) -> String {
 
 /// Waits until the host has been asked for exactly `expected` stores.
 fn stores_are(terminal: &Terminal, expected: &[String]) {
-    let deadline = Instant::now() + TIMEOUT;
-    while stores(terminal) != expected {
-        assert!(
-            Instant::now() < deadline,
-            "stores {:?}, not {expected:?}",
-            stores(terminal).iter().map(String::len).collect::<Vec<_>>()
-        );
-        thread::sleep(Duration::from_millis(20));
-    }
+    let reached =
+        climon2_test_term::give_up::poll_for(|| (stores(terminal) == expected).then_some(()));
+    assert!(
+        reached.is_some(),
+        "stores {:?}, not {expected:?}",
+        stores(terminal).iter().map(String::len).collect::<Vec<_>>()
+    );
 }
 
 /// Waits until a toast saying `text` is gone from the screen.
 fn gone(terminal: &mut Terminal, text: &str) {
     let hidden = |screen: &str| !screen.contains(text);
     terminal
-        .wait_for_screen(TIMEOUT, hidden)
+        .wait_for_screen(hidden)
         .unwrap_or_else(|_| panic!("{text:?} stayed:\n{}", terminal.screen()));
 }
 
@@ -390,14 +412,13 @@ fn controlling(monitor: &mut Terminal, title: &str) {
     shows(monitor, "Controlling");
 }
 
-/// STR-07 at the Pair layer (C11): a copy made in a remote session raises a
-/// toast that names the session, its machine and the size, never the text;
-/// nothing reaches the host clipboard until the copy command (Ctrl+Y), which
-/// sends the copy exactly. The hub monitor's bound is its own: a copy of
-/// 65,536 bytes is offered, one of 65,537 is too large and keeps the previous
-/// copy.
+/// STR-07 at the Pair layer (C11, ADR 0023): a copy made in a remote
+/// session raises a toast that names the session, its machine and the size,
+/// never the text; nothing reaches the host clipboard until the copy command
+/// (Ctrl+Y), which pulls the copy across the link and sends it exactly, a
+/// copy of 65,536 bytes, which crosses in more than one chunk, included.
 #[test]
-fn str_07_a_remote_copy_is_offered_and_sent_only_on_the_copy_key() {
+fn str_07_a_remote_copy_is_announced_and_pulled_only_on_the_copy_key() {
     outside(|| {
         let Some((hub, mut relay)) = linked() else {
             return;
@@ -418,10 +439,6 @@ fn str_07_a_remote_copy_is_offered_and_sent_only_on_the_copy_key() {
         let largest = "x".repeat(65_536);
         print(&relay, "Alpha", &osc52(largest.as_bytes()));
         shows(&mut monitor, "Alpha on yak: copied 64 KiB");
-        gone(&mut monitor, "Alpha on yak: copied 64 KiB");
-        print(&relay, "Alpha", &osc52(&[b'y'; 65_537]));
-        shows(&mut monitor, "Alpha on yak: copy too large to offer");
-        shows(&mut monitor, "the previous copy is still available");
         monitor.send("\x19").unwrap();
         stores_are(&monitor, &[stored("Hello"), stored(&largest)]);
         assert!(!monitor.screen().contains("xxxxxxxx"));
@@ -436,12 +453,13 @@ fn str_07_a_remote_copy_is_offered_and_sent_only_on_the_copy_key() {
     });
 }
 
-/// STR-07 at the Fault layer: a copy made while the link is down, its relay
-/// killed outright with `TerminateProcess`, is lost. When the link returns
-/// the hub monitor offers nothing for it, the copy command (Ctrl+Y) writes
-/// nothing, and the next copy made after the link returns crosses as usual.
+/// STR-07 at the Fault layer (ADR 0023): a copy made while the link is
+/// down, its relay killed outright with `TerminateProcess`, is held by the
+/// session's daemon. When the link returns the hub monitor announces it,
+/// the copy command (Ctrl+Y) pulls it, and the next copy made crosses as
+/// usual.
 #[test]
-fn str_07_a_copy_made_during_a_link_gap_is_lost() {
+fn str_07_a_copy_made_during_a_link_gap_is_announced_when_the_link_returns() {
     outside(|| {
         let Some((hub, mut relay)) = linked() else {
             return;
@@ -454,11 +472,8 @@ fn str_07_a_copy_made_during_a_link_gap_is_lost() {
         shows(&mut monitor, "Link lost");
         print(&relay, "Alpha", &osc52(b"During"));
         let pending = relay.work().join("Alpha.copy");
-        let deadline = Instant::now() + TIMEOUT;
-        while pending.exists() {
-            assert!(Instant::now() < deadline, "the session never printed");
-            thread::sleep(Duration::from_millis(20));
-        }
+        let reached = climon2_test_term::give_up::poll_for(|| (!pending.exists()).then_some(()));
+        assert!(reached.is_some(), "the session never printed");
         relay.start_again();
         monitor.send("\x1dg").unwrap();
         lists(
@@ -466,20 +481,16 @@ fn str_07_a_copy_made_during_a_link_gap_is_lost() {
             &[&["Running", "yak", "Alpha"], &["yak", RELAYED]],
         );
         escape(&mut monitor);
-        let quiet = Instant::now() + Duration::from_secs(3);
-        while Instant::now() < quiet {
-            let screen = monitor.screen();
-            assert!(!screen.contains("copied"), "{screen}");
-            thread::sleep(Duration::from_millis(100));
-        }
+        shows(&mut monitor, "Alpha on yak: copied 6 B");
+        assert_eq!(stores(&monitor), Vec::<String>::new(), "nothing unasked");
         monitor.send("\x19").unwrap();
-        thread::sleep(Duration::from_millis(500));
-        assert_eq!(stores(&monitor), Vec::<String>::new(), "the copy is lost");
+        stores_are(&monitor, &[stored("During")]);
+        gone(&mut monitor, "Alpha on yak: copied 6 B");
 
         print(&relay, "Alpha", &osc52(b"After"));
         shows(&mut monitor, "Alpha on yak: copied 5 B");
         monitor.send("\x19").unwrap();
-        stores_are(&monitor, &[stored("After")]);
+        stores_are(&monitor, &[stored("During"), stored("After")]);
 
         hub.leave(monitor);
         relay.stop();
@@ -496,4 +507,21 @@ fn whole_host() -> (u16, u16) {
         .map(|number| number.parse::<u16>().unwrap());
     let rows = numbers.next().unwrap() + 1;
     (rows, numbers.next().unwrap())
+}
+
+/// A millisecond short of 10 seconds on a link clock: STR-06's bound.
+const SHORT_OF_TEN: u64 = 9_999;
+
+/// The hook variable `name` naming `clock`'s file, if there is a clock.
+fn hook<'a>(name: &'a str, clock: Option<&'a StillClock>) -> Vec<(&'a str, &'a str)> {
+    let file = clock.map(|clock| clock.file().to_str().unwrap());
+    file.map(|file| (name, file)).into_iter().collect()
+}
+
+/// Waits until what `log` gives says a link was kept with its clock
+/// standing still at [`SHORT_OF_TEN`] (`hook_clock::link_kept`).
+fn link_kept(log: impl Fn() -> String) {
+    let line = format!("test hook: link kept at {SHORT_OF_TEN} ms, last heard at ");
+    let reached = climon2_test_term::give_up::poll_for(|| log().contains(&line).then_some(()));
+    assert!(reached.is_some(), "never logged {line:?}:\n{}", log());
 }

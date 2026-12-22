@@ -24,15 +24,14 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    thread,
-    time::{Duration, Instant},
 };
 use support::{
-    Package, TIMEOUT, kill_session,
+    Package, UNTIMED, kill_session,
     library::archive,
     pair::{
-        RelayHome, disconnect, framed_monitor, host_name, hub_monitor, hub_monitor_in, kept, leave,
-        links, links_file, lists, pair, pair_piped, rename, strip,
+        RelayHome, StillLinks, disconnect, framed_monitor, framed_monitor_in, host_name,
+        hub_monitor, hub_monitor_in, kept, leave, links, links_file, lists, pair, pair_piped,
+        rename, strip,
     },
     proxy::Proxy,
     remote::{RELAYED, logged, shows},
@@ -103,7 +102,7 @@ fn explains(monitor: &mut Terminal, text: &str, row: &[&str], said: &[&str]) {
     lists(monitor, &[row]);
     let starts = |strip: String| said.iter().any(|said| strip.starts_with(said));
     let explained = |screen: &str| strip(screen).is_some_and(starts);
-    if monitor.wait_for_screen(TIMEOUT, explained).is_err() {
+    if monitor.wait_for_screen(explained).is_err() {
         panic!("{said:?} never in the strip:\n{}", monitor.screen());
     }
     monitor.send("\x7f".repeat(text.chars().count())).unwrap();
@@ -112,11 +111,8 @@ fn explains(monitor: &mut Terminal, text: &str, row: &[&str], said: &[&str]) {
 /// Waits until `relay` has taken a link connection past its first
 /// `dials`.
 fn redialled(relay: &StandInRelay, dials: usize) {
-    let deadline = Instant::now() + TIMEOUT;
-    while relay.dials() <= dials {
-        assert!(Instant::now() < deadline, "never dialled again");
-        thread::sleep(Duration::from_millis(50));
-    }
+    let reached = climon2_test_term::give_up::poll_for(|| (relay.dials() > dials).then_some(()));
+    assert!(reached.is_some(), "never dialled again");
 }
 
 /// Selects the one row `text` finds from a freshly opened large drawer, and waits until
@@ -125,13 +121,13 @@ fn opened(monitor: &mut Terminal, text: &str, top: &[&str], overlay: &str) {
     monitor.send("\x1dg").unwrap();
     support::drawer::wait_open(monitor);
     monitor.send(text).unwrap();
-    monitor.wait_for_text(text, TIMEOUT).unwrap();
+    monitor.wait_for_text(text).unwrap();
     monitor.send("\r").unwrap();
     let shown = |screen: &str| {
         let first = screen.lines().next().unwrap_or_default();
         top.iter().all(|text| first.contains(text)) && screen.contains(overlay)
     };
-    if monitor.wait_for_screen(TIMEOUT, shown).is_err() {
+    if monitor.wait_for_screen(shown).is_err() {
         panic!("{top:?} and {overlay:?} never shown:\n{}", monitor.screen());
     }
 }
@@ -152,7 +148,7 @@ fn sel_05_to_sel_07_each_down_relay_says_why_in_its_rows_strip_and_chrome() {
     let hub = Package::new();
     let mut yak = RelayHome::start();
     pair(&hub, &mut yak);
-    let sleeping = kept(&yak.package, &["/bin/sleep", "121"]);
+    let sleeping = kept(&yak.package, &UNTIMED[1].argv);
     let cut = Arc::new(AtomicBool::new(false));
     let held = cutting(advertised(1, "held-cmd"), &cut);
     paired(&hub, &held);
@@ -171,7 +167,7 @@ fn sel_05_to_sel_07_each_down_relay_says_why_in_its_rows_strip_and_chrome() {
         &mut monitor,
         &[
             &["yak", RELAYED],
-            &["yak", "/bin/sleep 121"],
+            &["yak", UNTIMED[1].command],
             &["held", "held-cmd"],
             &["newer", "newer-cmd"],
             &["gone", "gone-cmd"],
@@ -180,8 +176,8 @@ fn sel_05_to_sel_07_each_down_relay_says_why_in_its_rows_strip_and_chrome() {
     let marks = "● yak  ● held  ● newer  ● gone";
     explains(
         &mut monitor,
-        "sleep 121",
-        &["yak", "/bin/sleep 121"],
+        UNTIMED[1].search,
+        &["yak", UNTIMED[1].command],
         &[marks],
     );
 
@@ -191,7 +187,7 @@ fn sel_05_to_sel_07_each_down_relay_says_why_in_its_rows_strip_and_chrome() {
     disconnect(&hub, 3, true);
     let down = [
         &["Link lost", "yak", RELAYED][..],
-        &["Link lost", "yak", "/bin/sleep 121"],
+        &["Link lost", "yak", UNTIMED[1].command],
         &["On hold", "held", "held-cmd"],
         &["Upgrade", "newer", "newer-cmd"],
         &["Disconnected", "gone", "gone-cmd"],
@@ -208,7 +204,7 @@ fn sel_05_to_sel_07_each_down_relay_says_why_in_its_rows_strip_and_chrome() {
         let said = |label: &&str| left.iter().any(|line| line.contains(*label));
         !support::drawer::any(screen) && labels.iter().all(said)
     };
-    if monitor.wait_for_screen(TIMEOUT, small).is_err() {
+    if monitor.wait_for_screen(small).is_err() {
         panic!("the small drawer never said why:\n{}", monitor.screen());
     }
     monitor.send("\x13\x1dg").unwrap();
@@ -218,8 +214,8 @@ fn sel_05_to_sel_07_each_down_relay_says_why_in_its_rows_strip_and_chrome() {
     let on_hold = "○ held: on hold; retrying every minute, next attempt in ";
     let cases: [(&str, &[&str], &[&str]); 4] = [
         (
-            "sleep 121",
-            &["Link lost", "yak", "/bin/sleep 121"],
+            UNTIMED[1].search,
+            &["Link lost", "yak", UNTIMED[1].command],
             &["○ yak: link lost; redialling, next attempt "],
         ),
         (
@@ -258,8 +254,8 @@ fn sel_05_to_sel_07_each_down_relay_says_why_in_its_rows_strip_and_chrome() {
 
     opened(
         &mut monitor,
-        "sleep 121",
-        &["/bin/sleep 121", "yak: link lost", "Link lost"],
+        UNTIMED[1].search,
+        &[UNTIMED[1].command, "yak: link lost", "Link lost"],
         "Reconnecting...",
     );
     opened(
@@ -327,12 +323,12 @@ fn selects(monitor: &mut Terminal, text: &str) {
 #[test]
 fn lnk_07_the_links_slot_shows_where_the_selected_session_comes_from() {
     let hub = Package::new();
-    let local = kept(&hub, &["/bin/sleep", "122"]);
+    let local = kept(&hub, &UNTIMED[2].argv);
     let mut monitor = framed_monitor(&hub);
-    lists(&mut monitor, &[&["/bin/sleep 122"]]);
-    selects(&mut monitor, "sleep 122");
+    lists(&mut monitor, &[&[UNTIMED[2].command]]);
+    selects(&mut monitor, UNTIMED[2].search);
     let closed = |screen: &str| !support::drawer::any(screen) && screen.contains("Direct");
-    monitor.wait_for_screen(TIMEOUT, closed).unwrap();
+    monitor.wait_for_screen(closed).unwrap();
     assert!(!monitor.row(1).contains(['●', '○']), "{}", monitor.screen());
     leave(monitor);
 
@@ -344,11 +340,16 @@ fn lnk_07_the_links_slot_shows_where_the_selected_session_comes_from() {
     let gone = StandInRelay::advertising(vec![advertised(3, "gone-cmd")]);
     paired(&hub, &gone);
     rename(&hub, &["held", "laptop", "gone"]);
-    let mut monitor = framed_monitor(&hub);
+    // The stand-ins' links stand still, so they send no keepalive: the
+    // hub monitor's must stand still too, or once 15 seconds have passed
+    // on it, as they do on a loaded machine, it finds each link silent
+    // and drops it, and the relay's mark turns the Link lost colour.
+    let still = StillLinks::new(&hub);
+    let mut monitor = framed_monitor_in(&hub, serde_json::json!({}), &still.monitor());
     lists(
         &mut monitor,
         &[
-            &["local", "/bin/sleep 122"],
+            &["local", UNTIMED[2].command],
             &["held", "held-cmd"],
             &["laptop", "laptop-cmd"],
             &["gone", "gone-cmd"],
@@ -357,7 +358,7 @@ fn lnk_07_the_links_slot_shows_where_the_selected_session_comes_from() {
     monitor.send("\x1b\x1b[I").unwrap();
     let plain = [Color::Default; 4];
     for (text, wanted) in [
-        ("sleep 122", "●○○○ local"),
+        (UNTIMED[2].search, "●○○○ local"),
         ("laptop-cmd", "○○●○ laptop"),
         ("gone-cmd", "○○○● gone"),
         ("held-cmd", "○●○○ held"),
@@ -380,7 +381,7 @@ fn lnk_07_the_links_slot_shows_where_the_selected_session_comes_from() {
     lists(
         &mut monitor,
         &[
-            &["local", "/bin/sleep 122"],
+            &["local", UNTIMED[2].command],
             &["On hold", "held", "held-cmd"],
             &["laptop", "laptop-cmd"],
             &["Disconnected", "gone", "gone-cmd"],
@@ -389,7 +390,7 @@ fn lnk_07_the_links_slot_shows_where_the_selected_session_comes_from() {
     monitor.send("\x1b\x1b[I").unwrap();
     selects(&mut monitor, "gone-cmd");
     slotted(&monitor, "○○○● gone", &lost);
-    selects(&mut monitor, "sleep 122");
+    selects(&mut monitor, UNTIMED[2].search);
     let column = slotted(&monitor, "●○○○ local", &lost);
 
     let store = links(&hub).join("relays.json");
@@ -403,7 +404,7 @@ fn lnk_07_the_links_slot_shows_where_the_selected_session_comes_from() {
         monitor.mouse(action(MouseButton::Left), 1, column).unwrap();
     }
     let dialog = |screen: &str| boxed(screen, LINKS).is_some();
-    if monitor.wait_for_screen(TIMEOUT, dialog).is_err() {
+    if monitor.wait_for_screen(dialog).is_err() {
         panic!("the click opened no dialog:\n{}", monitor.screen());
     }
 
@@ -492,7 +493,7 @@ fn sel_09_the_sessions_drawer_has_no_link_actions() {
         let links = screen.lines().find(|line| line.contains("Monitor links"));
         links.is_some_and(|line| line.contains("Ctrl+5 then L"))
     };
-    if monitor.wait_for_screen(TIMEOUT, listed).is_err() {
+    if monitor.wait_for_screen(listed).is_err() {
         panic!("{}", monitor.screen());
     }
     monitor.send("\x1b\x1b[I\x1dg").unwrap();
@@ -503,7 +504,7 @@ fn sel_09_the_sessions_drawer_has_no_link_actions() {
     lists(&mut monitor, &[&["yak", RELAYED]]);
     let linked = |screen: &str| strip(screen).as_deref() == Some("● yak");
     assert!(
-        monitor.wait_for_screen(TIMEOUT, linked).is_ok(),
+        monitor.wait_for_screen(linked).is_ok(),
         "{}",
         monitor.screen()
     );
