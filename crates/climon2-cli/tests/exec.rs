@@ -165,8 +165,9 @@ impl Layout {
         command.env("PATH", "/usr/bin:/bin");
         command.env("CLIMON2_TEST_ID", self.marker());
         command.env("CLIMON2_DAEMON_CLOCK", self.daemon_clock());
-        let (startup, limit) = give_up::daemon_startup();
-        command.env(startup, limit);
+        for (variable, clock) in [give_up::daemon_startup(), give_up::cli_deadlines()] {
+            command.env(variable, clock);
+        }
         if let Some(profile) = std::env::var_os("LLVM_PROFILE_FILE") {
             command.env("LLVM_PROFILE_FILE", profile);
         }
@@ -541,9 +542,11 @@ fn packaged_exec_preserves_runtime_argv_cwd_environment_and_initial_size() {
     assert_eq!(report["cwd"], hex(layout.directory.path().as_os_str()));
     assert_eq!(report["cols"], 97);
     assert_eq!(report["rows"], 31);
-    let (startup, limit) = give_up::daemon_startup();
+    let (startup, startup_clock) = give_up::daemon_startup();
+    let (cli, cli_clock) = give_up::cli_deadlines();
     let mut expected_environment: std::collections::BTreeMap<_, _> = [
-        (startup, OsString::from(limit)),
+        (startup, OsString::from(startup_clock)),
+        (cli, OsString::from(cli_clock)),
         ("HOME", layout.directory.path().as_os_str().to_owned()),
         ("CLIMON2_HOME", layout.home().into_os_string()),
         ("PATH", "/usr/bin:/bin".into()),
@@ -799,8 +802,6 @@ fn never_ready_daemon_is_killed_at_its_five_second_deadline() {
     let clock = layout.cli_clock();
     let mut command = layout.command();
     command.env("CLIMON2_DAEMON_FAULT", "never-ready");
-    // The product's own five seconds, which the other tests lengthen.
-    command.env_remove(give_up::daemon_startup().0);
     command.env(CLI_CLOCK, clock.file());
     command.env("FIXTURE_PID_PATH", &pid_path);
     command.arg("exec");
@@ -1251,9 +1252,19 @@ fn unconfirming_session(layout: &Layout) -> climon2_core::metadata::SessionMetad
 fn an_unconfirmed_kill_fails_at_the_deadline_and_reaps_only_its_helper() {
     let layout = Layout::new();
     let metadata = unconfirming_session(&layout);
-    let client = (metadata.session_id.as_str(), give_up::client_kill().0);
     let deadline = (CLIENT_CLOCK, "deadline", 10_000);
-    assert_unconfirmed_by(client, &layout, &metadata, deadline);
+    assert_unconfirmed_by(metadata.session_id.as_str(), &layout, &metadata, deadline);
+}
+
+/// The client `c2 kill` starts runs on the CLI's clock when the CLI names it none of its
+/// own: on the CLI's clock, standing still, the client's ten seconds end the kill before
+/// the CLI's thirty, and the error names the session's log folder.
+#[test]
+fn a_kill_client_runs_on_the_clis_clock_unless_it_has_its_own() {
+    let layout = Layout::new();
+    let metadata = unconfirming_session(&layout);
+    let deadline = (CLI_CLOCK, "deadline", 10_000);
+    assert_unconfirmed_by(metadata.session_id.as_str(), &layout, &metadata, deadline);
 }
 
 /// #470: a client that never gets as far as submitting its Kill is stopped and reaped
@@ -1267,32 +1278,31 @@ fn a_client_that_never_starts_is_stopped_at_the_backstop() {
     // Over the installed copy, which keeps its mode.
     let client = layout.installation.version().join("climon2-client");
     fs::write(&client, "#!/bin/sh\nexec /bin/sleep 600\n").unwrap();
-    let backstop = ("general/", give_up::cli_kill().0);
-    assert_unconfirmed_by(backstop, &layout, &metadata, (CLI_CLOCK, "kill", 30_000));
+    assert_unconfirmed_by("general/", &layout, &metadata, (CLI_CLOCK, "kill", 30_000));
 }
 
 /// `c2 kill` of the unconfirming session fails with 125 at `deadline`'s milliseconds,
-/// with no helper left running and the metadata kept. The deadline is the product's:
-/// `limit`, which lengthens it for other tests, is not set, and it is set and checked on
-/// the clock `deadline`'s variable names, which stands still: 1 ms short of it, the log
-/// says the deadline of `deadline`'s name was checked and kept, and the CLI still runs;
-/// at it, the CLI ends. Which of the two deadlines ended it shows in the log folder its
-/// error names: the client names the session's, the CLI's own backstop `general/`. The
-/// other one stays long, so it cannot run out first on a slow machine (#1260).
+/// with no helper left running and the metadata kept. The deadline is the product's, set
+/// and checked on the clock `deadline`'s variable names, which stands still: 1 ms short of
+/// it, the log says the deadline of `deadline`'s name was checked and kept, and the CLI
+/// still runs; at it, the CLI ends. Which of the two deadlines ended it shows in the log
+/// folder its error names: the client names the session's, the CLI's own backstop
+/// `general/`. Any other clock stands still (`give_up::session_limits`), so the other
+/// deadline cannot run out first on a slow machine (#1260).
 fn assert_unconfirmed_by(
-    (log_folder, limit): (&str, &str),
+    log_folder: &str,
     layout: &Layout,
     metadata: &climon2_core::metadata::SessionMetadata,
     (variable, what, deadline): (&str, &'static str, u64),
 ) {
     let clock = layout.cli_clock();
     let mut cli = layout.process();
-    cli.env_remove(limit).env(variable, clock.file());
+    cli.env(variable, clock.file());
     let mut killing = kill_spawned(cli, layout, "12345678");
     // Every reading is 0 until the clock is moved: once the deadline has been kept
     // there, and the Kill, if one is sent, has come, it was set at 0.
     layout.kept(&clock, what, 0);
-    if variable == CLIENT_CLOCK {
+    if what == "deadline" {
         let heard = layout.heard();
         give_up::wait_for("the Kill", || heard.exists().then_some(()));
     }

@@ -5,6 +5,7 @@ mod args;
 mod clipboard;
 mod connection;
 pub mod control;
+mod limits;
 mod pty;
 mod session;
 mod startup;

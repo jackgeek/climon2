@@ -150,7 +150,7 @@ pub(crate) fn serve(
         pty_writes: PtyWrites::default(),
         paste: PasteTracker::default(),
         command: Command::Running,
-        initial_deadline: moment.monotonic + initial_timeout(),
+        initial_deadline: crate::limits::attach_now(moment.monotonic) + INITIAL_TIMEOUT,
         finish_deadline: None,
         socket_freshness: SocketFreshness::new(&options.socket, crate::timers::now()),
         clock,
@@ -163,19 +163,6 @@ pub(crate) fn serve(
     }
     .run();
     end_pty(pty, result)
-}
-
-/// [`INITIAL_TIMEOUT`], or the time its test hook gives
-/// (`climon2_platform::daemon::ATTACH_MS`).
-fn initial_timeout() -> Duration {
-    #[cfg(feature = "test-hooks")]
-    {
-        use climon2_platform::daemon::{ATTACH_MS, hooked_timeout};
-        if let Some(timeout) = hooked_timeout(std::env::var_os(ATTACH_MS).as_deref()) {
-            return timeout;
-        }
-    }
-    INITIAL_TIMEOUT
 }
 
 /// The `CLIMON2_DAEMON_ISSUED` test hook brings the counters near exhaustion.
@@ -528,8 +515,11 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
         Ok(())
     }
 
+    /// A running command's session that still waits for its first client
+    /// ends once that wait is over, on its clock (`limits`).
     fn initial_deadline(&mut self) -> io::Result<()> {
-        if self.running() && self.moment.monotonic >= self.initial_deadline {
+        let starting = self.control.snapshot().lifecycle == Lifecycle::Starting;
+        if self.running() && starting && self.first_client_overdue() {
             return self.react(|control| control.initial_deadline());
         }
         Ok(())
@@ -836,11 +826,15 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
     /// termination signal ends (#1253).
     fn starting(&self) -> bool {
         self.signals.termination_signal().is_none()
-            && holds_exit(
-                self.control.snapshot().lifecycle,
-                self.initial_deadline,
-                self.moment.monotonic,
-            )
+            && holds_exit(self.control.snapshot().lifecycle, || {
+                self.first_client_overdue()
+            })
+    }
+
+    /// Whether the session's wait for its first client is over, read on
+    /// that wait's clock (`limits`).
+    fn first_client_overdue(&self) -> bool {
+        crate::limits::attach_over(self.initial_deadline, self.moment.monotonic)
     }
 
     fn awaiting_ready(&self) -> bool {
@@ -1179,10 +1173,11 @@ fn flush_deadline(finishing: Instant) -> Instant {
 }
 
 /// Only a session still awaiting its initial attachment keeps an early command exit for
-/// that attachment, and only until its initial deadline. A kept session is never
+/// that attachment, and only until its initial deadline, which `overdue` tells has
+/// passed: asked only of a session still `Starting`. A kept session is never
 /// `Starting`, so it never holds one.
-fn holds_exit(lifecycle: Lifecycle, initial_deadline: Duration, now: Duration) -> bool {
-    lifecycle == Lifecycle::Starting && now < initial_deadline
+fn holds_exit(lifecycle: Lifecycle, overdue: impl FnOnce() -> bool) -> bool {
+    lifecycle == Lifecycle::Starting && !overdue()
 }
 
 #[cfg(test)]
@@ -1197,19 +1192,23 @@ mod tests {
     /// window closes; a kept session, `detached` from startup, never holds it.
     #[test]
     fn only_an_unattached_ordinary_session_holds_an_early_exit_until_its_initial_deadline() {
-        let now = Duration::from_secs(1);
-        let later = now + Duration::from_secs(5);
         let unattached = |lifetime| {
             Control::new(TerminalSize { cols: 80, rows: 24 }, lifetime)
                 .snapshot()
                 .lifecycle
         };
-        assert!(holds_exit(unattached(Lifetime::Ordinary), later, now));
+        assert!(holds_exit(unattached(Lifetime::Ordinary), || false));
         assert!(
-            !holds_exit(unattached(Lifetime::Ordinary), now, now),
+            !holds_exit(unattached(Lifetime::Ordinary), || true),
             "window closed"
         );
-        assert!(!holds_exit(unattached(Lifetime::Kept), later, now), "kept");
+        let asked = std::cell::Cell::new(false);
+        let overdue = || {
+            asked.set(true);
+            false
+        };
+        assert!(!holds_exit(unattached(Lifetime::Kept), overdue), "kept");
+        assert!(!asked.get(), "a kept session's deadline was read");
     }
 
     #[test]

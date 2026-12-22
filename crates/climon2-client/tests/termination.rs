@@ -60,6 +60,9 @@ impl Peer {
             metadata,
             listener,
         };
+        // The client's clock stands still, so that no deadline of its runs
+        // out on a slow machine (#1260): a test of one moves it.
+        fs::write(peer.home.path().join(CLOCK), "=0").unwrap();
         fs::create_dir_all(peer.folder()).unwrap();
         copy_executable(
             Path::new(env!("CARGO_BIN_EXE_climon2-client")),
@@ -85,8 +88,7 @@ impl Peer {
 
     /// The installed client in kill mode, as the CLI starts it, with a
     /// cleared environment; stdin is not a terminal: kill mode must never
-    /// need one. Its `kill_ms` is the give-up limit, so that it does not run
-    /// out on a slow machine (#1260).
+    /// need one. Its clock stands still until the test moves it.
     /// Stands the client's clock still from its next reading: its
     /// deadlines then pass only when the test moves the clock.
     fn still_clock(&self) -> StillClock {
@@ -124,7 +126,6 @@ impl Peer {
             .env("CLIMON2_HOME", self.home.path())
             .env("CLIMON2_CLIENT_STARTUP", KILL)
             .env("CLIMON2_CLIENT_CLOCK", self.home.path().join(CLOCK))
-            .envs([give_up::client_kill()])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -382,10 +383,8 @@ fn a_refused_partial_lost_or_unconfirmed_kill_is_a_failed_kill() {
     assert_eq!(failed(child), lost);
 
     // The product's `kill_ms`, which starts after the client does.
-    let mut command = peer.command();
-    command.env_remove(give_up::client_kill().0);
     let clock = peer.still_clock();
-    let child = command.spawn().unwrap();
+    let child = peer.client();
     let mut stream = peer.kill_request();
     // Still waiting for the answer at the ten seconds' last millisecond.
     peer.kept_at(&clock, 9_999);

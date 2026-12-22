@@ -469,7 +469,7 @@ fn debug_hook_startup_panic_and_never_ready_report_and_clean_up() {
         command.arg(&report);
         command.env("CLIMON2_DAEMON_FAULT", fault);
         if fault == "never-ready" {
-            // The product's own five seconds, which other tests lengthen.
+            // The product's own five seconds, on the system's clock, where other tests stand still.
             command.env_remove(give_up::daemon_startup().0);
         }
         let started = std::time::Instant::now();

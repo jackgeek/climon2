@@ -101,8 +101,8 @@ binary and library (`cargo test -p climon2-client --test library_windows`).
 `tests/attach_deadline_windows.rs` (#323), with the same version folder,
 proves that an ordinary session nobody attaches to within five seconds ends,
 while the `CLIMON2_CLI_HOLD` test hook holds `exec` before its client. It
-removes the harness's `CLIMON2_DAEMON_ATTACH_MS`, which gives every other
-test's session five minutes (#1247). It is
+removes the harness's `CLIMON2_DAEMON_ATTACH_CLOCK`, which stands that wait
+still for every other test's session (#1247). It is
 a test binary of its own so that it never runs beside `exec_windows.rs`'s
 kill tests.
 `tests/monitor_windows.rs` drives the monitor on Windows (#327): without
@@ -304,10 +304,11 @@ see when its client has started, so the backstop is the client's twenty-second
 start-up bound (launch, library load and instance creation, which a virus scan
 of a cold first launch slows) plus `kill_ms` (#470). Both failures read the
 same but for the log they name: the client's names its session's log folder,
-the CLI's the general log. With `test-hooks` only, `CLIMON2_CLI_KILL_MS=N` in
-kill's environment gives N milliseconds for the thirty seconds, and
-`CLIMON2_CLIENT_KILL_MS=N` for the client's ten
-(`climon2_platform::daemon::{cli_kill,client_kill}`, #1260). Ordinary attach goes through the same
+the CLI's the general log. With `test-hooks` only, the thirty seconds run on
+the CLI's hook clock (`CLIMON2_CLI_CLOCK`, `src/deadlines.rs`), and the client
+kill starts runs on that clock too unless kill's environment names the client
+one of its own (`CLIMON2_CLIENT_CLOCK`), so a test that stands the CLI's clock
+still holds both deadlines (#1260). Ordinary attach goes through the same
 library (#101). The exec tests' private installation therefore carries the
 library beside the client, and a test that wraps the real client keeps it as
 `climon2-client` in a folder of its release, beside that library.
@@ -324,12 +325,12 @@ resizes it (#437).
 `tests/exec.rs` drives copied real sibling binaries in a version install layout.
 Its session daemons' turn clock stands still (`CLIMON2_DAEMON_CLOCK`, a test
 hook), so a client that a loaded machine starts late still finds its session
-(#1189). Its daemons also have the tests' give-up limit to become ready
-(`CLIMON2_DAEMON_STARTUP_MS`, a test hook, #1226); only
-`never_ready_daemon_is_killed_at_its_real_five_second_deadline` keeps the
-product's five seconds. Its kills have that limit too, both in the CLI and in
-the client (`CLIMON2_CLI_KILL_MS` and `CLIMON2_CLIENT_KILL_MS`, #1260); the
-two tests of those limits each keep the product's for the one they test:
+(#1189). The clocks its daemons' start-up and the CLI's own deadlines run on
+stand still too (`CLIMON2_DAEMON_STARTUP_CLOCK` and `CLIMON2_CLI_CLOCK`, test
+hooks, #1226); `never_ready_daemon_is_killed_at_its_five_second_deadline`
+moves a CLI clock of its own past the product's five seconds. Its kills run on
+the CLI's clock, the client's too (#1260); the tests of those limits move a
+clock of their own past the product's:
 
 - `exec_rejects_non_tty_before_creating_a_session`,
   `exec_requires_both_stdin_and_stdout_ttys_but_not_stderr`

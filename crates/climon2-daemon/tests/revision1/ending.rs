@@ -2,8 +2,8 @@
 //! exits, the final drain, unexpected departures and the hang-up grace,
 //! Kill in its harder cases, PTY write failure and job-control cleanup.
 use super::{
-    advance, assert_closed, assert_final_then_closed, assert_killed, clocked, clocked_with,
-    command_final, committed_kill, counter, exited, exited_unreaped, fixture_pid, hold,
+    advance, assert_closed, assert_final_then_closed, assert_killed, clocked, command_final,
+    committed_kill, counter, exited, exited_unreaped, fixture_pid, hold,
     interactive::{Attached, geometry, ready_attachment},
     kill, message, monitor, open, peer, raw_frame, release_at, request, signalled, status,
     status::Watcher,
@@ -19,7 +19,7 @@ use climon2_core::{
     wire::{self, CommandResult, Input, Leave, Mode, ServerMessage, StatusState},
 };
 use climon2_platform::process;
-use climon2_test_term::give_up;
+use climon2_test_term::{give_up, hook_clock::StillClock};
 use std::{fs, io::Write, os::unix::net::UnixStream};
 
 /// COM-06 (Contract, known-final result) and COM-05 (Contract, Initial metadata
@@ -133,24 +133,37 @@ fn an_unattached_session_ends_after_the_initial_deadline() {
     session.finish();
 }
 
-/// #1247: the test hook that lengthens the initial attach window replaces its
-/// five seconds and nothing else: the session is still `starting` when they
-/// have passed, and ends when the hook's time has.
+/// #1247: a session daemon named a clock for its wait for a first client
+/// (`CLIMON2_DAEMON_ATTACH_CLOCK`) waits on that clock alone: its own clock
+/// moving a minute on leaves it `starting`. On that clock, standing still,
+/// the wait is the product's five seconds: 1 ms short of them the daemon has
+/// checked them and the session is still `starting`, and at them it ends.
 #[test]
-fn the_attach_hook_replaces_the_five_seconds_of_the_initial_deadline() {
-    let mut session = clocked_with("exit", |command| {
-        command.env(give_up::first_attach().0, "60000");
+fn the_wait_for_a_first_client_runs_on_the_clock_named_for_it() {
+    let mut attach = None;
+    let mut session = crate::Session::configured("exit", |command, home| {
+        super::stand_status_clock(command, home);
+        let stopped = StillClock::stopped(home.join("attach-clock"));
+        command.env(climon2_platform::daemon::ATTACH_CLOCK, stopped.file());
+        attach = Some(stopped);
     });
-    // At 0 first: the window opens at the daemon's first turn, which can come
-    // after it reports ready.
-    for ms in [0, 5_000, 59_999] {
+    let attach = attach.unwrap();
+    for ms in [0, 60_000] {
         advance(&session, ms);
         assert_eq!(
             crate::advertised_state(&session),
             (Lifecycle::Starting, 0, false)
         );
     }
-    advance(&session, 60_000);
+    // Every reading is 0 until the clock is moved: once the wait has been
+    // kept there, it began at 0.
+    crate::kept_at(&session, &attach, "first attach", 0);
+    crate::kept_at(&session, &attach, "first attach", 4_999);
+    assert_eq!(
+        crate::advertised_state(&session),
+        (Lifecycle::Starting, 0, false)
+    );
+    attach.set(5_000);
     session.finish();
 }
 

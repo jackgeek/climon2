@@ -685,9 +685,18 @@ fn timed_with(mode: &str, configure: impl FnOnce(&mut Command, &Path)) -> (Sessi
 /// it checked the deadline of `what` at that reading and kept it
 /// (`hook_clock::kept`).
 fn kept_at(session: &Session, clock: &StillClock, what: &str, millis: u64) {
+    kept_in(session.directory.path(), clock, what, millis);
+}
+
+/// [`kept_at`] for the daemon whose home is `home`.
+fn kept_in(home: &Path, clock: &StillClock, what: &str, millis: u64) {
     clock.set(millis);
     let line = format!("test hook: {what} kept at {millis} ms on a clock standing still");
-    give_up::wait_for(&line, || daemon_log(session).contains(&line).then_some(()));
+    let log = home.join(format!("logs/{ID}/daemon.log"));
+    give_up::wait_for(&line, || {
+        let logged = fs::read_to_string(&log).unwrap_or_default();
+        logged.contains(&line).then_some(())
+    });
 }
 
 /// What `session`'s daemon has logged so far: nothing before it logs.
@@ -1119,18 +1128,24 @@ fn startup_confirmation_decides_the_reported_launch_failure() {
 /// #15/#29: the startup deadline bounds a launch that never confirms, whether nothing
 /// connects (the helper finds no socket) or the first connection stays silent. Behind a
 /// silent connection the helper still starts the command, which ignores SIGHUP and never
-/// reads: only the failed daemon's kill ends it.
+/// reads: only the failed daemon's kill ends it. The deadline is the product's four
+/// seconds on the daemon's start-up clock, which stands still: 1 ms short of them the
+/// daemon has checked it and still waits, and at them the launch fails.
 #[test]
 fn an_unconfirmed_launch_fails_at_the_startup_deadline() {
     for silent in [false, true] {
         // Holding the allocation lock keeps the daemon from spawning its helper until the
         // socket is gone, or this silent connection is first in its backlog.
         let allocation = climon2_platform::pty::allocation().unwrap();
-        // The daemon's own deadline, which other tests lengthen.
-        let unhooked = |command: &mut Command, _: &Path| {
-            command.env_remove(give_up::daemon_startup().0);
+        let mut clock = None;
+        let stopped = |command: &mut Command, home: &Path| {
+            let stopped = StillClock::stopped(home.join("startup-clock"));
+            command.env(daemon::STARTUP_CLOCK, stopped.file());
+            clock = Some(stopped);
         };
-        let (prepared, mut command) = Prepared::new("ignore-hup", unhooked, false);
+        let (prepared, mut command) = Prepared::new("ignore-hup", stopped, false);
+        let clock = clock.unwrap();
+        let home = prepared.home.clone();
         let startup_socket = prepared.startup_socket.clone();
         let (finished, until_finished) = mpsc::channel::<()>();
         let interloper = thread::spawn(move || {
@@ -1142,6 +1157,11 @@ fn an_unconfirmed_launch_fails_at_the_startup_deadline() {
                 }
             });
             drop(allocation);
+            // Every reading is 0 until the clock is moved: once the deadline has been
+            // kept there, it was set at 0.
+            kept_in(&home, &clock, "command start-up", 0);
+            kept_in(&home, &clock, "command start-up", 3_999);
+            clock.set(4_000);
             // Until the daemon has ended, or the test has failed.
             let _ = until_finished.recv();
             drop(held);
@@ -1249,7 +1269,7 @@ fn controlled_panic_is_captured_and_never_ready_ends_at_the_readiness_deadline()
             |command, _| {
                 command.env("CLIMON2_DAEMON_FAULT", fault);
                 if fault == "never-ready" {
-                    // The product's own deadline, which other tests lengthen.
+                    // The product's own deadline, on the system's clock, where other tests stand still.
                     command.env_remove(give_up::daemon_startup().0);
                 }
             },

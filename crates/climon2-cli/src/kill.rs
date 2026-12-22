@@ -2,7 +2,7 @@
 use crate::deadlines;
 use crate::{Error, client, list};
 use climon2_core::{SessionId, selector::Selector, startup_envelope::StartupEnvelope};
-use climon2_platform::{daemon, handoff};
+use climon2_platform::handoff;
 use std::{
     io,
     process::{Child, Stdio},
@@ -26,22 +26,20 @@ pub fn run(home: &std::path::Path, selector: &Selector) -> Result<u32, Error> {
     let sessions = list::discover_live(home)?;
     let session = client::select(&sessions, selector)?;
     let child = start(home, session)?;
-    let limit = daemon::cli_kill(DEADLINE);
     let id = &session.metadata.session_id;
     let waited = || deadlines::now().saturating_sub(started);
     let rest = || {
         deadlines::kept("kill");
         crate::pace::rest();
     };
-    confirm(child, limit, (waited, rest), id)
+    confirm(child, DEADLINE, (waited, rest), id)
 }
 
 fn start(home: &std::path::Path, session: &list::LiveSession) -> Result<Child, Error> {
     require_kill(session)?;
-    let child = client::client(home, &session.metadata, StartupEnvelope::Kill)?
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .spawn()?;
+    let mut command = client::client(home, &session.metadata, StartupEnvelope::Kill)?;
+    deadlines::lend(&mut command);
+    let child = command.stdin(Stdio::null()).stdout(Stdio::null()).spawn()?;
     Ok(child)
 }
 

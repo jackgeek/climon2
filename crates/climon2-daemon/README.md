@@ -777,15 +777,19 @@ stop it, so nothing is left to discard.
 With `test-hooks` only, `CLIMON2_DAEMON_FAULT=panic|never-ready` injects named
 pre-command startup faults. Their test checks capped panic capture, real
 five-second startup timeout and absence of spawned command/files.
-`CLIMON2_DAEMON_STARTUP_MS=N` in the daemon's environment gives it N
-milliseconds to become ready, in place of the launcher's five seconds, and its
-command N to start, in place of its own four (#1226).
-`CLIMON2_DAEMON_ATTACH_MS=N` there makes an ordinary session wait N
-milliseconds for its first client, in place of five seconds (#1247); it is a
-variable of its own, so a test of one limit keeps the other long. The harness's
-`give_up::session_limits` sets both to the give-up limit for every session the
-tests start but those that test the deadlines, so a slow start fails no
-test of something else.
+`CLIMON2_DAEMON_STARTUP_CLOCK=<file>` in the daemon's environment names the
+hook clock (`climon2_platform::hook_clock`) that its launcher's five seconds
+for it to become ready and its command's four to start run on (#1226).
+`CLIMON2_DAEMON_ATTACH_CLOCK=<file>` there names the one an ordinary session's
+five-second wait for its first client runs on (#1247); without it that wait
+runs on the session's own clock (`CLIMON2_DAEMON_CLOCK`). It is a variable of
+its own, so a test of one limit keeps the other standing still
+(`src/limits.rs`). While one stands still, the log says at each reading that
+its limit was checked and kept: "test hook: command start-up kept at 3999 ms
+on a clock standing still", or "first attach". The harness's
+`give_up::session_limits` names a clock standing still for both, for every
+session the tests start but those that test the limits, so a slow start
+fails no test of something else.
 `CLIMON2_DAEMON_FAULT=pty-write` makes every PTY write fail, an authoritative
 session failure: the controller receives the hung-up command's Command
 final, its release bytes, then Control revoked (`session_ending`).

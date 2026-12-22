@@ -6,7 +6,10 @@
 //! still with `=0` sees each deadline pass only when it moves the file,
 //! and while it stands still the general log says at each reading that a
 //! deadline was checked there and kept: "test hook: daemon readiness kept
-//! at 4999 ms on a clock standing still".
+//! at 4999 ms on a clock standing still". The client that `c2 kill` starts
+//! runs on that clock too, unless the CLI's environment names the client a
+//! clock of its own (`CLIMON2_CLIENT_CLOCK`), so a test that stands the
+//! CLI's clock still holds both of kill's deadlines.
 use climon2_platform::daemon::{self, PendingDaemon};
 use std::{io, process::Command};
 
@@ -31,8 +34,13 @@ pub(crate) fn spawn(
     daemon::spawn(command, configure)
 }
 
+/// Gives the client `_command` starts for `c2 kill` the CLI's clock: in a
+/// test build only.
+#[cfg(not(feature = "test-hooks"))]
+pub(crate) fn lend(_command: &mut Command) {}
+
 #[cfg(feature = "test-hooks")]
-pub(crate) use hooked::{kept, now};
+pub(crate) use hooked::{kept, lend, now};
 
 /// Starts the daemon `command` names, its readiness deadline set and
 /// checked on the CLI's clock (`daemon::spawn_paced`).
@@ -55,6 +63,9 @@ mod hooked {
 
     /// The variable that names the clock's file.
     const VARIABLE: &str = "CLIMON2_CLI_CLOCK";
+
+    /// The variable that names the file of the client's clock.
+    const CLIENT_VARIABLE: &str = "CLIMON2_CLIENT_CLOCK";
 
     /// The longest a wait lasts, while the clock stands still, before it
     /// reads the clock again.
@@ -83,6 +94,25 @@ mod hooked {
     /// the variable, the system's.
     pub(crate) fn now() -> Duration {
         read(clock())
+    }
+
+    /// Gives the client `command` starts for `c2 kill` the file of the
+    /// CLI's clock as its own, unless the CLI's environment names the
+    /// client's.
+    pub(crate) fn lend(command: &mut std::process::Command) {
+        let cli = std::env::var_os(VARIABLE);
+        if let Some(file) = lent(cli, std::env::var_os(CLIENT_VARIABLE)) {
+            command.env(CLIENT_VARIABLE, file);
+        }
+    }
+
+    /// The clock file a kill client is lent: the CLI's `cli`, unless it has
+    /// its own `client`.
+    fn lent(
+        cli: Option<std::ffi::OsString>,
+        client: Option<std::ffi::OsString>,
+    ) -> Option<std::ffi::OsString> {
+        cli.filter(|_| client.is_none())
     }
 
     /// A deadline of `what` had not passed at this thread's last reading.
@@ -147,6 +177,20 @@ mod hooked {
             assert_eq!(STILL.get(), None);
             assert_eq!(looked(LOOK * 100), LOOK * 100);
             kept("nothing");
+        }
+
+        /// A kill client runs on the CLI's clock unless it has its own; no
+        /// unit test names either, so a kill client is lent none.
+        #[test]
+        fn a_kill_client_is_lent_the_clis_clock_unless_it_has_its_own() {
+            let (cli, client) = (Some("cli".into()), Some("client".into()));
+            assert_eq!(lent(cli.clone(), None), cli);
+            assert_eq!(lent(cli, client.clone()), None);
+            assert_eq!(lent(None, client), None);
+            assert_eq!(std::env::var_os(CLIENT_VARIABLE), None);
+            let mut command = std::process::Command::new("climon2-client");
+            lend(&mut command);
+            assert_eq!(command.get_envs().count(), 0);
         }
 
         /// A clock that stands still reads the same until the file moves

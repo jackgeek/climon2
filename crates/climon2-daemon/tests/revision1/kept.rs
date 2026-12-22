@@ -16,7 +16,7 @@ use std::process::Command;
 /// so its end at its own initial deadline shows that window has passed for
 /// the kept one, whose command still runs and reports its exit to a
 /// later revision-1 attachment. Both keep the product's own five real
-/// seconds, which other tests lengthen.
+/// seconds, on the session's clock, where other tests stand the wait still.
 #[test]
 fn a_kept_session_advertises_detached_and_outlives_the_initial_attach_window() {
     let five_seconds = |command: &mut Command| {
@@ -56,9 +56,8 @@ fn a_kept_session_advertises_detached_and_outlives_the_initial_attach_window() {
 /// nothing attaches to it, so its initial attach window closes before a
 /// later session's would: it still advertising `starting` once the kept
 /// session is gone shows the kept one held nothing until its own
-/// deadline. Both windows are the tests' five minutes
-/// (`give_up::first_attach`), so a slow start of the second session does not
-/// outlast the first one's. A standalone Kill then ends the reference.
+/// deadline. Both windows stand still (`give_up::first_attach`), so a slow
+/// start of the second session does not outlast the first one's. A standalone Kill then ends the reference.
 #[test]
 fn a_kept_session_ends_with_its_command_without_the_initial_attach_hold() {
     let ordinary = Session::start("exit");
