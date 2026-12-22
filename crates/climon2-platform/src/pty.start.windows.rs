@@ -112,7 +112,10 @@ impl Breaker<'_> {
     /// `helper`, as the Ctrl+Break helper, given the leader's PID.
     pub(in crate::pty) fn send(self, mut helper: Command) -> io::Result<()> {
         helper.arg(BREAK_HELPER);
-        self.0.send_break(&mut helper)
+        // Named by pattern, not by number, as the neutral `Breaker` is: a
+        // numbered field is a mutation site of its own (#1613 point 10).
+        let Self(hosted) = self;
+        hosted.send_break(&mut helper)
     }
 }
 
