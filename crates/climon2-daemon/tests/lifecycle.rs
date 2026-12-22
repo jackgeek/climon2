@@ -1189,7 +1189,8 @@ fn startup_confirmation_decides_the_reported_launch_failure() {
 /// silent connection the helper still starts the command, which ignores SIGHUP and never
 /// reads: only the failed daemon's kill ends it. The deadline is the product's four
 /// seconds on the daemon's start-up clock, which stands still: 1 ms short of them the
-/// daemon has checked it and still waits, and at them the launch fails.
+/// daemon has checked it and still waits, and at them the launch fails. The clock
+/// reaches them behind a silent connection only once the command has started.
 #[test]
 fn an_unconfirmed_launch_fails_at_the_startup_deadline() {
     for silent in [false, true] {
@@ -1220,6 +1221,11 @@ fn an_unconfirmed_launch_fails_at_the_startup_deadline() {
             // kept there, it was set at 0.
             kept_in(&home, &clock, "command start-up", 0);
             kept_in(&home, &clock, "command start-up", 3_999);
+            if silent {
+                // The helper starts the command behind the silent connection on a time of
+                // its own: the deadline passes only once the command ignores SIGHUP.
+                wait_file(&home.join("hup-ignored"));
+            }
             clock.set(4_000);
             // Until the daemon has ended, or the test has failed.
             let _ = until_finished.recv();
