@@ -29,7 +29,7 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
     thread::JoinHandle,
 };
-use support::{Home, Package, enter, wait};
+use support::{Home, Package, enter, relay_note, wait};
 use windows_sys::Win32::System::Console::{
     AttachConsole, CTRL_BREAK_EVENT, CTRL_C_EVENT, FreeConsole, GenerateConsoleCtrlEvent,
     SetConsoleCtrlHandler,
@@ -210,14 +210,6 @@ fn linked(terminal: &mut Terminal, home: &Home, address: SocketAddr) -> JoinHand
     link
 }
 
-/// The relay's own note on its home's lock: `pid <pid>, listening on ...`.
-fn relay_pid(home: &Home) -> u32 {
-    let note = fs::read_to_string(home.home().join(r"links\relay.lock")).unwrap();
-    let pid = note.trim_start_matches("pid ").split(',').next().unwrap();
-    pid.parse()
-        .unwrap_or_else(|_| panic!("the lock's note names no pid: {note:?}"))
-}
-
 /// Set in the copy of this test binary that sends the console of the
 /// process it names a console event: `<pid> <event>`.
 const INTERRUPTER: &str = "CLIMON2_TEST_INTERRUPT_CONSOLE_OF";
@@ -264,7 +256,7 @@ unsafe extern "system" fn ignored(_event: u32) -> i32 {
 fn interrupt(home: &Home, event: u32) {
     let status = Command::new(std::env::current_exe().unwrap())
         .args(climon2_test_term::fixture_args("climon2_interrupter"))
-        .env(INTERRUPTER, format!("{} {event}", relay_pid(home)))
+        .env(INTERRUPTER, format!("{} {event}", relay_note(home).0))
         .status()
         .unwrap();
     assert!(status.success(), "the interrupter: {status}");

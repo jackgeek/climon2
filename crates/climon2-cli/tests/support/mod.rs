@@ -23,7 +23,7 @@ pub mod requests;
 
 use climon2_core::metadata::SessionMetadata;
 use climon2_platform::process;
-use climon2_test_term::{ConPty, Terminal, end_process, local_app_data};
+use climon2_test_term::{ConPty, Terminal, end_process, give_up, local_app_data};
 use portable_pty::CommandBuilder;
 use std::{
     cell::RefCell,
@@ -346,6 +346,24 @@ pub fn found<T>(terminal: &mut Terminal, find: impl Fn(&str) -> Option<T>) -> st
     Ok(found
         .into_inner()
         .expect("the wait ends on a screen with something found"))
+}
+
+/// The process of the relay that holds `home`'s lock, and the addresses it
+/// listens on, as its own note on the lock says.
+pub fn relay_note(home: &Home) -> (u32, String) {
+    let lock = home.home().join(r"links\relay.lock");
+    noted_relay(|| fs::read_to_string(&lock).unwrap())
+}
+
+/// The process and the addresses of the first whole note `read` gives. A
+/// relay that takes the lock over empties the file, then writes its own
+/// note, so a read in between finds none, or its start (#1867).
+pub fn noted_relay(mut read: impl FnMut() -> String) -> (u32, String) {
+    give_up::wait_for("the lock's note to name a relay", || {
+        let note = read();
+        let (pid, addresses) = note.strip_prefix("pid ")?.split_once(", listening on ")?;
+        Some((pid.parse().ok()?, addresses.to_owned()))
+    })
 }
 
 /// Types `line` and Enter.
