@@ -23,7 +23,7 @@ pub struct Redraw {
     pub older_omitted: bool,
 }
 
-/// The screen alone, with its cursor and modes, needs more than the budget,
+/// The screen alone, with its cursor, modes and unfinished sequence, needs more than the budget,
 /// so nothing is restored.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ScreenTooLarge {
@@ -33,21 +33,24 @@ pub struct ScreenTooLarge {
 }
 
 /// The restoration of the model whose engine is `core`, which shows at most
-/// `shown` history rows and has discarded older ones if `truncated`.
+/// `shown` history rows and has discarded older ones if `truncated`. It
+/// ends with `unfinished`, the sequence the model was fed only the
+/// beginning of: the bytes after the restoration are its rest (#1317).
 pub(crate) fn redraw<L: EventListener>(
     core: &mut Core<L>,
     shown: usize,
     truncated: bool,
+    unfinished: &[u8],
     budget: usize,
 ) -> Result<Redraw, ScreenTooLarge> {
     let screen = screen(core);
-    let needed = PROLOGUE.len() + screen.len();
+    let needed = PROLOGUE.len() + screen.len() + unfinished.len();
     if needed > budget {
         return Err(ScreenTooLarge { needed, budget });
     }
     let history = core.on_normal(|core| History::within(core.active(), shown, budget - needed));
     Ok(Redraw {
-        bytes: [PROLOGUE, &history.bytes, &screen].concat(),
+        bytes: [PROLOGUE, &history.bytes, &screen, unfinished].concat(),
         older_omitted: truncated || history.cut,
     })
 }
