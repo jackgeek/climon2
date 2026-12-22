@@ -58,12 +58,63 @@ This is a plan. No Windows code of the web monitor exists yet: tickets
    firewall rule for it.
 6. **The upgrade restart.** Windows cannot replace a running process. The
    web monitor starts the new version in the same console and waits for it.
-   It hands on its two open listeners and its home lock through a handle
-   list that names only those, then closes its own copies. So the port never
-   closes, and no second web monitor can start in the home meanwhile (ADR
-   0013, decision 5). Each upgrade leaves one more old process waiting, as a
-   relay's does. The state file names the process that serves, and
-   `c2 web status` and `c2 web revoke --all` act on that one.
+   It hands on its two open listeners and its home lock as a relay hands on
+   its own (ADR 0013, decision 5, as amended on 2026-12-21), through the
+   same code. No handle to a listener or to the lock can be inherited in any
+   process. The old web monitor names itself, by process ID and start time,
+   and those three handles in the new version's environment. The new web
+   monitor opens that process, checks its start time, copies each handle
+   from it, checks that each copy is a listening TCP socket or is open on
+   its home's lock file while the lock is held, and then closes the old
+   process's handles. So the port never closes, and no second web monitor
+   can start in the home meanwhile. Each upgrade leaves one more old process
+   waiting, as a relay's does, and it holds neither a listener nor the lock.
+   The state file names the process that serves, and `c2 web status` and
+   `c2 web revoke --all` act on that one.
+
+   Nothing else is handed on. The old web monitor starts the new version
+   through a handle list that names only the console's standard handles, so
+   no web view's connection, no file and no command socket that it has open
+   reaches the new version or the launcher and the CLI in between.
+
+   Amended 2026-12-22
+   ([#1897](https://github.com/jackgeek/climon2/issues/1897)). This decision
+   first said that the listeners and the lock went through a handle list
+   that named only those, and that the old web monitor then closed its own
+   copies. That was ADR 0013's method when this record was written.
+   [#1763](https://github.com/jackgeek/climon2/issues/1763) replaced it for
+   the relay, because a handle list takes only handles that can be
+   inherited, and for a moment any other program the old process started
+   with inheritance on would have got them too. The same reason holds for
+   the web monitor, and nothing about a web monitor asks for another method:
+   its lock is a home lock of the same kind, and its listeners are sockets
+   of the same kind, bound by the same code. Two listeners are handed on
+   where a relay with one address hands on one; the hand-over takes any
+   number. No web monitor ran on Windows under the first text.
+
+   Accepted with it, as ADR 0013 accepted for the relay:
+
+   - The old web monitor must still be running when the new one takes over,
+     or the new one refuses the hand-over and does not start. Nothing falls
+     back, so the web monitor is then stopped until the user starts it
+     again. The old one waits for the new one, so this takes the old process
+     being ended from outside in that moment.
+   - The new web monitor must be allowed to open the old one. That needs
+     the access every program of the same user has. The restart runs the
+     new version as the same user, in the same console and with the old
+     one's own rights, so it has that access.
+   - The hand-over adds no access of its own. A program running as the
+     same user can open the web monitor's process as the new version does,
+     with or without a restart. Such a program is already outside what this
+     ADR protects against (see below).
+   - The new web monitor trusts its environment for the names, as it does
+     for everything else it reads there. A value that names anything but
+     listening TCP sockets and the held lock of its own home is refused and
+     changes nothing.
+   - The start time is what tells the old web monitor from a later process
+     with the same process ID. That a reused process ID comes with another
+     start time is one of the facts not yet measured for the web monitor
+     (see below); decision 3 rests on the same fact.
 7. **Stopping.** Windows has no SIGTERM. Ctrl+C or Ctrl+Break ends the web
    monitor with status 130. A closing console, a sign-out or a shutdown ends
    it with 129. There is no 143. After a close Windows gives each process of
@@ -122,10 +173,15 @@ measured for ADR 0013 on Windows 11 25H2:
   every dial to it reaches the first socket.
 - The process started last in a console is told of a close first in conhost
   and Windows Terminal 1.25, and is ended 5 seconds later.
-- A handed-on listener and a handed-on home lock stay exclusive.
+- A handed-on listener and a handed-on home lock stay exclusive. This was
+  measured with inherited handles. Since
+  [#1763](https://github.com/jackgeek/climon2/issues/1763) the hand-over's
+  own tests show it for copied handles, on IPv4
+  (`crates/climon2-platform/tests/handover_windows.rs`).
 
 The facts that are new with the web monitor are **not measured yet**: the
-same for `::1` and for the two listeners together, whether the Close sent to
+same for `::1` and for the two listeners together, a copied handle on an
+IPv6 listener included, whether the Close sent to
 each web view arrives however the process then ends, that a reused PID comes
 with another creation time, whether the pairing QR code draws in Windows
 Terminal and VS Code, and the HTTPS client on Windows.
@@ -155,6 +211,8 @@ to the owner, who decides again, as happened twice for ADR 0013.
 - Checklist items `WINM-21` and `WINM-22` of the
   [Windows qualification](../for-humans/windows/qualification.md#manual-checklist),
   run once for each release candidate.
-- The key storage, home lock and socket seams' contract suites, which
-  already run on Windows for ADR 0013, cover the code the web monitor
-  reuses.
+- The key storage, home lock, socket and hand-over seams' contract suites,
+  which already run on Windows for ADR 0013, cover the code the web monitor
+  reuses. They hand on a relay's listener and lock. The web monitor's own
+  restart, with both its listeners, is shown by `WLIFE-03-W` when
+  [#1438](https://github.com/jackgeek/climon2/issues/1438) builds it.
