@@ -83,11 +83,6 @@ pub struct HostSettings {
 struct Console {
     conpty: &'static ConPty,
     handle: isize,
-    /// A copy of the read end of the pseudoconsole's input pipe, through
-    /// which the host sees how much of its input ConPTY has not read yet.
-    /// It goes with the console, so that a write once the console closed
-    /// fails as before.
-    input: OwnedHandle,
 }
 
 impl Drop for Console {
@@ -166,14 +161,13 @@ impl Terminal {
             raw(&console_output),
             settings.model.flags(),
         )?;
-        // The pseudoconsole holds its own copies of its pipe ends; the
-        // host keeps the input's read end only to see what is unread.
-        drop(console_output);
-        let console = Console {
-            conpty,
-            handle,
-            input: console_input,
-        };
+        // The pseudoconsole holds its own copies of its pipe ends. The
+        // host keeps no copy of the input's read end to ask how much is
+        // unread: that end is ConPTY's own file object, which serialises
+        // every call on it behind ConPTY's waiting read, so the question
+        // would wait until the host sent more.
+        drop((console_input, console_output));
+        let console = Console { conpty, handle };
         let (process, pid) = start(&command, handle, job.as_deref())?;
         conpty.release(handle)?;
         let writer: Writer = Arc::new(Mutex::new(Box::new(File::from(input))));
@@ -269,33 +263,6 @@ impl Terminal {
                 }
             }
         }
-    }
-
-    /// Waits until exactly `count` bytes sent to this terminal are still
-    /// unread by ConPTY, as its input pipe reports: with none, what is sent
-    /// next reaches ConPTY in a read of its own, so a lone Escape sent
-    /// before stays a key. It gives up only as [`crate::give_up`] does.
-    pub fn wait_for_unread_input(&self, count: usize) -> io::Result<()> {
-        let failure = |message: String| {
-            let screen = self.screen.0.lock().expect("screen lock");
-            screen.failure(io::Error::other(message))
-        };
-        let closed = || failure("the pseudoconsole is closed".to_owned());
-        let console = self.console.as_ref().ok_or_else(closed)?;
-        let mut unread_now = 0;
-        let waited = crate::give_up::poll_for(|| match unread(&console.input) {
-            Ok(unread) if unread == count => Some(Ok(())),
-            Ok(unread) => {
-                unread_now = unread;
-                None
-            }
-            Err(error) => Some(Err(error)),
-        });
-        waited.unwrap_or_else(|| {
-            Err(failure(format!(
-                "{unread_now} bytes of input unread, not {count}"
-            )))
-        })
     }
 
     /// Waits until ConPTY's writes to this host would wait, the output

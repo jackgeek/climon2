@@ -18,7 +18,7 @@ use climon2_link_peers::{
 use climon2_test_term::{HostModel, HostSignal, Terminal};
 use std::sync::{Arc, Mutex};
 use support::{
-    hub::{Hub, dialog_shown, escape},
+    hub::{Hub, escape},
     pair::outside,
 };
 
@@ -56,6 +56,17 @@ fn replayed(script: &str, expected: impl Fn(&mut Shown)) {
         hub.leave(shown.terminal);
         stand_in.finish();
     }
+}
+
+/// Whether `screen` shows the links dialog of a hub monitor with chrome
+/// off, as [`Hub::monitor`] starts it: a dialog with no frame, so no title,
+/// whose table's headings are its sign. No recording prints them.
+fn dialog_shown(screen: &str) -> bool {
+    const HEADINGS: [&str; 6] = ["NAME", "STATE", "VERSION", "ADDRESS", "LAST", "LINKED"];
+    screen.lines().any(|line| {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        words.windows(HEADINGS.len()).any(|run| run == HEADINGS)
+    })
 }
 
 fn replay_of(fixture: &Fixture) -> Replay {

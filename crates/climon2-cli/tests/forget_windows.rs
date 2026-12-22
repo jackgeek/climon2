@@ -74,7 +74,8 @@ fn hub_fingerprint(hub: &Hub) -> String {
 /// lists the relay `name` in `state`, or lists no relay `name` when
 /// `state` is `None`: the monitor has read the record that says it is not
 /// to dial that relay, and dials no relay it shows so, or no longer
-/// remembers.
+/// remembers. `monitor` is framed ([`Hub::framed`]): only then has its
+/// dialog the box this reads.
 fn not_dialled(monitor: &mut Terminal, name: &str, state: Option<&str>) {
     if drawer::any(&monitor.screen()) {
         escape(monitor);
@@ -127,7 +128,7 @@ fn sto_03_a_forgotten_hub_monitor_stops_redialling_and_pairs_again_with_a_pin() 
         pair(&hub, &mut relay);
         hub.ran(&["monitor", "edit", &host_name(), "--name", "yak"]);
         let before = record(&hub);
-        let mut monitor = hub.monitor(MODEL);
+        let mut monitor = hub.framed(MODEL);
         lists(&mut monitor, &[&["yak", RELAYED]]);
         relay.wait_for(LINKED);
 
@@ -145,7 +146,7 @@ fn sto_03_a_forgotten_hub_monitor_stops_redialling_and_pairs_again_with_a_pin() 
         let linked = links(&relay);
         not_dialled(&mut monitor, "yak", PAIR_AGAIN);
         hub.leave(monitor);
-        let mut monitor = hub.monitor(MODEL);
+        let mut monitor = hub.framed(MODEL);
         not_dialled(&mut monitor, "yak", PAIR_AGAIN);
         assert_eq!(
             times(&hub.home, "monitor", NOT_PAIRED),
@@ -192,7 +193,7 @@ fn sto_03_a_hub_monitor_forgotten_offline_learns_it_on_its_next_dial() {
         relay.forget(&hub_fingerprint(&hub)[..9]);
         assert!(hub_monitors(&relay).is_empty());
         let linked = links(&relay);
-        let mut monitor = hub.monitor(MODEL);
+        let mut monitor = hub.framed(MODEL);
         says(&hub.home, "monitor", NOT_PAIRED, ONE_DIAL);
         assert_eq!(record(&hub)["forgotten_by_relay"], true);
         not_dialled(&mut monitor, &host_name(), PAIR_AGAIN);
@@ -268,7 +269,7 @@ fn sto_04_a_relay_forgotten_while_unreachable_keeps_a_stale_entry() {
         };
         let hub = hub().unwrap();
         pair(&hub, &mut relay);
-        let mut monitor = hub.monitor(MODEL);
+        let mut monitor = hub.framed(MODEL);
         relay.wait_for(LINKED);
         relay.restart(|| {
             let forgot = hub.c2(&["monitor", "forget", &relay_print_prefix(&hub)], "");
@@ -284,7 +285,7 @@ fn sto_04_a_relay_forgotten_while_unreachable_keeps_a_stale_entry() {
         pair(&other, &mut relay);
         let forgot = other.c2(&["monitor", "forget", &host_name()], "");
         assert_eq!(forgot.status.code(), Some(0), "{forgot:?}");
-        let mut monitor = other.monitor(MODEL);
+        let mut monitor = other.framed(MODEL);
         not_dialled(&mut monitor, &host_name(), None);
         assert_eq!(links(&relay), linked + 1, "only its pairing's first link");
         assert_eq!(hub_monitors(&relay).len(), 2, "both stale entries stay");
@@ -321,7 +322,7 @@ fn sec_09_a_stolen_invitation_pairs_once_and_a_forgotten_thief_links_nothing() {
 
         relay.forget(&print[..9]);
         let linked = links(&relay);
-        let mut monitor = thief.monitor(MODEL);
+        let mut monitor = thief.framed(MODEL);
         says(&thief.home, "monitor", NOT_PAIRED, ONE_DIAL);
         not_dialled(&mut monitor, &host_name(), PAIR_AGAIN);
         assert_eq!(links(&relay), linked, "the forgotten key linked");

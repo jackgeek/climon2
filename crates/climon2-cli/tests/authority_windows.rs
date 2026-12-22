@@ -272,7 +272,7 @@ fn auth_05_a_disconnected_relay_stays_disconnected_until_reconnected() {
         relay.wait_for(" Listening");
         says(&hub.home, "monitor", &why("disconnected"), 1);
         hub.leave(monitor);
-        let mut monitor = hub.monitor(MODEL);
+        let mut monitor = hub.framed(MODEL);
         not_dialled(&mut monitor, &name);
         assert_eq!(times(&relay.home, "relay", "linked to "), 2, "redialled");
         assert!(relay.screen().contains(" Listening"));
@@ -288,7 +288,8 @@ fn auth_05_a_disconnected_relay_stays_disconnected_until_reconnected() {
 
 /// Waits until `monitor`'s links dialog, opened here and closed again,
 /// lists the relay `name` as Disconnected: the starting monitor has read
-/// that it is not to dial it, and dials no relay it shows so.
+/// that it is not to dial it, and dials no relay it shows so. `monitor` is
+/// framed ([`Hub::framed`]): only then has its dialog the box this reads.
 fn not_dialled(monitor: &mut Terminal, name: &str) {
     if drawer::any(&monitor.screen()) {
         escape(monitor);
