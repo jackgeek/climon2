@@ -5,6 +5,7 @@
 //! no session frame sets it apart. Pure.
 use super::{Edge, Place, SessionsDrawer, lines};
 use crate::{
+    backdrop::Backdrop,
     dialog,
     paint::HostCursor,
     theme::{self, Theme},
@@ -52,6 +53,9 @@ impl Look<'_> {
             lined,
             line: self.line,
             tint: self.tint,
+            // The screen darkens what lies behind this one, which slides
+            // and is drawn on its own.
+            backdrop: Backdrop::NONE,
         }
     }
 }

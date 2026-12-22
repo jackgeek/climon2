@@ -132,6 +132,12 @@ impl LinksDialog {
         matches!(&self.form, Some(Form::Pair(pairing)) if pairing.pairing)
     }
 
+    /// Whether it asks something the user types: a form, but not the forget
+    /// confirmation. A click outside leaves it open.
+    pub(crate) fn typing(&self) -> bool {
+        !matches!(self.form, None | Some(Form::Forget(_)))
+    }
+
     /// Whether it shows its table, where the relay commands' keys act.
     pub(crate) fn on_table(&self) -> bool {
         self.open && self.form.is_none()
@@ -529,7 +535,11 @@ mod tests {
         let mut listed = relays();
         listed[2].release = None;
         let (buffer, drawn) = painted(&dialog, &listed, 100, 20);
-        assert_eq!(drawn, Drawn::default());
+        let drawn_at = Drawn {
+            area: Some(Rect::new(4, 5, 92, 10)),
+            ..Drawn::default()
+        };
+        assert_eq!(drawn, drawn_at);
         let (lines, reversed) = super::tests::drawn(&buffer);
         let print = listed[0].fingerprint.clone();
         let bar = format!("P Pair  D Disconnect  E Edit  {DELETE_KEY} Forget  Esc Close");

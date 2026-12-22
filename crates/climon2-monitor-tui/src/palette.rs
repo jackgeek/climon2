@@ -31,7 +31,7 @@ const BRIGHT_BLACK: usize = 8;
 const READABLE: f64 = 4.5;
 
 /// The colours the host has reported so far.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) struct Palette {
     indexes: [Option<Rgb>; 16],
     foreground: Option<Rgb>,

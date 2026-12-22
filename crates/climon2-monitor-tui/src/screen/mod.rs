@@ -30,6 +30,7 @@ mod fade;
 mod frame;
 mod history;
 mod layout;
+mod over;
 mod slide;
 mod status;
 mod top;
@@ -259,6 +260,8 @@ pub(crate) struct Screen {
     clear: Vec<Rect>,
     /// Where the last frame drawn showed the shown toast, if it did.
     toasted: Option<Rect>,
+    /// Where the last frame drew the topmost dialog, if one was open.
+    topmost: Option<Rect>,
     /// The last frame drawn had a toast to show and no room or clear spot
     /// for it.
     unplaced: bool,
@@ -323,6 +326,7 @@ impl Screen {
             toast_colours: ToastColors::default(),
             clear: Vec::new(),
             toasted: None,
+            topmost: None,
             // No toast left out yet. Spelled without a literal, as `true` is
             // equivalent: every frame resets it before it is read, and with
             // no frame yet no toast shows for a requeue to move.

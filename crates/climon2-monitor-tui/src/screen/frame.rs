@@ -17,7 +17,6 @@ impl Screen {
         let area = Rect::new(0, 0, self.size.cols, self.size.rows);
         let mut buffer = Buffer::empty(area);
         let mut underlines = Underlines::new();
-        let (under, lined) = self.dialogs();
         let slid = self.slid(scene.now);
         let cursor = self.upper(scene, (&mut buffer, &mut underlines), slid);
         // The drawer's rule runs beside the frame's top edge, as it slides.
@@ -27,28 +26,7 @@ impl Screen {
         // the sessions list does when it leaves, is drawn on top.
         let editing = self.editor(scene, &mut buffer);
         let search = self.sessions_drawer(scene, &mut buffer, (band, slid.1));
-        let theme = scene.theme;
-        let mut clear = std::mem::take(&mut self.clear);
-        let dialog = crate::dialog::Look {
-            lined,
-            line: scene.colours.dialog_line(),
-            tint: scene.tint,
-        };
-        if let Some(asking) = &scene.asking {
-            clear.push(asking.render(under, (theme, dialog), &mut buffer));
-        }
-        let look = crate::links::Look {
-            relays: scene.relays,
-            theme,
-            dialog,
-        };
-        let links = scene.links.render(look, under, &mut buffer);
-        clear.extend(links.confirmation);
-        clear.extend(scene.bindings.render(under, dialog, &mut buffer));
-        let palette = (under, dialog);
-        let query = (scene.palette).render(&scene.palette_look, palette, &mut buffer);
-        clear.extend(scene.palette.query_line((under, lined)));
-        self.clear = clear;
+        let over = self.over(scene, &mut buffer);
         self.toasted = self.toast(scene, &mut buffer);
         let modes = self.followed(scene);
         self.overran &= self.covering.changing();
@@ -57,7 +35,7 @@ impl Screen {
             cursor: shown_cursor(
                 scene,
                 cursor.filter(|_| self.desire().is_some()),
-                query.or(links.cursor).or(search).or(editing),
+                over.or(search).or(editing),
             ),
             keypad: modes.is_some_and(|modes| modes.application_keypad),
             tracking: modes.and_then(|modes| tracking(modes.mouse_reporting)),

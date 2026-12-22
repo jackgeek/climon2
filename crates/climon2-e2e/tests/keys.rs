@@ -185,7 +185,8 @@ fn entry(name: &str, keys: &str) -> String {
 /// controls the session, does nothing. A pasted query is one line; Enter
 /// runs the highlighted entry as its key does, here switching the mode.
 /// With an empty query the commands run come first, the most recent
-/// first. A click outside does nothing, one on an entry runs it. Send next
+/// first. A click outside closes it and does nothing else, one on an entry
+/// runs it. Send next
 /// key to session sends the next key, a command's included, to the
 /// session unchanged.
 #[test]
@@ -217,6 +218,10 @@ fn key_07_the_palette_finds_and_runs_commands() {
     let direct = entry("Direct keys mode", "Ctrl+5 then 1");
     palette_shows(&mut terminal, "", &[&prefixed, &palette, &direct]);
     terminal.send("\x1b[<0;2;26M\x1b[<0;2;26m").unwrap();
+    palette_closed(&mut terminal);
+    top_row(&mut terminal, "Prefixed", hint);
+    terminal.send("\x1dp").unwrap();
+    palette_shows(&mut terminal, "", &[&prefixed, &palette, &direct]);
     let row = open_palette(&terminal.screen()).unwrap().entries[2].0 + 1;
     terminal
         .send(format!("\x1b[<0;40;{row}M\x1b[<0;40;{row}m"))

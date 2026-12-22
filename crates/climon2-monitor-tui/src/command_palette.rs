@@ -200,11 +200,12 @@ impl CommandPalette {
         })
     }
 
-    /// Where the open palette's query line is in `under`, which a toast
-    /// keeps clear of (#859).
-    pub(crate) fn query_line(&self, under: Under) -> Option<Rect> {
+    /// Where the open palette is in `under`, which a click outside closes,
+    /// and its query line, which a toast keeps clear of (#859).
+    pub(crate) fn places(&self, under: Under) -> Option<(Rect, Rect)> {
         let opened = self.opened.as_ref()?;
-        Some(layout(under, self.entries(opened).len()).query)
+        let layout = layout(under, self.entries(opened).len());
+        Some((layout.outer, layout.query))
     }
 
     /// Draws the open palette in `under`, the host below the band; returns
@@ -287,8 +288,8 @@ impl Opened {
         self.edited(edit)
     }
 
-    /// A click on an entry runs it, as Enter does; any other report,
-    /// outside the box included, does nothing.
+    /// A click on an entry runs it, as Enter does; any other report does
+    /// nothing. One outside the box never comes here: it closes the palette.
     fn mouse(&mut self, mouse: Mouse, room: &Room<'_>) -> Outcome {
         if mouse.gesture() != Gesture::Click {
             return Outcome::Stay;
@@ -718,10 +719,12 @@ mod tests {
         assert_eq!(bare[4].trim(), "─".repeat(70));
         assert!(bare[5].starts_with("     Direct keys mode"), "{bare:#?}");
         assert_eq!(
-            palette.query_line((AREA.0, false)),
+            palette.places((AREA.0, false)).map(|(_, query)| query),
             Some(Rect::new(5, 3, 70, 1))
         );
-        assert_eq!(palette.query_line(AREA), Some(Rect::new(6, 3, 68, 1)));
+        let (outer, query) = palette.places(AREA).unwrap();
+        assert_eq!(query, Rect::new(6, 3, 68, 1));
+        assert_eq!(outer, Rect::new(4, 2, 72, 6), "the whole box");
     }
 
     /// KEY-07 and CHR-11 (pure supplement): on a host too short for its
@@ -929,8 +932,8 @@ mod tests {
     }
 
     /// KEY-07 (pure supplement): a click on an entry runs it as Enter does;
-    /// on one that cannot run, on the query line, the border, outside the
-    /// box, or a release, it does nothing, and the palette stays open.
+    /// on one that cannot run, on the query line, the border, or a
+    /// release, it does nothing, and the palette stays open.
     #[test]
     fn key_07_a_click_on_an_entry_runs_it_and_elsewhere_does_nothing() {
         let mut palette = opened();
@@ -938,7 +941,6 @@ mod tests {
         let row = FIRST + u16::try_from(take).unwrap();
         assert!(entries(&palette).0[take].starts_with("Take control"));
         assert_eq!(click(&mut palette, 20, row), None);
-        assert_eq!(click(&mut palette, 2, 5), None, "outside");
         assert_eq!(click(&mut palette, 20, 3), None, "the query line");
         assert_eq!(click(&mut palette, LEFT, 6), None, "the line");
         let release = Mouse {

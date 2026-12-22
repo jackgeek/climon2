@@ -16,6 +16,7 @@
 //! draws as the old drawer.
 use super::fade::{self, Phase, Timeline, Times};
 use super::*;
+use crate::backdrop::Backdrop;
 use crate::drawer::{Place, SessionsDrawer};
 
 /// Which drawer is drawn.
@@ -124,6 +125,9 @@ struct Drawing<'a, 'b> {
     /// The small drawer under the large one, and how many of its columns
     /// show.
     under: Option<(Place, u16)>,
+    /// Darkens what lies behind the large drawer while it is open, from
+    /// the first frame of its change; as it leaves nothing is dark.
+    backdrop: Backdrop,
 }
 
 impl Screen {
@@ -161,6 +165,8 @@ impl Screen {
             under: self
                 .small_place(self.left(), top)
                 .map(|place| (place, left)),
+            backdrop: [Backdrop::NONE, scene.colours.backdrop()]
+                [usize::from(scene.drawer.is_large())],
         };
         let phase = self.covering.phase(scene.now);
         let sliding = sliding.then_some(left);
@@ -191,9 +197,7 @@ impl Screen {
         buffer: &mut Buffer,
     ) -> Option<HostCursor> {
         let place = place?;
-        if place.is_large() {
-            under(drawing, None, buffer);
-        }
+        behind(drawing, place.is_large(), None, buffer);
         self.whole(drawing, place, sliding, buffer)
     }
 
@@ -246,9 +250,7 @@ impl Screen {
         let Some(old) = self.old() else {
             return;
         };
-        if old.place.is_large() {
-            under(drawing, Some(share), buffer);
-        }
+        behind(drawing, old.place.is_large(), Some(share), buffer);
         edged(&old.buffer, old.place.area.right(), buffer);
         faded(drawing, old.place, share, buffer);
     }
@@ -265,9 +267,7 @@ impl Screen {
         let Some(place) = place else {
             return;
         };
-        if place.is_large() {
-            under(drawing, Some(share), buffer);
-        }
+        behind(drawing, place.is_large(), Some(share), buffer);
         self.whole(drawing, place, None, buffer);
         faded(drawing, place, share, buffer);
     }
@@ -292,9 +292,7 @@ impl Screen {
             .into_iter()
             .flatten()
             .find(|each| each.is_large());
-        if slides {
-            under(drawing, None, buffer);
-        }
+        behind(drawing, slides, None, buffer);
         if let Some(large) = large.filter(|_| drawing.fading) {
             let x = edge.max(large.area.x);
             let ahead = Rect {
@@ -385,6 +383,15 @@ fn large(was: Form, form: Form) -> bool {
 /// and its new text fades in.
 fn steps(times: Times, slides: bool, fading: bool) -> Times {
     [times, times.slide()][usize::from(slides || !fading)]
+}
+
+/// What lies behind the drawer: the small one while `covering`, and the
+/// darkening of it all while the large one is open.
+fn behind(drawing: &Drawing<'_, '_>, covering: bool, share: Option<f64>, buffer: &mut Buffer) {
+    if covering {
+        under(drawing, share, buffer);
+    }
+    drawing.backdrop.behind_dialog(buffer);
 }
 
 /// The small drawer under the large one, if there is one, its text
@@ -793,5 +800,50 @@ mod tests {
             .collect();
         assert_eq!(skipped.len(), 1, "{logged}");
         assert!(skipped[0].contains("took_ms=41"), "{logged}");
+    }
+
+    /// CHR-11 and DRW-11 (pure supplement, #1485): what lies behind the
+    /// large drawer, the band, the session and the small drawer, is dark
+    /// from the first frame of its opening to the last before it closes,
+    /// however the drawer moves, and the drawer itself never is.
+    #[test]
+    fn chr_11_the_backdrop_shows_as_long_as_the_large_drawer_is_open() {
+        use crate::theme::Settings;
+        use climon2_core::config::tui::TuiSettings;
+        let direct = Some(std::ffi::OsStr::new("truecolor"));
+        let settings = Settings::of(&TuiSettings::default(), (None, direct));
+        let mut colours = Colours::with(settings);
+        for (slot, rgb) in [(Slot::Foreground, [200; 3]), (Slot::Background, [80; 3])] {
+            colours.reply(Reply { slot, rgb });
+        }
+        let dark = Color::Rgb(40, 40, 40);
+        let behind = |shot: &Shot| {
+            // The band, the small drawer or the session at the left, and
+            // the session at the right.
+            [(0, 0), (5, 8), (59, 5)].map(|cell| shot.frame.buffer[cell].bg)
+        };
+        for small in [true, false] {
+            let start = instant();
+            let (mut screen, mut drawer) = (screen(), drawer(small));
+            screen.sessions(drawer.committed());
+            let rest = shot(&mut screen, &drawer, (start, 0), &colours);
+            assert_eq!(behind(&rest), [Color::Reset; 3]);
+            drawer.enlarge(&rows(), None);
+            // The old drawer's text fades, the drawer moves over the left
+            // part of the host, its new text fades in, and it rests.
+            for at in [0, 50, 200, 300, 400] {
+                let open = shot(&mut screen, &drawer, (start, at), &colours);
+                let [band, _, session] = behind(&open);
+                assert_eq!([band, session], [dark; 2], "{small} at {at}");
+            }
+            let open = shot(&mut screen, &drawer, (start, 400), &colours);
+            assert_eq!(behind(&open), [dark; 3]);
+            assert_eq!(open.frame.buffer[(30, 5)].bg, Color::Reset, "the list");
+            drawer.close_large();
+            for at in [400, 450, 500, 600, 700, 800] {
+                let closed = shot(&mut screen, &drawer, (start, at), &colours);
+                assert_eq!(closed.frame.buffer[(59, 5)].bg, Color::Reset, "{at}");
+            }
+        }
     }
 }

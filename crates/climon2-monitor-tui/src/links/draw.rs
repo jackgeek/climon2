@@ -60,11 +60,13 @@ pub(crate) struct Look<'a> {
     pub(crate) dialog: dialog::Look,
 }
 
-/// What a drawn dialog tells the frame: where the forget confirmation is,
+/// What a drawn dialog tells the frame: where it is, or the forget
+/// confirmation over it, which a click outside closes; where that confirmation is,
 /// which a toast keeps clear of (#859), and where the terminal's cursor
 /// shows, in a form's focused field.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Drawn {
+    pub(crate) area: Option<Rect>,
     pub(crate) confirmation: Option<Rect>,
     pub(crate) cursor: Option<HostCursor>,
 }
@@ -109,6 +111,7 @@ impl LinksDialog {
             .forgetting()
             .map(|asked| boxed(asked, look.dialog, under, buffer));
         Drawn {
+            area: confirmation.or(Some(area)),
             confirmation,
             cursor,
         }

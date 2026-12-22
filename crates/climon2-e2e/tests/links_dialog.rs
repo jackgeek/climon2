@@ -13,7 +13,7 @@ mod support;
 
 use climon2_link::{Advertisement, Session};
 use climon2_test_term::{
-    Terminal,
+    Mouse, MouseButton, Terminal,
     dialog::{LINKS, boxed},
     refusing::Refusing,
 };
@@ -368,6 +368,49 @@ fn dlg_01_the_dialog_lists_every_relay_in_its_state() {
     yak.stop();
     kill_session(&hub, &local);
     hub.assert_clean();
+}
+
+/// Clicks the left button on the backdrop, at the host's bottom left.
+fn click_outside(monitor: &mut Terminal) {
+    let left = MouseButton::Left;
+    monitor.mouse(Mouse::Press(left), 25, 0).unwrap();
+    monitor.mouse(Mouse::Release(left), 25, 0).unwrap();
+}
+
+/// LNK-05 and LNK-06 (Monitor, #1485): a click outside the dialog leaves an
+/// open form as it is, what was typed included; outside the Forget
+/// confirmation it is Cancel, back to the table, forgetting nothing; and
+/// outside the table it closes the dialog.
+#[test]
+fn lnk_06_a_click_outside_closes_the_dialog_but_not_a_form() {
+    let hub = Package::new();
+    let pi = StandInRelay::advertising(vec![advertised(1, "pi-cmd")]);
+    paired(&hub, &pi);
+    rename(&hub, &["pi"]);
+    let mut monitor = framed_monitor(&hub);
+    lists(&mut monitor, &[&["pi", "pi-cmd"]]);
+    open(&mut monitor);
+    monitor.send("e").unwrap();
+    shows(&mut monitor, LINKS, &["Edit the relay", "Name    pi"]);
+    click_outside(&mut monitor);
+    // What is typed after the click still goes to the form.
+    types(&mut monitor, "lot");
+    shows(&mut monitor, LINKS, &["Edit the relay", "Name    pilot"]);
+    monitor.send(ESCAPE).unwrap();
+    row(&mut monitor, &["pi", "Linked"]);
+
+    monitor.send("\x1b[3~").unwrap();
+    let title = " Forget the relay ";
+    shows(&mut monitor, title, &["[ Cancel ]  [ Forget ]"]);
+    click_outside(&mut monitor);
+    let cancelled = |screen: &str| !screen.contains("╭─ Forget the relay ");
+    monitor.wait_for_screen(cancelled).unwrap();
+    row(&mut monitor, &["pi", "Linked"]);
+    assert_eq!(names(&hub), ["pi"], "forgets nothing");
+    click_outside(&mut monitor);
+    let gone = |screen: &str| !screen.contains("╭─ links ");
+    monitor.wait_for_screen(gone).unwrap();
+    leave(monitor);
 }
 
 /// DLG-02 (#474, items 9, 11 and 13): one form edits a relay's name and
