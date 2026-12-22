@@ -5,7 +5,13 @@
 //! tests wake each time they move it, so the daemon's turns are counted
 //! exactly, on a timers clock standing still, so nothing but the test ends
 //! a daemon's sleep.
-use super::{advance, end_by_kill, stand_status_clock, status, status::Watcher, turns};
+use super::{
+    advance, end_by_kill, exited, fixture_pid,
+    interactive::{Attached, geometry},
+    stand_status_clock, status,
+    status::Watcher,
+    turns,
+};
 use crate::Session;
 use climon2_core::wire::StatusState;
 use climon2_test_term::hook_clock::StillClock;
@@ -46,6 +52,56 @@ fn a_quiet_sessions_daemon_takes_one_turn_per_clock_step_and_none_between() {
     }
     watcher.quiet();
     drop(watcher);
+    end_by_kill(session);
+}
+
+/// Has the command of `closes-terminal` do `word`.
+fn tell(session: &Session, word: &str) {
+    std::fs::write(session.directory.path().join("go"), format!("{word}\n")).unwrap();
+}
+
+/// #1909: a command that closed its terminal and goes on costs no more than
+/// one that prints nothing: over 60 steps of the clock its daemon takes one
+/// turn each and sleeps in between, though nothing has the terminal open. A
+/// daemon whose waits the closed terminal ends takes turn after turn. The
+/// command's end is noticed at once, with its status: the clocks stand
+/// still, so only that can wake the daemon.
+#[test]
+fn a_command_that_closed_its_terminal_leaves_its_daemon_asleep_until_something_happens() {
+    let (mut session, timers) = resting("closes-terminal");
+    fixture_pid(&session);
+    let (mut watcher, initial) = Watcher::open(&session);
+    assert_eq!(initial, status(StatusState::Idle, 0, None));
+    advance(&session, 2);
+    let (turned, slept) = turns(&session);
+    for step in 1..=60 {
+        timers.set(step * 250);
+        advance(&session, 2 + step * 250);
+        let expected = (turned + step, slept + step);
+        assert_eq!(turns(&session), expected, "turns and sleeps by step {step}");
+    }
+    watcher.quiet();
+    tell(&session, "exit");
+    watcher.ended(&exited(7), 15_002);
+    session.finish();
+}
+
+/// #1909: what a command prints once it opened the terminal again, after it
+/// had closed it, reaches the controller. The clocks stand still, so only
+/// that output can wake the daemon.
+#[test]
+fn a_command_that_opens_its_closed_terminal_again_is_heard() {
+    let (session, _timers) = resting("closes-terminal");
+    fixture_pid(&session);
+    let size = geometry(91, 37);
+    let mut attached = Attached::open(&session, size, &[], size);
+    attached.confirm_ready();
+    advance(&session, 2);
+    for word in ["first", "second"] {
+        tell(&session, word);
+        attached.until_displayed(word.as_bytes(), 1);
+    }
+    drop(attached);
     end_by_kill(session);
 }
 

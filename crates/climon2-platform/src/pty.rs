@@ -163,7 +163,9 @@ impl Hosted {
 
     /// Reads the command's output without waiting: `WouldBlock` when there
     /// is none yet, and an error [`output_ended`] knows once it ended. Only
-    /// while the terminal is open.
+    /// while the terminal is open. A command that closed its terminal and
+    /// goes on may open it again, so its output ends only once
+    /// [`Self::try_wait`] reported its status.
     pub fn read(&self, bytes: &mut [u8]) -> io::Result<usize> {
         self.0.read(bytes)
     }

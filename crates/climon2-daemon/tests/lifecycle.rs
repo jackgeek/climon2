@@ -517,6 +517,7 @@ fn checks_size(mode: &str) -> bool {
         "cannot-run",
         "silent",
         "holds-terminal",
+        "closes-terminal",
         "job-control",
         "literal",
     ]
@@ -544,6 +545,17 @@ const ASSEMBLY: [&str; 6] = [
 /// The documented largest clipboard copy, in units of 1,024 bytes, unless
 /// the test gave its own.
 const CLIPBOARD: [&str; 2] = ["--clipboard-kib", "1024"];
+
+/// Closes its terminal, then does as the test asks through the pipe `go`:
+/// prints a line on the terminal, which it opens again for that alone, or
+/// exits 7. It records its process ID, as [`fixture_child`] does, once the
+/// terminal is closed.
+const CLOSES_TERMINAL: &str = "mkfifo go; exec <&- >&- 2>&-; \
+     printf %s $$ > pid.new; mv pid.new fixture-pid; \
+     while read -r word < go; do \
+         [ \"$word\" = exit ] && exit 7; \
+         echo \"$word\" > /dev/tty; \
+     done";
 
 /// Records its process ID as [`fixture_child`] does, then holds the
 /// terminal open beside a background job.
@@ -574,6 +586,9 @@ fn command_tail(command: &mut Command, fd: u32, home: &Path, mode: &str, missing
     } else if mode == "holds-terminal" {
         // Prints nothing either, and leaves a job on the terminal; both ignore SIGHUP.
         command.args(["sh", "-c", HOLDS_TERMINAL]);
+    } else if mode == "closes-terminal" {
+        // Goes on without its terminal, which nothing else has open.
+        command.args(["sh", "-c", CLOSES_TERMINAL]);
     } else if mode == "job-control" {
         command.args(["bash", "--norc", "--noprofile", "-i"]);
     } else if mode == "literal" {
