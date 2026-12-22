@@ -17,19 +17,18 @@
 //! 4. **The body** (413). A `POST` declares at most 16 KiB, and any other
 //!    request none. A request that declares its body in a way this web
 //!    monitor does not read is refused the same way.
+//! 5. **The build** (409), on a `POST` that is built. Its query must be
+//!    `build=` and this web monitor's own build, so a page of another
+//!    version learns that it is out of date.
 //!
 //! Every comparison is of the bytes as sent: no name is folded to one
 //! case, decoded, shortened or completed. The web monitor never learns an
 //! address from a request, and a refusal repeats nothing from one.
 //!
-//! 5. **The build** (409), on a `POST` that is built. Its query must be
-//!    `build=` and this web monitor's own build, so a page of another
-//!    version learns that it is out of date.
-//!
 //! A `POST` that passed all of these is answered once its body has
-//! arrived ([`crate::posts`]). The socket and the passkey requests are on
-//! the list and are not built yet: one that passes every check gets the
-//! 404 until its ticket builds it
+//! arrived (`Site::post` in `site.rs`). The socket and the passkey
+//! requests are on the list and are not built yet: one that passes every
+//! check gets the 404 until its ticket builds it
 //! ([#1333](https://github.com/jackgeek/climon2/issues/1333),
 //! [#1362](https://github.com/jackgeek/climon2/issues/1362)).
 mod host;

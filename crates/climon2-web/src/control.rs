@@ -72,9 +72,10 @@ struct Connection {
 }
 
 /// The message `line` holds: its `type` and the whole object. None for
-/// anything but an object whose `type` is text.
+/// anything but an object that names no member twice and whose `type` is
+/// text.
 fn message(line: &[u8]) -> Option<(String, Value)> {
-    let message: Value = serde_json::from_slice(line).ok()?;
+    let message = json::object(line)?;
     let [kind] = json::texts(&message, ["type"])?;
     Some((kind.to_owned(), message))
 }
@@ -704,6 +705,15 @@ mod tests {
                 "{\"type\":\"pair\",\"name\":\"http://localhost:7280\"}",
             ],
             &[HELLO, "{\"type\":\"unpair\",\"browser\":\"9ce2277e\"}"],
+            // A member twice.
+            &[
+                HELLO,
+                "{\"type\":\"pair\",\"address\":\"http://localhost:7280\",\"address\":\"http://localhost:7280\"}",
+            ],
+            &[
+                HELLO,
+                "{\"type\":\"pair\",\"type\":\"pair\",\"address\":\"http://localhost:7280\"}",
+            ],
         ];
         for lines in cases {
             let mut desk = desk();

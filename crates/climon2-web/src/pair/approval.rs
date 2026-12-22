@@ -22,7 +22,7 @@
 //!   that it is too small, and only Escape and Ctrl+C do anything there.
 //! - A terminal that changed its size shows the dialog with Cancel chosen.
 use super::keys::{Key, keys, unfinished};
-use crate::supplied::Supplied;
+use crate::supplied::{self, Supplied};
 
 /// The size of a terminal.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -125,9 +125,6 @@ const TOO_SMALL: [&str; 3] = [
 ];
 /// What begins the name's line.
 const NAME: &str = "  Name: ";
-/// The most bytes of a name that is typed: what a paired browser's name
-/// keeps.
-const NAME_MOST: usize = 64;
 
 /// The dialog and what the user has done in it so far.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -341,7 +338,7 @@ impl Approval {
 
     /// A character was typed: it joins the name while the name has room.
     fn typed(&mut self, character: char) {
-        let fits = self.name.len() + character.len_utf8() <= NAME_MOST;
+        let fits = self.name.len() + character.len_utf8() <= supplied::MOST;
         if fits && !character.is_control() {
             self.name.push(character);
         }

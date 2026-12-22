@@ -163,10 +163,16 @@ impl Refusal {
     }
 }
 
+/// The address of the web monitor that listens on `port`: `localhost` on
+/// that port, the one address it is served at so far.
+pub(crate) fn localhost(port: u16) -> String {
+    format!("http://localhost:{port}")
+}
+
 /// The redirect to the root of `localhost` on `port`, the web monitor's
 /// own. Nothing of it comes from a request.
 pub(crate) fn redirect(port: u16, whole: bool) -> Answer {
-    let root = format!("http://localhost:{port}/");
+    let root = format!("{}/", localhost(port));
     line(
         "307 Temporary Redirect",
         "Redirecting to localhost\n",

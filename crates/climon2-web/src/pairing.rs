@@ -57,24 +57,24 @@ pub(crate) enum Why {
 impl Why {
     /// The word for it in an `ended` message and in a record.
     pub(crate) fn word(self) -> &'static str {
-        [
-            "expired",
-            "cancelled",
-            "replaced",
-            "wrong_codes",
-            "unanswered",
-        ][self as usize]
+        match self {
+            Self::Expired => "expired",
+            Self::Cancelled => "cancelled",
+            Self::Replaced => "replaced",
+            Self::WrongCodes => "wrong_codes",
+            Self::Unanswered => "unanswered",
+        }
     }
 
     /// What a terminal line says of it.
     pub(crate) fn said(self) -> &'static str {
-        [
-            "the code expired",
-            "it was cancelled",
-            "a newer pairing took its place",
-            "five wrong codes were entered",
-            "nobody approved the browser within five minutes",
-        ][self as usize]
+        match self {
+            Self::Expired => "the code expired",
+            Self::Cancelled => "it was cancelled",
+            Self::Replaced => "a newer pairing took its place",
+            Self::WrongCodes => "five wrong codes were entered",
+            Self::Unanswered => "nobody approved the browser within five minutes",
+        }
     }
 }
 

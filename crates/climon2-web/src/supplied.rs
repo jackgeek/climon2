@@ -4,7 +4,7 @@
 use std::fmt;
 
 /// The most bytes of a text that are kept.
-const MOST: usize = 64;
+pub(crate) const MOST: usize = 64;
 
 /// A browser's text, cleaned and cut: without control characters, and at
 /// most [`MOST`] bytes, cut between two characters.
