@@ -150,7 +150,7 @@ fn palette(terminal: &mut Terminal, name: &str) {
 /// Exits the monitor with prefix+x.
 fn exited(mut terminal: Terminal) {
     terminal.send("\x1dx").unwrap();
-    assert_eq!(terminal.wait_exit(support::TIMEOUT).unwrap(), 0);
+    assert_eq!(terminal.wait_exit().unwrap(), 0);
 }
 
 /// Ends the session and checks the package is left clean.

@@ -453,6 +453,57 @@ fn key_09_captured_keys_are_refused_with_their_reasons_or_noted() {
     assert_eq!(shifted.key.to_string(), "Shift+Q");
 }
 
+/// WKEY-03 (Library supplement, #1320): a key a web view names in the
+/// text `keybindings.toml` uses passes the same checks as a key a host
+/// sent: text outside the shared vocabulary is refused, a kept key with its
+/// reason, the prefix as the prefix even when the terminal keeps it too,
+/// take control's key with the setting to change; a key another command
+/// has asks first, and a free key binds with its notes.
+#[test]
+fn wkey_03_a_named_key_is_checked_as_a_sent_key_is() {
+    let home = home();
+    let bindings = home.load();
+    let exit = command("exit");
+    let refused = |name: &str| {
+        bindings
+            .check_named(exit, name, true)
+            .unwrap_err()
+            .to_string()
+    };
+    assert_eq!(refused("F5"), "The monitor cannot bind this key");
+    assert_eq!(refused("Ctrl+Up+"), "The monitor cannot bind this key");
+    assert_eq!(refused("Ctrl+C"), "Ctrl+C is interrupt");
+    assert_eq!(refused("Ctrl+Alt+T"), "Ctrl+Alt is AltGr on Windows");
+    assert_eq!(refused("Ctrl+]"), "This is the prefix");
+    let take = bindings.check_named(command("session.take_control"), "U", true);
+    assert_eq!(take, Err(Refusal::TakeControl));
+    let taken = bindings.check_named(exit, "Ctrl+S", true).unwrap();
+    assert_eq!(
+        taken.taken,
+        Some(Taken {
+            from: command("sessions.focus"),
+            last: true
+        })
+    );
+    assert_eq!(
+        taken.question().unwrap(),
+        "Ctrl+S is bound to Open sessions drawer. Replace it? Open sessions drawer \
+         will lose this key. It will then be reachable only from the command palette."
+    );
+    let free = bindings.check_named(exit, "alt+q", true).unwrap();
+    assert_eq!(free.key, key("Alt+Q"));
+    assert_eq!(free.taken, None);
+    assert_eq!(
+        free.notes,
+        ["May not work on macOS unless Option sends Alt"]
+    );
+    let legacy = bindings.check_named(exit, "Ctrl+U", false).unwrap();
+    assert_eq!(legacy.notes, ["Your terminal sends this as Ctrl+U"]);
+    let (enter, _) = home.load_with("Ctrl+M");
+    let prefix = enter.check_named(exit, "Ctrl+M", true).unwrap_err();
+    assert_eq!(prefix, Refusal::Prefix);
+}
+
 /// KEY-08: a key that needs the kitty protocol, that browsers keep, or
 /// that is Alt with a letter is marked.
 #[test]

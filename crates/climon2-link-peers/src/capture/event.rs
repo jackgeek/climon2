@@ -92,7 +92,12 @@ fn data(data: &Data) -> (u32, &'static str, Value) {
         Data::Clipboard(copy) => (
             native::CLIPBOARD,
             "clipboard",
-            json!({ "kind": copy.kind, "bytes": hex(&copy.bytes) }),
+            json!({
+                "kind": copy.kind,
+                "number": copy.number,
+                "size": copy.size,
+                "bytes": hex(&copy.bytes),
+            }),
         ),
         Data::Annotations(annotations) => (
             native::ANNOTATIONS,
@@ -247,5 +252,9 @@ fn answer(answer: &Answer) -> (u32, Value) {
         Answer::KnownFinal(result) => (native::KNOWN_FINAL, command(result)),
         Answer::BreakSent => (native::BREAK_SENT, Value::Null),
         Answer::Annotations(changed) => (native::ANNOTATIONS_RESULT, json!({ "changed": changed })),
+        Answer::Clipboard(copy) => (
+            native::CLIPBOARD_RESULT,
+            json!({ "held": copy.held, "number": copy.number, "size": copy.size }),
+        ),
     }
 }

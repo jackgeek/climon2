@@ -32,6 +32,7 @@ use std::{
 };
 use support::{
     LIBRARY, Package,
+    forker::Forker,
     library::{
         VERSION, archive, home, install_release, install_second_release, library,
         second_release_artifacts,
@@ -286,6 +287,9 @@ fn assert_loaded(report: &Value, release: &str, library: &Path) {
 fn mixed_releases_load_by_exact_version_and_run_side_by_side_whatever_current_cwd_and_search_paths()
 {
     let package = Package::private();
+    // Until the release has run, a write of its executables in this
+    // process fails fast (#1594).
+    let mut forker = Forker::start();
     install_second_release(&package);
     let home = home(&package);
     let (first, second) = (library(&home, VERSION), library(&home, SECOND));
@@ -295,6 +299,7 @@ fn mixed_releases_load_by_exact_version_and_run_side_by_side_whatever_current_cw
     ] {
         let a = Session::start(&package, VERSION, &format!("a loading {primary}"));
         let b = Session::start(&package, SECOND, &format!("b loading {primary}"));
+        forker.stop();
         let instances = [
             ("a1", VERSION, &a, 1),
             ("b1", SECOND, &b, 2),
@@ -346,6 +351,9 @@ fn mixed_releases_load_by_exact_version_and_run_side_by_side_whatever_current_cw
 fn second_release_daemon_serves_only_its_compiled_in_release() {
     let package = Package::private();
     let (daemon, library) = second_release_artifacts();
+    // Until the release has run, a write of its executables in this
+    // process fails fast (#1594).
+    let mut forker = Forker::start();
     install_release(&package, "0.0.98", &daemon, &library);
     let wait = r#"while :; do sleep 0.05; done"#;
     let output = scripted(
@@ -353,6 +361,7 @@ fn second_release_daemon_serves_only_its_compiled_in_release() {
         "0.0.98/climon2-cli",
         &["exec", "--detached", "/bin/bash", "-c", wait],
     );
+    forker.stop();
     assert_ne!(output.status.code(), Some(0), "{output:?}");
     assert!(output.stdout.is_empty(), "{output:?}");
     let sessions = package.isolation.climon2_home().join("sessions");
@@ -385,11 +394,15 @@ fn second_release_daemon_serves_only_its_compiled_in_release() {
 #[test]
 fn mixed_release_instances_keep_their_own_release_identity_side_by_side() {
     let package = Package::private();
+    // Until the release has run, a write of its executables in this
+    // process fails fast (#1594).
+    let mut forker = Forker::start();
     install_second_release(&package);
     let (a, b) = (
         Session::start(&package, VERSION, "a"),
         Session::start(&package, SECOND, "b"),
     );
+    forker.stop();
     let mut steps = simultaneous(&package, &[("a", VERSION, &a, 1), ("b", SECOND, &b, 2)]);
     let crossed = [
         ("a-expects-second", VERSION, SECOND),
@@ -472,11 +485,15 @@ fn a_fault_in_one_release_never_reaches_the_other_releases_instances() {
         return;
     }
     let package = Package::private();
+    // Until the release has run, a write of its executables in this
+    // process fails fast (#1594).
+    let mut forker = Forker::start();
     install_second_release(&package);
     let (a, b) = (
         Session::start(&package, VERSION, "a"),
         Session::start(&package, SECOND, "b"),
     );
+    forker.stop();
     let steps = json!([
         { "do": "create", "instance": "a", "release": VERSION, "startup": a.startup(&package, 1) },
         { "do": "create", "instance": "b", "release": SECOND, "startup": b.startup(&package, 2) },

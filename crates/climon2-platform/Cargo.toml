@@ -19,19 +19,21 @@ socket2 = "0.6.5"
 time = { workspace = true, features = ["formatting", "macros"] }
 tracing = "0.1.44"
 
+# The Unix terminal pair the `pty` seam hosts the session's command on;
+# Windows uses the bundled ConPTY.
+[target.'cfg(unix)'.dependencies]
+portable-pty = { version = "0.9.0", default-features = false }
+
 [lints]
 workspace = true
 
 [dev-dependencies]
 # Its own tests build the hook clock, as a package's tests may (#322).
 climon2-platform = { path = ".", features = ["test-hooks"] }
+climon2-fixtures = { path = "../climon2-fixtures" }
 filetime = "0.2.29"
 serde_json.workspace = true
 tempfile = "3.27.0"
-
-# The fixtures are Unix programs; only the home tests run on Windows so far.
-[target.'cfg(unix)'.dev-dependencies]
-climon2-fixtures = { path = "../climon2-fixtures" }
 
 # The pinned ConPTY the Windows PTY and console tests host their programs in.
 [target.'cfg(windows)'.dev-dependencies]

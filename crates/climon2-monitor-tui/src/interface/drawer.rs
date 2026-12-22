@@ -18,7 +18,7 @@ impl Interface {
         let (saved, returned) = stepped_asks(stepped);
         if let Some(open) = saved {
             self.choose(preferences::Choice::SessionsDrawer(open));
-            self.device.resessioned();
+            self.device.resessioned(self.clock.now());
             self.resize = true;
         }
         self.reveal();
@@ -157,7 +157,7 @@ impl Interface {
     fn rewidened(&mut self, cells: u16) {
         let choice = preferences::Choice::SmallWidth(cells);
         self.choose(choice);
-        self.device.resessioned();
+        self.device.resessioned(self.clock.now());
         self.resize = true;
     }
 
@@ -195,6 +195,42 @@ mod tests {
     use super::super::tests::{Runtime, Stopping, started, started_with};
     use super::*;
     use crate::preferences::{Choices, SessionsDrawer as Saved};
+
+    /// DRW-01 and DRW-09 (Monitor supplement, #857): opening or closing
+    /// the drawer, and a new width, leave the session to be resized once
+    /// after the read's keys, even with animations off, when no slide
+    /// ends to resize it; moving the focus into the open drawer does not.
+    #[test]
+    fn opening_closing_and_widening_the_drawer_resize_the_session_after_the_read() {
+        let directory = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(directory.path()).unwrap();
+        let runtime = Runtime::prepared(&home);
+        let mut stopping = Stopping(started(&home), runtime);
+        let interface = &mut stopping.0;
+        // What the read's end takes to ask one resize.
+        let resized = |interface: &mut Interface, act: &dyn Fn(&mut Interface)| {
+            act(interface);
+            std::mem::take(&mut interface.resize)
+        };
+        assert!(
+            resized(interface, &|interface| interface.sessions_drawer()),
+            "opened"
+        );
+        interface.input(b"\x1b\x1b[I").unwrap();
+        assert!(
+            !resized(interface, &|interface| interface.sessions_drawer()),
+            "focused"
+        );
+        assert!(
+            resized(interface, &|interface| interface.rewidened(13)),
+            "widened"
+        );
+        assert!(
+            resized(interface, &|interface| interface.sessions_drawer()),
+            "closed"
+        );
+        assert_eq!(saved(interface).sessions_drawer, Saved::Hidden);
+    }
 
     /// The session's columns, the presence and whether session commands
     /// act on the drawer's highlight.
@@ -295,7 +331,7 @@ mod tests {
         interface.show().unwrap();
     }
 
-    /// DRW-01 (pure supplement, #857): opening saves the small drawer and
+    /// DRW-01 and DRW-05 (pure supplement, #857): opening saves the small drawer and
     /// closing the hidden one, focusing saves nothing, and only closing
     /// gives the focus back to the session.
     #[test]

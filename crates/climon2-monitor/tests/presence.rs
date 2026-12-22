@@ -15,11 +15,7 @@ use climon2_monitor::{
     System as Clock, Verdict, toast::Toast,
 };
 use common::*;
-use std::{
-    cell::Cell,
-    thread,
-    time::{Duration, Instant},
-};
+use std::cell::Cell;
 
 /// A consumer with room for 80 by 24, whose window has focus, that places
 /// every toast and lets none cover the canvas, presenting the selected
@@ -55,19 +51,21 @@ impl Consumer for Presenting {
 /// One round of `consumer`: a step, then a painted frame.
 fn round(monitor: &mut Monitor, consumer: &Presenting) -> Vec<Event> {
     let mut events = monitor.step(&Clock, consumer);
-    monitor.frame(Instant::now(), consumer);
+    monitor.frame(now(), consumer);
     events.extend(monitor.painted(consumer));
     events
 }
 
 /// Runs rounds until `done` holds of `monitor`.
 fn until(monitor: &mut Monitor, consumer: &Presenting, done: impl Fn(&Monitor) -> bool) {
-    let deadline = Instant::now() + WAIT;
-    while !done(monitor) {
-        assert!(Instant::now() < deadline, "rows {:?}", monitor.rows());
+    let reached = give_up::poll_for(|| {
+        if done(monitor) {
+            return Some(());
+        }
         round(monitor, consumer);
-        thread::sleep(Duration::from_millis(10));
-    }
+        None
+    });
+    assert!(reached.is_some(), "rows {:?}", monitor.rows());
 }
 
 /// Runs rounds until the relay has heard what `done` waits for.
@@ -77,22 +75,20 @@ fn until_heard(
     served: &Served,
     done: impl Fn(&[HubRecord]) -> bool,
 ) {
-    let deadline = Instant::now() + WAIT;
-    while !done(&served.heard()) {
-        assert!(Instant::now() < deadline, "heard {:?}", served.heard());
+    let reached = give_up::poll_for(|| {
+        if done(&served.heard()) {
+            return Some(());
+        }
         round(monitor, consumer);
-        thread::sleep(Duration::from_millis(10));
-    }
+        None
+    });
+    assert!(reached.is_some(), "heard {:?}", served.heard());
 }
 
-/// Rounds for half a second more, so anything the monitor was going to do
-/// by itself has been done.
+/// Runs rounds until everything they caused has been written, heard by
+/// the relay and answered, and taken in ([`quiet`]).
 fn settle(monitor: &mut Monitor, consumer: &Presenting) {
-    let deadline = Instant::now() + Duration::from_millis(500);
-    while Instant::now() < deadline {
-        round(monitor, consumer);
-        thread::sleep(Duration::from_millis(20));
-    }
+    quiet(monitor, |monitor| drop(round(monitor, consumer)));
 }
 
 /// The value of the last Set viewing and of the last Focus in `heard`.
@@ -161,7 +157,7 @@ fn a_glanced_session_takes_input_but_is_neither_viewed_nor_focused() {
     settle(&mut monitor, &consumer);
     assert_eq!(flags(&served.heard()), (Some(0), Some(0)));
     assert!(monitor.taking(&consumer).is_some(), "input stays ready");
-    monitor.act(paste(b"glanced"), Instant::now(), &consumer);
+    monitor.act(paste(b"glanced"), now(), &consumer);
     until_heard(&mut monitor, &consumer, &served, |heard| {
         typed(heard, b"glanced")
     });
@@ -169,7 +165,7 @@ fn a_glanced_session_takes_input_but_is_neither_viewed_nor_focused() {
     consumer.0.set(Presence::Covered);
     round(&mut monitor, &consumer);
     assert!(monitor.taking(&consumer).is_none(), "a modal takes input");
-    monitor.act(paste(b"covered"), Instant::now(), &consumer);
+    monitor.act(paste(b"covered"), now(), &consumer);
     settle(&mut monitor, &consumer);
     assert!(
         !typed(&served.heard(), b"covered"),
@@ -224,14 +220,14 @@ fn an_acknowledgement_waits_while_glanced_and_is_cancelled_while_covered() {
     let acknowledge = Action::Look(Look::Acknowledge);
 
     consumer.0.set(Presence::Covered);
-    monitor.act(acknowledge.clone(), Instant::now(), &consumer);
+    monitor.act(acknowledge.clone(), now(), &consumer);
     round(&mut monitor, &consumer);
     consumer.0.set(Presence::Viewed);
     settle(&mut monitor, &consumer);
     assert!(!acknowledged(&served.heard()), "covered: cancelled");
 
     consumer.0.set(Presence::Glanced);
-    monitor.act(acknowledge, Instant::now(), &consumer);
+    monitor.act(acknowledge, now(), &consumer);
     settle(&mut monitor, &consumer);
     assert!(!acknowledged(&served.heard()), "glanced: not viewed yet");
     consumer.0.set(Presence::Viewed);

@@ -91,7 +91,9 @@ leaves the innermost job, and an outer job can still hold the daemon, so the
 CLI checks afterwards. If the spawn fails while the CLI is in a job, or
 `IsProcessInJob(daemon, NULL)` is true after it, the CLI ends the daemon and
 `exec` exits 125. There is no fallback route. This happens in a job that
-refuses breakaway and under PowerShell's `Start-Process -Wait`. The probes
+refuses breakaway and under PowerShell's `Start-Process -Wait`. Windows
+PowerShell 5.1 puts `c2` in that job only after `c2` starts, so a daemon `c2`
+starts before then is in no job and its session starts. The probes
 found no job around shells in Windows Terminal, VS Code terminals or VS Code
 tasks.
 
@@ -111,9 +113,9 @@ process:
 - `STARTF_USESTDHANDLES` with null standard handles, so the command uses the
   pseudoconsole. Without it, the command takes the daemon's `NUL` handles,
   reads end-of-file and exits at once.
-- Before the call, the daemon sets `TERM=xterm-256color`,
-  `COLORTERM=truecolor`, `CLIMON2_SESSION_ID` and `CLIMON2_SESSION_TERMINAL`
-  in its own environment and
+- Before the call, the daemon sets `CLIMON2_SESSION_TERMINAL` in its own
+  environment, which already holds the session's variables (`TERM`,
+  `COLORTERM`, `CLIMON2_SESSION_ID`) from `exec`, as on Unix, and
   calls `SetConsoleCtrlHandler(NULL, FALSE)`, so an inherited "ignore Ctrl+C"
   cannot reach the command. The command inherits that environment and gets
   the session's working directory.
@@ -220,11 +222,34 @@ The daemon start above is the fourth, and its parent does not wait.
 
 The relay's upgrade restart ([#551](https://github.com/jackgeek/climon2/issues/551);
 [ADR 0013](../../adr/0013-windows-link-security.md), decision 5) hands the new
-relay its open listening socket and its home's lock through a handle list that
-names only those two and the console's standard handles, and names them in
-`CLIMON2_RELAY_HANDOVER`. The old relay closes its own copies, so the port
-never closes and no second `c2 relay` can start in the home, then waits as
-every parent below does, reading no input and drawing nothing. Each upgrade
+relay its open listening sockets and its home's lock, so the port never closes
+and no second `c2 relay` can start in the home. Only the new relay gets them
+([#1763](https://github.com/jackgeek/climon2/issues/1763)). On every platform
+the promise is the same: no other program the old relay starts holds the lock
+or a listener. On Windows no process inherits them at all:
+
+- The old relay names itself (its process ID and start time) and its handles
+  in `CLIMON2_RELAY_HANDOVER`. It starts the launcher through a handle list
+  that names only the console's standard handles. Its handles to the sockets
+  and the lock can never be inherited, so neither the launcher, the CLI, nor
+  any other program it starts gets one.
+- The new relay opens the process the variable names and checks that it
+  started when the variable says. It copies each handle from it, and its
+  copies cannot be inherited either. It checks that each copy is a listening
+  TCP socket, or is open on its home's lock file while the lock is held, and
+  then closes the old relay's handles.
+
+The old relay then holds nothing. It waits as every parent below does, reading
+no input and drawing nothing. The limits:
+
+- The old relay must still be running when the new one takes over. If it has
+  ended, the new relay refuses the hand-over and does not start; nothing falls
+  back.
+- A program running as the same user can open the old relay as the new relay
+  does. Such a program is outside what
+  [ADR 0013](../../adr/0013-windows-link-security.md) protects against.
+
+Each upgrade
 adds one more waiting relay; the owner accepted that chain on 2026-11-28.
 A relay that gave up on a library load or a client before it restarted
 ([operational limits](../behaviour/monitor/operational-limits.md#the-relays-limits),
@@ -443,7 +468,7 @@ the identity check.
 | --- | --- | --- |
 | 1 | Exit statuses are full-width `u32`, passed through every hand-off unchanged. climon2's own 2, 125, 126, 127 and 129 are unchanged. | Automated: `0xC000013A`, `259` and `0xFFFFFFFF` round-trip through every hand-off |
 | 2 | There are no signal-derived statuses. Hang-up and kill report the command's close status (`0xC000013A`, or the program's own, such as vim's `0x1`); a process the session job ends reports `0xC000013A`. | Automated: the close-status scenarios in [Windows host and shell qualification](qualification.md#windows-only-scenarios) |
-| 3 | `exec` exits 125 when the daemon cannot leave the caller's job: a job that refuses breakaway, or `Start-Process -Wait`. | Automated: the three job-shape scenarios |
+| 3 | `exec` exits 125 when the daemon cannot leave the caller's job: a job that refuses breakaway, or `Start-Process -Wait` (Windows PowerShell 5.1: unless the daemon started before `c2` joined the job). | Automated: the job-shape scenarios |
 | 4 | Programs that Store `pwsh` starts are in no job, so those detached from the session's console can outlive the session. | Store `pwsh` itself in the session job: automated where it is installed, not on CI. Its programs: manual, an observation recorded with the checklist |
 | 5 | A working directory over 260 characters makes `exec` exit 126. | Automated scenario |
 | 6 | Ctrl+Break reaches the session in Windows Terminal through the attach helper; in VS Code it does nothing. | Automated: the Windows Terminal model scenario. The VS Code gap is documented only |

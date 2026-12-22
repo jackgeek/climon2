@@ -67,5 +67,22 @@ pub(crate) fn cursor_style(style: CursorStyle) -> Vec<u8> {
         .find(|(shape, _)| *shape == style.shape)
         .filter(|_| style != CursorStyle::default())
         .map_or(0, |(_, steady)| steady - u8::from(style.blinking));
+    decscusr(code)
+}
+
+/// DECSCUSR for a monitor model's cursor style, which keeps the style an
+/// application selects apart from the unset one, a shape DECSCUSR never
+/// selects: the unset style selects the host's default (`CSI 0 SP q`), and
+/// then any blink `CSI ? 12 h` asked for.
+pub(crate) fn model_cursor_style(style: CursorStyle) -> Vec<u8> {
+    let shape = SHAPES.iter().find(|(shape, _)| *shape == style.shape);
+    match (shape, style.blinking) {
+        (Some((_, steady)), blinking) => decscusr(steady - u8::from(blinking)),
+        (None, false) => decscusr(0),
+        (None, true) => [decscusr(0), b"\x1b[?12h".to_vec()].concat(),
+    }
+}
+
+fn decscusr(code: u8) -> Vec<u8> {
     format!("\x1b[{code} q").into_bytes()
 }

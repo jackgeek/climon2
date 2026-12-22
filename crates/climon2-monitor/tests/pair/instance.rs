@@ -44,7 +44,16 @@ fn home_03_a_pairing_command_states_its_own_monitor_instance() {
         ("zebu", Greeting::starting(LARGEST_RECORD)),
     ] {
         let (mut relay, pin) = invited(name);
-        links::pair(&home, &relay.address.to_string(), None, pin, greeting).unwrap();
+        let address = relay.address.to_string();
+        links::pair(
+            &home,
+            &address,
+            None,
+            pin,
+            greeting,
+            &climon2_monitor::System,
+        )
+        .unwrap();
         seen.push(relay.seen().instance.expect("a first link"));
     }
     assert_eq!(seen[0], seen[1], "one process, one instance");
@@ -62,7 +71,7 @@ fn home_03_a_dialog_pairing_states_the_monitors_own_instance() {
     let (mut relay, pin) = invited("buildbox");
     let address = relay.address.to_string();
     let asked = Action::Link(Linking::Pair { address, pin });
-    monitor.act(asked, std::time::Instant::now(), &common::Fake);
+    monitor.act(asked, common::now(), &common::Fake);
     assert!(matches!(news(&mut monitor), LinkNews::Paired(_)));
     let seen = relay.seen();
     let checked = seen.instance.expect("a first link");

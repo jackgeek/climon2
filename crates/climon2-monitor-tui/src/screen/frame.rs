@@ -678,9 +678,9 @@ pub(super) mod tests {
     }
 
     /// When the frames below are drawn: no toast shows in them, so any
-    /// instant does.
+    /// instant does; a fixed one, read from no running clock.
     pub(in crate::screen) fn instant() -> Instant {
-        Instant::now()
+        climon2_platform::clock::epoch()
     }
 
     /// A frame of a remote session `Paint` on `laptop` showing `model`,

@@ -163,3 +163,80 @@ pub const CLOCKED: [(&str, &str); 5] = [
         "fn timed() { thread::sleep(PAUSE); }",
     ),
 ];
+
+/// A tree whose tests reach real time through a support folder's helpers,
+/// free functions and methods of a value, beside calls of same-named
+/// functions that read no clock or cannot be reached.
+pub const RESOLVED: [(&str, &str); 6] = [
+    (
+        "crates/climon2-e2e/tests/pair.rs",
+        r#"
+        mod support;
+        use climon2_test_term::Terminal;
+        use support::pair::{RelayHome, pair};
+        use support::remote::finish;
+        fn stopped(relay: &mut RelayHome, terminal: &mut Terminal) {
+            relay.press_stop();
+            terminal.settle();
+        }
+        #[test]
+        fn pairs() {
+            let mut relay = RelayHome::start();
+            pair(&hub, &mut relay);
+            support::pair::pair_piped(&hub, "pin");
+            relay.press_stop();
+            stopped(&mut relay, &mut terminal);
+            finish(&package);
+            relay.listen();
+            other.press_stop();
+            let relay = elsewhere();
+            relay.press_stop();
+            let typed: RelayHome = elsewhere();
+            typed.press_stop();
+            let mut monitor = support::pair::hub_monitor(&hub).unwrap();
+            monitor.wait_for("$");
+            monitor.settle();
+        }
+        "#,
+    ),
+    (
+        "crates/climon2-e2e/tests/support/mod.rs",
+        "pub mod pair;\npub mod remote;",
+    ),
+    (
+        "crates/climon2-e2e/tests/support/pair.rs",
+        r#"
+        pub fn pair(hub: &Package, relay: &mut RelayHome) {
+            pair_piped(hub, &relay.mint());
+        }
+        pub fn pair_piped(hub: &Package, pin: &str) { finished(); }
+        fn finished() { thread::sleep(PAUSE); }
+        pub fn hub_monitor(hub: &Package) -> io::Result<Terminal> { Ok(Terminal) }
+        pub struct RelayHome;
+        impl RelayHome {
+            pub fn start() -> Self { RelayHome }
+            pub fn press_stop(&mut self) { thread::sleep(PAUSE); }
+            pub fn listen(&self) {}
+            pub fn mint(&mut self) -> String { String::new() }
+        }
+        "#,
+    ),
+    (
+        "crates/climon2-e2e/tests/support/remote.rs",
+        "pub fn finish(package: &Package) { package.stop(); }",
+    ),
+    (
+        "crates/climon2-test-term/src/windows/outside.rs",
+        "fn finish(process: &Handle) { thread::sleep(PAUSE); }",
+    ),
+    (
+        "crates/climon2-test-term/src/lib.rs",
+        r#"
+        pub struct Terminal;
+        impl Terminal {
+            pub fn settle(&mut self) {}
+            pub fn wait_for(&mut self, text: &str) { thread::sleep(PAUSE); }
+        }
+        "#,
+    ),
+];

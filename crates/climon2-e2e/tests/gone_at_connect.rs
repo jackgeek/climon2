@@ -108,6 +108,6 @@ fn a_session_that_ends_while_the_monitor_connects_shows_as_gone() {
             && no_outcome(screen)
     });
     terminal.send("\x1dx").unwrap();
-    assert_eq!(terminal.wait_exit(support::TIMEOUT).unwrap(), 0);
+    assert_eq!(terminal.wait_exit().unwrap(), 0);
     package.assert_clean();
 }

@@ -792,7 +792,7 @@ mod tests {
     #[test]
     fn a_frame_showing_a_title_is_told_once_it_is_written() {
         let mut screen = Screen::new(TerminalSize { cols: 40, rows: 9 }, &keymap("t"), true);
-        let toast = Instant::now();
+        let toast = climon2_platform::clock::epoch();
         let later = toast + std::time::Duration::from_secs(1);
         screen.present(screen.exit_frame(1), Some(toast)).unwrap();
         assert_eq!(screen.written(), None);

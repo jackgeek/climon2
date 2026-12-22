@@ -4,6 +4,9 @@ pub mod control;
 /// The large sessions drawer as a host shows it (#858).
 #[allow(dead_code)]
 pub mod drawer;
+/// Only the suites that write or install executables use it (#1594).
+#[allow(dead_code)]
+pub mod forker;
 /// Only the Library-layer suites use it.
 #[allow(dead_code)]
 pub mod library;
@@ -26,16 +29,18 @@ pub mod status;
 pub use climon2_link_peers::{hostile, played, proxy, replay, stand_in};
 
 use climon2_install::{Payload, install};
-use climon2_test_term::{Isolation, Modes, Options, Terminal, bin_path, process_command};
+use climon2_test_term::{
+    Isolation, Modes, Options, Terminal, bin_path, hook_clock::StillClock, process_command,
+};
 use portable_pty::CommandBuilder;
 use serde_json::Value;
 use std::{
     env, fs,
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
-    sync::{Arc, Mutex, Weak},
+    sync::{Arc, Mutex, Once, Weak},
     thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 /// The most bytes of input a host terminal holds unread on every platform
@@ -45,6 +50,40 @@ use std::{
 /// stops the monitor, sends more and only then resumes it hangs there.
 #[allow(dead_code)]
 pub const HELD_UNREAD: usize = 1022;
+
+/// A command a test keeps a session running until it kills it: `tail`
+/// following `/dev/null`, which never ends on its own. A `/bin/sleep N`
+/// could end first on a loaded machine, and the test's `c2 kill` then
+/// failed with 125, no live session matching (#1745, #1760). `tail` shows
+/// none of `/dev/null`'s no lines, so `-n` only tells sessions apart in
+/// the drawer: each of [`UNTIMED`] has its own count, three digits long so
+/// that no row of another holds its search (an ordered subsequence).
+#[allow(dead_code)]
+pub struct Untimed {
+    /// The command and its arguments, for `c2 exec`.
+    pub argv: [&'static str; 5],
+    /// The command line the sessions drawer shows.
+    pub command: &'static str,
+    /// Text that finds this command's row alone, typed into the drawer's
+    /// search.
+    pub search: &'static str,
+}
+
+/// An [`Untimed`] that shows `tail` taking the last `$lines` lines.
+macro_rules! untimed {
+    ($lines:literal) => {
+        Untimed {
+            argv: ["/usr/bin/tail", "-n", $lines, "-f", "/dev/null"],
+            command: concat!("/usr/bin/tail -n ", $lines, " -f /dev/null"),
+            search: concat!("-n ", $lines),
+        }
+    };
+}
+
+/// Untimed commands a test can tell apart, for as many sessions as one
+/// test keeps.
+#[allow(dead_code)]
+pub const UNTIMED: [Untimed; 3] = [untimed!("120"), untimed!("121"), untimed!("122")];
 
 /// Fails at once, on every platform, where `bytes` sent to a stopped
 /// reader would not all be held unread on one ([`HELD_UNREAD`]).
@@ -97,7 +136,7 @@ pub fn selected(terminal: &Terminal, titles: &[&str]) -> String {
 #[allow(dead_code)]
 pub fn found<T>(terminal: &mut Terminal, find: impl Fn(&str) -> Option<T>) -> std::io::Result<T> {
     let found = std::cell::RefCell::new(None);
-    terminal.wait_for_screen(TIMEOUT, |screen| {
+    terminal.wait_for_screen(|screen| {
         found.replace(find(screen));
         found.borrow().is_some()
     })?;
@@ -209,6 +248,7 @@ impl Installed {
                 .status()
                 .unwrap();
             assert!(copied.success(), "cp -a {}: {copied}", staged.display());
+            assert_hooked(&installed.home().join(VERSION));
         }
         assert_eq!(
             fs::read_to_string(installed.home().join("current")).unwrap(),
@@ -247,17 +287,86 @@ impl Installed {
     }
 }
 
+/// What every test-hooks build contains, and a plain build does not.
+const HOOK_MARKER: &[u8] = b"CLIMON2_TEST_HOOKS_ENABLED";
+
+/// The files of the version folder `folder` built without their test
+/// hooks.
+pub fn unhooked(folder: &Path) -> Vec<PathBuf> {
+    climon2_install::version_files()
+        .into_iter()
+        .map(|name| folder.join(name))
+        .filter(|path| !hooked(&fs::read(path).unwrap()))
+        .collect()
+}
+
+/// Whether `bytes` carry [`HOOK_MARKER`].
+pub fn hooked(bytes: &[u8]) -> bool {
+    bytes
+        .windows(HOOK_MARKER.len())
+        .any(|window| window == HOOK_MARKER)
+}
+
+/// Fails at once where a workspace installation holds a program built
+/// without its test hooks. A per-crate build (`cargo build -p`, or a
+/// crate's own `--test build`) leaves plain programs in Cargo's target
+/// folder, and a scenario then waits out [`TIMEOUT`] for a fault or a hook
+/// clock that never acts (#1556). The programs Cargo built do not change
+/// while a test program runs, so the first installation's are checked.
+fn assert_hooked(folder: &Path) {
+    static CHECKED: Once = Once::new();
+    CHECKED.call_once(|| {
+        let plain = unhooked(folder);
+        assert!(
+            plain.is_empty(),
+            "built without test hooks: {plain:?}; run `cargo test --workspace --no-run` before these tests"
+        );
+    });
+}
+
+/// The variable naming the hook file of the clock a test build's client
+/// library and client executable set and check their deadlines on (#1599,
+/// #1608).
+const CLIENT_CLOCK: &str = "CLIMON2_CLIENT_CLOCK";
+
 pub struct Package {
     pub isolation: Isolation,
     installed: Arc<Installed>,
+    /// The clients' clock, which stands still from each client's first
+    /// reading unless a test moves it: no session's start, operation or
+    /// result fails because a loaded machine answered late (#1608).
+    client_clock: StillClock,
 }
 
 impl Package {
     pub fn new() -> Self {
+        Self::of(Isolation::new(), Installed::shared())
+    }
+
+    fn of(isolation: Isolation, installed: Arc<Installed>) -> Self {
+        let client_clock = StillClock::stopped(isolation.home().join("client-clock"));
         Self {
-            isolation: Isolation::new(),
-            installed: Installed::shared(),
+            isolation,
+            installed,
+            client_clock,
         }
+    }
+
+    /// The clock every client of this package sets and checks its
+    /// deadlines on, standing still until the test moves it. A release
+    /// archive's clients have no such clock: a test that moves it takes
+    /// an archive path.
+    #[allow(dead_code)]
+    pub fn client_clock(&self) -> &StillClock {
+        &self.client_clock
+    }
+
+    /// Lets this package's clients keep the system's clock, for a test of
+    /// a deadline that real time runs out. Called before any client
+    /// starts: one that already stands still stays still.
+    #[allow(dead_code)]
+    pub fn run_client_clock(&self) {
+        fs::write(self.client_clock.file(), "0").unwrap();
     }
 
     pub fn previous_archive() -> Option<Self> {
@@ -273,10 +382,7 @@ impl Package {
             "previous archive must be a different release"
         );
         run_installer(&payload, &installed.home());
-        Some(Self {
-            isolation: Isolation::new(),
-            installed: Arc::new(installed),
-        })
+        Some(Self::of(Isolation::new(), Arc::new(installed)))
     }
 
     pub fn install_current_release(&self) {
@@ -287,10 +393,7 @@ impl Package {
     }
 
     pub fn private() -> Self {
-        Self {
-            isolation: Isolation::new(),
-            installed: Arc::new(Installed::new()),
-        }
+        Self::of(Isolation::new(), Arc::new(Installed::new()))
     }
 
     pub fn executable_home(&self) -> PathBuf {
@@ -307,6 +410,10 @@ impl Package {
                 bin_path("climon2-fixture").parent().unwrap().display()
             ),
         );
+        // A release archive's clients have no test hooks.
+        if env::var_os("CLIMON2_E2E_ARCHIVE").is_none() {
+            command.env(CLIENT_CLOCK, self.client_clock.file());
+        }
         command
     }
 
@@ -374,7 +481,7 @@ impl Package {
             quote(&report)
         ));
         let mut terminal = Terminal::spawn(command, 40, 240).unwrap();
-        assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 0);
+        assert_eq!(terminal.wait_exit().unwrap(), 0);
         let sessions: Vec<Value> = serde_json::from_slice(&fs::read(report).unwrap()).unwrap();
         if let Some(session) = sessions.first() {
             assert!(
@@ -394,11 +501,9 @@ impl Package {
     }
 
     pub fn assert_clean(&self) {
-        let deadline = Instant::now() + TIMEOUT;
-        while !self.pids().is_empty() {
-            assert!(Instant::now() < deadline, "owned processes survived");
-            thread::sleep(Duration::from_millis(10));
-        }
+        climon2_test_term::give_up::wait_for("every owned process to end", || {
+            self.pids().is_empty().then_some(())
+        });
         self.isolation.assert_clean();
     }
 
@@ -470,10 +575,7 @@ impl Drop for Package {
                 nix::sys::signal::Signal::SIGTERM,
             );
         }
-        let deadline = Instant::now() + Duration::from_secs(6);
-        while !self.pids().is_empty() && Instant::now() < deadline {
-            thread::sleep(Duration::from_millis(20));
-        }
+        climon2_test_term::give_up::poll_for(|| self.pids().is_empty().then_some(()));
         for pid in self.pids() {
             let _ = nix::sys::signal::kill(
                 nix::unistd::Pid::from_raw(pid),
@@ -483,7 +585,7 @@ impl Drop for Package {
         let mut command = self.command("c2");
         command.arg("list");
         if let Ok(mut terminal) = Terminal::spawn(command, 30, 120) {
-            let _ = terminal.wait_exit(TIMEOUT);
+            let _ = terminal.wait_exit();
         }
     }
 }
@@ -570,7 +672,7 @@ pub fn others_requests(terminal: &Terminal) -> Vec<String> {
 #[allow(dead_code)]
 pub fn assert_released(package: &Package, terminal: &mut Terminal, status: i32) {
     terminal
-        .wait_for_text(&format!("OUTER-DONE={status}"), TIMEOUT)
+        .wait_for_text(&format!("OUTER-DONE={status}"))
         .unwrap();
     assert_eq!(terminal.modes(), Modes::BASELINE, "{}", terminal.screen());
     let home = package.isolation.home();
@@ -580,10 +682,8 @@ pub fn assert_released(package: &Package, terminal: &mut Terminal, status: i32) 
         "termios restored"
     );
     terminal.send("plain words\n").unwrap();
-    terminal
-        .wait_for_text("TYPED=plain words", TIMEOUT)
-        .unwrap();
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 0);
+    terminal.wait_for_text("TYPED=plain words").unwrap();
+    assert_eq!(terminal.wait_exit().unwrap(), 0);
 }
 
 /// `stty -g` settings without macOS's transient `PENDIN`, which the kernel
@@ -614,7 +714,7 @@ pub fn scripted(package: &Package, launcher: &str, args: &[&str]) -> Output {
 }
 
 /// Like [`scripted`], with stdout going to `stdout`. A CLI still running at
-/// the deadline is killed and reaped, and the test fails.
+/// the give-up is killed and reaped, and the test fails.
 #[allow(dead_code)]
 pub fn scripted_to(package: &Package, launcher: &str, args: &[&str], stdout: Stdio) -> Output {
     scripted_with(package, launcher, args, stdout, &[])
@@ -642,14 +742,10 @@ pub fn scripted_with(
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    let deadline = Instant::now() + TIMEOUT;
-    while cli.try_wait().unwrap().is_none() {
-        if Instant::now() >= deadline {
-            cli.kill().unwrap();
-            cli.wait().unwrap();
-            panic!("{launcher} {args:?} was still running after {TIMEOUT:?}");
-        }
-        thread::sleep(Duration::from_millis(10));
+    if climon2_test_term::give_up::poll_for(|| cli.try_wait().unwrap()).is_none() {
+        cli.kill().unwrap();
+        cli.wait().unwrap();
+        panic!("{launcher} {args:?} was still running when its wait was given up");
     }
     cli.wait_with_output().unwrap()
 }
@@ -657,15 +753,9 @@ pub fn scripted_with(
 /// The contents of `path` once it exists.
 #[allow(dead_code)]
 pub fn wait_file(path: &Path) -> String {
-    let deadline = Instant::now() + TIMEOUT;
-    while !path.exists() {
-        assert!(
-            Instant::now() < deadline,
-            "{} never appeared",
-            path.display()
-        );
-        thread::sleep(Duration::from_millis(10));
-    }
+    climon2_test_term::give_up::wait_for(&format!("{} to appear", path.display()), || {
+        path.exists().then_some(())
+    });
     fs::read_to_string(path).unwrap()
 }
 
@@ -697,18 +787,14 @@ pub fn sized(package: &Package, title: &str, rows: u16, cols: u16) {
 /// answer to typed input proves the client takes input; `command` must be
 /// harmless to repeat, and `output` must differ from its echo.
 pub fn type_until(terminal: &mut Terminal, command: &str, output: &str) {
-    let deadline = Instant::now() + TIMEOUT;
-    loop {
-        terminal.wait_for_input_ready(TIMEOUT).unwrap();
-        terminal.send(command).unwrap();
-        if terminal
-            .wait_for_text(output, Duration::from_secs(1))
-            .is_ok()
-        {
-            return;
+    let what = format!("{output:?} in answer to {command:?}");
+    climon2_test_term::give_up::retrying(&what, |again| {
+        if again {
+            terminal.wait_for_input_ready().unwrap();
+            terminal.send(command).unwrap();
         }
-        assert!(Instant::now() < deadline, "{output:?} never appeared");
-    }
+        terminal.screen().contains(output).then_some(())
+    });
 }
 
 /// Explicit detach: [`DETACH`] sent exactly once, then status 0 and the
@@ -718,19 +804,13 @@ pub fn type_until(terminal: &mut Terminal, command: &str, output: &str) {
 /// ([`type_until`]) or to an acknowledgement file.
 #[allow(dead_code)]
 pub fn detach(terminal: &mut Terminal, id: &str) {
-    terminal.wait_for_input_ready(TIMEOUT).unwrap();
+    terminal.wait_for_input_ready().unwrap();
     terminal.send(DETACH).unwrap();
-    assert_eq!(
-        terminal.wait_exit(TIMEOUT).unwrap(),
-        0,
-        "{}",
-        terminal.screen()
-    );
+    assert_eq!(terminal.wait_exit().unwrap(), 0, "{}", terminal.screen());
     terminal
         .wait_for_bytes(
             format!("climon2: detached from session {id}; reattach with: c2 attach {id}")
                 .as_bytes(),
-            TIMEOUT,
         )
         .unwrap();
 }
@@ -814,14 +894,22 @@ fn extract_payload(archive: &std::ffi::OsStr, directory: &Path) -> (PathBuf, Str
     (directory.join(root), version.to_owned())
 }
 
-fn run_installer(payload: &Path, destination: &Path) {
+/// Runs the installer `install` in the release folder `payload`, which
+/// installs that release into `destination`.
+pub fn run_installer(payload: &Path, destination: &Path) {
+    run_installer_with(payload, destination, &[]);
+}
+
+/// [`run_installer`], with `arguments` after the destination.
+pub fn run_installer_with(payload: &Path, destination: &Path, arguments: &[&str]) {
     let mut installer = Command::new(payload.join("install"));
     installer
         .env_clear()
         .env("HOME", payload)
         .env("PATH", "/usr/bin:/bin")
         .arg("--dir")
-        .arg(destination);
+        .arg(destination)
+        .args(arguments);
     if let Some(profile) = env::var_os("LLVM_PROFILE_FILE") {
         installer.env("LLVM_PROFILE_FILE", profile);
     }

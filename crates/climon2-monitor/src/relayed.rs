@@ -450,8 +450,9 @@ impl Relayed {
 }
 
 /// The first request a stream's client submits once it is opened:
-/// monitor Open, with the families a local monitor asks for (clipboard
-/// copies and annotations cross a link as ordinary records, #517, #862),
+/// monitor Open, with the families a local monitor asks for (a
+/// clipboard copy's notices and pulled bytes and annotations cross a link
+/// as ordinary records, #517, #862, ADR 0023),
 /// or a Kill-only client's Kill.
 fn first(kill_only: bool) -> client::Request {
     if kill_only {

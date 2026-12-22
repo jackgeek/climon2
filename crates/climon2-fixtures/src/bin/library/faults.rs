@@ -8,8 +8,8 @@ use super::{
     scenarios::{Owner, Setup, attempts, create, drain_to_terminal, wait},
 };
 use climon2_core::native;
+use climon2_test_net::release_timing;
 use serde_json::{Map, Value, json};
-use std::time::Instant;
 
 /// Creates on `owner`, once more if the first create failed explicitly.
 fn created(setup: &Setup, owner: &Owner) -> (Value, Handles) {
@@ -139,16 +139,12 @@ pub fn fault(setup: &Setup) -> Value {
     Value::Object(report)
 }
 
-/// Snapshots until `workers` reaches `count`, bounded.
+/// Snapshots until `workers` reaches `count`, bounded: the last snapshot.
 fn snapshot_with_workers(api: Api, handles: Handles, count: u64) -> Value {
-    let deadline = probe::deadline();
-    loop {
+    climon2_fixtures::until(|gave_up| {
         let (call, metrics) = api.snapshot(handles);
-        if metrics["workers"] == count || Instant::now() >= deadline {
-            return json!([call, metrics]);
-        }
-        std::thread::yield_now();
-    }
+        (metrics["workers"] == count || gave_up).then(|| json!([call, metrics]))
+    })
 }
 
 /// `workers`, with `CLIMON2_LIBRARY_FAULT=worker` or `stall-cleanup`: the
@@ -164,10 +160,13 @@ pub fn workers(setup: &Setup) -> Value {
     let mut report = Map::new();
     report.insert("create".into(), create);
     let ran = owner.start(move || {
-        let started = Instant::now();
+        // LIB-06: the release-timing suite holds that `run` waited the
+        // cleanup limit before it returned (#1820).
+        release_timing::mark("library workers run called");
         let run = api.run(handles);
         let destroy = api.destroy(handles);
-        json!({ "run": run, "elapsed_ms": started.elapsed().as_millis() as u64, "destroy_after_run": destroy })
+        release_timing::mark("library workers destroyed");
+        json!({ "run": run, "destroy_after_run": destroy })
     });
     report.insert(
         "snapshot_running".into(),
