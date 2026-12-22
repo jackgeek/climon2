@@ -115,7 +115,7 @@ impl SessionsDrawer {
             height: 1,
             ..lines
         };
-        status(look.theme, row, text, buffer);
+        status((look.theme, highlighted), row, text, buffer);
         let title =
             Style::new().add_modifier([Modifier::empty(), Modifier::BOLD][usize::from(selected)]);
         let cells = usize::from(text.width);
@@ -165,8 +165,10 @@ pub(super) fn marker(look: &Look<'_>, lines: Rect, buffer: &mut Buffer) {
 /// The status line in `area`: the label on the left in its state's style
 /// alone, padded one space each side, and for a remote session its machine
 /// on the right with one space after it, at least one space between. The
-/// machine is cut first, then the label, each with `…`.
-fn status(theme: Theme, row: &View, area: Rect, buffer: &mut Buffer) {
+/// machine is cut first, then the label, each with `…`. The machine is
+/// plain bright black text, never a chip (chrome.md, "The machine chip"),
+/// and on the `highlighted` row plain text in the row's own style.
+fn status((theme, highlighted): (Theme, bool), row: &View, area: Rect, buffer: &mut Buffer) {
     let style = theme.status(row.state);
     let cells = usize::from(area.width);
     let label = row.status.width() + 2;
@@ -179,7 +181,8 @@ fn status(theme: Theme, row: &View, area: Rect, buffer: &mut Buffer) {
     if let Some((machine, room)) = machine {
         let shown = truncate(machine, room);
         let x = area.right() - 1 - shown.width() as u16;
-        buffer.set_stringn(x, area.y, shown, room, Style::new());
+        let quiet = [theme.machine_text(), Style::new()][usize::from(highlighted)];
+        buffer.set_stringn(x, area.y, shown, room, quiet);
     }
     let text = truncate(&row.status, cells.saturating_sub(2));
     let padded = theme::padded(&text);

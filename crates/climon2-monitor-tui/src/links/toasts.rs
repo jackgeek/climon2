@@ -12,6 +12,11 @@ const PAIR_AGAIN: &str = "Pair again";
 /// user's disconnect and a dial its user asked for.
 const ASKED: [&str; 2] = ["Disconnected", "Dialling"];
 
+/// What a link toast says: the relay it is about, by the name this home
+/// remembers it by, which the toast shows as a chip, and its text; the
+/// store notice is about none (#1474).
+pub(crate) type Said = (Option<String>, String);
+
 /// What the relays and the store notice were when last heard.
 #[derive(Debug, Default)]
 pub(crate) struct Watch {
@@ -22,13 +27,14 @@ pub(crate) struct Watch {
 impl Watch {
     /// The toasts `relays` and the store `notice` raise, against what was
     /// heard before; then remembers them.
-    pub(crate) fn heard(&mut self, relays: &[RelayView], notice: Option<&str>) -> Vec<String> {
-        let mut toasts: Vec<String> = relays
+    pub(crate) fn heard(&mut self, relays: &[RelayView], notice: Option<&str>) -> Vec<Said> {
+        let mut toasts: Vec<Said> = relays
             .iter()
             .filter(|relay| self.went_down(relay))
-            .map(|relay| format!("{}: {}", relay.name, relay.state))
+            .map(|relay| (Some(relay.name.clone()), relay.state.to_owned()))
             .collect();
-        toasts.extend(notice.filter(|_| !self.notice).map(str::to_owned));
+        let started = notice.filter(|_| !self.notice);
+        toasts.extend(started.map(|notice| (None, notice.to_owned())));
         self.states = relays
             .iter()
             .map(|relay| (relay.relay, relay.state))
@@ -61,6 +67,11 @@ mod tests {
         relay
     }
 
+    /// What a toast says of the relay `name`.
+    fn about(name: &str, text: &str) -> Said {
+        (Some(name.to_owned()), text.to_owned())
+    }
+
     /// LNK-08 (pure supplement): a linked relay going down for each reason
     /// says its name and label; one marked `Pair again` says so; the store
     /// notice says itself when it starts. A disconnect, a forget, a link
@@ -75,7 +86,7 @@ mod tests {
             let mut watch = Watch::default();
             watch.heard(&linked, None);
             let down = [in_state(1, "buildbox", state), linked[1].clone()];
-            assert_eq!(watch.heard(&down, None), [format!("buildbox: {state}")]);
+            assert_eq!(watch.heard(&down, None), [about("buildbox", state)]);
             assert!(watch.heard(&down, None).is_empty(), "a failed redial");
             assert!(watch.heard(&linked, None).is_empty(), "the link back");
         }
@@ -88,12 +99,13 @@ mod tests {
         let lost = in_state(2, "yak", "Link lost");
         watch.heard(&[lost], None);
         let marked = [in_state(2, "yak", PAIR_AGAIN)];
-        assert_eq!(watch.heard(&marked, None), ["yak: Pair again"]);
+        assert_eq!(watch.heard(&marked, None), [about("yak", "Pair again")]);
         assert!(watch.heard(&marked, None).is_empty());
         let notice = "relay changes not followed: damaged pairing file relays.json";
-        assert_eq!(watch.heard(&marked, Some(notice)), [notice]);
+        let noticed = [(None, notice.to_owned())];
+        assert_eq!(watch.heard(&marked, Some(notice)), noticed);
         assert!(watch.heard(&marked, Some(notice)).is_empty(), "it holds");
         watch.heard(&marked, None);
-        assert_eq!(watch.heard(&marked, Some(notice)), [notice], "again");
+        assert_eq!(watch.heard(&marked, Some(notice)), noticed, "again");
     }
 }

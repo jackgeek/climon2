@@ -48,8 +48,8 @@ fn paired(hub: &Hub, relay: &mut RelayHome, name: &str) {
 /// ADV-01, ADV-03 and SEL-04 at the Pair layer: two relays, one of them
 /// running inside a session of its own, advertise every live session in
 /// their homes but that one. The hub monitor lists them in one list beside
-/// its local session, with a machine column: `local`, or the name it knows
-/// each relay by. A session started on a relay's machine after the link
+/// its local session, with a machine column: blank, or the name it knows
+/// each relay by as a chip (#1474). A session started on a relay's machine after the link
 /// appears, and one ended there stays with its outcome. Searching a
 /// relay's name lists only its sessions.
 #[test]
@@ -67,7 +67,7 @@ fn adv_01_two_relays_sessions_join_the_hub_monitors_list_by_machine() {
         let mut monitor = hub.monitor(MODEL);
         lists(
             &mut monitor,
-            &[&["local", "Here"], &["zebra", RELAYED], &["yak", RELAYED]],
+            &[&["Here"], &["zebra", RELAYED], &["yak", RELAYED]],
         );
         assert!(!monitor.screen().contains("--listen"), "its own session");
 
@@ -75,7 +75,7 @@ fn adv_01_two_relays_sessions_join_the_hub_monitors_list_by_machine() {
         lists(
             &mut monitor,
             &[
-                &["local", "Here"],
+                &["Here"],
                 &["zebra", RELAYED],
                 &["yak", RELAYED],
                 &["yak", "Later"],
@@ -85,7 +85,7 @@ fn adv_01_two_relays_sessions_join_the_hub_monitors_list_by_machine() {
         lists(
             &mut monitor,
             &[
-                &["local", "Here"],
+                &["Here"],
                 &["zebra", RELAYED],
                 &["yak", RELAYED],
                 &["Failed", "yak", "Later"],
@@ -204,11 +204,7 @@ fn adv_05_one_session_id_locally_and_on_two_relays_is_three_rows() {
         let mut monitor = hub.monitor(MODEL);
         lists(
             &mut monitor,
-            &[
-                &["local", "Here"],
-                &["alpha", "alpha-copy"],
-                &["beta", "beta-copy"],
-            ],
+            &[&["Here"], &["alpha", "alpha-copy"], &["beta", "beta-copy"]],
         );
         hub.leave(monitor);
         alpha.finish();

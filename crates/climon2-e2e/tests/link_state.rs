@@ -351,7 +351,7 @@ fn lnk_07_the_links_slot_shows_where_the_selected_session_comes_from() {
     lists(
         &mut monitor,
         &[
-            &["local", UNTIMED[2].command],
+            &[UNTIMED[2].command],
             &["held", "held-cmd"],
             &["laptop", "laptop-cmd"],
             &["gone", "gone-cmd"],
@@ -383,7 +383,7 @@ fn lnk_07_the_links_slot_shows_where_the_selected_session_comes_from() {
     lists(
         &mut monitor,
         &[
-            &["local", UNTIMED[2].command],
+            &[UNTIMED[2].command],
             &["On hold", "held", "held-cmd"],
             &["laptop", "laptop-cmd"],
             &["Disconnected", "gone", "gone-cmd"],

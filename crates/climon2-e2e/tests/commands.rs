@@ -32,6 +32,10 @@ use support::{
 
 /// The kept session every relay home starts with.
 const RELAYED: &str = "/bin/bash -c until";
+
+/// How the row of this machine's own session starts: its command, which no
+/// relay's session shares. Its machine cell is blank (#1474).
+const LOCAL: &str = "/bin/bash -c until false";
 const LINKED: &str = " p Pair  c Cut the link  f Forget  s Stop";
 /// What a hub monitor's strip said while another monitor held the links,
 /// before no monitor held them (spec #705, M7).
@@ -199,10 +203,10 @@ fn no_retired_files(hub: &Package) {
     }
 }
 
-/// A local session in `hub`'s home, which the sessions drawer lists as `local`
-/// while the home remembers a relay, and with no machine column while it
-/// remembers none. It runs until the test kills it at its end. Its row is
-/// labelled by its command, which starts as [`RELAYED`] says.
+/// A local session in `hub`'s home, which the sessions drawer lists with a
+/// blank machine cell while the home remembers a relay, and with no machine
+/// column while it remembers none. It runs until the test kills it at its
+/// end. Its row is labelled by its command, which starts as [`LOCAL`] says.
 fn local(hub: &Package) -> String {
     kept(
         hub,
@@ -306,7 +310,7 @@ fn sto_06_every_running_monitor_acts_on_each_command() {
     let mut monitors = [framed_monitor(&hub), framed_monitor(&hub)];
     pair(&hub, &mut relay);
     for monitor in &mut monitors {
-        lists(monitor, &[&["local", RELAYED], &[&host, RELAYED]]);
+        lists(monitor, &[&[LOCAL], &[&host, RELAYED]]);
         strip_says(monitor, &format!("● {host}"));
     }
     relay.wait_for(LINKED);
@@ -318,10 +322,7 @@ fn sto_06_every_running_monitor_acts_on_each_command() {
     says(&relay.package, "relay", "disconnected by its user", 3);
     relay.wait_for(" Listening");
     for monitor in &mut monitors {
-        lists(
-            monitor,
-            &[&["local", RELAYED], &["Disconnected", &host, RELAYED]],
-        );
+        lists(monitor, &[&[LOCAL], &["Disconnected", &host, RELAYED]]);
     }
 
     silent(&c2(&hub, &["m", "r", &host]));
@@ -329,14 +330,14 @@ fn sto_06_every_running_monitor_acts_on_each_command() {
     relay.wait_for(LINKED);
     silent(&c2(&hub, &["m", "e", &host, "--name", "yak"]));
     for monitor in &mut monitors {
-        lists(monitor, &[&["local", RELAYED], &["yak", RELAYED]]);
+        lists(monitor, &[&[LOCAL], &["yak", RELAYED]]);
         strip_says(monitor, "● yak");
     }
 
     silent(&c2(&hub, &["monitor", "forget", "yak"]));
     for monitor in &mut monitors {
-        // No relay is remembered, so no machine column says `local`.
-        lists(monitor, &[&[RELAYED]]);
+        // No relay is remembered, so there is no machine column.
+        lists(monitor, &[&[LOCAL]]);
     }
     relay.wait_for(" Listening");
     assert!(records(&hub).is_empty());
@@ -372,8 +373,8 @@ fn sto_05_every_monitor_has_the_full_dialog_and_follows_each_change() {
     let mut first = framed_monitor(&hub);
     let mut second = framed_monitor(&hub);
     for monitor in [&mut first, &mut second] {
-        // No relay is remembered yet, so no machine column says `local`.
-        lists(monitor, &[&[RELAYED]]);
+        // No relay is remembered yet, so there is no machine column.
+        lists(monitor, &[&[LOCAL]]);
         open(monitor);
         none_listed(monitor);
     }
@@ -425,7 +426,7 @@ fn sto_05_every_monitor_has_the_full_dialog_and_follows_each_change() {
     assert_eq!((kept(".json"), kept(".lock")), (2, 2), "one each");
     for monitor in [&mut first, &mut second] {
         close(monitor, LINKS);
-        lists(monitor, &[&["local", RELAYED], &[&host, RELAYED]]);
+        lists(monitor, &[&[LOCAL], &[&host, RELAYED]]);
         strip_says(monitor, &format!("● {host}"));
         assert!(!monitor.screen().contains(ELSEWHERE));
         open(monitor);
@@ -439,7 +440,7 @@ fn sto_05_every_monitor_has_the_full_dialog_and_follows_each_change() {
     for monitor in [&mut first, &mut second] {
         none_listed(monitor);
         close(monitor, LINKS);
-        lists(monitor, &[&[RELAYED]]);
+        lists(monitor, &[&[LOCAL]]);
     }
     relay.wait_for(" Listening");
     assert!(records(&hub).is_empty());
@@ -642,14 +643,14 @@ fn cmd_04_list_gives_a_row_for_each_running_monitor() {
     assert_eq!(listed(&hub).remove(0), stored);
 
     let mut quick = framed_monitor(&hub);
-    lists(&mut quick, &[&[RELAYED]]);
+    lists(&mut quick, &[&[LOCAL]]);
     let quick_pid = hub.pid_of("climon2-monitor");
     // It waits an hour to dial again, so no slow machine sees it link
     // before the test is done with it.
     let slow = json!({"limits": {"retry":
         {"initial_ms": 3_600_000, "cap_ms": 3_600_000, "jitter_percent": 0}}});
     let mut patient = framed_monitor_with(&hub, slow);
-    lists(&mut patient, &[&[RELAYED]]);
+    lists(&mut patient, &[&[LOCAL]]);
     let linked = |monitor: &Value| monitor["state"] == "Linked" && monitor["version"] == RELEASE;
     let both = monitors_until(&hub, |monitors| {
         monitors.len() == 2 && monitors.iter().all(linked)
@@ -814,7 +815,7 @@ fn loss_08_an_address_edit_by_command_dials_at_once() {
     let slow = json!({"limits": {"retry":
         {"initial_ms": 3_600_000, "cap_ms": 3_600_000, "jitter_percent": 0}}});
     let mut monitor = framed_monitor_with(&hub, slow);
-    lists(&mut monitor, &[&[RELAYED]]);
+    lists(&mut monitor, &[&[LOCAL]]);
     relay.wait_for(LINKED);
     // The pairing command's first link, then the monitor's.
     let linked = 2;

@@ -676,7 +676,20 @@ pub(super) mod tests {
             (label.fg, label.modifier),
             (Color::Green, Modifier::empty())
         );
-        assert_eq!(buffer[(11, 1)].fg, Color::Reset, "the machine");
+        // STA-10 (#1474): the machine is plain bright black text, never a
+        // chip, and on the highlighted row it is in the row's own style.
+        let machine =
+            |buffer: &Buffer| (12..18).map(|x| buffer[(x, 1)].clone()).collect::<Vec<_>>();
+        let reversed = |cell: &ratatui::buffer::Cell| cell.modifier.contains(Modifier::REVERSED);
+        for cell in machine(&buffer) {
+            assert_eq!((cell.fg, reversed(&cell)), (Color::DarkGray, false));
+        }
+        let mut highlighting = SessionsDrawer::new(true, Width::Cells(20));
+        highlighting.step(&rows, Some(&rows[0].id));
+        let highlighted = drawn(&highlighting, &rows, place, (None, None));
+        for cell in machine(&highlighted) {
+            assert_eq!((cell.fg, reversed(&cell)), (Color::Reset, true));
+        }
         let narrow = Place {
             area: Rect::new(0, 0, 20, 5),
             edge: crate::drawer::Edge::Dialog { lined: true },

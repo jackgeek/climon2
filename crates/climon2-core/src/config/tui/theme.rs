@@ -376,13 +376,29 @@ pub struct DrawerTheme {
 }
 
 /// `tui.theme`.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Theme {
     pub status: StatusStyles,
     pub toast: ToastColors,
     pub drawer: DrawerTheme,
     pub palette: PaletteTheme,
+    /// `theme.machine`: the chip that names a remote session's machine
+    /// (#1474).
+    pub machine: Style,
     pub bar: BarTheme,
+}
+
+impl Default for Theme {
+    fn default() -> Self {
+        Self {
+            status: StatusStyles::default(),
+            toast: ToastColors::default(),
+            drawer: DrawerTheme::default(),
+            palette: PaletteTheme::default(),
+            machine: Style::inverted(Color::Default),
+            bar: BarTheme::default(),
+        }
+    }
 }
 
 impl Theme {
@@ -392,6 +408,7 @@ impl Theme {
             toast,
             drawer: DrawerTheme { styles, background },
             palette,
+            machine,
             bar,
         } = *self;
         let mut drawer = styles.report();
@@ -401,6 +418,7 @@ impl Theme {
             "toast": toast.report(),
             "drawer": drawer,
             "palette": palette.report(),
+            "machine": machine.report(),
             "bar": bar.report(),
         })
     }
@@ -433,6 +451,7 @@ impl Theme {
                         .within("palette", PaletteTheme::read)
                         .map(|v| s.palette = v)
                 },
+                &|s| Style::read(theme, "machine", s.machine).map(|v| s.machine = v),
                 &|s| theme.within("bar", BarTheme::read).map(|v| s.bar = v),
             ],
         )

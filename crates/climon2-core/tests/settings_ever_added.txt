@@ -137,6 +137,7 @@ tui.theme.drawer.highlight: style
 tui.theme.drawer.selected: style
 tui.theme.drawer.separator: style
 tui.theme.drawer.title: style
+tui.theme.machine: style
 tui.theme.palette.highlight: style
 tui.theme.palette.keys: style
 tui.theme.palette.match: style

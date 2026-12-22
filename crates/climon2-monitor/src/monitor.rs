@@ -417,6 +417,7 @@ impl Monitor {
         match toasting {
             Toasting::Dismiss => self.toasts.dismiss(now),
             Toasting::Notice(kind, text) => self.toasts.notice(kind, text),
+            Toasting::Link(machine, text) => self.toasts.link(machine, text),
             Toasting::Requeue => self.toasts.requeue(now),
         }
     }

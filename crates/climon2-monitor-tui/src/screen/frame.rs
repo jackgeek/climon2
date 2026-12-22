@@ -926,8 +926,9 @@ pub(super) mod tests {
         assert_eq!(live, (String::new(), vec![]));
     }
 
-    /// TST-05 (pure supplement): a session's toast names its row's machine
-    /// while that is remote, and no machine while it is this one.
+    /// TST-05 (pure supplement, #1474): a session's toast starts with its
+    /// row's machine as a chip while that is remote, and names no machine
+    /// while it is this one.
     #[test]
     fn tst_05_a_toast_names_a_remote_rows_machine_only() {
         let toasted = |machine: &str| {
@@ -958,10 +959,9 @@ pub(super) mod tests {
             (0..10).map(|y| text(&frame.buffer, y)).collect::<String>()
         };
         let remote = toasted("pi");
-        assert!(remote.contains("pi: web"), "{remote}");
+        assert!(remote.contains("│  pi  web"), "{remote}");
         let local = toasted(climon2_monitor::LOCAL);
-        assert!(local.contains("web"), "{local}");
-        assert!(!local.contains(": web"), "{local}");
+        assert!(local.contains("│ web"), "{local}");
     }
 
     /// TST-04 (pure supplement): a frame too narrow for the shown toast

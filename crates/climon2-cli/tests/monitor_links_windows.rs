@@ -212,7 +212,7 @@ fn opened(monitor: &mut Terminal, text: &str, top: &[&str], overlay: &str) {
 
 /// SEL-04 at the Monitor layer: local sessions and the sessions of two
 /// relays share one list, with a machine column between status and title:
-/// `local`, or the relay's name. Search covers a relay's name; a local
+/// blank, or the relay's name as a chip (#1474). Search covers a relay's name; a local
 /// row's search string names no machine, so `local` finds nothing (DRW-06)
 /// and the local session is found by its title.
 fn sel_04_local_and_relayed_sessions_share_one_list(model: HostModel) {
@@ -229,7 +229,7 @@ fn sel_04_local_and_relayed_sessions_share_one_list(model: HostModel) {
     lists(
         &mut monitor,
         &[
-            &["Running", "local", "Alpha"],
+            &["Running", "Alpha"],
             &["north", "north-cmd"],
             &["south", "south-cmd"],
         ],
@@ -238,7 +238,7 @@ fn sel_04_local_and_relayed_sessions_share_one_list(model: HostModel) {
     lists(&mut monitor, &[&["north", "north-cmd"]]);
     monitor.send("\x7f".repeat(5)).unwrap();
     monitor.send("Alpha").unwrap();
-    lists(&mut monitor, &[&["local", "Alpha"]]);
+    lists(&mut monitor, &[&["Alpha"]]);
 
     hub.leave(monitor);
     north.finish();
@@ -581,7 +581,7 @@ fn dlg_01_the_dialog_lists_every_relay_in_its_state(model: HostModel) {
         .collect();
 
     let mut monitor = hub.framed(model);
-    lists(&mut monitor, &[&["local", "Alpha"], &["yak", "yak-cmd"]]);
+    lists(&mut monitor, &[&["Alpha"], &["yak", "yak-cmd"]]);
     open(&mut monitor);
     let lines = in_box(&mut monitor, LINKS, &["yak                   Linked"]);
     let linked_on = lines[1].rsplit(' ').next().unwrap().to_owned();

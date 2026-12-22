@@ -170,7 +170,13 @@ const ITALIC: [bool; 4] = [false, false, true, false];
 const FILL: [bool; 4] = [false, false, false, true];
 
 /// `tui.theme`: 35 settings, one for each style.
-pub(super) const THEME: [Setting; 35] = [
+pub(super) const THEME: [Setting; 36] = [
+    style(
+        "tui.theme.machine",
+        "default",
+        INVERTED,
+        "How the chip that names a remote session's machine is drawn.",
+    ),
     style(
         "tui.theme.status.needs_attention",
         "yellow",

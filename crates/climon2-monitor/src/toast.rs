@@ -86,6 +86,11 @@ impl Kind {
 pub struct Toast {
     pub kind: Kind,
     pub session: Option<SessionAt>,
+    /// The relay the toast names, by the name this monitor remembers it
+    /// by: a remote session's copy, or a link toast's relay (#1474). Its
+    /// consumer shows it apart from the label, never as part of that text;
+    /// the machine of any other toast about a session is its row's.
+    pub machine: Option<String>,
     pub label: String,
     pub detail: Option<String>,
 }
@@ -170,6 +175,7 @@ impl Toasts {
             self.queue(Toast {
                 kind,
                 session: Some(id.clone()),
+                machine: None,
                 label,
                 detail: None,
             });
@@ -177,12 +183,19 @@ impl Toasts {
     }
 
     /// `id`'s clipboard copy's toast (#476): `label`, with `detail` below
-    /// it if any. Each copy toasts, whatever the ledger holds or the
-    /// monitor views, within the queue's bound.
-    pub(crate) fn copied(&mut self, id: &SessionAt, label: String, detail: Option<String>) {
+    /// it if any, naming `machine` for a remote session. Each copy toasts,
+    /// whatever the ledger holds or the monitor views, within the queue's
+    /// bound.
+    pub(crate) fn copied(
+        &mut self,
+        id: &SessionAt,
+        machine: Option<String>,
+        (label, detail): (String, Option<String>),
+    ) {
         self.queue(Toast {
             kind: Kind::Copy,
             session: Some(id.clone()),
+            machine,
             label,
             detail,
         });
@@ -191,9 +204,20 @@ impl Toasts {
     /// A notice of `kind` saying `text`, about no session (#859): one the
     /// same as a toast queued or shown is dropped.
     pub fn notice(&mut self, kind: Kind, text: String) {
+        self.noticed(kind, None, text);
+    }
+
+    /// A notice saying `text` about the relay this monitor remembers as
+    /// `machine` (toasts.md, "Link toasts"): merged as any notice is.
+    pub fn link(&mut self, machine: String, text: String) {
+        self.noticed(Kind::Notice, Some(machine), text);
+    }
+
+    fn noticed(&mut self, kind: Kind, machine: Option<String>, text: String) {
         let toast = Toast {
             kind,
             session: None,
+            machine,
             label: text,
             detail: None,
         };
@@ -346,6 +370,7 @@ fn more() -> Toast {
     Toast {
         kind: Kind::Overflow,
         session: None,
+        machine: None,
         label: MORE.to_owned(),
         detail: None,
     }
@@ -521,6 +546,7 @@ mod tests {
         let attention = |label: &str, id: &SessionAt| Toast {
             kind: Kind::Attention,
             session: Some(id.clone()),
+            machine: None,
             label: label.to_owned(),
             detail: None,
         };
@@ -809,6 +835,42 @@ mod tests {
         kinds
     }
 
+    /// STA-10, CLP-01 (pure supplement, #1474): a remote session's copy and
+    /// a link toast name their relay apart from their text, which never
+    /// holds it; a link toast merges with one the same, and not with a
+    /// notice that says the same of no relay or of another.
+    #[test]
+    fn a_toast_names_its_relay_apart_from_its_text() {
+        let mut toasts = Toasts::default();
+        let copy = ("vim: copied 2 B".to_owned(), None);
+        toasts.copied(&id(1), Some("laptop".to_owned()), copy);
+        toasts.link("laptop".to_owned(), "Link lost".to_owned());
+        toasts.link("laptop".to_owned(), "Link lost".to_owned());
+        toasts.notice(Kind::Notice, "Link lost".to_owned());
+        let queued: Vec<_> = toasts.waiting.iter().map(|q| q.toast.clone()).collect();
+        let named = |toast: &Toast| (toast.kind, toast.machine.clone(), toast.label.clone());
+        assert_eq!(
+            queued.iter().map(named).collect::<Vec<_>>(),
+            [
+                (
+                    Kind::Copy,
+                    Some("laptop".to_owned()),
+                    "vim: copied 2 B".to_owned()
+                ),
+                (
+                    Kind::Notice,
+                    Some("laptop".to_owned()),
+                    "Link lost".to_owned()
+                ),
+                (Kind::Notice, None, "Link lost".to_owned()),
+            ]
+        );
+        let mut others = Toasts::default();
+        others.link("laptop".to_owned(), "Link lost".to_owned());
+        others.link("yak".to_owned(), "Link lost".to_owned());
+        assert_eq!(others.waiting.len(), 2);
+    }
+
     /// TST-06, TST-07 (Library, #859): every toast carries its kind and
     /// session; attention and final outcomes ring, once each, and copies,
     /// notices, the first-run toast and the overflow toast never do. All
@@ -823,7 +885,7 @@ mod tests {
             "a".to_owned(),
             false,
         );
-        toasts.copied(&beta, "b: copied 2 B".to_owned(), None);
+        toasts.copied(&beta, None, ("b: copied 2 B".to_owned(), None));
         toasts.notice(Kind::Hint, "Press Ctrl+P for commands".to_owned());
         toasts.notice(Kind::Notice, "Bell off".to_owned());
         toasts.announce(

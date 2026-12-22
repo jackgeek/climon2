@@ -22,8 +22,8 @@ const WAITING: &str = "prefix…";
 /// What the status drawer or bar shows.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Status<'a> {
-    /// The selected session's label, with any machine, or that none is
-    /// selected.
+    /// The selected session's label, which carries no machine (LNK-09),
+    /// or that none is selected.
     pub(super) label: String,
     /// The status label and its state, while a session shows one.
     pub(super) status: Option<(&'a str, SessionState)>,
