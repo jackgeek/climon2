@@ -118,6 +118,19 @@ impl Session {
         );
     }
 
+    /// Moves a timers clock that stands still ten seconds on: a failed test's
+    /// daemon else keeps to its hang-up grace until the give-up, and
+    /// outlives a test program ended before that.
+    fn pass_ten_seconds(&self) {
+        let held = fs::read_to_string(&self.timers).unwrap_or_default();
+        let still = held.strip_prefix('=').and_then(|ms| ms.parse::<u64>().ok());
+        if let Some(now) = still {
+            let staged = self.timers.with_extension("new");
+            let _ = fs::write(&staged, format!("={}", now + 10_000));
+            let _ = fs::rename(&staged, &self.timers);
+        }
+    }
+
     /// Once the session's termination commits, which hangs up a running
     /// command, moves the daemon's timers clock a whole hang-up grace on:
     /// the hang-up then ends at once, the product's five seconds passed on
@@ -294,7 +307,7 @@ impl Drop for Session {
             unsafe {
                 libc::kill(self.pid as i32, libc::SIGTERM);
             }
-            exited(self.pid);
+            exited_while(self.pid, || self.pass_ten_seconds());
         }
     }
 }
@@ -382,7 +395,15 @@ fn utc(time: SystemTime) -> String {
 /// killed and reaped instead, so a wedged daemon fails its test rather than
 /// hanging it (and with it, every mutation run).
 fn exited(pid: u32) -> Option<climon2_core::exit::ExitStatus> {
-    let status = give_up::poll_for(|| process::unix::try_wait(pid).unwrap());
+    exited_while(pid, || {})
+}
+
+/// As [`exited`], doing `step` before each look.
+fn exited_while(pid: u32, step: impl Fn()) -> Option<climon2_core::exit::ExitStatus> {
+    let status = give_up::poll_for(|| {
+        step();
+        process::unix::try_wait(pid).unwrap()
+    });
     if status.is_none() {
         unsafe { libc::kill(pid as i32, libc::SIGKILL) };
         let _ = process::unix::wait(pid);
