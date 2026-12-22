@@ -90,8 +90,8 @@ The messages of a pairing:
 - A connection that closes during a pairing cancels it, so ending
   `c2 web pair` leaves no code behind.
 - An unknown message, one out of order, and one with a field it should not
-  have or without one it needs each close the connection. Nothing else is
-  affected.
+  have, with a field twice or without one it needs each close the
+  connection. Nothing else is affected.
 
 ## Example
 

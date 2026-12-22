@@ -1,25 +1,27 @@
 # POST /pair
 
-A new browser enters a pairing code. See the [shared rules](README.md), the
+A new browser enters a [pairing code](../../../../GLOSSARY.md#web-monitor). See
+the [shared rules](README.md), the
 [glossary](../../../../GLOSSARY.md) and the [technical terms](../TERMS.md).
 [Signing in and pairing](sign-in.md) holds the whole exchange, and
 [HTTP paths](http.md) the checks every request passes first.
 
 **Status: implemented for a pairing that `c2 web pair` starts at `localhost`
 ([#1332](https://github.com/jackgeek/climon2/issues/1332)). A pairing started
-from a paired web view, which gives `started_by` a name, is agreed and not
+from a paired [web view](../../../../GLOSSARY.md#web-monitor), which gives `started_by` a name, is agreed and not
 implemented.**
 
 ## Request
 
 `POST /pair?build=<build>`, sent by the page with its own `Origin`. The body
-is one [JSON](../TERMS.md#json) object with exactly these fields, each text:
+is one [JSON](../TERMS.md#json) object with exactly these fields, each once
+and each text:
 
 | Field | Meaning |
 |---|---|
-| `code` | The [pairing code](../../../../GLOSSARY.md#web-monitor) as the user typed it. Case, spaces and hyphens are ignored. |
-| `key` | The browser's public key: 65 [bytes](../TERMS.md#byte), as [base64url](../TERMS.md#base64url) without padding. |
-| `name` | What the browser calls itself, such as `Safari, iPhone`. The web monitor removes control characters and keeps at most 64 bytes. It may be empty. |
+| `code` | The pairing code as the user typed it. Case, spaces and hyphens are ignored. |
+| `key` | The browser's [public key](sign-in.md): 65 [bytes](../TERMS.md#byte), as [base64url](../TERMS.md#base64url) without padding. |
+| `name` | What the browser calls itself, such as `Safari, iPhone`. The [web monitor](../../../../GLOSSARY.md#web-monitor) removes control characters and keeps at most 64 bytes. It may be empty. |
 
 ## Answer
 
@@ -39,10 +41,11 @@ Status 200 with `Cache-Control: no-store` and one JSON object:
   `waiting` again if it repeats the request while it waits; any other key is
   refused.
 - The fifth wrong code cancels the pairing.
-- A body that is not this object, or whose `key` is not a point on the curve
-  in that exact encoding, gets the 400 of [HTTP paths](http.md). Such a
+- A body that is not this object, that gives a field twice, or whose `key`
+  is not a point on the curve in that exact encoding, gets the 400 of
+  [HTTP paths](http.md). Such a
   request is not counted as a wrong code and cannot take the code.
-- The check number is never in an answer. Each side works it out from the
+- The [check number](../../../../GLOSSARY.md#web-monitor) is never in an answer. Each side works it out from the
   key.
 
 ## Example
