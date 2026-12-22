@@ -1921,6 +1921,9 @@ impl State {
         live.rotate_left(start);
         self.turn += 1;
         let now = self.now();
+        // A test's clock hears the reading this round weighs congestion at,
+        // before any other clock is read (#1797).
+        self.context.clock.kept("delivery stall", now);
         let round = self.deadline_now() + TICK;
         let bound = deadline.map_or(round, |deadline| deadline.min(round));
         for id in live {

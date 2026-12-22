@@ -98,6 +98,15 @@ pub fn interface_clock() -> std::sync::Arc<dyn crate::Clock + Send + Sync> {
     std::sync::Arc::new(Moved::new(clock))
 }
 
+/// The clock the client supervisor schedules by in a test build, as the
+/// file `CLIMON2_MONITOR_SUPERVISOR_CLOCK` names says, read as
+/// [`link_clock`] reads its file: standing still, no admission interval,
+/// backoff or delivery stall runs out until the file moves it (#1797).
+pub(crate) fn supervisor_clock() -> std::sync::Arc<dyn crate::Clock + Send + Sync> {
+    let clock = HookClock::named_by("CLIMON2_MONITOR_SUPERVISOR_CLOCK");
+    std::sync::Arc::new(Moved::new(clock))
+}
+
 /// The clock discovery's cadence runs on in a test build, as the file
 /// `CLIMON2_MONITOR_DISCOVERY_CLOCK` names says, read as [`link_clock`]
 /// reads its file: standing still, the pause after a pass ends only when
@@ -350,6 +359,20 @@ mod tests {
     fn without_the_variable_the_interfaces_clock_is_the_systems() {
         assert_eq!(std::env::var_os("CLIMON2_MONITOR_INTERFACE_CLOCK"), None);
         let clock = interface_clock();
+        let now = clock.now();
+        assert_eq!(stood(now), None);
+        assert!(clock.now() >= now);
+        let hour = Duration::from_secs(3600);
+        assert_eq!(clock.look(hour), hour);
+    }
+
+    /// No unit test sets `CLIMON2_MONITOR_SUPERVISOR_CLOCK`, so the
+    /// supervisor's clock is the system's: it runs, and a wait on it waits
+    /// what is left.
+    #[test]
+    fn without_the_variable_the_supervisors_clock_is_the_systems() {
+        assert_eq!(std::env::var_os("CLIMON2_MONITOR_SUPERVISOR_CLOCK"), None);
+        let clock = supervisor_clock();
         let now = clock.now();
         assert_eq!(stood(now), None);
         assert!(clock.now() >= now);

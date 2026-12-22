@@ -23,7 +23,6 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
     thread,
-    time::{Duration, Instant},
 };
 use support::{Package, executable, quote, sizes};
 
@@ -8196,12 +8195,19 @@ fn a_backed_up_host_receives_only_the_newest_frame_once_it_drains() {
 /// within the shutdown deadline while the host still reads nothing.
 /// Once it reads again, it hears the attention report and is released,
 /// and the monitor exits 0.
+///
+/// In a test build the clients' clock stands still, as every package's
+/// does, and so do the client supervisor's and the shutdown's: the
+/// supervisor's is moved to twice the deadlines once the host stalls, and
+/// the scenario waits for a round of the supervisor that weighed every
+/// client's congestion at that reading. The shutdown's never moves, so the
+/// exit comes within its deadline. A release archive has no hooks: there
+/// the scenario holds what the stall leaves working, and the real-time
+/// bounds belong to the release-timing suite (#1820).
 #[test]
 fn a_host_that_stops_reading_stalls_only_its_own_output() {
     let package = Package::new();
     without_first_run_toast(&package);
-    let deadline = Duration::from_secs(2);
-    let shutdown = Duration::from_secs(10);
     limits_config(
         &package,
         json!({"deadlines": {
@@ -8215,7 +8221,20 @@ fn a_host_that_stops_reading_stalls_only_its_own_output() {
     // Flood, the newer, is the initial selection.
     let beta = kept(&package, &watched("Beta"), "finish");
     let flood = kept(&package, &flooding("Flood"), "finish");
-    let mut terminal = outer(&package, "c2 monitor");
+    let home = package.isolation.home();
+    let (supervisor, shutdown) = (home.join("supervisor-clock"), home.join("shutdown-clock"));
+    let clocks = (!archive()).then(|| {
+        (
+            StillClock::stopped(supervisor.clone()),
+            StillClock::stopped(shutdown.clone()),
+        )
+    });
+    let hook = format!(
+        "CLIMON2_MONITOR_SUPERVISOR_CLOCK={} CLIMON2_MONITOR_SHUTDOWN_CLOCK={}",
+        quote(&supervisor),
+        quote(&shutdown)
+    );
+    let mut terminal = outer(&package, &format!("{hook} c2 monitor"));
     flooded(&terminal, "Flood");
     let published = format!("client published session={beta}");
     climon2_test_term::give_up::until(|gave_up| {
@@ -8228,7 +8247,6 @@ fn a_host_that_stops_reading_stalls_only_its_own_output() {
 
     terminal.stop_reading();
     terminal.wait_for_output_blocked().unwrap();
-    let stalled = Instant::now();
     terminal.send("typed while stalled").unwrap();
     let got = package.isolation.home().join("Flood.got");
     give_up::wait_for("the keys to reach Flood", || {
@@ -8245,9 +8263,27 @@ fn a_host_that_stops_reading_stalls_only_its_own_output() {
         assert!(!gave_up, "{}", monitor_log(&package));
         None
     });
-    thread::sleep((2 * deadline).saturating_sub(stalled.elapsed()));
+    let published = format!("client published session={late}");
+    climon2_test_term::give_up::until(|gave_up| {
+        if monitor_log(&package).contains(&published) {
+            return Some(());
+        }
+        assert!(!gave_up, "{}", monitor_log(&package));
+        None
+    });
+    // A round that weighs congestion at a reading starts only once the one
+    // before has weighed it at the reading before.
+    if let Some((supervisor, _)) = &clocks {
+        for at in [4_000, 4_001] {
+            supervisor.set(at);
+            let round =
+                format!("test hook: delivery stall kept at {at} ms on a clock standing still");
+            give_up::wait_for(&round, || {
+                monitor_log(&package).contains(&round).then_some(())
+            });
+        }
+    }
     terminal.send("\x1dx").unwrap();
-    let exiting = Instant::now();
     give_up::until(|gave_up| {
         let log = monitor_log(&package);
         let evidence =
@@ -8258,7 +8294,6 @@ fn a_host_that_stops_reading_stalls_only_its_own_output() {
         assert!(!gave_up, "{log}");
         None
     });
-    assert!(exiting.elapsed() < shutdown, "{:?}", exiting.elapsed());
     let confirmed = |detached: bool| {
         format!(
             "leave=Some(Confirmed) detached=Some({detached}) closed=Some(true) \

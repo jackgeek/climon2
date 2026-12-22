@@ -894,9 +894,22 @@ fn context(
         outside: crate::startup::OUTSIDE.bytes,
         links,
         relays,
-        clock: Arc::new(System),
+        clock: supervisor_clock(),
         deadlines: Arc::new(crate::shutdown::now),
     })
+}
+
+/// The clock the client supervisor schedules by: in a test build, as the
+/// file `CLIMON2_MONITOR_SUPERVISOR_CLOCK` names says (#1797).
+#[cfg(feature = "test-hooks")]
+fn supervisor_clock() -> Arc<dyn Clock + Send + Sync> {
+    crate::hooks::supervisor_clock()
+}
+
+/// The clock the client supervisor schedules by: the system's.
+#[cfg(not(feature = "test-hooks"))]
+fn supervisor_clock() -> Arc<dyn Clock + Send + Sync> {
+    Arc::new(System)
 }
 
 /// Where the monitor's identifiers start: as test hooks ask (LIM-05).
