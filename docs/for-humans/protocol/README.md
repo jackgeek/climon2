@@ -209,6 +209,11 @@ Send initial aggregate state and changes only, without heartbeat or capability
 query. Any connected `needs_attention` session means pending attention,
 independent of toast visibility. Acknowledged, disconnected and final reports
 do not qualify. These are not per-session messages or new daemon-wire operations.
+A host that has not yet taken what the monitor wrote before is not sent every
+change: once it has taken that, the monitor writes only the newest state, and
+nothing when that is the state the host last heard
+([#1905](https://github.com/jackgeek/climon2/issues/1905)). The
+[title](monitor-host/title.md) follows the same rule.
 The monitor sends the three reports ([#114](https://github.com/jackgeek/climon2/issues/114)): the initial state after its
 first frame, each change after the frame that shows it, and the root
 `clear` after it releases the host on exit. It rings the bell

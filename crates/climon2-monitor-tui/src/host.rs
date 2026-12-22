@@ -293,7 +293,12 @@ fn interrupted<T: Default>(error: io::Error) -> io::Result<T> {
 }
 
 /// Bytes on their way to the host, in order: once queued, they are written
-/// whole, however long the host takes (#285).
+/// whole, however long the host takes (#285). Nothing here limits them, so
+/// each caller of [`Output::queue`] says what bounds what it queues while a
+/// host takes nothing (#1905): entering and releasing the host queue a fixed
+/// set of writes once each, and the interface queues frames, attention
+/// states, bells, clipboard writes and what its own queries' answers turn
+/// on.
 #[derive(Default)]
 pub(crate) struct Output {
     bytes: Vec<u8>,
@@ -336,7 +341,7 @@ impl Output {
 
     /// Writes until everything is written or `to` takes no more now. A
     /// write to a terminal of a nonempty buffer never returns 0.
-    fn write(&mut self, to: &mut impl Write) -> io::Result<()> {
+    pub(crate) fn write(&mut self, to: &mut impl Write) -> io::Result<()> {
         while !self.idle() {
             match to.write(&self.bytes[self.written..]) {
                 Ok(count) => self.written += count,

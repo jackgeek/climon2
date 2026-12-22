@@ -10,6 +10,7 @@ mod input;
 mod modals;
 mod notices;
 mod relays;
+mod reports;
 
 pub(crate) use annotations::EDITOR_HOST_ROWS;
 use modals::asking;
@@ -35,6 +36,8 @@ pub(super) struct Interface {
     frames: Frames,
     /// What the host has been handed and not yet taken (#285).
     output: Output,
+    /// The attention state and title the host has yet to be handed (#1905).
+    reports: attention::Reports,
     /// What the answers to the monitor's own host queries turned on (#854).
     queries: queries::Queries,
     /// The clock the wait for those answers runs on, and when they were
@@ -203,6 +206,7 @@ impl Interface {
             context: (None, Presence::Viewed, None),
             frames: Frames::new(fps),
             output: Output::default(),
+            reports: attention::Reports::default(),
             queries: queries::Queries::default(),
             query_clock,
             asked,
@@ -237,7 +241,7 @@ impl Interface {
         (
             ending.and_then(|ending| hosted.map(|()| ending)),
             verdict,
-            self.output,
+            self.owed(),
         )
     }
 
@@ -351,15 +355,19 @@ impl Interface {
     /// selection closes every modal over it, and a removed row moves the
     /// sessions drawer's highlight.
     fn deliver(&mut self, events: Vec<library::Event>) {
+        let taken = self.output.idle();
         for event in events {
             self.delivered(event);
+        }
+        if taken {
+            self.report();
         }
         self.unlisted();
     }
 
     fn delivered(&mut self, event: library::Event) {
-        if let Some(report) = attention::told(&event) {
-            return self.output.queue(&report);
+        if self.reports.note(&event) {
+            return;
         }
         match event {
             library::Event::Bell => self.ring(),
@@ -379,7 +387,9 @@ impl Interface {
     }
 
     /// Rings the host's bell for a toast, unless the saved `bell` choice is
-    /// off (#849).
+    /// off (#849). The library reports a bell only for a toast whose frame
+    /// the host has taken ([`Interface::hand_on`]), so at most one waits
+    /// for each frame handed on (#1905).
     fn ring(&mut self) {
         if self.device.preferences.choices().bell {
             self.output.queue(BEL);
@@ -570,6 +580,7 @@ impl Interface {
         // leave the host with something to take again, and before the toast
         // is taken, so a failed draw loses neither.
         self.redraw()?;
+        self.report();
         if let Some(toast) = self.device.screen.written() {
             let events = self.monitor.titled(toast, self.clock.now());
             self.deliver(events);

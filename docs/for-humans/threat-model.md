@@ -548,7 +548,10 @@ page's title and the browser's clipboard.
   can change the count and nothing else.
 - While the monitor runs, its title changes at most once for each frame it
   paints. The monitor does not hold back or group changes beyond that, so it does not
-  promise a steady title while sessions change often.
+  promise a steady title while sessions change often. While the host takes
+  no output, the monitor keeps only the newest attention state and count for
+  it, so what waits for the host does not grow however often sessions change
+  ([#1905](https://github.com/jackgeek/climon2/issues/1905)).
 - The monitor saves the host's title when it starts and restores it at an
   orderly exit. It never asks the host for its title. A host that keeps no
   saved titles shows `🔗 climon2` after exit, and a crash restores nothing.

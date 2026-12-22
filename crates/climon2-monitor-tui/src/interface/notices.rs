@@ -14,7 +14,12 @@ impl Interface {
     /// Raises a toast of `kind` saying `text`, about no session.
     /// A copy the copy command pulled goes to the host as one clipboard
     /// write, and the notice says it was sent: the monitor cannot tell
-    /// whether the host honours the write (#476 item 9, ADR 0023).
+    /// whether the host honours the write (#476 item 9, ADR 0023). Each
+    /// run of the user's copy command queues one write, of a copy no larger
+    /// than the clipboard limit allows (ADR 0023), and no session or relay
+    /// starts a run. The
+    /// write is never dropped for a host that has yet to take its output:
+    /// the user asked for it (#1905).
     pub(super) fn copied(&mut self, text: &[u8]) {
         let write = crate::clipboard::write(text);
         self.output.queue(&write);

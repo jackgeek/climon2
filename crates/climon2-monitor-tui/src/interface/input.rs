@@ -71,6 +71,8 @@ impl Interface {
     /// and the key bindings screen saying so, or Alt-sends-Escape.
     fn answered(&mut self, answer: queries::Answer) {
         let waiting = self.queries.waiting();
+        // The kitty push and the mode set are each given once a run, so
+        // answers queue two short writes at most (#1905).
         self.output.queue(self.queries.heard(answer));
         let enhanced = self.queries.enhanced();
         self.device.bindings.enhance(enhanced);
