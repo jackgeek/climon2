@@ -134,12 +134,14 @@ monitor's two languages alike.
   keys, reconnecting, parts, searching, drafts and everything else that
   decides something. No function scores above 5, and no mutant of a changed
   function survives the page's unit tests.
-- **The page's drawing code** is exempt from mutation. It is a list of files
-  named in the repository. A file on it decides nothing, and Page scenarios
-  cover it.
+- **The page's drawing code** is exempt from both. It is a list of files
+  named in the repository,
+  [`drawing.txt`](../../../../crates/climon2-web/page/drawing.txt). A file on
+  it decides nothing, and Page scenarios cover it.
 
-The planned tool for TypeScript mutants is StrykerJS, in the mode that runs a
-plain command for each mutant.
+StrykerJS makes the TypeScript mutants, in the mode that runs a plain command
+for each one. The gate mutates all the page's logic every time, not only the
+functions a change touches.
 
 ## Security goals
 
@@ -315,5 +317,4 @@ Each of these must be built before the scenarios that need it can run:
   libraries;
 - the file of key and search cases generated from the monitor library;
 - a comparison of drawn cells in a browser with expected ones;
-- coverage, CRAP scores and mutation for TypeScript in the quality gate;
 - the axe-core rules engine, pinned, for tests only.

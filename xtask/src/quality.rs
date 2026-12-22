@@ -1139,7 +1139,24 @@ fn gates_on(os: &str, scope: Scope) -> io::Result<()> {
 }
 
 pub fn check(root: &Path, selection: Selection, scope: Scope) -> io::Result<()> {
+    if gates_the_page(env::consts::OS, scope) {
+        // First: it takes seconds, and the Rust gate can take hours.
+        check_page(root, scope)?;
+    }
     check_as(env::consts::OS, root, selection, scope)
+}
+
+/// The part of the gate that covers the web monitor's page, with the workers of `scope`.
+pub(crate) fn check_page(root: &Path, scope: Scope) -> io::Result<()> {
+    verify_tools(root)?;
+    let crapper = || tool(root, "crapper");
+    crate::page_gate::check(root, crapper, CRAP_THRESHOLD, &scope.workers()?)
+}
+
+/// Whether the gate of the system `os` covers the web monitor's page: Linux's, as all
+/// other shared source.
+fn gates_the_page(os: &str, scope: Scope) -> bool {
+    os == "linux" && scope != Scope::Native
 }
 
 /// [`check`] as the system `os` runs it: `os` decides which scopes it gates, its suite and
@@ -1956,6 +1973,15 @@ fn verify_observation(text: &str) -> io::Result<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn linux_gates_the_page_with_all_shared_source() {
+        for scope in [Scope::Ticket, Scope::Full, Scope::Host] {
+            assert!(gates_the_page("linux", scope), "{scope:?}");
+            assert!(!gates_the_page("macos", scope), "{scope:?}");
+        }
+        assert!(!gates_the_page("linux", Scope::Native));
+    }
 
     /// #1662, #1663: macOS and Windows run only the native-only gate; Linux runs any.
     #[test]

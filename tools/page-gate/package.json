@@ -1,0 +1,8 @@
+{
+  "name": "climon2-page-gate",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@stryker-mutator/core": "10.1.1"
+  }
+}

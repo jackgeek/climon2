@@ -6,6 +6,7 @@ Gates and tests
                                       The ticket gate: test's checks, coverage, crapper, mutation
   mutate [--native-only] [--mutate-all|--mutate-slice <0-9>]
                                       Coverage, crapper and mutation of shipped source
+  page-gate                           Coverage, crapper and mutation of the page's logic
   test [--workspace]                  ShellCheck, fmt, clippy and the workspace tests
 
 Quality tools

@@ -1,0 +1,8 @@
+# StrykerJS, which mutates the page's logic in the quality gate
+# (xtask/src/page_gate.rs). It is no part of the page: the page's own
+# packages are in crates/climon2-web/page. A version is written exactly, no
+# package's script runs, and an upgrade takes nothing younger than two weeks.
+[install]
+exact = true
+ignoreScripts = true
+minimumReleaseAge = 1209600
