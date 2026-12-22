@@ -223,14 +223,46 @@ colors/rendition, cursor, modes, and
 This is fidelity to the
 [qualified engine and filtering/restoration limits](../../adr/0007-daemon-owned-virtual-terminal.md),
 not a claim of complete xterm support. The current engine supports alternate
-screen mode 1049, not 47/1047. Current restoration omits scroll regions, tab
-stops, character sets, palette changes, keyboard-protocol modes, and hyperlinks;
+screen mode 1049, not 47/1047. Current restoration omits palette changes, keyboard-protocol modes, and hyperlinks;
 the normal saved-cursor exception and moving history restoration still apply.
 Keyboard-protocol negotiation, [OSC](TERMS.md#osc) clipboard and hyperlinks
 remain filtered, not newly supported by choosing a renderer: a session's
 clipboard writes reach the host only through the monitor's consent key
 ([below](#session-clipboard-copies)). Invalid
 [UTF-8](TERMS.md#unicode-and-utf-8) application bytes alone are not a protocol error.
+
+**Implemented ([#1892](https://github.com/jackgeek/climon2/issues/1892)):** a
+restoration also carries state that paints nothing itself but decides what
+later output paints. After the screen it sends, in this order and only where
+they differ from a fresh terminal's:
+
+1. The tab stops: `ESC [ 3 g`, then `ESC [ n G` and `ESC H` for each stop.
+2. The character sets G0 and G1 as text or line drawing (`ESC ( 0`,
+   `ESC ) 0`), and `SO` when G1 is in use. The saved cursor's sets are sent
+   with the saved cursor.
+3. The character that `ESC [ n b` repeats: it is printed once more over a cell
+   that already shows it, or on a blank cell that is then erased, so the
+   screen does not change.
+4. The scroll region, `ESC [ top ; bottom r`. In origin mode the cursor is then
+   positioned from the region's top row.
+
+When the cursor waits to wrap after the last column, the character there is
+printed again after the scroll region, with the character sets and the repeated
+character. The restoration's first bytes put a host an earlier stream used back
+to text in both sets, `SI` and the usual tab stops, and so does the release;
+the tab stops with `ESC [ ? 5 W`, which some terminals ignore. A client or
+renderer needs nothing new: it applies the bytes in order. Left out are:
+
+- a repeated character that is a combining mark, one that the screen neither
+  shows nor has a blank cell for, and one that is not the character before
+  a waiting wrap;
+- a cursor above the scroll region in origin mode, which no sequence can
+  position: it goes to the region's top row;
+- the character sets G2 and G3, which the engine never puts in use;
+- a wrap waiting at the saved cursor, and which rows of the screen a wrap
+  joined, which matters only when the terminal is resized;
+- a tab stop in the last column, where a tab stops anyway: it is missing only
+  once the terminal is widened.
 
 **Implemented ([#179](https://github.com/jackgeek/climon2/issues/179)):** the
 session's virtual terminal starts with alternate scroll (mode 1007) off, as
@@ -239,8 +271,8 @@ application turns it on with `ESC [ ? 1007 h`; `ESC [ ? 1007 l` and a full
 reset (`ESC c`) turn it off again. Every restoration sends the mode as the
 application left it, so a restoration before the application set it sends
 `ESC [ ? 1007 l`, and one after sends `ESC [ ? 1007 h`. **Decided (owner,
-2026-11-13):** for ordinary attaches this is the one intended change to the
-restoration bytes, which used to send `ESC [ ? 1007 h` although no application
+2026-11-13):** for ordinary attaches this was then the one intended change to
+the restoration bytes, which used to send `ESC [ ? 1007 h` although no application
 asked for it. A monitor's model starts the same way, so its views report
 alternate scroll only once the application enables it.
 

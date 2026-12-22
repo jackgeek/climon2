@@ -4,20 +4,22 @@
 
 use crate::{
     history::Ledger,
-    modes::{DIRECT, SHARED, transitions},
+    modes::{SHARED, transitions},
+    onward::Onward,
     presentation::{Mode, Presentation},
-    render::{cells, content, cursor, cursors, goto, render, screen, wrapped},
+    render::{TEXT, cells, content, cursors, designate, goto, render, screen, wrapped},
 };
-use alacritty_terminal::{
-    Grid,
-    term::{TermMode, cell::Cell},
-};
+use alacritty_terminal::{Grid, grid::Charsets, term::cell::Cell};
 
 pub(crate) const NOTICE_TEXT: &[u8] = b"[climon2: older session scrollback was discarded]";
 pub(crate) const NOTICE: &[u8] = b"\x1b[0m[climon2: older session scrollback was discarded]\r\n";
 
-/// A1: leave nothing an earlier stream may have set that history relies on.
-pub(crate) const PROLOGUE: &[u8] = b"\x1b[?2026l\x1b[r\x1b[?6l\x1b[4l\x1b[20l\x1b[?7h\x1b[0m";
+/// A1: leave nothing an earlier stream may have set that history or the
+/// state carried at the end relies on: the modes, text in both character
+/// sets with the first in use, and the usual tab stops (`CSI ? 5 W`, where
+/// the terminal knows it).
+pub(crate) const PROLOGUE: &[u8] =
+    b"\x1b[?2026l\x1b[r\x1b[?6l\x1b[4l\x1b[20l\x1b[?7h\x1b[0m\x0f\x1b(B\x1b)B\x1b[?5W";
 
 /// The next part of a restoration prefix.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -296,28 +298,25 @@ pub(crate) fn painted(grid: &Grid<Cell>, direct: bool, out: &mut Vec<u8>) {
     cursors(grid, direct, out);
 }
 
-/// Enters the alternate screen, saving the normal screen's cursor.
-pub(crate) const ALTERNATE: &[u8] = b"\x1b[?1049h";
-
-/// C5: every input and display mode and the cursor style, then, in Direct
-/// presentation, the Direct-only modes and the cursor after them.
-pub(crate) fn modes(
-    mode: TermMode,
-    style: &[u8],
-    active: &Grid<Cell>,
-    direct: bool,
-    out: &mut Vec<u8>,
-) {
-    transitions(None, mode, SHARED, out);
-    out.extend_from_slice(style);
-    if direct {
-        direct_modes(mode, active, out);
+/// Enter the alternate screen, saving the normal screen's cursor, whose
+/// character sets are `sets`; what is painted next needs the usual ones.
+pub(crate) fn enter_alternate(sets: Charsets, direct: bool, out: &mut Vec<u8>) {
+    let drawing = direct && sets != Charsets::default();
+    if drawing {
+        designate(sets, out);
+    }
+    out.extend_from_slice(b"\x1b[?1049h");
+    if drawing {
+        out.extend_from_slice(TEXT);
     }
 }
 
-/// Origin, autowrap, insert and new-line modes; setting or resetting
-/// origin may move the cursor, so it is re-established after them.
-pub(crate) fn direct_modes(mode: TermMode, active: &Grid<Cell>, out: &mut Vec<u8>) {
-    transitions(None, mode, DIRECT, out);
-    cursor(active, true, out);
+/// C5: every input and display mode and the cursor style, then, in Direct
+/// presentation, the state later output relies on and the cursor after it.
+pub(crate) fn modes(style: &[u8], onward: &Onward<'_>, direct: bool, out: &mut Vec<u8>) {
+    transitions(None, onward.mode, SHARED, out);
+    out.extend_from_slice(style);
+    if direct {
+        onward.establish(out);
+    }
 }

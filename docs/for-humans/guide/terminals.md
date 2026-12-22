@@ -43,10 +43,9 @@ How the commands behave on Windows is in [Commands](commands.md#on-windows).
   can change or turn off both in the config file.
 - **Repeats on reattach.** Every attach sends all saved history again, so your
   terminal's scrollback can hold copies of it.
-- **Not restored on attach:** scroll region, tab stops, character sets,
-  colour palette changes, keyboard protocol modes and hyperlinks. Your
-  terminal's own title is not restored when you leave. It keeps the session's
-  title (by default `c2 exec <command> <args...>`).
+- **Not restored on attach:** colour palette changes, keyboard protocol modes
+  and hyperlinks. Your terminal's own title is not restored when you leave. It
+  keeps the session's title (by default `c2 exec <command> <args...>`).
 - **Saved cursor on the alternate screen.** If a session is redrawn while an
   app is on the alternate screen, the normal screen's saved cursor is set to
   the current cursor. They usually match, but can differ after a resize while
@@ -60,9 +59,10 @@ How the commands behave on Windows is in [Commands](commands.md#on-windows).
   longer than 4096 bytes are dropped.
 - **Session size is 2 to 500 columns by 1 to 200 rows.** On a bigger terminal
   the session sits in the top-left corner. It is drawn from the daemon's copy
-  of the screen instead of being passed straight through. The scroll region is
-  not kept when switching between the two. Terminals under 2 columns wide are
-  not supported.
+  of the screen instead of being passed straight through. A cursor position
+  the app saved while the session was drawn this way is not kept once your
+  terminal and the session are the same size. Terminals under 2 columns wide
+  are not supported.
 - **Only attaching to yourself directly is caught.** Other loops, such as two
   sessions each attached inside the other, are up to you to avoid.
 - **Little is restored after a crash.** If the session daemon vanishes, the

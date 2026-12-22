@@ -644,6 +644,7 @@ tests that prove it in `tests/revision1/` (`startup.rs`, `ending.rs`,
 | Retention with an unfinished restoration, and eviction | `retention_with_an_unconfirmed_restoration_keeps_only_the_newest_rows`, `identical_rows_evict_and_cleared_history_has_no_stale_notice` |
 | Derived presentation of an oversized host | `a_ready_controllers_resize_reports_the_actual_geometry_after_its_acceptance`, `monitor_mode_restorations_are_canonical_at_the_effective_geometry_whatever_the_host` |
 | A waiting alternate screen restored before input | `a_waiting_alternate_screen_is_restored_before_input_is_admitted` |
+| Output after an attach scrolling only the rows the program chose, the last row kept still (#1892) | `output_after_an_attach_scrolls_the_rows_the_program_chose` |
 | Detach (Leave) and reattachment | `leave_releases_then_reports_and_a_reattachment_resumes` |
 | Takeover with release, taking control back | `takeover_releases_the_alternate_screen_and_the_exit_leaves_it` |
 | Controller-driven size, input outside the control period | `the_controller_drives_the_size_and_a_hand_back_restores_the_remaining_size`, `stale_and_superseded_authority_is_rejected_and_never_re_enables_input` |

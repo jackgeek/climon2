@@ -9,7 +9,7 @@ fn text(bytes: &[u8]) -> String {
 
 /// The suffix after phase A's preservation scroll of a 3-row host.
 fn suffix(prefix: &str) -> &str {
-    let lead = "\x1b[?2026l\x1b[r\x1b[?6l\x1b[4l\x1b[20l\x1b[?7h\x1b[0m\x1b[3;1H\n\n\n";
+    let lead = "\x1b[?2026l\x1b[r\x1b[?6l\x1b[4l\x1b[20l\x1b[?7h\x1b[0m\x0f\x1b(B\x1b)B\x1b[?5W\x1b[3;1H\n\n\n";
     prefix.strip_prefix(lead).unwrap()
 }
 
