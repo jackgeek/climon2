@@ -25,8 +25,12 @@ use support::{Package, scripted_to, sizes};
 
 const ROWS: u16 = 30;
 const COLS: u16 = 120;
-/// The session's rows below the status drawer.
-const SESSION_ROWS: u16 = ROWS - 3;
+/// The session's rows below the band, inside the session frame and its
+/// padding.
+const SESSION_ROWS: u16 = ROWS - 5;
+/// The session's columns inside the session frame and its padding, with
+/// no drawer beside it.
+const FULL: u16 = COLS - 4;
 /// The drawer's default width, 20% of the host.
 const SMALL: u16 = 24;
 
@@ -117,18 +121,26 @@ fn shows(terminal: &Terminal, what: &str, shown: impl Fn(&str) -> bool) -> Strin
     })
 }
 
-/// Whether the drawer shows, its title in its border below the status
-/// drawer.
+/// Whether the drawer shows: its heading on the band, and its rule under
+/// it beside the session frame's top edge.
 fn drawer(screen: &str) -> bool {
-    screen
-        .lines()
-        .nth(3)
-        .is_some_and(|row| row.starts_with("╭─ sessions ─"))
+    let mut rows = screen.lines();
+    let heading = rows.next().is_some_and(|row| row.starts_with(" c2 "));
+    let rule = rows.next().is_some_and(|row| {
+        let small = usize::from(SMALL);
+        row.chars().take(small).all(|cell| cell == '─') && row.chars().nth(small) == Some('▄')
+    });
+    heading && rule
 }
 
-/// Whether the status drawer's label is `title`.
+/// Whether the band's label, after any drawer's heading, is `title`.
 fn labelled(screen: &str, title: &str) -> bool {
-    screen.starts_with(&format!("╭─ {title} "))
+    let band = screen.lines().next().unwrap_or_default();
+    let heading = ["c2", "⌕", "≪"];
+    let mut words = band
+        .split_whitespace()
+        .skip_while(|word| heading.contains(word));
+    words.next() == Some(title)
 }
 
 fn preferences(package: &Package) -> String {
@@ -170,13 +182,13 @@ fn drw_01_ctrl_s_opens_focuses_and_closes_the_drawer_and_a_restart_keeps_it() {
     configure(&package, "");
     session(&package, "Alpha");
     let mut terminal = monitor(&package);
-    sized(&package, &terminal, "Alpha", COLS);
+    sized(&package, &terminal, "Alpha", FULL);
     receives(&package, "Alpha", "the focus-in", |got| {
         got.ends_with(b"\x1b[I")
     });
     terminal.send("\x13").unwrap();
     shows(&terminal, "the drawer", drawer);
-    sized(&package, &terminal, "Alpha", COLS - SMALL);
+    sized(&package, &terminal, "Alpha", FULL - SMALL);
     receives(&package, "Alpha", "the focus-out", |got| {
         got.ends_with(b"\x1b[O")
     });
@@ -191,22 +203,22 @@ fn drw_01_ctrl_s_opens_focuses_and_closes_the_drawer_and_a_restart_keeps_it() {
         got.ends_with(b"\x1b[O\x1b[Ic")
     });
     terminal.send("\x13\x13").unwrap();
-    sized(&package, &terminal, "Alpha", COLS);
+    sized(&package, &terminal, "Alpha", FULL);
     shows(&terminal, "the drawer closed", |screen| !drawer(screen));
     assert!(preferences(&package).contains("sessions_drawer = \"hidden\""));
     // The detached session had its own size before the monitor sized it.
     let resized = sizes(&package, "Alpha")[1..].to_vec();
-    let expected = [COLS, COLS - SMALL, COLS].map(|cols| format!("{SESSION_ROWS} {cols}"));
+    let expected = [FULL, FULL - SMALL, FULL].map(|cols| format!("{SESSION_ROWS} {cols}"));
     assert_eq!(resized, expected, "once per change");
     terminal.send("\x13").unwrap();
-    sized(&package, &terminal, "Alpha", COLS - SMALL);
+    sized(&package, &terminal, "Alpha", FULL - SMALL);
     exited(terminal);
     assert!(preferences(&package).contains("sessions_drawer = \"small\""));
 
     let before = got(&package, "Alpha").len();
     let mut terminal = monitor(&package);
     shows(&terminal, "the drawer at start-up", drawer);
-    sized(&package, &terminal, "Alpha", COLS - SMALL);
+    sized(&package, &terminal, "Alpha", FULL - SMALL);
     // The focus-in comes once the session is viewed: focus in the session.
     receives(&package, "Alpha", "the focus-in after the restart", |got| {
         got[before..].ends_with(b"\x1b[I")
@@ -244,7 +256,7 @@ fn drw_11_keys_during_a_slide_act_on_its_end_state_resizing_once_per_change() {
     .unwrap();
     session(&package, "Alpha");
     let mut terminal = monitor(&package);
-    sized(&package, &terminal, "Alpha", COLS);
+    sized(&package, &terminal, "Alpha", FULL);
     receives(&package, "Alpha", "the focus-in", |got| {
         got.ends_with(b"\x1b[I")
     });
@@ -252,13 +264,13 @@ fn drw_11_keys_during_a_slide_act_on_its_end_state_resizing_once_per_change() {
     receives(&package, "Alpha", "the focus-out", |got| {
         got.ends_with(b"\x1b[O")
     });
-    sized(&package, &terminal, "Alpha", COLS - SMALL);
+    sized(&package, &terminal, "Alpha", FULL - SMALL);
     shows(&terminal, "the drawer", drawer);
     terminal.send("\x13").unwrap();
-    sized(&package, &terminal, "Alpha", COLS);
+    sized(&package, &terminal, "Alpha", FULL);
     shows(&terminal, "the drawer closed", |screen| !drawer(screen));
     let resized = sizes(&package, "Alpha")[1..].to_vec();
-    let expected = [COLS, COLS - SMALL, COLS].map(|cols| format!("{SESSION_ROWS} {cols}"));
+    let expected = [FULL, FULL - SMALL, FULL].map(|cols| format!("{SESSION_ROWS} {cols}"));
     assert_eq!(resized, expected, "once per change");
     assert!(!got(&package, "Alpha").contains(&b'a'));
     assert!(!got(&package, "Alpha").contains(&b'b'));
@@ -310,9 +322,9 @@ fn moves_between_small_and_large(colours: &'static [(usize, [u8; 3])]) {
     slow(&package);
     session(&package, "Alpha");
     let mut terminal = monitor_with(&package, colours);
-    sized(&package, &terminal, "Alpha", COLS);
+    sized(&package, &terminal, "Alpha", FULL);
     terminal.send("\x13").unwrap();
-    sized(&package, &terminal, "Alpha", COLS - SMALL);
+    sized(&package, &terminal, "Alpha", FULL - SMALL);
     shows(&terminal, "the small drawer", drawer);
     let before = sizes(&package, "Alpha").len();
     terminal.send("/zz").unwrap();
@@ -324,7 +336,7 @@ fn moves_between_small_and_large(colours: &'static [(usize, [u8; 3])]) {
     shows(&terminal, "the small drawer again", |screen| {
         drawer(screen) && !support::drawer::any(screen)
     });
-    sized(&package, &terminal, "Alpha", COLS - SMALL);
+    sized(&package, &terminal, "Alpha", FULL - SMALL);
     assert_eq!(sizes(&package, "Alpha").len(), before, "never resized");
     let got = got(&package, "Alpha");
     assert!(!got.contains(&b'z') && !got.contains(&b'q'), "{got:?}");
@@ -355,14 +367,14 @@ fn chr_12_the_large_drawer_covers_the_session_and_uncovers_it() {
     slow(&package);
     session(&package, "Alpha");
     let mut terminal = monitor_with(&package, REPLIES);
-    sized(&package, &terminal, "Alpha", COLS);
+    sized(&package, &terminal, "Alpha", FULL);
     let before = sizes(&package, "Alpha").len();
     terminal.send("\x1dgzz").unwrap();
     shows(&terminal, "the large drawer searching", |screen| {
         searched(screen, "zz")
     });
     terminal.send(ESCAPE).unwrap();
-    let size = format!("size {SESSION_ROWS} {COLS}");
+    let size = format!("size {SESSION_ROWS} {FULL}");
     shows(&terminal, "the session uncovered", |screen| {
         !support::drawer::any(screen) && screen.contains(&size)
     });
@@ -384,13 +396,13 @@ fn drw_09_the_width_changes_with_plus_minus_and_a_drag_and_is_kept() {
     configure(&package, "");
     session(&package, "Alpha");
     let mut terminal = monitor(&package);
-    sized(&package, &terminal, "Alpha", COLS);
+    sized(&package, &terminal, "Alpha", FULL);
     terminal.send("\x13+").unwrap();
-    sized(&package, &terminal, "Alpha", COLS - SMALL - 1);
+    sized(&package, &terminal, "Alpha", FULL - SMALL - 1);
     terminal.send("-").unwrap();
-    sized(&package, &terminal, "Alpha", COLS - SMALL);
+    sized(&package, &terminal, "Alpha", FULL - SMALL);
     terminal.send("-").unwrap();
-    sized(&package, &terminal, "Alpha", COLS - SMALL + 1);
+    sized(&package, &terminal, "Alpha", FULL - SMALL + 1);
     let before = sizes(&package, "Alpha").len();
     // The border is the drawer's last column, 23 cells wide now.
     let left = MouseButton::Left;
@@ -398,7 +410,7 @@ fn drw_09_the_width_changes_with_plus_minus_and_a_drag_and_is_kept() {
     terminal.mouse(Mouse::Drag(left), 10, 30).unwrap();
     terminal.mouse(Mouse::Drag(left), 10, 40).unwrap();
     terminal.mouse(Mouse::Release(left), 10, 40).unwrap();
-    sized(&package, &terminal, "Alpha", COLS - 41);
+    sized(&package, &terminal, "Alpha", FULL - 41);
     assert_eq!(
         sizes(&package, "Alpha").len(),
         before + 1,
@@ -414,8 +426,10 @@ fn drw_09_the_width_changes_with_plus_minus_and_a_drag_and_is_kept() {
     });
     terminal.mouse(Mouse::Press(left), 10, 60).unwrap();
     terminal.mouse(Mouse::Release(left), 10, 60).unwrap();
-    // Host column 61 is the session's 20th, host row 11 its 8th.
-    let click = b"\x1b[I\x1b[<0;20;8M\x1b[<0;20;8m";
+    // Inside the drawer's 41 columns and the session frame's two, host
+    // column 61 is the session's 18th, and below the band and the frame's
+    // two rows host row 11 is its 8th.
+    let click = b"\x1b[I\x1b[<0;18;8M\x1b[<0;18;8m";
     receives(&package, "Alpha", "the second click alone", |got| {
         got.ends_with(click)
     });
@@ -427,7 +441,7 @@ fn drw_09_the_width_changes_with_plus_minus_and_a_drag_and_is_kept() {
     exited(terminal);
 
     let terminal = monitor(&package);
-    sized(&package, &terminal, "Alpha", COLS - 41);
+    sized(&package, &terminal, "Alpha", FULL - 41);
     exited(terminal);
     finished(&package);
 }
@@ -444,12 +458,14 @@ fn drw_04_enter_a_click_and_alt_arrows_switch_sessions() {
     session(&package, "Alpha");
     session(&package, "Beta");
     let mut terminal = monitor(&package);
+    // A row's title, on its second line, in the drawer's columns.
     let title = |screen: &str, line: usize| {
         let row = screen.lines().nth(line).unwrap_or_default();
-        row.trim_matches(['│', ' ', '▌']).to_owned()
+        let drawer: String = row.chars().take(usize::from(SMALL)).collect();
+        drawer.trim_matches(['│', ' ', '▌']).to_owned()
     };
     let listed = |screen: &str| {
-        let titles = [title(screen, 5), title(screen, 8)];
+        let titles = [title(screen, 3), title(screen, 6)];
         titles.contains(&"Alpha".to_owned()) && titles.contains(&"Beta".to_owned())
     };
     shows(&terminal, "a session selected", |screen| {
@@ -459,7 +475,7 @@ fn drw_04_enter_a_click_and_alt_arrows_switch_sessions() {
     let screen = shows(&terminal, "both rows in the drawer", |screen| {
         drawer(screen) && listed(screen)
     });
-    let (upper, lower) = (title(&screen, 5), title(&screen, 8));
+    let (upper, lower) = (title(&screen, 3), title(&screen, 6));
     terminal.send("\x1b\x1b[I\x1b[1;3A").unwrap();
     shows(&terminal, "Alt+Up", |screen| labelled(screen, &upper));
     terminal.send("\x1b[1;3B").unwrap();
@@ -472,7 +488,7 @@ fn drw_04_enter_a_click_and_alt_arrows_switch_sessions() {
     terminal.send("\r").unwrap();
     // Once its application has redrawn at the narrowed size, the session
     // takes input.
-    let narrowed = format!("size {SESSION_ROWS} {}", COLS - SMALL);
+    let narrowed = format!("size {SESSION_ROWS} {}", FULL - SMALL);
     shows(&terminal, "Enter switched and controlling", |screen| {
         let narrowed = screen
             .lines()
@@ -480,7 +496,7 @@ fn drw_04_enter_a_click_and_alt_arrows_switch_sessions() {
             .is_some_and(|row| row.contains(&narrowed));
         let controlling = screen
             .lines()
-            .nth(1)
+            .next()
             .is_some_and(|row| row.contains("Controlling"));
         labelled(screen, &lower) && controlling && narrowed
     });
@@ -492,10 +508,10 @@ fn drw_04_enter_a_click_and_alt_arrows_switch_sessions() {
         got.contains(&b'e')
     });
     terminal
-        .mouse(Mouse::Press(MouseButton::Left), 5, 5)
+        .mouse(Mouse::Press(MouseButton::Left), 3, 5)
         .unwrap();
     terminal
-        .mouse(Mouse::Release(MouseButton::Left), 5, 5)
+        .mouse(Mouse::Release(MouseButton::Left), 3, 5)
         .unwrap();
     shows(&terminal, "the click switched", |screen| {
         labelled(screen, &upper)
@@ -533,26 +549,26 @@ fn a_key_or_paste_read_with_a_command_that_resizes_the_session_reaches_it() {
     fs::write(&path, format!("{config}[tui]\nanimations = false\n")).unwrap();
     session(&package, "Alpha");
     let mut terminal = monitor(&package);
-    sized(&package, &terminal, "Alpha", COLS);
+    sized(&package, &terminal, "Alpha", FULL);
     receives(&package, "Alpha", "the focus-in", |got| {
         got.ends_with(b"\x1b[I")
     });
     let monitor = monitor_pid(&package);
-    let full = (SESSION_ROWS, COLS);
+    let full = (SESSION_ROWS, FULL);
     for (read, wanted) in [
         (&b"\x13x"[..], &b"x"[..]),
         (b"\x13\x1b[200~pasted\x1b[201~", b"pasted"),
     ] {
         terminal.send("\x13").unwrap();
         shows(&terminal, "the drawer", drawer);
-        sized(&package, &terminal, "Alpha", COLS - SMALL);
+        sized(&package, &terminal, "Alpha", FULL - SMALL);
         // Keys during the narrowing's restoration reach no session
-        // (CTL-05): the status drawer says Controlling once it is ready.
-        let narrowed = format!("size {SESSION_ROWS} {}", COLS - SMALL);
+        // (CTL-05): the band says Controlling once it is ready.
+        let narrowed = format!("size {SESSION_ROWS} {}", FULL - SMALL);
         shows(&terminal, "the narrowed session ready", |screen| {
             let mut rows = screen.lines();
-            let controlling = rows.nth(1).is_some_and(|row| row.contains("Controlling"));
-            controlling && rows.nth(1).is_some_and(|row| row.contains(&narrowed))
+            let controlling = rows.next().is_some_and(|row| row.contains("Controlling"));
+            controlling && rows.nth(2).is_some_and(|row| row.contains(&narrowed))
         });
         read_reaches(&package, (&mut terminal, monitor), read, (wanted, full));
     }
@@ -639,7 +655,7 @@ fn lim_02_what_opening_the_drawer_brings_reaches_a_session_whose_operations_were
     session(&package, "Alpha");
     let daemon = Pid::from_raw(i32::try_from(package.metadata().daemon_pid).unwrap());
     let mut terminal = monitor(&package);
-    sized(&package, &terminal, "Alpha", COLS);
+    sized(&package, &terminal, "Alpha", FULL);
     receives(&package, "Alpha", "the focus-in", |got| {
         got.ends_with(b"\x1b[I")
     });
@@ -651,13 +667,10 @@ fn lim_02_what_opening_the_drawer_brings_reaches_a_session_whose_operations_were
         screen.contains("Input not sent")
     });
     terminal.send("\x13").unwrap();
-    shows(&terminal, "the drawer at its width", |screen| {
-        let border = screen.lines().nth(3).unwrap_or_default();
-        drawer(screen) && border.chars().nth(usize::from(SMALL) - 1) == Some('╮')
-    });
+    shows(&terminal, "the drawer at its width", drawer);
     kill(daemon, Signal::SIGCONT).unwrap();
 
-    sized(&package, &terminal, "Alpha", COLS - SMALL);
+    sized(&package, &terminal, "Alpha", FULL - SMALL);
     receives(&package, "Alpha", "the focus-out", |got| {
         got.ends_with(b"\x1b[O")
     });

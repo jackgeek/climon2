@@ -193,7 +193,7 @@ mod tests {
             ..running()
         };
         let top = |width| drawer(&status, width).remove(0);
-        assert_eq!(top(46), "╭─ api • vim notes.txt ─── Ctrl+P: commands ─╮");
+        assert_eq!(top(46), "╭─ api • vim notes.txt ─── Ctrl+P: Commands ─╮");
         assert_eq!(top(45), "╭─ api • vim notes.txt ─────────────────────╮");
         assert_eq!(top(25), "╭─ api • vim notes.txt ─╮");
         assert_eq!(top(24), "╭─ api • vim notes.t… ─╮");
@@ -273,7 +273,7 @@ mod tests {
         assert_eq!(
             bar(&status, 79),
             format!(
-                "vim      Cont…   connection refused    …   Ctrl+P: commands{}",
+                "vim      Cont…   connection refused    …   Ctrl+P: Commands{}",
                 " ".repeat(20)
             )
         );
@@ -294,7 +294,7 @@ mod tests {
             items: Some(&items),
             ..running()
         };
-        assert_eq!(bar(&status, 39), "api • vim   Direct     Ctrl+P: commands");
+        assert_eq!(bar(&status, 39), "api • vim   Direct     Ctrl+P: Commands");
         assert_eq!(bar(&status, 38), "api • vim   Direct                    ");
         assert_eq!(bar(&status, 20), "api • vim   Direct  ");
         assert_eq!(bar(&status, 19), "api • vim          ");
@@ -324,7 +324,7 @@ mod tests {
             items: Some(&items),
             ..running()
         };
-        assert_eq!(drawer(&status, 30)[0], "╭─ vim ─── Ctrl+P: commands ─╮");
-        assert_eq!(drawer(&status, 29)[0], "╭──────── Ctrl+P: commands ─╮");
+        assert_eq!(drawer(&status, 30)[0], "╭─ vim ─── Ctrl+P: Commands ─╮");
+        assert_eq!(drawer(&status, 29)[0], "╭──────── Ctrl+P: Commands ─╮");
     }
 }

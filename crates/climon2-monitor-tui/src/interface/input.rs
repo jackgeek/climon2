@@ -142,12 +142,14 @@ impl Interface {
     fn mouse(&mut self, mouse: Mouse, typed: &mut Vec<u8>) -> io::Result<Option<Ending>> {
         let taking = self.taking();
         let toasted = self.toasted(mouse);
+        let session = self.device.screen.session_area();
         let target = taking.as_ref().map(|taking| {
+            // Chrome round the session's area keeps its cells (CHR-06).
             let area = Area {
-                cols: taking.cols,
-                rows: taking.rows,
-                top: self.device.screen.origin(),
-                left: self.device.screen.left(),
+                cols: taking.cols.min(session.width),
+                rows: taking.rows.min(session.height),
+                top: session.y,
+                left: session.x,
             };
             (&taking.target, area)
         });
@@ -299,9 +301,9 @@ mod tests {
     use super::super::tests::{Runtime, Stopping, started};
     use super::{Mouse, inspected};
 
-    /// CHR-06 (Monitor supplement, #855): a click on the status drawer's
-    /// palette hint opens the command palette; a wheel notch there, or a
-    /// click on the drawer's border, does nothing.
+    /// CHR-06 (Monitor supplement, #855): a click on the band's palette
+    /// hint opens the command palette; a wheel notch there, or a click on
+    /// the session frame, does nothing.
     #[test]
     fn chr_06_a_click_on_the_drawers_hint_opens_the_palette() {
         use crate::screen::Spot;
@@ -310,9 +312,17 @@ mod tests {
         let runtime = Runtime::prepared(&home);
         let mut stopping = Stopping(started(&home), runtime);
         let interface = &mut stopping.0;
+        // The host has taken what start-up queued, so a frame is drawn.
+        interface.output = crate::host::Output::default();
+        // Wide enough for the band's hint.
+        let wide = climon2_core::protocol::TerminalSize {
+            cols: 120,
+            rows: 12,
+        };
+        interface.handle(super::super::Event::Resize(wide)).unwrap();
         interface.show().unwrap();
         let screen = &interface.device.screen;
-        let cols = screen.desire().unwrap().cols;
+        let cols = screen.overlay().width;
         let hint = (0..cols)
             .find(|&column| screen.on_status((column, 0)) == Some(Some(Spot::Hint)))
             .unwrap();

@@ -39,7 +39,7 @@ impl Large {
         frame(look, place, buffer);
         let parts = self.parts(place);
         let line = Style::new().fg(look.theme.colour(BRIGHT_BLACK));
-        let edged = place.bordered || look.tint.is_none();
+        let edged = place.bordered() || look.tint.is_none();
         separator((place, edged), parts, line, buffer);
         self.list(look, parts.list, place, buffer);
         if let Some(pane) = parts.pane {
@@ -179,7 +179,7 @@ fn separator((place, edged): (Place, bool), parts: Parts, line: Style, buffer: &
     }
     let cells = usize::from(area.width);
     buffer.set_stringn(area.x, area.y, "─".repeat(cells), cells, line);
-    if place.bordered {
+    if place.bordered() {
         buffer.set_string(place.area.x, area.y, "├", line);
     }
     if edged {
@@ -338,7 +338,7 @@ mod tests {
         let height = u16::try_from(rows.len()).unwrap() + 4;
         let place = Place {
             area: Rect::new(0, 0, width, height),
-            bordered: true,
+            edge: crate::drawer::Edge::Border,
         };
         let look = Look {
             rows,
@@ -498,7 +498,7 @@ mod tests {
         use climon2_monitor::annotations::Note;
         let place = Place {
             area: Rect::new(0, 0, 61, 5),
-            bordered: false,
+            edge: crate::drawer::Edge::Plain,
         };
         let note_rows = |note: String| {
             let mut rows = rows(&[("Running", None, "Alpha")]);
@@ -523,7 +523,7 @@ mod tests {
         typed(&mut large, "abcdefghijklmnopqrstuvwxyz", &rows);
         let place = Place {
             area: Rect::new(0, 1, 20, 7),
-            bordered: true,
+            edge: crate::drawer::Edge::Border,
         };
         let (shown, cursor) = shown(&large, &rows, place);
         assert_eq!(shown[1], "│ klmnopqrstuvwxyz │");

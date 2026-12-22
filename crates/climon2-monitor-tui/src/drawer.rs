@@ -67,24 +67,47 @@ pub(crate) enum Asked {
     Delete,
 }
 
-/// Where the drawer is drawn: its area, and whether chrome draws it a
-/// border.
+/// Where the drawer is drawn: its area, and what sets it apart from the
+/// session.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct Place {
     pub(crate) area: Rect,
-    pub(crate) bordered: bool,
+    pub(crate) edge: Edge,
+}
+
+/// What sets the drawer apart from the session (chrome.md, "Chrome on and
+/// off", and sessions-drawer.md, "What a row shows").
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Edge {
+    /// A rounded border: the large drawer with chrome on.
+    Border,
+    /// The tint, or a bright black `│` edge where there is none: the large
+    /// drawer with chrome off.
+    Plain,
+    /// The small drawer: a bright black `─` rule along its top, under the
+    /// band's heading. Beside the session frame, which is its edge, nothing
+    /// else; otherwise the tint or the `│` edge as well.
+    Ruled { framed: bool },
 }
 
 impl Place {
+    /// Whether chrome draws it a rounded border.
+    pub(crate) fn bordered(self) -> bool {
+        self.edge == Edge::Border
+    }
+
     /// The rows' area: inside the border with chrome on, otherwise all but
-    /// the right edge.
+    /// the right edge, and below the rule of a ruled drawer.
     pub(crate) fn list(self) -> Rect {
         let area = self.area;
-        if self.bordered {
+        if self.bordered() {
             return area.inner(ratatui::layout::Margin::new(1, 1));
         }
+        let ruled = u16::from(matches!(self.edge, Edge::Ruled { .. })).min(area.height);
         Rect {
+            y: area.y + ruled,
             width: area.width.saturating_sub(1),
+            height: area.height - ruled,
             ..area
         }
     }
@@ -415,7 +438,7 @@ pub(super) mod tests {
     /// A bordered drawer 20 wide showing two rows (8 lines inside).
     pub(super) const PLACE: Place = Place {
         area: Rect::new(0, 1, 20, 8),
-        bordered: true,
+        edge: crate::drawer::Edge::Border,
     };
 
     pub(super) fn key(drawer: &mut SessionsDrawer, key: Key, rows: &[View]) -> Asked {
@@ -447,6 +470,25 @@ pub(super) mod tests {
         small.enlarge(&rows, None);
         assert_eq!((small.cells(120), small.shown(120)), (100, 100));
         assert_eq!(small.committed(), Some(Width::Cells(100)));
+    }
+
+    /// DRW-02 (pure supplement, #511): a new drawer opened large lists rows
+    /// down to its last line, keeping none for a hub monitor's strip until
+    /// told there is one.
+    #[test]
+    fn a_new_drawer_keeps_no_line_for_a_strip_until_told() {
+        let rows = letters(7);
+        let place = Place {
+            area: Rect::new(0, 0, 20, 7),
+            edge: Edge::Border,
+        };
+        let mut drawer = SessionsDrawer::new(false, Width::Percent(20));
+        drawer.enlarge(&rows, None);
+        let listed = lines(&drawn(&drawer, &rows, place, (None, None)));
+        assert!(listed[5].contains(" c"), "{listed:?}");
+        drawer.keep_strip(true);
+        let kept = lines(&drawn(&drawer, &rows, place, (None, None)));
+        assert_eq!(kept[5], format!("│{:18}│", ""), "{kept:?}");
     }
 
     /// DRW-02, DRW-03 and DRW-08 (pure supplement, #858): the large
@@ -598,7 +640,7 @@ pub(super) mod tests {
         let drawer = SessionsDrawer::new(true, Width::Cells(20));
         let place = Place {
             area: Rect::new(0, 0, 20, 17),
-            bordered: true,
+            edge: crate::drawer::Edge::Border,
         };
         let buffer = drawn(&drawer, &rows, place, (None, None));
         assert_eq!(
@@ -633,12 +675,52 @@ pub(super) mod tests {
         assert!(!buffer[(11, 1)].modifier.contains(Modifier::REVERSED));
         let narrow = Place {
             area: Rect::new(0, 0, 20, 5),
-            bordered: true,
+            edge: crate::drawer::Edge::Border,
         };
         let mut short = rows[..1].to_vec();
         short[0].machine = Some("a-long-machine".to_owned());
         let buffer = drawn(&drawer, &short, narrow, (None, None));
         assert_eq!(lines(&buffer)[1], "│  Running  a-lon… │");
+    }
+
+    /// CHR-02, CHR-03 and CHR-08 (pure supplement; chrome.md, "The band"):
+    /// the small drawer's rows start under a bright black `─` rule along
+    /// its top, under the band's heading; beside the session frame that is
+    /// all that sets it apart, with no edge and no tint, and otherwise it
+    /// keeps its tint, or its `│` edge without one.
+    #[test]
+    fn chr_02_the_small_drawer_starts_under_a_rule() {
+        let rows = letters(1);
+        let drawer = SessionsDrawer::new(true, Width::Cells(12));
+        let place = |framed| Place {
+            area: Rect::new(0, 1, 12, 5),
+            edge: crate::drawer::Edge::Ruled { framed },
+        };
+        assert_eq!(place(true).list(), Rect::new(0, 2, 11, 4));
+        let framed = drawn(&drawer, &rows, place(true), (None, None));
+        assert_eq!(
+            lines(&framed),
+            [
+                "────────────",
+                "  Running   ",
+                " a          ",
+                " ────────── ",
+                "            ",
+            ]
+        );
+        assert_eq!(framed[(0, 1)].fg, Color::DarkGray, "the rule");
+        let edged = drawn(&drawer, &rows, place(false), (None, None));
+        assert_eq!(lines(&edged)[0], "────────────");
+        assert_eq!(lines(&edged)[1], "  Running  │");
+        let tint = Color::Rgb(20, 20, 20);
+        let tinted = drawn(&drawer, &rows, place(false), (Some(tint), None));
+        assert_eq!((tinted[(0, 1)].bg, tinted[(11, 5)].bg), (tint, tint));
+        assert_eq!(framed[(11, 5)].bg, Color::Reset);
+        let empty = Place {
+            area: Rect::new(0, 1, 12, 0),
+            edge: crate::drawer::Edge::Ruled { framed: true },
+        };
+        assert_eq!(empty.list(), Rect::new(0, 1, 11, 0));
     }
 
     /// DRW-02 (pure supplement): the highlighted row is reversed on all its
@@ -653,7 +735,7 @@ pub(super) mod tests {
         drawer.step(&rows, Some(&id(1)));
         let place = Place {
             area: Rect::new(0, 0, 12, 6),
-            bordered: false,
+            edge: crate::drawer::Edge::Plain,
         };
         let buffer = drawn(&drawer, &rows, place, (None, Some(&id(1))));
         assert_eq!(
