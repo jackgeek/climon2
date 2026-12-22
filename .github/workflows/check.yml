@@ -79,12 +79,13 @@ permissions:
 #
 # Each macOS job asks for the hosted machine of the run's attempt (#1914;
 # docs/for-humans/quality-runners.md, "When GitHub has no macOS runner"):
-# macos-15 first, and after a rerun of the failed jobs macos-26, and round
-# again. GitHub ends a job it has no runner for, and
+# macos-15 first, and after a rerun of the failed jobs macos-15-intel, then
+# macos-26, and round again. GitHub ends a job it has no runner for, and
 # a job cannot change machine while it waits. The platforms job lists the
 # machines, for a pull request and a push to main only: a tag and a release
 # stay on macos-15. A job's name, or its summary, says where it ran. No job
-# here ever names a machine of the owner's.
+# here ever names a machine of the owner's. Selecting bash 5 has a time
+# limit: a hosted Intel Mac builds it when the cache has none (#1914).
 #
 # tools/affected.py decides whether a pull request's change affects a system.
 # A push to main, a tag and a release run every job of both systems and the
@@ -200,6 +201,7 @@ jobs:
         if: runner.os == 'macOS'
         uses: ./.github/actions/shellcheck
       - uses: ./.github/actions/controlled-bash
+        timeout-minutes: 15
       - name: Check native interface specification declarations and examples
         run: python3 docs/for-humans/protocol/monitor-client/check.py
       # SEC-08: the independent reference reproduces the published Noise
@@ -576,6 +578,7 @@ jobs:
       - name: Install universal payload targets for install tests
         run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
       - uses: ./.github/actions/controlled-bash
+        timeout-minutes: 15
       - name: Select the changed-source mutation base (fixture history is checked independently)
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
@@ -687,6 +690,7 @@ jobs:
       - name: Require the advertised architecture
         run: bash tools/runner-machine.sh
       - uses: ./.github/actions/controlled-bash
+        timeout-minutes: 15
       - name: Verify the exact downloaded artifact
         run: |
           cd target/dist
@@ -1072,6 +1076,7 @@ jobs:
         timeout-minutes: 5
         run: bash tools/apt-install.sh clang libclang-dev vim less
       - uses: ./.github/actions/controlled-bash
+        timeout-minutes: 15
       - name: Verify the exact downloaded artifact
         run: |
           cd target/dist
