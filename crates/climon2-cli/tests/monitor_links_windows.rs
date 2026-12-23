@@ -899,6 +899,8 @@ fn hos_01_a_hostile_relays_text_reaches_the_hub_monitor_as_inert_text(model: Hos
     }
     // The list cuts a long title (#1484): a search finds each row, and the
     // band names it whole once it is selected.
+    // The machine's chip is at most 16 cells, so it cuts the long name.
+    let chip = "evil]2;PWNED-…";
     for (search, status, whole) in [
         ("1049lA", "Needs attention", TITLES_SHOWN[0]),
         ("1049lB", "Needs attention", TITLES_SHOWN[1]),
@@ -910,7 +912,7 @@ fn hos_01_a_hostile_relays_text_reaches_the_hub_monitor_as_inert_text(model: Hos
     ] {
         drawer::wait_open(&mut monitor);
         monitor.send(search).unwrap();
-        lists(&mut monitor, &[&[status, NAME_SHOWN]]);
+        lists(&mut monitor, &[&[status, chip]]);
         monitor.send("\r").unwrap();
         drawer::wait_closed(&mut monitor);
         let named = |screen: &str| screen.lines().next().is_some_and(|top| top.contains(whole));
