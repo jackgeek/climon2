@@ -110,10 +110,7 @@ mod tests {
 
     /// The second paired browser of these tests.
     fn laptop() -> Paired {
-        Paired {
-            browser: named(DOUBLED, "Laptop"),
-            paired: 1_797_498_720,
-        }
+        Paired::at(named(DOUBLED, "Laptop"), 1_797_498_720)
     }
 
     /// A hall with the web views of two paired browsers, the phone's

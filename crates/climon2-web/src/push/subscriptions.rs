@@ -147,7 +147,7 @@ pub(crate) mod tests {
             name: Supplied::name("phone").unwrap(),
             address: address.to_owned(),
         };
-        Paired { browser, paired: 5 }
+        Paired::at(browser, 5)
     }
 
     /// The entry of the subscription of [`paired`]'s browser at `address`.

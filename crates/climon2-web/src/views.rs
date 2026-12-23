@@ -529,6 +529,12 @@ impl Views {
         self.views.len()
     }
 
+    /// The paired browser of each connection: one that signed in uses
+    /// its pairing, whatever it said since.
+    pub(crate) fn paired(&self) -> impl Iterator<Item = &Paired> {
+        self.views.iter().map(|view| &view.browser.paired)
+    }
+
     /// The paired browser of each connection, as the place that starts
     /// a pairing: one that signed in is there, whatever it said since.
     pub(crate) fn places(&self) -> impl Iterator<Item = &Starter> {
@@ -549,7 +555,7 @@ mod tests {
         push::tests::{Kept, offered},
         request::Addresses,
         signin::tests::{HERE, paired_at},
-        site::tests::zeros,
+        site::tests::{LIFE, zeros},
         socket::{
             MESSAGE_MOST,
             tests::{browser, closing, connected, framed, rest},
@@ -843,7 +849,12 @@ mod tests {
                     // The system gives no randomness for a code.
                     fails: vec![("unavailable", |hall| {
                         let dry = |_: &mut [u8]| Err(std::io::Error::other("dry"));
-                        hall.site = Site::new(hall.home.path(), Addresses::new(7280, &[]), dry);
+                        hall.site = Site::new(
+                            hall.home.path(),
+                            Addresses::new(7280, &[]),
+                            dry,
+                            crate::site::tests::LIFE,
+                        );
                     })],
                 },
                 Built {
@@ -1298,7 +1309,7 @@ mod tests {
                 notifications,
                 carried,
                 preferences: preferences_in(home.path()),
-                site: Site::new(home.path(), Addresses::new(7280, &[]), zeros),
+                site: Site::new(home.path(), Addresses::new(7280, &[]), zeros, LIFE),
                 passkeys: Passkeys::of(home.path(), counted),
                 revoking: Revoking::of(home.path()),
                 home,

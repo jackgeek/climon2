@@ -1,8 +1,12 @@
 //! The paired browsers a web monitor remembers (resolution #236, items 1
 //! and 14): one owner-only file in the home's `web` folder, which holds
-//! each browser's public key, name, address and pairing date, and nothing
-//! that proves a pairing. Whoever reads it can check a browser and cannot
-//! pose as one.
+//! each browser's public key, name, address, pairing date and last use,
+//! and nothing that proves a pairing. Whoever reads it can check a
+//! browser and cannot pose as one.
+//!
+//! A pairing's last use (resolution #1132, item 16) is the last moment
+//! that a web view of it was connected, as far as it was saved: a
+//! pairing that was never used since was last used when it was paired.
 //!
 //! A file that is missing means that no browser is paired. Anything else
 //! that is not a whole, valid file is damage: it is a failure, never read
@@ -10,8 +14,10 @@
 //! pairing and admit nobody. It is opened only when it is a plain file,
 //! never through a link, and replaced whole under a new name.
 //!
-//! The file is changed by the web monitor, which adds a browser it pairs
-//! and removes one that a web view revokes, and by `c2 web revoke`, which
+//! The file is changed by the web monitor, which adds a browser it pairs,
+//! saves a last use and removes a browser that a web view revokes or
+//! whose pairing ended without use, and by
+//! `c2 web revoke`, which
 //! works whether a web monitor runs or not (resolution #1142, item 5). So
 //! whoever changes it holds a lock of its own meanwhile, and no change of
 //! one is lost to another's.
@@ -37,22 +43,63 @@ const VERSION: u64 = 1;
 /// web monitor may pair take.
 const FILE_MOST: u64 = 1024 * 1024;
 
+/// How long a pairing lasts without use (resolution #236, item 13).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Life {
+    seconds: u64,
+}
+
+impl Life {
+    /// A life of `days` days.
+    pub(crate) const fn days(days: u16) -> Self {
+        Self {
+            seconds: days as u64 * 24 * 60 * 60,
+        }
+    }
+}
+
 /// A paired browser, as the file holds it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct Paired {
     pub(crate) browser: Browser,
     /// When it was paired, in seconds since the Unix epoch.
     pub(crate) paired: u64,
+    /// Its last use, in seconds since the Unix epoch.
+    used: u64,
 }
 
 impl Paired {
+    /// The pairing of `browser` that was made at `paired`, in seconds
+    /// since the Unix epoch, and was not used since.
+    pub(crate) fn at(browser: Browser, paired: u64) -> Self {
+        Self {
+            browser,
+            paired,
+            used: paired,
+        }
+    }
+
+    /// Its last use, in seconds since the Unix epoch: the last moment a
+    /// web view of it was connected, as the file has it, and its pairing
+    /// when it was not used since.
+    pub(crate) fn last_used(&self) -> u64 {
+        self.used
+    }
+
     /// Its browser ID.
     pub(crate) fn id(&self) -> String {
         self.browser.key.browser_id()
     }
 
+    /// Whether it has ended at the wall-clock time `now`: it was not used
+    /// for `life`, counted in whole seconds from its last use. The file
+    /// may hold it still; nothing it signs is accepted.
+    pub(crate) fn ended(&self, life: Life, now: Duration) -> bool {
+        now.as_secs().saturating_sub(self.last_used()) >= life.seconds
+    }
+
     /// Whether `other` is this pairing: the same key at the same address,
-    /// whatever its name and its date.
+    /// whatever its name and its dates.
     pub(crate) fn is(&self, other: &Self) -> bool {
         (self.browser.key, &self.browser.address) == (other.browser.key, &other.browser.address)
     }
@@ -63,18 +110,38 @@ impl Paired {
             "name": self.browser.name.text(),
             "address": self.browser.address,
             "paired": self.paired,
+            "used": self.used,
         })
     }
 
     fn read(entry: &Value) -> Option<Self> {
+        let browser = Self::browser(entry)?;
+        let paired = json::number(entry, "paired")?;
+        let used = Self::last_use(entry, paired)?;
+        Some(Self {
+            browser,
+            paired,
+            used,
+        })
+    }
+
+    /// The browser that `entry` names.
+    fn browser(entry: &Value) -> Option<Browser> {
         let [key, name, address] = json::texts(entry, ["key", "name", "address"])?;
-        let browser = Browser {
+        Some(Browser {
             key: PublicKey::read(key)?,
             name: Supplied::name(name)?,
             address: address.to_owned(),
-        };
-        let paired = json::number(entry, "paired")?;
-        Some(Self { browser, paired })
+        })
+    }
+
+    /// The last use that `entry` names, and `paired`, the time of its
+    /// pairing, when it names none: it was not used since.
+    fn last_use(entry: &Value, paired: u64) -> Option<u64> {
+        match entry.get("used") {
+            Some(_) => json::number(entry, "used"),
+            None => Some(paired),
+        }
     }
 }
 
@@ -142,12 +209,21 @@ fn save(folder: &Path, browsers: &[Paired]) -> io::Result<()> {
 /// address is paired anew: its earlier entry goes.
 pub(crate) fn add(folder: &Path, browser: &Browser, now: Duration) -> io::Result<()> {
     changed(folder, |browsers| {
-        let anew = Paired {
-            browser: browser.clone(),
-            paired: now.as_secs(),
-        };
+        let anew = Paired::at(browser.clone(), now.as_secs());
         browsers.retain(|paired| !paired.is(&anew));
         browsers.push(anew);
+    })
+}
+
+/// Saves the last use of each pairing of `uses` that `folder` holds: the
+/// wall-clock time beside it, in whole seconds. Nothing else of a pairing
+/// changes, and one that the file does not hold is not put there.
+pub(crate) fn used(folder: &Path, uses: &[(&Paired, Duration)]) -> io::Result<()> {
+    changed(folder, |browsers| {
+        for (user, at) in uses {
+            let its = browsers.iter_mut().filter(|paired| paired.is(user));
+            its.for_each(|paired| paired.used = at.as_secs());
+        }
     })
 }
 
@@ -157,9 +233,16 @@ pub(crate) fn add(folder: &Path, browser: &Browser, now: Duration) -> io::Result
 /// file is left as it was then. Once this returns, nothing that browser
 /// signs is accepted.
 pub(crate) fn remove(folder: &Path, id: &str) -> io::Result<Vec<Paired>> {
+    end(folder, |paired| paired.id() == id)
+}
+
+/// Removes every pairing of which `ends` says so from the paired
+/// browsers of `folder`, and gives what was removed. The file is judged
+/// as it is under its lock, and is left as it was when nobody goes.
+pub(crate) fn end(folder: &Path, ends: impl Fn(&Paired) -> bool) -> io::Result<Vec<Paired>> {
     changed(folder, |browsers| {
         let all = std::mem::take(browsers);
-        let (gone, kept) = all.into_iter().partition(|paired| paired.id() == id);
+        let (gone, kept) = all.into_iter().partition(ends);
         *browsers = kept;
         gone
     })
@@ -208,7 +291,7 @@ fn write(fresh: &Path, text: &str) -> io::Result<()> {
 pub(crate) mod tests {
     use super::*;
     use crate::{
-        key::tests::{BASE_POINT, DOUBLED, ID_OF_BASE, ID_OF_DOUBLED, text as key_text},
+        key::tests::{BASE_POINT, DOUBLED, ID_OF_BASE, ID_OF_DOUBLED, RFC_6979, text as key_text},
         key_files,
         pairing::tests::browser,
     };
@@ -235,16 +318,19 @@ pub(crate) mod tests {
         add(folder.path(), &phone, THEN).unwrap();
         let expected = format!(
             "{{\"browsers\":[{{\"address\":\"http://localhost:7280\",\"key\":\"{}\",\
-             \"name\":\"My \\\"phone\\\"\",\"paired\":1797498720}}],\"version\":1}}\n",
+             \"name\":\"My \\\"phone\\\"\",\"paired\":1797498720,\"used\":1797498720}}],\
+             \"version\":1}}\n",
             key_text(BASE_POINT)
         );
         assert_eq!(written(&folder), expected);
         key_files::assert_owner_only_file(&file(&folder));
         assert!(!folder.path().join(FRESH).exists());
-        let paired = Paired {
-            browser: phone,
-            paired: 1_797_498_720,
-        };
+        let paired = Paired::at(phone, 1_797_498_720);
+        assert_eq!(
+            paired.last_used(),
+            1_797_498_720,
+            "its pairing is its first use"
+        );
         assert_eq!(read(folder.path()).unwrap(), [paired]);
     }
 
@@ -267,11 +353,8 @@ pub(crate) mod tests {
         }
         add(folder.path(), &renamed, later).unwrap();
         let kept: Vec<_> = read(folder.path()).unwrap();
-        let expected =
-            [(laptop, THEN), (elsewhere, THEN), (renamed, later)].map(|(browser, at)| Paired {
-                browser,
-                paired: at.as_secs(),
-            });
+        let expected = [(laptop, THEN), (elsewhere, THEN), (renamed, later)]
+            .map(|(browser, at)| Paired::at(browser, at.as_secs()));
         assert_eq!(kept, expected);
     }
 
@@ -393,10 +476,7 @@ pub(crate) mod tests {
         let gone = remove(folder.path(), ID_OF_BASE).unwrap();
         let names: Vec<_> = gone.iter().map(|gone| gone.browser.name.text()).collect();
         assert_eq!(names, ["Phone", "Phone, forwarded"]);
-        let kept = [Paired {
-            browser: laptop,
-            paired: THEN.as_secs(),
-        }];
+        let kept = [Paired::at(laptop, THEN.as_secs())];
         assert_eq!(read(folder.path()).unwrap(), kept);
         key_files::assert_owner_only_file(&file(&folder));
         assert!(!folder.path().join(FRESH).exists());
@@ -408,6 +488,159 @@ pub(crate) mod tests {
         assert_eq!(remove(folder.path(), "Laptop").unwrap(), [], "no name");
         assert_eq!(fs::metadata(file(&folder)).unwrap().permissions(), was);
         assert_eq!(read(folder.path()).unwrap(), kept);
+    }
+
+    /// D16, P14: the last use of the pairings that are named is saved, in
+    /// whole seconds, and nothing else of the file changes. A pairing that
+    /// the file does not hold is not put there. A browser that is paired
+    /// again starts anew: its pairing is its first use.
+    #[test]
+    fn a_last_use_is_saved_for_the_pairings_named_and_no_other() {
+        let folder = tempfile::tempdir().unwrap();
+        let (phone, laptop) = (browser(BASE_POINT, "Phone"), browser(DOUBLED, "Laptop"));
+        let forwarded = elsewhere("Phone");
+        for added in [&phone, &laptop, &forwarded] {
+            add(folder.path(), added, THEN).unwrap();
+        }
+        let then = THEN.as_secs();
+        let [phone, laptop, forwarded] =
+            [phone, laptop, forwarded].map(|browser| Paired::at(browser, then));
+        let stranger = Paired::at(browser(RFC_6979, "Stranger"), then);
+        let hour = Duration::from_secs(3600);
+        // Under another name, as one that was renamed since it signed in.
+        let renamed = Paired::at(browser(DOUBLED, "Renamed"), 7);
+        let uses = [
+            (&phone, THEN + hour),
+            (&stranger, THEN + hour),
+            (&renamed, THEN + hour * 2),
+        ];
+        used(folder.path(), &uses).unwrap();
+        let kept = read(folder.path()).unwrap();
+        assert_eq!(kept.len(), 3, "nobody is added and nobody removed");
+        let last = kept.iter().map(Paired::last_used).collect::<Vec<_>>();
+        assert_eq!(last, [then + 3600, then + 7200, then]);
+        let mut same = kept.clone();
+        for (one, was) in same.iter_mut().zip([&phone, &laptop, &forwarded]) {
+            one.used = was.used;
+        }
+        assert_eq!(same, [phone.clone(), laptop, forwarded], "nothing else");
+        key_files::assert_owner_only_file(&file(&folder));
+        assert!(!folder.path().join(FRESH).exists());
+        assert!(written(&folder).contains(&format!("\"used\":{}", then + 3600)));
+        // Left as it is: a file that were written again would replace this.
+        let text = written(&folder);
+        key_files::hand_made_file(&file(&folder), text.as_bytes());
+        let was = fs::metadata(file(&folder)).unwrap().permissions();
+        used(folder.path(), &[(&phone, THEN + hour)]).unwrap();
+        used(folder.path(), &[]).unwrap();
+        assert_eq!(fs::metadata(file(&folder)).unwrap().permissions(), was);
+        // Paired again, a day later.
+        let day = Duration::from_secs(86_400);
+        add(folder.path(), &phone.browser, THEN + day).unwrap();
+        let anew = read(folder.path()).unwrap().pop().unwrap();
+        assert_eq!(
+            (anew.paired, anew.last_used()),
+            (then + 86_400, then + 86_400)
+        );
+    }
+
+    /// A last use is saved under the file's lock and to a whole file
+    /// only: where either fails, the file is left as it was.
+    #[test]
+    fn a_last_use_is_not_saved_to_a_damaged_file_or_without_the_lock() {
+        let folder = tempfile::tempdir().unwrap();
+        let phone = Paired::at(browser(BASE_POINT, "Phone"), THEN.as_secs());
+        let uses = [(&phone, THEN + Duration::from_secs(60))];
+        fs::write(file(&folder), "{").unwrap();
+        let failed = used(folder.path(), &uses).unwrap_err();
+        assert_eq!(failed.kind(), io::ErrorKind::InvalidData);
+        assert_eq!(written(&folder), "{");
+        fs::remove_file(file(&folder)).unwrap();
+        add(folder.path(), &phone.browser, THEN).unwrap();
+        let was = written(&folder);
+        fs::remove_file(folder.path().join(LOCK)).unwrap();
+        fs::create_dir(folder.path().join(LOCK)).unwrap();
+        assert!(used(folder.path(), &uses).is_err());
+        assert_eq!(written(&folder), was);
+    }
+
+    /// An entry that names no last use was never used since it was
+    /// paired: its last use is its pairing. One whose last use is no
+    /// whole number that is not negative is damage.
+    #[test]
+    fn an_entry_with_no_last_use_counts_from_its_pairing() {
+        let folder = tempfile::tempdir().unwrap();
+        let entry = |used: &str| {
+            format!(
+                "{{\"version\":1,\"browsers\":[{{\"key\":\"{}\",\"name\":\"Phone\",\
+                 \"address\":\"http://localhost:7280\",\"paired\":5{used}}}]}}",
+                key_text(BASE_POINT)
+            )
+        };
+        let last_used = |used: &str| {
+            fs::write(file(&folder), entry(used)).unwrap();
+            let read = read(folder.path());
+            read.map(|read| (read[0].paired, read[0].last_used()))
+        };
+        assert_eq!(last_used("").unwrap(), (5, 5));
+        assert_eq!(last_used(",\"used\":9").unwrap(), (5, 9));
+        for damaged in ["\"9\"", "-9", "9.5", "null", "[9]"] {
+            let failed = last_used(&format!(",\"used\":{damaged}")).unwrap_err();
+            assert_eq!(failed.kind(), io::ErrorKind::InvalidData, "{damaged}");
+        }
+    }
+
+    /// WREV-03 (P13): a pairing ends when it was not used for its life,
+    /// in days: at the bound and not a second before, counted from its
+    /// last use in whole seconds. One that was used at a date that is
+    /// still to come has not ended.
+    #[test]
+    fn wrev_03_a_pairing_ends_when_it_was_not_used_for_its_days() {
+        let day = Duration::from_secs(86_400);
+        let (second, milli) = (Duration::from_secs(1), Duration::from_millis(1));
+        let paired = Paired::at(browser(BASE_POINT, "Phone"), THEN.as_secs());
+        let start = Duration::from_secs(THEN.as_secs());
+        for days in [1, 30, 365] {
+            let (life, bound) = (Life::days(days), start + day * u32::from(days));
+            assert!(!paired.ended(life, start), "{days}");
+            assert!(!paired.ended(life, bound - second), "{days}");
+            assert!(!paired.ended(life, bound - milli), "{days}");
+            assert!(paired.ended(life, bound), "{days}");
+            assert!(paired.ended(life, bound + day * 400), "{days}");
+        }
+        assert!(!paired.ended(Life::days(1), Duration::ZERO), "used later");
+        // Counted from its last use, not from its pairing.
+        let folder = tempfile::tempdir().unwrap();
+        add(folder.path(), &paired.browser, THEN).unwrap();
+        used(folder.path(), &[(&paired, start + day * 3)]).unwrap();
+        let used = read(folder.path()).unwrap().remove(0);
+        assert!(!used.ended(Life::days(2), start + day * 5 - second));
+        assert!(used.ended(Life::days(2), start + day * 5));
+    }
+
+    /// The pairings that are judged to end go from the file, each one
+    /// that is judged so and no other, and are given. Where none is, the
+    /// file is left as it was.
+    #[test]
+    fn the_pairings_that_end_go_from_the_file_and_no_other() {
+        let folder = tempfile::tempdir().unwrap();
+        let nobody = end(folder.path(), |_| true).unwrap();
+        assert_eq!(nobody, []);
+        assert!(!file(&folder).exists(), "nothing to change makes no file");
+        let (phone, laptop) = (browser(BASE_POINT, "Phone"), browser(DOUBLED, "Laptop"));
+        for added in [&phone, &laptop, &elsewhere("Phone, forwarded")] {
+            add(folder.path(), added, THEN).unwrap();
+        }
+        let forwarded = |paired: &Paired| paired.browser.address == "http://localhost:9000";
+        let gone = end(folder.path(), forwarded).unwrap();
+        let names: Vec<_> = gone.iter().map(|gone| gone.browser.name.text()).collect();
+        assert_eq!(names, ["Phone, forwarded"]);
+        let kept = [phone, laptop].map(|browser| Paired::at(browser, THEN.as_secs()));
+        assert_eq!(read(folder.path()).unwrap(), kept);
+        assert_eq!(end(folder.path(), |_| false).unwrap(), []);
+        assert_eq!(read(folder.path()).unwrap(), kept);
+        assert_eq!(end(folder.path(), |_| true).unwrap(), kept);
+        assert_eq!(read(folder.path()).unwrap(), []);
     }
 
     /// A damaged file loses nobody's pairing to a revocation either: it
@@ -441,7 +674,7 @@ pub(crate) mod tests {
     /// their IDs are given. An ID is found before any name is looked at.
     #[test]
     fn a_browser_is_named_by_its_id_or_by_a_name_that_is_its_alone() {
-        let paired = |browser: Browser| Paired { browser, paired: 5 };
+        let paired = |browser: Browser| Paired::at(browser, 5);
         let other = ID_OF_DOUBLED;
         let browsers = [
             paired(browser(BASE_POINT, "Phone")),

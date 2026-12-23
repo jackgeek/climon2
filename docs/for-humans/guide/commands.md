@@ -502,7 +502,8 @@ closing its terminal with 129. Nothing but this command starts a web monitor:
   addresses it serves, when it started, its version and where
   `c2 web pair` reaches it. Once a browser is paired
   it also holds `browsers.json`, the list of paired browsers: each one's
-  name, its public key, the address it was paired at and when. The file
+  name, its public key, the address it was paired at, when it was paired
+  and when it was last used. The file
   holds no secret, because a browser's private key never leaves the
   browser. `browsers.lock`, an empty file beside it, is held for the moment
   in which the list is changed. Once a passkey is begun the folder holds
@@ -516,7 +517,8 @@ closing its terminal with 129. Nothing but this command starts a web monitor:
   started, with which settings as they were for that run, and when and why it
   stopped. It also records
   each pairing that was started, each wrong code, and how each pairing ended,
-  naming a browser that was paired. It never holds a pairing code or a check
+  naming a browser that was paired, and each pairing that ended because
+  its browser was not used. It never holds a pairing code or a check
   number.
   [Diagnostics](terminals.md#diagnostics) says how long logs are kept. If the log is full or
   cannot be written, the terminal says so once and the web monitor keeps
@@ -859,6 +861,34 @@ same.
 The browser keeps its own key after it is revoked. The key is worth nothing
 to this web monitor until the browser is paired again, and the
 [threat model](../threat-model.md#thr-01) says what revoking promises.
+
+### A pairing that is not used ends
+
+A browser stays paired for as long as you use it. Use is a connected web
+view: a browser that has the web monitor's page open and connected is in
+use, and its pairing never ends, however long it stays.
+
+A pairing that goes 30 days without use ends by itself. The days count from
+the last moment a web view of that browser was connected, or from the
+pairing if it never connected. The web monitor prints a line when it
+happens:
+
+```console
+2026-12-22 14:03:05 c2 web: pairing expired: "Phone" (1fe5bd18) at http://localhost:7280 was not used
+```
+
+From then on the browser is treated as one that was revoked: its page
+shows only the pairing page, and you pair it again to use it. Other
+browsers are not affected.
+
+- Change the number of days with the setting
+  [`web.pairing_days`](configuration.md), from 1 to 365.
+- Days in which `c2 web` does not run count as days without use. If you
+  start `c2 web` after more than that many days, every pairing has ended
+  and you pair your browsers again.
+- A passkey does not end this way. It stays until you remove it.
+
+The [threat model](../threat-model.md#thr-02) says what this promises.
 
 ## One climon2 home, one computer
 

@@ -14,7 +14,7 @@
 //! its path expects gets the 400.
 use crate::{
     answers::{self, Answer, Refusal},
-    browsers::{self, Paired},
+    browsers::{self, Life, Paired},
     clock::Now,
     code::Code,
     json,
@@ -58,6 +58,8 @@ pub(crate) struct Site {
     /// The addresses this web monitor is served at.
     addresses: Addresses,
     random: Random,
+    /// How long a pairing lasts without use.
+    life: Life,
     /// What visitors were refused since the last summary.
     refused: Counts,
 }
@@ -121,10 +123,13 @@ impl Desk for Attending<'_> {
         Ok(Challenge::new(nonce, address))
     }
 
-    /// Judged against the file of paired browsers as it is now. While the
-    /// file cannot be read, nobody is signed in.
+    /// Judged against the file of paired browsers as it is now, less
+    /// every pairing that was not used for its life (THR-02): one that
+    /// has ended signs in no more, whether or not it has gone from the
+    /// file yet. While the file cannot be read, nobody is signed in.
     fn admits(&mut self, challenge: &Challenge, answer: &str) -> Option<Paired> {
-        let paired = browsers::read(&self.site.folder).unwrap_or_default();
+        let mut paired = browsers::read(&self.site.folder).unwrap_or_default();
+        paired.retain(|paired| !paired.ended(self.site.life, self.now.wall));
         challenge.admits(answer, &paired)
     }
 }
@@ -137,13 +142,14 @@ impl Site {
 
     /// The site of the web monitor whose files are in the `web` folder
     /// `folder` and that is served at `addresses`, drawing codes from
-    /// `random`.
-    pub(crate) fn new(folder: &Path, addresses: Addresses, random: Random) -> Self {
+    /// `random`. A pairing that was not used for `life` signs in no more.
+    pub(crate) fn new(folder: &Path, addresses: Addresses, random: Random, life: Life) -> Self {
         Self {
             pairing: Pairing::new(),
             folder: folder.to_owned(),
             addresses,
             random,
+            life,
             refused: Counts::default(),
         }
     }
@@ -300,6 +306,8 @@ pub(crate) mod tests {
     };
     const HERE: &str = "http://localhost:7280";
     const COMMAND: Starter = Starter::Command(1);
+    /// The life of a pairing where the configuration is the default.
+    pub(crate) const LIFE: Life = Life::days(30);
 
     /// Random bytes that are all zero: the code is `22222222`.
     pub(crate) fn zeros(bytes: &mut [u8]) -> io::Result<()> {
@@ -308,7 +316,7 @@ pub(crate) mod tests {
     }
 
     fn site(folder: &tempfile::TempDir) -> Site {
-        Site::new(folder.path(), Addresses::new(7280, &[]), zeros)
+        Site::new(folder.path(), Addresses::new(7280, &[]), zeros, LIFE)
     }
 
     /// The status and the body of the answer to `post` with `body`, as if
@@ -479,9 +487,8 @@ pub(crate) mod tests {
             );
         }
         assert_eq!(site.events(), []);
-        let mut dry = Site::new(folder.path(), Addresses::new(7280, &[]), |_| {
-            Err(io::Error::other("dry"))
-        });
+        let dry = |_: &mut [u8]| Err(io::Error::other("dry"));
+        let mut dry = Site::new(folder.path(), Addresses::new(7280, &[]), dry, LIFE);
         assert_eq!(
             dry.start(COMMAND, None, HERE, AT).unwrap_err().to_string(),
             "dry"
@@ -496,7 +503,7 @@ pub(crate) mod tests {
         let folder = tempfile::tempdir().unwrap();
         let listed = ["https://web.example.com", "https://tunnel.example.net:8443"];
         let origins = listed.map(|origin| Origin::parse(origin).unwrap());
-        let mut site = Site::new(folder.path(), Addresses::new(7280, &origins), zeros);
+        let mut site = Site::new(folder.path(), Addresses::new(7280, &origins), zeros, LIFE);
         for other in [
             "http://web.example.com",
             "https://web.example.com/",
@@ -670,7 +677,7 @@ pub(crate) mod tests {
     #[test]
     fn each_challenge_draws_its_own_32_bytes() {
         let folder = tempfile::tempdir().unwrap();
-        let mut site = Site::new(folder.path(), Addresses::new(7280, &[]), counted);
+        let mut site = Site::new(folder.path(), Addresses::new(7280, &[]), counted, LIFE);
         let mut desk = site.at(AT);
         let first = desk.challenge(HERE).unwrap();
         let second = desk.challenge(HERE).unwrap();
@@ -686,7 +693,7 @@ pub(crate) mod tests {
             format!("{first:?}"),
             format!("{:?}", Challenge::new([9; 32], HERE))
         );
-        let mut site = Site::new(folder.path(), Addresses::new(7280, &[]), dry);
+        let mut site = Site::new(folder.path(), Addresses::new(7280, &[]), dry, LIFE);
         assert!(site.at(AT).challenge(HERE).is_err());
     }
 
@@ -713,7 +720,7 @@ pub(crate) mod tests {
         );
         // Another site over the same folder: a web monitor that started
         // again.
-        let mut again = Site::new(folder.path(), Addresses::new(7280, &[]), zeros);
+        let mut again = Site::new(folder.path(), Addresses::new(7280, &[]), zeros, LIFE);
         assert!(again.at(AT).admits(&challenge, &good).is_some());
         assert_eq!(
             again.at(AT).admits(&challenge, &answer(&[8; 32], HERE)),
@@ -726,6 +733,36 @@ pub(crate) mod tests {
         assert_eq!(fs::read_to_string(&file).unwrap(), "damaged");
         fs::remove_file(&file).unwrap();
         assert_eq!(site.at(AT).admits(&challenge, &good), None);
+    }
+
+    /// WREV-03 (P13), evidence for THR-02: a pairing that was not used
+    /// for its days signs in no more, from the bound on and not a second
+    /// before, whether or not it is still in the file. Its answer is the
+    /// one of a browser that was never paired.
+    #[test]
+    fn wrev_03_an_ended_pairing_signs_in_no_more_though_the_file_holds_it() {
+        use crate::signin::tests::{NONCE, answer, paired_at};
+        let folder = tempfile::tempdir().unwrap();
+        let (challenge, good) = (Challenge::new(NONCE, HERE), answer(&NONCE, HERE));
+        let paired = paired_at(HERE, "Phone");
+        browsers::add(folder.path(), &paired.browser, AT.wall).unwrap();
+        let after = |seconds: u64| Now {
+            monotonic: AT.monotonic,
+            wall: AT.wall + Duration::from_secs(seconds),
+        };
+        for days in [30, 2] {
+            let addresses = Addresses::new(7280, &[]);
+            let mut site = Site::new(folder.path(), addresses, zeros, Life::days(days));
+            let bound = u64::from(days) * 86_400;
+            assert!(
+                site.at(after(bound - 1))
+                    .admits(&challenge, &good)
+                    .is_some()
+            );
+            assert_eq!(site.at(after(bound)).admits(&challenge, &good), None);
+            assert_eq!(site.at(after(bound * 9)).admits(&challenge, &good), None);
+        }
+        assert_eq!(browsers::read(folder.path()).unwrap().len(), 1);
     }
 
     /// A pairing request that comes through the desk of a turn is
