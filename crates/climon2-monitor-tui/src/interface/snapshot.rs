@@ -491,6 +491,50 @@ mod tests {
         assert!(interface.frozen());
     }
 
+    /// CLP-05 with KEY-14, DRW-12 and KEY-07 (Monitor supplement, #1508
+    /// with #1499, #1479 and bundle 4's palette over the key bindings
+    /// screen): prefix `Tab`, prefix `Shift+Tab` and Toggle collapsed
+    /// sessions drawer are commands as any other, so each ends the mode and
+    /// then runs. While the small drawer has the keys a press on the frozen
+    /// picture is the picture's: the keys stay in the drawer. Under the key
+    /// bindings screen the toggle is covered, by its key and from the
+    /// palette opened over that screen, and the command that opens the
+    /// screen ends the mode first.
+    #[test]
+    fn clp_05_the_focus_and_collapse_commands_end_the_mode_and_the_bindings_screen_covers_it() {
+        let (_home, mut stopping, _clock) = quiet("sessions_drawer = \"small\"\n");
+        let interface = &mut stopping.0;
+        let focused = |interface: &Interface| interface.device.drawer.is_focused();
+        toggle(interface);
+        assert_eq!(interface.input(b"\x1d\t").unwrap(), None);
+        assert!(!interface.frozen() && focused(interface), "prefix Tab");
+        toggle(interface);
+        assert!(interface.frozen() && focused(interface));
+        for (code, last) in [(0, 'M'), (32, 'M'), (0, 'm')] {
+            assert_eq!(interface.input(&report(code, 60, 6, last)).unwrap(), None);
+        }
+        assert!(interface.frozen() && focused(interface), "the picture's");
+        assert_eq!(interface.input(b"\x1d\x1b[Z").unwrap(), None);
+        assert!(!interface.frozen() && !focused(interface), "Shift+Tab");
+
+        toggle(interface);
+        let collapse = Command::Consumer(ConsumerCommand::CollapseDrawer);
+        assert_eq!(interface.command(collapse), None);
+        assert!(!interface.frozen() && interface.device.drawer.is_folded());
+
+        toggle(interface);
+        let bindings = Command::Consumer(ConsumerCommand::KeyBindings);
+        assert_eq!(interface.command(bindings), None);
+        assert!(!interface.frozen() && interface.device.bindings.is_open());
+        assert_eq!(interface.command(TOGGLE), None);
+        interface.freeze().unwrap();
+        assert!(!interface.frozen(), "covered");
+        assert_eq!(interface.command(PALETTE), None);
+        assert!(interface.device.palette.is_open(), "over the screen");
+        assert_eq!(interface.input(b"snapshot\r").unwrap(), None);
+        assert!(interface.device.palette.is_open() && !interface.frozen());
+    }
+
     /// TST-06 and TST-07 (Monitor supplement): a toast raised in Snapshot
     /// mode waits in the queue, and one that rings rings the host's bell
     /// once, when it is first held; once the mode ends it shows, and the

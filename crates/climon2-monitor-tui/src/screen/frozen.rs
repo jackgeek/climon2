@@ -350,6 +350,53 @@ mod tests {
         assert!(!screen.unplaced());
     }
 
+    /// CLP-05 with TRM-05 and DRW-12 (pure supplement, #1508 with #1497 and
+    /// #1479): the frozen frame keeps the history scroll bar where it was
+    /// and the collapsed drawer under its `≫`, whatever the session prints
+    /// and however its view scrolls afterwards: a frame of the session as
+    /// it is by then shows no bar, and the frame of Snapshot mode shows
+    /// the frozen one cell for cell below the header.
+    #[test]
+    fn clp_05_the_frozen_frame_keeps_its_scroll_bar_and_the_collapsed_drawer() {
+        let mut screen = screen(ON);
+        let printed: String = (0..40).map(|line| format!("line {line}\r\n")).collect();
+        let mut model = model(44, 7, printed.as_bytes());
+        model.scroll(9);
+        let drawer = crate::drawer::SessionsDrawer::new(true, Width::Cells(12)).folded(true);
+        screen.sessions(drawer.committed());
+        let colours = crate::theme::Colours::new(None);
+        let id = id(1);
+        let frozen = staged(
+            &mut screen,
+            (session(&id, Canvas::View(model.view())), &drawer, &[][..]),
+            (instant(), false),
+            (&colours, None),
+            (&Toasts::default(), None),
+            Also::default(),
+            |screen, scene| screen.freeze(&scene),
+        );
+        // The bar is in the padding inside the session frame's right side.
+        let bar = |buffer: &Buffer| crate::scroll_bar::drawn(buffer, COLS - 2, 2..9);
+        let held = bar(frozen.buffer());
+        assert_ne!(held.trim(), "", "a thumb shows: {held:?}");
+        let top = text(frozen.buffer(), 0);
+        assert!(top.contains('≫') && top.contains(" History "), "{top}");
+
+        let live = with(&mut screen, b"changed", Also::default(), |screen, scene| {
+            screen.frame(&scene)
+        });
+        assert_eq!(bar(&live.buffer).trim(), "", "live, nothing is scrolled");
+        let frame = later(&mut screen, &frozen, &[], Also::default());
+        assert_eq!(bar(&frame.buffer), held);
+        for y in 1..10 {
+            for x in 0..COLS {
+                assert_eq!(frame.buffer[(x, y)], frozen.buffer()[(x, y)], "{x},{y}");
+            }
+        }
+        let cue = text(&frame.buffer, 0);
+        assert_eq!(cue, top.replace("History ", "Snapshot"));
+    }
+
     /// CLP-05 (pure supplement): the monitor's notice shows in the frozen
     /// header while there is one; the cells of the text selection are
     /// highlighted and no others change; and the palette draws over the

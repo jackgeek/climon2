@@ -793,6 +793,19 @@ mod tests {
             ..Context::default()
         };
         assert_eq!(entry(dialog), (padded("Pair relay", "P"), false));
+        // Beside the scroll bar's thumb (#1497) the key still ends in the
+        // entry's last cell, the one before the bar.
+        let mut palette = opened();
+        for page in [b"\x1b[6~"; 4] {
+            key(&mut palette, bytes(page));
+        }
+        key(&mut palette, bytes(b"\x1b[5~"));
+        key(&mut palette, Key::Cursor(b'A'));
+        let shown = entries(&palette).0;
+        assert_eq!(shown[8], closed.0);
+        let (buffer, _) = drawn(&palette);
+        let cell = |x: u16| buffer[(x, FIRST + 8)].symbol().to_owned();
+        assert_eq!((cell(73), cell(74)), ("g".to_owned(), "█".to_owned()));
     }
 
     fn lines_of(palette: &CommandPalette) -> Vec<String> {

@@ -427,13 +427,13 @@ pub(crate) mod tests {
     }
 
     /// The text a right-click copies after that press and drag.
-    fn copied(model: &Model, press: u16, ends: (Cell, Cell)) -> Option<Copy> {
+    pub(crate) fn copied(model: &Model, press: u16, ends: (Cell, Cell)) -> Option<Copy> {
         let mut selecting = Selecting::default();
         drag_on(&mut selecting, (1, model), press, ends);
         right_click(&mut selecting, 1, model)
     }
 
-    pub(super) fn text(text: &str) -> Option<Copy> {
+    pub(crate) fn text(text: &str) -> Option<Copy> {
         Some(Copy::Text(text.to_owned()))
     }
 

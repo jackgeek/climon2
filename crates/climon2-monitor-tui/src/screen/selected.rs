@@ -133,4 +133,29 @@ mod tests {
         model.feed(&mut Parser::new(), b"\x1b[?1049h").unwrap();
         assert_eq!(marked(Canvas::View(model.view()), &selection), cells(&[]));
     }
+
+    /// CLP-04 with TRM-05 (pure supplement, #1505 with #1497): with chrome
+    /// off the history scroll bar covers the session's last column while
+    /// the session is scrolled back. A text selection across that column
+    /// is marked up to the bar, and its copy still holds the session's own
+    /// character there, not the bar.
+    #[test]
+    fn clp_04_a_copy_holds_the_cell_under_the_history_scroll_bar() {
+        use crate::mouse::Cell;
+        use crate::selection::tests::{copied, text};
+        let full = "abcdefghijklmnopqrsT";
+        let printed = format!("{full}\r\none\r\ntwo\r\nthree\r\nfour\r\nfive");
+        let mut model: Model = crate::selection::tests::model(20, 4, printed.as_bytes());
+        model.scroll(2);
+        let ends = (Cell { column: 1, row: 1 }, Cell { column: 20, row: 1 });
+        let selection = dragged(&model, 0, ends);
+        let (cells, only) = marked(Canvas::View(model.view()), &selection);
+        let shown: String = cells.iter().map(|(_, _, symbol)| symbol.as_str()).collect();
+        assert_eq!((shown.as_str(), only), (&full[..19], true));
+        assert!(
+            cells.iter().all(|(x, y, _)| *x < 19 && *y == 1),
+            "{cells:?}"
+        );
+        assert_eq!(copied(&model, 0, ends), text(full));
+    }
 }
