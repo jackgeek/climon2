@@ -749,7 +749,8 @@ text colour, every character keeping its own colour, under the same conditions;
 `highlight` settings have both on, so a terminal that cannot draw the one shows
 the other. For a reversed highlight everywhere, set `brighten = false`. The
 status labels and the two `highlight` settings draw these styles so far;
-`drawer.highlight` styles the links dialog's highlighted relay too. A toast
+`drawer.highlight` styles the links dialog's highlighted relay too, and
+`palette.highlight` the key bindings screen's highlighted command. A toast
 border under `theme.toast` reads only `color`. Borders follow the session's own
 colour and have no setting. `drawer.background` colours the drawers with chrome
 off: `"auto"` blends your terminal's own background slightly toward its text

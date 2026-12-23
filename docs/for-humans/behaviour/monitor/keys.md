@@ -395,7 +395,10 @@ At the top is a search field, with `Search commands` as its [placeholder](../../
 Typed characters go to it and filter the list with the palette's matcher: the
 matched letters are bold yellow (`palette.match`), and the best match comes
 first within its group. When nothing matches, the list says
-`No command matches` in italic.
+`No command matches` in italic. A paste goes in as one line, as in the
+palette. A changed search highlights the first command listed. Typing while a
+button has the focus moves the focus back to the search, so a space typed next
+is part of the search and presses nothing.
 
 Each row shows a command's
 name, its keys in Direct mode, its keys in Prefixed mode, and where they come
@@ -428,6 +431,9 @@ Reset all resets every command's keys after a confirmation.
 | Left, Right on a button | Move between the buttons |
 | Space, Enter on a button | Press it |
 | Escape | Closes |
+
+While a key is being captured or a confirmation is open, neither the search
+nor these buttons take any key or click.
 
 `R` and `Shift+R` are no longer keys here: they go to the search. Each notch of
 the wheel anywhere over the screen moves the highlight one row, never

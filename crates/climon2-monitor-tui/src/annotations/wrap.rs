@@ -1,5 +1,5 @@
-//! How the note wraps to its field (annotations.md, "Layout"), and to the
-//! sessions list's annotations pane: each of its
+//! How the note wraps to its field (annotations.md, "Layout") and to the
+//! sessions list's annotations pane, and a question to its box: each of its
 //! lines breaks after a space where one fits, otherwise inside the word,
 //! and the spaces at a break hang past the row's end. Pure.
 use std::ops::Range;

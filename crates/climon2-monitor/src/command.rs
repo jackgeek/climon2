@@ -22,7 +22,7 @@ pub use climon2_core::{
     keys::{Code, Key},
 };
 pub use keymap::{Keymap, Resolved, Source};
-pub use ranking::{Ranked, ranked};
+pub use ranking::{Ranked, grouped, ranked};
 pub use routing::Routing;
 
 use crate::machine::SessionAt;
@@ -101,6 +101,7 @@ struct Entry {
     command: Command,
     id: &'static str,
     name: &'static str,
+    group: Group,
     scope: Scope,
     /// The default keys, as the saved key bindings file spells them.
     defaults: &'static [&'static str],
@@ -110,6 +111,7 @@ const fn entry(
     command: Command,
     id: &'static str,
     name: &'static str,
+    group: Group,
     scope: Scope,
     defaults: &'static [&'static str],
 ) -> Entry {
@@ -117,6 +119,7 @@ const fn entry(
         command,
         id,
         name,
+        group,
         scope,
         defaults,
     }
@@ -138,6 +141,7 @@ const TABLE: [Entry; 29] = [
         C(K::Palette),
         "palette",
         "Command palette",
+        Group::Monitor,
         Everywhere,
         &["Ctrl+P"],
     ),
@@ -145,6 +149,7 @@ const TABLE: [Entry; 29] = [
         C(K::DirectMode),
         "mode.direct",
         "Direct keys mode",
+        Group::Monitor,
         Everywhere,
         &["1"],
     ),
@@ -152,6 +157,7 @@ const TABLE: [Entry; 29] = [
         C(K::PrefixedMode),
         "mode.prefixed",
         "Prefixed keys mode",
+        Group::Monitor,
         Everywhere,
         &["2"],
     ),
@@ -159,6 +165,7 @@ const TABLE: [Entry; 29] = [
         C(K::SessionsDrawer),
         "sessions.focus",
         "Open sessions drawer",
+        Group::Sessions,
         Everywhere,
         &["Ctrl+S"],
     ),
@@ -166,6 +173,7 @@ const TABLE: [Entry; 29] = [
         C(K::SessionsList),
         "sessions.large",
         "Open sessions list",
+        Group::Sessions,
         Everywhere,
         &["Ctrl+G"],
     ),
@@ -173,6 +181,7 @@ const TABLE: [Entry; 29] = [
         L(A::NextSession),
         "sessions.next",
         "Next session",
+        Group::Sessions,
         Everywhere,
         &["Alt+Down", "Down"],
     ),
@@ -180,6 +189,7 @@ const TABLE: [Entry; 29] = [
         L(A::PreviousSession),
         "sessions.previous",
         "Previous session",
+        Group::Sessions,
         Everywhere,
         &["Alt+Up", "Up"],
     ),
@@ -187,6 +197,7 @@ const TABLE: [Entry; 29] = [
         L(A::Jump),
         "attention.jump",
         "Jump to session needing attention",
+        Group::Sessions,
         Everywhere,
         &["Ctrl+F"],
     ),
@@ -194,6 +205,7 @@ const TABLE: [Entry; 29] = [
         L(A::Copy),
         "clipboard.copy",
         "Copy session clipboard",
+        Group::Session,
         Everywhere,
         &["Ctrl+Y"],
     ),
@@ -201,6 +213,7 @@ const TABLE: [Entry; 29] = [
         L(A::TakeControl),
         "session.take_control",
         "Take control",
+        Group::Session,
         TakeControlScreen,
         &[],
     ),
@@ -208,6 +221,7 @@ const TABLE: [Entry; 29] = [
         C(K::Delete),
         "session.delete",
         "Delete session",
+        Group::Session,
         Everywhere,
         &["Ctrl+K"],
     ),
@@ -215,6 +229,7 @@ const TABLE: [Entry; 29] = [
         C(K::Annotations),
         "session.annotations",
         "Edit annotations",
+        Group::Session,
         Everywhere,
         &["Ctrl+E"],
     ),
@@ -222,6 +237,7 @@ const TABLE: [Entry; 29] = [
         C(K::Rename),
         "session.rename",
         "Rename session",
+        Group::Session,
         Everywhere,
         &["Ctrl+R"],
     ),
@@ -229,6 +245,7 @@ const TABLE: [Entry; 29] = [
         C(K::Colour),
         "session.colour",
         "Colour session",
+        Group::Session,
         Everywhere,
         &["Ctrl+U"],
     ),
@@ -236,6 +253,7 @@ const TABLE: [Entry; 29] = [
         C(K::Note),
         "session.note",
         "Edit session note",
+        Group::Session,
         Everywhere,
         &["N"],
     ),
@@ -243,6 +261,7 @@ const TABLE: [Entry; 29] = [
         C(K::RevertField),
         "session.revert_field",
         "Revert field",
+        Group::Session,
         AnnotationsEditor,
         &["Ctrl+R"],
     ),
@@ -250,6 +269,7 @@ const TABLE: [Entry; 29] = [
         C(K::SendPrefix),
         "session.send_prefix",
         "Send prefix to session",
+        Group::Session,
         Everywhere,
         &[],
     ),
@@ -257,6 +277,7 @@ const TABLE: [Entry; 29] = [
         C(K::SendKey),
         "session.send_key",
         "Send next key to session",
+        Group::Session,
         Everywhere,
         &[],
     ),
@@ -264,6 +285,7 @@ const TABLE: [Entry; 29] = [
         C(K::HideDrawers),
         "drawers.toggle",
         "Hide all drawers",
+        Group::Screen,
         Everywhere,
         &["Ctrl+O"],
     ),
@@ -271,14 +293,23 @@ const TABLE: [Entry; 29] = [
         C(K::Chrome),
         "chrome.toggle",
         "Toggle chrome",
+        Group::Screen,
         Everywhere,
         &[],
     ),
-    entry(C(K::Bell), "bell.toggle", "Toggle bell", Everywhere, &[]),
+    entry(
+        C(K::Bell),
+        "bell.toggle",
+        "Toggle bell",
+        Group::Screen,
+        Everywhere,
+        &[],
+    ),
     entry(
         C(K::KeyBindings),
         "keys.list",
         "Key bindings",
+        Group::Monitor,
         Everywhere,
         &["Ctrl+B"],
     ),
@@ -286,15 +317,31 @@ const TABLE: [Entry; 29] = [
         C(K::Links),
         "links.open",
         "Monitor links",
+        Group::Links,
         Everywhere,
         &["Ctrl+L"],
     ),
-    entry(C(K::Pair), "links.pair", "Pair relay", LinksDialog, &["P"]),
-    entry(C(K::Edit), "links.edit", "Edit relay", LinksDialog, &["E"]),
+    entry(
+        C(K::Pair),
+        "links.pair",
+        "Pair relay",
+        Group::LinksDialog,
+        LinksDialog,
+        &["P"],
+    ),
+    entry(
+        C(K::Edit),
+        "links.edit",
+        "Edit relay",
+        Group::LinksDialog,
+        LinksDialog,
+        &["E"],
+    ),
     entry(
         C(K::Disconnect),
         "links.disconnect",
         "Disconnect relay",
+        Group::LinksDialog,
         LinksDialog,
         &["D"],
     ),
@@ -302,6 +349,7 @@ const TABLE: [Entry; 29] = [
         C(K::Reconnect),
         "links.reconnect",
         "Reconnect relay",
+        Group::LinksDialog,
         LinksDialog,
         &["R"],
     ),
@@ -309,10 +357,18 @@ const TABLE: [Entry; 29] = [
         C(K::Forget),
         "links.forget",
         "Forget relay",
+        Group::LinksDialog,
         LinksDialog,
         &["Delete"],
     ),
-    entry(C(K::Exit), "exit", "Exit the monitor", Everywhere, &["X"]),
+    entry(
+        C(K::Exit),
+        "exit",
+        "Exit the monitor",
+        Group::Monitor,
+        Everywhere,
+        &["X"],
+    ),
 ];
 
 impl Command {
@@ -344,6 +400,11 @@ impl Command {
     /// The name the palette shows.
     pub fn name(self) -> &'static str {
         self.entry().name
+    }
+
+    /// The group the key bindings screen lists it under.
+    pub fn group(self) -> Group {
+        self.entry().group
     }
 
     pub fn scope(self) -> Scope {
@@ -402,43 +463,43 @@ impl Command {
 }
 
 /// The groups the key bindings screen lists commands under, in its order
-/// (#853): the relay commands under `Links dialog`.
+/// (#853, #1501; docs/tui/keyboard.md, "Commands and default keys").
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum Group {
-    General,
+    /// The monitor itself: the palette, the key modes and its exit.
+    Monitor,
+    /// The list of sessions, and moving among them.
     Sessions,
-    Annotations,
+    /// One session.
+    Session,
+    /// What is drawn, and the bell.
+    Screen,
+    Links,
+    /// The relay commands, whose keys act in the links dialog.
     LinksDialog,
 }
 
 impl Group {
-    pub const ALL: [Self; 4] = [
-        Self::General,
+    pub const ALL: [Self; 6] = [
+        Self::Monitor,
         Self::Sessions,
-        Self::Annotations,
+        Self::Session,
+        Self::Screen,
+        Self::Links,
         Self::LinksDialog,
     ];
 
     /// Its heading.
     pub fn name(self) -> &'static str {
-        ["General", "Sessions", "Annotations", "Links dialog"][self as usize]
-    }
-}
-
-impl Command {
-    /// The group the key bindings screen lists it under.
-    pub fn group(self) -> Group {
-        match self {
-            _ if self.scope() == LinksDialog => Group::LinksDialog,
-            C(K::Annotations | K::Rename | K::Colour | K::Note | K::RevertField) => {
-                Group::Annotations
-            }
-            L(_)
-            | C(K::SessionsDrawer | K::SessionsList | K::Delete | K::SendPrefix | K::SendKey) => {
-                Group::Sessions
-            }
-            C(_) => Group::General,
-        }
+        let names = [
+            "Monitor",
+            "Sessions",
+            "Session",
+            "Screen",
+            "Links",
+            "Links dialog",
+        ];
+        names[self as usize]
     }
 }
 

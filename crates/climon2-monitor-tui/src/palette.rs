@@ -100,6 +100,15 @@ impl Palette {
         Some(mix(behind, foreground, BRIGHTEN))
     }
 
+    /// The band behind a heading on `tint`, the drawer tint: halfway from
+    /// there to the highlight, each channel rounded (keys.md, "Key bindings
+    /// screen"). None while any of the RGB values is unknown.
+    pub(crate) fn band(&self, tint: ratatui::style::Color) -> Option<Rgb> {
+        let highlight = self.brightened(ratatui::style::Color::Reset, Ground::Back)?;
+        let tint = self.rgb(tint, Ground::Back)?;
+        Some(mix(tint, highlight, 0.5))
+    }
+
     /// `colour`, an ANSI colour or RGB, `share` (0 to 1) of the way to the
     /// background, each channel rounded: a toast's fade (toasts.md,
     /// "Border colour"). None while either RGB value is unknown, when the

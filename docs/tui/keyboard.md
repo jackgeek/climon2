@@ -53,56 +53,58 @@ Keys that work only in one place are not commands: see
 
 Until [#1455](https://github.com/jackgeek/climon2/issues/1455) ships, the
 monitor has these commands and default keys. KEY-13 checks this table against
-the code; each ticket that changes a command or a default key changes this
+the code; each ticket that changes a command, its group or a default key changes this
 table in the same pull request.
 [#1498](https://github.com/jackgeek/climon2/issues/1498) moved the defaults to
 those of the planned table; [#1479](https://github.com/jackgeek/climon2/issues/1479),
 [#1499](https://github.com/jackgeek/climon2/issues/1499),
 [#1507](https://github.com/jackgeek/climon2/issues/1507) and
-[#1508](https://github.com/jackgeek/climon2/issues/1508) add the new commands,
-and [#1501](https://github.com/jackgeek/climon2/issues/1501) the six groups.
+[#1508](https://github.com/jackgeek/climon2/issues/1508) add the new commands.
+[#1501](https://github.com/jackgeek/climon2/issues/1501) gave them the six
+groups.
 Once all of them have shipped, this table is the planned one and the planned
 heading goes.
 
-| ID | Name | Default keys |
-|---|---|---|
-| `palette` | Command palette | `Ctrl+P` |
-| `mode.direct` | Direct keys mode | prefix `1` |
-| `mode.prefixed` | Prefixed keys mode | prefix `2` |
-| `sessions.focus` | Open sessions drawer | `Ctrl+S` |
-| `sessions.large` | Open sessions list | `Ctrl+G` |
-| `sessions.next` | Next session | `Alt+Down`, prefix `Down` |
-| `sessions.previous` | Previous session | `Alt+Up`, prefix `Up` |
-| `attention.jump` | Jump to session needing attention | `Ctrl+F` |
-| `clipboard.copy` | Copy session clipboard | `Ctrl+Y` |
-| `session.take_control` | Take control | `T`, on the take control screen only |
-| `session.delete` | Delete session | `Ctrl+K` |
-| `session.annotations` | Edit annotations | `Ctrl+E` |
-| `session.rename` | Rename session | `Ctrl+R` |
-| `session.colour` | Colour session | `Ctrl+U` |
-| `session.note` | Edit session note | prefix `N` |
-| `session.revert_field` | Revert field | `Ctrl+R`, in the annotations editor only |
-| `session.send_prefix` | Send prefix to session | prefix prefix |
-| `session.send_key` | Send next key to session | prefix, then the key |
-| `drawers.toggle` | Hide all drawers | `Ctrl+O` |
-| `chrome.toggle` | Toggle chrome | none; palette only |
-| `bell.toggle` | Toggle bell | none; palette only |
-| `keys.list` | Key bindings | `Ctrl+B` |
-| `links.open` | Monitor links | `Ctrl+L` |
-| `links.pair` | Pair relay | `P`, in the links dialog only |
-| `links.edit` | Edit relay | `E`, in the links dialog only |
-| `links.disconnect` | Disconnect relay | `D`, in the links dialog only |
-| `links.reconnect` | Reconnect relay | `R`, in the links dialog only |
-| `links.forget` | Forget relay | `Delete`, in the links dialog only |
-| `exit` | Exit the monitor | prefix `X` |
+| ID | Name | Group | Default keys |
+|---|---|---|---|
+| `palette` | Command palette | Monitor | `Ctrl+P` |
+| `mode.direct` | Direct keys mode | Monitor | prefix `1` |
+| `mode.prefixed` | Prefixed keys mode | Monitor | prefix `2` |
+| `sessions.focus` | Open sessions drawer | Sessions | `Ctrl+S` |
+| `sessions.large` | Open sessions list | Sessions | `Ctrl+G` |
+| `sessions.next` | Next session | Sessions | `Alt+Down`, prefix `Down` |
+| `sessions.previous` | Previous session | Sessions | `Alt+Up`, prefix `Up` |
+| `attention.jump` | Jump to session needing attention | Sessions | `Ctrl+F` |
+| `clipboard.copy` | Copy session clipboard | Session | `Ctrl+Y` |
+| `session.take_control` | Take control | Session | `T`, on the take control screen only |
+| `session.delete` | Delete session | Session | `Ctrl+K` |
+| `session.annotations` | Edit annotations | Session | `Ctrl+E` |
+| `session.rename` | Rename session | Session | `Ctrl+R` |
+| `session.colour` | Colour session | Session | `Ctrl+U` |
+| `session.note` | Edit session note | Session | prefix `N` |
+| `session.revert_field` | Revert field | Session | `Ctrl+R`, in the annotations editor only |
+| `session.send_prefix` | Send prefix to session | Session | prefix prefix |
+| `session.send_key` | Send next key to session | Session | prefix, then the key |
+| `drawers.toggle` | Hide all drawers | Screen | `Ctrl+O` |
+| `chrome.toggle` | Toggle chrome | Screen | none; palette only |
+| `bell.toggle` | Toggle bell | Screen | none; palette only |
+| `keys.list` | Key bindings | Monitor | `Ctrl+B` |
+| `links.open` | Monitor links | Links | `Ctrl+L` |
+| `links.pair` | Pair relay | Links dialog | `P`, in the links dialog only |
+| `links.edit` | Edit relay | Links dialog | `E`, in the links dialog only |
+| `links.disconnect` | Disconnect relay | Links dialog | `D`, in the links dialog only |
+| `links.reconnect` | Reconnect relay | Links dialog | `R`, in the links dialog only |
+| `links.forget` | Forget relay | Links dialog | `Delete`, in the links dialog only |
+| `exit` | Exit the monitor | Monitor | prefix `X` |
 
 ### Planned: one default key per command (#1455)
 
 This part, to the next heading, is what
 [#1455](https://github.com/jackgeek/climon2/issues/1455) specifies. The
-default keys are built
-([#1498](https://github.com/jackgeek/climon2/issues/1498)); the new commands
-and the groups are not yet.
+default keys and the groups are built
+([#1498](https://github.com/jackgeek/climon2/issues/1498),
+[#1501](https://github.com/jackgeek/climon2/issues/1501)); the new commands
+are not yet.
 
 Each command has **one default key**, the same in both modes: Direct mode
 presses it alone where a free key exists, and Prefixed mode presses the
@@ -397,7 +399,7 @@ To remap:
    refusal.
 3. If another command has that key, a box asks first: "`Ctrl+Y` is bound to
    Copy session clipboard. Replace it? Copy session clipboard will lose this
-   key." with `[ Cancel ]  [ Replace ]`, Cancel focused. If that leaves the
+   key." with `[ Cancel ] [ Replace ]`, Cancel focused. If that leaves the
    other command with no key, it adds "It will then be reachable only from the
    command palette."
 4. Delete or Remove removes a key. Reset restores one command's keys;

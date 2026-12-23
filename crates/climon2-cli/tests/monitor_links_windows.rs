@@ -438,6 +438,8 @@ fn unmodal_then(monitor: &mut Terminal, keys: &str) {
 /// links dialog with its prefixed key (#853).
 fn lists_monitor_links(monitor: &mut Terminal) {
     shows(monitor, " key bindings ");
+    // The search brings the line into view.
+    monitor.send("monitor links").unwrap();
     // The screen replaces the large drawer: its title can show before its
     // lines do, so wait for the line.
     let listed = |screen: &str| {
