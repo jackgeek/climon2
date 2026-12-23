@@ -42,6 +42,11 @@ mod tests {
     /// The toast saying `lines` as it holds, `width` cells wide where it
     /// has that much to say, on a host of `colours`: its text row's cells.
     fn held(lines: &Lines, width: u16, colours: &Colours) -> Vec<ratatui::buffer::Cell> {
+        row(lines, width, colours, 1)
+    }
+
+    /// [`held`], for the toast's row `y`.
+    fn row(lines: &Lines, width: u16, colours: &Colours, y: u16) -> Vec<ratatui::buffer::Cell> {
         let shown = toast(Kind::Notice, "x");
         let showing = showing(&shown, 400, None, Timings::default());
         let viewport = Rect::new(0, 0, width * 100 / WIDTH_PERCENT, 6);
@@ -54,7 +59,7 @@ mod tests {
             (Color::DarkGray, colours),
             &mut buffer,
         );
-        (1..width - 1).map(|x| buffer[(x, 1)].clone()).collect()
+        (1..width - 1).map(|x| buffer[(x, y)].clone()).collect()
     }
 
     /// The text of `cells`, and of those drawn reversed.
@@ -123,6 +128,35 @@ mod tests {
             reversed(&narrow),
             ("  a-lon…  ".to_owned(), " a-lon… ".to_owned())
         );
+    }
+
+    /// TST-05 and CLP-01 (pure supplement, #1474): a copy too large keeps
+    /// its information line under the first, from the toast's own left
+    /// edge and not after the chip, plain, and cut to the toast's room.
+    #[test]
+    fn tst_05_the_line_under_a_chip_starts_at_the_toasts_edge() {
+        let colours = Colours::new(None);
+        let lines = Lines {
+            machine: Some("yak".to_owned()),
+            first: "a: copy too large".to_owned(),
+            second: Some("the previous copy is still available".to_owned()),
+        };
+        assert_eq!(
+            reversed(&row(&lines, 60, &colours, 1)),
+            (
+                format!("  yak  a: copy too large{:14}", ""),
+                " yak ".to_owned()
+            )
+        );
+        assert_eq!(
+            reversed(&row(&lines, 60, &colours, 2)),
+            (
+                " the previous copy is still available ".to_owned(),
+                String::new()
+            )
+        );
+        let cut = reversed(&row(&lines, 20, &colours, 2));
+        assert_eq!(cut, (" the previous co… ".to_owned(), String::new()));
     }
 
     /// STA-10 (pure supplement, #1474): the chip in a toast takes

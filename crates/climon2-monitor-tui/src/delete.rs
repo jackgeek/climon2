@@ -433,5 +433,9 @@ mod tests {
         );
         assert_eq!(line, "│  a-machine-wit…  web • … │");
         assert_eq!(reversed, " a-machine-wit… [ Cancel ]");
+        // A local session's label has the whole line.
+        let whole = "a label of 24 cells here";
+        let (line, _) = on(None, whole, None, narrow);
+        assert_eq!(line, format!("│ {whole} │"));
     }
 }

@@ -121,13 +121,9 @@ impl Interface {
         let relays = self.monitor.relays();
         let notice = self.monitor.store_notice();
         let toasts = self.watch.heard(&relays, notice.as_deref());
-        for (relay, text) in toasts {
-            let toast = match relay {
-                Some(relay) => library::Toasting::Link(relay, text),
-                None => library::Toasting::Notice(Kind::Notice, text),
-            };
-            self.ask(library::Action::Look(library::Look::Toast(toast)));
-        }
+        toasts
+            .into_iter()
+            .for_each(|toast| self.ask(library::Action::Look(library::Look::Toast(toast))));
     }
 
     /// While the drawers are hidden, a notice the error slot would show,

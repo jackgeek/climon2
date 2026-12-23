@@ -4,18 +4,13 @@
 //! starting each raise a notice. A failed redial, a link coming back, a
 //! pairing, a disconnect and a forget raise none. Pure: it compares what
 //! the monitor library lists now with what it listed before.
-use climon2_monitor::{PublicKey, RelayView};
+use climon2_monitor::{PublicKey, RelayView, Toasting, toast::Kind};
 
 const LINKED: &str = "Linked";
 const PAIR_AGAIN: &str = "Pair again";
 /// The states a link that was up never goes down to on its own: its
 /// user's disconnect and a dial its user asked for.
 const ASKED: [&str; 2] = ["Disconnected", "Dialling"];
-
-/// What a link toast says: the relay it is about, by the name this home
-/// remembers it by, which the toast shows as a chip, and its text; the
-/// store notice is about none (#1474).
-pub(crate) type Said = (Option<String>, String);
 
 /// What the relays and the store notice were when last heard.
 #[derive(Debug, Default)]
@@ -26,15 +21,18 @@ pub(crate) struct Watch {
 
 impl Watch {
     /// The toasts `relays` and the store `notice` raise, against what was
-    /// heard before; then remembers them.
-    pub(crate) fn heard(&mut self, relays: &[RelayView], notice: Option<&str>) -> Vec<Said> {
-        let mut toasts: Vec<Said> = relays
+    /// heard before; then remembers them. A relay's toast is about that
+    /// relay, by the name this home remembers it by, apart from its text,
+    /// so that it is shown as a chip (#1474); the store notice is about
+    /// none.
+    pub(crate) fn heard(&mut self, relays: &[RelayView], notice: Option<&str>) -> Vec<Toasting> {
+        let mut toasts: Vec<Toasting> = relays
             .iter()
             .filter(|relay| self.went_down(relay))
-            .map(|relay| (Some(relay.name.clone()), relay.state.to_owned()))
+            .map(|relay| Toasting::Link(relay.name.clone(), relay.state.to_owned()))
             .collect();
         let started = notice.filter(|_| !self.notice);
-        toasts.extend(started.map(|notice| (None, notice.to_owned())));
+        toasts.extend(started.map(|notice| Toasting::Notice(Kind::Notice, notice.to_owned())));
         self.states = relays
             .iter()
             .map(|relay| (relay.relay, relay.state))
@@ -67,9 +65,9 @@ mod tests {
         relay
     }
 
-    /// What a toast says of the relay `name`.
-    fn about(name: &str, text: &str) -> Said {
-        (Some(name.to_owned()), text.to_owned())
+    /// The toast about the relay `name` saying `text`.
+    fn about(name: &str, text: &str) -> Toasting {
+        Toasting::Link(name.to_owned(), text.to_owned())
     }
 
     /// LNK-08 (pure supplement): a linked relay going down for each reason
@@ -102,7 +100,7 @@ mod tests {
         assert_eq!(watch.heard(&marked, None), [about("yak", "Pair again")]);
         assert!(watch.heard(&marked, None).is_empty());
         let notice = "relay changes not followed: damaged pairing file relays.json";
-        let noticed = [(None, notice.to_owned())];
+        let noticed = [Toasting::Notice(Kind::Notice, notice.to_owned())];
         assert_eq!(watch.heard(&marked, Some(notice)), noticed);
         assert!(watch.heard(&marked, Some(notice)).is_empty(), "it holds");
         watch.heard(&marked, None);

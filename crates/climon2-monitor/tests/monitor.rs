@@ -217,6 +217,41 @@ fn a_discovered_session_is_listed_and_selected_through_the_library() {
     assert_eq!(leave(&mut monitor), Verdict::Clean);
 }
 
+/// LNK-08, STA-10 (Library, #1474): a consumer's link toast is a notice
+/// about its relay, whose name the toast carries apart from its text, and
+/// a notice that says the same of no relay is a toast of its own, with no
+/// machine. A requeued toast shows again as it was.
+#[test]
+fn a_link_toast_names_its_relay_apart_from_its_text() {
+    use climon2_monitor::toast::Kind;
+    let (_directory, root) = home();
+    let mut monitor = started(&root);
+    let (consumer, now) = (Fake, now());
+    let ask = |monitor: &mut Monitor, toasting| {
+        let events = monitor.act(Action::Look(Look::Toast(toasting)), now, &consumer);
+        assert_eq!(events, []);
+        monitor.frame(now, &consumer);
+    };
+    let shown = |monitor: &Monitor| {
+        let toast = monitor.toasts().shown().expect("a toast shows");
+        assert_eq!((toast.kind, &toast.session), (Kind::Notice, &None));
+        (toast.machine.clone(), toast.label.clone())
+    };
+    let link = Toasting::Link("buildbox".to_owned(), "Link lost".to_owned());
+    ask(&mut monitor, link);
+    let lost = (Some("buildbox".to_owned()), "Link lost".to_owned());
+    assert_eq!(shown(&monitor), lost);
+    ask(
+        &mut monitor,
+        Toasting::Notice(Kind::Notice, "Link lost".to_owned()),
+    );
+    ask(&mut monitor, Toasting::Requeue);
+    assert_eq!(shown(&monitor), lost, "shown again");
+    ask(&mut monitor, Toasting::Dismiss);
+    assert_eq!(shown(&monitor), (None, "Link lost".to_owned()));
+    assert_eq!(leave(&mut monitor), Verdict::Clean);
+}
+
 /// Spec #73 "Paste rules" and "Delete" through the library: a selected
 /// session the monitor does not control takes nothing that would drive it,
 /// and looking at it changes nothing it shows; a confirmed Delete is then

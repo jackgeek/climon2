@@ -395,7 +395,7 @@ fn write(lines: &Lines, rect: Rect, (style, chip): (Style, Style), buffer: &mut 
     }
     let after = taken.min(room);
     let first = truncate(&lines.first, room - after);
-    buffer.set_stringn(x + after as u16, y, first, room - after, style);
+    buffer.set_string(x + after as u16, y, first, style);
     if let Some(second) = &lines.second {
         buffer.set_stringn(x, y + 1, truncate(second, room), room, style);
     }
