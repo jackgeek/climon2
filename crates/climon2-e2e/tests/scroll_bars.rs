@@ -2,7 +2,8 @@
 //! "Scroll bars") through the packaged product: a session scrolled into
 //! its history, and the sessions list with more sessions than it shows,
 //! each with its thumb drawn in eighth blocks at its place on a quiet
-//! track, on hosts with and without the colour replies and 24-bit colour.
+//! track, on hosts with and without the colour replies and 24-bit colour;
+//! and the row a narrower host's reflow moves into history (#2031).
 //! Nothing here needs a test hook, so every test also runs against a
 //! release archive.
 #![cfg(any(target_os = "macos", target_os = "linux"))]
@@ -297,4 +298,61 @@ fn drw_02_the_sessions_lists_bar_has_a_bright_black_track_with_chrome_off() {
         direct: true,
     };
     list_bar(host, (7, "██████▇~"), &[(7, "▁██████")]);
+}
+
+/// TRM-03 and TRM-05 (Monitor, #2031), with chrome off, 30 rows: a host
+/// made narrower, 120 columns to 100, wraps the session's second line, 116
+/// characters, into two rows. The session reflows as a terminal does, its
+/// rows keeping their distance from its last row: the first row moves into
+/// history, though the rows below the cursor are free, and one notch of
+/// the wheel shows it again. The host made wide again shows it live.
+#[test]
+fn trm_03_a_line_wrapped_by_a_narrower_host_moves_the_first_row_into_history() {
+    let host = Host {
+        chrome: false,
+        answers: true,
+        direct: false,
+    };
+    let package = Package::new();
+    configure(&package, host.chrome);
+    let lines = "printf 'one two\\n'; printf 'w%.0s' $(seq 113); printf 'END\\nTAIL\\n';";
+    session(&package, "Wrap", lines);
+    let mut terminal = monitor(&package, host, 30);
+    // The session's rows from its first: each one's first 99 columns, which
+    // the history bar never covers, without its trailing blanks.
+    let rows = |screen: &str| -> Vec<String> {
+        let rows = screen.lines().skip(1).take(4);
+        let clear = |row: &str| row.chars().take(99).collect::<String>();
+        rows.map(|row| clear(row).trim_end().to_owned()).collect()
+    };
+    let long = "w".repeat(113) + "END";
+    let live = |screen: &str| screen.contains("Controlling") && !screen.contains("History");
+    until(&terminal, "the session live", |screen| {
+        rows(screen) == ["one two", &long[..99], "TAIL", ""]
+            && screen.contains(&long)
+            && live(screen)
+    });
+    terminal.resize(30, 100).unwrap();
+    let wrapped = [&long[..99], &long[100..], "TAIL", ""];
+    until(&terminal, "the long line wrapped", |screen| {
+        rows(screen) == wrapped && live(screen)
+    });
+    terminal.send(WHEEL_UP).unwrap();
+    until(&terminal, "the first row, in history", |screen| {
+        rows(screen) == ["one two", wrapped[0], wrapped[1], "TAIL"] && screen.contains("History")
+    });
+    // A key returns the session live and reaches it: its terminal echoes
+    // the key on the cursor's row, the fourth.
+    terminal.send("k").unwrap();
+    until(&terminal, "the session live again", |screen| {
+        rows(screen) == [wrapped[0], wrapped[1], "TAIL", "k"] && live(screen)
+    });
+    terminal.resize(30, 120).unwrap();
+    until(&terminal, "the long line whole again", |screen| {
+        rows(screen) == ["one two", &long[..99], "TAIL", "k"]
+            && screen.contains(&long)
+            && live(screen)
+    });
+    exited(terminal);
+    finished(&package);
 }

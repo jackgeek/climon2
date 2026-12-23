@@ -568,6 +568,12 @@ drawer that shrinks the session, or of the annotations editor opening,
 closing or showing or clearing its message row resizes the selected
 controlled session.
 
+A resize that narrows the session reflows its text as a terminal does: the
+session's rows keep their distance from its last row. So each row a line
+gains by wrapping moves the session's first row into its history, even while
+the rows below the cursor are free. Nothing is lost: scrolling back shows the
+row, and it returns when the session is made as wide again.
+
 ## Hiding every drawer
 
 The command "Hide all drawers" (`Ctrl+O` in Direct mode, the prefix then
