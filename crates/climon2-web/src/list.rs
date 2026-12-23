@@ -245,10 +245,11 @@ fn table(header: &[&str], rows: Vec<Vec<String>>, none: &str) -> String {
     if rows.is_empty() {
         return none.to_owned();
     }
+    let columns = 0..header.len();
     let header: Vec<String> = header.iter().map(|name| (*name).to_owned()).collect();
     let rows: Vec<_> = std::iter::once(header).chain(rows).collect();
     let width = |column: usize| rows.iter().map(|row| row[column].chars().count()).max();
-    let widths: Vec<usize> = (0..rows[0].len()).map_while(width).collect();
+    let widths: Vec<usize> = columns.map_while(width).collect();
     let padded = |row: &Vec<String>| {
         let cells = row.iter().zip(&widths);
         let cells: Vec<_> = cells
