@@ -142,6 +142,13 @@ To write a page test, import `test` from `crates/climon2-e2e/browser/harness.ts`
   `crates/climon2-e2e/browser/plain-transport.ts` then brings the browser to
   one of them over plain HTTP, where a browser gives the page no secure
   context: `tests/secure-context.spec.ts` shows how.
+- `web.pause()` stops the web monitor as a user stops it, and `web.resume()`
+  starts it again in the same home and on the same port. In between,
+  `Impostor.start([web.port])` from `crates/climon2-e2e/browser/impostor.ts`
+  has the impostor stand-in answer there. Started on a free port, it is a
+  hostile site: add its hosts to `sites`, so that the check of the page's
+  requests takes them for that site's own. `tests/impostor.spec.ts` shows
+  both.
 - `clocks` holds the page's clock and the web monitor's. Both stand still
   from the start, and `clocks.advance` moves them together. A page test uses
   no other time, and [the quality gate](#the-quality-gate) checks that.

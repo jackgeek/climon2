@@ -330,10 +330,16 @@ fn issue1876_a_leader_looked_at_while_a_thread_execs_is_killed_after_the_hang_up
     let mut session = unix::TerminalSession::new(child.id(), terminal).unwrap();
     master.write_all(b"\n").unwrap();
     let comm = format!("/proc/{}/comm", child.id());
-    give_up::wait_for("the exec", || {
-        let name = std::fs::read_to_string(&comm).unwrap();
-        (name == "sleep\n").then_some(())
-    });
+    // While the exec gives the thread the process's ID, procfs may find no
+    // process there: the open or the read fails. The child is not reaped yet,
+    // so neither means that it is gone.
+    let name = || match std::fs::read_to_string(&comm) {
+        Err(error) if matches!(error.raw_os_error(), Some(libc::ENOENT | libc::ESRCH)) => {
+            String::new()
+        }
+        name => name.unwrap(),
+    };
+    give_up::wait_for("the exec", || (name() == "sleep\n").then_some(()));
     drop(master);
     session.kill().unwrap();
     assert_eq!(ended_by(&mut child), Some(libc::SIGKILL));

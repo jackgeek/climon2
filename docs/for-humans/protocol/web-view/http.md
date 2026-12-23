@@ -15,10 +15,13 @@ and the refusals 409 and 400 on those two. With
 upgrade to a WebSocket, and the 10 seconds a connection has to
 [sign in](sign-in.md) on it. With
 [#1364](https://github.com/jackgeek/climon2/issues/1364): the 10 seconds of
-every connection without a credential, whatever it asked for. A request for a passkey path that passes the
-checks of its address, origin and body gets the 404 until that path is
-built. With [#1351](https://github.com/jackgeek/climon2/issues/1351): the
-listed public addresses, beside `localhost`. Nothing more of this page is
+every connection without a credential, whatever it asked for. With
+[#1362](https://github.com/jackgeek/climon2/issues/1362):
+[`POST /passkey/challenge`](post-passkey-challenge.md) and
+[`POST /passkey`](post-passkey.md). With [#1351](https://github.com/jackgeek/climon2/issues/1351): the
+listed public addresses, beside `localhost`. With
+[#1366](https://github.com/jackgeek/climon2/issues/1366): the answer to a
+request for a foreign worker's script. Nothing more of this page is
 implemented.**
 Every HTTP request a [web monitor](../../../../GLOSSARY.md#web-monitor)
 answers. See the [shared rules](README.md), the
@@ -39,8 +42,8 @@ after it has [signed in](sign-in.md).
 | `GET /socket?build=<build>` | The WebSocket upgrade. | |
 | `POST /pair?build=<build>` | Enter a [pairing code](sign-in.md#pairing-with-a-code). | `no-store` |
 | `POST /pair/status?build=<build>` | Ask whether the pairing was approved. | `no-store` |
-| `POST /passkey/challenge?build=<build>` | Ask for a [passkey challenge](sign-in.md#pairing-with-a-passkey). | `no-store` |
-| `POST /passkey?build=<build>` | Pair with a passkey. | `no-store` |
+| [`POST /passkey/challenge?build=<build>`](post-passkey-challenge.md) | Ask for a [passkey challenge](sign-in.md#pairing-with-a-passkey). | `no-store` |
+| [`POST /passkey?build=<build>`](post-passkey.md) | Pair with a passkey. | `no-store` |
 
 `HEAD` is answered wherever `GET` is, except on `/socket`. A `POST` body and
 its answer are one [JSON](../TERMS.md#json) object. An answer has status 200
@@ -51,9 +54,55 @@ Two requests are recognised before the path:
 - A `GET` or a `HEAD` whose `Host` is `127.0.0.1` or `[::1]`, on any port, is
   redirected with status 307 to the root of `localhost` on the web monitor's
   own port, whatever path it asked for. Any other method there gets the 421.
-- A request a browser marks as fetching a worker script, for any path but
-  `/notify/worker.js`, is answered with a worker that unregisters itself and
-  reloads its pages. It removes what another program left at this address.
+- A `GET` that a browser marks as fetching a worker's script, with a
+  `Service-Worker` header that says `script`, for any target but
+  `/notify/worker.js`, is answered with
+  [a worker that removes itself](#the-worker-that-removes-itself). It
+  removes what another program left at this address. This is recognised
+  after the address and in place of the path: the request passes the 421
+  and the redirect first, and gets the 413 if it has a body. Its `Origin`
+  is not asked for.
+
+## The worker that removes itself
+
+A browser keeps a worker that a page once registered at an address, and
+asks for its script again from time to time. The web monitor has one worker
+of its own, the notification worker. Any other was left by another program
+that answered at this address
+([threat model, THR-19](../../threat-model.md#thr-19)). The answer to a
+request for its script is status 200,
+`Content-Type: text/javascript; charset=utf-8`, `Cache-Control: no-store`,
+the headers every answer carries, and exactly this script, whatever the
+path:
+
+```js
+// climon2: this worker is not the web monitor's own. It removes itself and
+// reloads its pages.
+self.addEventListener("install", () => self.skipWaiting());
+self.addEventListener("activate", (event) => {
+  event.waitUntil(
+    (async () => {
+      const pages = await self.clients.matchAll({ type: "window" });
+      await self.registration.unregister();
+      for (const page of pages) {
+        page.navigate(page.url).catch(() => {});
+      }
+    })(),
+  );
+});
+```
+
+The browser puts it in the place of the worker it held. It unregisters
+itself and reloads each page it controls, and those then load from the web
+monitor. The page does the rest when it starts
+([Lifecycle](README.md#lifecycle)): it unregisters every worker but the
+notification worker, which is the registration with the scope `/notify/`
+whose every script is `/notify/worker.js`, and deletes every cache. A
+page that a worker controls then reloads or stops, and does nothing else.
+
+A browser asks for a worker's script when it chooses to, and may use a
+stored copy for up to a day. Until it asks, or until the web monitor's page
+loads in that browser, what was left stays.
 
 ## Refusals
 

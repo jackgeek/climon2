@@ -54,10 +54,11 @@ pub(crate) struct Sent<'a> {
 /// What a passkey must have been made for.
 #[derive(Clone, Copy)]
 pub(crate) struct Asked<'a> {
-    /// The challenge its connection was given.
-    pub(crate) challenge: &'a [u8; CHALLENGE_BYTES],
-    /// The address its paired browser was paired at, such as
-    /// `http://localhost:7280`.
+    /// The challenge that was given for it.
+    pub(crate) challenge: &'a [u8],
+    /// The address it must have been made or used at, such as
+    /// `http://localhost:7280`: the one its paired browser was paired
+    /// at, or the one a request came to.
     pub(crate) address: &'a str,
 }
 
@@ -67,11 +68,11 @@ pub(crate) struct Asked<'a> {
 pub(crate) fn attested(sent: Sent<'_>, asked: Asked<'_>) -> Option<(Vec<u8>, PublicKey)> {
     let credential = credential(sent.credential)?;
     let key = device_key(sent.attestation, &credential, asked.address)?;
-    said(sent.client_data, asked).then_some((credential, key))
+    said(sent.client_data, MADE, asked).then_some((credential, key))
 }
 
 /// The bytes `text` holds as base64url without padding.
-fn bytes(text: &str) -> Option<Vec<u8>> {
+pub(super) fn bytes(text: &str) -> Option<Vec<u8>> {
     URL_SAFE_NO_PAD.decode(text).ok()
 }
 
@@ -83,7 +84,7 @@ pub(crate) fn credential(text: &str) -> Option<Vec<u8>> {
 
 /// The relying party of a passkey made at `address`: its host name,
 /// without the scheme and the port. None for what has no scheme.
-fn relying_party(address: &str) -> Option<&str> {
+pub(super) fn relying_party(address: &str) -> Option<&str> {
     let (_, host) = address.split_once("://")?;
     Some(match host.rsplit_once(':') {
         Some((name, port)) if port.bytes().all(|byte| byte.is_ascii_digit()) => name,
@@ -91,18 +92,23 @@ fn relying_party(address: &str) -> Option<&str> {
     })
 }
 
-/// Whether `client_data`, base64url text, is one JSON object in which
-/// the browser says that a passkey was made for `asked`.
-fn said(client_data: &str, asked: Asked<'_>) -> bool {
-    let client = bytes(client_data).and_then(|client| json::object(&client));
-    client.is_some_and(|client| agrees(&client, asked))
+/// The JSON object that `client_data`, base64url text, holds.
+pub(super) fn client(client_data: &str) -> Option<serde_json::Value> {
+    bytes(client_data).and_then(|client| json::object(&client))
 }
 
-/// Whether the browser's client data `client` says that a passkey was
-/// made for `asked`, in a page of its own. A browser may say more than
-/// this, which is not read.
-fn agrees(client: &serde_json::Value, asked: Asked<'_>) -> bool {
-    let Some([kind, challenge, origin]) = json::texts(client, ["type", "challenge", "origin"])
+/// Whether `client_data`, base64url text, is one JSON object in which
+/// the browser says that it did what `kind` names, making a passkey or
+/// using one, for `asked`.
+pub(super) fn said(client_data: &str, kind: &str, asked: Asked<'_>) -> bool {
+    client(client_data).is_some_and(|client| agrees(&client, kind, asked))
+}
+
+/// Whether the browser's client data `client` says that it did what
+/// `kind` names for `asked`, in a page of its own. A browser may say
+/// more than this, which is not read.
+fn agrees(client: &serde_json::Value, kind: &str, asked: Asked<'_>) -> bool {
+    let Some([said, challenge, origin]) = json::texts(client, ["type", "challenge", "origin"])
     else {
         return false;
     };
@@ -110,7 +116,7 @@ fn agrees(client: &serde_json::Value, asked: Asked<'_>) -> bool {
         .get("crossOrigin")
         .is_none_or(|cross| *cross == serde_json::Value::Bool(false));
     let asked_for = challenge == URL_SAFE_NO_PAD.encode(asked.challenge) && origin == asked.address;
-    own_page && kind == MADE && asked_for
+    own_page && said == kind && asked_for
 }
 
 /// The public key that the attestation object `attestation`, base64url

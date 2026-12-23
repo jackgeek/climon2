@@ -192,18 +192,12 @@ pub(crate) mod tests {
     pub(crate) fn paired_at(address: &str, name: &str) -> Paired {
         let mut browser = browser(RFC_6979, name);
         browser.address = address.to_owned();
-        Paired {
-            browser,
-            paired: 1_797_498_720,
-        }
+        Paired::at(browser, 1_797_498_720)
     }
 
     fn others() -> Vec<Paired> {
         [(BASE_POINT, "Phone"), (DOUBLED, "Laptop")]
-            .map(|(key, name)| Paired {
-                browser: browser(key, name),
-                paired: 5,
-            })
+            .map(|(key, name)| Paired::at(browser(key, name), 5))
             .to_vec()
     }
 
@@ -370,10 +364,7 @@ pub(crate) mod tests {
         // Even a check that passes everything admits only a whole answer
         // of a browser paired here.
         let mut any = |_: &PublicKey, _: &[u8], _: &[u8; SIGNATURE_BYTES]| true;
-        let stand_in = Paired {
-            browser: browser(BASE_POINT, "The key that stands in"),
-            paired: 5,
-        };
+        let stand_in = Paired::at(browser(BASE_POINT, "The key that stands in"), 5);
         assert_eq!(PublicKey::nobody(), key(BASE_POINT));
         for unread in [
             "",

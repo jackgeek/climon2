@@ -122,7 +122,8 @@ fn a_daemon_is_the_same_only_with_its_pid_and_its_creation_time() {
     child.wait().unwrap();
 }
 
-/// The PID names no process once the last handle to it is closed.
+/// The PID names no process once the last handle to it is closed: there is
+/// nobody to be the daemon, and nobody to stop (#1357).
 #[test]
 fn a_gone_process_is_not_the_same_daemon() {
     let mut child = waiting_child();
@@ -136,6 +137,7 @@ fn a_gone_process_is_not_the_same_daemon() {
 
     assert_eq!(process::start_time(pid).unwrap(), None);
     assert!(!process::is_same_daemon(&metadata(pid, start)).unwrap());
+    assert!(!process::stop(pid, start).unwrap());
 }
 
 /// Someone still holding a handle keeps the process object, and its PID, but

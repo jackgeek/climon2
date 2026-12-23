@@ -34,6 +34,25 @@ fn issue26_identity_uses_start_time_and_refuses_zero_or_pid_reuse() {
     assert!(!process::is_same_process(pid, started).unwrap());
 }
 
+/// #1357: a stop is the signal no process can catch or ignore, and a PID
+/// that names no single process is refused.
+#[test]
+fn issue1357_a_stop_kills_and_refuses_pid_zero() {
+    let (mut child, _master) = fixture("ignore");
+    let pid = child.id();
+    let started = process::start_time(pid).unwrap().unwrap();
+    let stopped = process::stop(pid, started);
+    // A child that was not stopped is ended by its handle, so that a
+    // stop that fails leaves no process behind and nothing waits on it.
+    if stopped.as_ref().ok() != Some(&true) {
+        child.kill().unwrap();
+    }
+    let status = child.wait().unwrap();
+    assert!(stopped.unwrap());
+    assert_eq!(status.signal(), Some(libc::SIGKILL));
+    assert!(process::stop(0, started).is_err());
+}
+
 #[test]
 fn issue19_waitpid_preserves_exit_and_real_signal_status() {
     let (mut child, _master) = fixture("exit");

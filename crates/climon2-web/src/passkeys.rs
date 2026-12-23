@@ -38,7 +38,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub(crate) mod asserted;
 pub(crate) mod attested;
+pub(crate) mod challenge;
 
 /// The file of passkeys.
 pub(crate) const FILE: &str = "passkeys.json";
@@ -325,6 +327,19 @@ impl Passkeys {
             self.write(&kept)?;
         }
         Ok(gone)
+    }
+
+    /// Removes the file whole, whatever it holds, a damaged one too: no
+    /// passkey is kept from then on, and the bytes a device knew this
+    /// home's user by are gone with them. It goes under the file's lock,
+    /// and without it, as a failure, once `waits` says so
+    /// ([`crate::state::remove`]). True when there was a file. A home that has no `web` folder has
+    /// none, and no folder is made for the asking.
+    pub(crate) fn clear(&self, waits: &mut dyn FnMut() -> bool) -> io::Result<bool> {
+        if !self.folder.exists() {
+            return Ok(false);
+        }
+        crate::state::remove(&self.folder.join(FILE), &self.folder.join(LOCK), waits)
     }
 }
 
@@ -703,15 +718,52 @@ pub(crate) mod tests {
         assert_eq!(home.written(), was);
     }
 
+    /// C14, P16: the file goes whole, whatever it holds, under its lock:
+    /// no passkey is kept, and the next one begun draws the user's bytes
+    /// anew. With no file, and in a home without a `web` folder, there is
+    /// nothing to remove, and nothing is made.
+    #[test]
+    fn clearing_removes_the_file_whole_under_its_lock() {
+        let fresh = home();
+        assert!(!fresh.passkeys.clear(&mut || false).unwrap());
+        assert!(!fresh.folder.path().join("web").exists(), "no folder made");
+
+        let home = home();
+        home.passkeys.begin().unwrap();
+        home.passkeys.add(passkey(&[1], "One")).unwrap();
+        assert!(home.passkeys.clear(&mut || false).unwrap());
+        assert!(!home.file().exists());
+        assert_eq!(home.passkeys.all().unwrap(), []);
+        assert!(
+            !home.passkeys.clear(&mut || false).unwrap(),
+            "nothing was there"
+        );
+
+        home.write("{");
+        assert!(home.passkeys.all().is_err(), "it is damaged");
+        assert!(
+            home.passkeys.clear(&mut || false).unwrap(),
+            "a damaged file goes too"
+        );
+        assert!(!home.file().exists());
+
+        // Without the lock it goes too, and that is a failure.
+        home.passkeys.begin().unwrap();
+        let lock = home.folder.path().join("web").join(LOCK);
+        std::fs::remove_file(&lock).unwrap();
+        std::fs::create_dir(&lock).unwrap();
+        assert!(home.passkeys.clear(&mut || false).is_err());
+        assert!(!home.file().exists());
+    }
+
     /// A removed passkey is known to nobody at once: a web monitor that
     /// runs remembers nothing of the file, so what another process
     /// removed is not among its passkeys the next time it is asked, and
     /// the same passkey can be added anew.
     ///
-    /// Nothing signs in with a passkey yet
-    /// ([#1362](https://github.com/jackgeek/climon2/issues/1362)). What
-    /// checks one then reads the passkeys through [`Passkeys::all`] too,
-    /// and this test is where its refusal of a removed passkey is added.
+    /// What pairs a browser with a passkey reads the passkeys through
+    /// [`Passkeys::all`] too, and its refusal of a removed passkey is
+    /// tested where it is (`src/site/passkey.rs`).
     #[test]
     fn a_removed_passkey_is_known_to_nobody_at_once() {
         let home = home();

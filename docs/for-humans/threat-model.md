@@ -11,17 +11,23 @@ told what the monitor lists
 another browser
 ([#1359](https://github.com/jackgeek/climon2/issues/1359)). Of
 notifications, what makes one private in transit ([THR-17](#thr-17)) is
-implemented: its encryption to the browser, its one size and its signed
-request
+implemented: its encryption to the browser, its one size, its signed
+request and the HTTPS connection that carries it, with the push service's
+certificate checked against the compiled-in list of authorities
 ([#1418](https://github.com/jackgeek/climon2/issues/1418)). Of
 [THR-18](#thr-18), this much is implemented: a browser turns its own
 notifications on, over its signed-in connection, and until one does the web
 monitor contacts nothing outside the machine and has no key to send with;
 and a notification goes only to a browser that is paired at that moment
-([#1419](https://github.com/jackgeek/climon2/issues/1419)). Removing the
-subscription of a pairing that ended is not. No released web monitor sends
-a notification yet or lets a browser subscribe: it has nothing that carries
-one to a push service. Nothing else here is implemented.** It comes from
+([#1419](https://github.com/jackgeek/climon2/issues/1419)); and a
+subscription is taken, and a notification sent, only at a known push host
+or at one the user listed
+([#1420](https://github.com/jackgeek/climon2/issues/1420)). Removing the
+subscription of a pairing that ended is not. Of [THR-12](#thr-12), the list
+on the serving machine, `c2 web list`, and the list that a web view is told
+are implemented
+([#1356](https://github.com/jackgeek/climon2/issues/1356)); the page does
+not draw it yet. Nothing else here is implemented.** It comes from
 [Define the web monitor threat model and security goals](https://github.com/jackgeek/climon2/issues/234),
 part of
 [Chart the web monitor specification](https://github.com/jackgeek/climon2/issues/229),
@@ -296,6 +302,31 @@ and recorded in
   passkey for the address that browser was paired at. Anything else the
   browser returns is refused: another algorithm than ES256, an attestation,
   an extension, and bytes after what the protocol names.
+- A browser that holds no pairing pairs again with a listed passkey, with
+  no code and nobody's approval
+  ([#1362](https://github.com/jackgeek/climon2/issues/1362)). It is paired
+  only when the passkey's device signed a challenge that this run of the
+  web monitor gave, for that browser's key, at that address, in the last
+  two minutes, and says that it verified its user; and only with a passkey
+  that is listed at that moment and was added at that address. The web
+  monitor stores no challenge: it recognises its own when one returns.
+  Every refusal is the same answer in every byte, whatever was wrong.
+- **Stated limit:** because no challenge is stored, none is spent. A
+  challenge that returns twice within its two minutes pairs the same key at
+  the same address and no other, and a browser that is paired already is
+  left as it is.
+- **Stated limit:** the answers are the same and the time they take is not
+  held the same. The web monitor does not read a passkey's use counter, as
+  a passkey that is synced has none, so it does not tell a copy of a
+  passkey from the passkey.
+- **Stated limit:** a passkey admits whoever holds it and can make its
+  device verify them, for as long as it is listed. Revoking a browser that
+  a passkey paired does not remove the passkey; remove it as well.
+- At most 32 browsers are paired. The limit is judged when a pairing is
+  started and again, with the file of paired browsers held, when a browser
+  is saved, so pairings that run together do not exceed it. Nothing is
+  removed to make room, and a pairing that ended without use does not
+  count.
 - A passkey is removed from the serving machine and from any paired
   browser's web view, and nothing is asked first. The web monitor keeps no
   copy of its file of passkeys, so a removed passkey is known to it no
@@ -313,9 +344,33 @@ and recorded in
 - **Stated limit:** RustCrypto says of that code that it has never been
   independently audited. The web monitor's tests hold it to published known
   answers, which is not an audit. This is an accepted risk.
-- A pairing ends after 30 days without use. The user can list and revoke
-  paired browsers on the serving machine and in any web view, and revoke all
-  of them even when the web monitor is not responding.
+- A pairing ends after 30 days without use, or after the number of days
+  that the setting `web.pairing_days` gives, from 1 to 365
+  ([THR-02](#thr-02)). Use is a connected web view: the days count from the
+  last moment that a web view of the browser was connected, and from the
+  pairing itself for a browser that never connected. From that bound on the
+  web monitor accepts nothing the browser signs, and answers it as it
+  answers a browser that was never paired. The pairing is taken from the
+  file of paired browsers then, and the web monitor says so with a line on
+  its terminal and a record in its log.
+- A browser that has a web view connected is in use, so its pairing does
+  not end, however long it stays. No pairing has a longest life.
+- The web monitor saves a browser's last use when the browser connects,
+  once an hour while it stays connected, and when its last web view
+  leaves. It only ever saves a time that has passed. A web monitor that
+  ends without warning therefore leaves a last use that is too early, by an
+  hour at most, and such a pairing can only end sooner for it.
+- Time in which the web monitor does not run, or the serving machine
+  sleeps, is time without use. A pairing that was unused for its days when
+  the web monitor starts ends then.
+- **Stated limit:** the days are counted in whole seconds on the serving
+  machine's own date. A date that is set forward ends unused pairings
+  early, and a date that is set back keeps them longer by as much.
+- **Stated limit:** a passkey has no such bound. It stays until the user
+  removes it.
+- The user can list and revoke paired browsers on the serving machine and
+  in any web view, and revoke all of them even when the web monitor is not
+  responding.
 - Pairing by authenticator-app code (TOTP) is not offered, so THR-15 has no
   exception today.
 
@@ -421,7 +476,19 @@ and recorded in
 - The notification script is registered only while notifications are on in
   that browser, and it is given no page to control.
 - The web monitor and the web view remove what an impostor left in a browser
-  ([THR-19](#thr-19)).
+  ([THR-19](#thr-19)). The web monitor answers a browser that asks for a
+  worker's script other than the notification script with one that removes
+  itself and reloads its pages. The page, each time it starts and before it
+  signs in, removes every worker but the notification worker and empties
+  the browser's page cache. A page that finds a worker in control of it
+  does nothing else under that worker: no sign-in, no pairing and no
+  request. It reloads once, when the browser says the worker's registration
+  is removed, and the load that follows is under no worker. When the
+  browser does not say so, or the page is still under a worker after that
+  reload, or the tab allows no session storage, the page stops and says that climon2 could not start and to clear
+  the site's data. Both happen only when the browser next reaches
+  the web monitor, and neither undoes what was done before then: that is
+  why such a browser is paired again ([Outside the model](#outside-the-model)).
 - An address should not stay reachable while the web monitor is stopped,
   because an impostor could answer there. The web monitor says so when it
   starts: stop the transport when you stop the web monitor, and take
@@ -459,7 +526,9 @@ view connects again by itself.
 - The page reloads itself after an upgrade. Across that one reload it keeps a
   marker in the tab: that it reloaded itself, and the identifier of the
   session it was showing. The marker holds no session content, is deleted
-  when read, and is the only thing the web view keeps for a reload.
+  when read, and is the only thing the web view keeps for a reload. A page
+  that reloads to be rid of an impostor's worker ([THR-19](#thr-19)) keeps
+  a like marker across that reload, which says only that it reloaded.
 
 One limit is stated: a phone keeps its own picture of a page for its app
 switcher, and the web view cannot clear it.

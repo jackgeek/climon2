@@ -151,6 +151,7 @@ fn a_connection_has_10_seconds_to_sign_in_and_not_a_millisecond_less() {
         "sessions",
         "selection",
         "preferences",
+        "browsers",
         "pairing",
     ];
     assert_eq!(first.map(|_| early.message()["type"].clone()), first);

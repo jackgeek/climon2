@@ -11,7 +11,7 @@ It is the first step of turning notifications on, and
 
 **Status: implemented
 ([#1419](https://github.com/jackgeek/climon2/issues/1419)), for a web
-monitor that offers notifications. No released web monitor offers them yet:
+monitor that offers notifications:
 see [Where notifications are offered](#where-notifications-are-offered).**
 
 ## The web view sends
@@ -56,10 +56,8 @@ then.
 
 [`setup`](setup.md) says in `notifications` whether this web monitor offers
 them. It does not when the setting `web.notifications.enabled` of the
-serving machine is off, when the home's file of subscriptions or of paired
-browsers is damaged, and in a build that has nothing to carry a request to a
-[push service](../../../../GLOSSARY.md#web-monitor). That last case is every released web
-monitor so far: sending needs TLS, which comes with a later change.
+serving machine is off, and when the home's file of subscriptions or of
+paired browsers is damaged.
 
 Where notifications are not offered, this message,
 [`notifications_on`](notifications-on.md),

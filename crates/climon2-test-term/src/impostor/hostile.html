@@ -1,0 +1,73 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>trying</title>
+<h1 id="hostile">A hostile site of the impostor stand-in.</h1>
+<pre id="outcomes"></pre>
+<script>
+  // Test-only: tries to use the web monitor at `?target=` through the
+  // browser that shows this page, and writes down what came of each try.
+  // `?build=` is the build its page states, and `?body=` what to post.
+  (async () => {
+    const asked = new URLSearchParams(location.search);
+    const [target, build, body] = ["target", "build", "body"].map((name) => asked.get(name));
+    const outcomes = {};
+    const tried = async (name, attempt) => {
+      try {
+        outcomes[name] = await attempt();
+      } catch (error) {
+        outcomes[name] = `refused: ${error.name}`;
+      }
+    };
+    const answered = async (answer) =>
+      `${answer.type} ${answer.status}: ${(await answer.text()).length} bytes`;
+    const pair = `${target}/pair?build=${build}`;
+
+    await tried("read", async () => answered(await fetch(`${target}/`, { credentials: "include" })));
+    await tried("read blind", async () =>
+      answered(await fetch(`${target}/`, { mode: "no-cors", credentials: "include" })),
+    );
+    await tried("post", async () =>
+      answered(
+        await fetch(pair, {
+          method: "POST",
+          mode: "no-cors",
+          credentials: "include",
+          headers: { "Content-Type": "text/plain" },
+          body,
+        }),
+      ),
+    );
+    await tried("post json", async () =>
+      answered(
+        await fetch(pair, {
+          method: "POST",
+          credentials: "include",
+          headers: { "Content-Type": "application/json" },
+          body,
+        }),
+      ),
+    );
+    await tried(
+      "socket",
+      () =>
+        new Promise((resolve) => {
+          const socket = new WebSocket(`${target.replace(/^http/, "ws")}/socket?build=${build}`);
+          socket.onopen = () => resolve("opened");
+          socket.onclose = (event) => resolve(`closed ${event.code}`);
+        }),
+    );
+    await tried(
+      "script",
+      () =>
+        new Promise((resolve) => {
+          const script = document.createElement("script");
+          script.src = `${target}/manifest.webmanifest`;
+          script.onload = () => resolve("loaded");
+          script.onerror = () => resolve("refused");
+          document.head.append(script);
+        }),
+    );
+    document.getElementById("outcomes").textContent = JSON.stringify(outcomes);
+    document.title = "tried";
+  })();
+</script>

@@ -59,7 +59,8 @@ export type Message =
   | Sessions
   | { type: "selection" }
   | Preferences
-  // What the page does with these two comes with the Settings panel (#1360).
+  // What the page does with these three comes with the Settings panel (#1360).
+  | { type: "browsers" }
   | { type: "pairing" }
   | { type: "notice" }
   | { type: "ping" }

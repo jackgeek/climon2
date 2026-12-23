@@ -102,26 +102,33 @@ pub fn unhurried_command(package: &Package, args: &[&str]) -> CommandBuilder {
     command
 }
 
-/// How many pings in a row [`next`] answers: 5 minutes of them.
-const PINGS: u32 = 60;
+/// How many messages in a row [`next`] passes over: 5 minutes of pings.
+const PASSED: u32 = 60;
 
-/// The next message of `view`, a web view of an [`unhurried`] web monitor.
-/// On a release archive's clock a `ping` comes every 5 seconds: it is
-/// answered as a page does, and the message after it is the next one. On
-/// the test's clock none is due, so one that comes is the next message.
+/// The next message of `view`, a web view of an [`unhurried`] web monitor,
+/// that is no `browsers` message. The list of paired browsers is told
+/// again whenever a browser connects or leaves, which a test of something
+/// else does not wait for; `web_list.rs` reads those messages itself. On a
+/// release archive's clock a `ping` comes every 5 seconds: it is answered
+/// as a page does, and the message after it is the next one. On the
+/// test's clock none is due, so one that comes is the next message.
 ///
 /// # Panics
 ///
-/// When no message comes within the give-up limit, or nothing but pings.
+/// When no message comes within the give-up limit, or nothing but what is
+/// passed over.
 pub fn next(view: &mut Socket) -> Value {
-    for _ in 0..PINGS {
+    for _ in 0..PASSED {
         let message = view.message();
+        if message["type"] == "browsers" {
+            continue;
+        }
         if !archive() || message["type"] != "ping" {
             return message;
         }
         view.say(PONG_MESSAGE);
     }
-    panic!("nothing but pings came");
+    panic!("nothing but pings and lists of browsers came");
 }
 
 /// Whether the web monitor holds `view`'s socket and had nothing to tell it
@@ -273,4 +280,20 @@ pub fn paired(package: &Package) -> Vec<Value> {
     };
     let file: Value = serde_json::from_str(&text).expect("JSON");
     file["browsers"].as_array().expect("browsers").clone()
+}
+
+/// The entries of [`paired`] without their last use: who is paired, and as
+/// what. A paired browser's last use moves whenever a web view of it comes
+/// or goes, on whatever clock the web monitor reads, so a test that says
+/// that nobody was added, removed or changed compares these.
+///
+/// # Panics
+///
+/// As [`paired`] does.
+pub fn pairings(package: &Package) -> Vec<Value> {
+    let mut entries = paired(package);
+    for entry in &mut entries {
+        entry.as_object_mut().expect("an entry").remove("used");
+    }
+    entries
 }

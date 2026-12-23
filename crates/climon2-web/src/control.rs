@@ -17,8 +17,9 @@
 use crate::{
     clock::Now,
     json,
-    pairing::{Ending, Event, Happened, Starter},
+    pairing::{Ending, Event, Happened, Starter, Why},
     site::Site,
+    site::Unstarted,
     state,
     visitors::{self, Step},
 };
@@ -57,6 +58,9 @@ enum Stage {
     /// It asked for the file of paired browsers to be read again, and is
     /// answered once that is done: nothing more is in order.
     Rereading,
+    /// It asked who is connected, and is answered at the end of the turn:
+    /// nothing more is in order.
+    Listing,
     /// Its command is done: nothing more is in order.
     Done,
 }
@@ -108,7 +112,7 @@ impl Connection {
     fn take(&mut self, line: &[u8], site: &mut Site, build: &str, now: Now) -> bool {
         let taken = message(line).map(|(kind, message)| match (self.stage, kind.as_str()) {
             (Stage::Opening, "hello") => self.hello(&message, build),
-            (Stage::Open, "pair") => self.pair(&message, site, now),
+            (Stage::Open, kind) => self.open(kind, &message, site, now),
             (Stage::Pairing, kind) => self.decide(kind, &message, site, now),
             (_, kind) => self.reread(kind, &message),
         });
@@ -149,9 +153,10 @@ impl Connection {
     fn pair(&mut self, message: &Value, site: &mut Site, now: Now) -> bool {
         let address = json::exactly(message, ["type", "address"]).map(|[_, address]| address);
         let address = address.unwrap_or_default();
-        let started = site.start(self.starter.clone(), None, address, now);
-        let Ok(Some((code, begun))) = started else {
-            return false;
+        let (code, begun) = match site.start(self.starter.clone(), None, address, now) {
+            Ok(Some(started)) => started,
+            Err(Unstarted::Full) => return self.full(),
+            Ok(None) | Err(Unstarted::Failed(_)) => return false,
         };
         self.stage = Stage::Pairing;
         let code = code.text();
@@ -165,11 +170,44 @@ impl Connection {
         true
     }
 
+    /// No pairing was started, because as many browsers are paired as
+    /// may be: the command is told so, as the ending of its pairing.
+    fn full(&mut self) -> bool {
+        self.stage = Stage::Done;
+        self.say(&json!({ "type": "ended", "result": Why::FULL.word() }));
+        true
+    }
+
+    /// The one command of a connection that has opened, of the type
+    /// `kind`.
+    fn open(&mut self, kind: &str, message: &Value, site: &mut Site, now: Now) -> bool {
+        match kind {
+            "pair" => self.pair(message, site, now),
+            "list" => self.list(message),
+            kind => self.reread(kind, message),
+        }
+    }
+
+    /// `list`: the command asks who is connected, and is answered by
+    /// [`Control::list`] once the turn has attended to its web views.
+    fn list(&mut self, message: &Value) -> bool {
+        let asked = json::exactly(message, ["type"]).is_some();
+        if asked {
+            self.stage = Stage::Listing;
+        }
+        asked
+    }
+
     /// A message of the type `kind` that is `reread`, and no other: the
     /// file of paired browsers was changed. A command of
     /// any build may say so once it has opened, and none before. The
     /// command is answered by [`Control::reread`], once the file was read
     /// again.
+    ///
+    /// This message, its answer and the opening before it
+    /// ([`Self::hello`]) are fixed for good: `c2 web revoke --all` of
+    /// every other version sends these bytes and reads these answers, so
+    /// no field is ever added to them or taken away. A test holds them.
     fn reread(&mut self, kind: &str, message: &Value) -> bool {
         let opened = matches!(self.stage, Stage::Open | Stage::Foreign);
         let asked = opened && kind == "reread" && json::exactly(message, ["type"]).is_some();
@@ -199,14 +237,21 @@ impl Connection {
     /// Reads what the command sent, without waiting and for no more than
     /// a turn's worth, and takes each whole message. False when the
     /// connection is over: it left, it failed, or it sent what is not in
-    /// order.
+    /// order. What it is owed by then is written first, once and without
+    /// waiting: a command of another build that sent its opening and its
+    /// command at once reads this web monitor's version from the opening
+    /// it is owed, and names it.
     fn hear(&mut self, site: &mut Site, build: &str, now: Now) -> bool {
         let mut buffer = [u8::default(); READ_BYTES];
-        visitors::turn(|| match self.stream.read(&mut buffer) {
+        let open = visitors::turn(|| match self.stream.read(&mut buffer) {
             Ok(0) => Step::Over,
             Ok(read) => self.heard(&buffer[..read], site, build, now),
             Err(error) => visitors::failed(&error),
-        })
+        });
+        if !open {
+            self.write();
+        }
+        open
     }
 
     /// Takes each whole message of what was read before and `bytes`, which
@@ -411,6 +456,24 @@ impl Control {
         });
     }
 
+    /// Whether a command asked who is connected, and is still to be
+    /// answered.
+    pub(crate) fn lists(&self) -> bool {
+        let mut stages = self.connections.iter().map(|held| held.stage);
+        stages.any(|stage| stage == Stage::Listing)
+    }
+
+    /// Answers each command that asked who is connected with `list`, the
+    /// `list` message, which ends its command.
+    pub(crate) fn list(&mut self, list: &str) {
+        let asking = |connection: &&mut Connection| connection.stage == Stage::Listing;
+        for connection in self.connections.iter_mut().filter(asking) {
+            connection.stage = Stage::Done;
+            connection.unsent.extend_from_slice(list.as_bytes());
+            connection.unsent.push(b'\n');
+        }
+    }
+
     /// When a command asked since this was last called for the file of
     /// paired browsers to be read again: has `read_again` do that, once
     /// however many asked, and then answers each of them `reread_done`,
@@ -448,7 +511,7 @@ mod tests {
         key::tests::{BASE_POINT, CHECK_OF_BASE, ID_OF_BASE, text as key_text},
         pairing::{CODE_LASTS, Why},
         request::{Addresses, Post, Posting},
-        site::tests::{AT, zeros},
+        site::tests::{AT, LIFE, zeros},
     };
     use climon2_test_term::give_up;
     use std::io::{BufRead, BufReader};
@@ -470,7 +533,7 @@ mod tests {
     fn desk() -> Desk {
         let folder = tempfile::tempdir().unwrap();
         let control = Control::listen(&folder.path().join("web.sock")).unwrap();
-        let site = Site::new(folder.path(), Addresses::new(7280, &[]), zeros);
+        let site = Site::new(folder.path(), Addresses::new(7280, &[]), zeros, LIFE);
         Desk {
             folder,
             control,
@@ -638,7 +701,12 @@ mod tests {
         let listed = ["https://web.example.com", "https://tunnel.example.net:8443"];
         let listed =
             listed.map(|address| climon2_core::config::web::Origin::parse(address).unwrap());
-        desk.site = Site::new(desk.folder.path(), Addresses::new(7280, &listed), zeros);
+        desk.site = Site::new(
+            desk.folder.path(),
+            Addresses::new(7280, &listed),
+            zeros,
+            LIFE,
+        );
         for (address, link) in [
             (
                 "https://web.example.com",
@@ -755,6 +823,34 @@ mod tests {
         assert_eq!(heard.last(), Some(&ended("failed")), "{heard:?}");
     }
 
+    /// WLIM-03 (P13, M13): with 32 browsers paired, `pair` starts
+    /// nothing. The command is told `ended` with `full` and its
+    /// connection ends; the file holds the same 32. With one fewer, a
+    /// pairing starts.
+    #[test]
+    fn wlim_03_a_33rd_pairing_is_ended_as_full_when_a_command_starts_it() {
+        let mut desk = desk();
+        browsers::tests::fill(desk.folder.path(), 32, AT.wall);
+        let held = browsers::read(desk.folder.path()).unwrap();
+        let mut command = desk.sent(&[HELLO]);
+        assert_eq!(command.heard(), Some(hello()));
+        command.say(PAIR);
+        assert_eq!(desk.turn(), [], "nothing was started");
+        assert_eq!(command.heard(), Some(ended("full")));
+        desk.turn();
+        assert_eq!(command.heard(), None, "its connection ended");
+        assert_eq!(desk.control.len(), 0);
+        assert_eq!(browsers::read(desk.folder.path()).unwrap(), held);
+        assert!(desk.enter("22222222").contains("refused"));
+
+        let folder = desk.folder.path().to_owned();
+        let own = |paired: &browsers::Paired| paired.browser == browsers::tests::numbered(32);
+        assert_eq!(browsers::end(&folder, own).unwrap().len(), 1);
+        let mut command = desk.sent(&[HELLO, PAIR]);
+        assert_eq!(command.heard(), Some(hello()));
+        assert_eq!(command.heard(), Some(code()));
+    }
+
     /// A command of another build is told this build and version, and
     /// nothing it asks after that is in order.
     #[test]
@@ -766,6 +862,22 @@ mod tests {
         command.say(PAIR);
         assert_eq!(desk.turn(), []);
         assert_eq!(command.heard(), None);
+    }
+
+    /// WCMD-06 (W12): a command of another build that sends its opening
+    /// and its command at once, as `c2` does, is still told this build
+    /// and version before its connection is closed: it names the version
+    /// that runs from that.
+    #[test]
+    fn wcmd_06_a_command_of_another_build_that_asks_at_once_is_told_the_version() {
+        for asked in ["{\"type\":\"list\"}", PAIR] {
+            let mut desk = desk();
+            let foreign = "{\"type\":\"hello\",\"build\":\"fedcba9876543210\"}";
+            let mut command = desk.sent(&[foreign, asked]);
+            assert_eq!(command.heard(), Some(hello()), "{asked}");
+            assert_eq!(command.heard(), None, "{asked}");
+            assert_eq!(desk.control.len(), 0, "{asked}");
+        }
     }
 
     /// W12, C5: `reread` is in order after the opening, from a command of
@@ -813,6 +925,95 @@ mod tests {
         assert_eq!(read_again, 2, "the file is read again all the same");
         desk.control.reread(|| read_again += 1);
         assert_eq!(read_again, 2);
+    }
+
+    /// WCMD-06 (W12): the opening and `reread` never change between
+    /// versions, so their bytes are held here as a command of another
+    /// version sends them, and the answers as it reads them: the two
+    /// lines in one write, from a build this web monitor does not know.
+    /// Whoever changes these bytes breaks `c2 web revoke --all` of every
+    /// other version.
+    #[test]
+    fn wcmd_06_the_bytes_of_the_opening_and_of_reread_never_change() {
+        const SENT: &[u8] =
+            b"{\"build\":\"9f31c2d07a4be815\",\"type\":\"hello\"}\n{\"type\":\"reread\"}\n";
+        let mut desk = desk();
+        let mut command = desk.command();
+        command.0.get_mut().write_all(SENT).unwrap();
+        desk.turn();
+        desk.control.reread(|| {});
+        desk.turn();
+        let mut answered = String::new();
+        command.0.read_to_string(&mut answered).unwrap();
+        let version = env!("CARGO_PKG_VERSION");
+        let answers = format!(
+            "{{\"build\":\"{BUILD}\",\"type\":\"hello\",\"version\":\"{version}\"}}\n\
+             {{\"type\":\"reread_done\"}}\n"
+        );
+        assert_eq!(answered, answers);
+    }
+
+    /// W12, C5, C11: `list` is in order after the opening from a command
+    /// of this build. Each command that asked is answered with the list
+    /// it is given, once, and its connection ends then. A command that
+    /// did not ask is told nothing of it.
+    #[test]
+    fn list_is_answered_with_the_list_once() {
+        const LIST: &str = "{\"type\":\"list\"}";
+        let listed = "{\"browsers\":[],\"passkeys\":[],\"type\":\"list\"}";
+        let mut desk = desk();
+        assert!(!desk.control.lists());
+        let mut idle = desk.sent(&[HELLO]);
+        assert!(!desk.control.lists(), "nobody asked");
+        desk.control.list(listed);
+        let mut first = desk.sent(&[HELLO, LIST]);
+        let mut second = desk.sent(&[HELLO, LIST]);
+        assert!(desk.control.lists());
+        for command in [&mut first, &mut second, &mut idle] {
+            assert_eq!(command.heard(), Some(hello()));
+            assert!(command.waits(), "not before the list is made");
+        }
+        desk.control.list(listed);
+        assert!(!desk.control.lists(), "each is answered once");
+        desk.turn();
+        for command in [&mut first, &mut second] {
+            let heard = command.heard().unwrap();
+            assert_eq!(heard, serde_json::from_str::<Value>(listed).unwrap());
+            assert_eq!(command.heard(), None, "its command is done");
+        }
+        assert!(idle.waits());
+        assert_eq!(desk.control.len(), 1);
+        desk.control.list("{\"type\":\"never\"}");
+        desk.turn();
+        assert!(idle.waits(), "it did not ask");
+    }
+
+    /// A `list` before the opening, from a command of another build, one
+    /// with a member it should not have, and anything sent after one
+    /// close the connection, which is given no list.
+    #[test]
+    fn a_list_that_is_not_in_order_closes_its_connection() {
+        const LIST: &str = "{\"type\":\"list\"}";
+        let foreign = "{\"type\":\"hello\",\"build\":\"fedcba9876543210\"}";
+        for lines in [
+            &[LIST][..],
+            &[foreign, LIST],
+            &[HELLO, "{\"type\":\"list\",\"all\":true}"],
+            &[HELLO, LIST, LIST],
+            &[HELLO, LIST, "{\"type\":\"reread\"}"],
+            &[HELLO, "{\"type\":\"reread\"}", LIST],
+            &[HELLO, PAIR, LIST],
+        ] {
+            let mut desk = desk();
+            let mut command = desk.sent(lines);
+            assert!(!desk.control.lists(), "{lines:?}");
+            desk.control.list("{\"type\":\"list\"}");
+            desk.turn();
+            let said: Vec<Value> = std::iter::from_fn(|| command.heard()).collect();
+            let listed = said.iter().any(|said| said["type"] == "list");
+            assert!(!listed, "{lines:?}: {said:?}");
+            assert_eq!(desk.control.len(), 0, "{lines:?}");
+        }
     }
 
     /// A `reread` before the opening, one with a member it should not

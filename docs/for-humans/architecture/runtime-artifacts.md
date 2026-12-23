@@ -172,7 +172,10 @@ and macOS, never as a release payload. It makes the
 scenarios for the page tests, whose harness is not written in Rust, and
 poses as a web monitor for the tests of those checks. It builds
 `climon2-page-terminal` the same way: it runs a command such as
-`c2 web pair` in the terminal of the Rust tests, for the page tests.
+`c2 web pair` in the terminal of the Rust tests, for the page tests. And
+`climon2-page-impostor`: the
+[impostor stand-in](../../../GLOSSARY.md#testing) for the page tests, which
+answers at loopback ports that a test names.
 
 `climon2-test-term` builds `climon2-test-owned` as test tooling on Linux and
 macOS, never as a release payload. It opens one test-owned file descriptor
@@ -508,6 +511,13 @@ web view can ask for the same of any paired browser. Every change of the
 file, the web monitor's own included, is made while holding
 `web/browsers.lock`, an empty owner-only file, so that no two of them lose
 each other's change.
+
+**Current (#1358):** `web/browsers.json` also holds when each browser was
+last used: the last moment that a web view of it was connected. The web
+monitor saves it when the browser connects, once an hour while it stays
+and when its last web view leaves. A pairing that was not used for the
+days of `web.pairing_days` is refused from then on, and the web monitor
+takes it from the file.
 
 **Current (#1361):** the same command, given a passkey ID, removes that
 passkey from `web/passkeys.json`, and a web view can ask for the same. The

@@ -31,6 +31,10 @@ const BLANKET: &str = "climon2-blanket";
 /// The terminal in which a scenario runs a command such as `c2 web pair`:
 /// a test tool as the last is.
 const TERMINAL: &str = "climon2-page-terminal";
+/// The impostor stand-in, which a scenario has answer at a web monitor's
+/// address while that one is stopped, or as a hostile site: a test tool
+/// as the last two are.
+const IMPOSTOR: &str = "climon2-page-impostor";
 
 /// Runs the page tests, passing `args` on to `playwright test`.
 pub(crate) fn run(root: &Path, args: &[OsString]) -> io::Result<()> {
@@ -94,6 +98,7 @@ fn playwright(
         .env("CLIMON2_PAGE_PROGRAMS", home)
         .env("CLIMON2_PAGE_BLANKET", built.join(BLANKET))
         .env("CLIMON2_PAGE_TERMINAL", built.join(TERMINAL))
+        .env("CLIMON2_PAGE_IMPOSTOR", built.join(IMPOSTOR))
         .env("CLIMON2_PAGE_RESULTS", results);
     command
 }
@@ -160,6 +165,10 @@ mod tests {
             (
                 "CLIMON2_PAGE_TERMINAL",
                 "/w/target/debug/climon2-page-terminal",
+            ),
+            (
+                "CLIMON2_PAGE_IMPOSTOR",
+                "/w/target/debug/climon2-page-impostor",
             ),
             ("CLIMON2_PAGE_RESULTS", "/results"),
         ] {

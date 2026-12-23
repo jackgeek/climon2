@@ -68,6 +68,20 @@ pub fn signature(key: &SigningKey, bytes: &[u8]) -> Vec<u8> {
     signature.to_bytes().to_vec()
 }
 
+/// Whether `signature`, as a `sign_in` message carries it, is the
+/// signature of `bytes` by the private half of the public key `public`.
+#[must_use]
+pub fn signed_by(public: &[u8], signature: &str, bytes: &[u8]) -> bool {
+    use p256::ecdsa::{VerifyingKey, signature::Verifier as _};
+    let key = VerifyingKey::from_sec1_bytes(public).ok();
+    let signature = URL_SAFE_NO_PAD.decode(signature).ok();
+    let signature = signature.and_then(|signature| Signature::from_slice(&signature).ok());
+    match (key, signature) {
+        (Some(key), Some(signature)) => key.verify(bytes, &signature).is_ok(),
+        _ => false,
+    }
+}
+
 /// The message that signs in the public key `public` with `signature`.
 #[must_use]
 pub fn sign_in(public: &[u8], signature: &[u8]) -> String {
@@ -172,6 +186,37 @@ impl Socket {
         origin: &str,
         request: &Request,
     ) -> Result<Self, Vec<u8>> {
+        Self::open_held(address, origin, request, true)
+    }
+
+    /// As [`Self::open_from`], at a program that answers where the web
+    /// monitor did and is not it, such as the impostor stand-in: its 101
+    /// is held to nothing but opening the socket, as a browser holds it.
+    ///
+    /// # Errors
+    ///
+    /// The bytes of an answer that is no upgrade.
+    ///
+    /// # Panics
+    ///
+    /// When the program cannot be reached, or nothing comes within the
+    /// give-up limit.
+    pub fn open_at_another(
+        address: SocketAddr,
+        origin: &str,
+        request: &Request,
+    ) -> Result<Self, Vec<u8>> {
+        Self::open_held(address, origin, request, false)
+    }
+
+    /// Opens the socket, and holds the 101 to the headers every answer
+    /// of a web monitor carries when `checked` says so.
+    fn open_held(
+        address: SocketAddr,
+        origin: &str,
+        request: &Request,
+        checked: bool,
+    ) -> Result<Self, Vec<u8>> {
         let mut stream = TcpStream::connect(address)
             .unwrap_or_else(|error| panic!("connect to {address}: {error}"));
         give_up::limit_tcp_reads(&stream);
@@ -201,7 +246,8 @@ impl Socket {
         for never in ["Sec-WebSocket-Protocol", "Sec-WebSocket-Extensions"] {
             assert_eq!(answer.header(never), None, "{answer:#?}");
         }
-        if let Some(fault) = browser::upgrade_fault(&answer) {
+        // The rest is what a web monitor's answer carries.
+        if let Some(fault) = browser::upgrade_fault(&answer).filter(|_| checked) {
             panic!("the answer that opens the socket: {fault}\n{answer:#?}");
         }
         Ok(Self {
@@ -334,26 +380,50 @@ impl Socket {
         nonce
     }
 
+    /// What the web monitor sent next that is no `browsers` message. The
+    /// list of paired browsers is told again to every web view whenever a
+    /// browser connects or leaves, so it may come at any moment while a
+    /// test has other connections; a test of the list reads it with
+    /// [`Self::message`].
+    pub fn hear_past_lists(&mut self) -> Heard {
+        loop {
+            let heard = self.hear();
+            let Heard::Frame(frame) = &heard else {
+                return heard;
+            };
+            let message = frame.text().map(serde_json::from_str::<serde_json::Value>);
+            let Some(Ok(message)) = message else {
+                return heard;
+            };
+            if message["type"] != "browsers" {
+                return heard;
+            }
+        }
+    }
+
     /// Asks the web monitor whether it is still there, and returns
-    /// whether the very next thing it sends is the answer to that. So the
-    /// web monitor sent nothing else first, and still holds the socket.
+    /// whether the next thing it sends is the answer to that. So the web
+    /// monitor sent nothing else first but lists of paired browsers
+    /// ([`Self::hear_past_lists`]), and still holds the socket.
     pub fn is_open_and_quiet(&mut self) -> bool {
         let asked = b"still there?";
         if !self.send(PING, asked) {
             return false;
         }
-        matches!(self.hear(), Heard::Frame(frame) if frame.kind == PONG && frame.payload == asked)
+        matches!(self.hear_past_lists(), Heard::Frame(frame) if frame.kind == PONG && frame.payload == asked)
     }
 
-    /// The close frame the web monitor sent next. The stand-in answers it
-    /// as a browser does, and the web monitor then ends the connection.
+    /// The close frame the web monitor sent next, after nothing but lists
+    /// of paired browsers ([`Self::hear_past_lists`]). The stand-in
+    /// answers it as a browser does, and the web monitor then ends the
+    /// connection.
     ///
     /// # Panics
     ///
     /// When what comes next is not a close with a code, or the connection
     /// does not end after it.
     pub fn closed(&mut self) -> Frame {
-        let heard = self.hear();
+        let heard = self.hear_past_lists();
         let Heard::Frame(frame) = heard else {
             panic!("the connection ended with no close frame");
         };
@@ -403,6 +473,21 @@ impl Browser {
             &origin,
             &opening_from(&origin, self.build()),
         )
+    }
+
+    /// Opens the socket as its page does, at a program that answers
+    /// where the web monitor did and is not it: the browser cannot tell.
+    ///
+    /// # Panics
+    ///
+    /// When the socket does not open.
+    #[must_use]
+    pub fn socket_at_another(&self) -> Socket {
+        let origin = self.origin();
+        let request = opening_from(&origin, self.build());
+        Socket::open_at_another(self.address(), &origin, &request).unwrap_or_else(|answer| {
+            panic!("the socket did not open: {}", answer.escape_ascii());
+        })
     }
 
     /// Opens the socket as a page that reached the web monitor under the

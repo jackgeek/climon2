@@ -9,7 +9,7 @@ that the user decides what appears on a lock screen. See the
 
 **Status: implemented
 ([#1419](https://github.com/jackgeek/climon2/issues/1419)), for a web
-monitor that offers notifications. No released web monitor offers them yet:
+monitor that offers notifications:
 see [Where notifications are offered](notifications-key.md#where-notifications-are-offered).**
 
 ## The web view sends

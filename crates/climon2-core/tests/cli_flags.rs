@@ -43,6 +43,9 @@ fn around(command: &str, flag: &flags::Flag) -> (&'static [&'static str], &'stat
         ("web", "--port") => (&[], &["7280"]),
         ("web", "--address") => (&[], &["https://web.example.com"]),
         ("web", "--transport") => (&[], &["none"]),
+        ("web", "--json") => (&["list"], &[]),
+        ("web", "--name") => (&["edit"], &["Pocket", "Phone"]),
+        ("web", "--all") => (&["revoke"], &[]),
         _ => (&[], &[]),
     }
 }
@@ -65,19 +68,48 @@ fn every_short_flag_is_its_long_flag() {
     }
 }
 
-/// No two of one command's flags share a short letter or a long form, so a
-/// short flag always means one thing in its command.
+/// No two of one command's flags share a long form, and no two of its own
+/// flags, or of one verb's, share a short letter. A letter that a verb's
+/// flag shares with another flag of its command is that verb's flag after
+/// the verb, and the other flag everywhere else: `web revoke`'s `-a` is
+/// `--all`, and `-a` is `--address` for `web` and `web pair` (resolution
+/// #1142, item 1).
 #[test]
 fn a_commands_flags_are_each_written_one_way() {
+    let distinct = |flags: &[flags::Flag], whose: &str| {
+        for (index, flag) in flags.iter().enumerate() {
+            for other in &flags[..index] {
+                assert_ne!(flag.short, other.short, "{whose}");
+            }
+        }
+    };
     for command in cli::subcommands() {
+        let name = command.syntax.name;
         let options = command.options();
         for (index, flag) in options.iter().enumerate() {
             for other in &options[..index] {
-                assert_ne!(flag.short, other.short, "{}", command.syntax.name);
-                assert_ne!(flag.long, other.long, "{}", command.syntax.name);
+                assert_ne!(flag.long, other.long, "{name}");
             }
         }
+        distinct(command.syntax.flags, name);
+        for verb in command.verbs() {
+            distinct(verb.flags, &format!("{name} {}", verb.name));
+        }
     }
+    let shared: Vec<_> = cli::subcommands()
+        .iter()
+        .flat_map(|command| {
+            let options = command.options();
+            let letters = options.clone().into_iter().enumerate();
+            let twice = move |(index, flag): (usize, flags::Flag)| {
+                let mut before = options[..index].iter();
+                let first = before.find(|other| other.short == flag.short)?;
+                Some((command.syntax.name, first.long, flag.long))
+            };
+            letters.filter_map(twice).collect::<Vec<_>>()
+        })
+        .collect();
+    assert_eq!(shared, [("web", "--address", "--all")]);
 }
 
 /// Short flags cluster: `-kd` is `-k -d`, and a flag that takes a value may

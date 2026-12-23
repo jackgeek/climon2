@@ -28,7 +28,7 @@ use nix::sys::signal::Signal;
 use serde_json::{Value, json};
 use support::{
     Package,
-    web::{listing, next, pair_at, paired, quiet, unhurried},
+    web::{listing, next, pair_at, paired, pairings, quiet, unhurried},
 };
 
 const OK: &str = "200 OK";
@@ -279,7 +279,7 @@ fn wsign_12_a_browser_at_two_addresses_is_two_paired_browsers() {
     pair_at(&package, &public, "Laptop", &transport.address());
     assert_ne!(local.public_key(), public.public_key());
 
-    let entries = paired(&package);
+    let entries = pairings(&package);
     let listed: Vec<_> = entries
         .iter()
         .map(|one| (one["address"].clone(), one["key"].clone()))
@@ -309,7 +309,7 @@ fn wsign_12_a_browser_at_two_addresses_is_two_paired_browsers() {
     }
 
     // Nothing changed: two entries, and each still signs in at its own.
-    assert_eq!(paired(&package), entries);
+    assert_eq!(pairings(&package), entries);
     assert!(local.sign_in().is_open_and_quiet());
     assert!(public.sign_in().is_open_and_quiet());
     web.stop(Signal::SIGTERM);
@@ -385,7 +385,7 @@ fn a_paired_browser_that_pairs_another_is_one_key_at_one_address() {
     there.say(&approve(2));
     assert_eq!(next(&mut there), done(2));
     assert_eq!(tablet.status(), "paired");
-    let entries = paired(&package);
+    let entries = pairings(&package);
     let at: Vec<_> = entries.iter().map(|one| one["address"].clone()).collect();
     assert_eq!(at, [public.clone(), same_key.origin(), public.clone()]);
     assert_eq!(entries[0]["key"], entries[1]["key"]);
@@ -407,7 +407,7 @@ fn a_paired_browser_that_pairs_another_is_one_key_at_one_address() {
     }
     let log = web.log();
     assert_eq!(log.matches("pairing started address=").count(), 3, "{log}");
-    assert_eq!(paired(&package), entries);
+    assert_eq!(pairings(&package), entries);
     web.stop(Signal::SIGTERM);
     package.isolation.assert_clean();
 }

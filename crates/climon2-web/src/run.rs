@@ -2,13 +2,14 @@
 use crate::{
     Error,
     clock::{self, Clock, Now},
-    control,
+    control, edit,
     library::{self, Library, Verdict},
+    list,
     log::{self, Log},
     pair,
     push::{self, Subscribers},
     records::Records,
-    revoke,
+    revoke, revoke_all,
     serve::{self, Doors},
     start::{self, Given, Serving},
     terminal::Lines,
@@ -18,7 +19,7 @@ use crate::{
 use climon2_core::{
     cli::Usage,
     layout::{ExecutableHome, HomeLayout},
-    web::{Replaced, WebArgs},
+    web::{Browsers, Replaced, Revoked, WebArgs},
 };
 use climon2_platform::{
     descriptor_limit, home,
@@ -44,9 +45,29 @@ pub fn run(arguments: impl IntoIterator<Item = OsString>) -> Result<u32, Error> 
 /// runs the web monitor, or a verb for the one that runs.
 fn carry_out(arguments: WebArgs, home: &Path) -> Result<u32, Error> {
     match arguments {
-        WebArgs::Run(replaced) => Ok(logged(home, |log| web(home, &replaced, log))?),
+        WebArgs::Run(replaced) => {
+            logged(home, |log| web(home, &replaced, log)).map_err(Error::from)
+        }
         WebArgs::Pair(address) => pair::pair(home, address.as_ref()),
-        WebArgs::Revoke(browser) => revoke::revoke(home, &browser),
+        WebArgs::Browsers(asked) => browsers(asked, home),
+        WebArgs::Revoke(revoked) => revoking(&revoked, home),
+    }
+}
+
+/// Revokes what `revoked` says in the canonical climon2 home `home`.
+fn revoking(revoked: &Revoked, home: &Path) -> Result<u32, Error> {
+    match revoked {
+        Revoked::One(named) => revoke::revoke(home, named),
+        Revoked::All => revoke_all::revoke_all(home),
+    }
+}
+
+/// Lists the paired browsers of the canonical climon2 home `home`, or
+/// renames one, as `asked` says.
+fn browsers(asked: Browsers, home: &Path) -> Result<u32, Error> {
+    match asked {
+        Browsers::List { json } => list::list(home, json),
+        Browsers::Edit { browser, name } => edit::edit(home, &browser, &name),
     }
 }
 
@@ -125,6 +146,9 @@ impl Begun<'_> {
         let serving = start::start(home, &listen, self.started.wall, &given)?;
         records.started(self.started, &serving)?;
         served(serving, monitor(home, executables), |doors| {
+            // What the start says of notifications is said before the
+            // first turn, so that a stop cannot come before it.
+            records.notifications(self.started, &doors.notifications.lines());
             let stopped = || self.signals.termination_signal();
             serve::until_stopped(doors, clock, records, stopped)
         })
@@ -147,8 +171,9 @@ fn monitor(
         let limits = &config.monitor().settings().limits;
         descriptor_limit::raise(library::descriptors(limits, CONNECTIONS));
         let home = home.map_err(io::Error::other)?;
-        let allowed = config.web().notifications.enabled;
-        let (notifier, subscribers) = push::start(&home.web(), allowed)?;
+        let notifications = &config.web().notifications;
+        let hosts = push::Hosts::with(&notifications.extra_push_hosts);
+        let (notifier, subscribers) = push::start(&home.web(), notifications.enabled, hosts)?;
         let board = serving.board().clone();
         let library = Library::start(home, executables, config, board, notifier)?;
         Ok((library, subscribers))

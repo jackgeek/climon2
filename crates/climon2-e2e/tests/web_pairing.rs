@@ -25,7 +25,7 @@ use support::{
     Package, found,
     library::archive,
     scripted_to,
-    web::{c2, config, started},
+    web::{c2, config, pairings, started},
 };
 
 /// The characters a pairing code is made of.
@@ -114,7 +114,7 @@ const APPROVE: usize = 8;
 /// Approve is pressed.
 fn pair(package: &Package, web: &WebMonitor, typed: Typed, named: &str, name: &str, press: Press) {
     let address = format!("http://localhost:{}", web.port());
-    let before = paired(package);
+    let before = pairings(package);
     let browser = Browser::open(web.addresses()[0]);
     let mut command = terminal(package, &["web", "pair"]);
     let code = shown_code(&mut command);
@@ -144,7 +144,7 @@ fn pair(package: &Package, web: &WebMonitor, typed: Typed, named: &str, name: &s
     assert!(screen.contains("Name: \"Safari, iPhone\""), "{screen}");
     // Entering the code admits nobody.
     assert_eq!(browser.status(), "waiting");
-    assert_eq!(paired(package), before);
+    assert_eq!(pairings(package), before);
 
     dialog_reads_keys(&mut command);
     if !named.is_empty() {
@@ -164,7 +164,7 @@ fn pair(package: &Package, web: &WebMonitor, typed: Typed, named: &str, name: &s
     }
     command.wait_for_text("[> Approve <]").unwrap();
     assert_eq!(browser.status(), "waiting");
-    assert_eq!(paired(package), before);
+    assert_eq!(pairings(package), before);
     match press {
         Press::Click => {
             let up = Mouse::Release(MouseButton::Left);
@@ -190,11 +190,12 @@ fn pair(package: &Package, web: &WebMonitor, typed: Typed, named: &str, name: &s
     assert_eq!(now.len(), before.len() + 1);
     let saved = now.last().unwrap().as_object().unwrap();
     let members: Vec<_> = saved.keys().map(String::as_str).collect();
-    assert_eq!(members, ["address", "key", "name", "paired"]);
+    assert_eq!(members, ["address", "key", "name", "paired", "used"]);
     assert_eq!(saved["key"], json!(browser.key_text()));
     assert_eq!(saved["name"], json!(name));
     assert_eq!(saved["address"], json!(address));
     assert!(saved["paired"].is_u64());
+    assert_eq!(saved["used"], saved["paired"], "not used since");
 
     // The record names the browser, its ID, the address and the method,
     // and no record holds the code or the check number.

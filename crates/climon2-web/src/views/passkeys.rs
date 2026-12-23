@@ -669,10 +669,8 @@ mod tests {
     /// that is begun is not told of it, and a web view that asks to
     /// remove it finds it gone. Nothing waits for the web monitor to be
     /// told.
-    ///
-    /// Nothing signs in with a passkey yet
-    /// ([#1362](https://github.com/jackgeek/climon2/issues/1362)): its
-    /// refusal of a removed passkey is to be added here.
+    /// A removed passkey pairs no browser either, which is tested where
+    /// a passkey pairs one (`src/site/passkey.rs`).
     #[test]
     fn a_passkey_the_command_removed_is_gone_at_once() {
         let (mut hall, mut view) = one();

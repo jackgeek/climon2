@@ -5,7 +5,7 @@
 use climon2_core::{
     cli::{self, CliArgs, Problem},
     config::web::{Origin, Transport, WebConfig},
-    web::{Replaced, WebArgs},
+    web::{Browsers, Replaced, Revoked, WebArgs},
 };
 use std::ffi::OsString;
 
@@ -208,7 +208,7 @@ fn each_flag_replaces_its_own_setting_and_no_other() {
 
     let flagged = |flags: &[&str]| match WebArgs::parse(words(flags)).unwrap() {
         WebArgs::Run(replaced) => replaced.applied(read()),
-        WebArgs::Pair(_) | WebArgs::Revoke(_) => panic!("{flags:?}"),
+        other => panic!("{flags:?}: {other:?}"),
     };
     let filed = Transport::parse("filed").unwrap();
     let file_address = [origin("https://file.example")];
@@ -335,13 +335,13 @@ fn pair_takes_one_public_address_and_nothing_else() {
 /// C1, C2, C4: `revoke` and its shortcut `r` take one browser, by its name
 /// or its browser ID, as the user typed it, and nothing else: no
 /// confirmation is asked, so there is no flag to skip one. What starts with
-/// a hyphen is no browser: `--all` comes with its own ticket (#1357).
+/// a hyphen is no browser.
 #[test]
 fn revoke_and_r_take_one_browser() {
     for name in ["web", "w"] {
         for verb in ["revoke", "r"] {
             for browser in ["5f2c91ab", "My phone", "pair", "r", "a-b"] {
-                let revoke = WebArgs::Revoke(browser.to_owned());
+                let revoke = WebArgs::Revoke(Revoked::One(browser.to_owned()));
                 assert_eq!(
                     parse(&[name, verb, browser]).unwrap(),
                     CliArgs::Web(revoke.clone())
@@ -354,9 +354,210 @@ fn revoke_and_r_take_one_browser() {
         }
     }
     assert_eq!(
-        WebArgs::Revoke("My phone".to_owned()).arguments(),
+        WebArgs::Revoke(Revoked::One("My phone".to_owned())).arguments(),
         ["revoke", "My phone"].map(OsString::from)
     );
+}
+
+/// C1, C13: `list` and its shortcut `l` list the paired browsers and the
+/// passkeys, as a table, or as JSON with `-j, --json`. The verb is handed
+/// to the web monitor's executable by its name, and the flag in its long
+/// form.
+#[test]
+fn list_and_l_list_the_paired_browsers() {
+    for (json, flags) in [(false, &[][..]), (true, &["-j"]), (true, &["--json"])] {
+        let list = WebArgs::Browsers(Browsers::List { json });
+        for name in ["web", "w"] {
+            for verb in ["list", "l"] {
+                let args = [&[name, verb][..], flags].concat();
+                assert_eq!(
+                    parse(&args).unwrap(),
+                    CliArgs::Web(list.clone()),
+                    "{args:?}"
+                );
+                let forced = [&[name, "-f", verb][..], flags].concat();
+                let (command, forced) = parse(&forced).unwrap().unforced();
+                assert_eq!((command, forced), (CliArgs::Web(list.clone()), true));
+            }
+        }
+        assert_eq!(WebArgs::parse(list.arguments()).unwrap(), list);
+    }
+    assert_eq!(
+        WebArgs::Browsers(Browsers::List { json: false }).arguments(),
+        words(&["list"])
+    );
+    assert_eq!(
+        WebArgs::Browsers(Browsers::List { json: true }).arguments(),
+        words(&["list", "--json"])
+    );
+}
+
+/// C1 to C3: `edit` and its shortcut `e` rename one paired browser, which
+/// is named by its name or its browser ID, as the user typed it:
+/// `-n, --name <name>` gives the new name, before the browser or after
+/// it. It is handed to the web monitor's executable in its long form.
+#[test]
+fn edit_and_e_rename_one_browser() {
+    let rename = WebArgs::Browsers(Browsers::Edit {
+        browser: "My phone".to_owned(),
+        name: "Jack's phone".to_owned(),
+    });
+    for name in ["web", "w"] {
+        for verb in ["edit", "e"] {
+            for tail in [
+                &["-n", "Jack's phone", "My phone"][..],
+                &["--name", "Jack's phone", "My phone"],
+                &["My phone", "-n", "Jack's phone"],
+                &["My phone", "--name", "Jack's phone"],
+            ] {
+                let args = [&[name, verb][..], tail].concat();
+                assert_eq!(
+                    parse(&args).unwrap(),
+                    CliArgs::Web(rename.clone()),
+                    "{args:?}"
+                );
+                let forced = [&[name, "-f", verb][..], tail].concat();
+                let (command, forced) = parse(&forced).unwrap().unforced();
+                assert_eq!((command, forced), (CliArgs::Web(rename.clone()), true));
+            }
+        }
+    }
+    let handed = rename.arguments();
+    assert_eq!(
+        handed,
+        words(&["edit", "--name", "Jack's phone", "My phone"])
+    );
+    assert_eq!(WebArgs::parse(handed).unwrap(), rename);
+    // A name is any text, a verb's word and one that starts with a hyphen
+    // among them: only the browser is held to what can name one.
+    for new in ["list", "-x", "--name", "5f2c91ab"] {
+        let named = WebArgs::Browsers(Browsers::Edit {
+            browser: "5f2c91ab".to_owned(),
+            name: new.to_owned(),
+        });
+        assert_eq!(WebArgs::parse(named.arguments()).unwrap(), named, "{new}");
+        assert_eq!(
+            parse(&["web", "edit", "-n", new, "5f2c91ab"]).unwrap(),
+            CliArgs::Web(named),
+            "{new}"
+        );
+    }
+}
+
+/// C1, C14: `revoke --all`, or `r -a`, revokes everything, and takes
+/// nothing else: no browser beside it, and the flag once. After `revoke`
+/// the letter `a` is `--all`; everywhere else it stays `--address`.
+#[test]
+fn revoke_all_takes_nothing_else() {
+    let all = WebArgs::Revoke(Revoked::All);
+    for name in ["web", "w"] {
+        for tail in [&["revoke", "--all"][..], &["r", "-a"], &["revoke", "-a"]] {
+            let args = [&[name][..], tail].concat();
+            assert_eq!(parse(&args).unwrap(), CliArgs::Web(all.clone()));
+            let forced = [&[name, "-f"][..], tail].concat();
+            let (command, forced) = parse(&forced).unwrap().unforced();
+            assert_eq!((command, forced), (CliArgs::Web(all.clone()), true));
+        }
+    }
+    let handed = all.arguments();
+    assert_eq!(handed, words(&["revoke", "--all"]));
+    assert_eq!(WebArgs::parse(handed).unwrap(), all);
+    for tail in [
+        &["revoke", "--all", "Phone"][..],
+        &["revoke", "Phone", "--all"],
+        &["revoke", "-a", "Phone"],
+        &["revoke", "--all", "--all"],
+        &["revoke", "-aa"],
+        &["revoke", "--all", "-j"],
+        &["--all"],
+        &["--all", "revoke"],
+        &["pair", "--all"],
+        &["list", "--all"],
+        &["edit", "--all", "-n", "New", "Phone"],
+    ] {
+        let args = [&["web"][..], tail].concat();
+        let usage = parse(&args).unwrap_err();
+        assert_eq!(usage.exit_code(), 2, "{args:?}");
+        assert_eq!(usage.command(), Some("web"), "{args:?}");
+    }
+    // Where no verb or another verb is named, the letter is `--address`,
+    // which needs its value.
+    for tail in [&["-a"][..], &["pair", "-a"], &["-f", "pair", "-a"]] {
+        let args = [&["web"][..], tail].concat();
+        match parse(&args).unwrap_err().problem {
+            Problem::MissingValue(missing) => assert_eq!(missing.long, "--address"),
+            other => panic!("{args:?}: {other:?}"),
+        }
+    }
+    let run = parse(&["web", "-a", "https://a.example"]).unwrap();
+    assert!(matches!(run, CliArgs::Web(WebArgs::Run(_))), "{run:?}");
+    for tail in [
+        &["revoke", "--all", "Phone"][..],
+        &["revoke", "--all", "--all"],
+        &["revoke", "-a"],
+        &["--all"],
+        &["pair", "--all"],
+    ] {
+        let direct = WebArgs::parse(tail.iter().map(OsString::from));
+        assert_eq!(direct.unwrap_err().exit_code(), 2, "{tail:?}");
+    }
+}
+
+/// C3: `edit` needs its option, and takes one browser. `list` takes
+/// nothing but `--json`. Anything else is a usage error (2).
+#[test]
+fn list_and_edit_take_nothing_else() {
+    for tail in [
+        &["list", "extra"][..],
+        &["list", "-j", "extra"],
+        &["list", "-j", "-j"],
+        &["list", "-n", "New"],
+        &["list", "list"],
+        &["-j", "list"],
+        &["-j"],
+        &["l", "-a", "https://a.example"],
+        &["edit"],
+        &["e"],
+        &["edit", "Phone"],
+        &["edit", "-n", "New"],
+        &["edit", "-n"],
+        &["edit", "-n", "New", "Phone", "Laptop"],
+        &["edit", "-n", "New", "-n", "Newer", "Phone"],
+        &["edit", "-j", "-n", "New", "Phone"],
+        &["edit", "-n", "New", ""],
+        &["edit", "-n", "New", "--", "Phone"],
+        &["edit", "--notifications", "off", "Phone"],
+        &["edit", "-n", "New", "-p", "7280", "Phone"],
+        &["-n", "New", "Phone"],
+        &["pair", "-n", "New"],
+        &["revoke", "-n", "New", "Phone"],
+    ] {
+        for name in ["web", "w"] {
+            let args = [&[name][..], tail].concat();
+            let usage = parse(&args).unwrap_err();
+            assert_eq!(usage.exit_code(), 2, "{args:?}");
+            assert_eq!(usage.command(), Some("web"), "{args:?}");
+        }
+    }
+    for tail in [
+        &["list", "extra"][..],
+        &["list", "--json", "--json"],
+        &["list", "-j"],
+        &["l", "--name", "New"],
+        &["edit"],
+        &["edit", "Phone"],
+        &["edit", "--name", "New"],
+        &["edit", "--name", "New", "-Phone"],
+        &["edit", "--name", "New", "Phone", "Laptop"],
+        &["edit", "Phone", "--name"],
+        &["edit", "Phone", "Laptop", "--name"],
+        &["edit", "--json", "New", "Phone"],
+        &["edit", "Phone", "--json", "New"],
+        &["e", "-n", "New", "Phone"],
+    ] {
+        let direct = WebArgs::parse(tail.iter().map(OsString::from));
+        assert_eq!(direct.unwrap_err().exit_code(), 2, "{tail:?}");
+    }
 }
 
 /// C7: anything else is a usage error (2) that names the command, whether
@@ -378,12 +579,11 @@ fn anything_else_is_a_usage_error_for_web() {
         &["pa"],
         &["pairs"],
         &["unpair"],
-        &["list"],
+        &["lists"],
+        &["status"],
         &["revoke"],
         &["r"],
         &["revoke", "one", "two"],
-        &["revoke", "--all"],
-        &["revoke", "-a"],
         &["revoke", "-"],
         &["revoke", ""],
         &["revoke", "--", "5f2c91ab"],
@@ -407,7 +607,6 @@ fn anything_else_is_a_usage_error_for_web() {
         &["pai"],
         &["revoke"],
         &["revoke", "one", "two"],
-        &["revoke", "--all"],
         &["r", "-x"],
     ] {
         let direct = WebArgs::parse(tail.iter().map(OsString::from));
@@ -441,6 +640,12 @@ fn web_has_help() {
         "  -p, --port <port>  ",
         "  -a, --address <https origin>  ",
         "  -t, --transport <name>|none  ",
+        "  -j, --json  ",
+        "  -n, --name <name>  ",
+        "  -a, --all  ",
+        "  Revoke every paired browser and passkey, and disconnect every web view\n",
+        "  Print JSON instead of a table\n",
+        "  The paired browser's new name\n",
     ] {
         assert!(help.contains(option), "{option:?}: {help}");
     }
@@ -449,16 +654,19 @@ fn web_has_help() {
         help.contains(
             "\nVerbs:\n  pair, p    Pair a browser with the running web monitor\n             \
              [-a <https origin>]\n  \
+             list, l    List the paired browsers, then the passkeys\n             [-j]\n  \
+             edit, e    Rename a paired browser, named by its name or browser ID\n             \
+             [-n <name>] <browser>\n  \
              revoke, r  Revoke a paired browser, by its name or browser ID, or a passkey, by its \
-             passkey ID\n             <browser-or-passkey>\n"
+             passkey ID, or everything with --all\n             [-a] [<browser-or-passkey>]\n"
         ),
         "{help}"
     );
     let overview = cli::help(None);
     assert!(
         overview.contains(
-            "\n  web, w      Run the web monitor on this machine's loopback addresses, or pair \
-             or revoke a browser\n"
+            "\n  web, w      Run the web monitor on this machine's loopback addresses, or pair, \
+             list, rename or revoke a browser\n"
         ),
         "{overview}"
     );

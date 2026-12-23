@@ -52,6 +52,8 @@ Use the [overview](../README.md), the
 | [sign-in.md](sign-in.md) | How a browser signs in, pairs with a code and pairs with a passkey: the exact bytes signed and derived. |
 | [post-pair.md](post-pair.md) | `POST /pair`: a new browser enters a pairing code. |
 | [post-pair-status.md](post-pair-status.md) | `POST /pair/status`: that browser asks what became of its pairing. |
+| [post-passkey-challenge.md](post-passkey-challenge.md) | `POST /passkey/challenge`: a new browser asks for the challenge of a pairing with a passkey. |
+| [post-passkey.md](post-passkey.md) | `POST /passkey`: that browser returns the challenge with the passkey that was used for it. |
 | [challenge.md](challenge.md) | `challenge`: the web monitor asks a browser to prove its key. |
 | [sign-in-message.md](sign-in-message.md) | `sign_in`: the browser's answer, and the one refusal. |
 | [hello.md](hello.md) | `hello`: a signed-in web view starts. |
@@ -63,6 +65,8 @@ Use the [overview](../README.md), the
 | [selection.md](selection.md) | `selection`: what this web view shows. |
 | [preferences.md](preferences.md) | `preferences`: the web view preferences that every web view shares. |
 | [preference-set.md](preference-set.md) | `preference_set`: a web view changes one of them. |
+| [browsers.md](browsers.md) | `browsers`: every paired browser and passkey, and who is connected. |
+| [browser-rename.md](browser-rename.md) | `browser_rename`: a web view renames one paired browser. |
 | [browser-revoke.md](browser-revoke.md) | `browser_revoke`: a web view revokes one paired browser. |
 | [result.md](result.md) | `result`: the one answer to a request. |
 | [pairing.md](pairing.md) | `pairing`: the pairing of another browser that this paired browser started. |
@@ -82,7 +86,21 @@ Use the [overview](../README.md), the
 ## Lifecycle
 
 1. The browser loads the page. The page checks that it runs in a secure
-   context and removes what an impostor may have left.
+   context and removes what an impostor may have left: every worker but the
+   notification worker, and every cache. A page that a worker controls
+   goes no further on that load. The notification worker's scope holds no
+   page, so any worker that controls the page is another program's.
+   - When the browser says that it removed the registration of that
+     worker, and the page is not here by such a reload already, the page
+     reloads. The next load is under no worker and goes on from here. A
+     pairing code in the address is still there for it. Across the reload
+     the page keeps a marker in the tab's session storage, which holds
+     nothing else and which the next page deletes.
+   - Otherwise the page stops. It opens no socket and asks for nothing,
+     and goes on saying that climon2 could not start in this browser and
+     to clear the site's data. A reload by the user tries again. A tab
+     that allows no session storage stops too: its page could not tell
+     that it had reloaded.
 2. The page opens `/socket?build=<build>`. The web monitor checks the build
    before anything else ([Versions](#versions)).
 3. The web monitor sends `challenge`. The page answers `sign_in`, and may send
@@ -218,7 +236,7 @@ the web monitor keeps only the newest of each.
 | `bindings` | `prefix`, `take_control`, `commands`, `notice` | The key table: for each command its ID, keys, each key's source and warnings. `notice` names a problem with the saved file. |
 | `availability` | `commands` | For the selected session, each command that cannot run now and why. |
 | [`preferences`](preferences.md) | one field for each [web view preference](../../behaviour/web-monitor/preferences.md) | Sent to every web view when any of them changes. |
-| `browsers` | `browsers`, `passkeys` | Every paired browser (`id`, `name`, `address`, `paired`, `last_used`, `views`, `since`, `notifications`, `hide_names`) and every passkey (`id`, `name`, `added`, `last_used`). |
+| [`browsers`](browsers.md) | `browsers`, `passkeys` | Every paired browser (`id`, `name`, `address`, `paired`, `last_used`, `views`, `since`, `notifications`, `hide_names`) and every passkey (`id`, `name`, `added`, `last_used`). The last two fields of a browser are not sent yet. |
 | [`pairing`](pairing.md) | `pairing` | The browser pairing this paired browser started, or null. See [Pairing another browser](#pairing-another-browser). |
 
 A row of `sessions` is `{session, name, title, command, colour, note, state,
@@ -301,7 +319,7 @@ never sent again.
 | [`pairing_start`](pairing-start.md) | `address` | Start pairing another browser. |
 | [`pairing_approve`](pairing-approve.md) | `name` | Approve it under this name. |
 | [`pairing_cancel`](pairing-cancel.md) | | Cancel it. |
-| `browser_rename` | `browser`, `name` | Rename a paired browser. |
+| [`browser_rename`](browser-rename.md) | `browser`, `name` | Rename a paired browser. |
 | [`browser_revoke`](browser-revoke.md) | `browser` | Revoke one. Its own ID means "Forget this browser". |
 | `browser_mute` | `browser` | Turn another browser's notifications off. |
 | [`passkey_begin`](passkey-begin.md) | | Ask for a challenge to make a passkey with. See [sign-in](sign-in.md#adding-a-passkey). |
@@ -408,7 +426,7 @@ the monitor library, a relay or the serving machine.
 | `busy` | One is already under way. | `relay_pair`, `snapshot_take` |
 | `not_saved` | It applies now but could not be saved; `text` says why. | Bindings, preferences |
 | `no_room` | The web monitor has no memory for it. | `snapshot_take` |
-| `full` | 32 browsers or 32 passkeys already. | `pairing_start`, `passkey_begin`, `passkey_add` |
+| `full` | 32 browsers or 32 passkeys already. | `pairing_start`, `pairing_approve`, `passkey_begin`, `passkey_add` |
 | `push_host` | This browser's push service is not allowed. The serving machine names it. | `notifications_on` |
 | `no_copy` | The session has no copy. | `clipboard_pull` |
 | `ended` | The copy went with the session. | `clipboard_pull` |

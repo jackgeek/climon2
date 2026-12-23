@@ -13,7 +13,12 @@ pairing at `localhost` or, with
 address, whose QR code `c2 web pair` draws
 ([#1354](https://github.com/jackgeek/climon2/issues/1354)), and `reread`
 ([#1355](https://github.com/jackgeek/climon2/issues/1355)), which
-`c2 web revoke` sends. Nothing more of this page is implemented.**
+`c2 web revoke` and `c2 web edit` send, and `list`
+([#1356](https://github.com/jackgeek/climon2/issues/1356)), which
+`c2 web list` sends, and `c2 web revoke --all`
+([#1357](https://github.com/jackgeek/climon2/issues/1357)), which sends
+`reread` and stops a web monitor that does not answer it. Nothing more of
+this page is implemented.**
 The commands themselves are decided on
 [Define c2 web's commands, flags and config.toml settings](https://github.com/jackgeek/climon2/issues/1142#issuecomment-7805274425).
 
@@ -37,6 +42,7 @@ A page for each message is written with the code that sends it.
 | [approve.md](approve.md) | Approve the browser that entered the code. |
 | [cancel.md](cancel.md) | Cancel the pairing. |
 | [reread.md](reread.md) | The file of paired browsers changed: read it again. |
+| [list.md](list.md) | Which paired browsers are connected now. |
 
 ## The socket
 
@@ -67,14 +73,15 @@ The command sends `{"type":"hello","build":…}`. The web monitor answers
 When the builds differ, every command but one is refused by `c2`, which names
 the version still running. The exception is `reread`. It and `hello` never
 change between versions, so a new `c2` can still revoke browsers of an older
-web monitor.
+web monitor. Their bytes, and those of `reread_done`, are fixed for good:
+no later version adds a field to them or takes one away.
 
 ## Messages
 
 | Command sends | Web monitor answers | Purpose |
 |---|---|---|
 | `status` | `status`: the transport's state, push hosts refused, web views and paired browsers counted | The live part of `c2 web status`. |
-| `list` | `list`: the rows of the `browsers` message in [web-view](../web-view/README.md) | `c2 web list`, with who is connected now. |
+| [`list`](list.md) | `list`: the rows of the `browsers` message in [web-view](../web-view/README.md) | `c2 web list`, with who is connected now. |
 | [`reread`](reread.md) | `reread_done` | The files of paired browsers changed. The web monitor reads them again, and closes every web view whose pairing is gone before it answers. |
 | `pair` with `address` | `code`, then `check`, then `ended` | Pair a browser. |
 | `approve` with `name` | `ended` | Approve the pairing under way on this connection. |
@@ -92,8 +99,21 @@ The messages of a pairing:
 
 - `edit` and `revoke` change the files themselves, so they work with no web
   monitor running, and then send `reread`.
-- `revoke --all` waits 5 seconds for `reread_done`. With no answer it stops
-  the process. The other commands never do.
+- `revoke --all` removes its files first, and then waits 5 seconds, counted
+  from its start, for `reread_done`. With no answer it stops the process.
+  The other commands never do.
+- It stops a process only when that process is known to be this home's web
+  monitor: the home's web monitor lock is held and names the process, and
+  the system reports that process, running as the same OS user, at the
+  other end of this socket. Otherwise it stops nothing and ends with the
+  [climon2 error code](../../../../GLOSSARY.md#installation). Windows
+  reports no peer for the socket, so nothing is ever stopped there.
+- After `reread_done`, and after it stopped the process, `revoke --all`
+  removes again whatever was written to its files in between, under the
+  locks that whoever changes them holds. The first removal waits for no
+  lock, so a web monitor that hangs holding one keeps no file. When
+  something was, and the web monitor runs, it sends `reread` once more on a
+  new connection, within the same 5 seconds.
 - A connection that closes during a pairing cancels it, so ending
   `c2 web pair` leaves no code behind.
 - An unknown message, one out of order, and one with a field it should not

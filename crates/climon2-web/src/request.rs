@@ -11,7 +11,10 @@
 //!    redirected to the root of `localhost` on the web monitor's own port,
 //!    whatever it asked for.
 //! 2. **The path** (404). The method and path must be on the closed list:
-//!    a file of the page, the socket, or one of the pairing requests.
+//!    a file of the page, the socket, or one of the pairing requests. A
+//!    request for the script of a worker that is not the web monitor's
+//!    own is answered whatever its path, with a worker that removes
+//!    itself ([`remover`]).
 //! 3. **The origin** (403), on the socket and on every `POST`. Exactly
 //!    one `Origin` header, naming the scheme, host and port the request
 //!    was sent to: `http://` and what `Host` says at `localhost`,
@@ -32,12 +35,10 @@
 //! passed the first four must be a WebSocket upgrade, or it gets the 400.
 //! An upgrade is always accepted: a page of another build learns that it
 //! is out of date from the socket's close code, which a page can read,
-//! where it could not read a status ([`crate::visitors`]). The passkey
-//! requests are on the list and are not built yet: one that passes every
-//! check gets the 404 until its ticket builds it
-//! ([#1362](https://github.com/jackgeek/climon2/issues/1362)).
+//! where it could not read a status ([`crate::visitors`]).
 mod host;
 mod opening;
+mod remover;
 use crate::{
     answers::{self, Answer, Refusal},
     page::{Accepts, File},
@@ -50,13 +51,12 @@ use host::{Host, Kind, forwarded_hosts};
 /// #1134, item 29).
 pub(crate) const BODY_MOST: usize = 16 * 1024;
 
-/// The paths that answer a `POST`, each with the request that is built
-/// for it so far.
-const POSTS: [(&str, Option<Post>); 4] = [
-    ("/pair", Some(Post::Pair)),
-    ("/pair/status", Some(Post::Status)),
-    ("/passkey/challenge", None),
-    ("/passkey", None),
+/// The paths that answer a `POST`, each with its request.
+const POSTS: [(&str, Post); 4] = [
+    ("/pair", Post::Pair),
+    ("/pair/status", Post::Status),
+    ("/passkey/challenge", Post::Challenge),
+    ("/passkey", Post::Passkey),
 ];
 
 /// A `POST` that this web monitor answers.
@@ -66,6 +66,12 @@ pub(crate) enum Post {
     Pair,
     /// `POST /pair/status`: it asks whether the pairing was approved.
     Status,
+    /// `POST /passkey/challenge`: a new browser asks for the challenge
+    /// of a pairing with a passkey.
+    Challenge,
+    /// `POST /passkey`: it returns the challenge with the passkey that
+    /// was used for it.
+    Passkey,
 }
 
 /// A `POST` that passed every check of its first line and headers, and is
@@ -165,14 +171,17 @@ impl Served {
 enum Route {
     File(&'static File),
     Socket,
-    /// A `POST`, with the request that is built for its path.
-    Post(Option<Post>),
+    /// A `POST`, with the request of its path.
+    Post(Post),
 }
 
 impl Route {
     /// Whether a request for it must come from the web monitor's own page.
     fn origin_checked(self) -> bool {
-        !matches!(self, Self::File(_))
+        match self {
+            Self::File(_) => false,
+            Self::Socket | Self::Post(_) => true,
+        }
     }
 
     /// The most bytes of body a request for it may declare.
@@ -247,10 +256,8 @@ impl<'a> Request<'a> {
     ) -> Result<Served, &'static Refusal> {
         match route {
             Route::File(file) => Ok(Served::File(file)),
-            Route::Post(Some(post)) => self.posting(post, host, length, build),
+            Route::Post(post) => self.posting(post, host, length, build),
             Route::Socket => self.opening(host, build),
-            // The passkey requests: on the list and not built yet.
-            Route::Post(None) => Err(&Refusal::PATH),
         }
     }
 
@@ -315,10 +322,21 @@ impl<'a> Request<'a> {
         }
     }
 
+    /// What the request is for: the worker that removes itself, for a
+    /// request for a foreign worker's script, whatever its path; and
+    /// otherwise the entry of the closed list that its method and target
+    /// name.
+    fn route(&self, files: &'static [File]) -> Option<Route> {
+        if self.for_foreign_worker() {
+            return Some(Route::File(&remover::WORKER));
+        }
+        self.listed(files)
+    }
+
     /// The entry of the closed list that the method and target name. A
     /// file's path is the whole target; the socket and a `POST` may have
     /// a query after their path.
-    fn route(&self, files: &'static [File]) -> Option<Route> {
+    fn listed(&self, files: &'static [File]) -> Option<Route> {
         let path = self
             .target
             .split_once('?')
@@ -543,15 +561,14 @@ pub(crate) mod tests {
 
     /// What a request for `path` that passes every check of its headers
     /// comes to, with this web monitor's build in its query or with no
-    /// query: the two pairing requests wait for their bodies when they
-    /// state the build and get the 409 when they do not; the socket and
-    /// the passkey requests are not built yet and get the 404.
+    /// query: a pairing or passkey request waits for its body when it
+    /// states the build and gets the 409 when it does not; the socket,
+    /// asked for with no upgrade, gets the 400.
     fn passed(path: &str, build: bool) -> &'static str {
         match (path, build) {
-            ("/pair" | "/pair/status", true) => POSTING,
-            ("/pair" | "/pair/status", false) => OTHER_BUILD,
             ("/socket", _) => NOT_EXPECTED,
-            _ => NOT_FOUND,
+            (_, true) => POSTING,
+            (_, false) => OTHER_BUILD,
         }
     }
 
@@ -571,14 +588,14 @@ pub(crate) mod tests {
             .collect()
     }
 
-    /// The four `POST` paths of the web view protocol, of which the two
-    /// of pairing with a code are built.
+    /// The four `POST` paths of the web view protocol, each with its
+    /// own request.
     #[test]
     fn the_posts_are_the_four_pairing_requests() {
         assert_eq!(POSTS.map(|(path, _)| path), PATHS);
         assert_eq!(
             POSTS.map(|(_, post)| post),
-            [Some(Post::Pair), Some(Post::Status), None, None]
+            [Post::Pair, Post::Status, Post::Challenge, Post::Passkey]
         );
         assert_eq!(listed().len(), 10);
     }
@@ -593,7 +610,7 @@ pub(crate) mod tests {
             "{}Origin: http://localhost:7280\r\n",
             host("localhost:7280")
         );
-        for path in ["/pair", "/pair/status"] {
+        for path in PATHS {
             let with = |query: &str| status("POST", &format!("{path}{query}"), &headers);
             assert_eq!(with("?build=0123456789abcdef"), POSTING);
             for other in [
@@ -774,7 +791,7 @@ pub(crate) mod tests {
                 "POST",
                 "/passkey?build=0123456789abcdef",
                 format!("{local}{origin}"),
-                NOT_FOUND,
+                POSTING,
             ),
             (
                 "GET",

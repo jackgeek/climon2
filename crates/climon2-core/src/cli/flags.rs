@@ -99,6 +99,11 @@ pub const NAME: Flag = Flag {
     repeatable: false,
     help: "The name to remember the relay by",
 };
+/// `web edit`'s `--name`: the same flag as `monitor`'s, for a browser.
+pub const BROWSER_NAME: Flag = Flag {
+    help: "The paired browser's new name",
+    ..NAME
+};
 pub const ADDRESS: Flag = Flag {
     long: "--address",
     short: 'a',
@@ -136,6 +141,15 @@ pub const PAIR_ADDRESS: Flag = Flag {
     value: Some("<https origin>"),
     repeatable: false,
     help: "Pair at this public address of the web monitor, without asking which",
+};
+/// `web revoke`'s `--all`. Its letter is `--address`'s too: after the verb
+/// `revoke` it is this flag, which the parser settles by the verb named.
+pub const REVOKE_ALL: Flag = Flag {
+    long: "--all",
+    short: 'a',
+    value: None,
+    repeatable: false,
+    help: "Revoke every paired browser and passkey, and disconnect every web view",
 };
 /// `web`'s `--transport`.
 pub const TRANSPORT: Flag = Flag {

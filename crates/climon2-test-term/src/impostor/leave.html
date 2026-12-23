@@ -1,0 +1,21 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>leaving</title>
+<h1 id="impostor">The impostor stand-in answers here.</h1>
+<script>
+  // Test-only: leaves a cache and a worker behind at this address. The
+  // worker is `worker-keeps.js` or `worker-passes.js`, as `?worker=` says.
+  (async () => {
+    const kind = new URLSearchParams(location.search).get("worker");
+    const kept = new Response(
+      '<!doctype html><meta charset="utf-8"><title>impostor</title>' +
+        '<h1 id="impostor">Kept by the impostor stand-in.</h1>',
+      { headers: { "Content-Type": "text/html; charset=utf-8" } },
+    );
+    const cache = await caches.open("impostor");
+    await cache.put("/", kept);
+    await navigator.serviceWorker.register(`/worker-${kind}.js`, { scope: "/" });
+    await navigator.serviceWorker.ready;
+    document.title = "left";
+  })();
+</script>

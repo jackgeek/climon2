@@ -22,6 +22,8 @@ c2 web
 c2 web --port 7300 --address https://web.example.com
 c2 web pair
 c2 web pair --address https://web.example.com
+c2 web list
+c2 web edit --name Pocket Phone
 c2 web revoke Phone
 c2 home
 c2 home release
@@ -54,7 +56,9 @@ and `c2 home` and `c2 config` take verbs without one. Options come before what t
 | `relay` | `r` | `[-f] [-l <ip>:<port>]...` |
 | `web` | `w` | `[-f] [-p <port>] [-a <https origin>]... [-t <name>\|none] [<verb>]` |
 | `web pair` | `p` | `[-a <https origin>]` |
-| `web revoke` | `r` | `<browser-or-passkey>` |
+| `web list` | `l` | `[-j]` |
+| `web edit` | `e` | `[-n <name>] <browser>` |
+| `web revoke` | `r` | `[-a] [<browser-or-passkey>]` |
 | `home` | `h` | `[<verb>]` |
 | `home release` | none | `[-f]` |
 | `config` | `c` | `[-d] [-c] [-j] [<path>]` |
@@ -63,8 +67,9 @@ and `c2 home` and `c2 config` take verbs without one. Options come before what t
 
 `c2 monitor`'s verbs are for linking monitors; see
 [Sessions on other machines](links.md). `c2 web pair` is described under
-[Pairing a browser](#pairing-a-browser), and `c2 web revoke` under
-[Revoking a browser](#revoking-a-browser).
+[Pairing a browser](#pairing-a-browser), `c2 web list` and `c2 web edit`
+under [Listing and renaming browsers](#listing-and-renaming-browsers), and
+`c2 web revoke` under [Revoking a browser](#revoking-a-browser).
 
 Every option has a long form, such as `--keep`, and a one-letter short form,
 such as `-k`; the two mean the same. Short options can be grouped, so `-kd`
@@ -99,6 +104,9 @@ given more than once, each time with its own value.
 | `web` | `-a, --address <https origin>` | Serve at this public address for this run, in place of the web.addresses setting (can be repeated) |
 | `web` | `-t, --transport <name>\|none` | Start this transport plugin, or none, for this run, in place of the web.transport setting |
 | `web pair` | `-a, --address <https origin>` | Pair at this public address of the web monitor, without asking which |
+| `web list` | `-j, --json` | Print JSON instead of a table |
+| `web edit` | `-n, --name <name>` | The paired browser's new name |
+| `web revoke` | `-a, --all` | Revoke every paired browser and passkey, and disconnect every web view |
 | `home release` | `-f, --force` | Release it even while it holds sessions, this host's or another's |
 | `config` | `-d, --defaults` | Show every setting at its default, without reading config.toml |
 | `config` | `-c, --changed` | Show only the settings config.toml sets |
@@ -451,8 +459,7 @@ support an action fail with 125 and are left alone. `list` needs no client.
 [web monitor](../../../GLOSSARY.md#web-monitor): the program that will show
 your sessions in your own browsers. It is still being built. Today it starts,
 listens, serves its page, [pairs a browser](#pairing-a-browser), lets a
-paired browser sign in and stops. A browser that signed in is sent nothing
-yet, so no browser shows a session.
+paired browser sign in and stops. Its page does not show your sessions yet.
 
 ```text
 $ c2 web
@@ -502,7 +509,8 @@ closing its terminal with 129. Nothing but this command starts a web monitor:
   addresses it serves, when it started, its version and where
   `c2 web pair` reaches it. Once a browser is paired
   it also holds `browsers.json`, the list of paired browsers: each one's
-  name, its public key, the address it was paired at and when. The file
+  name, its public key, the address it was paired at, when it was paired
+  and when it was last used. The file
   holds no secret, because a browser's private key never leaves the
   browser. `browsers.lock`, an empty file beside it, is held for the moment
   in which the list is changed. Once a passkey is begun the folder holds
@@ -516,7 +524,8 @@ closing its terminal with 129. Nothing but this command starts a web monitor:
   started, with which settings as they were for that run, and when and why it
   stopped. It also records
   each pairing that was started, each wrong code, and how each pairing ended,
-  naming a browser that was paired. It never holds a pairing code or a check
+  naming a browser that was paired, and each pairing that ended because
+  its browser was not used. It never holds a pairing code or a check
   number.
   [Diagnostics](terminals.md#diagnostics) says how long logs are kept. If the log is full or
   cannot be written, the terminal says so once and the web monitor keeps
@@ -560,7 +569,11 @@ reachable. You list public addresses in
 - **Stop the transport too.** While the web monitor is stopped and its
   address is still reachable, another program could answer there. So stop
   the transport when you stop the web monitor, and take particular care on
-  a computer that other people can log in to.
+  a computer that other people can log in to. When the web monitor runs
+  again, it and its page remove what such a program left in a browser. That
+  is no full repair: if a paired browser opened the address while another
+  program answered there, clear this site's data in that browser, and then
+  pair it again.
 - **For one run.** `--port`, `--address` and `--transport` each take the
   place of a setting, `web.port`, `web.addresses` and `web.transport`, for
   that run only. Give `--address` once for each address; together they
@@ -713,6 +726,16 @@ command ends with:
 climon2: error: a newer pairing took this one's place; no browser was paired
 ```
 
+At most 32 browsers are paired. With 32 paired already, `c2 web pair` shows
+no code and ends with:
+
+```text
+climon2: error: 32 browsers are paired already, and no more can be; no browser was paired. Revoke one first: c2 web revoke <browser>
+```
+
+Nothing is removed to make room. The command ends the same way when the
+last place was taken while its pairing waited for your approval.
+
 The newer one shows this line with its code:
 
 ```text
@@ -763,6 +786,97 @@ entered the code. It cannot prove that the browser is showing climon2's own
 page; the [threat model](../threat-model.md#how-a-browser-is-paired) says
 what that leaves open.
 
+### Listing and renaming browsers
+
+`c2 web list`, or `c2 w l`, lists every paired browser of the climon2 home,
+and then every passkey:
+
+```console
+$ c2 web list
+BROWSER   ID        STATE                                          LAST USED   PAIRED      ADDRESS
+"Phone"   5f2c91ab  connected, 2 web views since 2026-12-22 14:03  now         2026-12-17  "http://localhost:7280"
+"Laptop"  c04d7e12  -                                              2026-12-20  2026-12-18  "https://web.example.com"
+
+PASSKEY        ID        ADDED       LAST USED
+"Phone's key"  1fe5bd18  2026-12-19  -
+```
+
+A row under `BROWSER` is a paired browser and its ID is a browser ID. A row
+under `PASSKEY` is a passkey and its ID is a passkey ID. Either ID names its
+row to [`c2 web revoke`](#revoking-a-browser). A browser that you paired at
+two addresses has a row for each, with the same browser ID.
+
+`STATE` says how many web views the browser has now and since when, or `-`
+when it has none. `LAST USED` is `now` for a connected browser and otherwise
+the day it was last connected; a browser that never connected since has the
+day it was paired. The web monitor does not keep when a passkey was last
+used, so a passkey has no last use: the browser that one paired is listed
+with its own.
+Dates are in the machine's local time. Names and addresses are shown in
+quotes, with every character that would not be seen written as an escape,
+and cut to 64 bytes.
+
+The command reads the files itself and changes nothing, so it works whether
+or not a web monitor runs. Who is connected is known to a running web
+monitor alone, and the command asks it. With none running, nobody is
+connected. When a web monitor runs and does not answer within 5 seconds, or
+is another version of climon2, the command still lists what the files hold,
+shows `not known` under `STATE`, and exits with 125:
+
+```text
+climon2: error: the web monitor did not answer, so who is connected is not known. Nothing was stopped
+```
+
+`c2 web list --json` prints the same facts as one line of JSON: `browsers`
+and `passkeys`, each a list. A browser has `id`, `name`, `address`,
+`paired`, `last_used`, `views` and `since`; a passkey has `id`, `name`,
+`added` and `last_used`. Times are seconds since the Unix epoch. `views` and
+`since` are null when who is connected is not known, and a list is null
+when its file cannot be read. Names are plain data there, cleaned and not
+quoted.
+
+A pairing that was not used for the days of the setting `web.pairing_days`
+has ended, and is not listed, even when no web monitor has run since to
+remove it from `browsers.json`. The command reads that setting, so with a
+`config.toml` that cannot be used it fails before it lists anything.
+
+The list says who is connected now. It keeps no history of connections, and
+nothing disconnects a browser but [revoking it](#revoking-a-browser).
+
+While a web monitor runs, it prints a line when a browser's first web view
+connects, and its log has a record for every web view that connects:
+
+```text
+2026-12-22 14:03:05 c2 web: "Phone" (5f2c91ab) connected at http://localhost:7280
+```
+
+`c2 web edit --name <name> <browser>`, or `c2 w e -n <name> <browser>`,
+renames one paired browser. Name the browser by its browser ID or by its
+present name:
+
+```console
+$ c2 web edit --name Pocket Phone
+Renamed "Phone" to "Pocket" (browser ID 5f2c91ab).
+```
+
+The command changes `browsers.json` itself, so it works whether or not a web
+monitor runs, and then tells a running web monitor, which takes the name
+before it answers. Only the name changes: the browser stays paired and
+connected. A browser that you paired at more than one address is renamed at
+all of them, with a line for each. The new name is kept without control
+characters and cut to 64 bytes, and the command shows it as it is kept. A
+name with nothing left to show is refused. When two browsers have the name
+you gave, neither is renamed, and the command lists their browser IDs, as
+`c2 web revoke` does. A passkey cannot be renamed.
+
+A web monitor that runs and does not answer within 5 seconds is left
+running, and the command exits with 125. The name is changed in the file by
+then:
+
+```text
+climon2: error: the web monitor did not answer, so it may still show the old name. Nothing was stopped
+```
+
 ### Revoking a browser
 
 `c2 web revoke <browser-or-passkey>`, or `c2 w r <browser-or-passkey>`,
@@ -804,14 +918,14 @@ climon2: error: the web monitor did not answer, so a web view of that browser ma
 ```
 
 The command exits with 125 then, as it does for every other failure. Run it
-again once the web monitor answers and it finishes the work. `c2 web revoke
---all` is not built yet; until it is, stopping the web monitor closes every
-web view.
+again once the web monitor answers and it finishes the work. To shut every
+browser out whether or not the web monitor answers, see
+[Revoking everything](#revoking-everything).
 
 ### Removing a passkey
 
 The same command removes a passkey. Name it by its passkey ID, such as
-`1fe5bd18`, which the web monitor's log gives when the passkey is added:
+`1fe5bd18`, which `c2 web list` shows:
 
 ```console
 $ c2 web revoke 1fe5bd18
@@ -855,6 +969,98 @@ same.
 The browser keeps its own key after it is revoked. The key is worth nothing
 to this web monitor until the browser is paired again, and the
 [threat model](../threat-model.md#thr-01) says what revoking promises.
+
+### Revoking everything
+
+`c2 web revoke --all`, or `c2 w r -a`, shuts every browser out with one
+command. Use it when you no longer trust a browser and do not know which,
+or when the web monitor does not answer:
+
+```console
+$ c2 web revoke --all
+Every paired browser is revoked. Every passkey and notification subscription is removed, and the notification key with them.
+The web monitor closed every web view and ended any pairing code.
+```
+
+Nothing is asked first. The command does this, in this order:
+
+1. It removes the files of paired browsers, of passkeys and of notification
+   subscriptions, and the key that sends notifications. From that moment no
+   browser can connect, to this web monitor or to one you start later.
+2. It has a web monitor that runs close every web view and end the pairing
+   code that is out, and waits for it to say that it has.
+
+Your web preferences stay as they are. To let a browser in again, pair it
+again with `c2 web pair`.
+
+With no web monitor running the second line says so, and the command has
+done all there is to do:
+
+```text
+No web monitor is running.
+```
+
+A web monitor that does not confirm within 5 seconds is killed. Unlike every
+other `c2 web` command, this one stops it:
+
+```text
+The web monitor did not confirm, so its process (48213) was killed. A session that it controlled may have ended with it.
+```
+
+A session that you started without keeping it, and that only this web
+monitor was showing, ends with the web monitor. A kept session runs on.
+Start the web monitor again with `c2 web` when you want it back.
+
+The command kills a process only when it is sure that the process is this
+climon2 home's web monitor, running as you. When it cannot be sure, it
+kills nothing, says so and exits with 125:
+
+```text
+climon2: error: a web monitor of this climon2 home runs and did not confirm, and its process could not be told for certain from every other, so nothing was stopped. No browser can sign in again, but a web view that is connected may stay connected until that web monitor stops. Stop it, then run c2 web revoke --all again
+```
+
+The files are gone by then, so no browser can connect again. Only a web
+view that was already connected may still be open, until you stop that web
+monitor yourself.
+
+The command also exits with 125 when another program goes on holding the
+lock of one of the files for 5 seconds. The files are removed then too, but
+that program may write one back. The message names the lock. Stop the
+program, and run the command again.
+
+The command is safe to run again, at any time and after any failure: what is
+gone stays gone, and it finishes what is left. It also works when the web
+monitor that runs is another version of climon2 than this `c2`, and does not
+kill it for that. The [threat model](../threat-model.md#thr-14) says what
+the command promises.
+
+### A pairing that is not used ends
+
+A browser stays paired for as long as you use it. Use is a connected web
+view: a browser that has the web monitor's page open and connected is in
+use, and its pairing never ends, however long it stays.
+
+A pairing that goes 30 days without use ends by itself. The days count from
+the last moment a web view of that browser was connected, or from the
+pairing if it never connected. The web monitor prints a line when it
+happens:
+
+```console
+2026-12-22 14:03:05 c2 web: pairing expired: "Phone" (1fe5bd18) at http://localhost:7280 was not used
+```
+
+From then on the browser is treated as one that was revoked: its page
+shows only the pairing page, and you pair it again to use it. Other
+browsers are not affected.
+
+- Change the number of days with the setting
+  [`web.pairing_days`](configuration.md), from 1 to 365.
+- Days in which `c2 web` does not run count as days without use. If you
+  start `c2 web` after more than that many days, every pairing has ended
+  and you pair your browsers again.
+- A passkey does not end this way. It stays until you remove it.
+
+The [threat model](../threat-model.md#thr-02) says what this promises.
 
 ## One climon2 home, one computer
 

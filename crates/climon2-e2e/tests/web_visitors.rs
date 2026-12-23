@@ -119,13 +119,15 @@ fn unfinished(browser: &Browser) -> Vec<Unfinished> {
 /// Whether the web monitor still holds `view`'s socket and answers it:
 /// the answer to a `ping` of the web view's own comes, after no message
 /// but the web monitor's `ping`s, each of which is answered as a page
-/// does.
+/// does, and the list of paired browsers, which is told whenever a
+/// browser is paired, connects or leaves.
 fn answered(view: &mut Socket) -> bool {
     view.say("{\"type\":\"ping\"}");
     loop {
         let message = view.message();
         match message["type"].as_str() {
             Some("ping") => view.say(PONG_MESSAGE),
+            Some("browsers") => {}
             other => return other == Some("pong"),
         }
     }
@@ -139,6 +141,7 @@ fn greeted(view: &mut Socket) {
         "sessions",
         "selection",
         "preferences",
+        "browsers",
         "pairing",
     ];
     assert_eq!(first.map(|_| view.message()["type"].clone()), first);

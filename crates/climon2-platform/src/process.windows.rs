@@ -15,7 +15,7 @@ use windows_sys::Win32::{
     Networking::WinSock::WSAEMFILE,
     System::Threading::{
         GetCurrentProcess, GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
-        PROCESS_SYNCHRONIZE, TerminateProcess, WaitForSingleObject,
+        PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, TerminateProcess, WaitForSingleObject,
     },
 };
 
@@ -54,16 +54,47 @@ pub(super) fn start_time(pid: u32) -> io::Result<Option<u64>> {
     created(&process).map(Some)
 }
 
-/// Only "no such process" (`ERROR_INVALID_PARAMETER`) means there is none.
+/// Ends the process `pid` when it was created at `started`. The handle
+/// names one process from the look to the stop, whatever becomes of its PID.
+pub(super) fn stop(pid: u32, started: u64) -> io::Result<bool> {
+    match open_to(pid, LOOK | PROCESS_TERMINATE)? {
+        Some(process) => stop_open(&process, started),
+        None => Ok(false),
+    }
+}
+
+/// Ends the process that `process` names, unless it has ended already or
+/// was created at another time than `started`.
+fn stop_open(process: &OwnedHandle, started: u64) -> io::Result<bool> {
+    if exited(process) || created(process)? != started {
+        return Ok(false);
+    }
+    terminate(process).map(|()| true)
+}
+
+/// Ends the process that `process` names, a handle open with
+/// `PROCESS_TERMINATE`.
+fn terminate(process: &OwnedHandle) -> io::Result<()> {
+    if unsafe { TerminateProcess(process.as_raw_handle(), STOPPED) } == FALSE {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// The exit status of a process that [`stop`] ended.
+const STOPPED: u32 = 1;
+
+/// What looking at a process takes: its times, and whether it has ended.
+const LOOK: u32 = PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE;
+
 fn open(pid: u32) -> io::Result<Option<OwnedHandle>> {
+    open_to(pid, LOOK)
+}
+
+/// Only "no such process" (`ERROR_INVALID_PARAMETER`) means there is none.
+fn open_to(pid: u32, access: u32) -> io::Result<Option<OwnedHandle>> {
     // Opening a process by PID has no memory-safety preconditions.
-    let handle = unsafe {
-        OpenProcess(
-            PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
-            FALSE,
-            pid,
-        )
-    };
+    let handle = unsafe { OpenProcess(access, FALSE, pid) };
     if handle.is_null() {
         let error = io::Error::last_os_error();
         if error.raw_os_error() == Some(ERROR_INVALID_PARAMETER as i32) {

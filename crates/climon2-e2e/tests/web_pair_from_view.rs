@@ -285,7 +285,7 @@ fn wsign_08_a_pairing_survives_its_web_view_and_returns_in_its_browser_alone() {
     assert_eq!(opened(&tablet).1, none());
     assert_eq!(names(&package), ["Laptop", "Tablet"]);
     assert_eq!(approve(&mut back, 1, ""), done(1));
-    assert_eq!(back.message(), none());
+    assert_eq!(next(&mut back), none());
     assert_eq!(phone.status(), "paired");
     assert_eq!(names(&package), ["Laptop", "Tablet", "Phone"]);
     web.stop(Signal::SIGTERM);

@@ -11,7 +11,7 @@ its [push service](../../../../GLOSSARY.md#web-monitor) with the key from
 
 **Status: implemented
 ([#1419](https://github.com/jackgeek/climon2/issues/1419)), for a web
-monitor that offers notifications. No released web monitor offers them yet:
+monitor that offers notifications:
 see [Where notifications are offered](notifications-key.md#where-notifications-are-offered).**
 
 ## The web view sends
@@ -37,7 +37,7 @@ kept. Otherwise its `code` is one of:
 
 | Code | Meaning |
 |---|---|
-| `push_host` | `endpoint` is not an address the web monitor sends to. `text` is null: the web view is told no reason. |
+| `push_host` | `endpoint` is not an address the web monitor sends to: it is no `https` address of the form above, or its host is neither a known push host nor a listed one. `text` is null: the web view is told no reason. |
 | `unavailable` | Notifications are [not offered](notifications-key.md#where-notifications-are-offered), or the subscription could not be saved. `text` says why. |
 
 In both cases nothing is kept and nothing is sent.
@@ -63,10 +63,19 @@ notification through its push service: the
 - Only a web view can send this message, and only for itself. Any web view
   and the serving machine will be able to turn another browser's
   notifications off; none can turn them on.
-- **Which hosts are sent to.** So far every `https` address of the form
-  above is taken. That only known push hosts and hosts the user lists are
-  taken is agreed and not implemented
-  ([#1420](https://github.com/jackgeek/climon2/issues/1420)).
+- **Which hosts are sent to.** A subscription is taken only when the host
+  of `endpoint` is a known push host or one the user of the serving machine
+  listed by its exact name in `web.notifications.extra_push_hosts`
+  ([ADR 0020](../../../adr/0020-notifications-use-web-push.md)). A known
+  push host is any host under `push.apple.com`, `notify.windows.com` or
+  `push.services.mozilla.com`, and `fcm.googleapis.com` and
+  `jmt17.google.com` exactly. Any other host, and an address written as
+  numbers, is refused with `push_host`. The web view is told no reason. The
+  serving machine's terminal and its log name the host and the setting, and
+  nothing else of the address.
+- The host is checked again for every notification. A subscription whose
+  host is no longer listed is kept and sent nothing, and the serving
+  machine says at its start that it is not working.
 - A `key` or `secret` that is not as the table has it, an `id` that does not
   rise, and a field that is missing, unknown or given twice close the socket
   with code 4007. Nothing is kept. Where notifications are not offered the
@@ -82,10 +91,10 @@ notification through its push service: the
 <- {"type":"result","id":2,"error":null}
 ```
 
-An address that is not sent to:
+An address that is not sent to, here because nobody listed its host:
 
 ```text
--> {"type":"notifications_on","id":3,"endpoint":"http://push.example.net/a",
+-> {"type":"notifications_on","id":3,"endpoint":"https://push.example.org/a",
     "key":"BCVx…","secret":"BTBZ…"}
 <- {"type":"result","id":3,"error":{"code":"push_host","text":null}}
 ```

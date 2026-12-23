@@ -19,7 +19,7 @@
 //!   and shown in quotes.
 //! - The terminal is given back as it was however the command ends
 //!   ([`console`]).
-use crate::{Error, control::LINE_MOST, page, state};
+use crate::{Error, control::LINE_MOST, question, state};
 use approval::{Frame, Size};
 use climon2_core::{config::web::Origin, exit, layout::HomeLayout};
 use climon2_platform::{connection, peer, runtime::SocketStream};
@@ -54,7 +54,7 @@ pub(crate) fn pair(home: &Path, named: Option<&Origin>) -> Result<u32, Error> {
     let home = HomeLayout::at(home).map_err(failure)?;
     let (stream, choice) = ready(&home.web(), named)?;
     let mut console = console::Console::open(stream)?;
-    converse(Dialogue::at(choice, page::BUILD), &mut console)
+    converse(Dialogue::at(choice, question::stated()), &mut console)
 }
 
 /// What the command needs before it says anything: a connection to the

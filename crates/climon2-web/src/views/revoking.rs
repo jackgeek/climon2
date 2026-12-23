@@ -35,7 +35,10 @@ use std::{
 #[derive(Debug)]
 pub(crate) struct Revoking {
     /// The home's `web` folder, which holds the file of paired browsers.
-    folder: PathBuf,
+    pub(super) folder: PathBuf,
+    /// Whether a web view renamed a browser, and the web views are still
+    /// to take the names that the file has now.
+    pub(super) renamed: bool,
     /// The pairings that a web view revoked and whose web views are still
     /// to be closed.
     gone: Vec<Paired>,
@@ -46,6 +49,7 @@ impl Revoking {
     pub(crate) fn of(folder: &Path) -> Self {
         Self {
             folder: folder.to_owned(),
+            renamed: bool::default(),
             gone: Vec::new(),
         }
     }
@@ -109,10 +113,16 @@ impl Views {
 
     /// Closes, at `now`, every web view whose pairing is not among
     /// `paired`: the file of paired browsers was read again. A pairing of
-    /// `site` that such a browser started is cancelled.
+    /// `site` that such a browser started is cancelled. When nobody is
+    /// paired at all, the pairing of `site` is cancelled whoever started
+    /// it, a command on the serving machine too: that is how
+    /// `c2 web revoke --all` ends a pairing code that is out.
     pub(crate) fn keep(&mut self, paired: &[Paired], now: Duration, site: &mut Site) {
         let goes = |browser: &Paired| !paired.iter().any(|kept| kept.is(browser));
         self.part(goes, now, site);
+        if paired.is_empty() {
+            site.shut();
+        }
     }
 }
 
@@ -151,10 +161,7 @@ mod tests {
 
     /// The pairing of the key `hex` under `name`, at this address.
     fn pairing(hex: &str, name: &str) -> Paired {
-        Paired {
-            browser: named(hex, name),
-            paired: PAIRED.as_secs(),
-        }
+        Paired::at(named(hex, name), PAIRED.as_secs())
     }
 
     /// A hall whose file holds the pairings of "Phone", "Laptop" and
@@ -440,6 +447,44 @@ mod tests {
         let place = starts_a_pairing(&mut hall, &phone);
         hall.views.keep(&[phone, laptop], AT, &mut hall.site);
         assert!(hall.site.cancel(&place), "its browser is still paired");
+    }
+
+    /// WREV-02 (P16, C14): when the file read again holds nobody, the
+    /// pairing under way is cancelled whoever started it: a command on
+    /// the serving machine, or a paired browser with no web view. While
+    /// anybody is paired, a pairing that no revoked browser started
+    /// stays.
+    #[test]
+    fn wrev_02_with_nobody_paired_the_pairing_under_way_is_cancelled() {
+        let now = Now {
+            monotonic: AT,
+            wall: WALL,
+        };
+        let command = Starter::Command(7);
+        let (mut hall, [phone, laptop, _]) = hall();
+        let started = hall.site.start(command.clone(), None, HERE, now).unwrap();
+        assert!(started.is_some(), "a pairing is under way");
+        hall.views
+            .keep(std::slice::from_ref(&phone), AT, &mut hall.site);
+        assert!(hall.site.cancel(&command), "it was still under way");
+
+        hall.site.start(command.clone(), None, HERE, now).unwrap();
+        hall.site.events();
+        hall.views.keep(&[], AT, &mut hall.site);
+        let told: Vec<_> = hall.site.events();
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert_eq!(told[0].starter, command);
+        let cancelled = crate::pairing::Ending::Unpaired(crate::pairing::Why::CANCELLED);
+        assert_eq!(told[0].happened, crate::pairing::Happened::Ended(cancelled));
+        assert!(!hall.site.cancel(&command), "it was cancelled already");
+
+        let place = starts_a_pairing(&mut hall, &laptop);
+        hall.views.keep(&[], AT, &mut hall.site);
+        assert!(!hall.site.cancel(&place), "it was cancelled already");
+        // With none under way nothing happens.
+        hall.site.events();
+        hall.views.keep(&[], AT, &mut hall.site);
+        assert_eq!(hall.site.events(), []);
     }
 
     /// The paired browsers are read from the file as it is now, and while
