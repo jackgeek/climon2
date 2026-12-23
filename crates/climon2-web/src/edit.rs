@@ -16,7 +16,7 @@
 //!   climon2 error code then, with the name changed in the file.
 use crate::{
     Error,
-    browsers::{self, Unnamed},
+    browsers::{self, Paired, Unnamed},
     clock::{self, Clock},
     question,
     revoke::{failure, shared},
@@ -53,14 +53,22 @@ fn carried(
     said: &mut dyn Write,
 ) -> Result<u32, Error> {
     let name = Supplied::name(name).ok_or_else(|| failure(NO_NAME))?;
-    let paired = browsers::read(folder)?;
-    let id = browsers::named(&paired, named).map_err(|unnamed| refusal(named, unnamed))?;
-    let were = browsers::rename(folder, &id, &name)?;
+    let (id, were) = renamed(folder, named, &name)?;
     for was in &were {
         let was = &was.browser.name;
         writeln!(said, "Renamed {was} to {name} (browser ID {id}).")?;
     }
     ended(named, were.is_empty(), question::read_again(folder, clock))
+}
+
+/// Gives the browser that `named` names in the file of the `web` folder
+/// `folder` the name `name`: its browser ID, and each of its entries as
+/// it was.
+fn renamed(folder: &Path, named: &str, name: &Supplied) -> Result<(String, Vec<Paired>), Error> {
+    let paired = browsers::read(folder)?;
+    let id = browsers::named(&paired, named).map_err(|unnamed| refusal(named, unnamed))?;
+    let were = browsers::rename(folder, &id, name)?;
+    Ok((id, were))
 }
 
 /// How the command ends: with a failure when the browser that `named`

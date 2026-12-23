@@ -200,9 +200,10 @@ fn turn(hall: &mut Hall<'_>, ready: &[bool], now: Now, records: &mut Records) ->
     let signed = hall
         .visitors
         .attend(visiting, now.monotonic, &mut site.at(now));
-    for arrived in hall.views.admit(signed, now) {
-        records.connected(now, &arrived);
-    }
+    let arrived = hall.views.admit(signed, now);
+    arrived
+        .iter()
+        .for_each(|arrived| records.connected(now, arrived));
     site.attended(hall.views.places(), now);
     hall.uses.turn(hall.views.paired(), now);
     for ended in hall.uses.expired(now) {
@@ -222,12 +223,18 @@ fn turn(hall: &mut Hall<'_>, ready: &[bool], now: Now, records: &mut Records) ->
         views.keep(&paired, now.monotonic, site);
         views.named(&paired);
     });
+    records.visitors(now, site.refused());
+    listed(hall, now);
+    Ok(())
+}
+
+/// The end of a turn at `now`: makes the list of paired browsers and
+/// passkeys for the web views, and answers each command that asked for it.
+fn listed(hall: &mut Hall<'_>, now: Now) {
     let asked = hall.control.lists();
     if let Some(list) = hall.listing.turn(&hall.views.viewing(), asked, now.wall) {
         hall.control.list(&list);
     }
-    records.visitors(now, site.refused());
-    Ok(())
 }
 
 /// Whether each listener, then each visitor, then each web view, then

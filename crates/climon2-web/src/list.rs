@@ -85,22 +85,32 @@ fn carried(
 ) -> Result<u32, Error> {
     let connected = connected(question::put(folder, question::LIST, clock));
     let stored = Stored::read(folder, form.age);
-    let live = |paired: &Paired| match &connected {
-        Ok(None) => Live::Away,
-        Ok(Some(rows)) => listing::answered(rows, paired),
-        Err(_) => Live::Unknown,
-    };
+    let live = |paired: &Paired| known(&connected, paired);
     let text = if form.json {
         line(&stored, live)
     } else {
         tables(&stored, live, form.offset)
     };
     said.write_all(text.as_bytes())?;
-    let Stored {
-        browsers, passkeys, ..
-    } = stored;
-    browsers?;
-    passkeys?;
+    ended(stored, connected)
+}
+
+/// What is known of the web views of `paired`, when the question who is
+/// connected ended as `connected`.
+fn known(connected: &Result<Option<Vec<Value>>, Error>, paired: &Paired) -> Live {
+    match connected {
+        Ok(None) => Live::Away,
+        Ok(Some(rows)) => listing::answered(rows, paired),
+        Err(_) => Live::Unknown,
+    }
+}
+
+/// How the command ends once it has listed `stored`: with the failure of
+/// a file that could not be read, the browsers' first, and otherwise as
+/// the question who is connected ended.
+fn ended(stored: Stored, connected: Result<Option<Vec<Value>>, Error>) -> Result<u32, Error> {
+    stored.browsers?;
+    stored.passkeys?;
     connected.map(|_| 0)
 }
 

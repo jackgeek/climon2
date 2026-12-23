@@ -17,6 +17,46 @@ const LIST: &str = "list";
 const EDIT: &str = "edit";
 const REVOKE: &str = "revoke";
 
+/// The verbs of `c2 web` for the list of the home's paired browsers.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Browsers {
+    /// `c2 web list [-j]`: list the home's paired browsers, then its
+    /// passkeys (resolution #1142, items 5, 11 and 13), as a table, or as
+    /// one line of JSON when `json` is set.
+    List { json: bool },
+    /// `c2 web edit -n <name> <browser>`: give the paired browser that
+    /// `browser` names, by its name or its browser ID, the new name
+    /// `name`, each as the user typed it (resolution #1142, items 2, 3
+    /// and 5). Turning a browser's notifications off comes with
+    /// [#1423](https://github.com/jackgeek/climon2/issues/1423).
+    Edit { browser: String, name: String },
+}
+
+impl Browsers {
+    /// These arguments as [`WebArgs::parse`] reads them back.
+    fn arguments(&self) -> Vec<OsString> {
+        match self {
+            Self::List { json } => {
+                let json = json.then_some(JSON.long);
+                [LIST].into_iter().chain(json).map(OsString::from).collect()
+            }
+            Self::Edit { browser, name } => [EDIT, BROWSER_NAME.long, name, browser]
+                .map(OsString::from)
+                .to_vec(),
+        }
+    }
+}
+
+/// `pair`, for the public address `address` when one is named, as
+/// [`WebArgs::parse`] reads it back.
+fn pair_arguments(address: Option<&Origin>) -> Vec<OsString> {
+    let pair = [OsString::from(PAIR)];
+    let named = address.map(|address| [PAIR_ADDRESS.long.into(), address.to_string().into()]);
+    pair.into_iter()
+        .chain(named.into_iter().flatten())
+        .collect()
+}
+
 /// The arguments of `c2 web`, and of the web monitor's executable the CLI
 /// hands them to. The other verbs arrive with their own tickets.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -28,16 +68,9 @@ pub enum WebArgs {
     /// named, when one is. Whether the web monitor serves that address is
     /// for the command to find out.
     Pair(Option<Origin>),
-    /// `c2 web list [-j]`: list the home's paired browsers, then its
-    /// passkeys (resolution #1142, items 5, 11 and 13), as a table, or as
-    /// one line of JSON when `json` is set.
-    List { json: bool },
-    /// `c2 web edit -n <name> <browser>`: give the paired browser that
-    /// `browser` names, by its name or its browser ID, the new name
-    /// `name`, each as the user typed it (resolution #1142, items 2, 3
-    /// and 5). Turning a browser's notifications off comes with
-    /// [#1423](https://github.com/jackgeek/climon2/issues/1423).
-    Edit { browser: String, name: String },
+    /// `c2 web list` and `c2 web edit`: the list of the home's paired
+    /// browsers, shown or changed.
+    Browsers(Browsers),
     /// `c2 web revoke <browser-or-passkey>`: revoke the paired browser
     /// that the text names, by its name or its browser ID, or the passkey
     /// with that passkey ID, as the user typed it (resolution #1142,
@@ -221,8 +254,8 @@ fn pair(rest: &[OsString]) -> Result<WebArgs, UsageError> {
 /// usage error.
 fn list(rest: &[OsString]) -> Result<WebArgs, UsageError> {
     match rest {
-        [] => Ok(WebArgs::List { json: false }),
-        [flag] if flag == JSON.long => Ok(WebArgs::List { json: true }),
+        [] => Ok(WebArgs::Browsers(Browsers::List { json: false })),
+        [flag] if flag == JSON.long => Ok(WebArgs::Browsers(Browsers::List { json: true })),
         _ => Err(UsageError),
     }
 }
@@ -241,7 +274,7 @@ fn edit(rest: &[OsString]) -> Result<WebArgs, UsageError> {
     };
     let name = name.to_str().ok_or(UsageError)?.to_owned();
     let browser = browser(named).ok_or(UsageError)?;
-    Ok(WebArgs::Edit { browser, name })
+    Ok(WebArgs::Browsers(Browsers::Edit { browser, name }))
 }
 
 /// What follows the verb `revoke`: the one browser or passkey. Anything
@@ -277,19 +310,8 @@ impl WebArgs {
     pub fn arguments(&self) -> Vec<OsString> {
         match self {
             Self::Run(replaced) => replaced.arguments(),
-            Self::Pair(None) => vec![OsString::from(PAIR)],
-            Self::Pair(Some(address)) => vec![
-                OsString::from(PAIR),
-                PAIR_ADDRESS.long.into(),
-                address.to_string().into(),
-            ],
-            Self::List { json } => {
-                let json = json.then_some(JSON.long);
-                [LIST].into_iter().chain(json).map(OsString::from).collect()
-            }
-            Self::Edit { browser, name } => [EDIT, BROWSER_NAME.long, name, browser]
-                .map(OsString::from)
-                .to_vec(),
+            Self::Pair(address) => pair_arguments(address.as_ref()),
+            Self::Browsers(browsers) => browsers.arguments(),
             Self::Revoke(browser) => vec![OsString::from(REVOKE), OsString::from(browser)],
         }
     }

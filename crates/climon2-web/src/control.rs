@@ -111,8 +111,7 @@ impl Connection {
     fn take(&mut self, line: &[u8], site: &mut Site, build: &str, now: Now) -> bool {
         let taken = message(line).map(|(kind, message)| match (self.stage, kind.as_str()) {
             (Stage::Opening, "hello") => self.hello(&message, build),
-            (Stage::Open, "pair") => self.pair(&message, site, now),
-            (Stage::Open, "list") => self.list(&message),
+            (Stage::Open, kind) => self.open(kind, &message, site, now),
             (Stage::Pairing, kind) => self.decide(kind, &message, site, now),
             (_, kind) => self.reread(kind, &message),
         });
@@ -167,6 +166,16 @@ impl Connection {
             "replaced": begun.replaced,
         }));
         true
+    }
+
+    /// The one command of a connection that has opened, of the type
+    /// `kind`.
+    fn open(&mut self, kind: &str, message: &Value, site: &mut Site, now: Now) -> bool {
+        match kind {
+            "pair" => self.pair(message, site, now),
+            "list" => self.list(message),
+            kind => self.reread(kind, message),
+        }
     }
 
     /// `list`: the command asks who is connected, and is answered by

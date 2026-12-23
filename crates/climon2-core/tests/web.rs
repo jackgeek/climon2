@@ -5,7 +5,7 @@
 use climon2_core::{
     cli::{self, CliArgs, Problem},
     config::web::{Origin, Transport, WebConfig},
-    web::{Replaced, WebArgs},
+    web::{Browsers, Replaced, WebArgs},
 };
 use std::ffi::OsString;
 
@@ -366,7 +366,7 @@ fn revoke_and_r_take_one_browser() {
 #[test]
 fn list_and_l_list_the_paired_browsers() {
     for (json, flags) in [(false, &[][..]), (true, &["-j"]), (true, &["--json"])] {
-        let list = WebArgs::List { json };
+        let list = WebArgs::Browsers(Browsers::List { json });
         for name in ["web", "w"] {
             for verb in ["list", "l"] {
                 let args = [&[name, verb][..], flags].concat();
@@ -382,9 +382,12 @@ fn list_and_l_list_the_paired_browsers() {
         }
         assert_eq!(WebArgs::parse(list.arguments()).unwrap(), list);
     }
-    assert_eq!(WebArgs::List { json: false }.arguments(), words(&["list"]));
     assert_eq!(
-        WebArgs::List { json: true }.arguments(),
+        WebArgs::Browsers(Browsers::List { json: false }).arguments(),
+        words(&["list"])
+    );
+    assert_eq!(
+        WebArgs::Browsers(Browsers::List { json: true }).arguments(),
         words(&["list", "--json"])
     );
 }
@@ -395,10 +398,10 @@ fn list_and_l_list_the_paired_browsers() {
 /// it. It is handed to the web monitor's executable in its long form.
 #[test]
 fn edit_and_e_rename_one_browser() {
-    let rename = WebArgs::Edit {
+    let rename = WebArgs::Browsers(Browsers::Edit {
         browser: "My phone".to_owned(),
         name: "Jack's phone".to_owned(),
-    };
+    });
     for name in ["web", "w"] {
         for verb in ["edit", "e"] {
             for tail in [
@@ -428,10 +431,10 @@ fn edit_and_e_rename_one_browser() {
     // A name is any text, a verb's word and one that starts with a hyphen
     // among them: only the browser is held to what can name one.
     for new in ["list", "-x", "--name", "5f2c91ab"] {
-        let named = WebArgs::Edit {
+        let named = WebArgs::Browsers(Browsers::Edit {
             browser: "5f2c91ab".to_owned(),
             name: new.to_owned(),
-        };
+        });
         assert_eq!(WebArgs::parse(named.arguments()).unwrap(), named, "{new}");
         assert_eq!(
             parse(&["web", "edit", "-n", new, "5f2c91ab"]).unwrap(),
