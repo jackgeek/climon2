@@ -138,9 +138,13 @@ mod tests {
         views.needs_attention(&alpha, 1);
         views.at(0);
         assert_eq!(views.toasts(), [None; 2]);
+        views.views.views[0].presence.set(Presence::Glanced);
+        views.at(1);
+        assert_eq!(views.toasts(), [ATTENTION, None]);
+        views.toasting(0, Toasting::Dismiss, 1);
         let browsing = views.monitor.join(Returning::Retake);
         views.needs_attention(&alpha, 2);
-        views.at(0);
+        views.at(1);
         let (_, toast) = views.monitor.toast_for(browsing).unwrap();
         assert_eq!(toast.session.as_ref(), Some(&alpha));
         assert_eq!(views.monitor.selected_for(browsing), None);
