@@ -65,8 +65,10 @@ fn wmsg_02_a_violation_closes_its_socket_with_4007_and_takes_no_effect() {
         pair(&package, &web, "Phone"),
     );
     let (mut other, mut same) = (laptop.view(), phone.view());
-    assert_eq!(next(&mut other, "preferences")["bell"], false);
-    assert_eq!(next(&mut same, "preferences")["bell"], false);
+    for view in [&mut other, &mut same] {
+        assert_eq!(next(view, "preferences")["bell"], false);
+        next(view, "pairing");
+    }
     let file = package
         .isolation
         .climon2_home()
@@ -88,7 +90,7 @@ fn wmsg_02_a_violation_closes_its_socket_with_4007_and_takes_no_effect() {
     ];
     for (name, violation) in &violations {
         let mut wrong = phone.view();
-        next(&mut wrong, "preferences");
+        next(&mut wrong, "pairing");
         wrong.say(violation);
         assert_eq!(wrong.closed().close_code(), Some(VIOLATION), "{name}");
         assert!(quiet(&mut other), "{name}");
@@ -100,7 +102,7 @@ fn wmsg_02_a_violation_closes_its_socket_with_4007_and_takes_no_effect() {
     // has the number 5, and the next has 5 again or 4.
     for again in ["5", "4"] {
         let mut wrong = phone.view();
-        next(&mut wrong, "preferences");
+        next(&mut wrong, "pairing");
         wrong.say(&ask("5").replace("true", "false"));
         let result = json!({ "type": "result", "id": 5, "error": null });
         assert_eq!(next(&mut wrong, "result"), result);
@@ -114,7 +116,7 @@ fn wmsg_02_a_violation_closes_its_socket_with_4007_and_takes_no_effect() {
     let most = padded(&whole, MESSAGE_MOST);
     assert_eq!(most.len(), 65_536);
     let mut right = phone.view();
-    next(&mut right, "preferences");
+    next(&mut right, "pairing");
     right.say(&most);
     let result = json!({ "type": "result", "id": 6, "error": null });
     assert_eq!(next(&mut right, "result"), result);

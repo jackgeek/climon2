@@ -145,7 +145,14 @@ fn a_connection_has_10_seconds_to_sign_in_and_not_a_millisecond_less() {
     early.say(&browser.answer(&early, &nonce, Answering::Rightly));
     assert!(early.is_open_and_quiet(), "a millisecond before 10 seconds");
     early.say(HELLO);
-    let first = ["setup", "monitor", "sessions", "selection", "preferences"];
+    let first = [
+        "setup",
+        "monitor",
+        "sessions",
+        "selection",
+        "preferences",
+        "pairing",
+    ];
     assert_eq!(first.map(|_| early.message()["type"].clone()), first);
 
     // Accepted at 9,999 ms: ended at 19,999 ms, and not at 19,998.

@@ -503,10 +503,13 @@ fn serves_on(web: &mut WebMonitor, clock: Option<&WebClock>) {
 
 /// The one line about the log among what a stopped web monitor printed: it
 /// printed its start line, that line and its stop line, and nothing else
-/// about the log, on stderr either.
+/// about the log, on stderr either. The requests that show it still serves
+/// are refused ones, so a minute's summary of the visitors may be printed
+/// too (#1364): those lines are set aside.
 fn told_of_the_log(stopped: &std::process::Output, port: u16) -> String {
     assert_eq!(stopped.status.code(), Some(143), "{stopped:?}");
-    let lines = web::lines(&stopped.stdout);
+    let mut lines = web::lines(&stopped.stdout);
+    lines.retain(|line| !line.starts_with("c2 web: visitors refused: "));
     let [start, told, stop] = lines.as_slice() else {
         panic!("not three lines: {lines:?}");
     };

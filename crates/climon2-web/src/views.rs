@@ -22,14 +22,23 @@
 //! little but is there is never let go: so far one that takes a message
 //! more slowly than its silence lasts may be. How many web views there may
 //! be is [#1383](https://github.com/jackgeek/climon2/issues/1383)'s.
+//!
+//! A web view starts, approves and cancels the pairing of its own paired
+//! browser and of no other place, and is shown that pairing alone
+//! ([`crate::pairing`]). Only a connection that signed in and said `hello`
+//! is read for a request, so one that is no paired browser starts
+//! nothing.
 use crate::{
     asked::{Answer, Code, Refusal, Requests},
     board::Shown,
     browsers::Paired,
+    clock::Now,
     heartbeat::Heartbeat,
     hello::{self, Message, PreferenceSet},
+    pairing::Starter,
     preferences::{Choice, Preferences},
     setup::Setup,
+    site::Site,
     socket::{Heard, Socket, close},
     telling::Told,
     visitors::Signed,
@@ -37,6 +46,10 @@ use crate::{
 use climon2_platform::waiting::{Interest, Watch};
 use serde_json::Value;
 use std::{iter::repeat_n, net::TcpStream, sync::Arc, time::Duration};
+
+mod pairing;
+
+use pairing::{approves, starts};
 
 /// The most messages read from one web view, and the most written to it,
 /// before the others get their turn.
@@ -55,12 +68,23 @@ const PONG: &str = "{\"type\":\"pong\"}";
 /// What every web view of a turn is told, and when, and what it may
 /// change.
 pub(crate) struct News<'a> {
-    /// The turn's time on the monotonic clock.
-    pub(crate) now: Duration,
+    /// The turn's time.
+    pub(crate) now: Now,
     /// The newest state of the monitor.
     pub(crate) shown: &'a Arc<Shown>,
     pub(crate) setup: &'a Setup,
     pub(crate) preferences: &'a mut Preferences,
+    /// The pairing under way, which a web view may start, approve and
+    /// cancel for its own paired browser.
+    pub(crate) site: &'a mut Site,
+}
+
+/// The paired browser of a web view.
+#[derive(Debug)]
+struct Member {
+    paired: Paired,
+    /// It as the place that starts a pairing.
+    place: Starter,
 }
 
 /// How far a web view's connection has come.
@@ -92,7 +116,7 @@ struct Open {
 struct View {
     stream: TcpStream,
     socket: Socket,
-    browser: Paired,
+    browser: Member,
     stage: Stage,
 }
 
@@ -121,24 +145,24 @@ impl Stage {
 
     /// Takes the message `text`, which came in the turn of `news`. False
     /// when the protocol does not allow it now.
-    fn takes(&mut self, text: &str, news: &mut News<'_>) -> bool {
+    fn takes(&mut self, text: &str, browser: &Member, news: &mut News<'_>) -> bool {
         match (self, hello::read(text)) {
             // What a browser sent before it read the close is discarded.
             (Self::Closing(_), _) => true,
             (stage @ Self::Greeting(_), Some(Message::Hello(_))) => {
-                *stage = Self::Open(Open::at(news.now));
+                *stage = Self::Open(Open::at(news.now.monotonic));
                 true
             }
-            (Self::Open(open), Some(message)) => open.takes(message, news.preferences),
+            (Self::Open(open), Some(message)) => open.takes(message, browser, news),
             _ => false,
         }
     }
 
-    /// Whether the protocol allows what was `heard` in the turn of
-    /// `news`. What it allows is done.
-    fn allows(&mut self, heard: &Heard, news: &mut News<'_>) -> bool {
+    /// Whether the protocol allows what was `heard` from a web view of
+    /// `browser` in the turn of `news`. What it allows is done.
+    fn allows(&mut self, heard: &Heard, browser: &Member, news: &mut News<'_>) -> bool {
         match heard {
-            Heard::Said(text) => self.takes(text, news),
+            Heard::Said(text) => self.takes(text, browser, news),
             Heard::TooLong => false,
             _ => true,
         }
@@ -167,18 +191,34 @@ impl Open {
         }
     }
 
-    /// Takes `message`. False when it is not allowed after `hello`, and
-    /// for a request that is a protocol violation: then nothing is
-    /// changed. Every request is answered through
-    /// [`Requests::answers`], which holds what all requests share.
-    fn takes(&mut self, message: Message, preferences: &mut Preferences) -> bool {
+    /// Takes `message` of a web view of `browser`. False when it is not
+    /// allowed after `hello`, and for a request that is a protocol
+    /// violation: then nothing is changed. Every request is answered
+    /// through [`Requests::answers`], which holds what all requests share.
+    fn takes(&mut self, message: Message, browser: &Member, news: &mut News<'_>) -> bool {
+        let told = &mut self.told;
         match message {
             Message::Ping {} => self.asked = true,
             Message::Pong {} => {}
             Message::Hello(_) => return false,
             Message::PreferenceSet(PreferenceSet { id, name, value }) => {
-                let chooses = || chooses(&name, value, preferences);
+                let chooses = || chooses(&name, value, news.preferences);
                 return self.requests.answers(id, chooses);
+            }
+            Message::PairingStart { id, address } => {
+                let starts = || starts(&address, browser, news, told);
+                return self.requests.answers(id, starts);
+            }
+            Message::PairingApprove { id, name } => {
+                let approves = || Some(approves(&name, browser, news));
+                return self.requests.answers(id, approves);
+            }
+            // With none of its own under way it is as the request wants.
+            Message::PairingCancel { id } => {
+                return self.requests.answers(id, || {
+                    news.site.cancel(&browser.place);
+                    Some(Ok(()))
+                });
             }
         }
         true
@@ -186,18 +226,19 @@ impl Open {
 
     /// The next message for the web view of `browser`. None when there is
     /// nothing to say.
-    fn next(&mut self, browser: &Paired, news: &News<'_>) -> Option<String> {
+    fn next(&mut self, browser: &Member, news: &News<'_>) -> Option<String> {
         if std::mem::take(&mut self.asked) {
             return Some(PONG.to_owned());
         }
-        if self.heartbeat.pings(news.now) {
+        if self.heartbeat.pings(news.now.monotonic) {
             return Some(PING.to_owned());
         }
         let result = self.requests.result();
         result.or_else(|| {
-            let setup = || news.setup.message(browser);
-            self.told
-                .next(news.shown, news.preferences.message(), setup)
+            let setup = || news.setup.message(&browser.paired);
+            let pairing = news.site.standing(&browser.place, news.now);
+            let preferences = news.preferences.message();
+            self.told.next(news.shown, preferences, &pairing, setup)
         })
     }
 }
@@ -211,10 +252,14 @@ impl View {
             browser,
             ..
         } = signed;
+        let place = Starter::browser(&browser.browser);
         Self {
             stream,
             socket,
-            browser,
+            browser: Member {
+                paired: browser,
+                place,
+            },
             stage: Stage::Greeting(now + HELLO_WITHIN),
         }
     }
@@ -222,7 +267,7 @@ impl View {
     /// A turn: lets a late one go, reads what it sent when it is `ready`,
     /// and says what there is to say. False when its connection is over.
     fn attended(&mut self, ready: bool, news: &mut News<'_>) -> bool {
-        !self.stage.late(news.now) && self.is_there(ready, news) && self.speaks(news)
+        !self.stage.late(news.now.monotonic) && self.is_there(ready, news) && self.speaks(news)
     }
 
     /// Reads what it sent when it is `ready`. False when its connection is
@@ -230,8 +275,9 @@ impl View {
     /// first, so that a web monitor that stood still for a while finds what
     /// came meanwhile.
     fn is_there(&mut self, ready: bool, news: &mut News<'_>) -> bool {
-        let read = ready || self.stage.silent(news.now);
-        (!read || self.listens(news)) && !self.stage.silent(news.now)
+        let now = news.now.monotonic;
+        let read = ready || self.stage.silent(now);
+        (!read || self.listens(news)) && !self.stage.silent(now)
     }
 
     /// Reads what it sent, a turn's worth at most and nothing after a
@@ -259,11 +305,11 @@ impl View {
     /// Something came in the turn of `news`: what the protocol does not
     /// allow closes the socket.
     fn hears(&mut self, heard: &Heard, news: &mut News<'_>) {
-        self.stage.heard(news.now);
-        if !self.stage.allows(heard, news) {
+        self.stage.heard(news.now.monotonic);
+        if !self.stage.allows(heard, &self.browser, news) {
             // One whose close cannot be written is over at its next write.
             self.socket.close(&self.stream, close::VIOLATION);
-            self.stage = Stage::Closing(news.now + CLOSE_WITHIN);
+            self.stage = Stage::Closing(news.now.monotonic + CLOSE_WITHIN);
         }
     }
 
@@ -349,6 +395,12 @@ impl Views {
     pub(crate) fn len(&self) -> usize {
         self.views.len()
     }
+
+    /// The paired browser of each connection, as the place that starts
+    /// a pairing: one that signed in is there, whatever it said since.
+    pub(crate) fn places(&self) -> impl Iterator<Item = &Starter> {
+        self.views.iter().map(|view| &view.browser.place)
+    }
 }
 
 #[cfg(test)]
@@ -361,6 +413,7 @@ mod tests {
         hello::tests::HELLO,
         preferences::tests::preferences_in,
         signin::tests::{HERE, paired_at},
+        site::tests::zeros,
         socket::{
             MESSAGE_MOST,
             tests::{browser, closing, connected, framed, rest},
@@ -370,7 +423,8 @@ mod tests {
     use climon2_test_term::give_up;
     use serde_json::json;
     use std::io::{Read, Write};
-    use tungstenite::{Message as Frame, WebSocket};
+    pub(super) use tungstenite::Message as Frame;
+    use tungstenite::WebSocket;
 
     mod wmsg {
         // WMSG-02 and WMSG-03 of the web monitor acceptance documents, at
@@ -379,11 +433,17 @@ mod tests {
         // read or still to come.
         // Each expectation is written from those rows and from the web view
         // protocol's Framing, Requests and Errors sections.
-        use super::{AT, FIRST, Frame, Hall, MILLI, SECOND, quiet, said, set, told};
+        use super::{AT, FIRST, Frame, HERE, Hall, MILLI, SECOND, WALL, quiet, said, set, told};
         use crate::{
             asked::tests::CODES,
+            clock::Now,
             hello::tests::knows,
+            key::tests::{BASE_POINT, text as key_text},
             library::tests::actions::{Asked, messages},
+            pairing::Starter,
+            request::{Post, Posting},
+            signin::tests::paired_at,
+            site::Site,
             socket::{
                 MESSAGE_MOST,
                 tests::{closing, framed},
@@ -547,31 +607,112 @@ mod tests {
             assert_eq!(hall.views.len(), 0);
         }
 
+        /// WMSG-02 (W4): a browser that goes on sending after a message that the
+        /// protocol does not allow has the 10 seconds from that message and no
+        /// more: what it sends meanwhile is not done, and gives it no more time.
+        #[test]
+        fn wmsg_02_a_browser_that_goes_on_after_a_violation_gets_no_more_time() {
+            let mut hall = Hall::new();
+            let mut browser = hall.opened();
+            let before = hall.preferences.message().to_owned();
+            let unknown = Frame::text(json!({ "type": "no_such" }).to_string());
+            hall.sent(browser.get_ref(), vec![unknown], AT + SECOND);
+            let Frame::Close(Some(frame)) = browser.read().unwrap() else {
+                panic!("no close");
+            };
+            assert_eq!(u16::from(frame.code), 4007);
+            let after = set(1, "bell", json!(true));
+            hall.sent(browser.get_ref(), vec![after], AT + 6 * SECOND);
+            hall.turn(&[true], AT + 11 * SECOND - MILLI);
+            assert_eq!(hall.views.len(), 1, "a millisecond before");
+            assert_eq!(hall.preferences.message(), before);
+            hall.turn(&[true], AT + 11 * SECOND);
+            assert_eq!(hall.views.len(), 0);
+        }
+
         /// A way a request can fail: the code of its `result`, and what makes
         /// it fail so.
-        type Fails = (&'static str, fn(&Hall));
+        type Fails = (&'static str, fn(&mut Hall));
 
         /// One request that is built: its type, itself with the number `id`,
-        /// and each way it can fail, as the code of its `result` and what makes
-        /// it fail so.
+        /// what must be so before it can be done, and each way it can fail, as
+        /// the code of its `result` and what makes it fail so.
         struct Built {
             kind: &'static str,
             request: fn(u64) -> Value,
+            before: fn(&mut Hall),
             fails: Vec<Fails>,
+        }
+
+        /// The paired browser of the web view that [`Hall::opened`] gives, as
+        /// the place that starts a pairing.
+        fn place() -> Starter {
+            Starter::browser(&paired_at(HERE, "Phone").browser)
+        }
+
+        /// The paired browser of the one web view started a pairing, and a
+        /// browser entered its code.
+        fn a_browser_waits(hall: &mut Hall) {
+            let now = Now {
+                monotonic: AT,
+                wall: WALL,
+            };
+            let started = hall.site.start(place(), None, HERE, now).unwrap();
+            let (code, _) = started.expect("this address");
+            let body = json!({ "code": code.text(), "key": key_text(BASE_POINT), "name": "New" });
+            let body = body.to_string();
+            let posting = Posting {
+                post: Post::Pair,
+                address: HERE.to_owned(),
+                length: body.len(),
+            };
+            hall.site.post(&posting, body.as_bytes(), now);
         }
 
         /// Every request that is built so far. A ticket that builds one adds it
         /// here: [`wmsg_03_every_request_has_exactly_one_result`] fails for one
         /// that is read and is not listed.
         fn built() -> Vec<Built> {
-            vec![Built {
-                kind: "preference_set",
-                request: |id| json!({ "type": "preference_set", "id": id, "name": "bell", "value": true }),
-                fails: vec![("not_saved", |hall| {
-                    let file = hall.home.path().join(climon2_core::layout::WEB_PREFERENCES);
-                    std::fs::create_dir(file).unwrap();
-                })],
-            }]
+            vec![
+                Built {
+                    kind: "preference_set",
+                    request: |id| json!({ "type": "preference_set", "id": id, "name": "bell", "value": true }),
+                    before: |_| {},
+                    fails: vec![("not_saved", |hall| {
+                        let file = hall.home.path().join(climon2_core::layout::WEB_PREFERENCES);
+                        std::fs::create_dir(file).unwrap();
+                    })],
+                },
+                Built {
+                    kind: "pairing_start",
+                    request: |id| json!({ "type": "pairing_start", "id": id, "address": HERE }),
+                    before: |_| {},
+                    // The system gives no randomness for a code.
+                    fails: vec![("unavailable", |hall| {
+                        let dry = |_: &mut [u8]| Err(std::io::Error::other("dry"));
+                        hall.site = Site::new(hall.home.path(), 7280, dry);
+                    })],
+                },
+                Built {
+                    kind: "pairing_approve",
+                    request: |id| json!({ "type": "pairing_approve", "id": id, "name": "Mine" }),
+                    before: a_browser_waits,
+                    fails: vec![
+                        // No browser waits, and the one that waits cannot be saved.
+                        ("unavailable", |hall| assert!(hall.site.cancel(&place()))),
+                        ("unavailable", |hall| {
+                            std::fs::write(hall.home.path().join("browsers.json"), "damaged")
+                                .unwrap();
+                        }),
+                    ],
+                },
+                Built {
+                    kind: "pairing_cancel",
+                    request: |id| json!({ "type": "pairing_cancel", "id": id }),
+                    before: a_browser_waits,
+                    fails: Vec::new(),
+                },
+            ]
         }
 
         /// The types in the first column of the table under `heading` of the
@@ -622,6 +763,7 @@ mod tests {
             for Built {
                 kind,
                 request,
+                before,
                 fails,
             } in &built
             {
@@ -629,7 +771,8 @@ mod tests {
                 for (id, (code, fail)) in (3..).zip([none].iter().chain(fails)) {
                     let mut hall = Hall::new();
                     let mut browser = hall.opened();
-                    fail(&hall);
+                    before(&mut hall);
+                    fail(&mut hall);
                     let request = request(id);
                     assert_eq!(request["type"], *kind);
                     let sent = vec![Frame::text(request.to_string())];
@@ -736,24 +879,29 @@ mod tests {
     }
 
     /// When these tests' web views sign in.
-    const AT: Duration = Duration::from_secs(50);
-    const MILLI: Duration = Duration::from_millis(1);
-    const SECOND: Duration = Duration::from_secs(1);
+    pub(super) const AT: Duration = Duration::from_secs(50);
+    pub(super) const MILLI: Duration = Duration::from_millis(1);
+    pub(super) const SECOND: Duration = Duration::from_secs(1);
 
     /// Web views, and what the monitor shows them.
-    struct Hall {
-        views: Views,
-        shown: Arc<Shown>,
-        setup: Setup,
-        preferences: Preferences,
-        home: tempfile::TempDir,
+    pub(super) struct Hall {
+        pub(super) views: Views,
+        pub(super) shown: Arc<Shown>,
+        pub(super) setup: Setup,
+        pub(super) preferences: Preferences,
+        pub(super) site: Site,
+        pub(super) home: tempfile::TempDir,
     }
 
+    /// The date of these tests' turns.
+    pub(super) const WALL: Duration = Duration::from_secs(1_797_498_720);
+
     impl Hall {
-        fn new() -> Self {
+        pub(super) fn new() -> Self {
             let home = tempfile::tempdir().unwrap();
             Self {
                 preferences: preferences_in(home.path()),
+                site: Site::new(home.path(), 7280, zeros),
                 home,
                 views: Views::default(),
                 shown: shown(0, &[]),
@@ -762,30 +910,46 @@ mod tests {
         }
 
         /// A web view that signs in at [`AT`]: its browser's end.
-        fn signs_in(&mut self) -> TcpStream {
+        pub(super) fn signs_in(&mut self) -> TcpStream {
+            self.signs_in_as(paired_at(HERE, "Phone"), AT)
+        }
+
+        /// A web view of `paired` that signs in at `now`: its browser's
+        /// end.
+        pub(super) fn signs_in_as(&mut self, paired: Paired, now: Duration) -> TcpStream {
             let (browser, stream) = connected();
             let signed = Signed {
                 stream,
                 socket: Socket::after(Vec::new()),
-                browser: paired_at(HERE, "Phone"),
-                since: AT,
+                browser: paired,
+                since: now,
             };
-            self.views.admit(vec![signed], AT);
+            self.views.admit(vec![signed], now);
             browser
         }
 
-        fn turn(&mut self, ready: &[bool], now: Duration) {
+        /// A turn as the web monitor's loop makes it: what is due of a
+        /// pairing, then the web views, then whether a pairing's paired
+        /// browser is still there.
+        pub(super) fn turn(&mut self, ready: &[bool], now: Duration) {
+            let now = Now {
+                monotonic: now,
+                wall: WALL,
+            };
+            self.site.turn(now);
             let mut news = News {
                 now,
                 shown: &self.shown,
                 setup: &self.setup,
                 preferences: &mut self.preferences,
+                site: &mut self.site,
             };
             self.views.attend(ready, &mut news);
+            self.site.attended(self.views.places(), now);
         }
 
         /// Whether the web view at `index` has something to read.
-        fn arrived(&self, index: usize) -> bool {
+        pub(super) fn arrived(&self, index: usize) -> bool {
             let mut watches: Vec<_> = self.views.watches().collect();
             let waited = climon2_platform::waiting::wait(&mut watches, Duration::ZERO);
             waited.is_ok() && watches[index].ready()
@@ -793,7 +957,12 @@ mod tests {
 
         /// The one web view's browser sends `messages`, and a turn at `now`
         /// reads them.
-        fn sent(&mut self, mut browser: &TcpStream, messages: Vec<Frame>, now: Duration) {
+        pub(super) fn sent(
+            &mut self,
+            mut browser: &TcpStream,
+            messages: Vec<Frame>,
+            now: Duration,
+        ) {
             browser.write_all(&framed(messages)).unwrap();
             give_up::wait_for("the messages to arrive", || self.arrived(0).then_some(()));
             self.turn(&[true], now);
@@ -801,7 +970,7 @@ mod tests {
 
         /// A web view that said `hello` at [`AT`] and has read everything
         /// it was told at once: its browser's side of the socket.
-        fn opened(&mut self) -> WebSocket<TcpStream> {
+        pub(super) fn opened(&mut self) -> WebSocket<TcpStream> {
             let stream = self.signs_in();
             self.sent(&stream, vec![Frame::text(HELLO)], AT);
             let mut browser = browser(stream);
@@ -811,27 +980,34 @@ mod tests {
     }
 
     /// What a web view is told after its `hello`, in this order.
-    const FIRST: [&str; 5] = ["setup", "monitor", "sessions", "selection", "preferences"];
+    pub(super) const FIRST: [&str; 6] = [
+        "setup",
+        "monitor",
+        "sessions",
+        "selection",
+        "preferences",
+        "pairing",
+    ];
 
     /// The type of the next message the web monitor sent.
-    fn said(browser: &mut WebSocket<TcpStream>) -> String {
+    pub(super) fn said(browser: &mut WebSocket<TcpStream>) -> String {
         told(browser)["type"].as_str().unwrap().to_owned()
     }
 
     /// The next message the web monitor sent.
-    fn told(browser: &mut WebSocket<TcpStream>) -> serde_json::Value {
+    pub(super) fn told(browser: &mut WebSocket<TcpStream>) -> serde_json::Value {
         let message = browser.read().unwrap();
         serde_json::from_str(message.to_text().unwrap()).unwrap()
     }
 
     /// The request `id` to set the preference `name` to `value`.
-    fn set(id: u64, name: &str, value: serde_json::Value) -> Frame {
+    pub(super) fn set(id: u64, name: &str, value: serde_json::Value) -> Frame {
         let set = json!({ "type": "preference_set", "id": id, "name": name, "value": value });
         Frame::text(set.to_string())
     }
 
     /// Nothing has been sent to `browser` that it has not read.
-    fn quiet(browser: &TcpStream) -> bool {
+    pub(super) fn quiet(browser: &TcpStream) -> bool {
         browser.set_nonblocking(true).unwrap();
         let read = browser.peek(&mut [0]);
         browser.set_nonblocking(false).unwrap();
@@ -976,7 +1152,7 @@ mod tests {
     }
 
     /// The `ping` message as a server frames it.
-    fn framed_ping() -> Vec<u8> {
+    pub(super) fn framed_ping() -> Vec<u8> {
         let text = b"{\"type\":\"ping\"}";
         [&[0x81, text.len() as u8][..], text].concat()
     }

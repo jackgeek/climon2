@@ -4,7 +4,9 @@
 use super::{Attended, Desk, Stage, TURN_READS, Visitor};
 use crate::{
     browsers::Paired,
+    refused::Reason,
     request::Opening,
+    signin::Challenge,
     socket::{Heard, Socket, close},
 };
 use std::{
@@ -30,6 +32,27 @@ pub(crate) struct Signed {
     pub(crate) since: Duration,
 }
 
+/// The paired browser that `answer` signs in on the connection that was
+/// sent `challenge`, as `desk` judges it. An answer that signs nobody in is
+/// counted.
+fn judged(desk: &mut dyn Desk, challenge: &Challenge, answer: &str) -> Option<Paired> {
+    let admitted = desk.admits(challenge, answer);
+    if admitted.is_none() {
+        desk.refused(Reason::NotPaired);
+    }
+    admitted
+}
+
+/// A socket that `heard` its visitor leave, or begin a message that is too
+/// long, is over. One that is too long is no answer of a paired browser's,
+/// and is counted as one that signs nobody in.
+fn gone(heard: &Heard, desk: &mut dyn Desk) -> Attended {
+    if *heard == Heard::TooLong {
+        desk.refused(Reason::NotPaired);
+    }
+    Attended::Over
+}
+
 impl Visitor {
     /// Opens the socket once the answer that upgrades the connection is
     /// all written.
@@ -52,6 +75,7 @@ impl Visitor {
     fn opened(&mut self, opening: &Opening, early: Vec<u8>, desk: &mut dyn Desk) -> Attended {
         let mut socket = Socket::after(early);
         if !opening.current {
+            desk.refused(Reason::Build);
             return self.part(socket, close::RELOAD);
         }
         let Ok(challenge) = desk.challenge(&opening.address) else {
@@ -104,11 +128,10 @@ impl Visitor {
         let mut heard = (0..TURN_READS).map(|_| socket.hear(stream));
         match heard.find(|heard| *heard != Heard::Quiet) {
             Some(Heard::Said(answer)) => {
-                let admitted = desk.admits(challenge, &answer);
+                let admitted = judged(desk, challenge, &answer);
                 self.answered(admitted)
             }
-            // One that is too long is no answer of a paired browser's.
-            Some(Heard::Over | Heard::TooLong) => Attended::Over,
+            Some(heard @ (Heard::Over | Heard::TooLong)) => gone(&heard, desk),
             _ => Attended::Stays,
         }
     }
@@ -171,6 +194,8 @@ mod tests {
         challenges: Vec<String>,
         /// Each answer that was judged.
         judged: Vec<String>,
+        /// What it was told of refusals, in order.
+        refused: Vec<Reason>,
     }
 
     impl Desk for Door {
@@ -190,13 +215,17 @@ mod tests {
             self.judged.push(answer.to_owned());
             challenge.admits(answer, &[paired_at(HERE, "Mine")])
         }
+
+        fn refused(&mut self, reason: Reason) {
+            self.refused.push(reason);
+        }
     }
 
     /// A browser's end of a connection that the visitors accepted at [`AT`].
     fn visited() -> (TcpStream, Visitors) {
         let (browser, monitor) = connected();
         let mut visitors = Visitors::of(7280);
-        visitors.admit(monitor, AT);
+        visitors.admit(monitor, AT, &mut Door::default());
         (browser, visitors)
     }
 
@@ -272,6 +301,7 @@ mod tests {
         assert_eq!(signed.browser, paired_at(HERE, "Mine"));
         assert_eq!(signed.since, AT);
         assert_eq!(door.judged, [sent]);
+        assert_eq!(door.refused, []);
         assert_eq!(visitors.len(), 0);
         // The connection is open, and is handed on with its socket.
         let Signed {
@@ -291,7 +321,8 @@ mod tests {
     /// whatever was wrong: a signature for another connection or address, a
     /// damaged one, a message of another type, one that is no JSON, an empty
     /// one and a binary one. The connection then stays, as after any answer,
-    /// until the visitor ends its side.
+    /// until the visitor ends its side. Each is counted once, as "not
+    /// paired".
     #[test]
     fn every_other_answer_closes_the_socket_with_not_paired() {
         let damaged = answer(&NONCE, HERE).replace("\"signature\":\"", "\"signature\":\"A");
@@ -326,11 +357,13 @@ mod tests {
                 (visitors.len() == 0).then_some(())
             });
             assert_eq!(door.judged.len(), 1, "judged once");
+            assert_eq!(door.refused, [Reason::NotPaired], "{message:?}");
         }
     }
 
     /// W1: a page of another build, or one that states none, is accepted and
     /// closed with 4000 before anything else is sent: it gets no challenge.
+    /// It is counted as another build's.
     #[test]
     fn a_page_of_another_build_is_told_to_reload_before_any_challenge() {
         for request in [
@@ -343,6 +376,7 @@ mod tests {
             assert_eq!(head, answers::switching(ACCEPT).head);
             assert_eq!(rest(&stream), closing(4000));
             assert!(door.challenges.is_empty() && door.judged.is_empty());
+            assert_eq!(door.refused, [Reason::Build]);
         }
     }
 
@@ -383,7 +417,7 @@ mod tests {
     }
 
     /// A browser that closes its socket, or leaves, before it has signed in
-    /// holds no place.
+    /// holds no place, and was refused nothing.
     #[test]
     fn a_browser_that_leaves_before_signing_in_holds_no_place() {
         for closes in [true, false] {
@@ -400,12 +434,14 @@ mod tests {
                 (visitors.len() == 0).then_some(())
             });
             assert!(door.judged.is_empty());
+            assert_eq!(door.refused, []);
         }
     }
 
     /// WMSG-02 (W4): a browser that begins a message of more than 65,536
     /// bytes before it has signed in holds no place from then on, though
-    /// it stays, and nobody judges what it sent.
+    /// it stays, and nobody judges what it sent. It is counted as "not
+    /// paired".
     #[test]
     fn a_browser_that_sends_a_message_too_long_before_signing_in_holds_no_place() {
         let (stream, mut visitors) = visited();
@@ -419,6 +455,7 @@ mod tests {
             (visitors.len() == 0).then_some(())
         });
         assert!(door.judged.is_empty());
+        assert_eq!(door.refused, [Reason::NotPaired]);
     }
 
     /// M25: a connection has 10 seconds to sign in from the moment it was
@@ -440,7 +477,8 @@ mod tests {
 
     /// M25: at 10 seconds the connection is closed without a word, and the
     /// answer that had already arrived is not read. It gets no close code:
-    /// being late says nothing about whether the browser is paired.
+    /// being late says nothing about whether the browser is paired. It is
+    /// counted as a connection that reached its time.
     #[test]
     fn at_10_seconds_the_connection_is_closed_and_its_answer_is_not_read() {
         for ready in [true, false] {
@@ -453,6 +491,7 @@ mod tests {
             assert_eq!(visitors.len(), 0, "ready: {ready}");
             assert!(door.judged.is_empty(), "ready: {ready}");
             assert_eq!(rest(browser.get_ref()), b"", "ready: {ready}");
+            assert_eq!(door.refused, [Reason::Deadline], "ready: {ready}");
         }
     }
 
@@ -485,36 +524,49 @@ mod tests {
         Stage::Upgrading(sending, opening(), Vec::new())
     }
 
-    /// The time to sign in runs while the upgrade is still being answered,
-    /// and for no other visitor: one that has asked nothing, one whose
-    /// answer is on its way and one that was refused are not closed at 10
-    /// seconds here. A clock that reads earlier than the connection was
-    /// accepted closes nobody.
+    /// M30: every visitor's connection has 10 seconds from the moment it
+    /// was accepted, whatever it has done by then, and not a millisecond
+    /// less. One that is ended then is counted, unless it had all of its
+    /// answer. A clock that reads earlier than the connection was accepted
+    /// closes nobody.
     #[test]
-    fn the_time_to_sign_in_runs_from_the_upgrade_request_and_for_no_other_visitor() {
-        let mut door = Door::default();
+    fn every_visitor_has_10_seconds_whatever_it_has_done() {
         let later = TOO_LATE + Duration::from_secs(3600);
-        let over = |stage: Stage, now: Duration, door: &mut Door| {
-            let (_browser, mut visitor) = staged(stage);
-            visitor.attended(false, now, 7280, door) == Attended::Over
-        };
-        assert!(!over(upgrading(), JUST_BEFORE, &mut door));
-        assert!(over(upgrading(), TOO_LATE, &mut door));
-        assert!(over(upgrading(), later, &mut door));
-        assert!(!over(upgrading(), Duration::ZERO, &mut door));
-        let signing = || Stage::Signing(Socket::after(Vec::new()), Challenge::new(NONCE, HERE));
-        assert!(!over(signing(), JUST_BEFORE, &mut door));
-        assert!(over(signing(), TOO_LATE, &mut door));
-        assert!(!over(signing(), Duration::ZERO, &mut door));
-        let others = [
-            Stage::Asking(Vec::new()),
-            Stage::Answering(Sending::of(Refusal::PATH.answer(true))),
-            Stage::Closing(Socket::after(Vec::new())),
-            Stage::Answered,
+        let stages: [fn() -> Stage; 7] = [
+            || Stage::Asking(Vec::new()),
+            || Stage::Posting(posting(), Vec::new()),
+            || Stage::Answering(Sending::of(Refusal::PATH.answer(true))),
+            upgrading,
+            || Stage::Signing(Socket::after(Vec::new()), Challenge::new(NONCE, HERE)),
+            || Stage::Closing(Socket::after(Vec::new())),
+            || Stage::Answered,
         ];
-        for stage in others {
-            let shown = format!("{stage:?}");
-            assert!(!over(stage, later, &mut door), "{shown}");
+        for stage in stages {
+            let shown = format!("{:?}", stage());
+            let over = |now: Duration| {
+                let mut door = Door::default();
+                let (_browser, mut visitor) = staged(stage());
+                let over = visitor.attended(false, now, 7280, &mut door) == Attended::Over;
+                (over, door.refused)
+            };
+            assert_eq!(over(JUST_BEFORE), (false, vec![]), "{shown}");
+            assert_eq!(over(Duration::ZERO), (false, vec![]), "{shown}");
+            let counted = if stage().answered() {
+                vec![]
+            } else {
+                vec![Reason::Deadline]
+            };
+            assert_eq!(over(TOO_LATE), (true, counted.clone()), "{shown}");
+            assert_eq!(over(later), (true, counted), "{shown}");
+        }
+    }
+
+    /// A pairing request that waits for a body.
+    fn posting() -> Posting {
+        Posting {
+            post: crate::request::Post::Pair,
+            address: HERE.to_owned(),
+            length: 9,
         }
     }
 

@@ -47,9 +47,27 @@ pub fn started(package: &Package, rest: &str) -> WebMonitor {
 ///
 /// When it does not start.
 pub fn stopped_clock(package: &Package, rest: &str) -> (WebMonitor, WebClock) {
+    stopped_clock_logging(package, rest, None)
+}
+
+/// As [`stopped_clock`], with a log that takes the records passing
+/// `filter`, a `CLIMON2_LOG` filter such as `info`. With none the log is
+/// the build's own: every level in a test build.
+///
+/// # Panics
+///
+/// When it does not start.
+pub fn stopped_clock_logging(
+    package: &Package,
+    rest: &str,
+    filter: Option<&str>,
+) -> (WebMonitor, WebClock) {
     let clock = WebClock::stopped(package.isolation.home().join("web-clock"));
     let mut command = c2(package, &["web"]);
     command.env("CLIMON2_WEB_CLOCK", clock.file());
+    if let Some(filter) = filter {
+        command.env("CLIMON2_LOG", filter);
+    }
     let web =
         WebMonitor::start_on_free_port(&package.isolation, &command, |port| config(port, rest))
             .unwrap_or_else(|refused| panic!("c2 web did not start with {rest:?}: {refused:?}"));
