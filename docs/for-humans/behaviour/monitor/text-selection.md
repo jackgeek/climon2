@@ -62,6 +62,14 @@ whatever happens on screen meanwhile.
 - On the normal screen, a drag held past the top or bottom edge of the
   session scrolls history one row at a time, so one text selection can span
   more than a screen. On the alternate screen it stays at the edge.
+- Where no [session frame](chrome.md#the-session-frame) shows, a drag may
+  have no row beyond the session to be held on: with chrome off the
+  session's last row is the host's last, and with the drawers
+  [hidden](chrome.md#hiding-every-drawer) its first row is the host's first
+  too. There a drag that reaches the session's first row is at the top edge,
+  and one that reaches its last row is at the bottom edge, and each scrolls
+  history as a drag held past that edge does. With the session frame showing,
+  only a drag past the session's rows scrolls.
 - Selecting works the same in history and in
   [read-only history](chrome.md#read-only-history).
 
@@ -96,8 +104,9 @@ without a drag only moves the keys.
 
 ## Copying
 
-- A right-click on a text selection copies it and ends the text selection. A
-  right-click with no text selection does nothing.
+- While there is a text selection, a right-click anywhere in the session's
+  area copies it and ends the text selection; the click need not land on the
+  selected text. A right-click with no text selection does nothing.
 - **Copy selection** (`selection.copy`), in the Session group, does the same
   from the keyboard or the palette. It has no default key and can be bound.
   It is available only while there is a text selection, or in
@@ -151,9 +160,42 @@ session.
 ### The cue
 
 With chrome on, the [control slot](chrome.md) reads `Snapshot`, over `Read-only` and
-`History`. With chrome off, turning the mode on shows the notice
-`Snapshot: select and right-click to copy, type to return`. A copy always
-takes the picture as it was captured, without the cue.
+`History`. With chrome off the status bar's control slot keeps what it said,
+and turning the mode on shows the notice
+`Snapshot: select and right-click to copy, type to return` for 3 seconds.
+
+A **marker** says the mode is on wherever the screen does not show the word
+`Snapshot` whole in the control slot: ` Snapshot `, bold and in reverse
+video, at the right end of the host's first row. So for as long as the mode
+is on, the control slot or the marker says so, and never both. There is one
+rule, taken from what the frame draws, and it covers every case:
+
+- with chrome off, where the status bar shows;
+- while the drawers are [hidden](chrome.md#hiding-every-drawer), with chrome
+  on or off;
+- while the band is still sliding in;
+- on a host too small to show a session;
+- where [`tui.status_bar.items`](chrome.md#choosing-the-items) leaves the
+  control slot out, or sets it a width under the word's 8 cells, which cuts
+  it;
+- on a host so [narrow](chrome.md#too-narrow) that the header drops the
+  control slot.
+
+The marker shows from the frame that turns the mode on until the mode ends,
+on a host of any size. A host narrower than the marker shows as much of it
+as fits. The marker is the monitor's own and is drawn over the picture last,
+over the command palette too, so nothing a session prints can remove or
+cover it.
+
+Where the marker shows on the row of the band or the status bar, the header
+is drawn as on a host narrower by the marker's 10 cells, and follows the
+usual [rules for a narrow row](chrome.md#too-narrow). So the marker covers no
+notice, links slot or palette hint: each stops short of it, or gives way as
+on a narrower host.
+
+A copy always takes the picture as it was captured, without the cue and
+without the marker: the cells under the marker copy as the text they showed
+when the mode was turned on.
 
 ### Commands
 
@@ -200,9 +242,16 @@ Where the specification is silent, the monitor does this:
   single press's drag.
 - **The drag past an edge.** Past means above the session's first row or
   below its last. The first row of history scrolls at once and one more every
-  50 ms while the drag is held there, on the monitor's own clock. Where the
-  session's last row is the host's last, as with chrome off, there is no row
-  below it to hold the drag on, and the wheel scrolls forward instead.
+  50 ms while the drag is held there, on the monitor's own clock.
+- **The first and last rows as edges**
+  ([#2029](https://github.com/jackgeek/climon2/issues/2029)). No session
+  frame shows with chrome off, on a host under 8 rows, or while the drawers
+  are hidden. There the session's first and last rows are edges at the same
+  pace, once the drag has been on a row between them: a press on such a row,
+  and a drag along it, scroll nothing, so text on the first row can be
+  selected without the history moving. A drag that began on such a row
+  scrolls once it has left the row and come back. A session of one or two
+  rows has no row between, and there only a drag past its rows scrolls.
 - **What a text selection is held to.** The monitor remembers what each
   selected line showed and finds those lines again after output moved them.
   It ends the text selection when it cannot, so a copy always holds text
@@ -245,9 +294,14 @@ In Snapshot mode, where the specification is silent, the monitor does this:
   ending does.
 - **The notices.** `Sent to your terminal's clipboard` and the other notices
   show in the band over the picture while the mode is on. With the drawers
-  hidden there is no band, and nothing on the screen says the mode is on.
-  Every notice is a toast there, so a copy's notice waits with the other
-  toasts until the mode ends.
+  hidden there is no band, and the [marker](#the-cue) says the mode is on
+  ([#2030](https://github.com/jackgeek/climon2/issues/2030)). Every notice is
+  a toast there, so a copy's notice waits with the other toasts until the
+  mode ends.
+- **The marker's place.** With the drawers hidden every cell of the host is
+  the session's, so the marker covers ten cells of the session's first row
+  while the mode is on. Their text is in the picture and in a copy of it. A
+  text selection drawn over those cells does not show under the marker.
 - **A toast showing when the mode starts** stays in the picture as it was
   drawn then, and a click on it does not dismiss it.
 

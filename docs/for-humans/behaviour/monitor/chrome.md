@@ -219,7 +219,13 @@ before the hint, against the right edge with it.
 
 With chrome off, turning Snapshot mode on shows the notice
 `Snapshot: select and right-click to copy, type to return` instead of the
-`Snapshot` control slot.
+`Snapshot` control slot. Wherever the screen does not show `Snapshot` whole
+in the control slot, Snapshot mode's [marker](text-selection.md#the-cue)
+says the mode is on, at the right end of the host's first row: with chrome
+off, where the band does not show, where the
+[items set](#choosing-the-items) leave the control slot out or cut its word,
+and where a [narrow](#too-narrow) header drops it. The header then keeps
+clear of the marker's 10 cells, as on a host narrower by them.
 
 ### The links slot
 
@@ -270,7 +276,7 @@ dialog, unless a dialog is open.
 | The take control screen | The label | Status; `Not controlling` | The take control screen's text, without a take-control hint |
 | Acquiring, restoring, controlling, scrolled back | The label | Status; control as today, `History` when scrolled back | The session |
 | A final, disconnected or link-lost session's retained history | The label | The outcome or label; `Read-only` | The history, with the [read-only history](#read-only-history) tab |
-| Snapshot mode | As it was | As it was; `Snapshot` | The frozen picture |
+| Snapshot mode | As it was | As it was; `Snapshot`, or the [marker](text-selection.md#the-cue) where the slot does not show the word | The frozen picture |
 
 ### The status bar
 
@@ -595,7 +601,9 @@ a notice toast `Chrome on` or `Chrome off`, and leaves the drawers hidden.
 
 While hidden, each notice the error slot would have shown appears as a toast
 instead, with a bright black border (`tui.theme.toast.notice`). Other toasts
-appear as usual.
+appear as usual. Snapshot mode, which holds toasts back, shows its
+[marker](text-selection.md#the-cue) at the right end of the host's first row
+instead.
 
 ## The host's title
 

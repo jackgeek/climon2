@@ -7,7 +7,7 @@
 //! clock. Pure.
 use super::units::Unit;
 use super::{Copy, Lines, Shape, TextSelection, tie::REACH};
-use crate::mouse::{Cell, Edge, Mouse, Stroke};
+use crate::mouse::{Cell, Edge, Mouse, Reach, Stroke};
 use std::hash::RandomState;
 use std::time::{Duration, Instant};
 
@@ -32,6 +32,9 @@ struct Gesture<T> {
     /// The edge the drag is held past, and when it next scrolls a row; at
     /// once where no time is set.
     edge: Option<(Edge, Option<Instant>)>,
+    /// Whether the drag has been on a row that is no edge: only then has
+    /// it reached a first or last row that is one, and not begun on it.
+    roamed: bool,
 }
 
 impl<T> Gesture<T> {
@@ -170,6 +173,7 @@ impl<T: Clone + PartialEq> Selecting<T> {
             origin,
             cell,
             edge: None,
+            roamed: false,
         });
     }
 
@@ -196,13 +200,23 @@ impl<T: Clone + PartialEq> Selecting<T> {
         }
     }
 
-    /// Says the drag is held past `edge` of the session's area, or inside
-    /// it. Coming to an edge scrolls at once; staying there keeps the pace.
-    pub(crate) fn strayed(&mut self, edge: Option<Edge>) {
-        if let Some(gesture) = &mut self.gesture {
-            let held = gesture.edge.filter(|(past, _)| Some(*past) == edge);
-            gesture.edge = held.or(edge.map(|edge| (edge, None)));
-        }
+    /// Says where the drag is among the rows of the session's area: past an
+    /// edge, on a row that is one, or inside. Coming to an edge scrolls at
+    /// once; staying there keeps the pace. A first or last row that is an
+    /// edge counts only once the drag has been on a row between them, so a
+    /// press there, and a drag along that row, scroll nothing.
+    pub(crate) fn strayed(&mut self, reach: Reach) {
+        let Some(gesture) = &mut self.gesture else {
+            return;
+        };
+        gesture.roamed |= reach == Reach::Inside;
+        let edge = match reach {
+            Reach::Inside => None,
+            Reach::Past(edge) => Some(edge),
+            Reach::Onto(edge) => Some(edge).filter(|_| gesture.roamed),
+        };
+        let held = gesture.edge.filter(|(past, _)| Some(*past) == edge);
+        gesture.edge = held.or(edge.map(|edge| (edge, None)));
     }
 
     /// The rows of history to scroll at `now` for a drag held past an edge:
@@ -670,7 +684,7 @@ mod tests {
         let mut model = model(8, 2, b"a\r\nb\r\nc\r\nd\r\ne");
         let mut bench = Bench::new();
         assert_eq!(bench.selecting.creep(bench.now), None, "no gesture");
-        bench.selecting.strayed(Some(Edge::Above));
+        bench.selecting.strayed(Reach::Past(Edge::Above));
         assert_eq!(bench.selecting.creep(bench.now), None, "no gesture");
         bench.press(&model, ms(0), cell(1, 2));
         assert_eq!(bench.selecting.creep(bench.now), None, "inside");
@@ -687,9 +701,9 @@ mod tests {
             }
             rows.push(crept);
         };
-        bench.selecting.strayed(Some(Edge::Above));
+        bench.selecting.strayed(Reach::Past(Edge::Above));
         for after in [0, 0, 49, 1, 49, 1, 50, 50, 500] {
-            bench.selecting.strayed(Some(Edge::Above));
+            bench.selecting.strayed(Reach::Past(Edge::Above));
             step(&mut bench, &mut model, after);
         }
         let row = Some(1);
@@ -697,21 +711,55 @@ mod tests {
         assert_eq!(rows, paced);
         assert_eq!(bench.selected(&model), text("a\nb\nc\nd\ne"));
         // Inside again, then past the bottom: at once, and forward.
-        bench.selecting.strayed(None);
+        bench.selecting.strayed(Reach::Inside);
         assert_eq!(bench.selecting.creep(bench.now + ms(500)), None);
-        bench.selecting.strayed(Some(Edge::Below));
+        bench.selecting.strayed(Reach::Past(Edge::Below));
         assert_eq!(bench.selecting.creep(bench.now), Some(-1));
         assert_eq!(bench.selecting.creep(bench.now + ms(49)), None);
-        bench.selecting.strayed(Some(Edge::Above));
+        bench.selecting.strayed(Reach::Past(Edge::Above));
         assert_eq!(bench.selecting.creep(bench.now), Some(1), "the other edge");
         // Once what the press selected is gone, or the button is up, none.
-        bench.selecting.strayed(Some(Edge::Below));
+        bench.selecting.strayed(Reach::Past(Edge::Below));
         bench.selecting.keep(None);
         assert_eq!(bench.selecting.creep(bench.now), None);
         bench.press(&model, ms(1_000), cell(1, 2));
-        bench.selecting.strayed(Some(Edge::Above));
+        bench.selecting.strayed(Reach::Past(Edge::Above));
         bench.report(&model, RELEASE, cell(1, 1));
         assert_eq!(bench.selecting.creep(bench.now), None);
+    }
+
+    /// CLP-04 and TRM-05 (pure supplement, #2029): a first or last row
+    /// that is an edge scrolls as a drag past it does, at once and then at
+    /// the same pace, but only once the drag has been on a row between
+    /// them: a press on such a row, a drag along it, and a drag that comes
+    /// back to it from past the edge scroll nothing. Each press begins
+    /// afresh.
+    #[test]
+    fn clp_04_a_row_that_is_an_edge_scrolls_once_the_drag_has_left_its_own() {
+        let model = model(8, 3, b"a\r\nb\r\nc\r\nd\r\ne");
+        let mut bench = Bench::new();
+        let (above, below) = (Reach::Onto(Edge::Above), Reach::Onto(Edge::Below));
+        bench.press(&model, ms(0), cell(1, 1));
+        bench.selecting.strayed(above);
+        assert_eq!(bench.selecting.creep(bench.now), None, "the press");
+        bench.selecting.strayed(above);
+        assert_eq!(bench.selecting.creep(bench.now), None, "along its row");
+        bench.selecting.strayed(Reach::Past(Edge::Above));
+        assert_eq!(bench.selecting.creep(bench.now), Some(1), "past it");
+        bench.selecting.strayed(above);
+        assert_eq!(bench.selecting.creep(bench.now + ms(500)), None, "back");
+        bench.selecting.strayed(Reach::Inside);
+        assert_eq!(bench.selecting.creep(bench.now + ms(500)), None);
+        bench.selecting.strayed(above);
+        assert_eq!(bench.selecting.creep(bench.now), Some(1), "reached");
+        bench.selecting.strayed(above);
+        assert_eq!(bench.selecting.creep(bench.now + ms(49)), None);
+        assert_eq!(bench.selecting.creep(bench.now + ms(50)), Some(1));
+        bench.selecting.strayed(below);
+        assert_eq!(bench.selecting.creep(bench.now), Some(-1), "the other");
+        bench.press(&model, ms(1_000), cell(1, 3));
+        bench.selecting.strayed(below);
+        assert_eq!(bench.selecting.creep(bench.now), None, "a new press");
     }
 
     /// CLP-04 (pure supplement, #1506): output that scrolls during a drag

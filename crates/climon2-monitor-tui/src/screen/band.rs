@@ -45,13 +45,7 @@ pub(super) fn band(
     form: Form,
 ) -> Vec<(Spot, Rect)> {
     let left = left.min(area.width);
-    let margin = u16::from(form.framed);
-    let rest = area.width - left;
-    let header = Rect {
-        x: area.x + left + margin.min(rest),
-        width: rest.saturating_sub(2 * margin),
-        ..area
-    };
+    let header = beside(area, left, form.framed);
     let mut spots = if form.framed {
         status.header(buffer, header, form.theme)
     } else {
@@ -65,6 +59,25 @@ pub(super) fn band(
     let heading = [heading, restore][usize::from(form.folded)];
     spots.extend(heading(buffer, over));
     spots
+}
+
+/// The header's cells on the row `area`, beside a heading of `left`
+/// columns: with the frame it keeps one blank cell from each end.
+fn beside(area: Rect, left: u16, framed: bool) -> Rect {
+    let left = left.min(area.width);
+    let margin = u16::from(framed);
+    let rest = area.width - left;
+    Rect {
+        x: area.x + left + margin.min(rest),
+        width: rest.saturating_sub(2 * margin),
+        ..area
+    }
+}
+
+/// Whether [`band`] on the row `area` shows the control slot's word whole
+/// in its header.
+pub(super) fn says(status: &Status<'_>, (area, left): (Rect, u16), form: Form) -> bool {
+    status.says(beside(area, left, form.framed).width, form.theme)
 }
 
 /// The collapsed drawer's heading in `area`: `≫` alone, over the letters,
@@ -203,6 +216,37 @@ mod tests {
         };
         let spots = band(&running(), &mut buffer, (area, left), form);
         (buffer, spots)
+    }
+
+    /// CLP-05 (pure supplement, #2030): the band says whether its header
+    /// shows the control slot's word whole, at every width, beside a
+    /// heading of any width, with the frame's margins or as the status
+    /// bar: it does exactly where the word is drawn.
+    #[test]
+    fn clp_05_the_band_says_whether_its_header_shows_the_control_slots_word() {
+        let mut shown = Vec::new();
+        for framed in [true, false] {
+            for (width, left) in (0..=90).flat_map(|width| [0, 12, 200].map(|left| (width, left))) {
+                let (buffer, _) = drawn(width, left, (framed, None));
+                let area = buffer.area;
+                let form = Form {
+                    framed,
+                    theme: Theme::new(None),
+                    tint: None,
+                    folded: false,
+                };
+                let whole = row(&buffer, 0).contains("Controlling");
+                assert_eq!(
+                    says(&running(), (area, left), form),
+                    whole,
+                    "{width} {left}"
+                );
+                shown.extend((whole && left == 12).then_some((framed, width)));
+            }
+        }
+        // The frame's two margins cost the header two cells.
+        let least = |framed| shown.iter().find(|(with, _)| *with == framed).unwrap().1;
+        assert_eq!(least(true), least(false) + 2);
     }
 
     /// CHR-02, CHR-06 and CHR-13 (pure supplement; chrome.md, "The band"):

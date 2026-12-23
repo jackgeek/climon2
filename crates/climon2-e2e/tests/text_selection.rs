@@ -20,8 +20,8 @@ use climon2_test_term::{
 };
 use std::{fs, process::Stdio};
 use support::selecting::{
-    COLS, FILL, ROWS, SENT, TOO_LARGE, configure_with, drag, finish, monitor, print, right_click,
-    shows, stores, stores_are, until,
+    COLS, FILL, ROWS, SENT, TOO_LARGE, configure_with, drag, finish, hide_drawers, monitor, print,
+    right_click, shows, stores, stores_are, until,
 };
 use support::{Package, scripted_to, sized};
 
@@ -861,6 +861,101 @@ fn trm_05_a_drag_held_past_an_edge_scrolls_history() {
     right_click(&mut terminal, one + 4, 9);
     stores_are(&terminal, &[&whole[1..], &down, "ALT one\nALT "]);
     assert!(terminal.row(one).starts_with("█ ALT one"));
+    finish(&package);
+}
+
+/// CLP-04 and TRM-05 (Monitor, against a real daemon; #2029), with chrome
+/// off and then with the drawers hidden, where no session frame shows: a
+/// drag that reaches the session's first row scrolls history back, a row
+/// at a time with no further report, until its oldest row shows, and the
+/// one text selection then spans more than a screen; a drag that reaches
+/// the session's last row scrolls forward to the live screen. A press on
+/// the first row and a drag along it scroll nothing. With the drawers
+/// hidden the session's first and last rows are the host's, and a drag
+/// has no other way to scroll.
+#[test]
+fn trm_05_with_no_session_frame_a_drag_to_the_first_or_last_row_scrolls_history() {
+    let package = Package::new();
+    configure(&package);
+    let mut terminal = monitor(&package, false);
+    let numbered: Vec<String> = (1..=60).map(|line| format!("L{line:02}")).collect();
+    let printed = numbered.join("\r\n") + "\r\nEND";
+    print(&package, &mut terminal, printed.as_bytes(), "END");
+    // The session's rows are the host's below the status bar.
+    let (top, end) = (1, usize::from(ROWS) - 1);
+    assert_eq!(row_of(&terminal, "END"), end, "{}", terminal.screen());
+    let line = |terminal: &Terminal, row: usize| -> usize {
+        let shown = terminal.row(row);
+        assert!(shown.starts_with('L'), "{shown:?}");
+        shown[1..3].parse().unwrap()
+    };
+    let oldest_at = |terminal: &Terminal, row: usize| {
+        until(terminal, "history's oldest row at the top", |screen| {
+            screen
+                .lines()
+                .nth(row)
+                .is_some_and(|shown| shown.starts_with("L01"))
+        });
+    };
+    let live_with = |terminal: &Terminal, last: &str| {
+        until(terminal, "the live screen", |screen| {
+            screen
+                .lines()
+                .nth(end)
+                .is_some_and(|shown| shown.starts_with(last))
+        });
+    };
+    let left = MouseButton::Left;
+    let first = line(&terminal, top);
+    assert!(first > 29, "more than a screen: the top row shows L{first}");
+
+    // A press on the first row and a drag along it scroll nothing: the
+    // copy is of that row alone.
+    terminal.mouse(Mouse::Press(left), top, 0).unwrap();
+    terminal.mouse(Mouse::Drag(left), top, 2).unwrap();
+    terminal.mouse(Mouse::Release(left), top, 2).unwrap();
+    right_click(&mut terminal, 5, 9);
+    let along = numbered[first - 1].clone();
+    stores_are(&terminal, &[&along]);
+    assert_eq!(line(&terminal, top), first);
+
+    // Press ten rows down, three cells in, and hold the drag on the
+    // session's first row.
+    let pressed = line(&terminal, top + 9);
+    terminal.mouse(Mouse::Press(left), top + 9, 2).unwrap();
+    terminal.mouse(Mouse::Drag(left), top, 0).unwrap();
+    oldest_at(&terminal, top);
+    terminal.mouse(Mouse::Release(left), top, 0).unwrap();
+    right_click(&mut terminal, 5, 9);
+    let back = numbered[..pressed].join("\n");
+    stores_are(&terminal, &[&along, &back]);
+
+    // Scrolled back still: press on `L03` and hold the drag on the
+    // session's last row, until the live screen shows.
+    assert_eq!(line(&terminal, top + 2), 3);
+    terminal.mouse(Mouse::Press(left), top + 2, 0).unwrap();
+    terminal.mouse(Mouse::Drag(left), end, 2).unwrap();
+    live_with(&terminal, "END");
+    terminal.mouse(Mouse::Release(left), end, 2).unwrap();
+    right_click(&mut terminal, 5, 9);
+    let down = format!("{}\nEND", numbered[2..].join("\n"));
+    stores_are(&terminal, &[&along, &back, &down]);
+
+    // With the drawers hidden the session's rows are all the host's.
+    hide_drawers(&package, &mut terminal, "BOTTOM");
+    let pressed = line(&terminal, 9);
+    terminal.mouse(Mouse::Press(left), 9, 2).unwrap();
+    terminal.mouse(Mouse::Drag(left), 0, 0).unwrap();
+    oldest_at(&terminal, 0);
+    terminal.mouse(Mouse::Release(left), 0, 0).unwrap();
+    right_click(&mut terminal, 5, 9);
+    let hidden = numbered[..pressed].join("\n");
+    stores_are(&terminal, &[&along, &back, &down, &hidden]);
+    assert_eq!(line(&terminal, 2), 3);
+    terminal.mouse(Mouse::Press(left), 2, 0).unwrap();
+    terminal.mouse(Mouse::Drag(left), end, 2).unwrap();
+    live_with(&terminal, "BOTTOM");
+    terminal.mouse(Mouse::Release(left), end, 2).unwrap();
     finish(&package);
 }
 

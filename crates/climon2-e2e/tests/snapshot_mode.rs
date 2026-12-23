@@ -19,8 +19,8 @@ use climon2_test_term::{HostSignal, Mouse, MouseModifiers, Terminal, give_up};
 use std::fs;
 use support::Package;
 use support::selecting::{
-    COLS, ROWS, SENT, configure_with, drag, finish, monitor, print, right_click, shows, stores_are,
-    until,
+    COLS, ROWS, SENT, configure_with, drag, finish, hide_drawers, monitor, print, right_click,
+    shows, stores_are, until,
 };
 
 /// `Ctrl+T`, the key [`bind`] gives Toggle snapshot mode.
@@ -235,4 +235,80 @@ fn chr_01_the_control_slot_says_snapshot_and_the_mode_ends_with_its_session() {
     until(&terminal, "the mode to end with its session", |screen| {
         !snapshot(screen)
     });
+}
+
+/// CLP-05 (Monitor, against a real daemon; #2030), with the drawers
+/// hidden, where no band shows: turning the mode on shows the marker
+/// ` Snapshot `, reversed, at the right end of the host's first row, over
+/// the session's own text there. What the session prints at that place
+/// meanwhile does not show. A copy of the whole screen holds what the
+/// marker covers and not the marker's text. Turning the mode off removes
+/// the marker, and the session's text shows there again.
+#[test]
+fn clp_05_with_the_drawers_hidden_a_marker_says_snapshot() {
+    let package = Package::new();
+    configure_with(&package, "", "");
+    bind(&package);
+    let mut terminal = monitor(&package, false);
+    hide_drawers(&package, &mut terminal, "BOTTOM");
+    let cols = usize::from(COLS);
+    let filled = format!(
+        "\x1b[2J\x1b[H{}0123456789\r\none two\r\nREADY",
+        ".".repeat(cols - 10)
+    );
+    print(&package, &mut terminal, filled.as_bytes(), "READY");
+    let before = rows(&terminal);
+    assert!(before[0].ends_with("..0123456789"), "{before:?}");
+    assert_eq!(reversed(&terminal, 0), Vec::<usize>::new());
+    let marker: Vec<usize> = (cols - 10..cols).collect();
+    let marked = |terminal: &Terminal, end: &str| {
+        terminal.row(0).ends_with(end) && reversed(terminal, 0) == marker
+    };
+
+    terminal.send(TOGGLE_KEY).unwrap();
+    give_up::wait_for("the marker", || {
+        marked(&terminal, ".. Snapshot ").then_some(())
+    });
+    assert_eq!(rows(&terminal)[1..], before[1..], "nothing else changed");
+    // The session writes over the marker's place, reversed as it is.
+    let over = format!("\x1b[1;{}H\x1b[7mabcdefghij\x1b[0m", cols - 9);
+    print_unseen(&package, over.as_bytes());
+    right_click(&mut terminal, 5, 5);
+    let whole = before.join("\n");
+    assert!(!whole.contains("Snapshot"), "{whole}");
+    stores_are(&terminal, &[&whole]);
+    assert!(marked(&terminal, ".. Snapshot "), "{}", terminal.screen());
+
+    terminal.send(TOGGLE_KEY).unwrap();
+    give_up::wait_for("the marker to go", || {
+        marked(&terminal, "..abcdefghij").then_some(())
+    });
+    finish(&package);
+}
+
+/// CLP-05 (Monitor, against a real daemon; #2030), with chrome off: the
+/// status bar's control slot keeps saying who controls, so turning the
+/// mode on shows the marker ` Snapshot ` at the right end of the bar's row,
+/// and turning it off removes it. The session's rows do not change.
+#[test]
+fn clp_05_with_chrome_off_a_marker_says_snapshot_on_the_status_bar() {
+    let package = Package::new();
+    configure_with(&package, "chrome = false\n", "");
+    bind(&package);
+    let mut terminal = monitor(&package, false);
+    let printed = b"\x1b[2J\x1b[Hone two\r\nREADY";
+    print(&package, &mut terminal, printed, "READY");
+    let before = rows(&terminal);
+    let marked = |terminal: &Terminal| terminal.row(0).ends_with(" Snapshot ");
+    assert!(!marked(&terminal), "{before:?}");
+
+    terminal.send(TOGGLE_KEY).unwrap();
+    give_up::wait_for("the marker", || marked(&terminal).then_some(()));
+    let top = terminal.row(0);
+    assert!(top.contains(" Controlling "), "{top}");
+    assert_eq!(rows(&terminal)[1..], before[1..], "nothing else changed");
+
+    terminal.send(TOGGLE_KEY).unwrap();
+    give_up::wait_for("the marker to go", || (!marked(&terminal)).then_some(()));
+    finish(&package);
 }

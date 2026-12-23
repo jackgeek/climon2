@@ -356,6 +356,49 @@ mod tests {
         }
     }
 
+    /// CLP-05 (Monitor supplement, #2030): with the drawers hidden, chrome
+    /// on or off, and with the status bar showing, the frame that turns
+    /// the mode on hands the host the marker, the frame that turns it off
+    /// hands the host those cells as they are without it, and a copy of
+    /// the whole screen made meanwhile does not hold the marker's text.
+    /// With the band's control slot saying the mode no frame hands the
+    /// host a marker.
+    #[test]
+    fn clp_05_the_marker_shows_with_the_mode_where_no_control_slot_says_it() {
+        // Bold and reversed, then the marker's text.
+        let marker = "\x1b[0;1;7;39;49m Snapshot ";
+        let cases = [
+            ("drawers_hidden = true\n", true),
+            ("chrome = false\ndrawers_hidden = true\n", true),
+            ("", false),
+            ("chrome = false\n", true),
+        ];
+        for (preferences, marked) in cases {
+            let (_home, mut stopping, _clock) = quiet(preferences);
+            let interface = &mut stopping.0;
+            interface.show().unwrap();
+            taken(interface);
+            toggle(interface);
+            interface.hand_on().unwrap();
+            let on = handed(interface);
+            assert_eq!(on.contains(marker), marked, "{preferences}: {on:?}");
+            assert!(!whole(interface).contains("Snapshot"), "{preferences}");
+            taken(interface);
+            interface.show().unwrap();
+            interface.hand_on().unwrap();
+            assert_eq!(handed(interface), "", "{preferences}: it stays as it is");
+            toggle(interface);
+            interface.show().unwrap();
+            interface.hand_on().unwrap();
+            let off = handed(interface);
+            assert!(!off.contains(" Snapshot "), "{preferences}: {off:?}");
+            assert!(
+                !marked || off.contains("\x1b[1;1H"),
+                "its row is drawn again"
+            );
+        }
+    }
+
     /// CLP-05 (Monitor supplement): the frozen frame is what the host is
     /// shown from then on. What the screen would draw next changes nothing
     /// of it, and the frame after the mode ends draws the screen as it is

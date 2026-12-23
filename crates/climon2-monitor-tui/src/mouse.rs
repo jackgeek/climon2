@@ -191,13 +191,41 @@ impl Mouse {
 
     /// The edge of `area` the report is past: above its first row or below
     /// its last.
-    pub(crate) fn past(self, area: Area) -> Option<Edge> {
+    fn past(self, area: Area) -> Option<Edge> {
         let (_, row) = self.host_cell();
         if row < area.top {
             return Some(Edge::Above);
         }
         (row - area.top >= area.rows).then_some(Edge::Below)
     }
+
+    /// Where the report is among the rows of `area` (#2029). `bare` says
+    /// that no session frame shows round the area, so that a drag may find
+    /// no row beyond it to rest on: there its first and last rows are edges
+    /// too, where it has a row between them.
+    pub(crate) fn reach(self, area: Area, bare: bool) -> Reach {
+        if let Some(edge) = self.past(area) {
+            return Reach::Past(edge);
+        }
+        let brink = Area {
+            top: area.top + 1,
+            rows: area.rows.saturating_sub(2),
+            ..area
+        };
+        let onto = self.past(brink).filter(|_| bare && brink.rows > 0);
+        onto.map_or(Reach::Inside, Reach::Onto)
+    }
+}
+
+/// Where a drag is among the rows of the session's area.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Reach {
+    /// On a row that is no edge.
+    Inside,
+    /// On the first or the last row, where that row is an edge.
+    Onto(Edge),
+    /// Above the first row or below the last.
+    Past(Edge),
 }
 
 /// The top or the bottom edge of the session's area, which a drag held past
@@ -805,11 +833,47 @@ mod tests {
             left: 4,
         };
         // Host rows from 1: the area's are 3, 4 and 5.
-        let past = |row| drag(1, row).past(area);
-        assert_eq!([1, 2].map(past), [Some(Edge::Above); 2]);
-        assert_eq!([3, 4, 5].map(past), [None; 3]);
-        assert_eq!([6, 7, 60].map(past), [Some(Edge::Below); 3]);
-        assert_eq!(drag(40, 4).past(area), None);
+        let reach = |row| drag(1, row).reach(area, false);
+        assert_eq!([1, 2].map(reach), [Reach::Past(Edge::Above); 2]);
+        assert_eq!([3, 4, 5].map(reach), [Reach::Inside; 3]);
+        assert_eq!([6, 7, 60].map(reach), [Reach::Past(Edge::Below); 3]);
+        assert_eq!(drag(40, 4).reach(area, false), Reach::Inside);
         assert_eq!((Edge::Above.rows(), Edge::Below.rows()), (1, -1));
+    }
+
+    /// CLP-04 and TRM-05 (pure supplement, #2029): where no session frame
+    /// shows round the area, a report on its first row is onto the top
+    /// edge and one on its last row onto the bottom edge, whatever its
+    /// column, the rows between are inside, and outside its rows it is
+    /// past an edge as ever. An area of one or two rows has no row
+    /// between, and none of its rows is an edge.
+    #[test]
+    fn clp_04_a_bare_areas_first_and_last_rows_are_its_edges() {
+        let area = |rows| Area {
+            cols: 10,
+            rows,
+            top: 0,
+            left: 0,
+        };
+        let reach = |rows, row| drag(40, row).reach(area(rows), true);
+        let (above, below) = (Edge::Above, Edge::Below);
+        let four = [1, 2, 3, 4, 5].map(|row| reach(4, row));
+        let onto = [Reach::Onto(above), Reach::Inside, Reach::Inside];
+        assert_eq!(four[..3], onto);
+        assert_eq!(four[3..], [Reach::Onto(below), Reach::Past(below)]);
+        let three = [1, 2, 3].map(|row| reach(3, row));
+        assert_eq!(
+            three,
+            [Reach::Onto(above), Reach::Inside, Reach::Onto(below)]
+        );
+        assert_eq!([1, 2].map(|row| reach(2, row)), [Reach::Inside; 2]);
+        assert_eq!(reach(2, 3), Reach::Past(below));
+        assert_eq!(reach(1, 1), Reach::Inside);
+        assert_eq!(reach(0, 1), Reach::Past(below));
+        let lower = Area { top: 2, ..area(3) };
+        let rows = [2, 3, 4, 5, 6].map(|row| drag(1, row).reach(lower, true));
+        assert_eq!(rows[0], Reach::Past(above));
+        assert_eq!(rows[1..4], three);
+        assert_eq!(rows[4], Reach::Past(below));
     }
 }
