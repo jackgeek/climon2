@@ -7,7 +7,9 @@ with `c2 web pair`
 browser's sign-in on the socket
 ([#1333](https://github.com/jackgeek/climon2/issues/1333)), after which it is
 told what the monitor lists
-([#1337](https://github.com/jackgeek/climon2/issues/1337)). Nothing else
+([#1337](https://github.com/jackgeek/climon2/issues/1337)), and can pair
+another browser
+([#1359](https://github.com/jackgeek/climon2/issues/1359)). Nothing else
 here is implemented.** It comes from
 [Define the web monitor threat model and security goals](https://github.com/jackgeek/climon2/issues/234),
 part of

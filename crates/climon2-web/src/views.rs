@@ -40,13 +40,16 @@ use crate::{
     setup::Setup,
     site::Site,
     socket::{Heard, Socket, close},
-    standing,
     telling::Told,
     visitors::Signed,
 };
 use climon2_platform::waiting::{Interest, Watch};
 use serde_json::Value;
 use std::{iter::repeat_n, net::TcpStream, sync::Arc, time::Duration};
+
+mod pairing;
+
+use pairing::{approves, starts};
 
 /// The most messages read from one web view, and the most written to it,
 /// before the others get their turn.
@@ -175,43 +178,6 @@ fn chooses(name: &str, value: Value, preferences: &mut Preferences) -> Option<An
         code: Code::NotSaved,
         text: Some(text),
     }))
-}
-
-/// Starts a pairing for `address` in the name of `browser`, in the turn
-/// of `news`. None when the web monitor is not served at `address`:
-/// nothing is started then. A pairing that took another's place leaves
-/// that to be said in `told`.
-fn starts(address: &str, browser: &Member, news: &mut News<'_>, told: &mut Told) -> Option<Answer> {
-    let by = Some(browser.paired.browser.name.clone());
-    let started = news
-        .site
-        .start(browser.place.clone(), by, address, news.now);
-    let begun = match started {
-        Ok(started) => started?.1,
-        Err(error) => return Some(unavailable(&error.to_string())),
-    };
-    if begun.replaced {
-        told.notice(standing::TOOK_PLACE);
-    }
-    Some(Ok(()))
-}
-
-/// Approves, under `name`, the browser that waits for the approval of
-/// `browser`, in the turn of `news`.
-fn approves(name: &str, browser: &Member, news: &mut News<'_>) -> Answer {
-    match news.site.approve(&browser.place, name, news.now) {
-        Some(true) => Ok(()),
-        Some(false) => unavailable(standing::NOT_SAVED),
-        None => unavailable(standing::NONE_WAITS),
-    }
-}
-
-/// A request that cannot be done now, for the reason `text` gives.
-fn unavailable(text: &str) -> Answer {
-    Err(Refusal {
-        code: Code::Unavailable,
-        text: Some(text.to_owned()),
-    })
 }
 
 impl Open {
@@ -457,31 +423,31 @@ mod tests {
     use climon2_test_term::give_up;
     use serde_json::json;
     use std::io::{Read, Write};
-    use tungstenite::{Message as Frame, WebSocket};
+    pub(super) use tungstenite::Message as Frame;
+    use tungstenite::WebSocket;
 
-    mod pairing;
     mod wmsg;
 
     /// When these tests' web views sign in.
-    const AT: Duration = Duration::from_secs(50);
-    const MILLI: Duration = Duration::from_millis(1);
-    const SECOND: Duration = Duration::from_secs(1);
+    pub(super) const AT: Duration = Duration::from_secs(50);
+    pub(super) const MILLI: Duration = Duration::from_millis(1);
+    pub(super) const SECOND: Duration = Duration::from_secs(1);
 
     /// Web views, and what the monitor shows them.
-    struct Hall {
-        views: Views,
-        shown: Arc<Shown>,
-        setup: Setup,
-        preferences: Preferences,
-        site: Site,
-        home: tempfile::TempDir,
+    pub(super) struct Hall {
+        pub(super) views: Views,
+        pub(super) shown: Arc<Shown>,
+        pub(super) setup: Setup,
+        pub(super) preferences: Preferences,
+        pub(super) site: Site,
+        pub(super) home: tempfile::TempDir,
     }
 
     /// The date of these tests' turns.
-    const WALL: Duration = Duration::from_secs(1_797_498_720);
+    pub(super) const WALL: Duration = Duration::from_secs(1_797_498_720);
 
     impl Hall {
-        fn new() -> Self {
+        pub(super) fn new() -> Self {
             let home = tempfile::tempdir().unwrap();
             Self {
                 preferences: preferences_in(home.path()),
@@ -494,13 +460,13 @@ mod tests {
         }
 
         /// A web view that signs in at [`AT`]: its browser's end.
-        fn signs_in(&mut self) -> TcpStream {
+        pub(super) fn signs_in(&mut self) -> TcpStream {
             self.signs_in_as(paired_at(HERE, "Phone"), AT)
         }
 
         /// A web view of `paired` that signs in at `now`: its browser's
         /// end.
-        fn signs_in_as(&mut self, paired: Paired, now: Duration) -> TcpStream {
+        pub(super) fn signs_in_as(&mut self, paired: Paired, now: Duration) -> TcpStream {
             let (browser, stream) = connected();
             let signed = Signed {
                 stream,
@@ -515,7 +481,7 @@ mod tests {
         /// A turn as the web monitor's loop makes it: what is due of a
         /// pairing, then the web views, then whether a pairing's paired
         /// browser is still there.
-        fn turn(&mut self, ready: &[bool], now: Duration) {
+        pub(super) fn turn(&mut self, ready: &[bool], now: Duration) {
             let now = Now {
                 monotonic: now,
                 wall: WALL,
@@ -533,7 +499,7 @@ mod tests {
         }
 
         /// Whether the web view at `index` has something to read.
-        fn arrived(&self, index: usize) -> bool {
+        pub(super) fn arrived(&self, index: usize) -> bool {
             let mut watches: Vec<_> = self.views.watches().collect();
             let waited = climon2_platform::waiting::wait(&mut watches, Duration::ZERO);
             waited.is_ok() && watches[index].ready()
@@ -541,7 +507,12 @@ mod tests {
 
         /// The one web view's browser sends `messages`, and a turn at `now`
         /// reads them.
-        fn sent(&mut self, mut browser: &TcpStream, messages: Vec<Frame>, now: Duration) {
+        pub(super) fn sent(
+            &mut self,
+            mut browser: &TcpStream,
+            messages: Vec<Frame>,
+            now: Duration,
+        ) {
             browser.write_all(&framed(messages)).unwrap();
             give_up::wait_for("the messages to arrive", || self.arrived(0).then_some(()));
             self.turn(&[true], now);
@@ -549,7 +520,7 @@ mod tests {
 
         /// A web view that said `hello` at [`AT`] and has read everything
         /// it was told at once: its browser's side of the socket.
-        fn opened(&mut self) -> WebSocket<TcpStream> {
+        pub(super) fn opened(&mut self) -> WebSocket<TcpStream> {
             let stream = self.signs_in();
             self.sent(&stream, vec![Frame::text(HELLO)], AT);
             let mut browser = browser(stream);
@@ -559,7 +530,7 @@ mod tests {
     }
 
     /// What a web view is told after its `hello`, in this order.
-    const FIRST: [&str; 6] = [
+    pub(super) const FIRST: [&str; 6] = [
         "setup",
         "monitor",
         "sessions",
@@ -569,24 +540,24 @@ mod tests {
     ];
 
     /// The type of the next message the web monitor sent.
-    fn said(browser: &mut WebSocket<TcpStream>) -> String {
+    pub(super) fn said(browser: &mut WebSocket<TcpStream>) -> String {
         told(browser)["type"].as_str().unwrap().to_owned()
     }
 
     /// The next message the web monitor sent.
-    fn told(browser: &mut WebSocket<TcpStream>) -> serde_json::Value {
+    pub(super) fn told(browser: &mut WebSocket<TcpStream>) -> serde_json::Value {
         let message = browser.read().unwrap();
         serde_json::from_str(message.to_text().unwrap()).unwrap()
     }
 
     /// The request `id` to set the preference `name` to `value`.
-    fn set(id: u64, name: &str, value: serde_json::Value) -> Frame {
+    pub(super) fn set(id: u64, name: &str, value: serde_json::Value) -> Frame {
         let set = json!({ "type": "preference_set", "id": id, "name": name, "value": value });
         Frame::text(set.to_string())
     }
 
     /// Nothing has been sent to `browser` that it has not read.
-    fn quiet(browser: &TcpStream) -> bool {
+    pub(super) fn quiet(browser: &TcpStream) -> bool {
         browser.set_nonblocking(true).unwrap();
         let read = browser.peek(&mut [0]);
         browser.set_nonblocking(false).unwrap();
@@ -731,7 +702,7 @@ mod tests {
     }
 
     /// The `ping` message as a server frames it.
-    fn framed_ping() -> Vec<u8> {
+    pub(super) fn framed_ping() -> Vec<u8> {
         let text = b"{\"type\":\"ping\"}";
         [&[0x81, text.len() as u8][..], text].concat()
     }

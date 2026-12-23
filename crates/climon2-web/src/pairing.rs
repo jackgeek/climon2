@@ -21,6 +21,10 @@
 use crate::{code::Code, key::PublicKey, supplied::Supplied};
 use std::time::Duration;
 
+mod starter;
+
+pub(crate) use starter::Starter;
+
 /// How long a code is good for.
 pub(crate) const CODE_LASTS: Duration = Duration::from_secs(120);
 /// How long a browser that entered the code waits for its approval.
@@ -30,30 +34,6 @@ pub(crate) const WRONG_MOST: u8 = 5;
 /// How long the paired browser that started a pairing may be away
 /// before its pairing is cancelled (resolution #1015, item 34).
 pub(crate) const AWAY_MOST: Duration = Duration::from_secs(300);
-
-/// The place that started a pairing, and alone can approve or cancel it.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) enum Starter {
-    /// A connection of the command socket, by its number.
-    Command(u64),
-    /// A paired browser, which is one key at one address: every web view
-    /// of it, and no other browser's.
-    Browser { key: PublicKey, address: String },
-}
-
-impl Starter {
-    /// The paired browser `browser`, whatever it is called.
-    pub(crate) fn browser(browser: &Browser) -> Self {
-        Self::Browser {
-            key: browser.key,
-            address: browser.address.clone(),
-        }
-    }
-
-    fn is_browser(&self) -> bool {
-        matches!(self, Self::Browser { .. })
-    }
-}
 
 /// How a pairing ended.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -503,14 +483,12 @@ pub(crate) mod tests {
         key::tests::{BASE_POINT, DOUBLED, key},
     };
 
-    const CODE: &str = "7KQ2MZ4T";
-    const HERE: &str = "http://localhost:7280";
-    const MILLI: Duration = Duration::from_millis(1);
-    const START: Duration = Duration::from_secs(1000);
-    const COMMAND: Starter = Starter::Command(1);
-    const OTHER: Starter = Starter::Command(2);
-
-    mod from_a_browser;
+    pub(super) const CODE: &str = "7KQ2MZ4T";
+    pub(super) const HERE: &str = "http://localhost:7280";
+    pub(super) const MILLI: Duration = Duration::from_millis(1);
+    pub(super) const START: Duration = Duration::from_secs(1000);
+    pub(super) const COMMAND: Starter = Starter::Command(1);
+    pub(super) const OTHER: Starter = Starter::Command(2);
 
     pub(crate) fn browser(hex: &str, name: &str) -> Browser {
         Browser {
@@ -520,33 +498,33 @@ pub(crate) mod tests {
         }
     }
 
-    fn phone() -> Browser {
+    pub(super) fn phone() -> Browser {
         browser(BASE_POINT, "Safari, iPhone")
     }
 
-    fn stranger() -> Browser {
+    pub(super) fn stranger() -> Browser {
         browser(DOUBLED, "Someone else")
     }
 
     /// A pairing was started for [`HERE`], by the paired browser `by` or
     /// on the serving machine.
-    fn started_here(by: Option<&str>) -> Happened {
+    pub(super) fn started_here(by: Option<&str>) -> Happened {
         Happened::Started {
             address: HERE.to_owned(),
             by: by.map(|name| Supplied::name(name).unwrap()),
         }
     }
 
-    fn event(starter: Starter, happened: Happened) -> Event {
+    pub(super) fn event(starter: Starter, happened: Happened) -> Event {
         Event { starter, happened }
     }
 
-    fn ended(starter: Starter, ending: Ending) -> Event {
+    pub(super) fn ended(starter: Starter, ending: Ending) -> Event {
         event(starter, Happened::Ended(ending))
     }
 
     /// A pairing with the code outstanding, its start already told.
-    fn started() -> Pairing {
+    pub(super) fn started() -> Pairing {
         let mut pairing = Pairing::new();
         let begun = pairing.start(COMMAND, None, code(CODE), HERE, START);
         let fresh = Begun {
@@ -560,7 +538,7 @@ pub(crate) mod tests {
     }
 
     /// A pairing whose browser waits for approval, all of it told.
-    fn entered() -> Pairing {
+    pub(super) fn entered() -> Pairing {
         let mut pairing = started();
         assert_eq!(pairing.enter(CODE, phone(), START), Entry::Waiting);
         assert_eq!(

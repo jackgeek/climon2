@@ -258,8 +258,6 @@ pub(crate) mod tests {
     };
     use tungstenite::Message;
 
-    mod pairing;
-
     /// The bytes of `answer` as they are sent.
     fn sent(answer: answers::Answer) -> Vec<u8> {
         [&answer.head[..], answer.body].concat()
