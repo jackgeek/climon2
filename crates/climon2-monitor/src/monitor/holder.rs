@@ -7,6 +7,11 @@
 //! its presence, focus and size, is asked for through the record each time
 //! it matters and never kept, so none is ever stale (`consumer`).
 //!
+//! A view that selected a session it does not hold, because another view
+//! does, reads it (#1315): its record says so and keeps its position in the
+//! session's history. Only the holder's selection asks anything of the
+//! session.
+//!
 //! Pure: a record asks nothing of a session. The monitor does, by what the
 //! record tells it.
 use super::{Target, control};
@@ -101,11 +106,22 @@ impl Holders {
         self.get(id).map(|holder| holder.returning)
     }
 
-    /// Who shows `id`, if anyone does.
+    /// Who holds `id`, if anyone does: a view that only reads it does not.
     pub(crate) fn showing(&self, id: &SessionAt) -> Option<HolderId> {
         let mut records = self.records.iter();
-        let (holder, _) = records.find(|(_, holder)| holder.selects(id))?;
+        let (holder, _) = records.find(|(_, holder)| holder.holds(id))?;
         Some(*holder)
+    }
+
+    /// Everyone who selected `id`: the one who holds it first, then those
+    /// who read it, in the order they joined.
+    pub(crate) fn selecting(&self, id: &SessionAt) -> Vec<HolderId> {
+        let records = self.records.iter();
+        let mut selecting: Vec<_> = records
+            .filter(|(_, holder)| holder.selected() == Some(id))
+            .collect();
+        selecting.sort_by_key(|(_, holder)| !holder.holds(id));
+        selecting.into_iter().map(|(holder, _)| *holder).collect()
     }
 
     /// Every session a holder selected.
@@ -213,8 +229,12 @@ impl Holders {
     }
 
     /// `id`'s new client is open: how its holder takes it back now, once,
-    /// if it does.
+    /// if it does. What it kept of its history gives way to a restoration,
+    /// so whoever reads it is back at its newest row.
     pub(crate) fn opened(&mut self, id: &SessionAt) -> Option<Returning> {
+        for holder in self.records.values_mut() {
+            holder.read_at(id, 0);
+        }
         let mut records = self.records.values_mut();
         let holder = records.find_map(|holder| holder.opened(id).then_some(&*holder))?;
         Some(holder.returning)
@@ -226,7 +246,7 @@ pub(crate) struct Holder {
     returning: Returning,
     /// The session it selected: none until initial selection or its user
     /// selects one, and no arrival ever moves it.
-    selected: Option<SessionAt>,
+    selected: Option<Selected>,
     /// The session taken back for it after a reconnect, if one is (#505).
     reacquire: Reacquire,
     /// The paste under way and the target it goes to, while that target
@@ -235,6 +255,15 @@ pub(crate) struct Holder {
     /// The acknowledgement an explicit action deferred until its target is
     /// viewed (#114).
     acknowledging: Option<Deferred>,
+}
+
+/// A session its user selected.
+#[derive(Debug, Eq, PartialEq)]
+struct Selected {
+    id: SessionAt,
+    /// How many rows back into its history this view reads it; none while
+    /// it holds the session, whose model then keeps the position.
+    reads: Option<usize>,
 }
 
 /// A paste going to its target.
@@ -256,50 +285,83 @@ impl Holder {
         }
     }
 
+    /// The session it selected, held or only read.
     pub(crate) fn selected(&self) -> Option<&SessionAt> {
-        self.selected.as_ref()
+        self.selected.as_ref().map(|selected| &selected.id)
     }
 
-    /// Whether `id` is the session it selected.
-    pub(crate) fn selects(&self, id: &SessionAt) -> bool {
-        self.selected.as_ref() == Some(id)
+    /// The session it selected and holds: the only one whose control, size,
+    /// focus and input are this view's.
+    pub(crate) fn held(&self) -> Option<&SessionAt> {
+        self.selected().filter(|_| self.reads().is_none())
     }
 
-    /// Makes `id` its selection, and returns the session that is no longer
-    /// shown, if this changed it: then no session is taken back by itself
-    /// after a reconnect either (#505).
+    /// Whether `id` is the session it holds.
+    pub(crate) fn holds(&self, id: &SessionAt) -> bool {
+        self.held() == Some(id)
+    }
+
+    /// How many rows back it reads the session it selected, if it does not
+    /// hold it.
+    pub(crate) fn reads(&self) -> Option<usize> {
+        self.selected.as_ref()?.reads
+    }
+
+    /// Makes `id` its selection, which it holds, and returns the session
+    /// it holds no longer, if this changed it: then no session is taken
+    /// back by itself after a reconnect either (#505).
     pub(crate) fn select(&mut self, id: Option<SessionAt>) -> Option<SessionAt> {
-        if self.selected == id {
+        self.turn(id.map(|id| Selected { id, reads: None }))
+    }
+
+    /// Makes `id` its selection, which it only reads, from its newest row,
+    /// and returns the session it holds no longer.
+    pub(crate) fn read(&mut self, id: SessionAt) -> Option<SessionAt> {
+        self.turn(Some(Selected { id, reads: Some(0) }))
+    }
+
+    fn turn(&mut self, to: Option<Selected>) -> Option<SessionAt> {
+        if self.selected == to {
             return None;
         }
         self.reacquire.moved();
-        std::mem::replace(&mut self.selected, id)
+        let left = std::mem::replace(&mut self.selected, to)?;
+        left.reads.is_none().then_some(left.id)
     }
 
-    /// The selected session while the consumer paints its canvas
-    /// (`Presence::painted`), whether or not it has room for it.
+    /// Reads `id` `rows` back from now on, if it reads it.
+    pub(crate) fn read_at(&mut self, id: &SessionAt, rows: usize) {
+        let selected = self.selected.as_mut().filter(|selected| selected.id == *id);
+        if let Some(reads) = selected.and_then(|selected| selected.reads.as_mut()) {
+            *reads = rows;
+        }
+    }
+
+    /// The selected session, held or read, while the consumer paints its
+    /// canvas (`Presence::painted`), whether or not it has room for it.
     pub(crate) fn painted(&self, consumer: &dyn Consumer) -> Option<&SessionAt> {
         let painted = consumer.presence().painted();
-        self.selected.as_ref().filter(|_| painted)
+        self.selected().filter(|_| painted)
     }
 
-    /// The selected session while the consumer shows its canvas: it paints
+    /// The session it holds while the consumer shows its canvas: it paints
     /// it and has room for it.
     pub(crate) fn shown(&self, consumer: &dyn Consumer) -> Option<&SessionAt> {
-        self.painted(consumer).filter(|_| consumer.size().is_some())
+        let shown = consumer.presence().painted() && consumer.size().is_some();
+        self.held().filter(|_| shown)
     }
 
-    /// The selected session while it has the user's focus: in the consumer
+    /// The session it holds while it has the user's focus: in the consumer
     /// (`Presence::attended`), whose window has focus.
     pub(crate) fn focused(&self, consumer: &dyn Consumer) -> Option<&SessionAt> {
         let focused = consumer.focused() && consumer.presence().attended();
-        self.selected.as_ref().filter(|_| focused)
+        self.held().filter(|_| focused)
     }
 
-    /// The selected session and the size the consumer can show it at,
+    /// The session it holds and the size the consumer can show it at,
     /// while it has room for one.
     pub(crate) fn sized(&self, consumer: &dyn Consumer) -> Option<(&SessionAt, TerminalSize)> {
-        self.selected.as_ref().zip(consumer.size())
+        self.held().zip(consumer.size())
     }
 }
 
@@ -340,10 +402,10 @@ impl Holder {
 
 /// The acknowledgement deferred until its target is viewed (#114).
 impl Holder {
-    /// An explicit action on the selected session acknowledges its pending
+    /// An explicit action on the session it holds acknowledges its pending
     /// attention once it is viewed.
     pub(crate) fn defer(&mut self) {
-        self.acknowledging = self.selected.clone().map(Deferred::new);
+        self.acknowledging = self.held().cloned().map(Deferred::new);
     }
 
     /// Advances the deferred acknowledgement against the selected session's
@@ -358,7 +420,7 @@ impl Holder {
     ) -> Option<Target> {
         let deferred = self.acknowledging.take()?;
         let target = attention::Target {
-            id: self.selected.as_ref(),
+            id: self.held(),
             covered: !consumer.presence().painted(),
             control: control(terminal),
             authority: terminal.and_then(Terminal::authority),
@@ -377,7 +439,8 @@ impl Holder {
 impl Holder {
     /// A link ended, and the clients of `open` went with it.
     pub(crate) fn unlinked(&mut self, open: Vec<SessionAt>) {
-        self.reacquire.unlinked(open, self.selected.as_ref());
+        let held = self.selected.as_ref().filter(|at| at.reads.is_none());
+        self.reacquire.unlinked(open, held.map(|held| &held.id));
     }
 
     /// `relay` has linked again.
@@ -387,7 +450,7 @@ impl Holder {
 
     /// The client of `id` ended, while the monitor `controlled` it or not.
     pub(crate) fn lost(&mut self, id: &SessionAt, controlled: bool) {
-        self.reacquire.lost(id, self.selects(id), controlled);
+        self.reacquire.lost(id, self.holds(id), controlled);
     }
 
     /// The relay of `id` started its new client.
@@ -528,8 +591,8 @@ mod tests {
         assert_eq!(selected(&holders, OTHER), None);
         assert_eq!(selected(&holders, HolderId::SOLE), Some(at(1)));
         let sole = holders.at(HolderId::SOLE);
-        assert!(sole.selects(&at(1)));
-        assert!(!sole.selects(&at(2)));
+        assert!(sole.holds(&at(1)));
+        assert!(!sole.holds(&at(2)));
 
         holders.part(OTHER);
         assert_eq!(holders.ids(), [HolderId::SOLE]);
@@ -672,6 +735,59 @@ mod tests {
         assert_eq!(holder.select(None), Some(at(2)));
         assert_eq!(holder.select(None), None);
         assert_eq!(holder.selected(), None);
+    }
+
+    /// #1315: a session is read by any number of views beside the one that
+    /// holds it, which is named first. A reader has a position of its own,
+    /// back at the newest row once the session's next client opens; its
+    /// view reports nothing to the session, takes nothing back after a
+    /// reconnect and leaves no session to be yielded.
+    #[test]
+    fn a_session_is_read_beside_its_holder() {
+        let mut holders = Holders::new();
+        let joined = [(); 2].map(|()| holders.join(Returning::Retake));
+        let [first, second] = joined;
+        assert_eq!(holders.at(HolderId::SOLE).read(at(1)), None);
+        holders.at(first).select(Some(at(1)));
+        assert_eq!(holders.at(second).select(Some(at(2))), None);
+        assert_eq!(holders.at(second).read(at(1)), Some(at(2)), "held");
+        assert_eq!(holders.showing(&at(1)), Some(first));
+        assert_eq!(
+            holders.selecting(&at(1)),
+            [first, HolderId::SOLE, second],
+            "the holder first"
+        );
+        assert_eq!(holders.selecting(&at(2)), []);
+
+        holders.at(first).read_at(&at(1), 9);
+        holders.at(second).read_at(&at(2), 9);
+        holders.at(second).read_at(&at(1), 7);
+        let reads = |holders: &Holders, id| holders.get(id).unwrap().reads();
+        assert_eq!(reads(&holders, HolderId::SOLE), Some(0));
+        assert_eq!(reads(&holders, first), None);
+        assert_eq!(reads(&holders, second), Some(7));
+
+        let reader = holders.at(second);
+        assert_eq!((reader.selected(), reader.held()), (Some(&at(1)), None));
+        assert_eq!(reader.painted(&VIEWED), Some(&at(1)));
+        assert_eq!(reader.shown(&VIEWED), None);
+        assert_eq!(reader.focused(&VIEWED), None);
+        assert_eq!(reader.sized(&VIEWED), None);
+        holders.lost(&at(1), true);
+        assert!(!holders.at(second).opened(&at(1)));
+        assert_eq!(holders.opened(&at(2)), None);
+        assert_eq!(reads(&holders, second), Some(7), "another session");
+        assert_eq!(holders.opened(&at(1)), Some(Returning::Retake));
+        assert_eq!(reads(&holders, second), Some(0));
+        assert_eq!(holders.at(second).select(None), None, "never held");
+
+        let remote = SessionAt::remote(RELAY, id(1));
+        holders.at(second).read(remote.clone());
+        holders.unlinked(std::slice::from_ref(&remote));
+        holders.lost(&remote, true);
+        holders.relinked(RELAY);
+        holders.found(&remote);
+        assert_eq!(holders.opened(&remote), None);
     }
 
     /// What the consumer reports decides, each time it is asked, whether

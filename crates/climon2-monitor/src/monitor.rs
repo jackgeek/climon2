@@ -148,8 +148,8 @@ pub enum Event {
     /// An action selected a session: a consumer closes what it had open
     /// over the selection.
     Selected,
-    /// `holder` was refused `id`: another holder shows that session. It
-    /// changed nothing for either of them, and the session was sent
+    /// `holder` was refused `id`: another holder shows that session, which
+    /// is connected. It changed nothing for either of them, and the session was sent
     /// nothing. A selection that fell to `id` because its row went away is
     /// left with none. A consumer with one holder never hears this.
     Refused { holder: HolderId, id: SessionAt },
@@ -221,6 +221,7 @@ mod input;
 mod leaving;
 mod linking;
 mod presenting;
+mod reading;
 mod showing;
 mod snapshotting;
 
@@ -648,13 +649,6 @@ impl Monitor {
         }
     }
 
-    /// Scrolls the history of the session `holder` selected by `rows`.
-    fn scroll(&mut self, holder: HolderId, rows: isize) {
-        if let Some(id) = self.selected_for(holder).cloned() {
-            self.terminal(&id).scroll(rows);
-        }
-    }
-
     /// The control the monitor holds over `id`.
     fn control(&self, id: &SessionAt) -> Control {
         control(self.terminals.get(id))
@@ -722,7 +716,7 @@ impl Monitor {
     /// Every terminal's cache as the pressure policy sees it.
     fn caches(&self) -> Vec<pressure::Cache<SessionAt>> {
         let cache = |id: &SessionAt| {
-            let selected = self.holders.showing(id).map(|_| id);
+            let selected = self.holders.selections().find(|each| *each == id);
             let inspected = self.inspected.get(id).copied();
             cache(id, self.registry.kind(id), selected, inspected)
         };
@@ -744,7 +738,8 @@ impl Monitor {
         self.selected_for(HolderId::SOLE)
     }
 
-    /// The session `holder` selected.
+    /// The session `holder` selected, whether it holds it or only reads it
+    /// (#1315).
     pub fn selected_for(&self, holder: HolderId) -> Option<&SessionAt> {
         self.holders.get(holder)?.selected()
     }
@@ -755,9 +750,10 @@ impl Monitor {
         self.authority_for(HolderId::SOLE)
     }
 
-    /// [`Monitor::authority`] of the session `holder` selected.
+    /// [`Monitor::authority`] of the session `holder` selected; none for
+    /// one it only reads.
     pub fn authority_for(&self, holder: HolderId) -> Option<Authority> {
-        self.selected_for(holder)
+        self.holds(holder)
             .and_then(|id| self.terminals.get(id))
             .and_then(Terminal::authority)
     }
@@ -768,13 +764,16 @@ impl Monitor {
         self.session_for(HolderId::SOLE, rows)
     }
 
-    /// [`Monitor::session`] of the session `holder` selected.
+    /// [`Monitor::session`] of the session `holder` selected. One it only
+    /// reads (#1315) is shown at its own position in its history, and as
+    /// the placeholder while it is connected.
     pub fn session_for<'a>(&'a self, holder: HolderId, rows: &'a [View]) -> Option<Session<'a>> {
         let row = self
             .selected_for(holder)
             .and_then(|id| rows.iter().find(|row| &row.id == id))?;
         let shown = shown(&self.registry, &row.id)?;
-        Some(selected(row, shown, self.terminals.get(&row.id)))
+        let session = selected(row, shown, self.terminals.get(&row.id));
+        Some(self.as_read(holder, session))
     }
 
     /// The selected session's read-only history, while its consumer paints
@@ -784,10 +783,15 @@ impl Monitor {
     }
 
     /// [`Monitor::history`] of the session `holder` selected, while its
-    /// view paints it.
+    /// view paints it. One it only reads (#1315) is at its own position,
+    /// and a finished one is offered to it too.
     pub fn history_for(&self, holder: HolderId, consumer: &dyn Consumer) -> Option<vt::View<'_>> {
         let view = consumer::view(consumer, holder);
-        let id = self.holders.get(holder)?.painted(view)?;
+        let record = self.holders.get(holder)?;
+        let id = record.painted(view)?;
+        if record.reads().is_some() {
+            return self.read_by(holder);
+        }
         let shown = shown(&self.registry, id)?;
         retained(shown.kind, shown.finished, self.terminals.get(id))
     }

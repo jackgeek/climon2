@@ -8,7 +8,7 @@ impl Monitor {
     /// session stays selected. Reselecting a session is an explicit action
     /// that defers one anyway.
     pub(super) fn reacknowledge(&mut self, holder: HolderId) {
-        let id = self.selected_for(holder).cloned();
+        let id = self.holds(holder).cloned();
         let owed = id.as_ref().and_then(|id| self.terminals.get_mut(id));
         if owed.is_some_and(Terminal::take_unacknowledged) {
             self.defer_acknowledgement(holder);
@@ -61,7 +61,7 @@ impl Monitor {
         let Some(holder) = self.holders.get_mut(holder) else {
             return;
         };
-        let terminal = holder.selected().and_then(|id| self.terminals.get(id));
+        let terminal = holder.held().and_then(|id| self.terminals.get(id));
         if let Some((id, authority)) = holder.acknowledge(terminal, viewing, consumer) {
             self.supervisor
                 .request(&id, Request::Acknowledge(authority));

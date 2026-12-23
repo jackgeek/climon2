@@ -82,6 +82,16 @@ impl Monitor {
         self.request(id, request);
     }
 
+    /// `id`'s row went, and with it the selection of every view that had it
+    /// selected, held or read: each falls to the row now at its place
+    /// among the rows `before` and `after` ([`Monitor::fall`]), the one
+    /// that held it first.
+    pub(super) fn fall_each(&mut self, id: &SessionAt, before: &[View], after: &[View]) {
+        for holder in self.holders.selecting(id) {
+            self.fall(holder, delete::fallback(id, &ids(before), &ids(after)));
+        }
+    }
+
     /// `holder`'s selection falls to `id` because the row it selected went
     /// away. Where a holder takes control of every session it comes to
     /// show ([`Returning::TakeControl`]), it takes control of this one as
@@ -149,14 +159,15 @@ impl Monitor {
 
     /// Taking control acquires the selected session while it shows the
     /// non-controller placeholder; the monitor never takes control back by
-    /// itself.
+    /// itself. A view that only reads the session holds it from then on, or
+    /// is refused it ([`Monitor::show`]).
     pub(super) fn take_control(&mut self, holder: HolderId, consumer: &dyn Consumer) {
         let revoked = self.selected_for(holder).cloned().filter(|id| {
             self.registry
                 .kind(id)
                 .is_some_and(|kind| placeholder(kind, self.control(id)))
         });
-        if let Some(id) = revoked {
+        if let Some(id) = revoked.filter(|id| self.show(holder, id)) {
             self.acquire(&id, consumer);
         }
     }

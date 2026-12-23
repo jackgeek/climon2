@@ -115,7 +115,7 @@ impl Monitor {
         if bytes.is_empty() || self.typing_for(holder, consumer).is_none() {
             return;
         }
-        if let Some(id) = self.selected_for(holder).cloned() {
+        if let Some(id) = self.holds(holder).cloned() {
             let terminal = self.terminal(&id);
             terminal.return_live();
             // A paste cut short ends before the keys typed after it.

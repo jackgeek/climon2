@@ -287,9 +287,7 @@ impl Monitor {
         self.clipboard.forget(id);
         self.annotations.forget(id);
         let after = self.registry.rows();
-        if let Some(holder) = self.holders.showing(id) {
-            self.fall(holder, delete::fallback(id, &ids(&before), &ids(&after)));
-        }
+        self.fall_each(id, &before, &after);
         self.events.push(Event::Removed {
             id: id.clone(),
             before,
