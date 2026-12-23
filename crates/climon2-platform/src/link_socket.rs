@@ -19,8 +19,13 @@
 //!   block a listener on an address, which only Windows' may, and never on
 //!   loopback.
 //!
-//! Every expired deadline is a `TimedOut` error, and a zero deadline is
-//! refused as `InvalidInput` by `dial` and `read`.
+//! Every expired deadline is a `TimedOut` error. A zero deadline is refused
+//! as `InvalidInput` by `dial`; a `read` with one takes what has already
+//! arrived and waits for nothing.
+//!
+//! What a connection had received when it is reset is still read on Linux
+//! and macOS, and discarded by Windows, where every later read is the
+//! reset's error (#1992).
 //!
 //! The deadline rules are shared, and are what a caller sees on every
 //! platform. Two Windows facts shape them, and no caller sees either:
@@ -543,6 +548,42 @@ mod tests {
         let listener = listen(SocketAddr::from(([127, 0, 0, 1], 0))).unwrap();
         let peer = TcpStream::connect(listener.local_address().unwrap()).unwrap();
         (listener.accept(Duration::from_secs(10)).unwrap(), peer)
+    }
+
+    /// What a stream reads, without waiting, once its peer has written
+    /// `bye` and closed the connection and a send of its own has failed
+    /// (#1992): the peer's system answers the first send it cannot deliver
+    /// with a reset, and a send after that fails.
+    pub(super) fn read_after_a_failed_send() -> io::Result<Vec<u8>> {
+        use std::io::Write;
+        let (mut stream, mut peer) = with_peer();
+        peer.write_all(b"bye").unwrap();
+        drop(peer);
+        // No send can go on succeeding: the peer is gone.
+        while stream.write_all(b"x").is_ok() {}
+        let mut buffer = [0; 8];
+        let read = stream.read(&mut buffer, Duration::ZERO)?;
+        Ok(buffer[..read].to_vec())
+    }
+
+    /// A read with no time to wait takes what has arrived, and with
+    /// nothing arrived is an expired wait at once.
+    #[test]
+    fn a_read_with_no_wait_takes_what_has_arrived() {
+        use std::io::Write;
+        let (mut stream, mut peer) = with_peer();
+        let mut buffer = [0; 8];
+        let nothing = stream.read(&mut buffer, Duration::ZERO).unwrap_err();
+        assert_eq!(nothing.kind(), io::ErrorKind::TimedOut);
+        peer.write_all(b"bye").unwrap();
+        // It has arrived once a read that waits has seen it.
+        let mut watches = [os::watch(&stream.0, Interest::Read)];
+        assert_eq!(
+            waiting::wait(&mut watches, Duration::from_secs(60)).unwrap(),
+            1
+        );
+        assert_eq!(stream.read(&mut buffer, Duration::ZERO).unwrap(), 3);
+        assert_eq!(&buffer[..3], b"bye");
     }
 
     /// #718: a read's deadline is a wait for bytes, never a receive timeout
