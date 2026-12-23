@@ -360,14 +360,14 @@ fn ann_09_a_host_that_shrinks_saves_the_name_or_the_note() {
     let mut saved = 0;
     for chrome in [true, false] {
         for rows in [4, 3] {
-            for (key, field) in [("r", 1), ("n", 4)] {
+            for (key, field) in [("\x12", 1), ("\x1dn", 4)] {
                 prefer(&package, &format!("chrome = {chrome}\n"));
                 let mut terminal = monitor(&package, (5, 120), &[], &[]);
                 let hinted = |screen: &[&str]| from(screen, 0, 0).contains("Commands");
                 shows(&terminal, "the hint", |screen| {
                     hinted(screen) && from(screen, 0, 0).contains("Controlling")
                 });
-                terminal.send(format!("\x1d{key}")).unwrap();
+                terminal.send(key).unwrap();
                 saved += 1;
                 // It joins the text the monitors before it saved.
                 let draft = format!("draft{saved} ");
@@ -390,7 +390,7 @@ fn ann_09_a_host_that_shrinks_saves_the_name_or_the_note() {
                 });
                 terminal.resize(5, 120).unwrap();
                 sized(&package, "tiny", 4, 120);
-                terminal.send(format!("\x1d{key}")).unwrap();
+                terminal.send(key).unwrap();
                 shows(&terminal, "the draft saved", |screen| {
                     from(screen, field, 0).contains(&draft)
                 });
