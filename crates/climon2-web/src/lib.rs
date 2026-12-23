@@ -38,6 +38,7 @@ mod pairing;
 mod preferences;
 mod records;
 mod request;
+mod revoke;
 mod run;
 mod running;
 mod serve;

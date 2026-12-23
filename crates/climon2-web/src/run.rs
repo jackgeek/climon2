@@ -7,6 +7,7 @@ use crate::{
     log::{self, Log},
     pair,
     records::Records,
+    revoke,
     serve::{self, Doors},
     start::{self, Serving},
     terminal::Lines,
@@ -43,6 +44,7 @@ fn carry_out(arguments: WebArgs, home: &Path) -> Result<u32, Error> {
     match arguments {
         WebArgs::Run => Ok(logged(home, |log| web(home, log))?),
         WebArgs::Pair => pair::pair(home),
+        WebArgs::Revoke(browser) => revoke::revoke(home, &browser),
     }
 }
 

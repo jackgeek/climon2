@@ -325,7 +325,7 @@ static SUBCOMMANDS: [Subcommand; 9] = [
             name: "web",
             shortcut: "w",
             operands: "[<verb>]",
-            summary: "Run the web monitor on this machine's loopback addresses, or pair a browser with it",
+            summary: "Run the web monitor on this machine's loopback addresses, or pair or revoke a browser",
             flags: &[FORCE],
         },
         parse: |arguments| Ok(CliArgs::Web(WebArgs::parse(arguments)?)),
