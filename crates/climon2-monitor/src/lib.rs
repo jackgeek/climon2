@@ -42,6 +42,7 @@ pub mod saved;
 pub mod search;
 mod session;
 mod shutdown;
+mod snapshot;
 mod startup;
 mod state;
 mod status;
@@ -73,9 +74,10 @@ pub use relays::{Offers, Paired, RelayView};
 pub use remote::LinkState;
 pub use session::{Canvas, GONE, Session, TakeControlScreen, diagnostic};
 pub use shutdown::{Shutdown, Verdict, now as shutdown_now};
+pub use snapshot::{Line, Refused, Snapshot};
 pub use startup::{Startup, baseline, descriptors_needed, own_session};
 pub use state::SessionState;
-pub use terminal::{Authority, Control};
+pub use terminal::{Authority, Control, Restoration, Unrestored};
 
 /// The integration tests' give-up code, for the unit tests' waits: the one
 /// place they touch real time (`xtask/tests/test_timing.rs`).

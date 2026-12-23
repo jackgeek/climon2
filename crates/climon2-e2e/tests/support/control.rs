@@ -105,27 +105,46 @@ pub struct Session {
 
 impl Session {
     pub fn start(package: &Package, root: &Path) -> Self {
-        Self::running(package, root, &["echo-until", "END"], &[], None)
+        Self::running(package, root, &["echo-until", "END"], &[], &[])
     }
 
     /// A session whose application only waits for the `end` file after
     /// `ECHO-READY`, whoever controls it.
     pub fn idle(package: &Package, root: &Path) -> Self {
-        Self::running(package, root, &[], &[], None)
+        Self::running(package, root, &[], &[], &[])
+    }
+
+    /// An idle session whose daemon withholds `family` from its hello, by
+    /// the test hook `CLIMON2_DAEMON_WITHHOLD` (ADR 0019): a test build's
+    /// daemon only.
+    pub fn withholding(package: &Package, root: &Path, family: &str) -> Self {
+        Self::running(
+            package,
+            root,
+            &[],
+            &[],
+            &[("CLIMON2_DAEMON_WITHHOLD", family.as_ref())],
+        )
     }
 
     /// A session whose application only waits for the `end` file after
     /// `ECHO-READY`, then follows `then` (#96): for example `exit 143`,
     /// `kill-self TERM` or `await-file` of a file never created.
     pub fn ending(package: &Package, root: &Path, then: &[&str]) -> Self {
-        Self::running(package, root, &[], then, None)
+        Self::running(package, root, &[], then, &[])
     }
 
     /// An idle session whose daemon's status clock is the test hook
     /// `CLIMON2_DAEMON_CLOCK`, set to `clock`'s milliseconds before start
     /// (#95).
     pub fn clocked(package: &Package, root: &Path, clock: &Path) -> Self {
-        Self::running(package, root, &[], &[], Some(clock))
+        Self::running(
+            package,
+            root,
+            &[],
+            &[],
+            &[("CLIMON2_DAEMON_CLOCK", clock.as_ref())],
+        )
     }
 
     /// A clocked idle session (see [`Session::clocked`]) whose application
@@ -143,7 +162,7 @@ impl Session {
             root,
             &["await-file", go, "print", text],
             &[],
-            Some(clock),
+            &[("CLIMON2_DAEMON_CLOCK", clock.as_ref())],
         )
     }
 
@@ -159,12 +178,12 @@ impl Session {
         root: &Path,
         before: &[&str],
         then: &[&str],
-        clock: Option<&Path>,
+        hooks: &[(&str, &std::ffi::OsStr)],
     ) -> Self {
         let end = root.join("end");
         let mut command = package.command("c2");
-        if let Some(clock) = clock {
-            command.env("CLIMON2_DAEMON_CLOCK", clock);
+        for (name, value) in hooks {
+            command.env(name, value);
         }
         command.args(["exec", "climon2-fixture", "raw", "print", "\x1b[?1004h"]);
         command.args(["print", "ECHO-READY"]);

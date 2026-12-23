@@ -7,12 +7,14 @@
 //! consumer draws or keeps, so each consumer handles every one of them in
 //! an exhaustive match, showing one it cannot offer as unavailable.
 //!
-//! What a key does is [`Keymap::resolve`]'s answer, and whether a command
-//! can run now, and on which session, is [`availability`]'s, from the
-//! library's state and a [`Context`] its consumer gives.
+//! What a key does is [`Keymap::resolve`]'s answer, one key after another
+//! [`Routing`]'s, and whether a command can run now, and on which session,
+//! is [`availability`]'s, from the library's state and a [`Context`] its
+//! consumer gives.
 mod bindings;
 mod keymap;
 mod ranking;
+mod routing;
 
 pub use bindings::{Bindings, Capture, Mark, Refusal, Taken, marks};
 pub use climon2_core::{
@@ -21,6 +23,7 @@ pub use climon2_core::{
 };
 pub use keymap::{Keymap, Resolved, Source};
 pub use ranking::{Ranked, ranked};
+pub use routing::Routing;
 
 use crate::machine::SessionAt;
 use std::fmt;

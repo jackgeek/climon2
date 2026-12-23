@@ -13,7 +13,7 @@ use climon2_link_peers::{
 #[test]
 fn the_hub_stand_in_pairs_with_the_relay_stand_in_and_dials_it() {
     let relay = StandInRelay::start(Defect::LinksWithAnotherKey);
-    let paired = hub::pair(relay.address(), relay.pin()).unwrap();
+    let paired = hub::pair(relay.address(), relay.pin(), relay.clock().clone()).unwrap();
     assert_eq!(paired.relay(), relay.identity());
 
     let link: HubLink = hub::link(relay.address(), paired).join().unwrap();
@@ -25,7 +25,7 @@ fn the_hub_stand_in_pairs_with_the_relay_stand_in_and_dials_it() {
 #[test]
 fn a_hub_stand_in_refuses_a_malformed_pin() {
     let relay = StandInRelay::start(Defect::Exact);
-    let refused = hub::pair(relay.address(), "not a pin");
+    let refused = hub::pair(relay.address(), "not a pin", relay.clock().clone());
     assert!(refused.is_err());
 }
 

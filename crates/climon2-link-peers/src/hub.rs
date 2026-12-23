@@ -34,12 +34,6 @@ pub struct Paired {
 }
 
 impl Paired {
-    /// The clock its links run on, which stands still until its test has
-    /// it follow a hook clock's file.
-    pub fn clock(&self) -> &LinkClock {
-        &self.clock
-    }
-
     /// The relay's identity, as the pairing learned it.
     pub fn relay(&self) -> PublicKey {
         self.relay
@@ -148,8 +142,9 @@ impl Carrier for Socket {
 }
 
 /// Pairs with the relay at `address`, on loopback, using the invitation's
-/// `pin`, as the hub monitor named `laptop`.
-pub fn pair(address: SocketAddr, pin: &str) -> io::Result<Paired> {
+/// `pin`, as the hub monitor named `laptop`. It and its links run on
+/// `clock`, the relay's ([`LinkClock::of_relay`]).
+pub fn pair(address: SocketAddr, pin: &str, clock: LinkClock) -> io::Result<Paired> {
     let mut private = [0; 32];
     climon2_platform::randomness::fill(&mut private)?;
     let own = StaticKey::from_private(private);
@@ -157,7 +152,6 @@ pub fn pair(address: SocketAddr, pin: &str) -> io::Result<Paired> {
         .ok_or_else(|| io::Error::other("an introduction the link code refuses"))?;
     let pin = Pin::parse(pin).ok_or_else(|| io::Error::other(format!("no PIN: {pin:?}")))?;
     let mut pairing = HubEnd::pair(Revisions::published(), pin, introduction);
-    let clock = LinkClock::default();
     drive(
         &mut pairing,
         &mut dial(address, &clock)?,

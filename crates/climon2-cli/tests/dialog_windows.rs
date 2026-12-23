@@ -2,6 +2,8 @@
 //! layer on Windows (#550; spec #488): a packaged hub monitor pairs with a
 //! packaged relay from its links dialog, under the Windows Terminal model.
 //! Expectations are the Unix suite's (`climon2-e2e`'s `links_dialog`).
+//! Also the VS Code model's Escape, which closes the dialog each time with
+//! a focus report right behind it (#1853).
 //!
 //! cargo runs tests in a job that refuses breakaway, and so does the CI
 //! runner, so each test runs again outside every job
@@ -11,12 +13,17 @@
 #[allow(dead_code)]
 mod support;
 
-use climon2_link_peers::{Advertisement, Session, stand_in::StandInRelay};
-use climon2_test_term::{HostModel, Terminal, shown};
+use climon2_link_peers::{
+    Advertisement, Session,
+    stand_in::{StandInRelay, archive},
+};
+use climon2_test_term::{HostModel, Terminal, give_up, shown};
+use std::fs;
 use support::{
     drawer,
-    hub::{Hub, LINKS, escape, in_box, table_row},
-    pair::{RelayHome, fingerprint, host_name, links_file, outside},
+    hub::{self, Hub, LINKS, dialog_shown, escape, in_box, table_row},
+    pair::{fingerprint, host_name, links_file, outside},
+    still::StillLinks,
 };
 
 climon2_test_term::outside_relay!();
@@ -101,12 +108,13 @@ fn pair_09_the_dialog_pairs_names_and_pairs_again() {
         let taken = StandInRelay::advertising(vec![advertised(1, "taken-cmd")]);
         hub.pair(&taken.address().to_string(), taken.pin());
         hub.ran(&["monitor", "edit", "stand-in", "--name", &host]);
-        let mut relay = RelayHome::start(MODEL).unwrap();
+        let still = StillLinks::new(archive());
+        let mut relay = still.relay(MODEL).unwrap();
         let address = relay.listen().to_string();
         // Held to the end: a port let go can become a parallel test's (#1178).
         let nothing = climon2_test_term::refusing::Refusing::bind();
         let unreachable = nothing.address().to_string();
-        let mut monitor = hub.framed(MODEL);
+        let mut monitor = hub.framed_with(MODEL, &still.monitor());
         open(&mut monitor);
         let failures = [
             (
@@ -195,5 +203,54 @@ fn pair_09_the_dialog_pairs_names_and_pairs_again() {
         hub.leave(monitor);
         taken.finish();
         relay.stop();
+    });
+}
+
+/// #1853: VS Code answers the monitor's kitty keyboard query, so the monitor
+/// turns the protocol on and VS Code sends Escape as `CSI 27 u`, which ConPTY
+/// passes on whole. An Escape with a focus report behind it in one write,
+/// then another, closes a modal each time: the forget confirmation, then the
+/// links dialog under it. A raw Escape byte sent that way never arrives. In a
+/// test build the monitor's wait for the answer stands still, so it always
+/// turns the protocol on; the archive's wait is real, so there an Escape the
+/// host does not yet send whole goes as [`escape`] sends it.
+#[test]
+fn vs_codes_escapes_close_a_modal_each_with_a_focus_report_right_behind_them() {
+    outside(|| {
+        let Some(hub) = Hub::new(serde_json::json!({})) else {
+            return;
+        };
+        let relay = StandInRelay::advertising(vec![advertised(1, "stand-in-cmd")]);
+        hub.pair(&relay.address().to_string(), relay.pin());
+        let clock = hub.home.home().join("query-clock");
+        fs::write(&clock, "=0").unwrap();
+        let clock = clock.to_string_lossy();
+        let still = StillLinks::new(archive());
+        let mut environment = still.monitor();
+        environment.push(("CLIMON2_MONITOR_QUERY_CLOCK", clock.as_ref()));
+        let mut monitor = hub.framed_with(HostModel::VsCode, &environment);
+        if !archive() {
+            give_up::wait_for("the kitty keyboard protocol", || {
+                monitor.disambiguates_escape().then_some(())
+            });
+        }
+        open(&mut monitor);
+        for _ in 0..3 {
+            monitor.send("\x1b[3~").unwrap();
+            hub::shows(&mut monitor, "Forget stand-in?");
+            if monitor.disambiguates_escape() {
+                monitor.send("\x1b[27u\x1b[I\x1b[27u\x1b[I").unwrap();
+            } else {
+                escape(&mut monitor);
+                escape(&mut monitor);
+            }
+            let closed = monitor.wait_for_screen(|screen| !dialog_shown(screen));
+            assert!(closed.is_ok(), "{closed:?}");
+            monitor.send("\x1dl").unwrap();
+            shows(&mut monitor, LINKS, &["P Pair"]);
+        }
+        escape(&mut monitor);
+        hub.leave(monitor);
+        relay.finish();
     });
 }

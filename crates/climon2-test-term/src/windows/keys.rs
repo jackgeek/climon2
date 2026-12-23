@@ -5,7 +5,8 @@
 //! sends every key as console key records, `CSI Vk ; Sc ; Uc ; Kd ; Cs ; Rc _`
 //! (microsoft/terminal spec #4999): virtual-key code, scan code, UTF-16
 //! character, 1 for key down or 0 for up, control-key state and repeat count.
-//! Otherwise it sends plain VT, as xterm documents it. The key table is a US
+//! Otherwise it sends plain VT, as xterm documents it, or the kitty keyboard
+//! protocol's keys once a program asks for them. The key table is a US
 //! keyboard's, so the records are the same on every machine.
 
 /// Modifier keys held while a key is pressed.
@@ -309,6 +310,31 @@ pub(crate) fn vt(key: Key, modifiers: Modifiers, application_cursor: bool) -> Ve
     }
 }
 
+/// The keys a host sends for `key` with `modifiers` held once a program has
+/// pushed the kitty keyboard protocol's disambiguate flag (`CSI > 1 u`), as
+/// xterm.js does: Escape, and a key held with Ctrl or Alt, is a sequence of
+/// its own, `CSI code ; m u`, that no byte after it can change. Other keys
+/// are [`vt`]'s, cursor keys always as CSI.
+pub(crate) fn kitty(key: Key, modifiers: Modifiers) -> Vec<u8> {
+    let parameter = modifiers.parameter();
+    let (code, disambiguated) = match key {
+        Key::Escape => (27, true),
+        Key::Enter => (13, parameter > 1),
+        Key::Tab => (9, parameter > 1),
+        Key::Backspace => (127, parameter > 1),
+        Key::Char(c) => (
+            u32::from(c.to_ascii_lowercase()),
+            modifiers.ctrl || modifiers.alt,
+        ),
+        _ => (0, false),
+    };
+    match (disambiguated, parameter) {
+        (false, _) => vt(key, modifiers, false),
+        (true, 1) => format!("\x1b[{code}u").into_bytes(),
+        (true, _) => format!("\x1b[{code};{parameter}u").into_bytes(),
+    }
+}
+
 /// A function key as xterm sends it: F1 to F4 as SS3 `P` to `S`, or
 /// `CSI 1 ; m P` to `S` with modifiers; F5 to F12 as `CSI n ~`, or
 /// `CSI n ; m ~`. Nothing for any other number.
@@ -479,6 +505,22 @@ mod tests {
         assert_eq!(vt(Key::F(5), Modifiers::NONE, false), b"\x1b[15~");
         assert_eq!(vt(Key::F(12), Modifiers::CTRL, false), b"\x1b[24;5~");
         assert!(vt(Key::F(13), Modifiers::NONE, false).is_empty());
+    }
+
+    #[test]
+    fn disambiguated_keys_are_sequences_of_their_own() {
+        assert_eq!(kitty(Key::Escape, Modifiers::NONE), b"\x1b[27u");
+        assert_eq!(kitty(Key::Escape, Modifiers::ALT), b"\x1b[27;3u");
+        assert_eq!(kitty(Key::Char('c'), Modifiers::CTRL), b"\x1b[99;5u");
+        assert_eq!(kitty(Key::Char('x'), Modifiers::ALT), b"\x1b[120;3u");
+        assert_eq!(kitty(Key::Char('X'), Modifiers::SHIFT), b"X");
+        assert_eq!(kitty(Key::Enter, Modifiers::NONE), b"\r");
+        assert_eq!(kitty(Key::Enter, Modifiers::SHIFT), b"\x1b[13;2u");
+        assert_eq!(kitty(Key::Tab, Modifiers::SHIFT), b"\x1b[9;2u");
+        assert_eq!(kitty(Key::Backspace, Modifiers::CTRL), b"\x1b[127;5u");
+        assert_eq!(kitty(Key::Up, Modifiers::NONE), b"\x1b[A");
+        assert_eq!(kitty(Key::Up, Modifiers::CTRL), b"\x1b[1;5A");
+        assert_eq!(kitty(Key::F(5), Modifiers::NONE), b"\x1b[15~");
     }
 
     #[test]

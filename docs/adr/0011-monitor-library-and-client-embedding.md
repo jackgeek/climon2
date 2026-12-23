@@ -43,7 +43,7 @@ Rules 1 and 4 amend ADR 0004 when the split is built: Ratatui moves from "this p
 
 - The split is a behaviour-preserving restructuring of the implemented monitor, done before any web monitor or relay code. The existing real-terminal tests must pass unchanged, and no agreed monitor behaviour, daemon wire revision or other ADR is reopened.
 - The supervisor's state, which today mixes running instances with scheduling them, is divided along the client-embedding line. Viewing no longer reads the terminal interface's rectangles: the consumer reports what is covered. Selector navigation and toast hit-testing stop taking Ratatui types.
-- Canonical presentation bytes are not kept today: they are fed to the model and dropped. Offering them is new work, and [#240](https://github.com/jackgeek/climon2/issues/240) decides which form the web monitor consumes.
+- Canonical presentation bytes are not kept today: they are fed to the model and dropped. Offering them is new work, and [#240](https://github.com/jackgeek/climon2/issues/240) decides which form the web monitor consumes. (Built in [#1317](https://github.com/jackgeek/climon2/issues/1317): after a restoration a consumer asks for, the bytes the model takes come as events; nothing is kept.)
 - Whether one web monitor holds one selection and one toast queue, or one per web view, is decided by [#239](https://github.com/jackgeek/climon2/issues/239). The interface must not rule either out.
 - The `test-hooks` feature is plumbed through the new crates.
 

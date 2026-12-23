@@ -397,9 +397,11 @@ impl<E> Local<E> {
 /// bytes.
 fn native_request(request_id: u64, request: &Request, generation: u64) -> native::Request {
     let (tag, args) = match *request {
-        Request::Acquire | Request::Annotate(_) | Request::PullClipboard => {
-            unauthorized(request, generation)
-        }
+        Request::Acquire
+        | Request::Yield
+        | Request::Retake(_)
+        | Request::Annotate(_)
+        | Request::PullClipboard => unauthorized(request, generation),
         Request::Ready(held)
         | Request::Acknowledge(held)
         | Request::Focus(held, _)
@@ -437,9 +439,8 @@ fn native_request(request_id: u64, request: &Request, generation: u64) -> native
     }
 }
 
-/// A request that carries no authority: Acquire under the created
-/// `generation`, Set annotations, or Pull clipboard, which has no
-/// arguments at all.
+/// A request that carries no authority: Set annotations, Pull clipboard,
+/// which has no arguments at all, or one that takes or gives up control.
 fn unauthorized(request: &Request, generation: u64) -> (u32, native::RequestArgs) {
     match request {
         Request::Annotate(change) => annotate(change),
@@ -447,6 +448,19 @@ fn unauthorized(request: &Request, generation: u64) -> (u32, native::RequestArgs
             native::PULL_CLIPBOARD,
             native::RequestArgs { generation: 0 },
         ),
+        _ => switch(request, generation),
+    }
+}
+
+/// A request that takes or gives up control, under the created
+/// `generation`: Yield, Retake with its period (ADR 0019), or Acquire.
+fn switch(request: &Request, generation: u64) -> (u32, native::RequestArgs) {
+    match *request {
+        Request::Yield => (native::YIELD, native::RequestArgs { generation }),
+        Request::Retake(period) => {
+            let retake = native::Retake { generation, period };
+            (native::RETAKE, native::RequestArgs { retake })
+        }
         _ => (native::ACQUIRE, native::RequestArgs { generation }),
     }
 }
@@ -705,6 +719,28 @@ mod tests {
         );
         // SAFETY: every member of the arguments is plain data.
         assert_eq!(unsafe { request.args.generation }, 0);
+    }
+
+    /// ADR 0019 (pure supplement, the header's `CM1_YIELD` and
+    /// `CM1_RETAKE`): Yield names the instance's generation, and Retake
+    /// that generation and the period it retakes.
+    #[test]
+    fn yield_and_retake_name_the_instances_generation() {
+        let yielding = native_request(13, &Request::Yield, 7);
+        assert_eq!(
+            (yielding.tag, yielding.reserved, yielding.request_id),
+            (native::YIELD, 0, 13)
+        );
+        // SAFETY: the tag names the active member.
+        assert_eq!(unsafe { yielding.args.generation }, 7);
+        let retaking = native_request(14, &Request::Retake(4), 7);
+        assert_eq!(
+            (retaking.tag, retaking.reserved, retaking.request_id),
+            (native::RETAKE, 0, 14)
+        );
+        // SAFETY: as above.
+        let retake = unsafe { retaking.args.retake };
+        assert_eq!((retake.generation, retake.period), (7, 4));
     }
 
     /// ANN-03 and ANN-05 (pure supplement, the header's

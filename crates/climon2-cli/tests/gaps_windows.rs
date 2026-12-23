@@ -11,7 +11,7 @@ mod support;
 use climon2_link_peers::{
     Next, RelayClose, RelayEnd,
     proxy::{Chunk, Direction, Proxy},
-    stand_in::StandInRelay,
+    stand_in::{StandInRelay, archive},
 };
 use climon2_test_term::{HostModel, Terminal, give_up, release_timing};
 use serde_json::{Value, json};
@@ -24,6 +24,7 @@ use support::{
     hub::{Hub, LINKS, escape, hub_size, in_box, lists, names, table_row},
     pair::{RELAYED, RelayHome, host_name, links_file, says, times},
     remote::*,
+    still::StillLinks,
 };
 
 climon2_test_term::outside_relay!();
@@ -345,13 +346,15 @@ fn row(monitor: &mut Terminal, cells: &[&str]) {
 /// address is edited to one that reaches it, and again when Reconnect is
 /// pressed after it comes back. A starting monitor dials every relay it was
 /// not told to disconnect at once, and a refusing one only once in the
-/// minute after.
+/// minute after. In a test build the links' clocks stand still
+/// ([`StillLinks`]), so that minute never runs out.
 #[test]
 fn loss_08_an_address_edit_and_reconnect_dial_at_once() {
     support::pair::outside(|| {
         let slow = json!({"limits": {"retry":
                 {"initial_ms": 60000, "cap_ms": 60000, "jitter_percent": 0}}});
-        let Some(mut relay) = RelayHome::start(MODEL) else {
+        let still = StillLinks::new(archive());
+        let Some(mut relay) = still.relay(MODEL) else {
             return;
         };
         let hub = Hub::new(slow).unwrap();
@@ -364,7 +367,7 @@ fn loss_08_an_address_edit_and_reconnect_dial_at_once() {
         });
         hub.pair(&held.address().to_string(), held.pin());
         hub.ran(&["monitor", "edit", "stand-in", "--name", "held"]);
-        let mut monitor = hub.framed(MODEL);
+        let mut monitor = hub.framed_with(MODEL, &still.monitor());
         // The links dialog does not open over the large sessions drawer
         // the monitor starts with (KEY-04, #851).
         escape(&mut monitor);

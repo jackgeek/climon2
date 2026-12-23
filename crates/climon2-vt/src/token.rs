@@ -281,6 +281,18 @@ impl Tokenizer {
         out
     }
 
+    /// The unfinished sequence or character held: pushed to a fresh
+    /// tokenizer, it leaves that one to go on as this one does. The escape
+    /// that may end a control string is told by the state alone. Of a token
+    /// already past its bound only the bytes within it are given.
+    pub(crate) fn unfinished(&self) -> Vec<u8> {
+        let mut bytes = self.held.clone();
+        if self.state == State::StrEsc {
+            bytes.push(ESC);
+        }
+        bytes
+    }
+
     fn byte(&mut self, byte: u8, out: &mut Vec<Token>) {
         let bit = self.state.bit();
         let rule = RULES

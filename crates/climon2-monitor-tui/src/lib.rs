@@ -375,7 +375,9 @@ impl Device {
             | library::Event::AttentionCount(_)
             | library::Event::Bell
             | library::Event::Clipboard(_)
-            | library::Event::Annotations(..) => {}
+            | library::Event::Annotations(..)
+            | library::Event::Presentation(..)
+            | library::Event::Superseded(_) => {}
         }
     }
 }

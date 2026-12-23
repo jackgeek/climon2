@@ -140,6 +140,12 @@ copy and say so, where the terminal would cut or drop it silently.
 - **Working directories over 260 characters.** `c2 exec` cannot start a command
   in one, whatever the long-path setting: it exits 126 with "command cannot be
   executed".
+- **An Escape can be lost as the window gains or loses focus.** In a terminal
+  that sends Escape as a plain byte, Windows drops it when the terminal's
+  report of the focus change arrives in the same instant, before climon2 sees
+  either. The monitor avoids this in Windows Terminal, and in VS Code while
+  `terminal.integrated.enableKittyKeyboardProtocol` is on, as it is by
+  default. Elsewhere, press Escape again.
 - **Ctrl+Break does nothing in the VS Code integrated terminal.** That terminal
   delivers neither an event nor a key for it. In Windows Terminal, Ctrl+Break
   reaches the session's command as it would outside climon2.

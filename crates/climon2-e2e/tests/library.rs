@@ -45,7 +45,7 @@ fn version_folder(library: &Path) -> &str {
 /// immutable description. Its release text is exactly the version folder name,
 /// it advertises exactly the families it relays (#93: core, passive monitor
 /// entry and titles; #94: focus; #95: status; #98: notifications and
-/// progress, so every revision-1 family), its requirements are present and within the
+/// progress; #1309: Yield and Retake, so every revision-1 family), its requirements are present and within the
 /// default reservations, and a second bootstrap returns the same description.
 /// A second load of the version shares the first, and the process has loaded
 /// that one client library file.
@@ -70,10 +70,10 @@ fn installed_library_describes_revision_one_with_its_version_identity() {
         description["capabilities"],
         json!({
             "null": false,
-            "count": 10,
+            "count": 11,
             "tokens": ["daemon-wire-v1", "monitor-v1", "title-v1", "status-v1",
                        "notification-v1", "progress-v1", "focus-v1", "break-v1",
-                       "clipboard-v1", "annotations-v1"],
+                       "clipboard-v1", "annotations-v1", "yield-v1"],
         })
     );
     assert_within_default_reservations(&description["requirements"]);

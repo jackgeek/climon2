@@ -592,6 +592,7 @@ impl Bounded {
             &mut self.core,
             self.history.shown,
             self.history.truncated,
+            &self.tokenizer.unfinished(),
             budget,
         )
     }
