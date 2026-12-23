@@ -500,6 +500,13 @@ only from a version folder. It takes control of no session. A web view that
 signed in and said `hello` is told the monitor's rows and then what changes,
 and each side gives the other up after 15 seconds of silence.
 
+**Current (#1345):** the web monitor keeps the
+[web view preferences](../behaviour/web-monitor/preferences.md), one set for
+every web view, in `web-preferences.toml` at the root of the climon2 home. It
+reads the file when it starts and replaces it when a web view changes a
+choice, by the rules of the TUI monitor's saved files. A web view can change
+only the listed preferences, each to a value it may have.
+
 **Current (#499):** every version folder on macOS and x86-64 GNU/Linux ships
 the `climon2-relay` executable. `c2 relay` and `c2 r` reach it through the
 launcher and the current version's CLI, which execs its own version's relay

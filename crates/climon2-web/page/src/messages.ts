@@ -28,12 +28,37 @@ export type Monitor = {
 /** Rows that are new or changed, and the sessions no longer listed. */
 export type Sessions = { type: "sessions"; rows: Row[]; gone: string[]; complete: boolean };
 
+/**
+ * The web view preferences, one set that every web view shares
+ * (docs/for-humans/behaviour/web-monitor/preferences.md).
+ */
+export type Preferences = {
+  type: "preferences";
+  key_mode: "direct" | "prefixed";
+  sidebar: "expanded" | "collapsed" | "closed";
+  /** In CSS pixels, as is the next. Each layout keeps them within its limits. */
+  sidebar_width: number;
+  annotations_height: number;
+  drawers_hidden: boolean;
+  font_size_wide: number;
+  font_size_phone: number;
+  /** The keys and buttons of the key row, in order, by their names. */
+  key_row: string[];
+  bell: boolean;
+  first_run_hint_shown: boolean;
+  strip_decorations: boolean;
+  screen_reader_mode: boolean;
+  minimum_contrast: boolean;
+  phone_zoom: boolean;
+};
+
 /** What the web monitor sends after `hello`. */
 export type Message =
   | { type: "setup" }
   | Monitor
   | Sessions
   | { type: "selection" }
+  | Preferences
   | { type: "ping" }
   | { type: "pong" };
 

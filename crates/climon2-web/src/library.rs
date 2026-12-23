@@ -1,5 +1,5 @@
 //! The one thread that owns the monitor library (ADR 0011), and the one
-//! module that names it. The thread steps a whole monitor of its own,
+//! module that names it, its rules for saved files among it. The thread steps a whole monitor of its own,
 //! beside any TUI monitor of the home, and puts what web views are told of
 //! it on the [`Board`]; it never waits for a browser and knows of none.
 //!
@@ -15,6 +15,8 @@ use climon2_core::{
 };
 /// What a shutdown of the monitor proved.
 pub(crate) use climon2_monitor::Verdict;
+/// How a file that climon2 remembers choices in is read and replaced.
+pub(crate) use climon2_monitor::saved;
 use climon2_monitor::{
     self as library, Consumer, Detail, Inputs, Machine, Monitor, Offer, Presence, SessionAt,
     SessionState, System, TICK, View, toast::Toast,

@@ -34,6 +34,7 @@ mod log;
 mod page;
 mod pair;
 mod pairing;
+mod preferences;
 mod records;
 mod request;
 mod run;

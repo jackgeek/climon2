@@ -6,7 +6,9 @@ use crate::{
     board::Board,
     control::Control,
     listen::{self, Bind},
+    preferences::Preferences,
     serve::Doors,
+    settings,
     setup::Setup,
     state::{self, LOCK, Running, StateFile},
 };
@@ -47,6 +49,8 @@ pub(crate) struct Serving {
     board: Board,
     /// What each web view is told of the configuration.
     setup: Setup,
+    /// The web view preferences, read once the lock was held.
+    preferences: Preferences,
     _state: StateFile,
     /// One web monitor per climon2 home.
     _lock: Held,
@@ -67,6 +71,7 @@ impl Serving {
             folder: &self.folder,
             board: &self.board,
             setup: &self.setup,
+            preferences: &mut self.preferences,
         }
     }
 
@@ -82,6 +87,10 @@ impl Serving {
     pub(crate) fn config(&self) -> &WebConfig {
         &self.config
     }
+
+    pub(crate) fn preferences(&self) -> &Preferences {
+        &self.preferences
+    }
 }
 
 /// Starts the web monitor of the canonical climon2 home `home`, at the
@@ -95,7 +104,7 @@ pub(crate) fn start(home: &Path, bind: Bind<'_>, now: Duration) -> io::Result<Se
         since: now.as_secs(),
         socket: socket(&home, &config)?,
     };
-    Serving::begin(&home.web(), config, &running, bind)
+    Serving::begin(&home, config, &running, bind)
 }
 
 /// Where the command socket goes: in the runtime directory that the
@@ -109,27 +118,30 @@ fn socket(home: &HomeLayout, config: &WebConfig) -> io::Result<String> {
 }
 
 impl Serving {
-    /// Takes what a web monitor holds while it runs, in the home's `web`
-    /// folder `folder`: the lock, then the listeners, then the command
+    /// Takes what a web monitor holds while it runs, in the `web` folder of
+    /// `home`: the lock, then the listeners, then the command
     /// socket, then the state file, which names that socket.
     fn begin(
-        folder: &Path,
+        home: &HomeLayout,
         config: WebConfig,
         running: &Running,
         bind: Bind<'_>,
     ) -> io::Result<Self> {
+        let folder = home.web();
         let setup = Setup::of(&config);
-        let lock = locked(folder, running)?;
+        let effective = settings::effective(&config)?;
+        let lock = locked(&folder, running)?;
         let listeners = listen::loopback(running.port, bind)?;
         let control = Control::listen(Path::new(&running.socket))?;
-        let state = StateFile::write(folder, running)?;
+        let state = StateFile::write(&folder, running)?;
         Ok(Self {
             listeners,
             control,
             config,
-            folder: folder.to_owned(),
+            folder,
             board: Board::default(),
             setup,
+            preferences: Preferences::read(home, &effective),
             _state: state,
             _lock: lock,
         })

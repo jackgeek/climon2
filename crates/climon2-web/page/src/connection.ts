@@ -24,7 +24,7 @@ export type Hearer = {
 };
 
 /** The types of the messages that the page knows. */
-const KNOWN = ["setup", "monitor", "sessions", "selection", "ping", "pong"];
+const KNOWN = ["setup", "monitor", "sessions", "selection", "preferences", "ping", "pong"];
 
 /** The message `data` holds, or null when it is none that the page knows. */
 function read(data: string): Message | null {

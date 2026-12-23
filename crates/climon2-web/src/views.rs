@@ -23,13 +23,15 @@ use crate::{
     board::Shown,
     browsers::Paired,
     heartbeat::Heartbeat,
-    hello::{self, Message},
+    hello::{self, Message, PreferenceSet},
+    preferences::{Choice, Preferences},
     setup::Setup,
     socket::{Heard, Socket, close},
     telling::Told,
     visitors::Signed,
 };
 use climon2_platform::waiting::{Interest, Watch};
+use serde_json::json;
 use std::{iter::repeat_n, net::TcpStream, sync::Arc, time::Duration};
 
 /// The most messages read from one web view, and the most written to it,
@@ -46,13 +48,15 @@ const CLOSE_WITHIN: Duration = Duration::from_secs(10);
 const PING: &str = "{\"type\":\"ping\"}";
 const PONG: &str = "{\"type\":\"pong\"}";
 
-/// What every web view of a turn is told, and when.
+/// What every web view of a turn is told, and when, and what it may
+/// change.
 pub(crate) struct News<'a> {
     /// The turn's time on the monotonic clock.
     pub(crate) now: Duration,
     /// The newest state of the monitor.
     pub(crate) shown: &'a Arc<Shown>,
     pub(crate) setup: &'a Setup,
+    pub(crate) preferences: &'a mut Preferences,
 }
 
 /// How far a web view's connection has come.
@@ -73,6 +77,11 @@ struct Open {
     /// Whether its last `ping` is still to be answered. Several before the
     /// answer are one.
     asked: bool,
+    /// The number of its last request.
+    request: Option<u64>,
+    /// The `result` of its last request while it is still to be said.
+    /// Nothing more is read from the web view until it is.
+    result: Option<String>,
     told: Told,
 }
 
@@ -103,17 +112,22 @@ impl Stage {
         }
     }
 
-    /// Takes the message `text`, which came at `now`. False when the
-    /// protocol does not allow it now.
-    fn takes(&mut self, text: &str, now: Duration) -> bool {
+    /// Whether the web view has a `result` to come.
+    fn owes(&self) -> bool {
+        matches!(self, Self::Open(Open { result, .. }) if result.is_some())
+    }
+
+    /// Takes the message `text`, which came in the turn of `news`. False
+    /// when the protocol does not allow it now.
+    fn takes(&mut self, text: &str, news: &mut News<'_>) -> bool {
         match (self, hello::read(text)) {
             // What a browser sent before it read the close is discarded.
             (Self::Closing(_), _) => true,
             (stage @ Self::Greeting(_), Some(Message::Hello(_))) => {
-                *stage = Self::Open(Open::at(now));
+                *stage = Self::Open(Open::at(news.now));
                 true
             }
-            (Self::Open(open), Some(message)) => open.takes(&message),
+            (Self::Open(open), Some(message)) => open.takes(message, news.preferences),
             _ => false,
         }
     }
@@ -125,17 +139,36 @@ impl Open {
         Self {
             heartbeat: Heartbeat::from(now),
             asked: false,
+            request: None,
+            result: None,
             told: Told::default(),
         }
     }
 
     /// Takes `message`. False when it is not allowed after `hello`.
-    fn takes(&mut self, message: &Message) -> bool {
+    fn takes(&mut self, message: Message, preferences: &mut Preferences) -> bool {
         match message {
             Message::Ping {} => self.asked = true,
             Message::Pong {} => {}
             Message::Hello(_) => return false,
+            Message::PreferenceSet(set) => return self.sets(set, preferences),
         }
+        true
+    }
+
+    /// Makes the choice that `set` asks for. False when it is none, or its
+    /// number is not above that of the request before it: then nothing is
+    /// changed.
+    fn sets(&mut self, set: PreferenceSet, preferences: &mut Preferences) -> bool {
+        let PreferenceSet { id, name, value } = set;
+        let rises = self.request.is_none_or(|last| id > last);
+        let Some(choice) = Choice::of(&name, value).filter(|_| rises) else {
+            return false;
+        };
+        let error = preferences.choose(choice).err();
+        let error = error.map(|text| json!({ "code": "not_saved", "text": text }));
+        self.request = Some(id);
+        self.result = Some(json!({ "type": "result", "id": id, "error": error }).to_string());
         true
     }
 
@@ -148,7 +181,12 @@ impl Open {
         if self.heartbeat.pings(news.now) {
             return Some(PING.to_owned());
         }
-        self.told.next(news.shown, || news.setup.message(browser))
+        let result = self.result.take();
+        result.or_else(|| {
+            let setup = || news.setup.message(browser);
+            self.told
+                .next(news.shown, news.preferences.message(), setup)
+        })
     }
 }
 
@@ -171,42 +209,46 @@ impl View {
 
     /// A turn: lets a late one go, reads what it sent when it is `ready`,
     /// and says what there is to say. False when its connection is over.
-    fn attended(&mut self, ready: bool, news: &News<'_>) -> bool {
-        !self.stage.late(news.now) && self.is_there(ready, news.now) && self.speaks(news)
+    fn attended(&mut self, ready: bool, news: &mut News<'_>) -> bool {
+        !self.stage.late(news.now) && self.is_there(ready, news) && self.speaks(news)
     }
 
     /// Reads what it sent when it is `ready`. False when its connection is
     /// over or was silent for too long. One that seems silent is read
     /// first, so that a web monitor that stood still for a while finds what
     /// came meanwhile.
-    fn is_there(&mut self, ready: bool, now: Duration) -> bool {
-        let read = ready || self.stage.silent(now);
-        (!read || self.listens(now)) && !self.stage.silent(now)
+    fn is_there(&mut self, ready: bool, news: &mut News<'_>) -> bool {
+        let read = ready || self.stage.silent(news.now);
+        (!read || self.listens(news)) && !self.stage.silent(news.now)
     }
 
-    /// Reads what it sent, a turn's worth at most. False when its
-    /// connection is over.
-    fn listens(&mut self, now: Duration) -> bool {
+    /// Reads what it sent, a turn's worth at most and nothing after a
+    /// request until that has its `result`. False when its connection is
+    /// over.
+    fn listens(&mut self, news: &mut News<'_>) -> bool {
         for _ in 0..TURN_MESSAGES {
+            if self.stage.owes() {
+                break;
+            }
             match self.socket.hear(&self.stream) {
                 Heard::Over => return false,
                 Heard::Nothing => return true,
-                heard => self.hears(&heard, now),
+                heard => self.hears(&heard, news),
             }
         }
         true
     }
 
-    /// Something came at `now`: what the protocol does not allow closes
-    /// the socket.
-    fn hears(&mut self, heard: &Heard, now: Duration) {
-        self.stage.heard(now);
+    /// Something came in the turn of `news`: what the protocol does not
+    /// allow closes the socket.
+    fn hears(&mut self, heard: &Heard, news: &mut News<'_>) {
+        self.stage.heard(news.now);
         if let Heard::Said(text) = heard
-            && !self.stage.takes(text, now)
+            && !self.stage.takes(text, news)
         {
             // One whose close cannot be written is over at its next write.
             self.socket.close(&self.stream, close::VIOLATION);
-            self.stage = Stage::Closing(now + CLOSE_WITHIN);
+            self.stage = Stage::Closing(news.now + CLOSE_WITHIN);
         }
     }
 
@@ -231,13 +273,21 @@ impl View {
     }
 
     /// What it is waited on for: what it sends, and room while something
-    /// waits to be written to it.
+    /// waits to be written to it. Nothing it sends is waited for while it
+    /// has a `result` to come.
     fn interest(&self) -> Interest {
-        if self.socket.unsent() {
+        if self.stage.owes() {
+            Interest::Write
+        } else if self.socket.unsent() {
             Interest::ReadWrite
         } else {
             Interest::Read
         }
+    }
+
+    /// Whether its socket may hold a message that is to be read now.
+    fn held(&self) -> bool {
+        self.socket.may_hold_more() && !self.stage.owes()
     }
 }
 
@@ -266,13 +316,15 @@ impl Views {
     /// is to be attended to without waiting for its connection, because
     /// its socket may hold a message that was read already.
     pub(crate) fn held(&self) -> impl Iterator<Item = bool> {
-        self.views.iter().map(|view| view.socket.may_hold_more())
+        self.views.iter().map(View::held)
     }
 
     /// Gives each web view its turn: one whose slot of `ready`, in the
     /// order of [`Self::watches`], says so is read, and each is told what
-    /// is new in `news`. Lets go of those whose connections are over.
-    pub(crate) fn attend(&mut self, ready: &[bool], news: &News<'_>) {
+    /// is new in `news`. A preference that one changes is told to those
+    /// after it in the same turn, and to those before it in the next. Lets
+    /// go of those whose connections are over.
+    pub(crate) fn attend(&mut self, ready: &[bool], news: &mut News<'_>) {
         let mut ready = ready.iter().copied();
         self.views
             .retain_mut(|view| view.attended(ready.next().unwrap_or_default(), news));
@@ -292,6 +344,7 @@ mod tests {
     use crate::{
         board::tests::{row, shown},
         hello::tests::HELLO,
+        preferences::tests::preferences_in,
         signin::tests::{HERE, paired_at},
         socket::{
             MESSAGE_MOST,
@@ -313,11 +366,16 @@ mod tests {
         views: Views,
         shown: Arc<Shown>,
         setup: Setup,
+        preferences: Preferences,
+        home: tempfile::TempDir,
     }
 
     impl Hall {
         fn new() -> Self {
+            let home = tempfile::tempdir().unwrap();
             Self {
+                preferences: preferences_in(home.path()),
+                home,
                 views: Views::default(),
                 shown: shown(0, &[]),
                 setup: Setup::of(&WebConfig::parse(b"").unwrap()),
@@ -338,12 +396,13 @@ mod tests {
         }
 
         fn turn(&mut self, ready: &[bool], now: Duration) {
-            let news = News {
+            let mut news = News {
                 now,
                 shown: &self.shown,
                 setup: &self.setup,
+                preferences: &mut self.preferences,
             };
-            self.views.attend(ready, &news);
+            self.views.attend(ready, &mut news);
         }
 
         /// Whether the web view at `index` has something to read.
@@ -367,18 +426,29 @@ mod tests {
             let stream = self.signs_in();
             self.sent(&stream, vec![Frame::text(HELLO)], AT);
             let mut browser = browser(stream);
-            let first = ["setup", "monitor", "sessions", "selection"];
-            assert_eq!(first.map(|_| said(&mut browser)), first);
+            assert_eq!(FIRST.map(|_| said(&mut browser)), FIRST);
             browser
         }
     }
 
+    /// What a web view is told after its `hello`, in this order.
+    const FIRST: [&str; 5] = ["setup", "monitor", "sessions", "selection", "preferences"];
+
     /// The type of the next message the web monitor sent.
     fn said(browser: &mut WebSocket<TcpStream>) -> String {
+        told(browser)["type"].as_str().unwrap().to_owned()
+    }
+
+    /// The next message the web monitor sent.
+    fn told(browser: &mut WebSocket<TcpStream>) -> serde_json::Value {
         let message = browser.read().unwrap();
-        let message = message.to_text().unwrap();
-        let message: serde_json::Value = serde_json::from_str(message).unwrap();
-        message["type"].as_str().unwrap().to_owned()
+        serde_json::from_str(message.to_text().unwrap()).unwrap()
+    }
+
+    /// The request `id` to set the preference `name` to `value`.
+    fn set(id: u64, name: &str, value: serde_json::Value) -> Frame {
+        let set = json!({ "type": "preference_set", "id": id, "name": name, "value": value });
+        Frame::text(set.to_string())
     }
 
     /// Nothing has been sent to `browser` that it has not read.
@@ -563,6 +633,111 @@ mod tests {
         assert_eq!(said(&mut browser), "pong");
     }
 
+    /// WPREF-01 (C28): a request has its `result` and then every web view
+    /// has the new preferences, once. One that changes nothing has its
+    /// `result` alone.
+    #[test]
+    fn wpref_01_a_changed_preference_is_told_to_every_web_view() {
+        let mut hall = Hall::new();
+        let mut other = hall.opened();
+        let stream = hall.signs_in();
+        let mut changing = &stream;
+        let asked = vec![Frame::text(HELLO), set(0, "bell", json!(true))];
+        changing.write_all(&framed(asked)).unwrap();
+        give_up::wait_for("the request to arrive", || hall.arrived(1).then_some(()));
+        hall.turn(&[false, true], AT);
+        let mut changing = browser(stream);
+        let result = json!({ "type": "result", "id": 0, "error": null });
+        assert_eq!(told(&mut changing), result);
+        assert_eq!(FIRST.map(|_| said(&mut changing)), FIRST);
+        assert!(quiet(other.get_ref()), "it was attended to before");
+        hall.turn(&[false, false], AT);
+        let preferences = told(&mut other);
+        assert_eq!(preferences["type"], "preferences");
+        assert_eq!(preferences["bell"], true);
+        assert!(quiet(other.get_ref()) && quiet(changing.get_ref()));
+
+        hall.sent(other.get_ref(), vec![set(9, "bell", json!(true))], AT);
+        assert_eq!(told(&mut other)["id"], 9);
+        assert!(quiet(other.get_ref()));
+    }
+
+    /// WPREF-03 (F19): a choice that cannot be saved is answered with
+    /// `not_saved` and why, and every web view has it all the same.
+    #[test]
+    fn wpref_03_a_choice_that_cannot_be_saved_is_answered_not_saved() {
+        let mut hall = Hall::new();
+        let mut browser = hall.opened();
+        let home = hall.home.path();
+        std::fs::create_dir(home.join(climon2_core::layout::WEB_PREFERENCES)).unwrap();
+        hall.sent(browser.get_ref(), vec![set(1, "bell", json!(true))], AT);
+        let result = told(&mut browser);
+        assert_eq!(
+            (&result["type"], &result["id"]),
+            (&json!("result"), &json!(1))
+        );
+        assert_eq!(result["error"]["code"], "not_saved");
+        let why = result["error"]["text"].as_str().unwrap();
+        assert!(
+            why.starts_with("cannot read web-preferences.toml: "),
+            "{why}"
+        );
+        assert_eq!(told(&mut browser)["bell"], true);
+    }
+
+    /// Requests sent at once are answered in their order, one a turn, so
+    /// that one web view has one write a turn at most. While one is owed
+    /// its `result` nothing it sent is waited for, and the turn after does
+    /// not wait either.
+    #[test]
+    fn requests_sent_at_once_are_answered_one_a_turn() {
+        let mut hall = Hall::new();
+        let mut browser = hall.opened();
+        let widths = |ids: std::ops::Range<u64>| {
+            let one = |id| set(id, "sidebar_width", json!(100 + id));
+            ids.map(one).collect::<Vec<_>>()
+        };
+        hall.sent(browser.get_ref(), widths(1..4), AT);
+        for id in 1..4 {
+            assert_eq!(told(&mut browser)["id"], id);
+            assert_eq!(told(&mut browser)["sidebar_width"], 100 + id);
+            assert!(quiet(browser.get_ref()), "{id}");
+            assert_eq!(hall.views.held().collect::<Vec<_>>(), [true]);
+            hall.turn(&[true], AT);
+        }
+        assert_eq!(hall.views.held().collect::<Vec<_>>(), [false]);
+        assert!(quiet(browser.get_ref()));
+    }
+
+    /// A request that names no preference or a value it may not have, or
+    /// whose number does not rise, closes the socket and changes nothing.
+    #[test]
+    fn a_request_the_protocol_does_not_allow_closes_and_changes_nothing() {
+        for wrong in [
+            set(6, "version", json!(2)),
+            set(6, "bell", json!("on")),
+            set(5, "bell", json!(true)),
+            set(4, "bell", json!(true)),
+        ] {
+            let mut hall = Hall::new();
+            let mut browser = hall.opened();
+            hall.sent(
+                browser.get_ref(),
+                vec![set(5, "sidebar", json!("closed"))],
+                AT,
+            );
+            assert_eq!(
+                [(); 2].map(|()| said(&mut browser)),
+                ["result", "preferences"]
+            );
+            let before = hall.preferences.message().to_owned();
+            hall.sent(browser.get_ref(), vec![wrong], AT);
+            hall.turn(&[false], AT + 10 * SECOND);
+            assert_eq!(rest(browser.get_ref()), closing(close::VIOLATION));
+            assert_eq!(hall.preferences.message(), before);
+        }
+    }
+
     /// A browser that takes nothing holds one message at most, however
     /// much changes: it is waited on for room, others are told meanwhile,
     /// and once it takes what waited it is told the newest state alone.
@@ -572,14 +747,14 @@ mod tests {
         let slow = hall.signs_in();
         hall.sent(&slow, vec![Frame::text(HELLO)], AT);
         let mut slow = browser(slow);
-        assert_eq!([(); 4].map(|()| said(&mut slow))[3], "selection");
+        assert_eq!(FIRST.map(|_| said(&mut slow)), FIRST);
         let quick = hall.signs_in();
         let mut other = &quick;
         other.write_all(&framed(vec![Frame::text(HELLO)])).unwrap();
         give_up::wait_for("the hello to arrive", || hall.arrived(1).then_some(()));
         hall.turn(&[false, true], AT);
         let mut quick = browser(quick);
-        assert_eq!([(); 4].map(|()| said(&mut quick))[3], "selection");
+        assert_eq!(FIRST.map(|_| said(&mut quick)), FIRST);
 
         let long = |says: usize| says.to_string().repeat(MESSAGE_MOST / 8);
         // Changes until the slow one takes no more, and three after that.

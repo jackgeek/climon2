@@ -7,6 +7,7 @@ use crate::{
     clock::{Clock, Now},
     control::Control,
     page,
+    preferences::Preferences,
     records::Records,
     setup::Setup,
     site::Site,
@@ -40,6 +41,8 @@ pub(crate) struct Doors<'a> {
     pub(crate) board: &'a Board,
     /// What each web view is told of the configuration.
     pub(crate) setup: &'a Setup,
+    /// The web view preferences, which a web view may change.
+    pub(crate) preferences: &'a mut Preferences,
 }
 
 /// What the turns of the loop act on.
@@ -52,6 +55,7 @@ struct Hall<'a> {
     site: Site,
     board: &'a Board,
     setup: &'a Setup,
+    preferences: &'a mut Preferences,
 }
 
 impl<'a> Hall<'a> {
@@ -66,6 +70,7 @@ impl<'a> Hall<'a> {
             site: Site::new(doors.folder, port, randomness::fill),
             board: doors.board,
             setup: doors.setup,
+            preferences: doors.preferences,
         })
     }
 }
@@ -137,12 +142,13 @@ fn turn(hall: &mut Hall<'_>, ready: &[bool], now: Now, records: &mut Records) ->
     let (viewing, commanding) = calling.split_at(hall.views.len());
     let site = &mut hall.site;
     site.turn(now);
-    let news = News {
+    let mut news = News {
         now: now.monotonic,
         shown: &hall.board.newest(),
         setup: hall.setup,
+        preferences: hall.preferences,
     };
-    hall.views.attend(viewing, &news);
+    hall.views.attend(viewing, &mut news);
     let signed = hall
         .visitors
         .attend(visiting, now.monotonic, &mut site.at(now));
@@ -229,6 +235,7 @@ pub(crate) mod tests {
     use crate::{
         answers::{self, Refusal},
         clock::Now,
+        preferences::tests::preferences_in,
         records::tests::{printing, unread},
         socket::{
             close,
@@ -266,6 +273,7 @@ pub(crate) mod tests {
         control: Control,
         board: Board,
         setup: Setup,
+        preferences: Preferences,
     }
 
     impl Place {
@@ -274,6 +282,7 @@ pub(crate) mod tests {
             let control = Control::listen(&folder.path().join("web.sock")).unwrap();
             let config = climon2_core::config::web::WebConfig::parse(b"").unwrap();
             Self {
+                preferences: preferences_in(folder.path()),
                 folder,
                 control,
                 board: Board::default(),
@@ -288,6 +297,7 @@ pub(crate) mod tests {
                 folder: self.folder.path(),
                 board: &self.board,
                 setup: &self.setup,
+                preferences: &mut self.preferences,
             }
         }
     }
@@ -917,9 +927,9 @@ pub(crate) mod tests {
             give_up::wait_for("the last of the state messages", || {
                 turn_of(hall);
                 sent += &String::from_utf8_lossy(&taken(stream));
-                sent.contains("older_omitted").then_some(())
+                sent.contains("phone_zoom").then_some(())
             });
-            let at = ["setup", "monitor", "sessions", "selection"]
+            let at = ["setup", "monitor", "sessions", "selection", "preferences"]
                 .map(|kind| sent.find(&format!("\"type\":\"{kind}\"")).expect(kind));
             assert!(at.is_sorted(), "{sent}");
             assert!(sent.contains("\"attention\":3") && sent.contains("\"name\":\"A\""));

@@ -180,7 +180,7 @@ the web monitor keeps only the newest of each.
 | `toast` | `toast` | The [toast](../../../../GLOSSARY.md#status-and-attention) showing now, or null: `{id, kind, session, text, detail, remaining_ms}`. |
 | `bindings` | `prefix`, `take_control`, `commands`, `notice` | The key table: for each command its ID, keys, each key's source and warnings. `notice` names a problem with the saved file. |
 | `availability` | `commands` | For the selected session, each command that cannot run now and why. |
-| `preferences` | one field for each [web view preference](https://github.com/jackgeek/climon2/issues/1142#issuecomment-7805274425) | Sent to every web view when any of them changes. |
+| [`preferences`](preferences.md) | one field for each [web view preference](../../behaviour/web-monitor/preferences.md) | Sent to every web view when any of them changes. |
 | `browsers` | `browsers`, `passkeys` | Every paired browser (`id`, `name`, `address`, `paired`, `last_used`, `views`, `since`, `notifications`, `hide_names`) and every passkey (`id`, `name`, `added`, `last_used`). |
 | `pairing` | `pairing` | The browser pairing this paired browser started, or null. See [Pairing another browser](#pairing-another-browser). |
 
@@ -255,7 +255,7 @@ in flight when the connection is lost is never sent again.
 | `binding_set` | `command`, `key`, `replace` | Bind a key. Refused with `conflict` and the other command's ID unless `replace` is true. |
 | `binding_remove` | `command`, `key` | Remove a key. |
 | `binding_reset` | `command` | Restore one command's keys, or all when null. |
-| `preference_set` | `name`, `value` | Change one web view preference. |
+| [`preference_set`](preference-set.md) | `name`, `value` | Change one web view preference. |
 | `relay_pair` | `address`, `pin` | Pair a relay. |
 | `relay_edit` | `relay`, `name`, `address` | Change a relay's name, address or both. |
 | `relay_disconnect`, `relay_reconnect`, `relay_forget` | `relay` | The links dialog's commands. |

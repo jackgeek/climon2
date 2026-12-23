@@ -25,10 +25,10 @@ use support::{
 };
 
 /// The state messages a web view gets for its `hello`, in order.
-const STATE: [&str; 4] = ["setup", "monitor", "sessions", "selection"];
+const STATE: [&str; 5] = ["setup", "monitor", "sessions", "selection", "preferences"];
 
-/// The next four messages, which are the state messages once each.
-fn state(view: &mut Socket) -> [Value; 4] {
+/// The next five messages, which are the state messages once each.
+fn state(view: &mut Socket) -> [Value; 5] {
     let state = STATE.map(|_| view.message());
     assert_eq!(state.each_ref().map(|message| &message["type"]), STATE);
     state
@@ -90,7 +90,7 @@ fn wmsg_01_a_web_view_is_told_the_state_once_and_then_its_changes() {
     let mut second = browser.sign_in();
     assert!(second.is_open_and_quiet(), "nothing before hello");
     second.say(HELLO);
-    let [setup, monitor, sessions, selection] = state(&mut second);
+    let [setup, monitor, sessions, selection, _] = state(&mut second);
     assert_eq!(setup["browser"], browser.browser_id());
     assert_eq!(setup["address"], second.address());
     assert_eq!(setup["wide_from_px"], 700);

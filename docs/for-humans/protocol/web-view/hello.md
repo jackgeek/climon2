@@ -39,8 +39,9 @@ A field that may be null must still be there.
 ## The web monitor answers
 
 Each of these once, in this order: [`setup`](setup.md),
-[`monitor`](monitor.md), [`sessions`](sessions.md) and
-[`selection`](selection.md). A long list takes several `sessions` messages.
+[`monitor`](monitor.md), [`sessions`](sessions.md),
+[`selection`](selection.md) and [`preferences`](preferences.md). A long list
+takes several `sessions` messages.
 From then on it sends one of them again only when it changes.
 
 ## Rules
@@ -66,4 +67,5 @@ From then on it sends one of them again only when it changes.
 <- {"type":"monitor",…}
 <- {"type":"sessions",…}
 <- {"type":"selection",…}
+<- {"type":"preferences",…}
 ```

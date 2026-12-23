@@ -42,6 +42,8 @@ pub(crate) struct Told {
     /// The state whose list the web view has whole.
     listed: Option<Arc<Shown>>,
     selection: bool,
+    /// The last `preferences` message.
+    preferences: String,
 }
 
 /// The room left in a message.
@@ -58,23 +60,23 @@ impl Room {
 }
 
 impl Told {
-    /// The next message for the web view, given the newest state `shown`
-    /// and what makes the web view's `setup`. None when it has been told
-    /// everything.
+    /// The next message for the web view, given the newest state `shown`,
+    /// the newest `preferences` message and what makes the web view's
+    /// `setup`. None when it has been told everything.
     pub(crate) fn next(
         &mut self,
         shown: &Arc<Shown>,
+        preferences: &str,
         setup: impl FnOnce() -> String,
     ) -> Option<String> {
         if !self.setup {
             self.setup = true;
             return Some(setup());
         }
-        if self.monitor != shown.monitor {
-            self.monitor.clone_from(&shown.monitor);
-            return Some(shown.monitor.clone());
-        }
-        self.sessions(shown).or_else(|| self.selection())
+        newer(&mut self.monitor, &shown.monitor)
+            .or_else(|| self.sessions(shown))
+            .or_else(|| self.selection())
+            .or_else(|| newer(&mut self.preferences, preferences))
     }
 
     /// The `selection`, once.
@@ -138,6 +140,15 @@ impl Told {
     }
 }
 
+/// The message `newest`, when it is another than `told`, the last of its
+/// kind that the web view was told. It has been told it from now on.
+fn newer(told: &mut String, newest: &str) -> Option<String> {
+    (told != newest).then(|| {
+        newest.clone_into(told);
+        newest.to_owned()
+    })
+}
+
 /// `session` as JSON.
 fn quoted(session: &str) -> String {
     Value::from(session).to_string()
@@ -161,9 +172,16 @@ mod tests {
 
     const SETUP: &str = "{\"type\":\"setup\"}";
 
+    const PREFERENCES: &str = "{\"type\":\"preferences\"}";
+
     /// Everything `told` is told next, given `shown`.
     fn all(told: &mut Told, shown: &Arc<Shown>) -> Vec<Value> {
-        std::iter::from_fn(|| told.next(shown, || SETUP.to_owned()))
+        every(told, shown, PREFERENCES)
+    }
+
+    /// Everything `told` is told next, given `shown` and `preferences`.
+    fn every(told: &mut Told, shown: &Arc<Shown>, preferences: &str) -> Vec<Value> {
+        std::iter::from_fn(|| told.next(shown, preferences, || SETUP.to_owned()))
             .inspect(|message| assert!(message.len() <= MESSAGE_MOST, "{}", message.len()))
             .map(|message| serde_json::from_str(&message).unwrap())
             .collect()
@@ -175,8 +193,8 @@ mod tests {
         json!({ "type": "sessions", "rows": rows, "gone": gone, "complete": complete })
     }
 
-    /// WMSG-01 (B): a web view is told `setup`, `monitor`, `sessions` and
-    /// `selection`, once each and in that order, and nothing more until
+    /// WMSG-01 (B): a web view is told `setup`, `monitor`, `sessions`,
+    /// `selection` and `preferences`, once each and in that order, and nothing more until
     /// something changes. With no session its list is empty and complete.
     #[test]
     fn wmsg_01_every_state_message_comes_once() {
@@ -195,7 +213,8 @@ mod tests {
                 json!({ "type": "setup" }),
                 monitor,
                 sessions(&[], &[], true),
-                selection
+                selection,
+                json!({ "type": "preferences" }),
             ]
         );
         assert_eq!(all(&mut told, &empty), [Value::Null; 0]);
@@ -229,6 +248,24 @@ mod tests {
         // A session that comes back is a new row.
         let back = shown(2, &[d, row("b", "first"), again, c.clone()]);
         assert_eq!(all(&mut told, &back), [sessions(&[&c], &[], true)]);
+    }
+
+    /// WPREF-01: changed preferences are told alone, the newest of them, and
+    /// after what changed in the list.
+    #[test]
+    fn wpref_01_changed_preferences_are_told_once() {
+        let mut told = Told::default();
+        let empty = shown(0, &[]);
+        all(&mut told, &empty);
+        let bell = "{\"type\":\"preferences\",\"bell\":true}";
+        let changed = json!({ "type": "preferences", "bell": true });
+        assert_eq!(every(&mut told, &empty, bell), [changed]);
+        assert_eq!(every(&mut told, &empty, bell), [Value::Null; 0]);
+        let types: Vec<_> = every(&mut told, &shown(1, &[row("a", "A")]), PREFERENCES)
+            .iter()
+            .map(|message| message["type"].clone())
+            .collect();
+        assert_eq!(types, ["monitor", "sessions", "preferences"]);
     }
 
     /// What a web view was not told in time is skipped: it is told of the

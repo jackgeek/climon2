@@ -189,6 +189,7 @@ The parts:
 | `src/setup.rs` | The `setup` message, from the configuration. |
 | `src/hello.rs` | The messages a web view may send so far, and the check of every field. |
 | `src/heartbeat.rs` | When a `ping` is due and when a connection is silent for too long. |
+| `src/preferences.rs` | The web view preferences: read at the start, sent to every web view, and saved one at a time. See [Preferences](#preferences). |
 | `src/views.rs` | The connections themselves: their 10 seconds for `hello`, reading, writing and closing. |
 
 What it promises:
@@ -199,14 +200,37 @@ What it promises:
   what changes. Its rows are the monitor's.
 - Nothing is queued for a slow browser. A message is made when the one before
   it is written, from the newest state, so at most one of 65,536 bytes waits
-  for it, with a pointer to each row it was told of. The library's thread
-  never waits for a browser, and no browser waits for another.
+  for it, with a pointer to each row it was told of and the answer to its last
+  request. The library's thread never waits for a browser, and no browser
+  waits for another, except while a changed preference is saved.
 - A web view that says nothing for 15 seconds is let go, and is pinged every 5
   seconds. Both are on the web monitor's clock.
 - No text of a session is written to the log.
 - A stop leaves every session, as the TUI monitor's does. If a client library
   cannot be shown to have stopped, the whole process ends at once with
   status 125.
+
+### Preferences
+
+The [web view preferences](../../docs/for-humans/behaviour/web-monitor/preferences.md)
+are one set for every web view. The steps for one change:
+
+1. A `preference_set` is checked. Its name must be a field of the registry
+   (`climon2_core::web_preferences`), its value one that the field may have,
+   and its `id` higher than the last. Anything else closes the socket with
+   code 4007, and nothing changes. So a web view can write nothing but these
+   fields.
+2. The choice holds from then on, whether or not it is saved.
+3. If it changes anything, or was not saved before, the file is replaced
+   through `climon2_monitor::saved`, as the TUI's preferences file is.
+4. The web view gets the `result`, then every web view the new `preferences`,
+   made from the newest state as the other state messages are.
+
+The save runs on the thread that serves browsers, as the save of a paired
+browser does. It costs one read, one small file written and synced, a
+rename, and a listing of the climon2 home for what an interrupted save left.
+The web monitor reads nothing more from a web view that has a `result` to
+come, so each web view causes one save a turn at most.
 
 What is left: a session's own bytes, with their window and queue
 ([#1382](https://github.com/jackgeek/climon2/issues/1382)). Until then a
@@ -539,7 +563,8 @@ in `pins/THIRD-PARTY-NOTICES.txt`.
   `c2 web pair` starts, and the parts of WCMD-03 at `localhost`), which runs
   the command in a terminal, `crates/climon2-e2e/tests/web_signin.rs`
   (WSIGN-01, and the 10 seconds a connection has to sign in), and
-  `crates/climon2-e2e/tests/web_views.rs` (WMSG-01, WMSG-06 and WLOSS-01).
+  `crates/climon2-e2e/tests/web_views.rs` (WMSG-01, WMSG-06 and WLOSS-01), and
+  `crates/climon2-e2e/tests/web_preferences.rs` (WPREF-01 to WPREF-03).
   A page test, `crates/climon2-e2e/browser/tests/sessions.spec.ts`, holds in
   three browsers that a session's text is listed as text.
 
@@ -619,4 +644,9 @@ scenario say `supplement` there instead of a layer.
 | WMSG-06 Web: a browser that offers compression gets a socket with no extension | `wmsg_06_no_compression_is_negotiated` (`climon2-e2e/tests/web_views.rs`) |
 | WLOSS-01 Contract: a ping is due at 5 seconds and not a millisecond before; 14.999 seconds of silence keep a connection and 15 end it, on each side | `wloss_01_a_ping_is_due_every_5_seconds`, `wloss_01_a_connection_is_lost_at_15_seconds_of_silence` (`src/heartbeat.rs`), `wloss_01_a_web_view_is_pinged_every_5_seconds_and_stays_while_it_answers`, `wloss_01_a_web_view_is_given_up_at_15_seconds_of_silence` (`src/views.rs`); the page's side: `page/tests/connection.test.ts` |
 | WLOSS-01 Web, on the test's clock: `ping` messages every 5 seconds and none of the WebSocket's own; a web view that answers stays; one silent for 14.999 seconds is there and one silent for 15 is not. Its Page layer comes with the page's sign-in | `wloss_01_a_silent_web_view_is_given_up_at_15_seconds_and_not_before` (`climon2-e2e/tests/web_views.rs`) |
+| WPREF-01 Contract: the fields, their values and defaults, and the names of a key row, held to the list of all there ever were | `climon2-core/tests/preferences_registry.rs`, `src/web_preferences.rs` of `climon2-core` |
+| WPREF-01 Contract: every preference is changed, is in the message at once and is there after a restart; a new file holds every value but one a setting decides; a web view can choose nothing but a preference's own values | `wpref_01_each_preference_is_changed_and_kept`, `wpref_01_a_new_file_holds_every_value_but_a_settings`, `a_web_view_can_choose_nothing_but_a_preferences_own_values` (`src/preferences.rs`), `wpref_01_changed_preferences_are_told_once` (`src/telling.rs`), `wpref_01_a_changed_preference_is_told_to_every_web_view`, `requests_sent_at_once_are_answered_one_a_turn`, `a_request_the_protocol_does_not_allow_closes_and_changes_nothing` (`src/views.rs`) |
+| WPREF-01 Web: each change reaches a web view of another browser at once; every browser gets the same set when it connects again, and so does one paired later; the set is there after a restart, in a file only the user can read. Its Page layer comes with Settings (#1346) | `wpref_01_one_shared_set_is_applied_at_once_and_kept` (`climon2-e2e/tests/web_preferences.rs`) |
+| WPREF-02 Contract and Web: a missing file, one that is not TOML and one without a version give defaults; a wrong field alone takes its default; the first problem is one line and one record without the file's contents; the file is as it was until a choice changes, and then every other byte is kept | `wpref_02_a_file_that_counts_as_missing_gives_defaults`, `wpref_02_a_wrong_field_alone_takes_its_default`, `wpref_02_a_write_changes_one_field_and_nothing_else`, `a_key_row_of_the_file_is_mended` (`src/preferences.rs`), `wpref_02_a_wrong_preferences_file_is_one_record_and_one_line` (`src/records.rs`), `wpref_02_a_file_with_mistakes_is_used_as_far_as_it_goes` (`climon2-e2e/tests/web_preferences.rs`) |
+| WPREF-03 Contract and Web: a choice that cannot be saved is answered `not_saved` with why, holds in every web view for the run, leaves one record, and is saved when it is made again and can be. Its Page layer, the toast, comes with the page's toasts | `wpref_03_a_choice_that_cannot_be_saved_holds_and_is_tried_again` (`src/preferences.rs`), `wpref_03_a_choice_that_cannot_be_saved_is_answered_not_saved` (`src/views.rs`), `wpref_03_a_choice_not_saved_is_one_record` (`src/records.rs`), `wpref_03_a_choice_that_cannot_be_saved_holds_for_the_run` (`climon2-e2e/tests/web_preferences.rs`) |
 | WCMD-03 Web, the parts at `localhost`: the code in two groups, the address to open and no QR code; with no web monitor, and with no terminal, it exits 125 with its reason and starts nothing | `wcmd_03_pair_needs_a_running_web_monitor_and_a_terminal` (`climon2-e2e/tests/web_pairing.rs`) |

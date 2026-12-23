@@ -1,12 +1,13 @@
 //! What a web view that has signed in may send so far (web view protocol,
-//! Messages from the web view): `hello` once, and `ping` and `pong` after
-//! it. A message that is none of these, or that is not exactly what the
+//! Messages from the web view): `hello` once, and `ping`, `pong` and
+//! `preference_set` after it. A message that is none of these, or that is not exactly what the
 //! protocol says of its fields, is a protocol violation.
 //!
 //! What a `hello` says is read and checked here and acted on by the
 //! tickets that show a session, from
 //! [#1339](https://github.com/jackgeek/climon2/issues/1339) on.
 use serde::Deserialize;
+use serde_json::Value;
 use std::num::NonZeroU16;
 
 /// A message of a web view.
@@ -17,6 +18,17 @@ pub(crate) enum Message {
     // With braces: a unit variant would let unknown fields pass.
     Ping {},
     Pong {},
+    PreferenceSet(PreferenceSet),
+}
+
+/// A request to change one web view preference. Whether there is one of
+/// that name that may have that value is [`crate::preferences`]'s to say.
+#[derive(Debug, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct PreferenceSet {
+    pub(crate) id: u64,
+    pub(crate) name: String,
+    pub(crate) value: Value,
 }
 
 /// Why and how a web view connected.
@@ -131,6 +143,33 @@ pub(crate) mod tests {
         assert_eq!(read(" {\"type\": \"pong\"} "), Some(Message::Pong {}));
         assert_eq!(read("{\"type\":\"ping\",\"id\":1}"), None);
         assert_eq!(read("{\"type\":\"pong\",\"type\":\"pong\"}"), None);
+    }
+
+    /// A request to change a preference has a number, a name and a value,
+    /// each once and nothing else.
+    #[test]
+    fn a_preference_set_is_read_as_the_protocol_says() {
+        let text = r#"{"type":"preference_set","id":7,"name":"bell","value":true}"#;
+        let set = PreferenceSet {
+            id: 7,
+            name: "bell".to_owned(),
+            value: Value::Bool(true),
+        };
+        assert_eq!(read(text), Some(Message::PreferenceSet(set)));
+        for (part, wrong) in [
+            ("\"id\":7,", ""),
+            ("\"name\":\"bell\",", ""),
+            (",\"value\":true", ""),
+            ("\"id\":7", "\"id\":-1"),
+            ("\"id\":7", "\"id\":\"7\""),
+            ("\"bell\"", "null"),
+            ("true", "true,\"value\":true"),
+            ("true", "true,\"other\":1"),
+        ] {
+            let changed = text.replacen(part, wrong, 1);
+            assert_ne!(changed, text);
+            assert_eq!(read(&changed), None, "{changed}");
+        }
     }
 
     /// Anything else is a violation: no JSON, no object, another type or
