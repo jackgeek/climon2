@@ -1,0 +1,1588 @@
+//! The session each web view shows (ADR 0012, ADR 0019), as the thread
+//! that owns the monitor library keeps it: each web view is one holder of
+//! the library's, and draws one screen at most.
+//!
+//! A web view draws nothing it was not sent with a `show`, and every
+//! `show` has a higher restoration number than the one before. A `show`
+//! is made of a session that this web monitor controls, at exactly the
+//! size its web view reported, and its bytes pass the browser filter
+//! ([`crate::filter`]) before they are handed on, as do the bytes that
+//! follow it.
+//!
+//! What a user types reaches a session only when it was typed on the
+//! picture that the session's screen is:
+//!
+//! - Input names the `show` it was made on. Input for the current `show`
+//!   is taken once the web view has drawn that restoration whole. Until
+//!   then the web view covers its session for the library, so the session
+//!   is not viewed either.
+//! - A change of size restores the session again, within one control
+//!   period. Keys typed from the picture that was whole before it, until
+//!   the new one is drawn, are for that same session and are handed to the
+//!   library, which keeps them until the session takes them (owner's
+//!   decision on #1339, #1937). Until the new picture is whole the web
+//!   view only glances at its session: it is not viewed. A mouse report is
+//!   never taken for another picture than the one it was made on, nor
+//!   from the moment the web view reports another size than that
+//!   picture's.
+//! - Any other new `show`, of another session, of another control period,
+//!   of the same size again or after the web view fell behind, begins
+//!   anew: input for an older `show` is dropped and reaches no session.
+//!
+//! The rules are written against [`Sessions`], what this module asks of
+//! the monitor library, so that they are tested without a session.
+use crate::{
+    asked::Answer,
+    filter::Filter,
+    showing::{Ask, Asked, Exchange, Kind, NO_SELECTION, Presence, Report, Show, Viewing},
+};
+use serde_json::Value;
+use std::collections::BTreeMap;
+
+/// A control period of a session.
+pub(super) type Period = (u64, u64);
+
+/// How a holder's session stands.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct Standing {
+    /// The session reference of the session it selected.
+    pub(super) session: Option<String>,
+    /// What the web view draws in the session's place, and the session's
+    /// control state, as the protocol's `selection` names them.
+    pub(super) view: &'static str,
+    pub(super) control: Option<&'static str>,
+    /// What to say in the session's place.
+    pub(super) message: Option<String>,
+    /// The control period in which this web monitor controls the session
+    /// with its restoration ready; none while it does not.
+    pub(super) period: Option<Period>,
+    /// It controls the session, which is being restored.
+    pub(super) restoring: bool,
+}
+
+impl Standing {
+    /// Whether a session that its user chose may still come to be taken:
+    /// it is not connected yet, so nobody was asked for control of it.
+    fn waits(&self) -> bool {
+        let unasked = self.view == "empty" || self.control.is_none();
+        self.session.is_some() && self.view != "placeholder" && unasked
+    }
+}
+
+/// A holder that selected no session.
+impl Default for Standing {
+    fn default() -> Self {
+        Self {
+            session: None,
+            view: "none",
+            control: None,
+            message: None,
+            period: None,
+            restoring: false,
+        }
+    }
+}
+
+/// A restoration of a session.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct Restored {
+    pub(super) size: (u16, u16),
+    pub(super) bytes: Vec<u8>,
+    pub(super) older_omitted: bool,
+}
+
+/// Why there is no restoration.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Unrestored {
+    /// The session shows no terminal content.
+    Nothing,
+    /// Its screen alone is larger than a `show` may be.
+    TooLarge,
+}
+
+/// What the library said of a session since it was last asked.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) enum Heard {
+    /// The session with this reference took these bytes after its last
+    /// restoration.
+    Bytes(String, Vec<u8>),
+    /// The last restoration of the session with this reference is one no
+    /// more: what followed it follows it no longer.
+    Superseded(String),
+}
+
+/// What this module asks of the monitor library.
+pub(super) trait Sessions {
+    /// One holder of the library's.
+    type Holder: Copy + Eq;
+
+    /// A new holder, which selected nothing.
+    fn join(&mut self) -> Self::Holder;
+
+    /// `holder` is gone, and what it showed is shown no longer.
+    fn part(&mut self, holder: Self::Holder);
+
+    /// `holder` chooses the session with the reference `session` and
+    /// takes it.
+    fn select(
+        &mut self,
+        holder: Self::Holder,
+        session: &str,
+        views: &Viewers<Self::Holder>,
+    ) -> Answer;
+
+    /// `holder` takes control of the session it selected, which shows the
+    /// placeholder: its user chose the session, and it could not be taken
+    /// at that moment.
+    fn take(&mut self, holder: Self::Holder, views: &Viewers<Self::Holder>);
+
+    /// The size that `holder` reports changed.
+    fn resize(&mut self, holder: Self::Holder, views: &Viewers<Self::Holder>);
+
+    /// The user of `holder` typed `bytes`, or its mouse reported them.
+    fn typed(
+        &mut self,
+        holder: Self::Holder,
+        kind: Kind,
+        bytes: Vec<u8>,
+        views: &Viewers<Self::Holder>,
+    );
+
+    /// One step of the monitor.
+    fn step(&mut self, views: &Viewers<Self::Holder>);
+
+    /// A web view has drawn its picture whole: the library hears how the
+    /// web views present their sessions now, so that what is typed next
+    /// is typed on a session that is seen.
+    fn seen(&mut self, views: &Viewers<Self::Holder>);
+
+    /// What was said of the sessions since the last call, in order.
+    fn heard(&mut self) -> Vec<Heard>;
+
+    /// How the session of `holder` stands now.
+    fn standing(&self, holder: Self::Holder) -> Standing;
+
+    /// A restoration of the session of `holder` in `budget` bytes at
+    /// most. What the session takes from now on is [`Heard`] after it.
+    fn restoration(&mut self, holder: Self::Holder, budget: usize) -> Result<Restored, Unrestored>;
+}
+
+/// What one web view draws: the screen of its latest `show`.
+#[derive(Debug)]
+struct Screen {
+    session: String,
+    period: Period,
+    size: (u16, u16),
+    /// The restoration number of its `show`.
+    number: u32,
+    /// The web view has drawn its restoration whole.
+    painted: bool,
+    /// Its restoration was superseded: nothing follows it any more.
+    stale: bool,
+    /// The oldest `show` whose picture this one continues by changes of
+    /// size alone, when that one was drawn whole.
+    since: Option<u32>,
+    older_omitted: bool,
+    filter: Filter,
+}
+
+impl Screen {
+    /// The oldest `show` on which keys may have been typed that are for
+    /// this screen's session as it is: none while no picture of it was
+    /// drawn whole.
+    fn keys_from(&self) -> Option<u32> {
+        self.since.or(self.painted.then_some(self.number))
+    }
+
+    /// Whether the bytes `session` takes follow this screen.
+    fn follows(&self, session: &str) -> bool {
+        self.session == session && !self.stale
+    }
+
+    /// Whether the picture is the session as it is now, drawn whole.
+    fn current(&self) -> bool {
+        self.painted && !self.stale
+    }
+
+    /// Whether input of `kind` made on the `show` with the number
+    /// `restoration` is for this screen.
+    fn takes(&self, restoration: u32, kind: Kind) -> bool {
+        match kind {
+            Kind::Keys => self
+                .keys_from()
+                .is_some_and(|from| from <= restoration && restoration <= self.number),
+            Kind::Pointer => self.current() && restoration == self.number,
+        }
+    }
+
+    /// What a `show` of `session` in `period` at `size` continues of this
+    /// screen: the `show` its keys count from, when it is this session in
+    /// this control period at another size. Anything else begins anew.
+    fn continued(&self, session: &str, period: Period, size: (u16, u16)) -> Option<u32> {
+        let resized = self.session == session && self.period == period && self.size != size;
+        self.keys_from().filter(|_| resized)
+    }
+}
+
+/// One web view, as a holder of the library's.
+#[derive(Debug)]
+pub(super) struct Viewer<H> {
+    pub(super) holder: H,
+    report: Report,
+    /// The session it selected, as the library last said.
+    selected: Option<String>,
+    /// The restoration number of its last `show`.
+    numbered: u32,
+    /// It needs a `show`, once its session can give one.
+    due: bool,
+    /// Its user chose its session, which this web monitor has not asked
+    /// for control of yet.
+    choosing: bool,
+    /// The screen of its session was too large for a `show`.
+    too_large: bool,
+    screen: Option<Screen>,
+    /// The last `selection` it was told.
+    told: String,
+}
+
+impl<H> Viewer<H> {
+    pub(super) fn new(holder: H) -> Self {
+        Self {
+            holder,
+            report: Report {
+                presence: Presence::Covered,
+                focused: false,
+                size: None,
+            },
+            selected: None,
+            numbered: 0,
+            due: false,
+            choosing: false,
+            too_large: false,
+            screen: None,
+            told: NO_SELECTION.to_owned(),
+        }
+    }
+
+    /// How it presents its session to the library. A session whose
+    /// picture is not drawn whole is covered, so it is not viewed and
+    /// takes no input. While a change of size restores a picture that was
+    /// whole, the session is seen at most: keys are still for it, and it
+    /// is not viewed.
+    pub(super) fn presence(&self) -> Presence {
+        match &self.screen {
+            Some(screen) if screen.current() => self.report.presence,
+            Some(screen) if screen.keys_from().is_some() => {
+                self.report.presence.min(Presence::Glanced)
+            }
+            _ => Presence::Covered,
+        }
+    }
+
+    pub(super) fn focused(&self) -> bool {
+        self.report.focused
+    }
+
+    pub(super) fn size(&self) -> Option<(u16, u16)> {
+        self.report.size
+    }
+
+    /// It reports `report`. Whether its size changed, for which a `show`
+    /// is due.
+    fn reports(&mut self, report: Report) -> bool {
+        let resized = self.report.size != report.size;
+        self.report = report;
+        self.due |= resized;
+        resized
+    }
+
+    /// It fell behind: what it drew is no picture of its session any
+    /// more.
+    fn behind(&mut self) -> bool {
+        self.screen = None;
+        self.due = true;
+        true
+    }
+
+    /// Its user chose a session: what it drew is of no use any more.
+    fn chose(&mut self) {
+        self.screen = None;
+        self.too_large = false;
+        self.due = true;
+        self.choosing = true;
+    }
+
+    /// Whether control of its session is to be taken now, as it `stands`:
+    /// its user chose it, and it shows the placeholder because it could
+    /// not be taken when it was chosen. That is asked once for a choice.
+    /// A session that is being taken, is controlled or has ended needs
+    /// nothing more, and one that is not connected yet is waited for.
+    fn takes_control(&mut self, standing: &Standing) -> bool {
+        let takes = self.choosing && standing.view == "placeholder";
+        self.choosing = self.choosing && standing.waits();
+        takes
+    }
+
+    /// Whether input of `kind` made on the `show` with the number
+    /// `restoration` is for the session it shows.
+    fn takes(&self, restoration: u32, kind: Kind) -> bool {
+        let screen = self.screen.as_ref();
+        screen.is_some_and(|screen| {
+            // A mouse report names cells of the picture, which is at the
+            // size the web view has only until that size changes.
+            let placed = kind == Kind::Keys || Some(screen.size) == self.report.size;
+            placed && screen.takes(restoration, kind)
+        })
+    }
+
+    /// It has drawn the whole restoration of the `show` with the number
+    /// `restoration`. Whether that is the picture it has.
+    fn painted(&mut self, restoration: u32) -> bool {
+        let screen = self.screen.as_mut();
+        let screen = screen.filter(|screen| screen.number == restoration);
+        screen.is_some_and(|screen| {
+            screen.painted = true;
+            // Keys count from this picture now.
+            screen.since = None;
+            true
+        })
+    }
+
+    /// The library said `heard`. Bytes for the session its screen follows
+    /// pass the filter and are returned. A superseded restoration ends
+    /// what follows its screen, and a new `show` is due.
+    fn hears(&mut self, heard: &Heard) -> Option<Vec<u8>> {
+        match heard {
+            Heard::Bytes(session, bytes) => {
+                let screen = self.screen.as_mut();
+                let screen = screen.filter(|screen| screen.follows(session))?;
+                Some(screen.filter.pass(bytes))
+            }
+            Heard::Superseded(session) => {
+                self.superseded(session);
+                None
+            }
+        }
+    }
+
+    /// The last restoration of `session` is one no more: what follows a
+    /// screen of that session follows it no longer, and when it is the
+    /// session selected, a new `show` is due.
+    fn superseded(&mut self, session: &String) {
+        self.due |= self.selected.as_ref() == Some(session);
+        let screen = self.screen.as_mut();
+        let screen = screen.filter(|screen| screen.session == *session);
+        screen.into_iter().for_each(|screen| screen.stale = true);
+    }
+
+    /// Lets go of a screen that is no picture of how its session `stands`
+    /// now: another session is selected, or this web monitor controls it
+    /// no longer, or in another control period. A `show` is due then.
+    fn keeps(&mut self, standing: &Standing) {
+        let kept = |screen: &Screen| {
+            let selected = standing.session.as_ref() == Some(&screen.session);
+            selected && (standing.restoring || standing.period == Some(screen.period))
+        };
+        if self.screen.as_ref().is_some_and(|screen| !kept(screen)) {
+            self.screen = None;
+            self.due = true;
+        }
+    }
+
+    /// The `show` of `restored`, a restoration of the session that
+    /// `stands` so in `period`: the screen is the web view's from now on.
+    fn shows(&mut self, standing: &Standing, period: Period, restored: Restored) -> Show {
+        let session = standing.session.clone().unwrap_or_default();
+        let (columns, rows) = restored.size;
+        let before = self.screen.as_ref();
+        let since = before.and_then(|screen| screen.continued(&session, period, restored.size));
+        // No run reaches the last number: none is ever used twice.
+        self.numbered = self.numbered.saturating_add(1);
+        let mut filter = Filter::default();
+        let restoration = filter.pass(&restored.bytes);
+        let message = serde_json::json!({
+            "type": "show", "restoration": self.numbered, "session": session,
+            "columns": columns, "rows": rows,
+        });
+        self.too_large = false;
+        self.screen = Some(Screen {
+            session,
+            period,
+            size: restored.size,
+            number: self.numbered,
+            painted: false,
+            stale: false,
+            since,
+            older_omitted: restored.older_omitted,
+            filter,
+        });
+        Show {
+            message: message.to_string(),
+            number: self.numbered,
+            restoration,
+        }
+    }
+
+    /// The control period to make its `show` in, when one is due and can
+    /// be made as its session `stands`: this web monitor controls the
+    /// session, and the web view reported a size. It is due no longer.
+    fn owed(&mut self, standing: &Standing) -> Option<Period> {
+        let sized = self.due && self.report.size.is_some();
+        let period = standing.period.filter(|_| sized)?;
+        self.due = false;
+        Some(period)
+    }
+
+    /// The `show` of what its session `restored` to in `period`, when
+    /// that is at the size it reported. A restoration at another size is
+    /// not shown: the one that brings the session to its size supersedes
+    /// it, and the `show` is due again then. A screen too large for a
+    /// `show` leaves it with no picture.
+    fn restored(
+        &mut self,
+        standing: &Standing,
+        period: Period,
+        restored: Result<Restored, Unrestored>,
+    ) -> Option<Show> {
+        match restored {
+            Ok(restored) if Some(restored.size) == self.report.size => {
+                Some(self.shows(standing, period, restored))
+            }
+            Ok(_) | Err(Unrestored::Nothing) => None,
+            Err(Unrestored::TooLarge) => {
+                self.screen = None;
+                self.too_large = true;
+                None
+            }
+        }
+    }
+
+    /// The `selection` message for a session that `stands` so, when it is
+    /// another than the last it was told.
+    fn tells(&mut self, standing: &Standing) -> Option<String> {
+        let selection = self.selection(standing);
+        let changed = selection != self.told;
+        changed.then(|| {
+            self.told.clone_from(&selection);
+            selection
+        })
+    }
+
+    /// The `selection` message for a session that `stands` so.
+    fn selection(&self, standing: &Standing) -> String {
+        let view = match (standing.view, self.too_large) {
+            ("live", true) => "too_large",
+            (view, _) => view,
+        };
+        let older = self
+            .screen
+            .as_ref()
+            .is_some_and(|screen| screen.older_omitted);
+        let [session, control, message] = [
+            Value::from(standing.session.as_deref()),
+            Value::from(standing.control),
+            Value::from(standing.message.as_deref()),
+        ];
+        format!(
+            "{{\"type\":\"selection\",\"session\":{session},\"view\":{},\"control\":{control},\
+             \"message\":{message},\"older_omitted\":{older}}}",
+            Value::from(view)
+        )
+    }
+}
+
+/// Every web view that said `hello`, by its number.
+#[derive(Debug)]
+pub(super) struct Viewers<H> {
+    /// The most bytes of one restoration.
+    budget: usize,
+    pub(super) views: BTreeMap<Viewing, Viewer<H>>,
+}
+
+impl<H: Copy + Eq> Viewers<H> {
+    /// No web view yet. A restoration has `budget` bytes at most.
+    pub(super) fn new(budget: usize) -> Self {
+        Self {
+            budget,
+            views: BTreeMap::new(),
+        }
+    }
+
+    /// One turn of the library's thread: does what the web views asked on
+    /// `exchange`, steps the monitor, and leaves there what each web view
+    /// is told and draws.
+    pub(super) fn turn<S: Sessions<Holder = H>>(&mut self, sessions: &mut S, exchange: &Exchange) {
+        for asked in exchange.asked() {
+            self.asked(asked, sessions, exchange);
+        }
+        sessions.step(self);
+        for heard in sessions.heard() {
+            self.hears(&heard, exchange);
+        }
+        let views = self
+            .views
+            .iter()
+            .map(|(view, viewer)| (*view, viewer.holder));
+        for view in views.collect::<Vec<_>>() {
+            self.settles(view, sessions, exchange);
+        }
+    }
+
+    /// What one web view asked. One that is new joins the library's
+    /// holders first, and one that is gone parts from them last.
+    fn asked<S: Sessions<Holder = H>>(
+        &mut self,
+        asked: Asked,
+        sessions: &mut S,
+        exchange: &Exchange,
+    ) {
+        let Asked { view, asks, gone } = asked;
+        let joined = self.views.entry(view);
+        let holder = joined
+            .or_insert_with(|| Viewer::new(sessions.join()))
+            .holder;
+        for ask in asks {
+            self.asks(view, holder, ask, sessions, exchange);
+        }
+        if gone {
+            self.views.remove(&view);
+            sessions.part(holder);
+        }
+    }
+
+    /// Does `ask` of the web view `view`, the library's `holder`.
+    fn asks<S: Sessions<Holder = H>>(
+        &mut self,
+        view: Viewing,
+        holder: H,
+        ask: Ask,
+        sessions: &mut S,
+        exchange: &Exchange,
+    ) {
+        match ask {
+            Ask::Report(report) => self.reported(view, holder, report, sessions),
+            Ask::Select(session) => {
+                let answer = self.selected(view, holder, &session, sessions);
+                exchange.answer(view, answer);
+            }
+            drawn => self.drew(view, holder, drawn, sessions),
+        }
+    }
+
+    /// Does `ask` of the web view `view`, the library's `holder`, when
+    /// it is about what the web view drew: that it drew a restoration
+    /// whole, what was typed on one, and that it fell behind.
+    fn drew<S: Sessions<Holder = H>>(
+        &mut self,
+        view: Viewing,
+        holder: H,
+        ask: Ask,
+        sessions: &mut S,
+    ) {
+        match ask {
+            Ask::Painted(restoration) => self.painted(view, restoration, sessions),
+            Ask::Typed {
+                restoration,
+                kind,
+                bytes,
+            } => {
+                let taken = self.change(view, |viewer| viewer.takes(restoration, kind));
+                let typed = Some((kind, bytes)).filter(|_| taken);
+                typed
+                    .into_iter()
+                    .for_each(|(kind, bytes)| sessions.typed(holder, kind, bytes, self));
+            }
+            Ask::CaughtUp => {
+                self.change(view, Viewer::behind);
+            }
+            // Done before this.
+            Ask::Report(_) | Ask::Select(_) => {}
+        }
+    }
+
+    /// The user of the web view `view`, the library's `holder`, chose
+    /// `session`. When the library has it so, what the web view drew is
+    /// of no use any more.
+    fn selected<S: Sessions<Holder = H>>(
+        &mut self,
+        view: Viewing,
+        holder: H,
+        session: &str,
+        sessions: &mut S,
+    ) -> Answer {
+        let answer = sessions.select(holder, session, self);
+        let chosen = self.views.get_mut(&view).filter(|_| answer.is_ok());
+        chosen.into_iter().for_each(Viewer::chose);
+        answer
+    }
+
+    /// The web view `view` drew the restoration of the `show` with the
+    /// number `restoration` whole. When that is the picture it has, the
+    /// library hears at once that its session is seen.
+    fn painted<S: Sessions<Holder = H>>(
+        &mut self,
+        view: Viewing,
+        restoration: u32,
+        sessions: &mut S,
+    ) {
+        if self.change(view, |viewer| viewer.painted(restoration)) {
+            sessions.seen(self);
+        }
+    }
+
+    /// What `change` gives for the web view `view`; false for one that
+    /// is not there.
+    fn change(&mut self, view: Viewing, change: impl FnOnce(&mut Viewer<H>) -> bool) -> bool {
+        self.views.get_mut(&view).is_some_and(change)
+    }
+
+    /// The web view `view`, the library's `holder`, reports `report`. A
+    /// changed size is the session's from now on.
+    fn reported<S: Sessions<Holder = H>>(
+        &mut self,
+        view: Viewing,
+        holder: H,
+        report: Report,
+        sessions: &mut S,
+    ) {
+        if self.change(view, |viewer| viewer.reports(report)) {
+            sessions.resize(holder, self);
+        }
+    }
+
+    /// The library said `heard`: each web view whose screen follows that
+    /// session is handed what passes of it.
+    fn hears(&mut self, heard: &Heard, exchange: &Exchange) {
+        for (view, viewer) in &mut self.views {
+            if let Some(passed) = viewer.hears(heard) {
+                exchange.live(*view, &passed);
+            }
+        }
+    }
+
+    /// Takes control for the web view `view`, the library's `holder`,
+    /// when its user chose a session that could not be taken then and can
+    /// be now.
+    fn honours<S: Sessions<Holder = H>>(&mut self, view: Viewing, holder: H, sessions: &mut S) {
+        let standing = sessions.standing(holder);
+        if self.change(view, |viewer| viewer.takes_control(&standing)) {
+            sessions.take(holder, self);
+        }
+    }
+
+    /// Makes the `show` that `view`, the library's `holder`, is due, when
+    /// its session can give one at the size it reported, and tells it its
+    /// `selection` when that changed.
+    fn settles<S: Sessions<Holder = H>>(
+        &mut self,
+        (view, holder): (Viewing, H),
+        sessions: &mut S,
+        exchange: &Exchange,
+    ) {
+        self.honours(view, holder, sessions);
+        let standing = sessions.standing(holder);
+        let budget = self.budget;
+        let Some(viewer) = self.views.get_mut(&view) else {
+            return;
+        };
+        viewer.selected.clone_from(&standing.session);
+        viewer.keeps(&standing);
+        if let Some(period) = viewer.owed(&standing) {
+            let restored = sessions.restoration(holder, budget);
+            let show = viewer.restored(&standing, period, restored);
+            show.into_iter().for_each(|show| exchange.show(view, show));
+        }
+        let selection = viewer.tells(&standing);
+        selection
+            .into_iter()
+            .for_each(|selection| exchange.select(view, selection));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // WTERM-04 and WTERM-02 of the web monitor acceptance documents, in the
+    // crate: what a web view draws and what of its input reaches a session,
+    // against a monitor library that the test plays. Each expectation is
+    // written from ADR 0012, ADR 0019, the web view protocol's pages for
+    // `show`, `selection` and Terminal bytes, and the owner's decision on
+    // #1339 that keys typed over a change of size are kept.
+    use super::*;
+    use crate::{
+        asked::{Code, Refusal},
+        showing::{Line, Said, tests::VIEWED},
+    };
+    use serde_json::json;
+
+    const SESSION: &str = "0b7c";
+    const OTHER: &str = "0b7d";
+    /// The size of [`VIEWED`].
+    const SIZE: (u16, u16) = (80, 24);
+    const BUDGET: usize = 4096;
+
+    /// The monitor library, as a test plays it.
+    #[derive(Default)]
+    struct Played {
+        joined: u32,
+        /// Everything that was asked of it, in order.
+        log: Vec<String>,
+        stands: BTreeMap<u32, Standing>,
+        restores: BTreeMap<u32, Result<Restored, Unrestored>>,
+        heard: Vec<Heard>,
+        /// What the next `select` is refused with.
+        refuses: Option<Code>,
+        /// How the web views presented their sessions each time the library
+        /// was told that one of them drew its picture whole.
+        seen: Vec<String>,
+    }
+
+    impl Played {
+        fn asked(&mut self) -> Vec<String> {
+            std::mem::take(&mut self.log)
+        }
+    }
+
+    /// What `views` answer the library for `holder`, as it is when asked.
+    fn answered(views: &Viewers<u32>, holder: u32) -> String {
+        let mut viewers = views.views.values();
+        let viewer = viewers.find(|viewer| viewer.holder == holder).unwrap();
+        format!(
+            "{:?} {} {:?}",
+            viewer.presence(),
+            viewer.focused(),
+            viewer.size()
+        )
+    }
+
+    impl Sessions for Played {
+        type Holder = u32;
+
+        fn join(&mut self) -> u32 {
+            self.joined += 1;
+            self.log.push(format!("join {}", self.joined));
+            self.joined
+        }
+
+        fn part(&mut self, holder: u32) {
+            self.log.push(format!("part {holder}"));
+        }
+
+        fn select(&mut self, holder: u32, session: &str, _: &Viewers<u32>) -> Answer {
+            self.log.push(format!("select {holder} {session}"));
+            match self.refuses.take() {
+                Some(code) => Err(Refusal { code, text: None }),
+                None => Ok(()),
+            }
+        }
+
+        fn take(&mut self, holder: u32, _: &Viewers<u32>) {
+            self.log.push(format!("take {holder}"));
+        }
+
+        fn resize(&mut self, holder: u32, views: &Viewers<u32>) {
+            self.log
+                .push(format!("resize {holder}: {}", answered(views, holder)));
+        }
+
+        fn typed(&mut self, holder: u32, kind: Kind, bytes: Vec<u8>, views: &Viewers<u32>) {
+            let bytes = String::from_utf8(bytes).unwrap();
+            let answered = answered(views, holder);
+            self.log
+                .push(format!("{kind:?} {holder} {bytes}: {answered}"));
+        }
+
+        fn step(&mut self, _: &Viewers<u32>) {}
+
+        fn seen(&mut self, views: &Viewers<u32>) {
+            let seen: Vec<_> = views.views.values().map(Viewer::presence).collect();
+            self.seen.push(format!("{seen:?}"));
+        }
+
+        fn heard(&mut self) -> Vec<Heard> {
+            std::mem::take(&mut self.heard)
+        }
+
+        fn standing(&self, holder: u32) -> Standing {
+            self.stands.get(&holder).cloned().unwrap_or_default()
+        }
+
+        fn restoration(&mut self, holder: u32, budget: usize) -> Result<Restored, Unrestored> {
+            self.log.push(format!("restoration {holder} {budget}"));
+            self.restores
+                .get(&holder)
+                .cloned()
+                .unwrap_or(Err(Unrestored::Nothing))
+        }
+    }
+
+    /// A web monitor with one web view, which said `hello` as [`VIEWED`].
+    struct Shown {
+        played: Played,
+        views: Viewers<u32>,
+        exchange: Exchange,
+        line: Line,
+    }
+
+    /// A session that this web monitor controls in `period`.
+    fn controlled(session: &str, period: Period) -> Standing {
+        Standing {
+            session: Some(session.to_owned()),
+            view: "live",
+            control: Some("controlling"),
+            message: None,
+            period: Some(period),
+            restoring: false,
+        }
+    }
+
+    fn restored(size: (u16, u16), bytes: &[u8]) -> Result<Restored, Unrestored> {
+        Ok(Restored {
+            size,
+            bytes: bytes.to_vec(),
+            older_omitted: false,
+        })
+    }
+
+    fn keys(restoration: u32, bytes: &str) -> Ask {
+        Ask::Typed {
+            restoration,
+            kind: Kind::Keys,
+            bytes: bytes.as_bytes().to_vec(),
+        }
+    }
+
+    fn pointer(restoration: u32, bytes: &str) -> Ask {
+        Ask::Typed {
+            restoration,
+            kind: Kind::Pointer,
+            bytes: bytes.as_bytes().to_vec(),
+        }
+    }
+
+    impl Shown {
+        fn new() -> Self {
+            let exchange = Exchange::default();
+            let line = exchange.line(VIEWED);
+            let mut shown = Self {
+                played: Played::default(),
+                views: Viewers::new(BUDGET),
+                exchange,
+                line,
+            };
+            shown.turn();
+            assert_eq!(
+                shown.played.asked(),
+                ["join 1", "resize 1: Covered true Some((80, 24))"]
+            );
+            shown
+        }
+
+        fn turn(&mut self) {
+            self.views.turn(&mut self.played, &self.exchange);
+        }
+
+        /// The web view asks `asks`, and a turn does them. What was asked of
+        /// the library by it.
+        fn asks(&mut self, asks: impl IntoIterator<Item = Ask>) -> Vec<String> {
+            asks.into_iter().for_each(|ask| self.line.ask(ask));
+            self.turn();
+            self.played.asked()
+        }
+
+        /// Everything that waits for the web view of its session: each `show`
+        /// as its message, and the bytes after it as text.
+        fn said(&self) -> Vec<String> {
+            let said = std::iter::from_fn(|| self.line.next());
+            said.map(|said| match said {
+                Said::Show { message, .. } => message,
+                Said::Bytes(bytes) => String::from_utf8(bytes).unwrap(),
+            })
+            .collect()
+        }
+
+        /// The session `session` is controlled in `period` and restores at
+        /// `size` to `bytes`.
+        fn stands(&mut self, session: &str, period: Period, size: (u16, u16), bytes: &str) {
+            self.played.stands.insert(1, controlled(session, period));
+            self.played
+                .restores
+                .insert(1, restored(size, bytes.as_bytes()));
+        }
+
+        /// The web view chose [`SESSION`], which is controlled and restored at
+        /// its size, and it was sent the `show` with the number 1.
+        fn selected() -> Self {
+            let mut shown = Self::new();
+            assert_eq!(
+                shown.asks([Ask::Select(SESSION.to_owned())]),
+                ["select 1 0b7c"]
+            );
+            assert_eq!(shown.line.answer(), Some(Ok(())));
+            shown.stands(SESSION, (1, 1), SIZE, "restored");
+            shown.turn();
+            assert_eq!(shown.played.asked(), [format!("restoration 1 {BUDGET}")]);
+            assert_eq!(
+                shown.said(),
+                [show(1, SESSION, SIZE), "restored".to_owned()]
+            );
+            shown
+        }
+
+        /// The same, and the web view drew the restoration whole.
+        fn painted() -> Self {
+            let mut shown = Self::selected();
+            assert_eq!(shown.asks([Ask::Painted(1)]), [""; 0]);
+            // The library heard at once that the session is seen.
+            assert_eq!(std::mem::take(&mut shown.played.seen), ["[Viewed]"]);
+            shown
+        }
+
+        /// The size the web view reports changes to `size`.
+        fn resizes(&mut self, size: (u16, u16)) -> Vec<String> {
+            let report = Report {
+                size: Some(size),
+                ..VIEWED
+            };
+            self.asks([Ask::Report(report)])
+        }
+
+        /// The library says that the last restoration of `session` is one no
+        /// more, and a turn hears it.
+        fn superseded(&mut self, session: &str) -> Vec<String> {
+            self.played
+                .heard
+                .push(Heard::Superseded(session.to_owned()));
+            self.turn();
+            self.played.asked()
+        }
+
+        fn presence(&self) -> Presence {
+            self.views.views.values().next().unwrap().presence()
+        }
+    }
+
+    /// The `show` message of the protocol.
+    fn show(restoration: u32, session: &str, (columns, rows): (u16, u16)) -> String {
+        let show = json!({
+            "type": "show", "restoration": restoration, "session": session,
+            "columns": columns, "rows": rows,
+        });
+        show.to_string()
+    }
+
+    fn selection(line: &Line) -> Value {
+        serde_json::from_str(&line.selection()).unwrap()
+    }
+
+    /// A session that is chosen is shown once this web monitor controls it,
+    /// at exactly the size its web view reported: a restoration at another
+    /// size is not shown, and the one that supersedes it is. The restoration
+    /// is asked for with the budget of a `show`.
+    #[test]
+    fn wterm_04_a_show_is_at_exactly_the_reported_size() {
+        let mut shown = Shown::new();
+        assert_eq!(
+            shown.asks([Ask::Select(SESSION.to_owned())]),
+            ["select 1 0b7c"]
+        );
+        // Chosen, and not controlled yet: nothing is restored.
+        let mut acquiring = controlled(SESSION, (1, 1));
+        (acquiring.control, acquiring.period) = (Some("acquiring"), None);
+        shown.played.stands.insert(1, acquiring);
+        shown.turn();
+        assert_eq!(shown.played.asked(), [""; 0]);
+        assert_eq!(selection(&shown.line)["control"], "acquiring");
+        // Controlled at the size it had before.
+        shown.stands(SESSION, (1, 1), (132, 43), "wide");
+        shown.turn();
+        assert_eq!(shown.played.asked(), [format!("restoration 1 {BUDGET}")]);
+        assert_eq!(shown.said(), [""; 0], "another size than was reported");
+        shown.turn();
+        assert_eq!(shown.played.asked(), [""; 0], "it is asked for once");
+        for near in [(80, 25), (81, 24)] {
+            shown.played.restores.insert(1, restored(near, b"near"));
+            assert_eq!(shown.superseded(SESSION).len(), 1);
+            assert_eq!(shown.said(), [""; 0], "{near:?}");
+        }
+        shown.played.restores.insert(1, restored(SIZE, b"fits"));
+        assert_eq!(shown.superseded(SESSION).len(), 1);
+        assert_eq!(shown.said(), [show(1, SESSION, SIZE), "fits".to_owned()]);
+        assert_eq!(selection(&shown.line)["control"], "controlling");
+        shown.turn();
+        assert_eq!(shown.played.asked(), [""; 0], "one show");
+        assert_eq!(shown.said(), [""; 0]);
+    }
+
+    /// A web view that reported no size is shown nothing.
+    #[test]
+    fn wterm_04_a_web_view_without_a_size_is_shown_nothing() {
+        let mut shown = Shown::selected();
+        let hidden = Report {
+            size: None,
+            ..VIEWED
+        };
+        assert_eq!(
+            shown.asks([Ask::Report(hidden)]).len(),
+            1,
+            "the library hears of it"
+        );
+        assert_eq!(shown.superseded(SESSION), [""; 0]);
+        assert_eq!(shown.said(), [""; 0]);
+        // Once it has one again, it is shown its session.
+        assert_eq!(shown.resizes(SIZE).len(), 2);
+        assert_eq!(
+            shown.said(),
+            [show(2, SESSION, SIZE), "restored".to_owned()]
+        );
+    }
+
+    /// Until a web view has drawn its restoration whole, its session is
+    /// covered for the library, and nothing it sends reaches the session.
+    /// After that its report is what the library is answered, and input for
+    /// the `show` it drew is handed on. Input for any other number is dropped.
+    #[test]
+    fn wterm_04_input_is_dropped_until_the_restoration_is_drawn_whole() {
+        let mut shown = Shown::selected();
+        assert_eq!(shown.presence(), Presence::Covered);
+        assert_eq!(shown.asks([keys(1, "early"), pointer(1, "early")]), [""; 0]);
+        // A `show` it was never sent is none it drew.
+        assert_eq!(
+            shown.asks([Ask::Painted(2), keys(1, "a"), keys(2, "a")]),
+            [""; 0]
+        );
+        assert_eq!(shown.presence(), Presence::Covered);
+        assert_eq!(shown.played.seen, [""; 0], "nothing became whole");
+        let asked = shown.asks([Ask::Painted(1), keys(1, "ls"), pointer(1, "M")]);
+        let answered = "Viewed true Some((80, 24))";
+        assert_eq!(
+            asked,
+            [
+                format!("Keys 1 ls: {answered}"),
+                format!("Pointer 1 M: {answered}")
+            ]
+        );
+        assert_eq!(
+            shown.asks([keys(0, "a"), pointer(0, "a"), pointer(2, "a")]),
+            [""; 0]
+        );
+        assert_eq!(shown.asks([keys(2, "a")]), [""; 0]);
+
+        // What it reports is what the library is answered from then on.
+        let glanced = Report {
+            presence: Presence::Glanced,
+            focused: false,
+            ..VIEWED
+        };
+        shown.asks([Ask::Report(glanced)]);
+        let asked = shown.asks([keys(1, "x")]);
+        assert_eq!(asked, ["Keys 1 x: Glanced false Some((80, 24))"]);
+    }
+
+    /// A change of size restores the session again within its control period.
+    /// Keys typed on the picture before it, or on the new one before it is
+    /// drawn, are handed to the library, for which the session is seen and
+    /// not viewed until the new picture is whole. A mouse report made on
+    /// either is dropped until then. The same holds over a second change.
+    #[test]
+    fn wterm_04_keys_typed_over_a_change_of_size_are_kept_and_mouse_reports_are_not() {
+        let mut shown = Shown::painted();
+        let asked = shown.resizes((100, 30));
+        assert_eq!(asked[0], "resize 1: Viewed true Some((100, 30))");
+        assert_eq!(asked.len(), 2, "and the restoration, still at the old size");
+        assert_eq!(shown.said(), [""; 0]);
+        // The picture is whole and its size is old: keys are still for it.
+        // A mouse report is for no cell of the size the web view has now.
+        let asked = shown.asks([keys(1, "a"), pointer(1, "M")]);
+        assert_eq!(asked, ["Keys 1 a: Viewed true Some((100, 30))"]);
+
+        shown.stands(SESSION, (1, 1), (100, 30), "resized");
+        assert_eq!(shown.superseded(SESSION).len(), 1);
+        assert_eq!(
+            shown.said(),
+            [show(2, SESSION, (100, 30)), "resized".to_owned()]
+        );
+        assert_eq!(shown.presence(), Presence::Glanced);
+        let asked = shown.asks([keys(1, "b"), keys(2, "c"), pointer(1, "M"), pointer(2, "M")]);
+        let answered = "Glanced true Some((100, 30))";
+        assert_eq!(
+            asked,
+            [
+                format!("Keys 1 b: {answered}"),
+                format!("Keys 1 c: {answered}")
+            ]
+        );
+        assert_eq!(shown.asks([keys(0, "z"), keys(3, "z")]), [""; 0]);
+
+        // A second change before the first was drawn.
+        shown.resizes((90, 20));
+        shown.stands(SESSION, (1, 1), (90, 20), "again");
+        shown.superseded(SESSION);
+        assert_eq!(
+            shown.said(),
+            [show(3, SESSION, (90, 20)), "again".to_owned()]
+        );
+        assert_eq!(shown.presence(), Presence::Glanced);
+        let asked = shown.asks([keys(1, "d"), keys(2, "e"), keys(3, "f"), pointer(3, "M")]);
+        assert_eq!(asked.len(), 3, "{asked:?}");
+        assert_eq!(shown.played.seen, [""; 0]);
+        // The one before is drawn too late to count.
+        assert_eq!(
+            shown.asks([Ask::Painted(2), pointer(2, "M"), pointer(3, "M")]),
+            [""; 0]
+        );
+        assert_eq!(shown.presence(), Presence::Glanced);
+
+        // Drawn whole: viewed again, and what was typed before it is old.
+        let asked = shown.asks([Ask::Painted(3), pointer(3, "M"), keys(3, "g"), keys(2, "h")]);
+        let answered = "Viewed true Some((90, 20))";
+        assert_eq!(
+            asked,
+            [
+                format!("Pointer 1 M: {answered}"),
+                format!("Keys 1 g: {answered}")
+            ]
+        );
+    }
+
+    /// A web view that covers its session reports so over a change of size
+    /// too: what it is seen as is never more than it reported.
+    #[test]
+    fn wterm_04_a_change_of_size_never_shows_more_than_was_reported() {
+        let mut shown = Shown::painted();
+        let covered = Report {
+            presence: Presence::Covered,
+            size: Some((100, 30)),
+            ..VIEWED
+        };
+        shown.asks([Ask::Report(covered)]);
+        shown.stands(SESSION, (1, 1), (100, 30), "resized");
+        shown.superseded(SESSION);
+        assert_eq!(shown.said().len(), 2);
+        assert_eq!(shown.presence(), Presence::Covered);
+    }
+
+    /// Keys count from a picture that was drawn whole. Over a change of size
+    /// that began before the first picture was drawn, nothing is kept.
+    #[test]
+    fn wterm_04_nothing_is_kept_over_a_change_of_size_of_a_picture_that_was_never_whole() {
+        let mut shown = Shown::selected();
+        shown.resizes((100, 30));
+        shown.stands(SESSION, (1, 1), (100, 30), "resized");
+        shown.superseded(SESSION);
+        assert_eq!(shown.said()[0], show(2, SESSION, (100, 30)));
+        assert_eq!(shown.presence(), Presence::Covered);
+        assert_eq!(
+            shown.asks([keys(1, "a"), keys(2, "b"), pointer(2, "M")]),
+            [""; 0]
+        );
+        assert_eq!(shown.asks([Ask::Painted(2), keys(1, "a")]), [""; 0]);
+        assert_eq!(shown.asks([keys(2, "b")]).len(), 1);
+    }
+
+    /// What begins anew: a `show` of another session, of the same session in
+    /// another control period, at the same size again, or after the web view
+    /// fell behind. Its number is higher, and input for any `show` before it
+    /// is dropped, before and after the new one is drawn.
+    #[test]
+    fn wterm_04_input_for_an_older_restoration_reaches_no_session() {
+        type Change = fn(&mut Shown);
+        let changes: [(&str, &str, Change); 4] = [
+            ("a switch", OTHER, |shown| {
+                let mut acquiring = controlled(OTHER, (1, 1));
+                (acquiring.control, acquiring.period) = (Some("acquiring"), None);
+                shown.played.stands.insert(1, acquiring);
+                assert_eq!(
+                    shown.asks([Ask::Select(OTHER.to_owned())]),
+                    ["select 1 0b7d"]
+                );
+                assert_eq!(shown.presence(), Presence::Covered, "from the choice on");
+                assert_eq!(shown.asks([keys(1, "old")]), [""; 0]);
+                shown.stands(OTHER, (1, 1), (100, 30), "other");
+                shown.resizes((100, 30));
+            }),
+            ("another control period", SESSION, |shown| {
+                shown.resizes((100, 30));
+                shown.stands(SESSION, (1, 2), (100, 30), "taken again");
+                shown.turn();
+            }),
+            ("another generation", SESSION, |shown| {
+                shown.resizes((100, 30));
+                shown.stands(SESSION, (2, 1), (100, 30), "taken again");
+                shown.turn();
+            }),
+            ("falling behind", SESSION, |shown| {
+                shown.resizes((100, 30));
+                shown.stands(SESSION, (1, 1), (100, 30), "fresh");
+                shown.asks([Ask::CaughtUp]);
+            }),
+        ];
+        for (why, session, change) in changes {
+            let mut shown = Shown::painted();
+            change(&mut shown);
+            shown.played.asked();
+            let said = shown.said();
+            assert_eq!(said[0], show(2, session, (100, 30)), "{why}");
+            assert_eq!(shown.presence(), Presence::Covered, "{why}");
+            assert_eq!(
+                shown.asks([keys(1, "old"), pointer(1, "M"), keys(2, "early")]),
+                [""; 0]
+            );
+            let asked = shown.asks([Ask::Painted(2), keys(1, "old"), pointer(1, "M")]);
+            assert_eq!(asked, [""; 0], "{why}");
+            assert_eq!(shown.asks([keys(2, "new")]).len(), 1, "{why}");
+        }
+
+        // The same size again is no change of size.
+        let mut shown = Shown::painted();
+        assert_eq!(shown.superseded(SESSION).len(), 1);
+        assert_eq!(shown.said()[0], show(2, SESSION, SIZE));
+        assert_eq!(shown.presence(), Presence::Covered);
+        assert_eq!(shown.asks([keys(1, "old"), keys(2, "early")]), [""; 0]);
+    }
+
+    /// A session that this web monitor controls no longer is drawn no longer:
+    /// its input is dropped at once, and when it is controlled again it is
+    /// shown anew.
+    #[test]
+    fn wterm_04_a_session_that_is_not_controlled_takes_nothing() {
+        let mut shown = Shown::painted();
+        let mut taken = controlled(SESSION, (1, 1));
+        (taken.view, taken.control, taken.period) = ("placeholder", Some("not_controlling"), None);
+        shown.played.stands.insert(1, taken);
+        assert_eq!(shown.asks([]), [""; 0]);
+        assert_eq!(shown.presence(), Presence::Covered);
+        assert_eq!(shown.asks([keys(1, "a"), pointer(1, "M")]), [""; 0]);
+        assert_eq!(selection(&shown.line)["view"], "placeholder");
+        shown.stands(SESSION, (1, 1), SIZE, "back");
+        shown.turn();
+        assert_eq!(shown.said(), [show(2, SESSION, SIZE), "back".to_owned()]);
+
+        // While the session it controls is restored again, the picture stays.
+        let mut shown = Shown::painted();
+        let mut restoring = controlled(SESSION, (1, 1));
+        (restoring.control, restoring.period, restoring.restoring) =
+            (Some("restoring"), None, true);
+        shown.played.stands.insert(1, restoring.clone());
+        assert_eq!(shown.asks([keys(1, "a")]).len(), 1);
+        assert_eq!(shown.said(), [""; 0]);
+        // Another session's restoring keeps nothing of this one.
+        restoring.session = Some(OTHER.to_owned());
+        shown.played.stands.insert(1, restoring);
+        shown.turn();
+        assert_eq!(shown.asks([keys(1, "a")]), [""; 0]);
+    }
+
+    /// A restoration and the bytes after it pass the browser filter, which
+    /// reads them as one stream from the restoration on. A web view gets the
+    /// bytes of the session it drew a `show` of, until that restoration is
+    /// superseded, and none of another session.
+    #[test]
+    fn wterm_02_everything_a_web_view_draws_passed_the_filter() {
+        let mut shown = Shown::new();
+        shown.asks([Ask::Select(SESSION.to_owned())]);
+        // Bytes that come before any `show` are not for the web view.
+        shown
+            .played
+            .heard
+            .push(Heard::Bytes(SESSION.to_owned(), b"before".to_vec()));
+        shown.stands(SESSION, (1, 1), SIZE, "a\u{1b}]0;title\u{7}b\u{1b}]52;c;");
+        shown.turn();
+        assert_eq!(shown.said(), [show(1, SESSION, SIZE), "ab".to_owned()]);
+        shown.played.asked();
+        // The string that the restoration left open goes on.
+        let live = |session: &str, bytes: &str| Heard::Bytes(session.to_owned(), bytes.into());
+        shown
+            .played
+            .heard
+            .push(live(SESSION, "secret\u{7}c\u{9b}d"));
+        shown.played.heard.push(live(OTHER, "other"));
+        shown.played.heard.push(live(SESSION, "\u{1b}"));
+        shown
+            .played
+            .heard
+            .push(live(SESSION, "]0;t\u{1b}\\e\u{1b}[m"));
+        shown.turn();
+        assert_eq!(shown.said().concat(), "cde\u{1b}[m");
+
+        // After the restoration was superseded nothing follows it, and the
+        // next `show` begins the stream anew.
+        shown.played.heard.push(live(SESSION, "\u{1b}]0;open"));
+        shown.played.heard.push(Heard::Superseded(OTHER.to_owned()));
+        shown.played.heard.push(live(SESSION, "\u{7}f"));
+        shown.turn();
+        assert_eq!(shown.said(), ["f"]);
+        assert_eq!(
+            shown.played.asked(),
+            [""; 0],
+            "another session's is not its own"
+        );
+        shown
+            .played
+            .heard
+            .push(Heard::Superseded(SESSION.to_owned()));
+        shown.played.heard.push(live(SESSION, "late"));
+        shown.turn();
+        assert_eq!(shown.said(), [show(2, SESSION, SIZE), "ab".to_owned()]);
+        shown.played.heard.push(live(SESSION, "g"));
+        shown.turn();
+        assert_eq!(shown.said(), [""; 0], "the restoration left a string open");
+    }
+
+    /// A web view is told its `selection` as the protocol has it whenever it
+    /// is another than the last, and what it is shown follows how the session
+    /// stands.
+    #[test]
+    fn wterm_04_a_selection_is_told_as_the_session_stands() {
+        let mut shown = Shown::new();
+        assert_eq!(shown.line.selection(), NO_SELECTION);
+        shown.asks([Ask::Select(SESSION.to_owned())]);
+        let stands = |view, control: Option<&'static str>, message: Option<&str>| Standing {
+            session: Some(SESSION.to_owned()),
+            view,
+            control,
+            message: message.map(str::to_owned),
+            period: None,
+            restoring: false,
+        };
+        for (standing, view, control, message) in [
+            (
+                stands("live", Some("acquiring"), None),
+                "live",
+                json!("acquiring"),
+                json!(null),
+            ),
+            (
+                stands("empty", None, Some("Cannot connect")),
+                "empty",
+                json!(null),
+                json!("Cannot connect"),
+            ),
+            (
+                stands("history", Some("history"), None),
+                "history",
+                json!("history"),
+                json!(null),
+            ),
+        ] {
+            shown.played.stands.insert(1, standing);
+            shown.turn();
+            let told = json!({
+                "type": "selection", "session": SESSION, "view": view, "control": control,
+                "message": message, "older_omitted": false,
+            });
+            assert_eq!(selection(&shown.line), told);
+            assert_eq!(shown.played.asked(), [""; 0], "nothing to restore");
+        }
+        // It is put on the line when it changes, and not again.
+        let view = *shown.views.views.keys().next().unwrap();
+        shown.exchange.select(view, "kept".to_owned());
+        shown.turn();
+        assert_eq!(shown.line.selection(), "kept");
+
+        // A restoration that left older history out says so.
+        shown.played.stands.insert(1, controlled(SESSION, (1, 1)));
+        let mut omitted = restored(SIZE, b"new").unwrap();
+        omitted.older_omitted = true;
+        shown.played.restores.insert(1, Ok(omitted));
+        shown.turn();
+        assert_eq!(selection(&shown.line)["older_omitted"], true);
+        assert_eq!(selection(&shown.line)["view"], "live");
+
+        // No session selected any more.
+        shown.played.stands.remove(&1);
+        shown.turn();
+        assert_eq!(shown.line.selection(), NO_SELECTION);
+        shown.played.asked();
+        assert_eq!(shown.asks([keys(1, "a")]), [""; 0]);
+    }
+
+    /// A session whose screen alone is larger than a `show` may be is not
+    /// shown, and its web view is told so. It is asked for again when the web
+    /// view chooses it again or its restoration is superseded.
+    #[test]
+    fn wterm_04_a_session_too_large_for_a_show_is_said_to_be() {
+        let mut shown = Shown::painted();
+        shown.played.restores.insert(1, Err(Unrestored::TooLarge));
+        assert_eq!(shown.superseded(SESSION).len(), 1);
+        assert_eq!(shown.said(), [""; 0]);
+        assert_eq!(selection(&shown.line)["view"], "too_large");
+        assert_eq!(selection(&shown.line)["control"], "controlling");
+        assert_eq!(
+            shown.asks([keys(1, "a")]),
+            [""; 0],
+            "what it drew is no picture any more"
+        );
+        shown.turn();
+        assert_eq!(
+            shown.played.asked(),
+            [""; 0],
+            "it is not asked for at every turn"
+        );
+        shown.played.restores.insert(1, restored(SIZE, b"small"));
+        assert_eq!(shown.asks([Ask::Select(SESSION.to_owned())]).len(), 2);
+        assert_eq!(shown.said(), [show(2, SESSION, SIZE), "small".to_owned()]);
+        assert_eq!(selection(&shown.line)["view"], "live");
+
+        // A session with nothing to restore is shown nothing, and is live.
+        shown.played.restores.insert(1, Err(Unrestored::Nothing));
+        shown.superseded(SESSION);
+        assert_eq!(shown.said(), [""; 0]);
+        assert_eq!(selection(&shown.line)["view"], "live");
+        // Only a screen that was too large is said to be.
+        let mut shown = Shown::painted();
+        shown.played.restores.insert(1, Err(Unrestored::TooLarge));
+        shown.superseded(SESSION);
+        let mut ended = controlled(SESSION, (1, 1));
+        (ended.view, ended.period) = ("history", None);
+        shown.played.stands.insert(1, ended);
+        shown.turn();
+        assert_eq!(selection(&shown.line)["view"], "history");
+    }
+
+    /// A `session_select` that the library refuses is answered so, and
+    /// changes nothing of what the web view draws.
+    #[test]
+    fn wmsg_03_a_refused_choice_changes_nothing() {
+        let mut shown = Shown::painted();
+        shown.played.refuses = Some(Code::Gone);
+        assert_eq!(
+            shown.asks([Ask::Select(OTHER.to_owned())]),
+            ["select 1 0b7d"]
+        );
+        let refusal = Refusal {
+            code: Code::Gone,
+            text: None,
+        };
+        assert_eq!(shown.line.answer(), Some(Err(refusal)));
+        assert_eq!(shown.presence(), Presence::Viewed);
+        assert_eq!(shown.asks([keys(1, "a")]).len(), 1);
+        assert_eq!(shown.said(), [""; 0]);
+    }
+
+    /// Each web view is one holder of the library's from its `hello` until
+    /// its connection is over, and draws its own session.
+    #[test]
+    fn wterm_04_each_web_view_is_a_holder_of_its_own() {
+        let mut shown = Shown::painted();
+        let second = shown.exchange.line(VIEWED);
+        shown.turn();
+        assert_eq!(
+            shown.played.asked(),
+            ["join 2", "resize 2: Covered true Some((80, 24))"]
+        );
+        second.ask(Ask::Select(OTHER.to_owned()));
+        shown.played.stands.insert(2, controlled(OTHER, (5, 1)));
+        shown.played.restores.insert(2, restored(SIZE, b"second"));
+        shown.turn();
+        assert_eq!(
+            shown.played.asked(),
+            ["select 2 0b7d", &format!("restoration 2 {BUDGET}")]
+        );
+        // Its numbers are its own.
+        assert_eq!(
+            second.next().unwrap(),
+            Said::Show {
+                message: show(1, OTHER, SIZE),
+                number: 1,
+                restoration: 6,
+            }
+        );
+        let live = |session: &str, bytes: &str| Heard::Bytes(session.to_owned(), bytes.into());
+        shown
+            .played
+            .heard
+            .extend([live(OTHER, "two"), live(SESSION, "one")]);
+        shown.turn();
+        assert_eq!(shown.said(), ["one"]);
+        second.next().unwrap();
+        assert_eq!(second.next(), Some(Said::Bytes(b"two".to_vec())));
+        assert_eq!(shown.asks([keys(1, "mine")]).len(), 1);
+        second.ask(keys(1, "early"));
+        // What it asked last is done before it parts.
+        second.ask(Ask::Painted(1));
+        second.ask(keys(1, "last"));
+        drop(second);
+        shown.turn();
+        let asked = shown.played.asked();
+        assert_eq!(asked, ["Keys 2 last: Viewed true Some((80, 24))", "part 2"]);
+        assert_eq!(shown.views.views.len(), 1);
+        assert_eq!(
+            shown.played.seen,
+            ["[Viewed, Viewed]"],
+            "before its last keys"
+        );
+        shown.turn();
+        assert_eq!(shown.played.asked(), [""; 0]);
+    }
+
+    /// A session that could not be taken when its user chose it, because it
+    /// was not connected yet, is taken once it shows the placeholder, and
+    /// that is asked once. A session that is already being taken, a choice
+    /// that was refused, and a session that this web monitor lost later are
+    /// not taken by it.
+    #[test]
+    fn wterm_04_a_chosen_session_that_was_not_connected_is_taken_once_it_is() {
+        let stands = |view: &'static str, control: Option<&'static str>| Standing {
+            view,
+            control,
+            ..controlled(SESSION, (1, 1))
+        };
+        let unheld = |view, control| Standing {
+            period: None,
+            ..stands(view, control)
+        };
+        let placeholder = unheld("placeholder", Some("not_controlling"));
+        // Not connected, then connected: taken, once.
+        let mut shown = Shown::new();
+        shown.played.stands.insert(1, unheld("empty", None));
+        assert_eq!(
+            shown.asks([Ask::Select(SESSION.to_owned())]),
+            ["select 1 0b7c"]
+        );
+        shown.turn();
+        assert_eq!(shown.played.asked(), [""; 0], "it is waited for");
+        shown.played.stands.insert(1, placeholder.clone());
+        shown.turn();
+        assert_eq!(shown.played.asked(), ["take 1"]);
+        shown.turn();
+        assert_eq!(shown.played.asked(), [""; 0], "once");
+
+        // The placeholder at the choice itself: taken in that turn.
+        let mut shown = Shown::new();
+        shown.played.stands.insert(1, placeholder.clone());
+        let asked = shown.asks([Ask::Select(SESSION.to_owned())]);
+        assert_eq!(asked, ["select 1 0b7c", "take 1"]);
+
+        // What needs nothing more ends the choice: a later placeholder is
+        // another's control, which only the user takes back.
+        for settled in [
+            unheld("live", Some("acquiring")),
+            unheld("live", Some("restoring")),
+            stands("live", Some("controlling")),
+            unheld("history", Some("history")),
+            Standing::default(),
+        ] {
+            let mut shown = Shown::new();
+            shown.played.stands.insert(1, settled.clone());
+            shown.asks([Ask::Select(SESSION.to_owned())]);
+            shown.played.stands.insert(1, placeholder.clone());
+            shown.turn();
+            let asked = shown.played.asked();
+            assert!(
+                !asked.contains(&"take 1".to_owned()),
+                "{settled:?}: {asked:?}"
+            );
+        }
+
+        // A refused choice takes nothing, and neither does a web view that
+        // chose nothing.
+        let mut shown = Shown::new();
+        shown.played.stands.insert(1, placeholder);
+        shown.turn();
+        shown.played.refuses = Some(Code::Unavailable);
+        assert_eq!(
+            shown.asks([Ask::Select(SESSION.to_owned())]),
+            ["select 1 0b7c"]
+        );
+    }
+}

@@ -3,10 +3,12 @@
 //! beside any TUI monitor of the home, and puts what web views are told of
 //! it on the [`Board`]; it never waits for a browser and knows of none.
 //!
-//! So far no web view shows a session
-//! ([#1339](https://github.com/jackgeek/climon2/issues/1339)), so the
-//! monitor has nothing selected, controls nothing and views nothing: the
-//! web monitor takes no session from anyone by starting.
+//! The monitor selects nothing by itself, so the web monitor takes no
+//! session from anyone by starting. Each web view is a holder of the
+//! monitor's: it takes control of a session when its user chooses one,
+//! and what it then draws is decided in [`viewers`]. What the web views
+//! ask, and what they are told and draw, crosses between the threads on
+//! the board's lines ([`crate::showing`]).
 use crate::{
     board::{Board, Row, Shown, fitted},
     push::{Notifier, Sighting, Standing},
@@ -14,15 +16,14 @@ use crate::{
 use climon2_core::{
     config::{Limits, web::WebConfig},
     layout::{ExecutableHome, HomeLayout, VersionBinary},
-    protocol::TerminalSize,
 };
 /// What a shutdown of the monitor proved.
 pub(crate) use climon2_monitor::Verdict;
 /// How a file that climon2 remembers choices in is read and replaced.
 pub(crate) use climon2_monitor::saved;
 use climon2_monitor::{
-    self as library, Consumer, Detail, Inputs, Machine, Monitor, Offer, Presence, SessionAt,
-    SessionState, System, TICK, View, toast::Toast,
+    self as library, Detail, Inputs, Machine, Monitor, Offer, SessionAt, SessionState, System,
+    TICK, View,
 };
 use climon2_platform::home;
 use serde_json::{Value, json};
@@ -35,6 +36,11 @@ use std::{
     thread::{self, JoinHandle},
     time::{SystemTime, UNIX_EPOCH},
 };
+use stepped::Stepped;
+use viewers::Viewers;
+
+mod stepped;
+mod viewers;
 
 /// What the client libraries log when `CLIMON2_LOG` sets nothing, as in
 /// the TUI monitor.
@@ -53,36 +59,6 @@ pub(crate) fn executables() -> io::Result<ExecutableHome> {
 /// monitor, and `connections` for its browsers and commands.
 pub(crate) fn descriptors(limits: &Limits, connections: usize) -> u64 {
     library::descriptors_needed(limits) + connections as u64
-}
-
-/// The consumer of a monitor that no web view shows a session of: nothing
-/// is painted, focused or placed.
-struct Nobody;
-
-impl Consumer for Nobody {
-    fn presence(&self) -> Presence {
-        Presence::Covered
-    }
-
-    fn highlighted(&self, _: &[View]) -> Option<Option<SessionAt>> {
-        None
-    }
-
-    fn focused(&self) -> bool {
-        false
-    }
-
-    fn size(&self) -> Option<TerminalSize> {
-        None
-    }
-
-    fn fits(&self, _: &Toast) -> bool {
-        false
-    }
-
-    fn obscures(&self, _: &Toast, _: Option<(u16, u16)>) -> bool {
-        false
-    }
 }
 
 /// The library's thread.
@@ -108,9 +84,10 @@ impl Library {
         monitor.selects_nothing();
         let stop = Arc::new(AtomicBool::new(false));
         let stopped = Arc::clone(&stop);
+        let views = Viewers::new(config.web().limits.show_bytes as usize);
         let owned = move || {
             let left = Left(board);
-            let step = || owned(monitor, &left.0, notifier, &stopped);
+            let step = || owned(Stepped::new(monitor), views, &left.0, notifier, &stopped);
             tracing::dispatcher::with_default(&dispatch, step)
         };
         let thread = thread::Builder::new().name("monitor".into()).spawn(owned)?;
@@ -157,19 +134,19 @@ fn inputs(
     }
 }
 
-/// Steps `monitor` until it is `stopped`, and shuts it down.
+/// Steps the monitor of `sessions` for `views` until it is `stopped`, and
+/// shuts it down.
 fn owned(
-    mut monitor: Monitor,
+    mut sessions: Stepped,
+    mut views: Viewers<library::HolderId>,
     board: &Board,
     mut notifier: Notifier,
     stopped: &AtomicBool,
 ) -> Verdict {
     let mut last = None;
     while !stopped.load(Ordering::Acquire) {
-        // What the events are about, a selection, a toast or a copy, no
-        // web view has yet.
-        monitor.step(&System, &Nobody);
-        let seen = Seen::of(&monitor);
+        views.turn(&mut sessions, board.lines());
+        let seen = Seen::of(&sessions.monitor);
         if last.as_ref() != Some(&seen) {
             notifier.saw(|| seen.rows.iter().map(Listed::sighting).collect());
             board.put(seen.shown());
@@ -177,6 +154,7 @@ fn owned(
         }
         System.pause(TICK);
     }
+    let mut monitor = sessions.monitor;
     monitor.shut_down();
     while monitor.waiting(library::shutdown_now()).is_some() {
         System.pause(TICK);
@@ -274,7 +252,7 @@ impl Listed {
             "status": view.status,
             "changed": millis(detail.changed),
             "order": detail.order,
-            // No web view shows a session, so nothing of one is kept.
+            // No web view is shown history yet, so none is said to be kept.
             "history": false,
             // Copies come with #1411.
             "copy": null,
@@ -527,7 +505,7 @@ pub(crate) mod tests {
     use climon2_test_term::give_up;
     use std::{fs, path::Path, time::Duration};
 
-    const LOCAL: &str = "0d5c0000-0000-4000-8000-000000000001";
+    pub(super) const LOCAL: &str = "0d5c0000-0000-4000-8000-000000000001";
 
     fn id() -> SessionId {
         LOCAL.parse().unwrap()
@@ -717,25 +695,6 @@ pub(crate) mod tests {
         }
     }
 
-    /// Nothing is painted, focused or placed for a monitor whose sessions
-    /// no web view shows.
-    #[test]
-    fn nobody_shows_a_session() {
-        assert_eq!(Nobody.presence(), Presence::Covered);
-        assert_eq!(Nobody.highlighted(&[]), None);
-        assert!(!Nobody.focused());
-        assert_eq!(Nobody.size(), None);
-        let toast = Toast {
-            kind: climon2_monitor::toast::Kind::Notice,
-            session: None,
-            label: "A notice".to_owned(),
-            detail: None,
-        };
-        assert!(!Nobody.fits(&toast), "it has no room for a toast");
-        assert!(!Nobody.obscures(&toast, None));
-        assert!(!Nobody.obscures(&toast, Some((80, 24))));
-    }
-
     /// The web monitor's own connections are beside its monitor's.
     #[test]
     fn the_descriptors_are_the_monitors_and_the_connections() {
@@ -749,7 +708,7 @@ pub(crate) mod tests {
     /// Session metadata in `home` that discovery can judge neither live nor
     /// ended, so its row is there and no client starts: nothing listens on
     /// its socket, and its daemon is this test's own process.
-    fn uncertain(home: &Path) {
+    pub(super) fn uncertain(home: &Path) {
         let pid = std::process::id();
         let started = climon2_platform::process::start_time(pid).unwrap().unwrap();
         let metadata: SessionMetadata = serde_json::from_value(json!({
@@ -769,23 +728,44 @@ pub(crate) mod tests {
         .unwrap();
     }
 
-    /// A library on a home of its own, its board, and that home.
-    fn started(prepare: impl FnOnce(&Path)) -> (tempfile::TempDir, Board, Library) {
+    /// A home of its own, which `prepare` filled, and its layout and
+    /// executable home.
+    pub(super) fn home(
+        prepare: impl FnOnce(&Path),
+    ) -> (tempfile::TempDir, HomeLayout, ExecutableHome) {
         let folder = tempfile::tempdir().unwrap();
         let root = fs::canonicalize(folder.path()).unwrap();
         prepare(&root);
         let executables = root.join("executables");
         fs::create_dir_all(&executables).unwrap();
+        let layout = HomeLayout::at(&root).unwrap();
+        (folder, layout, ExecutableHome::new(&executables).unwrap())
+    }
+
+    /// A monitor on a home of its own, which `prepare` filled, as the
+    /// library's thread starts it.
+    pub(super) fn monitor(prepare: impl FnOnce(&Path)) -> (tempfile::TempDir, Monitor) {
+        let (folder, layout, executables) = home(prepare);
+        let dispatch = tracing::dispatcher::get_default(Clone::clone);
+        let config = WebConfig::parse(b"").unwrap();
+        let mut monitor = Monitor::start(inputs(layout, executables, &config, dispatch)).unwrap();
+        monitor.selects_nothing();
+        (folder, monitor)
+    }
+
+    /// A library on a home of its own, its board, and that home.
+    fn started(prepare: impl FnOnce(&Path)) -> (tempfile::TempDir, Board, Library) {
+        let (folder, layout, executables) = home(prepare);
         let board = Board::default();
+        let config = WebConfig::parse(b"").unwrap();
         let library = Library::start(
-            HomeLayout::at(&root).unwrap(),
-            ExecutableHome::new(&executables).unwrap(),
-            &WebConfig::parse(b"").unwrap(),
+            layout,
+            executables,
+            &config,
             board.clone(),
             Notifier::silent(),
-        )
-        .unwrap();
-        (folder, board, library)
+        );
+        (folder, board, library.unwrap())
     }
 
     /// ADR 0011: a thread of its own steps the monitor and puts each new

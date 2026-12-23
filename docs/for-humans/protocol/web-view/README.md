@@ -63,6 +63,10 @@ Use the [overview](../README.md), the
 | [monitor.md](monitor.md) | `monitor`: the monitor's start, its discovery error and the count of sessions that need attention. |
 | [sessions.md](sessions.md) | `sessions`: the rows that changed and the sessions no longer listed. |
 | [selection.md](selection.md) | `selection`: what this web view shows. |
+| [session-select.md](session-select.md) | `session_select`: a web view selects a session and takes it. |
+| [show.md](show.md) | `show`: the web monitor tells a web view to draw a session from the start. |
+| [ack.md](ack.md) | `ack`: a web view says how much it has drawn. |
+| [report.md](report.md) | `report`: a web view says how it presents its session. |
 | [preferences.md](preferences.md) | `preferences`: the web view preferences that every web view shares. |
 | [preference-set.md](preference-set.md) | `preference_set`: a web view changes one of them. |
 | [browsers.md](browsers.md) | `browsers`: every paired browser and passkey, and who is connected. |
@@ -172,22 +176,58 @@ text. The page shows it as text and never as markup.
 
 ### Terminal bytes
 
+Implemented ([#1339](https://github.com/jackgeek/climon2/issues/1339)).
+
 | Direction | Layout | Meaning |
 |---|---|---|
-| Web monitor -> web view | The bytes alone | They belong to the latest `show`. C1 controls and every [OSC](../TERMS.md#osc) sequence are already removed. |
-| Web view -> web monitor | Restoration number (`u32`, [big endian](../TERMS.md#big-endian)), then the bytes | Input, exactly as xterm.js encoded it. |
+| Web monitor -> web view | The bytes alone | They belong to the latest [`show`](show.md). |
+| Web view -> web monitor | Restoration number (`u32`, [big endian](../TERMS.md#big-endian)), then one byte for the kind, then at least one byte of input | Input made on the `show` with that number. Kind 0 is keys, exactly as xterm.js encoded them. Kind 1 is a mouse report. |
 
-The web monitor drops input whose restoration number is not the current one,
-and all input until the web view has acknowledged the whole of the current
-[restoration](../../../../GLOSSARY.md#restoration-and-presentation).
+What the web monitor sends is text and cell control only. Before a byte of
+a session reaches a browser, the web monitor removes every
+[C1](../TERMS.md#c1-and-del) control, in its one-byte form and as a
+character, every [OSC](../TERMS.md#osc) sequence and every other string
+sequence with its content, and every byte that is not well-formed
+[UTF-8](../TERMS.md#unicode-and-utf-8). A page must still treat the bytes as
+untrusted: this is one of two checks, and the page's own is the other.
+
+The web monitor decides which input reaches a session:
+
+- Input for the latest `show` is taken once the web view has acknowledged
+  the whole of that
+  [restoration](../../../../GLOSSARY.md#restoration-and-presentation)
+  ([`ack`](ack.md)). Until then it is dropped.
+- A change of size restores the session again and brings a new `show`. Keys
+  typed on the picture before it, or on the new one before it is
+  acknowledged, are kept and reach the session in order and once when the
+  new restoration is ready. At most 64 KiB is kept. This holds only when the
+  picture before was acknowledged whole, and only within one
+  [control period](../../../../GLOSSARY.md#protocol-and-plugin-concepts).
+- A mouse report is never kept. It is dropped unless it was made on the
+  latest `show`, that restoration is acknowledged whole, and the web view
+  still reports the size of that `show`.
+- After any other new `show`, of another session, after control was lost and
+  gained again, or after the web view fell behind, input for an older
+  restoration number is dropped and reaches no session.
+- Dropped input is not an error and gets no answer.
+- A binary message is a protocol violation when it is shorter than six
+  bytes, has another kind, comes before the first `show`, or names a
+  restoration number above that of the latest `show`.
 
 ### The acknowledged window
 
-The web view sends `ack` with the number of bytes xterm.js has drawn since the
-latest `show`. The web monitor keeps at most 512 KiB unacknowledged and queues
-at most 1 MiB behind it. When both are full it discards the queue, and sends a
-new `show` once acknowledgements resume. A web view is never closed for being
-slow.
+Not implemented yet
+([#1382](https://github.com/jackgeek/climon2/issues/1382)). Until then the
+web monitor sends bytes as the connection takes them, and keeps at most the
+restoration and 1 MiB behind it for one web view. Over that it discards what
+waits and sends a new `show` once the connection has taken what was on its
+way.
+
+The web view sends [`ack`](ack.md) with the number of bytes xterm.js has drawn
+since the latest `show`. The web monitor keeps at most 512 KiB unacknowledged
+and queues at most 1 MiB behind it. When both are full it discards the queue,
+and sends a new `show` once acknowledgements resume. A web view is never
+closed for being slow.
 
 ### Parts
 
@@ -260,7 +300,7 @@ half of its session reference.
 
 | Type | Fields | Purpose |
 |---|---|---|
-| `show` | `restoration`, `session`, `columns`, `rows` | Discard everything drawn, take exactly this size, and draw the binary messages that follow. |
+| [`show`](show.md) | `restoration`, `session`, `columns`, `rows` | Discard everything drawn, take exactly this size, and draw the binary messages that follow. |
 | `part` | `id`, `number`, `text` or `rows`, `last` | One part of the answer to request `id`. A snapshot sends `rows`, each `{text, wrapped}`. A copy sends `text`. |
 | `part_ack` | `id`, `number` | The web monitor has taken this part of a paste. |
 | [`result`](result.md) | `id`, `error`, and fields of the request | The one answer to a request. `error` is null when it succeeded. |
@@ -281,9 +321,9 @@ Reports have no answer.
 | [`hello`](hello.md) | `opened`, `session`, `notification`, `report` | Start. See [Hello](#hello). |
 | [`pong`](pong.md) | | Answers `ping`. |
 | [`ping`](ping.md) | | Asks whether a connection that reads as open still works. |
-| `ack` | `restoration`, `bytes` | Bytes drawn since that `show`. |
+| [`ack`](ack.md) | `restoration`, `bytes` | Bytes drawn since that `show`. |
 | `part_ack` | `id`, `number` | The page has taken this part. |
-| `report` | `visible`, `focused`, `presence`, `size`, `scrolled`, `highlighted` | How the web view presents its session. `presence` is `covered`, `glanced` or `viewed`. `size` is `{columns, rows}` or null with no room. |
+| [`report`](report.md) | `visible`, `focused`, `presence`, `size`, `scrolled`, `highlighted` | How the web view presents its session. `presence` is `covered`, `glanced` or `viewed`. `size` is `{columns, rows}`, a size a session can have, or null with no room. |
 | `acted` | | The user did something that sends nothing else. At most one every 10 seconds. |
 | `toast_shown` | `toast` | The toast is fully drawn and visible. |
 | `toast_blocked` | `toast` | The toast has no room or no clear spot. |
@@ -300,7 +340,7 @@ never sent again.
 
 | Type | Fields | Purpose |
 |---|---|---|
-| `session_select` | `session` | Select a session and take it. Every deliberate choice is this one message: a row, Next, Previous, a toast or a swipe. |
+| [`session_select`](session-select.md) | `session` | Select a session and take it. Every deliberate choice is this one message: a row, Next, Previous, a toast or a swipe. |
 | `attention_jump` | | Select the newest session needing attention. |
 | `session_take_control` | `session` | Take control from the placeholder. |
 | `session_acknowledge` | `session` | Acknowledge attention once the session is viewed, after an explicit return to it. |
@@ -335,7 +375,8 @@ The web view's own `part` is `{id, number, text, last}`, for a paste.
 Each action of the monitor library has exactly one message above, with two
 exceptions. Scrolling happens inside the page, which reports `scrolled`. A
 change of size is part of `report`. Keys and mouse reports are both the bytes
-of a binary message.
+of a binary message, which says which of the two it carries
+([Terminal bytes](#terminal-bytes)).
 
 ## Rules for particular messages
 
@@ -476,5 +517,5 @@ A web view that the user just opened, with one local session:
 <- {"type":"show","restoration":1,"session":"0b7c…","columns":120,"rows":40}
 <- binary: the restoration
 -> {"type":"ack","restoration":1,"bytes":18211}
--> binary: 00 00 00 01 6c 73 0d        the user types "ls" and Enter
+-> binary: 00 00 00 01 00 6c 73 0d     the user types "ls" and Enter
 ```

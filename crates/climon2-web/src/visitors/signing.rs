@@ -39,6 +39,15 @@ fn judged(desk: &mut dyn Desk, challenge: &Challenge, answer: &str) -> Option<Pa
     admitted
 }
 
+/// The answer to a challenge that `heard` holds: its text, and none for
+/// anything that is no text.
+fn said(heard: &Heard) -> &str {
+    match heard {
+        Heard::Said(answer) => answer,
+        _ => "",
+    }
+}
+
 /// A socket that `heard` its visitor leave, or begin a message that is too
 /// long, is over. One that is too long is no answer of a paired browser's,
 /// and is counted as one that signs nobody in.
@@ -123,8 +132,9 @@ impl Visitor {
         let stream = &self.stream;
         let mut heard = (0..TURN_READS).map(|_| socket.hear(stream));
         match heard.find(|heard| *heard != Heard::Quiet) {
-            Some(Heard::Said(answer)) => {
-                let admitted = judged(desk, challenge, &answer);
+            // A binary message answers the challenge as no text does.
+            Some(heard @ (Heard::Said(_) | Heard::Bytes(_))) => {
+                let admitted = judged(desk, challenge, said(&heard));
                 self.answered(admitted)
             }
             Some(heard @ (Heard::Over | Heard::TooLong)) => gone(&heard, desk),

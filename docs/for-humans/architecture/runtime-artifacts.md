@@ -446,13 +446,13 @@ Dashed arrows above point from consumer to provider, not in the direction
 No native client library is assumed inside a browser. How a browser signs in
 and what it exchanges with the web monitor are agreed in
 the [web view protocol](../protocol/web-view/README.md), and implemented
-there as far as the list of sessions;
+there as far as the list of sessions and the session a web view selects;
 same-[UID](../protocol/TERMS.md#uid)/private-directory local checks do not define
 them. Of the web monitor its start, its page's files, the checks on every
 request, pairing, signing in and the list of sessions are built (#1325,
-#1329, #1331, #1332, #1333 and #1337, below). It shows no session yet, and
-the page does not sign in yet, so the dashed arrow from the browser is still
-planned.
+#1329, #1331, #1332, #1333 and #1337, below), and a web view is sent the
+session its user selects (#1339). The page does not draw one yet, so the
+dashed arrow from the browser is still planned.
 
 **Current (#1325):** every version folder on macOS and x86-64 GNU/Linux ships
 the `climon2-web` executable. `c2 web` and `c2 w` reach it through the
