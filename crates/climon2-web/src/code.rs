@@ -21,7 +21,7 @@ pub(crate) struct Code([u8; LENGTH]);
 impl Code {
     /// A new code, from the random bytes `fill` gives.
     pub(crate) fn draw(mut fill: impl FnMut(&mut [u8]) -> io::Result<()>) -> io::Result<Self> {
-        let mut code = [0; LENGTH];
+        let mut code = [u8::default(); LENGTH];
         let mut drawn = 0;
         while drawn < LENGTH {
             let mut bytes = [u8::default(); 2 * LENGTH];
