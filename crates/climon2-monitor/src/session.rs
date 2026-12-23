@@ -159,11 +159,12 @@ pub(crate) fn selected<'a>(
 
 impl<'a> Session<'a> {
     /// The session as a view that reads it without holding it shows it,
-    /// `back` rows into its history (#1315). While it is `connected` it has
-    /// no history to read, and what its holder controls and shows is never
-    /// this view's: it shows the placeholder.
-    pub(crate) fn read(self, connected: bool, back: usize) -> Self {
-        if connected {
+    /// `back` rows into its history (#1315). While it is `live`, connected
+    /// and not known to be final, it has no history to read, and what its
+    /// holder controls and shows is never this view's: it shows the
+    /// placeholder.
+    pub(crate) fn read(self, live: bool, back: usize) -> Self {
+        if live {
             return Self {
                 control: Control::NotControlling.label(),
                 canvas: Canvas::Placeholder(Placeholder::NotControlled),

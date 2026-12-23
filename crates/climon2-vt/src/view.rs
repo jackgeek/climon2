@@ -95,10 +95,10 @@ impl<'a> View<'a> {
     /// discarded, as [`crate::Model::scroll`] stops. The alternate screen
     /// is never scrolled. The model's own position stays as it is.
     pub fn scrolled_to(self, rows: usize) -> Self {
-        let oldest = match self.screen() {
-            Screen::Normal { history, .. } => history.rows.len() + usize::from(history.truncated),
-            Screen::Alternate { .. } => 0,
+        let Screen::Normal { history, .. } = self.screen() else {
+            return self;
         };
+        let oldest = history.rows.len() + usize::from(history.truncated);
         Self {
             scrolled: rows.min(oldest),
             ..self

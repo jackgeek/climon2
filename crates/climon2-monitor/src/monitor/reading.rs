@@ -29,6 +29,17 @@ impl Monitor {
         self.selected_for(holder) == Some(id) && self.holds(holder).is_none()
     }
 
+    /// Whether `holder` reads `id` already, and may read on.
+    pub(super) fn reads_on(&self, holder: HolderId, id: &SessionAt) -> bool {
+        self.reads(holder, id) && !self.live(id)
+    }
+
+    /// Whether `id` is connected and not known to be final: it can be
+    /// controlled, and its history is nobody's to read.
+    pub(super) fn live(&self, id: &SessionAt) -> bool {
+        self.registry.kind(id) == Some(Kind::Connected)
+    }
+
     /// `holder` reads `id`, from its newest row.
     pub(super) fn read(&mut self, holder: HolderId, id: &SessionAt) {
         if let Some(record) = self.holders.get_mut(holder) {
@@ -41,9 +52,19 @@ impl Monitor {
     pub(super) fn read_by(&self, holder: HolderId) -> Option<vt::View<'_>> {
         let record = self.holders.get(holder)?;
         let (id, back) = record.selected().zip(record.reads())?;
-        let connected = self.registry.kind(id) == Some(Kind::Connected);
-        let view = self.canvas_view(id).filter(|_| !connected)?;
+        let view = self.canvas_view(id).filter(|_| !self.live(id))?;
         Some(view.scrolled_to(back))
+    }
+
+    /// `session`, which `holder` selected, as its view shows it: a reader's
+    /// as it reads it ([`Session::read`]).
+    pub(super) fn as_read<'a>(&self, holder: HolderId, session: Session<'a>) -> Session<'a> {
+        let reads = self.holders.get(holder).and_then(|record| record.reads());
+        let live = self.live(session.id);
+        match reads {
+            Some(back) => session.read(live, back),
+            None => session,
+        }
     }
 
     /// Scrolls the history of the session `holder` selected by `rows`: a
@@ -557,5 +578,61 @@ mod tests {
         assert_eq!(three.asked(), []);
         assert_eq!(three.act(0, takes()), []);
         assert_eq!(three.asked(), [(alpha, Request::Acquire)]);
+    }
+
+    /// An acknowledgement a newer restoration superseded is owed again by
+    /// the view that holds the session, whichever others selected it.
+    #[test]
+    fn a_reader_does_not_answer_for_its_holders_acknowledgement() {
+        let (mut three, alpha) = Three::with(Returning::Retake);
+        three.monitor.part(three.holders[0]);
+        three.loses(&alpha);
+        // The reader joined before the holder.
+        three.chooses(2, &alpha);
+        three.chooses(1, &alpha);
+        opens(&mut three.monitor, &alpha);
+        three.hears(&alpha, Presentation::Viewable);
+        three.chooses(2, &alpha);
+        three.controls(&alpha, 5, "back");
+        let held = authority(5);
+        three.hears(
+            &alpha,
+            Presentation::Answered(Request::Viewing(held, true), Ok(())),
+        );
+        three.frame();
+        let acknowledged = |three: &mut Three| {
+            let asked = three.asked().into_iter().map(|(_, asked)| asked);
+            asked
+                .filter(|asked| matches!(asked, Request::Acknowledge(_)))
+                .count()
+        };
+        assert_eq!(acknowledged(&mut three), 1, "its choice's");
+        three.act(1, Action::Look(Look::Acknowledge));
+        three.frame();
+        assert_eq!(acknowledged(&mut three), 0, "a reader's is nothing");
+        three.act(2, Action::Look(Look::Acknowledge));
+        three.frame();
+        assert_eq!(acknowledged(&mut three), 1);
+        let newer = Authority {
+            restoration: 2,
+            ..held
+        };
+        let geometry = climon2_vt::Geometry::for_host(80, 24).unwrap();
+        let stale = Err(String::from("stale").into());
+        for presentation in [
+            Presentation::Begin(newer, geometry),
+            Presentation::Complete,
+            Presentation::Answered(Request::Acknowledge(held), stale),
+            Presentation::Answered(Request::Ready(newer), Ok(())),
+        ] {
+            three.hears(&alpha, presentation);
+        }
+        three.frame();
+        three.hears(
+            &alpha,
+            Presentation::Answered(Request::Viewing(newer, true), Ok(())),
+        );
+        three.frame();
+        assert_eq!(acknowledged(&mut three), 1, "owed again");
     }
 }

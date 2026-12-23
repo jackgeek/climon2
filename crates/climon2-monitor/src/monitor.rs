@@ -772,12 +772,8 @@ impl Monitor {
             .selected_for(holder)
             .and_then(|id| rows.iter().find(|row| &row.id == id))?;
         let shown = shown(&self.registry, &row.id)?;
-        let connected = shown.kind == Kind::Connected;
         let session = selected(row, shown, self.terminals.get(&row.id));
-        Some(match self.holders.get(holder)?.reads() {
-            Some(back) => session.read(connected, back),
-            None => session,
-        })
+        Some(self.as_read(holder, session))
     }
 
     /// The selected session's read-only history, while its consumer paints

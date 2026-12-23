@@ -22,12 +22,10 @@ impl Monitor {
     /// shown, and only a connected session is ever taken.
     pub(super) fn show(&mut self, holder: HolderId, id: &SessionAt) -> bool {
         let shown = self.holders.showing(id);
-        let connected = self.registry.kind(id) == Some(Kind::Connected);
-        if shown == Some(holder) || (!connected && self.reads(holder, id)) {
+        if shown == Some(holder) || self.reads_on(holder, id) {
             return true;
         }
-        let refused = shown.is_some() && connected;
-        if refused || self.holders.get(holder).is_none() {
+        if self.refuses(holder, id) {
             let id = id.clone();
             self.events.push(Event::Refused { holder, id });
             return false;
@@ -39,6 +37,13 @@ impl Monitor {
             self.hold(holder, id);
         }
         true
+    }
+
+    /// Whether `holder` has parted, or another holds `id`, which is
+    /// connected.
+    fn refuses(&self, holder: HolderId, id: &SessionAt) -> bool {
+        let held = self.holders.showing(id).is_some() && self.live(id);
+        held || self.holders.get(holder).is_none()
     }
 
     /// `holder` holds `id`, which nobody does. A view that joined starts at
