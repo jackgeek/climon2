@@ -441,11 +441,12 @@ with a box for each character of the
    a line that says so.
 
 The key pair is one record of one IndexedDB database, `climon2`, and it is
-all the page stores in the browser: no cookie, nothing in local or session
-storage, no cache. It is kept only when the browser is paired, so a pairing
-that fails leaves a key that was kept before in place. The page opens the
-socket and signs in with a kept key before it shows anything; close code
-4003 brings the pairing page.
+all the page keeps in the browser: no cookie, nothing in local storage, no
+cache, and in session storage only the [marker of one
+reload](#a-page-that-is-out-of-date). It is kept only when the browser is
+paired, so a pairing that fails leaves a key that was kept before in place.
+The page opens the socket and signs in with a kept key before it shows
+anything; close code 4003 brings the pairing page.
 
 The check number shows that the browser being approved is the one in front
 of the user, provided that browser shows climon2's own page: the
@@ -453,14 +454,37 @@ of the user, provided that browser shows climon2's own page: the
 states this limit. A key that cannot be exported can still be used by any
 script that runs on the page, which is why the page runs only its own files.
 
-What the page decides is in `page/src/`, apart from the browser:
-`pairing.ts` (the pairing, from the code to the kept key), `signin.ts` (the
-challenge and its answer), `credential.ts` (the key, the check number and
-the bytes that are signed), `store.ts` (where the key is kept), `code.ts`
-(the boxes) and `name.ts` (the suggested name). `page/tests/` holds their
-unit tests, which the quality gate scores and mutates. `main.ts` and
-`pairing-page.ts` join them to the document and are covered by the page
-tests.
+What the page decides is in `page/src/`, apart from the browser: `pairing.ts`
+(the pairing, from the code to the kept key), `signin.ts` (the challenge and
+its answer), `versions.ts` (a page that is out of date), `credential.ts` (the
+key, the check number and the bytes that are signed), `store.ts` (where the
+key is kept), `code.ts` (the boxes) and `name.ts` (the suggested name).
+`page/tests/` holds their unit tests, which the quality gate scores and
+mutates. `main.ts` and `pairing-page.ts` join them to the document and are
+covered by the page tests.
+
+### A page that is out of date
+
+A page of another build than the web monitor's gets close code 4000 in place
+of a challenge, and status 409 for a pairing request
+([#1390](https://github.com/jackgeek/climon2/issues/1390)). It then reloads
+itself, once:
+
+1. It leaves a marker, `reloaded`, in the tab's session storage and reloads.
+   The marker holds nothing else.
+2. The next page deletes the marker as it reads it. If the web monitor takes
+   that page, all is as at any load, and a later upgrade reloads it again.
+3. If that page is of another build too, it stops. It says
+   `This page is out of date.` with a Reload button, which has the keyboard,
+   and shows and asks nothing else.
+
+A page whose browser allows no session storage stops at once: it could not
+tell the next page that it had reloaded. A pairing that was under way is not
+taken up after the reload: the boxes for a code are shown again. A page that
+holds unsaved text will wait for the user instead, and one that shows a
+session will resume it
+([#1417](https://github.com/jackgeek/climon2/issues/1417)); neither exists
+yet.
 
 ## What it promises, and what it does not
 
@@ -636,7 +660,7 @@ in `pins/THIRD-PARTY-NOTICES.txt`.
   which run the command in a terminal, `crates/climon2-e2e/tests/web_signin.rs`
   (WSIGN-01, and the 10 seconds a connection has to sign in), and
   `crates/climon2-e2e/tests/web_views.rs` (WMSG-01, WMSG-06 and WLOSS-01),
-  `crates/climon2-e2e/tests/web_messages.rs` (WMSG-02), and
+  `crates/climon2-e2e/tests/web_messages.rs` (WMSG-02 and WMSG-04), and
   `crates/climon2-e2e/tests/web_preferences.rs` (WPREF-01 to WPREF-03).
   A page test, `crates/climon2-e2e/browser/tests/sessions.spec.ts`, holds in
   three browsers that a session's text is listed as text.
@@ -660,6 +684,14 @@ in `pins/THIRD-PARTY-NOTICES.txt`.
   stylesheet's and not the script's, so the tests hold it still and set its
   time themselves. Chromium's own reader of the manifest finds the agreed
   name, display and icons.
+- `crates/climon2-e2e/browser/tests/out-of-date.spec.ts` holds WMSG-04 in
+  Chromium. The web monitor and its refusals are real; the document, or one
+  request, is made to state another build on its way. A paired browser's page
+  one build behind reloads once and signs in. One still behind after that
+  stops with Reload, does nothing more in ten minutes of the test's clock,
+  and starts afresh when Reload is pressed. The same holds for a code that is
+  entered, which is not spent, and a page that falls behind while it waits
+  for approval reloads to an empty pairing page. The marker is gone each time.
 - Every one of those scenarios ends with the two
   [blanket checks](../../docs/for-humans/behaviour/web-monitor/acceptance.md#blanket-checks),
   which the harness makes. `crates/climon2-e2e/tests/web_checks.rs` and
@@ -750,6 +782,7 @@ scenario say `supplement` there instead of a layer.
 | WMSG-02 Contract, the web monitor's side: a message of 65,536 bytes is taken and one byte over is not, in either direction; that, an unknown type, an unknown, a missing and a repeated field, a value out of range, invalid JSON and a request number that does not rise each close with 4007, change nothing and leave the other web view answered as before. The page's own check of what it is sent is not built yet | `wmsg_02_a_message_over_65_536_bytes_is_too_long_and_nothing_after_it_is_read`, `wmsg_02_no_message_over_65_536_bytes_is_sent` (`src/socket.rs`), `wmsg_02_a_request_number_that_does_not_rise_is_a_violation`, `wmsg_02_a_request_that_asks_what_is_not_allowed_is_a_violation` (`src/asked.rs`), `wmsg_02_a_message_at_the_limit_is_accepted`, `wmsg_02_each_violation_closes_with_4007_takes_no_effect_and_leaves_others_alone`, `wmsg_02_a_browser_that_stays_after_a_message_too_long_is_let_go_at_10_seconds` (`src/views.rs`), `a_browser_that_sends_a_message_too_long_before_signing_in_holds_no_place` (`src/visitors/signing.rs`) |
 | WMSG-02 Web, the web monitor's side: the same request at 65,536 bytes is done; each violation closes its socket with 4007, sets nothing, writes no file and leaves a web view of the same browser and one of another untold and open. Every message the stand-in is sent is within the limit | `wmsg_02_a_violation_closes_its_socket_with_4007_and_takes_no_effect` (`climon2-e2e/tests/web_messages.rs`) |
 | WMSG-03 Contract: each action of the monitor library has exactly one message, but scrolling and a change of size, and a notice, which only the web monitor asks for; the test does not build for an action with none and holds the list of messages still to come. Every request that is read gets exactly one `result`, with an error that is null or of the closed list, and a report gets none. Its Web layer comes with the requests | `wmsg_03_every_action_of_the_monitor_library_has_exactly_one_message` (`src/library.rs`), `wmsg_03_every_message_of_an_action_is_read_or_still_to_come`, `wmsg_03_every_request_has_exactly_one_result` (`src/views.rs`), `wmsg_03_a_request_has_exactly_one_result`, `wmsg_03_a_refusal_names_a_code_of_the_closed_list`, `the_codes_are_those_of_the_protocols_errors_table` (`src/asked.rs`) |
+| WMSG-04 Web: the page of a paired browser that is one build behind gets close code 4000 as the first thing on its socket, and again when it connects just after its reload; its pairing requests get 409, which neither spends the code nor changes the pairing under way; the page of the web monitor's own build is served all the while | `wmsg_04_a_page_one_build_behind_is_told_before_any_challenge` (`climon2-e2e/tests/web_messages.rs`) |
 | WLOSS-01 Contract: a ping is due at 5 seconds and not a millisecond before; 14.999 seconds of silence keep a connection and 15 end it, on each side | `wloss_01_a_ping_is_due_every_5_seconds`, `wloss_01_a_connection_is_lost_at_15_seconds_of_silence` (`src/heartbeat.rs`), `wloss_01_a_web_view_is_pinged_every_5_seconds_and_stays_while_it_answers`, `wloss_01_a_web_view_is_given_up_at_15_seconds_of_silence` (`src/views.rs`); the page's side: `page/tests/connection.test.ts` |
 | WLOSS-01 Web, on the test's clock: `ping` messages every 5 seconds and none of the WebSocket's own; a web view that answers stays; one silent for 14.999 seconds is there and one silent for 15 is not. Its Page layer comes with the page's sign-in | `wloss_01_a_silent_web_view_is_given_up_at_15_seconds_and_not_before` (`climon2-e2e/tests/web_views.rs`) |
 | WPREF-01 Web: each change reaches a web view of another browser at once; every browser gets the same set when it connects again, and so does one paired later; the set is there after a restart, in a file only the user can read. Its Page layer comes with Settings (#1346) | `wpref_01_one_shared_set_is_applied_at_once_and_kept` (`climon2-e2e/tests/web_preferences.rs`) |

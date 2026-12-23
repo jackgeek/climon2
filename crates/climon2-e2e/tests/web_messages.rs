@@ -1,20 +1,24 @@
 //! #1338 (spec #1300): what every message of a web view is held to, at
 //! the Web layer: the packaged web monitor and browser stand-ins, with no
-//! browser. The scenario is WMSG-02 of the web monitor acceptance
-//! documents (`docs/for-humans/behaviour/web-monitor/`). Every
-//! expectation is written here from that row and the web view protocol's
-//! Framing and Requests sections.
+//! browser. The scenarios are WMSG-02 and WMSG-04 (#1390) of the web
+//! monitor acceptance documents (`docs/for-humans/behaviour/web-monitor/`).
+//! Every expectation is written here from those rows and the web view
+//! protocol's Versions, Framing and Requests sections.
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
 #[allow(dead_code)]
 mod support;
 
-use climon2_test_term::browser_signin::{Socket, VIOLATION};
+use climon2_test_term::{
+    browser::{Request, Visitor},
+    browser_pairing::Browser,
+    browser_signin::{Socket, VIOLATION, opening},
+};
 use nix::sys::signal::Signal;
 use serde_json::{Value, json};
 use support::{
     Package,
-    web::{pair, quiet, unhurried},
+    web::{pair, quiet, shown_code, terminal, unhurried},
 };
 
 /// The most bytes of one message.
@@ -123,5 +127,64 @@ fn wmsg_02_a_violation_closes_its_socket_with_4007_and_takes_no_effect() {
     }
     assert!(file.exists());
     assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    package.assert_clean();
+}
+
+/// The build of a page from before the web monitor was upgraded.
+const OLDER: &str = "0123456789abcdef";
+
+/// The one frame a page of another build gets: a close with code 4000 and
+/// nothing more.
+const OUT_OF_DATE: [u8; 4] = [0x88, 0x02, 0x0f, 0xa0];
+
+/// The page of `browser` connects one build behind. The close is the first
+/// thing it is sent, so it got no challenge.
+fn connects_behind(browser: &Browser) {
+    let request = opening(browser.local(), OLDER);
+    let mut socket = Socket::open(browser.address(), browser.local(), &request)
+        .unwrap_or_else(|answer| panic!("no socket: {}", answer.escape_ascii()));
+    assert_eq!(socket.closed().bytes, OUT_OF_DATE);
+}
+
+/// The page of `browser` posts `body` to `path` one build behind.
+fn posts_behind(browser: &Browser, path: &str, body: &Value) {
+    let body = body.to_string();
+    let request = Request::new("POST", &format!("{path}?build={OLDER}"))
+        .host(browser.local())
+        .origin(&format!("http://{}", browser.local()))
+        .header("Content-Type: application/json")
+        .header(&format!("Content-Length: {}", body.len()))
+        .body(body.as_bytes());
+    let answer = Visitor::at(browser.address()).ask(&request);
+    assert_eq!(answer.status, "409 Conflict", "{path}");
+}
+
+/// WMSG-04 (A16, W1): a page one build behind has its socket closed with
+/// 4000 before any challenge, though its browser is paired, and again when
+/// it connects just after its reload. Its pairing requests get 409: the
+/// code is not spent and the pairing under way is as it was. The page of
+/// the web monitor's own build is served all the while. A release archive
+/// runs it on the system's clock.
+#[test]
+fn wmsg_04_a_page_one_build_behind_is_told_before_any_challenge() {
+    let package = Package::new();
+    let web = unhurried(&package, "");
+    let phone = pair(&package, &web, "Phone");
+    connects_behind(&phone);
+    connects_behind(&phone);
+    assert!(phone.sign_in().is_open_and_quiet());
+
+    let laptop = Browser::open(web.addresses()[0]);
+    let mut command = terminal(&package, &["web", "pair"]);
+    let code = shown_code(&mut command);
+    let entered = json!({ "code": code, "key": laptop.key_text(), "name": "Laptop" });
+    posts_behind(&laptop, "/pair", &entered);
+    assert_eq!(laptop.enter(&code, "Laptop")["result"], "waiting");
+    let asked = json!({ "key": laptop.key_text() });
+    posts_behind(&laptop, "/pair/status", &asked);
+    assert_eq!(laptop.status(), "waiting");
+
+    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    assert_eq!(command.wait_exit().expect("the command ends"), 125);
     package.assert_clean();
 }

@@ -3,7 +3,7 @@ import type { Credential } from "../src/credential";
 import { ASK_EVERY, type Browser, Pairing } from "../src/pairing";
 import { BASE_POINT, BASE_POINT_TEXT, DOUBLED, known, settled } from "./keys";
 
-type Answer = { result?: unknown } | Error;
+type Answer = { result?: unknown } | null | Error;
 
 /** A browser whose web monitor answers as the test says, in order. */
 class Fake implements Browser {
@@ -230,4 +230,28 @@ test("no second code is entered while one is on its way or waits for approval", 
   await sending.enter("33333333");
   await first;
   expect(other.since().filter((note) => (note as string[])[0] === "post").length).toBe(1);
+});
+
+test("a page that is out of date sends its code once and shows nothing more", async () => {
+  const browser = new Fake();
+  const pairing = new Pairing(browser);
+  browser.answers.push(null);
+  await pairing.enter("7KQ2MZ4T");
+  expect(browser.since()).toEqual([
+    ["show", { at: "sending" }],
+    ["make"],
+    ["post", "/pair", { code: "7KQ2MZ4T", ...KEY, name: "Safari, iPhone" }],
+  ]);
+  await after(10 * ASK_EVERY);
+  await pairing.enter("7KQ2MZ4T");
+  expect(browser.since()).toEqual([]);
+});
+
+test("a page that goes out of date while it waits asks no more", async () => {
+  const { browser } = await waiting();
+  browser.answers.push(null);
+  await after(ASK_EVERY);
+  expect(browser.since()).toEqual([ASKED]);
+  await after(10 * ASK_EVERY);
+  expect(browser.since()).toEqual([]);
 });

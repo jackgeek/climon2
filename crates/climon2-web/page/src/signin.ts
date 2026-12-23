@@ -2,10 +2,14 @@
 // web monitor's first message is a challenge, the page answers it with a
 // signature of its credential, and the socket is a web view's from then on.
 // The web monitor says nothing when the answer is good. A browser that is
-// not paired, or is paired no longer, has its socket closed with one code.
+// not paired, or is paired no longer, has its socket closed with one code,
+// and a page of another build with another, before any challenge.
 import { unbase64url } from "./bytes";
 import { VIOLATION, type Wire } from "./connection";
 import { type Credential, signIn } from "./credential";
+
+/** The close code of a socket whose page is of another build. */
+export const OUT_OF_DATE = 4000;
 
 /** The close code of a socket whose browser is not paired. */
 export const NOT_PAIRED = 4003;
@@ -19,6 +23,8 @@ export type Outcome = {
   answered(wire: Wire): void;
   /** The browser is not paired. It can be said after `answered`. */
   refused(): void;
+  /** The page is of another build than the web monitor. */
+  outOfDate(): void;
 };
 
 /** The nonce of the challenge that `data` holds. It throws when `data` holds none. */
@@ -28,6 +34,15 @@ function nonce(data: string): Uint8Array {
     throw new TypeError();
   }
   return unbase64url(message.nonce);
+}
+
+/** Tells `outcome` what `code`, which closed the socket, says of the page. */
+function closed(code: number, outcome: Outcome): void {
+  if (code === NOT_PAIRED) {
+    outcome.refused();
+  } else if (code === OUT_OF_DATE) {
+    outcome.outOfDate();
+  }
 }
 
 /**
@@ -50,9 +65,7 @@ export function answer(
     socket.onmessage = null;
     socket.onclose = null;
     wire.onclose?.call(socket as WebSocket, event);
-    if (event.code === NOT_PAIRED) {
-      outcome.refused();
-    }
+    closed(event.code, outcome);
   };
   socket.onmessage = async ({ data }) => {
     socket.onmessage = (event) => wire.onmessage?.call(socket as WebSocket, event);
@@ -80,13 +93,22 @@ export type Page = {
   pair(): void;
   /** Shows the web view, which `wire` tells of the user's sessions. */
   view(wire: Wire): void;
+  /** The web monitor is of the page's build. */
+  match(): void;
+  /** The web monitor is of another build. */
+  differ(): void;
 };
 
 /** Signs in with `credential` on a new socket, and shows what comes of it. */
 export function enter(page: Page, credential: Credential): void {
   answer(page.connect(), (nonce) => signIn(credential, nonce, page.address), {
-    answered: (wire) => page.view(wire),
+    answered(wire) {
+      // Only a page of the web monitor's build is sent a challenge.
+      page.match();
+      page.view(wire);
+    },
     refused: () => page.pair(),
+    outOfDate: () => page.differ(),
   });
 }
 

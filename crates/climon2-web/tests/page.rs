@@ -179,6 +179,7 @@ fn wreq_18_only_xterm_js_and_its_fit_addon_are_in_the_bundle() {
             "src/rows.ts",
             "src/signin.ts",
             "src/store.ts",
+            "src/versions.ts",
         ]
     );
     assert_eq!(

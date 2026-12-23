@@ -101,8 +101,16 @@ On code 4000 or status 409 the page reloads itself, with two exceptions:
 
 - It holds unsaved text. It says `climon2 was upgraded. Reload to continue.`
   and waits for the user.
-- It has just reloaded itself for this reason. It shows an error with a Reload
-  button and does not try again, so a page can never reload in a loop.
+- It has just reloaded itself for this reason. It says
+  `This page is out of date.` with a Reload button and does not try again, so
+  a page can never reload in a loop.
+
+So that the next page knows, the page leaves a marker before it reloads
+itself, in the browser's session storage, which belongs to that one tab. The
+next page deletes it as it reads it. A page counts as just reloaded until the
+web monitor sends it a challenge or answers its `POST` with status 200. Where
+the browser keeps no session storage, the page does not reload itself and
+shows the button at once.
 
 ## Framing
 

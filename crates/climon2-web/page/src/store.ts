@@ -1,6 +1,7 @@
 // Where the browser keeps its credential: one record of one IndexedDB
 // database, which holds the key pair itself and not its bytes. It is the
-// only thing the page stores in the browser (spec #1300, story 121).
+// only thing the page keeps in the browser (spec #1300, story 121): the
+// marker of versions.ts lasts for one reload.
 
 const DATABASE = "climon2";
 const STORE = "credential";
