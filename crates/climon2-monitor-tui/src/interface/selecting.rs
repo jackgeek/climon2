@@ -28,11 +28,14 @@ fn free(session: Option<&Session<'_>>) -> bool {
     }
 }
 
-/// Whether `mouse` is on the part of `area`, the session's area, that
-/// shows `session`'s canvas, free for the text selection.
-fn over(session: Option<&Session<'_>>, mouse: Mouse, area: Rect) -> bool {
+/// Whether `mouse`, a report no session takes, is a press for the text
+/// selection: nothing is `covered` by a dialog, a list or the palette, and
+/// it lands on the part of `area`, the session's area, that shows
+/// `session`'s canvas, free for the text selection.
+fn takes(session: Option<&Session<'_>>, (mouse, area): (Mouse, Rect), covered: bool) -> bool {
     let on = |(_, lines): (_, Lines<'_>)| mouse.inside(lines.area(area)).is_some();
-    free(session) && shown(session).is_some_and(on)
+    let open = mouse.pressed() && !covered;
+    open && free(session) && shown(session).is_some_and(on)
 }
 
 /// Gives `selecting` its report `mouse`, at `now`, at the nearest cell of
@@ -131,8 +134,8 @@ impl Interface {
     /// whether it did.
     pub(super) fn press_aside(&mut self, mouse: Mouse) -> bool {
         let area = self.device.screen.session_area();
-        let open = mouse.pressed() && !self.device.covered();
-        let taken = open && self.selecting(|_, session| over(session, mouse, area));
+        let covered = self.device.covered();
+        let taken = self.selecting(|_, session| takes(session, (mouse, area), covered));
         if taken {
             self.selected(mouse);
         }
@@ -261,7 +264,7 @@ mod tests {
         );
         assert!(!super::free(None));
         // Host cells from 1: the area's are columns 5 to 12, rows 3 to 5.
-        let over = |session, column, row| super::over(session, at(0, column, row), AREA);
+        let over = |session, column, row| super::takes(session, (at(0, column, row), AREA), false);
         for (column, row) in [(5, 3), (12, 5), (8, 4)] {
             assert!(over(Some(&live), column, row), "{column} {row}");
             assert!(over(Some(&history), column, row), "{column} {row}");
@@ -275,8 +278,21 @@ mod tests {
         }
         // A session shorter than its area is free only where it shows.
         let tall = Rect { height: 9, ..AREA };
-        assert!(super::over(Some(&live), at(0, 8, 5), tall));
-        assert!(!super::over(Some(&live), at(0, 8, 6), tall));
+        assert!(super::takes(Some(&live), (at(0, 8, 5), tall), false));
+        assert!(!super::takes(Some(&live), (at(0, 8, 6), tall), false));
+        // Only a press, the right button's too, and only while nothing
+        // covers the session.
+        let takes = |code, covered| super::takes(Some(&history), (at(code, 8, 4), AREA), covered);
+        assert_eq!(
+            [0, 2, 8, 32, 35, 64, 65].map(|code| takes(code, false)),
+            [true, true, true, false, false, false, false]
+        );
+        assert!(!takes(0, true));
+        let release = Mouse {
+            released: true,
+            ..at(0, 8, 4)
+        };
+        assert!(!super::takes(Some(&history), (release, AREA), false));
     }
 
     /// CLP-04, TRM-05 and DRW-04 (pure supplement, #1506): a report is
@@ -374,7 +390,16 @@ mod tests {
         for code in [0, 2, 32] {
             assert!(!interface.press_aside(at(code, 20, 5)), "{code}");
             assert!(!interface.follow(at(code, 20, 5)), "{code}");
+            assert!(!interface.aside(at(code, 20, 5)), "{code}");
         }
+        // The small sessions drawer keeps a press on it, and a click on the
+        // session while it has the keys.
+        interface.sessions_drawer();
+        assert!(interface.device.drawer.is_focused());
+        assert!(interface.aside(at(0, 40, 6)), "the click moves the keys");
+        assert!(!interface.device.drawer.is_focused());
+        assert!(!interface.aside(at(0, 40, 6)), "beside it, with the keys");
+        assert!(interface.aside(at(0, 3, 6)), "on the drawer");
         let before = interface.output.pending().to_vec();
         interface.selected(at(2, 20, 5));
         interface.upkeep();

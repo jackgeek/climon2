@@ -52,13 +52,10 @@ fn cell<'a>(lines: &Lines<'a>, point: Point) -> Option<vt::Cell<'a>> {
 /// Whether the cell at `point` shows part of a word: a concealed cell
 /// shows none, and the second column of a wide character is with its first.
 fn in_word(lines: &Lines<'_>, point: Point) -> bool {
-    let Some(cell) = cell(lines, point) else {
-        return false;
-    };
-    match glyph(cell.content) {
+    cell(lines, point).is_some_and(|cell| match glyph(cell.content) {
         Some((glyph, _)) => !cell.rendition.hidden && wordy(glyph.character),
         None => back(lines, point).is_some_and(|first| in_word(lines, first)),
-    }
+    })
 }
 
 /// The cell before `point` on its logical line: the one to its left, or
@@ -113,7 +110,7 @@ fn word(lines: &Lines<'_>, point: Point) -> (Point, Point) {
 fn line(lines: &Lines<'_>, line: usize) -> (Point, Point) {
     let wraps = |line: &usize| lines.line(*line).is_some_and(|row| row.wraps());
     let above = (0..line).rev().take_while(wraps).last();
-    let below = (line..lines.total() - 1).take_while(wraps).last();
+    let below = (line..).take_while(wraps).last();
     let first = Point {
         line: above.unwrap_or(line),
         column: 0,

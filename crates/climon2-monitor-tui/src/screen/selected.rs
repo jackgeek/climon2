@@ -105,6 +105,13 @@ mod tests {
         ]
         .concat();
         assert_eq!(marked(Canvas::View(model.view()), &selection), (two, true));
+        // A text selection inside one row marks its cells and none after.
+        let inside = (Cell { column: 5, row: 1 }, Cell { column: 7, row: 1 });
+        let inside = dragged(&model, 0, inside);
+        assert_eq!(
+            marked(Canvas::View(model.view()), &inside),
+            (row(1, 4, "two"), true)
+        );
         model.scroll(1);
         let lower = [
             row(2, 4, "two"),

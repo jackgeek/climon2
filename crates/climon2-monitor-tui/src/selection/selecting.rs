@@ -129,11 +129,19 @@ impl<T: Clone + PartialEq> Selecting<T> {
         match mouse.stroke() {
             Stroke::Press { alt } => self.press(alt, (cell, now), (home, lines)),
             Stroke::Copy => return self.copy(home, lines),
-            Stroke::Drag => self.drag(cell, home, lines),
-            Stroke::Release => self.gesture = None,
-            Stroke::Other => {}
+            held => self.held(held, cell, (home, lines)),
         }
         None
+    }
+
+    /// What follows a press: its drag reaches `cell`, or its release ends
+    /// the gesture.
+    fn held(&mut self, stroke: Stroke, cell: Cell, (home, lines): (&T, &Lines<'_>)) {
+        match stroke {
+            Stroke::Drag => self.drag(cell, home, lines),
+            Stroke::Release => self.gesture = None,
+            _ => {}
+        }
     }
 
     /// How many clicks a press at `now` on `cell` makes with those before
