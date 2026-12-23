@@ -42,21 +42,26 @@ fn saved(package: &Package) -> bool {
 }
 
 /// `c2 monitor` on a clock that stands still from its start, once it has
-/// drawn its first frame, with which any first toast begins.
+/// drawn its first frame, with which any first toast begins. That frame may
+/// show the startup progress or, had discovery ended by then, the empty
+/// monitor, and until the clock moves or a key comes no other is due: so
+/// any text will do, and waiting for one of the two could last for ever.
 fn monitor(package: &Package) -> (Terminal, StillClock) {
     let clock = StillClock::stopped(package.isolation.home().join("interface-clock"));
     let mut command = package.command("c2");
     command.arg("monitor");
     command.env("CLIMON2_MONITOR_INTERFACE_CLOCK", clock.file());
     let terminal = Terminal::spawn(command, ROWS, COLS).unwrap();
-    until(&terminal, "the empty monitor", |screen| {
-        screen.contains("No sessions to show.")
+    until(&terminal, "the first frame", |screen| {
+        !screen.trim().is_empty()
     });
     (terminal, clock)
 }
 
+/// Waits until the host's screen `shows` what is asked of it.
 fn until(terminal: &Terminal, what: &str, mut shows: impl FnMut(&str) -> bool) {
-    give_up::wait_for(what, || shows(&terminal.screen()).then_some(()));
+    let shown = give_up::poll_for(|| shows(&terminal.screen()).then_some(()));
+    assert!(shown.is_some(), "never {what}:\n{}", terminal.screen());
 }
 
 /// Everything the host received.
