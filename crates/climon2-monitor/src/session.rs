@@ -57,6 +57,15 @@ pub enum Placeholder {
 }
 
 impl Canvas<'_> {
+    /// The same canvas, any view it paints scrolled `back` rows.
+    fn scrolled_to(self, back: usize) -> Self {
+        match self {
+            Self::View(view) => Self::View(view.scrolled_to(back)),
+            Self::Retained(view, recovery) => Self::Retained(view.scrolled_to(back), recovery),
+            other => other,
+        }
+    }
+
     /// The live or frozen view, which the host follows.
     pub fn view(&self) -> Option<&vt::View<'_>> {
         match self {
@@ -145,6 +154,26 @@ pub(crate) fn selected<'a>(
             .or_else(|| terminal.and_then(Terminal::error))
             .or(diagnostic),
         canvas,
+    }
+}
+
+impl<'a> Session<'a> {
+    /// The session as a view that reads it without holding it shows it,
+    /// `back` rows into its history (#1315). While it is `connected` it has
+    /// no history to read, and what its holder controls and shows is never
+    /// this view's: it shows the placeholder.
+    pub(crate) fn read(self, connected: bool, back: usize) -> Self {
+        if connected {
+            return Self {
+                control: Control::NotControlling.label(),
+                canvas: Canvas::Placeholder(Placeholder::NotControlled),
+                ..self
+            };
+        }
+        Self {
+            canvas: self.canvas.scrolled_to(back),
+            ..self
+        }
     }
 }
 

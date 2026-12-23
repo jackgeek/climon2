@@ -5,38 +5,59 @@
 //! Every way of leaving one goes through [`Monitor::let_go`].
 //!
 //! A session has one holder at most. One that another holder shows is
-//! refused for now: what holders of one session do about it is decided
+//! read instead while it is not connected (`reading`, #1315), and refused
+//! for now while it is: what holders of one session do about it is decided
 //! (#239, #1137) and built by #1368 and #1369, which change these two
 //! functions and nothing else that selects.
 use super::*;
 
 impl Monitor {
     /// `holder` comes to show `id`, and lets go of the session it showed
-    /// before. False when that is refused, because another holder shows
-    /// `id` or `holder` has parted: nothing changes for either holder,
-    /// the session is sent nothing, and the consumer hears
+    /// before. It holds `id`, or only reads it where another holder shows
+    /// it and it is not connected; one it reads already it reads on. False
+    /// when that is refused, because another holder shows `id`, which is
+    /// connected, or `holder` has parted: nothing changes for either
+    /// holder, the session is sent nothing, and the consumer hears
     /// [`Event::Refused`]. Taking control is the caller's, once it is
-    /// shown.
+    /// shown, and only a connected session is ever taken.
     pub(super) fn show(&mut self, holder: HolderId, id: &SessionAt) -> bool {
         let shown = self.holders.showing(id);
-        if shown == Some(holder) {
+        let connected = self.registry.kind(id) == Some(Kind::Connected);
+        if shown == Some(holder) || (!connected && self.reads(holder, id)) {
             return true;
         }
-        if shown.is_some() || self.holders.get(holder).is_none() {
+        let refused = shown.is_some() && connected;
+        if refused || self.holders.get(holder).is_none() {
             let id = id.clone();
             self.events.push(Event::Refused { holder, id });
             return false;
         }
         self.let_go(holder);
-        if let Some(record) = self.holders.get_mut(holder) {
-            record.select(Some(id.clone()));
+        if shown.is_some() {
+            self.read(holder, id);
+        } else {
+            self.hold(holder, id);
         }
         true
     }
 
+    /// `holder` holds `id`, which nobody does. A view that joined starts at
+    /// its newest row, wherever the view that held it before had scrolled;
+    /// the one holder a monitor starts with finds it as it left it.
+    fn hold(&mut self, holder: HolderId, id: &SessionAt) {
+        if let Some(record) = self.holders.get_mut(holder) {
+            record.select(Some(id.clone()));
+        }
+        let terminal = self.terminals.get_mut(id);
+        if let Some(terminal) = terminal.filter(|_| holder != HolderId::SOLE) {
+            terminal.return_live();
+        }
+    }
+
     /// `holder` lets go of the session it shows, if it shows one: no
     /// session is taken back by itself after a reconnect (#505), and the
-    /// session is no longer shown, so it is yielded (ADR 0019). The
+    /// session, if it held it, is no longer shown, so it is yielded (ADR
+    /// 0019); one it only read is not. The
     /// control period it was shown under is remembered for an automatic
     /// return ([`Terminal::hidden`]).
     pub(super) fn let_go(&mut self, holder: HolderId) {
@@ -68,7 +89,7 @@ impl Monitor {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     //! Contract tests through the monitor's actions, as a consumer with
     //! several views asks them, each view answering for itself. The
     //! sessions have no client: a test tells what their session daemons
@@ -85,8 +106,8 @@ mod tests {
     use climon2_embed::instance::Declined;
     use std::cell::Cell;
 
-    const SMALL: TerminalSize = TerminalSize { cols: 40, rows: 10 };
-    const LARGE: TerminalSize = TerminalSize {
+    pub(in crate::monitor) const SMALL: TerminalSize = TerminalSize { cols: 40, rows: 10 };
+    pub(in crate::monitor) const LARGE: TerminalSize = TerminalSize {
         cols: 100,
         rows: 30,
     };
@@ -94,14 +115,14 @@ mod tests {
     const GEOMETRY: (u16, u16) = (80, 24);
 
     /// One view.
-    struct OneView {
-        presence: Cell<Presence>,
+    pub(in crate::monitor) struct OneView {
+        pub(in crate::monitor) presence: Cell<Presence>,
         focused: Cell<bool>,
         size: TerminalSize,
     }
 
     impl OneView {
-        fn viewed(size: TerminalSize) -> Self {
+        pub(in crate::monitor) fn viewed(size: TerminalSize) -> Self {
             Self {
                 presence: Cell::new(Presence::Viewed),
                 focused: Cell::new(true),
@@ -144,10 +165,22 @@ mod tests {
         _home: tempfile::TempDir,
     }
 
-    struct Views {
-        holders: [HolderId; 2],
-        views: [OneView; 2],
+    /// Several views, by the holder each is.
+    pub(in crate::monitor) struct Views {
+        holders: Vec<HolderId>,
+        pub(in crate::monitor) views: Vec<OneView>,
         outside: OneView,
+    }
+
+    impl Views {
+        /// A view of each of `sizes`, viewed, for each of `holders`.
+        pub(in crate::monitor) fn viewed(holders: &[HolderId], sizes: &[TerminalSize]) -> Self {
+            Self {
+                holders: holders.to_vec(),
+                views: sizes.iter().copied().map(OneView::viewed).collect(),
+                outside: OneView::viewed(LARGE),
+            }
+        }
     }
 
     impl Consumer for Views {
@@ -181,7 +214,7 @@ mod tests {
         }
     }
 
-    fn now() -> Instant {
+    pub(in crate::monitor) fn now() -> Instant {
         crate::clipboard::tests::epoch()
     }
 
@@ -190,11 +223,7 @@ mod tests {
         monitor.part(HolderId::SOLE);
         let holders = [monitor.join(returning), monitor.join(returning)];
         assert_eq!(monitor.holders(), holders);
-        let views = Views {
-            holders,
-            views: [OneView::viewed(SMALL), OneView::viewed(LARGE)],
-            outside: OneView::viewed(LARGE),
-        };
+        let views = Views::viewed(&holders, &[SMALL, LARGE]);
         Two {
             monitor,
             holders,
@@ -270,7 +299,7 @@ mod tests {
         }
     }
 
-    fn authority(period: u64) -> Authority {
+    pub(in crate::monitor) fn authority(period: u64) -> Authority {
         Authority {
             generation: 1,
             period,

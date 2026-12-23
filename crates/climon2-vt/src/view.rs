@@ -89,6 +89,22 @@ impl<'a> View<'a> {
         self.scrolled
     }
 
+    /// The same view with the normal screen scrolled `rows` back instead,
+    /// for a reader with a position of its own: no further than the oldest
+    /// row, or the truncation notice above it when older rows were
+    /// discarded, as [`crate::Model::scroll`] stops. The alternate screen
+    /// is never scrolled. The model's own position stays as it is.
+    pub fn scrolled_to(self, rows: usize) -> Self {
+        let oldest = match self.screen() {
+            Screen::Normal { history, .. } => history.rows.len() + usize::from(history.truncated),
+            Screen::Alternate { .. } => 0,
+        };
+        Self {
+            scrolled: rows.min(oldest),
+            ..self
+        }
+    }
+
     /// The active screen, top row first; the normal screen comes with its
     /// history.
     pub fn screen(&self) -> Screen<'a> {
