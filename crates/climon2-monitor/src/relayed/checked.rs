@@ -8,7 +8,10 @@
 //! The beginning of a last screen (#1913, #1312) comes only on a stream
 //! whose Open selected `yield-v1`, and once: the two rules the client
 //! library checks for a local session that the hub monitor can check of a
-//! relay's records. One that breaks either is a stream violation too.
+//! relay's records. One that breaks either is a stream violation too, and
+//! so is an answer to monitor Open that selects `yield-v1` where the Open
+//! did not ask for it, as on a link that carries no Yield: the client
+//! library selects nothing an Open did not request.
 use climon2_core::{
     native,
     wire::{Name, Note},
@@ -34,6 +37,8 @@ pub(super) struct Checked {
     yielding: bool,
     /// A last screen has begun.
     last: bool,
+    /// Monitor Open asked for `yield-v1`.
+    asked: bool,
 }
 
 impl Checked {
@@ -41,7 +46,7 @@ impl Checked {
     /// hub monitor checks; it is noted for the records after it.
     pub(super) fn admits(&mut self, data: &Data) -> bool {
         match data {
-            Data::Response(response) => self.answered(response),
+            Data::Response(response) => return self.answered(response),
             Data::InitialMetadata(_) => self.described = true,
             Data::Annotations(values) => return self.annotated(values),
             Data::LastScreenStart(_) => return self.last_begins(),
@@ -50,12 +55,20 @@ impl Checked {
         true
     }
 
-    /// Notes whether monitor Open's `response` selected `annotations-v1`.
-    fn answered(&mut self, response: &Response) {
+    /// Monitor Open asks for `yield-v1`, or does not.
+    pub(super) fn asking(&mut self, yields: bool) {
+        self.asked = yields;
+    }
+
+    /// Notes whether monitor Open's `response` selected `annotations-v1`
+    /// and `yield-v1`: whether it may come, which one that selects a
+    /// `yield-v1` the Open did not ask for may not.
+    fn answered(&mut self, response: &Response) -> bool {
         if response.request_id == OPEN_ID {
             self.selected = selects(&response.answer, ANNOTATIONS);
             self.yielding = selects(&response.answer, YIELD);
         }
+        self.asked || !self.yielding
     }
 
     /// Whether a last screen may begin now: `yield-v1` was selected and
@@ -322,16 +335,30 @@ mod tests {
                 },
             })
         };
-        let mut yielding = Checked::default();
+        let asking = || {
+            let mut checked = Checked::default();
+            checked.asking(true);
+            checked
+        };
+        // An answer that selects a `yield-v1` the Open did not ask for is
+        // refused, and nothing after it begins a last screen.
+        let mut unasked = Checked::default();
+        assert!(!unasked.admits(&opened(&["status-v1", YIELD])));
+        assert!(unasked.admits(&opened(&["status-v1"])), "nothing unasked");
+        let mut later = asking();
+        later.asking(false);
+        assert!(!later.admits(&opened(&[YIELD])));
+
+        let mut yielding = asking();
         assert!(yielding.admits(&opened(&["status-v1", YIELD])));
         assert!(yielding.admits(&last()), "before Initial metadata too");
         assert!(!yielding.admits(&last()), "a second one");
 
-        let mut unselected = Checked::default();
+        let mut unselected = asking();
         assert!(unselected.admits(&opened(&[ANNOTATIONS])));
         assert!(!unselected.admits(&last()), "not selected");
-        assert!(!Checked::default().admits(&last()), "never opened");
-        let mut other = Checked::default();
+        assert!(!asking().admits(&last()), "never opened");
+        let mut other = asking();
         let opened = Answer::Opened(Opened {
             connection_id: [0; 16],
             selected: vec![YIELD.to_owned()],
@@ -339,7 +366,7 @@ mod tests {
         assert!(other.admits(&response(OPEN_ID + 1, opened)));
         assert!(!other.admits(&last()), "another request's answer");
         // Selecting `yield-v1` admits no Annotations record.
-        let mut described = Checked::default();
+        let mut described = asking();
         assert!(described.admits(&super::tests::opened(&[YIELD])));
         assert!(described.admits(&metadata()));
         assert!(!described.admits(&annotations(6, absent(), absent())));
@@ -385,8 +412,14 @@ mod tests {
     /// A relay linked on its first connection with stream 1 open and
     /// answered, its client published and Stream opened's word drained.
     fn streaming() -> (Arc<Relayed>, Remote, u64) {
+        streaming_over(&[])
+    }
+
+    /// [`streaming`], on a link with the link capabilities `shared` in use.
+    fn streaming_over(shared: &[&str]) -> (Arc<Relayed>, Remote, u64) {
         let relayed = Arc::new(Relayed::new().unwrap());
-        let connection = relayed.linked();
+        let shared = shared.iter().map(|token| (*token).to_owned()).collect();
+        let connection = relayed.established(&shared);
         let published = Arc::new(Mutex::new(None));
         let kept = Arc::clone(&published);
         let opening = Opening {
@@ -492,5 +525,37 @@ mod tests {
         relayed.linked();
         heard(&relayed, connection, annotations(1, absent(), absent()));
         assert!(relayed.violations().is_empty());
+    }
+    /// #1312 (Monitor): on a link that carries no Yield, monitor Open did
+    /// not ask for `yield-v1`, so an answer that selects it ends its stream
+    /// as a stream violation and is not read. On a link that carries it
+    /// the answer is read, a last screen begins once, and a second one is
+    /// the violation.
+    #[test]
+    fn a_yield_family_not_asked_for_and_a_second_last_screen_end_their_stream() {
+        let (relayed, remote, connection) = streaming();
+        heard(&relayed, connection, opened(&["status-v1", YIELD]));
+        assert_eq!(relayed.violations(), [1]);
+        assert!(matches!(remote.drain(&id()), Drain::Stop(Stop::Empty)));
+
+        let (relayed, remote, connection) = streaming_over(&[YIELD]);
+        let last = || {
+            Data::LastScreenStart(climon2_link::client::Restoration {
+                period: 2,
+                restoration_id: 5,
+                geometry: climon2_link::client::Geometry {
+                    columns: 80,
+                    rows: 24,
+                },
+            })
+        };
+        heard(&relayed, connection, opened(&["status-v1", YIELD]));
+        heard(&relayed, connection, last());
+        let read = [native::RESPONSE, native::LAST_SCREEN_BEGIN];
+        assert_eq!(drained(&remote), read.map(|tag| tag.to_string()));
+        assert!(relayed.violations().is_empty());
+        heard(&relayed, connection, last());
+        assert_eq!(relayed.violations(), [1]);
+        assert!(matches!(remote.drain(&id()), Drain::Stop(Stop::Empty)));
     }
 }

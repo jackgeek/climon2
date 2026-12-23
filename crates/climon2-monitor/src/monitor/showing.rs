@@ -536,10 +536,19 @@ pub(super) mod tests {
         }
     }
 
-    /// A Retake is never asked of a remote session, whose link carries
-    /// none until #1312.
+    /// ADR 0019 (#1312): a holder that retakes asks a remote session it
+    /// controlled when its link ended for it by the period held, as the
+    /// session's next client opens with `yield-v1`; where that client
+    /// opens without it, as on a link that carries no Retake, nothing is
+    /// asked.
     #[test]
-    fn a_remote_session_is_not_retaken() {
+    fn a_remote_session_is_retaken_by_its_period_where_its_link_carries_it() {
+        for (carried, asked) in [(true, vec![Request::Retake(4)]), (false, vec![])] {
+            a_remote_session_after_its_link_returns(carried, &asked);
+        }
+    }
+
+    fn a_remote_session_after_its_link_returns(carried: bool, asks: &[Request]) {
         let mut two = two(Returning::Retake);
         let remote = SessionAt::remote(RELAY, id(7));
         let session = climon2_link::Session {
@@ -564,8 +573,14 @@ pub(super) mod tests {
         two.monitor
             .report(&remote, ClientEvent::Controlled(false), AT, &two.views);
         two.asked();
-        opens(&mut two.monitor, &remote);
-        assert_eq!(two.asked(), []);
+        if carried {
+            opens(&mut two.monitor, &remote);
+        } else {
+            let opened = ClientEvent::Opened { status: false };
+            two.monitor.report(&remote, opened, AT, &two.views);
+        }
+        let asked: Vec<Request> = two.asked().into_iter().map(|(_, asked)| asked).collect();
+        assert_eq!(asked, asks);
     }
 
     /// What the first view keeps through a refusal: its session, control,

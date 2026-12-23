@@ -392,12 +392,13 @@ impl Relayed {
         key: (u64, u32),
         opened: &StreamOpened,
     ) {
+        let yields = state.yields;
         let live = state.streams.get_mut(&key).expect("a live stream");
         live.opened = true;
         live.items.push_back(Item::Controlled(opened.controlled));
+        live.checked.asking(yields);
         self.notifier.set(true);
-        let request = first(live.kill_only, state.yields);
-        let live = state.streams.get_mut(&key).expect("a live stream");
+        let request = first(live.kill_only, yields);
         let (generation, read) = (live.generation, live.read);
         let tell = Arc::clone(&live.tell);
         state.outbox.push_back(HubRecord {
@@ -1400,14 +1401,14 @@ mod tests {
 
     /// The optional families of the monitor Open among `sent`.
     fn asked_for(sent: &[HubRecord]) -> Vec<String> {
-        let opens = sent.iter().filter_map(|record| match &record.record {
+        let mut opens = sent.iter().filter_map(|record| match &record.record {
             HubStream::Request(client::Request {
                 arguments: Arguments::Open(open),
                 ..
             }) => Some(open.optional.clone()),
             _ => None,
         });
-        opens.last().expect("a monitor Open")
+        opens.next_back().expect("a monitor Open")
     }
 
     /// ADR 0019 (#1312): on a link with the `yield-v1` link capability in
