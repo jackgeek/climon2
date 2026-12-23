@@ -32,6 +32,8 @@ pub(super) struct Item {
     pub(super) short: Option<String>,
     /// Whether it never goes: the pending-prefix cue.
     pub(super) stays: bool,
+    /// Whether it is the control slot, of which [`whole`] is asked.
+    pub(super) control: bool,
 }
 
 impl Item {
@@ -44,6 +46,7 @@ impl Item {
             spot: None,
             short: None,
             stays: false,
+            control: false,
         }
     }
 
@@ -200,6 +203,18 @@ pub(super) fn draw(buffer: &mut Buffer, area: Rect, items: Vec<Item>) -> Vec<(Sp
         spots.extend(item.spot.map(|spot| (spot, area)));
     }
     spots
+}
+
+/// Whether [`draw`] shows the control slot's text whole on a row `width`
+/// cells wide: the slot is among `items`, the row has not dropped it, and
+/// its cells hold all of its text.
+pub(super) fn whole(items: Vec<Item>, width: u16) -> bool {
+    let items = narrowed(items, width);
+    let shown = |(index, _, held): (usize, u16, u16)| {
+        let item: &Item = &items[index];
+        item.control && held >= cells(&item.text)
+    };
+    fit(&items, width).into_iter().any(shown)
 }
 
 /// Gives each mark that `text`, drawn in `area`, starts with its own style

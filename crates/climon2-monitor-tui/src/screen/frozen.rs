@@ -2,8 +2,9 @@
 //! frame the mode froze, drawn again as it was for as long as the mode is
 //! on, whatever the sessions do meanwhile. Over it come only the monitor's
 //! own: the control slot's `Snapshot` or its notice, the text selection the
-//! user marks, the command palette, and, where the frozen frame shows no
-//! band to say the mode in, the marker (#2030).
+//! user marks, the command palette, and, wherever no control slot says
+//! `Snapshot` whole, the marker (#2030): one of the two always says the
+//! mode.
 use super::*;
 use climon2_monitor::SessionState;
 
@@ -90,7 +91,7 @@ impl Frozen {
 
     /// Whether the frozen frame has a control slot to say `Snapshot` in:
     /// it shows the band with the session frame (chrome.md, "The header").
-    /// Where it does not, the mode says so in a notice.
+    /// Where it does not, the mode says so in a notice and the marker.
     fn says(&self) -> bool {
         self.top == Top::Band
     }
@@ -102,25 +103,27 @@ impl Frozen {
     }
 }
 
-/// Draws Snapshot mode's marker over `buffer`, a frame of `frozen`, where
-/// the frozen frame shows no band whole to say the mode in (#2030;
-/// text-selection.md, "The cue"): ` Snapshot `, bold and reversed, at the
-/// right end of the host's first row, cut where the host is narrower. It
-/// is drawn on the frame and never on the frozen one, which is all a copy
-/// reads.
-fn marker(frozen: &Frozen, buffer: &mut Buffer) {
-    if frozen.band.is_some() {
-        return;
-    }
+/// The cells Snapshot mode's marker takes of a row `cols` wide: all of
+/// its text, or as much as the row holds.
+fn tab(cols: u16) -> u16 {
+    cols.min(u16::try_from(SNAPSHOT.width() + 2).unwrap_or(u16::MAX))
+}
+
+/// Draws Snapshot mode's marker over `buffer`, a frame of the mode
+/// (#2030; text-selection.md, "The cue"): ` Snapshot `, bold and reversed,
+/// at the right end of the host's first row, cut where the host is
+/// narrower. It is drawn on the frame and never on the frozen one, which
+/// is all a copy reads.
+fn marker(buffer: &mut Buffer) {
     let area = buffer.area;
-    let text = format!(" {SNAPSHOT} ");
-    let width = area.width.min(text.width().try_into().unwrap_or(u16::MAX));
+    let width = tab(area.width);
     let place = Rect {
         x: area.right() - width,
         width,
         height: area.height.min(1),
         ..area
     };
+    let text = format!(" {SNAPSHOT} ");
     Span::styled(text, Style::new().bold().reversed()).render(place, buffer);
 }
 
@@ -178,13 +181,13 @@ impl Screen {
     /// A frame of Snapshot mode: the frozen frame's cells as they were,
     /// with the band's header saying the mode or the monitor's notice, the
     /// text selection marked, and the palette over them while it is open.
-    /// Where the frozen frame shows no band, the marker is drawn last,
-    /// over them all. No cursor shows but the palette's, the host's keypad
+    /// Where that header does not show `Snapshot` whole in its control
+    /// slot, or there is none, the marker is drawn last, over them all. No cursor shows but the palette's, the host's keypad
     /// is its own, and its mouse tracking the monitor's.
     pub(super) fn frozen(&mut self, scene: &Scene<'_>, freeze: &Freeze<'_>) -> Frame {
         let frozen = freeze.frozen;
         let mut buffer = frozen.frame.buffer.clone();
-        self.header(scene, frozen, &mut buffer);
+        let said = self.header(scene, frozen, &mut buffer);
         let highlight = scene.theme.drawer_highlight();
         for (row, from, to) in &freeze.marks {
             let area = Rect::new(*from, *row, to - from + 1, 1);
@@ -192,7 +195,9 @@ impl Screen {
         }
         self.clear = Vec::new();
         let cursor = self.over(scene, &mut buffer);
-        marker(frozen, &mut buffer);
+        if !said {
+            marker(&mut buffer);
+        }
         self.toasted = None;
         self.unplaced = false;
         Frame {
@@ -207,33 +212,49 @@ impl Screen {
     /// as it was, but for the control slot, which says `Snapshot` where the
     /// session frame shows, and the error slot, which says the monitor's
     /// notice while there is one. The drawer's heading stays as it was.
-    fn header(&self, scene: &Scene<'_>, frozen: &Frozen, buffer: &mut Buffer) {
+    /// Returns whether the header drawn shows `Snapshot` whole in its
+    /// control slot. Where it does not, the header keeps clear of the
+    /// marker's cells, so the marker covers no notice.
+    fn header(&self, scene: &Scene<'_>, frozen: &Frozen, buffer: &mut Buffer) -> bool {
         let Some(left) = frozen.band else {
-            return;
+            return false;
         };
         let control = frozen.says().then_some(SNAPSHOT);
         let status = frozen
             .held
             .status(self.items.as_deref(), (control, scene.notice));
-        let row = Rect {
-            height: BAND_ROWS,
-            ..buffer.area
-        };
-        let mut drawn = Buffer::empty(row);
         let form = band::Form {
             framed: frozen.says(),
             theme: scene.theme,
             tint: scene.tint,
             folded: frozen.folded,
         };
-        band::band(&status, &mut drawn, (row, left), form);
-        let header = Rect {
-            x: left.min(row.width),
-            width: row.width.saturating_sub(left),
+        let row = Rect {
+            height: BAND_ROWS,
+            ..buffer.area
+        };
+        let said = control.is_some() && band::says(&status, (row, left), form);
+        let clear = [tab(row.width), 0][usize::from(said)];
+        let row = Rect {
+            width: row.width - clear,
             ..row
         };
-        shifted(&drawn, header, buffer, (header.x, 0));
+        redraw(&status, (row, left), form, buffer);
+        said
     }
+}
+
+/// Draws the header of `status`'s band on `row`, beside a heading of
+/// `left` columns, over the frozen one in `buffer`.
+fn redraw(status: &Status<'_>, (row, left): (Rect, u16), form: band::Form, buffer: &mut Buffer) {
+    let mut drawn = Buffer::empty(row);
+    band::band(status, &mut drawn, (row, left), form);
+    let header = Rect {
+        x: left.min(row.width),
+        width: row.width.saturating_sub(left),
+        ..row
+    };
+    shifted(&drawn, header, buffer, (header.x, 0));
 }
 
 #[cfg(test)]
@@ -481,31 +502,6 @@ mod tests {
         assert!(!drawn.contains("changed"), "{drawn}");
     }
 
-    /// CLP-05 (pure supplement): with chrome off the status bar has no
-    /// control slot to say the mode in, so nothing of the frozen frame
-    /// changes until a notice shows in the bar.
-    #[test]
-    fn clp_05_with_chrome_off_only_a_notice_shows_over_the_picture() {
-        let cue = Also {
-            notice: Some(crate::snapshot::CUE),
-            ..Also::default()
-        };
-        let mut bar = screen(OFF);
-        let frozen = with(&mut bar, b"one\r\ntwo", Also::default(), |screen, scene| {
-            screen.freeze(&scene)
-        });
-        assert!(frozen.notices() && !frozen.says());
-        let plain = later(&mut bar, &frozen, &[], Also::default());
-        assert_eq!(plain.buffer, *frozen.buffer());
-        let noticed = later(&mut bar, &frozen, &[], cue);
-        let top = text(&noticed.buffer, 0);
-        let said = "Snapshot: select and right-click to copy";
-        assert!(top.contains(said), "as much as the bar has room for: {top}");
-        assert!(top.contains(" Controlling "), "{top}");
-        assert_eq!(rows(&noticed.buffer)[1..], rows(frozen.buffer())[1..]);
-        assert!(!text(frozen.buffer(), 0).contains("Snapshot"));
-    }
-
     /// The columns of `buffer`'s first row drawn bold and reversed.
     fn marked(buffer: &Buffer) -> Vec<u16> {
         let marker = Modifier::BOLD | Modifier::REVERSED;
@@ -635,13 +631,147 @@ mod tests {
             assert_eq!(marked(&under.buffer), (cols - 10..cols).collect::<Vec<_>>());
             assert!(text(&under.buffer, 0).ends_with(" Snapshot "));
         }
-        for chrome in [ON, OFF] {
-            let mut band = screen(chrome);
-            let frozen = with(&mut band, b"one", Also::default(), |screen, scene| {
-                screen.freeze(&scene)
-            });
-            let frame = later(&mut band, &frozen, &[], Also::default());
-            assert_eq!(marked(&frame.buffer), Vec::<u16>::new(), "{chrome:?}");
+        let mut band = screen(ON);
+        let (_, frame) = mode(&mut band, Also::default());
+        assert_eq!(marked(&frame.buffer), Vec::<u16>::new());
+    }
+
+    /// `screen` frozen over a session, and a frame of Snapshot mode on it
+    /// with what it has `also`.
+    fn mode(screen: &mut Screen, also: Also<'_>) -> (Frozen, Frame) {
+        let frozen = with(screen, b"one\r\ntwo", Also::default(), |screen, scene| {
+            screen.freeze(&scene)
+        });
+        let frame = later(screen, &frozen, &[], also);
+        (frozen, frame)
+    }
+
+    /// A screen of `cols` columns by 10 rows with `chrome`.
+    fn wide(cols: u16, chrome: Chrome) -> Screen {
+        let mut screen = Screen::new(TerminalSize { cols, rows: 10 }, &keymap("t"), true);
+        screen.chrome(chrome);
+        screen
+    }
+
+    /// CLP-05 (pure supplement, #2030): on a host of every width, with
+    /// chrome on or off or the drawers hidden, each frame of Snapshot mode
+    /// says `Snapshot` once on its first row: in the control slot, where
+    /// the header shows the word whole, and otherwise in the marker, never
+    /// in both and never in neither. A narrow header drops the control
+    /// slot, and the status bar's keeps saying who controls.
+    #[test]
+    fn clp_05_the_control_slot_or_the_marker_says_the_mode_on_every_width() {
+        let mut slots = Vec::new();
+        for chrome in [ON, OFF, HIDDEN] {
+            for cols in 10..=130 {
+                let (frozen, frame) = mode(&mut wide(cols, chrome), Also::default());
+                let top = text(&frame.buffer, 0);
+                assert_eq!(
+                    top.matches("Snapshot").count(),
+                    1,
+                    "{chrome:?} {cols}: {top}"
+                );
+                let slot = !top.ends_with(" Snapshot ");
+                let tab = [(cols - 10..cols).collect(), Vec::new()][usize::from(slot)].clone();
+                assert_eq!(marked(&frame.buffer), tab, "{chrome:?} {cols}: {top}");
+                assert_eq!(rows(&frame.buffer)[1..], rows(frozen.buffer())[1..]);
+                assert_eq!(marked(frozen.buffer()), Vec::<u16>::new());
+                slots.extend(slot.then_some((chrome.on, cols)));
+            }
+        }
+        // The slot's word shows with chrome on alone, from the width that
+        // has room for the label, the status and the control slot.
+        let from = slots[0].1;
+        assert!(from > 40, "narrower, the header drops the slot: {from}");
+        let all: Vec<(bool, u16)> = (from..=130).map(|cols| (true, cols)).collect();
+        assert_eq!(slots, all);
+    }
+
+    /// CLP-05 with CHR-14 (pure supplement, #2030): the marker shows
+    /// wherever the items set for the header leave the control slot out or
+    /// cut its word, and not where they show it whole. The header then
+    /// keeps clear of the marker's cells: it is drawn as on a host
+    /// narrower by them, so the marker covers none of it.
+    #[test]
+    fn clp_05_the_marker_shows_where_the_set_items_do_not_show_the_slots_word() {
+        use climon2_core::config::tui::{StatusItem, StatusItemKind, Width as Set};
+        let entry = |item, width| StatusItem { item, width };
+        let label = entry(StatusItemKind::Label, None);
+        let hint = entry(StatusItemKind::PaletteHint, None);
+        let control = |cells: Option<u16>| entry(StatusItemKind::Control, cells.map(Set::Cells));
+        let drawn = |items: Vec<StatusItem>, cols: u16| {
+            let mut screen = wide(cols, ON);
+            screen.items(Some(items));
+            let (_, frame) = mode(&mut screen, Also::default());
+            (text(&frame.buffer, 0), marked(&frame.buffer))
+        };
+        let tab: Vec<u16> = (COLS - 10..COLS).collect();
+        for shown in [control(None), control(Some(8)), control(Some(20))] {
+            let (top, marker) = drawn(vec![label, shown, hint], COLS);
+            assert!(top.contains("   Snapshot"), "{top}");
+            assert_eq!(marker, Vec::<u16>::new(), "{shown:?}: {top}");
+        }
+        let (top, marker) = drawn(vec![label, control(Some(7)), hint], COLS);
+        assert!(top.contains("   Snapsh…   "), "{top}");
+        assert!(top.ends_with(" Snapshot "), "{top}");
+        assert_eq!(marker, tab);
+
+        let (top, marker) = drawn(vec![label, hint], COLS);
+        assert!(!top.contains("Controlling"), "{top}");
+        assert_eq!(marker, tab);
+
+        // With no setting a header too narrow for the slot drops it, and
+        // the status slot too where it would reach the marker's cells.
+        let cols = 41;
+        let (frozen, frame) = mode(&mut wide(cols, ON), Also::default());
+        let top = text(&frame.buffer, 0);
+        assert!(text(frozen.buffer(), 0).contains("Running"), "{top}");
+        assert!(!top.contains("Running"), "{top}");
+        let narrower = live(cols - 10, ON, None);
+        assert_eq!(top.strip_suffix(" Snapshot "), Some(narrower.as_str()));
+    }
+
+    /// The first row a screen `cols` wide with `chrome` shows of the live
+    /// session, with the monitor's `notice` if it has one.
+    fn live(cols: u16, chrome: Chrome, notice: Option<&str>) -> String {
+        let also = Also {
+            notice,
+            ..Also::default()
+        };
+        let frame = with(&mut wide(cols, chrome), b"one", also, |screen, scene| {
+            screen.frame(&scene)
+        });
+        text(&frame.buffer, 0)
+    }
+
+    /// CLP-05 (pure supplement, #2030): with chrome off the status bar
+    /// keeps saying who controls, so the marker says the mode, at the
+    /// right end of the bar's own row. The bar keeps clear of it, drawn as
+    /// on a host narrower by the marker's cells, so a notice shows beside
+    /// the marker and never under it. Nothing below the bar changes, and
+    /// the frozen frame has no marker.
+    #[test]
+    fn clp_05_with_chrome_off_the_marker_shows_at_the_end_of_the_status_bar() {
+        let cue = Also {
+            notice: Some(crate::snapshot::CUE),
+            ..Also::default()
+        };
+        for also in [Also::default(), cue] {
+            let mut bar = screen(OFF);
+            let (frozen, frame) = mode(&mut bar, also);
+            assert!(frozen.notices() && !frozen.says());
+            let top = text(&frame.buffer, 0);
+            assert!(top.contains(" Controlling "), "{top}");
+            assert_eq!(marked(&frame.buffer), (COLS - 10..COLS).collect::<Vec<_>>());
+            let beside = live(COLS - 10, OFF, also.notice);
+            assert_eq!(top.strip_suffix(" Snapshot "), Some(beside.as_str()));
+            assert_eq!(
+                top.contains("Snapshot: select"),
+                also.notice.is_some(),
+                "{top}"
+            );
+            assert_eq!(rows(&frame.buffer)[1..], rows(frozen.buffer())[1..]);
+            assert!(!text(frozen.buffer(), 0).contains("Snapshot"));
         }
     }
 

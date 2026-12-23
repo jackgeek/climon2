@@ -125,7 +125,7 @@ impl Status<'_> {
                 StatusItemKind::Status,
                 Some(self.status(theme, Width::Natural)),
             ),
-            (StatusItemKind::Control, Some(natural(self.control))),
+            (StatusItemKind::Control, Some(self.control(Width::Natural))),
             (StatusItemKind::KeyMode, Some(self.mode(Width::Natural))),
             (
                 StatusItemKind::Error,
@@ -164,12 +164,20 @@ impl Status<'_> {
     fn slots(&self, theme: Theme) -> Vec<Item> {
         let mut slots = vec![
             self.status_slot(theme),
-            Item::new(self.control, Width::Cells(CONTROL_SLOT)),
+            self.control(Width::Cells(CONTROL_SLOT)),
             self.mode_slot(),
             Item::new(self.error.unwrap_or_default(), Width::Rest),
         ];
         slots.extend(self.links(theme));
         slots
+    }
+
+    /// The control slot, `width` wide.
+    fn control(&self, width: Width) -> Item {
+        Item {
+            control: true,
+            ..Item::new(self.control, width)
+        }
     }
 
     /// The links slot at its content's width, while a relay is remembered:
@@ -226,9 +234,21 @@ impl Status<'_> {
         area: Rect,
         theme: Theme,
     ) -> Vec<(Spot, Rect)> {
+        draw(buffer, area, self.items(area.width, theme))
+    }
+
+    /// Whether the header on a row `width` cells wide shows the control
+    /// slot's word whole: it may be left out of the items the setting
+    /// lists, dropped from a narrow row, or cut.
+    pub(super) fn says(&self, width: u16, theme: Theme) -> bool {
+        row::whole(self.items(width, theme), width)
+    }
+
+    /// The header's items on a row `width` cells wide: the label, the
+    /// slots and the hint, or the items the setting lists.
+    fn items(&self, width: u16, theme: Theme) -> Vec<Item> {
         if let Some(listed) = self.items {
-            let items = self.listed(listed, area.width, theme);
-            return draw(buffer, area, items);
+            return self.listed(listed, width, theme);
         }
         let mut items = vec![self.label(Width::Natural, theme)];
         items.extend(self.slots(theme));
@@ -236,7 +256,7 @@ impl Status<'_> {
             .hint
             .map(|hint| Item::new(hint, Width::Natural).spot(Spot::Hint));
         items.extend(hint);
-        draw(buffer, area, items)
+        items
     }
 }
 
@@ -509,5 +529,50 @@ pub(super) mod tests {
             bar(&status, 50),
             "Direct   vim   Ctrl+P: Commands   refused         "
         );
+    }
+
+    /// CLP-05 (pure supplement, #2030; chrome.md, "Too narrow" and
+    /// "Widths"): the header says whether it shows the control slot's
+    /// word whole. With no setting it does from the width that holds the
+    /// label, the status slot and the control slot; with the setting,
+    /// where the slot is listed and its width holds the word.
+    #[test]
+    fn the_header_says_whether_it_shows_the_control_slots_word_whole() {
+        let theme = Theme::new(None);
+        let status = Status {
+            label: "vim".to_owned(),
+            control: "Snapshot",
+            ..running()
+        };
+        for width in 0..=90 {
+            let drawn = bar(&status, width).contains("Snapshot");
+            assert_eq!(status.says(width, theme), drawn, "{width}");
+            assert_eq!(drawn, width >= 3 + GAP + 18 + GAP + CONTROL_SLOT);
+        }
+        let control = |cells: u16| entry(StatusItemKind::Control, Some(SetWidth::Cells(cells)));
+        let free = entry(StatusItemKind::Control, None);
+        let mode = entry(StatusItemKind::KeyMode, None);
+        let label = entry(StatusItemKind::Label, None);
+        let cases: [(&[StatusItem], u16, bool); 9] = [
+            (&[label, control(8)], 40, true),
+            (&[label, control(7)], 40, false),
+            (&[label, mode], 40, false),
+            (&[], 40, false),
+            (&[label, free], 3 + GAP + 8, true),
+            (&[label, free], 3 + GAP + 7, false),
+            // The first item is cut, not dropped.
+            (&[free, mode], 8, true),
+            (&[free, mode], 7, false),
+            (&[mode, free, label], 6 + GAP + 8, true),
+        ];
+        for (items, width, whole) in cases {
+            let status = Status {
+                items: Some(items),
+                ..status.clone()
+            };
+            assert_eq!(status.says(width, theme), whole, "{items:?} {width}");
+            let drawn = bar(&status, width).contains("Snapshot");
+            assert_eq!(drawn, whole, "{items:?} {width}");
+        }
     }
 }

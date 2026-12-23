@@ -285,3 +285,30 @@ fn clp_05_with_the_drawers_hidden_a_marker_says_snapshot() {
     });
     finish(&package);
 }
+
+/// CLP-05 (Monitor, against a real daemon; #2030), with chrome off: the
+/// status bar's control slot keeps saying who controls, so turning the
+/// mode on shows the marker ` Snapshot ` at the right end of the bar's row,
+/// and turning it off removes it. The session's rows do not change.
+#[test]
+fn clp_05_with_chrome_off_a_marker_says_snapshot_on_the_status_bar() {
+    let package = Package::new();
+    configure_with(&package, "chrome = false\n", "");
+    bind(&package);
+    let mut terminal = monitor(&package, false);
+    let printed = b"\x1b[2J\x1b[Hone two\r\nREADY";
+    print(&package, &mut terminal, printed, "READY");
+    let before = rows(&terminal);
+    let marked = |terminal: &Terminal| terminal.row(0).ends_with(" Snapshot ");
+    assert!(!marked(&terminal), "{before:?}");
+
+    terminal.send(TOGGLE_KEY).unwrap();
+    give_up::wait_for("the marker", || marked(&terminal).then_some(()));
+    let top = terminal.row(0);
+    assert!(top.contains(" Controlling "), "{top}");
+    assert_eq!(rows(&terminal)[1..], before[1..], "nothing else changed");
+
+    terminal.send(TOGGLE_KEY).unwrap();
+    give_up::wait_for("the marker to go", || (!marked(&terminal)).then_some(()));
+    finish(&package);
+}
