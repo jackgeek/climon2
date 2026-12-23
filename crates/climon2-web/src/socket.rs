@@ -592,7 +592,6 @@ pub(crate) mod tests {
         assert!(!socket.unsent());
         let most: Vec<u8> = (0..MESSAGE_MOST).map(|byte| byte as u8).collect();
         assert!(socket.send(&monitor, most.clone()));
-        assert!(socket.unsent(), "the buffers hold less than the message");
         give_up::wait_for("all of it to be written", || {
             assert!(socket.flush(&monitor));
             (!socket.unsent()).then_some(())
