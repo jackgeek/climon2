@@ -149,14 +149,18 @@ impl<C: Carrier> Stream<'_, C> {
     }
 
     /// Waits for bytes until `deadline`, which the end named at `now`. A
-    /// deadline already reached steps the end at once, and a receive that
-    /// fails is the byte stream's failure.
+    /// deadline already reached steps the end at once.
     fn wait(&mut self, now: Time, deadline: Option<Time>) -> Arrived {
-        let wait = match deadline.map(|deadline| remaining(now, deadline)) {
-            Some(None) => return Arrived::Tick,
-            Some(Some(left)) => Some(left),
-            None => None,
-        };
+        match deadline.map(|deadline| remaining(now, deadline)) {
+            Some(None) => Arrived::Tick,
+            Some(Some(left)) => self.receive(Some(left)),
+            None => self.receive(None),
+        }
+    }
+
+    /// What one wait for bytes, no longer than `wait`, gives the end. A
+    /// receive that fails is the byte stream's failure.
+    fn receive(&mut self, wait: Option<Duration>) -> Arrived {
         match arrival(self.carrier.receive(&mut self.buffer, wait)) {
             Waited::Arrived(arrived) => arrived,
             Waited::Failed => {

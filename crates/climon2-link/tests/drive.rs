@@ -246,6 +246,18 @@ fn a_failed_send_with_nothing_arrived_closes_the_stream_for_the_end() {
     }
 }
 
+/// One read that finds nothing ends the taking: an end that goes on is
+/// handed the close again, and bytes that come later are never read.
+#[test]
+fn nothing_is_read_once_a_read_has_found_nothing() {
+    let mut end = Scripted::new([output(b"ab", None), output(b"", None), closing(b"")]);
+    let mut line = Line::new([at(0), at(1), at(2)]).arriving([timed_out(), Ok(b"late".to_vec())]);
+    line.sends_fail = true;
+    run(&mut end, &mut line);
+    assert_eq!(handed(end), [Seen::Tick, Seen::Closed, Seen::Closed]);
+    assert_eq!(line.waits, [NO_WAIT]);
+}
+
 /// Once a send has failed nothing more is sent, whatever the end answers
 /// to what had arrived, and a caller that asks to step again gets what had
 /// arrived next: the byte stream is over.
