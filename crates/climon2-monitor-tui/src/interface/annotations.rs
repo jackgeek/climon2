@@ -526,15 +526,15 @@ mod tests {
     }
 
     /// An interface on a 100x30 host with the small drawer open and two
-    /// sessions listed, which this machine cannot judge and so never
-    /// connects to: the ids of its rows, in order, the first selected.
+    /// sessions listed, whose daemons live but answer nothing: the ids of
+    /// its rows, in order, the first selected.
     fn listing(home: &std::path::Path) -> (super::Interface, [SessionAt; 2]) {
         let sessions = home.join("sessions");
         std::fs::create_dir_all(&sessions).unwrap();
-        // Unix cannot judge pid 0; Windows cannot prove this process dead.
-        let own = std::process::id();
-        let start = climon2_platform::process::start_time(own).unwrap();
-        let (pid, start) = [(own, start.unwrap()), (0, 0)][usize::from(cfg!(unix))];
+        // This process runs, and no daemon answers at the socket.
+        let pid = std::process::id();
+        let start = climon2_platform::process::start_time(pid).unwrap();
+        let start = start.unwrap();
         let place = home.to_str().unwrap().replace('\\', "\\\\");
         for last in [1, 2] {
             let id = format!("00000000-0000-4000-8000-00000000000{last}");
@@ -629,15 +629,19 @@ mod tests {
         );
         assert!(!interface.device.drawer.is_focused());
 
-        report(interface, 65, NOTE);
+        let over = |code| super::Mouse {
+            code,
+            column: NOTE.0 + 1,
+            row: NOTE.1 + 1,
+            released: false,
+        };
+        assert!(
+            interface.editor_mouse(over(65)),
+            "the wheel goes no further"
+        );
         assert_eq!(keys(interface), (None, false));
         interface.input(b"\x10").unwrap();
-        assert!(!interface.editor_mouse(super::Mouse {
-            code: 0,
-            column: 71,
-            row: 28,
-            released: false
-        }));
+        assert!(!interface.editor_mouse(over(0)), "under the palette");
         interface.input(b"\x1b\x1b[I").unwrap();
         for (cell, part) in [(NOTE, Part::Note), (HEADING, Part::Note)] {
             report(interface, 0, cell);
@@ -691,6 +695,15 @@ mod tests {
         interface.input(b"\x12").unwrap();
         assert_eq!(keys(interface), (Some(Part::Name), true));
         assert!(interface.local_command(&key).is_some());
+
+        // The links dialog opened over it takes its own keys.
+        report(interface, 0, SESSION);
+        interface.input(b"\x0c").unwrap();
+        assert!(interface.device.links.is_open());
+        interface.input(b"\x1b\x1b[I").unwrap();
+        assert!(!interface.device.links.is_open());
+        report(interface, 0, NOTE);
+        assert_eq!(keys(interface), (Some(Part::Note), true));
         interface.input(b"\x06").unwrap();
         assert!(interface.device.editor.is_none(), "the jump closes it");
     }

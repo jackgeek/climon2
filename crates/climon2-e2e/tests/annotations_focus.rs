@@ -138,6 +138,12 @@ fn cursor_in_editor(terminal: &Terminal) -> bool {
     cursor.visible && cursor.row >= name_row(&terminal.screen())
 }
 
+/// Whether the host's cursor shows in the session, over the editor.
+fn cursor_in_session(terminal: &Terminal) -> bool {
+    let cursor = terminal.cursor();
+    cursor.visible && cursor.row < name_row(&terminal.screen())
+}
+
 /// The host row, from 0, of the row named `label` in the drawer on
 /// `screen`. The collapsed drawer shows no names: of its two sessions, it is
 /// the one selected if the band names it, and the other if not.
@@ -205,14 +211,15 @@ fn finished(package: &Package) {
 
 /// ANN-04 and KEY-05 on a host of `rows` and `cols`, where the editor is
 /// `tall` rows, the drawer `drawer` columns, and the note's field and the
-/// name's caption are at `note` and `caption` beside the drawer: the name typed is saved by a click in
-/// the session, which itself reaches no program; the editor stays open with
-/// no cursor, and what is typed next, Escape included, is the session's. A
-/// click on the note takes the keys there, and one on a drawer row saves it,
-/// switches session and has the editor show that session's annotations. A
-/// click between the fields takes the keys on the field it last had, and
-/// Rename on the name; only then does Escape close the editor. The session
-/// is resized once as the editor opens, whoever has the keys.
+/// name's caption are at `note` and `caption` beside the drawer: the name
+/// typed is saved by a click in the session, which itself reaches no program;
+/// the editor stays open with no cursor, and what is typed next, Escape
+/// included, is the session's. A click on the note takes the keys there, and
+/// one on a drawer row saves it, switches session and has the editor show that
+/// session's annotations. A click between the fields takes the keys on the
+/// field it last had, and Rename on the name; only then does Escape close the
+/// editor. The session is resized once as the editor opens, whoever has the
+/// keys.
 fn clicks_move_the_keys(
     (rows, cols): (u16, u16),
     (tall, drawer): (u16, usize),
@@ -235,7 +242,7 @@ fn clicks_move_the_keys(
     });
     click_session(&mut terminal);
     until(&terminal, "the name saved, the keys back", |screen| {
-        edits(screen, "alpha2 • Alpha", "alpha2") && !cursor_in_editor(&terminal)
+        edits(screen, "alpha2 • Alpha", "alpha2") && cursor_in_session(&terminal)
     });
     terminal.send(format!("ls{ESCAPE}")).unwrap();
     got(&package, "Alpha", b"ls\x1b");
@@ -375,8 +382,8 @@ fn ann_08_the_session_is_viewed_while_the_editor_does_not_hold_the_keys() {
 }
 
 /// ANN-04 (Monitor, #1495, #1919): what is typed in the same burst as a
-/// click that gives the session the keys, and as an Escape that closes the
-/// editor and so resizes the session, reaches it.
+/// click that gives the session the keys, and in and right after the one of
+/// an Escape that closes the editor and so resizes the session, reaches it.
 #[test]
 fn ann_04_keys_typed_right_after_the_keys_leave_reach_the_session() {
     let package = Package::new();
@@ -390,7 +397,10 @@ fn ann_04_keys_typed_right_after_the_keys_leave_reach_the_session() {
     got(&package, "Alpha", b"one");
     sized(&package, "Alpha", ROWS - 11, 86);
     terminal.send(format!("\x12{ESCAPE}two")).unwrap();
-    got(&package, "Alpha", b"onetwo");
+    for key in ["m", "o", "r", "e"] {
+        terminal.send(key).unwrap();
+    }
+    got(&package, "Alpha", b"onetwomore");
     sized(&package, "Alpha", ROWS - 5, 86);
     assert!(!terminal.screen().contains("Colour"));
     exited(terminal);

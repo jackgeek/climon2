@@ -431,12 +431,12 @@ impl Device {
 }
 
 impl Consumer for Device {
-    /// The selected session is covered while the palette, the large
-    /// sessions drawer, the links dialog or the key bindings screen is
-    /// open, while the annotations editor holds the keys, and in Snapshot mode, whose frozen frame is no view of it
-    /// (#1508): it takes no input and is not viewed, so attention still
-    /// arrives for it. It is glanced at while the small sessions drawer
-    /// beside it has the focus (#857), and viewed otherwise.
+    /// The selected session is covered while the palette, the large sessions
+    /// drawer, the links dialog or the key bindings screen is open, while the
+    /// annotations editor holds the keys, and in Snapshot mode, whose frozen
+    /// frame is no view of it (#1508): it takes no input and is not viewed, so
+    /// attention still arrives for it. It is glanced at while the small
+    /// sessions drawer beside it has the focus (#857), and viewed otherwise.
     fn presence(&self) -> Presence {
         if self.covered() || self.snapshot.is_some() {
             Presence::Covered

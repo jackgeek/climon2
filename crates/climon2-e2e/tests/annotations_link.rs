@@ -431,7 +431,8 @@ fn ann_04_a_field_that_cannot_be_saved_keeps_the_keys() {
     let editing = |terminal: &Terminal, says: &str| {
         waits(terminal, says, |screen| {
             let drafts = screen.contains("[ doomed ") && look::names(screen, "Alpha");
-            drafts && screen.contains(says) && terminal.cursor().visible
+            let palette = screen.contains("Type a command");
+            drafts && screen.contains(says) && !palette && terminal.cursor().visible
         });
     };
     editing(&monitor, "Colour");
@@ -443,7 +444,8 @@ fn ann_04_a_field_that_cannot_be_saved_keeps_the_keys() {
     };
     stopped(&relay);
     click(&mut monitor, 4, columns + 10);
-    monitor.send("zz\t").unwrap();
+    // Ctrl+P opens the palette where the editor does not have the keys.
+    monitor.send("zz\t\x10").unwrap();
     monitor.wait_for_unread_input(0).unwrap();
     relay.kill();
     editing(&monitor, "Name not saved: ");

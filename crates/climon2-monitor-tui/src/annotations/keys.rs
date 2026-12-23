@@ -29,9 +29,8 @@ impl Editor {
     }
 
     /// A click on the editor, on the field and swatch `at` if any: it
-    /// focuses the field and chooses the swatch. Off the fields it gives the
-    /// editor the keys back on the field that last had them, and does
-    /// nothing while one has them.
+    /// focuses the field and chooses the swatch. Off the fields it is a click
+    /// on the field that has the keys, or last had them.
     pub(crate) fn pressed(
         &mut self,
         at: Option<(Part, Option<usize>)>,
@@ -41,8 +40,7 @@ impl Editor {
         match at {
             Some((_, Some(swatch))) => self.swatch(swatch, values, writable),
             Some((part, None)) => self.clicked(part, values, writable),
-            None if self.focused().is_none() => self.clicked(self.focus, values, writable),
-            None => Step::default(),
+            None => self.clicked(self.focus, values, writable),
         }
     }
 
