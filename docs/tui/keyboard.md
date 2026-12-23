@@ -49,24 +49,21 @@ command should have a sensible, intuitive default key.
 Keys that work only in one place are not commands: see
 [Keys in one place](#keys-in-one-place).
 
-### The commands and keys the monitor has today
+### The command table
 
-Until [#1455](https://github.com/jackgeek/climon2/issues/1455) ships, the
-monitor has these commands and default keys. KEY-13 checks this table against
-the code; each ticket that changes a command, its group or a default key changes this
-table in the same pull request.
-[#1498](https://github.com/jackgeek/climon2/issues/1498) moved the defaults to
-those of the planned table;
-[#1507](https://github.com/jackgeek/climon2/issues/1507) and
-[#1508](https://github.com/jackgeek/climon2/issues/1508) added Copy selection
-and Toggle snapshot mode.
-[#1501](https://github.com/jackgeek/climon2/issues/1501) gave them the six
-groups, [#1479](https://github.com/jackgeek/climon2/issues/1479) added
-`sessions.collapse`, and
-[#1499](https://github.com/jackgeek/climon2/issues/1499) added the focus
-commands.
-Once all of them have shipped, this table is the planned one and the planned
-heading goes.
+KEY-13 checks this table against the code; each ticket that changes a command,
+its group or a default key changes this table in the same pull request.
+
+Each command has **one default key**, the same in both modes: Direct mode
+presses it alone where a free key exists, and Prefixed mode presses the
+prefix, then the same key (`Ctrl+E`, or `Ctrl+5 then Ctrl+E`). A key below
+written "prefix `N`" is pressed after the prefix in both modes. The one
+exception is Next and Previous session, which keep prefix `Down` and `Up`
+beside `Alt+Down` and `Alt+Up`, because on macOS `Alt` with an arrow arrives
+only while the terminal sends Option as Alt. The owner set this on 2026-12-18
+([map 10:41 and 10:45](https://github.com/jackgeek/climon2/issues/1284#issuecomment-7838067142)),
+dropping the second defaults prefix `P`, `G`, `J`, `K`, `D`, `R`, `C`, `H`,
+`?` and `L`.
 
 | ID | Name | Group | Default keys |
 |---|---|---|---|
@@ -105,66 +102,6 @@ heading goes.
 | `links.forget` | Forget relay | Links dialog | `Delete`, in the links dialog only |
 | `exit` | Exit the monitor | Monitor | prefix `X` |
 
-### Planned: one default key per command (#1455)
-
-This part, to the next heading, is what
-[#1455](https://github.com/jackgeek/climon2/issues/1455) specifies. The
-default keys, the groups and the new commands are built
-([#1498](https://github.com/jackgeek/climon2/issues/1498),
-[#1501](https://github.com/jackgeek/climon2/issues/1501),
-[#1479](https://github.com/jackgeek/climon2/issues/1479),
-[#1499](https://github.com/jackgeek/climon2/issues/1499),
-[#1507](https://github.com/jackgeek/climon2/issues/1507) and
-[#1508](https://github.com/jackgeek/climon2/issues/1508)).
-
-Each command has **one default key**, the same in both modes: Direct mode
-presses it alone where a free key exists, and Prefixed mode presses the
-prefix, then the same key (`Ctrl+E`, or `Ctrl+5 then Ctrl+E`). A key below
-written "prefix `N`" is pressed after the prefix in both modes. The one
-exception is Next and Previous session, which keep prefix `Down` and `Up`
-beside `Alt+Down` and `Alt+Up`, because on macOS `Alt` with an arrow arrives
-only while the terminal sends Option as Alt. The owner set this on 2026-12-18
-([map 10:41 and 10:45](https://github.com/jackgeek/climon2/issues/1284#issuecomment-7838067142)),
-dropping the second defaults prefix `P`, `G`, `J`, `K`, `D`, `R`, `C`, `H`,
-`?` and `L`.
-
-| ID | Name | Group | Default key |
-|---|---|---|---|
-| `palette` | Command palette | Monitor | `Ctrl+P` |
-| `mode.direct` | Direct keys mode | Monitor | prefix `1` |
-| `mode.prefixed` | Prefixed keys mode | Monitor | prefix `2` |
-| `sessions.focus` | Open sessions drawer | Sessions | `Ctrl+S` |
-| `sessions.large` | Open sessions list | Sessions | `Ctrl+G` |
-| `sessions.collapse` | Toggle collapsed sessions drawer | Sessions | none |
-| `sessions.next` | Next session | Sessions | `Alt+Down`, prefix `Down` |
-| `sessions.previous` | Previous session | Sessions | `Alt+Up`, prefix `Up` |
-| `attention.jump` | Jump to session needing attention | Sessions | `Ctrl+F` |
-| `clipboard.copy` | Copy session clipboard | Session | `Ctrl+Y` |
-| `selection.copy` | Copy selection | Session | none |
-| `session.snapshot` | Toggle snapshot mode | Session | none |
-| `session.take_control` | Take control | Session | `T`, on the take control screen only |
-| `session.delete` | Delete session | Session | `Ctrl+K` |
-| `session.annotations` | Edit annotations | Session | `Ctrl+E` |
-| `session.rename` | Rename session | Session | `Ctrl+R` |
-| `session.colour` | Colour session | Session | `Ctrl+U` |
-| `session.note` | Edit session note | Session | prefix `N` |
-| `session.revert_field` | Revert field | Session | `Ctrl+R`, in the annotations editor only |
-| `session.send_prefix` | Send prefix to session | Session | prefix prefix |
-| `session.send_key` | Send next key to session | Session | prefix, then the key |
-| `drawers.toggle` | Hide all drawers | Screen | `Ctrl+O` |
-| `focus.next` | Focus next area | Screen | prefix `Tab`, fixed |
-| `focus.previous` | Focus previous area | Screen | prefix `Shift+Tab`, fixed |
-| `chrome.toggle` | Toggle chrome | Screen | none; palette only |
-| `bell.toggle` | Toggle bell | Screen | none; palette only |
-| `keys.list` | Key bindings | Monitor | `Ctrl+B` |
-| `links.open` | Monitor links | Links | `Ctrl+L` |
-| `links.pair` | Pair relay | Links dialog | `P`, in the links dialog |
-| `links.edit` | Edit relay | Links dialog | `E`, in the links dialog |
-| `links.disconnect` | Disconnect relay | Links dialog | `D`, in the links dialog |
-| `links.reconnect` | Reconnect relay | Links dialog | `R`, in the links dialog |
-| `links.forget` | Forget relay | Links dialog | `Delete`, in the links dialog |
-| `exit` | Exit the monitor | Monitor | prefix `X` |
-
 The groups are listed in the order Monitor, Sessions, Session, Screen, Links,
 Links dialog, as the accepted prototype groups them. `sessions.collapse`,
 `selection.copy` and `session.snapshot` have no default key, because every
@@ -185,7 +122,7 @@ closes the drawer. `Ctrl+G` opens it large. It was
 drawer's order. Browsers keep `Ctrl+PageUp` and `Ctrl+PageDown` for their own
 tabs, so those are not the defaults.
 
-`session.delete` replaces today's Delete in the selector and "Kill current
+`session.delete` replaced the selector's Delete and "Kill current
 session": it acts on the highlighted row while the sessions drawer has focus,
 otherwise on the selected session, and always asks with the existing Delete
 confirmation.
@@ -213,7 +150,7 @@ sessions drawer has the focus, and act on the selected session, never the
 highlighted row.
 
 `Ctrl+C` cannot copy, for obvious reasons; `Ctrl+Y` does, and it is the copy's
-only default key: today's planned prefix `C` (#476) is not kept. `Ctrl+Y`
+only default key: the earlier plan's prefix `C` (#476) was not kept. `Ctrl+Y`
 copies what the session's program sent to the clipboard; `selection.copy`
 copies the user's text selection, and is available only while there is one
 or in Snapshot mode, otherwise unavailable with `No text selected`.
@@ -248,6 +185,12 @@ annotations editor they move the keys on.
 `sessions.focus` keeps its three steps and is still the only key that closes
 the drawer. The keys specification has the full rules.
 
+Not built yet: jumping between areas inside the interface and plain `Tab`
+walking on from one area to the next ([#1500](https://github.com/jackgeek/climon2/issues/1500)), and the annotations editor
+giving up the keys while it stays open ([#1495](https://github.com/jackgeek/climon2/issues/1495)). Today the focus commands
+move the keys between the session and the drawer, and do nothing from an open
+editor, whose `Tab` wraps among its own fields.
+
 ### Keys in one place
 
 These keys work only inside one element and are not commands. They are
@@ -263,7 +206,7 @@ listed here so the design has them in one place:
 | | Tab / Shift+Tab | Next or previous stop: on to the annotations editor while it is open |
 | | Other typed characters | Nothing; never sent to the session |
 | | Delete | Runs `session.delete` on the highlighted row |
-| Large sessions drawer | Typed characters | Go to the search, as in today's selector |
+| Large sessions drawer | Typed characters | Go to the search, with the selector's matcher |
 | Annotations editor, while it holds the keys | Tab / Shift+Tab | Next or previous field; from Note, or back from Name, on to the drawer |
 | | Escape | Saves and closes it |
 | Key bindings screen | Typed characters | Go to the search |
@@ -391,7 +334,7 @@ is modal: the session is not viewed while it is open.
 each key comes from: default or saved, or settings for a take-control key
 `client.take_control_key` sets. Its title says
 `Enhanced keys` or `Legacy keys` for this terminal and names the prefix. It
-replaces today's key introduction.
+replaced the key introduction.
 
 A search field at the top, `[ Search commands ]` while empty, filters the
 list with the palette's matcher, best match first within its group; a
@@ -434,6 +377,9 @@ footer, the take control screen's take-control line, the empty screen's exit
 line and the toast jump hint. `tui.show_key_hints` (formerly
 `monitor.show_key_hints`) controls only these hints and the first-run toast;
 with it off, buttons keep their names and the cue reads `Revert field`.
+
+Not built yet: the Revert cue ([#1496](https://github.com/jackgeek/climon2/issues/1496)). The take control screen's
+take-control line and the empty screen's exit line still show.
 
 ## First run
 

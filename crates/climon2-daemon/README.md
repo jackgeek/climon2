@@ -618,7 +618,7 @@ tests that prove it in `tests/revision1/` (`startup.rs`, `ending.rs`,
 | Long home and executable paths and a 103-byte session socket | `long_paths_and_a_maximum_length_session_socket_serve_a_controller` |
 | Exact argv, cwd and environment, absent/empty/non-UTF-8 SHELL, logging filter and log privacy | `runtime_argv_cwd_and_inherited_environment_are_exact_not_display_metadata` (test hooks) |
 | Startup failures and invalid invocations | none needed: they speak no post-hello protocol (above) |
-| The initial-attachment deadline | `an_unattached_session_ends_after_the_initial_deadline` (no post-hello protocol), `watching_does_not_stop_the_initial_attach_rule`; its test hook: `the_attach_hook_replaces_the_five_seconds_of_the_initial_deadline` |
+| The initial-attachment deadline | `an_unattached_session_ends_after_the_initial_deadline` (no post-hello protocol), `watching_does_not_stop_the_initial_attach_rule`; its test hook: `the_five_seconds_pass_only_when_the_clock_is_moved_past_them` (`../climon2-platform/src/daemon.hook.rs`) |
 | HUP, INT and PIPE ignored by the daemon | `the_daemon_ignores_hup_int_and_pipe_and_its_controller_goes_on` |
 | Concurrent probes, the absolute two-second hello deadline and a second attach | `probes_and_an_unfinished_hello_never_hold_a_revision1_controller` |
 | Exact exit and signal delivery | `command_final_reports_each_exit_and_signal_once` |

@@ -1,12 +1,11 @@
 # Monitor sessions drawer
 
-**Agreed specification, not implemented**, from
+**Agreed specification, implemented** except for [what is not built yet](#not-built-yet), from
 [Specify the sessions drawer in place of the selector](https://github.com/jackgeek/climon2/issues/610),
-part of the redesigned monitor interface whose design record is
-[`docs/tui/`](../../../tui/README.md). It replaces the
-[selector](selector.md). That page stays the specification of what ships
-today until the redesign ships; [what changes](#what-changes-from-the-selector)
-says, rule by rule, which of its rules this page keeps, changes or drops. The
+part of the monitor interface whose design record is
+[`docs/tui/`](../../../tui/README.md). It replaced the
+[selector](selector.md); [what changes](#what-changes-from-the-selector)
+says, rule by rule, which of its rules this page keeps, changed or dropped. The
 [chrome specification](chrome.md) defines chrome, drawers, the band, the
 session frame, dialogs and the selected session; this page builds on those
 terms.
@@ -14,6 +13,13 @@ terms.
 amended it: three-line rows framed like a tab, a highlight shown only while
 the drawer has the keys, a collapsed state, the sessions list's four columns,
 and rules for small hosts.
+
+## Not built yet
+
+While the [annotations editor](annotations.md) is open it holds every key
+([#1495](https://github.com/jackgeek/climon2/issues/1495)), so nothing moves between it and the drawer: plain `Tab` and
+`Shift+Tab` do nothing in the drawer, and prefix `Tab` from the drawer always
+goes back to the session ([#1500](https://github.com/jackgeek/climon2/issues/1500)).
 
 ## Terms
 
@@ -260,9 +266,6 @@ width, and the drawer then ends above it.
 With no sessions, the small drawer is blank.
 
 ### The sessions list
-
-**Implemented** ([#1490](https://github.com/jackgeek/climon2/issues/1490),
-[#1491](https://github.com/jackgeek/climon2/issues/1491)).
 
 The large drawer is drawn as a [dialog](chrome.md#dialogs): centred, never
 over the band, with the frame, backdrop and placement that page gives. Its

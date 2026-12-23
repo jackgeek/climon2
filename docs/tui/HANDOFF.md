@@ -1,5 +1,11 @@
 # Handoff: building the redesigned TUI
 
+**A record.** The redesign shipped with
+[#845](https://github.com/jackgeek/climon2/issues/845), and
+[#1455](https://github.com/jackgeek/climon2/issues/1455) amended it since.
+[README.md](README.md) says what is left. The instructions below are for the
+agent who built it, as they were then.
+
 You are building the monitor's redesigned terminal interface (TUI) from the
 decisions in this folder. The owner designed it on 2026-11-29, before the
 monitor-links feature (spec [#488](https://github.com/jackgeek/climon2/issues/488))

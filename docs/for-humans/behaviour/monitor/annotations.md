@@ -1,6 +1,6 @@
 # Monitor annotations editor
 
-**Agreed specification, not implemented**, from
+**Agreed specification, implemented** except for [what is not built yet](#not-built-yet), from
 [Specify the annotations drawer](https://github.com/jackgeek/climon2/issues/613),
 amended by the
 [owner decision on #861](https://github.com/jackgeek/climon2/issues/861#issuecomment-7622684574),
@@ -15,7 +15,7 @@ and by
 ([#1287](https://github.com/jackgeek/climon2/issues/1287)), which moved the
 editor from the status drawer grown downward to a panel under the session
 that resizes it, and which holds the keys only while it is focused.
-It is part of the redesigned monitor interface whose design record is
+It is part of the monitor interface whose design record is
 [`docs/tui/`](../../../tui/README.md).
 [Chrome](chrome.md) defines drawers, [the band](chrome.md#the-band),
 [the session frame](chrome.md#the-session-frame), chrome on and off and the
@@ -23,6 +23,20 @@ drawer tint; [keys](keys.md) defines commands, modal elements,
 [areas and Tab](keys.md#areas-and-tab) and what session commands act on;
 [toasts](toasts.md) and the [sessions drawer](sessions-drawer.md) say where
 names and colours show.
+
+## Not built yet
+
+- **Holding the keys only while focused** ([#1495](https://github.com/jackgeek/climon2/issues/1495)). Today the editor is
+  modal from opening to closing: a click outside it does nothing, and it does
+  not follow the selected session.
+- **Moving on to the sessions drawer** ([#1500](https://github.com/jackgeek/climon2/issues/1500)). Today `Tab` and
+  `Shift+Tab` wrap among the three fields, and prefix `Tab` does nothing.
+- **What [#1496](https://github.com/jackgeek/climon2/issues/1496) changes.** Today there is no Revert cue and no colour
+  preview outside the picker. A key past a limit shows
+  `Names are at most 64 characters` or `Notes are at most 4096 bytes`. When
+  another monitor changes the focused name or note, the draft stays, the
+  message row says `Changed on another monitor`, and Revert field restores the
+  new value. The wheel does not scroll the note.
 
 ## Terms
 

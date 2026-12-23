@@ -3,7 +3,7 @@
 The order in which the TUI's elements stack, as a z value: a higher value is
 drawn over a lower one. Decided with the owner on 2026-11-29, and amended by
 [Give the TUI the web view's look](https://github.com/jackgeek/climon2/issues/1455)
-(2026-12-18, agreed, not built): the status drawer became the one-row band,
+(2026-12-18): the status drawer became the one-row band,
 the annotations editor resizes the session, the large sessions drawer is a
 dialog, dialogs darken what is below them, and a click outside a dialog
 closes it.
@@ -64,7 +64,8 @@ meant for a button cannot land on the toast and dismiss it instead. See
 - The wheel over the backdrop does nothing and does not close the dialog.
 - The annotations editor is modal only while it holds the keys: a click in
   the session or on a drawer row saves the focused field and gives the keys
-  back, and the editor stays open.
+  back, and the editor stays open. Not built yet ([#1495](https://github.com/jackgeek/climon2/issues/1495)): today it is
+  modal until it closes.
 
 ## Animation
 

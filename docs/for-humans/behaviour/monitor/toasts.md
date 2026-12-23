@@ -1,8 +1,8 @@
 # Monitor toasts: placement, look and bell
 
-**Agreed specification, mostly implemented**, from
+**Agreed specification, implemented**, from
 [Specify toast placement and colours](https://github.com/jackgeek/climon2/issues/612),
-part of the redesigned monitor interface whose design record is
+part of the monitor interface whose design record is
 [`docs/tui/`](../../../tui/README.md). It replaces the placement, shape and
 bell setting of the [selector's toasts](selector.md#toasts-and-bell), and the
 four-row toast lane decided on
@@ -12,17 +12,9 @@ defines the drawers, the band and the dialogs, the
 [keys](keys.md) the command palette and modal elements, and the
 [annotations editor](annotations.md) the panel under the session that edits
 a session's name, colour and note.
-Today's monitor shows every toast here, the link toasts since
-[#863](https://github.com/jackgeek/climon2/issues/863), and does not yet
-narrow the viewport for a small sessions drawer.
 [Give the TUI the web view's look](https://github.com/jackgeek/climon2/issues/1455)
-amends the borders, the machine chip, link toasts' colours, and toasts behind
-dialogs and in Snapshot mode. Today's monitor draws the machine chip
-([#1474](https://github.com/jackgeek/climon2/issues/1474)), the rounded
-borders and link toasts' colours
-([#1492](https://github.com/jackgeek/climon2/issues/1492)), and holds toasts
-in Snapshot mode ([#1508](https://github.com/jackgeek/climon2/issues/1508));
-the rest is agreed, not implemented.
+amended the borders, the machine chip, link toasts' colours, and toasts behind
+dialogs and in Snapshot mode.
 
 ## Terms
 
@@ -92,7 +84,7 @@ One line of text, cut with `…` at a cell-safe width, inside the border:
   starts with the chip: ` laptop ` then `web • npm run dev: copied 1.2 KiB`.
 - **Notices:** the notice text.
 
-There is no hint row: the jump hint goes, as do the key hints of the planned
+There is no hint row: the jump hint goes, as do the key hints of the
 copy toasts ([#476](https://github.com/jackgeek/climon2/issues/476)). The
 toast for a copy too large for its session keeps its second line, `the
 previous copy is still available`, when the monitor knows of an earlier

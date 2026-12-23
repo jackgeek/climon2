@@ -5,7 +5,7 @@ How the TUI uses colour. Decided with the owner on 2026-11-29, and amended by
 (map [#1284](https://github.com/jackgeek/climon2/issues/1284), 2026-12-18):
 only `Needs attention` is solid, the highlight is brightened rather than
 reversed, dialogs share one gray line, and two style keys, `fill` and
-`brighten`, are added. The amendment is agreed, not built.
+`brighten`, are added.
 
 ## Palette
 
@@ -99,7 +99,7 @@ which sets it apart from the session. By default
 (`theme.drawer.background` `"auto"`) it is the queried default background
 blended 8% toward the queried default foreground, per channel: lighter on a
 dark theme, darker on a light one. Any other colour in that setting is used as
-given. This is the one resting use of an RGB value; it goes stale when the
+given. It goes stale when the
 terminal's theme changes, until the monitor restarts.
 
 When `"auto"` cannot be made (the terminal did not answer OSC 10 or 11, or in
@@ -301,8 +301,7 @@ Two boolean style keys, both `false` unless an element's default sets them:
 Neither is drawn without the colour replies or 24-bit colour, or in
 [monochrome](#monochrome). Under the brightened highlight, a
 `Needs attention` label and a filled label brighten with the row. A file
-without the keys keeps working. The 22% and 30% are the prototype's values
-and may be tuned when built.
+without the keys keeps working. The 22% and 30% are the prototype's values.
 
 `drawer.separator` gets the same contrast check as the
 [bright black labels](#bright-black-is-for-lines): below 4.5:1 against the

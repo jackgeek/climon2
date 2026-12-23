@@ -1,12 +1,12 @@
 # Monitor text selection, copying and Snapshot mode
 
-**Agreed specification, partly implemented** ([what is built](#what-is-built)), from
+**Agreed specification, implemented** ([as built](#as-built)), from
 [Give the TUI the web view's look](https://github.com/jackgeek/climon2/issues/1455),
 which gathers the decisions of
 [Chart the TUI improvements drawn from the web view prototype](https://github.com/jackgeek/climon2/issues/1284);
 this page states its resolution
 [#1298](https://github.com/jackgeek/climon2/issues/1298). It is part of the
-redesigned monitor interface whose design record is
+monitor interface whose design record is
 [`docs/tui/`](../../../tui/README.md). [Chrome](chrome.md) defines the
 session frame, the control slot and chrome on and off;
 [keys](keys.md) defines commands, the palette and modal elements; the
@@ -212,7 +212,7 @@ then runs.
 - A resize.
 - The session ending or losing its link.
 
-## What is built
+## As built
 
 Built ([#1505](https://github.com/jackgeek/climon2/issues/1505),
 [#1506](https://github.com/jackgeek/climon2/issues/1506),

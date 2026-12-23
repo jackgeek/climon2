@@ -146,15 +146,25 @@ the older entry afterwards: press `f` on the relay and forget it there.
 
 Once the hub monitor is running, `c2 monitor` dials every relay it remembers.
 It does this itself, so you only start the relay. While it remembers at least
-one relay, the session list gains a **machine column** between status and
-title: blank for this machine, otherwise the relay's name as a **chip**, drawn
-reversed with a space each side (` buildbox `). Only the monitor draws a
-chip, and only for the machine a session comes from: a session's title or
-name is never drawn that way, whatever it says. A toast about a remote
-session starts with the same chip. Search matches the machine's name, so
+one relay, the [sessions list](monitor.md#the-sessions-list) gains a **machine
+column** between title and status: blank for this machine, otherwise the
+relay's name as a **chip**, drawn reversed with a space each side
+(` buildbox `). Only the monitor draws a chip, and only for the machine a
+session comes from: a session's title or name is never drawn that way, whatever
+it says. A toast about a remote session starts with the same chip. The small
+sessions drawer shows the machine as plain text beside the title. Search matches the machine's name, so
 typing `build` finds the sessions of `buildbox`. Press Enter on a remote
 row to control that session, and Del to end it, as for a local one. The
-[session list](monitor.md#the-session-list) has the keys.
+[sessions drawer](monitor.md#the-sessions-drawer) has the keys.
+
+The top row shows where the session you are viewing comes from: one mark for
+this machine and one for each relay, with that session's machine filled (`●`),
+then its name, as in `○○●○ laptop`. A session of this machine shows `local`. A
+relay whose link is down has its mark in the colour of `Link lost`, red by
+default. Click the marks or the name to open the
+[links dialog](#the-links-dialog). A toast tells you when a link goes down,
+when a relay needs pairing again, and when the monitor cannot read its
+pairings. None appears when a link comes back or a pairing succeeds.
 
 A remote session has everything a local one has: its status, its attention
 toasts, its title and its history. Every monitor you open in a climon2 home
@@ -177,24 +187,37 @@ while a copy is being fetched, nothing is written and the monitor says
 
 ## The links dialog
 
-Press `Ctrl+L` in the monitor to open the links dialog, a box
-titled `Links`, over a session or the session list. It lists every relay the
+Press `Ctrl+L` in the monitor to open the links dialog, a box titled `links`
+in the middle of the screen. It lists every relay the
 monitor remembers, with its name, its state, the release it runs, the address
 the monitor dials, and the day it last linked: the home's last link from any monitor, not this one's.
-It is checked to within a minute and never moves backwards. Up and Down move the
-highlight. A strip under the table shows the highlighted relay's key
-fingerprint and when it was paired and, while its link is down, why.
+It is checked to within a minute and never moves backwards. Up, Down, the
+wheel and a click on a row move the highlight. A strip under the table shows
+the highlighted relay's key fingerprint and when it was paired and, while its
+link is down, why.
 
-A key bar lists what applies to the highlighted relay:
+A row of buttons shows what applies to the highlighted relay. Press the key, or
+click the button; Tab moves to the buttons, Left and Right move between them,
+and Space or Enter presses one:
 
-| Key | Action |
-| --- | --- |
-| `p` | Pair with a new relay, asking its address and PIN, or pair again |
-| `d` | Disconnect it: close its link and stop dialling it |
-| `r` | Reconnect a relay that is disconnected or waiting to dial again: every monitor of the home dials it now |
-| `e` | Edit: change its name and address (this renames it) |
-| Del | Forget it, after asking |
-| Esc | Close the dialog |
+| Key | Button | Action |
+| --- | --- | --- |
+| `P` | Pair | Pair with a new relay, asking its address and PIN, or pair again |
+| `E` | Edit | Change its name and address (this renames it) |
+| `D` | Disconnect | Close its link and stop dialling it |
+| `R` | Reconnect | Dial a relay that is disconnected or waiting to dial again: every monitor of the home dials it now |
+| Del | Forget | Forget it, after asking |
+| Esc | Close | Close the dialog |
+
+These are commands too: Pair relay, Edit relay, Disconnect relay, Reconnect
+relay and Forget relay. Choosing one in the command palette (`Ctrl+P`) opens
+the dialog with its button focused, or Pair's form, and changes nothing until
+you press the button. The key bindings screen (`Ctrl+B`) lists them under
+`Links dialog`, and you can change their keys there.
+
+A click outside the dialog closes it, or cancels the question about forgetting
+a relay. An open form stays open. While pairing runs, every key but exit is
+ignored.
 
 Disconnect and reconnect act at once. Forgetting asks you to confirm, with
 Cancel selected. It closes the relay's link, removes its sessions from the
@@ -206,42 +229,7 @@ a monitor that is linked carries on. A new address is dialled at once by every
 monitor whose link is down, which gives up a dial to the old address that is
 under way; a monitor that is linked keeps its link. If another monitor forgot a relay while
 you were editing it, your change is refused with `this relay is no longer
-remembered`. `Ctrl+B`, outside the dialog, lists every monitor key, the
-dialog's too.
-
-### In the redesigned monitor
-
-The redesigned monitor, specified but not yet built, keeps the dialog's
-table, forms and rules and changes how you reach and use them (see the
-[links dialog specification](../behaviour/monitor/links-dialog.md)):
-
-- The command "Monitor links", `Ctrl+L`, opens it as a box
-  in the middle of the screen, drawn like the command palette. Each state is
-  in its own colour.
-- Pair, edit, disconnect, reconnect and forget are commands: "Pair relay",
-  "Edit relay", "Disconnect relay", "Reconnect relay" and "Forget relay". They
-  act on the highlighted relay, and only while the dialog is open. Inside it
-  their keys are `P`, `E`, `D`, `R` and Del, with no escape prefix, and a
-  row of buttons shows the ones that apply. Tab moves to the buttons, Left and
-  Right move between them, and Space, Enter or a click presses one. You can also run them from the command
-  palette over the dialog.
-- `Ctrl+B` opens the key bindings screen in place of
-  today's help, but not over the dialog. It lists these commands under
-  `Links dialog`, and you can change their keys there.
-- A click on a relay's row highlights it. A click outside the dialog closes it,
-  or cancels the question about forgetting a relay. An open form stays open.
-  Other clicks do nothing.
-- While pairing runs, every key but exit is ignored.
-- Outside the dialog, the status drawer at the top shows where the selected
-  session comes from: one mark for this machine and one for each relay, with
-  that session's machine filled (`●`), then its name, as in `○○●○ laptop`. A
-  session of this machine shows `local`. A relay whose link is down has its
-  mark in the colour of `Link lost`, red by default. Click the marks or the
-  name to open the dialog. A remote session's label there starts with its
-  machine, as in `buildbox: build • cargo test`.
-- A toast tells you when a link goes down, when a relay needs pairing again,
-  and when the monitor cannot read its pairings. None appears when a link
-  comes back or a pairing succeeds.
+remembered`.
 
 ### When the monitor cannot read its pairings
 
@@ -249,8 +237,8 @@ Every monitor looks at the home's pairings four times a second, and again at
 once after a change of its own. If a look fails, the monitor keeps what it last
 read: no link ends because of it, and a pairing file that vanishes is acted on
 only when the next look confirms it. A file that is damaged, with contents
-climon2 cannot read, shows a notice at once in the links dialog and the status
-strip. A file that cannot be opened or read, for example because another
+climon2 cannot read, shows a notice at once in the links dialog and the top
+row. A file that cannot be opened or read, for example because another
 program holds it, shows the notice after five seconds. The notice names the
 file and the error, and goes at the first good look. On Windows climon2
 retries a refused open, read or replace for one second before it gives up.
@@ -332,7 +320,7 @@ warns you who owns it.
 ## When a link is lost
 
 While a relay's link is down, each of its rows says why in place of its status,
-and the status strip names the relay, the reason and what happens next:
+and the strip under the [sessions list](monitor.md#the-sessions-list) names the relay, the reason and what happens next:
 
 | Label | Why | What the monitor does |
 | --- | --- | --- |

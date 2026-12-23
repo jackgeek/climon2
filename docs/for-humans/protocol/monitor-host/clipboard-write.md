@@ -6,10 +6,12 @@ and amended by
 [ADR 0023](../../../adr/0023-clipboard-copy-is-held-by-the-session-daemon-and-pulled.md)
 ([#1273](https://github.com/jackgeek/climon2/issues/1273)): the copy is
 pulled from its session when the command runs, and may be far larger.
-Text selection copies are **agreed** in
+Text selection copies were agreed in
 [#1455](https://github.com/jackgeek/climon2/issues/1455) (resolution
-[#1298](https://github.com/jackgeek/climon2/issues/1298)), **not
-implemented**.
+[#1298](https://github.com/jackgeek/climon2/issues/1298)) and are
+**implemented** ([#1505](https://github.com/jackgeek/climon2/issues/1505),
+[#1507](https://github.com/jackgeek/climon2/issues/1507),
+[#1508](https://github.com/jackgeek/climon2/issues/1508)).
 The [monitor](../../../../GLOSSARY.md#sessions) writes one
 [clipboard copy](../../../../GLOSSARY.md#status-and-attention), or one
 [text selection](../../../../GLOSSARY.md#restoration-and-presentation) the

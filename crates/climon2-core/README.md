@@ -464,7 +464,7 @@ Integration tests call only these public boundaries:
 | #974 one value of any TOML file changed or added, every other byte kept | `put_changes_or_adds_one_value_of_any_file`, `put_refuses_what_is_not_one_value` (`tests/config_edit.rs`) |
 | #975 the command ID registry: every command ID ever added is kept, live or retired, and never reused | `tests/command_registry.rs` |
 | #975 one value of any TOML file removed with its line, every other byte kept | `remove_takes_one_value_out_of_any_file`, `remove_refuses_what_is_not_a_line_of_its_own` (`tests/config_edit.rs`) |
-| #74 `monitor`/`m` take no arguments and `mon` is gone (INP-01 derived refusal, #287) | `issue74_monitor_and_m_take_no_arguments_and_mon_is_gone` |
+| #74 `monitor`/`m` start the monitor and `mon` is gone (INP-01 derived refusal, #287) | `issue74_monitor_and_m_start_the_monitor_and_mon_is_gone` |
 | commands and verbs: full name or explicit shortcut, never a prefix; shortcuts distinct at each level | `tests/cli_names.rs` |
 | #287 shortcuts are pure synonyms, unique and named in help; `-h` alone is help | `shortcuts_parse_exactly_as_their_full_commands`, `every_command_has_its_own_single_letter_shortcut`, `issue29_help_and_version_flags_take_no_arguments` |
 | any other flag before exec's command is a usage error | `exec_rejects_any_other_flag_before_the_command` |

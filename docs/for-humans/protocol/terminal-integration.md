@@ -7,11 +7,21 @@ This also records the confirmed input/configuration amendments to
 [#59](https://github.com/jackgeek/climon2/issues/59). This document supplies no
 executable changes or evidence itself.
 
+The screen this document describes in passing, with a permanent top row, a
+selector, a key introduction and prefix letters, is the earlier interface. The
+[chrome](../behaviour/monitor/chrome.md),
+[sessions drawer](../behaviour/monitor/sessions-drawer.md),
+[keys](../behaviour/monitor/keys.md) and
+[toasts](../behaviour/monitor/toasts.md) specifications replaced it, and hold
+wherever they differ. The rules here for input, output, history and focus apply
+to both.
+
 **Implemented with packaged evidence ([#74](https://github.com/jackgeek/climon2/issues/74), [#105](https://github.com/jackgeek/climon2/issues/105)):**
 the [monitor](../../../GLOSSARY.md#sessions)'s own screen and exits, first
 with no [sessions](../../../GLOSSARY.md#sessions) to show. It takes its own alternate screen
 with one permanent top row, enables [host](../../../GLOSSARY.md#sessions)
-bracketed-paste, mouse and focus reporting, and never changes the host title.
+bracketed-paste, mouse and focus reporting, and never gives the host a
+session's title.
 Then only the typed [client escape prefix](../../../GLOSSARY.md#attachment-and-control)
 followed by x (exit) or ? (the modal
 [key introduction](../../../GLOSSARY.md#attachment-and-control), also opened at
@@ -424,10 +434,10 @@ never place it in chrome.
 Native host selection/copy is allowed through the host's mouse-capture bypass
 gesture, for example Shift-drag where supported. It copies visible text only.
 There is no promise that every host's default drag or bypass gesture is
-identical. Today there is no multipage selection engine.
+identical.
 
-**Agreed in [#1455](https://github.com/jackgeek/climon2/issues/1455), not
-implemented:** the monitor gains its own
+**Agreed in [#1455](https://github.com/jackgeek/climon2/issues/1455),
+implemented:** the monitor has its own
 [text selection](../../../GLOSSARY.md#restoration-and-presentation), as the
 [text selection specification](../behaviour/monitor/text-selection.md) says.
 It selects in the session only while the session's application takes no mouse
@@ -462,7 +472,7 @@ the user runs the monitor's copy command does the monitor pull the active
 session's copy from the daemon, and once every byte has arrived it writes
 it to the host as one [clipboard write](monitor-host/README.md). Each run
 pulls again, and nothing is pulled ahead of the command. Nothing else ever
-writes a session's copy (the agreed text selection copies above write only
+writes a session's copy (the text selection copies above write only
 what the user selected), nothing partial is ever written, and the monitor
 never reads the host's clipboard or asks whether the host honours the write.
 Session clipboard reads stay stripped and unanswered. No setting lets a
@@ -498,11 +508,10 @@ defaults and [C0](TERMS.md#c0)-key vocabulary from
 Both keys always exist; a missing one takes its default. Ordinary attach semantics are unchanged.
 Keys run commands from the monitor's command registry
 ([keys](../behaviour/monitor/keys.md), [#851](https://github.com/jackgeek/climon2/issues/851)):
-by default `Ctrl+G` or prefix+g opens the selector (no-op if already open);
-prefix+x requests exit; prefix+? opens the
-[key introduction/help dialog](../behaviour/monitor/selector.md#key-introduction-and-help),
-even when startup help or implicit hints are disabled (no-op if already open).
-Prefix+d has no monitor detach meaning.
+by default `Ctrl+G` opens the sessions list, prefix+x requests exit, and
+`Ctrl+B` opens the
+[key bindings screen](../behaviour/monitor/keys.md#key-bindings-screen), even
+when implicit hints are disabled. Prefix+d has no monitor detach meaning.
 Prefix twice emits one literal prefix; unknown suffixes emit prefix+suffix without
 second interpretation, including a prefixed take-control key.
 A lone prefix waits indefinitely; Escape is not cancellation.
@@ -513,7 +522,7 @@ Empty, revoked, restoring, stale-inspection, and too-small targets do not buffer
 application input for later.
 
 Ctrl+[ remains allowed as prefix: bare Escape waits, and legacy
-Alt+g/Alt+x/Alt+j/Alt+? can be identical to prefix+g/x/j/?.
+Alt+x or Alt+n can be identical to prefix+x or prefix+n.
 Identical encodings receive identical treatment.
 Recognized mouse reports, host replies, and non-key terminal events bypass
 shortcut detection. Unbracketed paste remains indistinguishable from typing.
@@ -544,8 +553,8 @@ or gesture to another session/generation/authority.
 Hit-test the application rectangle and translate coordinates past the top row
 before encoding supported application mouse modes. Chrome and selector input
 never goes to the application. Wheel follows application capture when enabled,
-otherwise the normal/alternate rules above. Under the agreed
-[text selection](#chrome-cursor-and-host-copy) of
+otherwise the normal/alternate rules above. Under the
+[text selection](#chrome-cursor-and-host-copy) rules of
 [#1455](https://github.com/jackgeek/climon2/issues/1455), a press in the
 session selects only while the application takes no mouse reports, and goes
 to the application otherwise; in Snapshot mode every press selects and
@@ -594,7 +603,7 @@ Frozen hello remains unchanged apart from optional capability advertisement.
 
 ## Attention jump and configurable hints
 
-Global **configured prefix + lowercase `j`** selects the most recent currently
+The attention jump, **`Ctrl+F`** by default, selects the most recent currently
 connected `needs_attention` session at keypress time, by newest daemon status-change
 time (attention time), with the existing ascending full
 [GUID](TERMS.md#guid) tie-breaker. Exclude acknowledged, final, and stale/disconnected
@@ -603,41 +612,24 @@ It works from selector, cache, take control, and empty screens. Close overlays,
 explicitly select, acquire only if needed, restore/apply/paint, then submit pending
 acknowledgement once unobstructed and ready. Cancel deferred acknowledgement if
 the target context changes. No eligible session keeps selection and visibly says
-`No sessions need attention`. Uppercase `J` is unknown literal input; pasted
-prefix+j is data; s/x behavior is unchanged.
+`No sessions need attention`. A pasted key is data.
 
-Needs-attention toasts hint the actual configured prefix and lowercase j.
-The hint describes a dynamic jump to the most recent attention, not necessarily
-the toast's own session. `tui.show_key_hints` is a boolean setting,
-default `true`, controlling **all implicit monitor hints** in toast, chrome,
-selector, and empty UI. It changes neither bindings nor application text.
-The monitor honors it in its empty state, top row, take control screen, selector
-footer, startup key introduction and toasts
-([#82](https://github.com/jackgeek/climon2/issues/82) to
-[#115](https://github.com/jackgeek/climon2/issues/115)).
-The [selector](../behaviour/monitor/selector.md#selector) shows its enabled hints in a
-footer below the session list, inside the menu. Disabling hints removes the
-footer and its reserved space without changing selector actions.
-Automatic startup introduction also requires enabled key hints and no saved
-suppression preference. Explicit prefix+? remains available regardless of
-either condition. The [dialog reference](../behaviour/monitor/selector.md#key-introduction-and-help)
-owns its content, reversible persistence and modal behavior.
-Validate one startup snapshot before terminal changes. If present, `monitor`
-must be an object and `show_key_hints` a boolean; missing means default,
+`tui.show_key_hints` is a boolean setting,
+default `true`, controlling **all implicit monitor hints**, which
+[keys](../behaviour/monitor/keys.md#key-hints-and-the-first-run-toast) lists. It changes neither bindings nor application text.
+Validate one startup snapshot before terminal changes. If present, `tui`
+must be a table and `show_key_hints` a boolean; missing means default,
 wrong type or duplicate known field is an explicit error, unknown/unrelated
 settings remain ignored, and there is no live reload.
 No new monitor-specific binding settings are introduced.
-`monitor.bell` is independently boolean and defaults to true; the monitor
-rings the bell with its toasts ([#115](https://github.com/jackgeek/climon2/issues/115)).
+The monitor rings the bell with its toasts
+([#115](https://github.com/jackgeek/climon2/issues/115)) until the user turns it
+off with the [Toggle bell command](../behaviour/monitor/toasts.md#the-bell).
 It emits one [host bell](monitor-host/bell.md) for each eligible toast once
 the frame first showing its full title has been written, not per animation
-frame. Validate it in the same startup
-snapshot; wrong types/null or duplicate known fields fail before terminal setup.
-Disabling it does not hide toasts or suppress monitor-generated OSC 7501 reports.
-The [selector reference](../behaviour/monitor/selector.md#toasts-and-bell) defines the
-three-row title toast/four-row hinted toast and clockwise draw/fade/erase order.
-The [configuration guide](../guide/configuration.md) documents both
-fields, which the current parser validates.
+frame. Turning it off does not hide toasts or suppress monitor-generated OSC
+7501 reports. The [configuration guide](../guide/configuration.md) documents
+the settings, which the current parser validates.
 
 ## Required implementation evidence
 
@@ -660,18 +652,16 @@ Automated end-to-end tests must drive the real monitor host and shell/
   outcomes, focus-in not acknowledging, scrollback/toast focus retention.
 - Gesture ownership under toast appearance, new toast clicks without takeover,
   target invalidation, modal isolation, and no background/cross-session input.
-- Dynamic lowercase j ordering, no eligible target, uppercase/pasted literal
-  behavior, actual-prefix hints, hiding every implicit hint, startup defaults/
+- Dynamic jump ordering, no eligible target, pasted literal behavior, actual-prefix hints, hiding every implicit hint, startup defaults/
   validation before terminal changes, and no live reload.
-- Startup introduction gated by hints and saved suppression, always-available
-  prefix+?, actual-prefix content, persistent/reversible suppression and save
-  errors, repeated help, modal isolation and return to the underlying selector.
-- Selector borders/search/columns, identity-safe confirmation and cached history,
-  nonblocking toast animation/coalescing/dismissal, configured once-per-toast
+- The first-run toast gated by hints and shown once, the palette and the key
+  bindings screen with the actual prefix, save errors and modal isolation.
+- Sessions drawer and list layout, search and columns, identity-safe confirmation and cached history,
+  nonblocking toast animation/coalescing/dismissal, once-per-toast
   bell, and initial/transition-only monitor OSC 7501 advertising/exit clearing.
 - Parser/presentation/render failures, exact invalid-UTF-8 binary handling,
   bounded backpressure, and independent selector/exit/other-client progress.
-- Agreed in [#1455](https://github.com/jackgeek/climon2/issues/1455): text
+- From [#1455](https://github.com/jackgeek/climon2/issues/1455): text
   selection and Snapshot mode, with the exact OSC 52 write of each copy and
   presses reaching an application that takes the mouse; the exact OSC 2
   title, its push and pop, and no session title reaching the host.

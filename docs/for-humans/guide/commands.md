@@ -280,12 +280,12 @@ history was dropped to stay under `scrollback.max_rows`.
 
 ```text
 This session is being viewed elsewhere.
-Press Ctrl+T to take control
+Press T to take control
 ```
 
-Press the take-control key (Ctrl+T) on the take control screen to take
+Press the take-control key (`T` by default) on the take control screen to take
 control. Other keys typed there are thrown away, and the escape prefix still
-detaches. When you are in control, Ctrl+T goes to your command as usual.
+detaches. When you are in control, that key goes to your command as usual.
 
 The latest attach or takeover always wins, with no prompt. When the controller
 leaves, control goes back to the client that had it most recently and is still
