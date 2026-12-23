@@ -191,7 +191,8 @@ fn said(terminal: &Terminal) -> Vec<Vec<String>> {
     said
 }
 
-/// How often the saved file says that `tip` has shown.
+/// How often the saved file says that `tip` has shown: 0 where it does not
+/// say, or says it badly.
 fn count(package: &Package, tip: &Tip) -> u16 {
     let saved = preferences(package);
     let line = |line: &str| {
@@ -202,7 +203,7 @@ fn count(package: &Package, tip: &Tip) -> u16 {
         )
     };
     let count = saved.lines().find_map(line);
-    count.map_or(0, |count| count.parse().unwrap())
+    count.and_then(|count| count.parse().ok()).unwrap_or(0)
 }
 
 /// Waits until the saved file says that `tip` has shown `times` times.
