@@ -6,6 +6,11 @@
 //! browser takes, and keeps the rest for the next turn. No message in
 //! either direction is larger than [`MESSAGE_MOST`] bytes; a larger one
 //! ends the connection. The WebSocket's own compression is never agreed.
+//!
+//! A read takes more from the connection than the one message it gives,
+//! up to [`BUFFER_BYTES`], and the rest is held here. The connection then
+//! has nothing to read though a message waits, so whoever waits for the
+//! connection asks [`Socket::may_hold_more`] first.
 use std::{io, net::TcpStream};
 use tungstenite::{
     Error, Message,
@@ -83,6 +88,9 @@ pub(crate) struct Socket {
     /// Whether something waits to be written that the browser has not
     /// taken yet.
     unsent: bool,
+    /// Whether the last read gave something, so that more may be held
+    /// that was read from the connection with it.
+    more: bool,
 }
 
 /// A socket holds nothing that is worth showing.
@@ -107,12 +115,20 @@ impl Socket {
         Self {
             context,
             unsent: false,
+            more: false,
         }
     }
 
     /// Whether something waits to be written.
     pub(crate) fn unsent(&self) -> bool {
         self.unsent
+    }
+
+    /// Whether a message may be held that was read from the connection
+    /// already: the last [`Self::hear`] gave something. Only another
+    /// `hear` finds out, and the connection itself may stay silent.
+    pub(crate) fn may_hold_more(&self) -> bool {
+        self.more
     }
 
     /// What a write came to: false when the connection is over. A write
@@ -154,15 +170,22 @@ impl Socket {
 
     /// Reads once, without waiting.
     pub(crate) fn hear(&mut self, mut stream: &TcpStream) -> Heard {
-        match self.context.read(&mut stream) {
+        let heard = match self.context.read(&mut stream) {
             Ok(message) => Heard::of(message),
             Err(Error::Io(error)) if error.kind() == io::ErrorKind::WouldBlock => Heard::Nothing,
             Err(_) => Heard::Over,
-        }
+        };
+        self.more = heard.may_be_followed();
+        heard
     }
 }
 
 impl Heard {
+    /// Whether the read that gave this may have left more behind it.
+    fn may_be_followed(&self) -> bool {
+        matches!(self, Self::Said(_) | Self::Quiet)
+    }
+
     /// What the frame or message `message` is to a socket's reader.
     fn of(message: Message) -> Self {
         match message {

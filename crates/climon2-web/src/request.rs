@@ -28,12 +28,11 @@
 //! A `POST` that passed all of these is answered once its body has
 //! arrived (`Site::post` in `site.rs`). A request for the socket that
 //! passed the first four must be a WebSocket upgrade, or it gets the 400.
-//! An upgrade
-//! is always accepted: a page of another build learns that it is out of
-//! date from the socket's close code, which a page can read, where it
-//! could not read a status ([`crate::visitors`]). The passkey requests
-//! are on the list and are not built yet: one that passes every check
-//! gets the 404 until its ticket builds it
+//! An upgrade is always accepted: a page of another build learns that it
+//! is out of date from the socket's close code, which a page can read,
+//! where it could not read a status ([`crate::visitors`]). The passkey
+//! requests are on the list and are not built yet: one that passes every
+//! check gets the 404 until its ticket builds it
 //! ([#1362](https://github.com/jackgeek/climon2/issues/1362)).
 mod host;
 mod opening;
@@ -418,13 +417,13 @@ pub(crate) mod tests {
         }
     }
 
-    /// Stands for the status of a `POST` that waits for its body.
     /// Stands for the status of a request that opens the socket.
     pub(crate) const OPENING: &str = "the socket opens";
     /// The status of a request for the socket that is no WebSocket
     /// upgrade, and of a `POST` whose body is not the object its path
     /// expects.
     const NOT_EXPECTED: &str = "400 Bad Request";
+    /// Stands for the status of a `POST` that waits for its body.
     const POSTING: &str = "its body is awaited";
     const OTHER_BUILD: &str = "409 Conflict";
 

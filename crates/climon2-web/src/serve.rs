@@ -16,7 +16,7 @@ use climon2_platform::{
     waiting::{self, Interest, Watch},
 };
 use std::{
-    io,
+    io, iter,
     net::{TcpListener, TcpStream},
     path::Path,
     time::Duration,
@@ -139,22 +139,50 @@ fn turn(hall: &mut Hall<'_>, ready: &[bool], now: Now, records: &mut Records) ->
 }
 
 /// Whether each listener, then each visitor, then each web view, then
-/// each command has something to act on, after waiting a tick for any. A wait that a signal
-/// interrupted finds nothing, and the caller checks for a stop before it
-/// waits again.
+/// each command has something to act on, after waiting a tick for any.
+/// A wait that a signal interrupted finds nothing, and the caller checks
+/// for a stop before it waits again.
+///
+/// A connection whose socket may hold a message that was read already
+/// ([`held`]) has something to act on whatever its connection says, and
+/// while there is one the wait is no wait at all.
 fn ready(hall: &Hall<'_>) -> io::Result<Vec<bool>> {
     let listening = hall.listeners.iter();
     let listening = listening.map(|listener| Watch::new(listener, Interest::Read));
     let calling = hall.visitors.watches().chain(hall.views.watches());
     let calling = calling.chain(hall.control.watches());
     let mut watches: Vec<_> = listening.chain(calling).collect();
+    let held = held(hall);
     // An interrupted wait leaves every watch as it was made: not ready.
-    if let Err(error) = waiting::wait(&mut watches, TICK)
+    if let Err(error) = waiting::wait(&mut watches, patience(&held))
         && error.kind() != io::ErrorKind::Interrupted
     {
         return Err(error);
     }
-    Ok(watches.iter().map(Watch::ready).collect())
+    let held = held.into_iter().chain(iter::repeat(false));
+    let ready = watches.iter().zip(held);
+    Ok(ready.map(|(watch, held)| watch.ready() | held).collect())
+}
+
+/// For each listener, then each visitor, then each web view, in the
+/// order of [`ready`]: whether its socket may hold a message that was
+/// read from its connection already. Such a message is in no connection
+/// any more, so no wait for the network would find it. A listener holds
+/// nothing.
+fn held(hall: &Hall<'_>) -> Vec<bool> {
+    let listening = hall.listeners.iter().map(|_| false);
+    let calling = hall.visitors.held().chain(hall.views.held());
+    listening.chain(calling).collect()
+}
+
+/// How long a turn waits for the network: a tick, and not at all while
+/// one of `held` says that a message may be waiting here already.
+fn patience(held: &[bool]) -> Duration {
+    if held.contains(&true) {
+        Duration::ZERO
+    } else {
+        TICK
+    }
 }
 
 /// Admits the connections that `waiting` gives until it has none: at most
@@ -183,6 +211,10 @@ pub(crate) mod tests {
         answers::{self, Refusal},
         clock::Now,
         records::tests::{printing, unread},
+        socket::{
+            close,
+            tests::{closing, framed},
+        },
         terminal::tests::stopped,
         visitors::HEAD_MOST,
     };
@@ -194,6 +226,7 @@ pub(crate) mod tests {
         sync::atomic::{AtomicU32, Ordering},
         thread,
     };
+    use tungstenite::Message;
 
     /// The bytes of `answer` as they are sent.
     fn sent(answer: answers::Answer) -> Vec<u8> {
@@ -718,6 +751,164 @@ pub(crate) mod tests {
         });
         let answer = String::from_utf8(answer).unwrap();
         assert!(answer.ends_with("{\"result\":\"refused\"}"), "{answer}");
+    }
+
+    /// One turn of the loop, as it runs: its own wait, then what is due.
+    fn turn_of(hall: &mut Hall<'_>) {
+        timed(hall, &mut Turns::default(), &mut unread(START)).unwrap();
+    }
+
+    /// Everything that has arrived on `stream`, which does not wait.
+    fn taken(mut stream: &TcpStream) -> Vec<u8> {
+        let (mut taken, mut buffer) = (Vec::new(), [0; 4096]);
+        while let Ok(read @ 1..) = stream.read(&mut buffer) {
+            taken.extend_from_slice(&buffer[..read]);
+        }
+        taken
+    }
+
+    /// Runs turns until `enough` of what the web monitor sent `stream`
+    /// has arrived, and gives all of it.
+    fn sent_to(hall: &mut Hall<'_>, stream: &TcpStream, enough: usize) -> Vec<u8> {
+        let mut sent = Vec::new();
+        give_up::wait_for("what the web monitor sends", || {
+            turn_of(hall);
+            sent.extend(taken(stream));
+            (sent.len() >= enough).then_some(())
+        });
+        sent
+    }
+
+    /// Runs `test` with a hall that one browser is paired with, that
+    /// browser's connection, which has opened the socket and has its
+    /// challenge, and the `sign_in` that answers it.
+    fn challenged(test: impl FnOnce(&mut Hall<'_>, &TcpStream, String)) {
+        use crate::{
+            browsers,
+            signin::tests::{answer, paired_at},
+            socket::tests::upgrade,
+        };
+        use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+        let listener = Loopback::V4.listen(0).unwrap().expect("IPv4 loopback");
+        let host = format!("localhost:{}", listener.local_addr().unwrap().port());
+        let here = format!("http://{host}");
+        let mut stream = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (listeners, mut place) = ([listener], Place::new());
+        let mine = paired_at(&here, "Mine").browser;
+        browsers::add(place.folder.path(), &mine, Duration::from_secs(5)).unwrap();
+        let mut hall = Hall::behind(place.doors(&listeners)).unwrap();
+        let request = upgrade(&host, page::BUILD);
+        stream.write_all(request.as_bytes()).unwrap();
+        stream.set_nonblocking(true).unwrap();
+        // The answer that upgrades, then the challenge: one text frame.
+        let mut sent = Vec::new();
+        let challenge = give_up::wait_for("the challenge", || {
+            turn_of(&mut hall);
+            sent.extend(taken(&stream));
+            let head = sent.windows(4).position(|end| end == b"\r\n\r\n")? + 4;
+            let frame = sent.get(head + 2..)?;
+            let text = frame.get(..usize::from(sent[head + 1]))?;
+            Some(serde_json::from_slice::<serde_json::Value>(text).unwrap())
+        });
+        let nonce = challenge["nonce"].as_str().expect("a nonce");
+        let nonce = URL_SAFE_NO_PAD.decode(nonce).unwrap();
+        test(&mut hall, &stream, answer(&nonce, &here));
+    }
+
+    /// The pongs that answer pings of one byte each, `0..count`.
+    fn pongs(count: u8) -> Vec<u8> {
+        (0..count).flat_map(|ping| [0x8a, 1, ping]).collect()
+    }
+
+    fn pings(count: u8) -> Vec<Message> {
+        let ping = |ping| Message::Ping(vec![ping].into());
+        (0..count).map(ping).collect()
+    }
+
+    /// What a browser sends straight after its `sign_in`, in the same
+    /// write, is read without waiting for it to send more: the web
+    /// monitor's socket read both at once, and the connection that just
+    /// signed in gets its turn for the second.
+    #[test]
+    fn what_follows_a_sign_in_at_once_is_read() {
+        challenged(|hall, mut stream, sign_in| {
+            let asked = Message::Ping(b"there?".to_vec().into());
+            let both = framed(vec![Message::text(sign_in), asked]);
+            stream.write_all(&both).unwrap();
+            assert_eq!(sent_to(hall, stream, 8), b"\x8a\x06there?");
+            assert_eq!((hall.visitors.len(), hall.views.len()), (0, 1));
+        });
+    }
+
+    /// A web view that sends more small messages at once than one turn
+    /// reads has the rest read in the turns that follow, with no wait for
+    /// it to send more.
+    #[test]
+    fn more_messages_than_a_turn_reads_are_read_in_the_next_turns() {
+        challenged(|hall, mut stream, sign_in| {
+            stream
+                .write_all(&framed(vec![Message::text(sign_in)]))
+                .unwrap();
+            give_up::wait_for("the browser to sign in", || {
+                turn_of(hall);
+                (hall.views.len() == 1).then_some(())
+            });
+            stream.write_all(&framed(pings(40))).unwrap();
+            assert_eq!(sent_to(hall, stream, 120), pongs(40));
+        });
+    }
+
+    /// A browser that sends a turn's worth of pings and then its
+    /// `sign_in`, all at once, signs in: its answer is read in the next
+    /// turn, with no wait for it to send more.
+    #[test]
+    fn an_answer_behind_a_turns_worth_of_pings_signs_in() {
+        challenged(|hall, mut stream, sign_in| {
+            let mut all = pings(16);
+            all.push(Message::text(sign_in));
+            stream.write_all(&framed(all)).unwrap();
+            give_up::wait_for("the browser to sign in", || {
+                turn_of(hall);
+                (hall.views.len() == 1).then_some(())
+            });
+            assert_eq!(sent_to(hall, stream, 48), pongs(16));
+        });
+    }
+
+    /// A connection is waited on for a tick while its socket holds
+    /// nothing. A socket that just gave a message may hold another, so
+    /// the next turn does not wait and reads it; when it finds nothing,
+    /// the connection is waited on again. A visitor whose socket is
+    /// closing is read no more, and is waited on whatever it sent.
+    #[test]
+    fn a_socket_that_holds_nothing_is_waited_on() {
+        assert_eq!(patience(&[]), TICK);
+        assert_eq!(patience(&[false, false]), TICK);
+        assert_eq!(patience(&[false, true]), Duration::ZERO);
+        challenged(|hall, mut stream, sign_in| {
+            // The listener, then the visitor, which has its challenge
+            // and has sent nothing.
+            assert_eq!(held(hall), [false, false]);
+            assert!(!ready(hall).unwrap().contains(&true));
+            let answer = framed(vec![Message::text(sign_in)]);
+            stream.write_all(&answer).unwrap();
+            give_up::wait_for("the browser to sign in", || {
+                turn_of(hall);
+                (hall.views.len() == 1).then_some(())
+            });
+            assert_eq!(held(hall), [false, true]);
+            assert_eq!(ready(hall).unwrap()[..2], [false, true]);
+            turn_of(hall);
+            assert_eq!(held(hall), [false, false]);
+            assert!(!ready(hall).unwrap().contains(&true));
+        });
+        challenged(|hall, mut stream, _| {
+            let answer = framed(vec![Message::text("{}"), Message::text("{}")]);
+            stream.write_all(&answer).unwrap();
+            assert_eq!(sent_to(hall, stream, 4), closing(close::NOT_PAIRED));
+            assert_eq!(hall.visitors.len(), 1);
+            assert_eq!(held(hall), [false, false]);
+        });
     }
 
     const START: Now = Now {

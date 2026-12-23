@@ -55,6 +55,13 @@ impl Views {
             .map(|view| Watch::new(&view.stream, interest(view)))
     }
 
+    /// For each web view, in the order of [`Self::watches`]: whether it
+    /// is to be attended to without waiting for its connection, because
+    /// its socket may hold a message that was read already.
+    pub(crate) fn held(&self) -> impl Iterator<Item = bool> {
+        self.views.iter().map(|view| view.socket.may_hold_more())
+    }
+
     /// Attends to each web view whose slot of `ready`, in the order of
     /// [`Self::watches`], says so, and lets go of those whose connections
     /// are over.

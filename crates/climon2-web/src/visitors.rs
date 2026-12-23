@@ -1,8 +1,7 @@
-//! The connections of visitors: everyone who reaches the web monitor
-//! without a credential, which so far is everyone. A visitor's request is
-//! checked ([`crate::request`]) and gets a file of the page, the redirect
-//! to `localhost` or one fixed refusal, each with the fixed headers
-//! ([`crate::answers`]).
+//! The connections of visitors: everyone who reaches the web monitor and
+//! has not signed in. A visitor's request is checked ([`crate::request`])
+//! and gets a file of the page, the redirect to `localhost` or one fixed
+//! refusal, each with the fixed headers ([`crate::answers`]).
 //!
 //! No visitor can make the web monitor wait or hold more than a bounded
 //! amount: a connection is only read when it has bytes, and for at most
@@ -329,6 +328,13 @@ impl Visitor {
         }
     }
 
+    /// Whether its socket may hold a message that is to be read, which
+    /// the connection gives no sign of. Only a visitor that has its
+    /// challenge is read from its socket.
+    fn held(&self) -> bool {
+        matches!(&self.stage, Stage::Signing(socket, _) if socket.may_hold_more())
+    }
+
     /// Whether the visitor's answer is still on its way.
     #[cfg(test)]
     fn answering(&self) -> bool {
@@ -408,6 +414,13 @@ impl Visitors {
     pub(crate) fn watches(&self) -> impl Iterator<Item = Watch<'_>> {
         let visitors = self.visitors.iter();
         visitors.map(|visitor| Watch::new(&visitor.stream, visitor.interest()))
+    }
+
+    /// For each visitor, in the order of [`Self::watches`]: whether it
+    /// is to be attended to without waiting for its connection, because
+    /// its socket may hold a message that was read already.
+    pub(crate) fn held(&self) -> impl Iterator<Item = bool> {
+        self.visitors.iter().map(Visitor::held)
     }
 
     /// Attends to each visitor whose slot of `ready`, in the order of
