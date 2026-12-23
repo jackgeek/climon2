@@ -8,9 +8,11 @@ requests that load the page and pair a browser, and the messages on the one
 **Status: agreed in
 [#1143](https://github.com/jackgeek/climon2/issues/1143). Implemented so far:
 the HTTP paths and pairing with a code, as their own pages say, and the
-socket up to a browser that has signed in
-([#1333](https://github.com/jackgeek/climon2/issues/1333)). Nothing after
-`sign_in` is implemented.**
+socket up to a web view that has said `hello`, is told the state of the
+monitor and its sessions, and is pinged
+([#1337](https://github.com/jackgeek/climon2/issues/1337)). Of the messages
+below, those with a page of their own are implemented. Any other that a web
+view sends closes the socket with code 4007 until its ticket builds it.**
 This page names every message, field and close code. A page for each message
 is written with the code that sends it. The behaviour behind the messages is
 decided on the tickets of
@@ -49,6 +51,13 @@ Use the [overview](../README.md), the
 | [post-pair-status.md](post-pair-status.md) | `POST /pair/status`: that browser asks what became of its pairing. |
 | [challenge.md](challenge.md) | `challenge`: the web monitor asks a browser to prove its key. |
 | [sign-in-message.md](sign-in-message.md) | `sign_in`: the browser's answer, and the one refusal. |
+| [hello.md](hello.md) | `hello`: a signed-in web view starts. |
+| [ping.md](ping.md) | `ping`: either side asks whether the other is there. |
+| [pong.md](pong.md) | `pong`: the answer to a `ping`. |
+| [setup.md](setup.md) | `setup`: what does not change while a web view is connected. |
+| [monitor.md](monitor.md) | `monitor`: the monitor's start, its discovery error and the count of sessions that need attention. |
+| [sessions.md](sessions.md) | `sessions`: the rows that changed and the sessions no longer listed. |
+| [selection.md](selection.md) | `selection`: what this web view shows. |
 
 ## Lifecycle
 
@@ -151,8 +160,8 @@ own, many to a message.
 | Type | Fields | Purpose |
 |---|---|---|
 | [`challenge`](challenge.md) | `nonce` | Ask the browser to prove its credential. See [sign-in](sign-in.md). |
-| `ping` | | Sent every 5 seconds. The web view answers `pong`. |
-| `pong` | | Answers the web view's own `ping`. |
+| [`ping`](ping.md) | | Sent every 5 seconds. The web view answers `pong`. |
+| [`pong`](pong.md) | | Answers the web view's own `ping`. |
 
 Each side counts the other lost after 15 seconds of receiving nothing.
 
@@ -163,10 +172,10 @@ the web monitor keeps only the newest of each.
 
 | Type | Fields | Purpose |
 |---|---|---|
-| `setup` | `browser` ([browser ID](../../../../GLOSSARY.md#web-monitor)), `address`, `wide_from_px`, `header_items`, `strip_items`, `show_key_hints`, `limits`, `notifications` | What does not change while connected. `limits` holds the clipboard limit. `notifications` is null when the serving machine's setting turns them off, otherwise the web monitor's push key. An items list is null for the defaults. |
-| `monitor` | `starting`, `discovery_error`, `attention` | The monitor as a whole. `starting` is null or `{total, ready}`. `attention` says whether any connected session needs attention, for the dot in the page title. |
-| `sessions` | `rows`, `gone`, `complete` | Rows that are new or changed, and session references no longer listed. `complete` is false until the first full list has been sent. |
-| `selection` | `session`, `view`, `control`, `message`, `older_omitted` | What this web view shows. See [Selection](#selection). |
+| [`setup`](setup.md) | `browser` ([browser ID](../../../../GLOSSARY.md#web-monitor)), `address`, `wide_from_px`, `header_items`, `strip_items`, `show_key_hints`, `limits`, `notifications` | What does not change while connected. `limits` holds the clipboard limit. `notifications` is null when the serving machine's setting turns them off, otherwise the web monitor's push key. An items list is null for the defaults. |
+| [`monitor`](monitor.md) | `starting`, `discovery_error`, `attention` | The monitor as a whole. `starting` is null or `{total, ready}`. `attention` is how many connected sessions need attention. The dot in the page title shows while it is not 0. |
+| [`sessions`](sessions.md) | `rows`, `gone`, `complete` | Rows that are new or changed, and session references no longer listed. `complete` is false until the first full list has been sent. |
+| [`selection`](selection.md) | `session`, `view`, `control`, `message`, `older_omitted` | What this web view shows. See [Selection](#selection). |
 | `relays` | `rows`, `gone`, `complete`, `notice`, `pairing` | The links dialog and the links slot. `notice` is set while changes are not followed. `pairing` says whether a relay pairing is under way. |
 | `toast` | `toast` | The [toast](../../../../GLOSSARY.md#status-and-attention) showing now, or null: `{id, kind, session, text, detail, remaining_ms}`. |
 | `bindings` | `prefix`, `take_control`, `commands`, `notice` | The key table: for each command its ID, keys, each key's source and warnings. `notice` names a problem with the saved file. |
@@ -178,14 +187,14 @@ the web monitor keeps only the newest of each.
 A row of `sessions` is `{session, name, title, command, colour, note, state,
 status, changed, order, history, copy, delete, annotate}`:
 
-- `name`, `title`, `colour` and `note` are null when unset. A title is cut
-  with `…` where the row would not fit a message.
+- `name`, `title`, `colour` and `note` are null when unset. A long title or
+  command is cut with `…`, so that a row always fits a message.
 - `state` is the status as a closed set of words, and `status` its text.
 - `changed` is when the status changed. The page sorts by `order`, a number,
   then by `changed` with the newest first, then by session ID. That is the
   monitor's order.
 - `copy` is null or `{number, size}`: the session's latest clipboard copy.
-- `delete` is `terminate`, `remove`, `pending` or null: what Delete offers.
+- `delete` is `terminate`, `remove` or `pending`: what Delete offers.
 - `annotate` is null, or why annotations cannot be changed now.
 
 A row of `relays` is `{relay, name, state, version, address, last_linked,
@@ -214,9 +223,9 @@ Reports have no answer.
 | Type | Fields | Purpose |
 |---|---|---|
 | [`sign_in`](sign-in-message.md) | `key`, `signature` | Answers `challenge`. See [sign-in](sign-in.md). |
-| `hello` | `opened`, `session`, `notification`, `report` | Start. See [Hello](#hello). |
-| `pong` | | Answers `ping`. |
-| `ping` | | Asks whether a connection that reads as open still works. |
+| [`hello`](hello.md) | `opened`, `session`, `notification`, `report` | Start. See [Hello](#hello). |
+| [`pong`](pong.md) | | Answers `ping`. |
+| [`ping`](ping.md) | | Asks whether a connection that reads as open still works. |
 | `ack` | `restoration`, `bytes` | Bytes drawn since that `show`. |
 | `part_ack` | `id`, `number` | The page has taken this part. |
 | `report` | `visible`, `focused`, `presence`, `size`, `scrolled`, `highlighted` | How the web view presents its session. `presence` is `covered`, `glanced` or `viewed`. `size` is `{columns, rows}` or null with no room. |

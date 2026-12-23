@@ -5,7 +5,9 @@ loopback, its page, the checks on every request and pairing at `localhost`
 with `c2 web pair`
 ([#1332](https://github.com/jackgeek/climon2/issues/1332)), and a paired
 browser's sign-in on the socket
-([#1333](https://github.com/jackgeek/climon2/issues/1333)). Nothing else
+([#1333](https://github.com/jackgeek/climon2/issues/1333)), after which it is
+told what the monitor lists
+([#1337](https://github.com/jackgeek/climon2/issues/1337)). Nothing else
 here is implemented.** It comes from
 [Define the web monitor threat model and security goals](https://github.com/jackgeek/climon2/issues/234),
 part of

@@ -7,11 +7,7 @@ paired key. See the [shared rules](README.md), the
 bytes that are signed.
 
 **Status: implemented
-([#1333](https://github.com/jackgeek/climon2/issues/1333)). What a signed-in
-web view then sends and receives comes with
-[#1337](https://github.com/jackgeek/climon2/issues/1337): until then the web
-monitor keeps the connection open, reads what the web view sends and sends
-nothing.**
+([#1333](https://github.com/jackgeek/climon2/issues/1333)).**
 
 ## The web view sends
 
@@ -27,7 +23,7 @@ Once, as its first message. It is one text message that holds a
 ## The web monitor answers
 
 Nothing, when the browser is signed in: the connection is a web view's from
-then on.
+then on, and has 10 seconds to say [`hello`](hello.md).
 
 Otherwise it closes the socket with code 4003, "not paired", and no reason
 text, and ends the connection.

@@ -547,6 +547,15 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   Any selection, automatic or explicit (Enter on any row, even read-only),
   ends initial selection: nothing is ever chosen automatically again, and
   the choice stays pinned while it starts.
+- **A consumer that selects for itself** (#1337). After
+  `Monitor::selects_nothing` nothing is ever chosen automatically, so the
+  monitor takes control of no session its consumer did not ask for. The web
+  monitor uses it: each of its web views will select for itself. Collection
+  goes on for its progress, which `Monitor::starting` gives as two counts.
+  `Monitor::detail(id)` (`registry/detail.rs`) gives what such a consumer
+  sends of a row beside its `View`: the title and the command apart, both
+  literal, whether the session needs attention, and the group and the time
+  the row is ordered by.
 - **Uncertainty.** When collection ends with a client still starting,
   `Discovery incomplete: some sessions are still starting` shows for as
   long as one of them still is: in the body, below any incomplete discovery
