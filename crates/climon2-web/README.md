@@ -219,12 +219,13 @@ The parts:
 | `src/telling.rs` | What one web view has been told, and so which message it gets next. |
 | `src/setup.rs` | The `setup` message, from the configuration, and whether notifications are offered. |
 | `src/hello.rs` | The messages a web view may send so far, and the check of every field. |
-| `src/asked.rs` | The rule of every request: a number that rises, exactly one `result`, the closed list of its errors, and the one field a `result` may hold besides. |
+| `src/asked.rs` | The rule of every request: a number that rises, exactly one `result`, the closed list of its errors, and the fields a `result` may hold besides, which its request names. |
 | `src/heartbeat.rs` | When a `ping` is due and when a connection is silent for too long. |
 | `src/preferences.rs` | The web view preferences: read at the start, sent to every web view, and saved one at a time. See [Preferences](#preferences). |
 | `src/views.rs` | The connections themselves: their 10 seconds for `hello`, reading, writing and closing. |
 | `src/views/pairing.rs` | The requests that pair another browser: what each asks of the pairing, and its answer. |
 | `src/views/notifications.rs` | The requests about a browser's own notifications, and their answers. See [Notifications](#notifications). |
+| `src/views/passkeys.rs` | The two requests that add a passkey, and the challenge a connection was given. See [Passkeys](#passkeys). |
 
 What it promises:
 
@@ -243,6 +244,50 @@ What it promises:
 - A stop leaves every session, as the TUI monitor's does. If a client library
   cannot be shown to have stopped, the whole process ends at once with
   status 125.
+
+### Passkeys
+
+A **passkey** is a sign-in key that a device or a password manager keeps
+and uses only after it checked its user. A paired browser adds one in a web
+view, so that it can pair again later without a code if it loses its own
+key ([ADR 0018](../../docs/adr/0018-web-credential-is-a-non-exportable-signing-key.md)).
+**So far a passkey can only be added.** Pairing with one, the page's side,
+listing, removing and announcing come with their own tickets.
+
+| File | What it holds |
+|---|---|
+| `src/passkeys.rs` | The owner-only file `web/passkeys.json`, through the platform's key storage: each passkey's credential ID, public key, name, address and date, and the 16 bytes a device knows this home's user by. The limit of 32. |
+| `src/passkeys/attested.rs` | The checks of what a browser returns for a new passkey. |
+| `src/views/passkeys.rs` | `passkey_begin` and `passkey_add`, and the one challenge of a connection. |
+
+What it promises:
+
+- A passkey is kept only when its device says that it verified its user and
+  that its user was present, for a challenge that this connection was given
+  no more than 2 minutes ago on the web monitor's clock, on a page of the
+  address the connection's browser was paired at, for that address's host
+  name. A challenge is good for one `passkey_add`, whatever that comes to.
+- Only an ES256 key that is a point of P-256 is kept. Another algorithm, an
+  attestation, an extension, a second credential and any byte after what the
+  protocol names are refused, each with the same `invalid` and no reason.
+- The file holds nothing that lets anyone use a passkey. A challenge is
+  held in memory for its connection alone and is in no file and no record.
+- At most 32 passkeys are kept. A 33rd is refused when it is begun, and
+  when it is added if another connection added the 32nd meanwhile. Nothing
+  is removed to make room.
+- A file that is not whole and valid is damage: nothing is begun or added,
+  and it is neither repaired nor read as empty.
+- An added passkey is one record, with its name and ID and the browser that
+  added it.
+
+What it does not promise: it asks for no attestation, so it does not know
+which make of device holds a passkey, and it relies on the device's own
+statement that it verified its user. A passkey that a password manager
+syncs is accepted.
+
+The JSON is read by `serde_json`, the attestation object by `ciborium`, the
+public key by `coset` and the point by `p256`. Only the authenticator data,
+whose layout is fixed, is read by the web monitor's own code.
 
 ### Preferences
 
@@ -787,7 +832,8 @@ member twice; and `tungstenite`, for the WebSocket once a request has been
 upgraded, with its `handshake` feature alone. The signature check is
 `p256`'s. A notification is sealed with `p256`'s key agreement, `hkdf` and
 `aes-gcm`, the last with its `aes` feature alone, and its token is signed
-by `p256`. Randomness comes through the platform crate's
+by `p256`. A passkey's attestation object is read by `ciborium` and its
+public key by `coset`. Randomness comes through the platform crate's
 seam. It never depends on the virtual terminal
 crate, Ratatui or the relay. The architecture guard
 (`xtask/tests/architecture.rs`) holds all of it.
@@ -839,6 +885,9 @@ in `pins/THIRD-PARTY-NOTICES.txt`.
   `crates/climon2-e2e/tests/web_messages.rs` (WMSG-02 and WMSG-04),
   `crates/climon2-e2e/tests/web_preferences.rs` (WPREF-01 to WPREF-03),
   `crates/climon2-e2e/tests/web_visitors.rs` (WLIM-04 and WLOG-03),
+  `crates/climon2-e2e/tests/web_passkeys.rs` (the passkey half of WLIM-03,
+  and adding a passkey), whose passkeys the browser stand-in's own device
+  makes (`climon2-test-term`, `src/browser_passkey.rs`),
   and `crates/climon2-e2e/tests/web_notifications.rs` (WPUSH-01, WPUSH-02
   and WLOG-07), which runs on a test build alone: only one is told of the
   push service stand-in.
@@ -985,6 +1034,10 @@ scenario say `supplement` there instead of a layer.
 | WPREF-03 Web: a choice that cannot be saved is answered `not_saved` with why, holds in every web view for the run, leaves one record, and is saved when it is made again and can be. Its Page layer, the toast, comes with the page's toasts | `wpref_03_a_choice_that_cannot_be_saved_holds_for_the_run` (`climon2-e2e/tests/web_preferences.rs`) |
 | WPREF-03 (supplement, #1345): the choice that is held and tried again, its answer, and its one record | `wpref_03_a_choice_that_cannot_be_saved_holds_and_is_tried_again` (`src/preferences.rs`), `wpref_03_a_choice_that_cannot_be_saved_is_answered_not_saved` (`src/views.rs`), `wpref_03_a_choice_not_saved_is_one_record` (`src/records.rs`) |
 | WCMD-03 Web, the parts at `localhost`: the code in two groups, the address to open and no QR code; with no web monitor, and with no terminal, it exits 125 with its reason and starts nothing | `wcmd_03_pair_needs_a_running_web_monitor_and_a_terminal` (`climon2-e2e/tests/web_pairing.rs`) |
+| WLIM-03 Web, the passkey half: a paired browser adds 32 passkeys in a web view, each made by the stand-in's device for the challenge it was given; a 33rd `passkey_begin` is refused with `full` and no reason, a passkey without a challenge is refused, and the file holds the same 32 afterwards. The 33rd pairing comes with its ticket | `wlim_03_a_33rd_passkey_is_refused_when_it_is_begun` (`climon2-e2e/tests/web_passkeys.rs`) |
+| WLIM-03 (supplement, #1361): the limit in the store and in the requests, where a passkey that was begun before the 32nd was added is refused with `full` when it is added | `wlim_03_a_33rd_passkey_is_refused_and_nothing_is_removed`, `wlim_03_a_33rd_passkey_is_refused_with_full_and_the_32_are_kept` |
+| WSIGN-10 (supplement, #1361), at the Web layer, the web monitor's part alone: a web view is given a challenge; the passkey of a device that did not verify its user is refused and nothing is kept; the passkey of a device that did is added, and the home holds its public part alone in an owner-only file; a challenge adds one passkey and no second; every browser that begins one afterwards is told its credential ID; a passkey made at another address is refused; a connection that did not sign in begins nothing and a request that names a browser closes its socket; one record names the passkey and who added it | `wsign_10_a_web_view_adds_a_passkey_only_when_its_device_verified_the_user` (`climon2-e2e/tests/web_passkeys.rs`) |
+| WSIGN-10 (supplement, #1361), in the crate: each check of what a browser returns, and each refusal: the flags, the challenge, the address and the relying party, the client data, the attestation object, the credential ID and its sizes, the ES256 key and every other key; the challenge of a connection, its 2 minutes to the millisecond and its one use; the file; the record | `wsign_10_a_passkey_whose_device_verified_its_user_is_kept`, `wsign_10_a_passkey_whose_device_did_not_verify_its_user_is_refused`, `the_key_is_an_es256_key_and_no_other`, `the_attestation_object_attests_nothing_and_has_nothing_after_it`, `wsign_10_a_passkey_whose_device_verified_its_user_is_added`, `wsign_10_a_passkey_whose_device_did_not_verify_its_user_is_not_added`, `a_challenge_is_good_for_2_minutes`, `a_challenge_is_good_for_one_passkey_add`, `the_file_holds_the_public_part_of_each_passkey`, `an_added_passkey_is_one_record_that_holds_nothing_of_it` |
 | WLIM-04 Web, on the test's clock: with all 64 connections that have not signed in held by visitors that never finish, the page loads and the oldest connection, and no other, is ended for it; each unfinished connection is still held 9,999 ms after it was accepted and ended at 10,000 ms; with every place taken again a new browser is paired, both paired browsers connect, and the web view connected before is answered throughout | `wlim_04_visitors_that_never_finish_refuse_no_paired_browser` (`climon2-e2e/tests/web_visitors.rs`) |
 | WLIM-04 (supplement, #1364): every stage of a visitor ends at 10 seconds and not a millisecond before; the 65th displaces the oldest alone; a turn counts the displaced and those that reached their time | `every_visitor_has_10_seconds_whatever_it_has_done` (`src/visitors/signing.rs`), `at_most_64_visitors_are_held_and_the_newest_displaces_the_oldest` (`src/visitors.rs`), `a_turn_counts_its_visitors_and_the_minute_tells_them_once` (`src/serve.rs`) |
 | WLOG-03 Web, on the test's clock: 284 refusals of twelve kinds in one minute leave no record before the minute is over and then one summary record and one terminal line, by reason; a refusal in the next minute is told at its end, and a minute with none is not told; at the normal level no single refusal is recorded; at the most detailed level each has one record with its reason alone, and a failed credential check has none; no record and no line holds the address or the description that the visitors sent, or a visitor's own port | `wlog_03_visitors_are_counted_in_one_summary_a_minute` (`climon2-e2e/tests/web_visitors.rs`) |

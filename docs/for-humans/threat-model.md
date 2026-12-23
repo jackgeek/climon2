@@ -290,6 +290,17 @@ and recorded in
   web monitor for five minutes.
 - A passkey, opted into after pairing, lets a browser pair again without a
   code. The web monitor stores only its public part.
+- A passkey is added only over a paired browser's signed-in connection, for
+  a challenge that connection was given in the last two minutes, and only
+  when its device says that it verified its user and that it made the
+  passkey for the address that browser was paired at. Anything else the
+  browser returns is refused: another algorithm than ES256, an attestation,
+  an extension, and bytes after what the protocol names.
+- **Stated limit:** the web monitor asks for no attestation, so it does not
+  know which make of device holds a passkey and relies on the device's own
+  statement that it verified its user. A passkey that a password manager
+  syncs to the user's other devices is accepted: adding one is the user's
+  own act ([THR-11](#thr-11)).
 - The code that checks a browser's signature, and a passkey's, comes from
   RustCrypto, a project that publishes cryptography written in Rust
   ([ADR 0024](../adr/0024-web-monitor-links-a-closed-list-of-crates.md)).

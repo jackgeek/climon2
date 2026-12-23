@@ -78,7 +78,22 @@ impl Device {
     }
 }
 
+/// The ID that names the passkey with the public key `public` in lists
+/// and records (web view protocol, the passkey ID): the first 8
+/// hexadecimal digits of SHA-256 of the label, a zero byte and the key.
+#[must_use]
+pub fn passkey_id(public: &[u8]) -> String {
+    let hash = Sha256::digest([b"climon2 web passkey ID\0", public].concat());
+    hash[..4].iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
 impl Created {
+    /// The ID that names this passkey in lists and records.
+    #[must_use]
+    pub fn passkey_id(&self) -> String {
+        passkey_id(&self.public)
+    }
+
     /// The `passkey_add` request with the number `id` that names the
     /// passkey `name`.
     #[must_use]
@@ -233,6 +248,16 @@ mod tests {
         assert_eq!(head(0, 1000), [0x19, 0x03, 0xe8]);
         assert_eq!(byte_string(&[7; 24])[..2], [0x58, 24]);
         assert_eq!(byte_string(&[7; 300])[..3], [0x59, 0x01, 0x2c]);
+    }
+
+    /// The passkey ID of the curve's base point, computed with sha256sum.
+    #[test]
+    fn the_passkey_id_is_8_digits_of_the_agreed_hash() {
+        let base = "046b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296\
+                    4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5";
+        let digit = |at: usize| u8::from_str_radix(&base[at..at + 2], 16).unwrap();
+        let public: Vec<u8> = (0..base.len()).step_by(2).map(digit).collect();
+        assert_eq!(passkey_id(&public), "69061b90");
     }
 
     /// The relying party is the page's host name alone.

@@ -304,7 +304,7 @@ mod tests {
     /// WSIGN-10 (P10, W9): a passkey whose device did not verify its user
     /// is refused, with no reason, and nothing is kept.
     #[test]
-    fn wsign_10_a_passkey_whose_device_did_not_verify_its_user_is_refused() {
+    fn wsign_10_a_passkey_whose_device_did_not_verify_its_user_is_not_added() {
         let (mut hall, mut view) = one();
         let begun = answer(&mut hall, &mut view, &begin(1));
         let device = Device {
@@ -433,7 +433,7 @@ mod tests {
     /// begun, with `full` and no reason, and so is one that was begun
     /// before the 32nd was added. Nothing is removed to make room.
     #[test]
-    fn wlim_03_a_33rd_passkey_is_refused_when_it_is_begun() {
+    fn wlim_03_a_33rd_passkey_is_refused_with_full_and_the_32_are_kept() {
         let (mut hall, [mut phone, mut laptop]) =
             hall_of([paired_at(HERE, "Phone"), paired_at(HERE, "Laptop")]);
         let mut all = Vec::new();
