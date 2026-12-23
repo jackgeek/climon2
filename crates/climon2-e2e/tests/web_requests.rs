@@ -21,6 +21,7 @@ mod support;
 
 use climon2_test_term::{
     browser::{Answer, Request, Visitor},
+    browser_pairing,
     web::WebMonitor,
 };
 use nix::sys::signal::Signal;
@@ -34,6 +35,8 @@ const NOT_FOUND: &str = "404 Not Found";
 const FORBIDDEN: &str = "403 Forbidden";
 const BODY_REFUSED: &str = "413 Content Too Large";
 const HEADERS_REFUSED: &str = "431 Request Header Fields Too Large";
+const OTHER_BUILD: &str = "409 Conflict";
+const NOT_THE_OBJECT: &str = "400 Bad Request";
 
 /// The body of each refusal and of the redirect: one fixed line each.
 fn fixed_line(status: &str) -> &'static str {
@@ -47,6 +50,8 @@ fn fixed_line(status: &str) -> &'static str {
         FORBIDDEN => "Forbidden\n",
         BODY_REFUSED => "Request body too large or not allowed\n",
         HEADERS_REFUSED => "Request headers too large\n",
+        OTHER_BUILD => "This page is from another version of climon2. Reload it.\n",
+        NOT_THE_OBJECT => "Bad request\n",
         other => panic!("{other} has no fixed line"),
     }
 }
@@ -54,6 +59,21 @@ fn fixed_line(status: &str) -> &'static str {
 /// The four `POST` paths of the web view protocol, and the socket: where
 /// a request must come from the web monitor's own page.
 const POSTS: [&str; 4] = ["/pair", "/pair/status", "/passkey/challenge", "/passkey"];
+
+/// What a request for `target` gets once it has passed the checks of its
+/// address, its path, its origin and its body, when it states no build or
+/// one that is not the web monitor's. The two pairing requests are built
+/// (#1332) and say that the page is of another build. The socket and the
+/// passkey requests are on the closed list and not built yet (#1333,
+/// #1362): the 404.
+fn passed(target: &str) -> &'static str {
+    let path = target.split('?').next().unwrap_or(target);
+    if ["/pair", "/pair/status"].contains(&path) {
+        OTHER_BUILD
+    } else {
+        NOT_FOUND
+    }
+}
 
 /// A request and the status its answer must have.
 type Case = (Request, &'static str);
@@ -73,6 +93,13 @@ impl Served {
 
     fn visitors(&self) -> Vec<Visitor> {
         self.web.addresses().into_iter().map(Visitor::at).collect()
+    }
+
+    /// The build that the web monitor's page states.
+    fn build(&self) -> String {
+        let page = self.visitors()[0].ask(&Request::new("GET", "/").host(&self.local()));
+        let build = browser_pairing::stated_build(page.text()).expect("the page states a build");
+        build.to_owned()
     }
 
     /// `localhost` at the web monitor's port, as a browser names it.
@@ -282,9 +309,7 @@ fn wreq_03_cases(served: &Served) -> Vec<Case> {
     let mut cases = Vec::new();
     for (method, target) in checked_routes() {
         let asked = || Request::new(method, &target).host(&local);
-        // The socket and the pairing requests are on the closed list and
-        // not built yet (#1332, #1333): one that passes gets the 404.
-        cases.push((asked().origin(&format!("http://{local}")), NOT_FOUND));
+        cases.push((asked().origin(&format!("http://{local}")), passed(&target)));
         for origin in [
             format!("https://{local}"),
             format!("http://127.0.0.1:{port}"),
@@ -313,7 +338,7 @@ fn wreq_03_cases(served: &Served) -> Vec<Case> {
             format!("Forwarded: for=192.0.2.1;host={local};proto=http"),
         ] {
             let passing = own_page(Request::new(method, &target), &local);
-            cases.push((passing.header(&agreeing), NOT_FOUND));
+            cases.push((passing.header(&agreeing), passed(&target)));
             cases.push((asked().header(&agreeing), FORBIDDEN));
         }
         // One that disagrees refuses a request that would have passed.
@@ -363,7 +388,7 @@ fn wreq_03_only_a_matching_origin_passes_and_a_forwarded_host_only_refuses() {
         let cases = [
             (post.clone().origin("https://web.example.com"), FORBIDDEN),
             (post.clone(), FORBIDDEN),
-            (post.origin(&format!("http://{local}")), NOT_FOUND),
+            (post.origin(&format!("http://{local}")), passed(path)),
         ];
         served.hold(&cases);
     }
@@ -494,10 +519,19 @@ fn wlim_05_cases(served: &Served) -> Vec<Case> {
         (sized(32 * 1024 + 1, &local), HEADERS_REFUSED),
         (sized(64 * 1024, &local), HEADERS_REFUSED),
     ];
+    let build = served.build();
     for path in POSTS {
-        // Not built yet (#1332): a body within the cap is not refused
-        // for its size.
-        cases.push((posting(path, 16 * 1024, &local), NOT_FOUND));
+        // A body within the cap is not refused for its size. A pairing
+        // request from the page of this build has its body read, all 16
+        // KiB of it, and is told that it is not the object expected;
+        // the passkey requests are not built yet (#1362).
+        cases.push((posting(path, 16 * 1024, &local), passed(path)));
+        let path = &format!("{path}?build={build}");
+        let read = match passed(path) {
+            OTHER_BUILD => NOT_THE_OBJECT,
+            unbuilt => unbuilt,
+        };
+        cases.push((posting(path, 16 * 1024, &local), read));
         cases.push((posting(path, 16 * 1024 + 1, &local), BODY_REFUSED));
         cases.push((posting(path, 1024 * 1024, &local), BODY_REFUSED));
         let chunked = own_page(Request::new("POST", path), &local);
@@ -599,6 +633,8 @@ fn wreq_09_every_answer_carries_the_fixed_headers_and_none_that_must_never_be_se
         (NOT_FOUND, true, &plain),
         (NOT_FOUND, false, &plain),
         (FORBIDDEN, true, &plain),
+        (OTHER_BUILD, true, &plain),
+        (NOT_THE_OBJECT, true, &plain),
         (BODY_REFUSED, true, &plain),
         (HEADERS_REFUSED, true, &plain),
     ]

@@ -369,6 +369,18 @@ pub(crate) fn new_screen(
     (screen, events)
 }
 
+/// The rows that a host terminal of `rows` by `cols` shows once it took
+/// `bytes`, each with every column: what a drawing looks like on the
+/// emulated host, with no program behind it.
+#[must_use]
+pub fn drawn_rows(bytes: &[u8], rows: u16, cols: u16) -> Vec<String> {
+    let (screen, _events) = new_screen(rows, cols, Options::default());
+    let mut state = screen.0.lock().expect("screen lock");
+    let mut parser: Processor = Processor::new();
+    parser.advance(&mut state.term, bytes);
+    (0..rows).map(|row| state.row(row.into())).collect()
+}
+
 /// What [`spawn_reader`] reads from and answers through.
 pub(crate) struct Feed {
     pub(crate) input: Box<dyn Read + Send>,

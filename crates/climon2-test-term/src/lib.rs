@@ -12,6 +12,8 @@
 pub mod blanket;
 #[cfg(unix)]
 pub mod browser;
+#[cfg(unix)]
+pub mod browser_pairing;
 mod cell;
 #[cfg(unix)]
 pub mod daemon_clock;
@@ -69,7 +71,7 @@ pub use temp_home::{TempHome, runtime_directory, temp_root};
 pub use terminal::InputTerminal;
 #[cfg(unix)]
 pub use terminal::harness_shell;
-pub use terminal::{Modes, Options, Terminal, Timer};
+pub use terminal::{Modes, Options, Terminal, Timer, drawn_rows};
 pub use test_name::current_test_name;
 #[cfg(windows)]
 pub use windows::{

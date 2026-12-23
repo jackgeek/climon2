@@ -13,18 +13,36 @@ fn parse(args: &[&str]) -> Result<CliArgs, cli::Usage> {
 }
 
 /// C1: `web` and its shortcut `w` run the web monitor, and take nothing
-/// yet but `--force` first.
+/// to do so but `--force` first.
 #[test]
 fn web_and_w_take_nothing_or_force() {
     for name in ["web", "w"] {
-        assert_eq!(parse(&[name]).unwrap(), CliArgs::Web(WebArgs));
+        assert_eq!(parse(&[name]).unwrap(), CliArgs::Web(WebArgs::Run));
         for force in ["--force", "-f"] {
             let (command, forced) = parse(&[name, force]).unwrap().unforced();
-            assert_eq!((command, forced), (CliArgs::Web(WebArgs), true));
+            assert_eq!((command, forced), (CliArgs::Web(WebArgs::Run), true));
         }
     }
-    assert_eq!(WebArgs::parse([]).unwrap(), WebArgs);
-    assert_eq!(WebArgs.arguments(), Vec::<OsString>::new());
+    assert_eq!(WebArgs::parse([]).unwrap(), WebArgs::Run);
+    assert_eq!(WebArgs::default(), WebArgs::Run);
+    assert_eq!(WebArgs::Run.arguments(), Vec::<OsString>::new());
+}
+
+/// C6, C8: `pair` and its shortcut `p` pair a browser with the web monitor
+/// that runs. The verb takes nothing yet, and is handed to the web
+/// monitor's executable by its name.
+#[test]
+fn pair_and_p_are_the_verb_that_pairs_a_browser() {
+    for name in ["web", "w"] {
+        for verb in ["pair", "p"] {
+            assert_eq!(parse(&[name, verb]).unwrap(), CliArgs::Web(WebArgs::Pair));
+            let (command, forced) = parse(&[name, "-f", verb]).unwrap().unforced();
+            assert_eq!((command, forced), (CliArgs::Web(WebArgs::Pair), true));
+            let direct = WebArgs::parse([OsString::from(verb)]);
+            assert_eq!(direct.unwrap(), WebArgs::Pair);
+        }
+    }
+    assert_eq!(WebArgs::Pair.arguments(), [OsString::from("pair")]);
 }
 
 /// C7: anything else is a usage error (2) that names the command, whether
@@ -39,6 +57,14 @@ fn anything_else_is_a_usage_error_for_web() {
         &["--help", "extra"],
         &["-z"],
         &["--listen", "127.0.0.1:7280"],
+        &["pair", "extra"],
+        &["pair", "pair"],
+        &["pair", "--address", "http://localhost:7280"],
+        &["Pair"],
+        &["pa"],
+        &["pairs"],
+        &["unpair"],
+        &["list"],
     ] {
         for name in ["web", "w"] {
             let args = [&[name][..], tail].concat();
@@ -47,7 +73,14 @@ fn anything_else_is_a_usage_error_for_web() {
             assert_eq!(usage.command(), Some("web"), "{args:?}");
         }
     }
-    for tail in [&["extra"][..], &[""], &["--force"]] {
+    for tail in [
+        &["extra"][..],
+        &[""],
+        &["--force"],
+        &["pair", "extra"],
+        &["p", "p"],
+        &["pai"],
+    ] {
         let direct = WebArgs::parse(tail.iter().map(OsString::from));
         assert_eq!(direct.unwrap_err().exit_code(), 2, "{tail:?}");
     }
@@ -62,19 +95,25 @@ fn anything_else_is_a_usage_error_for_web() {
 }
 
 /// `c2 web --help`, `c2 w -h` and `c2 --help web` show the command's help,
-/// which names its shortcut and its one option.
+/// which names its shortcut, its verb and its one option.
 #[test]
 fn web_has_help() {
     for args in [&["web", "--help"][..], &["w", "-h"], &["--help", "web"]] {
         assert_eq!(parse(args).unwrap(), CliArgs::Help(Some("web")), "{args:?}");
     }
     let help = cli::help(Some("web"));
-    assert!(help.starts_with("usage: c2 web [-f]\n"), "{help}");
+    assert!(help.starts_with("usage: c2 web [-f] [<verb>]\n"), "{help}");
     assert!(help.contains("Shortcut: c2 w\n"), "{help}");
+    assert!(
+        help.contains("\nVerbs:\n  pair, p  Pair a browser with the running web monitor\n"),
+        "{help}"
+    );
     let overview = cli::help(None);
     assert!(
-        overview
-            .contains("\n  web, w      Run the web monitor on this machine's loopback addresses\n"),
+        overview.contains(
+            "\n  web, w      Run the web monitor on this machine's loopback addresses, or pair \
+             a browser with it\n"
+        ),
         "{overview}"
     );
 }

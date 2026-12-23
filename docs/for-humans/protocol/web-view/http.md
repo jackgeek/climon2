@@ -7,9 +7,12 @@
 of the document, of the manifest and of the script, the stylesheet, the font
 and the two icons under `/assets/`, each cached as the table says; the
 redirect from the two numeric addresses; the refusals 431, 421, 404, 403 and
-413; and the headers that every answer carries. A request for `/socket` or
-for a `POST` path that passes every check it has so far gets the 404 until
-that path is built. Only `localhost` is served: listed public addresses come
+413; and the headers that every answer carries. With
+[#1332](https://github.com/jackgeek/climon2/issues/1332):
+[`POST /pair`](post-pair.md) and [`POST /pair/status`](post-pair-status.md),
+and the refusals 409 and 400 on those two. A request for `/socket` or for a
+passkey path that passes the checks of its address, origin and body gets the
+404 until that path is built. Only `localhost` is served: listed public addresses come
 with [#1351](https://github.com/jackgeek/climon2/issues/1351). Nothing more
 of this page is implemented.**
 Every HTTP request a [web monitor](../../../../GLOSSARY.md#web-monitor)
@@ -59,7 +62,7 @@ repeats nothing from the request.
 | 404 | The path and method are not in the table above. This includes a cross-origin preflight request. |
 | 403 | `Origin` is missing or does not match `Host`, on `/socket` or a `POST`. |
 | 413 | A `POST` body is larger than 16 KiB, or any other request has a body. |
-| 409 | `build` is missing or is not this web monitor's, on a `POST`. On `/socket` this is close code 4000 instead. |
+| 409 | The query is not exactly `build=` and this web monitor's build, on a `POST`. On `/socket` this is close code 4000 instead. |
 | 400 | A `POST` body is not the object its path expects. |
 
 The web monitor compares what a request sent byte for byte. It folds no name

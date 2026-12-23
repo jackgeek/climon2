@@ -19,6 +19,7 @@ c2 monitor pair buildbox.lan:7222
 c2 monitor list
 c2 relay
 c2 web
+c2 web pair
 c2 home
 c2 home release
 c2 home release --force
@@ -31,8 +32,8 @@ c2 config unset scrollback.max_rows
 ```
 
 Every command has a one-letter shortcut that works exactly like the full name.
-`c2 monitor` also takes verbs, most with a shortcut of their own, and
-`c2 home` and `c2 config` take verbs without one. Options come before what the command works on:
+`c2 monitor` and `c2 web` also take verbs, most with a shortcut of their own,
+and `c2 home` and `c2 config` take verbs without one. Options come before what the command works on:
 
 | Command | Shortcut | Options and arguments |
 | --- | --- | --- |
@@ -48,7 +49,8 @@ Every command has a one-letter shortcut that works exactly like the full name.
 | `monitor reconnect` | `r` | `<relay>` |
 | `monitor forget` | `f` | `<relay>` |
 | `relay` | `r` | `[-f] [-l <ip>:<port>]...` |
-| `web` | `w` | `[-f]` |
+| `web` | `w` | `[-f] [<verb>]` |
+| `web pair` | `p` | `` |
 | `home` | `h` | `[<verb>]` |
 | `home release` | none | `[-f]` |
 | `config` | `c` | `[-d] [-c] [-j] [<path>]` |
@@ -56,7 +58,8 @@ Every command has a one-letter shortcut that works exactly like the full name.
 | `config unset` | none | `<path>` |
 
 `c2 monitor`'s verbs are for linking monitors; see
-[Sessions on other machines](links.md).
+[Sessions on other machines](links.md). `c2 web pair` is described under
+[Pairing a browser](#pairing-a-browser).
 
 Every option has a long form, such as `--keep`, and a one-letter short form,
 such as `-k`; the two mean the same. Short options can be grouped, so `-kd`
@@ -438,8 +441,8 @@ support an action fail with 125 and are left alone. `list` needs no client.
 `c2 web`, or `c2 w`, runs the
 [web monitor](../../../GLOSSARY.md#web-monitor): the program that will show
 your sessions in your own browsers. It is still being built. Today it starts,
-listens and stops, and it shows nothing: whatever a browser asks it for, it
-answers `404 Not Found`.
+listens, serves its page, [pairs a browser](#pairing-a-browser) and stops. A
+paired browser cannot sign in yet, so no browser shows a session.
 
 ```text
 $ c2 web
@@ -449,7 +452,8 @@ $ c2 web
 
 It runs in the foreground, with or without a terminal, until you press
 Ctrl+C, and then exits with 130. A termination signal ends it with 143, and
-closing its terminal with 129. Nothing but this command starts a web monitor.
+closing its terminal with 129. Nothing but this command starts a web monitor:
+`c2 web pair` talks to the one that is running and never starts one.
 Its only option is `--force` (see
 [One climon2 home, one computer](#one-climon2-home-one-computer)).
 
@@ -481,17 +485,126 @@ Its only option is `--force` (see
   [`c2 config`](#a-file-with-mistakes) shows for it.
 - **What it keeps.** A folder named `web` in the climon2 home, which only
   your user can read. It holds a lock file and, while a web monitor runs,
-  `state.json`: the web monitor's process ID, its port, when it started and
-  its version. These files are climon2's own, and their form can change
-  with any version.
+  `state.json`: the web monitor's process ID, its port, when it started,
+  its version and where `c2 web pair` reaches it. Once a browser is paired
+  it also holds `browsers.json`, the list of paired browsers: each one's
+  name, its public key, the address it was paired at and when. The file
+  holds no secret, because a browser's private key never leaves the
+  browser. These files are climon2's own, and their form can change with any
+  version.
 - **Its log.** Each run has its own file, whose name starts with `web-`, in
   the folder `logs/general` of the climon2 home. It says when the web monitor
-  started, with which settings, and when and why it stopped.
+  started, with which settings, and when and why it stopped. It also records
+  each pairing that was started, each wrong code, and how each pairing ended,
+  naming a browser that was paired. It never holds a pairing code or a check
+  number.
   [Diagnostics](terminals.md#diagnostics) says how long logs are kept. If the log is full or
   cannot be written, the terminal says so once and the web monitor keeps
   running.
 
 On Windows the web monitor is not available yet, and `c2 web` fails there.
+
+### Pairing a browser
+
+**Pairing** is the one-time step that lets a browser use the web monitor.
+The browser makes a key that never leaves it, and the web monitor remembers
+the public half. `c2 web pair`, or `c2 w p`, pairs one browser with the web
+monitor that is running for the climon2 home. Run it in a terminal on the
+same computer:
+
+```text
+$ c2 web pair
+Pairing code: 7KQ2 MZ4T
+
+Open http://localhost:7280 in the browser to pair, and enter the code there.
+The code is good for 2 minutes and for one browser. Ctrl+C cancels.
+Waiting for the browser...
+```
+
+When a browser has entered the code, the command shows this in place of
+everything else on the terminal:
+
+```text
+A browser entered the pairing code.
+
+  Address it used: "http://localhost:7280"
+  Check number:    041 977
+
+Approve only if that browser shows the same check number.
+
+  Name: "Safari, iPhone"
+        Type to change the name.
+
+  [  Approve  ]   [> Cancel <]
+
+Tab or an arrow key chooses a button, and Enter presses it. A click presses one too.
+Escape or Ctrl+C cancels.
+```
+
+After Approve, the terminal shows what it showed before, and one more line:
+
+```text
+Paired "Safari, iPhone" (browser ID 5f2c91ab).
+```
+
+1. **The code.** Enter the **pairing code** in the browser. Capitals, spaces
+   and hyphens do not matter. The code works once, for one browser, for two
+   minutes, and five wrong codes cancel it.
+2. **The check number.** The browser and the command each show six digits,
+   the **check number**, which each works out from the browser's key. Compare
+   them. If they differ, or if you did not just enter the code yourself,
+   another browser took the code: do not approve.
+3. **The approval.** Press **Approve**: click it, or choose it with Tab or
+   an arrow key and press Enter. Only this pairs the browser. The marks
+   `>` and `<` show the chosen button, and at the start that is **Cancel**,
+   so Enter alone pairs nobody. Cancel, Escape and Ctrl+C all end the
+   pairing with nobody paired. Nothing you typed or clicked before the
+   buttons appeared counts. Pasted text never presses a button: its
+   characters go into the name, and nothing else in it counts. This
+   holds in a terminal that marks pasted text, as current terminals do.
+4. **The name.** The browser is paired under the name it gave itself,
+   unless you change it first: Backspace removes a character and typing
+   adds one. The name can be changed later.
+
+You have five minutes to answer from the moment the browser entered the
+code. After that the pairing ends by itself with nobody paired, and the
+command and the browser both say that the time ran out. Run `c2 web pair`
+again for a new code.
+
+Approve can be pressed, by a key or by a click, only while the terminal
+shows the address, the check number and both buttons whole. A terminal too
+small for that shows this in the dialog's place:
+
+```text
+The terminal is too small to approve here.
+Enlarge it to see the dialog.
+Escape or Ctrl+C cancels.
+```
+
+Only Escape and Ctrl+C do anything then. Enlarge the terminal and the
+dialog comes back, with Cancel chosen: any change of the terminal's size
+chooses Cancel again. A click works where the terminal reports clicks to
+programs; the keys always work.
+
+The command ends with 0 once the browser is paired, and prints the
+**browser ID**: eight characters that tell this browser from the others in
+the web monitor's log. Every other ending pairs nobody, says why and exits
+with 125. That includes the two things the command needs:
+
+```text
+climon2: error: no web monitor is running; start one with c2 web
+climon2: error: c2 web pair needs a terminal: it shows a pairing code, and a check number to compare
+```
+
+What the browser shows while this happens is the browser's side of the
+[web view protocol](../protocol/web-view/README.md). The page that asks for
+the code is not built yet, so today only a program that speaks that protocol
+can be paired.
+
+The check number proves that the browser you approve is the one that
+entered the code. It cannot prove that the browser is showing climon2's own
+page; the [threat model](../threat-model.md#how-a-browser-is-paired) says
+what that leaves open.
 
 ## One climon2 home, one computer
 

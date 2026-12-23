@@ -5,7 +5,10 @@ the [web monitor](../../../../GLOSSARY.md#web-monitor) already running for the
 same [climon2 home](../../../../GLOSSARY.md#sessions).
 
 **Status: agreed in
-[#1143](https://github.com/jackgeek/climon2/issues/1143), not implemented.**
+[#1143](https://github.com/jackgeek/climon2/issues/1143). Implemented so far
+([#1332](https://github.com/jackgeek/climon2/issues/1332)), on macOS and
+Linux: the socket, the opening, and `pair`, `approve` and `cancel` for a
+pairing at `localhost`. Nothing more of this page is implemented.**
 The commands themselves are decided on
 [Define c2 web's commands, flags and config.toml settings](https://github.com/jackgeek/climon2/issues/1142#issuecomment-7805274425).
 
@@ -20,13 +23,22 @@ version of the web monitor from another.
 
 ## Contents
 
-This folder has no other file.
+A page for each message is written with the code that sends it.
+
+| Document | Purpose |
+|---|---|
+| [hello.md](hello.md) | The opening: each side states its build. |
+| [pair.md](pair.md) | Start a pairing, and the `code`, `check` and `ended` messages that answer it. |
+| [approve.md](approve.md) | Approve the browser that entered the code. |
+| [cancel.md](cancel.md) | Cancel the pairing. |
 
 ## The socket
 
 - The web monitor listens on a Unix domain socket in the private
-  [runtime directory](../../../../GLOSSARY.md#sessions). Its state file names
-  the path.
+  [runtime directory](../../../../GLOSSARY.md#sessions). Its state file,
+  `web/state.json` in the climon2 home, names the path in its `socket`
+  member. The socket is there while the web monitor runs and is removed when
+  it stops.
 - Only the OS user can open it. On macOS and Linux the web monitor also checks
   that the peer has its own [UID](../TERMS.md#uid), as a session daemon does.
   On Windows the socket is of the same kind and in the same directory.
@@ -37,7 +49,8 @@ This folder has no other file.
 - It is never reachable over the network, and no browser can reach it.
 - One connection carries one command. Messages are lines of
   [JSON](../TERMS.md#json), each an object with a `type` field and at most
-  65,536 [bytes](../TERMS.md#byte).
+  65,536 [bytes](../TERMS.md#byte), its line end included.
+- The web monitor holds at most 16 connections. One more is closed unread.
 
 ## Opening
 
@@ -66,7 +79,7 @@ The messages of a pairing:
 |---|---|
 | `code` | `code`, `expires_ms`, `link` (the text of the QR code, null at `localhost`) |
 | `check` | `check_number`, `suggested_name`, `address` (the one the new browser used) |
-| `ended` | `result`: `paired`, `expired`, `cancelled`, `replaced`, `wrong_codes` or `full`; `browser`, the new browser ID, when paired |
+| `ended` | `result`: `paired`, `expired`, `cancelled`, `replaced`, `wrong_codes`, `unanswered`, `failed` or `full`; `browser`, the new browser ID, when paired |
 
 ## Rules
 
@@ -76,13 +89,15 @@ The messages of a pairing:
   the process. The other commands never do.
 - A connection that closes during a pairing cancels it, so ending
   `c2 web pair` leaves no code behind.
-- An unknown message, or one out of order, closes the connection.
+- An unknown message, one out of order, and one with a field it should not
+  have, with a field twice or without one it needs each close the
+  connection. Nothing else is affected.
 
 ## Example
 
 ```text
--> {"type":"hello","build":"9f31c2…"}
-<- {"type":"hello","build":"9f31c2…","version":"0.4.0"}
+-> {"type":"hello","build":"9f31c2d07a4be815"}
+<- {"type":"hello","build":"9f31c2d07a4be815","version":"0.4.0"}
 -> {"type":"pair","address":"https://buildbox.example.net"}
 <- {"type":"code","code":"7KQ2MZ4T","expires_ms":120000,
     "link":"https://buildbox.example.net/#pair=7KQ2MZ4T"}

@@ -66,6 +66,7 @@ pub(crate) const FIXED: [(&str, &str); 8] = [
 pub(crate) const NEVER_KEPT: &str = "no-store";
 
 const PLAIN: &str = "text/plain; charset=utf-8";
+const JSON: &str = "application/json";
 
 /// The status line and headers of an answer with `status`, whose body is
 /// `length` bytes of the content type `kind`, kept by a browser as `cache`
@@ -95,6 +96,15 @@ fn line(status: &str, line: &'static str, own: &[(&str, &str)], whole: bool) -> 
     Answer {
         head: head(status, PLAIN, line.len(), NEVER_KEPT, own),
         body: if whole { line.as_bytes() } else { b"" },
+    }
+}
+
+/// The answer to a pairing request: one of a few fixed JSON objects, with
+/// status 200, never stored.
+pub(crate) fn object(json: &'static str) -> Answer {
+    Answer {
+        head: head("200 OK", JSON, json.len(), NEVER_KEPT, &[]),
+        body: json.as_bytes(),
     }
 }
 
@@ -134,6 +144,18 @@ impl Refusal {
         line: "Request body too large or not allowed\n",
     };
 
+    /// The page that asks is of another build than this web monitor, or
+    /// states none.
+    pub(crate) const BUILD: Self = Self {
+        status: "409 Conflict",
+        line: "This page is from another version of climon2. Reload it.\n",
+    };
+    /// The body is not the object that its path expects.
+    pub(crate) const OBJECT: Self = Self {
+        status: "400 Bad Request",
+        line: "Bad request\n",
+    };
+
     /// The refusal as an answer: `whole` with its line, or its status
     /// line and headers alone.
     pub(crate) fn answer(&self, whole: bool) -> Answer {
@@ -141,10 +163,16 @@ impl Refusal {
     }
 }
 
+/// The address of the web monitor that listens on `port`: `localhost` on
+/// that port, the one address it is served at so far.
+pub(crate) fn localhost(port: u16) -> String {
+    format!("http://localhost:{port}")
+}
+
 /// The redirect to the root of `localhost` on `port`, the web monitor's
 /// own. Nothing of it comes from a request.
 pub(crate) fn redirect(port: u16, whole: bool) -> Answer {
-    let root = format!("http://localhost:{port}/");
+    let root = format!("{}/", localhost(port));
     line(
         "307 Temporary Redirect",
         "Redirecting to localhost\n",

@@ -19,9 +19,22 @@ test-hooks = ["climon2-platform/test-hooks"]
 climon2-config = { path = "../climon2-config" }
 climon2-core = { path = "../climon2-core" }
 climon2-platform = { path = "../climon2-platform" }
+# The base64url text that carries a browser's public key inside JSON
+# (ADR 0024).
+base64 = "0.22.1"
 # Reads a request's first line and headers (ADR 0024).
 httparse = "1.10"
-# Writes the state file.
+# Checks that a browser's public key is a point of the curve P-256, with
+# exactly the features ADR 0024 records.
+p256 = { version = "0.14", default-features = false, features = ["ecdsa", "ecdh", "getrandom"] }
+# SHA-256: the check number and the browser ID (ADR 0024), at the version
+# the link code pins.
+sha2 = { version = "=0.11.3", default-features = false }
+# Reads a JSON object that came from outside member by member, to refuse
+# one that names a member twice (ADR 0024).
+serde.workspace = true
+# Writes and reads the state file and the file of paired browsers, and
+# reads and writes the JSON of the pairing requests and the command socket.
 serde_json.workspace = true
 # Writes the records of the web monitor's log.
 tracing = "0.1.44"

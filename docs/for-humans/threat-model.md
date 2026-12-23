@@ -1,6 +1,10 @@
 # Threat model
 
-**Agreed specification, not implemented**, from
+**Agreed specification. Implemented so far: the web monitor's start on
+loopback, its page, the checks on every request and pairing at `localhost`
+with `c2 web pair`
+([#1332](https://github.com/jackgeek/climon2/issues/1332)). Nothing else
+here is implemented.** It comes from
 [Define the web monitor threat model and security goals](https://github.com/jackgeek/climon2/issues/234),
 part of
 [Chart the web monitor specification](https://github.com/jackgeek/climon2/issues/229),
@@ -254,6 +258,15 @@ and recorded in
   the QR code, or check the address before typing a code.
 - What a browser signs names the address its page was loaded from, so a
   signature made at one address is worth nothing at another.
+- A browser that entered the code waits at most five minutes for its
+  approval. After that the pairing ends by itself with nobody paired, and
+  an approval that comes later pairs nobody. The limit is judged when the
+  web monitor acts, so one that stood still meanwhile does not act on a
+  time that has passed.
+- `c2 web pair` approves only by its Approve button, never by typed text,
+  and only while its terminal shows the address, the check number and both
+  buttons whole. Cancel is the button chosen at the start and after every
+  change of the terminal's size.
 - A pairing started in a paired browser belongs to that browser, not to one
   page of it. It survives a lost connection, any page of that browser can
   confirm it, and it is cancelled once that browser has been away from the

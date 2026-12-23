@@ -17,26 +17,70 @@
 //! 4. **The body** (413). A `POST` declares at most 16 KiB, and any other
 //!    request none. A request that declares its body in a way this web
 //!    monitor does not read is refused the same way.
+//! 5. **The build** (409), on a `POST` that is built. Its query must be
+//!    `build=` and this web monitor's own build, so a page of another
+//!    version learns that it is out of date.
 //!
 //! Every comparison is of the bytes as sent: no name is folded to one
 //! case, decoded, shortened or completed. The web monitor never learns an
 //! address from a request, and a refusal repeats nothing from one.
 //!
-//! The socket and the pairing requests are on the list and are not built
-//! yet: one that passes every check gets the 404 until its ticket builds
-//! it ([#1332](https://github.com/jackgeek/climon2/issues/1332),
-//! [#1333](https://github.com/jackgeek/climon2/issues/1333)).
+//! A `POST` that passed all of these is answered once its body has
+//! arrived (`Site::post` in `site.rs`). The socket and the passkey
+//! requests are on the list and are not built yet: one that passes every
+//! check gets the 404 until its ticket builds it
+//! ([#1333](https://github.com/jackgeek/climon2/issues/1333),
+//! [#1362](https://github.com/jackgeek/climon2/issues/1362)).
+mod host;
 use crate::{
     answers::{self, Answer, Refusal},
     page::{Accepts, File},
 };
+use host::{Host, forwarded_hosts};
 
 /// The most bytes of a pairing or passkey request's body (resolution
 /// #1134, item 29).
 pub(crate) const BODY_MOST: usize = 16 * 1024;
 
-/// The paths that answer a `POST`.
-const POSTS: [&str; 4] = ["/pair", "/pair/status", "/passkey/challenge", "/passkey"];
+/// The paths that answer a `POST`, each with the request that is built
+/// for it so far.
+const POSTS: [(&str, Option<Post>); 4] = [
+    ("/pair", Some(Post::Pair)),
+    ("/pair/status", Some(Post::Status)),
+    ("/passkey/challenge", None),
+    ("/passkey", None),
+];
+
+/// A `POST` that this web monitor answers.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Post {
+    /// `POST /pair`: a new browser enters a pairing code.
+    Pair,
+    /// `POST /pair/status`: it asks whether the pairing was approved.
+    Status,
+}
+
+/// A `POST` that passed every check of its first line and headers, and is
+/// answered once its body has arrived.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct Posting {
+    pub(crate) post: Post,
+    /// The address the request came to, as the browser names it, such as
+    /// `http://localhost:7280`: what its `Host` named, which its `Origin`
+    /// was held to.
+    pub(crate) address: String,
+    /// The bytes of body it declared, [`BODY_MOST`] at most.
+    pub(crate) length: usize,
+}
+
+/// What a request whose first line and headers are whole comes to.
+#[derive(Debug, Eq, PartialEq)]
+pub(crate) enum Asked {
+    /// Its answer.
+    Answer(Answer),
+    /// A `POST` that waits for its body.
+    Post(Posting),
+}
 
 /// A request whose first line and headers are whole.
 #[derive(Clone, Copy, Debug)]
@@ -47,15 +91,21 @@ pub(crate) struct Request<'a> {
     pub(crate) headers: &'a [httparse::Header<'a>],
 }
 
-/// The answer to `request` from the web monitor that listens on `port`
-/// and serves `files`.
-pub(crate) fn answer(request: &Request<'_>, port: u16, files: &'static [File]) -> Answer {
+/// What `request` comes to at the web monitor that listens on `port`,
+/// serves `files` and has the build `build`.
+pub(crate) fn asked(
+    request: &Request<'_>,
+    port: u16,
+    files: &'static [File],
+    build: &str,
+) -> Asked {
     let whole = request.method != "HEAD";
-    match request.checked(files) {
+    Asked::Answer(match request.checked(files, build) {
         Ok(Served::File(file)) => file.answer(request.accepts(), whole),
         Ok(Served::Redirect) => answers::redirect(port, whole),
+        Ok(Served::Post(posting)) => return Asked::Post(posting),
         Err(refusal) => refusal.answer(whole),
-    }
+    })
 }
 
 /// What a request that passed every check is answered with.
@@ -64,6 +114,8 @@ enum Served {
     File(&'static File),
     /// The redirect to `localhost`.
     Redirect,
+    /// What its body asks for.
+    Post(Posting),
 }
 
 /// An entry of the closed list.
@@ -71,7 +123,8 @@ enum Served {
 enum Route {
     File(&'static File),
     Socket,
-    Post,
+    /// A `POST`, with the request that is built for its path.
+    Post(Option<Post>),
 }
 
 impl Route {
@@ -80,55 +133,13 @@ impl Route {
         !matches!(self, Self::File(_))
     }
 
-    /// What a request for it that passed every check is answered with.
-    /// The socket and the pairing requests are on the list and not built
-    /// yet.
-    fn served(self) -> Result<Served, &'static Refusal> {
-        match self {
-            Self::File(file) => Ok(Served::File(file)),
-            Self::Socket | Self::Post => Err(&Refusal::PATH),
-        }
-    }
-
     /// The most bytes of body a request for it may declare.
     fn body_most(self) -> usize {
         match self {
-            Self::Post => BODY_MOST,
+            Self::Post(_) => BODY_MOST,
             Self::File(_) | Self::Socket => 0,
         }
     }
-}
-
-/// The address a `Host` header names.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct Host<'a> {
-    /// The header's value.
-    named: &'a str,
-    /// Whether it is one of the two numeric loopback addresses.
-    numeric: bool,
-}
-
-impl<'a> Host<'a> {
-    /// The address `value` names: `localhost`, `127.0.0.1` or `[::1]`,
-    /// alone or with a port. None for anything else.
-    fn read(value: &'a [u8]) -> Option<Self> {
-        let named = std::str::from_utf8(value).ok()?;
-        let names = [("localhost", false), ("127.0.0.1", true), ("[::1]", true)];
-        let numeric = names.into_iter().find_map(|(name, numeric)| {
-            let rest = named.strip_prefix(name)?;
-            let ported = rest.strip_prefix(':').is_some_and(is_port);
-            (rest.is_empty() || ported).then_some(numeric)
-        })?;
-        Some(Self { named, numeric })
-    }
-}
-
-/// Whether `text` is a port as a browser writes one: 1 to 65535 in
-/// decimal digits, with no sign and no leading zero.
-fn is_port(text: &str) -> bool {
-    !text.starts_with('0')
-        && text.bytes().all(|byte| byte.is_ascii_digit())
-        && text.parse::<u16>().is_ok()
 }
 
 /// The length `value` states: decimal digits alone.
@@ -136,28 +147,6 @@ fn length(value: &[u8]) -> Option<usize> {
     let digits = std::str::from_utf8(value).ok()?;
     let plain = digits.bytes().all(|byte| byte.is_ascii_digit());
     digits.parse().ok().filter(|_| plain)
-}
-
-/// The value of each `host` parameter in a `Forwarded` header's `value`.
-/// It reads more as a parameter than the header's grammar does, never
-/// less: what it finds can only refuse a request.
-fn forwarded_hosts(value: &[u8]) -> impl Iterator<Item = &[u8]> {
-    let pairs = value.split(|byte| matches!(byte, b',' | b';'));
-    pairs.filter_map(|pair| {
-        let equals = pair.iter().position(|byte| *byte == b'=')?;
-        let (name, value) = pair.split_at(equals);
-        name.trim_ascii()
-            .eq_ignore_ascii_case(b"host")
-            .then(|| unquoted(value[1..].trim_ascii()))
-    })
-}
-
-/// `value` without the quotation marks around it, when it has both.
-fn unquoted(value: &[u8]) -> &[u8] {
-    let inner = value.strip_prefix(b"\"");
-    inner
-        .and_then(|inner| inner.strip_suffix(b"\""))
-        .unwrap_or(value)
 }
 
 impl<'a> Request<'a> {
@@ -190,26 +179,65 @@ impl<'a> Request<'a> {
 
     /// Passes the request through every check in order, and gives what it
     /// is answered with or the refusal of the first check that failed.
-    fn checked(&self, files: &'static [File]) -> Result<Served, &'static Refusal> {
+    fn checked(&self, files: &'static [File], build: &str) -> Result<Served, &'static Refusal> {
         let host = self.address().ok_or(&Refusal::ADDRESS)?;
         if host.numeric {
             return self.redirected();
         }
         let route = self.route(files).ok_or(&Refusal::PATH)?;
-        self.admitted(route, host)?;
-        route.served()
+        let length = self.admitted(route, host)?;
+        self.served(route, host, length, build)
+    }
+
+    /// What a request for `route` that passed the checks of its origin and
+    /// its body is answered with.
+    fn served(
+        &self,
+        route: Route,
+        host: Host<'_>,
+        length: usize,
+        build: &str,
+    ) -> Result<Served, &'static Refusal> {
+        match route {
+            Route::File(file) => Ok(Served::File(file)),
+            Route::Post(Some(post)) => self.posting(post, host, length, build),
+            // The socket and the passkey requests: on the list and not
+            // built yet.
+            _ => Err(&Refusal::PATH),
+        }
     }
 
     /// The checks of a request for `route`, sent to `host`, that come
-    /// after its path: its origin, then its body.
-    fn admitted(&self, route: Route, host: Host<'_>) -> Result<(), &'static Refusal> {
+    /// after its path: its origin, then its body. Gives the length of the
+    /// body it declares.
+    fn admitted(&self, route: Route, host: Host<'_>) -> Result<usize, &'static Refusal> {
         if route.origin_checked() && !self.sent_by_own_page(host) {
             return Err(&Refusal::ORIGIN);
         }
-        if self.body().is_none_or(|length| length > route.body_most()) {
-            return Err(&Refusal::BODY);
+        let length = self.body().filter(|length| *length <= route.body_most());
+        length.ok_or(&Refusal::BODY)
+    }
+
+    /// The `POST` of `post` to `host`, with `length` bytes of body to
+    /// come, when it states this web monitor's `build` and nothing else
+    /// in its query.
+    fn posting(
+        &self,
+        post: Post,
+        host: Host<'_>,
+        length: usize,
+        build: &str,
+    ) -> Result<Served, &'static Refusal> {
+        let stated = self.target.split_once('?').map(|(_, query)| query);
+        let own = stated.and_then(|query| query.strip_prefix("build=")) == Some(build);
+        if !own {
+            return Err(&Refusal::BUILD);
         }
-        Ok(())
+        Ok(Served::Post(Posting {
+            post,
+            address: format!("http://{}", host.named),
+            length,
+        }))
     }
 
     /// The address the request was sent to, when it is one this web
@@ -247,7 +275,10 @@ impl<'a> Request<'a> {
         match self.method {
             "GET" if path == "/socket" => Some(Route::Socket),
             "GET" | "HEAD" => file().map(Route::File),
-            "POST" if POSTS.contains(&path) => Some(Route::Post),
+            "POST" => POSTS
+                .iter()
+                .find(|(posted, _)| *posted == path)
+                .map(|(_, post)| Route::Post(*post)),
             _ => None,
         }
     }
@@ -277,10 +308,10 @@ impl<'a> Request<'a> {
 }
 
 #[cfg(test)]
-mod tests {
-    // The request checks, one decision at a time. Every expectation is
-    // written from the web view protocol's HTTP paths page and resolutions
-    // #235 (items 4 to 7 and 12), #1014 (items 18 to 21) and #1134 (item 29).
+pub(crate) mod tests {
+    // Every expectation is written from the web view protocol's HTTP
+    // paths page and resolutions #235 (items 4 to 7 and 12), #1014 (items
+    // 18 to 21) and #1134 (item 29).
     use super::*;
     use crate::answers::tests::parts;
 
@@ -302,10 +333,13 @@ mod tests {
     ];
 
     /// The web monitor's own port in these tests.
-    const PORT: u16 = 7280;
+    pub(crate) const PORT: u16 = 7280;
 
-    /// The answer to the request `text` holds: its first line and headers.
-    fn asked(text: &str) -> Answer {
+    /// The web monitor's own build in these tests.
+    const BUILD: &str = "0123456789abcdef";
+
+    /// What the request `text` holds comes to: its first line and headers.
+    fn met(text: &str) -> Asked {
         let mut headers = [httparse::EMPTY_HEADER; 16];
         let mut parsed = httparse::Request::new(&mut headers);
         let status = parsed.parse(text.as_bytes()).expect("an HTTP request");
@@ -315,247 +349,44 @@ mod tests {
             target: parsed.path.unwrap(),
             headers: parsed.headers,
         };
-        answer(&request, PORT, SAMPLE)
+        super::asked(&request, PORT, SAMPLE, BUILD)
+    }
+
+    /// The answer to the request `text` holds, which is no `POST` that
+    /// waits for its body.
+    pub(crate) fn asked(text: &str) -> Answer {
+        match met(text) {
+            Asked::Answer(answer) => answer,
+            Asked::Post(posting) => panic!("{text:?} waits for its body: {posting:?}"),
+        }
     }
 
     /// The status of the answer to `method target` with the header lines
-    /// `headers`, each ended by CR LF.
-    fn status(method: &str, target: &str, headers: &str) -> String {
-        let answer = asked(&format!("{method} {target} HTTP/1.1\r\n{headers}\r\n"));
-        let (status, _, _) = parts(&answer);
-        status.strip_prefix("HTTP/1.1 ").unwrap().to_owned()
+    /// `headers`, each ended by CR LF: [`POSTING`] for a `POST` that
+    /// passed every check and waits for its body.
+    pub(crate) fn status(method: &str, target: &str, headers: &str) -> String {
+        match met(&format!("{method} {target} HTTP/1.1\r\n{headers}\r\n")) {
+            Asked::Answer(answer) => {
+                let (status, _, _) = parts(&answer);
+                status.strip_prefix("HTTP/1.1 ").unwrap().to_owned()
+            }
+            Asked::Post(_) => POSTING.to_owned(),
+        }
     }
 
-    const OK: &str = "200 OK";
-    const REDIRECT: &str = "307 Temporary Redirect";
-    const WRONG_ADDRESS: &str = "421 Misdirected Request";
-    const NOT_FOUND: &str = "404 Not Found";
+    /// Stands for the status of a `POST` that waits for its body.
+    const POSTING: &str = "its body is awaited";
+    const OTHER_BUILD: &str = "409 Conflict";
+
+    pub(crate) const OK: &str = "200 OK";
+    pub(crate) const REDIRECT: &str = "307 Temporary Redirect";
+    pub(crate) const WRONG_ADDRESS: &str = "421 Misdirected Request";
+    pub(crate) const NOT_FOUND: &str = "404 Not Found";
     const FORBIDDEN: &str = "403 Forbidden";
     const TOO_LARGE: &str = "413 Content Too Large";
 
-    fn host(value: &str) -> String {
+    pub(crate) fn host(value: &str) -> String {
         format!("Host: {value}\r\n")
-    }
-
-    /// R5: `localhost`, alone or with any port a browser can write, is served.
-    #[test]
-    fn localhost_on_any_port_is_served() {
-        for value in [
-            "localhost",
-            "localhost:7280",
-            "localhost:1",
-            "localhost:80",
-            "localhost:65535",
-        ] {
-            assert_eq!(status("GET", "/", &host(value)), OK, "{value}");
-        }
-    }
-
-    /// R4 and R5, A20: a request that names any other address, or names none
-    /// or more than one, gets the 421, whatever else it asks for.
-    #[test]
-    fn any_other_host_is_refused_with_the_421() {
-        for value in [
-            "",
-            "example.com",
-            "example.com:7280",
-            "localhost.",
-            "localhost.example.com",
-            "a.localhost",
-            "xlocalhost",
-            "localhostx",
-            "LOCALHOST",
-            "Localhost:7280",
-            "localhost:",
-            "localhost:0",
-            "localhost:07280",
-            "localhost:65536",
-            "localhost:99999",
-            "localhost:123456",
-            "localhost:+80",
-            "localhost:80a",
-            "localhost:80:80",
-            "localhost:80/",
-            "localhost/",
-            "localhost@example.com",
-            "example.com@localhost",
-            "http://localhost",
-            "localhost, localhost",
-            "localhost localhost",
-            "127.0.0.2",
-            "127.0.0.1.example.com",
-            "127.1",
-            "0.0.0.0",
-            "[::]",
-            "::1",
-            "[::1",
-            "[0:0:0:0:0:0:0:1]",
-            "[::1]:",
-            "[::1]:0",
-            "127.0.0.1:65536",
-        ] {
-            for (method, target) in [("GET", "/"), ("GET", "/nothing"), ("POST", "/pair")] {
-                let refused = status(method, target, &host(value));
-                assert_eq!(refused, WRONG_ADDRESS, "{method} {target} at {value:?}");
-            }
-        }
-        assert_eq!(status("GET", "/", ""), WRONG_ADDRESS);
-        assert_eq!(status("GET", "/", "X-Host: localhost\r\n"), WRONG_ADDRESS);
-        for repeated in [
-            "Host: localhost\r\nHost: localhost\r\n",
-            "Host: localhost\r\nhost: example.com\r\n",
-            "Host: example.com\r\nHOST: localhost\r\n",
-        ] {
-            assert_eq!(status("GET", "/", repeated), WRONG_ADDRESS, "{repeated:?}");
-        }
-        assert_eq!(
-            asked("GET / HTTP/1.0\r\n\r\n"),
-            Refusal::ADDRESS.answer(true)
-        );
-    }
-
-    /// A `Host` whose bytes are no text is refused as any other address.
-    #[test]
-    fn a_host_that_is_not_text_is_refused() {
-        assert_eq!(Host::read(b"localhost\xff"), None);
-        assert_eq!(Host::read(b"\xfflocalhost"), None);
-        let read = Host::read(b"localhost:7280").unwrap();
-        assert_eq!((read.named, read.numeric), ("localhost:7280", false));
-        let read = Host::read(b"[::1]:7280").unwrap();
-        assert_eq!((read.named, read.numeric), ("[::1]:7280", true));
-    }
-
-    /// R5, A21: a `GET` or a `HEAD` at `127.0.0.1` or `[::1]`, on any port, is
-    /// redirected to the root of `localhost` on the web monitor's own port,
-    /// whatever it asked for. Nothing else is served there.
-    #[test]
-    fn the_numeric_addresses_are_redirected_whatever_was_asked_for() {
-        for value in [
-            "127.0.0.1",
-            "127.0.0.1:7280",
-            "[::1]",
-            "[::1]:9",
-            "127.0.0.1:65535",
-        ] {
-            for target in [
-                "/",
-                "/nothing",
-                "/socket?build=1",
-                "/assets/x?to=//example.com",
-                "*",
-            ] {
-                let headers = host(value);
-                let got = asked(&format!("GET {target} HTTP/1.1\r\n{headers}\r\n"));
-                assert_eq!(got, answers::redirect(PORT, true), "{target} at {value}");
-                let headed = asked(&format!("HEAD {target} HTTP/1.1\r\n{headers}\r\n"));
-                assert_eq!(
-                    headed,
-                    answers::redirect(PORT, false),
-                    "{target} at {value}"
-                );
-            }
-            for method in ["POST", "PUT", "DELETE", "OPTIONS", "PATCH", "get"] {
-                for target in ["/", "/pair"] {
-                    let refused = status(method, target, &host(value));
-                    assert_eq!(refused, WRONG_ADDRESS, "{method} {target} at {value}");
-                }
-            }
-        }
-    }
-
-    /// R7: a forwarded host header that says what `Host` says changes
-    /// nothing. One that says anything else refuses the request, and none
-    /// admits a request that `Host` does not.
-    #[test]
-    fn a_forwarded_host_can_refuse_a_request_and_never_admit_one() {
-        let with =
-            |own: &str, forwarded: &str| status("GET", "/", &format!("{}{forwarded}", host(own)));
-        for agreeing in [
-            "X-Forwarded-Host: localhost:7280\r\n",
-            "x-forwarded-host: localhost:7280\r\n",
-            "X-Original-Host: localhost:7280\r\n",
-            "Forwarded: host=localhost:7280\r\n",
-            "Forwarded: for=192.0.2.1;host=localhost:7280;proto=http\r\n",
-            "Forwarded: for=192.0.2.1; Host = \"localhost:7280\"\r\n",
-            "Forwarded: for=192.0.2.1, for=198.51.100.2\r\n",
-            "Forwarded: hostile=example.com;by=host\r\n",
-            "Forwarded: host\r\n",
-            "X-Forwarded-Host: localhost:7280\r\nX-Original-Host: localhost:7280\r\n\
-             Forwarded: host=localhost:7280, host=localhost:7280\r\n",
-            "X-Forwarded-For: example.com\r\nX-Forwarded-Proto: https\r\n",
-        ] {
-            assert_eq!(with("localhost:7280", agreeing), OK, "{agreeing:?}");
-        }
-        for disagreeing in [
-            "X-Forwarded-Host: example.com\r\n",
-            "X-Forwarded-Host: localhost\r\n",
-            "X-Forwarded-Host: localhost:7281\r\n",
-            "X-Forwarded-Host: LOCALHOST:7280\r\n",
-            "X-Forwarded-Host: localhost:7280, localhost:7280\r\n",
-            "X-Forwarded-Host:\r\n",
-            "X-Forwarded-Host: localhost:7280\r\nX-Forwarded-Host: example.com\r\n",
-            "X-Original-Host: example.com\r\n",
-            "X-Original-Host: localhost:7280\r\nx-original-host: example.com\r\n",
-            "X-Forwarded-Host: localhost:7280\r\nX-Original-Host: example.com\r\n",
-            "Forwarded: host=example.com\r\n",
-            "Forwarded: HOST=example.com\r\n",
-            "Forwarded: host=\r\n",
-            "Forwarded: for=192.0.2.1;host=example.com\r\n",
-            "Forwarded: for=192.0.2.1; host = \"example.com\"\r\n",
-            "Forwarded: host=localhost:7280, for=192.0.2.1;host=example.com\r\n",
-            "Forwarded: host=localhost:7280\r\nforwarded: host=example.com\r\n",
-            "Forwarded: host=\"localhost:7280\r\n",
-            "Forwarded: host=localhost:7280\"\r\n",
-            "Forwarded: host==localhost:7280\r\n",
-            "X-Forwarded-Host: localhost:7280\r\nForwarded: host=example.com\r\n",
-        ] {
-            assert_eq!(
-                with("localhost:7280", disagreeing),
-                WRONG_ADDRESS,
-                "{disagreeing:?}"
-            );
-        }
-        for admitting in [
-            "X-Forwarded-Host: localhost\r\n",
-            "X-Original-Host: localhost\r\n",
-            "Forwarded: host=localhost\r\n",
-            "X-Forwarded-Host: example.com\r\n",
-        ] {
-            assert_eq!(
-                with("example.com", admitting),
-                WRONG_ADDRESS,
-                "{admitting:?}"
-            );
-        }
-        assert_eq!(
-            with("127.0.0.1", "X-Forwarded-Host: 127.0.0.1\r\n"),
-            REDIRECT
-        );
-        assert_eq!(
-            with("127.0.0.1", "X-Forwarded-Host: localhost\r\n"),
-            WRONG_ADDRESS
-        );
-        assert_eq!(
-            with("[::1]", "Forwarded: host=example.com\r\n"),
-            WRONG_ADDRESS
-        );
-    }
-
-    /// The `host` parameters of a `Forwarded` value, with or without their
-    /// quotation marks.
-    #[test]
-    fn forwarded_hosts_are_read_from_every_element() {
-        let hosts = |value: &'static str| -> Vec<&'static [u8]> {
-            forwarded_hosts(value.as_bytes()).collect()
-        };
-        assert_eq!(hosts("for=a;host=b, host=\"c\";by=d"), [&b"b"[..], b"c"]);
-        assert_eq!(hosts(" host = b "), [&b"b"[..]]);
-        assert_eq!(hosts("host=\"b"), [&b"\"b"[..]]);
-        assert_eq!(hosts("host=b\""), [&b"b\""[..]]);
-        assert_eq!(hosts("host=\""), [&b"\""[..]]);
-        assert_eq!(hosts("host=a=b"), [&b"a=b"[..]]);
-        assert_eq!(hosts("for=a, ghost=b, hosts=c, host"), Vec::<&[u8]>::new());
-        assert_eq!(hosts(""), Vec::<&[u8]>::new());
     }
 
     /// R12, A18 and A19: only the closed list answers. A file is served for
@@ -634,38 +465,137 @@ mod tests {
         }
     }
 
-    /// The routes that are on the list and not built yet, each with a query
-    /// and without one.
-    fn unbuilt() -> Vec<(&'static str, String)> {
-        let mut routes = vec![("GET", "/socket".to_owned())];
-        for path in POSTS {
-            routes.push(("POST", path.to_owned()));
+    /// The four `POST` paths of the web view protocol.
+    const PATHS: [&str; 4] = ["/pair", "/pair/status", "/passkey/challenge", "/passkey"];
+
+    /// What a request for `path` that passes every check of its headers
+    /// comes to, with this web monitor's build in its query or with no
+    /// query: the two pairing requests wait for their bodies when they
+    /// state the build and get the 409 when they do not; the socket and
+    /// the passkey requests are not built yet and get the 404.
+    fn passed(path: &str, build: bool) -> &'static str {
+        match (path, build) {
+            ("/pair" | "/pair/status", true) => POSTING,
+            ("/pair" | "/pair/status", false) => OTHER_BUILD,
+            _ => NOT_FOUND,
         }
-        let queried: Vec<_> = routes
-            .iter()
-            .map(|(method, path)| (*method, format!("{path}?build=0123456789abcdef")))
-            .collect();
-        routes.extend(queried);
-        routes
     }
 
-    /// The four `POST` paths of the web view protocol.
+    /// The socket and every `POST`, each with this web monitor's build in
+    /// its query and without a query, and what one that passes comes to.
+    fn listed() -> Vec<(&'static str, String, &'static str)> {
+        let routes = [("GET", "/socket")]
+            .into_iter()
+            .chain(PATHS.map(|path| ("POST", path)));
+        routes
+            .flat_map(|(method, path)| {
+                [
+                    (method, path.to_owned(), passed(path, false)),
+                    (method, format!("{path}?build={BUILD}"), passed(path, true)),
+                ]
+            })
+            .collect()
+    }
+
+    /// The four `POST` paths of the web view protocol, of which the two
+    /// of pairing with a code are built.
     #[test]
     fn the_posts_are_the_four_pairing_requests() {
+        assert_eq!(POSTS.map(|(path, _)| path), PATHS);
         assert_eq!(
-            POSTS,
-            ["/pair", "/pair/status", "/passkey/challenge", "/passkey"]
+            POSTS.map(|(_, post)| post),
+            [Some(Post::Pair), Some(Post::Status), None, None]
         );
-        assert_eq!(unbuilt().len(), 10);
+        assert_eq!(listed().len(), 10);
+    }
+
+    /// W1: a pairing request states this web monitor's build, and nothing
+    /// else, in its query. A missing, another, a longer or a differently
+    /// written build gets the 409, after the checks of the origin and the
+    /// body.
+    #[test]
+    fn a_pairing_request_states_this_web_monitors_build() {
+        let headers = format!(
+            "{}Origin: http://localhost:7280\r\n",
+            host("localhost:7280")
+        );
+        for path in ["/pair", "/pair/status"] {
+            let with = |query: &str| status("POST", &format!("{path}{query}"), &headers);
+            assert_eq!(with("?build=0123456789abcdef"), POSTING);
+            for other in [
+                "",
+                "?",
+                "?build",
+                "?build=",
+                "?build=0123456789abcdee",
+                "?build=0123456789abcde",
+                "?build=0123456789abcdef0",
+                "?build=0123456789ABCDEF",
+                "?Build=0123456789abcdef",
+                "?build=0123456789abcdef&x=1",
+                "?x=1&build=0123456789abcdef",
+                "?build=0123456789abcdef&build=0123456789abcdef",
+                "?build=%30123456789abcdef",
+                "??build=0123456789abcdef",
+            ] {
+                assert_eq!(with(other), OTHER_BUILD, "{path}{other}");
+            }
+            // The origin and the body are checked first.
+            let target = format!("{path}?build=x");
+            assert_eq!(status("POST", &target, &host("localhost:7280")), FORBIDDEN);
+            let large = format!("{headers}Content-Length: 16385\r\n");
+            assert_eq!(status("POST", &target, &large), TOO_LARGE);
+        }
+    }
+
+    /// A pairing request that passed every check waits for its body, and
+    /// carries what its answer needs: which request it is, the address it
+    /// came to as its `Host` named it, and the length it declared.
+    #[test]
+    fn a_pairing_request_that_passed_waits_for_its_body() {
+        let posting = |target: &str, own: &str, rest: &str| {
+            let headers = format!("{}Origin: http://{own}\r\n{rest}", host(own));
+            match met(&format!("POST {target} HTTP/1.1\r\n{headers}\r\n")) {
+                Asked::Post(posting) => posting,
+                Asked::Answer(answer) => panic!("{target} at {own}: {answer:?}"),
+            }
+        };
+        let pair = posting(
+            "/pair?build=0123456789abcdef",
+            "localhost:7280",
+            "Content-Length: 120\r\n",
+        );
+        let expected = Posting {
+            post: Post::Pair,
+            address: "http://localhost:7280".to_owned(),
+            length: 120,
+        };
+        assert_eq!(pair, expected);
+        let status = posting("/pair/status?build=0123456789abcdef", "localhost", "");
+        let expected = Posting {
+            post: Post::Status,
+            address: "http://localhost".to_owned(),
+            length: 0,
+        };
+        assert_eq!(status, expected);
+        let most = posting(
+            "/pair?build=0123456789abcdef",
+            "localhost:9",
+            "Content-Length: 16384\r\n",
+        );
+        assert_eq!(
+            (most.length, most.address.as_str()),
+            (16384, "http://localhost:9")
+        );
     }
 
     /// R6: on the socket and on every `POST`, exactly one `Origin` that names
     /// the scheme, host and port of `Host` passes. A missing one, `null`, a
-    /// repeated one and any other value get the 403. The socket and the
-    /// pairing requests are not built yet, so one that passes gets the 404.
+    /// repeated one and any other value get the 403. One that passes goes
+    /// on to what its route comes to ([`passed`]).
     #[test]
     fn the_socket_and_every_post_need_the_matching_origin() {
-        for (method, target) in unbuilt() {
+        for (method, target, passing) in listed() {
             let with = |own: &str, origin: &str| {
                 status(method, &target, &format!("{}{origin}", host(own)))
             };
@@ -675,7 +605,7 @@ mod tests {
                 ("localhost", "Origin: http://localhost\r\n"),
                 ("localhost:9", "ORIGIN: http://localhost:9\r\n"),
             ] {
-                assert_eq!(with(own, origin), NOT_FOUND, "{method} {target} {origin:?}");
+                assert_eq!(with(own, origin), passing, "{method} {target} {origin:?}");
             }
             for origin in [
                 "",
@@ -732,7 +662,7 @@ mod tests {
     }
 
     /// The checks come in the agreed order: the address, then the path, then
-    /// the origin, then the body.
+    /// the origin, then the body, then the build.
     #[test]
     fn the_first_check_that_fails_refuses_the_request() {
         let large = "Content-Length: 16385\r\n";
@@ -759,7 +689,19 @@ mod tests {
                 format!("{local}{origin}{large}"),
                 TOO_LARGE,
             ),
-            ("POST", "/pair", format!("{local}{origin}"), NOT_FOUND),
+            ("POST", "/pair", format!("{local}{origin}"), OTHER_BUILD),
+            (
+                "POST",
+                "/pair?build=0123456789abcdef",
+                format!("{local}{origin}"),
+                POSTING,
+            ),
+            (
+                "POST",
+                "/passkey?build=0123456789abcdef",
+                format!("{local}{origin}"),
+                NOT_FOUND,
+            ),
             (
                 "GET",
                 "/socket",
@@ -808,7 +750,7 @@ mod tests {
                 &format!("{}{origin}{body}", host("localhost")),
             )
         };
-        for path in POSTS {
+        for path in PATHS {
             for passing in [
                 "",
                 "Content-Length: 0\r\n",
@@ -819,8 +761,14 @@ mod tests {
             ] {
                 assert_eq!(
                     declared("POST", path, passing),
-                    NOT_FOUND,
+                    passed(path, false),
                     "{path} {passing:?}"
+                );
+                let stated = format!("{path}?build={BUILD}");
+                assert_eq!(
+                    declared("POST", &stated, passing),
+                    passed(path, true),
+                    "{stated} {passing:?}"
                 );
             }
             for refused in [
@@ -915,7 +863,10 @@ mod tests {
             target: "/",
             headers: parsed.headers,
         };
-        assert_eq!(answer(&request, PORT, SAMPLE).body, gzip);
+        let Asked::Answer(answer) = super::asked(&request, PORT, SAMPLE, BUILD) else {
+            panic!("a file is answered at once");
+        };
+        assert_eq!(answer.body, gzip);
     }
 
     /// No refusal and no redirect repeats anything from its request: each is

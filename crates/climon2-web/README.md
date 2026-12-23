@@ -15,16 +15,20 @@ files of its page, which are compiled into it
 ([#1329](https://github.com/jackgeek/climon2/issues/1329)). The page shows an
 empty terminal. It checks every request before it answers, and every answer
 carries the fixed headers
-([#1331](https://github.com/jackgeek/climon2/issues/1331)). Pairing,
-sessions, public addresses, the rest of its records and its limits arrive
-with later tickets of the specification.
+([#1331](https://github.com/jackgeek/climon2/issues/1331)). `c2 web pair`
+pairs a browser with it
+([#1332](https://github.com/jackgeek/climon2/issues/1332)): the verb runs in
+this same executable, so the CLI gains no dependency. A paired browser cannot
+sign in yet. Signing in, sessions, public addresses, the rest of its records
+and its limits arrive with later tickets of the specification.
 
 ## What it does
 
 A start checks these in order, and the first that fails ends it:
 
-1. **Arguments.** None: `climon2_core::web` parses them. Anything else is a
-   usage error (status 2), before the climon2 home is touched.
+1. **Arguments.** None, which runs the web monitor, or the verb `pair`
+   ([Pairing](#pairing)): `climon2_core::web` parses them. Anything else is
+   a usage error (status 2), before the climon2 home is touched.
 2. **Configuration.** One read of `config.toml`, which checks every table,
    and the check that the monitor's limits hold one session
    (`climon2-config`). A mistake stops the start with the registry's
@@ -37,10 +41,16 @@ A start checks these in order, and the first that fails ends it:
    sets, through the platform's loopback seam, which can name no other
    address. A port in use refuses the start, and no other port is tried. A
    machine that lacks one of the two addresses gets the other alone.
-5. **The state file.** `web/state.json`, owner-only, written whole under a
+5. **The command socket.** `web.sock` in the private runtime directory
+   that the configuration names, through the platform's runtime seam, which
+   makes the directory when it is missing and refuses one that is not this
+   user's alone. A socket that a killed web monitor left is replaced, which
+   the held lock makes safe; anything else at the path refuses the start. A
+   stop removes it.
+6. **The state file.** `web/state.json`, owner-only, written whole under a
    new name and renamed into place: one line of JSON with `pid`, `port`,
-   `since` (seconds since the Unix epoch) and `version`. A clean stop
-   removes it. A web monitor that is killed leaves it behind, so only the
+   `since` (seconds since the Unix epoch), `socket` (the command socket's
+   path) and `version`. A clean stop removes it. A web monitor that is killed leaves it behind, so only the
    held lock says that one runs.
 
 It then records the start, prints one line that names each address
@@ -62,7 +72,49 @@ connection keeps the web monitor from the others or from its stop.
 Each turn of the loop reads the clock once, at its start
 (`src/clock.rs`), and does what is due at that time. So far that is the
 "still running" record: one at the normal level for every 24 hours the web
-monitor runs, naming the hours (`src/running.rs`).
+monitor runs, naming the hours (`src/running.rs`), and the end of a pairing
+code that nobody entered.
+
+## Pairing
+
+`c2 web pair` pairs one browser, as the
+[sign-in page](../../docs/for-humans/protocol/web-view/sign-in.md) of the web
+view protocol and the
+[command socket's pages](../../docs/for-humans/protocol/web-control/README.md)
+say. The parts:
+
+| File | What it holds |
+|---|---|
+| `src/pairing.rs` | The pairing itself, as a state machine with no I/O: one outstanding code, its two minutes, the five wrong codes, the browser that waits and its five minutes, and who may approve. |
+| `src/code.rs` | A pairing code: drawn from the operating system's randomness with every character equally likely, and compared in constant time. |
+| `src/key.rs` | A browser's public key, accepted only as a point on the curve in the one encoding, and the check number and browser ID worked out from it. |
+| `src/browsers.rs` | `web/browsers.json`, the owner-only file of paired browsers: the name, the public key, the address and the time of each. |
+| `src/site.rs` | What joins them: the answers to `POST /pair` and `POST /pair/status`, and the start, approval and cancellation that the command socket asks for. |
+| `src/control.rs` | The command socket: the peer check, the opening, and `pair`, `approve` and `cancel`. |
+| `src/pair.rs` | The command: what it shows, what it asks, and what it sends. Its dialogue is a pure function of what it is told and what is typed. |
+| `src/pair/approval.rs` | The approval dialog, with no I/O: its text, where its buttons are, which keys and clicks press them, and the name as it is edited. |
+| `src/pair/console.rs` | The terminal the dialog is drawn on: the other screen, raw input and click reports while the dialog is open, and their restoration. |
+
+The order of events for one browser:
+
+1. The command finds the socket in the state file, connects, and checks that
+   the other end is this user's process. With no state file, or nobody
+   listening, it says that no web monitor is running. Without a terminal on
+   both its input and its output it says that, and sends nothing.
+2. `pair` draws a code. The command shows it. Starting another pairing ends
+   this one.
+3. A browser's `POST /pair` with that code makes it the browser that waits.
+   The command shows the check number and the address the browser used, both
+   in quotes where they came from the browser.
+4. The command draws its approval dialog on the terminal's other screen:
+   the address, the check number, the name and two buttons. `approve` is
+   sent only when the user presses Approve, by a click or by choosing it
+   and pressing Enter; Cancel is the one chosen at the start. `approve`
+   saves the browser to the file, and only a saved browser is told
+   `paired`. Five minutes after the browser entered the code, an
+   unanswered pairing ends by itself with `unanswered`.
+5. A command that ends, for any reason, closes its connection, and that
+   cancels its pairing.
 
 Ctrl+C, a termination signal or a hang-up stops it with 128 plus the
 signal's number: 130, 143 or 129. Any other failure is the climon2 error
@@ -80,8 +132,13 @@ times of every climon2 log. So far it holds, at the normal level:
 
 | Record | Fields |
 |---|---|
-| `web monitor started` | `version`; `listen`, the addresses; `settings`; and the release's own limits: `visitors_most`, `request_head_bytes_most`, `request_headers_most` and `request_body_bytes_most` |
+| `web monitor started` | `version`; `listen`, the addresses; `settings`; and the release's own limits: `visitors_most`, `request_head_bytes_most`, `request_headers_most`, `request_body_bytes_most`, `pairing_code_ms_most`, `pairing_wrong_codes_most`, `pairing_approval_ms_most`, `commands_most` and `command_message_bytes_most` |
 | `web monitor still running` | `hours` |
+| `pairing started` | `address`, and `by`: `this machine` |
+| `wrong pairing code` | `address`, the one the request came to |
+| `browser paired` | `browser`, its name; `id`, its browser ID; `address`; and `method`: `a pairing code` |
+| `pairing ended` | `result`: `expired`, `cancelled`, `replaced`, `wrong_codes` or `unanswered` |
+| `pairing failed: the browser could not be saved` | `error`. This one is at the error level. |
 | `web monitor stopped` | `status`, and `cause`: `Ctrl+C`, `a termination signal` or `its terminal closed` |
 
 `settings` is one JSON object with the effective value of each setting that
@@ -92,7 +149,9 @@ user's. A start or a run that fails leaves an error record,
 `web monitor failed`, instead of a stop record.
 
 **The terminal** (`src/terminal.rs`) gets plain lines, each with the date and
-time in local time: that it listens, and that it stopped and why. When the log
+time in local time: that it listens, that a pairing started and how it ended,
+and that it stopped and why. No record and no line holds a pairing code, a
+check number or a key. When the log
 is full, cannot be written or could not be opened, one more line says so,
 once for each run, and the web monitor keeps serving.
 
@@ -115,8 +174,8 @@ a line to the thread that writes, and never waits for it:
 **Text that a browser supplied** goes through `src/supplied.rs` before it
 reaches a record or a line. Control characters are removed, and it is cut to
 64 bytes. It is shown in quotes, and a character that would not be seen is
-written as an escape. Nothing uses it yet: the first such text comes with
-pairing.
+written as an escape. A browser's name is the first such text. The name the
+terminal's user types for it goes the same way.
 
 ## The request checks
 
@@ -133,17 +192,20 @@ contract.
 | 3 | The method and path are on the closed list: `GET` or `HEAD` of a file of the page, `GET /socket`, or a `POST` of `/pair`, `/pair/status`, `/passkey/challenge` or `/passkey`. | 404 |
 | 4 | On `/socket` and on a `POST`, there is exactly one `Origin`, and it is `http://` followed by the value of `Host`. | 403 |
 | 5 | A `POST` declares at most 16 KiB of body, and any other request none. A repeated or malformed `Content-Length` and any `Transfer-Encoding` are refused too. | 413 |
+| 6 | The query of a `POST` is exactly `build=` and this web monitor's build. | 409 |
+| 7 | The body of a `POST` is the JSON object its path expects, with exactly its fields. | 400 |
 
 A `GET` or a `HEAD` whose `Host` is `127.0.0.1` or `[::1]` is redirected with
 307 to the root of `localhost` on the web monitor's own port, whatever it
 asked for. The port is the one the listeners are bound to; nothing of the
 redirect comes from the request.
 
-Every comparison is of the bytes as sent. The socket and the four `POST`
-paths are on the list and are not built yet: a request for one that passes
-every check gets the 404, until
-[#1332](https://github.com/jackgeek/climon2/issues/1332) and
-[#1333](https://github.com/jackgeek/climon2/issues/1333) build them.
+Every comparison is of the bytes as sent. A `POST` that passed check 6 has
+its body read, exactly the bytes it declared, before check 7. The socket and
+the two passkey paths are on the list and are not built yet: a request for
+one that passes checks 1 to 5 gets the 404, until
+[#1333](https://github.com/jackgeek/climon2/issues/1333) and
+[#1362](https://github.com/jackgeek/climon2/issues/1362) build them.
 
 Every answer is made in one place (`src/answers.rs`), so each carries the
 same fixed headers: the content security policy, `X-Frame-Options: DENY`,
@@ -252,6 +314,48 @@ Two builds of the same sources give the same files, byte for byte.
   proves that two platforms build the same bytes. A build is compared only
   with another on the same machine.
 - The `web` folder and its files are readable by their owner alone.
+- A browser is paired only by the approval of the terminal's user. Entering
+  the code admits nobody, and an approval that cannot be saved admits nobody.
+- A pairing code works once, for one key, for two minutes, and the fifth
+  wrong code cancels it. One is outstanding at a time. It is shown on the
+  terminal of the command that asked and written nowhere.
+- A code that a browser entered waits five minutes for the user's answer.
+  It ends when the user answers, the command ends, a newer pairing starts
+  or the five minutes are up, and in the last case nobody is paired. The
+  browser that waited is told that its time ran out; no other browser is.
+- `c2 web pair` sends an approval only for a press of its Approve button:
+  a click that goes down and comes up on the button, or Enter with the
+  button chosen. Cancel is chosen at the start. What was typed or clicked
+  before the buttons were drawn is dropped. Pasted text chooses and
+  presses nothing, where the terminal marks a paste (bracketed paste): its
+  characters go into the name. A terminal that does not mark a paste
+  gives it as keys. The buttons stay where they
+  are whatever the browser called itself.
+- Approve can be pressed, by a key or by a click, only while the terminal
+  shows the address, the check number and both buttons whole, as the dialog
+  was last drawn. A terminal too small for that shows no part of the
+  dialog: it says that it is too small, reports no clicks, and only Escape
+  and Ctrl+C do anything there. Keys from a terminal that changed its size
+  count for nothing until the dialog is drawn for the new size, and it is
+  drawn then with Cancel chosen.
+- The command gives the terminal back as it was when it ends, a signal and
+  a panic included. A process that is killed outright cannot.
+- `browsers.json` holds public keys only. A file that cannot be read as the
+  list is a failure, never an empty list: nothing is paired and nothing in
+  it is changed.
+- The command socket trusts every process of this user, and no other. On
+  macOS and Linux the peer's user is checked on each connection, by both
+  ends. Nothing more tells one program of the user's from another.
+- `POST /pair/status` says `paired` only to the key of the latest approval
+  since the start. It never says whether some other key is paired.
+- The check number is six digits. It shows the user which browser entered
+  the code, and it is no secret: anyone with the public key can work it out.
+- The cap of 32 paired browsers comes with
+  [#1362](https://github.com/jackgeek/climon2/issues/1362), and a limit on
+  how often codes may be tried across pairings with
+  [#1350](https://github.com/jackgeek/climon2/issues/1350). Until a browser
+  can sign in ([#1333](https://github.com/jackgeek/climon2/issues/1333)), a
+  pairing opens nothing.
 - Any program on the machine can connect to a loopback port, whichever user
   runs it. Nothing here tells one from another yet.
 - Whether a program that listens on every address at once also holds the
@@ -288,8 +392,11 @@ Windows, and the table compiled in there is empty.
 
 Its third-party crates are the closed list of
 [ADR 0024](../../docs/adr/0024-web-monitor-links-a-closed-list-of-crates.md):
-`httparse`, `serde_json` and `tracing` so far, and `sha2` for its build
-script, which checks the pinned Bun with it. It never depends on the virtual terminal
+`httparse`, `serde_json` and `tracing`; `p256`, to accept a browser's key only
+when it is a point on the curve; `sha2`, for the check number and the browser
+ID, and in its build script, which checks the pinned Bun with it; and
+`base64`, for keys in JSON. Randomness comes through the platform crate's
+seam. It never depends on the virtual terminal
 crate, Ratatui or the relay. The architecture guard
 (`xtask/tests/architecture.rs`) holds all of it.
 
@@ -325,7 +432,10 @@ in `pins/THIRD-PARTY-NOTICES.txt`.
   the notification worker's script, which does not exist yet, and the Web
   part of WREQ-18) and `crates/climon2-e2e/tests/web_requests.rs` (the
   `localhost` cases of WREQ-02, and WREQ-03, WREQ-08, WREQ-09 and WLIM-05
-  for the paths that exist so far).
+  for the paths that exist so far) and
+  `crates/climon2-e2e/tests/web_pairing.rs` (WSIGN-04 for a pairing that
+  `c2 web pair` starts, and the parts of WCMD-03 at `localhost`), which runs
+  the command in a terminal.
 
 They use the Web harness, `climon2_test_term::web`: it starts the program,
 waits for its state file, asks the operating system what it listens on,
@@ -339,6 +449,11 @@ test wrote it, and reads the answer. It checks every answer with its own
 code, written by hand from the resolutions and sharing nothing with this
 crate: each fixed header once with its exact value, an exact content type, a
 length that is the body's, and no header outside the agreed list.
+`climon2_test_term::browser_pairing` is the stand-in as a browser that
+pairs: it makes a P-256 key of its own, enters a code as the page does, and
+works out the check number and the browser ID from its key with its own
+code, written from the sign-in page. A test that compares the two sides
+compares two separate reckonings.
 
 A test build of the executable carries the `test-hooks` marker, as every
 shipped executable's does, so the release checks can tell it from a release.
@@ -380,10 +495,14 @@ scenario say `supplement` there instead of a layer.
 | WLOG-01 Web, the "still running" record: the run's log gets one when 24 hours have passed on the test's clock, and none before | `wlog_01_a_still_running_record_comes_at_24_hours_and_not_before` (`climon2-e2e/tests/web.rs`) |
 | WLOG-06 Web: with the log full and its file then taken away, and with a log that the operating system refuses to write, the terminal says so once and the web monitor keeps serving | `wlog_06_a_full_log_is_told_once_and_c2_web_keeps_serving`, `wlog_06_an_unwritable_log_is_told_once_and_c2_web_keeps_serving` (`climon2-e2e/tests/web.rs`) |
 | WREQ-02 Web, the `localhost` cases: `localhost` on any port is served; the two numeric addresses are redirected with 307 to the root of `localhost` on the web monitor's own port, whatever path was asked for; anything else, a missing or repeated `Host` included, gets 421 and the one fixed line; asked again afterwards, each address is answered as before | `wreq_02_localhost_is_served_the_numeric_addresses_redirected_and_the_rest_refused` (`climon2-e2e/tests/web_requests.rs`) |
-| WREQ-03 Web: on the socket and each `POST`, only an `Origin` that matches `Host` passes, and every other case is 403; a forwarded host header refuses a request and never admits one. The socket and the pairing requests are not built yet, so one that passes gets the 404 | `wreq_03_only_a_matching_origin_passes_and_a_forwarded_host_only_refuses` (`climon2-e2e/tests/web_requests.rs`) |
+| WREQ-03 Web: on the socket and each `POST`, only an `Origin` that matches `Host` passes, and every other case is 403; a forwarded host header refuses a request and never admits one. A pairing request that passes and states no build of this web monitor gets the 409; the socket and the passkey requests are not built yet, so one that passes gets the 404 | `wreq_03_only_a_matching_origin_passes_and_a_forwarded_host_only_refuses` (`climon2-e2e/tests/web_requests.rs`) |
 | WREQ-08 Web, for the paths that exist so far: the page's files answer `GET` and `HEAD`; every other path and method, a cross-origin preflight request included, gets the one fixed 404 | `wreq_08_only_the_closed_list_answers_and_everything_else_gets_the_one_404` (`climon2-e2e/tests/web_requests.rs`) |
 | WREQ-09 Web, except the notification worker's answer, which does not exist yet: every answer of WREQ-02, 03 and 08, errors and redirects included, carries the exact policy and every fixed header with an exact content type, and none that must never be sent | `wreq_09_every_answer_carries_the_fixed_headers_and_none_that_must_never_be_sent` (`climon2-e2e/tests/web_requests.rs`) |
 | WREQ-15 Web, except the notification worker's script, which does not exist yet: the document and the manifest are never stored, every other file is kept for a year under a name that holds the hash of its content, and each text file comes plain or as a compressed copy that decodes to it, as the request accepts. A build compiles in the copies it made: `climon2-web`'s supplement | `wreq_15_the_document_and_the_manifest_are_never_stored_and_named_files_are_kept_a_year`, `wreq_15_each_file_comes_plain_or_as_a_compressed_copy_that_decodes_to_it` (`climon2-e2e/tests/web_page.rs`); supplement: `wreq_18_the_program_answers_with_the_page_that_was_built` (`climon2-web/tests/page.rs`) |
 | WREQ-18 Contract: two builds of the same files give the same build identifier and the same bytes, and a changed file gives another; only xterm.js 6.0.0 and its fit addon are bundled beside climon2's own code, with their licences in the notices; the source map is built and is not among the served files; the running executable answers with the files of a fresh build | `wreq_18_the_same_files_give_the_same_build_and_a_changed_file_gives_another`, `wreq_18_only_xterm_js_and_its_fit_addon_are_in_the_bundle`, `wreq_18_the_source_map_is_built_and_not_served`, `wreq_18_the_notices_hold_the_licences_of_what_the_page_includes`, `wreq_18_the_program_answers_with_the_page_that_was_built` (`climon2-web/tests/page.rs`) |
 | WREQ-18 Web: no source map is served and no file names one; the page is inside the packaged executable, and page files put on disk where a program might look change no answer | `wreq_18_no_source_map_is_served_and_no_file_names_one`, `wreq_18_the_page_is_inside_the_executable_and_no_file_on_disk_changes_it` (`climon2-e2e/tests/web_page.rs`) |
-| WLIM-05 Web: request headers of exactly 32 KiB are accepted and one byte over is refused; a pairing body of 16 KiB is not refused for its size and one byte over is; a body where none is allowed is refused; thousands of page loads in a row are each answered | `wlim_05_exactly_the_cap_is_accepted_one_over_is_refused_and_none_for_arriving_too_often` (`climon2-e2e/tests/web_requests.rs`) |
+| WLIM-05 Web: request headers of exactly 32 KiB are accepted and one byte over is refused; a pairing body of 16 KiB is read whole and one byte over is refused for its size; a body where none is allowed is refused; thousands of page loads in a row are each answered | `wlim_05_exactly_the_cap_is_accepted_one_over_is_refused_and_none_for_arriving_too_often` (`climon2-e2e/tests/web_requests.rs`) |
+| WSIGN-04 Web, for a pairing that `c2 web pair` starts: the code is 8 characters of the alphabet and is accepted with a space, with a hyphen, in lower case and pasted; both sides show the same six-digit check number, each by its own reckoning, and the command shows the address the new browser used; only the approval admits, under the name the user chose; the pairing is in an owner-only file that holds the public key only; the browser ID is the one the stand-in works out from its key | `wsign_04_a_browser_is_paired_once_the_command_approves_it` (`climon2-e2e/tests/web_pairing.rs`) |
+| WSIGN-04 Web, what admits nobody: another code, Enter with Cancel chosen as it is at the start, keys typed before the buttons were drawn, and a command that ended | `wsign_04_a_browser_that_is_not_approved_is_not_paired` (`climon2-e2e/tests/web_pairing.rs`) |
+| WSIGN-04 Web, the time limit: on the test's clock a browser still waits 299,999 ms after it entered the code, and at 300,000 ms the pairing has ended with nobody paired, the code refused, and the command and the browser each saying that the time ran out | `wsign_04_an_unanswered_pairing_ends_at_five_minutes` (`climon2-e2e/tests/web_pairing.rs`) |
+| WCMD-03 Web, the parts at `localhost`: the code in two groups, the address to open and no QR code; with no web monitor, and with no terminal, it exits 125 with its reason and starts nothing | `wcmd_03_pair_needs_a_running_web_monitor_and_a_terminal` (`climon2-e2e/tests/web_pairing.rs`) |

@@ -2,6 +2,7 @@
 use crate::{
     Error, clock,
     log::{self, Log},
+    pair,
     records::Records,
     serve, start,
     terminal::Lines,
@@ -23,9 +24,17 @@ use std::{ffi::OsString, io, path::Path};
 /// climon2 does not serve yet it only says so, whatever the arguments.
 pub fn run(arguments: impl IntoIterator<Item = OsString>) -> Result<u32, Error> {
     available(loopback::served())?;
-    WebArgs::parse(arguments).map_err(|_| Usage::wrong("web"))?;
-    let home = home::canonical()?;
-    Ok(logged(&home, |log| web(&home, log))?)
+    let arguments = WebArgs::parse(arguments).map_err(|_| Usage::wrong("web"))?;
+    carry_out(arguments, &home::canonical()?)
+}
+
+/// Does what `arguments` ask for in the canonical climon2 home `home`:
+/// runs the web monitor, or a verb for the one that runs.
+fn carry_out(arguments: WebArgs, home: &Path) -> Result<u32, Error> {
+    match arguments {
+        WebArgs::Run => Ok(logged(home, |log| web(home, log))?),
+        WebArgs::Pair => pair::pair(home),
+    }
 }
 
 /// Refuses, with the climon2 error code, on a system where climon2 does not
@@ -61,9 +70,9 @@ fn web(home: &Path, log: Log) -> io::Result<u32> {
     let mut records = Records::since(started, log, printed()?);
     let listen = |family: Loopback, port| family.listen(port);
     let signal = start::start(home, &listen, started.wall)
-        .and_then(|serving| {
+        .and_then(|mut serving| {
             records.started(started, &serving)?;
-            serve::until_stopped(serving.listeners(), clock.as_mut(), &mut records, || {
+            serve::until_stopped(serving.doors(), clock.as_mut(), &mut records, || {
                 signals.termination_signal()
             })
         })
