@@ -186,7 +186,7 @@ fn pair_09_the_dialog_pairs_names_and_pairs_again() {
         shows(
             &mut monitor,
             LINKS,
-            &["Pair again", &again, "PIN", "Enter Pair  Esc Cancel"],
+            &["Pair again", &again, "PIN", "[ Cancel ] [ Pair ]"],
         );
         let pin = relay.mint();
         monitor.send(format!("{pin}\r")).unwrap();

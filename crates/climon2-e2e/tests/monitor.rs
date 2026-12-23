@@ -10255,7 +10255,7 @@ const REMOVE_FOCUSED: &str = "[ Remove ]";
 /// `status` and `offer`, as `label` and `status` would show if they were
 /// the widest (#117). Every status has a space each side (#848, #1473).
 fn confirmation(label: &str, status: &str, offer: &str) -> [String; 4] {
-    let buttons = format!("[ Cancel ]  [ {offer} ]");
+    let buttons = format!("[ Cancel ] [ {offer} ]");
     let padded = format!(" {status} ");
     let status = padded.as_str();
     let width = [label, status, &buttons]
@@ -10353,7 +10353,7 @@ fn delete_terminates_or_removes_only_the_confirmed_session() {
     // The dialog hides the search's cursor.
     assert!(!terminal.modes().cursor_visible);
     terminal
-        .send("xy\x1b[A \x1b[200~pasted\r\x1b[201~")
+        .send("xy\x1b[A\x1b[200~pasted \r\x1b[201~")
         .unwrap();
     click(&mut terminal, 14, 60);
     terminal.send("\t\t").unwrap();

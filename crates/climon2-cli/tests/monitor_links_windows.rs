@@ -749,7 +749,7 @@ fn dlg_02_one_form_edits_a_relay_and_forget_asks_first(model: HostModel) {
         &[
             "Edit the relay",
             "another relay is already named pi",
-            "Enter Save  Tab Next field  Esc Cancel",
+            "[ Cancel ] [ Save ]",
         ],
     );
     assert_eq!(names(&hub), ["yak", "pi"], "nothing is written");
@@ -775,7 +775,7 @@ fn dlg_02_one_form_edits_a_relay_and_forget_asks_first(model: HostModel) {
             "Its link closes now if one is up, its sessions leave the list,",
             "and linking with it again needs a new PIN.",
             "",
-            "[ Cancel ]  [ Forget ]",
+            "[ Cancel ] [ Forget ]",
         ]
     );
     monitor.send("\r").unwrap();

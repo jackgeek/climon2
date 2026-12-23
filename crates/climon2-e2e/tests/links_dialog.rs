@@ -400,7 +400,7 @@ fn lnk_06_a_click_outside_closes_the_dialog_but_not_a_form() {
 
     monitor.send("\x1b[3~").unwrap();
     let title = " Forget the relay ";
-    shows(&mut monitor, title, &["[ Cancel ]  [ Forget ]"]);
+    shows(&mut monitor, title, &["[ Cancel ] [ Forget ]"]);
     click_outside(&mut monitor);
     let cancelled = |screen: &str| !screen.contains("╭─ Forget the relay ");
     monitor.wait_for_screen(cancelled).unwrap();
@@ -420,6 +420,138 @@ fn cell_of(screen: &str, text: &str) -> (usize, usize) {
         Some((row, line[..at].chars().count()))
     });
     found.unwrap_or_else(|| panic!("no {text:?}:\n{screen}"))
+}
+
+/// The Forget confirmation's title.
+const FORGET: &str = " Forget the relay ";
+
+/// Waits until `button` alone is focused in the box titled `title`: bold,
+/// and reversed on this host, which reports no colours.
+fn focused(monitor: &mut Terminal, title: &str, button: &str) {
+    shows(monitor, title, &["[ "]);
+    give_up::wait_for(&format!("{button:?} focused"), || {
+        let screen = monitor.screen();
+        let row = screen.lines().position(|line| line.contains(button))?;
+        let cells = monitor.cells(row).into_iter();
+        let look = cells.filter(|cell| cell.rendition.bold && cell.rendition.inverse);
+        (look.map(|cell| cell.text).collect::<String>() == button).then_some(())
+    });
+}
+
+/// Clicks the left button on the first cell of `text`.
+fn click_on(monitor: &mut Terminal, text: &str) {
+    let (row, column) = cell_of(&monitor.screen(), text);
+    let left = MouseButton::Left;
+    monitor.mouse(Mouse::Press(left), row, column).unwrap();
+    monitor.mouse(Mouse::Release(left), row, column).unwrap();
+}
+
+/// Waits until the Forget confirmation has gone, back to `pi`'s row.
+fn kept_relay(monitor: &mut Terminal, hub: &Package) {
+    let gone = |screen: &str| !screen.contains("╭─ Forget the relay ");
+    monitor.wait_for_screen(gone).unwrap();
+    row(monitor, &["pi", "Linked"]);
+    assert_eq!(names(hub), ["pi"]);
+}
+
+/// LNK-05 (Monitor, #1486): the Forget confirmation opens on Cancel; Tab,
+/// Shift+Tab, Left and Right move the focus, whose button is bold on the
+/// highlight; Space and Enter press the focused button. Cancel by Space,
+/// by Enter or by a click and Escape with Forget focused leave the relay,
+/// and a pasted space presses nothing; Space on Forget removes it.
+#[test]
+fn lnk_05_the_forget_confirmations_buttons_take_the_focus() {
+    let hub = Package::new();
+    let pi = StandInRelay::advertising(vec![advertised(1, "pi-cmd")]);
+    paired(&hub, &pi);
+    rename(&hub, &["pi"]);
+    let mut monitor = framed_monitor(&hub);
+    lists(&mut monitor, &[&["pi", "pi-cmd"]]);
+    open(&mut monitor);
+    row(&mut monitor, &["pi", "Linked"]);
+    let (cancel, forget) = ("[ Cancel ]", "[ Forget ]");
+    for press in [" ", "\r"] {
+        monitor.send("\x1b[3~").unwrap();
+        focused(&mut monitor, FORGET, cancel);
+        for (key, button) in [
+            ("\t", forget),
+            ("\x1b[Z", cancel),
+            ("\x1b[C", forget),
+            ("\x1b[D", cancel),
+        ] {
+            monitor.send(key).unwrap();
+            focused(&mut monitor, FORGET, button);
+        }
+        monitor.send(press).unwrap();
+        kept_relay(&mut monitor, &hub);
+    }
+    monitor.send("\x1b[3~").unwrap();
+    focused(&mut monitor, FORGET, cancel);
+    click_on(&mut monitor, cancel);
+    kept_relay(&mut monitor, &hub);
+    monitor.send("\x1b[3~\t\x1b[200~ \x1b[201~").unwrap();
+    focused(&mut monitor, FORGET, forget);
+    monitor.send(ESCAPE).unwrap();
+    kept_relay(&mut monitor, &hub);
+    monitor.send("\x1b[3~\t").unwrap();
+    focused(&mut monitor, FORGET, forget);
+    monitor.send(" ").unwrap();
+    shows(&mut monitor, LINKS, &["No relays are remembered."]);
+    assert!(names(&hub).is_empty());
+    close(&mut monitor);
+    leave(monitor);
+    pi.finish();
+    hub.assert_clean();
+}
+
+/// LNK-06 and LNK-04 (Monitor, #1486): a form ends in its buttons, with key
+/// hints on too, after its fields in Tab's round; a click presses one:
+/// Cancel leaves the relay as it was, and Save keeps the name typed.
+/// Forget's button, clicked, forgets the relay.
+#[test]
+fn lnk_06_a_click_presses_a_forms_buttons() {
+    let hub = Package::new();
+    let pi = StandInRelay::advertising(vec![advertised(1, "pi-cmd")]);
+    paired(&hub, &pi);
+    rename(&hub, &["pi"]);
+    let mut monitor = framed_monitor(&hub);
+    lists(&mut monitor, &[&["pi", "pi-cmd"]]);
+    open(&mut monitor);
+    row(&mut monitor, &["pi", "Linked"]);
+    let form = ["Edit the relay", "Name    pilot", "[ Cancel ] [ Save ]"];
+    monitor.send("elot").unwrap();
+    shows(&mut monitor, LINKS, &form);
+    click_on(&mut monitor, "[ Cancel ]");
+    row(&mut monitor, &["pi", "Linked"]);
+    monitor.send("elot\t\t").unwrap();
+    focused(&mut monitor, LINKS, "[ Cancel ]");
+    monitor.send("\t").unwrap();
+    focused(&mut monitor, LINKS, "[ Save ]");
+    // Round to the name again.
+    monitor.send("\t2").unwrap();
+    shows(&mut monitor, LINKS, &["Name    pilot2"]);
+    assert_eq!(names(&hub), ["pi"], "nothing is written yet");
+    click_on(&mut monitor, "[ Save ]");
+    row(&mut monitor, &["pilot2", "Linked"]);
+    assert_eq!(names(&hub), ["pilot2"]);
+
+    monitor.send("p").unwrap();
+    let form = ["Pair with a relay", "[ Cancel ] [ Pair ]"];
+    shows(&mut monitor, LINKS, &form);
+    click_on(&mut monitor, "[ Pair ]");
+    let refused = "type the address that reaches the relay";
+    shows(&mut monitor, LINKS, &[refused]);
+    click_on(&mut monitor, "[ Cancel ]");
+    row(&mut monitor, &["pilot2", "Linked"]);
+    monitor.send("\x1b[3~").unwrap();
+    focused(&mut monitor, FORGET, "[ Cancel ]");
+    click_on(&mut monitor, "[ Forget ]");
+    shows(&mut monitor, LINKS, &["No relays are remembered."]);
+    assert!(names(&hub).is_empty());
+    close(&mut monitor);
+    leave(monitor);
+    pi.finish();
+    hub.assert_clean();
 }
 
 /// LNK-06 (Monitor, #1488): each wheel notch over the dialog moves the
@@ -460,7 +592,7 @@ fn lnk_06_the_wheel_moves_the_highlight_on_the_table_alone() {
     shows(&mut monitor, LINKS, &[&prints[1]]);
     monitor.send("\x1b[3~").unwrap();
     let title = " Forget the relay ";
-    shows(&mut monitor, title, &["[ Cancel ]  [ Forget ]"]);
+    shows(&mut monitor, title, &["[ Cancel ] [ Forget ]"]);
     let asking = cell_of(&monitor.screen(), "[ Cancel ]");
     turn(&mut monitor, Mouse::WheelUp, asking);
     monitor.send(ESCAPE).unwrap();
@@ -512,7 +644,7 @@ fn dlg_02_one_form_edits_a_relay_and_forget_asks_first() {
         &[
             "Edit the relay",
             "another relay is already named pi",
-            "Enter Save  Tab Next field  Esc Cancel",
+            "[ Cancel ] [ Save ]",
         ],
     );
     assert_eq!(names(&hub), ["yak", "pi"], "nothing is written");
@@ -539,7 +671,7 @@ fn dlg_02_one_form_edits_a_relay_and_forget_asks_first() {
     let asked = shows(
         &mut monitor,
         " Forget the relay ",
-        &["Forget box?", "[ Cancel ]  [ Forget ]"],
+        &["Forget box?", "[ Cancel ] [ Forget ]"],
     );
     assert_eq!(
         asked,
@@ -548,7 +680,7 @@ fn dlg_02_one_form_edits_a_relay_and_forget_asks_first() {
             "Its link closes now if one is up, its sessions leave the list,",
             "and linking with it again needs a new PIN.",
             "",
-            "[ Cancel ]  [ Forget ]",
+            "[ Cancel ] [ Forget ]",
         ]
     );
     monitor.send("\r").unwrap();
@@ -675,7 +807,7 @@ fn pair_09_the_dialog_pairs_names_and_pairs_again() {
     shows(
         &mut monitor,
         LINKS,
-        &["Pair again", &again, "PIN", "Enter Pair  Esc Cancel"],
+        &["Pair again", &again, "PIN", "[ Cancel ] [ Pair ]"],
     );
     let pin = relay.mint();
     types(&mut monitor, &format!("{pin}\r"));

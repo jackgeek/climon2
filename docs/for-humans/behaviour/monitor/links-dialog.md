@@ -135,7 +135,8 @@ button is bold on the highlight's fill. A relay command's key still works
 wherever the focus is.
 
 A row of buttons too wide for the dialog drops the key letters first, then
-whole buttons from its end; the keys of the buttons it drops still work.
+whole buttons from its end, but never the focused one; the keys of the buttons
+it drops still work.
 
 ## Relay commands
 

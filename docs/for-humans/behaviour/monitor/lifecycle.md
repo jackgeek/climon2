@@ -253,7 +253,7 @@ session creation in the selector remains out of scope.
 
 Default to **Cancel**. Offer explicit **Terminate and remove**, or **Remove** for
 an already-final session. Cancel/Escape makes no request and changes nothing.
-Agreed in #1455, not implemented: the confirmation is a
+As agreed in #1455, the confirmation is a
 [dialog](chrome.md#dialogs) that ends with the buttons
 `[ Cancel ] [ Terminate and remove ]`, the second in red, and a click outside
 it is Cancel. A remote session's machine shows in it as a
