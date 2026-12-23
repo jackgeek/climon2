@@ -23,7 +23,7 @@ use support::selecting::{
     COLS, FILL, ROWS, SENT, TOO_LARGE, configure_with, drag, finish, monitor, print, right_click,
     shows, stores, stores_are, until,
 };
-use support::{Package, scripted_to};
+use support::{Package, scripted_to, sized};
 
 /// The small sessions drawer's default width on this host.
 const SMALL: usize = 30;
@@ -711,7 +711,17 @@ fn clp_04_a_text_selection_lasts_until_it_means_nothing() {
     terminal.resize(ROWS + 1, COLS).unwrap();
     selects(&terminal, false, &[]);
     right_click(&mut terminal, 9, 9);
+    // The session takes each resize before the next step. A resize ends a
+    // text selection twice: when the host tells the monitor, and when the
+    // session's view takes its new size, which the daemon may give it any
+    // time later. What the session printed meanwhile shows on the host all
+    // the same, so that is no sign; its own size is, and what it prints
+    // after saying it comes at that size. A drag begun before the view was
+    // sized selects nothing that lasts (#2035). The first size is waited
+    // for too: the second is the one the session had before.
+    sized(&package, "Text", ROWS, COLS);
     terminal.resize(ROWS, COLS).unwrap();
+    sized(&package, "Text", ROWS - 1, COLS);
 
     // Another session selected, and this one again.
     fresh(&package, &mut terminal, "THIRD");

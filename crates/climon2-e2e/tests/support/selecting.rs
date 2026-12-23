@@ -30,10 +30,14 @@ pub fn configure_with(package: &Package, more: &str, limits: &str) {
 
 /// A kept session titled `Text` that prints whatever `$HOME/print` holds,
 /// then removes it, until `$HOME/finish` exists. It reads nothing, so its
-/// terminal echoes whatever is sent to it, an Escape as `^[`.
+/// terminal echoes whatever is sent to it, an Escape as `^[`. Before each
+/// print it appends its terminal's `stty size`, when that is new, to
+/// `$HOME/Text.sizes`, which `support::sized` waits on: what it prints
+/// once a size is there, it prints at that size (#2035).
 pub fn session(package: &Package) {
     let script = "printf '\\033]7501;state=working\\033\\\\\\033]2;Text\\007'; \
-         until [ -e \"$HOME/finish\" ]; do \
+         p=; until [ -e \"$HOME/finish\" ]; do s=$(stty size </dev/tty); \
+         if [ \"$s\" != \"$p\" ]; then echo \"$s\" >> \"$HOME/Text.sizes\"; p=$s; fi; \
          if [ -e \"$HOME/print\" ]; then cat \"$HOME/print\"; rm \"$HOME/print\"; fi; \
          sleep 0.05; done";
     let args = ["exec", "--detached", "/bin/bash", "-c", script];
