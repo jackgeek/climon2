@@ -23,8 +23,11 @@ and a notification goes only to a browser that is paired at that moment
 subscription is taken, and a notification sent, only at a known push host
 or at one the user listed
 ([#1420](https://github.com/jackgeek/climon2/issues/1420)). Removing the
-subscription of a pairing that ended is not. Nothing else here is
-implemented.** It comes from
+subscription of a pairing that ended is not. Of [THR-12](#thr-12), the list
+on the serving machine, `c2 web list`, and the list that a web view is told
+are implemented
+([#1356](https://github.com/jackgeek/climon2/issues/1356)); the page does
+not draw it yet. Nothing else here is implemented.** It comes from
 [Define the web monitor threat model and security goals](https://github.com/jackgeek/climon2/issues/234),
 part of
 [Chart the web monitor specification](https://github.com/jackgeek/climon2/issues/229),
@@ -316,9 +319,33 @@ and recorded in
 - **Stated limit:** RustCrypto says of that code that it has never been
   independently audited. The web monitor's tests hold it to published known
   answers, which is not an audit. This is an accepted risk.
-- A pairing ends after 30 days without use. The user can list and revoke
-  paired browsers on the serving machine and in any web view, and revoke all
-  of them even when the web monitor is not responding.
+- A pairing ends after 30 days without use, or after the number of days
+  that the setting `web.pairing_days` gives, from 1 to 365
+  ([THR-02](#thr-02)). Use is a connected web view: the days count from the
+  last moment that a web view of the browser was connected, and from the
+  pairing itself for a browser that never connected. From that bound on the
+  web monitor accepts nothing the browser signs, and answers it as it
+  answers a browser that was never paired. The pairing is taken from the
+  file of paired browsers then, and the web monitor says so with a line on
+  its terminal and a record in its log.
+- A browser that has a web view connected is in use, so its pairing does
+  not end, however long it stays. No pairing has a longest life.
+- The web monitor saves a browser's last use when the browser connects,
+  once an hour while it stays connected, and when its last web view
+  leaves. It only ever saves a time that has passed. A web monitor that
+  ends without warning therefore leaves a last use that is too early, by an
+  hour at most, and such a pairing can only end sooner for it.
+- Time in which the web monitor does not run, or the serving machine
+  sleeps, is time without use. A pairing that was unused for its days when
+  the web monitor starts ends then.
+- **Stated limit:** the days are counted in whole seconds on the serving
+  machine's own date. A date that is set forward ends unused pairings
+  early, and a date that is set back keeps them longer by as much.
+- **Stated limit:** a passkey has no such bound. It stays until the user
+  removes it.
+- The user can list and revoke paired browsers on the serving machine and
+  in any web view, and revoke all of them even when the web monitor is not
+  responding.
 - Pairing by authenticator-app code (TOTP) is not offered, so THR-15 has no
   exception today.
 

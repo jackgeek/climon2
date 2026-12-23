@@ -63,6 +63,8 @@ Use the [overview](../README.md), the
 | [selection.md](selection.md) | `selection`: what this web view shows. |
 | [preferences.md](preferences.md) | `preferences`: the web view preferences that every web view shares. |
 | [preference-set.md](preference-set.md) | `preference_set`: a web view changes one of them. |
+| [browsers.md](browsers.md) | `browsers`: every paired browser and passkey, and who is connected. |
+| [browser-rename.md](browser-rename.md) | `browser_rename`: a web view renames one paired browser. |
 | [browser-revoke.md](browser-revoke.md) | `browser_revoke`: a web view revokes one paired browser. |
 | [result.md](result.md) | `result`: the one answer to a request. |
 | [pairing.md](pairing.md) | `pairing`: the pairing of another browser that this paired browser started. |
@@ -232,7 +234,7 @@ the web monitor keeps only the newest of each.
 | `bindings` | `prefix`, `take_control`, `commands`, `notice` | The key table: for each command its ID, keys, each key's source and warnings. `notice` names a problem with the saved file. |
 | `availability` | `commands` | For the selected session, each command that cannot run now and why. |
 | [`preferences`](preferences.md) | one field for each [web view preference](../../behaviour/web-monitor/preferences.md) | Sent to every web view when any of them changes. |
-| `browsers` | `browsers`, `passkeys` | Every paired browser (`id`, `name`, `address`, `paired`, `last_used`, `views`, `since`, `notifications`, `hide_names`) and every passkey (`id`, `name`, `added`, `last_used`). |
+| [`browsers`](browsers.md) | `browsers`, `passkeys` | Every paired browser (`id`, `name`, `address`, `paired`, `last_used`, `views`, `since`, `notifications`, `hide_names`) and every passkey (`id`, `name`, `added`, `last_used`). The last two fields of a browser are not sent yet. |
 | [`pairing`](pairing.md) | `pairing` | The browser pairing this paired browser started, or null. See [Pairing another browser](#pairing-another-browser). |
 
 A row of `sessions` is `{session, name, title, command, colour, note, state,
@@ -315,7 +317,7 @@ never sent again.
 | [`pairing_start`](pairing-start.md) | `address` | Start pairing another browser. |
 | [`pairing_approve`](pairing-approve.md) | `name` | Approve it under this name. |
 | [`pairing_cancel`](pairing-cancel.md) | | Cancel it. |
-| `browser_rename` | `browser`, `name` | Rename a paired browser. |
+| [`browser_rename`](browser-rename.md) | `browser`, `name` | Rename a paired browser. |
 | [`browser_revoke`](browser-revoke.md) | `browser` | Revoke one. Its own ID means "Forget this browser". |
 | `browser_mute` | `browser` | Turn another browser's notifications off. |
 | [`passkey_begin`](passkey-begin.md) | | Ask for a challenge to make a passkey with. See [sign-in](sign-in.md#adding-a-passkey). |

@@ -101,6 +101,9 @@ fn an_argument_is_a_usage_error_that_touches_no_home() {
         &["status"],
         &["--force"],
         &["pair", "now"],
+        &["list", "all"],
+        &["edit", "Phone"],
+        &["edit", "--name", "Pocket"],
     ] {
         let refused = refused(&home, args);
         assert_eq!(refused.status.code(), Some(2), "{args:?}");
@@ -136,6 +139,48 @@ fn revoke_runs_with_no_web_monitor_and_says_whom_it_did_not_find() {
              passkey has that passkey ID\n"
         );
     }
+}
+
+/// `list` and `edit`, by their names or their shortcuts, need no web
+/// monitor: in a home where no browser is paired `list` says so, as text
+/// and as JSON, and `edit` fails with the climon2 error code and one line
+/// that says that nobody has that name. A `config.toml` that cannot be
+/// used fails `list`, which needs a setting of it, before it lists
+/// anything. (What they do with paired browsers is WCMD-04, in
+/// `climon2-e2e`.)
+#[test]
+fn list_and_edit_run_with_no_web_monitor() {
+    let home = Isolation::new();
+    for verb in ["list", "l"] {
+        let listed = refused(&home, &[verb]);
+        assert_eq!(listed.status.code(), Some(0), "{verb}");
+        let nobody = "No browser is paired.\n\nNo passkey was added.\n";
+        assert_eq!(
+            (text(&listed.stdout).as_str(), text(&listed.stderr).as_str()),
+            (nobody, "")
+        );
+        let listed = refused(&home, &[verb, "--json"]);
+        assert_eq!(listed.status.code(), Some(0), "{verb}");
+        assert_eq!(text(&listed.stdout), "{\"browsers\":[],\"passkeys\":[]}\n");
+    }
+    for verb in ["edit", "e"] {
+        let refused = refused(&home, &[verb, "--name", "Pocket", "Phone"]);
+        assert_eq!(refused.status.code(), Some(125), "{verb}");
+        assert_eq!(text(&refused.stdout), "", "{verb}");
+        assert_eq!(
+            text(&refused.stderr),
+            "climon2: error: no paired browser has the name or the browser ID \"Phone\"\n"
+        );
+    }
+    fs::write(
+        home.climon2_home().join("config.toml"),
+        "web.pairing_days = 0\n",
+    )
+    .unwrap();
+    let unusable = refused(&home, &["list"]);
+    assert_eq!(unusable.status.code(), Some(125));
+    assert_eq!(text(&unusable.stdout), "");
+    assert!(text(&unusable.stderr).starts_with("climon2: error: "));
 }
 
 /// `pair`, by its name or its shortcut, needs a web monitor that runs in

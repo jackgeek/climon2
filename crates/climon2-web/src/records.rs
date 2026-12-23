@@ -5,6 +5,7 @@
 //! anything of a session but its ID, and text that a browser supplied goes
 //! through [`crate::supplied`] first.
 use crate::{
+    browsers::Paired,
     clock::Now,
     control, heartbeat,
     log::Log,
@@ -17,7 +18,8 @@ use crate::{
     supplied::Supplied,
     terminal::Lines,
     transport::{Reach, Reader, Reported},
-    views, visitors,
+    views::{self, Arrived},
+    visitors,
 };
 use std::io;
 
@@ -234,6 +236,35 @@ impl Records {
         }
     }
 
+    /// A web view signed in as `arrived` says (D2, D14, D17): one record
+    /// for each, with its paired browser's name and browser ID, the
+    /// address it came through and how many web views that browser has
+    /// now, and one line on the terminal for the first web view of a
+    /// browser.
+    pub(crate) fn connected(&mut self, now: Now, arrived: &Arrived) {
+        let Arrived { browser, views } = arrived;
+        let id = browser.id();
+        let (name, address) = (&browser.browser.name, &browser.browser.address);
+        tracing::info!(browser = %name, %id, %address, views, "web view connected");
+        if *views == 1 {
+            self.say(now, &format!("{name} ({id}) connected at {address}"));
+        }
+    }
+
+    /// The pairing `paired` ended at `now`, because it was not used for
+    /// its days (P13; D2, D14): one record and one line, which name the
+    /// browser, its browser ID and the address it was paired at.
+    pub(crate) fn expired(&mut self, now: Now, paired: &Paired) {
+        let (id, browser) = (paired.id(), &paired.browser);
+        let (name, address) = (&browser.name, &browser.address);
+        tracing::info!(browser = %name, %id, %address, "pairing expired");
+        self.say(
+            now,
+            &format!("pairing expired: {name} ({id}) at {address} was not used"),
+        );
+        self.tell_trouble(now);
+    }
+
     /// Says on the terminal, once, that the log is full or cannot be
     /// written (D13).
     fn tell_trouble(&mut self, now: Now) {
@@ -252,6 +283,19 @@ impl Records {
 /// record does not hold the choice.
 pub(crate) fn preference_not_saved(field: &str, error: &io::Error) {
     tracing::warn!(field, %error, "web view preference not saved");
+}
+
+/// Pairings that ended could not be taken from the file of paired
+/// browsers (P13). They sign in no more all the same, and each second
+/// tries again; this is recorded when it begins.
+pub(crate) fn ended_not_removed(error: &io::Error) {
+    tracing::warn!(%error, "ended pairings not removed");
+}
+
+/// The last use of paired browsers could not be saved (D16). The file
+/// keeps the last use it had, and the next save that is due tries again.
+pub(crate) fn last_use_not_saved(error: &io::Error) {
+    tracing::warn!(%error, "last use of paired browsers not saved");
 }
 
 /// A visitor was refused for `reason` (D5, D7, D8). It is one record at the
@@ -643,6 +687,78 @@ pub(crate) mod tests {
         )
     }
 
+    /// D2, D14, D17: every web view that connects is one record, with its
+    /// paired browser, that browser's ID and address and how many web
+    /// views it has now. A browser's first web view is one line on the
+    /// terminal as well; one that joins others is none. A name is shown
+    /// cleaned and in quotes.
+    #[test]
+    fn a_web_view_that_connects_is_a_record_and_a_browsers_first_is_a_line() {
+        use crate::{browsers::Paired, pairing::tests::browser, views::Arrived};
+        let phone = browser(crate::key::tests::BASE_POINT, "My \"phone\"\u{1b}[2J");
+        let address = phone.address.clone();
+        let named = "\"My \\\"phone\\\"[2J\"";
+        let connected = |views: usize| {
+            let arrived = Arrived {
+                browser: Paired::at(phone.clone(), 5),
+                views,
+            };
+            let (log, printed) = recorded(usize::MAX, |records| {
+                records.connected(after(HOUR), &arrived);
+            });
+            let (_, record) = log.split_once(" INFO ").expect("a record");
+            assert_eq!(log.lines().count(), 1, "{log}");
+            (record.replace("climon2_web::records: ", ""), printed)
+        };
+        let record = |views| {
+            format!(
+                "web view connected browser={named} id=9ce2277e address={address} views={views}\n"
+            )
+        };
+        let line =
+            format!("2026-12-23 01:05:09 c2 web: {named} (9ce2277e) connected at {address}\n");
+        assert_eq!(connected(1), (record(1), line));
+        assert_eq!(connected(2), (record(2), String::new()));
+        assert_eq!(connected(0), (record(0), String::new()));
+    }
+
+    /// WREV-03 (D2, D14): a pairing that ended without use is one record
+    /// and one line, which name the browser, its browser ID and the
+    /// address it was paired at. The name is the cleaned one.
+    #[test]
+    fn wrev_03_an_expiry_is_one_record_and_one_line() {
+        use crate::{browsers::Paired, key::tests::ID_OF_BASE, pairing::tests::browser};
+        let phone = browser(crate::key::tests::BASE_POINT, "My \"phone\"\u{1b}[2J");
+        let phone = Paired::at(phone, 5);
+        let (log, printed) = recorded(usize::MAX, |records| {
+            records.expired(after(HOUR), &phone);
+        });
+        assert_eq!(log.lines().count(), 1, "{log}");
+        let (_, record) = log
+            .split_once(" INFO climon2_web::records: ")
+            .expect("INFO");
+        let named = "browser=\"My \\\"phone\\\"[2J\"";
+        let here = "address=http://localhost:7280";
+        assert_eq!(
+            record,
+            format!("pairing expired {named} id={ID_OF_BASE} {here}\n")
+        );
+        assert_eq!(
+            printed,
+            format!(
+                "2026-12-23 01:05:09 c2 web: pairing expired: \"My \\\"phone\\\"[2J\" ({ID_OF_BASE}) at \
+                 http://localhost:7280 was not used\n"
+            )
+        );
+        // A log that cannot be written is told of with it.
+        let (_, printed) = recorded(0, |records| records.expired(after(HOUR), &phone));
+        assert_eq!(printed.lines().count(), 2, "{printed}");
+        assert!(
+            printed.ends_with("The web monitor keeps serving.\n"),
+            "{printed}"
+        );
+    }
+
     /// D2, D6, D14, P9: a pairing that is started, each wrong code and
     /// each ending is one record; a start and an ending are one line. A
     /// completed pairing names the browser, its browser ID, the address
@@ -748,10 +864,13 @@ pub(crate) mod tests {
             key::tests::{BASE_POINT, CHECK_OF_BASE, text},
             pairing::Starter,
             request::{Post, Posting},
-            site::{Site, tests::zeros},
+            site::{
+                Site,
+                tests::{LIFE, zeros},
+            },
         };
         let folder = tempfile::tempdir().unwrap();
-        let mut site = Site::new(folder.path(), Addresses::new(7280, &[]), zeros);
+        let mut site = Site::new(folder.path(), Addresses::new(7280, &[]), zeros, LIFE);
         let post = |site: &mut Site, code: &str| {
             let body = json!({ "code": code, "key": text(BASE_POINT), "name": "Phone" });
             let body = body.to_string();

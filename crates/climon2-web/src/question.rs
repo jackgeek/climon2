@@ -1,0 +1,362 @@
+//! One question of a `c2 web` command to the web monitor that runs for
+//! its climon2 home, over that web monitor's command socket
+//! ([`crate::control`]): the opening and the question go out together, and
+//! the one answer is waited for, [`WITHIN`] by the command's clock at
+//! most.
+//!
+//! - No state file, no socket and nobody listening all mean that no web
+//!   monitor runs. That is an answer of its own, and no failure.
+//! - A socket whose other end is not this user's process is sent nothing.
+//! - A web monitor that does not answer is left as it is: nothing here
+//!   stops a process.
+//! - A web monitor of another build answers `reread` alone, which is the
+//!   same in every version. For any other question the command is told
+//!   which version runs.
+use crate::{
+    clock::Clock,
+    page,
+    pair::{Input, Lines},
+    state,
+};
+use climon2_platform::{
+    connection, peer,
+    runtime::SocketStream,
+    waiting::{self, Interest, Watch},
+};
+use serde_json::{Value, json};
+use std::{
+    io::{self, Read, Write},
+    path::Path,
+    time::Duration,
+};
+
+/// How long a web monitor has to answer.
+const WITHIN: Duration = Duration::from_secs(5);
+/// How long one wait for its answer lasts before the clock is read again.
+const TICK: Duration = Duration::from_millis(20);
+const READ_BYTES: usize = 4096;
+
+/// What a command asks, and the message that answers it, each by its
+/// `type`.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Question {
+    asks: &'static str,
+    answer: &'static str,
+}
+
+/// The files of paired browsers and of passkeys changed: read them again.
+const REREAD: Question = Question {
+    asks: "reread",
+    answer: "reread_done",
+};
+
+/// Who is connected now.
+pub(crate) const LIST: Question = Question {
+    asks: "list",
+    answer: "list",
+};
+
+/// Has the web monitor that the `web` folder `folder` says is running read
+/// the files of paired browsers and of passkeys again, waiting for its
+/// answer by `clock`. True when it said that it did, and when none runs.
+/// False when one may run and did not confirm.
+pub(crate) fn read_again(folder: &Path, clock: &mut dyn Clock) -> bool {
+    match put(folder, REREAD, clock) {
+        Reply::NoneRuns | Reply::Said(_) => true,
+        Reply::Silent | Reply::Other(_) => false,
+    }
+}
+
+/// What became of a question.
+#[derive(Debug, Eq, PartialEq)]
+pub(crate) enum Reply {
+    /// No web monitor runs.
+    NoneRuns,
+    /// The web monitor's answer.
+    Said(Value),
+    /// A web monitor may run, and gave no answer.
+    Silent,
+    /// A web monitor of another build runs, and gave no answer: the
+    /// version it says it is.
+    Other(String),
+}
+
+/// Asks the web monitor that the `web` folder `folder` says is running
+/// `question`, and waits for its answer by `clock`.
+pub(crate) fn put(folder: &Path, question: Question, clock: &mut dyn Clock) -> Reply {
+    let Ok(found) = state::found(folder) else {
+        return Reply::Silent;
+    };
+    let Some(found) = found else {
+        return Reply::NoneRuns;
+    };
+    match SocketStream::connect(&found.socket) {
+        // A failure on the way is no answer.
+        Ok(stream) => asked(stream, question, clock).unwrap_or(Reply::Silent),
+        Err(error) => nobody(&error),
+    }
+}
+
+/// What a socket that could not be connected to, for `error`, says of a
+/// web monitor: none runs when nobody listens there.
+fn nobody(error: &io::Error) -> Reply {
+    if connection::nobody_listening(error) {
+        Reply::NoneRuns
+    } else {
+        Reply::Silent
+    }
+}
+
+/// What the command sends: the opening and its question, which need no
+/// answer in between. A web monitor of another build closes the
+/// connection for a question it does not take from one.
+fn asking(question: Question) -> String {
+    let hello = json!({ "type": "hello", "build": page::BUILD });
+    format!("{hello}\n{}\n", json!({ "type": question.asks }))
+}
+
+/// Puts `question` to the web monitor at the other end of `stream`, and
+/// waits for its answer, for [`WITHIN`] by `clock` at most. A socket that
+/// is not this user's is a failure: nothing is sent then.
+fn asked(mut stream: SocketStream, question: Question, clock: &mut dyn Clock) -> io::Result<Reply> {
+    peer::authenticate(&stream)?;
+    stream.write_all(asking(question).as_bytes())?;
+    stream.set_nonblocking(true)?;
+    let mut hearing = Hearing {
+        answer: question.answer,
+        lines: Lines::default(),
+        other: None,
+    };
+    answered(&mut stream, &mut hearing, clock)
+}
+
+/// What a command has heard of the web monitor so far.
+struct Hearing {
+    /// The `type` of the answer it waits for.
+    answer: &'static str,
+    lines: Lines,
+    /// The version of a web monitor whose opening stated another build.
+    other: Option<String>,
+}
+
+impl Hearing {
+    /// What no answer comes to: a web monitor of another build, when its
+    /// opening said so, and one that is silent otherwise.
+    fn unanswered(&self) -> Reply {
+        self.other.clone().map_or(Reply::Silent, Reply::Other)
+    }
+
+    /// What one message of the web monitor says of the question: its
+    /// answer, none for its opening, which says nothing of it, and no
+    /// answer for anything else.
+    fn takes(&mut self, input: &Input) -> Option<Reply> {
+        let Input::Told(message) = input else {
+            return Some(self.unanswered());
+        };
+        match message["type"].as_str() {
+            Some(kind) if kind == self.answer => Some(Reply::Said(message.clone())),
+            Some("hello") => {
+                self.other = other(message);
+                None
+            }
+            _ => Some(self.unanswered()),
+        }
+    }
+}
+
+/// The version of the web monitor whose opening is `hello`, when that
+/// states another build than this command's.
+fn other(hello: &Value) -> Option<String> {
+    let version = hello["version"].as_str().unwrap_or_default();
+    (hello["build"] != page::BUILD).then(|| version.to_owned())
+}
+
+/// Waits until the web monitor at the other end of `stream` answers, for
+/// [`WITHIN`] by `clock` at most.
+fn answered(
+    stream: &mut SocketStream,
+    hearing: &mut Hearing,
+    clock: &mut dyn Clock,
+) -> io::Result<Reply> {
+    let until = clock.now().monotonic + WITHIN;
+    let mut reply = waited(stream, hearing)?;
+    while waits_on(reply.is_none(), clock, until)? {
+        reply = waited(stream, hearing)?;
+    }
+    Ok(reply.unwrap_or_else(|| hearing.unanswered()))
+}
+
+/// Whether the command waits on: it is `unanswered` yet, and `until` has
+/// not come by `clock`. The wait that ends here is then one more turn of
+/// the command.
+fn waits_on(unanswered: bool, clock: &mut dyn Clock, until: Duration) -> io::Result<bool> {
+    let on = unanswered && clock.now().monotonic < until;
+    if on {
+        clock.turn_ended()?;
+    }
+    Ok(on)
+}
+
+/// Waits a moment for the web monitor to send something on `stream`, and
+/// gives what [`heard`] makes of it.
+fn waited(stream: &mut SocketStream, hearing: &mut Hearing) -> io::Result<Option<Reply>> {
+    let waited = waiting::wait(&mut [Watch::new(&*stream, Interest::Read)], TICK);
+    waited
+        .map(drop)
+        .or_else(|error| only(io::ErrorKind::Interrupted, error))?;
+    heard(stream, hearing)
+}
+
+/// An `error` of the kind `kind` found nothing and is no failure: a wait
+/// that a signal interrupted, and a read that would have to wait. Any
+/// other is passed up.
+fn only(kind: io::ErrorKind, error: io::Error) -> io::Result<()> {
+    if error.kind() == kind {
+        Ok(())
+    } else {
+        Err(error)
+    }
+}
+
+/// Reads once what the web monitor sent, without waiting: its answer, no
+/// answer when it ended the connection or sent anything but its opening
+/// first, and none while more may come.
+fn heard(stream: &mut SocketStream, hearing: &mut Hearing) -> io::Result<Option<Reply>> {
+    let mut buffer = [u8::default(); READ_BYTES];
+    match stream.read(&mut buffer) {
+        Ok(0) => Ok(Some(hearing.unanswered())),
+        Ok(read) => {
+            let inputs = hearing.lines.take(&buffer[..read]);
+            Ok(inputs.iter().find_map(|input| hearing.takes(input)))
+        }
+        Err(error) => only(io::ErrorKind::WouldBlock, error).map(|()| None),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // Each expectation is written from the web-control protocol's Opening
+    // and Rules, and from resolution #1142, item 16.
+    use super::*;
+    use crate::revoke::tests::{DONE, Folder, HELLO, SECOND, Stepping, monitor};
+    use std::fs;
+
+    /// The opening of a web monitor of this command's own build.
+    fn own() -> &'static str {
+        let hello = json!({ "type": "hello", "build": page::BUILD, "version": "0.4.0" });
+        Box::leak(hello.to_string().into_boxed_str())
+    }
+
+    fn hearing(answer: &'static str) -> Hearing {
+        Hearing {
+            answer,
+            lines: Lines::default(),
+            other: None,
+        }
+    }
+
+    fn told(text: &str) -> Input {
+        Input::Told(serde_json::from_str(text).unwrap())
+    }
+
+    /// A wait that a signal interrupted goes on, as does a read that
+    /// would have to wait. Any other failure of either ends the wait.
+    #[test]
+    fn only_an_interrupted_wait_goes_on() {
+        let (interrupted, blocked) = (io::ErrorKind::Interrupted, io::ErrorKind::WouldBlock);
+        assert!(only(interrupted, io::Error::from(interrupted)).is_ok());
+        assert!(only(blocked, io::Error::from(blocked)).is_ok());
+        assert!(only(blocked, io::Error::from(interrupted)).is_err());
+        let failed = only(interrupted, io::Error::from(io::ErrorKind::InvalidInput));
+        assert_eq!(failed.unwrap_err().kind(), io::ErrorKind::InvalidInput);
+    }
+
+    /// A message without a type, one whose type is no text and one of
+    /// another type are no answer; the opening alone says nothing yet.
+    #[test]
+    fn only_the_answer_of_the_question_is_its_answer() {
+        let mut reread = hearing("reread_done");
+        let done = serde_json::from_str(DONE).unwrap();
+        assert_eq!(reread.takes(&told(DONE)), Some(Reply::Said(done)));
+        assert_eq!(reread.takes(&told(own())), None);
+        assert_eq!(reread.takes(&told("{\"type\":7}")), Some(Reply::Silent));
+        assert_eq!(reread.takes(&told("{}")), Some(Reply::Silent));
+        let asked = "{\"type\":\"reread\"}";
+        assert_eq!(reread.takes(&told(asked)), Some(Reply::Silent));
+        assert_eq!(reread.takes(&Input::Lost), Some(Reply::Silent));
+        let list = "{\"type\":\"list\",\"browsers\":[]}";
+        assert_eq!(reread.takes(&told(list)), Some(Reply::Silent));
+        let said = Reply::Said(serde_json::from_str(list).unwrap());
+        assert_eq!(hearing("list").takes(&told(list)), Some(said));
+        assert_eq!(hearing("list").takes(&told(DONE)), Some(Reply::Silent));
+    }
+
+    /// W, Opening: a web monitor whose opening states another build is
+    /// named by its version when it gives no answer, whatever ends the
+    /// wait. One of this command's build is not, and neither is one that
+    /// answers.
+    #[test]
+    fn a_web_monitor_of_another_build_is_named_by_its_version() {
+        let other = || Some(Reply::Other("0.4.0".to_owned()));
+        let mut list = hearing("list");
+        assert_eq!(list.takes(&told(HELLO)), None);
+        assert_eq!(list.unanswered(), Reply::Other("0.4.0".to_owned()));
+        assert_eq!(list.takes(&Input::Lost), other());
+        assert_eq!(list.takes(&told("{\"type\":\"ended\"}")), other());
+        let answer = "{\"type\":\"list\"}";
+        let said = Reply::Said(serde_json::from_str(answer).unwrap());
+        assert_eq!(list.takes(&told(answer)), Some(said));
+        // Its own build's opening after it takes the name back.
+        assert_eq!(list.takes(&told(own())), None);
+        assert_eq!(list.unanswered(), Reply::Silent);
+        let unnamed = "{\"type\":\"hello\",\"build\":\"0123456789abcdef\"}";
+        assert_eq!(list.takes(&told(unnamed)), None);
+        assert_eq!(list.unanswered(), Reply::Other(String::new()));
+    }
+
+    /// C5, C16: a question is put with the opening, at once. No state
+    /// file, and a state file with nobody listening, are no web monitor.
+    /// The answer is waited for 5 seconds by the command's clock, and not
+    /// a reading before; a state file that cannot be read is no answer.
+    #[test]
+    fn a_question_is_answered_or_not_within_5_seconds() {
+        let folder = Folder::new();
+        let mut still = Stepping::by(Duration::ZERO);
+        assert_eq!(put(folder.path(), LIST, &mut still), Reply::NoneRuns);
+        assert!(read_again(folder.path(), &mut still));
+
+        let answer = "{\"type\":\"list\",\"browsers\":[],\"passkeys\":[]}";
+        let web = monitor(&folder, Box::leak(Box::new([own(), answer])));
+        let said = Reply::Said(serde_json::from_str(answer).unwrap());
+        assert_eq!(put(folder.path(), LIST, &mut still), said);
+        let asked = format!(
+            "{{\"build\":\"{}\",\"type\":\"hello\"}}\n{{\"type\":\"list\"}}\n",
+            page::BUILD
+        );
+        assert_eq!(web.asked(), asked);
+
+        let mut clock = Stepping::by(SECOND);
+        let web = monitor(&folder, Box::leak(Box::new([own()])));
+        assert_eq!(put(folder.path(), LIST, &mut clock), Reply::Silent);
+        // The start, and one reading for each second up to the fifth.
+        assert_eq!((clock.read, clock.ended), (6, 4));
+        web.asked();
+
+        let mut clock = Stepping::by(SECOND);
+        let web = monitor(&folder, &[HELLO]);
+        let other = Reply::Other("0.4.0".to_owned());
+        assert_eq!(put(folder.path(), LIST, &mut clock), other);
+        web.asked();
+        let web = monitor(&folder, &[HELLO]);
+        assert!(!read_again(folder.path(), &mut Stepping::by(SECOND)));
+        web.asked();
+
+        let web = monitor(&folder, &[HELLO, DONE]);
+        assert!(read_again(folder.path(), &mut still));
+        web.asked();
+
+        fs::write(folder.path().join("state.json"), "{").unwrap();
+        assert_eq!(put(folder.path(), LIST, &mut still), Reply::Silent);
+        assert!(!read_again(folder.path(), &mut still));
+    }
+}

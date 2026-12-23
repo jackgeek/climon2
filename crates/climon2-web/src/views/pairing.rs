@@ -67,7 +67,7 @@ mod tests {
         pairing::{Starter, tests::browser as named},
         request::{Addresses, Post, Posting},
         signin::tests::{HERE, paired_at},
-        site::Site,
+        site::{Site, tests::LIFE},
         socket::tests::{closing, framed, rest},
     };
     use climon2_test_term::give_up;
@@ -156,7 +156,7 @@ mod tests {
         let index = hall.views.len() - 1;
         let mut browser = crate::socket::tests::browser(stream);
         asks(hall, index, &browser, Frame::text(HELLO), now);
-        for kind in &FIRST[..5] {
+        for kind in &FIRST[..6] {
             assert_eq!(said(&mut browser), *kind);
         }
         let pairing = told(&mut browser);
@@ -165,10 +165,7 @@ mod tests {
 
     /// Another paired browser than the one of [`Hall::opened`].
     fn laptop() -> Paired {
-        Paired {
-            browser: named(DOUBLED, "Laptop"),
-            paired: 5,
-        }
+        Paired::at(named(DOUBLED, "Laptop"), 5)
     }
 
     /// The browser with the key [`BASE_POINT`] enters `typed` as the code,
@@ -607,9 +604,8 @@ mod tests {
         assert!(quiet(view.get_ref()), "the pairing is as it was");
 
         let mut hall = Hall::new();
-        hall.site = Site::new(hall.home.path(), Addresses::new(7280, &[]), |_| {
-            Err(std::io::Error::other("dry"))
-        });
+        let dry = |_: &mut [u8]| Err(std::io::Error::other("dry"));
+        hall.site = Site::new(hall.home.path(), Addresses::new(7280, &[]), dry, LIFE);
         let mut view = hall.opened();
         asks(&mut hall, 0, &view, start(1), AT);
         assert_eq!(told(&mut view), unavailable(1, "dry"));

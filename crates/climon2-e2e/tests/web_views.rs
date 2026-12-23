@@ -314,22 +314,22 @@ fn wloss_01_a_silent_web_view_is_given_up_at_15_seconds_and_not_before() {
         web.move_clock(&clock, at - 1);
         assert!(answers.is_open_and_quiet(), "no ping at {} ms", at - 1);
         web.move_clock(&clock, at);
-        assert_eq!(answers.message(), ping);
+        assert_eq!(next(&mut answers), ping);
         answers.say(PONG_MESSAGE);
         assert!(answers.is_open_and_quiet(), "one ping at {at} ms");
     }
     web.move_clock(&clock, 15_000);
     assert_eq!(
-        [(); 2].map(|()| silent.message()),
+        [(); 2].map(|()| next(&mut silent)),
         [ping.clone(), ping.clone()]
     );
     assert_eq!(silent.hear(), Heard::Ended, "15 seconds of silence");
     assert_eq!(
-        [(); 3].map(|()| later.message()),
+        [(); 3].map(|()| next(&mut later)),
         [(); 3].map(|()| ping.clone())
     );
     assert!(later.is_open_and_quiet(), "14.999 seconds of silence");
-    assert_eq!(answers.message(), ping);
+    assert_eq!(next(&mut answers), ping);
     assert!(answers.is_open_and_quiet());
     assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
     package.assert_clean();

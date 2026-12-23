@@ -35,7 +35,10 @@ use std::{
 #[derive(Debug)]
 pub(crate) struct Revoking {
     /// The home's `web` folder, which holds the file of paired browsers.
-    folder: PathBuf,
+    pub(super) folder: PathBuf,
+    /// Whether a web view renamed a browser, and the web views are still
+    /// to take the names that the file has now.
+    pub(super) renamed: bool,
     /// The pairings that a web view revoked and whose web views are still
     /// to be closed.
     gone: Vec<Paired>,
@@ -46,6 +49,7 @@ impl Revoking {
     pub(crate) fn of(folder: &Path) -> Self {
         Self {
             folder: folder.to_owned(),
+            renamed: bool::default(),
             gone: Vec::new(),
         }
     }
@@ -151,10 +155,7 @@ mod tests {
 
     /// The pairing of the key `hex` under `name`, at this address.
     fn pairing(hex: &str, name: &str) -> Paired {
-        Paired {
-            browser: named(hex, name),
-            paired: PAIRED.as_secs(),
-        }
+        Paired::at(named(hex, name), PAIRED.as_secs())
     }
 
     /// A hall whose file holds the pairings of "Phone", "Laptop" and

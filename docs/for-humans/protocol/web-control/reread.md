@@ -8,7 +8,9 @@ the [technical terms](../TERMS.md).
 
 **Status: implemented
 ([#1355](https://github.com/jackgeek/climon2/issues/1355)). `c2 web revoke`
-sends it. `c2 web edit` and `c2 web revoke --all` will, when they are built.**
+sends it, and so does `c2 web edit`
+([#1356](https://github.com/jackgeek/climon2/issues/1356)).
+`c2 web revoke --all` will, when it is built.**
 
 ## The command sends
 
@@ -23,7 +25,8 @@ The command has changed the file itself before it sends this.
 
 It reads the file again and closes, with code 4003, every
 [web view](../../../../GLOSSARY.md#web-monitor) whose pairing is no longer in
-it. Then it sends this, and ends the connection:
+it. Every other web view knows its browser by the name the file has from
+then on. Then it sends this, and ends the connection:
 
 | Field | Type | Meaning |
 |---|---|---|
@@ -54,8 +57,8 @@ it. Then it sends this, and ends the connection:
   copy of the file of passkeys and reads it whenever it is asked about one,
   so a removed passkey is known to it no longer from the moment the file is
   changed, with or without an answer. No web view is closed for it.
-- `c2 web revoke` waits 5 seconds for `reread_done`. With no answer
-  it stops nothing and ends with the
+- `c2 web revoke` and `c2 web edit` wait 5 seconds for `reread_done`. With
+  no answer each stops nothing and ends with the
   [climon2 error code](../../../../GLOSSARY.md#installation).
 
 ## Example
