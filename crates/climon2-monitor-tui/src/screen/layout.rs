@@ -120,6 +120,14 @@ impl Screen {
         BAND_ROWS * u16::from(self.top() != Top::Hidden)
     }
 
+    /// Whether no session frame shows round the session's area: with
+    /// chrome off, on a host under 8 rows, and while the drawers are
+    /// hidden. There a drag may find no row beyond the area to rest on, so
+    /// its first and last rows are edges (#2029).
+    pub(crate) fn bare(&self) -> bool {
+        self.top() != Top::Band
+    }
+
     /// The cells the session frame and its padding take on each side while
     /// they show.
     pub(super) fn inset(&self) -> u16 {
@@ -192,5 +200,28 @@ pub(super) fn inset(area: Rect, cells: u16) -> Rect {
         width: area.width.saturating_sub(2 * cells),
         height: area.height.saturating_sub(cells),
         ..area
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::keymap;
+    use super::*;
+
+    /// CLP-04 (pure supplement, #2029): the session's area is bare of the
+    /// session frame with chrome off, on a host under 8 rows, and while
+    /// the drawers are hidden, with chrome on or off; with chrome on and
+    /// room for the frame it is not.
+    #[test]
+    fn clp_04_the_sessions_area_is_bare_wherever_no_session_frame_shows() {
+        let bare = |rows: u16, on: bool, hidden: bool| {
+            let mut screen = Screen::new(TerminalSize { cols: 80, rows }, &keymap("t"), true);
+            screen.chrome(Chrome { on, hidden });
+            screen.bare()
+        };
+        assert!(!bare(8, true, false));
+        assert!(bare(7, true, false), "under 8 rows");
+        assert!(bare(24, false, false), "chrome off");
+        assert!(bare(24, true, true) && bare(24, false, true), "hidden");
     }
 }

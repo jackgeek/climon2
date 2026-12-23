@@ -107,11 +107,7 @@ impl Interface {
     fn selected(&mut self, mouse: Mouse) {
         let now = self.read;
         let screen = &self.device.screen;
-        let at = (
-            mouse,
-            screen.session_area(),
-            screen.top() != screen::Top::Band,
-        );
+        let at = (mouse, screen.session_area(), screen.bare());
         let copy = self.selecting(|selecting, session| stroke(selecting, session, at, now));
         self.finish(copy);
         self.creep();
