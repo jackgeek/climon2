@@ -6,14 +6,42 @@ part of [the TUI's new look (#1455)](https://github.com/jackgeek/climon2/issues/
 They decide what [#1509](https://github.com/jackgeek/climon2/issues/1509)
 asserts on Windows, and which limits the Windows pages state.
 
-**Status: the probe is written and has not run on Windows.** The session
-that wrote it ran on Linux, with no Windows machine, no PowerShell and no
-GUI terminal. Every "Expected" below was read in the hosts' source at the
-commits named under [Sources](#sources), and none of it was run. "Shown on
-Linux" is what the probe recorded in tmux and in xterm.js's headless build
-on Linux: it proves the probe works and shows those programs, and it is not
-evidence about Windows. [The handoff](../agents/windows-terminal-look-handoff.md)
-says how to run the probe on the owner's Windows 11 VM.
+**Status: measured on the owner's Windows 11 VM on 2026-12-23**, in Windows
+Terminal 1.25.3551.0 and in VS Code 1.147.0, both with default settings.
+Each "Result" below is what the probe recorded there; the raw output is in
+`probes/terminal-look/results/`, in the folders named under
+[Environment](#environment). Each "Expected" was read in the hosts' source at
+the commits named under [Sources](#sources) before any run, and is kept so
+the two can be compared. "Shown on Linux" is what the probe recorded in tmux
+and in xterm.js's headless build on Linux: it shows those programs, and is
+not evidence about Windows. [The handoff](../agents/windows-terminal-look-handoff.md)
+says how the probe is run.
+
+## Surprises
+
+What the runs showed that the expectations did not say:
+
+1. **Windows Terminal showed the old title again after the probe exited.**
+   Neither pop restored a title, as expected, and the tab still read
+   `🔗 climon2` at the last step. Two seconds after the probe exited the tab
+   read `Administrator: Windows PowerShell`, its title before the run, in
+   both Windows Terminal runs. The PowerShell 7 that started the probe was
+   still running then. What put the title back is not isolated: see
+   [The title stack](#3-the-title-stack).
+2. **Synthetic input does not show everything a hand does.** In Windows
+   Terminal the synthetic drags produced a press and a release and no motion
+   report between them, and the synthetic Shift-drag drew no selection; by
+   hand, the same host sent motion reports and selected the words. In both
+   hosts the synthetic Ctrl+C neither copied nor reached the probe. The
+   results below say which run each one comes from.
+3. **By hand, the step named "Shift and click" recorded reports without
+   Shift in Windows Terminal**: a click and a short drag, all with the Shift
+   bit clear. The synthetic Shift-click sent no report at all. The record
+   cannot say whether Shift was down for those clicks, so the by-hand record
+   is not counted, and "Shift never arrives" rests on the synthetic run.
+4. **VS Code's paste on a right-click arrived before the release report**:
+   the press report, then the clipboard's text as plain input, then the
+   release. This confirms the expectation, and adds the order.
 
 The probe program is `probes/terminal-look`, a crate outside the workspace
 that is never built by the workspace's jobs and never shipped. It builds on
@@ -28,29 +56,49 @@ clipboard, and clicks and drags in it. `probe scan` reads the pictures.
 
 | Fact | Windows Terminal: expected | VS Code: expected | Measured on Windows |
 | --- | --- | --- | --- |
-| 1. OSC 10, 11 and 4 are answered | Yes, through ConPTY | Yes, through ConPTY | No |
-| 2. 24-bit colour is drawn exactly (the brightened highlight, `fill`, the gray line, the backdrop) | Yes | Backgrounds and block glyphs yes; **text** foregrounds no where contrast is under 4.5 | No |
-| 3. A title stack for `CSI 22 ; 0 t` and `CSI 23 ; 0 t` | **No**: both are ignored | **No**: both are ignored | No |
-| 4. `🔗` in an OSC 2 title is shown | Yes, in the tab and the window title | The title is **not shown** by default | No |
-| 5. SGR mouse reports carry Alt and Shift | Alt yes; Shift never | Alt yes; Shift never | No |
-| 6. A right-click reaches the monitor while it takes the mouse | Yes, and the host does nothing else | Yes, **and VS Code also pastes the clipboard** | No |
-| 7. The host's own Shift-drag selection over a program that takes the mouse | Yes | Yes | No |
-| 8. An OSC 52 copy of 64 KiB arrives whole | Yes, if the pane has the focus | Yes | No |
-| 9. Half and eighth blocks tile in the default font | Yes: the host draws them itself | Yes, with the default GPU renderer | No |
+| 1. OSC 10, 11 and 4 are answered | Yes, through ConPTY | Yes, through ConPTY | Both: **yes**, all 18 replies |
+| 2. 24-bit colour is drawn exactly (the brightened highlight, `fill`, the gray line, the backdrop) | Yes | Backgrounds and block glyphs yes; **text** foregrounds no where contrast is under 4.5 | Both **as expected**: Windows Terminal all exact; VS Code all exact but the low-contrast text |
+| 3. A title stack for `CSI 22 ; 0 t` and `CSI 23 ; 0 t` | **No**: both are ignored | **No**: both are ignored | Windows Terminal: **no stack, but the old title was back after exit**. VS Code: **not measurable**, it shows no title |
+| 4. `🔗` in an OSC 2 title is shown | Yes, in the tab and the window title | The title is **not shown** by default | Both **as expected**; the tab draws `🔗` |
+| 5. SGR mouse reports carry Alt and Shift | Alt yes; Shift never | Alt yes; Shift never | Both **as expected** (Shift: synthetic run only) |
+| 6. A right-click reaches the monitor while it takes the mouse | Yes, and the host does nothing else | Yes, **and VS Code also pastes the clipboard** | Both **as expected** |
+| 7. The host's own Shift-drag selection over a program that takes the mouse | Yes | Yes | Windows Terminal: **yes**, selected and copied, by hand. VS Code: **selected**; the copy is not measured |
+| 8. An OSC 52 copy of 64 KiB arrives whole | Yes, if the pane has the focus | Yes | Both: **yes**, and 100,000 bytes too |
+| 9. Half and eighth blocks tile in the default font | Yes: the host draws them itself | Yes, with the default GPU renderer | Both: **yes**, no gap of one pixel |
 
-Each row is detailed below. The ones in bold change what the specification
-promises on that host, so they are listed again under
+Each row is detailed below. The expectations in bold change what the
+specification promises on that host, so they are listed again under
 [What needs the owner](#what-needs-the-owner).
 
 ## Environment
 
-Not recorded yet. `scripts/environment.ps1` writes
-`results/environment.json`: the Windows build, the display scaling, the
-Windows Terminal and VS Code versions, and only those host settings that
-change these facts (for example `builtinGlyphs`,
-`terminal.integrated.minimumContrastRatio`, `terminal.integrated.tabs.title`)
-where the user settings set them. The runs must use both hosts' default
-settings.
+`scripts/environment.ps1` wrote `results/environment.json`:
+
+- Windows 11 Pro 25H2, build 26200.10251, display scaling 100% (96 dpi).
+  The file's `Product` says "Windows 10 Pro": that is what the registry's
+  `ProductName` holds on Windows 11.
+- Windows Terminal 1.25.3551.0. Its settings file sets none of the settings
+  the script looks for in `profiles.defaults`. The default profile is
+  Windows PowerShell 5.1, and the window was elevated.
+- VS Code 1.147.0 (commit `8a14f0cc`), elevated, with a folder open. Its
+  user settings set none of the settings the script looks for.
+- PowerShell 7.7.1, which ran `look.ps1` in both hosts; Rust 1.96.0.
+
+The runs:
+
+| Folder under `results/` | Host | How |
+| --- | --- | --- |
+| `wt-20261223-130656` | Windows Terminal | Every step, synthetic input |
+| `wt-20261223-131205` | Windows Terminal | The mouse step, gestures made by a person (`-ByHand -Steps mouse`) |
+| `vscode-20261223-131829` | VS Code | Every step, synthetic input |
+
+They differ from the handoff in three ways, none of which changes a fact
+here as far as the records show: the Windows Terminal runs used a second tab
+of an existing window, not a new window; both hosts ran elevated; and VS
+Code's terminal panel was not maximised. The windows were 1916 by 2078
+pixels. In the two Windows Terminal folders, `title-after-exit.png` is
+cropped to the tab strip, and the probe's empty `.done` marker files are
+left out.
 
 ## ConPTY in between
 
@@ -81,6 +129,13 @@ it came.
 - **Shown on Linux:** xterm.js 6.0.0 headless answers DECRQSS with `0m` and
   primary DA, and, having no theme, no colour query. tmux 3.8 with no client
   attached answers none of the colour queries.
+- **Result, Windows Terminal:** all 16 palette colours, the foreground
+  (`cccccc`) and the background (`0c0c0c`) were answered in one burst 35 ms
+  after the queries, each as `rgb:rrrr/gggg/bbbb` ended by ST. DECRQSS
+  reported `0;38:2::1:2:3m`.
+- **Result, VS Code:** the same 18 replies in the same form, 47 ms after the
+  queries: foreground `cccccc`, background `191a1b`, and VS Code's own
+  palette. DECRQSS reported `0m`.
 
 ## 2. 24-bit colour
 
@@ -112,9 +167,16 @@ drew instead.
   their cells exactly as written (read back from tmux's `capture-pane -e`
   and from xterm.js's buffer). Neither draws, so this says nothing about
   pixels.
+- **Result, Windows Terminal:** all 16 colours were found exact, each bar
+  5,130 pixels, and the low-contrast text too (`4a5260` on `303840`, 1,230
+  pixels of text).
+- **Result, VS Code:** the 14 bar colours were exact, each bar 8,250 pixels,
+  and so was the low-contrast row's background. Its text colour `4a5260`
+  was in no pixel of the picture: VS Code drew that text lighter, as
+  `colours.png` shows.
 - With Windows Terminal's default black background, the backdrop colours
   (`#060606`, `#070707`) are exact but cannot be told from the background
-  by eye.
+  by eye. The same holds for VS Code's (`#0d0d0e`, `#0f1010` on `#191a1b`).
 
 ## 3. The title stack
 
@@ -137,6 +199,19 @@ again after the probe exits.
   before the probe. xterm.js 6.0.0 headless, with VS Code's window options,
   ignored both pops; with `pushTitle` and `popTitle` allowed, it restored
   both titles as tmux did.
+- **Result, Windows Terminal:** no title stack. After the first pop the tab
+  and the window title still read `🔗 climon2`, where a stack would give
+  `c2probe title A`; after the second pop they still read `🔗 climon2`.
+  But the sample taken two seconds after the probe exited read
+  `Administrator: Windows PowerShell`, the title before the run, and so did
+  the same sample in the by-hand run. At that moment the probe had exited
+  and the PowerShell 7 that started it had not. So something other than the
+  pops put the title back once the probe was gone. The likely candidates
+  are the shell that ran the probe and the console itself; the runs do not
+  tell them apart, and the same check under `cmd` was not made.
+- **Result, VS Code:** not measurable with default settings, because
+  nothing in the window shows the title (see fact 4). To measure it, the
+  terminal tab's label would have to be set to `${sequence}`.
 
 ## 4. `🔗` in the title
 
@@ -151,6 +226,12 @@ again after the probe exits.
   title. A user who sets the tab label to `${sequence}` sees it.
 - **Shown on Linux:** tmux 3.8 and xterm.js 6.0.0 headless both keep
   `🔗 climon2 (2)` and `🔗 climon2` whole.
+- **Result, Windows Terminal:** the window title and the tab's name were
+  `🔗 climon2 (2)` and then `🔗 climon2`, whole, with U+1F517 as written.
+  The tab draws the character as a small link symbol (`title-2.png`).
+- **Result, VS Code:** no title appeared anywhere. The window title did not
+  change, UI Automation found neither title in any part of the window, and
+  the terminal's tab read `probe` during the run and `pwsh` after it.
 
 ## 5 to 7. The mouse
 
@@ -179,6 +260,34 @@ gesture. With `-ByHand`, a person makes each gesture.
   Shift and a right-click opens VS Code's menu instead.
 - **Shown on Linux:** nothing. Neither tmux without a client nor the
   headless xterm.js has a pointer.
+- **Result, Windows Terminal, fact 5:** a click reported button 0, and Alt
+  and click reported 8, for the press and the release. By hand, an Alt-drag
+  sent its press (8), a motion report for each cell crossed (40) and its
+  release (8). The synthetic Alt-drag sent only the press and the release.
+  The synthetic Shift-click sent no report.
+- **Result, Windows Terminal, fact 6:** a right-click reported button 2,
+  press and release, in both runs. The clipboard still held the sentinel
+  and the pictures show no menu.
+- **Result, Windows Terminal, fact 7:** by hand, the Shift-drag sent no
+  report, and after Ctrl+C the clipboard held `c2probe-shift-drag-words`;
+  the Ctrl+C did not reach the probe. The synthetic Shift-drag selected
+  nothing.
+- **Result, VS Code, fact 5:** the same codes: 0, and 8 with Alt. The
+  synthetic Alt-drag sent its press (8), ten motion reports (40) and its
+  release (8). The Shift-click sent no report.
+- **Result, VS Code, fact 6:** the right-click reported button 2, and
+  between its press and its release the probe received
+  `c2probe-clipboard-sentinel`, the clipboard's text, as plain input. The
+  probe does not turn on bracketed paste, so this run does not show how the
+  paste is framed for a program that does.
+- **Result, VS Code, fact 7:** the Shift-drag sent no report and selected
+  the words (`mouse-shift-drag.png`). The synthetic Ctrl+C then changed
+  nothing: the clipboard kept the sentinel, the selection stayed, and the
+  probe received no key. It did the same in Windows Terminal, where Ctrl+C
+  by hand copied, so whether Ctrl+C copies this selection in VS Code is
+  not measured.
+- In Windows Terminal's synthetic run, the Escape sent after the right-click
+  did not reach the probe either, though the one after the Alt-click did.
 
 ## 8. OSC 52 at 64 KiB
 
@@ -196,6 +305,9 @@ clipboard with the text written.
   characters.
 - **Shown on Linux:** tmux 3.8 with `set-clipboard on` kept all three sizes
   whole in its paste buffer.
+- **Result, both hosts:** after each write the clipboard equalled the text
+  written, character for character: 1,024, 65,536 and 100,000. The pane had
+  the focus each time.
 
 ## 9. Half and eighth blocks
 
@@ -218,43 +330,67 @@ its bottom sits.
   line height 1), and seams are possible.
 - **Shown on Linux:** nothing drawn. The scan itself is tested against
   synthetic pictures.
+- **Result, Windows Terminal:** cells of 9 by 19 pixels. No gap in the
+  rectangle, down either side of the frame or in any eighth block. The
+  frame's top and bottom bands were 0.47 and 0.53 of a cell, which is 9 and
+  10 of 19 pixels. The eighth blocks stood 0.84, 2.11, 2.95, 3.79, 5.05,
+  5.89, 7.16 and 8 eighths high: 2, 5, 7, 9, 12, 14, 17 and 19 pixels, each
+  on the cell's bottom edge.
+- **Result, VS Code:** cells of 11 by 25 pixels. No gap anywhere. The
+  frame's bands were 0.48 of a cell each, and the eighth blocks 0.96, 1.92,
+  2.88, 3.84, 4.8, 5.76, 6.72 and 8 eighths: 3, 6, 9, 12, 15, 18, 21 and 25
+  pixels, each on the cell's bottom edge.
+- By eye, in both `glyphs.png` pictures the frame, the rectangle, the
+  rounded dialog line and the scroll bar are whole.
 
 ## What stays unmeasured
 
-Until the probe runs on the VM, every fact in the table is unmeasured on
-Windows. Even after a run, these stay unmeasured unless someone adds them:
+Open after these runs:
+
+- **What puts Windows Terminal's title back after exit**, and whether it
+  does so when the monitor is started from `cmd` or from another shell.
+- **VS Code's title stack**, which cannot be seen while VS Code shows no
+  title.
+- **Whether Ctrl+C copies a Shift-drag selection in VS Code.** The selection
+  itself is measured.
+- **Shift and click by hand in Windows Terminal**: see
+  [Surprises](#surprises).
+- **How VS Code frames its right-click paste** for a program that turns on
+  bracketed paste, as the probe does not.
+
+Not measured, and outside what the probe does:
 
 - Any setting other than the defaults, and Windows' high contrast mode.
-- Whether the tab's font in Windows Terminal draws `🔗`.
 - VS Code's DOM renderer, which it uses only when WebGL fails.
 - Windows Terminal and VS Code versions other than the ones on the VM.
-- Real gestures by a person, if the synthetic input works: it uses
-  `SetCursorPos`, `mouse_event` and `keybd_event`, which the hosts see as
-  ordinary input, but a person's timing differs.
+- Gestures by a person in VS Code: its mouse step ran with synthetic input
+  only (`SetCursorPos`, `mouse_event` and `keybd_event`).
 
 ## What needs the owner
 
-Three expectations, if the run confirms them, change what the
-specification promises on Windows, and each is the owner's to decide:
+Three results change what the specification promises on Windows, and each
+is the owner's to decide:
 
-1. **The title stack.** Neither host keeps one, so after the monitor exits
-   the title stays `🔗 climon2` in both. The specification already states
-   this limit for such a host; #1509 then asserts the push and pop are
-   written, and the Windows pages say the title is not restored.
-2. **VS Code does not show the title.** With default settings the count is
+1. **The title stack.** Windows Terminal keeps none, so the monitor's pop
+   restores nothing there. In these runs the old title came back anyway
+   once the probe had exited, by a cause not yet isolated. Until it is, the
+   Windows pages can promise neither that the title is restored nor that
+   it stays `🔗 climon2`; #1509 asserts only that the push and the pop are
+   written.
+2. **VS Code does not show the title**, measured. With default settings the count is
    invisible there (user story 109). Either the Windows pages state it, or
    the guide tells VS Code users to set `terminal.integrated.tabs.title` to
    include `${sequence}`.
-3. **A right-click in VS Code also pastes.** The monitor would copy the
+3. **A right-click in VS Code also pastes**, measured. The monitor would copy the
    selection and, at once, receive a paste of the clipboard, which it
    forwards to the session as typed input. That breaks "nothing is sent to
    the session" for the right-click copy (user story 96). Choices include
    ignoring a paste that arrives right after a right-click, not copying on a
    right-click in VS Code and leaving Copy selection, or stating the limit.
 
-A fourth is smaller: **VS Code's minimum contrast** can redraw text that the
-specification says keeps its colour (the highlight, `fill`, text behind the
-backdrop). Block glyphs, frames and the gray line are exempt.
+A fourth is smaller and measured too: **VS Code's minimum contrast** redraws text that the
+specification says keeps its colour where its contrast is low (the
+highlight, `fill`, text behind the backdrop). Block glyphs, frames and the gray line are exempt.
 
 ## Sources
 
@@ -291,6 +427,9 @@ backdrop). Block glyphs, frames and the gray line are exempt.
   exemptions), `addons/addon-clipboard/src/ClipboardAddon.ts` and
   `src/common/parser/Constants.ts` (OSC 52 and its limit),
   `addons/addon-webgl/src/customGlyphs/CustomGlyphDefinitions.ts`.
+- Windows runs: the three folders named under [Environment](#environment),
+  each with `probe.jsonl` (what the host sent back), `sampler.jsonl` (what
+  was seen outside it) and the pictures.
 - Linux runs: `probes/terminal-look/results/linux-tmux-tmux3.8.jsonl`
   (`scripts/linux-tmux.sh`) and
   `probes/terminal-look/results/linux-xterm-headless-6.0.0.jsonl`
