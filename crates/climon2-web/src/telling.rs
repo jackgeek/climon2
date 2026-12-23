@@ -223,6 +223,11 @@ mod tests {
         ended: None,
     };
 
+    /// More messages than a web view of these tests is told before it has
+    /// been told everything. Told that many, it would be told without end:
+    /// the test fails, having kept no more than these.
+    const TOLD_MOST: usize = 64;
+
     /// Everything `told` is told next, given `shown` and `preferences`.
     fn every(told: &mut Told, shown: &Arc<Shown>, preferences: &str) -> Vec<Value> {
         with(told, shown, preferences, &NO_PAIRING)
@@ -236,10 +241,14 @@ mod tests {
         preferences: &str,
         pairing: &Standing,
     ) -> Vec<Value> {
-        std::iter::from_fn(|| told.next(shown, preferences, pairing, || SETUP.to_owned()))
-            .inspect(|message| assert!(message.len() <= MESSAGE_MOST, "{}", message.len()))
-            .map(|message| serde_json::from_str(&message).unwrap())
-            .collect()
+        let mut next = || told.next(shown, preferences, pairing, || SETUP.to_owned());
+        let messages: Vec<_> = (0..=TOLD_MOST).map_while(|_| next()).collect();
+        assert!(messages.len() <= TOLD_MOST, "it is told without end");
+        let parsed = |message: &String| {
+            assert!(message.len() <= MESSAGE_MOST, "{}", message.len());
+            serde_json::from_str(message).unwrap()
+        };
+        messages.iter().map(parsed).collect()
     }
 
     fn sessions(rows: &[&Arc<Row>], gone: &[&str], complete: bool) -> Value {

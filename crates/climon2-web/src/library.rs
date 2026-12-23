@@ -711,6 +711,15 @@ pub(crate) mod tests {
         assert_eq!(Nobody.highlighted(&[]), None);
         assert!(!Nobody.focused());
         assert_eq!(Nobody.size(), None);
+        let toast = Toast {
+            kind: climon2_monitor::toast::Kind::Notice,
+            session: None,
+            label: "A notice".to_owned(),
+            detail: None,
+        };
+        assert!(!Nobody.fits(&toast), "it has no room for a toast");
+        assert!(!Nobody.obscures(&toast, None));
+        assert!(!Nobody.obscures(&toast, Some((80, 24))));
     }
 
     /// The web monitor's own connections are beside its monitor's.

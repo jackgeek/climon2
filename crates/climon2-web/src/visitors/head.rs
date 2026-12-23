@@ -39,7 +39,7 @@ pub(super) fn head(bytes: &[u8], port: u16) -> Head {
     match parsed.parse(bytes) {
         Ok(httparse::Status::Complete(length)) if length <= HEAD_MOST => {
             let request = Request {
-                minor: parsed.version.unwrap_or(0),
+                minor: parsed.version.unwrap_or_default(),
                 method: parsed.method.unwrap_or(""),
                 target: parsed.path.unwrap_or(""),
                 headers: parsed.headers,
