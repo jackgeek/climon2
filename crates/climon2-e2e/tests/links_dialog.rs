@@ -630,6 +630,116 @@ fn lnk_03_the_dialogs_buttons_run_the_relay_commands() {
     hub.assert_clean();
 }
 
+/// Opens the palette, types `query` and waits until an entry shows each
+/// of `entries`, a command's name and what is at the end of its row.
+fn palette(monitor: &mut Terminal, query: &str, entries: &[(&str, &str)]) {
+    monitor.send(format!("{ESCAPE}\x10{query}")).unwrap();
+    let listed = |screen: &str| {
+        let shown = |(name, right): &(&str, &str)| {
+            // The palette's line is each side of an entry.
+            let entry = |text: &str| {
+                let text = text.trim();
+                text.starts_with(name) && text.ends_with(right)
+            };
+            screen.lines().any(|line| line.split('│').any(entry))
+        };
+        entries.iter().all(shown)
+    };
+    if monitor.wait_for_screen(listed).is_err() {
+        panic!("{entries:?} never listed:\n{}", monitor.screen());
+    }
+}
+
+/// LNK-03 and KEY-07 (Monitor, #1502): with the links dialog closed the
+/// palette lists each relay command with its key in the dialog, none as
+/// unavailable. Chosen there, Forget, Disconnect and Reconnect open the
+/// dialog with the focus on their button: Down chooses the relay with the
+/// focus kept, Forget asks first, on Cancel, and the focus moves to Close
+/// when the button goes. Pair opens the dialog on its form. With no relay
+/// remembered, Edit opens the dialog with the focus on Close.
+#[test]
+fn lnk_03_a_relay_command_chosen_in_the_palette_opens_the_dialog() {
+    let hub = Package::new();
+    let mut monitor = framed_monitor(&hub);
+    palette(
+        &mut monitor,
+        "edit relay",
+        &[("Edit relay", "E in the dialog")],
+    );
+    monitor.send("\r").unwrap();
+    shows(&mut monitor, LINKS, &["[ P Pair ] [ Esc Close ]"]);
+    focused(&mut monitor, LINKS, "[ Esc Close ]");
+    leave(monitor);
+
+    let relays: Vec<_> = [(1, "pi-cmd"), (2, "yak-cmd")]
+        .map(|(id, command)| StandInRelay::advertising(vec![advertised(id, command)]))
+        .into();
+    for relay in &relays {
+        paired(&hub, relay);
+    }
+    rename(&hub, &["pi", "yak"]);
+    let mut monitor = framed_monitor(&hub);
+    lists(&mut monitor, &[&["pi", "pi-cmd"], &["yak", "yak-cmd"]]);
+    let listed = [
+        ("Pair relay", "P in the dialog"),
+        ("Edit relay", "E in the dialog"),
+        ("Disconnect relay", "D in the dialog"),
+        ("Reconnect relay", "R in the dialog"),
+        ("Forget relay", "Delete in the dialog"),
+    ];
+    palette(&mut monitor, " relay", &listed);
+    assert!(!monitor.screen().contains("Open the links dialog first"));
+
+    monitor.send(ESCAPE).unwrap();
+    palette(&mut monitor, "forget relay", &listed[4..]);
+    monitor.send("\r").unwrap();
+    row(&mut monitor, &["pi", "Linked"]);
+    focused(&mut monitor, LINKS, "[ Del Forget ]");
+    monitor.send("\x1b[B").unwrap();
+    let print = format!("Fingerprint {}", relay_print(&hub, 1));
+    shows(&mut monitor, LINKS, &[&print]);
+    focused(&mut monitor, LINKS, "[ Del Forget ]");
+    monitor.send("\r").unwrap();
+    shows(&mut monitor, FORGET, &["Forget yak?"]);
+    focused(&mut monitor, FORGET, "[ Cancel ]");
+    monitor.send("\r").unwrap();
+    let cancelled = |screen: &str| !screen.contains("╭─ Forget the relay ");
+    monitor.wait_for_screen(cancelled).unwrap();
+    assert_eq!(names(&hub), ["pi", "yak"]);
+    close(&mut monitor);
+
+    // The dialog still highlights yak.
+    palette(&mut monitor, "disconnect relay", &listed[2..3]);
+    monitor.send("\r").unwrap();
+    shows(&mut monitor, LINKS, &[&print]);
+    focused(&mut monitor, LINKS, "[ D Disconnect ]");
+    monitor.send(" ").unwrap();
+    row(&mut monitor, &["yak", "Disconnected"]);
+    focused(&mut monitor, LINKS, "[ Esc Close ]");
+    close(&mut monitor);
+    palette(&mut monitor, "reconnect relay", &listed[3..4]);
+    monitor.send("\r").unwrap();
+    focused(&mut monitor, LINKS, "[ R Reconnect ]");
+    monitor.send("\x1b[A").unwrap();
+    focused(&mut monitor, LINKS, "[ Esc Close ]");
+    monitor.send("\x1b[B\x1b[D\x1b[D").unwrap();
+    focused(&mut monitor, LINKS, "[ R Reconnect ]");
+    monitor.send("\r").unwrap();
+    row(&mut monitor, &["yak", "Linked"]);
+    close(&mut monitor);
+
+    palette(&mut monitor, "pair relay", &listed[..1]);
+    monitor.send("\r").unwrap();
+    shows(&mut monitor, LINKS, &["Pair with a relay", "Address ["]);
+    monitor.send(ESCAPE).unwrap();
+    shows(&mut monitor, LINKS, &[LINKED_BUTTONS]);
+    leave(monitor);
+    for relay in relays {
+        relay.finish();
+    }
+    hub.assert_clean();
+}
+
 /// LNK-02 and LNK-03 (Monitor, #1487): with key hints off the buttons show
 /// without their keys. On a narrow host the row drops the keys, then whole
 /// buttons from its end, but never the focused one. The relay commands' keys

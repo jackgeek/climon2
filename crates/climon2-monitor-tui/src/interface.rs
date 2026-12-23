@@ -512,7 +512,7 @@ impl Interface {
         let monitor = &self.monitor;
         let (keymap, mode) = (&self.keymap, self.mode);
         let available = |command, context: &Context| monitor.available(command, context);
-        let keys = |command| keymap.spelled(command, mode);
+        let keys = |command, over: &Context| keymap.spelled_over(command, mode, over.modal);
         let scene = Scene {
             palette: &device.palette,
             palette_look: command_palette::Look {

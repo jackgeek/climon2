@@ -117,6 +117,20 @@ impl LinksDialog {
         }
     }
 
+    /// A relay command chosen in the palette while it is closed opens it
+    /// (#1502; links-dialog.md, "From the palette"): Pair relay on the form
+    /// for a new relay, and any other with the focus on its button for the
+    /// highlighted one of `relays`, or on Close when that has none. It runs
+    /// on no relay: its user has not seen which one is highlighted.
+    pub(crate) fn open_on(&mut self, command: ConsumerCommand, relays: &[RelayView]) {
+        self.open();
+        if command == ConsumerCommand::Pair {
+            return self.pair(None);
+        }
+        let relay = self.highlighted(relays);
+        self.bar.get_mut().focus(command, relay);
+    }
+
     /// A selection closes it, as it closes every modal element.
     pub(crate) fn close(&mut self) {
         self.open = false;

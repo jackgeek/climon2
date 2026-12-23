@@ -133,7 +133,7 @@ mod tests {
             palette_look: Look {
                 theme,
                 available: &|_, _| Ok(()),
-                keys: &|_| Vec::new(),
+                keys: &|_, _| Vec::new(),
                 bell: true,
             },
             bindings: &crate::bindings::tests::closed(&layout),

@@ -32,10 +32,15 @@ impl Interface {
 
     /// A relay command run on `context`'s relay, as the links dialog's key
     /// or the palette opened over it ran it: pair, edit and forget open
-    /// their form, and disconnect and reconnect act at once.
+    /// their form, and disconnect and reconnect act at once. Chosen in the
+    /// palette while the dialog is closed, it opens the dialog and runs on
+    /// no relay (#1502).
     pub(super) fn relay(&mut self, command: ConsumerCommand, context: &Context) {
         let key = context.relay.map(|relay| relay.relay);
         let relays = self.monitor.relays();
+        if !self.device.links.is_open() {
+            return self.device.links.open_on(command, &relays);
+        }
         let relay = relays.iter().find(|relay| Some(relay.relay) == key);
         if let Some(linking) = self.device.links.run(command, relay) {
             self.ask(library::Action::Link(linking));
@@ -49,9 +54,9 @@ mod tests {
     use super::super::tests::{Runtime, Stopping, started};
     use super::{Command, ConsumerCommand, Interface};
 
-    /// LNK-03 (Monitor supplement): the relay commands are unavailable
-    /// outside the links dialog, with why, and their keys there reach
-    /// nothing; in it Pair relay's key opens its form without the prefix,
+    /// LNK-03 (Monitor supplement): the relay commands' keys reach nothing
+    /// outside the links dialog, though the palette can run them there
+    /// (#1502); in it Pair relay's key opens its form without the prefix,
     /// as the palette opened over it does, and a relay command that does
     /// not apply, with no relay remembered, does nothing by key or from
     /// the palette.
@@ -64,11 +69,7 @@ mod tests {
         let mut stopping = Stopping(started(&home), runtime);
         let interface = &mut stopping.0;
         let pair = Command::Consumer(ConsumerCommand::Pair);
-        let refused = interface.monitor.available(pair, &interface.now());
-        assert_eq!(
-            refused.unwrap_err().to_string(),
-            "Open the links dialog first"
-        );
+        assert_eq!(interface.monitor.available(pair, &interface.now()), Ok(()));
         interface.input(b"p\x1b[3~").unwrap();
         assert!(!interface.device.links.is_open());
         interface.input(b"\x0c").unwrap();
@@ -185,6 +186,74 @@ mod tests {
         show(interface);
         assert!(asked(interface), "now it was");
         interface.input(b"\x1b\x1b[I").unwrap();
+        interface.collected();
+        interface.show().unwrap();
+    }
+
+    /// LNK-03 and KEY-07 (Monitor supplement, #1502): chosen in the palette
+    /// while the links dialog is closed, Pair relay opens it on its form,
+    /// and Forget relay opens it with the focus on its button. Nothing is
+    /// pressed until a frame has shown the dialog; then Down chooses the
+    /// relay and Enter asks first, on Cancel, so a second Enter forgets
+    /// nothing. Over the open dialog the palette's Reconnect relay acts at
+    /// once on the highlighted relay, as before.
+    #[test]
+    fn lnk_03_a_relay_command_chosen_in_the_palette_opens_the_dialog() {
+        let directory = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(directory.path()).unwrap();
+        remember(
+            &home,
+            &[record(1, "first", true), record(2, "second", true)],
+        );
+        let runtime = Runtime::prepared(&home);
+        let mut stopping = Stopping(started(&home), runtime);
+        let interface = &mut stopping.0;
+        let show = |interface: &mut Interface| {
+            // The host has taken what was queued, so a frame is drawn.
+            interface.output = crate::host::Output::default();
+            interface.show().unwrap();
+        };
+        let on_form = |interface: &Interface| {
+            let links = &interface.device.links;
+            links.is_open() && !links.on_table()
+        };
+        interface.input(b"\x10pair relay\r").unwrap();
+        assert!(on_form(interface), "the pair form");
+        interface.input(b"\x1b\x1b[I").unwrap();
+        assert!(interface.device.links.on_table());
+        interface.input(b"\x1b\x1b[I").unwrap();
+        assert!(!interface.device.links.is_open());
+
+        interface.input(b"\x10forget relay\r").unwrap();
+        assert!(interface.device.links.on_table(), "it only opens");
+        interface.input(b"\r").unwrap();
+        interface.input(b"\x1b[B").unwrap();
+        interface.input(b" ").unwrap();
+        assert!(interface.device.links.on_table(), "no frame has shown it");
+        show(interface);
+        interface.input(b"\r").unwrap();
+        assert!(on_form(interface), "Forget asks first");
+        interface.input(b"\r").unwrap();
+        assert!(interface.device.links.on_table(), "it opened on Cancel");
+        let names = |interface: &Interface| {
+            let relays = interface.monitor.relays();
+            relays
+                .into_iter()
+                .map(|relay| relay.name)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(interface), ["first", "second"]);
+
+        show(interface);
+        interface.input(b"\x10reconnect relay\r").unwrap();
+        crate::give_up::wait_for("the highlighted relay reconnected", || {
+            let events = interface.monitor.step(&super::System, &interface.device);
+            interface.deliver(events);
+            let store = std::fs::read(home.join("links/relays.json")).unwrap();
+            let store: serde_json::Value = serde_json::from_slice(&store).unwrap();
+            let kept = |at: usize| store["relays"][at]["disconnected"] == true;
+            (kept(0) && !kept(1)).then_some(())
+        });
         interface.collected();
         interface.show().unwrap();
     }
