@@ -3,10 +3,9 @@
 //! its consumer what each came to. A relay paired with is linked at once
 //! and named in the machine column; a renamed one is named anew; a
 //! forgotten one's sessions leave the list (story 98).
-use super::{Event, LinkNews, Monitor, ids};
+use super::{Event, LinkNews, Monitor};
 use crate::{
     action::{Change, Linking},
-    delete,
     down::{self, Label},
     registry::Recovery,
     remote::Stored,
@@ -114,9 +113,8 @@ impl Monitor {
         let before = self.registry.rows();
         let gone = self.registry.forget(relay);
         let after = self.registry.rows();
-        let selected = self.selected.clone().filter(|id| gone.contains(id));
-        if let Some(id) = selected {
-            self.select(delete::fallback(&id, &ids(&before), &ids(&after)));
+        for id in &gone {
+            self.fall_each(id, &before, &after);
         }
         for id in gone {
             self.terminals.remove(&id);

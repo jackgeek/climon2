@@ -209,7 +209,14 @@ impl Terminal {
                 "the program exited {code} before its output filled the terminal"
             )));
         }
-        full(&self.opened(std::fs::OpenOptions::new().write(true))?)
+        self.blocked(&self.opened(std::fs::OpenOptions::new().write(true))?)
+    }
+
+    /// Whether the terminal's buffer, asked through `device`, is full and
+    /// stays so: the host's reader has stopped, so no late read of its own
+    /// makes room again.
+    fn blocked(&self, device: &std::fs::File) -> io::Result<bool> {
+        Ok(self.parked() && full(device)?)
     }
 
     /// Waits until a program's write to this terminal would wait, its
@@ -220,7 +227,7 @@ impl Terminal {
     /// monitor does (#285).
     pub fn wait_for_output_blocked(&self) -> io::Result<()> {
         let device = self.opened(std::fs::OpenOptions::new().write(true))?;
-        let waited = crate::give_up::poll_for(|| match full(&device) {
+        let waited = crate::give_up::poll_for(|| match self.blocked(&device) {
             Ok(true) => Some(Ok(())),
             Ok(false) => None,
             Err(error) => Some(Err(error)),
@@ -482,5 +489,52 @@ impl Drop for Terminal {
         {
             reader.join().expect("PTY reader panicked");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::give_up;
+    use std::io::Write;
+
+    /// #2017: output is blocked once the reader is parked and the buffer is
+    /// full, and not with either alone: a reader not yet parked may still
+    /// take a chunk of a full buffer, and a parked one leaves room in a
+    /// buffer nothing filled.
+    #[test]
+    fn output_is_blocked_only_with_the_reader_parked_and_the_buffer_full() {
+        let mut command = CommandBuilder::new("/bin/sh");
+        command.args(["-c", "read line"]);
+        let mut terminal = Terminal::spawn(command, 24, 80).unwrap();
+        let mut device = terminal
+            .opened(std::fs::OpenOptions::new().write(true))
+            .unwrap();
+        terminal.stop_reading();
+        give_up::wait_for("the reader to park", || {
+            if terminal.parked() {
+                return Some(());
+            }
+            // Ends a read under way.
+            device.write_all(b"x").unwrap();
+            None
+        });
+        assert!(!terminal.output_blocked().unwrap(), "blocked with room");
+        give_up::wait_for("the buffer to fill", || match device.write(&[b'x'; 1024]) {
+            Ok(_) => None,
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                terminal.output_blocked().unwrap().then_some(())
+            }
+            Err(error) => panic!("{error}"),
+        });
+        terminal.wait_for_output_blocked().unwrap();
+        // As while a read that began before the stop is still to come.
+        terminal.screen.0.lock().unwrap().parked = false;
+        assert!(!terminal.output_blocked().unwrap(), "blocked, not parked");
+        // An open device would keep the output from ending.
+        drop(device);
+        terminal.resume_reading();
+        terminal.send("\n").unwrap();
+        assert_eq!(terminal.wait_exit().unwrap(), 0);
     }
 }

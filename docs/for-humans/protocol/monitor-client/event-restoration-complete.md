@@ -42,3 +42,6 @@ See [wire Complete](../daemon-client/event-restoration-complete.md),
 [limits](../../behaviour/monitor/operational-limits.md).
 [#63](https://github.com/jackgeek/climon2/issues/63) owns application;
 [#71](https://github.com/jackgeek/climon2/issues/71) owns native fields.
+
+A completion also ends a [last screen](event-last-screen.md). No Ready
+answers that one.

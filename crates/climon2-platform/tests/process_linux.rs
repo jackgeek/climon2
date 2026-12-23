@@ -96,7 +96,9 @@ fn boot_clock_since_epoch() -> Duration {
 
 /// #133 / ADR 0005: a Linux daemon records its machine as systemd's machine ID,
 /// which survives reboots, and its PID namespace as the inode that
-/// `/proc/self/ns/pid` names.
+/// `/proc/self/ns/pid` names. A machine ID that does not survive a reboot,
+/// as on a host whose ID is mounted from `/run`, is not recorded (ADR 0014,
+/// #441).
 #[test]
 fn linux_origin_is_the_machine_id_and_the_pid_namespace() {
     let link = std::fs::read_link("/proc/self/ns/pid").unwrap();
@@ -110,10 +112,26 @@ fn linux_origin_is_the_machine_id_and_the_pid_namespace() {
     let machine = std::fs::read_to_string("/etc/machine-id")
         .ok()
         .map(|id| id.trim().to_owned())
-        .filter(|id| !id.is_empty());
+        .filter(|id| id.len() == 32 && id.chars().all(|digit| digit.is_ascii_hexdigit()))
+        .filter(|_| machine_id_survives_reboots());
     let origin = climon2_platform::origin::current().unwrap();
     assert_eq!(origin.pid_namespace, Some(inode));
     assert_eq!(origin.machine_id.map(String::from), machine);
+}
+
+/// Whether this host's `/etc/machine-id` survives a reboot, read from this
+/// process's mounts apart from the code under test: the last mount at the
+/// file, at `/etc` or at the root is neither a tmpfs nor an overlay.
+fn machine_id_survives_reboots() -> bool {
+    let mounts = std::fs::read_to_string("/proc/self/mountinfo").unwrap();
+    let holder = mounts.lines().rfind(|line| {
+        let point = line.split(' ').nth(4);
+        ["/etc/machine-id", "/etc", "/"].map(Some).contains(&point)
+    });
+    let kind = holder
+        .and_then(|line| line.split_once(" - "))
+        .and_then(|(_, tail)| tail.split(' ').next());
+    !matches!(kind, Some("tmpfs" | "overlay"))
 }
 
 #[test]

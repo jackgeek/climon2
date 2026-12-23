@@ -3,11 +3,11 @@
 use super::*;
 
 impl Monitor {
-    /// Gives the selected session the user's keys or mouse report.
-    pub(super) fn give(&mut self, input: Drive, consumer: &dyn Consumer) {
+    /// Gives the session `holder` selected the user's keys or mouse report.
+    pub(super) fn give(&mut self, holder: HolderId, input: Drive, consumer: &dyn Consumer) {
         match input {
-            Drive::Input(bytes) => self.submit(bytes, consumer),
-            Drive::Pointer(bytes) => self.point(bytes, consumer),
+            Drive::Input(bytes) => self.submit(holder, bytes, consumer),
+            Drive::Pointer(bytes) => self.point(holder, bytes, consumer),
             _ => {}
         }
     }
@@ -17,32 +17,23 @@ impl Monitor {
     /// not, the paste is [cut](Monitor::cut) (spec #73, "Paste rules",
     /// "Target changes"). A consumer's modal owns a paste it covers: one
     /// covered part-way is cut.
-    pub(super) fn paste(&mut self, part: Part, consumer: &dyn Consumer) {
+    pub(super) fn paste(&mut self, holder: HolderId, part: Part, consumer: &dyn Consumer) {
+        let consumer = consumer::view(consumer, holder);
         if !consumer.presence().painted() {
-            return self.cut(None);
+            return self.cut(holder, None);
         }
-        let taking = self.taking(consumer);
+        let taking = self.taking_for(holder, consumer);
         if part.starts {
-            self.pasting = taking.as_ref().map(|taking| Pasting {
-                target: taking.target.clone(),
-                bracketed: taking.modes.bracketed_paste,
-            });
+            let began = taking.as_ref();
+            let began = began.map(|taking| (taking.target.clone(), taking.modes.bracketed_paste));
+            self.holders.paste(holder, began);
         }
         let current = taking.map(|taking| taking.target);
-        self.cut(current.as_ref());
-        let ends = part.ends;
-        if let Some(Pasting { target, bracketed }) = &self.pasting {
-            terminal(&mut self.terminals, self.model, &target.0).return_live();
-            let part = Paste {
-                bracketed: *bracketed,
-                starts: part.starts,
-                bytes: part.bytes,
-                ends,
-            };
-            self.supervisor
-                .request(&target.0, Request::Paste(target.1, part));
+        self.cut(holder, current.as_ref());
+        if let Some(((id, authority), paste)) = self.holders.pasted(holder, part) {
+            self.terminal(&id).return_live();
+            self.request(&id, Some(Request::Paste(authority, paste)));
         }
-        self.pasting = self.pasting.take().filter(|_| !ends);
     }
 
     /// A paste whose target no longer takes input as `current` (spec #73,
@@ -50,16 +41,8 @@ impl Monitor {
     /// end, never sent elsewhere, even if the target takes input again. An
     /// application that had bracketed paste on is owed the end marker
     /// (owner decision on #111), which its terminal pays.
-    pub(super) fn cut(&mut self, current: Option<&Target>) {
-        let cut = self
-            .pasting
-            .take_if(|pasting| Some(&pasting.target) != current);
-        if let Some(Pasting {
-            target: (id, authority),
-            bracketed,
-        }) = cut
-            && bracketed
-        {
+    pub(super) fn cut(&mut self, holder: HolderId, current: Option<&Target>) {
+        if let Some((id, authority)) = self.holders.cut(holder, current) {
             self.terminal(&id).cut_paste(authority);
         }
     }
@@ -70,7 +53,13 @@ impl Monitor {
     /// is open over the selected session, its consumer has room for it,
     /// and its control period's restoration is applied, ready and painted.
     pub fn taking(&self, consumer: &dyn Consumer) -> Option<Taking> {
-        let (id, terminal, authority) = self.target(consumer)?;
+        self.taking_for(HolderId::SOLE, consumer)
+    }
+
+    /// [`Monitor::taking`] for `holder`: the session it selected, while its
+    /// view shows it.
+    pub fn taking_for(&self, holder: HolderId, consumer: &dyn Consumer) -> Option<Taking> {
+        let (id, terminal, authority) = self.target(holder, consumer)?;
         let geometry = terminal.geometry();
         terminal
             .view()
@@ -84,16 +73,18 @@ impl Monitor {
             })
     }
 
-    /// The [`Monitor::shown`] session, its terminal and the authority it
-    /// takes input with, while it may take input. `Terminal::input` alone
-    /// learns of a modal or a small consumer only at the next frame; within
-    /// one read of its device, input after a modal opened must already
-    /// reach the modal.
+    /// The session `holder` shows ([`Holder::shown`]), its terminal and the
+    /// authority it takes input with, while it may take input.
+    /// `Terminal::input` alone learns of a modal or a small consumer only at
+    /// the next frame; within one read of its device, input after a modal
+    /// opened must already reach the modal.
     pub(super) fn target(
         &self,
+        holder: HolderId,
         consumer: &dyn Consumer,
     ) -> Option<(&SessionAt, &Terminal, Authority)> {
-        let id = self.shown(consumer)?;
+        let view = consumer::view(consumer, holder);
+        let id = self.holders.get(holder)?.shown(view)?;
         let terminal = self.terminals.get(id)?;
         terminal.input().map(|authority| (id, terminal, authority))
     }
@@ -104,19 +95,27 @@ impl Monitor {
     /// [`Monitor::taking`] has no target then, but keys typed are kept for
     /// it (#1919).
     pub fn typing(&self, consumer: &dyn Consumer) -> Option<Modes> {
-        let terminal = self.terminals.get(self.shown(consumer)?)?;
+        self.typing_for(HolderId::SOLE, consumer)
+    }
+
+    /// [`Monitor::typing`] for `holder`: the session it selected, while its
+    /// view shows it.
+    pub fn typing_for(&self, holder: HolderId, consumer: &dyn Consumer) -> Option<Modes> {
+        let view = consumer::view(consumer, holder);
+        let id = self.holders.get(holder)?.shown(view)?;
+        let terminal = self.terminals.get(id)?;
         let view = terminal.view().filter(|_| terminal.typing())?;
         Some(view.modes())
     }
 
-    /// Submits the keys in `bytes` to the session they are typed for
-    /// ([`Monitor::typing`]), at once or when its restoration is ready;
+    /// Submits the keys in `bytes` to the session `holder` types them for
+    /// ([`Monitor::typing_for`]), at once or when its restoration is ready;
     /// without one they are discarded.
-    pub(super) fn submit(&mut self, bytes: Vec<u8>, consumer: &dyn Consumer) {
-        if bytes.is_empty() || self.typing(consumer).is_none() {
+    pub(super) fn submit(&mut self, holder: HolderId, bytes: Vec<u8>, consumer: &dyn Consumer) {
+        if bytes.is_empty() || self.typing_for(holder, consumer).is_none() {
             return;
         }
-        if let Some(id) = self.selected.clone() {
+        if let Some(id) = self.holds(holder).cloned() {
             let terminal = self.terminal(&id);
             terminal.return_live();
             // A paste cut short ends before the keys typed after it.
@@ -128,12 +127,12 @@ impl Monitor {
 
     /// Submits a mouse report to the target taking input now, under its
     /// current authority; without one it is discarded.
-    pub(super) fn point(&mut self, bytes: Vec<u8>, consumer: &dyn Consumer) {
+    pub(super) fn point(&mut self, holder: HolderId, bytes: Vec<u8>, consumer: &dyn Consumer) {
         if bytes.is_empty() {
             return;
         }
         let target = self
-            .target(consumer)
+            .target(holder, consumer)
             .map(|(id, _, authority)| (id.clone(), authority));
         if let Some((id, authority)) = target {
             self.terminal(&id).return_live();

@@ -361,8 +361,8 @@ clock of their own past the product's:
 - `a_resize_while_the_prompt_waits_is_the_size_the_session_starts_at`
   (#437; uses `CLIMON2_CLI_HOLD`). `tests/exec_windows.rs` has a test of the
   same name, and also
-  `a_nested_session_is_released_only_once_its_client_has_attached` (uses
-  `CLIMON2_CLI_HOLD`) and
+  `a_held_cli_leaves_its_session_without_a_client_until_it_goes_on`, which
+  shows what `CLIMON2_CLI_HOLD` holds back, and
   `the_tests_start_exec_outside_the_session_they_run_in`, which runs again
   with `CLIMON2_SESSION_ID` and `CLIMON2_SESSION_DEPTH` set and shows the
   tests' builders clear them.
@@ -556,7 +556,7 @@ comment names the scenarios it proves.
 | LOSS-02 Pair: every ending leaves each session to its succession | `tests/loss_windows.rs`: `loss_02_every_ending_leaves_each_session_to_its_succession` |
 | LOSS-04 Pair: a killed relay ends only the ordinary session it alone held | `tests/loss_windows.rs`: `loss_04_a_killed_relay_ends_only_the_ordinary_session_it_alone_held` |
 | LOSS-05 Pair: both ends notice a lost link | `tests/loss_windows.rs`: `loss_01_a_link_silent_one_way_is_lost_within_15_seconds_by_either_end` |
-| LOSS-06 Pair: only the selected session nobody took is taken back; one not controlled at the drop recovers passively | `tests/gaps_windows.rs`: `loss_06_only_the_selected_session_nobody_took_is_taken_back`, `loss_06_a_session_not_controlled_at_the_drop_recovers_passively` |
+| LOSS-06 Pair: only the selected session is taken back, whoever took it meanwhile; one not controlled at the drop recovers passively | `tests/gaps_windows.rs`: `loss_06_only_the_selected_session_is_taken_back_whoever_took_it`, `loss_06_a_session_not_controlled_at_the_drop_recovers_passively` |
 | LOSS-07 Pair: a lost relay is redialled by the backoff, and a refusing one every 60 seconds | `tests/loss_windows.rs`: `loss_07_a_lost_relay_is_redialled_by_the_backoff_until_it_returns`, `loss_07_a_refusing_relay_is_redialled_every_60_seconds` |
 | LOSS-08 Pair: an address edit or a reconnect dials a waiting relay at once | `tests/gaps_windows.rs`: `loss_08_an_address_edit_by_command_dials_at_once`, `loss_08_an_address_edit_and_reconnect_dial_at_once` |
 | LOSS-09 Pair: a new connection supersedes a half-dead one, and the screen of a link lost to silence | `tests/loss_windows.rs`: `loss_09_a_new_connection_supersedes_a_half_dead_one`, `loss_01_a_link_silent_one_way_is_lost_within_15_seconds_by_either_end` |

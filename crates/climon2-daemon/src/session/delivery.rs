@@ -8,6 +8,10 @@ pub(super) const LIVE_LIMIT: usize = 16 * 1024 * 1024;
 const RESTORE_WINDOW: usize = 1024 * 1024;
 const RESTORE_TIMEOUT: Duration = Duration::from_secs(30);
 const RESTORE_RATE: usize = 4 * 1024 * 1024;
+/// What a session's last screen (#1913) and the output already queued for
+/// its connection may come to together: half the live queue limit, so its
+/// frames always fit the connection's write window.
+const LAST_SCREEN_LIMIT: usize = LIVE_LIMIT / 2;
 /// The terminal bytes one Display carries at most.
 pub(super) const DISPLAY_CHUNK: usize = 65_535;
 
@@ -257,6 +261,12 @@ fn deadline(started: Duration, prefix_bytes: usize) -> Duration {
     started + RESTORE_TIMEOUT + allowance
 }
 
+/// Whether a last screen that brings a connection's queue to `bytes` is
+/// sent: up to [`LAST_SCREEN_LIMIT`].
+pub(super) fn last_screen_fits(bytes: usize) -> bool {
+    bytes <= LAST_SCREEN_LIMIT
+}
+
 /// The one live queue limit: queued bytes up to `LIVE_LIMIT` are within it.
 pub(super) fn within_limit(bytes: usize) -> Result<(), Overflow> {
     if bytes > LIVE_LIMIT {
@@ -327,6 +337,17 @@ mod tests {
         let mut delivery = Delivery::new(host);
         delivery.restore(vt, authority(1), host, Duration::ZERO);
         delivery
+    }
+
+    /// #1913: a last screen is sent only while it brings its connection's
+    /// queue to at most 8 MiB, half the live queue limit.
+    #[test]
+    fn a_last_screen_fits_up_to_half_the_live_queue_limit() {
+        const EIGHT_MIB: usize = 8 * 1024 * 1024;
+        assert!(last_screen_fits(0));
+        assert!(last_screen_fits(EIGHT_MIB));
+        assert!(!last_screen_fits(EIGHT_MIB + 1));
+        assert!(within_limit(2 * EIGHT_MIB).is_ok());
     }
 
     #[test]

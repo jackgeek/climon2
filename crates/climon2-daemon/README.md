@@ -100,8 +100,9 @@ execs the command. Empty and non-UTF8 inherited values remain unchanged.
 On Windows there is no exec helper. The daemon instead starts its own private
 `--break-console <leader PID>` entry point, detached, when a Break request
 arrives ([#326](https://github.com/jackgeek/climon2/issues/326)): it attaches
-to the command's console, generates `CTRL_BREAK_EVENT` there and exits 0, or
-125 when it could not. On Unix that entry point is an invalid invocation.
+to the command's console, once the command has joined it, generates
+`CTRL_BREAK_EVENT` there and exits 0, or 125 when it could not. On Unix that
+entry point is an invalid invocation.
 
 A short-lived authenticated `<private runtime>/<guid>.exec` socket confirms the exec:
 the helper sends an attempt marker, and successful exec closes its CLOEXEC
@@ -278,6 +279,20 @@ Both are `unsupported_capability` unless the connection's Open selected
 `yield-v1`, and `session_terminating` during committed termination; a
 Retake that would be granted is `resource_limit` once the last period is
 issued (`session/wire/yielding.rs`).
+
+A session that ends sends its
+[last screen](../../docs/for-humans/protocol/daemon-client/event-restoration-begin.md#last-screen)
+(#1913) to the connection that yielded control last, once, as the command's
+result becomes final and before that connection's Command final. It is owed
+only while no control period has started since the yield and the connection
+is still registered (`control::yielding::Yielder`, `Control::last_screen`).
+It is a canonical restoration under a new restoration ID of the period
+yielded, whose Restoration begin says `last_screen`, and it admits nothing:
+the connection stays a passive monitor connection. It is queued whole in
+one turn, so the daemon waits for no reader, and it is not sent when it
+would take the connection's queue past 8 MiB, half the live queue limit, or
+while a synchronized update is pending (`session/wire/yielding.rs`,
+`session/delivery.rs`).
 
 Every revision-1 connection shares these bounds (#90): it counts toward
 the 64 connections, and output that would take its queue past 16 MiB (each
@@ -737,6 +752,7 @@ Each test's doc comment cites the acceptance-matrix IDs it covers.
 | CTL-04 (Fault, `rejection-overflow` and `CLIMON2_DAEMON_HOLD` hooks): a connection lost to its own output queue's overflow departs at once, before anything the daemon reads later in the same pass. A registration lost in the pass that reads the final attachment's Leave is never promoted, and the session stays detached. A non-controlling attachment lost in the pass that reads the controller's Leave is never handed control: an ordinary session stays detached as if it had left first, and a registration behind it is promoted under the very next control period. A controller lost in the pass that reads a registration's Leave promotes that registration first, so it leaves as an attachment | `a_registration_lost_to_an_overflow_is_never_promoted`, `an_attachment_lost_to_an_overflow_never_inherits_control`, `an_attachment_lost_to_an_overflow_yields_to_the_next_registration`, `a_controller_lost_to_an_overflow_promotes_before_a_later_leave` |
 | CTL-06 (Contract, `yield-v1`): a monitor's Yield ends its attachment and keeps its connection, a passive monitor connection again that receives no Display; a yielding controller hands control back to the most recently controlling remaining attachment (`hand_back`) and no registration is promoted; a non-controlling attachment's Yield changes nothing for the controller; with no attachment left an ordinary or kept session runs on detached, with no controller, and outlives the loss of every monitor; a registration's Yield is a no-op; Yield is `session_terminating` during committed termination, and once the counters are exhausted the remaining attachments are failed | `a_yield_hands_control_back_and_promotes_nobody`, `a_yield_without_control_ends_only_the_attachment`, `a_yield_with_no_attachment_left_leaves_the_session_running_without_a_controller`, `committed_termination_refuses_a_yield_and_a_retake`, and the unit tests in `control::yielding::tests` |
 | CTL-07 (Contract, `yield-v1`): a Retake naming the control period last held is granted at once while the session has no controller and no period has started since: Control granted (`retake`), its restoration, and a success naming the new authority; it is declined with no effect while the session has a controller, once another client has controlled the session since, even after that control ended, and for a period never issued; `session_terminating` during committed termination, and `resource_limit` (LIM-05, `CLIMON2_DAEMON_ISSUED` hook) when it would be granted but the last period is issued | `a_retake_is_granted_only_while_nobody_has_controlled_the_session_since`, `committed_termination_refuses_a_yield_and_a_retake`, `a_retake_is_refused_once_the_last_control_period_is_issued`, and the unit tests in `control::yielding::tests` |
+| CTL-09 (Contract, `yield-v1`, #1913): a session that ends while yielded sends its last screen, marked as such and under a new restoration of the period yielded, to the connection that yielded control last, before its Command final; that connection receives no Display while the session runs; a passive monitor connection that never controlled the session, a monitor whose yielded session another client controlled since, and every connection of a session that ends under a client's control receive the Command final alone; a monitor that reads nothing delays neither the Command final of another connection nor the daemon's end; a last screen over its bound, or of a screen not settled, is not sent | `tests/revision1/last_screen.rs`: `a_session_that_ends_while_yielded_sends_its_last_screen_to_who_yielded_it`, `a_monitor_whose_yielded_session_was_controlled_since_receives_no_last_screen`, `a_session_that_ends_under_another_clients_control_sends_no_last_screen`, `a_monitor_that_reads_nothing_delays_neither_the_end_nor_another_connection`, `a_last_screen_over_its_bound_is_not_sent`; the unit tests in `control::yielding::tests`, with `the_last_screen_is_not_sent_while_the_screen_is_not_settled`; `a_last_screen_fits_up_to_half_the_live_queue_limit` (`session/delivery.rs`) |
 | COM-01 (Contract, `yield-v1` selection, and the `CLIMON2_DAEMON_WITHHOLD` hook): the hello advertises `yield-v1` and only a monitor-mode Open selects it; an interactive Open drops it when optional and is rejected when it requires it, as is a Kill requiring it; Yield and Retake are `unsupported_capability` without effects on a connection that did not select it or opened nothing. A session daemon that withholds the family does not advertise or select it and behaves as before: a monitor keeps the control it took, its Leave hands control back and the final attachment's Leave promotes the registration | `yield_and_retake_need_the_family_a_monitor_open_selected`, `a_session_daemon_without_the_family_behaves_as_before`, `hello_advertises_revision1_beside_the_frozen_tokens_and_state` |
 | STA-01, NOT-01 and STA-07 (Contract, controllable clock): changed output is running at its sample; ten seconds of inactivity report needs_attention with no transient idle and nothing a millisecond earlier; accepted Input clears pending and acknowledged attention before its acceptance; repeated Input re-arms the two-second window, ending idle exactly then; pending requests coalesce with hidden activity and no new time, acknowledgement keeps the episode, a later request starts the next one, and viewing never acknowledges; tied and distinct change times are exact | `inactivity_requests_attention_atomically_and_input_clears_both_attention_paths`, `repeated_input_re_arms_the_two_second_user_window`, `requests_coalesce_while_pending_and_re_arm_after_acknowledgement` |
 | STA-01 (Contract, final states): the final status rides Command final, never Status changed, and a later deadline, Set viewing or Acknowledge changes nothing | `a_final_status_rejects_late_deadlines_viewing_and_acknowledgement`, `interactive_open_selects_supported_families_and_rejects_without_effects` |

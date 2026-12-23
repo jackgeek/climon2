@@ -194,6 +194,7 @@ impl Attached {
         let begin = RestorationBegin {
             authority: self.authority(),
             geometry,
+            last_screen: false,
         };
         assert_eq!(
             message(&mut self.stream),

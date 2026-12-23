@@ -6,7 +6,7 @@
 //! the hub monitor keeps its rows' history and redials by itself, and the
 //! relay takes the hub monitor's new connection in place of a half-dead
 //! one, and the hub monitor takes control back by itself only of the
-//! selected session it controlled that nobody controls since.
+//! selected session it controlled, whoever has controlled it since.
 //! Expectations come from the link loss (#198), authority (#197) and
 //! keepalive (#477) resolutions.
 //!
@@ -1064,9 +1064,11 @@ fn rows() -> [&'static [&'static str]; 3] {
 /// hub monitor takes control of Alpha again by itself, and not of Beta,
 /// which was not selected. Then the link drops again and a local client
 /// takes control of Alpha during the gap: after the reconnect the hub
-/// monitor shows the placeholder, and the local client keeps control.
+/// monitor, which shows Alpha, takes control of it again all the same
+/// (owner decision, 2026-12-22), and the local client shows that the
+/// session is viewed elsewhere.
 #[test]
-fn loss_06_only_the_selected_session_nobody_took_is_taken_back() {
+fn loss_06_only_the_selected_session_is_taken_back_whoever_took_it() {
     let clocks = Clocks::new();
     let (hub, mut relay) = linked_on(&clocks);
     let alpha = watched(&relay.package, "Alpha");
@@ -1119,21 +1121,16 @@ fn loss_06_only_the_selected_session_nobody_took_is_taken_back() {
         },
     );
     let mut attach = attach.unwrap();
-    // Whether to take control back is settled once, as Alpha's new client
-    // opens, in the step that would start taking it; the placeholder shows
-    // only after a step that took nothing, so nothing is taken by itself.
-    shows(&mut monitor, PLACEHOLDER);
+    // The hub monitor takes Alpha back from the local client, as Alpha's
+    // new client opens.
+    shows(&mut attach, VIEWED_ELSEWHERE);
+    shows(&mut monitor, &hub_size());
     assert!(
-        monitor.screen().contains(PLACEHOLDER),
+        !monitor.screen().contains(PLACEHOLDER),
         "{}",
         monitor.screen()
     );
-    assert!(
-        !attach.screen().contains(VIEWED_ELSEWHERE),
-        "{}",
-        attach.screen()
-    );
-    assert!(controlled(&relay.package, &alpha), "the local client's");
+    assert!(controlled(&relay.package, &alpha), "the hub monitor's");
 
     leave(monitor);
     finish(&relay.package);

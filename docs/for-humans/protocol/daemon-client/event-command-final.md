@@ -164,3 +164,7 @@ result. When the
 daemon never learns how the command ended, because its hang-up or the kill
 of what remained of the command's terminal session failed before it reaped
 the command, it sends no Command final: the streams end without one.
+
+For the one monitor connection owed the session's
+[last screen](event-restoration-begin.md#last-screen), that screen's records
+come right before its Command final.

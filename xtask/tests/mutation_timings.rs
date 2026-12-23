@@ -71,7 +71,7 @@ fn a_run_is_summarized_as_kills_each_workers_time_and_the_slowest_stages() {
         line(180, "worker-10", "a.rs", "--lib", "build", "180.0 0"),
         line(180, "worker-0", "a.rs", "--lib", "test", "60.0 101"),
         // Two minutes to change files.
-        line(330, "worker-0", "b.rs", "warm build", "copy", "30.0 0"),
+        line(330, "worker-0", "b.rs", "kept build", "copy", "30.0 0"),
         line(360, "worker-0", "b.rs", "--lib", "build", "30.0 101"),
         line(480, "worker-10", "a.rs", "--lib", "test", "300.0 0"),
         // The last mutant handed out, at 6 minutes.
@@ -108,7 +108,11 @@ fn a_run_is_summarized_as_kills_each_workers_time_and_the_slowest_stages() {
         "{text}"
     );
     assert!(
-        text.contains("The workers copied it 2 times: 60.0 s median, 60.0 s longest.\n"),
+        text.contains(
+            "The workers copied it 1 times: 60.0 s median, 60.0 s longest.\n\
+             The workers brought their own builds back to it 1 times: 30.0 s median, \
+             30.0 s longest.\n"
+        ),
         "{text}"
     );
     assert!(

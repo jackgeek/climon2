@@ -625,6 +625,21 @@ mod tests {
         }
     }
 
+    /// Every scenario names a test its target holds. `--exact` with a name
+    /// no test has runs nothing and passes, so a renamed test would only
+    /// show as marks that never came, against a release archive.
+    #[test]
+    fn every_scenario_names_a_test_of_its_target() {
+        let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("../crates");
+        for scenario in every_scenario() {
+            let target = format!("{}/tests/{}.rs", scenario.package, scenario.target);
+            let source = std::fs::read_to_string(crates.join(&target))
+                .unwrap_or_else(|why| panic!("{target}: {why}"));
+            let test = format!("\nfn {}()", scenario.test);
+            assert!(source.contains(&test), "{target} has no {}", scenario.test);
+        }
+    }
+
     /// Every bound names marks of its scenario, and a least below its most.
     #[test]
     fn every_bound_is_well_formed() {

@@ -468,6 +468,26 @@ the `Instance` interface, as a monitor does.
 | CTL-07 Contract: once its Yield handed control back to the terminal client, the consumer learns that its Retake was declined | `an_embedding_consumer_learns_that_its_retake_was_declined` |
 | CTL-06 and CTL-07 Contract, a daemon that withholds `yield-v1` by its test hook (test build only): Yield and Retake are refused as unsupported, and the consumer keeps its control | `an_embedding_consumer_keeps_its_control_without_the_family` |
 
+### The monitor yields and takes control (`tests/yielding_monitor.rs`, ADR 0019, #1310)
+
+Each scenario drives the packaged monitor through a terminal, with the
+installed libraries and real session daemons. A session daemon's own
+report of its attachments and controller (`c2 list`) is the proof that
+control was given up or kept.
+
+| Scenario | Named test |
+|---|---|
+| CTL-02 Monitor: choosing another session leaves the first with no attachment and no controller, and keys reach only the session shown; choosing it again takes control of it, and so does choosing a yielded session that another client controlled and left | `ctl_02_switching_away_yields_and_choosing_again_takes_control` |
+| CTL-04 Monitor: a monitor promoted for a session it is not showing yields at once, the selection and the keys stay where they were, and choosing the session later takes control of it | `ctl_04_a_promotion_for_a_session_not_shown_is_yielded_at_once` |
+| CTL-08 Monitor: an ordinary and a kept session, each left by the monitor that was its only attachment, run on with no controller; the row of the one left still follows its status; both outlive the monitor's exit and can be attached again | `ctl_08_a_session_left_with_no_attachment_runs_on_and_outlives_the_monitor` |
+| CTL-09 Monitor: while another client controls a yielded session, choosing it takes control from that client, which shows that the session is viewed elsewhere | `ctl_09_choosing_a_session_another_client_controls_takes_control_of_it` |
+| CTL-02 Monitor: a confirmed Delete of the session shown lets the selection fall to another session, which the monitor takes control of: one it yielded, and one another client controls, which then shows that the session is viewed elsewhere | `ctl_02_a_selection_that_falls_to_a_session_takes_control_of_it` |
+| CTL-09 Monitor: two monitors show one session; the one whose user chose it last controls it, the other shows the placeholder and takes nothing back whatever is printed or typed, and its take-control key takes it again | `ctl_09_two_monitors_showing_one_session_settle` |
+| CTL-09 Monitor and Fault, a switch away and back before the Yield is answered (the session daemon stopped meanwhile): the monitor shows none of the session's content and delivers no key until the daemon serves the Yield and then the Take control | `ctl_09_a_switch_away_and_back_before_the_yield_is_answered_takes_control` |
+| CTL-09 Monitor and Fault, a switch away and back while the client has no room for the Yield (the session daemon stopped, keys typed until one is refused): the session shows as Acquiring, and once the daemon runs the Yield goes, then the Take control, and keys reach the session | `ctl_09_a_switch_away_and_back_with_no_room_for_the_yield_takes_control` |
+| CTL-09 Monitor (#1913): a session that ends while yielded shows its outcome and its last screen, with what it printed after the yield; one the monitor never controlled shows its outcome and no terminal content | `ctl_09_a_session_that_ends_while_yielded_shows_its_outcome_and_last_screen` |
+| CTL-10 Monitor and Fault, session daemons that withhold `yield-v1` by their test hook (test build only): switching keeps control in the background, a promotion stays controlled in the background, and choosing either again shows it | `ctl_10_a_daemon_without_the_family_keeps_control_in_the_background` |
+
 ### Clipboard copies (`tests/clipboard.rs`, #476, #1273)
 
 Packaged, against real daemons, with no test hook, so each runs in a test
@@ -543,6 +563,14 @@ records every clipboard store it is asked for.
 | Story 61 Contract, with a real session daemon: copies made from restorations the monitor library gives before, while and after a session writes, each fed the presentation after it, paint what the library's own model paints after every step: Displays cut inside sequences and characters, a resize between that supersedes the copies, and the view frozen at the command's end | `copies_fed_restorations_and_then_the_presentation_paint_what_the_model_paints` |
 | CTL-05 Contract, with a real session daemon (#1919): a key typed before the monitor hears of a resize's restoration, one typed while it is on its way and one typed once it takes input reach the session in order, each once | `keys_typed_around_a_resize_reach_the_session_in_order_and_once` |
 
+### Several shown sessions at once (`tests/holders_library.rs`, #1314)
+
+| Behaviour | Test |
+|---|---|
+| Contract, with real session daemons: two holders on two sessions, each session with its own view's size and keys; a session another holder shows is refused to a choice and to an automatic return, and neither holder changes | `two_holders_show_two_sessions_and_neither_takes_the_others` |
+| ADR 0019, #1137 Contract, with real session daemons: an automatic return takes back a session nobody controlled since, and leaves one another client controlled free, with the placeholder, until an explicit choice | `an_automatic_return_takes_back_only_what_nobody_controlled_since` |
+| ADR 0019, #1314 Contract, with real session daemons: an automatic return while the client has no room for the Yield (the session daemon stopped, keys submitted until one is refused) controls the session once the daemon runs, and keys reach it | `an_automatic_return_with_no_room_for_the_yield_takes_the_session_back` |
+
 ### Monitor (#74, spec #73)
 
 `tests/monitor.rs` drives the installed `c2 monitor`/`m` on macOS and Linux, from outer shells that title the host and record
@@ -599,7 +627,7 @@ earlier run would, so they open on the empty state.
 | COM-04 (Fault; #1281) with `chunk_bytes` as large as `request_bytes`, a paste of a full chunk is cut to fit with the request's cost: its first chunk arrives and the session stays open to typing | `a_paste_of_a_chunk_as_large_as_the_request_queue_is_cut_to_fit` |
 | INP-04 (Fault) revocation, a new restoration and a too-small host in the middle of a paste, and revocation with a prefix pending, discard the rest and the prefix; after the restoration (once ready) and the too-small host (at once) the application gets the end marker (owner decision on #111) | `a_target_change_discards_the_rest_of_a_paste_and_a_pending_prefix` |
 | INP-04 (Fault: disconnect) the selected session's daemon killed with a prefix pending discards the prefix; the next key is no exit and reaches no other session | `a_disconnect_discards_a_pending_prefix` |
-| REC-01 (Fault: transport loss), REC-02 (Fault), COM-03, COM-05, DSC-05 (#116) a fake daemon's lost connection keeps its history read-only under exactly `Reconnecting...` while the retry is scheduled and while it runs; the reconnect shows the placeholder and the new client was sent nothing but its Leave | `a_lost_connection_keeps_its_history_read_only_while_its_retry_is_scheduled`, `a_lost_connection_keeps_its_history_read_only_until_a_passive_reconnect` |
+| REC-01 (Fault: transport loss), REC-02 (Fault), COM-03, COM-05, DSC-05 (#116) a fake daemon's lost connection keeps its history read-only under exactly `Reconnecting...` while the retry is scheduled and while it runs; the reconnect shows the placeholder and the new client was sent nothing but its Leave | `a_lost_connection_keeps_its_history_read_only_while_its_retry_is_scheduled`, `a_lost_connection_keeps_its_history_read_only_until_the_reconnect_takes_control` |
 | REC-02, REC-01, HDL-01, COM-06, DSC-05 (#116) a killed daemon's history read-only under `Reconnecting...`, then `Session no longer exists` with retries stopped, the wheel scrolling it; `c2 kill` leaves a final row selectable read-only with no content, never retried; discovery continues | `killed_and_ended_sessions_stay_read_only_and_are_never_retried` |
 | REC-01 (Fault: missing library, repaired installation, permanent rejection, backoff with jitter and cap), LIB-02, DSC-05 (Fault) (#116) | `failed_clients_retry_with_backoff_until_repaired_or_rejected_for_good` |
 | REC-01 (Fault: contained panic), LIB-05 (#116; hooked only) | `a_contained_panic_is_retried_on_its_own_row` |
@@ -619,10 +647,10 @@ earlier run would, so they open on the empty state.
 | TRM-06 (owner decision on #112) labels that fit exactly are whole, one cell longer truncated with `…`, wide and combining text cell-safe, an empty title keeping the latest, a status change moving nothing | `overflowing_titles_are_truncated_statically_with_an_ellipsis` |
 | TRM-01 (#108's note on #112) underline styles, cursor shape, blink and visibility, the 1049 alternate screen and a synchronized update spanning two writes reach the host | `underline_styles_cursor_styles_screens_and_synchronized_updates_reach_the_host` |
 | TRM-04 resizes to a narrower host, a too-small one and back under continuous output show only coherent frames, and the session gets every size sent and none while too small | `resizes_under_continuous_output_show_only_coherent_frames` |
-| DEL-01, DEL-02 (#117; Remove for a gone session, owner decision on #116) default Cancel, no leak, nothing sent on cancel; a confirmed Kill removes only its session after its daemon ended, logs kept; a non-acquiring fallback; a gone session only removed and its stale metadata never listed again | `delete_terminates_or_removes_only_the_confirmed_session` |
+| DEL-01, DEL-02 (#117; Remove for a gone session, owner decision on #116) default Cancel, no leak, nothing sent on cancel; a confirmed Kill removes only its session after its daemon ended, logs kept; a fallback that takes control (owner decision, 2026-12-22); a gone session only removed and its stale metadata never listed again | `delete_terminates_or_removes_only_the_confirmed_session` |
 | INP-01, NOT-03 (Delete-dialog cases, owner decision on #117) prefix+s and prefix+? inert, prefix+j cancels and jumps, prefix+x exits; cancelling Delete never acknowledges | `inside_the_delete_dialog_prefix_j_cancels_and_jumps_and_prefix_x_exits` |
 | DEL-01, DEL-02 (Fault, #117) a held Kill sent once, a repeated Delete opening nothing, other sessions usable; a refused Kill keeps its row with why | `a_held_kill_is_sent_once_and_a_refused_one_keeps_its_row_with_why` |
-| DEL-02 (Fault, #117) a lost Kill never resent, the passive client learning the outcome, the row kept until the held Leave is answered, a fallback never sent Acquire, no rediscovery of a still-answering daemon | `a_lost_kill_is_never_sent_again_and_removal_waits_for_the_outcome_and_cleanup` |
+| DEL-02 (Fault, #117) a lost Kill never resent, the passive client learning the outcome, the row kept until the held Leave is answered, a fallback sent one Acquire, no rediscovery of a still-answering daemon | `a_lost_kill_is_never_sent_again_and_removal_waits_for_the_outcome_and_cleanup` |
 | DEL-01, DEL-02 (Fault, #117) a session ending while asked offers Remove for the same session through a reorder; no Kill; removal after its held Leave | `a_session_ending_while_asked_is_only_removed_after_its_cleanup` |
 | DEL-01 (Fault, #117) a dialog whose never-connected row discovery drops closes, retargeting nothing; EXT-02 (Monitor, Fault, #118) that row's client, still waiting for its Open at prefix+x, fail-stops at the deadline with 125 naming it | `a_dialog_whose_row_is_dropped_closes_without_retargeting` |
 

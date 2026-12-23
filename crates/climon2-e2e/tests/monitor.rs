@@ -1611,14 +1611,36 @@ fn clock(package: &Package, millis: Option<u64>) -> PathBuf {
     path
 }
 
+/// [`kept`], by a session daemon that does not offer `yield-v1` (its test
+/// hook; a test build only): a daemon from before ADR 0019.
+fn kept_without_yield(package: &Package, script: &str, finish: &str) -> String {
+    let at = clock(package, None);
+    let withheld = ("CLIMON2_DAEMON_WITHHOLD", Path::new("yield-v1"));
+    kept_with(
+        package,
+        script,
+        finish,
+        vec![("CLIMON2_DAEMON_CLOCK", &at), withheld],
+    )
+}
+
 /// [`kept`], with the daemon reading its status clock from `clock`,
 /// if one is given.
 fn kept_on(package: &Package, script: &str, finish: &str, clock: Option<&Path>) -> String {
+    kept_with(
+        package,
+        script,
+        finish,
+        Vec::new()
+            .into_iter()
+            .chain(clock.map(|clock| ("CLIMON2_DAEMON_CLOCK", clock)))
+            .collect(),
+    )
+}
+
+/// [`kept`], its daemon given the test `hooks`.
+fn kept_with(package: &Package, script: &str, finish: &str, hooks: Vec<(&str, &Path)>) -> String {
     let script = format!("{script}\nuntil [ -e \"$HOME/{finish}\" ]; do sleep 0.05; done");
-    let mut hooks = Vec::new();
-    if let Some(clock) = clock {
-        hooks.push(("CLIMON2_DAEMON_CLOCK", clock));
-    }
     let output = support::scripted_with(
         package,
         "c2",
@@ -2327,6 +2349,7 @@ fn await_file(path: &Path) {
 }
 
 /// Daemon wire revision 1 frame types, from the daemon wire reference.
+const ACQUIRE: u8 = 0x33;
 const LEAVE: u8 = 0x37;
 const KILL: u8 = 0x38;
 const RESPONSE: u8 = 0x40;
@@ -3771,8 +3794,9 @@ fn the_selected_session_fills_the_host_below_one_top_row_at_its_effective_geomet
 /// CTL-05 (Monitor) and TRM-03 (real host resizes): Resize goes only to the
 /// selected controller. Selecting a session, initially or explicitly, sizes
 /// it to the host less the top row; after another is selected, host resizes
-/// reach only that one, although the first stays controlled in the
-/// background; selecting the first again sizes it to the host as it is then.
+/// reach only that one, the first having been yielded (ADR 0019);
+/// selecting the first again takes control of it and sizes it to the host as it is
+/// then.
 #[test]
 fn host_resizes_reach_only_the_selected_controller() {
     let package = Package::new();
@@ -3796,9 +3820,13 @@ fn host_resizes_reach_only_the_selected_controller() {
     terminal.send("\x1dg").unwrap();
     enter_on(&mut terminal, "First");
     sized_to(&package, "First", &["24 80", "29 120", "34 90"]);
-    for session in package.list() {
-        assert_eq!(session["state"]["controlled"], true, "{session}");
-    }
+    let state = |title: &str| listed(&package, title)["state"]["controlled"].clone();
+    assert_eq!(state("First"), true);
+    listed_as(
+        &package,
+        "Second",
+        &json!({"lifecycle": "detached", "attachments": 0, "controlled": false}),
+    );
     terminal.send("\x1dx").unwrap();
     support::assert_released(&package, &mut terminal, 0);
     finish_sessions(&package, "finish");
@@ -4726,16 +4754,17 @@ fn uncontrolled_screen(label: &str, status: &str, says: &str) -> String {
 /// revoked), DSC-05 (Monitor: revocation) and INP-01 (Monitor: takeover):
 /// Alpha, the first to appear after an empty start, is the initial
 /// selection (#266); explicitly selecting
-/// Beta then leaves Alpha controlled by the monitor in the background, and
-/// typed keys reach only the selected session. Alpha's title updates in the
-/// background, under the large drawer, and switching back shows Alpha at once. When another client attaches,
+/// Beta then yields Alpha (ADR 0019), which its daemon reports with no
+/// attachment, and typed keys reach only the selected session. Alpha's
+/// title updates while it is yielded, under the large drawer, and switching
+/// back takes control of Alpha again. When another client attaches,
 /// the last acquisition wins: the selection stays on Alpha, which shows
 /// only the placeholder with its takeover hint, never its cached output;
 /// typed keys and a host resize reach no session, the take-control key does
 /// nothing in the large drawer or the key introduction, Alpha's title still
 /// updates, and the monitor never takes control back by itself. The
 /// take-control key then acquires Alpha and is consumed; once the monitor
-/// controls Alpha it is ordinary input. Beta, background throughout, then
+/// controls Alpha it is ordinary input. Beta, yielded meanwhile, then
 /// receives only what is typed once it is selected again.
 #[test]
 fn a_revoked_selection_shows_only_the_placeholder_until_the_take_control_key() {
@@ -4759,9 +4788,9 @@ fn a_revoked_selection_shows_only_the_placeholder_until_the_take_control_key() {
     first_row_starts(&terminal, "RAW");
     terminal.send("b").unwrap();
     received_by(&package, "Beta", b"b");
-    let attached =
-        serde_json::json!({"lifecycle": "attached", "attachments": 1, "controlled": true});
-    listed_as(&package, "Alpha", &attached);
+    let yielded =
+        serde_json::json!({"lifecycle": "detached", "attachments": 0, "controlled": false});
+    listed_as(&package, "Alpha", &yielded);
 
     terminal.send("\x1dg").unwrap();
     shows_row(&mut terminal, &format!("║{RUNNING} Alpha"));
@@ -4827,8 +4856,8 @@ fn a_revoked_selection_shows_only_the_placeholder_until_the_take_control_key() {
     ready_at(&mut terminal, "Alpha revoked", RUNNING, "29 120");
     terminal.send("td").unwrap();
     received_by(&package, "Alpha", b"actd");
-    // Beta, in the background all along, received nothing more: once
-    // selected, what it receives next follows anything sent before.
+    // Beta, yielded all along, received nothing more: once selected and
+    // taken again, what it receives next follows anything sent before.
     terminal.send("\x1dg").unwrap();
     enter_on(&mut terminal, "Beta");
     top_row_is(&mut terminal, &controlled("Beta", RUNNING));
@@ -4840,8 +4869,8 @@ fn a_revoked_selection_shows_only_the_placeholder_until_the_take_control_key() {
     // title itself is checked.
     support::assert_released(&package, &mut terminal, 0);
     assert_eq!(terminal.title().as_deref(), Some(TITLE));
-    // The monitor's exit handed Alpha back to the attached client, whose
-    // grant resized it back to that client's host.
+    // Leaving Alpha for Beta yielded it, which handed Alpha back to the
+    // attached client, whose grant resized it back to that client's host.
     attached_ready(&mut other);
     detach(other);
     finish_sessions(&package, "finish");
@@ -5222,7 +5251,9 @@ fn enter_selects_starting_and_unavailable_rows_read_only_until_the_user_acquires
     package.assert_clean();
 }
 
-/// CTL-04 (Monitor): when the only attached client of a session detaches,
+/// CTL-10 (Monitor, Fault; test build only), as CTL-04 stood before
+/// ADR 0019: Promoted's daemon withholds `yield-v1`, so the monitor cannot
+/// yield it. When the only attached client of a session detaches,
 /// the daemon promotes the monitor's passive client. The monitor applies
 /// that restoration and keeps the model live in the background without
 /// selecting the session, resizing it or sending it input: the selection
@@ -5232,6 +5263,9 @@ fn enter_selects_starting_and_unavailable_rows_read_only_until_the_user_acquires
 /// output written since included; only now is the session resized.
 #[test]
 fn promotion_keeps_a_background_model_without_selection_resize_or_input() {
+    if archive() {
+        return;
+    }
     let package = Package::new();
     without_first_run_toast(&package);
     // After an empty start Other, the first to appear, is the initial
@@ -5240,7 +5274,7 @@ fn promotion_keeps_a_background_model_without_selection_resize_or_input() {
     opened(&mut terminal);
     kept(&package, &watched("Other"), "finish");
     top_row_is(&mut terminal, &controlled("Other", RUNNING));
-    let promoted = kept(&package, &watched("Promoted"), "finish");
+    let promoted = kept_without_yield(&package, &watched("Promoted"), "finish");
     let other = attach(&package, &promoted);
     terminal.send("\x1dg").unwrap();
     shows_row(&mut terminal, &format!("║{RUNNING} Promoted"));
@@ -6681,11 +6715,14 @@ fn a_lost_connection_keeps_its_history_read_only_while_its_retry_is_scheduled() 
 /// ([`lost_while_selected`]) reaches the daemon by itself, which holds its
 /// Open. Meanwhile the row is Starting and stays selected, its retained
 /// history read-only under exactly `Reconnecting...`. Typed keys reach no
-/// session. Once the new client opens, the overlay and the cache give way
-/// to the non-controller placeholder: the second client was never sent the
-/// Acquire, Ready or any input, only its Leave at exit.
+/// session. Once the new client opens, the overlay and the cache give way:
+/// the monitor controlled the session when the connection was lost and
+/// still shows it, so it asks for control again by itself (owner decision,
+/// 2026-12-22). The second client was sent that one Acquire, which this
+/// daemon never answers, then no Ready and no input, only its Leave at
+/// exit.
 #[test]
-fn a_lost_connection_keeps_its_history_read_only_until_a_passive_reconnect() {
+fn a_lost_connection_keeps_its_history_read_only_until_the_reconnect_takes_control() {
     let package = Package::new();
     let answer = package.isolation.home().join("answer");
     let later = vec![
@@ -6709,13 +6746,12 @@ fn a_lost_connection_keeps_its_history_read_only_until_a_passive_reconnect() {
     fs::write(answer, b"").unwrap();
     read_only_frame(
         &terminal,
-        ("Unavailable", NOT_CONTROLLING),
-        "the placeholder after the reconnect",
+        ("Unavailable", "Acquiring"),
+        "control asked for after the reconnect",
         |lines| {
-            lines.iter().any(|line| line.trim() == NOT_CONTROLLED_HERE)
-                && !lines
-                    .iter()
-                    .any(|line| line.contains("CACHED") || line.contains(RECONNECTING))
+            !lines
+                .iter()
+                .any(|line| line.contains("CACHED") || line.contains(RECONNECTING))
         },
     );
     terminal.send("\x1dx").unwrap();
@@ -6723,8 +6759,8 @@ fn a_lost_connection_keeps_its_history_read_only_until_a_passive_reconnect() {
     let turns = requests_by_turn(&ear, LOST);
     assert_eq!(turns.len(), 2, "{turns:?}");
     // The first client was held in its acts until it was lost; the second
-    // was sent nothing but its Leave at exit: no Acquire, Ready or input.
-    assert_eq!(turns[1], [LEAVE]);
+    // was sent one Acquire and its Leave at exit: no Ready and no input.
+    assert_eq!(turns[1], [ACQUIRE, LEAVE]);
     drop(fake);
     package.assert_clean();
 }
@@ -7055,7 +7091,7 @@ fn restored_by_succession(title: &str, text: &[u8]) -> Vec<Act> {
         ),
         Act::Send(
             0x48,
-            json!({"period": "1", "restoration_id": "1", "geometry": geometry}),
+            json!({"period": "1", "restoration_id": "1", "geometry": geometry, "last_screen": false}),
         ),
         display(text),
         Act::Send(0x4a, authority),
@@ -7093,7 +7129,7 @@ fn a_session_over_its_memory_limit_becomes_unavailable_read_only_and_is_retried(
     first.push(display(b"\r\nLIVE-LINE"));
     first.push(Act::Send(
         0x48,
-        json!({"period": "1", "restoration_id": "2", "geometry": {"cols": 120, "rows": 29}}),
+        json!({"period": "1", "restoration_id": "2", "geometry": {"cols": 120, "rows": 29}, "last_screen": false}),
     ));
     let marks = "\u{301}".repeat(32_000);
     first.push(display_of(2, format!("e{marks}").as_bytes()));
@@ -8166,12 +8202,15 @@ fn moving(
 /// Bash that titles its session `title`, keeps what it is typed in
 /// `$HOME/<title>.got`, and until `$HOME/finish` exists prints `tick <n>`
 /// lines every 20 ms, each once `n` is in `$HOME/<title>.tick`: frames
-/// keep coming, so a host that stops reading soon has a full buffer.
+/// keep coming, so a host that stops reading soon has a full buffer. Once
+/// `$HOME/<title>.ask` exists it also asks for bracketed paste after each
+/// tick, for [`applied`].
 fn flooding(title: &str) -> String {
     working(&format!(
         "printf '\\033]2;{title}\\007'; stty raw -echo; cat </dev/tty >\"$HOME/{title}.got\" & i=0; \
          until [ -e \"$HOME/finish\" ]; do \
          i=$((i+1)); echo \"$i\" > \"$HOME/{title}.tick\"; printf 'tick %d\\r\\n' \"$i\"; \
+         [ ! -e \"$HOME/{title}.ask\" ] || printf '\\033[?2004h'; \
          sleep 0.02; done; kill $!"
     ))
 }
@@ -8195,6 +8234,29 @@ fn ticked_to(package: &Package, title: &str, tick: u64) {
     let reached =
         climon2_test_term::give_up::poll_for(|| (ticked(package, title) >= tick).then_some(()));
     assert!(reached.is_some(), "{title} never reached tick {tick}");
+}
+
+/// Waits until the monitor on `terminal` has applied every tick the
+/// selected [`flooding`] session `title` has printed by now, which the
+/// session's own count does not say: a loaded machine can leave the monitor
+/// far behind it (#2017). The session asks for bracketed paste only after
+/// those ticks, and the monitor sends a paste on in brackets only once its
+/// own model of the session has that request.
+fn applied(package: &Package, terminal: &mut Terminal, title: &str) {
+    let home = package.isolation.home();
+    fs::write(home.join(format!("{title}.ask")), b"").unwrap();
+    let got = home.join(format!("{title}.got"));
+    let paste = b"\x1b[200~applied\x1b[201~";
+    climon2_test_term::give_up::retrying("the monitor to apply the ticks", |again| {
+        if again {
+            terminal.send(paste).unwrap();
+        }
+        let typed = fs::read(&got).unwrap_or_default();
+        typed
+            .windows(paste.len())
+            .any(|bytes| bytes == paste)
+            .then_some(())
+    });
 }
 
 /// Every tick number `bytes` paint, in order.
@@ -8237,6 +8299,7 @@ fn a_backed_up_host_receives_only_the_newest_frame_once_it_drains() {
     terminal.wait_for_output_blocked().unwrap();
     let blocked = ticked(&package, "Flood");
     ticked_to(&package, "Flood", blocked + 120);
+    applied(&package, &mut terminal, "Flood");
     terminal.resume_reading();
     let newest = blocked + 90;
     whole_frame_shows(&terminal, &format!("tick {newest} or later"), |_| {
@@ -9662,7 +9725,6 @@ fn a_resource_blocked_session_awaits_resources_until_capacity_is_freed() {
         &mut terminal,
         &centred_below(&top, ROWS, WIDE, &[NOT_CONTROLLED_HERE, TAKEOVER_HINT]),
     );
-    const ACQUIRE: u8 = 0x33;
     assert!(!requests_by_turn(&ear, gamma).concat().contains(&ACQUIRE));
     terminal.send("t").unwrap();
     let reached = climon2_test_term::give_up::poll_for(|| {
@@ -9911,8 +9973,8 @@ fn not_asking(terminal: &Terminal) {
 /// DEL-01 (Monitor: default Cancel, nothing sent on cancel, no input
 /// leaking out of the dialog, the confirmed session's identity), DEL-02
 /// (Monitor: removal only after definitive termination, a gone session only
-/// removed, run-local dismissal against rediscovery, a non-acquiring
-/// fallback selection, nothing deleted beyond normal daemon cleanup) and
+/// removed, run-local dismissal against rediscovery, a fallback selection
+/// that takes control, nothing deleted beyond normal daemon cleanup) and
 /// #116's owner decision (a gone session's Delete offers Remove), against
 /// real daemons. Bravo, the newer, is the initial selection. Delete on it
 /// asks with Cancel focused, hiding the search's cursor; keys, a paste and
@@ -9920,8 +9982,8 @@ fn not_asking(terminal: &Terminal) {
 /// decide nothing, and Enter then cancels back to the large drawer: Bravo is
 /// still running, and once the large drawer closes the first thing it receives
 /// is what is typed then. Confirmed, Bravo is killed and its row removed;
-/// the selection falls to Alpha, now at Bravo's place, which shows the
-/// not-controlled placeholder (#400), never acquired. Alpha's daemon killed and proven gone,
+/// the selection falls to Alpha, now at Bravo's place, which the monitor
+/// now shows and so takes control of (owner decision, 2026-12-22). Alpha's daemon killed and proven gone,
 /// Delete offers only Remove, which removes its row though its stale
 /// metadata stays: two later discovery passes, which list new sessions,
 /// never list it again. Bravo's library logs stay.
@@ -9969,7 +10031,7 @@ fn delete_terminates_or_removes_only_the_confirmed_session() {
     assert!(!sessions.join(format!("{bravo}.pty")).exists());
     assert!(!library_logs(&package, &bravo).is_empty());
     terminal.send(ESCAPE).unwrap();
-    shows(&mut terminal, &not_controlled_screen("Alpha", RUNNING));
+    ready_at(&mut terminal, "Alpha", RUNNING, "29 120");
 
     kill(Pid::from_raw(daemon_of(&package, &alpha)), Signal::SIGKILL).unwrap();
     whole_frame_shows(&terminal, "Alpha gone", |screen| {
@@ -10199,14 +10261,15 @@ fn a_held_kill_is_sent_once_and_a_refused_one_keeps_its_row_with_why() {
 
 /// DEL-02 (Fault: a lost Kill answer never replayed, only the passive
 /// client learning the outcome, cleanup before dismissal, dismissal
-/// against rediscovery, a fallback selection that never acquires), against
+/// against rediscovery, a fallback selection that takes control), against
 /// fake daemons. Lost, selected, is confirmed: its fake hangs up its Kill's
 /// own connection unanswered, so the row stays Terminating and its top
 /// row's error slot says the termination was not confirmed. Its passive
 /// client then hears the command's final result: the monitor asks it to
 /// stop, and while its Leave is unanswered the row stays. Once answered,
-/// the row is removed and the selection falls to Next, which shows the
-/// not-controlled placeholder (#400) and was never sent Acquire. Lost's daemon, still answering,
+/// the row is removed and the selection falls to Next, which the monitor now
+/// shows and so asks to control: it was sent one Acquire (owner decision,
+/// 2026-12-22). Lost's daemon, still answering,
 /// is probed by two more discovery passes and never listed or served again.
 #[test]
 fn a_lost_kill_is_never_sent_again_and_removal_waits_for_the_outcome_and_cleanup() {
@@ -10263,7 +10326,14 @@ fn a_lost_kill_is_never_sent_again_and_removal_waits_for_the_outcome_and_cleanup
         !screen.contains("Lost") && screen.contains("Unavailable Next")
     });
     terminal.send(ESCAPE).unwrap();
-    shows(&mut terminal, &not_controlled_screen("Next", "Unavailable"));
+    // Nothing but the top row: a toast about Lost, if one shows, has come
+    // and gone.
+    whole_frame_shows(&terminal, "control of Next asked for", |screen| {
+        let mut lines = screen.lines();
+        let top = lines.next().unwrap_or_default();
+        let asked = top.starts_with("Next ") && top.contains("Acquiring");
+        asked && lines.all(|line| line.trim().is_empty())
+    });
     let probed = times_heard(&ear, LOST, Heard::Connected);
     until_heard(&ear, LOST, Heard::Connected, probed + 2);
     terminal.send("\x1dg").unwrap();
@@ -10273,7 +10343,7 @@ fn a_lost_kill_is_never_sent_again_and_removal_waits_for_the_outcome_and_cleanup
     assert_released(&package, &mut terminal, 0);
     assert_eq!(times_heard(&ear, LOST, Heard::Kill), 1);
     assert_eq!(times_heard(&ear, LOST, Heard::Served), 1);
-    assert_eq!(requests_by_turn(&ear, NEXT), [vec![LEAVE]]);
+    assert_eq!(requests_by_turn(&ear, NEXT), [vec![ACQUIRE, LEAVE]]);
     drop((lost, next));
     package.assert_clean();
 }

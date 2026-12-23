@@ -227,6 +227,10 @@ pub(super) enum Presentation {
 pub(super) enum Screen {
     /// A restoration's beginning, at the geometry its bytes use.
     Begin(AuthorityIds, Geometry),
+    /// The beginning of a session's last screen (#1913), which comes with
+    /// no control: its Display and its complete follow as a restoration's
+    /// do.
+    Last(AuthorityIds, Geometry),
     /// Nonempty exact terminal bytes, of a restoration or live.
     Display(AuthorityIds, Box<[u8]>),
     /// Every Display of the restoration was sent.
@@ -669,7 +673,9 @@ impl Event {
     /// it.
     pub(super) fn restoring(&self) -> Restoring {
         match self {
-            Self::Presentation(Presentation::Screen(Screen::Begin(..))) => Restoring::Begins,
+            Self::Presentation(Presentation::Screen(Screen::Begin(..) | Screen::Last(..))) => {
+                Restoring::Begins
+            }
             Self::Presentation(Presentation::Screen(Screen::Display(..))) => Restoring::Progresses,
             Self::Presentation(
                 Presentation::Screen(Screen::Complete(..)) | Presentation::Revoked(..),
@@ -929,10 +935,18 @@ impl Presentation {
 }
 
 impl Screen {
+    /// The tag of a beginning: a restoration's, or the last screen's.
+    fn begins(&self) -> u32 {
+        match self {
+            Self::Last(..) => native::LAST_SCREEN_BEGIN,
+            _ => native::RESTORATION_BEGIN,
+        }
+    }
+
     fn native(&self) -> (u32, native::RecordData) {
         match self {
-            Self::Begin(ids, size) => (
-                native::RESTORATION_BEGIN,
+            Self::Begin(ids, size) | Self::Last(ids, size) => (
+                self.begins(),
                 native::RecordData {
                     restoration: native::Restoration {
                         period: ids.period.get(),
@@ -1170,6 +1184,32 @@ mod tests {
         let resized = written(Done::bare(native::RESIZE_ACCEPTED));
         assert_eq!(resized, (native::RESIZE_ACCEPTED, 0));
         assert_eq!(written(Done::input(7)), (native::INPUT_ACCEPTED, 7));
+    }
+
+    /// #1913: the last screen's beginning has its own tag, so that it is
+    /// never taken for a restoration's, which comes with control; like one
+    /// it begins a restoration under way.
+    #[test]
+    fn the_last_screens_beginning_has_its_own_tag() {
+        let counter = Counter::new(3).unwrap();
+        let ids = AuthorityIds {
+            period: counter,
+            restoration_id: counter,
+        };
+        let side = std::num::NonZeroU32::new(80).unwrap();
+        let size = Geometry {
+            cols: side,
+            rows: side,
+        };
+        let tagged = [
+            (Screen::Last(ids, size), native::LAST_SCREEN_BEGIN),
+            (Screen::Begin(ids, size), native::RESTORATION_BEGIN),
+        ];
+        for (screen, tag) in tagged {
+            assert_eq!(screen.native().0, tag);
+            let event = Event::Presentation(Presentation::Screen(screen));
+            assert!(matches!(event.restoring(), Restoring::Begins));
+        }
     }
 
     /// ADR 0019: Yield's result is `CM1_YIELDED` with whether the

@@ -63,6 +63,9 @@ if [ "$stage" = "$MUTATION_RUNNER_FAILURE" ]; then exit 1; fi
 /// Where the mutator puts a worker overlay holding one private mutated source.
 const OVERLAY: &str = "target/mutation-workers/run-proof/worker-0";
 
+/// Where that worker's build is between two mutants' runs.
+const KEPT: &str = "target/mutation-workers/run-proof/kept-worker-0/build";
+
 /// The timeout of a stage that must end within it: minutes, which no machine is slow
 /// enough to use up (#1191).
 const MINUTES: f64 = 600.0;
@@ -795,7 +798,7 @@ fn files_that_come_and_go_in_the_warm_builds_tmp_do_not_reach_the_copy() {
         .with("VANISHING", scratch.to_str().unwrap())
         .with_cp(&stand_in);
     let (run, lines) = fixture.recorded_keeping(|| {
-        let copy = root.join(OVERLAY).join("target/mutation-tests");
+        let copy = root.join(KEPT);
         assert_eq!(
             fs::read_to_string(copy.join("cache-proof")).unwrap(),
             "unchanged baseline"
