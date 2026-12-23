@@ -98,7 +98,7 @@ mod tests {
 
     const EXIT: Resolved = Resolved::Run(Command::Consumer(ConsumerCommand::Exit));
     const PALETTE: Resolved = Resolved::Run(Command::Consumer(ConsumerCommand::Palette));
-    const JUMP: Resolved = Resolved::Run(Command::Library(LibraryCommand::Jump));
+    const NEXT: Resolved = Resolved::Run(Command::Library(LibraryCommand::NextSession));
 
     fn key(text: &str) -> Option<Key> {
         Some(Key::parse(text).unwrap())
@@ -192,7 +192,7 @@ mod tests {
         routing.send_next();
         assert_eq!(routing.press(key("X")), Resolved::Send);
         assert!(routing.pending());
-        assert_eq!(routing.press(key("J")), JUMP);
+        assert_eq!(routing.press(key("Down")), NEXT);
         routing.send_next();
         assert!(!routing.paste());
         assert_eq!(routing.press(key("Ctrl+P")), PALETTE);

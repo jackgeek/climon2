@@ -154,10 +154,9 @@ impl Keymap {
     }
 
     /// `command`'s keys spelled for `mode`, as the palette shows them: a
-    /// key that needs the prefix after it, `Ctrl+5 then G`; one that acts
-    /// only inside an element, alone. In Prefixed mode, where every key
-    /// follows the prefix, a key without Ctrl or Alt comes first, so a hint
-    /// that names one key says `Ctrl+5 then G`.
+    /// key that needs the prefix after it, `Ctrl+5 then Ctrl+G`; one that
+    /// acts only inside an element, alone. They come in the same order in
+    /// both modes, so a hint that names one key names the same one.
     pub fn spelled(&self, command: Command, mode: KeyMode) -> Vec<String> {
         let spelled = self.spelled_keys(command, mode).into_iter();
         spelled.map(|(_, text)| text).collect()
@@ -168,12 +167,9 @@ impl Keymap {
     pub fn spelled_keys(&self, command: Command, mode: KeyMode) -> Vec<(Option<Key>, String)> {
         let prefix = self.prefix;
         let doubled = (command == SEND_PREFIX).then(|| (None, format!("{prefix} then {prefix}")));
-        let mut keys: Vec<Key> = self.keys(command).iter().map(|(key, _)| *key).collect();
-        if mode == KeyMode::Prefixed {
-            keys.sort_by_key(|key| modified(*key));
-        }
         let local = command.scope() != Scope::Everywhere;
-        let keys = keys.into_iter().map(|key| match local || alone(mode, key) {
+        let keys = self.keys(command).iter().map(|(key, _)| *key);
+        let keys = keys.map(|key| match local || alone(mode, key) {
             true => (Some(key), key.to_string()),
             false => (Some(key), format!("{prefix} then {key}")),
         });
@@ -226,7 +222,7 @@ fn bind_as(
 /// Whether `one` and `other` may not both have `key`: their keys act in
 /// one place, or one's act in an element and the other acts over it with
 /// `key` alone, a Ctrl or Alt key. A plain key in an element is no prefix
-/// command, so the links dialog's `P` and the palette's prefix `P` agree.
+/// command, so the links dialog's `P` and a prefix command's `P` agree.
 pub(super) fn clash(one: Command, other: Command, key: Key) -> bool {
     one.scope() == other.scope() || modified(key) && (over(one, other) || over(other, one))
 }
