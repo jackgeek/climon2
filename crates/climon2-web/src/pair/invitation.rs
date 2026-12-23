@@ -54,7 +54,8 @@ fn drawn(link: &str) -> Option<Drawn> {
 impl Drawn {
     /// The columns the QR code takes with the pairing code beside it.
     fn columns(&self, code: &str) -> usize {
-        let wide = self.0.first().map_or(0, |row| row.chars().count());
+        let wide = self.0.first().map(|row| row.chars().count());
+        let wide = wide.unwrap_or_default();
         wide + GAP + CODE.len() + code.len()
     }
 

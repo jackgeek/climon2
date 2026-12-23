@@ -98,11 +98,16 @@ fn link(message: &Value) -> Option<Option<&str>> {
     }
 }
 
+/// The pairing code of the `code` message `message`, in its two groups.
+fn code(message: &Value) -> Option<String> {
+    grouped(text(message, "code")?, 8, char::is_ascii_alphanumeric)
+}
+
 /// What the `code` message `message` has its command show for a pairing
 /// at `address`. None when the message is not understood.
 fn invitation<'a>(message: &'a Value, address: &'a str) -> Option<Invitation<'a>> {
     Some(Invitation {
-        code: grouped(text(message, "code")?, 8, char::is_ascii_alphanumeric)?,
+        code: code(message)?,
         address,
         minutes: good_for_minutes(message)?,
         replaced: replaced_another(message)?,

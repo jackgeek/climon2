@@ -111,8 +111,8 @@ test("WREQ-07, WSIGN-05 a page with no secure context leaves a link's code alone
 
   // The page changed nothing: its address is as it was opened, and it
   // never asked the browser to replace it.
-  await expect(page).toHaveURL(link);
   expect(await page.evaluate(() => location.hash)).toBe("#pair=7KQ2M4XP");
+  await expect(page).toHaveURL(link);
   await expect(page.locator("html")).not.toHaveAttribute("data-replaced");
   await expect(page.locator("#pairing")).toBeHidden();
 
