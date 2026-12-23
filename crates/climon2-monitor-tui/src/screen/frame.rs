@@ -596,6 +596,7 @@ pub(super) mod tests {
             drawer: &drawer,
             selected: None,
             strip: None,
+            unsupported: false,
             asking: None,
             incomplete: None,
             progress: None,
@@ -735,6 +736,7 @@ pub(super) mod tests {
             drawer,
             selected: None,
             strip: None,
+            unsupported: false,
             asking: None,
             incomplete: None,
             progress: None,
@@ -1042,7 +1044,7 @@ pub(super) mod tests {
         assert_eq!(received(10, &session, [false; 3]), (true, cursor));
         // The sessions list and the palette have cursors of their own.
         let search = Some(HostCursor {
-            column: 1,
+            column: 3,
             row: 2,
             style: 0,
         });

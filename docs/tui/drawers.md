@@ -204,8 +204,8 @@ The annotations pane under the list is read-only: the name in its colour or
 `Unnamed` in italic, the colour's name, and the note wrapped and cut with
 `…`, or `No note` in italic; for a daemon without `annotations-v1`,
 `This session's daemon cannot store a name, colour or note.` It takes 30% of
-the panel below the search, at least 5 rows, and goes first when the list
-would get under 6 rows. The earlier split down the middle, with the
+the panel below the search and its rule, at least 5 rows, and goes first when
+the list would get under 6 rows. The earlier split down the middle, with the
 annotations in the right half and its 60-cell rule, is gone.
 
 ### Highlighted row and selected session

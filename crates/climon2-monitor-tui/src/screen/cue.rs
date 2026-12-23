@@ -143,6 +143,7 @@ mod tests {
             drawer,
             selected: None,
             strip: None,
+            unsupported: false,
             asking: Some(asking).filter(|_| over == Over::Confirmation),
             incomplete: None,
             progress: None,

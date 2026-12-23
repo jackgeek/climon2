@@ -64,13 +64,14 @@ pub(super) fn shows(screen: &str, title: &str, silent: bool) -> bool {
     look::names(screen, title) && (!silent || screen.contains(&format!("started {title}")))
 }
 
-/// The host cell (row, column) of the large drawer's row labelled
-/// `title`, to click: its label is the row's last word, after its status
-/// and any machine.
+/// The host cell (row, column) of the large drawer's row titled `title`, to
+/// click: the last word of its title, which any machine follows after the
+/// gap between their columns and the chip's padding.
 fn listed(large: &Large, title: &str) -> Option<(usize, usize)> {
-    large.rows.iter().find_map(|(row, text)| {
-        let label = text.rsplit(' ').next()?;
-        (label == title).then_some((*row, large.columns.0))
+    large.rows.iter().find_map(|row| {
+        let titled = row.label.split("  ").next()?;
+        let label = titled.rsplit(' ').next()?;
+        (label == title).then_some((row.at, large.columns.0))
     })
 }
 
@@ -226,10 +227,10 @@ mod tests {
             "▄".repeat(56),
             format!("█{:54}█", ""),
             format!("╭─ sessions {}╮", "─".repeat(43)),
-            inside(" s001"),
+            inside(&format!(" [ {:48} ]", "s001")),
             format!("├{}┤", "─".repeat(54)),
-            inside("▌Unavailable  …asure workload --title n001"),
-            inside(" Running      s001"),
+            inside("▶…asure workload --title n001            Unavailable "),
+            inside(" s001                                    Running     "),
             format!("╰{}╯", "─".repeat(54)),
         ]
         .join("\n")
@@ -256,11 +257,10 @@ mod tests {
     }
 
     /// A hub monitor's large drawer whose list is `list` cells wide, as the
-    /// interface's own `lim_13_a_one_letter_machine_leaves_a_short_title_whole_at_80_columns`
-    /// draws it: the status column as wide as the widest status, padded a
-    /// space each side, the machine column as wide as the widest chip, at
-    /// most 16 cells, blank for a local session, then the title, each row
-    /// cut to the list with `…`.
+    /// interface's own `lim_13_the_widest_status_and_chip_leave_a_short_title_whole_at_80_columns`
+    /// draws it: the title, the machine column as wide as the widest chip,
+    /// at most 16 cells, blank for a local session, and the status column
+    /// as wide as the widest status, padded a space each side.
     fn hub_drawer(list: usize, relay: &str) -> String {
         let name: String = match relay.chars().count() {
             0..=14 => relay.to_owned(),
@@ -273,32 +273,32 @@ mod tests {
             ("Running", "", "s001"),
         ];
         let column = chip.chars().count();
-        let pane = "─".repeat(31);
+        let gap = 1 + usize::from(list >= 80);
+        let titled = list - 2 - (column + 20 + 2 * gap);
+        let rule = "─".repeat(list);
         let mut lines = vec![
-            format!("╭─ sessions {}╮", "─".repeat(list + 21)),
-            format!("│ {:<1$}│", "r006", list + 31),
-            format!("├{}┬{pane}┤", "─".repeat(list)),
+            format!("╭─ sessions {}╮", "─".repeat(list - 11)),
+            format!("│ [ {:<1$} ] │", "r006", list - 6),
+            format!("├{rule}┤"),
         ];
         lines.extend(rows.map(|(status, machine, title)| {
-            let mut row = format!("  {status:<18}  {machine:<column$} {title}");
-            if row.chars().count() > list {
-                row = row.chars().take(list - 1).chain(['…']).collect();
-            }
-            format!("│{row:<list$}│{:31}│", "")
+            let gap = " ".repeat(gap);
+            format!("│ {title:<titled$}{gap}{machine:<column$}{gap} {status:<18}  │")
         }));
-        lines.push(format!("╰{}┴{pane}╯", "─".repeat(list)));
+        lines.push(format!("╰{rule}╯"));
         lines.join("\n")
     }
 
     /// LIM-13 (#1214): however long the relay's host name is, its sessions'
-    /// rows show their whole titles, at 80 columns (a list of 30 cells) and
-    /// at 200 (one of 78), even with the widest status beside them.
+    /// rows show their whole titles, at 80 columns (a list of 62 cells) and
+    /// at 200 (one of 108), even with the widest status beside them.
     #[test]
     fn a_relayed_session_is_found_whatever_the_relays_host_name() {
-        for list in [30, 78] {
+        for list in [62, 108] {
             let screen = hub_drawer(list, machine(&pairing("127.0.0.1:7222")));
             let large = large(&screen).expect("drawn whole");
             assert_eq!(listed(&large, "r006"), Some((4, 2)), "{screen}");
+            assert_eq!(listed(&large, "s001"), Some((5, 2)), "{screen}");
         }
     }
 
@@ -339,7 +339,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_switch_that_stops_closes_the_drawer() {
-        let searched = drawer().replacen("│ s001 ", "│ s009 ", 1);
+        let searched = drawer().replacen("│ [ s001 ", "│ [ s009 ", 1);
         let stopped = stopped(drawn(&searched), "s009");
         assert_eq!(stopped.len(), 1, "{stopped:?}");
         assert_eq!(stopped[0].session, "s009");

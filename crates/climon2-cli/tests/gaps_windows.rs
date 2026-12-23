@@ -396,7 +396,7 @@ fn loss_08_an_address_edit_and_reconnect_dial_at_once() {
         in_box(
             &mut monitor,
             LINKS,
-            &["Edit the relay", &format!("Address {proxied}")],
+            &["Edit the relay", &format!("Address [ {proxied}")],
         );
         monitor.send("\x7f".repeat(proxied.len())).unwrap();
         let address = relay.listen().to_string();

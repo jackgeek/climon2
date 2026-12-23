@@ -474,7 +474,7 @@ fn key_03_escape_closes_on_a_kitty_host_and_is_the_prefix_on_a_legacy_one() {
     configure(&package, "[client]\nescape_prefix = \"Ctrl+[\"\n");
     recording(&package);
     let list = |screen: &str| support::drawer::large(screen).is_some();
-    let links = |screen: &str| screen.contains("No relays are remembered.");
+    let links = |screen: &str| screen.contains("A relay is a program on another machine");
 
     let mut legacy = monitor(&package, "", Options::default());
     controlling(&legacy);
@@ -492,7 +492,7 @@ fn key_03_escape_closes_on_a_kitty_host_and_is_the_prefix_on_a_legacy_one() {
     legacy.send("\x1bqzzz").unwrap();
     shows(&legacy, "the list searched", |screen| {
         let large = support::drawer::large(screen);
-        large.is_some_and(|large| large.rows.iter().all(|(_, row)| !row.contains("Alpha")))
+        large.is_some_and(|large| large.rows.iter().all(|row| !row.label.contains("Alpha")))
     });
     legacy.send("\x1bx").unwrap();
     assert_released(&package, &mut legacy, 0);

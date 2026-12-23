@@ -4,7 +4,7 @@
 //! under it.
 use super::*;
 use crate::annotations::{self, Editor, Part, Step};
-use library::annotations::{Annotated, Annotations};
+use library::annotations::{Annotated, Annotations, ReadOnly};
 
 /// The notice raised when a host too small closes the editor.
 const HOST_TOO_SMALL: &str = "Host too small";
@@ -238,10 +238,17 @@ impl Interface {
     }
 }
 
+/// Whether a session whose annotations are `annotatable` or not has a
+/// daemon that cannot store them, rather than having ended or lost its
+/// connection, when the last ones reported still show (#1491).
+pub(super) fn unsupported(annotatable: Result<(), ReadOnly>) -> bool {
+    annotatable == Err(ReadOnly::Unsupported)
+}
+
 /// Why the editor cannot save: the read-only reason, or, with an `edited`
 /// draft when the connection is lost, that it will not be saved.
-fn read_only(why: library::annotations::ReadOnly, edited: bool) -> String {
-    let lost = why == library::annotations::ReadOnly::NotConnected && edited;
+fn read_only(why: ReadOnly, edited: bool) -> String {
+    let lost = why == ReadOnly::NotConnected && edited;
     if lost {
         annotations::UNSAVED.to_owned()
     } else {
@@ -252,7 +259,7 @@ fn read_only(why: library::annotations::ReadOnly, edited: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::super::tests::{Runtime, Stopping, started, started_with};
-    use super::{HOST_TOO_SMALL, read_only};
+    use super::{HOST_TOO_SMALL, read_only, unsupported};
     use crate::router::Routed;
     use crate::{
         annotations::{Editor, Part, Press},
@@ -275,6 +282,15 @@ mod tests {
         );
         assert_eq!(read_only(ReadOnly::NotConnected, false), "Not connected");
         assert_eq!(read_only(ReadOnly::Ended, true), "The session has ended");
+    }
+
+    /// DRW-02 (pure supplement, the annotations pane, #1491): only a daemon
+    /// without `annotations-v1` has the pane say so.
+    #[test]
+    fn drw_02_only_a_daemon_without_annotations_cannot_store_them() {
+        assert!(unsupported(Err(ReadOnly::Unsupported)));
+        let others = [Ok(()), Err(ReadOnly::Ended), Err(ReadOnly::NotConnected)];
+        assert_eq!(others.map(unsupported), [false; 3]);
     }
 
     /// ANN-01, ANN-02 and ANN-09 (Monitor supplement, #1493) on a 60x12

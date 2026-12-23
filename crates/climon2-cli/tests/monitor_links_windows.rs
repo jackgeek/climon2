@@ -26,7 +26,7 @@ use climon2_link_peers::{
 };
 use climon2_test_term::{
     HostModel, HostSettings, JobShape, Options, Terminal,
-    dialog::{LINKED_BUTTONS, waiting_buttons},
+    dialog::{LINKED_BUTTONS, WAITING_BUTTONS},
     rerun_outside,
 };
 use portable_pty::CommandBuilder;
@@ -565,10 +565,8 @@ fn dlg_01_the_dialog_lists_every_relay_in_its_state(model: HostModel) {
     assert_eq!(
         empty,
         [
-            "No relays are remembered.",
-            "A relay serves another machine's sessions to this monitor.",
-            "To pair with one, run c2 relay on that machine and press p there",
-            "for a PIN, then press P here and type the relay's address and PIN.",
+            "A relay is a program on another machine that offers that machine's sessions to this",
+            "monitor. Run c2 relay on the other machine and press p there to get a PIN.",
             separator.as_str(),
             "[ P Pair ] [ Esc Close ]",
         ]
@@ -640,12 +638,12 @@ fn dlg_01_the_dialog_lists_every_relay_in_its_state(model: HostModel) {
         (
             1,
             "on hold; retrying every minute, next attempt in ",
-            waiting_buttons(),
+            WAITING_BUTTONS,
         ),
         (
             2,
             "incompatible; upgrade climon2 on this machine, next attempt in ",
-            waiting_buttons(),
+            WAITING_BUTTONS,
         ),
         (
             3,
@@ -740,8 +738,8 @@ fn dlg_02_one_form_edits_a_relay_and_forget_asks_first(model: HostModel) {
         LINKS,
         &[
             "Edit the relay",
-            "Name    yak",
-            &format!("Address {address}"),
+            "Name    [ yak",
+            &format!("Address [ {address}"),
         ],
     );
     monitor.send("\x7f\x7f\x7fpi\r").unwrap();

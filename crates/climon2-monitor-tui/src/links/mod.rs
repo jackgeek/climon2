@@ -17,7 +17,6 @@ mod forms;
 mod table;
 mod toasts;
 
-use crate::delete::DELETE_KEY;
 pub(crate) use draw::Look;
 pub(crate) use toasts::Watch;
 
@@ -89,18 +88,15 @@ impl LinksDialog {
     }
 
     /// The buttons name the keys `keymap` gives the relay commands, from
-    /// now on (#853): Delete as the Delete confirmation names it, `Del`,
-    /// and on macOS with the key most keyboards send it with (#117).
+    /// now on (#853): Delete as `Del` on every platform, so that the
+    /// buttons of a relay waiting to be redialled fit with their keys
+    /// (#1489).
     pub(crate) fn rehint(&mut self, keymap: &Keymap) {
         let first = |(command, _)| {
             let spelled = keymap.spelled(Command::Consumer(command), KeyMode::Direct);
             let key = spelled.into_iter().next()?;
-            let key = if key == "Delete" {
-                DELETE_KEY.to_owned()
-            } else {
-                key
-            };
-            Some((command, key))
+            let short = (key == "Delete").then(|| "Del".to_owned());
+            Some((command, short.unwrap_or(key)))
         };
         self.keys = RELAY_COMMANDS.into_iter().filter_map(first).collect();
     }
@@ -148,10 +144,13 @@ impl LinksDialog {
     }
 
     /// The relay it highlights among `relays` while it is open and no
-    /// pairing runs, which a relay command acts on.
+    /// pairing runs, which a relay command acts on: none until its user
+    /// knows it is the highlighted one, as another monitor can forget the
+    /// one they saw at any moment.
     pub(crate) fn relay(&self, relays: &[RelayView]) -> Option<HighlightedRelay> {
         let open = self.open && !self.pairing();
         let relay = self.highlighted(relays).filter(|_| open)?;
+        self.bar.borrow().knows(relay).then_some(())?;
         Some(HighlightedRelay {
             relay: relay.relay,
             offers: relay.offers,
@@ -527,7 +526,7 @@ mod tests {
     /// rows; the detail strip after a rule joined to the line; after
     /// another a button for each relay command that applies, with its key,
     /// and Close; the highlighted row reversed across the box. With no relays,
-    /// how to get a PIN; closed, nothing.
+    /// what a relay is and how to get a PIN; closed, nothing.
     #[test]
     fn lnk_02_the_table_the_detail_strip_and_the_buttons() {
         let mut dialog = opened();
@@ -541,8 +540,7 @@ mod tests {
         assert_eq!(drawn, drawn_at);
         let (lines, reversed) = super::tests::drawn(&buffer);
         let print = listed[0].fingerprint.clone();
-        let bar =
-            format!("[ P Pair ] [ E Edit ] [ D Disconnect ] [ {DELETE_KEY} Forget ] [ Esc Close ]");
+        let bar = "[ P Pair ] [ E Edit ] [ D Disconnect ] [ Del Forget ] [ Esc Close ]";
         assert_eq!(
             inside(&lines),
             [
@@ -553,7 +551,7 @@ mod tests {
                 &separator(90),
                 &format!("Fingerprint {print} · paired 2026-11-27"),
                 &separator(90),
-                &bar,
+                bar,
             ]
         );
         assert!(
@@ -581,26 +579,20 @@ mod tests {
         dialog.input(&DOWN, &listed);
         let shown = inside(&rendered(&dialog, &listed, 100, 20).0);
         assert!(shown.contains(&"link lost; redialling, next attempt in 3s".to_owned()));
-        // Every command: with Delete named as on macOS, too wide for the keys.
-        let bar = match DELETE_KEY {
-            "Del" => {
-                "[ P Pair ] [ E Edit ] [ D Disconnect ] [ R Reconnect ] [ Del Forget ] [ Esc Close ]"
-            }
-            _ => "[ Pair ] [ Edit ] [ Disconnect ] [ Reconnect ] [ Forget ] [ Close ]",
-        };
+        // Every command, with its key.
+        let bar =
+            "[ P Pair ] [ E Edit ] [ D Disconnect ] [ R Reconnect ] [ Del Forget ] [ Esc Close ]";
         assert_eq!(shown.last().map(String::as_str), Some(bar));
         dialog.input(&DOWN, &listed);
-        let bar = format!("[ P Pair again ] [ E Edit ] [ {DELETE_KEY} Forget ] [ Esc Close ]");
+        let bar = "[ P Pair again ] [ E Edit ] [ Del Forget ] [ Esc Close ]";
         assert_eq!(buttons(&dialog, &listed), bar);
 
         let (lines, _) = rendered(&opened(), &[], 100, 20);
         assert_eq!(
             inside(&lines),
             [
-                "No relays are remembered.",
-                "A relay serves another machine's sessions to this monitor.",
-                "To pair with one, run c2 relay on that machine and press p there",
-                "for a PIN, then press P here and type the relay's address and PIN.",
+                "A relay is a program on another machine that offers that machine's sessions to this",
+                "monitor. Run c2 relay on the other machine and press p there to get a PIN.",
                 &separator(90),
                 "[ P Pair ] [ Esc Close ]",
             ]
@@ -623,9 +615,15 @@ mod tests {
         let mut dialog = LinksDialog::new(prefix(), &keymap(), true);
         dialog.rehint(&rebound);
         dialog.open();
-        let bar = format!(
-            "[ P Pair ] [ Edit ] [ Ctrl+L Disconnect ] [ {DELETE_KEY} Forget ] [ Esc Close ]"
-        );
+        let bar = "[ P Pair ] [ Edit ] [ Ctrl+L Disconnect ] [ Del Forget ] [ Esc Close ]";
+        assert_eq!(buttons(&dialog, &relays()), bar);
+        // Delete is `Del` for whichever command has it; no other key is.
+        let swapped = [
+            ("links.edit", &["Delete"][..]),
+            ("links.forget", &["Ctrl+K"]),
+        ];
+        dialog.rehint(&keymap_with(&swapped));
+        let bar = "[ P Pair ] [ Del Edit ] [ D Disconnect ] [ Ctrl+K Forget ] [ Esc Close ]";
         assert_eq!(buttons(&dialog, &relays()), bar);
         let mut quiet = LinksDialog::new(prefix(), &keymap(), false);
         quiet.open();
@@ -725,12 +723,16 @@ mod tests {
     /// LNK-03 (pure supplement): the relay a relay command acts on is the
     /// highlighted one, with what applies to it, while the dialog is open
     /// and no pairing runs; it follows its relay however the rows change.
+    /// Once that relay has gone it is none until a frame shows the next one
+    /// highlighted.
     #[test]
     fn lnk_03_relay_commands_act_on_the_highlighted_relay() {
         let mut dialog = LinksDialog::new(prefix(), &keymap(), true);
         let listed = relays();
         assert_eq!(dialog.relay(&listed), None, "closed");
         dialog.open();
+        assert_eq!(dialog.relay(&listed), None, "no frame has shown one");
+        rendered(&dialog, &listed, 100, 20);
         let at = |index: usize| {
             Some(HighlightedRelay {
                 relay: listed[index].relay,
@@ -747,6 +749,10 @@ mod tests {
             Some(listed[1].relay)
         );
         let gone = [listed[2].clone()];
+        assert_eq!(dialog.relay(&gone), None, "not seen highlighted");
+        dialog.input(&DOWN, &gone);
+        assert_eq!(dialog.relay(&gone), None, "nor chosen from a seen one");
+        rendered(&dialog, &gone, 100, 20);
         assert_eq!(
             dialog.relay(&gone).map(|relay| relay.relay),
             Some(listed[2].relay)

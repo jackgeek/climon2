@@ -98,7 +98,10 @@ fn a_session_that_ends_while_the_monitor_connects_shows_as_gone() {
     });
     terminal.send("\x07").unwrap();
     shows(&terminal, "the session listed Unavailable", |screen| {
-        screen.contains("│  Unavailable  /bin/bash") && no_outcome(screen)
+        support::drawer::large(screen).is_some_and(|large| {
+            let mut rows = large.rows.iter();
+            rows.any(|row| row.status == "Unavailable" && row.label.starts_with("/bin/bash"))
+        }) && no_outcome(screen)
     });
     terminal.send("\r").unwrap();
     shows(&terminal, "the session selected, gone", |screen| {

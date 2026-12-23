@@ -9,6 +9,7 @@ use super::{
     wrap,
 };
 use crate::{
+    field::{BRACKET, bracket, bracketed},
     paint::{ANSI, HostCursor},
     theme::Theme,
 };
@@ -28,8 +29,6 @@ const BRIGHT_BLACK: Color = Color::DarkGray;
 /// The heading, and its cells with the space before the label.
 const HEADING: &str = "Annotations";
 const LABEL_AT: u16 = 13;
-/// A field's bracket and the space inside it.
-const BRACKET: u16 = 2;
 
 /// What the editor draws with besides itself.
 pub(crate) struct Look<'a> {
@@ -44,14 +43,6 @@ pub(crate) struct Look<'a> {
     pub(crate) tint: Option<Color>,
 }
 
-impl Look<'_> {
-    /// A field's brackets: bold while it is `focused`, otherwise bright
-    /// black.
-    fn bracket(&self, focused: bool) -> Style {
-        [self.theme.text(BRIGHT_BLACK), bold(true)][usize::from(focused)]
-    }
-}
-
 /// Bold when `on`.
 fn bold(on: bool) -> Style {
     let bold = [Modifier::empty(), Modifier::BOLD][usize::from(on)];
@@ -64,10 +55,9 @@ pub(crate) fn drawn(colour: Colour) -> Color {
     ANSI[colour.number() as usize - 1]
 }
 
-/// The colour picker's name for its choice `index`: `none`, or the
-/// colour's token with spaces.
-fn named(index: usize) -> String {
-    colour(index).map_or_else(
+/// What a session's `colour` is called: `none`, or its token with spaces.
+pub(crate) fn named(colour: Option<Colour>) -> String {
+    colour.map_or_else(
         || "none".to_owned(),
         |colour| colour.token().replace('-', " "),
     )
@@ -77,21 +67,6 @@ fn named(index: usize) -> String {
 fn line(text: &str, area: Rect, style: Style, buffer: &mut Buffer) {
     let cells = usize::from(area.width);
     buffer.set_stringn(area.x, area.y, truncate(text, cells), cells, style);
-}
-
-/// Draws the brackets of a field in `area`, on each of its rows, and
-/// returns the cells inside them.
-fn bracketed(area: Rect, style: Style, buffer: &mut Buffer) -> Rect {
-    for y in area.rows().map(|row| row.y) {
-        let close = area.right().saturating_sub(BRACKET).max(area.x);
-        buffer.set_stringn(area.x, y, "[ ", usize::from(area.width), style);
-        buffer.set_string(close, y, " ]", style);
-    }
-    Rect {
-        x: area.x + BRACKET,
-        width: area.width.saturating_sub(2 * BRACKET),
-        ..area
-    }
 }
 
 /// `area` from `cells` in.
@@ -144,8 +119,8 @@ impl Editor {
     /// focus.
     fn name(&self, look: &Look<'_>, layout: &Layout, buffer: &mut Buffer) -> Option<HostCursor> {
         let area = layout.field(Part::Name)?;
-        let bracket = look.bracket(self.focus == Part::Name);
-        let inside = bracketed(area, bracket, buffer);
+        let style = bracket(look.theme, self.focus == Part::Name);
+        let inside = bracketed(area, style, buffer);
         match &self.draft {
             Draft::Name(name) => Some(cursor(shown(name, inside.width), inside, buffer)),
             _ => {
@@ -161,14 +136,16 @@ impl Editor {
         let Some(area) = layout.field(Part::Colour) else {
             return;
         };
-        let chosen = index(self.choice(look.values));
+        let choice = self.choice(look.values);
+        let chosen = index(choice);
         let mark = bold(self.focus == Part::Colour);
         for index in 0..COLOURS {
             let bracket = (index == chosen).then_some(mark);
             swatch(index, bracket, (look.theme, area), buffer);
         }
-        if let Some((x, y)) = choice_name(layout, &named(chosen)) {
-            buffer.set_string(x, y, named(chosen), Style::new());
+        let name = named(choice);
+        if let Some((x, y)) = choice_name(layout, &name) {
+            buffer.set_string(x, y, name, Style::new());
         }
     }
 
@@ -197,7 +174,7 @@ impl Editor {
     /// full row's last cell is in the space before the bracket.
     fn note(&self, look: &Look<'_>, layout: &Layout, buffer: &mut Buffer) -> Option<HostCursor> {
         let area = layout.field(Part::Note)?;
-        let inside = bracketed(area, look.bracket(self.focus == Part::Note), buffer);
+        let inside = bracketed(area, bracket(look.theme, self.focus == Part::Note), buffer);
         let width = usize::from(inside.width);
         self.note_rows.set(usize::from(inside.height));
         self.note_width.set(width);
@@ -574,6 +551,7 @@ mod tests {
         assert_eq!((swatches(18, 9), swatches(19, 9)), (plain, bright));
         assert_eq!(drawn(Colour::White), Color::Gray);
         assert_eq!(drawn(Colour::BrightWhite), Color::White);
-        assert_eq!([0, 7, 9].map(named), ["none", "cyan", "bright black"]);
+        let choices = [None, Some(Colour::Cyan), Some(Colour::BrightBlack)];
+        assert_eq!(choices.map(named), ["none", "cyan", "bright black"]);
     }
 }

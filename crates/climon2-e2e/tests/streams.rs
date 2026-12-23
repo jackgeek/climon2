@@ -388,7 +388,7 @@ fn lim_07_remote_sessions_count_against_the_hub_monitors_own_limits() {
         let awaiting = rows.iter().filter(|row| row.contains("Awaiting resources"));
         let started = rows
             .iter()
-            .filter(|row| row.starts_with("Running") || row.starts_with("Idle"));
+            .filter(|row| row.ends_with("Running") || row.ends_with("Idle"));
         rows.len() == 3 && awaiting.count() == 1 && started.count() == 2
     };
     if monitor.wait_for_screen(admitted_two).is_err() {

@@ -58,7 +58,7 @@ const FRAME_HOST_ROWS: u16 = 8;
 /// entered the host.
 const OWN_TRACKING: u16 = 1002;
 const NO_SELECTION: &str = "No session selected";
-const EMPTY: &str = "No sessions to show.";
+pub(crate) const EMPTY: &str = "No sessions to show.";
 /// The body once rows exist, while nothing is selected (#107).
 const UNSELECTED: &str = "No session selected.";
 /// The list is incomplete: initial collection ended with sessions still
@@ -159,6 +159,8 @@ pub(crate) struct Scene<'a> {
     /// A hub monitor's status strip for the large sessions drawer's
     /// highlight (#511).
     pub(crate) strip: Option<String>,
+    /// Whether that highlight's daemon lacks `annotations-v1` (#1491).
+    pub(crate) unsupported: bool,
     /// The open Delete confirmation, over the sessions drawer (#117).
     pub(crate) asking: Option<crate::delete::Asking<'a>>,
     /// Why the latest discovery pass was incomplete, if it was.

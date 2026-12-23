@@ -312,21 +312,8 @@ fn choosable(screen: &str, name: &str) -> bool {
     let Some(large) = support::drawer::large(screen) else {
         return false;
     };
-    let rows: Vec<String> = large.texts().iter().map(|row| squeezed(row)).collect();
-    let running = rows.iter().all(|row| row.starts_with("Running "));
-    running && rows.contains(&format!("Running {name}"))
-}
-
-/// `text` with each run of spaces one space: a drawer row pads its status
-/// column.
-fn squeezed(text: &str) -> String {
-    let mut squeezed = String::new();
-    for character in text.trim().chars() {
-        if character != ' ' || !squeezed.ends_with(' ') {
-            squeezed.push(character);
-        }
-    }
-    squeezed
+    let running = large.rows.iter().all(|row| row.status == "Running");
+    running && large.rows.iter().any(|row| row.label == name)
 }
 
 /// Exits the monitor with prefix+x and waits until the outer shell says its
@@ -821,7 +808,7 @@ fn a_stalled_library_load_says_loading_slowly_and_never_holds_up_the_monitor() {
     terminal.send("\x07").unwrap();
     let listed = terminal.wait_for_screen(|screen| {
         support::drawer::large(screen)
-            .is_some_and(|large| large.texts().iter().any(|row| row.starts_with("Starting")))
+            .is_some_and(|large| large.rows.iter().any(|row| row.status == "Starting"))
     });
     if let Err(error) = listed {
         panic!("{error}\nLOGS:\n{}", home.logs());

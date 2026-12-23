@@ -14,7 +14,7 @@ mod support;
 use climon2_link::{Advertisement, Session};
 use climon2_test_term::{
     Mouse, MouseButton, Terminal,
-    dialog::{LINKED_BUTTONS, LINKS, boxed, waiting_buttons},
+    dialog::{LINKED_BUTTONS, LINKS, WAITING_BUTTONS, boxed},
     give_up,
     refusing::Refusing,
 };
@@ -188,10 +188,8 @@ fn dlg_01_the_dialog_lists_every_relay_in_its_state() {
     assert_eq!(
         empty,
         [
-            "No relays are remembered.",
-            "A relay serves another machine's sessions to this monitor.",
-            "To pair with one, run c2 relay on that machine and press p there",
-            "for a PIN, then press P here and type the relay's address and PIN.",
+            "A relay is a program on another machine that offers that machine's sessions to this",
+            "monitor. Run c2 relay on the other machine and press p there to get a PIN.",
             &"─".repeat(90),
             "[ P Pair ] [ Esc Close ]",
         ]
@@ -300,12 +298,12 @@ fn dlg_01_the_dialog_lists_every_relay_in_its_state() {
         (
             1,
             "on hold; retrying every minute, next attempt in ",
-            waiting_buttons(),
+            WAITING_BUTTONS,
         ),
         (
             2,
             "incompatible; upgrade climon2 on this machine, next attempt in ",
-            waiting_buttons(),
+            WAITING_BUTTONS,
         ),
         (
             3,
@@ -387,11 +385,11 @@ fn lnk_06_a_click_outside_closes_the_dialog_but_not_a_form() {
     lists(&mut monitor, &[&["pi", "pi-cmd"]]);
     open(&mut monitor);
     monitor.send("e").unwrap();
-    shows(&mut monitor, LINKS, &["Edit the relay", "Name    pi"]);
+    shows(&mut monitor, LINKS, &["Edit the relay", "Name    [ pi"]);
     click_outside(&mut monitor);
     // What is typed after the click still goes to the form.
     types(&mut monitor, "lot");
-    shows(&mut monitor, LINKS, &["Edit the relay", "Name    pilot"]);
+    shows(&mut monitor, LINKS, &["Edit the relay", "Name    [ pilot"]);
     monitor.send(ESCAPE).unwrap();
     row(&mut monitor, &["pi", "Linked"]);
 
@@ -493,7 +491,11 @@ fn lnk_05_the_forget_confirmations_buttons_take_the_focus() {
     monitor.send("\x1b[3~\t").unwrap();
     focused(&mut monitor, FORGET, forget);
     monitor.send(" ").unwrap();
-    shows(&mut monitor, LINKS, &["No relays are remembered."]);
+    shows(
+        &mut monitor,
+        LINKS,
+        &["A relay is a program on another machine"],
+    );
     assert!(names(&hub).is_empty());
     close(&mut monitor);
     leave(monitor);
@@ -515,7 +517,7 @@ fn lnk_06_a_click_presses_a_forms_buttons() {
     lists(&mut monitor, &[&["pi", "pi-cmd"]]);
     open(&mut monitor);
     row(&mut monitor, &["pi", "Linked"]);
-    let form = ["Edit the relay", "Name    pilot", "[ Cancel ] [ Save ]"];
+    let form = ["Edit the relay", "Name    [ pilot", "[ Cancel ] [ Save ]"];
     monitor.send("elot").unwrap();
     shows(&mut monitor, LINKS, &form);
     click_on(&mut monitor, "[ Cancel ]");
@@ -526,7 +528,7 @@ fn lnk_06_a_click_presses_a_forms_buttons() {
     focused(&mut monitor, LINKS, "[ Save ]");
     // Round to the name again.
     monitor.send("\t2").unwrap();
-    shows(&mut monitor, LINKS, &["Name    pilot2"]);
+    shows(&mut monitor, LINKS, &["Name    [ pilot2"]);
     assert_eq!(names(&hub), ["pi"], "nothing is written yet");
     click_on(&mut monitor, "[ Save ]");
     row(&mut monitor, &["pilot2", "Linked"]);
@@ -543,7 +545,11 @@ fn lnk_06_a_click_presses_a_forms_buttons() {
     monitor.send("\x1b[3~").unwrap();
     focused(&mut monitor, FORGET, "[ Cancel ]");
     click_on(&mut monitor, "[ Forget ]");
-    shows(&mut monitor, LINKS, &["No relays are remembered."]);
+    shows(
+        &mut monitor,
+        LINKS,
+        &["A relay is a program on another machine"],
+    );
     assert!(names(&hub).is_empty());
     close(&mut monitor);
     leave(monitor);
@@ -667,6 +673,46 @@ fn lnk_03_a_relay_commands_key_works_without_its_button() {
     hub.assert_clean();
 }
 
+/// LNK-02 and LNK-04 (Monitor, #1489): with no relays the dialog says what
+/// a relay is over its Pair and Close buttons, and Pair's form shows what
+/// each empty field takes, until a character is typed there and again once
+/// it is deleted; with key hints off too.
+#[test]
+fn lnk_04_the_pair_form_shows_its_placeholders() {
+    let hub = Package::new();
+    for (hints, buttons) in [
+        (true, "[ P Pair ] [ Esc Close ]"),
+        (false, "[ Pair ] [ Close ]"),
+    ] {
+        let mut monitor = if hints {
+            framed_monitor(&hub)
+        } else {
+            hub_monitor(&hub)
+        };
+        // Without chrome the dialog has no line, so its text is found
+        // anywhere on the screen.
+        let shown = |monitor: &mut Terminal, wanted: &[&str]| {
+            let holds = |screen: &str| wanted.iter().all(|text| screen.contains(text));
+            if monitor.wait_for_screen(holds).is_err() {
+                panic!("{wanted:?} never shown:\n{}", monitor.screen());
+            }
+        };
+        monitor.send(format!("{ESCAPE}\x0c")).unwrap();
+        shown(&mut monitor, &["A relay is a program on another", buttons]);
+        monitor.send("p").unwrap();
+        let (address, pin) = ("Address [  host:port ", "PIN     [  8 digits ");
+        shown(&mut monitor, &[address, pin]);
+        types(&mut monitor, "h");
+        shown(&mut monitor, &["Address [ h  ", pin]);
+        types(&mut monitor, "\t1");
+        shown(&mut monitor, &["Address [ h  ", "PIN     [ •  "]);
+        types(&mut monitor, "\x7f");
+        shown(&mut monitor, &["Address [ h  ", pin]);
+        leave(monitor);
+    }
+    hub.assert_clean();
+}
+
 /// LNK-06 (Monitor, #1488): each wheel notch over the dialog moves the
 /// highlight one relay, stopping at the ends, and the detail strip and the
 /// commands follow it; over an open form, over the Forget confirmation and
@@ -698,8 +744,8 @@ fn lnk_06_the_wheel_moves_the_highlight_on_the_table_alone() {
 
     // Edit opens on yak: nothing since moved the highlight off it.
     monitor.send("e").unwrap();
-    shows(&mut monitor, LINKS, &["Edit the relay", "Name    yak"]);
-    let form = cell_of(&monitor.screen(), "Name    yak");
+    shows(&mut monitor, LINKS, &["Edit the relay", "Name    [ yak"]);
+    let form = cell_of(&monitor.screen(), "Name    [ yak");
     turn(&mut monitor, Mouse::WheelUp, form);
     monitor.send(ESCAPE).unwrap();
     shows(&mut monitor, LINKS, &[&prints[1]]);
@@ -746,8 +792,8 @@ fn dlg_02_one_form_edits_a_relay_and_forget_asks_first() {
         LINKS,
         &[
             "Edit the relay",
-            "Name    yak",
-            &format!("Address {address}"),
+            "Name    [ yak",
+            &format!("Address [ {address}"),
         ],
     );
     types(&mut monitor, "\x7f\x7f\x7fpi\r");
@@ -887,7 +933,7 @@ fn pair_09_the_dialog_pairs_names_and_pairs_again() {
     shows(&mut monitor, LINKS, &["Name the relay", &suggests]);
     let print = relay_print(&hub, 1);
     let print_line = format!("Its key fingerprint is {print}:");
-    let name_row = format!("Name    {host}");
+    let name_row = format!("Name    [ {host}");
     // Waits for the whole form: its message can be painted before its field.
     let named = shows(
         &mut monitor,
@@ -895,7 +941,8 @@ fn pair_09_the_dialog_pairs_names_and_pairs_again() {
         &["Name the relay", &suggests, &print_line, &name_row],
     );
     assert!(named.contains(&print_line), "{named:?}");
-    assert!(named.contains(&name_row), "{named:?}");
+    let held = named.iter().any(|line| line.starts_with(&name_row));
+    assert!(held, "{named:?}");
     assert_eq!(names(&hub), [host.clone(), second_host_name()]);
     monitor.send("\r").unwrap();
     let refused = format!("another relay is already named {host}");
@@ -1000,7 +1047,7 @@ fn loss_08_an_address_edit_and_reconnect_dial_at_once() {
     shows(
         &mut monitor,
         LINKS,
-        &["Edit the relay", &format!("Address {proxied}")],
+        &["Edit the relay", &format!("Address [ {proxied}")],
     );
     types(&mut monitor, &"\x7f".repeat(proxied.len()));
     let address = relay.listen().to_string();
@@ -1080,7 +1127,7 @@ fn a_reconnected_relays_rows_say_dialling_until_the_dial_ends() {
     shows(
         &mut monitor,
         LINKS,
-        &["Edit the relay", &format!("Address {old}")],
+        &["Edit the relay", &format!("Address [ {old}")],
     );
     types(&mut monitor, &"\x7f".repeat(old.len()));
     types(&mut monitor, &format!("{address}\r"));

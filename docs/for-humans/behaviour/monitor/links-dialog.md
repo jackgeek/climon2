@@ -129,6 +129,9 @@ name (`[ P Pair ]`); while it is off, the name alone (`[ Pair ]`). A relay
 showing `Pair again` has `[ P Pair again ]` in place of `[ P Pair ]`. With no
 relays the buttons are `[ P Pair ] [ Esc Close ]`.
 
+The Delete key is shown as `Del`, on macOS too, so that every button of a relay
+waiting to be redialled keeps its key letter.
+
 Tab and Shift+Tab walk the table, then each button. Left and Right move
 between buttons, and Space or Enter presses the focused one. The focused
 button is bold on the highlight's fill. A relay command's key still works
@@ -138,7 +141,10 @@ The dialog opens with the focus on the table. The focus stays on its command
 while the buttons change with the highlighted relay, and moves to
 `[ Esc Close ]` when that command's button goes. A link can change at any
 moment, so once the focus has moved that way, or the highlighted relay is
-gone, Space, Enter and a click press nothing until the screen has shown it.
+gone, Space, Enter and a click press nothing until the screen has shown it. A
+relay command's key waits in the same way: it never acts on a relay the screen
+has not yet shown highlighted, unless the user's own key or wheel moved the
+highlight there.
 After a form or the Forget confirmation closes, the focus is
 back on the button that opened it.
 

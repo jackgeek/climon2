@@ -8,6 +8,7 @@ use super::*;
 use crate::{
     annotations::wrap,
     dialog::{self, cells},
+    field,
     highlight::lit,
     paint::HostCursor,
     theme::Theme,
@@ -194,8 +195,7 @@ impl KeyBindings {
     fn list(&self, look: Look, area: Rect, buffer: &mut Buffer) {
         let rows = self.rows();
         if rows.is_empty() {
-            let none = Line::from("No command matches").style(Style::new().italic());
-            return line(&none, area, buffer);
+            return field::said(query::NO_COMMAND, area, buffer);
         }
         let highlighted = |row: &Row| matches!(row, Row::Command(_, at) if *at == self.highlight);
         let at = rows.iter().position(highlighted).unwrap_or_default();

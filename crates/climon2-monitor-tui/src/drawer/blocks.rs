@@ -84,6 +84,7 @@ mod tests {
             selected: Some(&id(1)),
             keys,
             strip: None,
+            unsupported: false,
         };
         let mut buffer = Buffer::empty(place.area);
         drawer.render(&look, place, &mut buffer);

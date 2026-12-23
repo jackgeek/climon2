@@ -210,6 +210,14 @@ fn str_10_a_remote_session_whose_daemon_lacks_annotations_is_read_only() {
     let screen = monitor.screen();
     assert!(!screen.contains("typed"), "{screen}");
     monitor.send(ESCAPE).unwrap();
+    // The sessions list's pane says so too, and nothing else (#1491).
+    monitor.send("\x07").unwrap();
+    waits(&monitor, "the pane with the daemon's reason", |screen| {
+        let pane = support::drawer::large(screen).and_then(|large| large.pane);
+        let said = "This session's daemon cannot store a name, colour or note.";
+        pane.is_some_and(|pane| pane.join(" ").trim_end() == said)
+    });
+    monitor.send(ESCAPE).unwrap();
 
     leave(monitor);
     finish(&relay.package);

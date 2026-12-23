@@ -94,10 +94,9 @@ fn apart(terminal: &Terminal, row: usize, text: &str) -> Option<Vec<String>> {
             runs.last_mut().unwrap().push_str(&cell.text);
         }
     }
-    // On a highlighted row the marker's column and the status label, side
-    // by side, are one plain run, with the cells beside a drawer that has
-    // no line at its edge.
-    let own = |run: &String| run.trim().trim_start_matches('▌').trim().to_owned();
+    // On a highlighted row the marker and the status label are plain runs,
+    // with the cells beside a drawer that has no line at its edge.
+    let own = |run: &String| run.trim().trim_start_matches('▶').trim().to_owned();
     let kept = |run: &String| !["", "Running", "Idle"].contains(&own(run).as_str());
     Some(runs.into_iter().filter(kept).collect())
 }

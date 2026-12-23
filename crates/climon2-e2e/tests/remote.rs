@@ -35,7 +35,7 @@ const RELAYED: &str = "/bin/bash -c until";
 /// ADV-01, ADV-03 and SEL-04 at the Pair layer: two relays, one of them
 /// running inside a session of its own, advertise every live session in
 /// their homes but that one. The hub monitor lists them in one list beside
-/// its local session, with a machine column between status and title:
+/// its local session, with a machine column between title and status:
 /// blank, or the name it knows each relay by as a chip (#1474), and each
 /// remote session's
 /// status as its own session stream reports it (#503). A session started

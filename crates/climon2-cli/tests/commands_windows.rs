@@ -127,7 +127,7 @@ fn row(monitor: &mut Terminal, cells: &[&str], offered: &str) {
 
 /// Waits until `monitor`'s links dialog says no relay is remembered.
 fn none_listed(monitor: &mut Terminal) {
-    in_box(monitor, LINKS, &["No relays are remembered."]);
+    in_box(monitor, LINKS, &["A relay is a program on another machine"]);
 }
 
 /// Asserts that `hub`'s home holds neither the retired links lock nor the
@@ -414,8 +414,8 @@ fn sto_05_a_form_writes_only_what_changed_and_a_forgotten_relay_is_refused() {
         second.send("e").unwrap();
         let opened = [
             "Edit the relay".to_owned(),
-            "Name    yak".to_owned(),
-            format!("Address {address}"),
+            "Name    [ yak".to_owned(),
+            format!("Address [ {address}"),
         ];
         let opened: Vec<_> = opened.iter().map(String::as_str).collect();
         in_box(&mut second, LINKS, &opened);
@@ -448,7 +448,7 @@ fn sto_05_a_form_writes_only_what_changed_and_a_forgotten_relay_is_refused() {
 
         // The second's form is open when the first forgets the relay.
         second.send("e").unwrap();
-        in_box(&mut second, LINKS, &["Edit the relay", "Name    ox"]);
+        in_box(&mut second, LINKS, &["Edit the relay", "Name    [ ox"]);
         first.send("\x1b[3~").unwrap();
         in_box(&mut first, " Forget the relay ", &["Forget ox?"]);
         first.send("\x1b[C\r").unwrap();

@@ -12,7 +12,9 @@
 mod support;
 
 use climon2_test_term::{
-    AnsiColor, Cell, Color, Mouse, MouseButton, Options, Terminal, give_up,
+    AnsiColor, Cell, Color, Mouse, MouseButton, Options, Terminal,
+    drawer::Row,
+    give_up,
     look::{self, SmallRow},
 };
 use std::{fs, process::Stdio};
@@ -415,12 +417,12 @@ fn set_01_brighten_draws_each_highlight_and_inverted_where_it_is_off() {
         until(&terminal, "the sessions list's highlight", || {
             let screen = terminal.screen();
             let list = climon2_test_term::drawer::large(&screen);
-            let row = list.and_then(|list| list.rows.first().map(|(row, _)| *row));
+            let row = list.and_then(|list| list.rows.first().map(|row| row.at));
             row.is_some_and(|row| {
                 let line = screen.lines().nth(row).unwrap();
                 let title = line
                     .match_indices("Alpha")
-                    .find(|(at, _)| line[..*at].contains("Running"));
+                    .find(|(at, _)| line[*at..].contains("Running"));
                 let at = title.map(|(at, _)| line[..at].chars().count());
                 let cell = at.map(|at| drawn(&terminal.cells(row)[at]));
                 cell.map(|(fill, _, reversed)| (fill == BRIGHT, reversed)) == wanted(drawer)
@@ -436,10 +438,10 @@ fn set_01_brighten_draws_each_highlight_and_inverted_where_it_is_off() {
 }
 
 /// The backgrounds of the sessions list's rows, whole and in order, each
-/// read two cells inside the list's right edge.
+/// read in the list's last cell, after every status label.
 fn list_fills(terminal: &Terminal) -> Option<Vec<Color>> {
     let list = climon2_test_term::drawer::large(&terminal.screen())?;
-    let fill = |(row, _): &(usize, String)| terminal.cells(*row)[list.columns.1 - 2].background;
+    let fill = |row: &Row| terminal.cells(row.at)[list.columns.1 - 1].background;
     Some(list.rows.iter().map(fill).collect())
 }
 
@@ -471,7 +473,7 @@ fn drw_04_the_wheel_moves_a_brightened_highlight_that_a_confirmation_darkens() {
     let mut moved = plain;
     moved.reverse();
     let list = climon2_test_term::drawer::large(&terminal.screen()).unwrap();
-    let (at, column) = (list.rows[0].0, list.columns.0 + 4);
+    let (at, column) = (list.rows[0].at, list.columns.0 + 4);
     let notch = [Mouse::WheelUp, Mouse::WheelDown][usize::from(first)];
     terminal.mouse(notch, at, column).unwrap();
     until(&terminal, "B highlighted by the wheel", || {
@@ -479,7 +481,7 @@ fn drw_04_the_wheel_moves_a_brightened_highlight_that_a_confirmation_darkens() {
     });
     let of = |terminal: &Terminal| {
         let row = at + usize::from(first);
-        terminal.cells(row)[list.columns.1 - 2].background
+        terminal.cells(row)[list.columns.1 - 1].background
     };
     assert_eq!(of(&terminal), BRIGHT);
     terminal.send("\x1b[3~").unwrap();
@@ -591,7 +593,7 @@ fn delete_ends_in_buttons(host: Host) {
     click(&mut terminal, row, delete);
     listed(&terminal, 1);
     let list = climon2_test_term::drawer::large(&terminal.screen()).unwrap();
-    assert!(!list.rows[0].1.contains("Alpha"), "{list:?}");
+    assert!(!list.rows[0].label.contains("Alpha"), "{list:?}");
     terminal.send(ESCAPE).unwrap();
     until(&terminal, "the list closed", || {
         climon2_test_term::drawer::large(&terminal.screen()).is_none()
