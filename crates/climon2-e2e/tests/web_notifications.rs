@@ -12,9 +12,11 @@ mod support;
 
 use climon2_test_term::{
     blanket,
+    browser_pairing::Browser,
     push_service::{ORIGIN, PushService, Received, Subscription, VARIABLE},
     web::{WebClock, WebMonitor},
 };
+use climon2_transport_stand_in::{Headers, Transport};
 use nix::sys::signal::Signal;
 use serde_json::{Value, json};
 use std::{
@@ -28,7 +30,7 @@ use support::{
     Package,
     library::archive,
     remote::{T0, linked},
-    web::{c2, pair, paired, stopped_clock},
+    web::{c2, listing, pair, pair_at, paired, stopped_clock},
 };
 
 /// The bytes of every notification's body.
@@ -353,4 +355,65 @@ fn wpush_02_each_notification_is_sealed_for_its_browser_and_all_are_one_size() {
     assert!(!log.contains("notification not sent"), "{log}");
     web.stop(Signal::SIGTERM);
     drop(relay);
+}
+
+/// WPUSH-02 (K2) with WSIGN-12 (P12), at a public address: a tap on a
+/// notification goes to the address its browser was paired at. One key
+/// that is paired at a public address and at `localhost` is two paired
+/// browsers, and each one's notification opens its own address: the
+/// public address as `web.addresses` lists it, over HTTPS, for the one
+/// that was paired there.
+///
+/// A release archive has no way to be told of the stand-in, which only a
+/// test build is (`CLIMON2_WEB_PUSH_STAND_IN`): the scenario does not run
+/// against one.
+#[test]
+fn a_notification_opens_the_address_its_browser_was_paired_at() {
+    if archive() {
+        return;
+    }
+    let package = Package::new();
+    blanket::web::session_text("Build-quokka-41");
+    steered(&package, "job", "Build-quokka-41", &[]);
+    let transport = Transport::open("web.climon2.example", Headers::UNCHANGED);
+    let public = transport.address();
+    let listed = listing(std::slice::from_ref(&public));
+    let (web, _clock) = stopped_clock(&package, &listed);
+    transport.forward_to(web.addresses()[0]);
+    let there = Browser::open_public(transport.door(), &transport.host());
+    pair_at(&package, &there, "phone", &public);
+    let here = there.carried_to_local(web.addresses()[0]);
+    let local = here.origin();
+    pair_at(&package, &here, "phone at localhost", &local);
+    web.stop(Signal::SIGTERM);
+    let browsers = paired(&package);
+    assert_eq!(browsers.len(), 2);
+    assert_eq!(browsers[0]["key"], browsers[1]["key"]);
+    let addresses = [&browsers[0]["address"], &browsers[1]["address"]];
+    assert_eq!(addresses, [&json!(public), &json!(local)]);
+
+    let (public_one, local_one) = (Subscription::new("public"), Subscription::new("local"));
+    subscribe(
+        &package,
+        &[
+            (&browsers[0], &public_one, false),
+            (&browsers[1], &local_one, false),
+        ],
+    );
+    let service = PushService::start();
+    let web = started_again(&package, &service);
+    steer(&package, "job", "blocked");
+    let received = service.awaited(2);
+    assert_eq!(received.len(), 2);
+    let navigate = |request: &Received, to: &Subscription| {
+        let notification = read(request, to)["notification"].clone();
+        let tag = notification["tag"].as_str().expect("a tag").to_owned();
+        let navigate = notification["navigate"].as_str().expect("an address");
+        (navigate.to_owned(), tag)
+    };
+    let (to_public, tag) = navigate(&received[0], &public_one);
+    assert_eq!(to_public, format!("{public}/#notification={tag}"));
+    let (to_local, tag) = navigate(&received[1], &local_one);
+    assert_eq!(to_local, format!("{local}/#notification={tag}"));
+    web.stop(Signal::SIGTERM);
 }

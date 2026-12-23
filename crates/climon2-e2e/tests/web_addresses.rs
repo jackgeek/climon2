@@ -17,17 +17,18 @@
 mod support;
 
 use climon2_test_term::{
+    blanket,
     browser::{Request, Visitor},
     browser_pairing::Browser,
-    browser_signin::{Answering, NOT_PAIRED},
+    browser_signin::{Answering, NOT_PAIRED, Socket, VIOLATION},
     web::WebMonitor,
 };
 use climon2_transport_stand_in::{Forwarded, Header, Headers, Transport};
 use nix::sys::signal::Signal;
+use serde_json::{Value, json};
 use support::{
     Package,
-    library::archive,
-    web::{listing, pair_at, paired, started, stopped_clock},
+    web::{listing, next, pair_at, paired, quiet, unhurried},
 };
 
 const OK: &str = "200 OK";
@@ -42,23 +43,11 @@ const NOT_SERVED_HERE: &str = "climon2: the web monitor is not served at this ad
 /// The host name each front in these tests answers for.
 const NAME: &str = "web.climon2.example";
 
-/// A web monitor that lists the public addresses `listed`. Its clock
-/// stands still, so that nothing it bounds in time runs out because a
-/// machine is slow. A release archive has no such clock and keeps the
-/// system's; nothing here moves the clock.
-fn listing_web(package: &Package, listed: &[String]) -> WebMonitor {
-    if archive() {
-        started(package, &listing(listed))
-    } else {
-        stopped_clock(package, &listing(listed)).0
-    }
-}
-
 /// A web monitor that lists the public address of each of `transports`,
 /// which carry to it.
 fn behind(package: &Package, transports: &[&Transport]) -> WebMonitor {
     let listed: Vec<String> = transports.iter().map(|one| one.address()).collect();
-    let web = listing_web(package, &listed);
+    let web = unhurried(package, &listing(&listed));
     for transport in transports {
         transport.forward_to(web.addresses()[0]);
     }
@@ -80,7 +69,7 @@ fn wreq_02_each_listed_public_address_is_served_and_no_other_name() {
         "https://web.example.com".to_owned(),
         "https://tunnel.example.net:8443".to_owned(),
     ];
-    let web = listing_web(&package, &listed);
+    let web = unhurried(&package, &listing(&listed));
     let visitor = Visitor::at(web.addresses()[0]);
     let port = web.port();
     let local = format!("localhost:{port}");
@@ -323,6 +312,102 @@ fn wsign_12_a_browser_at_two_addresses_is_two_paired_browsers() {
     assert_eq!(paired(&package), entries);
     assert!(local.sign_in().is_open_and_quiet());
     assert!(public.sign_in().is_open_and_quiet());
+    web.stop(Signal::SIGTERM);
+    package.isolation.assert_clean();
+}
+
+/// A web view of `browser` that has read everything it is told first,
+/// and the pairing it is shown, which comes last.
+fn opened(browser: &Browser) -> (Socket, Value) {
+    let mut view = browser.view();
+    loop {
+        let message = next(&mut view);
+        if message["type"] == "pairing" {
+            return (view, message["pairing"].clone());
+        }
+    }
+}
+
+/// WSIGN-12 (P12) and WSIGN-04 (P4-8) at a public address: a paired
+/// browser is one key at one address, and that is who starts a pairing
+/// in a web view. A web view at a public address starts a pairing for
+/// that address; the new browser opens the address, enters the code and
+/// is approved there, and is paired at that address. The same key paired
+/// at `localhost` is another paired browser: its web view is shown
+/// nothing of that pairing and approves nothing in it. A pairing is
+/// started for no address that is not served as it is written.
+#[test]
+fn a_paired_browser_that_pairs_another_is_one_key_at_one_address() {
+    let package = Package::new();
+    let transport = Transport::open(NAME, Headers::UNCHANGED);
+    let web = behind(&package, &[&transport]);
+    let (door, host, public) = (transport.door(), transport.host(), transport.address());
+    let phone = Browser::open_public(door, &host);
+    pair_at(&package, &phone, "Phone", &public);
+    let same_key = phone.carried_to_local(web.addresses()[0]);
+    pair_at(&package, &same_key, "Laptop", &same_key.origin());
+
+    let (mut there, shown) = opened(&phone);
+    let (mut here, shown_here) = opened(&same_key);
+    assert_eq!((shown, shown_here), (Value::Null, Value::Null));
+    let start = json!({ "type": "pairing_start", "id": 1, "address": public });
+    there.say(&start.to_string());
+    let done = |id: u64| json!({ "type": "result", "id": id, "error": null });
+    assert_eq!(next(&mut there), done(1));
+    let pairing = next(&mut there)["pairing"].clone();
+    let code = pairing["code"].as_str().expect("a code").to_owned();
+    blanket::web::pairing_code(&code);
+    assert_eq!(pairing["address"], public);
+
+    let tablet = Browser::open_public(door, &host);
+    assert_eq!(
+        tablet.enter(&code, "Tablet"),
+        json!({ "result": "waiting", "started_by": "Phone" })
+    );
+    let check = json!({ "type": "pairing", "pairing": {
+        "state": "check", "address": public, "check_number": tablet.check_number(),
+        "suggested_name": "Tablet",
+    }});
+    assert_eq!(next(&mut there), check);
+    // The same key at `localhost` is not who started it.
+    assert!(quiet(&mut here), "it is shown nothing of the pairing");
+    let approve = |id: u64| json!({ "type": "pairing_approve", "id": id, "name": "" }).to_string();
+    here.say(&approve(1));
+    let refused = next(&mut here);
+    assert_eq!(
+        (&refused["type"], &refused["id"]),
+        (&json!("result"), &json!(1))
+    );
+    assert!(refused["error"].is_object(), "{refused}");
+    assert_eq!(tablet.status(), "waiting");
+    assert_eq!(paired(&package).len(), 2);
+
+    there.say(&approve(2));
+    assert_eq!(next(&mut there), done(2));
+    assert_eq!(tablet.status(), "paired");
+    let entries = paired(&package);
+    let at: Vec<_> = entries.iter().map(|one| one["address"].clone()).collect();
+    assert_eq!(at, [public.clone(), same_key.origin(), public.clone()]);
+    assert_eq!(entries[0]["key"], entries[1]["key"]);
+    assert!(tablet.sign_in().is_open_and_quiet(), "it signs in there");
+
+    // An address that is not served as it is written starts nothing.
+    let port = transport.front().port();
+    for other in [
+        format!("http://{host}"),
+        format!("https://{NAME}"),
+        format!("https://{NAME}:{}", web.port()),
+        format!("https://{}:{port}", NAME.to_uppercase()),
+        format!("{public}/"),
+    ] {
+        let (mut view, _) = opened(&phone);
+        let start = json!({ "type": "pairing_start", "id": 1, "address": other });
+        view.say(&start.to_string());
+        assert_eq!(view.closed().close_code(), Some(VIOLATION), "{other}");
+    }
+    let log = web.log();
+    assert_eq!(log.matches("pairing started address=").count(), 3, "{log}");
+    assert_eq!(paired(&package), entries);
     web.stop(Signal::SIGTERM);
     package.isolation.assert_clean();
 }
