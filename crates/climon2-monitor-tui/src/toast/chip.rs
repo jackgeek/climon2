@@ -87,7 +87,7 @@ mod tests {
         let said = |machine: Option<&str>, first: &str| Lines {
             machine: machine.map(str::to_owned),
             first: first.to_owned(),
-            second: None,
+            ..Lines::default()
         };
         for no_color in [None, Some(std::ffi::OsStr::new("1"))] {
             let colours = Colours::new(no_color);
@@ -140,6 +140,7 @@ mod tests {
             machine: Some("yak".to_owned()),
             first: "a: copy too large".to_owned(),
             second: Some("the previous copy is still available".to_owned()),
+            ..Lines::default()
         };
         assert_eq!(
             reversed(&row(&lines, 60, &colours, 1)),

@@ -9107,9 +9107,9 @@ fn toast(width: usize, label: &str, hint: Option<&str>) -> Vec<String> {
     let text = std::iter::once(label)
         .chain(hint)
         .map(|text| format!("│ {text:<inner$} │"));
-    std::iter::once(format!("┌{border}┐"))
+    std::iter::once(format!("╭{border}╮"))
         .chain(text)
-        .chain([format!("└{border}┘")])
+        .chain([format!("╰{border}╯")])
         .collect()
 }
 
@@ -9151,7 +9151,7 @@ fn toast_shown(terminal: &Terminal, toast: &[String]) {
 /// its border, which erases clockwise, ending with its left side.
 fn no_toast(terminal: &Terminal) {
     whole_frame_shows(terminal, "no toast", |screen| {
-        !screen.contains(['┌', '┐', '└', '┘', '─', '│'])
+        !screen.contains(['╭', '╮', '╰', '╯', '─', '│'])
     });
 }
 
@@ -9535,7 +9535,7 @@ fn a_covering_toast_stops_viewing_while_keys_and_drags_still_reach_the_session()
     rang(&mut terminal, 3);
     whole_frame_shows(&terminal, "Alpha acknowledged once uncovered", |screen| {
         let top = controlled("Alpha 2", ACKNOWLEDGED);
-        screen.lines().next() == Some(top.as_str()) && !screen.contains(['┌', '└', '│'])
+        screen.lines().next() == Some(top.as_str()) && !screen.contains(['╭', '╰', '│'])
     });
     terminal.resize(ROWS, COLS).unwrap();
     ready_at(&mut terminal, "Alpha 2", ACKNOWLEDGED, "29 120");

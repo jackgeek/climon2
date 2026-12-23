@@ -55,9 +55,9 @@ fn exited(mut terminal: Terminal) {
 fn toast(text: &str) -> [String; 3] {
     let border = "─".repeat(text.chars().count() + 2);
     [
-        format!("┌{border}┐"),
+        format!("╭{border}╮"),
         format!("│ {text} │"),
-        format!("└{border}┘"),
+        format!("╰{border}╯"),
     ]
 }
 
@@ -231,5 +231,52 @@ fn chr_05_while_hidden_notices_are_toasts_and_a_broken_file_is_one() {
     );
     exited(terminal);
     assert_eq!(preferences(&package), broken);
+    package.assert_clean();
+}
+
+/// TST-05 and TST-08 (Monitor, #1492): the toast of a named session's copy
+/// has its name in the session's colour, then the rest of its line in the
+/// colour of the toast's rounded border.
+#[test]
+fn tst_05_a_named_sessions_toast_has_its_name_in_its_colour() {
+    let package = Package::new();
+    configure(
+        &package,
+        Some("version = 1\nfirst_run_hint_shown = true\n"),
+        "tui.animation_ms.toast_hold = 5000",
+    );
+    let script = "printf '\\033]2;vim\\007'; until [ -e \"$HOME/finish\" ]; do \
+                  if [ -e \"$HOME/copy\" ]; then rm \"$HOME/copy\"; \
+                  printf '\\033]52;c;SGVsbG8=\\007'; fi; sleep 0.05; done";
+    let args = ["exec", "--detached", "--name", "api", "--color", "green"];
+    let args = [&args[..], &["/bin/bash", "-c", script]].concat();
+    let output = support::scripted_to(&package, "c2", &args, std::process::Stdio::piped());
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let terminal = monitor(&package);
+    shown(&terminal, "api • vim");
+    let home = package.isolation.home();
+    fs::write(home.join("copy"), b"").unwrap();
+    let said = "api • vim: copied 5 B";
+    let width = said.chars().count() + 4;
+    let at = (usize::from(ROWS) - 4, usize::from(COLS) - 2 - width);
+    give_up::wait_for("the copy's toast, its name green", || {
+        let row = terminal.cells(at.0 + 1);
+        let line = &row[at.1..at.1 + width];
+        let text: String = line.iter().map(|cell| cell.text.as_str()).collect();
+        (text == toast(said)[1]).then_some(())?;
+        let colours = line.iter().filter(|cell| cell.text != " ");
+        let colours: Vec<_> = colours.map(|cell| cell.foreground).collect();
+        let (name, rest) = (
+            [Color::Ansi(AnsiColor::Green); 3],
+            Color::Ansi(AnsiColor::Cyan),
+        );
+        let named = colours[0] == rest && colours[1..4] == name;
+        let others = colours[4..].iter().all(|colour| *colour == rest);
+        (named && others).then_some(())
+    });
+    // The session outlives the monitor: one that ended as the monitor left
+    // it would leave that unconfirmed, and the monitor would exit with 125.
+    exited(terminal);
+    fs::write(home.join("finish"), b"").unwrap();
     package.assert_clean();
 }

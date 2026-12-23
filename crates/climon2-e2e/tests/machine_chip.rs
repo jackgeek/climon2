@@ -8,7 +8,8 @@
 //! No title is drawn so, and the search still finds the relay's sessions by
 //! its name. The small drawer shows the machine as plain bright black text
 //! and the band shows none, and with `tui.theme.machine` set the chip is
-//! drawn as it says. The host is the test terminal, read cell by cell.
+//! drawn as it says. The link toast's border is rounded and in its label's
+//! colour alone (#1492). The host is the test terminal, read cell by cell.
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
 #[allow(dead_code)]
@@ -272,8 +273,8 @@ fn sta_10_the_band_and_small_drawer_have_no_chip_and_the_setting_styles_it() {
     assert_eq!(text_of(&band, |cell| cell.rendition.inverse), "", "{shown}");
     leave(monitor);
 
-    let theme = serde_json::json!({ "machine": { "inverted": false, "bold": true } });
-    let mut monitor = themed_monitor(&hub, theme, false);
+    let tui = serde_json::json!({ "theme": { "machine": { "inverted": false, "bold": true } } });
+    let mut monitor = themed_monitor(&hub, tui, false);
     lists(&mut monitor, &all);
     give_up::wait_for("a bold chip, reversed no more than its row", || {
         let row = row_of(&monitor, RELAYED)?;
@@ -282,6 +283,74 @@ fn sta_10_the_band_and_small_drawer_have_no_chip_and_the_setting_styles_it() {
     });
 
     leave(monitor);
+    finish(&relay.package);
+    relay.stopped();
+    hub.assert_clean();
+}
+
+/// The border cells of the link toast ` yak ` then `Link lost` where
+/// `terminal` shows it whole, rounded, from its top-left corner along its
+/// top, then its sides, then its bottom: `None` until then.
+fn link_toast(terminal: &Terminal) -> Option<Vec<Cell>> {
+    let said = format!("│ {CHIP} {LOST} │");
+    let row = row_of(terminal, &said)?;
+    let cells = terminal.cells(row);
+    let line = text_of(&cells, |_| true);
+    let left = line[..line.find(&said)?].chars().count();
+    let right = left + said.chars().count() - 1;
+    let across = |row: usize| terminal.cells(row)[left..=right].to_vec();
+    let (top, bottom) = (across(row - 1), across(row + 1));
+    let edge = "─".repeat(right - left - 1);
+    let whole = text_of(&top, |_| true) == format!("╭{edge}╮")
+        && text_of(&bottom, |_| true) == format!("╰{edge}╯");
+    let sides = [cells[left].clone(), cells[right].clone()];
+    whole.then(|| [top, sides.to_vec(), bottom].concat())
+}
+
+/// TST-08, LNK-08 at the Monitor layer (#1492): when the relay is lost, the
+/// link toast has a rounded border in the colour of `Link lost`: red by
+/// default, and the colour `tui.theme.status.link_lost` sets, of which the
+/// border takes neither the bold, the inversion nor any fill. Both
+/// monitors of the home are linked when the relay goes.
+#[test]
+fn tst_08_a_link_toasts_border_is_in_its_labels_colour_alone() {
+    let (hub, mut relay) = linked(&["yak"]);
+    let animation = serde_json::json!({ "toast_hold": 5000 });
+    let plain = serde_json::json!({ "animation_ms": animation });
+    let label = serde_json::json!({ "color": "magenta", "bold": true, "inverted": true });
+    let set = serde_json::json!({
+        "animation_ms": animation,
+        "theme": { "status": { "link_lost": label } },
+    });
+    let mut monitors = [
+        (themed_monitor(&hub, plain, false), AnsiColor::Red),
+        (themed_monitor(&hub, set, false), AnsiColor::Magenta),
+    ];
+    for (monitor, _) in &mut monitors {
+        lists(monitor, &[&["yak", RELAYED]]);
+    }
+    relay.kill();
+    // Both toasts show for the same seconds, so each poll looks at both.
+    let mut seen = [false; 2];
+    give_up::wait_for(
+        "each link toast's border in its label's colour alone",
+        || {
+            for (seen, (monitor, colour)) in seen.iter_mut().zip(&monitors) {
+                let alone = |cell: &Cell| {
+                    cell.foreground == Color::Ansi(*colour)
+                        && cell.background == Color::Default
+                        && !cell.rendition.bold
+                        && !cell.rendition.inverse
+                };
+                *seen |= link_toast(monitor).is_some_and(|border| border.iter().all(alone));
+            }
+            (seen == [true; 2]).then_some(())
+        },
+    );
+    relay.start_again();
+    for (monitor, _) in monitors {
+        leave(monitor);
+    }
     finish(&relay.package);
     relay.stopped();
     hub.assert_clean();

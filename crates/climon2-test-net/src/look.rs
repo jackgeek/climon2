@@ -91,9 +91,16 @@ pub fn small_rows(screen: &str, columns: usize) -> Vec<SmallRow> {
 }
 
 /// Whether a toast has begun to show: its border is drawn clockwise from
-/// its top-left corner, which the monitor draws nowhere else.
+/// its top-left corner. A dialog has the same corner (#1492), but a titled
+/// one goes on with its title, `╭─ sessions `, as no toast does. Without a
+/// title, the command palette and a confirmation look the same as a toast
+/// here, so ask this only while neither is open.
 pub fn toast_begun(screen: &str) -> bool {
-    screen.contains('┌')
+    let titled = |after: &str| {
+        let title = after.strip_prefix("─ ");
+        title.is_some_and(|title| !title.starts_with([' ', '\n']) && !title.is_empty())
+    };
+    screen.split('╭').skip(1).any(|after| !titled(after))
 }
 
 /// Whether a toast says `text`: its line starts so after its border and a
@@ -188,11 +195,14 @@ mod tests {
     /// it says its whole text.
     #[test]
     fn a_toast_begins_with_its_corner_and_then_says_its_text() {
-        let begun = "xx┌───\nxx    \n";
-        assert!(toast_begun(begun) && !toast_says(begun, "s001"));
-        let whole = "┌──────┐\n│ s001 │\n└──────┘\n";
+        for begun in ["xx╭\nxx \n", "xx╭─  \nxx    \n", "xx╭─ \n", "xx╭───\n"] {
+            assert!(toast_begun(begun) && !toast_says(begun, "s001"), "{begun}");
+        }
+        let whole = "╭──────╮\n│ s001 │\n╰──────╯\n";
         assert!(toast_begun(whole) && toast_says(whole, "s001"));
         assert!(!toast_says(whole, "s00"));
-        assert!(!toast_begun("╭─ sessions ─╮\n│ s001 │\n"));
+        let list = "╭─ sessions ─╮\n│ s001 │\n";
+        assert!(!toast_begun(list), "a titled dialog");
+        assert!(toast_begun(&format!("{list}{whole}")), "over a dialog");
     }
 }

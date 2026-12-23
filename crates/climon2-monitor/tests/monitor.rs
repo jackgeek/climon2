@@ -15,7 +15,7 @@ use climon2_core::{
 };
 use climon2_monitor::{
     Action, Canvas, Choice, Consumer, Drive, Event, Inputs, Look, Monitor, NO_ATTENTION, Paste,
-    Presence, SessionAt, System, Toasting, Verdict, load, toast::Toast,
+    Presence, SessionAt, SessionState, System, Toasting, Verdict, load, toast::Toast,
 };
 use std::{
     fs, io,
@@ -234,12 +234,17 @@ fn a_link_toast_names_its_relay_apart_from_its_text() {
     };
     let shown = |monitor: &Monitor| {
         let toast = monitor.toasts().shown().expect("a toast shows");
-        assert_eq!((toast.kind, &toast.session), (Kind::Notice, &None));
-        (toast.machine.clone(), toast.label.clone())
+        assert_eq!(toast.session, None);
+        (toast.kind, toast.machine.clone(), toast.label.clone())
     };
-    let link = Toasting::Link("buildbox".to_owned(), "Link lost".to_owned());
+    let state = SessionState::LinkLost;
+    let link = Toasting::Link("buildbox".to_owned(), state);
     ask(&mut monitor, link);
-    let lost = (Some("buildbox".to_owned()), "Link lost".to_owned());
+    let lost = (
+        Kind::Link(state),
+        Some("buildbox".to_owned()),
+        "Link lost".to_owned(),
+    );
     assert_eq!(shown(&monitor), lost);
     ask(
         &mut monitor,
@@ -248,7 +253,8 @@ fn a_link_toast_names_its_relay_apart_from_its_text() {
     ask(&mut monitor, Toasting::Requeue);
     assert_eq!(shown(&monitor), lost, "shown again");
     ask(&mut monitor, Toasting::Dismiss);
-    assert_eq!(shown(&monitor), (None, "Link lost".to_owned()));
+    let notice = (Kind::Notice, None, "Link lost".to_owned());
+    assert_eq!(shown(&monitor), notice);
     assert_eq!(leave(&mut monitor), Verdict::Clean);
 }
 

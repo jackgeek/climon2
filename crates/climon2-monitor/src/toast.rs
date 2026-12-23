@@ -15,8 +15,7 @@
 //! (ADR 0011): the queue asks, and never places one. A consumer whose
 //! layout no longer has room for the shown toast hands it back
 //! ([`Toasts::requeue`]), to show again later without a second bell.
-use crate::machine::SessionAt;
-use crate::registry::News;
+use crate::{SessionState, machine::SessionAt, registry::News};
 use std::{
     collections::{BTreeSet, VecDeque},
     time::{Duration, Instant},
@@ -58,6 +57,9 @@ pub enum Kind {
     Copy,
     Overflow,
     Notice,
+    /// A link toast: a relay's link is now in this state, whose label the
+    /// toast says (#1492).
+    Link(SessionState),
     /// The first-run toast.
     Hint,
 }
@@ -207,10 +209,11 @@ impl Toasts {
         self.noticed(kind, None, text);
     }
 
-    /// A notice saying `text` about the relay this monitor remembers as
-    /// `machine` (toasts.md, "Link toasts"): merged as any notice is.
-    pub fn link(&mut self, machine: String, text: String) {
-        self.noticed(Kind::Notice, Some(machine), text);
+    /// A notice saying the label of `state`, the state the link of the relay
+    /// this monitor remembers as `machine` is now in (toasts.md, "Link
+    /// toasts"): merged as any notice is.
+    pub fn link(&mut self, machine: String, state: SessionState) {
+        self.noticed(Kind::Link(state), Some(machine), state.text().to_owned());
     }
 
     fn noticed(&mut self, kind: Kind, machine: Option<String>, text: String) {
@@ -844,8 +847,8 @@ mod tests {
         let mut toasts = Toasts::default();
         let copy = ("vim: copied 2 B".to_owned(), None);
         toasts.copied(&id(1), Some("laptop".to_owned()), copy);
-        toasts.link("laptop".to_owned(), "Link lost".to_owned());
-        toasts.link("laptop".to_owned(), "Link lost".to_owned());
+        toasts.link("laptop".to_owned(), SessionState::LinkLost);
+        toasts.link("laptop".to_owned(), SessionState::LinkLost);
         toasts.notice(Kind::Notice, "Link lost".to_owned());
         let queued: Vec<_> = toasts.waiting.iter().map(|q| q.toast.clone()).collect();
         let named = |toast: &Toast| (toast.kind, toast.machine.clone(), toast.label.clone());
@@ -858,7 +861,7 @@ mod tests {
                     "vim: copied 2 B".to_owned()
                 ),
                 (
-                    Kind::Notice,
+                    Kind::Link(SessionState::LinkLost),
                     Some("laptop".to_owned()),
                     "Link lost".to_owned()
                 ),
@@ -866,8 +869,8 @@ mod tests {
             ]
         );
         let mut others = Toasts::default();
-        others.link("laptop".to_owned(), "Link lost".to_owned());
-        others.link("yak".to_owned(), "Link lost".to_owned());
+        others.link("laptop".to_owned(), SessionState::LinkLost);
+        others.link("yak".to_owned(), SessionState::LinkLost);
         assert_eq!(others.waiting.len(), 2);
     }
 
