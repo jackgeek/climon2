@@ -177,7 +177,7 @@ while a copy is being fetched, nothing is written and the monitor says
 
 ## The links dialog
 
-Press the escape prefix then `l` in the monitor to open the links dialog, a box
+Press `Ctrl+L` in the monitor to open the links dialog, a box
 titled `Links`, over a session or the session list. It lists every relay the
 monitor remembers, with its name, its state, the release it runs, the address
 the monitor dials, and the day it last linked: the home's last link from any monitor, not this one's.
@@ -206,8 +206,8 @@ a monitor that is linked carries on. A new address is dialled at once by every
 monitor whose link is down, which gives up a dial to the old address that is
 under way; a monitor that is linked keeps its link. If another monitor forgot a relay while
 you were editing it, your change is refused with `this relay is no longer
-remembered`. The escape prefix then `?` lists every monitor key, the dialog's
-too.
+remembered`. `Ctrl+B`, outside the dialog, lists every monitor key, the
+dialog's too.
 
 ### In the redesigned monitor
 
@@ -215,16 +215,17 @@ The redesigned monitor, specified but not yet built, keeps the dialog's
 table, forms and rules and changes how you reach and use them (see the
 [links dialog specification](../behaviour/monitor/links-dialog.md)):
 
-- The command "Monitor links", the escape prefix then `L`, opens it as a box
+- The command "Monitor links", `Ctrl+L`, opens it as a box
   in the middle of the screen, drawn like the command palette. Each state is
   in its own colour.
 - Pair, edit, disconnect, reconnect and forget are commands: "Pair relay",
   "Edit relay", "Disconnect relay", "Reconnect relay" and "Forget relay". They
   act on the highlighted relay, and only while the dialog is open. Inside it
-  their keys are `P`, `E`, `D`, `R` and Del, with no escape prefix, and the
-  key bar lists the ones that apply. You can also run them from the command
+  their keys are `P`, `E`, `D`, `R` and Del, with no escape prefix, and a
+  row of buttons shows the ones that apply. Tab moves to the buttons, Left and
+  Right move between them, and Space, Enter or a click presses one. You can also run them from the command
   palette over the dialog.
-- The escape prefix then `?` opens the key bindings screen in place of
+- `Ctrl+B` opens the key bindings screen in place of
   today's help, but not over the dialog. It lists these commands under
   `Links dialog`, and you can change their keys there.
 - A click on a relay's row highlights it. A click outside the dialog closes it,

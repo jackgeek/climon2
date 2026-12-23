@@ -41,13 +41,14 @@ impl Routed {
     pub(crate) fn encode(&self, modes: &Modes, out: &mut Vec<u8>) {
         match self {
             Self::Command(_)
+            | Self::Shared(..)
             | Self::Paste(_)
             | Self::Mouse(_)
             | Self::Focus(_)
             | Self::Colour(_)
             | Self::Answer(_)
             | Self::Captured(..) => {}
-            Self::Key(key) => key.encode(modes, out),
+            Self::Key(key) | Self::Sent(key) => key.encode(modes, out),
             Self::Unknown(prefix, key, _) => {
                 out.push(*prefix);
                 key.encode(modes, out);
@@ -128,7 +129,7 @@ mod tests {
             sent(&routed, &modes(true, true)),
             b"\x00\xff\x41\x03\xc3\x28\x1b\x1bx\x1dz\x1d\t\x7f\r"
         );
-        let actions = router("Ctrl+]").read(b"\x1dg\x1dj\x1d?");
+        let actions = router("Ctrl+]").read(b"\x07\x06\x02\x1dx");
         assert_eq!(sent(&actions, &modes(false, false)), b"");
     }
 }

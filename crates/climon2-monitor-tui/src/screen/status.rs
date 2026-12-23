@@ -74,7 +74,7 @@ const OPENS: [(Spot, ConsumerCommand); 4] = [
 
 impl Spot {
     /// The command a click on this part runs; none for `≪` and `≫`, which
-    /// have no command yet (#1480).
+    /// have no command yet (#1479).
     pub(crate) fn command(self) -> Option<Command> {
         let opens = OPENS.iter().find(|(spot, _)| *spot == self);
         opens.map(|&(_, command)| Command::Consumer(command))

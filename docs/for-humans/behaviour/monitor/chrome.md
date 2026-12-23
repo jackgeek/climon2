@@ -519,7 +519,9 @@ or `[ Keep name ]`; a confirmation ends with
 - The focused button is bold on the highlight's [brightened fill](#colour),
   or reversed where that cannot be drawn.
 - A row of buttons too wide for its dialog drops its key letters first, then
-  whole buttons, whose keys still work.
+  whole buttons from its end, whose keys still work. The focused button is
+  never dropped, so no key presses a button out of sight; moving the focus to
+  a dropped button shows it.
 
 ## Scroll bars
 

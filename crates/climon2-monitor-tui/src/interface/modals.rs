@@ -99,6 +99,23 @@ impl Interface {
         None
     }
 
+    /// The command `input` runs as a key of the element that holds the keys
+    /// now, which comes before one that acts everywhere: the open
+    /// annotations editor's, the links dialog's, or, with nothing open, the
+    /// take control screen's.
+    pub(super) fn local_command(&self, input: &Routed) -> Option<Command> {
+        if self.device.palette.is_open() || self.device.bindings.is_open() {
+            return None;
+        }
+        if self.device.editor.is_some() {
+            return self.editor_command(input);
+        }
+        self.relay_command(input).or_else(|| {
+            let command = self.take_control_command(input)?;
+            self.runnable(command, &self.now()).then_some(command)
+        })
+    }
+
     /// The command a key runs on the take control screen: the take-control key's.
     pub(super) fn take_control_command(&self, input: &Routed) -> Option<Command> {
         let Routed::Key(key) = input else {
@@ -178,7 +195,7 @@ mod tests {
     use super::super::tests::{Runtime, Stopping, started};
     use super::{Command, ConsumerCommand, revealed};
 
-    /// KEY-08 (Monitor supplement, #853): prefix+? opens the key bindings
+    /// KEY-08 (Monitor supplement, #853): Ctrl+B opens the key bindings
     /// screen; a key captured there for exit takes effect at once, is shown
     /// in the hints and is saved; while capturing, a command's key is
     /// captured, not run.
@@ -189,29 +206,29 @@ mod tests {
         let runtime = Runtime::prepared(&home);
         let mut stopping = Stopping(started(&home), runtime);
         let interface = &mut stopping.0;
-        interface.input(b"\x1d?").unwrap();
+        interface.input(b"\x02").unwrap();
         assert!(interface.device.bindings.is_open());
         assert_eq!(
             interface.device.context().modal,
             Some(super::Modal::KeyBindings)
         );
-        // Exit is the ninth command; Enter captures, and Ctrl+P, the
-        // palette's key, is captured for it.
+        // Exit is the ninth command; Enter captures, and Ctrl+A is
+        // captured for it.
         interface.input(&b"\x1b[B".repeat(8)).unwrap();
         interface.input(b"\r").unwrap();
         assert!(interface.device.bindings.capturing());
-        assert_eq!(interface.input(b"\x0f").unwrap(), None);
+        assert_eq!(interface.input(b"\x01").unwrap(), None);
         assert!(!interface.device.bindings.capturing());
         let saved = std::fs::read_to_string(home.join("keybindings.toml")).unwrap();
         assert_eq!(
             saved,
-            "version = 1\n\n[bindings]\nexit = [\"X\", \"Ctrl+O\"]\n"
+            "version = 1\n\n[bindings]\nexit = [\"X\", \"Ctrl+A\"]\n"
         );
         interface.input(b"\x1b\x1b[I").unwrap();
         assert!(!interface.device.bindings.is_open());
         interface.collected();
         interface.show().unwrap();
-        assert_eq!(interface.input(b"\x0f").unwrap(), Some(super::Ending::Exit));
+        assert_eq!(interface.input(b"\x01").unwrap(), Some(super::Ending::Exit));
     }
 
     /// KEY-07 and KEY-04 (Monitor supplement, #852): Ctrl+P opens the
@@ -236,7 +253,7 @@ mod tests {
             super::Consumer::presence(&interface.device),
             super::Presence::Covered
         );
-        interface.input(b"\x1dl\x07").unwrap();
+        interface.input(b"\x0c\x07").unwrap();
         assert_eq!(modal(interface), Some(Modal::Palette), "covered keys");
         interface.input(b"links\r").unwrap();
         assert_eq!(modal(interface), Some(Modal::LinksDialog));
@@ -244,7 +261,7 @@ mod tests {
         assert_eq!(modal(interface), Some(Modal::Palette), "over the dialog");
         interface.input(b"\x1b\x1b[I").unwrap();
         assert_eq!(modal(interface), Some(Modal::LinksDialog));
-        interface.input(b"\x1b\x1b[I\x1dg\x10").unwrap();
+        interface.input(b"\x1b\x1b[I\x07\x10").unwrap();
         assert_eq!(modal(interface), Some(Modal::SessionsList), "not over it");
         interface.input(b"\x1b\x1b[I\x10exit").unwrap();
         interface.show().unwrap();
@@ -291,9 +308,9 @@ mod tests {
             let modal = |interface: &super::Interface| interface.device.context().modal;
             for (keys, open) in [
                 (&b"\x10"[..], Modal::Palette),
-                (b"\x1dl", Modal::LinksDialog),
-                (b"\x1d?", Modal::KeyBindings),
-                (b"\x1dg", Modal::SessionsList),
+                (b"\x0c", Modal::LinksDialog),
+                (b"\x02", Modal::KeyBindings),
+                (b"\x07", Modal::SessionsList),
             ] {
                 shown(interface);
                 let mut spots = (1..=60).filter(|column| {
@@ -321,7 +338,7 @@ mod tests {
                     assert_eq!(modal(interface), None, "{open:?} at {outside:?}");
                 }
             }
-            interface.input(b"\x1dl\x10").unwrap();
+            interface.input(b"\x0c\x10").unwrap();
             click(interface, BACKDROP);
             assert_eq!(modal(interface), Some(Modal::LinksDialog), "alone");
             click(interface, BACKDROP);
@@ -357,7 +374,7 @@ mod tests {
             interface.input(b"\r").unwrap();
             assert_ne!(mode(interface), first, "Prefixed keys mode");
 
-            interface.input(b"\x1d?").unwrap();
+            interface.input(b"\x1d\x02").unwrap();
             down(interface, BACKDROP);
             down(interface, OVER);
             down(interface, OVER);
@@ -377,13 +394,13 @@ mod tests {
     fn chr_11_a_click_on_the_backdrop_leaves_a_form_and_cancels_a_confirmation() {
         const BACKDROP: (u16, u16) = (1, 6);
         on_a_host(|interface| {
-            interface.input(b"\x1dlp").unwrap();
+            interface.input(b"\x0cp").unwrap();
             click(interface, BACKDROP);
             assert!(interface.device.links.typing(), "the pair form");
             interface.input(b"\x1b\x1b[I\x1b\x1b[I").unwrap();
             assert!(!interface.device.links.is_open());
 
-            interface.input(b"\x1d?\r").unwrap();
+            interface.input(b"\x02\r").unwrap();
             click(interface, BACKDROP);
             assert!(interface.device.bindings.capturing());
             interface.input(b"\x1b\x1b[I").unwrap();
@@ -446,13 +463,13 @@ mod tests {
         interface.show().unwrap();
     }
 
-    /// DLG-01 (#474, item 1) and KEY-04 (#851): prefix+l opens the links
-    /// dialog, which owns what is typed while it is open: prefix+g opens no
-    /// large sessions drawer under it and prefix+? no help over it, and Escape closes
+    /// DLG-01 (#474, item 1) and KEY-04 (#851): Ctrl+L opens the links
+    /// dialog, which owns what is typed while it is open: Ctrl+G opens no
+    /// large sessions drawer under it and Ctrl+B no key bindings over it, and Escape closes
     /// what is on top. A selection closes it, the library's link news
-    /// reaches it, and inside a Delete confirmation prefix+l does nothing.
+    /// reaches it, and inside a Delete confirmation Ctrl+L does nothing.
     #[test]
-    fn prefix_l_opens_the_links_dialog_over_what_is_shown() {
+    fn ctrl_l_opens_the_links_dialog_over_what_is_shown() {
         use climon2_monitor::{Event, LinkNews};
         let directory = tempfile::tempdir().unwrap();
         let home = std::fs::canonicalize(directory.path()).unwrap();
@@ -460,15 +477,15 @@ mod tests {
         let mut stopping = Stopping(started(&home), runtime);
         let interface = &mut stopping.0;
         let escape = b"\x1b\x1b[I";
-        interface.input(b"\x1dl").unwrap();
+        interface.input(b"\x0c").unwrap();
         assert!(interface.device.links.is_open());
         assert_eq!(
             super::Consumer::presence(&interface.device),
             super::Presence::Covered
         );
-        interface.input(b"\x1dg").unwrap();
+        interface.input(b"\x07").unwrap();
         assert!(!interface.device.drawer.is_large(), "the dialog owns keys");
-        interface.input(b"\x1d?").unwrap();
+        interface.input(b"\x02").unwrap();
         assert!(
             !interface.device.bindings.is_open(),
             "no key bindings over it"
@@ -483,7 +500,7 @@ mod tests {
             super::Presence::Viewed
         );
 
-        interface.input(b"\x1dl").unwrap();
+        interface.input(b"\x0c").unwrap();
         let refused = LinkNews::Refused("refused".to_owned());
         interface.deliver(vec![Event::Link(refused), Event::Bell]);
         assert!(interface.output.pending().ends_with(super::BEL));
@@ -501,7 +518,7 @@ mod tests {
         assert!(!interface.device.links.is_open());
         interface.device.deleting = None;
         // A removed row moves only the sessions drawer's highlight.
-        interface.input(b"\x1dg").unwrap();
+        interface.input(b"\x07").unwrap();
         let (before, after) = (Vec::new(), Vec::new());
         interface.deliver(vec![Event::Removed { id, before, after }]);
         assert!(interface.device.drawer.is_large());

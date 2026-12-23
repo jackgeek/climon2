@@ -142,6 +142,36 @@ fn key_13_the_keyboard_documentation_lists_every_command() {
     assert_eq!(documented, registered);
 }
 
+/// KEY-11: a command has one default key at most; Next and Previous
+/// session alone have two, prefix `Down` and `Up` beside `Alt+Down` and
+/// `Alt+Up`. Toggle chrome and Toggle bell have none, nor do Send prefix
+/// and Send next key to session, whose keys are the routing's.
+#[test]
+fn key_11_a_command_has_one_default_key() {
+    let keymap = keymap();
+    for each in Command::all() {
+        let expected = match each.id() {
+            "sessions.next" | "sessions.previous" => 2,
+            "chrome.toggle" | "bell.toggle" | "session.send_prefix" | "session.send_key" => 0,
+            _ => 1,
+        };
+        assert_eq!(keymap.keys(each).len(), expected, "{}", each.id());
+    }
+}
+
+/// KEY-11 and INP-01: the second defaults a command had before #1498 are
+/// no command's keys: after the prefix each goes to the session with it.
+#[test]
+fn key_11_the_dropped_second_defaults_run_nothing() {
+    let keymap = keymap();
+    for dropped in ["P", "G", "J", "K", "D", "R", "C", "H", "?", "L"] {
+        for mode in [DIRECT, PREFIXED] {
+            let after_prefix = keymap.resolve(mode, true, key(dropped));
+            assert_eq!(after_prefix, Resolved::SendPrefixed, "{dropped}");
+        }
+    }
+}
+
 /// KEY-11: every default Ctrl key is on the browser-safe list; the other
 /// defaults use Alt with an arrow, or are prefix commands; none uses Cmd or
 /// Super, which the key vocabulary cannot name.
@@ -171,29 +201,29 @@ fn key_11_every_default_key_is_browser_safe() {
 fn the_default_keys_are_the_keyboard_designs() {
     let keymap = keymap();
     for (id, keys) in [
-        ("palette", &["Ctrl+P", "P"][..]),
+        ("palette", &["Ctrl+P"][..]),
         ("mode.direct", &["1"]),
         ("mode.prefixed", &["2"]),
         ("sessions.focus", &["Ctrl+S"]),
-        ("sessions.large", &["Ctrl+G", "G"]),
+        ("sessions.large", &["Ctrl+G"]),
         ("sessions.next", &["Alt+Down", "Down"]),
         ("sessions.previous", &["Alt+Up", "Up"]),
-        ("attention.jump", &["J"]),
+        ("attention.jump", &["Ctrl+F"]),
         ("clipboard.copy", &["Ctrl+Y"]),
         ("session.take_control", &["T"]),
-        ("session.delete", &["K"]),
-        ("session.annotations", &["D"]),
-        ("session.rename", &["R"]),
-        ("session.colour", &["C"]),
+        ("session.delete", &["Ctrl+K"]),
+        ("session.annotations", &["Ctrl+E"]),
+        ("session.rename", &["Ctrl+R"]),
+        ("session.colour", &["Ctrl+U"]),
         ("session.note", &["N"]),
         ("session.revert_field", &["Ctrl+R"]),
         ("session.send_prefix", &[]),
         ("session.send_key", &[]),
-        ("drawers.toggle", &["H"]),
+        ("drawers.toggle", &["Ctrl+O"]),
         ("chrome.toggle", &[]),
         ("bell.toggle", &[]),
-        ("keys.list", &["?"]),
-        ("links.open", &["L"]),
+        ("keys.list", &["Ctrl+B"]),
+        ("links.open", &["Ctrl+L"]),
         ("links.pair", &["P"]),
         ("links.edit", &["E"]),
         ("links.disconnect", &["D"]),
@@ -231,6 +261,10 @@ fn key_01_each_mode_follows_the_routing_table() {
         (DIRECT, true, "Alt+Up", Resolved::Send),
         (PREFIXED, true, "Ctrl+S", run("sessions.focus")),
         (PREFIXED, true, "Alt+Up", run("sessions.previous")),
+        (DIRECT, false, "Ctrl+R", run("session.rename")),
+        (DIRECT, true, "Ctrl+R", Resolved::Send),
+        (PREFIXED, false, "Ctrl+R", Resolved::Send),
+        (PREFIXED, true, "Ctrl+R", run("session.rename")),
         (DIRECT, true, "x", run("exit")),
         (PREFIXED, true, "x", run("exit")),
         (DIRECT, true, "Down", run("sessions.next")),
@@ -266,7 +300,7 @@ fn key_01_a_custom_prefix_awaits_and_a_default_equal_to_it_is_dropped() {
     assert_eq!(escape.resolve(DIRECT, false, typed), Resolved::Await);
     assert_eq!(escape.prefix(), typed);
     let palette = keymap_with("Ctrl+P", &[]);
-    assert_eq!(shown(&palette, "palette"), ["P"]);
+    assert!(shown(&palette, "palette").is_empty());
     assert_eq!(
         palette.resolve(DIRECT, false, key("Ctrl+P")),
         Resolved::Await
@@ -274,13 +308,17 @@ fn key_01_a_custom_prefix_awaits_and_a_default_equal_to_it_is_dropped() {
 }
 
 /// KEY-02: a letter names its key, so `r` and `R` are one binding and
-/// `Shift+R` another; after the prefix, `j` runs the jump and `Shift+J`,
+/// `Shift+R` another; after the prefix, `j` runs the command bound to `J` and `Shift+J`,
 /// bound to nothing, is sent with the prefix.
 #[test]
 fn key_02_a_letter_names_its_key_and_shift_is_another_binding() {
     let keymap = keymap_with(
         "Ctrl+]",
-        &[("exit", &["r"]), ("session.rename", &["Shift+R"])],
+        &[
+            ("exit", &["r"]),
+            ("session.rename", &["Shift+R"]),
+            ("attention.jump", &["J"]),
+        ],
     );
     assert_eq!(keymap.resolve(DIRECT, true, key("R")), run("exit"));
     assert_eq!(
@@ -306,13 +344,13 @@ fn a_saved_entry_takes_its_key_from_a_default() {
     let keymap = keymap_with("Ctrl+]", &[("bell.toggle", &["Ctrl+G", "B"])]);
     assert_eq!(shown(&keymap, "bell.toggle"), ["Ctrl+G", "B"]);
     assert_eq!(keymap.keys(command("bell.toggle"))[0].1, Source::Saved);
-    assert_eq!(shown(&keymap, "sessions.large"), ["G"]);
+    assert!(shown(&keymap, "sessions.large").is_empty());
     assert_eq!(
         keymap.resolve(DIRECT, false, key("Ctrl+G")),
         run("bell.toggle")
     );
     let relay = keymap_with("Ctrl+]", &[("links.reconnect", &["Ctrl+P", "X"])]);
-    assert_eq!(shown(&relay, "palette"), ["P"]);
+    assert!(shown(&relay, "palette").is_empty());
     assert_eq!(shown(&relay, "exit"), ["X"]);
     assert_eq!(shown(&relay, "links.pair"), ["P"]);
 }
@@ -362,13 +400,15 @@ fn an_elements_own_keys_act_only_inside_it() {
 fn keys_are_spelled_for_the_mode_and_the_prefix_as_a_digit() {
     let keymap = keymap();
     let spelled = |id: &str, mode| keymap.spelled(command(id), mode);
+    assert_eq!(spelled("sessions.large", DIRECT), ["Ctrl+G"]);
+    assert_eq!(spelled("sessions.large", PREFIXED), ["Ctrl+5 then Ctrl+G"]);
     assert_eq!(
-        spelled("sessions.large", DIRECT),
-        ["Ctrl+G", "Ctrl+5 then G"]
+        spelled("sessions.next", DIRECT),
+        ["Alt+Down", "Ctrl+5 then Down"]
     );
     assert_eq!(
-        spelled("sessions.large", PREFIXED),
-        ["Ctrl+5 then G", "Ctrl+5 then Ctrl+G"]
+        spelled("sessions.next", PREFIXED),
+        ["Ctrl+5 then Alt+Down", "Ctrl+5 then Down"]
     );
     assert_eq!(spelled("links.forget", PREFIXED), ["Delete"]);
     assert_eq!(

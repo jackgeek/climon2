@@ -148,7 +148,7 @@ fn ann_02_a_narrow_host_shows_a_row_a_field_then_the_whole_width() {
     session(&package, "narrow", &options);
     let mut terminal = monitor(&package, (30, 65), &[], &[]);
     sized(&package, "narrow", 25, 65 - 5 - 4);
-    terminal.send("\x1dr").unwrap();
+    terminal.send("\x12").unwrap();
     shows(&terminal, "the full form in 60 cells", |screen| {
         from(screen, 24, 5).starts_with("  Annotations  api • narrow")
     });
@@ -221,7 +221,7 @@ fn ann_02_a_short_host_shows_every_field() {
             if chrome { 10 } else { 14 },
             if chrome { 96 } else { 100 },
         );
-        terminal.send("\x1dr").unwrap();
+        terminal.send("\x12").unwrap();
         // The rows of the host, then without and with a message the rows
         // of the session above the editor with chrome on and off.
         for (rows, framed, bare) in [
@@ -312,7 +312,7 @@ fn chr_08_without_chrome_the_editor_is_on_the_tint_or_under_an_edge() {
         // width under the collapsed one's 5.
         let mut terminal = monitor(&package, (20, 100), colours, env);
         sized(&package, "bare", 19, 70);
-        terminal.send("\x1dr").unwrap();
+        terminal.send("\x12").unwrap();
         let edge = u16::from(tint.is_none());
         for (cols, editor, left, first) in [
             (100, 6, 30, "  Annotations  bare"),
@@ -360,14 +360,14 @@ fn ann_09_a_host_that_shrinks_saves_the_name_or_the_note() {
     let mut saved = 0;
     for chrome in [true, false] {
         for rows in [4, 3] {
-            for (key, field) in [("r", 1), ("n", 4)] {
+            for (key, field) in [("\x12", 1), ("\x1dn", 4)] {
                 prefer(&package, &format!("chrome = {chrome}\n"));
                 let mut terminal = monitor(&package, (5, 120), &[], &[]);
                 let hinted = |screen: &[&str]| from(screen, 0, 0).contains("Commands");
                 shows(&terminal, "the hint", |screen| {
                     hinted(screen) && from(screen, 0, 0).contains("Controlling")
                 });
-                terminal.send(format!("\x1d{key}")).unwrap();
+                terminal.send(key).unwrap();
                 saved += 1;
                 // It joins the text the monitors before it saved.
                 let draft = format!("draft{saved} ");
@@ -390,7 +390,7 @@ fn ann_09_a_host_that_shrinks_saves_the_name_or_the_note() {
                 });
                 terminal.resize(5, 120).unwrap();
                 sized(&package, "tiny", 4, 120);
-                terminal.send(format!("\x1d{key}")).unwrap();
+                terminal.send(key).unwrap();
                 shows(&terminal, "the draft saved", |screen| {
                     from(screen, field, 0).contains(&draft)
                 });

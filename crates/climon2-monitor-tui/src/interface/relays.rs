@@ -22,7 +22,7 @@ impl Interface {
 
     /// The relay command whose key `input` is, while the links dialog shows
     /// its table.
-    fn relay_command(&self, input: &Routed) -> Option<Command> {
+    pub(super) fn relay_command(&self, input: &Routed) -> Option<Command> {
         let Routed::Key(key) = input else {
             return None;
         };
@@ -71,7 +71,7 @@ mod tests {
         );
         interface.input(b"p\x1b[3~").unwrap();
         assert!(!interface.device.links.is_open());
-        interface.input(b"\x1dl").unwrap();
+        interface.input(b"\x0c").unwrap();
         let modal = |interface: &Interface| interface.device.context().modal;
         assert_eq!(modal(interface), Some(Modal::LinksDialog));
         interface.input(b"de\x1b[3~").unwrap();
@@ -89,6 +89,35 @@ mod tests {
         interface.input(b"\x1b\x1b[I\x10pair relay\r").unwrap();
         assert_eq!(modal(interface), Some(Modal::LinksDialog));
         assert!(!interface.device.links.on_table(), "the pair form");
+        interface.collected();
+        interface.show().unwrap();
+    }
+
+    /// LNK-03 and KEY-05 (Monitor supplement, #1487, #1498): saved keys
+    /// give Pair relay the key that opens the dialog, and Monitor links
+    /// keeps it: the key opens the dialog, in it runs Pair relay, whose
+    /// button names it, and in the form neither.
+    #[test]
+    fn lnk_03_a_relay_command_shares_the_key_that_opens_the_dialog() {
+        let directory = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(directory.path()).unwrap();
+        let bindings = "version = 1\n[bindings]\n\"links.pair\" = \"Ctrl+L\"\n";
+        std::fs::write(home.join("keybindings.toml"), bindings).unwrap();
+        let runtime = Runtime::prepared(&home);
+        let mut stopping = Stopping(started(&home), runtime);
+        let interface = &mut stopping.0;
+        interface.input(b"\x0c").unwrap();
+        assert!(interface.device.links.on_table(), "Monitor links");
+        interface.input(b"p").unwrap();
+        assert!(interface.device.links.on_table(), "no longer its key");
+        interface.input(b"\x0c").unwrap();
+        let on_form = |interface: &Interface| {
+            let links = &interface.device.links;
+            links.is_open() && !links.on_table()
+        };
+        assert!(on_form(interface), "Pair relay");
+        interface.input(b"\x0c").unwrap();
+        assert!(on_form(interface));
         interface.collected();
         interface.show().unwrap();
     }

@@ -15,7 +15,7 @@ mod support;
 
 use climon2_test_term::{
     Terminal,
-    dialog::{LINKS, boxed},
+    dialog::{LINKED_BUTTONS, LINKS, boxed},
     give_up,
 };
 use serde_json::{Value, json};
@@ -117,10 +117,10 @@ fn in_box(monitor: &mut Terminal, title: &str, wanted: &[&str]) {
     }
 }
 
-/// Opens `monitor`'s links dialog with prefix+l.
+/// Opens `monitor`'s links dialog with Ctrl+L.
 fn open(monitor: &mut Terminal) {
-    monitor.send("\x1b\x1b[I\x1dl").unwrap();
-    in_box(monitor, LINKS, &["P Pair"]);
+    monitor.send("\x1b\x1b[I\x0c").unwrap();
+    in_box(monitor, LINKS, &["[ P Pair ]"]);
 }
 
 /// Waits until `monitor` shows no box titled `title`, or for a form's
@@ -174,7 +174,7 @@ fn table_row(cells: &[&str]) -> String {
 }
 
 /// Waits until `monitor`'s links dialog lists a relay whose row reads
-/// `cells`, with the keys in `offered` in its key bar.
+/// `cells`, with the buttons starting with `offered`.
 fn row(monitor: &mut Terminal, cells: &[&str], offered: &str) {
     in_box(monitor, LINKS, &[&table_row(cells), offered]);
 }
@@ -395,7 +395,7 @@ fn sto_05_every_monitor_has_the_full_dialog_and_follows_each_change() {
     let lock = links_folder(&hub).join("monitor.lock");
     left_behind(&lock, "pid 1");
     let linked = [host.as_str(), "Linked", RELEASE, address.as_str()];
-    let full = "P Pair  D Disconnect  E Edit";
+    let full = LINKED_BUTTONS;
     for monitor in [&mut first, &mut second] {
         row(monitor, &linked, full);
     }
@@ -406,7 +406,7 @@ fn sto_05_every_monitor_has_the_full_dialog_and_follows_each_change() {
     // Disconnected in the second monitor's dialog: both links close,
     // after the pairing's check link closed so too.
     second.send("d").unwrap();
-    let waiting = "P Pair  R Reconnect  E Edit";
+    let waiting = "[ P Pair ] [ E Edit ] [ R Reconnect ]";
     for monitor in [&mut first, &mut second] {
         row(monitor, &[&host, "Disconnected", RELEASE], waiting);
     }
@@ -475,7 +475,7 @@ fn sto_05_a_form_writes_only_what_changed_and_a_forgotten_relay_is_refused() {
     for monitor in [&mut first, &mut second] {
         lists(monitor, &[&["yak", RELAYED]]);
         open(monitor);
-        row(monitor, &["yak", "Linked", RELEASE, &address], "P Pair");
+        row(monitor, &["yak", "Linked", RELEASE, &address], "[ P Pair ]");
     }
     says(&relay.package, "relay", "relay link up", 3);
 
@@ -497,7 +497,7 @@ fn sto_05_a_form_writes_only_what_changed_and_a_forgotten_relay_is_refused() {
     );
     first.send("\x7f\x7f\x7fox\r").unwrap();
     closed(&mut first, " Edit the relay ");
-    row(&mut first, &["ox", "Linked"], "P Pair");
+    row(&mut first, &["ox", "Linked"], "[ P Pair ]");
     assert_eq!(records(&hub)[0]["name"], "ox");
 
     // The second changes only the address, to another name of the same
@@ -508,7 +508,7 @@ fn sto_05_a_form_writes_only_what_changed_and_a_forgotten_relay_is_refused() {
     second.send(format!("{moved}\r")).unwrap();
     closed(&mut second, " Edit the relay ");
     for monitor in [&mut first, &mut second] {
-        row(monitor, &["ox", "Linked", RELEASE, &moved], "P Pair");
+        row(monitor, &["ox", "Linked", RELEASE, &moved], "[ P Pair ]");
     }
     let stored = records(&hub).remove(0);
     assert_eq!(

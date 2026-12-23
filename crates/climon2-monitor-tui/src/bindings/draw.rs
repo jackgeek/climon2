@@ -3,7 +3,7 @@
 //! Direct and Prefixed mode and their source in columns, the line below
 //! the list, and a confirmation centred over the screen.
 use super::*;
-use crate::dialog::{self, Look, cells};
+use crate::dialog::{self, Look, cells, last_row};
 
 /// The most cells across: the screen, and a confirmation over it.
 const WIDEST: u16 = 96;
@@ -235,16 +235,6 @@ fn row(cells: &[String; 4], widths: [usize; 4]) -> String {
     cut.join(" ")
 }
 
-/// The last row of `area`, if it has one.
-fn last_row(area: Rect) -> Rect {
-    let height = area.height.min(1);
-    Rect {
-        y: area.bottom() - height,
-        height,
-        ..area
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::super::tests::*;
@@ -291,13 +281,15 @@ mod tests {
         assert_eq!(lines[6], format!("{:2}│ General{:86}│", "", ""));
         assert_eq!(
             lines[7],
-            row([
-                "Command palette",
-                "Ctrl+P, Ctrl+5 then P",
-                "Ctrl+5 then P, Ctrl+5 t…",
-                "default"
-            ])
+            row(["Command palette", "Ctrl+P", "Ctrl+5 then Ctrl+P", "default"])
         );
+        let next = row([
+            "Next session",
+            "Alt+Down, Ctrl+5 then …",
+            "Ctrl+5 then Alt+Down, C…",
+            "default",
+        ]);
+        assert!(lines.contains(&next), "{lines:#?}");
         let lines = drawn(&screen, 100, 50);
         let trimmed: Vec<String> = lines.iter().map(|line| line.trim().to_owned()).collect();
         let exit = row_of(&trimmed, "Exit the monitor");
@@ -437,14 +429,14 @@ mod tests {
         let home = home();
         let mut screen = closed(&home.layout);
         screen.open();
-        highlight(&mut screen, "attention.jump");
+        highlight(&mut screen, "exit");
         // 77 columns: Direct and Prefixed are 13 cells each, as wide as
-        // `Ctrl+5 then J`.
+        // `Ctrl+5 then X`.
         assert_eq!(reason(&screen, 77, 40), "");
         // 76 columns: Direct is 12 cells, Prefixed still 13.
         assert_eq!(
             reason(&screen, 76, 40),
-            "Direct: Ctrl+5 then J  Prefixed: Ctrl+5 then J"
+            "Direct: Ctrl+5 then X  Prefixed: Ctrl+5 then X"
         );
     }
 

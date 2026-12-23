@@ -128,15 +128,18 @@ use LibraryCommand as A;
 use Scope::{AnnotationsEditor, Everywhere, LinksDialog, TakeControlScreen};
 
 /// The command table, in the palette's order (docs/tui/keyboard.md,
-/// "Commands and default keys"). A plain key is a prefix command; the
-/// take-control key is `client.take_control_key`'s, not a default.
+/// "Commands and default keys"). A command has one default key, the same in
+/// both key modes; Next and Previous session alone have a second, because a
+/// macOS terminal may not send Alt with an arrow. A plain key is a prefix
+/// command; the take-control key is `client.take_control_key`'s, not a
+/// default.
 const TABLE: [Entry; 29] = [
     entry(
         C(K::Palette),
         "palette",
         "Command palette",
         Everywhere,
-        &["Ctrl+P", "P"],
+        &["Ctrl+P"],
     ),
     entry(
         C(K::DirectMode),
@@ -164,7 +167,7 @@ const TABLE: [Entry; 29] = [
         "sessions.large",
         "Open sessions list",
         Everywhere,
-        &["Ctrl+G", "G"],
+        &["Ctrl+G"],
     ),
     entry(
         L(A::NextSession),
@@ -185,7 +188,7 @@ const TABLE: [Entry; 29] = [
         "attention.jump",
         "Jump to session needing attention",
         Everywhere,
-        &["J"],
+        &["Ctrl+F"],
     ),
     entry(
         L(A::Copy),
@@ -206,28 +209,28 @@ const TABLE: [Entry; 29] = [
         "session.delete",
         "Delete session",
         Everywhere,
-        &["K"],
+        &["Ctrl+K"],
     ),
     entry(
         C(K::Annotations),
         "session.annotations",
         "Edit annotations",
         Everywhere,
-        &["D"],
+        &["Ctrl+E"],
     ),
     entry(
         C(K::Rename),
         "session.rename",
         "Rename session",
         Everywhere,
-        &["R"],
+        &["Ctrl+R"],
     ),
     entry(
         C(K::Colour),
         "session.colour",
         "Colour session",
         Everywhere,
-        &["C"],
+        &["Ctrl+U"],
     ),
     entry(
         C(K::Note),
@@ -262,7 +265,7 @@ const TABLE: [Entry; 29] = [
         "drawers.toggle",
         "Hide all drawers",
         Everywhere,
-        &["H"],
+        &["Ctrl+O"],
     ),
     entry(
         C(K::Chrome),
@@ -277,14 +280,14 @@ const TABLE: [Entry; 29] = [
         "keys.list",
         "Key bindings",
         Everywhere,
-        &["?"],
+        &["Ctrl+B"],
     ),
     entry(
         C(K::Links),
         "links.open",
         "Monitor links",
         Everywhere,
-        &["L"],
+        &["Ctrl+L"],
     ),
     entry(C(K::Pair), "links.pair", "Pair relay", LinksDialog, &["P"]),
     entry(C(K::Edit), "links.edit", "Edit relay", LinksDialog, &["E"]),
@@ -365,6 +368,12 @@ impl Command {
                     | K::SendPrefix
                     | K::SendKey)
         )
+    }
+
+    /// Whether it sends a key to the selected session, whatever row the
+    /// sessions drawer highlights (keys.md, "What session commands act on").
+    fn sends(self) -> bool {
+        matches!(self, C(K::SendPrefix | K::SendKey))
     }
 
     /// Whether it opens the annotations editor.
@@ -515,6 +524,8 @@ impl fmt::Display for Unavailable {
 
 /// The session a session command acts on (KEY-05): the highlighted row
 /// while the sessions drawer has focus, otherwise the selected session.
+/// The two commands that [send](Command::sends) a key act on the selected
+/// session always.
 pub(crate) fn target<'a>(
     context: &'a Context,
     selected: Option<&'a SessionAt>,
@@ -544,7 +555,12 @@ pub(crate) fn availability(
     }
     within(command, context.modal)?;
     relayed(command, context.relay)?;
-    targeted(command, target(context, situation.selected), situation).and(sized(command, context))
+    let target = if command.sends() {
+        situation.selected
+    } else {
+        target(context, situation.selected)
+    };
+    targeted(command, target, situation).and(sized(command, context))
 }
 
 /// Whether the host has room for what `command` opens: the annotations
@@ -686,7 +702,9 @@ mod tests {
 
     /// KEY-05: a session command acts on the highlighted row while the
     /// sessions drawer has focus, otherwise on the selected session, and
-    /// with neither is unavailable with `No session selected`.
+    /// with neither is unavailable with `No session selected`. Send prefix
+    /// and Send next key to session act on the selected session whatever has
+    /// the focus.
     #[test]
     fn key_05_a_session_command_acts_on_the_highlighted_row_or_the_selected_session() {
         let (selected, highlighted) = (at(1), at(2));
@@ -710,7 +728,14 @@ mod tests {
             if command.on_session() && command.scope() != AnnotationsEditor {
                 assert_eq!(none, Err(Unavailable::NoSession), "{}", command.id());
                 assert_eq!(none.unwrap_err().to_string(), "No session selected");
-                assert_eq!(check(command, &empty, Some(&selected)), none);
+                let sends = [C(K::SendPrefix), C(K::SendKey)].contains(&command);
+                let unhighlighted = if sends { Ok(()) } else { none };
+                assert_eq!(check(command, &empty, Some(&selected)), unhighlighted);
+                let elsewhere = if sends { none } else { Ok(()) };
+                let focused = check(command, &focused, None);
+                if command != L(A::TakeControl) {
+                    assert_eq!(focused, elsewhere, "{}", command.id());
+                }
             } else if command.scope() == Everywhere {
                 assert_eq!(none, Ok(()), "{}", command.id());
             }

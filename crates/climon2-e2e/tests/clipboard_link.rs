@@ -173,7 +173,7 @@ fn str_07_a_copy_made_during_a_link_gap_is_announced_when_the_link_returns() {
     monitor.send("\x19").unwrap();
     shows(&mut monitor, "Cannot reach the session");
     relay.start_again();
-    monitor.send("\x1dg").unwrap();
+    monitor.send("\x07").unwrap();
     lists(
         &mut monitor,
         &[&["Running", "yak", "Alpha"], &["yak", RELAYED]],

@@ -79,7 +79,7 @@ fn str_01_the_hub_monitor_drives_a_remote_session_as_a_local_one() {
         shows(&mut monitor, &hub_size());
 
         report_state(&relay, "Alpha", "idle");
-        monitor.send("\x1dg").unwrap();
+        monitor.send("\x07").unwrap();
         monitor.send("\x7f\x7f\x7f\x7f\x7f").unwrap();
         lists(
             &mut monitor,
@@ -475,7 +475,7 @@ fn str_07_a_copy_made_during_a_link_gap_is_announced_when_the_link_returns() {
         let reached = climon2_test_term::give_up::poll_for(|| (!pending.exists()).then_some(()));
         assert!(reached.is_some(), "the session never printed");
         relay.start_again();
-        monitor.send("\x1dg").unwrap();
+        monitor.send("\x07").unwrap();
         lists(
             &mut monitor,
             &[&["Running", "yak", "Alpha"], &["yak", RELAYED]],

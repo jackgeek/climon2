@@ -452,7 +452,8 @@ fn drawn(terminal: &Terminal, block: &Block) -> ([Color; 5], Color) {
 /// DRW-03 and DRW-04 (Monitor, #1478): with the keys in the collapsed
 /// drawer, `+`, `-` and typed characters do nothing and reach no session;
 /// Down moves the highlight, which fills the block's line, without
-/// switching; Enter switches and gives the session the keys; a click on
+/// switching; the prefix twice, and the prefix then a command's key, still
+/// reach the selected session, not the highlighted one (KEY-05); Enter switches and gives the session the keys; a click on
 /// either end of a block's line switches too, and one between two does not;
 /// a click on the session takes the keys back and does not reach it.
 #[test]
@@ -502,6 +503,11 @@ fn drw_03_keys_and_clicks_act_in_the_collapsed_drawer_as_in_the_small_one() {
         filled(&terminal, 1) && selected(&terminal, 0)
     });
     assert_eq!(sizes(&package, upper).len(), before);
+    terminal.send("\x1d\x1d\x1d\x0c").unwrap();
+    give_up::wait_for("the keys sent on", || {
+        got(&package, upper).ends_with(b"\x1d\x0c").then_some(())
+    });
+    assert!(focused(&terminal) && filled(&terminal, 1));
     assert!(!preferences(&package).join("\n").contains("small_width"));
     terminal.send("\r").unwrap();
     until(&terminal, "Enter switched", || {
@@ -512,6 +518,8 @@ fn drw_03_keys_and_clicks_act_in_the_collapsed_drawer_as_in_the_small_one() {
     for title in [upper, lower] {
         let got = got(&package, title);
         assert!(!got.contains(&b'x') && !got.contains(&b'+'), "{got:?}");
+        let sent_on = got.iter().filter(|byte| **byte == 0x1d).count();
+        assert_eq!(sent_on, usize::from(title == upper), "{got:?}");
     }
 
     // Between the two blocks, then on either end of a block's line.
@@ -618,13 +626,20 @@ fn three_statuses(environment: &[(&str, &str)], right: impl Fn(&Terminal, &Block
     });
     session(&package, "asks", "blocked", &["--color", "red"]);
     session(&package, "fails", "working", &[]);
-    until(&terminal, "three blocks", || blocks(&terminal).len() == 3);
+    let lettered = |wanted: [char; 3]| {
+        let mut letters: Vec<_> = letters(&terminal).chars().collect();
+        letters.sort_unstable();
+        letters == wanted
+    };
+    // Running, so connected to: a session is listed before that, and one
+    // that ends then may go from the list (#1975).
+    until(&terminal, "three connected sessions", || {
+        lettered(['N', 'R', 'R'])
+    });
     end(&package, "fails", "2");
     until(&terminal, "each block's letter and colours", || {
         let blocks = blocks(&terminal);
-        let mut letters: Vec<_> = blocks.iter().map(|block| block.letter).collect();
-        letters.sort_unstable();
-        letters == ['F', 'N', 'R'] && blocks.iter().all(|block| right(&terminal, block))
+        lettered(['F', 'N', 'R']) && blocks.iter().all(|block| right(&terminal, block))
     });
     exited(terminal);
     finished(&package);

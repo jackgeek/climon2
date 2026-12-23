@@ -1,46 +1,46 @@
 //! The links dialog (#512; the links dialog resolution of #474; redesigned
 //! by #863, links-dialog.md): "Monitor links" opens it as a modal full
 //! panel. A table lists every remembered relay, with a detail strip for the
-//! highlighted one and a key bar naming the relay commands that apply
-//! (pair, disconnect, reconnect, edit and forget), whose keys act here
-//! without the prefix; Escape closes. Pairing asks for the address
+//! highlighted one and a button for each relay command that applies (pair,
+//! edit, disconnect, reconnect and forget), whose keys act here without the
+//! prefix, and for closing, as Escape does. Pairing asks for the address
 //! and the PIN, or only the PIN for a relay that forgot this hub monitor,
 //! then lets the user name a new relay. Editing changes the name and the
 //! address in one form. Forgetting asks first, Cancel focused. The monitor
 //! library makes each change and says what it came to; a form it refused
 //! stays open with why, to try again. Nothing it receives reaches a
 //! session.
+mod bar;
 mod draw;
 mod field;
 mod forms;
-mod keys;
 mod table;
 mod toasts;
 
 use crate::delete::DELETE_KEY;
 pub(crate) use draw::Look;
-pub(crate) use keys::Press;
 pub(crate) use toasts::Watch;
 
 use crate::mouse::{Gesture, Mouse};
-use crate::router::{Key, Routed};
+use crate::press::{Press, press};
+use crate::router::Routed;
+use bar::{Act, Bar};
 use climon2_core::keys::ControlKey;
 use climon2_monitor::command::{Command, ConsumerCommand, HighlightedRelay, KeyMode, Keymap};
-use climon2_monitor::{LinkNews, Linking, RelayView};
+use climon2_monitor::{LinkNews, Linking, PublicKey, RelayView};
 use field::Field;
 use forms::{Editing, Forgetting, Form, Naming, Pairing};
-use keys::press;
 use ratatui::layout::{Position, Rect};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
-/// The relay commands, in the key bar's order (links-dialog.md, "The
-/// look").
-pub(crate) const RELAY_COMMANDS: [ConsumerCommand; 5] = [
-    ConsumerCommand::Pair,
-    ConsumerCommand::Disconnect,
-    ConsumerCommand::Reconnect,
-    ConsumerCommand::Edit,
-    ConsumerCommand::Forget,
+/// The relay commands and their buttons' names, in the buttons' order
+/// (links-dialog.md, "Relay commands").
+const RELAY_COMMANDS: [(ConsumerCommand, &str); 5] = [
+    (ConsumerCommand::Pair, "Pair"),
+    (ConsumerCommand::Edit, "Edit"),
+    (ConsumerCommand::Disconnect, "Disconnect"),
+    (ConsumerCommand::Reconnect, "Reconnect"),
+    (ConsumerCommand::Forget, "Forget"),
 ];
 
 /// The links dialog: open or closed, the highlighted relay, the open form
@@ -49,7 +49,7 @@ pub(crate) struct LinksDialog {
     prefix: ControlKey,
     open: bool,
     /// The highlighted relay, by key, however the rows change.
-    highlighted: Option<climon2_monitor::PublicKey>,
+    highlighted: Option<PublicKey>,
     form: Option<Form>,
     /// Why the last change asked for from the table was refused, or what
     /// the last pairing again came to.
@@ -57,17 +57,19 @@ pub(crate) struct LinksDialog {
     /// While the monitor cannot read its pairing store, what it says of
     /// it (#789).
     notice: Option<String>,
-    /// Each relay command's first key, as the key bar names it.
+    /// Each relay command's first key, as its button names it.
     keys: Vec<(ConsumerCommand, String)>,
-    /// Whether key hints are on: the key bar is one.
+    /// Whether key hints are on: a button's key is one.
     hints: bool,
+    /// The buttons under the table, and the focus among it and them.
+    bar: RefCell<Bar>,
     /// Where the last frame drew the table's rows, and the index of the
     /// first relay it showed, for clicks and paging.
     table: Cell<Option<(Rect, usize)>>,
 }
 
 impl LinksDialog {
-    /// A closed dialog, under the configured `prefix`, its key bar naming
+    /// A closed dialog, under the configured `prefix`, its buttons naming
     /// `keymap`'s keys while key `hints` are on.
     pub(crate) fn new(prefix: ControlKey, keymap: &Keymap, hints: bool) -> Self {
         let mut dialog = Self {
@@ -79,17 +81,18 @@ impl LinksDialog {
             notice: None,
             keys: Vec::new(),
             hints,
+            bar: RefCell::new(Bar::new()),
             table: Cell::new(None),
         };
         dialog.rehint(keymap);
         dialog
     }
 
-    /// The key bar names the keys `keymap` gives the relay commands, from
+    /// The buttons name the keys `keymap` gives the relay commands, from
     /// now on (#853): Delete as the Delete confirmation names it, `Del`,
     /// and on macOS with the key most keyboards send it with (#117).
     pub(crate) fn rehint(&mut self, keymap: &Keymap) {
-        let first = |command| {
+        let first = |(command, _)| {
             let spelled = keymap.spelled(Command::Consumer(command), KeyMode::Direct);
             let key = spelled.into_iter().next()?;
             let key = if key == "Delete" {
@@ -108,12 +111,13 @@ impl LinksDialog {
         self.notice = notice;
     }
 
-    /// "Monitor links" opens it on its table; while it is open it changes
+    /// "Monitor links" opens it with the focus on its table; while it is open it changes
     /// nothing.
     pub(crate) fn open(&mut self) {
         if !self.open {
             self.open = true;
             self.said = None;
+            self.bar = RefCell::new(Bar::new());
         }
     }
 
@@ -157,16 +161,10 @@ impl LinksDialog {
     /// Input while the dialog is open, with `relays` listed: the open
     /// form takes it, or the table. Returns what to ask the monitor for.
     pub(crate) fn input(&mut self, input: &Routed, relays: &[RelayView]) -> Option<Linking> {
-        if let Routed::Mouse(mouse) = input {
-            self.mouse(*mouse, relays);
-            return None;
-        }
-        let press = press(input)?;
         let Some(form) = self.form.take() else {
-            self.table_key(press, relays);
-            return None;
+            return self.table_input(input, relays);
         };
-        let (form, asked) = form.press(press);
+        let (form, asked) = form.input(input);
         self.form = form;
         asked
     }
@@ -281,6 +279,7 @@ mod tests {
     use super::*;
     use crate::{
         dialog::tests::{BARE, LINED},
+        router::Key,
         theme::Theme,
     };
     use climon2_core::keys::TakeControlKey;
@@ -486,8 +485,8 @@ mod tests {
         inside[1..].to_vec()
     }
 
-    /// The key bar, the last line of the table.
-    fn key_bar(dialog: &LinksDialog, relays: &[RelayView]) -> String {
+    /// The buttons, the last line of the table.
+    fn buttons(dialog: &LinksDialog, relays: &[RelayView]) -> String {
         let (lines, _) = rendered(dialog, relays, 120, 30);
         inside(&lines).last().cloned().unwrap_or_default()
     }
@@ -525,12 +524,12 @@ mod tests {
 
     /// LNK-02 (pure supplement): centred, 92 cells wide at most; the
     /// dialog's gray line with ` links ` set into it; bold headings; the
-    /// rows; the detail strip after a rule joined to the line; the key bar
-    /// after another, naming each relay command that applies with its
-    /// key; the highlighted row reversed across the box. With no relays,
+    /// rows; the detail strip after a rule joined to the line; after
+    /// another a button for each relay command that applies, with its key,
+    /// and Close; the highlighted row reversed across the box. With no relays,
     /// how to get a PIN; closed, nothing.
     #[test]
-    fn lnk_02_the_table_the_detail_strip_and_the_key_bar() {
+    fn lnk_02_the_table_the_detail_strip_and_the_buttons() {
         let mut dialog = opened();
         let mut listed = relays();
         listed[2].release = None;
@@ -542,7 +541,8 @@ mod tests {
         assert_eq!(drawn, drawn_at);
         let (lines, reversed) = super::tests::drawn(&buffer);
         let print = listed[0].fingerprint.clone();
-        let bar = format!("P Pair  D Disconnect  E Edit  {DELETE_KEY} Forget  Esc Close");
+        let bar =
+            format!("[ P Pair ] [ E Edit ] [ D Disconnect ] [ {DELETE_KEY} Forget ] [ Esc Close ]");
         assert_eq!(
             inside(&lines),
             [
@@ -581,12 +581,17 @@ mod tests {
         dialog.input(&DOWN, &listed);
         let shown = inside(&rendered(&dialog, &listed, 100, 20).0);
         assert!(shown.contains(&"link lost; redialling, next attempt in 3s".to_owned()));
-        let bar =
-            format!("P Pair  D Disconnect  R Reconnect  E Edit  {DELETE_KEY} Forget  Esc Close");
-        assert_eq!(shown.last(), Some(&bar));
+        // Every command: with Delete named as on macOS, too wide for the keys.
+        let bar = match DELETE_KEY {
+            "Del" => {
+                "[ P Pair ] [ E Edit ] [ D Disconnect ] [ R Reconnect ] [ Del Forget ] [ Esc Close ]"
+            }
+            _ => "[ Pair ] [ Edit ] [ Disconnect ] [ Reconnect ] [ Forget ] [ Close ]",
+        };
+        assert_eq!(shown.last().map(String::as_str), Some(bar));
         dialog.input(&DOWN, &listed);
-        let bar = format!("P Pair again  E Edit  {DELETE_KEY} Forget  Esc Close");
-        assert_eq!(key_bar(&dialog, &listed), bar);
+        let bar = format!("[ P Pair again ] [ E Edit ] [ {DELETE_KEY} Forget ] [ Esc Close ]");
+        assert_eq!(buttons(&dialog, &listed), bar);
 
         let (lines, _) = rendered(&opened(), &[], 100, 20);
         assert_eq!(
@@ -597,7 +602,7 @@ mod tests {
                 "To pair with one, run c2 relay on that machine and press p there",
                 "for a PIN, then press P here and type the relay's address and PIN.",
                 &separator(90),
-                "P Pair  Esc Close",
+                "[ P Pair ] [ Esc Close ]",
             ]
         );
         let closed = LinksDialog::new(prefix(), &keymap(), true);
@@ -608,22 +613,25 @@ mod tests {
         );
     }
 
-    /// LNK-02 and LNK-03 (pure supplement): the key bar names the relay
-    /// commands' keys as bound, and goes with key hints off; with chrome
+    /// LNK-02 and LNK-03 (pure supplement): the buttons name the relay
+    /// commands' keys as bound, one without a key its name alone, and with
+    /// key hints off every one its name alone; with chrome
     /// off the dialog has a bold heading, no line, and the drawer tint.
     #[test]
-    fn lnk_02_key_hints_and_chrome_change_the_frame_and_the_key_bar() {
-        let rebound = keymap_with(&[("links.disconnect", &["X"]), ("links.edit", &[])]);
+    fn lnk_02_key_hints_and_chrome_change_the_frame_and_the_buttons() {
+        let rebound = keymap_with(&[("links.disconnect", &["Ctrl+L"]), ("links.edit", &[])]);
         let mut dialog = LinksDialog::new(prefix(), &keymap(), true);
         dialog.rehint(&rebound);
         dialog.open();
-        let bar = format!("P Pair  X Disconnect  {DELETE_KEY} Forget  Esc Close");
-        assert_eq!(key_bar(&dialog, &relays()), bar);
+        let bar = format!(
+            "[ P Pair ] [ Edit ] [ Ctrl+L Disconnect ] [ {DELETE_KEY} Forget ] [ Esc Close ]"
+        );
+        assert_eq!(buttons(&dialog, &relays()), bar);
         let mut quiet = LinksDialog::new(prefix(), &keymap(), false);
         quiet.open();
         let shown = inside(&rendered(&quiet, &relays(), 100, 20).0);
-        assert_eq!(shown.len(), 6, "no key bar: {shown:#?}");
-        assert!(shown.last().unwrap().starts_with("Fingerprint "));
+        let bar = "[ Pair ] [ Edit ] [ Disconnect ] [ Forget ] [ Close ]";
+        assert_eq!(shown.last().map(String::as_str), Some(bar));
 
         let area = Rect::new(0, 3, 100, 17);
         let mut buffer = Buffer::empty(Rect::new(0, 0, 100, 20));
@@ -838,26 +846,15 @@ mod tests {
         );
     }
 
-    /// With Escape as the prefix, the prefix twice cancels, and the key bar
-    /// and the forms say so; with Enter as the prefix, the forms name it
-    /// twice to submit. A narrow host cuts every line.
+    /// With Escape as the prefix, the prefix twice cancels, and Close's
+    /// button says so. A narrow host cuts every line.
     #[test]
     fn the_keys_named_follow_the_prefix_and_lines_are_clipped() {
         let escape = ControlKey::from_byte(0x1b).unwrap();
         let mut dialog = LinksDialog::new(escape, &keymap(), true);
         dialog.open();
         let (lines, _) = rendered(&dialog, &[], 110, 20);
-        assert!(inside(&lines).contains(&"P Pair  Ctrl+[ then Ctrl+[ Close".to_owned()));
-        let enter_prefix = ControlKey::from_byte(b'\r').unwrap();
-        let mut dialog = LinksDialog::new(enter_prefix, &keymap(), true);
-        dialog.open();
-        dialog.pair(None);
-        let (lines, _) = rendered(&dialog, &[], 110, 20);
-        let form = in_form(&lines, "Pair with a relay");
-        assert!(
-            form.contains(&"Ctrl+M then Ctrl+M Pair  Tab Next field  Esc Cancel".to_owned()),
-            "{form:?}"
-        );
+        assert!(inside(&lines).contains(&"[ P Pair ] [ Ctrl+[ then Ctrl+[ Close ]".to_owned()));
         let mut dialog = opened();
         let listed = relays();
         let (lines, _) = rendered(&dialog, &listed, 30, 20);

@@ -1,12 +1,12 @@
 //! The sessions drawer as the harness drives it (#946; spec #845's
 //! sessions-drawer.md): the large drawer, which replaced the selector,
-//! opened with prefix+g and closed with Escape, and a session selected by
+//! opened with Ctrl+G and closed with Escape, and a session selected by
 //! a click on its row. The drawer is found on the host screen the way the
 //! packaged suites find it (`climon2_test_term::drawer`), and the selected
 //! session by the header's label, with the reader the monitor's own tests
 //! hold to the frames it draws (`climon2_test_term::look`; #1920).
 
-use super::{PREFIX, PROBE, Probes, SETUP, host};
+use super::{PROBE, Probes, SETUP, host};
 use crate::harness::within::Within;
 use crate::{evaluate::Probe, gaps};
 use climon2_test_term::{
@@ -32,7 +32,7 @@ const PAGE: Duration = Duration::from_millis(200);
 /// [`PROBE`] is a measured stall, not a try that never completed.
 const SWITCHED: Duration = SETUP;
 
-/// Prefix+g until the large drawer shows, then Escape (a global action)
+/// Ctrl+G until the large drawer shows, then Escape (a global action)
 /// until it starts to leave, and the wait until it has gone.
 pub(super) fn sessions_list(terminal: &mut Terminal, probes: &mut Probes) {
     probes.record(Probe::SessionsList, open(terminal));
@@ -48,12 +48,12 @@ pub(super) fn sessions_list(terminal: &mut Terminal, probes: &mut Probes) {
     let _ = terminal.wait_for_screen_within(PROBE, |screen| !any(screen));
 }
 
-/// Prefix+g until the host shows any of the large drawer: the first frame
+/// Ctrl+G until the host shows any of the large drawer: the first frame
 /// of its slide in, as the selector's first frame was its whole box. The
 /// slide's designed 150 ms are not the monitor's latency.
 fn open(terminal: &mut Terminal) -> Option<Duration> {
     let start = Instant::now();
-    terminal.send(format!("{PREFIX}g")).ok()?;
+    terminal.send("\x07").ok()?;
     terminal.wait_for_screen_within(PROBE, any).ok()?;
     Some(start.elapsed())
 }

@@ -232,7 +232,7 @@ mod tests {
 
     /// KEY-06 and the consumer commands (#851): prefix+2 and prefix+1
     /// switch the key mode at once and save it, the same mode again
-    /// changing nothing; prefix+g, prefix+? and prefix+l open what they
+    /// changing nothing; Ctrl+G, Ctrl+B and Ctrl+L open what they
     /// name; Send prefix sends one prefix; exit ends; a consumer command
     /// whose element a later ticket builds does nothing. Every consumer
     /// command this interface offers has a handler, and only those.
@@ -253,12 +253,12 @@ mod tests {
             interface.input(typed).unwrap();
             assert_eq!((interface.mode, saved(interface)), (mode, Some(mode)));
         }
-        interface.input(b"\x1dg").unwrap();
+        interface.input(b"\x07").unwrap();
         assert!(interface.device.drawer.is_large());
-        interface.input(b"\x1b\x1b[I\x1d?").unwrap();
+        interface.input(b"\x1b\x1b[I\x02").unwrap();
         assert!(!interface.device.drawer.is_large());
         assert!(interface.device.bindings.is_open());
-        interface.input(b"\x1b\x1b[I\x1dl").unwrap();
+        interface.input(b"\x1b\x1b[I\x0c").unwrap();
         assert!(interface.device.links.is_open());
         interface.input(b"\x1b\x1b[I").unwrap();
         assert!(!interface.device.links.is_open());
@@ -314,7 +314,7 @@ mod tests {
         interface.command(hide);
         assert_eq!(state(interface), (Top::Bar, Some(11), false, false));
         interface.command(hide);
-        interface.input(b"\x1dg").unwrap();
+        interface.input(b"\x07").unwrap();
         assert!(interface.device.drawer.is_large());
         assert_eq!(state(interface), (Top::Bar, Some(11), false, false));
         interface.command(hide);

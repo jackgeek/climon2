@@ -298,8 +298,8 @@ fn chr_03_toggle_chrome_shows_the_status_bar_and_is_kept() {
     finished(&package);
 }
 
-/// CHR-04 (Monitor, #855): Hide all drawers (prefix+h) gives the session
-/// the whole host and is saved, so a restart starts hidden; prefix+h again
+/// CHR-04 (Monitor, #855): Hide all drawers (Ctrl+O) gives the session
+/// the whole host and is saved, so a restart starts hidden; Ctrl+O again
 /// brings the drawer back, and so does opening the sessions list while
 /// hidden.
 #[test]
@@ -309,7 +309,7 @@ fn chr_04_hide_all_drawers_gives_the_session_the_whole_host() {
     session(&package, false);
     let mut terminal = monitor(&package, ROWS);
     rows_are(&terminal, &band());
-    terminal.send("\x1dh").unwrap();
+    terminal.send("\x0f").unwrap();
     sized(&package, &terminal, (ROWS, COLS));
     // The session is resized first; then the drawer slides away (#860).
     top_row_is(&terminal, "size 30 120");
@@ -318,10 +318,10 @@ fn chr_04_hide_all_drawers_gives_the_session_the_whole_host() {
 
     let mut terminal = monitor(&package, ROWS);
     sized(&package, &terminal, (ROWS, COLS));
-    terminal.send("\x1dh").unwrap();
+    terminal.send("\x0f").unwrap();
     rows_are(&terminal, &band());
     sized(&package, &terminal, (FRAMED_ROWS, FRAMED_COLS));
-    terminal.send("\x1dh").unwrap();
+    terminal.send("\x0f").unwrap();
     sized(&package, &terminal, (ROWS, COLS));
     terminal.send("\x07").unwrap();
     give_up::wait_for("the sessions list over the drawer", || {
@@ -358,10 +358,10 @@ fn chr_07_start_hide_and_restore_end_in_place_resizing_once_per_change() {
         let mut terminal = monitor(&package, ROWS);
         rows_are(&terminal, &band());
         sized(&package, &terminal, (FRAMED_ROWS, FRAMED_COLS));
-        terminal.send("\x1dh").unwrap();
+        terminal.send("\x0f").unwrap();
         sized(&package, &terminal, (ROWS, COLS));
         top_row_is(&terminal, "size 30 120");
-        terminal.send("\x1dh").unwrap();
+        terminal.send("\x0f").unwrap();
         rows_are(&terminal, &band());
         sized(&package, &terminal, (FRAMED_ROWS, FRAMED_COLS));
         let path = package.isolation.home().join("sizes");
@@ -464,8 +464,8 @@ const ESCAPE: &str = "\x1b\x1b[I";
 /// cells across on a host 160 wide.
 const DIALOGS: [(&str, &str, Option<usize>); 5] = [
     ("\x10", "", Some(72)),
-    ("\x1d?", "key bindings", Some(96)),
-    ("\x1dl", "links", Some(92)),
+    ("\x02", "key bindings", Some(96)),
+    ("\x0c", "links", Some(92)),
     ("\x07", "sessions", Some(110)),
     ("\x07\x1b[3~", "Delete session", None),
 ];

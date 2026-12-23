@@ -1,7 +1,8 @@
 //! The links dialog's table (#863, links-dialog.md): its keys move the
 //! highlight by rows and by pages without wrapping, keeping it in view, a
 //! wheel notch moves it a row, Escape closes the dialog, and a click on a
-//! relay's row highlights it.
+//! relay's row highlights it. The buttons under it (#1487) take the keys
+//! that move the focus and press, and the clicks on them, first.
 use super::*;
 
 /// How far each key on the table moves the highlight: by rows and by
@@ -16,8 +17,36 @@ const MOVES: [(Press<'static>, isize, isize); 6] = [
 ];
 
 impl LinksDialog {
+    /// Input on the table and its buttons, with no form open. Returns what
+    /// to ask the monitor for.
+    pub(super) fn table_input(&mut self, input: &Routed, relays: &[RelayView]) -> Option<Linking> {
+        let relay = self.highlighted(relays);
+        let bar = self.bar.get_mut();
+        bar.follow(relay);
+        if let Some(act) = bar.input(input) {
+            return self.act(act, relay);
+        }
+        if let Routed::Mouse(mouse) = input {
+            self.mouse(*mouse, relays);
+        } else if let Some(press) = press(input) {
+            self.table_key(press, relays);
+        }
+        None
+    }
+
+    /// Does what a pressed button does, on `relay`, the highlighted one.
+    fn act(&mut self, act: Act, relay: Option<&RelayView>) -> Option<Linking> {
+        match act {
+            Act::Run(command) => self.run(command, relay),
+            Act::Close => {
+                self.close();
+                None
+            }
+        }
+    }
+
     /// A key on the table: the highlight moves, and Escape closes.
-    pub(super) fn table_key(&mut self, press: Press<'_>, relays: &[RelayView]) {
+    fn table_key(&mut self, press: Press<'_>, relays: &[RelayView]) {
         if press == Press::Cancel {
             self.open = false;
             return;
@@ -38,13 +67,10 @@ impl LinksDialog {
         self.highlight(relays, to.min(relays.len().saturating_sub(1)));
     }
 
-    /// On the table a click on a relay's row highlights it, and a wheel
-    /// notch anywhere over the dialog moves the highlight a row; any other
-    /// report, or one with a form open, does nothing.
-    pub(super) fn mouse(&mut self, mouse: Mouse, relays: &[RelayView]) {
-        if self.form.is_some() {
-            return;
-        }
+    /// A click on a relay's row highlights it, and a wheel notch anywhere
+    /// over the dialog moves the highlight a row; any other report does
+    /// nothing.
+    fn mouse(&mut self, mouse: Mouse, relays: &[RelayView]) {
         match mouse.notch() {
             Some(by) => self.step(by, relays),
             None => self.click(mouse, relays),
@@ -65,6 +91,7 @@ impl LinksDialog {
     fn highlight(&mut self, relays: &[RelayView], index: usize) {
         if let Some(relay) = relays.get(index) {
             self.highlighted = Some(relay.relay);
+            self.bar.get_mut().chosen(relay.relay);
         }
     }
 }
@@ -109,6 +136,21 @@ mod tests {
         }
     }
 
+    /// LNK-02 (pure supplement): a page is at least a row, before the first
+    /// frame and on a host with no room for one.
+    #[test]
+    fn lnk_02_a_page_is_at_least_a_row() {
+        let mut dialog = opened();
+        let listed = relays();
+        let page = key(b"\x1b[6~");
+        dialog.input(&page, &listed);
+        assert_eq!(dialog.relay(&listed).unwrap().relay, listed[1].relay);
+        rendered(&dialog, &listed, 100, 3);
+        assert_eq!(dialog.table.get().unwrap().0.height, 0);
+        dialog.input(&page, &listed);
+        assert_eq!(dialog.relay(&listed).unwrap().relay, listed[2].relay);
+    }
+
     /// LNK-06 (pure supplement): a click on a relay's row highlights it;
     /// a click elsewhere, a release, or a click with a form open does
     /// nothing.
@@ -148,7 +190,7 @@ mod tests {
 
     /// LNK-06 (pure supplement, #1488): each wheel notch over the dialog
     /// moves the highlight one relay, stopping at the ends and asking for
-    /// nothing, and the key bar follows it; with a form open or over the
+    /// nothing, and the buttons follow it; with a form open or over the
     /// Forget confirmation it does nothing, and with no relay there is
     /// nothing to move.
     #[test]

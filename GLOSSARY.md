@@ -250,7 +250,7 @@ An explicit user action's acknowledgement of a session's pending attention (sele
 _Avoid_: Auto-acknowledgement, acknowledgement on visibility
 
 **Attention jump**:
-Prefix+j: moving to the connected session whose pending attention changed most recently, decided when the key is pressed, never the session a notification named.
+`Ctrl+F` by default: moving to the connected session whose pending attention changed most recently, decided when the key is pressed, never the session a notification named.
 _Avoid_: Next toast, notification target
 
 **Clipboard copy**:
