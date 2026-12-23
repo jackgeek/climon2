@@ -482,6 +482,19 @@ mod tests {
         let noticed = later(&mut hidden, &frozen, &[], cue);
         assert_eq!(noticed.buffer, *frozen.buffer());
         assert!(text(&noticed.buffer, 0).contains("one"));
+
+        // Frozen as the drawers begin to slide back in, the band does not
+        // show whole yet: nothing is drawn over the picture either.
+        hidden.slide_time(std::time::Duration::from_millis(150));
+        hidden.rechrome(ON, Some(instant()));
+        let frozen = with(
+            &mut hidden,
+            b"one\r\ntwo",
+            Also::default(),
+            |screen, scene| screen.freeze(&scene),
+        );
+        let sliding = later(&mut hidden, &frozen, &[], Also::default());
+        assert_eq!(rows(&sliding.buffer), rows(frozen.buffer()));
     }
 
     /// CLP-05 (pure supplement): Snapshot mode is of one session showing
