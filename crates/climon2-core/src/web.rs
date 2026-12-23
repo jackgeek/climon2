@@ -5,7 +5,7 @@
 use crate::{
     cli::{
         Syntax, UsageError,
-        flags::{PORT, TRANSPORT, WEB_ADDRESS},
+        flags::{PAIR_ADDRESS, PORT, TRANSPORT, WEB_ADDRESS},
     },
     config::web::{self, Origin, Transport, WebConfig, WebSettings},
 };
@@ -19,10 +19,11 @@ const PAIR: &str = "pair";
 pub enum WebArgs {
     /// `c2 web` and its flags: the web monitor itself.
     Run(Replaced),
-    /// `c2 web pair`: pair a browser with the web monitor that runs
-    /// (resolution #1142, items 8 to 10). It takes nothing yet: the choice
-    /// of a public address comes with those addresses.
-    Pair,
+    /// `c2 web pair [-a <address>]`: pair a browser with the web monitor
+    /// that runs (resolution #1142, items 8 to 10), at the public address
+    /// named, when one is. Whether the web monitor serves that address is
+    /// for the command to find out.
+    Pair(Option<Origin>),
 }
 
 impl Default for WebArgs {
@@ -137,7 +138,7 @@ static VERBS: [Syntax; 1] = [Syntax {
     shortcut: "p",
     operands: "",
     summary: "Pair a browser with the running web monitor",
-    flags: &[],
+    flags: &[PAIR_ADDRESS],
 }];
 
 /// How each verb is written, in usage order.
@@ -145,18 +146,33 @@ pub fn verbs() -> Vec<&'static Syntax> {
     VERBS.iter().collect()
 }
 
+/// Whether `word` is the verb `pair`, by its name or its shortcut.
+fn is_pair(word: &OsString) -> bool {
+    VERBS[0].name == word.as_os_str() || VERBS[0].shortcut == word.as_os_str()
+}
+
+/// What follows the verb `pair`: nothing, or `--address` and one `https`
+/// origin. Anything else is a usage error.
+fn pair(rest: &[OsString]) -> Result<WebArgs, UsageError> {
+    match rest {
+        [] => Ok(WebArgs::Pair(None)),
+        [flag, value] if flag == PAIR_ADDRESS.long => {
+            let address = value.to_str().and_then(Origin::parse);
+            address.map(Some).map(WebArgs::Pair).ok_or(UsageError)
+        }
+        _ => Err(UsageError),
+    }
+}
+
 impl WebArgs {
-    /// `pair` by its name or its shortcut alone, or the flags of the web
-    /// monitor itself, which may be none. Anything else is a usage error.
+    /// `pair` by its name or its shortcut, with the address it may name
+    /// after it, or the flags of the web monitor itself, which may be
+    /// none. Anything else is a usage error.
     pub fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Self, UsageError> {
         let arguments: Vec<_> = arguments.into_iter().collect();
-        match arguments.as_slice() {
-            [verb]
-                if VERBS[0].name == verb.as_os_str() || VERBS[0].shortcut == verb.as_os_str() =>
-            {
-                Ok(Self::Pair)
-            }
-            flags => Replaced::parse(flags).map(Self::Run),
+        match arguments.split_first() {
+            Some((verb, rest)) if is_pair(verb) => pair(rest),
+            _ => Replaced::parse(&arguments).map(Self::Run),
         }
     }
 
@@ -164,7 +180,12 @@ impl WebArgs {
     pub fn arguments(&self) -> Vec<OsString> {
         match self {
             Self::Run(replaced) => replaced.arguments(),
-            Self::Pair => vec![OsString::from(PAIR)],
+            Self::Pair(None) => vec![OsString::from(PAIR)],
+            Self::Pair(Some(address)) => vec![
+                OsString::from(PAIR),
+                PAIR_ADDRESS.long.into(),
+                address.to_string().into(),
+            ],
         }
     }
 }

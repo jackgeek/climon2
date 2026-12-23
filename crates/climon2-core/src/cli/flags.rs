@@ -129,6 +129,14 @@ pub const WEB_ADDRESS: Flag = Flag {
     repeatable: true,
     help: "Serve at this public address for this run, in place of the web.addresses setting",
 };
+/// `web pair`'s `--address`: the same flag as `web`'s, taken once.
+pub const PAIR_ADDRESS: Flag = Flag {
+    long: "--address",
+    short: 'a',
+    value: Some("<https origin>"),
+    repeatable: false,
+    help: "Pair at this public address of the web monitor, without asking which",
+};
 /// `web`'s `--transport`.
 pub const TRANSPORT: Flag = Flag {
     long: "--transport",
