@@ -1602,7 +1602,7 @@ fn a_failing_save_is_a_notice_toast_and_saves_nothing() {
 
 /// KEY-03 (Monitor, over the empty monitor): with Ctrl+[ (Escape) as the
 /// prefix, Escape cannot close the key bindings screen (#853), the accepted
-/// limitation. Escape ? (Ctrl+B, also legacy Alt+?) opens it, naming the
+/// limitation. Ctrl+B opens it, naming the
 /// prefix `Ctrl+[`; a doubled Escape is one
 /// literal Escape, which it owns, so a resize repaints it still open; a lone
 /// Escape waits as the prefix, and x after it exits with status 0.
@@ -1617,7 +1617,7 @@ fn with_escape_as_the_prefix_escape_cannot_close_the_key_bindings_and_prefix_x_s
     let mut terminal = outer_rows(&package, CHROME_ROWS, "c2 monitor");
     let quiet = drawer_monitor(CHROME_ROWS, COLS, &[EMPTY]);
     opened_on(&mut terminal, &quiet);
-    terminal.send(b"\x1b?").unwrap();
+    terminal.send(b"\x02").unwrap();
     terminal.wait_for_text(" key bindings ").unwrap();
     terminal
         .wait_for_text("Legacy keys  Prefix Ctrl+[")
@@ -3415,7 +3415,7 @@ fn drw_03_escape_closes_and_an_escape_prefix_cannot() {
         let top = screen.lines().next()?;
         (top.contains(CONTROLLING) && top.ends_with(hint)).then(|| top.to_owned())
     });
-    terminal.send("\x1bg").unwrap();
+    terminal.send("\x07").unwrap();
     listed_with(&terminal, RUNNING, "Alpha");
     terminal.send("al").unwrap();
     let searched =

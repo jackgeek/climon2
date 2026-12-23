@@ -506,7 +506,7 @@ fn key_03_escape_closes_on_a_kitty_host_and_is_the_prefix_on_a_legacy_one() {
     shows(&kitty, "the session list", list);
     kitty.send("\x1b[27u").unwrap();
     shows(&kitty, "the session list closed", |screen| !list(screen));
-    kitty.send("\x1b[91;5ul").unwrap();
+    kitty.send("\x1b[108;5u").unwrap();
     shows(&kitty, "the links dialog", links);
     kitty.send("\x1b[27u").unwrap();
     shows(&kitty, "the links dialog closed", |screen| !links(screen));
@@ -566,7 +566,7 @@ fn key_08_the_key_bindings_screen_says_whether_keys_are_enhanced() {
     let mut kitty = monitor(&package, "", kitty_host());
     controlling(&kitty);
     logged(&package, "host queries answered kitty=true");
-    kitty.send("\x1b[93;5u?").unwrap();
+    kitty.send("\x1b[98;5u").unwrap();
     shows(&kitty, "Enhanced keys", |screen| {
         screen.contains("Enhanced keys")
     });
