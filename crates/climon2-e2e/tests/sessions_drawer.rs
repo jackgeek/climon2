@@ -65,15 +65,16 @@ fn session(package: &Package, title: &str) {
 
 /// Like [`session`], started with `options` of `c2 exec`.
 fn session_with(package: &Package, title: &str, options: &[&str]) {
+    let record = format!("echo \"$s\" >> \"$HOME/{title}.sizes\"");
+    let asks = format!(
+        "if [ -e \"$HOME/{title}.asks\" ]; then rm \"$HOME/{title}.asks\"; \
+         printf '\\033]7501;state=blocked\\033\\\\'; fi"
+    );
+    let recorder = support::recorder::sizes_loop("size", &record, &asks);
     let script = format!(
         "printf '\\033]7501;state=working\\033\\\\'; printf '\\033]2;{title}\\007'; \
          printf '\\033[?1004h\\033[?1000h\\033[?1006h'; stty raw -echo; \
-         cat </dev/tty >\"$HOME/{title}.got\" & p=; \
-         until [ -e \"$HOME/finish\" ]; do \
-         s=$(stty size </dev/tty); if [ \"$s\" != \"$p\" ]; then \
-         printf '\\033[H\\033[2Jsize %s' \"$s\"; echo \"$s\" >> \"$HOME/{title}.sizes\"; \
-         p=$s; fi; if [ -e \"$HOME/{title}.asks\" ]; then rm \"$HOME/{title}.asks\"; \
-         printf '\\033]7501;state=blocked\\033\\\\'; fi; sleep 0.05; done"
+         cat </dev/tty >\"$HOME/{title}.got\" & {recorder}"
     );
     let command = ["--detached", "/bin/bash", "-c", &script];
     let args = [&["exec"], options, &command].concat();

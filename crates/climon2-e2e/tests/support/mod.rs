@@ -1,3 +1,6 @@
+/// Only the collapsed sessions drawer's suites use it (#2012).
+#[allow(dead_code)]
+pub mod collapsed;
 /// Only the control and display suites use it (#94).
 #[allow(dead_code)]
 pub mod control;
@@ -16,6 +19,9 @@ pub mod pair;
 /// Only the passive-connection suites use it (#93).
 #[allow(dead_code)]
 pub mod passive;
+/// Only the suites whose sessions show their size use it (#2012).
+#[allow(dead_code)]
+pub mod recorder;
 /// Only the Pair-layer suites that drive remote sessions use it.
 #[allow(dead_code)]
 pub mod remote;

@@ -35,18 +35,16 @@ fn configure(package: &Package) {
 /// A kept session titled `Alpha`, held at Running, its terminal raw, that
 /// shows `RAW` and its terminal's rows and columns, again each time they
 /// change, and appends every byte it receives to `$HOME/got` until
-/// `$HOME/finish` exists. It clears its history with its screen, so the
-/// size it showed before is nowhere once it shows the next: a terminal
-/// that grows a row takes its top row back from history, and would show
-/// an old size again before the program has seen the new one (#2000).
+/// `$HOME/finish` exists. It keeps no size it showed before
+/// ([`support::recorder`]), so an old size cannot show again before the
+/// program has seen the new one (#2000).
 fn recording(package: &Package) {
-    let script = "printf '\\033]7501;state=working\\033\\\\'; printf '\\033]2;Alpha\\007'; \
-         stty raw -echo; cat </dev/tty >\"$HOME/got\" & p=; \
-         until [ -e \"$HOME/finish\" ]; do \
-         s=$(stty size </dev/tty); if [ \"$s\" != \"$p\" ]; then \
-         printf '\\033[H\\033[2J\\033[3JRAW %s' \"$s\"; p=$s; fi; \
-         sleep 0.05; done; kill $!";
-    let args = ["exec", "--detached", "/bin/bash", "-c", script];
+    let recorder = support::recorder::sizes_loop("RAW", "", "");
+    let script = format!(
+        "printf '\\033]7501;state=working\\033\\\\'; printf '\\033]2;Alpha\\007'; \
+         stty raw -echo; cat </dev/tty >\"$HOME/got\" & {recorder}; kill $!"
+    );
+    let args = ["exec", "--detached", "/bin/bash", "-c", &script];
     let output = scripted_to(package, "c2", &args, Stdio::piped());
     assert_eq!(output.status.code(), Some(0), "{output:?}");
 }
