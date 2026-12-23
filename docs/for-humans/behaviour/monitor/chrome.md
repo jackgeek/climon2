@@ -392,9 +392,12 @@ Text that comes from a session or a relay, such as a title, a name or a
 note, is never drawn reversed in the chrome as a run of its own, so nothing a
 session writes can pass for a chip: a title or name that holds a machine's
 name and `: ` draws no chip (STA-10). A reversed highlight across a whole row
-is not such a run. On the highlighted row of the sessions list the chip is
-drawn the other way about from the row, as the row's status label is, so it
-still stands apart from the name and title beside it.
+is not such a run, nor is a [brightened](#colour) one. On the highlighted row
+of the sessions list the chip still stands apart from the name and title
+beside it: where the row is brightened the chip stays reversed, and where the
+row is reversed the chip is drawn the other way about, as the row's status
+label is. In the small drawer the machine on a brightened row keeps its
+bright black, and on a reversed row it takes the row's own style.
 
 The monitor draws a chip only from the machine it holds for the row or the
 relay, never from a label's text. With colour off the chip stays reversed,

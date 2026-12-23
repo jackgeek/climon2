@@ -328,6 +328,39 @@ mod tests {
         }
     }
 
+    /// STA-10 and DRW-02 (pure supplement, #1474, #1477): on a brightened
+    /// row a remote session's machine is plain bright black text on the
+    /// row's own background, so it is no run apart there either.
+    #[test]
+    fn sta_10_the_machine_on_a_brightened_row_is_plain_text() {
+        let mut rows = letters(1);
+        rows[0].machine = Some("laptop".to_owned());
+        let mut drawer = SessionsDrawer::new(false, Width::Cells(20));
+        drawer.step(&rows, Some(&id(0)));
+        let look = Look {
+            rows: &rows,
+            theme: bright(),
+            tint: None,
+            line: Color::DarkGray,
+            selected: None,
+            keys: true,
+            strip: None,
+        };
+        let place = Place {
+            area: Rect::new(0, 0, 20, 5),
+            edge: Edge::Ruled { framed: true },
+        };
+        let mut buffer = Buffer::empty(place.area);
+        drawer.render(&look, place, &mut buffer);
+        let cells: Vec<_> = (13..19).map(|x| &buffer[(x, 3)]).collect();
+        let text: String = cells.iter().map(|cell| cell.symbol()).collect();
+        assert_eq!(text, "laptop");
+        for cell in cells {
+            let shown = (cell.fg, cell.bg, cell.modifier);
+            assert_eq!(shown, (Color::DarkGray, BRIGHT, Modifier::empty()));
+        }
+    }
+
     /// DRW-02 (pure supplement, #1477): without the keys the drawer shows
     /// no highlight, though it remembers the row.
     #[test]

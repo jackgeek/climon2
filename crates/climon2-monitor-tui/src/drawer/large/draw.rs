@@ -605,6 +605,43 @@ mod tests {
         }
     }
 
+    /// STA-10 and DRW-02 (pure supplement, large layout, #1474, #1477): on a
+    /// brightened row, which is not reversed, a remote row's chip stays
+    /// reversed and is the one run that is; the name and title beside it lie
+    /// on the row's brightened background, whatever they hold.
+    #[test]
+    fn sta_10_the_chip_stays_reversed_on_a_brightened_row() {
+        use crate::theme::tests::{BRIGHT, bright};
+        let rows = annotated(&[
+            ("laptop", " laptop ", Some(Colour::Green), "laptop: top"),
+            ("local", " laptop ", None, " laptop  psql"),
+        ]);
+        let area = Rect::new(0, 0, 58, 6);
+        let place = Place {
+            area,
+            edge: crate::drawer::Edge::Dialog { lined: true },
+        };
+        for (highlighted, chip) in [(0, " laptop "), (1, "")] {
+            let large = Large::new((4096, false), &rows, Some(&id(highlighted)));
+            let look = Look {
+                rows: &rows,
+                theme: bright(),
+                tint: None,
+                line: Color::DarkGray,
+                selected: Some(&id(highlighted)),
+                keys: false,
+                strip: None,
+            };
+            let mut buffer = Buffer::empty(area);
+            large.render(&look, place, &mut buffer);
+            let row = u16::try_from(highlighted).unwrap();
+            let reversed = |cell: &Cell| cell.modifier.contains(Modifier::REVERSED);
+            assert_eq!(kept(&buffer, row, reversed), chip);
+            let beside = kept(&buffer, row, |cell| !reversed(cell) && cell.bg == BRIGHT);
+            assert!(beside.contains(" laptop  • "), "{beside}");
+        }
+    }
+
     /// What `large` draws in `place` over `rows`, none selected, and the
     /// search's cursor.
     fn shown(large: &Large, rows: &[View], place: Place) -> (Vec<String>, Option<HostCursor>) {
