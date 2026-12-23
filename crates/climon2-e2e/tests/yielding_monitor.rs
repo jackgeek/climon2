@@ -491,19 +491,39 @@ fn chooses_ended(monitor: &mut Terminal, title: &str) {
     monitor.send("\r").unwrap();
 }
 
+/// The session that initial selection took, of those titled `titles`: it
+/// shows in the top row.
+fn first_shown<'a>(monitor: &Terminal, titles: &[&'a str]) -> &'a str {
+    give_up::wait_for("initial selection", || {
+        let screen = monitor.screen();
+        let top = screen.lines().next().unwrap_or_default();
+        titles.iter().copied().find(|title| top.starts_with(title))
+    })
+}
+
 /// CTL-09 (Monitor, #1913): a session whose command ends while the
 /// monitor has yielded it shows its outcome and its last screen, with what
 /// it printed after the yield, read-only as any ended session's. A session
 /// the monitor never controlled, which ends with it, shows its outcome and
 /// no terminal content.
+///
+/// Initial selection takes control of one session, whichever comes first
+/// in row order. Left and Right are alike, so if it took one of them, that
+/// is the one shown and yielded, and the other is the one never controlled.
 #[test]
 fn ctl_09_a_session_that_ends_while_yielded_shows_its_outcome_and_last_screen() {
     let package = Package::new();
-    let ends = ending(&package, "Ends", "end");
-    let never = ending(&package, "Never", "end");
+    let left = ending(&package, "Left", "end");
+    let right = ending(&package, "Right", "end");
     watched(&package, "Beta");
     let mut monitor = local_monitor(&package);
-    enter(&mut monitor, "Ends");
+    let first = first_shown(&monitor, &["Left", "Right", "Beta"]);
+    let [(yielded, ends), (untouched, never)] = if first == "Right" {
+        [("Right", right), ("Left", left)]
+    } else {
+        [("Left", left), ("Right", right)]
+    };
+    enter(&mut monitor, yielded);
     shows(&mut monitor, "RUNS");
     state_is(&package, &ends, &controlled());
     controls(&package, &mut monitor, "Beta", "two");
@@ -512,13 +532,13 @@ fn ctl_09_a_session_that_ends_while_yielded_shows_its_outcome_and_last_screen() 
 
     fs::write(package.isolation.home().join("end"), b"").unwrap();
     sessions_until(&package, |sessions| sessions.len() == 1);
-    chooses_ended(&mut monitor, "Ends");
+    chooses_ended(&mut monitor, yielded);
     shows(&mut monitor, "LATER");
     let screen = monitor.screen();
     assert!(screen.contains("RUNS"), "{screen}");
     assert!(!screen.contains(NO_CONTENT), "{screen}");
 
-    chooses_ended(&mut monitor, "Never");
+    chooses_ended(&mut monitor, untouched);
     shows(&mut monitor, NO_CONTENT);
     let screen = monitor.screen();
     assert!(
