@@ -91,7 +91,7 @@ fn a_turn_counts_its_visitors_and_the_minute_tells_them_once() {
     turn_at(&mut hall, at(last + 1), &mut records);
     assert_eq!(hall.visitors.len(), 1);
     assert_eq!(hall.site.refused().of(Reason::Deadline), 63);
-    assert!(silent[1..].iter().all(|stream| ended(stream)));
+    assert!(silent[1..].iter().all(ended));
     assert!(!ended(&newest));
     turn_at(&mut hall, at(last + 2), &mut records);
     assert_eq!(hall.visitors.len(), 0);

@@ -71,7 +71,9 @@ and the web monitor ends its side when the answer is written. An answer is writt
 its body is the compiled-in file itself, never a copy. A client that ends
 its side once it has asked still gets its whole answer. A request that is not
 HTTP gets no answer. At most
-64 connections are held at once: the newest takes the place of the oldest.
+64 connections that have not signed in are held at once: the newest takes the
+place of the oldest. Each has 10 seconds from the moment it was accepted,
+whatever it has done by then, and is then ended (`src/visitors.rs`).
 One turn of the loop reads at most 64 KiB from a connection, writes at most
 64 KiB to it, and admits at most 64 new ones from a listener, so no
 connection keeps the web monitor from the others or from its stop.
@@ -79,8 +81,10 @@ connection keeps the web monitor from the others or from its stop.
 Each turn of the loop reads the clock once, at its start
 (`src/clock.rs`), and does what is due at that time. So far that is the
 "still running" record: one at the normal level for every 24 hours the web
-monitor runs, naming the hours (`src/running.rs`), and the end of a pairing
-code that nobody entered.
+monitor runs, naming the hours (`src/running.rs`); the end of a pairing
+code that nobody entered; the end of a connection that has not signed in
+within its 10 seconds; and, at each whole minute of the run, the summary of
+what visitors were refused ([Records](#records)).
 
 ## Pairing
 
@@ -170,9 +174,7 @@ What it promises:
   no visitor takes its place.
 
 What it does not do yet: the cap on web views
-([#1383](https://github.com/jackgeek/climon2/issues/1383)), and the 10
-seconds of a visitor that never asks for the socket
-([#1364](https://github.com/jackgeek/climon2/issues/1364)).
+([#1383](https://github.com/jackgeek/climon2/issues/1383)).
 
 ## Web views
 
@@ -251,13 +253,14 @@ times of every climon2 log. So far it holds, at the normal level:
 
 | Record | Fields |
 |---|---|
-| `web monitor started` | `version`; `listen`, the addresses; `settings`; and the release's own limits: `visitors_most`, `request_head_bytes_most`, `request_headers_most`, `request_body_bytes_most`, `pairing_code_ms_most`, `pairing_wrong_codes_most`, `pairing_approval_ms_most`, `commands_most`, `command_message_bytes_most`, `hello_ms_most`, `ping_ms` and `silence_ms_most` |
+| `web monitor started` | `version`; `listen`, the addresses; `settings`; and the release's own limits: `visitors_most`, `visitor_ms_most`, `visitors_summary_ms`, `request_head_bytes_most`, `request_headers_most`, `request_body_bytes_most`, `pairing_code_ms_most`, `pairing_wrong_codes_most`, `pairing_approval_ms_most`, `commands_most`, `command_message_bytes_most`, `hello_ms_most`, `ping_ms` and `silence_ms_most` |
 | `web monitor still running` | `hours` |
 | `pairing started` | `address`, and `by`: `this machine` |
 | `wrong pairing code` | `address`, the one the request came to |
 | `browser paired` | `browser`, its name; `id`, its browser ID; `address`; and `method`: `a pairing code` |
 | `pairing ended` | `result`: `expired`, `cancelled`, `replaced`, `wrong_codes` or `unanswered` |
 | `pairing failed: the browser could not be saved` | `error`. This one is at the error level. |
+| `visitors refused` | `total`, and one number for each reason: `address`, `path`, `origin`, `headers`, `body`, `build`, `request`, `not_http`, `not_paired`, `no_pairing`, `displaced` and `deadline` |
 | `web monitor stopped` | `status`, and `cause`: `Ctrl+C`, `a termination signal` or `its terminal closed` |
 
 `settings` is one JSON object with the effective value of each setting that
@@ -267,9 +270,41 @@ only whether `runtime.directory` is set, because its value is a path of the
 user's. A start or a run that fails leaves an error record,
 `web monitor failed`, instead of a stop record.
 
+**Visitors are counted, not listed** (`src/refused.rs`). Whatever a
+connection that has not signed in is refused adds one to a number, by reason:
+
+| Reason | What was refused |
+|---|---|
+| `address` | A request that names an address the web monitor does not serve (421). |
+| `path` | A method and path that are not on the closed list (404). |
+| `origin` | A request for the socket or a `POST` that is not from the page (403). |
+| `headers` | A first line and headers over 32 KiB, or more than 64 headers (431). |
+| `body` | A body over its cap, or one where none is read (413). |
+| `build` | A page of another build: the 409, or close code 4000 on the socket. |
+| `request` | A request that is not what its path expects (400). |
+| `not_http` | What is no HTTP request, which gets no answer. |
+| `not_paired` | An answer to a challenge that signs nobody in (close code 4003). |
+| `no_pairing` | A pairing code entered while none is outstanding. |
+| `displaced` | A connection that had not been answered and made room for a newer one. |
+| `deadline` | A connection that reached its 10 seconds without all of its answer. |
+
+At each whole minute that the web monitor has run, the numbers since the
+last summary leave as one `visitors refused` record and one terminal line,
+and a minute with nothing refused leaves neither. So the log and the terminal
+get at most one summary a minute, whatever visitors do. A wrong pairing code
+is not counted: it has its own record, and five of them end the pairing.
+What was counted in a run's last, unfinished minute is not told.
+
+One refusal is also a record of its own, `visitor refused` with its
+`reason`, at the debug level only: a release build records it when
+`CLIMON2_LOG` asks for that level. It holds nothing the visitor sent: no
+network address, no header and no description a browser gives of itself. A
+failed credential check, `not_paired`, has no record of its own at any level.
+
 **The terminal** (`src/terminal.rs`) gets plain lines, each with the date and
-time in local time: that it listens, that a pairing started and how it ended,
-and that it stopped and why. No record and no line holds a pairing code, a
+time in local time: that it listens, that a pairing started and how it ended, the summary of
+what visitors were refused, as `visitors refused: 3 (2 not found, 1 not
+paired)`, and that it stopped and why. No record and no line holds a pairing code, a
 check number or a key. When the log
 is full, cannot be written or could not be opened, one more line says so,
 once for each run, and the web monitor keeps serving.
@@ -466,9 +501,14 @@ tests.
   platform. Chromium on Linux has no Web Bluetooth and no Web Share, and
   says in its console that it does not know those two names. They stay
   denied, because Chromium has both on Windows and macOS.
-- A connection that never finishes its request holds one of the 64 places
-  until a newer one takes it: the 10-second limit comes with
-  [#1364](https://github.com/jackgeek/climon2/issues/1364).
+- A connection that has not signed in holds one of 64 places, for 10
+  seconds at most. A newer connection is never turned away for want of a
+  place: it takes the oldest one's. No request is refused for arriving too
+  often. A web view that is connected holds none of these places, and
+  nothing a visitor does closes it. This is the web monitor's part of
+  [THR-13](../../docs/for-humans/threat-model.md#thr-13).
+- The 10 seconds also end a file of the page that a slow connection has not
+  taken by then. The browser asks again.
 - The page it serves is the one compiled into it. No argument, setting,
   environment variable or file makes it read a page file from disk.
 - It serves no source map.
@@ -531,9 +571,11 @@ tests.
 - Whether a program that listens on every address at once also holds the
   loopback port is the operating system's rule. On Linux it does, and the
   start finds the port in use.
-- The 64 connections are a bound on what the web monitor holds, not a
-  defence against a program that keeps opening them. The specification's
-  limits are a later ticket.
+- The 64 places and the 10 seconds bound what visitors hold. They do not
+  promise a place to a connection that has not signed in yet: while newer
+  connections keep arriving, one that is still loading the page, pairing or
+  signing in can lose its place, and its browser then tries again. What was
+  displaced is counted in the minute's summary.
 
 ## On Windows
 
@@ -615,8 +657,9 @@ in `pins/THIRD-PARTY-NOTICES.txt`.
   which run the command in a terminal, `crates/climon2-e2e/tests/web_signin.rs`
   (WSIGN-01, and the 10 seconds a connection has to sign in), and
   `crates/climon2-e2e/tests/web_views.rs` (WMSG-01, WMSG-06 and WLOSS-01),
-  `crates/climon2-e2e/tests/web_messages.rs` (WMSG-02), and
-  `crates/climon2-e2e/tests/web_preferences.rs` (WPREF-01 to WPREF-03).
+  `crates/climon2-e2e/tests/web_messages.rs` (WMSG-02),
+  `crates/climon2-e2e/tests/web_preferences.rs` (WPREF-01 to WPREF-03), and
+  `crates/climon2-e2e/tests/web_visitors.rs` (WLIM-04 and WLOG-03).
   A page test, `crates/climon2-e2e/browser/tests/sessions.spec.ts`, holds in
   three browsers that a session's text is listed as text.
 - `crates/climon2-e2e/browser/tests/pairing.spec.ts` holds the Page layer
@@ -732,3 +775,7 @@ scenario say `supplement` there instead of a layer.
 | WPREF-03 Web: a choice that cannot be saved is answered `not_saved` with why, holds in every web view for the run, leaves one record, and is saved when it is made again and can be. Its Page layer, the toast, comes with the page's toasts | `wpref_03_a_choice_that_cannot_be_saved_holds_for_the_run` (`climon2-e2e/tests/web_preferences.rs`) |
 | WPREF-03 (supplement, #1345): the choice that is held and tried again, its answer, and its one record | `wpref_03_a_choice_that_cannot_be_saved_holds_and_is_tried_again` (`src/preferences.rs`), `wpref_03_a_choice_that_cannot_be_saved_is_answered_not_saved` (`src/views.rs`), `wpref_03_a_choice_not_saved_is_one_record` (`src/records.rs`) |
 | WCMD-03 Web, the parts at `localhost`: the code in two groups, the address to open and no QR code; with no web monitor, and with no terminal, it exits 125 with its reason and starts nothing | `wcmd_03_pair_needs_a_running_web_monitor_and_a_terminal` (`climon2-e2e/tests/web_pairing.rs`) |
+| WLIM-04 Web, on the test's clock: with all 64 connections that have not signed in held by visitors that never finish, the page loads and the oldest connection, and no other, is ended for it; each unfinished connection is still held 9,999 ms after it was accepted and ended at 10,000 ms; with every place taken again a new browser is paired, both paired browsers connect, and the web view connected before is answered throughout | `wlim_04_visitors_that_never_finish_refuse_no_paired_browser` (`climon2-e2e/tests/web_visitors.rs`) |
+| WLIM-04 (supplement, #1364): every stage of a visitor ends at 10 seconds and not a millisecond before; the 65th displaces the oldest alone; a turn counts the displaced and those that reached their time | `every_visitor_has_10_seconds_whatever_it_has_done` (`src/visitors/signing.rs`), `at_most_64_visitors_are_held_and_the_newest_displaces_the_oldest` (`src/visitors.rs`), `a_turn_counts_its_visitors_and_the_minute_tells_them_once` (`src/serve/counted.rs`) |
+| WLOG-03 Web, on the test's clock: 284 refusals of twelve kinds in one minute leave no record before the minute is over and then one summary record and one terminal line, by reason; a refusal in the next minute is told at its end, and a minute with none is not told; at the normal level no single refusal is recorded; at the most detailed level each has one record with its reason alone, and a failed credential check has none; no record and no line holds the address or the description that the visitors sent, or a visitor's own port | `wlog_03_visitors_are_counted_in_one_summary_a_minute` (`climon2-e2e/tests/web_visitors.rs`) |
+| WLOG-03 (supplement, #1364): the summary's record and line and their minute; the single record and its level; what a request, a socket and a pairing request are counted as | `wlog_03_the_visitors_are_one_record_and_one_line_a_minute_by_reason`, `wlog_03_a_single_refusal_is_recorded_only_at_the_most_detailed_level` (`src/records.rs`), `a_summary_is_due_every_minute_and_not_before`, `a_leap_past_several_minutes_is_due_once` (`src/refused.rs`), `each_refusal_is_counted_as_the_check_that_failed` (`src/request.rs`), `a_refused_request_is_counted_by_its_reason` (`src/visitors.rs`), `every_other_answer_closes_the_socket_with_not_paired` (`src/visitors/signing.rs`), `a_code_with_none_outstanding_and_a_wrong_body_are_counted` (`src/site.rs`) |
