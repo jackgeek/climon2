@@ -163,11 +163,12 @@ fn revoked(folder: &Path, named: &str) -> Result<Gone, Error> {
     let (paired, kept) = (browsers::read(folder), passkeys.all());
     let ids = browsers_named(&paired, named);
     let held = passkeys_named(&kept, named);
-    match (ids.as_slice(), held.is_empty()) {
-        ([], false) => Ok(Gone::Passkeys(passkeys.remove(named)?)),
-        ([id], true) => Ok(Gone::Browser(browsers::remove(folder, id)?)),
-        (ids, _) => Err(unnamed(named, ids, &held, paired.and(kept))),
-    }
+    let gone = match (ids.as_slice(), held.is_empty()) {
+        ([], false) => passkeys.remove(named).map(Gone::Passkeys),
+        ([id], true) => browsers::remove(folder, id).map(Gone::Browser),
+        (ids, _) => return Err(unnamed(named, ids, &held, paired.and(kept))),
+    };
+    Ok(gone?)
 }
 
 /// The refusal of `named`, which names no one thing: nothing at all, in
