@@ -13,7 +13,7 @@ mod support;
 
 use climon2_link::{Advertisement, Session};
 use climon2_test_term::{
-    AnsiColor, Color, Terminal,
+    Terminal,
     dialog::{LINKS, boxed},
     give_up,
     refusing::Refusing,
@@ -478,6 +478,7 @@ fn dlg_02_one_form_edits_a_relay_and_forget_asks_first() {
 /// this hub monitor, the dialog says Pair again and asks only for a PIN.
 #[test]
 fn pair_09_the_dialog_pairs_names_and_pairs_again() {
+    use climon2_test_term::{AnsiColor, Color};
     let hub = Package::new();
     let taken = StandInRelay::advertising(vec![advertised(1, "taken-cmd")]);
     paired(&hub, &taken);
