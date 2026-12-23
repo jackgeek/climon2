@@ -135,8 +135,11 @@ fn port(listeners: &[TcpListener]) -> io::Result<u16> {
 /// the commands that sent some and admits the new connections. A visitor
 /// whose time is up at `now` is closed before anything it sent is read.
 /// What the visitors were refused is counted, and leaves as one summary
-/// when a minute of the run is over. What happened to a pairing meanwhile is recorded and told to
-/// the command that started it.
+/// when a minute of the run is over. What happened to a pairing meanwhile
+/// is recorded and told to the command that started it. A pairing that a
+/// paired browser started is cancelled once that browser has had no web
+/// view connected for five minutes, judged after this turn's web views
+/// were attended to.
 fn turn(hall: &mut Hall<'_>, ready: &[bool], now: Now, records: &mut Records) -> io::Result<()> {
     let (accepting, calling) = ready.split_at(hall.listeners.len());
     let (visiting, calling) = calling.split_at(hall.visitors.len());
@@ -144,16 +147,18 @@ fn turn(hall: &mut Hall<'_>, ready: &[bool], now: Now, records: &mut Records) ->
     let site = &mut hall.site;
     site.turn(now);
     let mut news = News {
-        now: now.monotonic,
+        now,
         shown: &hall.board.newest(),
         setup: hall.setup,
         preferences: hall.preferences,
+        site,
     };
     hall.views.attend(viewing, &mut news);
     let signed = hall
         .visitors
         .attend(visiting, now.monotonic, &mut site.at(now));
     hall.views.admit(signed, now.monotonic);
+    site.attended(hall.views.places(), now);
     let listening = hall.listeners.iter().zip(accepting);
     for (listener, _) in listening.filter(|(_, ready)| **ready) {
         let visitors = &mut hall.visitors;
@@ -762,7 +767,7 @@ pub(crate) mod tests {
         let here = format!("localhost:{}", address.port());
         let started = hall
             .site
-            .start(Starter(1), &format!("http://{here}"), START);
+            .start(Starter::Command(1), None, &format!("http://{here}"), START);
         let (code, _) = started.unwrap().expect("this address");
         let body = serde_json::json!({
             "code": code.text(), "key": key_text(BASE_POINT), "name": "Phone",

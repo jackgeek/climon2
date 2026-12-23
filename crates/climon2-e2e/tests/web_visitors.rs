@@ -133,7 +133,14 @@ fn answered(view: &mut Socket) -> bool {
 
 /// The first messages a web view is sent once it has said `hello`.
 fn greeted(view: &mut Socket) {
-    let first = ["setup", "monitor", "sessions", "selection", "preferences"];
+    let first = [
+        "setup",
+        "monitor",
+        "sessions",
+        "selection",
+        "preferences",
+        "pairing",
+    ];
     assert_eq!(first.map(|_| view.message()["type"].clone()), first);
 }
 
