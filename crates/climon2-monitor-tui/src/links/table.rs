@@ -115,6 +115,21 @@ mod tests {
         }
     }
 
+    /// LNK-02 (pure supplement): a page is at least a row, before the first
+    /// frame and on a host with no room for one.
+    #[test]
+    fn lnk_02_a_page_is_at_least_a_row() {
+        let mut dialog = opened();
+        let listed = relays();
+        let page = key(b"\x1b[6~");
+        dialog.input(&page, &listed);
+        assert_eq!(dialog.relay(&listed).unwrap().relay, listed[1].relay);
+        rendered(&dialog, &listed, 100, 3);
+        assert_eq!(dialog.table.get().unwrap().0.height, 0);
+        dialog.input(&page, &listed);
+        assert_eq!(dialog.relay(&listed).unwrap().relay, listed[2].relay);
+    }
+
     /// LNK-06 (pure supplement): a click on a relay's row highlights it;
     /// a click elsewhere, a release, or a click with a form open does
     /// nothing.

@@ -128,8 +128,9 @@ impl Form {
 
     /// The field with the focus, unless a button has it.
     fn focused(&mut self) -> Option<&mut Field> {
-        let at = self.foot().field()?;
-        self.fields().into_iter().nth(at)
+        let at = self.foot().field();
+        let mut fields = self.fields().into_iter();
+        fields.nth(at?)
     }
 
     /// Its fields, in Tab's order.

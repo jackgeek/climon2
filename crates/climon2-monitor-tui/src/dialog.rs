@@ -366,6 +366,8 @@ pub(crate) mod tests {
         assert_eq!(drawn(LINED, 10, 3)[0], "╭─ key …─╮");
         assert_eq!(drawn(LINED, 4, 3)[0].trim_end(), "╭──╮");
         assert_eq!(drawn(BARE, 10, 3)[0], " key bin… ");
+        assert_eq!(drawn(BARE, 10, 1)[0], " key bin… ", "its only row");
+        assert_eq!(drawn(BARE, 3, 3)[0].trim(), "…", "its only cell");
         assert_eq!(drawn(BARE, 10, 0).concat().trim(), "");
         assert_eq!(drawn(LINED, 0, 0).concat().trim(), "");
     }

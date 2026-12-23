@@ -258,8 +258,8 @@ fn draw_parts(
     buffer: &mut Buffer,
 ) -> Option<HostCursor> {
     let focused = parts.iter().position(Part::is_focused);
-    let before = focused.map_or(0, |at| at + 1);
-    let first = before.saturating_sub(content.text.height.into());
+    let below = |at: usize| (at + 1).checked_sub(content.text.height.into());
+    let first = focused.and_then(below).unwrap_or_default();
     let rows = content.text.rows().zip(content.across.rows());
     let cursors = rows
         .zip(parts.into_iter().skip(first))
