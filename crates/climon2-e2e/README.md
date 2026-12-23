@@ -660,7 +660,7 @@ client bridge (6.3) scenarios are mapped in those crates' test doc comments.
 
 Monitor-layer evidence through the packaged CLI on macOS and Linux, in
 `tests/kept.rs` unless noted. The Contract-layer cases are mapped in the
-daemon README. Scripted runs have stdin from `/dev/null` and pipes for
+daemon README, but for the row below that names that layer. Scripted runs have stdin from `/dev/null` and pipes for
 output, so no terminal is involved; a CLI still running at its deadline is
 killed and reaped and its test fails. Every run goes through `c2`, the installed launcher. Every
 kept session command ends itself after two minutes, so even a test
@@ -675,6 +675,7 @@ killed before cleaning up cannot leave a session running forever.
 | HDL-01 creation with an unwritable stdout (owner decision of 2026-11-13): status 0, nothing on stderr, the session keeps running, listed `detached`, until its command completes | `installed_detached_exec_that_cannot_print_the_guid_leaves_the_session_running` |
 | HDL-01 zero clients past the initial attach window (ordered, not slept: the next step follows the Kill of a reference session whose command ignores hang-up, which is confirmed only after the five-second hang-up grace), after a killed client and after a deliberate detach, then Kill | `installed_kept_session_survives_zero_clients_a_killed_client_and_a_detach` |
 | HDL-01 ordinary leave policy unchanged | `killed_installed_client_uses_daemon_leave_policy_and_leaves_nothing` (`tests/packaged.rs`) |
+| HDL-01 (Contract, what the [daemon's own tests](../climon2-daemon/README.md#monitor-acceptance-scenarios) cannot show, #2072): `c2 exec --detached` succeeds only once the session is listed `detached` with no client; a failed creation leaves nothing; `c2 kill` ends a kept session, and an independently running monitor keeps the killed session's row | `installed_detached_exec_from_a_script_prints_only_the_guid_and_starts_at_80x24`, `installed_detached_creation_failures_keep_exec_statuses_and_diagnostics`, `installed_detached_exec_from_a_terminal_starts_at_its_size_and_kill_ends_it`, `killed_and_ended_sessions_stay_read_only_and_are_never_retried` (`tests/monitor.rs`) |
 | #423 `--keep`: attaches at once with no ID printed; once that client is killed the session runs on, `detached`, and a later client attaches; then Kill | `installed_keep_exec_attaches_at_once_and_the_session_outlives_its_lost_client` |
 | #423 `--keep` needs a terminal (125, nothing created) unless `--detached` is given too, in either order, which is `--detached` alone | `installed_keep_exec_needs_a_terminal_unless_detached_too` |
 | #423 nested `--keep` warns and waits as ordinary exec does; Ctrl+C leaves no session | `installed_nested_keep_exec_asks_before_it_starts` |
