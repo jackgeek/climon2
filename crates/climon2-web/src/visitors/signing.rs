@@ -576,6 +576,7 @@ mod tests {
             "the rest of it"
         );
         assert_eq!(door.judged, Vec::<String>::new());
+        visitor.stage = Stage::Answered;
         assert_eq!(visitor.converse_closing(), Attended::Stays, "no socket");
         assert_eq!(visitor.answered(None), Attended::Over, "no socket");
         assert!(visitor.signed(paired_at(HERE, "Mine")).is_none());
