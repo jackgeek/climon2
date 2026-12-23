@@ -12,7 +12,7 @@
 #[allow(dead_code)]
 mod support;
 
-use climon2_link::{Advertisement, Link, Next, RelayClose, RelayEnd, RelayRecord, Session};
+use climon2_link::{Advertisement, Session};
 use climon2_test_term::{
     AnsiColor, Color, Mouse, MouseButton, Terminal,
     dialog::{LINKS, boxed},
@@ -28,6 +28,7 @@ use std::{
 };
 use support::{
     Package, UNTIMED, kill_session,
+    links_dialog::cutting,
     pair::{
         HUB_SMALL, RelayHome, StillLinks, chip, disconnect, framed_monitor, framed_monitor_in,
         host_name, hub_monitor, hub_monitor_in, kept, leave, links, links_file, lists, pair,
@@ -61,37 +62,6 @@ fn paired(hub: &Package, relay: &StandInRelay) {
     let pin = format!("{}\n", relay.pin());
     let output = pair_piped(hub, &relay.address().to_string(), &pin, &[]);
     assert_eq!(output.status.code(), Some(0), "{output:?}");
-}
-
-/// A stand-in that advertises `advertised` on each link and closes the
-/// link as its user's cut does once `cut` is raised. As a real relay is
-/// once cut, it is on hold from then on: it refuses every link after its
-/// pairing's first and one hub monitor's (#824). Were a later link
-/// established, its fresh snapshot, with nothing advertised, would leave
-/// the relay no rows.
-fn cutting(advertised: Advertisement, cut: &Arc<AtomicBool>) -> StandInRelay {
-    let cut = Arc::clone(cut);
-    StandInRelay::refusing_after(2, RelayClose::OnHold, move || {
-        let cut = Arc::clone(&cut);
-        let mut unsaid = Some(advertised.clone());
-        let mut closed = false;
-        Box::new(move |end: &mut RelayEnd| {
-            if closed || !matches!(end.link(), Link::Established(_)) {
-                return Next::Wait;
-            }
-            if cut.load(Ordering::Relaxed) {
-                closed = true;
-                end.close(RelayClose::Cut).unwrap();
-                return Next::Step;
-            }
-            let Some(advertisement) = unsaid.take() else {
-                return Next::Wait;
-            };
-            end.send(&RelayRecord::Advertisement(advertisement))
-                .unwrap();
-            Next::Step
-        })
-    })
 }
 
 /// Searches the open large drawer for `text`, until it lists the one row
