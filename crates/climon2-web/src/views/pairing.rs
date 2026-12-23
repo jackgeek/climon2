@@ -25,13 +25,20 @@ pub(super) fn starts(
         .start(browser.place.clone(), by, address, news.now);
     let begun = match started {
         Ok(started) => started?.1,
-        Err(Unstarted::Full) => return Some(full()),
-        Err(Unstarted::Failed(error)) => return Some(unavailable(&error.to_string())),
+        Err(unstarted) => return Some(unstarted_for(unstarted)),
     };
     if begun.replaced {
         told.notice(standing::TOOK_PLACE);
     }
     Some(Ok(()))
+}
+
+/// The refusal of a pairing that was not started, for `why`.
+fn unstarted_for(why: Unstarted) -> Answer {
+    match why {
+        Unstarted::Full => full(),
+        Unstarted::Failed(error) => unavailable(&error.to_string()),
+    }
 }
 
 /// Approves, under `name`, the browser that waits for the approval of
