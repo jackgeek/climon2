@@ -53,8 +53,11 @@ impl Monitor {
         if let Some(record) = self.holders.get_mut(holder) {
             record.select(Some(id.clone()));
         }
-        let terminal = self.terminals.get_mut(id);
-        if let Some(terminal) = terminal.filter(|_| holder != HolderId::SOLE) {
+        let Some(terminal) = self.terminals.get_mut(id) else {
+            return;
+        };
+        terminal.afresh();
+        if holder != HolderId::SOLE {
             terminal.return_live();
         }
     }
@@ -103,7 +106,7 @@ pub(super) mod tests {
     use crate::{
         Presence,
         monitor::choosing::tests::{
-            AT, RELAY, asked, discovered, granted, id, local, monitor, opens, says,
+            AT, RELAY, asked, discovered, granted, id, local, monitor, opens, opens_for, says,
         },
         toast::Toast,
     };
@@ -520,7 +523,7 @@ pub(super) mod tests {
             let [alpha, beta] = two.showing();
             two.monitor
                 .report(&alpha, ClientEvent::Ended, AT, &two.views);
-            opens(&mut two.monitor, &alpha);
+            opens_for(&mut two.monitor, &alpha, &two.views);
             assert_eq!(two.asked(), [(alpha.clone(), first)]);
             assert_eq!(two.monitor.control(&beta), Control::Controlling);
 
@@ -528,7 +531,7 @@ pub(super) mod tests {
             two.hears(&beta, taken);
             two.monitor
                 .report(&beta, ClientEvent::Ended, AT, &two.views);
-            opens(&mut two.monitor, &beta);
+            opens_for(&mut two.monitor, &beta, &two.views);
             assert_eq!(two.asked(), [], "another client had taken it");
         }
     }

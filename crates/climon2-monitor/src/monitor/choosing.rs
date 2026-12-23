@@ -14,7 +14,8 @@ impl Monitor {
     /// (ADR 0019); a
     /// Starting or Unavailable row with no connected client, and a
     /// disconnected or final row, are selected without acquiring, read-only
-    /// (#116). This monitor's own session has no row (owner decision on
+    /// (#116); one still selected when its client opens is taken then
+    /// (#1963). This monitor's own session has no row (owner decision on
     /// #110).
     /// Enter on a connected row also dismisses a toast covering it and
     /// acknowledges its attention once viewed (#114).
@@ -31,6 +32,7 @@ impl Monitor {
         if kind.is_none() || !self.choose(holder, &id) {
             return;
         }
+        self.terminal(&id).afresh();
         if kind == Some(Kind::Connected) {
             self.dismiss_toast(&id, now, consumer::view(consumer, holder));
             self.acquire(&id, consumer);
@@ -97,9 +99,9 @@ impl Monitor {
     /// show ([`Returning::TakeControl`]), it takes control of this one as
     /// Enter on its row would, whoever controls it (owner decision,
     /// 2026-12-22): a connected row is acquired, and any other is selected
-    /// read-only. Its size follows with its grant. Any other holder only
-    /// selects it (#1137). One another holder shows is refused, and
-    /// nothing is selected.
+    /// read-only until its client opens (#1963). Its size follows with its
+    /// grant. Any other holder only selects it (#1137). One another holder
+    /// shows is refused, and nothing is selected.
     pub(super) fn fall(&mut self, holder: HolderId, id: Option<SessionAt>) {
         self.let_go(holder);
         let Some(id) = id.filter(|id| self.show(holder, id)) else {
@@ -186,7 +188,8 @@ pub(super) mod tests {
     pub(in crate::monitor) const AT: SystemTime = SystemTime::UNIX_EPOCH;
     pub(in crate::monitor) const RELAY: PublicKey = PublicKey::from_bytes([1; 32]);
 
-    /// A consumer with room for 80 by 24 that views the selected session.
+    /// A consumer that views the selected session on a host too small for
+    /// it, so that no Resize is asked for beside what a test looks at.
     pub(in crate::monitor) struct Viewing;
 
     impl Consumer for Viewing {
@@ -212,6 +215,35 @@ pub(super) mod tests {
 
         fn obscures(&self, _: &Toast, _: Option<(u16, u16)>) -> bool {
             false
+        }
+    }
+
+    /// [`Viewing`], with room for 80 by 24.
+    pub(in crate::monitor) struct Roomy;
+
+    impl Consumer for Roomy {
+        fn presence(&self) -> Presence {
+            Viewing.presence()
+        }
+
+        fn highlighted(&self, rows: &[View]) -> Option<Option<SessionAt>> {
+            Viewing.highlighted(rows)
+        }
+
+        fn focused(&self) -> bool {
+            Viewing.focused()
+        }
+
+        fn size(&self) -> Option<TerminalSize> {
+            Some(TerminalSize { cols: 80, rows: 24 })
+        }
+
+        fn fits(&self, toast: &Toast) -> bool {
+            Viewing.fits(toast)
+        }
+
+        fn obscures(&self, toast: &Toast, geometry: Option<(u16, u16)>) -> bool {
+            Viewing.obscures(toast, geometry)
         }
     }
 
@@ -259,12 +291,28 @@ pub(super) mod tests {
 
     /// `at`'s client opens with `yield-v1` selected: its row is connected.
     pub(in crate::monitor) fn opens(monitor: &mut Monitor, at: &SessionAt) {
+        opens_for(monitor, at, &Viewing);
+    }
+
+    /// [`opens`], while `consumer` shows the selected session.
+    pub(in crate::monitor) fn opens_for(
+        monitor: &mut Monitor,
+        at: &SessionAt,
+        consumer: &dyn Consumer,
+    ) {
         says(monitor, at, Presentation::Yielding);
-        monitor.report(at, ClientEvent::Opened { status: false }, AT, &Viewing);
+        monitor.report(at, ClientEvent::Opened { status: false }, AT, consumer);
     }
 
     /// A local session is discovered and its client opens.
     pub(in crate::monitor) fn discovered(monitor: &mut Monitor, last: u8) -> SessionAt {
+        let at = starting(monitor, last);
+        opens(monitor, &at);
+        at
+    }
+
+    /// A local session is discovered, its client still starting.
+    pub(in crate::monitor) fn starting(monitor: &mut Monitor, last: u8) -> SessionAt {
         let metadata = serde_json::from_value(serde_json::json!({
             "format_version": 1, "session_id": id(last).as_str(), "socket_path": "/tmp/s",
             "daemon_pid": 1, "daemon_start_time": 0, "command": "fake", "args": [],
@@ -275,8 +323,26 @@ pub(super) mod tests {
         monitor
             .registry
             .discovered(metadata, registry::Found::Live, AT);
-        opens(monitor, &local(last));
         local(last)
+    }
+
+    /// The relay advertises a session, whose client is still starting.
+    fn advertised(monitor: &mut Monitor, last: u8) -> SessionAt {
+        let session = climon2_link::Session {
+            id: id(last).bytes(),
+            encoding: 1,
+            command: b"vim".to_vec(),
+            arguments: Vec::new(),
+            working_directory: b"/home/sam".to_vec(),
+            depth: 1,
+            created_at: *b"2026-11-27T09:30:00.000Z",
+            release: "2.4.0".to_owned(),
+        };
+        monitor.heard(
+            Heard::Advertised(RELAY, Advertisement::Session(session)),
+            AT,
+        );
+        SessionAt::remote(RELAY, id(last))
     }
 
     /// The session daemon grants `at` control in `period`.
@@ -409,7 +475,7 @@ pub(super) mod tests {
     /// `at`'s connection ends, and its next client opens.
     pub(in crate::monitor) fn reconnects(monitor: &mut Monitor, at: &SessionAt) {
         monitor.report(at, ClientEvent::Ended, AT, &Viewing);
-        opens(monitor, at);
+        opens_for(monitor, at, &Roomy);
     }
 
     /// LOSS-06 (Contract; owner decision, 2026-12-22): the selected
@@ -433,7 +499,9 @@ pub(super) mod tests {
             Presentation::Answered(Request::Acquire, Ok(())),
         );
         reconnects(&mut monitor, &beta);
-        assert_eq!(asked(&mut monitor), [], "Beta is not selected");
+        let others = asked(&mut monitor);
+        let of_beta = others.iter().any(|(at, _)| *at == beta);
+        assert!(!of_beta, "Beta is not selected: {others:?}");
 
         let taken = Presentation::Revoked(crate::terminal::Revocation::Takeover);
         says(&mut monitor, &alpha, taken);
@@ -520,21 +588,7 @@ pub(super) mod tests {
     #[test]
     fn a_remote_session_is_never_yielded() {
         let (_home, mut monitor) = monitor();
-        let remote = SessionAt::remote(RELAY, id(1));
-        let session = climon2_link::Session {
-            id: id(1).bytes(),
-            encoding: 1,
-            command: b"vim".to_vec(),
-            arguments: Vec::new(),
-            working_directory: b"/home/sam".to_vec(),
-            depth: 1,
-            created_at: *b"2026-11-27T09:30:00.000Z",
-            release: "2.4.0".to_owned(),
-        };
-        monitor.heard(
-            Heard::Advertised(RELAY, Advertisement::Session(session)),
-            AT,
-        );
+        let remote = advertised(&mut monitor, 1);
         opens(&mut monitor, &remote);
         let beta = discovered(&mut monitor, 2);
         enters(&mut monitor, &remote);
@@ -547,5 +601,196 @@ pub(super) mod tests {
         assert_eq!(asked(&mut monitor), []);
         enters(&mut monitor, &remote);
         assert_eq!(asked(&mut monitor), [(remote, Request::Acquire)]);
+    }
+
+    /// A row on this machine or behind a relay, its client still starting.
+    const ROWS: [fn(&mut Monitor, u8) -> SessionAt; 2] = [starting, advertised];
+
+    /// Another client takes `at` from this monitor.
+    fn taken_from(monitor: &mut Monitor, at: &SessionAt) {
+        let taken = Presentation::Revoked(crate::terminal::Revocation::Takeover);
+        says(monitor, at, taken);
+    }
+
+    fn acquired(at: &SessionAt) -> [(SessionAt, Request); 1] {
+        [(at.clone(), Request::Acquire)]
+    }
+
+    /// CTL-02 (Contract, #1963): a row selected while its client is still
+    /// starting, by Enter or by a selection that falls to it, is taken as
+    /// that client opens, with nothing pressed and once only.
+    #[test]
+    fn ctl_02_a_row_selected_while_starting_is_taken_as_its_client_opens() {
+        let falls = |monitor: &mut Monitor, at: &SessionAt| {
+            monitor.fall(HolderId::SOLE, Some(at.clone()));
+        };
+        for row in ROWS {
+            for selects in [enters, falls] {
+                let (_home, mut monitor) = monitor();
+                let alpha = row(&mut monitor, 1);
+                selects(&mut monitor, &alpha);
+                assert_eq!(asked(&mut monitor), [], "it has no client");
+                opens_for(&mut monitor, &alpha, &Roomy);
+                assert_eq!(asked(&mut monitor), acquired(&alpha));
+                assert_eq!(monitor.control(&alpha), Control::Acquiring);
+                monitor.resize(&Roomy);
+                assert_eq!(asked(&mut monitor), [], "once");
+            }
+        }
+    }
+
+    /// CTL-02 (Contract, #1963): a row whose client failed or was lost
+    /// before the monitor controlled it is taken as its next client opens,
+    /// each time, and so is one selected, or left and selected again, while
+    /// it has none.
+    #[test]
+    fn ctl_02_an_unavailable_row_is_taken_as_it_connects_again() {
+        for row in ROWS {
+            let (_home, mut monitor) = monitor();
+            let (alpha, beta) = (row(&mut monitor, 1), row(&mut monitor, 2));
+            monitor.report(&alpha, ClientEvent::Ended, AT, &Viewing);
+            enters(&mut monitor, &alpha);
+            for _ in 0..2 {
+                opens_for(&mut monitor, &alpha, &Roomy);
+                assert_eq!(asked(&mut monitor), acquired(&alpha));
+                monitor.report(&alpha, ClientEvent::Ended, AT, &Viewing);
+            }
+            enters(&mut monitor, &beta);
+            enters(&mut monitor, &alpha);
+            opens_for(&mut monitor, &alpha, &Roomy);
+            assert_eq!(asked(&mut monitor), acquired(&alpha));
+        }
+    }
+
+    /// CTL-02 (Contract, #1963): a session the monitor stopped showing
+    /// before its client opened is not taken.
+    #[test]
+    fn ctl_02_a_session_left_before_its_client_opens_is_not_taken() {
+        for row in ROWS {
+            let (_home, mut monitor) = monitor();
+            let (alpha, beta) = (row(&mut monitor, 1), row(&mut monitor, 2));
+            enters(&mut monitor, &alpha);
+            enters(&mut monitor, &beta);
+            opens_for(&mut monitor, &alpha, &Roomy);
+            assert_eq!(asked(&mut monitor), []);
+            monitor.let_go(HolderId::SOLE);
+            opens_for(&mut monitor, &beta, &Roomy);
+            assert_eq!(asked(&mut monitor), []);
+        }
+    }
+
+    /// CTL-09 (Contract, #1963): a session another client took from this
+    /// monitor is not taken as its client opens, however often its
+    /// connection is lost, until the user asks for it again: by Enter on
+    /// its row while it has no client, or by choosing another and it again.
+    /// One the session daemon gave back meanwhile is the monitor's as any
+    /// other.
+    #[test]
+    fn ctl_09_a_session_another_client_took_is_not_taken_as_its_client_opens() {
+        let returns = |monitor: &mut Monitor, at: &SessionAt| {
+            monitor.let_go(HolderId::SOLE);
+            enters(monitor, at);
+        };
+        for row in ROWS {
+            for asks in [enters, returns] {
+                let (_home, mut monitor) = monitor();
+                let alpha = row(&mut monitor, 1);
+                opens_for(&mut monitor, &alpha, &Roomy);
+                enters(&mut monitor, &alpha);
+                granted(&mut monitor, &alpha, 4);
+                asked(&mut monitor);
+                taken_from(&mut monitor, &alpha);
+                for _ in 0..2 {
+                    reconnects(&mut monitor, &alpha);
+                    assert_eq!(asked(&mut monitor), []);
+                    assert_eq!(monitor.control(&alpha), Control::NotControlling);
+                }
+                monitor.report(&alpha, ClientEvent::Ended, AT, &Viewing);
+                asks(&mut monitor, &alpha);
+                opens_for(&mut monitor, &alpha, &Roomy);
+                assert_eq!(asked(&mut monitor), acquired(&alpha));
+
+                granted(&mut monitor, &alpha, 6);
+                taken_from(&mut monitor, &alpha);
+                granted(&mut monitor, &alpha, 8);
+                asked(&mut monitor);
+                reconnects(&mut monitor, &alpha);
+                assert_eq!(asked(&mut monitor), acquired(&alpha));
+            }
+        }
+    }
+
+    /// LIM-03 (Contract, #119, #1963): a session whose client the monitor
+    /// dropped, for an update over its model's limit, is not taken as its
+    /// next clients open, which would bring the same update again, until
+    /// the user asks for it. What the dropped client still delivers, a
+    /// grant included, changes nothing.
+    #[test]
+    fn lim_03_a_session_the_monitor_dropped_is_not_taken_as_its_client_opens() {
+        for row in ROWS {
+            let (_home, mut monitor) = monitor();
+            monitor.model.bytes = 1;
+            let alpha = row(&mut monitor, 1);
+            opens_for(&mut monitor, &alpha, &Roomy);
+            enters(&mut monitor, &alpha);
+            granted(&mut monitor, &alpha, 4);
+            let geometry = climon2_vt::Geometry::for_host(80, 24).unwrap();
+            let begun = Authority {
+                generation: 1,
+                period: 4,
+                restoration: 1,
+            };
+            says(&mut monitor, &alpha, Presentation::Begin(begun, geometry));
+            granted(&mut monitor, &alpha, 5);
+            asked(&mut monitor);
+            for _ in 0..2 {
+                reconnects(&mut monitor, &alpha);
+                assert_eq!(asked(&mut monitor), []);
+            }
+            enters(&mut monitor, &alpha);
+            assert_eq!(asked(&mut monitor), acquired(&alpha));
+        }
+    }
+
+    /// What happens to a session on the too small host.
+    type Happens = fn(&mut Monitor, &SessionAt);
+
+    /// TRM-04 (Contract, #1963): on a host too small to show the session
+    /// it is not taken as its client opens. Once the host has room the
+    /// monitor comes to show it, and takes it, once; not if its connection
+    /// was lost, its command ended or another was selected meanwhile.
+    #[test]
+    fn trm_04_a_session_that_opens_on_a_too_small_host_is_taken_once_there_is_room() {
+        let ends = |monitor: &mut Monitor, at: &SessionAt| {
+            monitor.report(at, ClientEvent::Ended, AT, &Viewing);
+        };
+        let finishes = |monitor: &mut Monitor, at: &SessionAt| {
+            says(monitor, at, Presentation::Final);
+        };
+        let leaves = |monitor: &mut Monitor, _: &SessionAt| monitor.let_go(HolderId::SOLE);
+        let stays = |_: &mut Monitor, _: &SessionAt| {};
+        let cases: [(Happens, bool); 4] = [
+            (stays, true),
+            (ends, false),
+            (finishes, false),
+            (leaves, false),
+        ];
+        for row in ROWS {
+            for (at, (happens, taken)) in cases.into_iter().enumerate() {
+                let (_home, mut monitor) = monitor();
+                let alpha = row(&mut monitor, 1);
+                enters(&mut monitor, &alpha);
+                opens(&mut monitor, &alpha);
+                monitor.resize(&Viewing);
+                assert_eq!(asked(&mut monitor), []);
+                assert_eq!(monitor.control(&alpha), Control::NotControlling);
+                happens(&mut monitor, &alpha);
+                monitor.resize(&Roomy);
+                let expected: &[_] = if taken { &acquired(&alpha) } else { &[] };
+                assert_eq!(asked(&mut monitor), expected, "case {at}");
+                monitor.resize(&Roomy);
+                assert_eq!(asked(&mut monitor), [], "once");
+            }
+        }
     }
 }

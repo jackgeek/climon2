@@ -210,25 +210,32 @@ impl Monitor {
         }
     }
 
-    /// `id`'s new client is open: it is taken back as its holder does, if
-    /// that is owed.
+    /// `id`'s client is open: control of it is taken as its holder does.
+    /// One that takes control of what it shows does so now, or once it has
+    /// room ([`Monitor::resize`]), unless that is withheld
+    /// ([`Terminal::opened`]).
     fn reopened(&mut self, id: &SessionAt, consumer: &dyn Consumer) {
-        match self.taken_back(id) {
-            Some(Returning::TakeControl) => self.acquire(id, consumer),
-            Some(Returning::Retake) => self.retake(id),
-            None => {}
-        }
+        let taken = self.taken(id);
+        #[cfg(feature = "test-hooks")]
+        crate::hooks::take_back(&id.id, taken);
+        #[cfg(not(feature = "test-hooks"))]
+        let _ = taken;
+        self.resize(consumer);
     }
 
-    /// `id`'s new client is open: whether to take control of it back now,
-    /// settled once (#505). A test build logs what was settled
+    /// Whether control of `id`, whose client is open, is to be taken by
+    /// itself, settled once (#505). A test build logs what was settled
     /// (`hooks::take_back`), so that a packaged scenario knows the monitor
     /// will take nothing more by itself.
-    fn taken_back(&mut self, id: &SessionAt) -> Option<Returning> {
-        let taken = self.holders.opened(id);
-        #[cfg(feature = "test-hooks")]
-        crate::hooks::take_back(&id.id, taken.is_some());
-        taken
+    fn taken(&mut self, id: &SessionAt) -> bool {
+        match self.holders.opened(id) {
+            Some(Returning::TakeControl) => self.terminal(id).opened(),
+            Some(Returning::Retake) => {
+                self.retake(id);
+                true
+            }
+            None => false,
+        }
     }
 
     /// Whether `event` opened `id`'s client: a new connection selects
@@ -243,11 +250,10 @@ impl Monitor {
     }
 
     /// `id`'s client ended as `event` says: its unanswered saves are told
-    /// so (#1203), and a session the monitor controlled while it was
-    /// selected is taken back as its next client opens, a remote one after
-    /// its relay links again (#505). A client the monitor dropped itself,
-    /// for an update its model refused (#119), is not: its next one is
-    /// retried passively.
+    /// so (#1203), and what a holder that retakes a session needs is
+    /// noted: whether the monitor controlled it (#505). A client the
+    /// monitor dropped itself, for an update its model refused (#119),
+    /// does not count.
     pub(super) fn lost(&mut self, id: &SessionAt, event: &ClientEvent) {
         if matches!(event, ClientEvent::Ended) {
             let held = self.held_at_the_end(id);
@@ -499,11 +505,12 @@ mod tests {
         monitor.control(&remote(1)) == Control::Acquiring
     }
 
-    /// LOSS-06 (#737): a selection moved away and back after the link
-    /// ended leaves recovery passive, also before the end of the session's
-    /// old client is heard, whichever way the link's end is heard.
+    /// LOSS-06 (#1963): a session the selection moved away from and back to
+    /// after the link ended is taken too: the user selected it while it had
+    /// no client. So it is before the end of the session's old client is
+    /// heard, whichever way the link's end is heard.
     #[test]
-    fn loss_06_a_selection_moved_before_the_clients_end_is_a_change() {
+    fn loss_06_a_session_selected_again_before_the_clients_end_is_taken() {
         use Step::*;
         for steps in [
             [Down, AwayAndBack, Ended, Relinked],
@@ -512,9 +519,9 @@ mod tests {
             [Down, Relinked, AwayAndBack, Ended],
             [Down, Ended, AwayAndBack, Relinked],
         ] {
-            assert!(!taken_back(&steps), "{steps:?}");
+            assert!(taken_back(&steps), "{steps:?}");
         }
-        assert!(!taken_back(&[Relinked, AwayAndBack, Ended]));
+        assert!(taken_back(&[Relinked, AwayAndBack, Ended]));
     }
 
     /// LOSS-06 (#737, #1163): with nothing but the link ended, the session
