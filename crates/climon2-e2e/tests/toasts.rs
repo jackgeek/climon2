@@ -274,7 +274,9 @@ fn tst_05_a_named_sessions_toast_has_its_name_in_its_colour() {
         let others = colours[4..].iter().all(|colour| *colour == rest);
         (named && others).then_some(())
     });
-    fs::write(home.join("finish"), b"").unwrap();
+    // The session outlives the monitor: one that ended as the monitor left
+    // it would leave that unconfirmed, and the monitor would exit with 125.
     exited(terminal);
+    fs::write(home.join("finish"), b"").unwrap();
     package.assert_clean();
 }
