@@ -109,8 +109,8 @@ fn port(listeners: &[TcpListener]) -> io::Result<u16> {
 
 /// One turn, at `now`, which was read after the wait that found `ready`:
 /// does what is due at `now`, attends to the visitors and the commands
-/// that sent some and admits the new connections. What happened to a pairing meanwhile is recorded and told
-/// to the command that started it.
+/// that sent some and admits the new connections. What happened to a
+/// pairing meanwhile is recorded and told to the command that started it.
 fn turn(hall: &mut Hall<'_>, ready: &[bool], now: Now, records: &mut Records) -> io::Result<()> {
     let (accepting, calling) = ready.split_at(hall.listeners.len());
     let (visiting, commanding) = calling.split_at(hall.visitors.len());
