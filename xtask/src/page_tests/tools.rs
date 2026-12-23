@@ -2,14 +2,19 @@
 //! as `pins/page-tests.txt` names them. All are unpacked together into one
 //! folder under `target/page-tools`, named after the pin file's hash. The
 //! folder appears whole or not at all, and only from archives that match
-//! their pins, so one that is there needs no second look. A changed pin
-//! names another folder, and the old one goes.
+//! their pins. It holds a list of its files, and one that has lost any of
+//! them since is fetched again: CI keeps `target` from run to run, but not
+//! every file of it. A changed pin names another folder, and the old one
+//! goes.
 use sha2::{Digest, Sha256};
 use std::{
     fs, io,
     path::{Component, Path, PathBuf},
     process::Command,
 };
+
+/// The list of a tools' folder's files, in that folder.
+const FILES: &str = "files.txt";
 
 /// One pinned archive.
 #[derive(Debug, Eq, PartialEq)]
@@ -69,9 +74,49 @@ fn parse(pins: &str) -> io::Result<Vec<Tool<'_>>> {
         .collect()
 }
 
+/// The path, below `folder`, of everything in `folder` that is no folder.
+fn files(folder: &Path) -> io::Result<Vec<PathBuf>> {
+    let mut found = Vec::new();
+    let mut folders = vec![PathBuf::new()];
+    while let Some(below) = folders.pop() {
+        for entry in fs::read_dir(folder.join(&below))? {
+            let entry = entry?;
+            let path = below.join(entry.file_name());
+            if entry.file_type()?.is_dir() {
+                folders.push(path);
+            } else {
+                found.push(path);
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// Writes the list of `folder`'s files into it.
+fn list(folder: &Path) -> io::Result<()> {
+    let mut lines = String::new();
+    for file in files(folder)? {
+        let name = file
+            .to_str()
+            .ok_or_else(|| io::Error::other(format!("not UTF-8: {}", file.display())))?;
+        lines.push_str(name);
+        lines.push('\n');
+    }
+    fs::write(folder.join(FILES), lines)
+}
+
+/// Whether `folder` has its list of files, and every file on it. A link
+/// counts as itself, wherever it leads.
+fn is_whole(folder: &Path) -> bool {
+    fs::read_to_string(folder.join(FILES)).is_ok_and(|list| {
+        list.lines()
+            .all(|file| folder.join(file).symlink_metadata().is_ok())
+    })
+}
+
 /// The folder below `cache` that holds every tool of `pins`. The first call
 /// for these pins fetches them with `download`, which writes a URL to a
-/// file; later ones find them there.
+/// file; later ones find them there, while none of their files is missing.
 pub(super) fn provide(
     pins: &str,
     cache: &Path,
@@ -79,7 +124,7 @@ pub(super) fn provide(
 ) -> io::Result<PathBuf> {
     let tools = parse(pins)?;
     let ready = cache.join(&sha256(pins.as_bytes())[..16]);
-    if ready.exists() {
+    if is_whole(&ready) {
         return Ok(ready);
     }
     if cache.exists() {
@@ -92,6 +137,7 @@ pub(super) fn provide(
         eprintln!("> fetch {}", tool.url);
         fetch(&tool, staging.path(), &unpacked, &download)?;
     }
+    list(&unpacked)?;
     fs::rename(&unpacked, &ready)?;
     Ok(ready)
 }
@@ -201,6 +247,33 @@ mod tests {
         assert_eq!(fetched.get(), 2);
         let name = second.file_name().unwrap().to_str().unwrap();
         assert_eq!(names(&cache), [name]);
+    }
+
+    /// CI keeps `target` between runs without every file of it, so a tools'
+    /// folder can come back hollow. One that lacks a file, or its list of
+    /// files, is fetched again.
+    #[test]
+    fn tools_that_lost_a_file_are_fetched_again() {
+        let folder = tempfile::tempdir().unwrap();
+        let cache = folder.path().join("cache");
+        let (archive, pins) = archived(&folder.path().join("one"), "one");
+        let fetched = Cell::new(0);
+        let provide = || {
+            provide(&pins, &cache, |_, to| {
+                fetched.set(fetched.get() + 1);
+                fs::copy(&archive, to).map(drop)
+            })
+            .unwrap()
+        };
+        let ready = provide();
+        for (lost, fetches) in [("node/bin", 2), (FILES, 3)] {
+            fs::remove_file(ready.join(lost)).unwrap();
+            assert_eq!(provide(), ready);
+            assert_eq!(fetched.get(), fetches, "{lost}");
+            assert_eq!(fs::read_to_string(ready.join("node/bin")).unwrap(), "one");
+            provide();
+            assert_eq!(fetched.get(), fetches, "{lost}");
+        }
     }
 
     /// An archive that is not the pinned one is never unpacked, and the next

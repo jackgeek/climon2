@@ -4,10 +4,11 @@
 //! tests and the Page tests with their harness;
 //! `tools/page-gate/eslint.config.js` holds the rules. There is no list of
 //! allowed faults, and no comment turns a rule off.
+use super::faults::{Fault, listed, marked, prove};
 use serde_json::Value;
 use std::{
-    fs, io,
-    path::{Path, PathBuf},
+    io,
+    path::Path,
     process::{Command, Output},
 };
 
@@ -17,26 +18,17 @@ const PAGE_TESTS: &str = "crates/climon2-e2e/browser";
 const UNIT_TESTS: &str = "crates/climon2-web/page/tests";
 /// Test code with every kind of fault, in the folders of the real tests.
 const FIXTURE: &str = "xtask/tests/fixtures/page-timing";
-/// What a comment of the fixture names its line's faults after.
-const MARK: &str = "fault: ";
 /// ESLint's status when it could not read the tests or its own rules.
 const BROKEN: i32 = 2;
-
-/// A fault: where it is, its rule's name, and what the rule says.
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
-struct Fault {
-    file: PathBuf,
-    line: u64,
-    rule: String,
-    message: String,
-}
 
 /// Fails if a test of the page uses real time, and unless ESLint first finds
 /// each fault of the fixture and no other. `eslint` runs it in a folder with
 /// the gate's rules.
 pub(super) fn check(root: &Path, eslint: impl Fn(&Path) -> Command) -> io::Result<()> {
     let fixture = root.join(FIXTURE);
-    prove(&marked(&fixture)?, &faults(&fixture, &eslint)?)?;
+    let marked = marked(&fixture, &[PAGE_TESTS, UNIT_TESTS])?;
+    prove(FIXTURE, &marked, &faults(&fixture, &eslint)?)?;
+    eprintln!("Verified that ESLint finds each kind of real time in a test.");
     let found = faults(root, &eslint)?;
     if found.is_empty() {
         eprintln!("The web monitor's page: its tests use no real time.");
@@ -46,61 +38,6 @@ pub(super) fn check(root: &Path, eslint: impl Fn(&Path) -> Command) -> io::Resul
         "the web monitor's page: its tests use real time:\n{}",
         listed(&found)
     )))
-}
-
-fn listed(faults: &[Fault]) -> String {
-    let line = |fault: &Fault| {
-        let file = fault.file.display();
-        format!("{file}:{} {}: {}", fault.line, fault.rule, fault.message)
-    };
-    faults.iter().map(line).collect::<Vec<_>>().join("\n")
-}
-
-/// Fails unless `found` has the faults that the fixture's comments name, at
-/// their lines, and no other.
-fn prove(marked: &[Fault], found: &[Fault]) -> io::Result<()> {
-    let places = |faults: &[Fault]| {
-        let place = |fault: &Fault| (fault.file.clone(), fault.line, fault.rule.clone());
-        let mut places: Vec<_> = faults.iter().map(place).collect();
-        places.sort();
-        places
-    };
-    if !marked.is_empty() && places(marked) == places(found) {
-        eprintln!("Verified that ESLint finds each kind of real time in a test.");
-        return Ok(());
-    }
-    Err(io::Error::other(format!(
-        "ESLint's rules prove nothing: the comments of {FIXTURE} name\n{}\nand it found\n{}",
-        listed(marked),
-        listed(found)
-    )))
-}
-
-/// The faults that the comments of the fixture name, each at its own line.
-fn marked(fixture: &Path) -> io::Result<Vec<Fault>> {
-    let mut files = Vec::new();
-    for folder in [PAGE_TESTS, UNIT_TESTS] {
-        super::scripts(fixture, Path::new(folder), &mut files)?;
-    }
-    let mut faults = Vec::new();
-    for file in files {
-        let text = fs::read_to_string(fixture.join(&file))?;
-        for (line, text) in (1..).zip(text.lines()) {
-            let rules = text.split_once(MARK).map_or("", |(_, rules)| rules);
-            faults.extend(
-                rules
-                    .split(' ')
-                    .filter(|rule| !rule.is_empty())
-                    .map(|rule| Fault {
-                        file: file.clone(),
-                        line,
-                        rule: rule.to_owned(),
-                        message: String::new(),
-                    }),
-            );
-        }
-    }
-    Ok(faults)
 }
 
 /// What ESLint finds in the tests of the page below `root`.
@@ -158,15 +95,6 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn fault(line: u64, rule: &str) -> Fault {
-        Fault {
-            file: "a.ts".into(),
-            line,
-            rule: rule.into(),
-            message: "what to do".into(),
-        }
-    }
-
     /// The table of #1449: each of its kinds is among the fixture's faults,
     /// which the gate requires ESLint to find.
     #[test]
@@ -174,7 +102,7 @@ mod tests {
         let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("..")
             .join(FIXTURE);
-        let marked = marked(&fixture).unwrap();
+        let marked = marked(&fixture, &[PAGE_TESTS, UNIT_TESTS]).unwrap();
         let of = |file: &str| {
             let faults = marked.iter().filter(|fault| fault.file.ends_with(file));
             let mut rules: Vec<_> = faults.map(|fault| fault.rule.as_str()).collect();
@@ -203,29 +131,10 @@ mod tests {
         assert_eq!(of("default.config.ts"), ["short-limit"]);
     }
 
-    #[test]
-    fn a_proof_needs_each_marked_fault_at_its_line_and_no_other() {
-        let marked = [fault(1, "sleep"), fault(2, "real-clock")];
-        let mut found = [fault(2, "real-clock"), fault(1, "sleep")];
-        found[0].message = "another text".into();
-        prove(&marked, &found).unwrap();
-        for wrong in [
-            vec![],
-            vec![fault(1, "sleep")],
-            vec![fault(1, "sleep"), fault(3, "real-clock")],
-            vec![fault(1, "sleep"), fault(2, "sleep")],
-            [&found[..], &[fault(4, "sleep")]].concat(),
-        ] {
-            let error = prove(&marked, &wrong).unwrap_err().to_string();
-            assert!(error.contains("a.ts:2 real-clock"), "{error}");
-        }
-        assert!(prove(&[], &[]).is_err(), "a fixture with no fault");
-    }
-
     #[cfg(unix)]
     mod with_a_stand_in {
         use super::*;
-        use std::{cell::Cell, os::unix::process::ExitStatusExt, process::ExitStatus};
+        use std::{cell::Cell, fs, os::unix::process::ExitStatusExt, process::ExitStatus};
 
         fn output(code: i32, printed: &str) -> Output {
             Output {
@@ -246,13 +155,15 @@ mod tests {
                     message(Value::Null, "Parsing error"),
                 ] },
                 { "filePath": "/w/b.ts", "messages": [] },
+                { "filePath": "/w/c.ts", "messages": [{ "message": "File ignored" }] },
             ]);
             let faults = reported(Path::new("/w"), &output(1, &report.to_string())).unwrap();
             assert_eq!(
                 listed(&faults),
                 "a.ts:7 sleep: wait: move\n\
                  a.ts:7 playwright/no-wait-for-timeout: Unexpected: use\n\
-                 a.ts:7 eslint: Parsing error"
+                 a.ts:7 eslint: Parsing error\n\
+                 c.ts:0 eslint: File ignored"
             );
         }
 

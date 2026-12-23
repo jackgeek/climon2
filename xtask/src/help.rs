@@ -106,7 +106,7 @@ process keeps its coverage.",
                 name: "page-gate",
                 forms: &[(
                     "page-gate",
-                    "The gate of the page's logic, and of its tests' use of time",
+                    "The gate of the page's logic and types, and its tests' clock",
                 )],
                 details: &[
                     "\
@@ -116,10 +116,12 @@ the page's unit tests with coverage and fails on a CRAP score above the limit or
 that survives. It mutates all the logic each time, on every runner that gates shared source.",
                     "\
 Before that, ESLint reads the page's unit tests and the page tests, and fails on a real clock
-or timer in one.",
+or timer in one. Then TypeScript checks the types of the page, its unit tests, its build.ts
+and the page tests, strictly.",
                     "\
 Each part first proves, on a fixture, that it refuses what it should. The command needs
-setup-quality, and the network the first time, for StrykerJS and ESLint.",
+setup-quality, and the network the first time, for StrykerJS, ESLint and
+TypeScript.",
                 ],
             },
             Command {

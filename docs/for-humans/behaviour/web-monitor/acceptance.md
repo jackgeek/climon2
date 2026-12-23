@@ -142,7 +142,8 @@ monitor's two languages alike.
 
 StrykerJS makes the TypeScript mutants, in the mode that runs a plain command
 for each one. The gate mutates all the page's logic every time, not only the
-functions a change touches.
+functions a change touches. It also checks the types of all the TypeScript, the
+page's, its build's and the page tests', with TypeScript's own compiler.
 
 ## Security goals
 
