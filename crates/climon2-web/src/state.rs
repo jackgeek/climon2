@@ -170,6 +170,36 @@ pub(crate) fn gone(removed: io::Result<()>) -> io::Result<bool> {
     }
 }
 
+/// Removes `file`, whatever becomes of the lock `lock` under which others
+/// change it: a change that somebody has begun must not keep it. True
+/// when it was there. The lock is tried until it is had or `waits`, which
+/// waits a moment before each further try, says that it is over. The file
+/// is removed then too, and it is a failure that names the lock: whoever
+/// holds it may still write what it read before.
+pub(crate) fn remove(
+    file: &Path,
+    lock: &Path,
+    waits: &mut dyn FnMut() -> bool,
+) -> io::Result<bool> {
+    let alone = loop {
+        match home_lock::take(lock) {
+            Ok(home_lock::Taken::Busy(_)) if waits() => {}
+            taken => break taken,
+        }
+    };
+    let gone = gone(fs::remove_file(file))?;
+    match alone {
+        Ok(home_lock::Taken::Held(_)) => Ok(gone),
+        Ok(home_lock::Taken::Busy(_)) => Err(unlocked(lock, &"another program holds it")),
+        Err(error) => Err(unlocked(lock, &error)),
+    }
+}
+
+/// The failure of a removal that did not have the lock `lock`, for `why`.
+fn unlocked(lock: &Path, why: &dyn std::fmt::Display) -> io::Error {
+    io::Error::other(format!("{}: {why}", lock.display()))
+}
+
 /// The most bytes of a lock's note that are read: far more than one holds.
 const NOTE_MOST: u64 = 4096;
 

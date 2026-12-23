@@ -331,15 +331,15 @@ impl Passkeys {
 
     /// Removes the file whole, whatever it holds, a damaged one too: no
     /// passkey is kept from then on, and the bytes a device knew this
-    /// home's user by are gone with them. It goes under the file's lock.
-    /// True when there was a file. A home that has no `web` folder has
+    /// home's user by are gone with them. It goes under the file's lock,
+    /// and without it, as a failure, once `waits` says so
+    /// ([`crate::state::remove`]). True when there was a file. A home that has no `web` folder has
     /// none, and no folder is made for the asking.
-    pub(crate) fn clear(&self) -> io::Result<bool> {
+    pub(crate) fn clear(&self, waits: &mut dyn FnMut() -> bool) -> io::Result<bool> {
         if !self.folder.exists() {
             return Ok(false);
         }
-        let _alone = self.alone()?;
-        crate::state::gone(std::fs::remove_file(self.folder.join(FILE)))
+        crate::state::remove(&self.folder.join(FILE), &self.folder.join(LOCK), waits)
     }
 }
 
@@ -725,29 +725,35 @@ pub(crate) mod tests {
     #[test]
     fn clearing_removes_the_file_whole_under_its_lock() {
         let fresh = home();
-        assert!(!fresh.passkeys.clear().unwrap());
+        assert!(!fresh.passkeys.clear(&mut || false).unwrap());
         assert!(!fresh.folder.path().join("web").exists(), "no folder made");
 
         let home = home();
         home.passkeys.begin().unwrap();
         home.passkeys.add(passkey(&[1], "One")).unwrap();
-        assert!(home.passkeys.clear().unwrap());
+        assert!(home.passkeys.clear(&mut || false).unwrap());
         assert!(!home.file().exists());
         assert_eq!(home.passkeys.all().unwrap(), []);
-        assert!(!home.passkeys.clear().unwrap(), "nothing was there");
+        assert!(
+            !home.passkeys.clear(&mut || false).unwrap(),
+            "nothing was there"
+        );
 
         home.write("{");
         assert!(home.passkeys.all().is_err(), "it is damaged");
-        assert!(home.passkeys.clear().unwrap(), "a damaged file goes too");
+        assert!(
+            home.passkeys.clear(&mut || false).unwrap(),
+            "a damaged file goes too"
+        );
         assert!(!home.file().exists());
 
-        // Without the lock nothing is removed.
+        // Without the lock it goes too, and that is a failure.
         home.passkeys.begin().unwrap();
         let lock = home.folder.path().join("web").join(LOCK);
         std::fs::remove_file(&lock).unwrap();
         std::fs::create_dir(&lock).unwrap();
-        assert!(home.passkeys.clear().is_err());
-        assert!(home.file().exists());
+        assert!(home.passkeys.clear(&mut || false).is_err());
+        assert!(!home.file().exists());
     }
 
     /// A removed passkey is known to nobody at once: a web monitor that

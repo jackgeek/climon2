@@ -5,9 +5,10 @@
 //!
 //! - **The files go first.** The file of paired browsers, the file of
 //!   passkeys, the file of notification subscriptions and the
-//!   notification key are removed before any web monitor is spoken to:
-//!   the first two under the lock that whoever changes them holds. From
-//!   then on nothing a browser signs is accepted, by a web monitor that
+//!   notification key are removed before any web monitor is spoken to
+//!   and before anything is waited for: a web monitor that hangs may hold
+//!   the locks under which the first two are changed, and keeps neither
+//!   of them. From then on nothing a browser signs is accepted, by a web monitor that
 //!   runs or by one that is started later. A command that is ended at any
 //!   moment after that leaves nobody paired.
 //! - **Then a web monitor that runs is asked to read its files again**
@@ -27,7 +28,9 @@
 //!   says so and fails with the climon2 error code.
 //! - **The files are looked at once more**, after the web monitor
 //!   confirmed or ended: what it wrote between the removal and that
-//!   moment goes too. When a web monitor that confirmed had written
+//!   moment goes too. This time the locks are waited for, for 5 seconds
+//!   at most. One that somebody else still holds is a failure: it may
+//!   write what it read before. When a web monitor that confirmed had written
 //!   something, it is asked again, within the same 5 seconds.
 //! - **Running it again ends in the same state**, after a failure or
 //!   after it was ended half way: what is gone stays gone, and what is
@@ -43,17 +46,24 @@ use crate::{
     clock::{self, Clock},
     holder::{self, Stop},
     passkeys::Passkeys,
-    push, question,
+    push,
+    question::{self, WITHIN},
     revoke::failure,
     state,
 };
 use climon2_core::layout::HomeLayout;
-use climon2_platform::{process, randomness};
+use climon2_platform::{
+    process, randomness,
+    waiting::{self, Watch},
+};
 use std::{
     io::{self, Write},
     path::Path,
     time::Duration,
 };
+
+/// How long one wait for a lock lasts before it is tried again.
+const TICK: Duration = Duration::from_millis(20);
 
 /// What the command says once the files are gone.
 const REMOVED: &str = "Every paired browser is revoked. Every passkey and notification \
@@ -122,25 +132,36 @@ fn carried(
     stop: Stop<'_>,
 ) -> Result<u32, Error> {
     let until = question::deadline(clock);
-    let mut removed = removed(folder);
+    // What this could not remove, the removal after it cannot either.
+    let _ = removed(folder, &mut || false);
     loop {
         let web = shut(folder, clock, until, stop);
-        let after = self::removed(folder);
-        let again = again(&web, &after);
-        removed = removed.and(after);
-        if !again {
+        let mut over = None;
+        let removed = removed(folder, &mut || waits(clock, &mut over));
+        if !again(&web, &removed) {
             return ended(web, removed, said);
         }
     }
 }
 
+/// Waits a moment for a lock that somebody holds, as one turn of `clock`.
+/// False, with nothing waited for, once `over` has come: [`WITHIN`] from
+/// the first wait, which sets it.
+fn waits(clock: &mut dyn Clock, over: &mut Option<Duration>) -> bool {
+    let now = clock.now().monotonic;
+    now < *over.get_or_insert(now + WITHIN)
+        && waiting::wait(&mut [Watch::idle()], TICK).is_ok()
+        && clock.turn_ended().is_ok()
+}
+
 /// Removes the file of paired browsers, the file of passkeys and what
-/// sends notifications from `folder`. Each removal stands for itself: one
-/// that fails does not keep the others from being done, and the first
-/// failure is the one given. True when anything was there.
-fn removed(folder: &Path) -> io::Result<bool> {
-    let browsers = browsers::clear(folder);
-    let passkeys = Passkeys::of(folder, randomness::fill).clear();
+/// sends notifications from `folder`, waiting with `waits` for a lock that
+/// somebody holds. Each removal stands for itself: one that fails does
+/// not keep the others from being done, and the first failure is the one
+/// given. True when anything was there.
+fn removed(folder: &Path, waits: &mut dyn FnMut() -> bool) -> io::Result<bool> {
+    let browsers = browsers::clear(folder, waits);
+    let passkeys = Passkeys::of(folder, randomness::fill).clear(waits);
     let sending = push::forget(folder);
     Ok(browsers? | passkeys? | sending?)
 }
@@ -454,6 +475,65 @@ mod tests {
         assert!(!missing.path().exists(), "no folder was made");
     }
 
+    /// WREV-02, WCMD-05 (C14-15): a web monitor that hangs may hold the
+    /// locks of both files as it does. The files are removed before
+    /// anything is waited for, the web monitor is stopped at 5 seconds,
+    /// its locks go with it, and the command succeeds.
+    #[test]
+    fn wrev_02_the_files_go_while_a_web_monitor_that_hangs_holds_their_locks() {
+        let folder = full();
+        let (standing, listener) = standing(folder.path(), std::process::id());
+        let locks = ["browsers.lock", "passkeys.lock"].map(|lock| folder.path().join(lock));
+        let mut hung = Some((
+            standing,
+            listener,
+            locks.map(|lock| home_lock::wait(&lock).unwrap()),
+        ));
+        let path = folder.path().to_owned();
+        let mut stop = move |_pid: u32, _started: u64| {
+            assert_eq!(left(&path), [] as [&str; 0], "the files go first");
+            drop(hung.take());
+            Ok(true)
+        };
+        let mut clock = Stepping::by(SECOND);
+        let done = (Ok(0), said(&[REMOVED, &stopped_line(std::process::id())]));
+        assert_eq!(run(folder.path(), &mut clock, &mut stop), done);
+        assert_eq!(left(folder.path()), [] as [&str; 0]);
+    }
+
+    /// C14: a lock that somebody else goes on holding keeps no file from
+    /// being removed. It is waited for until 5 seconds are over by the
+    /// clock, and then the command fails: whoever holds it may still
+    /// write what it read before.
+    #[test]
+    fn a_lock_that_is_never_let_go_fails_the_command_and_keeps_no_file() {
+        let folder = full();
+        let _held = home_lock::wait(&folder.path().join("browsers.lock")).unwrap();
+        let mut clock = Stepping::by(SECOND);
+        let (ended, said) = run(folder.path(), &mut clock, &mut never);
+        let why = ended.unwrap_err();
+        assert!(why.contains("not everything could be removed"), "{why}");
+        assert!(why.contains("browsers.lock"), "{why}");
+        assert_eq!(said, format!("{NONE_RUNS}\n"));
+        assert_eq!(left(folder.path()), [] as [&str; 0]);
+        assert_eq!(clock.ended, 5, "a wait for each of the 5 seconds");
+    }
+
+    /// C15: when it cannot be told whether a web monitor runs, nothing is
+    /// stopped and the command fails, with the files gone.
+    #[cfg(unix)]
+    #[test]
+    fn a_web_monitor_lock_that_cannot_be_looked_at_is_not_read_as_nobody() {
+        let folder = full();
+        // It is never opened through a link.
+        let elsewhere = folder.path().join("elsewhere");
+        fs::write(&elsewhere, "").unwrap();
+        std::os::unix::fs::symlink(&elsewhere, folder.path().join(LOCK)).unwrap();
+        let (ended, said) = run(folder.path(), &mut Stepping::by(SECOND), &mut never);
+        assert_eq!((ended, said.as_str()), (Err(UNKNOWN.to_owned()), ""));
+        assert_eq!(left(folder.path()), [] as [&str; 0]);
+    }
+
     /// WREV-02, WCMD-06 (C14, W12): a web monitor that runs is asked to
     /// read its files again, with the opening and the request that never
     /// change, once the files are gone. When it confirms nothing is
@@ -603,8 +683,9 @@ mod tests {
 
     /// Each removal stands for itself: a file that cannot be removed is a
     /// failure that names why, the others go all the same, and the web
-    /// monitor is still asked. The command does not say that everything
-    /// is removed then.
+    /// monitor is still asked. A lock that cannot be had keeps no file,
+    /// and is a failure all the same. The command does not say that
+    /// everything is removed then.
     #[test]
     fn what_cannot_be_removed_is_a_failure_and_the_rest_goes() {
         let folder = full();
@@ -619,7 +700,7 @@ mod tests {
         assert!(failed.starts_with(kept), "{failed}");
         assert!(failed.len() > kept.len(), "{failed}");
         assert_eq!(told, said(&[CONFIRMED]));
-        assert_eq!(left(folder.path()), ["browsers.json"]);
+        assert_eq!(left(folder.path()), [] as [&str; 0]);
         assert_eq!(web.asked(), [request()]);
 
         // The passkeys alone.
@@ -630,7 +711,7 @@ mod tests {
         let (ended, told) = run(folder.path(), &mut clock, &mut never);
         assert!(ended.unwrap_err().starts_with(kept));
         assert_eq!(told, said(&[NONE_RUNS]));
-        assert_eq!(left(folder.path()), ["passkeys.json"]);
+        assert_eq!(left(folder.path()), [] as [&str; 0]);
 
         // What sends notifications alone.
         let folder = full();
