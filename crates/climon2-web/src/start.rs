@@ -3,9 +3,11 @@
 //! socket and the state file. A web monitor that started holds the lock,
 //! the bound listeners and the socket until it ends.
 use crate::{
+    board::Board,
     control::Control,
     listen::{self, Bind},
     serve::Doors,
+    setup::Setup,
     state::{self, LOCK, Running, StateFile},
 };
 use climon2_core::{
@@ -41,6 +43,10 @@ pub(crate) struct Serving {
     config: WebConfig,
     /// The home's `web` folder.
     folder: PathBuf,
+    /// Where the monitor library's thread puts its newest state.
+    board: Board,
+    /// What each web view is told of the configuration.
+    setup: Setup,
     _state: StateFile,
     /// One web monitor per climon2 home.
     _lock: Held,
@@ -59,7 +65,13 @@ impl Serving {
             listeners: &self.listeners,
             control: &mut self.control,
             folder: &self.folder,
+            board: &self.board,
+            setup: &self.setup,
         }
+    }
+
+    pub(crate) fn board(&self) -> &Board {
+        &self.board
     }
 
     /// The addresses listened on, as text.
@@ -106,6 +118,7 @@ impl Serving {
         running: &Running,
         bind: Bind<'_>,
     ) -> io::Result<Self> {
+        let setup = Setup::of(&config)?;
         let lock = locked(folder, running)?;
         let listeners = listen::loopback(running.port, bind)?;
         let control = Control::listen(Path::new(&running.socket))?;
@@ -115,6 +128,8 @@ impl Serving {
             control,
             config,
             folder: folder.to_owned(),
+            board: Board::default(),
+            setup,
             _state: state,
             _lock: lock,
         })

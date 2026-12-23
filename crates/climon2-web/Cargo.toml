@@ -9,7 +9,7 @@ publish.workspace = true
 # and compiles in the clock a test moves, `CLIMON2_WEB_CLOCK` (src/clock.rs;
 # ADR 0004, #1327). Release builds never enable it.
 [features]
-test-hooks = ["climon2-platform/test-hooks"]
+test-hooks = ["climon2-monitor/test-hooks", "climon2-platform/test-hooks"]
 
 # The web monitor (spec #1300). Its third-party crates are the closed list
 # of ADR 0024, which the architecture guard holds: add none here without it.
@@ -18,6 +18,8 @@ test-hooks = ["climon2-platform/test-hooks"]
 # the monitor library make it (#1056).
 climon2-config = { path = "../climon2-config" }
 climon2-core = { path = "../climon2-core" }
+# The monitor library, which one thread of the web monitor owns (ADR 0011).
+climon2-monitor = { path = "../climon2-monitor" }
 climon2-platform = { path = "../climon2-platform" }
 # The base64url text that carries a browser's public key inside JSON
 # (ADR 0024).

@@ -1,0 +1,586 @@
+//! The one thread that owns the monitor library (ADR 0011), and the one
+//! module that names it. The thread steps a whole monitor of its own,
+//! beside any TUI monitor of the home, and puts what web views are told of
+//! it on the [`Board`]; it never waits for a browser and knows of none.
+//!
+//! So far no web view shows a session
+//! ([#1339](https://github.com/jackgeek/climon2/issues/1339)), so the
+//! monitor has nothing selected, controls nothing and views nothing: the
+//! web monitor takes no session from anyone by starting.
+use crate::board::{Board, Row, Shown, fitted};
+use climon2_core::{
+    config::{Limits, web::WebConfig},
+    layout::{ExecutableHome, HomeLayout, VersionBinary},
+    protocol::TerminalSize,
+};
+/// What a shutdown of the monitor proved.
+pub(crate) use climon2_monitor::Verdict;
+use climon2_monitor::{
+    self as library, Consumer, Detail, Inputs, Machine, Monitor, Offer, Presence, SessionAt,
+    SessionState, System, TICK, View, toast::Toast,
+};
+use climon2_platform::home;
+use serde_json::{Value, json};
+use std::{
+    io,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread::{self, JoinHandle},
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+/// What the client libraries log when `CLIMON2_LOG` sets nothing, as in
+/// the TUI monitor.
+const DEFAULT_FILTER: &str = "info";
+
+/// Where each session's exact-release client library is loaded from: the
+/// executable home that this web monitor was started from.
+pub(crate) fn executables() -> io::Result<ExecutableHome> {
+    let layout = home::executable_layout(VersionBinary::Web)?;
+    layout.map(|layout| layout.home()).map_err(|error| {
+        io::Error::other(format!("cannot find the climon2 executable home: {error}"))
+    })
+}
+
+/// The descriptors a web monitor with `limits` needs: those of its
+/// monitor, and `connections` for its browsers and commands.
+pub(crate) fn descriptors(limits: &Limits, connections: usize) -> u64 {
+    library::descriptors_needed(limits) + connections as u64
+}
+
+/// The consumer of a monitor that no web view shows a session of: nothing
+/// is painted, focused or placed.
+struct Nobody;
+
+impl Consumer for Nobody {
+    fn presence(&self) -> Presence {
+        Presence::Covered
+    }
+
+    fn highlighted(&self, _: &[View]) -> Option<Option<SessionAt>> {
+        None
+    }
+
+    fn focused(&self) -> bool {
+        false
+    }
+
+    fn size(&self) -> Option<TerminalSize> {
+        None
+    }
+
+    fn fits(&self, _: &Toast) -> bool {
+        false
+    }
+
+    fn obscures(&self, _: &Toast, _: Option<(u16, u16)>) -> bool {
+        false
+    }
+}
+
+/// The library's thread.
+pub(crate) struct Library {
+    stop: Arc<AtomicBool>,
+    thread: JoinHandle<Verdict>,
+}
+
+impl Library {
+    /// Starts a monitor of the home `home` on a thread of its own, which
+    /// puts what it shows on `board`. Client libraries come from
+    /// `executables`, and `config` was read at the start.
+    pub(crate) fn start(
+        home: HomeLayout,
+        executables: ExecutableHome,
+        config: &WebConfig,
+        board: Board,
+    ) -> io::Result<Self> {
+        let dispatch = tracing::dispatcher::get_default(Clone::clone);
+        let inputs = inputs(home, executables, config, dispatch.clone());
+        let mut monitor = Monitor::start(inputs)?;
+        monitor.selects_nothing();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopped = Arc::clone(&stop);
+        let owned = move || {
+            let left = Left(board);
+            tracing::dispatcher::with_default(&dispatch, || owned(monitor, &left.0, &stopped))
+        };
+        let thread = thread::Builder::new().name("monitor".into()).spawn(owned)?;
+        Ok(Self { stop, thread })
+    }
+
+    /// Stops the monitor: every client leaves its session, within the
+    /// monitor's one deadline. What that proved.
+    pub(crate) fn stop(self) -> Verdict {
+        self.stop.store(true, Ordering::Release);
+        let joined = self.thread.join();
+        joined.unwrap_or_else(|_| Verdict::FailStop("the monitor's thread failed".to_owned()))
+    }
+}
+
+/// Says that nothing newer comes on the board, however the thread ends.
+struct Left(Board);
+
+impl Drop for Left {
+    fn drop(&mut self) {
+        self.0.leave();
+    }
+}
+
+fn inputs(
+    home: HomeLayout,
+    executables: ExecutableHome,
+    config: &WebConfig,
+    dispatch: tracing::Dispatch,
+) -> Inputs {
+    let filter = std::env::var("CLIMON2_LOG").unwrap_or_else(|_| DEFAULT_FILTER.to_owned());
+    Inputs {
+        home,
+        load: library::load::loader(executables),
+        config: config.monitor().clone(),
+        own: library::own_session(),
+        filter,
+        dispatch,
+        link_clock: Arc::new(System),
+        look_clock: Arc::new(System),
+        schedule_clock: Arc::new(System),
+        shutdown_clock: Arc::new(library::Shutdown),
+        toasts: library::toast::Timings::default(),
+    }
+}
+
+/// Steps `monitor` until it is `stopped`, and shuts it down.
+fn owned(mut monitor: Monitor, board: &Board, stopped: &AtomicBool) -> Verdict {
+    let mut last = None;
+    while !stopped.load(Ordering::Acquire) {
+        // What the events are about, a selection, a toast or a copy, no
+        // web view has yet.
+        monitor.step(&System, &Nobody);
+        let seen = Seen::of(&monitor);
+        if last.as_ref() != Some(&seen) {
+            board.put(seen.shown());
+            last = Some(seen);
+        }
+        System.pause(TICK);
+    }
+    monitor.shut_down();
+    while monitor.waiting(library::shutdown_now()).is_some() {
+        System.pause(TICK);
+        monitor.waited();
+    }
+    monitor.left()
+}
+
+/// What one row of the monitor says.
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct Listed {
+    view: View,
+    detail: Detail,
+    offer: Option<Offer>,
+    /// Why its annotations cannot be changed now, if they cannot.
+    read_only: Option<String>,
+}
+
+/// What the monitor says that web views are told of.
+#[derive(Debug, Eq, PartialEq)]
+struct Seen {
+    starting: Option<(usize, usize)>,
+    incomplete: Option<String>,
+    rows: Vec<Listed>,
+}
+
+impl Seen {
+    fn of(monitor: &Monitor) -> Self {
+        let listed = |view: View| {
+            let detail = monitor.detail(&view.id)?;
+            let offer = monitor.offer(&view.id);
+            let annotatable = monitor.annotatable(&view.id);
+            Some(Listed {
+                read_only: annotatable.err().map(|why| why.to_string()),
+                view,
+                detail,
+                offer,
+            })
+        };
+        Self {
+            starting: monitor.starting(),
+            incomplete: monitor.incomplete().map(str::to_owned),
+            rows: monitor.rows().into_iter().filter_map(listed).collect(),
+        }
+    }
+
+    /// It as web views are told of it.
+    fn shown(&self) -> Shown {
+        let needing = self.rows.iter().filter(|row| row.detail.needs_attention);
+        let rows = self.rows.iter().map(Listed::row).map(Arc::new).collect();
+        let incomplete = self.incomplete.as_deref();
+        Shown::new(self.starting, incomplete, needing.count(), rows)
+    }
+}
+
+impl Listed {
+    fn row(&self) -> Row {
+        let Self { view, detail, .. } = self;
+        let session = reference(&view.id);
+        let annotations = &view.annotations;
+        let json = json!({
+            "session": session,
+            "name": annotations.name.as_ref().map(|name| name.as_str()),
+            "title": detail.title.as_deref().map(fitted),
+            "command": fitted(&detail.command),
+            "colour": annotations.color.map(|colour| colour.token()),
+            "note": annotations.note.as_ref().map(|note| note.as_str()),
+            "state": word(view.state),
+            "status": view.status,
+            "changed": millis(detail.changed),
+            "order": detail.order,
+            // No web view shows a session, so nothing of one is kept.
+            "history": false,
+            // Copies come with #1411.
+            "copy": null,
+            "delete": offered(self.offer),
+            "annotate": self.read_only,
+        });
+        Row {
+            session,
+            json: json.to_string(),
+        }
+    }
+}
+
+/// The session reference of `id`: its session ID, and before it the public
+/// key of its relay in hexadecimal when it is a relay's.
+fn reference(id: &SessionAt) -> String {
+    match id.machine {
+        Machine::Local => id.id.to_string(),
+        Machine::Relay(relay) => {
+            let key: String = relay
+                .as_bytes()
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect();
+            format!("{key}/{}", id.id)
+        }
+    }
+}
+
+/// What Delete offers, or that one is under way.
+fn offered(offer: Option<Offer>) -> &'static str {
+    match offer {
+        Some(Offer::TerminateAndRemove) => "terminate",
+        Some(Offer::Remove) => "remove",
+        None => "pending",
+    }
+}
+
+/// A time as the protocol has one: whole milliseconds since the Unix
+/// epoch.
+fn millis(time: SystemTime) -> Value {
+    let since = time.duration_since(UNIX_EPOCH).unwrap_or_default();
+    json!(since.as_millis() as u64)
+}
+
+/// The protocol's word for each state, in the order of
+/// [`SessionState::ALL`].
+const WORDS: [&str; 20] = [
+    "needs_attention",
+    "acknowledged",
+    "running",
+    "idle",
+    "failed_exit",
+    "failed_signal",
+    "succeeded",
+    "starting",
+    "awaiting_resources",
+    "unavailable",
+    "disconnected",
+    "link_lost",
+    "on_hold",
+    "upgrade",
+    "link_disconnected",
+    "dialling",
+    "terminating",
+    "removing",
+    "relay_full",
+    "pair_again",
+];
+
+fn word(state: SessionState) -> &'static str {
+    WORDS[state as usize]
+}
+
+#[cfg(test)]
+mod tests {
+    // Each expectation is written from the web view protocol's page for
+    // `sessions` and the table of session states.
+    use super::*;
+    use climon2_core::{
+        SessionId,
+        metadata::SessionMetadata,
+        wire::{Annotations, Color, Name, Note},
+    };
+    use climon2_test_term::give_up;
+    use std::{fs, path::Path, time::Duration};
+
+    const LOCAL: &str = "0d5c0000-0000-4000-8000-000000000001";
+
+    fn id() -> SessionId {
+        LOCAL.parse().unwrap()
+    }
+
+    /// A row that needs attention and has everything it may have.
+    fn full() -> Listed {
+        Listed {
+            view: View {
+                id: SessionAt::local(id()),
+                status: "Needs attention".to_owned(),
+                state: SessionState::NeedsAttention,
+                machine: None,
+                label: "Build".to_owned(),
+                since: UNIX_EPOCH,
+                annotations: Annotations {
+                    name: Name::new("api".to_owned()),
+                    color: Some(Color::BrightBlue),
+                    note: Note::new("look <b>here</b>".to_owned()),
+                },
+            },
+            detail: Detail {
+                title: Some("Build".to_owned()),
+                command: "cargo build".to_owned(),
+                needs_attention: true,
+                order: 0,
+                changed: UNIX_EPOCH + Duration::from_micros(1_797_498_720_123_900),
+            },
+            offer: Some(Offer::TerminateAndRemove),
+            read_only: None,
+        }
+    }
+
+    /// A row that needs nothing and has nothing it may lack.
+    fn bare() -> Listed {
+        let mut row = full();
+        row.view.annotations = Annotations::default();
+        row.view.state = SessionState::Disconnected;
+        row.view.status = "Disconnected".to_owned();
+        row.detail.title = None;
+        row.detail.needs_attention = false;
+        row.detail.order = 6;
+        row.offer = None;
+        row.read_only = Some("Not connected".to_owned());
+        row
+    }
+
+    fn json_of(row: &Listed) -> Value {
+        serde_json::from_str(&row.row().json).unwrap()
+    }
+
+    /// A row has every field the protocol gives it, and null for what the
+    /// session has not. Its text is as the session gave it: plain text.
+    #[test]
+    fn a_row_has_every_field_of_the_protocol() {
+        assert_eq!(
+            json_of(&full()),
+            json!({
+                "session": LOCAL, "name": "api", "title": "Build",
+                "command": "cargo build", "colour": "bright-blue",
+                "note": "look <b>here</b>", "state": "needs_attention",
+                "status": "Needs attention", "changed": 1_797_498_720_123_u64,
+                "order": 0, "history": false, "copy": null,
+                "delete": "terminate", "annotate": null,
+            })
+        );
+        assert_eq!(
+            json_of(&bare()),
+            json!({
+                "session": LOCAL, "name": null, "title": null,
+                "command": "cargo build", "colour": null, "note": null,
+                "state": "disconnected", "status": "Disconnected",
+                "changed": 1_797_498_720_123_u64, "order": 6,
+                "history": false, "copy": null, "delete": "pending",
+                "annotate": "Not connected",
+            })
+        );
+        let mut row = bare();
+        row.offer = Some(Offer::Remove);
+        assert_eq!(json_of(&row)["delete"], "remove");
+        assert_eq!(row.row().session, LOCAL);
+    }
+
+    /// A relay's session is named by the relay's whole public key and its
+    /// session ID there, so two of one ID are never confused.
+    #[test]
+    fn a_relays_session_is_named_by_its_key_too() {
+        let mut key = [0xab; 32];
+        key[0] = 1;
+        let relay = library::PublicKey::from_bytes(key);
+        let expected = format!("01{}/{LOCAL}", "ab".repeat(31));
+        assert_eq!(reference(&SessionAt::remote(relay, id())), expected);
+    }
+
+    /// The largest row fits a message: a title and a command that go on
+    /// are cut, and nothing else is as large.
+    #[test]
+    fn the_largest_row_fits_a_message() {
+        let mut row = full();
+        row.view.annotations.name = Name::new("\"".repeat(64));
+        row.view.annotations.note = Note::new("\"".repeat(4096));
+        row.detail.title = Some("\"".repeat(100_000));
+        row.detail.command = "\\".repeat(100_000);
+        let relay = library::PublicKey::from_bytes([1; 32]);
+        row.view.id = SessionAt::remote(relay, id());
+        row.read_only = Some(library::annotations::ReadOnly::Unsupported.to_string());
+        let sent = row.row().json;
+        assert!(
+            sent.len() <= crate::socket::MESSAGE_MOST - 200,
+            "{}",
+            sent.len()
+        );
+        let sent: Value = serde_json::from_str(&sent).unwrap();
+        for text in ["title", "command"] {
+            assert!(sent[text].as_str().unwrap().ends_with('…'), "{text}");
+        }
+    }
+
+    /// Each state's word is its name, in the order of the state table.
+    #[test]
+    fn every_state_has_its_word() {
+        for state in SessionState::ALL {
+            let joined = word(state).replace('_', "");
+            assert_eq!(joined, format!("{state:?}").to_lowercase());
+        }
+    }
+
+    /// The monitor's attention is a count of the rows that need it, and
+    /// the rows keep the monitor's order.
+    #[test]
+    fn the_attention_is_a_count_and_the_rows_keep_their_order() {
+        let mut other = bare();
+        other.view.id = SessionAt::local("0d5c0000-0000-4000-8000-000000000000".parse().unwrap());
+        let seen = Seen {
+            starting: Some((2, 1)),
+            incomplete: Some("cannot list sessions".to_owned()),
+            rows: vec![full(), full(), other.clone()],
+        };
+        let shown = seen.shown();
+        let monitor: Value = serde_json::from_str(&shown.monitor).unwrap();
+        assert_eq!(monitor["attention"], 2);
+        assert_eq!(monitor["starting"], json!({ "total": 2, "ready": 1 }));
+        assert_eq!(monitor["discovery_error"], "cannot list sessions");
+        let rows: Vec<_> = shown.rows.iter().map(|row| row.json.clone()).collect();
+        assert_eq!(rows, [&full(), &full(), &other].map(|row| row.row().json));
+    }
+
+    /// Nothing is painted, focused or placed for a monitor whose sessions
+    /// no web view shows.
+    #[test]
+    fn nobody_shows_a_session() {
+        assert_eq!(Nobody.presence(), Presence::Covered);
+        assert_eq!(Nobody.highlighted(&[]), None);
+        assert!(!Nobody.focused());
+        assert_eq!(Nobody.size(), None);
+    }
+
+    /// The web monitor's own connections are beside its monitor's.
+    #[test]
+    fn the_descriptors_are_the_monitors_and_the_connections() {
+        let config = WebConfig::parse(b"").unwrap();
+        let limits = &config.monitor().settings().limits;
+        let monitor = library::descriptors_needed(limits);
+        assert_eq!(descriptors(limits, 0), monitor);
+        assert_eq!(descriptors(limits, 144), monitor + 144);
+    }
+
+    /// Session metadata in `home` that discovery can judge neither live nor
+    /// ended, so its row is there and no client starts: nothing listens on
+    /// its socket, and its daemon is this test's own process.
+    fn uncertain(home: &Path) {
+        let pid = std::process::id();
+        let started = climon2_platform::process::start_time(pid).unwrap().unwrap();
+        let metadata: SessionMetadata = serde_json::from_value(json!({
+            "format_version": 1, "session_id": LOCAL,
+            "socket_path": home.join("absent.sock"), "daemon_pid": pid,
+            "daemon_start_time": started, "command": "bash", "args": ["-l"],
+            "cwd": home, "depth": 1, "created_at": "2026-11-28T10:00:00.000Z",
+            "climon2_version": "0.1.0"
+        }))
+        .unwrap();
+        let sessions = home.join("sessions");
+        fs::create_dir_all(&sessions).unwrap();
+        fs::write(
+            sessions.join(format!("{LOCAL}.pty")),
+            metadata.to_json().unwrap(),
+        )
+        .unwrap();
+    }
+
+    /// A library on a home of its own, its board, and that home.
+    fn started(prepare: impl FnOnce(&Path)) -> (tempfile::TempDir, Board, Library) {
+        let folder = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(folder.path()).unwrap();
+        prepare(&root);
+        let executables = root.join("executables");
+        fs::create_dir_all(&executables).unwrap();
+        let board = Board::default();
+        let library = Library::start(
+            HomeLayout::at(&root).unwrap(),
+            ExecutableHome::new(&executables).unwrap(),
+            &WebConfig::parse(b"").unwrap(),
+            board.clone(),
+        )
+        .unwrap();
+        (folder, board, library)
+    }
+
+    /// ADR 0011: a thread of its own steps the monitor and puts each new
+    /// state on the board, and one that says the same again is not put.
+    /// Stopped, it leaves cleanly and says that nothing newer comes.
+    #[test]
+    fn the_monitors_thread_puts_what_it_lists_on_the_board() {
+        let (_folder, board, library) = started(uncertain);
+        let listed = give_up::wait_for("the session to be listed", || {
+            let newest = board.newest();
+            let started = newest.monitor.contains("\"starting\":null");
+            (started && !newest.rows.is_empty()).then_some(newest)
+        });
+        let row: Value = serde_json::from_str(&listed.rows[0].json).unwrap();
+        assert_eq!(row["session"], LOCAL);
+        assert_eq!(row["command"], "bash -l");
+        assert_eq!(row["state"], "unavailable");
+        assert_eq!(row["delete"], "terminate");
+        assert_eq!(row["annotate"], "Not connected");
+        assert!(!board.is_left());
+        assert_eq!(library.stop(), Verdict::Clean);
+        assert!(board.is_left());
+        assert!(
+            Arc::ptr_eq(&listed, &board.newest()),
+            "nothing else was put"
+        );
+    }
+
+    /// A thread that failed proves nothing of its clients, so its verdict
+    /// is a fail-stop, and the board says that nothing newer comes.
+    #[test]
+    fn a_thread_that_failed_is_a_fail_stop() {
+        let board = Board::default();
+        let left = Left(board.clone());
+        let library = Library {
+            stop: Arc::default(),
+            thread: thread::spawn(move || {
+                let _left = left;
+                panic!("the test's own")
+            }),
+        };
+        let failed = Verdict::FailStop("the monitor's thread failed".to_owned());
+        assert_eq!(library.stop(), failed);
+        assert!(board.is_left());
+    }
+
+    /// Outside a version folder there is no client library to load.
+    #[test]
+    fn a_web_monitor_outside_a_version_folder_has_no_executable_home() {
+        let refused = executables().unwrap_err().to_string();
+        let expected = "cannot find the climon2 executable home: ";
+        assert!(refused.starts_with(expected), "{refused}");
+    }
+}

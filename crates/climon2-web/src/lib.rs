@@ -7,8 +7,11 @@
 //! the address it names, its path and method against a closed list, its
 //! origin and its size. A request that fails a check gets one fixed
 //! refusal, and every answer carries the fixed headers (`answers.rs`).
-//! The page shows an empty terminal: pairing and sessions arrive with
-//! later tickets of the specification.
+//! A paired browser signs in on a socket (`visitors.rs`) and becomes a web
+//! view (`views.rs`), which is told what the monitor shows: one thread
+//! owns the monitor library (`library.rs`, ADR 0011) and puts the newest
+//! state where the loop reads it (`board.rs`). The page itself still shows
+//! an empty terminal: it signs in with a later ticket.
 //!
 //! The web monitor runs on macOS and Linux. On Windows its executable only
 //! says that it is not available there yet
@@ -16,12 +19,16 @@
 //! [#1433](https://github.com/jackgeek/climon2/issues/1433).
 
 mod answers;
+mod board;
 mod browsers;
 mod clock;
 mod code;
 mod control;
+mod heartbeat;
+mod hello;
 mod json;
 mod key;
+mod library;
 mod listen;
 mod log;
 mod page;
@@ -33,12 +40,14 @@ mod run;
 mod running;
 mod serve;
 mod settings;
+mod setup;
 mod signin;
 mod site;
 mod socket;
 mod start;
 mod state;
 mod supplied;
+mod telling;
 mod terminal;
 mod views;
 mod visitors;

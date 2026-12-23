@@ -3,12 +3,14 @@
 //! until it is told to stop. Nothing in it waits on one connection, so no
 //! visitor and no command holds up another or the stop.
 use crate::{
+    board::Board,
     clock::{Clock, Now},
     control::Control,
     page,
     records::Records,
+    setup::Setup,
     site::Site,
-    views::Views,
+    views::{News, Views},
     visitors::{MOST, Visitors},
 };
 use climon2_platform::{
@@ -34,6 +36,10 @@ pub(crate) struct Doors<'a> {
     pub(crate) control: &'a mut Control,
     /// The home's `web` folder.
     pub(crate) folder: &'a Path,
+    /// Where the newest state of the monitor is put.
+    pub(crate) board: &'a Board,
+    /// What each web view is told of the configuration.
+    pub(crate) setup: &'a Setup,
 }
 
 /// What the turns of the loop act on.
@@ -44,6 +50,8 @@ struct Hall<'a> {
     /// The connections that signed in.
     views: Views,
     site: Site,
+    board: &'a Board,
+    setup: &'a Setup,
 }
 
 impl<'a> Hall<'a> {
@@ -56,12 +64,15 @@ impl<'a> Hall<'a> {
             visitors: Visitors::of(port),
             views: Views::default(),
             site: Site::new(doors.folder, port, randomness::fill),
+            board: doors.board,
+            setup: doors.setup,
         })
     }
 }
 
 /// Serves behind `doors` until `stopped` names the signal that stops the
-/// web monitor, and returns that signal. Each turn reads `clock` once, after
+/// web monitor, and returns that signal, or until the monitor library's
+/// thread ends by itself, which is a failure. Each turn reads `clock` once, after
 /// its wait, and `records` records what is due then.
 pub(crate) fn until_stopped(
     doors: Doors<'_>,
@@ -73,6 +84,9 @@ pub(crate) fn until_stopped(
     loop {
         if let Some(signal) = stopped() {
             return Ok(signal);
+        }
+        if hall.board.is_left() {
+            return Err(io::Error::other("the monitor ended by itself"));
         }
         timed(&mut hall, clock, records)?;
     }
@@ -123,11 +137,16 @@ fn turn(hall: &mut Hall<'_>, ready: &[bool], now: Now, records: &mut Records) ->
     let (viewing, commanding) = calling.split_at(hall.views.len());
     let site = &mut hall.site;
     site.turn(now);
-    hall.views.attend(viewing);
+    let news = News {
+        now: now.monotonic,
+        shown: &hall.board.newest(),
+        setup: hall.setup,
+    };
+    hall.views.attend(viewing, &news);
     let signed = hall
         .visitors
         .attend(visiting, now.monotonic, &mut site.at(now));
-    hall.views.admit(signed);
+    hall.views.admit(signed, now.monotonic);
     let listening = hall.listeners.iter().zip(accepting);
     for (listener, _) in listening.filter(|(_, ready)| **ready) {
         admit(|| waiting_on(listener), now, &mut hall.visitors);
@@ -245,13 +264,21 @@ pub(crate) mod tests {
     pub(crate) struct Place {
         folder: tempfile::TempDir,
         control: Control,
+        board: Board,
+        setup: Setup,
     }
 
     impl Place {
         pub(crate) fn new() -> Self {
             let folder = tempfile::tempdir().unwrap();
             let control = Control::listen(&folder.path().join("web.sock")).unwrap();
-            Self { folder, control }
+            let config = climon2_core::config::web::WebConfig::parse(b"").unwrap();
+            Self {
+                folder,
+                control,
+                board: Board::default(),
+                setup: Setup::of(&config).unwrap(),
+            }
         }
 
         pub(crate) fn doors<'a>(&'a mut self, listeners: &'a [TcpListener]) -> Doors<'a> {
@@ -259,6 +286,8 @@ pub(crate) mod tests {
                 listeners,
                 control: &mut self.control,
                 folder: self.folder.path(),
+                board: &self.board,
+                setup: &self.setup,
             }
         }
     }
@@ -644,6 +673,21 @@ pub(crate) mod tests {
         assert_eq!((clock.read, clock.ended), (0, 0));
     }
 
+    /// A monitor that ended by itself ends the web monitor, which would
+    /// otherwise go on telling its web views what is long over.
+    #[test]
+    fn a_monitor_that_ended_by_itself_is_a_failure() {
+        let listener = Loopback::V4.listen(0).unwrap().expect("IPv4 loopback");
+        let mut clock = Turns::default();
+        let (listeners, mut place) = ([listener], Place::new());
+        place.board.leave();
+        let doors = place.doors(&listeners);
+        let failed = until_stopped(doors, &mut clock, &mut unread(START), || None);
+        let failed = failed.unwrap_err().to_string();
+        assert_eq!(failed, "the monitor ended by itself");
+        assert_eq!(clock.read, 0);
+    }
+
     /// Each turn reads the clock once, after its wait, and tells it when the
     /// turn ends. A turn's end that fails stops the loop with that failure.
     #[test]
@@ -855,6 +899,30 @@ pub(crate) mod tests {
             });
             stream.write_all(&framed(pings(40))).unwrap();
             assert_eq!(sent_to(hall, stream, 120), pongs(40));
+        });
+    }
+
+    /// WMSG-01: a page may send its `hello` in one write with its
+    /// `sign_in`, and is told the newest state with no wait for it to
+    /// send more.
+    #[test]
+    fn wmsg_01_a_hello_sent_with_the_sign_in_is_answered_with_the_state() {
+        use crate::{board::tests::row, hello::tests::HELLO};
+        challenged(|hall, mut stream, sign_in| {
+            hall.board
+                .put(crate::board::Shown::new(None, None, 3, vec![row("a", "A")]));
+            let both = framed(vec![Message::text(sign_in), Message::text(HELLO)]);
+            stream.write_all(&both).unwrap();
+            let mut sent = String::new();
+            give_up::wait_for("the last of the state messages", || {
+                turn_of(hall);
+                sent += &String::from_utf8_lossy(&taken(stream));
+                sent.contains("older_omitted").then_some(())
+            });
+            let at = ["setup", "monitor", "sessions", "selection"]
+                .map(|kind| sent.find(&format!("\"type\":\"{kind}\"")).expect(kind));
+            assert!(at.is_sorted(), "{sent}");
+            assert!(sent.contains("\"attention\":3") && sent.contains("\"name\":\"A\""));
         });
     }
 

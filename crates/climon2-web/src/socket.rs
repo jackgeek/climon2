@@ -42,6 +42,8 @@ pub(crate) mod close {
     pub(crate) const RELOAD: u16 = 4000;
     /// The browser is not paired, or did not prove that it is.
     pub(crate) const NOT_PAIRED: u16 = 4003;
+    /// The web view sent what the protocol does not allow, or not then.
+    pub(crate) const VIOLATION: u16 = 4007;
 }
 
 /// The `Sec-WebSocket-Accept` that answers a `GET` of HTTP/1.`minor` whose
@@ -368,6 +370,7 @@ pub(crate) mod tests {
         let expected = [&[0x81, text.len() as u8][..], text, &closing(4003)].concat();
         assert_eq!(rest(&stream), expected);
         assert_eq!((close::RELOAD, close::NOT_PAIRED), (4000, 4003));
+        assert_eq!(close::VIOLATION, 4007);
     }
 
     /// A message of 65,536 bytes is heard, and one byte more ends the

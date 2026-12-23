@@ -6,7 +6,7 @@
 //! through [`crate::supplied`] first.
 use crate::{
     clock::Now,
-    control,
+    control, heartbeat,
     log::Log,
     pairing::{self, Ending, Event, Happened},
     request,
@@ -14,7 +14,7 @@ use crate::{
     settings,
     start::Serving,
     terminal::Lines,
-    visitors,
+    views, visitors,
 };
 use std::io;
 
@@ -52,6 +52,9 @@ impl Records {
             pairing_approval_ms_most = pairing::APPROVAL_WITHIN.as_millis(),
             commands_most = control::MOST,
             command_message_bytes_most = control::LINE_MOST,
+            hello_ms_most = views::HELLO_WITHIN.as_millis(),
+            ping_ms = heartbeat::EVERY.as_millis(),
+            silence_ms_most = heartbeat::SILENCE.as_millis(),
             "web monitor started"
         );
         let line = format!("listening on {listening}. Press Ctrl+C to stop.");
@@ -217,6 +220,9 @@ pub(crate) mod tests {
         assert_eq!(settings["web.pairing_days"], json!(7));
         assert_eq!(settings["web.port"], json!(7280));
         assert_eq!(field(&log, "visitors_most"), "64");
+        assert_eq!(field(&log, "hello_ms_most"), "10000");
+        assert_eq!(field(&log, "ping_ms"), "5000");
+        assert_eq!(field(&log, "silence_ms_most").trim_end(), "15000");
         assert_eq!(field(&log, "request_head_bytes_most"), "32768");
         assert_eq!(field(&log, "request_headers_most"), "64");
         assert_eq!(field(&log, "request_body_bytes_most"), "16384");
