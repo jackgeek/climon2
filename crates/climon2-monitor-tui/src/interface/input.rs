@@ -143,7 +143,10 @@ impl Interface {
     /// not report the mouse, a wheel notch scrolls its history a row, or on
     /// its alternate screen is a cursor key with alternate scroll on (#112),
     /// and a press and its drag select text ([`super::selecting`], #1505).
+    /// Any left press, wherever it goes, first ends the text selection
+    /// (#1506).
     fn mouse(&mut self, mouse: Mouse, typed: &mut Vec<u8>) -> io::Result<Option<Ending>> {
+        self.selecting.pressing(mouse);
         let taking = self.taking();
         let toasted = self.toasted(mouse);
         let session = self.device.screen.session_area();
@@ -185,12 +188,14 @@ impl Interface {
     }
 
     /// A mouse report the interface keeps: one the shown toast took is its
-    /// own, never selecting, acquiring or acknowledging; with no modal open,
+    /// own, never selecting, acquiring or acknowledging; the text selection
+    /// and the small sessions drawer keep theirs
+    /// ([`Interface::aside`]); with no modal open,
     /// one on the status drawer or bar is its own (CHR-06), and any other
     /// scrolls a selected read-only history (#116); otherwise it goes to the
     /// open modal.
     fn local(&mut self, mouse: Mouse, toasted: bool) -> io::Result<Option<Ending>> {
-        if toasted || self.drawer_mouse(mouse) {
+        if toasted || self.aside(mouse) {
             return Ok(None);
         }
         let status = self.device.screen.on_status(mouse.host_cell());
@@ -227,6 +232,9 @@ impl Interface {
     fn keyed(&mut self, routed: Routed, typed: &mut Vec<u8>) -> io::Result<Option<Ending>> {
         match self.application(&routed) {
             Some(modes) => {
+                // A key that reaches the session ends the text selection,
+                // and still goes (#1506).
+                self.selecting.end();
                 routed.encode(&modes, typed);
                 Ok(None)
             }

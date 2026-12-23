@@ -86,10 +86,13 @@ impl Interface {
     }
 
     /// A paste that begins with nothing open over the session flashes as
-    /// one key does, unless the session takes it.
+    /// one key does, unless the session takes it: then it ends the text
+    /// selection, as a key that reaches the session does (#1506).
     pub(super) fn pasted(&mut self) {
         if self.taking().is_none() {
             self.flash.dropped(self.clock.now());
+        } else {
+            self.selecting.end();
         }
     }
 

@@ -328,6 +328,7 @@ impl Interface {
         self.link_toasts();
         self.retarget();
         self.settle(self.clock.now());
+        self.creep();
         self.frame(read)?;
         self.pump(host)
     }
@@ -454,6 +455,7 @@ impl Interface {
         match event {
             Event::End(ending) => Ok(Some(ending)),
             Event::Resize(size) => {
+                self.selecting.end();
                 self.device.screen.resize(size);
                 self.shrunk();
                 self.placed();
@@ -496,6 +498,7 @@ impl Interface {
         #[cfg(feature = "test-hooks")]
         self.enhanced_faults()?;
         let now = self.clock.now();
+        self.upkeep();
         self.frames.painted(now);
         self.monitor.frame(now, &self.device);
         let titling = self.monitor.titling(now, &self.device);

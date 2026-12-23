@@ -1,14 +1,21 @@
-//! Text selection (#1505; docs/for-humans/behaviour/monitor/text-selection.md):
-//! the run or rectangle of a session's text the user marks with the mouse,
-//! and its copy. A text selection is tied to the session's lines, its
-//! history's and then its screen's, so scrolling moves it with them. Its
-//! copy is what is shown, as plain text: soft wraps joined, hard breaks
+//! Text selection (#1505, #1506;
+//! docs/for-humans/behaviour/monitor/text-selection.md): the run or
+//! rectangle of a session's text the user marks with the mouse, and its
+//! copy. A text selection is tied to the session's lines, its history's and
+//! then its screen's, and to what they showed when it was made
+//! ([`tie`]), so scrolling moves it with them and a rewritten cell ends it.
+//! Its copy is what is shown, as plain text: soft wraps joined, hard breaks
 //! kept, trailing spaces trimmed only where a line really ends, a concealed
 //! cell as a space and nothing for a character that draws nothing; over
 //! [`CAP`] bytes it is refused whole. Nothing here writes anything: the
-//! interface writes a copy, and only when a right-click asked for it. Pure.
-use crate::mouse::{Cell, Mouse, Stroke};
+//! interface writes a copy, and only when the user asked for it. Pure.
+mod selecting;
+mod tie;
+mod units;
+
+use crate::mouse::{Area, Cell};
 use climon2_monitor::view::{self as vt, Content};
+pub(crate) use selecting::Selecting;
 
 /// The most bytes a copy holds: 64 KiB.
 pub(crate) const CAP: usize = 65_536;
@@ -73,6 +80,34 @@ impl<'a> Lines<'a> {
         }
     }
 
+    /// How many lines there are: the history's, then the screen's.
+    fn total(&self) -> usize {
+        self.kept() + self.screen.len()
+    }
+
+    /// Whether these are the alternate screen's lines.
+    fn alternate(&self) -> bool {
+        self.history.is_none()
+    }
+
+    /// The screen's columns and rows.
+    fn size(&self) -> (usize, usize) {
+        let cols = self.screen.get(0).map(|row| row.cells().len());
+        (cols.unwrap_or_default(), self.screen.len())
+    }
+
+    /// The part of `session`, the session's area on the host, that shows
+    /// the screen.
+    pub(crate) fn area(&self, session: ratatui::layout::Rect) -> Area {
+        let (cols, rows) = self.size();
+        Area {
+            cols: u16::try_from(cols).unwrap_or(u16::MAX).min(session.width),
+            rows: u16::try_from(rows).unwrap_or(u16::MAX).min(session.height),
+            top: session.y,
+            left: session.x,
+        }
+    }
+
     /// The canvas row, from 0, that shows `line`, if one does.
     fn row(&self, line: usize) -> Option<u16> {
         let row = (line + self.scrolled).checked_sub(self.kept())?;
@@ -90,13 +125,15 @@ enum Shape {
 }
 
 /// A text selection: where its press landed, where its drag has reached,
-/// and the screen it was made on, the only one it marks anything on.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// the screen it was made on, the only one it marks anything on, and what
+/// ties it to its lines.
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct TextSelection {
     shape: Shape,
     anchor: Point,
     head: Point,
     alternate: bool,
+    tie: tie::Tie,
 }
 
 /// The selected cells of one line.
@@ -196,6 +233,11 @@ pub(crate) enum Copy {
 }
 
 impl TextSelection {
+    /// The lines it covers, top first.
+    fn rows(&self) -> std::ops::RangeInclusive<usize> {
+        self.anchor.line.min(self.head.line)..=self.anchor.line.max(self.head.line)
+    }
+
     /// The columns selected on `line`, before any line's width is known.
     fn columns(&self, line: usize) -> (usize, usize) {
         let (start, end) = (self.anchor.min(self.head), self.anchor.max(self.head));
@@ -214,14 +256,19 @@ impl TextSelection {
     /// The selected cells of `line`, if it is still there and has any: a
     /// wide character is selected whole, by either of its columns.
     fn span<'a>(&self, lines: &Lines<'a>, line: usize) -> Option<Span<'a>> {
-        let row = lines.line(line)?;
+        self.span_at(lines, line, line)
+    }
+
+    /// The cells of the line at `at` that are selected on `line`.
+    fn span_at<'a>(&self, lines: &Lines<'a>, line: usize, at: usize) -> Option<Span<'a>> {
+        let row = lines.line(at)?;
         let cells: Vec<_> = row.cells().collect();
         let (from, to) = self.columns(line);
         let to = to.min(cells.len().saturating_sub(1));
         let spacer = cells.get(from)?.content == Content::Spacer;
         let wide = matches!(cells.get(to)?.content, Content::Wide(_));
         Some(Span {
-            line,
+            line: at,
             from: from.saturating_sub(usize::from(spacer)),
             to: to + usize::from(wide),
             wraps: row.wraps(),
@@ -232,14 +279,11 @@ impl TextSelection {
     /// Each line's selected cells, top first: none on the other screen
     /// than the one the text selection was made on.
     fn spans<'a>(&self, lines: &Lines<'a>) -> Vec<Span<'a>> {
-        if self.alternate != lines.history.is_none() {
+        if self.alternate != lines.alternate() {
             return Vec::new();
         }
-        let first = self.anchor.line.min(self.head.line);
-        let last = self.anchor.line.max(self.head.line);
-        (first..=last)
-            .filter_map(|line| self.span(lines, line))
-            .collect()
+        let rows = self.rows();
+        rows.filter_map(|line| self.span(lines, line)).collect()
     }
 
     /// The text selection as text: a run's soft-wrapped lines joined, and a
@@ -281,107 +325,34 @@ impl TextSelection {
     }
 }
 
-/// The text selection and the press that may yet drag one out, each with
-/// the session it is on, `T`.
-pub(crate) struct Selecting<T> {
-    /// The left button's press, until its release: a drag selects from it.
-    pressed: Option<(T, TextSelection)>,
-    selection: Option<(T, TextSelection)>,
-}
-
-impl<T> Default for Selecting<T> {
-    fn default() -> Self {
-        Self {
-            pressed: None,
-            selection: None,
-        }
-    }
-}
-
-impl<T: Clone + PartialEq> Selecting<T> {
-    /// Whether `mouse`, a report in the session's area, is the text
-    /// selection's and not the session's program's (text-selection.md, "Who
-    /// owns a press"). A press is, only while the program takes no mouse
-    /// reports, `off`, whatever is held with it; any other report is while
-    /// it is `within` a gesture whose press was.
-    pub(crate) fn owns(&mut self, mouse: Mouse, within: bool, off: bool) -> bool {
-        if mouse.pressed() {
-            self.pressed = None;
-            return off;
-        }
-        within && self.pressed.is_some()
-    }
-
-    /// Takes `mouse`, a report the text selection [owns](Self::owns), at
-    /// `cell` of the canvas of session `home`, which shows `lines`. The left
-    /// button's press ends any text selection, and its drag selects from
-    /// the press to `cell`: a run, or with Alt held at the press a
-    /// rectangle. The right button's press ends the text selection, and
-    /// returns its copy if it is this session's and holds any text.
-    pub(crate) fn report(
-        &mut self,
-        mouse: Mouse,
-        cell: Cell,
-        (home, lines): (&T, &Lines<'_>),
-    ) -> Option<Copy> {
-        let point = lines.point(cell);
-        match mouse.stroke() {
-            Stroke::Press { alt } => {
-                let pressed = TextSelection {
-                    shape: [Shape::Run, Shape::Rectangle][usize::from(alt)],
-                    anchor: point,
-                    head: point,
-                    alternate: lines.history.is_none(),
-                };
-                self.selection = None;
-                self.pressed = Some((home.clone(), pressed));
-            }
-            Stroke::Copy => return self.copy(home, lines),
-            held => self.held(held, home, point),
-        }
-        None
-    }
-
-    /// What follows a press: its drag reaches `point`, or its release ends
-    /// it.
-    fn held(&mut self, stroke: Stroke, home: &T, point: Point) {
-        match stroke {
-            Stroke::Drag => self.drag(home, point),
-            Stroke::Release => self.pressed = None,
-            _ => {}
-        }
-    }
-
-    /// Ends the text selection, and returns its copy if it is on `home`.
-    fn copy(&mut self, home: &T, lines: &Lines<'_>) -> Option<Copy> {
-        let (on, selection) = self.selection.take()?;
-        selection.copy(lines).filter(|_| on == *home)
-    }
-
-    /// The drag of a press on `home` reaches `point`.
-    fn drag(&mut self, home: &T, point: Point) {
-        let pressed = self.pressed.clone().filter(|(on, _)| on == home);
-        if let Some((on, pressed)) = pressed {
-            let selection = TextSelection {
-                head: point,
-                ..pressed
-            };
-            self.selection = Some((on, selection));
-        }
-    }
-
-    /// The text selection to draw while session `home` shows.
-    pub(crate) fn shown(&self, home: Option<&T>) -> Option<&TextSelection> {
-        let selection = self.selection.as_ref();
-        let shown = selection.filter(|(on, _)| Some(on) == home);
-        shown.map(|(_, selection)| selection)
-    }
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::mouse::Mouse;
     use climon2_vt::{Geometry, Limits, Model, Parser};
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::{Duration, Instant};
+
+    /// A time a second after the last one given: reports told at these are
+    /// never a double click.
+    pub(super) fn later() -> Instant {
+        static SECONDS: AtomicU64 = AtomicU64::new(0);
+        let seconds = SECONDS.fetch_add(1, Ordering::Relaxed);
+        climon2_platform::clock::epoch() + Duration::from_secs(seconds)
+    }
+
+    impl Selecting<u8> {
+        /// Reports `mouse` a second after the report before it.
+        pub(super) fn told(
+            &mut self,
+            mouse: Mouse,
+            cell: Cell,
+            on: (&u8, &Lines<'_>),
+        ) -> Option<Copy> {
+            self.pressing(mouse);
+            self.report(mouse, cell, on, later())
+        }
+    }
 
     /// A model `cols` by `rows`, keeping 1,000 rows of history, that took
     /// `bytes`.
@@ -396,7 +367,7 @@ pub(crate) mod tests {
     }
 
     /// A report with button code `code`; where it is comes with it.
-    fn mouse(code: u16, released: bool) -> Mouse {
+    pub(super) fn mouse(code: u16, released: bool) -> Mouse {
         Mouse {
             code,
             column: 1,
@@ -405,18 +376,18 @@ pub(crate) mod tests {
         }
     }
 
-    const PRESS: u16 = 0;
-    const ALT: u16 = 8;
-    const DRAG: u16 = 32;
-    const RIGHT: u16 = 2;
+    pub(super) const PRESS: u16 = 0;
+    pub(super) const ALT: u16 = 8;
+    pub(super) const DRAG: u16 = 32;
+    pub(super) const RIGHT: u16 = 2;
 
-    fn cell(column: u16, row: u16) -> Cell {
+    pub(super) fn cell(column: u16, row: u16) -> Cell {
         Cell { column, row }
     }
 
     /// Session `home` takes a press with button code `press` at canvas cell
     /// `from`, a drag to `to` and the release, as `model` shows it.
-    fn drag_on(
+    pub(super) fn drag_on(
         selecting: &mut Selecting<u8>,
         (home, model): (u8, &Model),
         press: u16,
@@ -424,15 +395,19 @@ pub(crate) mod tests {
     ) {
         let view = model.view();
         let on = (&home, &Lines::of(&view));
-        assert_eq!(selecting.report(mouse(press, false), from, on), None);
-        assert_eq!(selecting.report(mouse(DRAG, false), to, on), None);
-        assert_eq!(selecting.report(mouse(PRESS, true), to, on), None);
+        assert_eq!(selecting.told(mouse(press, false), from, on), None);
+        assert_eq!(selecting.told(mouse(DRAG, false), to, on), None);
+        assert_eq!(selecting.told(mouse(PRESS, true), to, on), None);
     }
 
     /// What a right-click on session `home`, showing `model`, asks for.
-    fn right_click(selecting: &mut Selecting<u8>, home: u8, model: &Model) -> Option<Copy> {
+    pub(super) fn right_click(
+        selecting: &mut Selecting<u8>,
+        home: u8,
+        model: &Model,
+    ) -> Option<Copy> {
         let view = model.view();
-        selecting.report(mouse(RIGHT, false), cell(1, 1), (&home, &Lines::of(&view)))
+        selecting.told(mouse(RIGHT, false), cell(1, 1), (&home, &Lines::of(&view)))
     }
 
     /// The text selection a press with code `press` at `from` and a drag to
@@ -440,7 +415,7 @@ pub(crate) mod tests {
     pub(crate) fn dragged(model: &Model, press: u16, ends: (Cell, Cell)) -> TextSelection {
         let mut selecting = Selecting::default();
         drag_on(&mut selecting, (1, model), press, ends);
-        *selecting.shown(Some(&1)).expect("a drag selects")
+        selecting.shown(Some(&1)).expect("a drag selects").clone()
     }
 
     /// The text a right-click copies after that press and drag.
@@ -450,7 +425,7 @@ pub(crate) mod tests {
         right_click(&mut selecting, 1, model)
     }
 
-    fn text(text: &str) -> Option<Copy> {
+    pub(super) fn text(text: &str) -> Option<Copy> {
         Some(Copy::Text(text.to_owned()))
     }
 
@@ -628,11 +603,11 @@ pub(crate) mod tests {
             model.scroll(isize::try_from(rows).unwrap() - 10);
             let view = model.view();
             let on = (&1, &Lines::of(&view));
-            selecting.report(mouse(PRESS, false), cell(1, 1), on);
+            selecting.told(mouse(PRESS, false), cell(1, 1), on);
             model.scroll(-1_000);
             let view = model.view();
             let on = (&1, &Lines::of(&view));
-            selecting.report(mouse(DRAG, false), cell(100, 10), on);
+            selecting.told(mouse(DRAG, false), cell(100, 10), on);
             assert_eq!(right_click(&mut selecting, 1, &model), copy, "{bytes}");
             assert_eq!(selecting.shown(Some(&1)), None, "a copy ends it");
         }
@@ -659,7 +634,7 @@ pub(crate) mod tests {
         }
         assert!(!selecting.owns(drag, true, true), "no press was taken");
         assert!(selecting.owns(press, false, true));
-        selecting.report(press, cell(1, 1), on);
+        selecting.told(press, cell(1, 1), on);
         assert!(selecting.owns(drag, true, true));
         assert!(selecting.owns(drag, true, false), "the program asked since");
         assert!(selecting.owns(release, true, false));
@@ -667,15 +642,17 @@ pub(crate) mod tests {
             !selecting.owns(drag, false, true),
             "its gesture was dropped"
         );
-        selecting.report(release, cell(1, 1), on);
+        selecting.told(release, cell(1, 1), on);
         assert!(!selecting.owns(drag, true, true), "released");
         // A press the program takes ends the wait for a drag.
-        selecting.report(press, cell(1, 1), on);
+        selecting.told(press, cell(1, 1), on);
+        selecting.pressing(press);
         assert!(!selecting.owns(press, true, false));
         assert!(!selecting.owns(drag, true, false));
         assert!(!selecting.owns(release, true, false));
         // So does a right-click.
-        selecting.report(press, cell(1, 1), on);
+        selecting.told(press, cell(1, 1), on);
+        selecting.pressing(mouse(RIGHT, false));
         assert!(selecting.owns(mouse(RIGHT, false), true, true));
         assert!(!selecting.owns(drag, true, true));
     }
@@ -691,25 +668,25 @@ pub(crate) mod tests {
         let on = (&1, &Lines::of(&view));
         let mut selecting = Selecting::<u8>::default();
         assert_eq!(right_click(&mut selecting, 1, &model), None);
-        assert_eq!(selecting.report(mouse(PRESS, false), cell(1, 1), on), None);
+        assert_eq!(selecting.told(mouse(PRESS, false), cell(1, 1), on), None);
         assert_eq!(selecting.shown(Some(&1)), None, "a press alone");
         assert_eq!(right_click(&mut selecting, 1, &model), None);
         drag_on(&mut selecting, (1, &model), PRESS, (cell(1, 1), cell(3, 1)));
-        let selected = *selecting.shown(Some(&1)).unwrap();
-        assert_eq!(selecting.report(mouse(DRAG, false), cell(7, 1), on), None);
+        let selected = selecting.shown(Some(&1)).unwrap().clone();
+        assert_eq!(selecting.told(mouse(DRAG, false), cell(7, 1), on), None);
         for other in [1, 33, 34, 35, 64, 65] {
-            assert_eq!(selecting.report(mouse(other, false), cell(7, 1), on), None);
+            assert_eq!(selecting.told(mouse(other, false), cell(7, 1), on), None);
         }
-        assert_eq!(selecting.report(mouse(RIGHT, true), cell(7, 1), on), None);
+        assert_eq!(selecting.told(mouse(RIGHT, true), cell(7, 1), on), None);
         assert_eq!(selecting.shown(Some(&1)), Some(&selected), "kept as it was");
         assert_eq!(right_click(&mut selecting, 1, &model), text("one"));
         assert_eq!(selecting.shown(Some(&1)), None);
         assert_eq!(right_click(&mut selecting, 1, &model), None, "once");
         // A new press ends the text selection before any drag.
         drag_on(&mut selecting, (1, &model), PRESS, (cell(1, 1), cell(3, 1)));
-        assert_eq!(selecting.report(mouse(PRESS, false), cell(5, 1), on), None);
+        assert_eq!(selecting.told(mouse(PRESS, false), cell(5, 1), on), None);
         assert_eq!(selecting.shown(Some(&1)), None);
-        assert_eq!(selecting.report(mouse(DRAG, false), cell(7, 1), on), None);
+        assert_eq!(selecting.told(mouse(DRAG, false), cell(7, 1), on), None);
         assert_eq!(right_click(&mut selecting, 1, &model), text("two"));
     }
 
@@ -731,8 +708,8 @@ pub(crate) mod tests {
         // A press on one session and a drag on another select nothing.
         let view = model.view();
         let lines = Lines::of(&view);
-        selecting.report(mouse(PRESS, false), cell(1, 1), (&1, &lines));
-        selecting.report(mouse(DRAG, false), cell(3, 1), (&2, &lines));
+        selecting.told(mouse(PRESS, false), cell(1, 1), (&1, &lines));
+        selecting.told(mouse(DRAG, false), cell(3, 1), (&2, &lines));
         assert_eq!(selecting.shown(Some(&1)), None);
         assert_eq!(selecting.shown(Some(&2)), None);
 
@@ -765,20 +742,20 @@ pub(crate) mod tests {
         let mut model = model(8, 3, b"h0\r\nh1\r\n\xe4\xb8\x96\xe7\x95\x8cab\r\ns1\r\ns2");
         let run = dragged(&model, PRESS, (cell(2, 1), cell(1, 3)));
         let rectangle = dragged(&model, ALT, (cell(4, 1), cell(5, 2)));
-        let marks = |model: &Model, selection: TextSelection| {
+        let marks = |model: &Model, selection: &TextSelection| {
             let view = model.view();
             selection.marks(&Lines::of(&view))
         };
-        assert_eq!(marks(&model, run), [(0, 0, 7), (1, 0, 7), (2, 0, 0)]);
-        assert_eq!(marks(&model, rectangle), [(0, 2, 4), (1, 3, 4)]);
+        assert_eq!(marks(&model, &run), [(0, 0, 7), (1, 0, 7), (2, 0, 0)]);
+        assert_eq!(marks(&model, &rectangle), [(0, 2, 4), (1, 3, 4)]);
         model.scroll(1);
-        assert_eq!(marks(&model, run), [(1, 0, 7), (2, 0, 7)]);
+        assert_eq!(marks(&model, &run), [(1, 0, 7), (2, 0, 7)]);
         model.scroll(1);
-        assert_eq!(marks(&model, run), [(2, 0, 7)]);
+        assert_eq!(marks(&model, &run), [(2, 0, 7)]);
         let top = dragged(&model, PRESS, (cell(1, 1), cell(2, 2)));
-        assert_eq!(marks(&model, top), [(0, 0, 7), (1, 0, 1)]);
+        assert_eq!(marks(&model, &top), [(0, 0, 7), (1, 0, 1)]);
         model.scroll(-2);
-        assert_eq!(marks(&model, top), []);
+        assert_eq!(marks(&model, &top), []);
         assert_eq!(copied(&model, PRESS, (cell(1, 1), cell(1, 1))), text("世"));
         // One row past the oldest: the notice shows above line 0.
         let limits = Limits {
@@ -791,7 +768,7 @@ pub(crate) mod tests {
         model.scroll(2);
         model.feed(&mut parser, b"\r\ns2").unwrap();
         let notice = dragged(&model, PRESS, (cell(2, 1), cell(1, 2)));
-        assert_eq!(marks(&model, notice), [(1, 0, 1)]);
+        assert_eq!(marks(&model, &notice), [(1, 0, 1)]);
         let view = model.view();
         assert_eq!(notice.copy(&Lines::of(&view)), text("h1"));
     }

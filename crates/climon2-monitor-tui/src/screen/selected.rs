@@ -3,10 +3,11 @@
 use super::*;
 
 /// Marks the selected cells that the canvas at `below` shows with the
-/// highlight's fill; nothing unless the scene's session shows its view.
+/// highlight's fill; nothing unless the scene's session shows its view,
+/// live or read-only history.
 pub(super) fn draw(scene: &Scene<'_>, buffer: &mut Buffer, below: Rect) {
     let session = scene.session.as_ref();
-    let view = session.and_then(|session| session.canvas.view());
+    let view = session.and_then(|session| session.canvas.painted());
     let Some((selection, view)) = scene.selection.zip(view) else {
         return;
     };
@@ -75,8 +76,8 @@ mod tests {
 
     /// CLP-04 (pure supplement, #1505): a frame marks the selected cells of
     /// the session's canvas, below the status bar, and no other cell; it
-    /// marks the same lines where a scrolled canvas shows them, and nothing
-    /// on read-only history.
+    /// marks the same lines where a scrolled canvas shows them, on read-only
+    /// history too (#1506), and nothing on the other screen.
     #[test]
     fn clp_04_a_frame_marks_the_selected_cells_of_the_canvas() {
         use crate::mouse::Cell;
@@ -113,11 +114,12 @@ mod tests {
         .concat();
         assert_eq!(
             marked(Canvas::View(model.view()), &selection),
-            (lower, true)
+            (lower.clone(), true)
         );
         assert_eq!(
             marked(Canvas::Retained(model.view(), None), &selection),
-            cells(&[])
+            (lower, true),
+            "read-only history"
         );
         model.feed(&mut Parser::new(), b"\x1b[?1049h").unwrap();
         assert_eq!(marked(Canvas::View(model.view()), &selection), cells(&[]));

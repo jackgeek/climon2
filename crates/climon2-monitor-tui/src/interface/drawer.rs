@@ -123,7 +123,9 @@ impl Interface {
     }
 
     /// A click on the session's area while the drawer has the focus gives
-    /// the session the focus, and is used up.
+    /// the session the focus, and is used up: it reaches no program, and a
+    /// drag from it selects text where the session's program takes no
+    /// mouse reports (#1506).
     fn session_clicked(&mut self, mouse: Mouse) -> bool {
         let (column, row) = mouse.host_cell();
         let area = self.device.screen.session_area();
@@ -134,6 +136,7 @@ impl Interface {
         if taken {
             self.device.drawer.unfocus();
             self.drawer_asked(Asked::Returned);
+            self.press_aside(mouse);
         }
         taken
     }
