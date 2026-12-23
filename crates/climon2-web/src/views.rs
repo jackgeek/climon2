@@ -534,16 +534,25 @@ impl View {
     }
 
     /// What it is waited on for: what it sends, and room while something
-    /// waits to be written to it. Nothing it sends is waited for while it
-    /// has a `result` to come that its connection does not take yet.
-    fn interest(&self) -> Interest {
-        if self.stage.owes() && self.socket.unsent() {
-            Interest::Write
-        } else if self.socket.unsent() {
-            Interest::ReadWrite
-        } else {
-            Interest::Read
+    /// waits to be written to it. While it has a `result` to come, or as
+    /// many asks wait as may, nothing it sends is read, so it is waited
+    /// on for room alone, and for nothing when nothing waits to be
+    /// written: what its browser sends meanwhile wakes no wait. The
+    /// answer is found in the loop's next turn, which a tick brings.
+    fn interest(&self) -> Option<Interest> {
+        match (self.stage.owes(), self.socket.unsent()) {
+            (true, true) => Some(Interest::Write),
+            (true, false) => None,
+            (false, true) => Some(Interest::ReadWrite),
+            (false, false) => Some(Interest::Read),
         }
+    }
+
+    /// Its slot of a wait, which is idle while it is waited on for
+    /// nothing.
+    fn watch(&self) -> Watch<'_> {
+        let watching = |interest| Watch::new(&self.stream, interest);
+        self.interest().map_or_else(Watch::idle, watching)
     }
 
     /// Whether it is to be attended to without waiting for its
@@ -576,9 +585,7 @@ impl Views {
     /// A wait slot for each web view, in order: for what it sends, and
     /// for room to write what waits to be written to it.
     pub(crate) fn watches(&self) -> impl Iterator<Item = Watch<'_>> {
-        self.views
-            .iter()
-            .map(|view| Watch::new(&view.stream, view.interest()))
+        self.views.iter().map(View::watch)
     }
 
     /// For each web view, in the order of [`Self::watches`]: whether it
@@ -1541,6 +1548,15 @@ mod tests {
             waited.is_ok() && watches[index].ready()
         }
 
+        /// Whether something has come from the browser of the web view at
+        /// `index`, whether or not the web view is waited on for it.
+        pub(super) fn reached(&self, index: usize) -> bool {
+            let stream = &self.views.views[index].stream;
+            let mut watches = [Watch::new(stream, Interest::Read)];
+            let waited = climon2_platform::waiting::wait(&mut watches, Duration::ZERO);
+            waited.is_ok() && watches[0].ready()
+        }
+
         /// The one web view's browser sends `messages`, and a turn at `now`
         /// reads them.
         pub(super) fn sent(
@@ -1920,8 +1936,8 @@ mod tests {
             let (back, types) = reading.join().unwrap();
             quick = back;
             assert_eq!(types, ["monitor", "sessions"]);
-            assert!(matches!(hall.views.views[1].interest(), Interest::Read));
-            if matches!(hall.views.views[0].interest(), Interest::ReadWrite) {
+            assert_eq!(hall.views.views[1].interest(), Some(Interest::Read));
+            if hall.views.views[0].interest() == Some(Interest::ReadWrite) {
                 stuck = stuck.or(Some(change));
             }
         }

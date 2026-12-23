@@ -183,10 +183,11 @@ mod tests {
             Asked, Kind, Presence, Report,
             tests::{VIEWED, show},
         },
-        socket::MESSAGE_MOST,
+        socket::{MESSAGE_MOST, tests::framed},
     };
+    use climon2_test_term::give_up;
     use serde_json::json;
-    use std::net::TcpStream;
+    use std::{io::Write, net::TcpStream};
     use tungstenite::{Message, WebSocket};
 
     /// What the one web view asked since this was last read, with whether
@@ -426,15 +427,25 @@ mod tests {
             |id: u64| text(&json!({ "type": "session_select", "id": id, "session": "0b7c" }));
         sends(&mut hall, &browser, select(3));
         assert_eq!(asked(&hall).asks, [Ask::Select("0b7c".to_owned())]);
-        // What it sends meanwhile waits.
-        sends(&mut hall, &browser, text(&json!({ "type": "ping" })));
+        // What it sends meanwhile waits, and wakes no wait: the loop does
+        // not turn for a message that it does not read yet.
+        let ping = framed(vec![text(&json!({ "type": "ping" }))]);
+        browser.get_ref().write_all(&ping).unwrap();
+        give_up::wait_for("the ping to arrive", || hall.reached(0).then_some(()));
+        for _ in 0..3 {
+            assert!(!hall.arrived(0), "what waits unread wakes no wait");
+            hall.turn(&[false], AT);
+        }
         assert!(super::super::tests::quiet(browser.get_ref()));
+        // The answer is found in a turn that nothing woke, and then what
+        // waited is read.
         hall.lines.answer(view, Ok(()));
-        hall.turn(&[true], AT);
+        hall.turn(&[false], AT);
         assert_eq!(
             told(&mut browser),
             json!({ "type": "result", "id": 3, "error": null })
         );
+        assert!(hall.arrived(0), "what waited is waited on again");
         hall.turn(&[true], AT);
         assert_eq!(said(&mut browser), "pong");
 
