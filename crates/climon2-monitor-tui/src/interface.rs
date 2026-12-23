@@ -12,7 +12,9 @@ mod notices;
 mod relays;
 mod reports;
 mod selecting;
+mod snapshot;
 
+use crate::snapshot::Snapshot;
 pub(crate) use annotations::EDITOR_HOST_ROWS;
 use modals::asking;
 
@@ -69,6 +71,11 @@ pub(super) struct Interface {
     /// reaches the session before the restoration the resize brings
     /// (#929).
     resize: bool,
+    /// The Toggle snapshot mode command asked for the next frame to be
+    /// frozen (#1508).
+    freezing: bool,
+    /// The bells rung for toasts Snapshot mode held (#1508).
+    bells: crate::bells::Bells,
 }
 
 /// The selected session, its presence, and the authority its control
@@ -113,6 +120,7 @@ impl Device {
             background,
             machines: Vec::new(),
             editor: None,
+            snapshot: None,
         }
     }
 }
@@ -235,6 +243,8 @@ impl Interface {
             // the session already has, which the library submits only once
             // per control period and size.
             resize: bool::default(),
+            freezing: false,
+            bells: crate::bells::Bells::default(),
         };
         let screen = &mut interface.device.screen;
         screen.toasts(toast_settings, toast_colours);
@@ -331,6 +341,7 @@ impl Interface {
         let events = self.monitor.step(&System, &self.device);
         self.deliver(events);
         self.collected();
+        self.outlive();
         self.link_toasts();
         self.retarget();
         self.settle(self.clock.now());
@@ -403,11 +414,20 @@ impl Interface {
         }
     }
 
-    /// Rings the host's bell for a toast, unless the saved `bell` choice is
-    /// off (#849). The library reports a bell only for a toast whose frame
-    /// the host has taken ([`Interface::hand_on`]), so at most one waits
-    /// for each frame handed on (#1905).
+    /// The library's bell for the toast whose title the host has taken
+    /// ([`Interface::hand_on`]), so at most one waits for each frame
+    /// handed on (#1905). It rings unless it already rang while Snapshot
+    /// mode held the toast (#1508).
     fn ring(&mut self) {
+        let shown = self.monitor.toasts().shown();
+        if self.bells.rings(shown) {
+            self.sound();
+        }
+    }
+
+    /// Rings the host's bell, unless the saved `bell` choice is off
+    /// (#849).
+    fn sound(&mut self) {
         if self.device.preferences.choices().bell {
             self.output.queue(BEL);
         }
@@ -461,6 +481,7 @@ impl Interface {
         match event {
             Event::End(ending) => Ok(Some(ending)),
             Event::Resize(size) => {
+                self.thaw();
                 self.selecting.end();
                 self.device.screen.resize(size);
                 self.shrunk();
@@ -507,6 +528,8 @@ impl Interface {
         self.upkeep();
         self.frames.painted(now);
         self.monitor.frame(now, &self.device);
+        self.held_bells(now);
+        let freezing = mem::take(&mut self.freezing);
         let titling = self.monitor.titling(now, &self.device);
         let rows = self.monitor.rows();
         let relays = self.monitor.relays();
@@ -525,7 +548,7 @@ impl Interface {
         let (keymap, mode) = (&self.keymap, self.mode);
         let available = |command, context: &Context| monitor.available(command, context);
         let keys = |command| keymap.spelled(command, mode);
-        let scene = Scene {
+        let mut scene = Scene {
             palette: &device.palette,
             palette_look: command_palette::Look {
                 theme: device.colours.theme(),
@@ -566,7 +589,10 @@ impl Interface {
                     message: edited.1.as_deref(),
                     label: edited.2.clone(),
                 }),
+            freeze: None,
         };
+        let froze = Self::frozen_now(freezing, (&mut device.screen, &mut device.snapshot), &scene);
+        scene.freeze = device.snapshot.as_ref().map(Snapshot::freeze);
         let drawing = self.clock.now();
         draw(&mut device.screen, &self.output, &scene, titling)?;
         let drawn = self.clock.now();
@@ -579,6 +605,9 @@ impl Interface {
             )));
         }
         self.slot_notice(slot);
+        if froze {
+            self.froze();
+        }
         let events = self.monitor.painted(&self.device);
         self.deliver(events);
         Ok(())

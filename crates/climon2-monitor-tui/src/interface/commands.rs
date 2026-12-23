@@ -28,11 +28,14 @@ impl Interface {
     }
 
     /// Runs `command` in `context`, the interface's now or what the palette
-    /// was opened over (KEY-05), if it can run there.
+    /// was opened over (KEY-05), if it can run there. In Snapshot mode any
+    /// command but Copy selection, the palette and the toggle turns the
+    /// mode off first (#1508).
     pub(super) fn run(&mut self, command: Command, context: &Context) -> Option<Ending> {
         if !self.runnable(command, context) {
             return None;
         }
+        self.thaw_for(command);
         match command {
             Command::Library(command) => {
                 self.library_command(command, context);
@@ -129,7 +132,7 @@ type Handler = fn(&mut Interface, &Context) -> Option<Ending>;
 
 /// Each consumer command this interface offers ([`keys::offered`]), and
 /// what it does for it.
-const HANDLERS: [(ConsumerCommand, Handler); 25] = [
+const HANDLERS: [(ConsumerCommand, Handler); 26] = [
     (ConsumerCommand::Exit, |interface, _| {
         interface.finish_editor();
         Some(Ending::Exit)
@@ -229,6 +232,10 @@ const HANDLERS: [(ConsumerCommand, Handler); 25] = [
     }),
     (ConsumerCommand::CopySelection, |interface, _| {
         interface.copy_selection();
+        None
+    }),
+    (ConsumerCommand::Snapshot, |interface, _| {
+        interface.toggle_snapshot();
         None
     }),
 ];

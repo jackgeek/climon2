@@ -169,6 +169,7 @@ mod tests {
             store_notice: false,
             tint: None,
             editing: None,
+            freeze: None,
         };
         screen.frame(&scene).buffer
     }

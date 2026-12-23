@@ -107,6 +107,7 @@ impl Interface {
     /// ignores the rest of it, which it never saw begin. A prefix the paste
     /// discarded reaches its target as one literal prefix first.
     fn paste(&mut self, pasted: Pasted, typed: &mut Vec<u8>) -> io::Result<Option<Ending>> {
+        self.typing(true);
         let starts = pasted.begin != Begin::Continued;
         if self.device.covered() {
             let part = library::Paste {
@@ -145,8 +146,12 @@ impl Interface {
     /// its alternate screen is a cursor key with alternate scroll on (#112),
     /// and a press and its drag select text ([`super::selecting`], #1505).
     /// Any left press, wherever it goes, first ends the text selection
-    /// (#1506).
+    /// (#1506). In Snapshot mode every report is the frozen picture's
+    /// instead, and none gets this far (#1508).
     fn mouse(&mut self, mouse: Mouse, typed: &mut Vec<u8>) -> io::Result<Option<Ending>> {
+        if self.picture_mouse(mouse) {
+            return Ok(None);
+        }
         self.selecting.pressing(mouse);
         let taking = self.taking();
         let toasted = self.toasted(mouse);
@@ -231,6 +236,7 @@ impl Interface {
     }
 
     fn keyed(&mut self, routed: Routed, typed: &mut Vec<u8>) -> io::Result<Option<Ending>> {
+        self.typing(snapshot::typed(&routed));
         match self.application(&routed) {
             Some(modes) => {
                 // A key that reaches the session ends the text selection,
@@ -266,7 +272,11 @@ impl Interface {
     /// prefix, say so ([`super::dropped`]).
     pub(super) fn unencoded(&mut self, routed: Routed) -> io::Result<Option<Ending>> {
         match routed {
-            Routed::Command(command) => Ok(self.command(command)),
+            Routed::Command(command) => {
+                let ending = self.command(command);
+                self.freeze()?;
+                Ok(ending)
+            }
             Routed::Unknown(_, key, named) => {
                 self.unbound(&key, named);
                 Ok(None)

@@ -216,7 +216,7 @@ const UNDRAWN: [(u32, u32); 17] = [
 ];
 
 /// Whether `character` draws anything.
-fn draws(character: char) -> bool {
+pub(crate) fn draws(character: char) -> bool {
     let code = u32::from(character);
     !UNDRAWN
         .iter()
@@ -230,6 +230,19 @@ pub(crate) enum Copy {
     Text(String),
     /// Write nothing, and say the text selection is too large.
     TooLarge,
+}
+
+impl Copy {
+    /// What copying `text` asks for: nothing when there is no text, and
+    /// no write of any of it over [`CAP`] bytes. The one rule for every
+    /// copy of a text selection, a session's or Snapshot mode's (#1508).
+    pub(crate) fn of(text: String) -> Option<Self> {
+        match text.len() {
+            0 => None,
+            bytes if bytes > CAP => Some(Self::TooLarge),
+            _ => Some(Self::Text(text)),
+        }
+    }
 }
 
 impl TextSelection {
@@ -303,12 +316,7 @@ impl TextSelection {
 
     /// What copying asks for: nothing when no text is selected.
     fn copy(&self, lines: &Lines<'_>) -> Option<Copy> {
-        let text = self.text(lines);
-        match text.len() {
-            0 => None,
-            bytes if bytes > CAP => Some(Copy::TooLarge),
-            _ => Some(Copy::Text(text)),
-        }
+        Copy::of(self.text(lines))
     }
 
     /// The cells the canvas shows selected: each canvas row, from 0, with

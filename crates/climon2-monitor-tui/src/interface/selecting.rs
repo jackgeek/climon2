@@ -148,7 +148,8 @@ impl Interface {
     /// never offers Copy selection for one that has ended.
     pub(super) fn upkeep(&mut self) {
         self.selecting(keep);
-        self.device.palette.told(self.text_selected());
+        let (selected, frozen) = (self.text_selected(), self.frozen());
+        self.device.palette.told(selected, frozen);
     }
 
     /// Each turn: a drag held past the top or bottom edge scrolls history
@@ -162,25 +163,29 @@ impl Interface {
         }
     }
 
-    /// Whether the selected session has a text selection, which is when
-    /// Copy selection can run. Snapshot mode (#1508) is to make the command
-    /// available with none: the library's `copyable` rule and its
-    /// `Context` are where that goes.
+    /// Whether there is a text selection, the selected session's or, in
+    /// Snapshot mode, the frozen picture's: with one, Copy selection can
+    /// run, and in Snapshot mode it can without.
     pub(super) fn text_selected(&self) -> bool {
-        self.selecting.shown(self.monitor.selected()).is_some()
+        let picture = self.device.snapshot.as_ref();
+        let marked = picture.is_some_and(|snapshot| snapshot.picture.selected());
+        marked || self.selecting.shown(self.monitor.selected()).is_some()
     }
 
     /// The Copy selection command (#1507): what a right-click on the text
     /// selection does, by the same path. The text selection ends, and its
     /// copy, as the selected session shows it now, is written or refused
     /// with the same notice. It asks the library for no action and sends the
-    /// session nothing. In Snapshot mode (#1508) the command is to copy
-    /// the whole screen while nothing is selected; that copy starts here.
+    /// session nothing. In Snapshot mode (#1508) the copy is the frozen
+    /// picture's: of its text selection, or with none of the whole screen.
     pub(super) fn copy_selection(&mut self) {
-        let copy = self.selecting(|selecting, session| {
-            let (home, lines) = shown(session)?;
-            selecting.copy(home, &lines)
-        });
+        let copy = match &mut self.device.snapshot {
+            Some(snapshot) => snapshot.picture.copy(),
+            None => self.selecting(|selecting, session| {
+                let (home, lines) = shown(session)?;
+                selecting.copy(home, &lines)
+            }),
+        };
         self.finish(copy);
     }
 

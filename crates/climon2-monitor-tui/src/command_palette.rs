@@ -160,13 +160,15 @@ impl CommandPalette {
         self.opened.is_some()
     }
 
-    /// Tells the open palette whether a text selection is held now. What
-    /// it was opened over stays (KEY-05), but a text selection can end
-    /// while it is open, and Copy selection is offered only while there
-    /// is one to copy (text-selection.md, "Copying").
-    pub(crate) fn told(&mut self, text_selected: bool) {
+    /// Tells the open palette whether a text selection is held now, and
+    /// whether Snapshot mode is on. What it was opened over stays
+    /// (KEY-05), but a text selection or the mode can end while it is
+    /// open, and Copy selection is offered only while there is something
+    /// to copy (text-selection.md, "Copying").
+    pub(crate) fn told(&mut self, text_selected: bool, snapshot: bool) {
         if let Some(opened) = &mut self.opened {
             opened.over.text_selected = text_selected;
+            opened.over.snapshot = snapshot;
         }
     }
 
@@ -676,7 +678,7 @@ mod tests {
         let all: Vec<Command> = Command::all().collect();
         let mut expected = names(&all[..12]);
         expected[0] = padded("Command palette", "Ctrl+P, Ctrl+5 then P");
-        expected[10] = padded("Take control", "Only on the take control screen");
+        expected[11] = padded("Take control", "Only on the take control screen");
         assert_eq!(shown, expected);
         assert_eq!(highlighted, Some(0));
         let mut short = CommandPalette::new(vec![EXIT], 64);
@@ -983,13 +985,13 @@ mod tests {
             ..Context::default()
         };
         let mut palette = CommandPalette::new(vec![copy], 64);
-        palette.told(false);
+        palette.told(false, false);
         assert!(!palette.is_open());
         palette.open(over.clone());
-        palette.told(false);
+        palette.told(false, false);
         assert_eq!(enter(&mut palette), None);
         assert!(palette.is_open(), "nothing ran");
-        palette.told(true);
+        palette.told(true, false);
         let ran = enter(&mut palette);
         assert_eq!(
             ran,
@@ -1024,18 +1026,18 @@ mod tests {
         for _ in 0..3 {
             key(&mut palette, bytes(b"\x1b[6~"));
         }
-        assert_eq!(at(&palette), (18, 11), "no wrap");
+        assert_eq!(at(&palette), (19, 11), "no wrap");
         assert_eq!(
             entries(&palette).0[11],
             padded("Exit the monitor", "Ctrl+5 then X")
         );
         key(&mut palette, bytes(b"\x1b[5~"));
-        assert_eq!(at(&palette), (17, 0));
+        assert_eq!(at(&palette), (18, 0));
         key(&mut palette, Key::Cursor(b'A'));
-        assert_eq!(at(&palette), (16, 0));
+        assert_eq!(at(&palette), (17, 0));
         key(&mut palette, Key::Keypad(b'p'));
         palette.input(&Routed::Focus(true), AREA, &available);
-        assert_eq!(at(&palette), (16, 0));
+        assert_eq!(at(&palette), (17, 0));
     }
 
     /// TST-07 (pure supplement): the palette names the bell's state in

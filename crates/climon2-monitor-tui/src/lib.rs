@@ -11,6 +11,7 @@
 mod annotations;
 mod attention;
 mod backdrop;
+mod bells;
 mod bindings;
 mod buttons;
 mod clipboard;
@@ -41,6 +42,7 @@ mod queries;
 mod router;
 mod screen;
 mod selection;
+mod snapshot;
 mod theme;
 mod title;
 mod toast;
@@ -271,6 +273,8 @@ struct Device {
     machines: Vec<(library::SessionAt, Option<String>, Option<String>)>,
     /// The annotations editor, while it is open (#861).
     editor: Option<annotations::Editor>,
+    /// Snapshot mode, while it is on (#1508).
+    snapshot: Option<snapshot::Snapshot>,
 }
 
 impl Device {
@@ -290,7 +294,7 @@ impl Device {
     /// sessions drawer has the focus, small or large, session commands act
     /// on its highlighted row (KEY-05). The links dialog's relay is added
     /// where the relays are known, and whether there is a text selection
-    /// where it is held ([`Interface::now`]).
+    /// where it is held ([`Interface::now`]). In Snapshot mode it says so.
     fn context(&self) -> Context {
         let modal = if self.deleting.is_some() {
             Some(Modal::Confirmation)
@@ -305,6 +309,7 @@ impl Device {
             drawer_focused,
             highlighted: self.drawer.highlight().filter(|_| drawer_focused).cloned(),
             too_small: self.screen.rows() < EDITOR_HOST_ROWS,
+            snapshot: self.snapshot.is_some(),
             ..Context::default()
         }
     }
@@ -404,10 +409,12 @@ impl Device {
 impl Consumer for Device {
     /// The selected session is covered while the palette, the large
     /// sessions drawer, the links dialog or the key bindings screen is
-    /// open; glanced at while the small sessions drawer beside it has the
-    /// focus (#857); and viewed otherwise.
+    /// open, and in Snapshot mode, whose frozen frame is no view of it
+    /// (#1508): it takes no input and is not viewed, so attention still
+    /// arrives for it. It is glanced at while the small sessions drawer
+    /// beside it has the focus (#857), and viewed otherwise.
     fn presence(&self) -> Presence {
-        if self.covered() {
+        if self.covered() || self.snapshot.is_some() {
             Presence::Covered
         } else if self.drawer.is_focused() {
             Presence::Glanced
@@ -432,8 +439,11 @@ impl Consumer for Device {
         self.screen.desire()
     }
 
+    /// Whether `toast` has room now. In Snapshot mode none has: a new
+    /// toast waits in the library's queue until the mode ends
+    /// (toasts.md, "Behind dialogs and in Snapshot mode").
     fn fits(&self, toast: &Toast) -> bool {
-        self.place(toast).is_some()
+        self.snapshot.is_none() && self.place(toast).is_some()
     }
 
     /// The canvas takes the host cells of its geometry in the session's

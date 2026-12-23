@@ -14,7 +14,7 @@ impl Interface {
     pub(super) fn modal(&mut self, input: &Routed) -> io::Result<Option<Ending>> {
         let covered = self.device.covered();
         let ending = self.modal_input(input);
-        if revealed(covered, self.device.covered()) {
+        if revealed(covered, self.device.covered()) || self.freezing {
             self.show()?;
         }
         Ok(ending)

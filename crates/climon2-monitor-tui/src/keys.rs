@@ -37,7 +37,8 @@ pub(crate) fn offered(command: Command) -> bool {
         | ConsumerCommand::Colour
         | ConsumerCommand::Note
         | ConsumerCommand::RevertField
-        | ConsumerCommand::CopySelection => true,
+        | ConsumerCommand::CopySelection
+        | ConsumerCommand::Snapshot => true,
     }
 }
 

@@ -12,8 +12,12 @@ impl Screen {
     /// The status drawer or bar, then the selected session's canvas or the
     /// body below it, under the sessions drawer and the modal elements while
     /// they are open, and any toast over them all. Too small a host shows
-    /// only why, in its top row.
+    /// only why, in its top row. In Snapshot mode it is the frozen frame
+    /// instead ([`Screen::frozen`]).
     pub(super) fn frame(&mut self, scene: &Scene<'_>) -> Frame {
+        if let Some(freeze) = &scene.freeze {
+            return self.frozen(scene, freeze);
+        }
         let area = Rect::new(0, 0, self.size.cols, self.size.rows);
         let mut buffer = Buffer::empty(area);
         let mut underlines = Underlines::new();
@@ -131,7 +135,7 @@ impl Screen {
     /// and error; otherwise
     /// that none is selected. The key mode and the links always, and the
     /// hint unless the annotations editor is open.
-    fn shown<'a>(&'a self, scene: &'a Scene<'a>) -> Status<'a> {
+    pub(super) fn shown<'a>(&'a self, scene: &'a Scene<'a>) -> Status<'a> {
         let status = self.selected_status(scene);
         let hint = status.hint.filter(|_| scene.editing.is_none());
         Status { hint, ..status }
@@ -624,6 +628,7 @@ pub(super) mod tests {
             store_notice: false,
             tint: None,
             editing: None,
+            freeze: None,
         };
         let frame = screen.frame(&scene);
         (frame.keypad, frame.cursor)
@@ -711,11 +716,44 @@ pub(super) mod tests {
     /// with any text selection on it.
     pub(in crate::screen) fn framed_session(
         screen: &mut Screen,
+        shown: (Session<'_>, &crate::drawer::SessionsDrawer, &[View]),
+        (now, flash): (Instant, bool),
+        over: (&crate::theme::Colours, Option<Editing<'_>>),
+        marked: (&Toasts, Option<&crate::selection::TextSelection>),
+    ) -> Frame {
+        let also = Also::default();
+        staged(
+            screen,
+            shown,
+            (now, flash),
+            over,
+            marked,
+            also,
+            |screen, scene| screen.frame(&scene),
+        )
+    }
+
+    /// What a staged scene has besides: the monitor's notice, the command
+    /// palette open over it, and Snapshot mode.
+    #[derive(Clone, Copy, Default)]
+    pub(in crate::screen) struct Also<'a> {
+        pub(in crate::screen) notice: Option<&'a str>,
+        pub(in crate::screen) palette: bool,
+        /// Snapshot mode on this frozen frame, with these cells selected.
+        pub(in crate::screen) freeze: Option<(&'a Frozen, &'a [Stretch])>,
+    }
+
+    /// What `act` makes of `screen` and the scene the frames above are
+    /// drawn of, with what it has `also`.
+    pub(in crate::screen) fn staged<R>(
+        screen: &mut Screen,
         (session, drawer, rows): (Session<'_>, &crate::drawer::SessionsDrawer, &[View]),
         (now, flash): (Instant, bool),
         (colours, editing): (&crate::theme::Colours, Option<Editing<'_>>),
         (toasts, selection): (&Toasts, Option<&crate::selection::TextSelection>),
-    ) -> Frame {
+        also: Also<'_>,
+        act: impl FnOnce(&mut Screen, Scene<'_>) -> R,
+    ) -> R {
         screen.edits(editing.as_ref().map(Editing::shown), now);
         let prefix = ControlKey::from_byte(0x1d).unwrap();
         let home = tempfile::tempdir().unwrap();
@@ -723,7 +761,11 @@ pub(super) mod tests {
         let relays = [status::links_slot::tests::relay(1, "laptop", None)];
         let links = crate::links::LinksDialog::new(prefix, &keymap("t"), true);
         let bindings = crate::bindings::tests::closed(&layout);
-        let palette = crate::command_palette::CommandPalette::new(Vec::new(), 64);
+        let offered = climon2_monitor::command::Command::all().collect();
+        let mut palette = crate::command_palette::CommandPalette::new(offered, 64);
+        if also.palette {
+            palette.open(climon2_monitor::command::Context::default());
+        }
         let scene = Scene {
             palette: &palette,
             bindings: &bindings,
@@ -743,7 +785,7 @@ pub(super) mod tests {
             incomplete: None,
             progress: None,
             late: false,
-            notice: None,
+            notice: also.notice,
             toasts,
             colours,
             now,
@@ -756,8 +798,12 @@ pub(super) mod tests {
             store_notice: false,
             tint: None,
             editing,
+            freeze: also.freeze.map(|(frozen, marks)| Freeze {
+                frozen,
+                marks: marks.to_vec(),
+            }),
         };
-        screen.frame(&scene)
+        act(screen, scene)
     }
 
     /// REC-02 and CHR-01 (pure supplement; chrome.md, "Read-only history"):
