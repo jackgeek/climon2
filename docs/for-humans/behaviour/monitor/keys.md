@@ -517,6 +517,11 @@ hold. A toast dismissed, or a monitor that exits, before then leaves the
 preference as it was. So does a monitor that
 [could not read the file](saved-files.md#a-file-that-cannot-be-read).
 
+Later starts share a [tip](toasts.md#tips) instead, never together with this
+toast. A tip that names a key is a key hint too, so it is left out while key
+hints are off. The setting `tui.show_tips` turns every tip off, and does not
+change the key hints or the first-run toast.
+
 ## Acceptance
 
 KEY-01 to KEY-15 in the

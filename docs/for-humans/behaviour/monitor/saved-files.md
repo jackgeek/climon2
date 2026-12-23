@@ -31,6 +31,11 @@ chrome = true
 drawers_hidden = false
 bell = true
 first_run_hint_shown = true
+tip_attention_jump_shown = 2
+tip_name_and_colour_shown = 1
+tip_snapshot_mode_shown = 0
+tip_machine_links_shown = 0
+tip_vscode_title_shown = 0
 ```
 
 The **preferences registry**
@@ -51,6 +56,11 @@ the monitor's reader and writer to it.
 | `drawers_hidden` | `true` or `false` | `false` | "Hide all drawers" ([chrome](chrome.md#hiding-every-drawer)) |
 | `bell` | `true` or `false` | `true` | "Toggle bell" ([toasts](toasts.md#the-bell)) |
 | `first_run_hint_shown` | `true` or `false` | `false` | The first-run toast ([keys](keys.md#key-hints-and-the-first-run-toast)) |
+| `tip_attention_jump_shown` | A whole number, 0 to 65535 | `0` | Each showing of the [tip](toasts.md#tips) about jumping to a session that needs attention |
+| `tip_name_and_colour_shown` | A whole number, 0 to 65535 | `0` | Each showing of the tip about naming and colouring a session |
+| `tip_snapshot_mode_shown` | A whole number, 0 to 65535 | `0` | Each showing of the tip about Snapshot mode |
+| `tip_machine_links_shown` | A whole number, 0 to 65535 | `0` | Each showing of the tip about linking another machine |
+| `tip_vscode_title_shown` | A whole number, 0 to 65535 | `0` | Each showing of the tip about VS Code's terminal tab |
 
 <!-- End of the generated table. -->
 
@@ -67,6 +77,11 @@ nor `sessions_drawer_collapsed`.
 `sessions_drawer_collapsed` is kept apart from `sessions_drawer`, as
 `drawers_hidden` is, so the drawer's state and whether it is collapsed are
 saved separately. A file without the field shows the small drawer as before.
+
+Each `tip_…_shown` field counts how often one [tip](toasts.md#tips) has shown.
+A tip at 2 or more shows no more; setting its count to `0`, or removing the
+line, brings it back. A tip this release does not have keeps its count, as
+[any name a release does not know](#compatibility-across-releases) does.
 
 ## The saved key bindings file
 
@@ -185,6 +200,8 @@ permissions or a folder in its place, is left alone for the whole run:
 - The [first-run toast](keys.md#key-hints-and-the-first-run-toast) may show,
   as it does by default. That it has shown is not saved either, and gives no
   notice, since the user chose nothing.
+- No [tip](toasts.md#tips) shows, because the file may say that every tip has
+  shown twice.
 
 The other file is not affected: it is read and saved as usual.
 
@@ -217,7 +234,9 @@ On Windows one write waits up to a second in all for a program that holds the
 file, and then fails.
 
 So two monitors running on one home keep each other's other choices. A
-running monitor does not pick up a choice another one saves.
+running monitor does not pick up a choice another one saves. A tip's count is
+one such: two monitors that share the same tip at the same time save one
+showing, not two.
 
 When a write of the preferences file fails, a notice toast says
 `Could not save preferences: <reason>`. When a write of the saved key bindings

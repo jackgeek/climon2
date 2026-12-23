@@ -86,8 +86,11 @@ than without the Alt the host would have dropped.
 
 ## Hosts that answer less
 
-Behaviour depends only on the replies that arrive. The TUI does not look at
-`TERM`, `TERM_PROGRAM` or which multiplexer it runs in.
+What the TUI draws and which keys it takes depend only on the replies that
+arrive, never on `TERM`, `TERM_PROGRAM` or which multiplexer it runs in. It
+reads `TERM_PROGRAM` and the multiplexers' variables for one thing: whether to
+share the [tip about VS Code's terminal](../for-humans/behaviour/monitor/toasts.md#tips)
+([#2082](https://github.com/jackgeek/climon2/issues/2082)).
 
 - **No RGB values:** no colour transitions and no contrast check; a toast's
   fade is a single step.

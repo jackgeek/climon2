@@ -438,6 +438,30 @@ Errors are printed only after your terminal is restored. The monitor logs to
 the general log in the climon2 home, including the settings it used. It never
 logs what you type.
 
+## Tips
+
+The first time you open the monitor, a toast tells you how to open the command
+palette. After that, each start shares one tip, picked at random, until it has
+shown you each one twice. The tips are:
+
+- how to jump to a session that [needs attention](#attention);
+- how to [name and colour](#names-colours-and-notes) a session;
+- how [Snapshot mode](#snapshot-mode) helps you copy text;
+- how to [link another machine](links.md) and see its sessions here;
+- in VS Code's terminal, how to show on its tab
+  [how many sessions need attention](#your-terminals-title).
+
+A tip stays for 8 seconds. It goes sooner when you click it, or when you switch
+to a session it lies over. A toast about a session takes its place at once. A
+tip shows only when all of it fits, so on a narrow terminal you may not see the
+longer ones.
+
+To turn tips off:
+
+```sh
+c2 config set tui.show_tips false
+```
+
 ## Your terminal's title
 
 While the monitor runs, your terminal's title is `🔗 climon2`, followed by the
@@ -446,3 +470,16 @@ A session's own title never goes there. When the monitor exits, your
 terminal's earlier title comes back. A terminal that cannot save its title
 keeps `🔗 climon2` until something else changes it. There is no setting for
 this.
+
+**In VS Code** a terminal's tab shows the name of the program in it, not its
+title, unless you ask for the title. Add `${sequence}`, which is the title the
+program gives, to `terminal.integrated.tabs.title` in VS Code's settings:
+
+```json
+"terminal.integrated.tabs.title": "${sequence}"
+```
+
+The tab then reads `🔗 climon2 (2)` while two sessions need attention. The
+setting applies to every terminal in VS Code. Another program that never sets a
+title may then leave its tab without one; `"${process} ${sequence}"` keeps the
+program's name in front.
