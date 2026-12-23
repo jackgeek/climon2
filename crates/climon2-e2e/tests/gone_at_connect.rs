@@ -96,7 +96,7 @@ fn a_session_that_ends_while_the_monitor_connects_shows_as_gone() {
     shows(&terminal, "the monitor done connecting", |screen| {
         screen.contains("No session selected.") && !screen.contains("Connecting")
     });
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     shows(&terminal, "the session listed Unavailable", |screen| {
         screen.contains("│  Unavailable  /bin/bash") && no_outcome(screen)
     });

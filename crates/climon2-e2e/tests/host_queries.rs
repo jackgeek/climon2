@@ -551,7 +551,7 @@ fn key_08_the_key_bindings_screen_says_whether_keys_are_enhanced() {
 
     let mut legacy = monitor(&package, "", Options::default());
     controlling(&legacy);
-    legacy.send("\x1d?").unwrap();
+    legacy.send("\x02").unwrap();
     shows(&legacy, "Legacy keys", |screen| {
         screen.contains("Legacy keys")
     });

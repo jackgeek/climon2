@@ -265,9 +265,9 @@ per run. `report.json` keeps every latency sample.
 - **Latency** (`evaluate.rs`), from the probe's keys or trigger to the first
   host bytes or screen state that show the result on an emulated host terminal
   (`climon2-test-term`): input (echo round trip, an upper bound on dispatch),
-  sessions list (prefix+g until the large drawer starts to slide in; its
+  sessions list (Ctrl+G until the large drawer starts to slide in; its
   designed 150 ms slide is not latency), global action (Escape, until it
-  starts to slide out), links dialog (prefix+l until it is drawn), attention
+  starts to slide out), links dialog (Ctrl+L until it is drawn), attention
   (until the toast starts to show, its top-left corner drawn: the redesigned
   toast rings its bell only after its 400 ms border draw, so the bell no
   longer marks it), exit start (prefix+x until the host leaves the alternate

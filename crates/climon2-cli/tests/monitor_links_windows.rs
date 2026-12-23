@@ -434,7 +434,7 @@ fn lists_monitor_links(monitor: &mut Terminal) {
     // lines do, so wait for the line.
     let listed = |screen: &str| {
         let links = screen.lines().find(|line| line.contains("Monitor links"));
-        links.is_some_and(|line| line.contains("Ctrl+5 then L"))
+        links.is_some_and(|line| line.contains(" Ctrl+L "))
     };
     if monitor.wait_for_screen(listed).is_err() {
         panic!("no Monitor links binding:\n{}", monitor.screen());
@@ -458,9 +458,9 @@ fn sel_09_the_sessions_drawer_has_no_link_actions(model: HostModel) {
     lists(&mut monitor, &[&["yak", "yak-cmd"]]);
 
     // The links dialog is not the sessions drawer (#512, #853).
-    unmodal_then(&mut monitor, "\x1d?");
+    unmodal_then(&mut monitor, "\x02");
     lists_monitor_links(&mut monitor);
-    unmodal_then(&mut monitor, "\x1dg");
+    unmodal_then(&mut monitor, "\x07");
     drawer::wait_open(&mut monitor);
     monitor.send("pdrfel").unwrap();
     lists(&mut monitor, &[]);
@@ -486,10 +486,10 @@ fn dialog(screen: &str) -> Option<Vec<String>> {
     boxed(screen, LINKS)
 }
 
-/// Opens the links dialog with prefix+l, once Escape has closed the large
+/// Opens the links dialog with Ctrl+L, once Escape has closed the large
 /// drawer, which the dialog does not open over (KEY-04, #851).
 fn open(monitor: &mut Terminal) -> Vec<String> {
-    unmodal_then(monitor, "\x1dl");
+    unmodal_then(monitor, "\x0c");
     in_box(monitor, LINKS, &["P Pair"])
 }
 
@@ -534,7 +534,7 @@ fn relay_print(hub: &Hub, index: usize) -> String {
     groups.join(":")
 }
 
-/// DLG-01 (#474, items 1 to 5): prefix+l opens the dialog over a session;
+/// DLG-01 (#474, items 1 to 5): Ctrl+L opens the dialog over a session;
 /// with no relays it says how to get a PIN.
 /// It lists each relay with its name, state, release, address and the day
 /// it last linked, in each of the six states; the detail strip gives the
@@ -565,7 +565,7 @@ fn dlg_01_the_dialog_lists_every_relay_in_its_state(model: HostModel) {
     );
     close(&mut monitor);
     lists(&mut monitor, &[&["Running", "Alpha"]]);
-    unmodal_then(&mut monitor, "\x1d?");
+    unmodal_then(&mut monitor, "\x02");
     lists_monitor_links(&mut monitor);
     hub.leave(monitor);
 
@@ -913,7 +913,7 @@ fn hos_01_a_hostile_relays_text_reaches_the_hub_monitor_as_inert_text(model: Hos
         if monitor.wait_for_screen(named).is_err() {
             panic!("{whole:?} not in the band:\n{}", monitor.screen());
         }
-        monitor.send("\x1dg").unwrap();
+        monitor.send("\x07").unwrap();
     }
     drawer::wait_open(&mut monitor);
     escape(&mut monitor);
@@ -922,7 +922,7 @@ fn hos_01_a_hostile_relays_text_reaches_the_hub_monitor_as_inert_text(model: Hos
     // The links dialog (#512) lists the relay by its name and the release
     // its Hello stated, each clipped to its column, as text; the forget
     // confirmation names it whole.
-    unmodal_then(&mut monitor, "\x1dl");
+    unmodal_then(&mut monitor, "\x0c");
     shows(
         &mut monitor,
         "evil]2;PWNED-NAME[2…  Linked          ]2;PWNED-RELE…",

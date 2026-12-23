@@ -153,7 +153,7 @@ fn hos_01_a_hostile_relays_text_reaches_the_hub_monitor_as_inert_text() {
     // in it, and each is named whole in the band once it is selected.
     let attention = ["Needs attention", NAME_SHOWN, "\\u{1b}]"];
     let refused = ["Unavailable", NAME_SHOWN, "refused"];
-    monitor.send("\x1dg").unwrap();
+    monitor.send("\x07").unwrap();
     support::drawer::wait_open(&mut monitor);
     listed_alike(
         &mut monitor,
@@ -176,7 +176,7 @@ fn hos_01_a_hostile_relays_text_reaches_the_hub_monitor_as_inert_text() {
         if monitor.wait_for_screen(named).is_err() {
             panic!("{whole:?} not in the band:\n{}", monitor.screen());
         }
-        monitor.send("\x1dg").unwrap();
+        monitor.send("\x07").unwrap();
         support::drawer::wait_open(&mut monitor);
     }
     assert_eq!(monitor.title().as_deref(), Some(OWN_TITLE));
@@ -186,7 +186,7 @@ fn hos_01_a_hostile_relays_text_reaches_the_hub_monitor_as_inert_text() {
     // The links dialog (#512) lists the relay by its name and the release
     // its Hello stated, each clipped to its column, as text; the forget
     // confirmation names it whole.
-    monitor.send("\x1b\x1b[I\x1dl").unwrap();
+    monitor.send("\x1b\x1b[I\x0c").unwrap();
     let listed = "evil]2;PWNED-NAME[2…  Linked          ]2;PWNED-RELE…";
     shows(&mut monitor, listed);
     monitor.send("\x1b[3~").unwrap();
@@ -259,7 +259,7 @@ fn shows(terminal: &mut Terminal, text: &str) {
 /// Views the local session and controls it: it shows [`LOCAL`], nothing
 /// a hostile relay restored, and takes what is typed after `mark`.
 fn drives_local(monitor: &mut Terminal, mark: &str) {
-    monitor.send("\x1dg").unwrap();
+    monitor.send("\x07").unwrap();
     support::drawer::wait_open(monitor);
     monitor.send("LOCAL-CONTENT").unwrap();
     lists(monitor, &[&["Idle", "local", LOCAL_ROW]]);
@@ -377,7 +377,7 @@ fn hos_04_a_hostile_relay_reaches_no_session_but_its_own() {
     still.redial(&hub);
     let units = broken(&relay);
     assert_eq!(units.last(), Some(&VIOLATION.to_vec()), "{units:?}");
-    monitor.send("\x1dg").unwrap();
+    monitor.send("\x07").unwrap();
     let listed = lists(
         &mut monitor,
         &[

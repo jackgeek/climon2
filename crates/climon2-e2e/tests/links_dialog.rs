@@ -1,7 +1,7 @@
 //! #512 (spec #488): the Monitor and Pair layers of DLG-01, DLG-02, the
 //! dialog's parts of PAIR-01, PAIR-04 and PAIR-09, REV-05's "shown", and
 //! LOSS-08's Reconnect and address edit. A packaged hub monitor opens its
-//! links dialog with prefix+l and lists, pairs, names, edits, disconnects,
+//! links dialog with Ctrl+L and lists, pairs, names, edits, disconnects,
 //! reconnects and forgets a packaged relay and link peer stand-ins.
 //! Expectations come from the links dialog resolution of #474. Every wait
 //! is for what the dialog shows or the store holds, and lasts under 15
@@ -126,9 +126,9 @@ fn table_row(cells: &[&str]) -> String {
     padded.join("  ").trim_end().to_owned()
 }
 
-/// Opens the links dialog with prefix+l.
+/// Opens the links dialog with Ctrl+L.
 fn open(monitor: &mut Terminal) -> Vec<String> {
-    monitor.send("\x1b\x1b[I\x1dl").unwrap();
+    monitor.send("\x1b\x1b[I\x0c").unwrap();
     shows(monitor, LINKS, &["P Pair"])
 }
 
@@ -169,7 +169,7 @@ fn names(hub: &Package) -> Vec<String> {
         .collect()
 }
 
-/// DLG-01 (#474, items 1 to 5): prefix+l opens the dialog over a session;
+/// DLG-01 (#474, items 1 to 5): Ctrl+L opens the dialog over a session;
 /// with no relays it says how to get a PIN.
 /// It lists each relay with its name, state, release, address and the day
 /// it last linked, in each of the six states; the detail strip gives the
@@ -197,12 +197,12 @@ fn dlg_01_the_dialog_lists_every_relay_in_its_state() {
     );
     close(&mut monitor);
     lists(&mut monitor, &[&[LOCAL_COMMAND]]);
-    monitor.send(format!("{ESCAPE}\x1d?")).unwrap();
+    monitor.send(format!("{ESCAPE}\x02")).unwrap();
     let listed = |screen: &str| {
         let links = screen
             .lines()
             .find(|line| line.contains("│ Monitor links "));
-        links.is_some_and(|line| line.contains("Ctrl+5 then L"))
+        links.is_some_and(|line| line.contains(" Ctrl+L "))
     };
     monitor
         .wait_for_screen(listed)

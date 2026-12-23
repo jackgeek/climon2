@@ -155,14 +155,14 @@ fn take(relay: &RelayHome, monitor: &mut Terminal, title: &str, live: &str) {
     controls(relay, monitor, title, live);
 }
 
-/// Opens `monitor`'s links dialog with prefix+l, once any large sessions
+/// Opens `monitor`'s links dialog with Ctrl+L, once any large sessions
 /// drawer is closed: the dialog does not open over it (KEY-04, #851).
 fn open_dialog(monitor: &mut Terminal) {
     if drawer::any(&monitor.screen()) {
         escape(monitor);
         drawer::wait_closed(monitor);
     }
-    monitor.send("\x1dl").unwrap();
+    monitor.send("\x0c").unwrap();
 }
 
 /// Closes `monitor`'s links dialog with Escape, and waits until it has
@@ -256,7 +256,7 @@ fn home_01_two_monitors_of_one_home_each_drive_a_remote_session() {
 
         // Delete from each: a Kill across that monitor's own stream.
         for (monitor, title, id) in [(&mut first, "Alpha", &alpha), (&mut second, "Beta", &beta)] {
-            monitor.send("\x1dg").unwrap();
+            monitor.send("\x07").unwrap();
             monitor.send(title).unwrap();
             lists(monitor, &[&["yak", title]]);
             monitor.send("\x1b[3~").unwrap();

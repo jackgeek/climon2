@@ -232,7 +232,7 @@ fn hos_04_a_hostile_relay_reaches_no_session_but_its_own() {
         still.redial(&hub, 1);
         let units = broken(&relay);
         assert_eq!(units.last(), Some(&VIOLATION.to_vec()), "{units:?}");
-        monitor.send("\x1dg").unwrap();
+        monitor.send("\x07").unwrap();
         let listed = lists(
             &mut monitor,
             &[

@@ -82,7 +82,7 @@ fn str_08_a_remote_sessions_annotations_are_read_and_saved() {
     let mut monitor = hub_monitor(&hub);
     selected(&mut monitor, "Alpha");
 
-    monitor.send("\x1dr").unwrap();
+    monitor.send("\x12").unwrap();
     waits(&monitor, "the editor on the name", |screen| {
         screen.contains("Name") && screen.contains("Colour")
     });
@@ -111,7 +111,7 @@ fn str_08_a_remote_sessions_annotations_are_read_and_saved() {
     local.send(ESCAPE).unwrap();
 
     // Each field cleared: the name erased, no colour, the note erased.
-    monitor.send("\x1dr").unwrap();
+    monitor.send("\x12").unwrap();
     monitor.send("\x7f\x7f\x7f\t").unwrap();
     waits(&monitor, "the name cleared", |screen| {
         !row(screen, 0).contains("api")
@@ -128,7 +128,7 @@ fn str_08_a_remote_sessions_annotations_are_read_and_saved() {
         |screen| !screen.contains("api • Alpha"),
     );
     // The name is focused, so the colour and note update in place.
-    local.send("\x1dr").unwrap();
+    local.send("\x12").unwrap();
     waits(&local, "nothing stored", |screen| {
         screen.contains("none") && !screen.contains("first") && !screen.contains("green")
     });
@@ -183,7 +183,7 @@ fn str_10_a_remote_session_whose_daemon_lacks_annotations_is_read_only() {
     let mut monitor = hub_monitor(&hub);
     selected(&mut monitor, &format!("Vintage {SECOND}"));
 
-    monitor.send("\x1dr").unwrap();
+    monitor.send("\x12").unwrap();
     let screen = waits(&monitor, "read-only with the daemon's reason", |screen| {
         screen.contains("Colour")
             && screen.contains("This session's daemon cannot store a name, colour or note.")
@@ -199,7 +199,7 @@ fn str_10_a_remote_session_whose_daemon_lacks_annotations_is_read_only() {
         row(screen, 0).contains("Vintage") && !screen.contains("Colour")
     });
     // Reopened after the typing was read: nothing was taken or saved.
-    monitor.send("\x1dr").unwrap();
+    monitor.send("\x12").unwrap();
     waits(&monitor, "read-only again", |screen| {
         screen.contains("Colour") && screen.contains("daemon cannot store")
     });
@@ -241,7 +241,7 @@ fn str_09_two_monitors_editing_one_remote_session_last_save_wins() {
         screen.contains("hub note")
     });
     // Escape closes an editor only once its save is answered, and until
-    // then the editor takes every key, prefix+r too (#1028): each local
+    // then the editor takes every key, Ctrl+R too (#1028): each local
     // save is waited out on the local screen before the next key.
     local.send("\x1dn").unwrap();
     local.send("local note").unwrap();
@@ -255,7 +255,7 @@ fn str_09_two_monitors_editing_one_remote_session_last_save_wins() {
     waits(&monitor, "the conflict", |screen| {
         screen.contains("hub note") && screen.contains("Changed on another monitor")
     });
-    local.send("\x1dr").unwrap();
+    local.send("\x12").unwrap();
     local.send("local").unwrap();
     waits(&local, "the local name typed", |screen| {
         screen.contains("[ local ")
@@ -272,7 +272,7 @@ fn str_09_two_monitors_editing_one_remote_session_last_save_wins() {
     waits(&monitor, "the hub's note saved", |screen| {
         !screen.contains("Colour")
     });
-    local.send("\x1dr").unwrap();
+    local.send("\x12").unwrap();
     waits(&local, "the hub's note won", |screen| {
         screen.contains("hub note") && !screen.contains("local note")
     });
@@ -302,7 +302,7 @@ fn loss_10_a_lost_link_keeps_the_last_values_read_only_until_it_returns() {
     titled(&relay.package, "Gamma");
     let mut monitor = hub_monitor(&hub);
     selected(&mut monitor, "Gamma");
-    monitor.send("\x1drold\t").unwrap();
+    monitor.send("\x12old\t").unwrap();
     waits(&monitor, "the name saved", |screen| {
         row(screen, 0).contains("old • Gamma")
     });
@@ -317,7 +317,7 @@ fn loss_10_a_lost_link_keeps_the_last_values_read_only_until_it_returns() {
     waits(&monitor, "closed, the last name kept", |screen| {
         row(screen, 0).contains("old • Gamma") && !screen.contains("Colour")
     });
-    monitor.send("\x1dr").unwrap();
+    monitor.send("\x12").unwrap();
     waits(&monitor, "read-only", |screen| {
         screen.contains("Not connected") && !screen.contains("changes not saved")
     });
@@ -331,7 +331,7 @@ fn loss_10_a_lost_link_keeps_the_last_values_read_only_until_it_returns() {
     waits(&local, "the session on the relay's machine", |screen| {
         row(screen, 0).contains("old • Gamma")
     });
-    local.send(format!("\x1dr\x7f\x7f\x7fgap{ESCAPE}")).unwrap();
+    local.send(format!("\x12\x7f\x7f\x7fgap{ESCAPE}")).unwrap();
     waits(&local, "renamed in the gap", |screen| {
         row(screen, 0).contains("gap • Gamma")
     });
@@ -343,7 +343,7 @@ fn loss_10_a_lost_link_keeps_the_last_values_read_only_until_it_returns() {
     waits(&monitor, "the new name after the reconnect", |screen| {
         row(screen, 0).contains("gap • Gamma")
     });
-    monitor.send("\x1dr").unwrap();
+    monitor.send("\x12").unwrap();
     waits(&monitor, "editable again", |screen| {
         screen.contains("[ gap ") && !screen.contains("Not connected")
     });
@@ -397,7 +397,7 @@ fn lim_14_the_largest_annotations_record_crosses_at_the_least_ceilings() {
     });
     // With the name focused, the note updates in place once the session
     // daemon's record of it arrives; a focused note would keep its draft.
-    local.send("\x1dr").unwrap();
+    local.send("\x12").unwrap();
     waits(&local, "the note stored whole", |screen| {
         screen.contains(&shown)
     });
@@ -416,7 +416,7 @@ fn lim_14_the_largest_annotations_record_crosses_at_the_least_ceilings() {
         .send(format!("{first}\x1b[H\x1b[3~!{ESCAPE}"))
         .unwrap();
     // With the name focused, the note updates in place when it arrives.
-    monitor.send("\x1dr").unwrap();
+    monitor.send("\x12").unwrap();
     waits(&monitor, "the change read back over the link", |screen| {
         screen.contains(" !\"\"\"") && !screen.contains("Link lost")
     });
