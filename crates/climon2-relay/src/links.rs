@@ -492,8 +492,14 @@ impl Links {
 /// The Hello this relay states, under `name`: the longest record it
 /// accepts is `relay.limits.payload.wire_frame_bytes`, `largest`.
 fn largest(name: &str, largest: u32) -> Hello {
-    Hello::new(env!("CARGO_PKG_VERSION"), name, largest).expect("this release's Hello is valid")
+    Hello::new(env!("CARGO_PKG_VERSION"), name, largest)
+        .and_then(|hello| hello.listing(CAPABILITIES))
+        .expect("this release's Hello is valid")
 }
+
+/// The link capabilities this relay lists: `yield-v1`, which carries Yield
+/// and Retake (#1312; ADR 0019).
+const CAPABILITIES: [&str; 1] = [climon2_link::client::YIELD];
 
 impl Drop for Links {
     /// Every link closes as "relay stopping", and the listener closes once
@@ -607,6 +613,9 @@ fn connection(
         doing.turn("recording the link");
         held.lapsed(end, &doing);
         keep(end, relay, &mut held)?;
+        if let Link::Established(peer) = end.link() {
+            streams.carrying(&peer.shared);
+        }
         place.settled(held.key.is_some());
         doing.turn("advertising sessions");
         let next = advertise(end, &relay.sessions, &mut advertising);
