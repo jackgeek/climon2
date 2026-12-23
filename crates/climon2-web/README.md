@@ -296,6 +296,9 @@ tested is everything up to the connection (`src/push.rs` and
   an owner-only file. One counts only for a browser that is paired, at the
   address it was paired at. A file that is not whole and valid is an error
   in the log, and then nothing is sent.
+- **The setting** `web.notifications.enabled`, when it is off, stops all
+  of it: no file of subscriptions is read, no key is made and nothing is
+  sent.
 
 A push service learns that this web monitor sent something, to which
 device, when and from which IP address, and the public half of the
@@ -691,6 +694,11 @@ in `pins/THIRD-PARTY-NOTICES.txt`.
   and `crates/climon2-e2e/tests/web_notifications.rs` (WPUSH-02), which
   runs on a test build alone: only one is told of the push service
   stand-in.
+- `tests/notifications.rs` runs the executable in a home that holds a
+  subscription: told of the push service stand-in it sends through it,
+  told of nothing or of an address that is not loopback it says once that
+  notifications are not sent, and with the setting off it does neither.
+  The stand-in itself is `climon2_test_term::push_service`.
   A page test, `crates/climon2-e2e/browser/tests/sessions.spec.ts`, holds in
   three browsers that a session's text is listed as text.
 - `crates/climon2-e2e/browser/tests/pairing.spec.ts` holds the Page layer
