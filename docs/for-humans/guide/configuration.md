@@ -282,6 +282,8 @@ Linux and macOS print; Windows prints one of its own.
 [tui]
 # Whether the command palette hint and the first-run toast show.
 # show_key_hints = true
+# Whether a toast shares a tip when the monitor starts, each at most twice.
+# show_tips = true
 # Whether anything moves; false also stops colours being queried.
 # animations = true
 # Whether the interface draws colour; NO_COLOR also turns it off. "auto" or "never".
@@ -304,7 +306,7 @@ Linux and macOS print; Windows prints one of its own.
 # drawer_text_fade_in = 100
 # Milliseconds a toast's border takes to draw; 0 is immediate. 0 to 5000.
 # toast_border = 400
-# Milliseconds a toast stays before it fades. 0 to 5000.
+# Milliseconds a toast stays before it fades; a tip always stays 8 seconds. 0 to 5000.
 # toast_hold = 2000
 # Milliseconds a toast takes to fade; 0 is immediate. 0 to 5000.
 # toast_fade = 300
@@ -512,6 +514,14 @@ binding or text from an app. The hints are the command palette's key in the
 top row, the key letters on the links dialog's buttons, and the notes at
 start-up that say how to open the palette and how to bring hidden drawers back.
 `Ctrl+B` still opens the key bindings screen.
+
+**Tips.** When `tui.show_tips` (default true) is false, the monitor shares no
+[tips](monitor.md#tips) when it starts. It is separate from
+`tui.show_key_hints`: with only key hints off, the tips that name a key are left
+out and the others still show. A tip always stays for 8 seconds:
+`tui.animation_ms.toast_hold` is for every other toast, and there is no setting
+for a tip's time. How often each tip has shown is kept in the
+[preferences file](../behaviour/monitor/saved-files.md#the-preferences-file).
 
 **Bell.** There is no bell setting. Toasts ring your terminal's bell unless
 `bell = false` is saved in the
@@ -843,6 +853,7 @@ command everywhere else.
 **Error messages.** Each starts `config.toml is invalid:` and names the
 setting by its full path. The first error found is reported:
 
+- `tui.show_tips must be true or false`
 - `tui.animation_ms.toast_hold must be an integer from 0 to 5000`
 - `tui.chrome_dimensions.session_drawer.small.width must be 8 to 65535 cells or "1%" to "100%"`
 - `tui.chrome_dimensions.session_drawer.small.min_width must be an integer from 8 to 65535`

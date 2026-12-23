@@ -247,7 +247,7 @@ filesystem access is `config::ConfigSource::read`, one read of `config.toml`.
   - `config::tui::TuiSettings` (spec #845 SET-01, SET-02, #849): every `tui`
     setting with its documented default, read by a hand-written walker so
     each fault gets the message the configuration guide lists:
-    `show_key_hints`, `animations`, `color` (`ColorSetting::colours` applies
+    `show_key_hints`, `show_tips`, `animations`, `color` (`ColorSetting::colours` applies
     `NO_COLOR`), the sessions drawer widths, `animation_ms`, `toast`, the
     status bar items, the `theme` (`theme.rs`: colours, styles merged field
     by field) and the `keys` mode (`keys.rs`). No command's keys are a

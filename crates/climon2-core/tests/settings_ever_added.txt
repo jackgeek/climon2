@@ -129,6 +129,7 @@ tui.chrome_dimensions.session_drawer.small.width: width of at least 8 cells or a
 tui.color: one of auto never
 tui.keys.mode: one of direct prefixed
 tui.show_key_hints: boolean
+tui.show_tips: boolean
 tui.status_bar.items: status bar items
 tui.theme.bar.control: style
 tui.theme.bar.error: style

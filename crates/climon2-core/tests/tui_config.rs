@@ -76,7 +76,7 @@ fn set02_every_default_is_the_documented_one() {
     ] {
         assert_eq!(tui(text), defaults, "{text}");
     }
-    assert!(defaults.show_key_hints && defaults.animations);
+    assert!(defaults.show_key_hints && defaults.show_tips && defaults.animations);
     assert_eq!(defaults.color, ColorSetting::Auto);
     assert_eq!(
         (defaults.session_drawer.small, defaults.session_drawer.large),
@@ -210,6 +210,7 @@ fn set01_every_setting_accepts_its_limits() {
     let text = r##"
         [tui]
         show_key_hints = false
+        show_tips = false
         animations = false
         color = "never"
         [tui.chrome_dimensions.session_drawer]
@@ -242,7 +243,7 @@ fn set01_every_setting_accepts_its_limits() {
         mode = "prefixed"
     "##;
     let settings = tui(text);
-    assert!(!settings.show_key_hints && !settings.animations);
+    assert!(!settings.show_key_hints && !settings.show_tips && !settings.animations);
     assert_eq!(settings.color, ColorSetting::Never);
     assert_eq!(
         (settings.session_drawer.small, settings.session_drawer.large),
@@ -330,6 +331,10 @@ fn set01_each_fault_is_refused_with_the_listed_message() {
         (
             "tui.show_key_hints = \"true\"".to_owned(),
             "tui.show_key_hints must be true or false".to_owned(),
+        ),
+        (
+            "tui.show_tips = \"no\"".to_owned(),
+            "tui.show_tips must be true or false".to_owned(),
         ),
         (
             "tui.animations = 1".to_owned(),

@@ -25,6 +25,8 @@ use toml::Value;
 pub struct TuiSettings {
     /// Whether the palette hint and the first-run toast show.
     pub show_key_hints: bool,
+    /// Whether each start may share a tip in a toast (#2082).
+    pub show_tips: bool,
     /// Whether anything moves; false also means colours are not queried.
     pub animations: bool,
     pub color: ColorSetting,
@@ -42,6 +44,7 @@ impl Default for TuiSettings {
     fn default() -> Self {
         Self {
             show_key_hints: true,
+            show_tips: true,
             animations: true,
             color: ColorSetting::Auto,
             session_drawer: DrawerWidths::default(),
@@ -69,6 +72,10 @@ impl TuiSettings {
                 &|s| {
                     let shown = tui.boolean("show_key_hints", s.show_key_hints);
                     shown.map(|shown| s.show_key_hints = shown)
+                },
+                &|s| {
+                    tui.boolean("show_tips", s.show_tips)
+                        .map(|shown| s.show_tips = shown)
                 },
                 &|s| {
                     tui.boolean("animations", s.animations)

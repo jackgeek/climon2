@@ -50,6 +50,7 @@ pub enum Kind {
 pub enum FieldDefault {
     Text(&'static str),
     Boolean(bool),
+    Integer(i64),
     /// The `config.toml` setting at this path.
     Setting(&'static str),
 }
@@ -80,7 +81,21 @@ impl fmt::Display for Kind {
     }
 }
 
-const FIELDS: [Field; 8] = [
+/// How often the monitor has shown one of its tips (#2082): a whole number,
+/// which a write raises by one.
+const fn tip(name: &'static str, changed_by: &'static str) -> Field {
+    Field {
+        name,
+        kind: Kind::Integer {
+            min: 0,
+            max: u16::MAX as i64,
+        },
+        default: FieldDefault::Integer(0),
+        changed_by,
+    }
+}
+
+const FIELDS: [Field; 13] = [
     Field {
         name: "key_mode",
         kind: Kind::Choice(&["direct", "prefixed"]),
@@ -133,6 +148,26 @@ const FIELDS: [Field; 8] = [
         default: FieldDefault::Boolean(false),
         changed_by: "The first-run toast ([keys](keys.md#key-hints-and-the-first-run-toast))",
     },
+    tip(
+        "tip_attention_jump_shown",
+        "Each showing of the [tip](toasts.md#tips) about jumping to a session that needs attention",
+    ),
+    tip(
+        "tip_name_and_colour_shown",
+        "Each showing of the tip about naming and colouring a session",
+    ),
+    tip(
+        "tip_snapshot_mode_shown",
+        "Each showing of the tip about Snapshot mode",
+    ),
+    tip(
+        "tip_machine_links_shown",
+        "Each showing of the tip about linking another machine",
+    ),
+    tip(
+        "tip_vscode_title_shown",
+        "Each showing of the tip about VS Code's terminal tab",
+    ),
 ];
 
 /// Every live field, in the order of the specification's table.

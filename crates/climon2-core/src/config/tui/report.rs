@@ -19,6 +19,7 @@ impl TuiSettings {
     fn report(&self) -> Value {
         let Self {
             show_key_hints,
+            show_tips,
             animations,
             color,
             session_drawer,
@@ -33,6 +34,7 @@ impl TuiSettings {
             .map(|items| items.iter().map(StatusItem::report).collect());
         json!({
             "show_key_hints": show_key_hints,
+            "show_tips": show_tips,
             "animations": animations,
             "color": color.name(),
             "chrome_dimensions": { "session_drawer": session_drawer.report() },

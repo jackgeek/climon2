@@ -42,12 +42,19 @@ const fn animation(path: &'static str, default: u64, description: &'static str) 
 }
 
 /// Everything under `tui` before the theme.
-pub(super) const TUI: [Setting; 17] = [
+pub(super) const TUI: [Setting; 18] = [
     Setting::new(
         "tui.show_key_hints",
         Kind::Boolean,
         Value::Boolean(true),
         "Whether the command palette hint and the first-run toast show.",
+    )
+    .to(MONITOR),
+    Setting::new(
+        "tui.show_tips",
+        Kind::Boolean,
+        Value::Boolean(true),
+        "Whether a toast shares a tip when the monitor starts, each at most twice.",
     )
     .to(MONITOR),
     Setting::new(
@@ -108,7 +115,7 @@ pub(super) const TUI: [Setting; 17] = [
     animation(
         "tui.animation_ms.toast_hold",
         2000,
-        "Milliseconds a toast stays before it fades.",
+        "Milliseconds a toast stays before it fades; a tip always stays 8 seconds.",
     ),
     animation(
         "tui.animation_ms.toast_fade",
