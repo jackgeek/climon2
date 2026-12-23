@@ -141,7 +141,8 @@ impl Interface {
     /// takes them (#113); with none open, a wheel notch scrolls a selected
     /// read-only session's history (#116). Over an application that does
     /// not report the mouse, a wheel notch scrolls its history a row, or on
-    /// its alternate screen is a cursor key with alternate scroll on (#112).
+    /// its alternate screen is a cursor key with alternate scroll on (#112),
+    /// and a press and its drag select text ([`super::selecting`], #1505).
     fn mouse(&mut self, mouse: Mouse, typed: &mut Vec<u8>) -> io::Result<Option<Ending>> {
         let taking = self.taking();
         let toasted = self.toasted(mouse);
@@ -156,6 +157,7 @@ impl Interface {
             };
             (&taking.target, area)
         });
+        let within = !self.gestures.idle();
         let cell = self.gestures.route(mouse, target.filter(|_| !toasted));
         let Some((cell, taking)) = cell.zip(taking) else {
             return self.local(mouse, toasted);
@@ -164,7 +166,7 @@ impl Interface {
             Some(Wheel::History(rows)) => self.ask(library::Action::Look(Look::Scroll(rows))),
             Some(Wheel::Key(key)) => Key::Cursor(key).encode(&taking.modes, typed),
             Some(Wheel::Nothing) => {}
-            None => mouse::encode(mouse, cell, &taking.modes, typed),
+            None => self.pointed((mouse, cell), (&taking, within), typed),
         }
         Ok(None)
     }

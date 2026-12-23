@@ -37,6 +37,7 @@ mod preferences;
 mod queries;
 mod router;
 mod screen;
+mod selection;
 mod theme;
 mod title;
 mod toast;

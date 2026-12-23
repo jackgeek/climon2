@@ -152,6 +152,7 @@ mod tests {
             colours: &Colours::new(None),
             now: instant(),
             flash: false,
+            selection: None,
             session: Some(Session {
                 id: &id,
                 label: "vim",

@@ -139,6 +139,46 @@ impl Mouse {
     }
 }
 
+/// What a report means to a text selection (#1505; text-selection.md,
+/// "Gestures", "Copying"): the left button presses, drags and releases, and
+/// a right-click copies.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Stroke {
+    /// The left button went down, with Alt held or not.
+    Press { alt: bool },
+    /// The pointer moved with the left button held.
+    Drag,
+    /// The left button went up.
+    Release,
+    /// The right button went down.
+    Copy,
+    /// Anything else: another button, motion with none held, the wheel.
+    Other,
+}
+
+const ALT: u16 = 8;
+const RIGHT: u16 = 2;
+
+impl Mouse {
+    /// The stroke, whatever other modifiers were held.
+    pub(crate) fn stroke(self) -> Stroke {
+        match (self.kind(), self.code & BUTTON) {
+            (Kind::Press, 0) => Stroke::Press {
+                alt: self.code & ALT != 0,
+            },
+            (Kind::Motion, 0) => Stroke::Drag,
+            (Kind::Release, 0) => Stroke::Release,
+            (Kind::Press, RIGHT) => Stroke::Copy,
+            _ => Stroke::Other,
+        }
+    }
+
+    /// Whether a button went down.
+    pub(crate) fn pressed(self) -> bool {
+        self.kind() == Kind::Press
+    }
+}
+
 /// The application's columns and rows that the host shows.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct Area {
@@ -678,5 +718,33 @@ mod tests {
         }
         assert_eq!(mouse(0, 5, 7, false).host_cell(), (4, 6));
         assert_eq!(mouse(0, 0, 0, false).host_cell(), (0, 0));
+    }
+
+    /// CLP-04 (pure supplement, #1505): to a text selection the left button
+    /// presses, with or without Alt, drags and releases, and the right
+    /// button's press copies, whatever else is held; its release, its
+    /// motion, the middle button, bare motion and the wheel are nothing.
+    #[test]
+    fn clp_04_the_left_button_selects_and_the_right_button_copies() {
+        let stroke = |code, released| mouse(code, 1, 1, released).stroke();
+        for held in [0, 4, 16, 20] {
+            assert_eq!(stroke(held, false), Stroke::Press { alt: false });
+            assert_eq!(stroke(8 + held, false), Stroke::Press { alt: true });
+            assert_eq!(stroke(32 + held, false), Stroke::Drag);
+            assert_eq!(stroke(40 + held, false), Stroke::Drag);
+            assert_eq!(stroke(held, true), Stroke::Release);
+            assert_eq!(stroke(2 + held, false), Stroke::Copy);
+            assert_eq!(stroke(10 + held, false), Stroke::Copy);
+            for other in [1, 33, 34, 35, 64, 65, 66] {
+                assert_eq!(stroke(other + held, false), Stroke::Other, "{other}");
+            }
+            assert_eq!(stroke(2 + held, true), Stroke::Other);
+            assert_eq!(stroke(1 + held, true), Stroke::Other);
+        }
+        assert!(press(1, 1).pressed());
+        assert!(mouse(2, 1, 1, false).pressed());
+        assert!(!drag(1, 1).pressed());
+        assert!(!release(1, 1).pressed());
+        assert!(!mouse(64, 1, 1, false).pressed());
     }
 }

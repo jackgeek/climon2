@@ -31,6 +31,7 @@ mod fade;
 mod frame;
 mod history;
 mod layout;
+mod selected;
 mod slide;
 mod status;
 mod top;
@@ -176,6 +177,8 @@ pub(crate) struct Scene<'a> {
     /// Whether a dropped key is flashing the reason on screen (#1503).
     pub(crate) flash: bool,
     pub(crate) session: Option<Session<'a>>,
+    /// The text selection on that session, if there is one (#1505).
+    pub(crate) selection: Option<&'a crate::selection::TextSelection>,
     /// How the monitor colours its own cells (#848).
     pub(crate) theme: Theme,
     /// The key mode, which the status drawer shows (#851).
