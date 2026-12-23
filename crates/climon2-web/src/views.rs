@@ -607,6 +607,29 @@ mod tests {
             assert_eq!(hall.views.len(), 0);
         }
 
+        /// WMSG-02 (W4): a browser that goes on sending after a message that the
+        /// protocol does not allow has the 10 seconds from that message and no
+        /// more: what it sends meanwhile is not done, and gives it no more time.
+        #[test]
+        fn wmsg_02_a_browser_that_goes_on_after_a_violation_gets_no_more_time() {
+            let mut hall = Hall::new();
+            let mut browser = hall.opened();
+            let before = hall.preferences.message().to_owned();
+            let unknown = Frame::text(json!({ "type": "no_such" }).to_string());
+            hall.sent(browser.get_ref(), vec![unknown], AT + SECOND);
+            let Frame::Close(Some(frame)) = browser.read().unwrap() else {
+                panic!("no close");
+            };
+            assert_eq!(u16::from(frame.code), 4007);
+            let after = set(1, "bell", json!(true));
+            hall.sent(browser.get_ref(), vec![after], AT + 6 * SECOND);
+            hall.turn(&[true], AT + 11 * SECOND - MILLI);
+            assert_eq!(hall.views.len(), 1, "a millisecond before");
+            assert_eq!(hall.preferences.message(), before);
+            hall.turn(&[true], AT + 11 * SECOND);
+            assert_eq!(hall.views.len(), 0);
+        }
+
         /// A way a request can fail: the code of its `result`, and what makes
         /// it fail so.
         type Fails = (&'static str, fn(&mut Hall));

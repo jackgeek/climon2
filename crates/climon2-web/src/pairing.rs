@@ -220,7 +220,7 @@ struct Under {
 }
 
 /// The pairing under way, if any, and what is told of those before it.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub(crate) struct Pairing {
     under: Option<Under>,
     /// How many pairings this run started.
@@ -241,14 +241,7 @@ pub(crate) struct Pairing {
 impl Pairing {
     /// No pairing is under way.
     pub(crate) fn new() -> Self {
-        Self {
-            under: None,
-            started: 0,
-            admitted: None,
-            unanswered: None,
-            ended: None,
-            events: Vec::new(),
-        }
+        Self::default()
     }
 
     fn happened(&mut self, starter: Starter, happened: Happened) {
