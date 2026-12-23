@@ -138,7 +138,10 @@ The dialog opens with the focus on the table. The focus stays on its command
 while the buttons change with the highlighted relay, and moves to
 `[ Esc Close ]` when that command's button goes. A link can change at any
 moment, so once the focus has moved that way, or the highlighted relay is
-gone, Space, Enter and a click press nothing until the screen has shown it.
+gone, Space, Enter and a click press nothing until the screen has shown it. A
+relay command's key waits in the same way: it never acts on a relay the screen
+has not yet shown highlighted, unless the user's own key or wheel moved the
+highlight there.
 After a form or the Forget confirmation closes, the focus is
 back on the button that opened it.
 

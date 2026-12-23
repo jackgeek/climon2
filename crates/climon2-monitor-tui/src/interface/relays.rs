@@ -140,6 +140,65 @@ mod tests {
         })
     }
 
+    /// LNK-03 and LNK-06 (Monitor supplement, #1489): another monitor of the
+    /// home forgets the highlighted relay, and the highlight falls to the
+    /// first. A relay command's key typed before a frame has shown that acts
+    /// on no relay; after the frame it acts on the relay highlighted there.
+    #[test]
+    fn lnk_03_a_relay_commands_key_waits_for_the_relay_to_be_seen() {
+        let directory = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(directory.path()).unwrap();
+        remember(
+            &home,
+            &[record(1, "first", true), record(2, "second", true)],
+        );
+        let runtime = Runtime::prepared(&home);
+        let mut stopping = Stopping(started(&home), runtime);
+        let interface = &mut stopping.0;
+        let show = |interface: &mut Interface| {
+            // The host has taken what was queued, so a frame is drawn.
+            interface.output = crate::host::Output::default();
+            interface.show().unwrap();
+        };
+        let asked = |interface: &mut Interface| {
+            interface.input(b"e").unwrap();
+            interface.input(b"\x1b[3~").unwrap();
+            !interface.device.links.on_table()
+        };
+        interface.input(b"\x0c").unwrap();
+        assert!(!asked(interface), "no frame has shown the dialog");
+        show(interface);
+        interface.input(b"\x1b[B").unwrap();
+        assert!(asked(interface), "the user moved to it");
+        interface.input(b"\x1b\x1b[I").unwrap();
+        assert!(interface.device.links.on_table());
+        show(interface);
+
+        let layout = climon2_core::layout::HomeLayout::at(&home).unwrap();
+        climon2_monitor::links::forget(&layout, "second").unwrap();
+        crate::give_up::wait_for("the relay forgotten elsewhere", || {
+            let events = interface.monitor.step(&super::System, &interface.device);
+            interface.deliver(events);
+            (interface.monitor.relays().len() == 1).then_some(())
+        });
+        assert!(!asked(interface), "the first relay was not seen");
+        show(interface);
+        assert!(asked(interface), "now it was");
+        interface.input(b"\x1b\x1b[I").unwrap();
+        interface.collected();
+        interface.show().unwrap();
+    }
+
+    /// The pairing store of `home` holding `relays`.
+    fn remember(home: &std::path::Path, relays: &[serde_json::Value]) {
+        use climon2_platform::private::{create_private_file, private_directory};
+        use std::io::Write;
+        private_directory(&home.join("links")).unwrap();
+        let store = serde_json::json!({ "version": 1, "relays": relays });
+        let mut file = create_private_file(&home.join("links/relays.json")).unwrap();
+        file.write_all(store.to_string().as_bytes()).unwrap();
+    }
+
     /// LNK-07 (Monitor supplement): from a home's own pairing store, the
     /// library gives a reason for both a relay its user disconnected and
     /// one that forgot this home; the links slot draws the mark of the
@@ -147,18 +206,14 @@ mod tests {
     /// mark is filled and no name follows.
     #[test]
     fn lnk_07_a_relay_its_user_disconnected_is_not_drawn_as_down() {
-        use climon2_platform::private::{create_private_file, private_directory};
         use climon2_vt::view::{Ansi, Colour, Content, Screen};
         use climon2_vt::{Geometry, Limits, Model, Parser};
-        use std::io::Write;
         let directory = tempfile::tempdir().unwrap();
         let home = std::fs::canonicalize(directory.path()).unwrap();
-        private_directory(&home.join("links")).unwrap();
-        let relays = [record(1, "gone", true), record(2, "forgot", false)];
-        let store = serde_json::json!({ "version": 1, "relays": relays });
-        let mut file = create_private_file(&home.join("links/relays.json")).unwrap();
-        file.write_all(store.to_string().as_bytes()).unwrap();
-        drop(file);
+        remember(
+            &home,
+            &[record(1, "gone", true), record(2, "forgot", false)],
+        );
         let runtime = Runtime::prepared(&home);
         let mut stopping = Stopping(started(&home), runtime);
         let interface = &mut stopping.0;

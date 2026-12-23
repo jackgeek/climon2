@@ -148,10 +148,13 @@ impl LinksDialog {
     }
 
     /// The relay it highlights among `relays` while it is open and no
-    /// pairing runs, which a relay command acts on.
+    /// pairing runs, which a relay command acts on: none until its user
+    /// knows it is the highlighted one, as another monitor can forget the
+    /// one they saw at any moment.
     pub(crate) fn relay(&self, relays: &[RelayView]) -> Option<HighlightedRelay> {
         let open = self.open && !self.pairing();
         let relay = self.highlighted(relays).filter(|_| open)?;
+        self.bar.borrow().knows(relay).then_some(())?;
         Some(HighlightedRelay {
             relay: relay.relay,
             offers: relay.offers,
@@ -725,12 +728,16 @@ mod tests {
     /// LNK-03 (pure supplement): the relay a relay command acts on is the
     /// highlighted one, with what applies to it, while the dialog is open
     /// and no pairing runs; it follows its relay however the rows change.
+    /// Once that relay has gone it is none until a frame shows the next one
+    /// highlighted.
     #[test]
     fn lnk_03_relay_commands_act_on_the_highlighted_relay() {
         let mut dialog = LinksDialog::new(prefix(), &keymap(), true);
         let listed = relays();
         assert_eq!(dialog.relay(&listed), None, "closed");
         dialog.open();
+        assert_eq!(dialog.relay(&listed), None, "no frame has shown one");
+        rendered(&dialog, &listed, 100, 20);
         let at = |index: usize| {
             Some(HighlightedRelay {
                 relay: listed[index].relay,
@@ -747,6 +754,10 @@ mod tests {
             Some(listed[1].relay)
         );
         let gone = [listed[2].clone()];
+        assert_eq!(dialog.relay(&gone), None, "not seen highlighted");
+        dialog.input(&DOWN, &gone);
+        assert_eq!(dialog.relay(&gone), None, "nor chosen from a seen one");
+        rendered(&dialog, &gone, 100, 20);
         assert_eq!(
             dialog.relay(&gone).map(|relay| relay.relay),
             Some(listed[2].relay)
