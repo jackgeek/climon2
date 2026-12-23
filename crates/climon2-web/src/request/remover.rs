@@ -15,13 +15,14 @@
 //!   first, and it may carry no body. Its path is not checked: that is
 //!   the point.
 //! - **The answer** is the same for every path: [`SCRIPT`], never stored,
-//!   with the headers every answer carries. It widens no scope.
+//!   with the headers every answer carries. It widens no scope. It is
+//!   answered as a file of the page is, [`WORKER`], which no path names.
 //!
 //! The notification worker's own path is the one exception, and stays so
 //! when that worker is served: a marked request for [`OWN`] is answered
 //! as that path is answered without the mark.
 use super::Request;
-use crate::answers::{self, Answer};
+use crate::page::File;
 
 /// The one path a worker of the web monitor's own is served at (web view
 /// protocol, HTTP paths).
@@ -31,11 +32,9 @@ pub(crate) const OWN: &str = "/notify/worker.js";
 /// what it says.
 const MARK: (&str, &[u8]) = ("Service-Worker", b"script");
 
-const KIND: &str = "text/javascript; charset=utf-8";
-
 /// The worker that removes itself: it takes the place of the one the
 /// browser holds at once, unregisters, and reloads each page it controls.
-pub(crate) const SCRIPT: &str = "\
+const SCRIPT: &str = "\
 // climon2: this worker is not the web monitor's own. It removes itself and
 // reloads its pages.
 self.addEventListener(\"install\", () => self.skipWaiting());
@@ -61,13 +60,16 @@ impl Request<'_> {
     }
 }
 
-/// The worker that removes itself, as an answer.
-pub(super) fn answer() -> Answer {
-    Answer {
-        head: answers::head("200 OK", KIND, SCRIPT.len(), answers::NEVER_KEPT, &[]),
-        body: SCRIPT.as_bytes(),
-    }
-}
+/// The worker that removes itself, as a file. It has no path of its own:
+/// it answers at every path, and a file outside `/assets/` is never
+/// stored.
+pub(super) static WORKER: File = File {
+    path: "",
+    kind: "text/javascript; charset=utf-8",
+    plain: SCRIPT.as_bytes(),
+    brotli: None,
+    gzip: None,
+};
 
 #[cfg(test)]
 mod tests {

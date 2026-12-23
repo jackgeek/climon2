@@ -29,10 +29,7 @@ use climon2_test_term::{
 use nix::sys::signal::Signal;
 use support::{
     Package,
-    web::{
-        listing, next, pair, paired, quiet, shown_code, started, terminal, unhurried,
-        unhurried_command,
-    },
+    web::{listing, next, pair, paired, quiet, shown_code, terminal, unhurried, unhurried_command},
 };
 
 const OK: &str = "200 OK";
@@ -195,7 +192,7 @@ self.addEventListener(\"activate\", (event) => {
 fn wreq_16_a_request_for_a_foreign_workers_script_gets_a_worker_that_removes_itself() {
     let package = Package::new();
     let public = "web.example.com";
-    let web = started(&package, &listing(&[format!("https://{public}")]));
+    let web = unhurried(&package, &listing(&[format!("https://{public}")]));
     let host = local(&web);
     let marked = |method: &str, target: &str, host: &str| {
         Request::new(method, target)
