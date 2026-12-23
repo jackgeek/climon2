@@ -12,8 +12,16 @@ order. A worker with no warm build keeps the suite's order, as a later run may n
 earlier one builds.
 
 The mutator gives a worker a new overlay for each mutated file it moves to, and removes the
-old one, so elsewhere than on Windows each copies the warm build again. On Windows a
-worker's build does not go with them: it is kept under `target/mutation-kept/<worker>`, and
+old one. A worker's build does not go with it. Elsewhere than on Windows each mutant's run
+ends by moving the build out of the overlay, into `kept-worker-N` beside it, and the
+worker's next run moves it back to the same path, so Cargo sees one path throughout. Where
+that run's mutant is another file's, the build is first made what a new copy of the warm
+build would be: whatever differs from the warm build is replaced from it, and the rest, by
+far the most, stays. So a mutant is built and judged from the same files as with a new
+copy. A run the mutator kills leaves its build in the overlay, and a worker that moves to
+another file then copies the warm build whole.
+
+On Windows a worker's build is kept under `target/mutation-kept/<worker>`, and
 Cargo runs there through a junction that points at the worker's current overlay. Cargo sees
 one path whatever overlay is behind it, so a worker copies the warm build once and builds
 only what a mutant changed, instead of copying and rebuilding for every file. Cargo takes a
@@ -74,7 +82,8 @@ When `CLIMON2_MUTATION_TIMINGS` names a file, each stage of a mutant appends a l
 for its build and one for its tests: the time, the worker, the mutated source, the stage,
 `build` or `test`, the seconds it took and its exit status, separated by tabs. It shows
 which stage killed each mutant and what it cost. Each copy of the warm build notes a line
-too, on Linux and macOS with a failed copy's status, as the stage `warm build` and `copy`.
+too, on Linux and macOS with a failed copy's status, as the stage `warm build` and `copy`,
+and so does each kept build brought back to it, as `kept build` and `copy`.
 `mutation-timings.py` summarizes the file.
 
 The mutator counts any run of this script that fails as a kill, whatever failed. So when
@@ -140,6 +149,7 @@ import os
 from pathlib import Path
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -167,8 +177,14 @@ SUITE = "suite"
 SCRATCH = "tmp"
 # The variable that names the folder of the mutants' run records.
 RECORD = "CLIMON2_MUTATION_RECORD"
-# What the timings file calls a copy of the warm build.
+# What the timings file calls a copy of the warm build, and a kept build brought back to it.
 WARM = "warm build"
+RENEWED = "kept build"
+# How deep in a build a folder is replaced whole where anything in it differs: one crate's
+# in `debug/incremental`, `debug/.fingerprint` or `debug/build`.
+WHOLE_DEPTH = 3
+# The most paths one `cp` is given, well inside the system's limit on a command's length.
+COPY_BATCH = 1000
 # A stage killed at its timeout exits as `timeout` does.
 TIMED_OUT = 124
 # A dying process can start another, so a sweep repeats until none is left.
@@ -269,15 +285,106 @@ def seeded(baseline, target):
         timed_status(WARM, "copy", copy_tree)
         return True
     target.mkdir(parents=True)
-    options = ["-cRp"] if sys.platform == "darwin" else ["-a", "--reflink=auto"]
     (target / SCRATCH).mkdir()
     parts = [str(path) for path in sorted(baseline.iterdir()) if path.name != SCRATCH]
     if parts:
-        copy = ["cp", *options, *parts, str(target)]
+        copy = copying(parts, target)
         code = timed_status(WARM, "copy", lambda: subprocess.run(copy).returncode)
         if code:
             raise subprocess.CalledProcessError(code, copy)
     return True
+
+
+def copying(paths, folder):
+    """The command that copies `paths` into `folder`, times and all, sharing their blocks
+    where the file system can."""
+    options = ["-cRp"] if sys.platform == "darwin" else ["-a", "--reflink=auto"]
+    return ["cp", *options, *paths, str(folder)]
+
+
+def renew(baseline, target):
+    """Makes the build `target`, once a copy of the warm build `baseline`, what a new copy
+    would be, and notes how long that took."""
+    failure = []
+
+    def work():
+        try:
+            empty(target / SCRATCH)
+            replace_differing(baseline, target, 1)
+        except subprocess.CalledProcessError as error:
+            failure.append(error)
+            return error.returncode
+        return 0
+
+    if timed_status(RENEWED, "copy", work):
+        raise failure[0]
+
+
+def empty(folder):
+    """Leaves `folder` there, with nothing in it."""
+    if folder.exists():
+        shutil.rmtree(folder)
+    folder.mkdir()
+
+
+def replace_differing(source, copy, depth):
+    """Replaces from the folder `source` whatever differs in `copy`, `depth` levels into a
+    build, removes what `source` lacks, and gives `copy` its times. A build's `tmp` is no
+    part of either."""
+    wanted, held = (entries(folder, depth) for folder in (source, copy))
+    missing = []
+    for name, entry in held.items():
+        if name not in wanted:
+            remove(entry)
+    for name, entry in wanted.items():
+        mine = held.get(name)
+        if mine is not None and depth < WHOLE_DEPTH and is_folder(entry) and is_folder(mine):
+            replace_differing(entry.path, mine.path, depth + 1)
+        elif mine is None or not alike(entry, mine):
+            if mine is not None:
+                remove(mine)
+            missing.append(entry.path)
+    for start in range(0, len(missing), COPY_BATCH):
+        subprocess.run(copying(missing[start:start + COPY_BATCH], copy), check=True)
+    times = os.stat(source)
+    os.utime(copy, ns=(times.st_atime_ns, times.st_mtime_ns))
+
+
+def entries(folder, depth):
+    """What `folder`, `depth` levels into a build, holds, by name, without the build's `tmp`."""
+    with os.scandir(folder) as found:
+        return {entry.name: entry for entry in found if depth > 1 or entry.name != SCRATCH}
+
+
+def is_folder(entry):
+    return entry.is_dir(follow_symlinks=False)
+
+
+def remove(entry):
+    if is_folder(entry):
+        shutil.rmtree(entry.path)
+    else:
+        os.unlink(entry.path)
+
+
+def alike(first, second):
+    """Whether two entries hold the same: files by their kind, permissions, size and time of
+    last change to the nanosecond, which a copy keeps and any write to a file moves; links by
+    where they point; and folders by all they hold."""
+    one, other = (entry.stat(follow_symlinks=False) for entry in (first, second))
+    if one.st_mode != other.st_mode:
+        return False
+    if stat.S_ISLNK(one.st_mode):
+        return os.readlink(first.path) == os.readlink(second.path)
+    if one.st_mtime_ns != other.st_mtime_ns:
+        return False
+    if not stat.S_ISDIR(one.st_mode):
+        return one.st_size == other.st_size
+    # Only the top of a build has a `tmp` that is not compared.
+    ours, theirs = (entries(entry.path, WHOLE_DEPTH) for entry in (first, second))
+    return ours.keys() == theirs.keys() and all(
+        alike(entry, theirs[name]) for name, entry in ours.items()
+    )
 
 
 def build_of(cargo, workspace, source):
@@ -285,8 +392,47 @@ def build_of(cargo, workspace, source):
     root = workspace.parents[3]
     if sys.platform == "win32":
         return kept_build(cargo, root, workspace, source)
+    take_up(root / TARGET, workspace, source.relative_to(workspace).as_posix())
     warm = seeded(root / TARGET, workspace / TARGET)
     return Build(None, Path(TARGET), warm, ((str(workspace), str(root)),))
+
+
+def put_aside(workspace):
+    """Where the worker at `workspace` keeps its build between two mutants' runs, and the
+    note of the file whose mutants it was last made from. The mutator removes both with the
+    run's other folders."""
+    kept = workspace.with_name(f"kept-{workspace.name}")
+    return kept / "build", kept / "mutated"
+
+
+def take_up(baseline, workspace, mutated):
+    """Moves the build the worker at `workspace` put aside back into its overlay, ready for
+    a mutant of the file `mutated`: a build made from another file's mutants is first
+    renewed from the warm build `baseline`."""
+    build, last = put_aside(workspace)
+    target = workspace / TARGET
+    if target.exists() or not build.exists():
+        return
+    if last.read_text() != mutated:
+        # A renewal cut short leaves the note as it was, so the next run makes it again.
+        renew(baseline, build)
+        last.write_text(mutated)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    build.rename(target)
+
+
+def put_away(workspace, mutated):
+    """Moves the build of the worker at `workspace`, which holds a mutant of `mutated`, out
+    of the overlay, which the mutator removes before the worker's next file. A build made
+    with no warm build stays: nothing could renew it."""
+    build, last = put_aside(workspace)
+    target = workspace / TARGET
+    warm = workspace.parents[3] / TARGET
+    if sys.platform == "win32" or not (target.exists() and warm.is_dir()):
+        return
+    build.parent.mkdir(exist_ok=True)
+    last.write_text(mutated)
+    target.rename(build)
 
 
 def kept_build(cargo, root, workspace, source):
@@ -576,6 +722,14 @@ def run():
         # Each program's own timeout bounds a stage; only the run's deadline stays.
         timeouts = {}
     build, builds, runs = stages(cargo, workspace, source)
+    code = run_stages(build, builds, runs, timeouts, deadline)
+    if source is not None:
+        put_away(workspace, source.relative_to(workspace).as_posix())
+    return code
+
+
+def run_stages(build, builds, runs, timeouts, deadline):
+    """Makes `builds`, then runs the stages `runs`, and returns the first failure's status."""
     for stage, command in builds:
         build_only = lambda: subprocess.run(command, cwd=build.folder).returncode
         code = timed_status(stage, "build before", build_only)

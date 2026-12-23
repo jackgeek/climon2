@@ -1003,7 +1003,9 @@ run's timeout is left over them.
 The mutator runs several mutants at once, each in a **worker**: a folder that
 stands in for the checkout, with a copy of the one file being mutated. When a
 worker moves to another file, the mutator removes its folder and makes a new
-one. On Windows a worker's build is not removed with it. It is
+one. The worker's build is not removed with it. On Linux and macOS it waits
+beside the folder and is first
+[brought back to the gate's build](#where-a-gates-time-goes). On Windows it is
 kept in `target/mutation-kept`, one folder for each worker, and Cargo reaches
 whichever worker is current through one fixed path there. A worker therefore
 copies the gate's build once and afterwards builds only what a mutant
@@ -1316,11 +1318,14 @@ while it mutates, with `tools/machine-load.py`, and ends its step with a
 line such as:
 
 ```text
-Machine load: 120 samples over 60 min. Load average 20.1 mean, 59.6 peak. CPUs busy 33% mean (10.6 of 32), 45% peak (14.4). Memory in use 30.2 GiB peak of 60.6 GiB.
+Machine load: 120 samples over 60 min. Load average 20.1 mean, 59.6 peak. CPUs busy 33% mean (10.6 of 32), 45% peak (14.4). The gate itself used 8.9 CPUs mean, 12.3 peak. Memory in use 30.2 GiB peak of 60.6 GiB.
 ```
 
-The same line goes to the job's summary. It counts the whole PC: the VM's
-work and agents' builds too.
+The same line goes to the job's summary. It counts the whole PC, the VM's
+work and agents' builds too, except for the CPUs the gate itself used. Those
+come from the control group of the runner's service, which holds the gate and
+every process it starts. They are the figure to hold against the 16 CPUs the
+gate aims for.
 
 ### Eight workers or more
 
@@ -1362,11 +1367,22 @@ The noted times are kept with the run, in the artifact
 `mutation-timings-linux`, or with a slice's log.
 
 **Copying the build.** Each worker starts from a copy of the gate's own build
-in `target/mutation-tests`. When it moves to another file, the mutator deletes
-the worker's folder, that copy included, and the worker copies the build
-again. In the runs by hand, changing files took 4% of the workers' time at 8
-workers and 39% at 16. A copy leaves out the build's `tmp`, where tests make
-their folders ([#1886](https://github.com/jackgeek/climon2/issues/1886)).
+in `target/mutation-tests`. A copy leaves out the build's `tmp`, where tests
+make their folders ([#1886](https://github.com/jackgeek/climon2/issues/1886)).
+When a worker moved to another file, the mutator used to delete the worker's
+folder, that copy included, and the worker copied the build again. In four
+gates of 2026-12-22 and 23 with 8 workers, deleting and copying took 20%, 21%,
+24% and 45% of the workers' time, while under 1% was idle.
+
+So a worker now keeps its build when it changes files
+([#1571](https://github.com/jackgeek/climon2/issues/1571)). Each mutant's run
+ends by moving the build out of the worker's folder, and the next run moves it
+back. If the next mutant is of another file, the worker first compares its
+build with the gate's, and replaces every file whose size, permissions or time
+of last change differs. The next file's mutants are therefore built from the
+same files as with a new copy, and most of the build is not copied again. A
+worker whose last run the mutator killed still copies the whole build. The
+summary counts the two kinds of copy apart.
 
 **Why that gate was slow.** The gate keeps `target` from one run to the next,
 and nothing removed old builds from it. The first gate with this summary, on
