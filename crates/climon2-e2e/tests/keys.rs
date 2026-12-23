@@ -35,13 +35,16 @@ fn configure(package: &Package) {
 /// A kept session titled `Alpha`, held at Running, its terminal raw, that
 /// shows `RAW` and its terminal's rows and columns, again each time they
 /// change, and appends every byte it receives to `$HOME/got` until
-/// `$HOME/finish` exists.
+/// `$HOME/finish` exists. It clears its history with its screen, so the
+/// size it showed before is nowhere once it shows the next: a terminal
+/// that grows a row takes its top row back from history, and would show
+/// an old size again before the program has seen the new one (#2000).
 fn recording(package: &Package) {
     let script = "printf '\\033]7501;state=working\\033\\\\'; printf '\\033]2;Alpha\\007'; \
          stty raw -echo; cat </dev/tty >\"$HOME/got\" & p=; \
          until [ -e \"$HOME/finish\" ]; do \
          s=$(stty size </dev/tty); if [ \"$s\" != \"$p\" ]; then \
-         printf '\\033[H\\033[2JRAW %s' \"$s\"; p=$s; fi; \
+         printf '\\033[H\\033[2J\\033[3JRAW %s' \"$s\"; p=$s; fi; \
          sleep 0.05; done; kill $!";
     let args = ["exec", "--detached", "/bin/bash", "-c", script];
     let output = scripted_to(package, "c2", &args, Stdio::piped());
@@ -92,11 +95,13 @@ fn shown_size(rows: u16, cols: u16) -> String {
     format!("RAW {rows} {cols} ")
 }
 
-/// Waits until Alpha shows that its terminal is `rows` by `cols`. The host
-/// shows that only as part of the restoration the resize brought, or after
-/// it, so that restoration can no longer have a waiting prefix forgotten
-/// (#1919). A key typed for the session also needs `Controlling` in the top
-/// row after it, which says that the restoration takes input.
+/// Waits until Alpha shows that its terminal is `rows` by `cols`. Alpha
+/// keeps no size it showed before ([`recording`]), so the host shows this
+/// one only once Alpha has seen it: as part of the restoration the resize
+/// brought, or after it. That restoration can then no longer have a
+/// waiting prefix forgotten (#1919). A key typed for the session also
+/// needs `Controlling` in the top row after it, which says that the
+/// restoration takes input.
 fn resized(terminal: &Terminal, rows: u16, cols: u16) {
     let size = shown_size(rows, cols);
     climon2_test_term::give_up::wait_for(&format!("{size:?}"), || {
