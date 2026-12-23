@@ -287,7 +287,7 @@ fn top_row_starts(terminal: &mut Terminal, home: &Home, start: &str) {
 /// starting row's label is its whole command line, which the search may
 /// match whatever `name` is (#390).
 fn select(terminal: &mut Terminal, home: &Home, name: &str) {
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     let listed = terminal.wait_for_screen(|screen| choosable(screen, name));
     if let Err(error) = listed {
         panic!("{error}\nLOGS:\n{}", home.logs());
@@ -537,9 +537,9 @@ fn resizing_redraws_the_monitor_and_resizes_the_selected_session_under_vs_code()
 
 /// WINM-15 and NOT-04 (Monitor, terminal-facing): a background session that
 /// needs attention is toasted, with one bell, and the host hears the
-/// monitor's own attention report, never the session's; prefix+j jumps to
+/// monitor's own attention report, never the session's; Ctrl+F jumps to
 /// it and acknowledges it. On exit the host hears the root clear last.
-fn attention_toasts_ring_the_bell_tell_the_host_and_prefix_j_jumps(model: HostModel) {
+fn attention_toasts_ring_the_bell_tell_the_host_and_ctrl_f_jumps(model: HostModel) {
     let Some((package, home, pwsh)) = setup() else {
         return;
     };
@@ -563,7 +563,7 @@ fn attention_toasts_ring_the_bell_tell_the_host_and_prefix_j_jumps(model: HostMo
                 && signals.contains(&HostSignal::Osc7501(BLOCKED.to_vec()))
         })
         .unwrap();
-    terminal.send("\x1dj").unwrap();
+    terminal.send("\x06").unwrap();
     top_row_starts(&mut terminal, &home, "Beta");
     terminal
         .wait_for_screen(|screen| {
@@ -600,16 +600,16 @@ fn attention_toasts_ring_the_bell_tell_the_host_and_prefix_j_jumps(model: HostMo
 }
 
 #[test]
-fn attention_toasts_ring_the_bell_tell_the_host_and_prefix_j_jumps_under_windows_terminal() {
+fn attention_toasts_ring_the_bell_tell_the_host_and_ctrl_f_jumps_under_windows_terminal() {
     if !rerun_outside() {
-        attention_toasts_ring_the_bell_tell_the_host_and_prefix_j_jumps(HostModel::WindowsTerminal);
+        attention_toasts_ring_the_bell_tell_the_host_and_ctrl_f_jumps(HostModel::WindowsTerminal);
     }
 }
 
 #[test]
-fn attention_toasts_ring_the_bell_tell_the_host_and_prefix_j_jumps_under_vs_code() {
+fn attention_toasts_ring_the_bell_tell_the_host_and_ctrl_f_jumps_under_vs_code() {
     if !rerun_outside() {
-        attention_toasts_ring_the_bell_tell_the_host_and_prefix_j_jumps(HostModel::VsCode);
+        attention_toasts_ring_the_bell_tell_the_host_and_ctrl_f_jumps(HostModel::VsCode);
     }
 }
 
@@ -762,7 +762,7 @@ impl Drop for Oplock {
 /// turns a focus report into a focus record, which the console reader
 /// drops.
 fn glance(terminal: &mut Terminal, home: &Home, label: &str) {
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     let listed = terminal.wait_for_screen(|screen| {
         support::drawer::large(screen)
             .is_some_and(|large| large.texts().iter().any(|row| row.contains(label)))
@@ -818,7 +818,7 @@ fn a_stalled_library_load_says_loading_slowly_and_never_holds_up_the_monitor() {
     // Created once the monitor runs, so its row is listed before the load
     // it waits for turns slow.
     kept(&package, &home, &pwsh, "Alpha");
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     let listed = terminal.wait_for_screen(|screen| {
         support::drawer::large(screen)
             .is_some_and(|large| large.texts().iter().any(|row| row.starts_with("Starting")))

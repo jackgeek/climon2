@@ -22,7 +22,7 @@ impl Interface {
 
     /// The relay command whose key `input` is, while the links dialog shows
     /// its table.
-    fn relay_command(&self, input: &Routed) -> Option<Command> {
+    pub(super) fn relay_command(&self, input: &Routed) -> Option<Command> {
         let Routed::Key(key) = input else {
             return None;
         };
@@ -71,7 +71,7 @@ mod tests {
         );
         interface.input(b"p\x1b[3~").unwrap();
         assert!(!interface.device.links.is_open());
-        interface.input(b"\x1dl").unwrap();
+        interface.input(b"\x0c").unwrap();
         let modal = |interface: &Interface| interface.device.context().modal;
         assert_eq!(modal(interface), Some(Modal::LinksDialog));
         interface.input(b"de\x1b[3~").unwrap();

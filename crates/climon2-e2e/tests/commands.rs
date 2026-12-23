@@ -117,9 +117,9 @@ fn in_box(monitor: &mut Terminal, title: &str, wanted: &[&str]) {
     }
 }
 
-/// Opens `monitor`'s links dialog with prefix+l.
+/// Opens `monitor`'s links dialog with Ctrl+L.
 fn open(monitor: &mut Terminal) {
-    monitor.send("\x1b\x1b[I\x1dl").unwrap();
+    monitor.send("\x1b\x1b[I\x0c").unwrap();
     in_box(monitor, LINKS, &["[ P Pair ]"]);
 }
 

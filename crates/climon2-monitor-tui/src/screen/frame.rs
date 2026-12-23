@@ -341,7 +341,7 @@ impl Screen {
     }
 }
 
-/// The body's state with nothing selected: prefix+j's `notice` while it
+/// The body's state with nothing selected: the attention jump's `notice` while it
 /// shows (owner decision on #114), otherwise the startup progress while the
 /// initial collection lasts, otherwise the empty state until a row exists,
 /// then that nothing is selected.
@@ -383,7 +383,7 @@ pub(super) mod tests {
     use climon2_vt::{Model, Parser};
 
     /// KEY-06 and CHR-01 (pure supplement): the status drawer's hint
-    /// names the command palette's key for the mode, a plain key after the
+    /// names the command palette's key for the mode, the same key after the
     /// prefix in Prefixed mode; with key hints off there is none.
     #[test]
     fn the_palette_hint_follows_the_key_mode() {
@@ -392,7 +392,7 @@ pub(super) mod tests {
         assert_eq!(screen.hint(KeyMode::Direct), Some("Ctrl+P: Commands"));
         assert_eq!(
             screen.hint(KeyMode::Prefixed),
-            Some("Ctrl+5 then P: Commands")
+            Some("Ctrl+5 then Ctrl+P: Commands")
         );
         let quiet = Screen::new(size, &keymap("t"), false);
         assert_eq!(quiet.hint(KeyMode::Direct), None);
@@ -512,7 +512,7 @@ pub(super) mod tests {
     /// DSC-01 (initial-selection case, pure supplement) and the owner's
     /// wording of 2026-11-16: with nothing selected the body reads the
     /// startup progress while collecting, otherwise the empty state until a
-    /// row exists and then that nothing is selected; prefix+j's notice
+    /// row exists and then that nothing is selected; the attention jump's notice
     /// replaces either while it shows (NOT-03, owner decision on #114); an
     /// incomplete pass and
     /// a collection that ended with sessions still starting are each said

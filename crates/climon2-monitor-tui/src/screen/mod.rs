@@ -167,7 +167,7 @@ pub(crate) struct Scene<'a> {
     pub(crate) progress: Option<String>,
     /// Whether the initial collection ended with sessions still starting.
     pub(crate) late: bool,
-    /// Prefix+j's notice that no session needs attention, while it shows.
+    /// The attention jump's notice that no session needs attention, while it shows.
     pub(crate) notice: Option<&'a str>,
     /// The toasts, over everything else, as they look at `now`.
     pub(crate) toasts: &'a Toasts,

@@ -187,7 +187,7 @@ fn monitor_with_two(package: &Package) -> Terminal {
     let mut terminal = Terminal::spawn(command, ROWS, COLS).unwrap();
     copying(package, "Alpha");
     copying(package, "Beta");
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     terminal
         .wait_for_screen(|screen| {
             let listed = |label| {
@@ -279,7 +279,7 @@ fn the_monitor_offers_each_copy_and_writes_one_only_on_the_copy_key() {
     shows(&mut terminal, &[&copied]);
     terminal.send("\x19").unwrap();
     shows(&mut terminal, &["This session has no copy"]);
-    terminal.send(format!("\x1dg{other}")).unwrap();
+    terminal.send(format!("\x07{other}")).unwrap();
     terminal.send("\x19").unwrap();
     chosen(&mut terminal, other);
     terminal.send("\x19").unwrap();
@@ -298,11 +298,11 @@ fn the_monitor_offers_each_copy_and_writes_one_only_on_the_copy_key() {
     stores_are(&terminal, &["Hello", "Newer"]);
     terminal.send("\x19").unwrap();
     stores_are(&terminal, &["Hello", "Newer", "Newer"]);
-    terminal.send("\x1d?").unwrap();
+    terminal.send("\x02").unwrap();
     shows(&mut terminal, &[" key bindings "]);
     terminal.send("\x19").unwrap();
     terminal.send("\x1b\x1b[I").unwrap();
-    terminal.send(format!("\x1dg{other}\x1b[3~")).unwrap();
+    terminal.send(format!("\x07{other}\x1b[3~")).unwrap();
     shows(&mut terminal, &["Delete session", "[ Cancel ]"]);
     terminal.send("\x19").unwrap();
     terminal.send("\r").unwrap();

@@ -153,11 +153,11 @@ fn key_10_no_first_run_toast_with_key_hints_off_and_prefixed_names_the_prefix() 
     let prefixed = "version = 1\nkey_mode = \"prefixed\"\n";
     configure(&package, Some(prefixed), "");
     let terminal = monitor(&package);
-    let width = "Press Ctrl+5 then P for commands".len() + 4;
+    let width = "Press Ctrl+5 then Ctrl+P for commands".len() + 4;
     let at = (usize::from(ROWS) - 4, usize::from(COLS) - 2 - width);
     toast_at(
         &terminal,
-        "Press Ctrl+5 then P for commands",
+        "Press Ctrl+5 then Ctrl+P for commands",
         at,
         AnsiColor::Magenta,
     );
@@ -211,7 +211,7 @@ fn chr_05_while_hidden_notices_are_toasts_and_a_broken_file_is_one() {
     let hidden = "version = 1\nfirst_run_hint_shown = true\ndrawers_hidden = true\n";
     configure(&package, Some(hidden), "");
     let mut terminal = monitor(&package);
-    let said = "Drawers hidden: Ctrl+5 then H shows them";
+    let said = "Drawers hidden: Ctrl+O shows them";
     let at = (
         usize::from(ROWS) - 4,
         usize::from(COLS) - 2 - said.len() - 4,

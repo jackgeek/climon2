@@ -72,7 +72,7 @@ impl Interface {
     }
 
     /// The editor's own command whose key `input` is: Revert field.
-    fn editor_command(&self, input: &Routed) -> Option<Command> {
+    pub(super) fn editor_command(&self, input: &Routed) -> Option<Command> {
         let Routed::Key(key) = input else {
             return None;
         };
@@ -253,11 +253,13 @@ fn read_only(why: library::annotations::ReadOnly, edited: bool) -> String {
 mod tests {
     use super::super::tests::{Runtime, Stopping, started, started_with};
     use super::{HOST_TOO_SMALL, read_only};
+    use crate::router::Routed;
     use crate::{
         annotations::{Editor, Part, Press},
         host::Event,
     };
     use climon2_core::protocol::TerminalSize;
+    use climon2_monitor::command::{Command, ConsumerCommand};
     use climon2_monitor::{
         SessionAt, SessionState, View,
         annotations::{Annotated, Annotations, ReadOnly},
@@ -311,6 +313,53 @@ mod tests {
         for event in [Event::Idle, Event::Input(b"")] {
             assert!(interface.handle(event).unwrap().is_none());
         }
+    }
+
+    /// ANN-04 (Monitor supplement, #1498): Ctrl+R is Revert field while the
+    /// open editor holds the keys, not under the palette or the key bindings
+    /// screen, and is no element's own with the editor closed.
+    #[test]
+    fn ann_04_ctrl_r_is_revert_field_only_while_the_editor_holds_the_keys() {
+        let directory = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(directory.path()).unwrap();
+        let runtime = Runtime::prepared(&home);
+        let mut stopping = Stopping(started(&home), runtime);
+        let interface = &mut stopping.0;
+        let key = crate::router::Key::Bytes(b"\x12".to_vec());
+        let runs = |interface: &super::Interface| {
+            let shared = Routed::Shared(Command::Consumer(ConsumerCommand::Rename), key.clone());
+            interface.claimed(shared)
+        };
+        let rename = Routed::Command(Command::Consumer(ConsumerCommand::Rename));
+        assert_eq!(runs(interface), rename);
+        let id = SessionAt::local("00000000-0000-4000-8000-000000000001".parse().unwrap());
+        let open = Editor::open(id, Part::Name, &Default::default());
+        interface.device.editor = Some(open);
+        let revert = Routed::Command(Command::Consumer(ConsumerCommand::RevertField));
+        assert_eq!(runs(interface), revert);
+        let sent = interface.claimed(Routed::Sent(key.clone()));
+        assert_eq!(sent, Routed::Key(key.clone()));
+        interface.device.palette.open(Default::default());
+        assert_eq!(runs(interface), rename);
+    }
+
+    /// INP-01 (Monitor supplement, #1498): a key the links dialog shares is
+    /// its own only while its table shows and the palette is not over it.
+    #[test]
+    fn inp_01_a_shared_key_is_the_links_dialogs_only_on_its_table() {
+        let directory = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(directory.path()).unwrap();
+        let runtime = Runtime::prepared(&home);
+        let mut stopping = Stopping(started(&home), runtime);
+        let interface = &mut stopping.0;
+        let key = Routed::Key(crate::router::Key::Bytes(b"p".to_vec()));
+        assert_eq!(interface.local_command(&key), None);
+        interface.input(b"\x0c").unwrap();
+        let pair = Some(Command::Consumer(ConsumerCommand::Pair));
+        assert_eq!(interface.local_command(&key), pair);
+        interface.input(b"\x10").unwrap();
+        assert_eq!(interface.local_command(&key), None);
+        interface.collected();
     }
 
     /// ANN-10 (Monitor supplement, #1494): a host that shrinks under 5 rows

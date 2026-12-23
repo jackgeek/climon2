@@ -170,7 +170,7 @@ fn spawn_hub(
     let checked = hub.isolation.climon2_home();
     terminal
         .check_on_drop(move |output| climon2_test_term::blanket::check_output(&checked, output));
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     terminal
         .wait_for_screen(|screen| drawn(screen).is_some())
         .unwrap();
@@ -220,9 +220,9 @@ pub fn lists(terminal: &mut Terminal, wanted: &[&[&str]]) -> Vec<String> {
     };
     // The links dialog does not open over the large drawer (KEY-04, #851),
     // so once it closes the drawer is opened again; over an open drawer or
-    // dialog prefix+g does nothing.
+    // dialog Ctrl+G does nothing.
     if drawn(&terminal.screen()).is_none() {
-        terminal.send("\x1dg").unwrap();
+        terminal.send("\x07").unwrap();
     }
     super::found(terminal, listed)
         .unwrap_or_else(|_| panic!("wanted {wanted:?}, listed {:?}", rows(&terminal.screen())))

@@ -261,7 +261,7 @@ fn sta_09_each_label_is_drawn_in_its_states_colour_and_style() {
     let lost = kept(&package, "lost", ":", ":");
     let mut terminal = monitor(&package, "");
     selected(&terminal, &["alive", "done", "failed", "lost"]);
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     for title in ["done", "failed", "lost"] {
         until(&terminal, title, |terminal| {
             row_of(terminal, title).is_some()
@@ -417,7 +417,7 @@ fn lost_label_drawn_with(tui: Value, colours: &'static [(usize, [u8; 3])], wante
             .contains("host queries answered")
             .then_some(())
     });
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     until(&terminal, "lost", |terminal| {
         row_of(terminal, "lost").is_some()
     });
@@ -507,7 +507,7 @@ fn live_label_on(
             .contains("host queries answered")
             .then_some(())
     });
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     let green = (Color::Ansi(AnsiColor::Green), false, inverted);
     until(&terminal, &format!("alive on {wanted:?}"), |terminal| {
         row_of(terminal, "alive").is_some_and(|(row, column, status)| {
@@ -566,7 +566,7 @@ fn chr_10_no_color_draws_no_colour_unless_it_is_empty() {
     kept(&package, "done", ":", "exit 0");
     let mut terminal = monitor(&package, "NO_COLOR=1");
     selected(&terminal, &["alive", "done"]);
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     until(&terminal, "done", |terminal| {
         row_of(terminal, "done").is_some()
     });
@@ -597,7 +597,7 @@ fn chr_10_no_color_draws_no_colour_unless_it_is_empty() {
     kept(&package, "failed", ":", "exit 2");
     let mut terminal = monitor(&package, "NO_COLOR=");
     selected(&terminal, &["alive", "failed"]);
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     until(&terminal, "failed", |terminal| {
         row_of(terminal, "failed").is_some()
     });
@@ -624,7 +624,7 @@ fn chr_10_color_never_draws_no_colour() {
     let command = "COLORTERM=truecolor c2 monitor";
     let mut terminal = support::outer_with(&package, bash, command, (ROWS, COLS), options);
     selected(&terminal, &["alive"]);
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     until(&terminal, "alive", |terminal| {
         row_of(terminal, "alive").is_some_and(|(_, _, status)| live(&status))
     });
