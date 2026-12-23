@@ -7,6 +7,10 @@
 #[allow(dead_code)]
 mod support;
 
+/// The drawers and the terminal view under a slow or failing daemon (#2069).
+#[path = "monitor/under_fault.rs"]
+mod under_fault;
+
 use climon2_test_term::{
     AnsiColor, Color, CursorShape, HostSignal, InputTerminal, Modes, Mouse, MouseButton, Terminal,
     Underline, Width, bin_path, give_up, hook_clock::StillClock, inside_session, runtime_directory,
