@@ -540,12 +540,7 @@ impl View {
     /// written: what its browser sends meanwhile wakes no wait. The
     /// answer is found in the loop's next turn, which a tick brings.
     fn interest(&self) -> Option<Interest> {
-        match (self.stage.owes(), self.socket.unsent()) {
-            (true, true) => Some(Interest::Write),
-            (true, false) => None,
-            (false, true) => Some(Interest::ReadWrite),
-            (false, false) => Some(Interest::Read),
-        }
+        wanted(!self.stage.owes(), self.socket.unsent())
     }
 
     /// Its slot of a wait, which is idle while it is waited on for
@@ -562,6 +557,18 @@ impl View {
     fn held(&self) -> bool {
         let read = self.socket.may_hold_more() && !self.stage.owes();
         read || (self.stage.waits() && !self.socket.unsent())
+    }
+}
+
+/// What a connection is waited on for when what it sends `reads` now and
+/// something `writes` that waits to be written to it. Nothing when
+/// neither.
+fn wanted(reads: bool, writes: bool) -> Option<Interest> {
+    match (reads, writes) {
+        (true, true) => Some(Interest::ReadWrite),
+        (true, false) => Some(Interest::Read),
+        (false, true) => Some(Interest::Write),
+        (false, false) => None,
     }
 }
 
@@ -1898,6 +1905,16 @@ mod tests {
             assert_eq!(rest(browser.get_ref()), closing(close::VIOLATION));
             assert_eq!(hall.preferences.message(), before);
         }
+    }
+
+    /// A connection is waited on for what is read from it now and for
+    /// room while something waits to be written, and for nothing else.
+    #[test]
+    fn a_connection_is_waited_on_only_for_what_can_be_done_with_it() {
+        assert_eq!(wanted(true, true), Some(Interest::ReadWrite));
+        assert_eq!(wanted(true, false), Some(Interest::Read));
+        assert_eq!(wanted(false, true), Some(Interest::Write));
+        assert_eq!(wanted(false, false), None);
     }
 
     /// A browser that takes nothing holds one message at most, however
