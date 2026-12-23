@@ -121,10 +121,34 @@ pub fn shown_code(terminal: &mut Terminal) -> String {
 /// When the pairing does not go as WSIGN-04 has it.
 pub fn pair(package: &Package, web: &WebMonitor, name: &str) -> Browser {
     let browser = Browser::open(web.addresses()[0]);
+    let used = browser.origin();
+    pair_at(package, &browser, name, &used);
+    browser
+}
+
+/// The rest of a `config.toml` that lists the public addresses
+/// `addresses` (see [`config`]).
+pub fn listing(addresses: &[String]) -> String {
+    let quoted: Vec<String> = addresses.iter().map(|one| format!("\"{one}\"")).collect();
+    format!("web.addresses = [{}]", quoted.join(", "))
+}
+
+/// `c2 web pair` pairs `browser`, which has its page open, under `name`:
+/// the code is entered, the dialog names `used` as the address the
+/// browser used, and the terminal's user chooses Approve and presses
+/// Enter.
+///
+/// # Panics
+///
+/// When the pairing does not go as WSIGN-04 has it.
+pub fn pair_at(package: &Package, browser: &Browser, name: &str, used: &str) {
     let mut command = terminal(package, &["web", "pair"]);
     let code = shown_code(&mut command);
     assert_eq!(browser.enter(&code, name)["result"], "waiting");
     command.wait_for_text("[> Cancel <]").expect("the dialog");
+    command
+        .wait_for_text(&format!("Address it used: \"{used}\""))
+        .expect("the address the browser used");
     dialog_reads_keys(&mut command);
     command.send("\t").expect("choose Approve");
     command
@@ -135,7 +159,6 @@ pub fn pair(package: &Package, web: &WebMonitor, name: &str) -> Browser {
     command.wait_for_text(&paired).expect("paired");
     assert_eq!(command.wait_exit().expect("the command ends"), 0);
     assert_eq!(browser.status(), "paired");
-    browser
 }
 
 /// The paired browsers the package's home holds in its file: none while

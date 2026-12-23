@@ -15,9 +15,9 @@ and the refusals 409 and 400 on those two. With
 upgrade to a WebSocket, and the 10 seconds a connection has to
 [sign in](sign-in.md) on it. A request for a passkey path that passes the
 checks of its address, origin and body gets the 404 until that path is
-built. Only `localhost` is served: listed public addresses come
-with [#1351](https://github.com/jackgeek/climon2/issues/1351). Nothing more
-of this page is implemented.**
+built. With [#1351](https://github.com/jackgeek/climon2/issues/1351): the
+listed public addresses, beside `localhost`. Nothing more of this page is
+implemented.**
 Every HTTP request a [web monitor](../../../../GLOSSARY.md#web-monitor)
 answers. See the [shared rules](README.md), the
 [glossary](../../../../GLOSSARY.md) and the [technical terms](../TERMS.md).
@@ -71,18 +71,30 @@ repeats nothing from the request.
 The web monitor compares what a request sent byte for byte. It folds no name
 to one case, and decodes, shortens or completes nothing.
 
-- **`Host`.** A request has exactly one `Host` header: `localhost`, in lower
-  case, alone or followed by `:` and a port from 1 to 65535 with no leading
-  zero. A request with no `Host`, with two, or with any other value gets the
-  421.
+- **`Host`.** A request has exactly one `Host` header. It is `localhost`, in
+  lower case, alone or followed by `:` and a port from 1 to 65535 with no
+  leading zero. Or it is a public address that the `web.addresses` setting
+  lists, written as that setting holds it without its `https://`: the host
+  name in lower case, followed by `:` and the port only when the port is not
+  443. A request with no `Host`, with two, or with any other value gets the
+  421. So does a listed name with another port, with port 443 written out,
+  or in another case.
+- **What is never learned.** The addresses are fixed when the web monitor
+  starts. No request adds one or changes one.
 - **Forwarded host headers.** These are `X-Forwarded-Host`,
   `X-Original-Host` and a `host` parameter of `Forwarded`. Each one present
-  must hold exactly the value of `Host`, or the request gets the 421. A
-  forwarded header can refuse a request and never admits one.
+  must hold exactly the value of `Host`, or the request gets the 421, even
+  when it names another address the web monitor is served at. A forwarded
+  header can refuse a request and never admits one.
 - **`Origin`.** On `/socket` and on a `POST`, a request has exactly one
   `Origin` header. At `localhost` it is `http://` followed by the value of
+  `Host`. At a public address it is `https://` followed by the value of
   `Host`. A missing one, `null`, a repeated one and any other value get the
   403.
+- **Transports.** A transport that passes `Host` and `Origin` on as the
+  browser sent them works at its listed address. One that rewrites either is
+  not supported, and no check is loosened for it: its requests are held to
+  the same rules as any other, and fail them.
 - **Bodies.** A request declares its body with one `Content-Length` of
   decimal digits. A repeated `Content-Length`, one that is not a number, and
   any `Transfer-Encoding` get the 413, as a body over the cap does.

@@ -8,7 +8,9 @@ same [climon2 home](../../../../GLOSSARY.md#sessions).
 [#1143](https://github.com/jackgeek/climon2/issues/1143). Implemented so far
 ([#1332](https://github.com/jackgeek/climon2/issues/1332)), on macOS and
 Linux: the socket, the opening, and `pair`, `approve` and `cancel` for a
-pairing at `localhost`. Nothing more of this page is implemented.**
+pairing at `localhost` or, with
+[#1351](https://github.com/jackgeek/climon2/issues/1351), at a listed public
+address. Nothing more of this page is implemented.**
 The commands themselves are decided on
 [Define c2 web's commands, flags and config.toml settings](https://github.com/jackgeek/climon2/issues/1142#issuecomment-7805274425).
 

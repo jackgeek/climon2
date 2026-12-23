@@ -80,12 +80,25 @@ pub fn sign_in(public: &[u8], signature: &[u8]) -> String {
 }
 
 /// The request that opens the socket of the web monitor named `host`, for
-/// a page of `build`, as that page sends it.
+/// a page of `build` at `localhost`, as that page sends it.
 #[must_use]
 pub fn opening(host: &str, build: &str) -> Request {
+    opening_from(&format!("http://{host}"), build)
+}
+
+/// The request that opens the socket for a page of `build` that was
+/// loaded from `origin`, such as `https://web.example.com`, as that page
+/// sends it.
+///
+/// # Panics
+///
+/// When `origin` names no scheme.
+#[must_use]
+pub fn opening_from(origin: &str, build: &str) -> Request {
+    let (_, host) = origin.split_once("://").expect("a scheme");
     Request::new("GET", &format!("/socket?build={build}"))
         .host(host)
-        .origin(&format!("http://{host}"))
+        .origin(origin)
         .header("Upgrade: websocket")
         .header("Connection: Upgrade")
         .header(&format!("Sec-WebSocket-Key: {KEY}"))
@@ -145,6 +158,20 @@ impl Socket {
     /// When the web monitor cannot be reached, a 101 fails a check, or
     /// nothing comes within the give-up limit.
     pub fn open(address: SocketAddr, host: &str, request: &Request) -> Result<Self, Vec<u8>> {
+        Self::open_from(address, &format!("http://{host}"), request)
+    }
+
+    /// As [`Self::open`], for a page that was loaded from `origin`, which
+    /// is what a browser signs in at on this socket.
+    ///
+    /// # Panics
+    ///
+    /// As [`Self::open`].
+    pub fn open_from(
+        address: SocketAddr,
+        origin: &str,
+        request: &Request,
+    ) -> Result<Self, Vec<u8>> {
         let mut stream = TcpStream::connect(address)
             .unwrap_or_else(|error| panic!("connect to {address}: {error}"));
         give_up::limit_tcp_reads(&stream);
@@ -179,7 +206,7 @@ impl Socket {
         }
         Ok(Self {
             stream,
-            address: format!("http://{host}"),
+            address: origin.to_owned(),
         })
     }
 
@@ -358,7 +385,24 @@ impl Browser {
     /// When the socket does not open.
     #[must_use]
     pub fn socket(&self) -> Socket {
-        self.socket_at(self.local())
+        self.opened().unwrap_or_else(|answer| {
+            panic!("the socket did not open: {}", answer.escape_ascii());
+        })
+    }
+
+    /// Asks for the socket as its page does: the socket, or the answer
+    /// that refused it.
+    ///
+    /// # Errors
+    ///
+    /// The bytes of an answer that is no upgrade.
+    pub fn opened(&self) -> Result<Socket, Vec<u8>> {
+        let origin = self.origin();
+        Socket::open_from(
+            self.address(),
+            &origin,
+            &opening_from(&origin, self.build()),
+        )
     }
 
     /// Opens the socket as a page that reached the web monitor under the

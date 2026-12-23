@@ -83,8 +83,12 @@ pub fn dialog_reads_keys(terminal: &mut Terminal) {
 /// A browser with a key of its own, at the page of one web monitor.
 pub struct Browser {
     visitor: Visitor,
-    /// `localhost` at the web monitor's port, as the browser names it.
+    /// The address of its page as `Host` names it: `localhost` at the
+    /// web monitor's port, or a public address.
     local: String,
+    /// What its page was loaded over: `http://` at `localhost`, and
+    /// `https://` at a public address.
+    scheme: &'static str,
     /// The build its page states.
     build: String,
     key: SigningKey,
@@ -99,17 +103,63 @@ impl Browser {
     /// When the page is not served, or states no build.
     #[must_use]
     pub fn open(address: SocketAddr) -> Self {
-        let visitor = Visitor::at(address);
         let local = format!("localhost:{}", address.port());
-        let page = visitor.ask(&Request::new("GET", "/").host(&local));
-        assert_eq!(page.status, "200 OK", "the page of {address}");
+        Self::open_at(address, "http://", &local)
+    }
+
+    /// Opens the page of a web monitor at the public address
+    /// `https://<host>`, through `door`: the port of a client that
+    /// reaches that address, such as the transport stand-in's door. It
+    /// makes a new key, as a browser has one for each address.
+    ///
+    /// # Panics
+    ///
+    /// When the page is not served, or states no build.
+    #[must_use]
+    pub fn open_public(door: SocketAddr, host: &str) -> Self {
+        Self::open_at(door, "https://", host)
+    }
+
+    fn open_at(address: SocketAddr, scheme: &'static str, host: &str) -> Self {
+        let visitor = Visitor::at(address);
+        let page = visitor.ask(&Request::new("GET", "/").host(host));
+        assert_eq!(page.status, "200 OK", "the page of {scheme}{host}");
         let build = stated_build(page.text()).expect("the page states its build");
         Self {
             visitor,
             build: build.to_owned(),
-            local,
+            local: host.to_owned(),
+            scheme,
             key: SigningKey::try_generate().expect("a new key"),
         }
+    }
+
+    /// The same browser at another of the web monitor's addresses,
+    /// `https://<host>` through `door`, holding this one's key: what a
+    /// key that was carried from one address to another would be. A real
+    /// browser keeps a key of its own for each address.
+    #[must_use]
+    pub fn carried_to_public(&self, door: SocketAddr, host: &str) -> Self {
+        Self {
+            key: self.key.clone(),
+            ..Self::open_public(door, host)
+        }
+    }
+
+    /// The same browser at `localhost` on the web monitor that listens at
+    /// `address`, holding this one's key.
+    #[must_use]
+    pub fn carried_to_local(&self, address: SocketAddr) -> Self {
+        Self {
+            key: self.key.clone(),
+            ..Self::open(address)
+        }
+    }
+
+    /// The address of its page, as a browser names it: its origin.
+    #[must_use]
+    pub fn origin(&self) -> String {
+        format!("{}{}", self.scheme, self.local)
     }
 
     /// The build its page states.
@@ -118,7 +168,8 @@ impl Browser {
         &self.build
     }
 
-    /// `localhost` at the web monitor's port, as the browser names it.
+    /// The address of its page as `Host` names it: `localhost` at the
+    /// web monitor's port, or a public address.
     #[must_use]
     pub fn local(&self) -> &str {
         &self.local
@@ -178,7 +229,7 @@ impl Browser {
         let target = format!("{path}?build={}", self.build);
         Request::new("POST", &target)
             .host(&self.local)
-            .origin(&format!("http://{}", self.local))
+            .origin(&self.origin())
             .header("Content-Type: application/json")
             .header(&format!("Content-Length: {}", body.len()))
             .body(body.as_bytes())
