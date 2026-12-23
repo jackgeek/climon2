@@ -96,7 +96,8 @@ itself and reloads each page it controls, and those then load from the web
 monitor. The page does the rest when it starts
 ([Lifecycle](README.md#lifecycle)): it unregisters every worker but the
 notification worker, which is the registration with the scope `/notify/`
-whose every script is `/notify/worker.js`, and deletes every cache.
+whose every script is `/notify/worker.js`, and deletes every cache. A
+page that a worker controls then reloads or stops, and does nothing else.
 
 A browser asks for a worker's script when it chooses to, and may use a
 stored copy for up to a day. Until it asks, or until the web monitor's page

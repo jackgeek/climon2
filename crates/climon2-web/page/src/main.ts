@@ -1,7 +1,9 @@
 // The page's one script. Where the browser gives it no secure context it
 // says so and does nothing else (secure.ts). Anywhere else it first removes
-// what another program left in the browser at this address (foreign.ts). A
-// browser that is not paired is then shown the pairing page. A paired one signs in and is shown the web view:
+// what another program left in the browser at this address, and where a
+// worker of such a program controls the page it reloads, or stops, and
+// does nothing else (foreign.ts). A browser that is not paired is then
+// shown the pairing page. A paired one signs in and is shown the web view:
 // so far the list of the user's sessions above an empty terminal that fills
 // the page, xterm.js with its fit addon in the shipped font. Everything else
 // a web view does arrives with later tickets of spec #1300.
@@ -13,7 +15,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
 import { type Wire, begin } from "./connection";
 import { credential, made } from "./credential";
-import { removed } from "./foreign";
+import { forget, removed } from "./foreign";
 import { Once, scanned } from "./link";
 import { draw } from "./list";
 import { hello } from "./messages";
@@ -160,8 +162,10 @@ if (document.getElementById("pairing")) {
   // The script has started, so the document's text that it did not goes.
   element("not-started").remove();
   // Nothing of the page is made before this: a page that refuses has read
-  // and kept nothing. One that runs signs in only when every worker but
-  // the web monitor's own is gone, and the page cache is empty.
+  // and kept nothing. One that runs starts only when every worker but the
+  // web monitor's own is gone, the page cache is empty and no worker
+  // controls the page. Under a worker it reloads or stops, and the
+  // document goes on saying that climon2 could not start.
   secured({
     secure: globalThis.isSecureContext,
     run: () =>
@@ -169,7 +173,16 @@ if (document.getElementById("pairing")) {
         address: location.origin,
         workers: navigator.serviceWorker,
         caches: globalThis.caches,
-      }).then(() => start(page())),
+        storage: () => sessionStorage,
+      }).then((next) => {
+        if (next === "start") {
+          const opened = page();
+          forget(() => sessionStorage);
+          start(opened);
+        } else if (next === "reload") {
+          location.reload();
+        }
+      }),
     refuse() {
       element("not-secure").hidden = false;
     },

@@ -14,7 +14,7 @@
 import type { Page } from "@playwright/test";
 import { test as base, expect } from "../harness";
 import { Impostor } from "../impostor";
-import { pair, shownCode, signedIn } from "../pairing";
+import { checkNumber, pair, shownCode, signedIn } from "../pairing";
 import { type WebMonitor, freePort } from "../web-monitor";
 
 /** The addresses of the stand-in's hostile sites. */
@@ -33,6 +33,8 @@ declare global {
   var steer: () => void;
   /** Every message that a page was sent, in order. */
   var told: string[];
+  /** Notes what a page did, for the test that follows a pairing link. */
+  var note: (what: string) => Promise<void>;
 }
 
 const test = base.extend<{ hostile: Hostile }>({
@@ -224,6 +226,11 @@ async function nothingLeft(page: Page): Promise<void> {
   expect(await held(page)).toEqual({ workers: [], caches: [] });
 }
 
+/** Whether a worker controls `page`. */
+function controlled(page: Page): Promise<boolean> {
+  return page.evaluate(() => navigator.serviceWorker.controller !== null);
+}
+
 test("WREQ-16 the page removes a worker and a cache that an impostor left, before it signs in @all", async ({
   page,
   web,
@@ -234,19 +241,78 @@ test("WREQ-16 the page removes a worker and a cache that an impostor left, befor
   // A worker that answers nothing itself: the page loads first.
   await left(page, web, "passes");
 
-  // What the browser holds at the moment the page opens its socket, which
-  // reaches the web monitor only after that was read.
+  // What the browser holds at the moment the page opens its socket,
+  // whether a worker controls the page then, and what the tab keeps of
+  // the reload that freed it. The socket reaches the web
+  // monitor only after both were read.
   const atSignIn: object[] = [];
   await page.routeWebSocket(/\/socket\?/, async (socket) => {
-    atSignIn.push(await held(page));
+    atSignIn.push({
+      ...(await held(page)),
+      controlled: await controlled(page),
+      markers: await page.evaluate(() => sessionStorage.length),
+    });
     socket.connectToServer();
   });
   await page.goto(web.address);
   await signedIn(page);
-  expect(atSignIn[0]).toEqual({ workers: [], caches: [] });
+  expect(atSignIn[0]).toEqual({ workers: [], caches: [], controlled: false, markers: 0 });
   await page.unrouteAll();
 
   await nothingLeft(page);
+});
+
+test("WREQ-16 under a worker that an impostor left, the page reloads before it takes a pairing link's code @all", async ({
+  page,
+  web,
+  used,
+}) => {
+  await left(page, web, "passes");
+  const terminal = web.terminal(["web", "pair"]);
+  const code = (await shownCode(terminal, used)).replace(" ", "");
+  used.pairingCode(code);
+  const link = `${web.address}#pair=${code}`;
+
+  // Each load of the page, and each time it replaces its address, with
+  // the address and whether a worker controlled the page at that moment.
+  const did: string[] = [];
+  await page.exposeFunction("note", (what: string) => {
+    did.push(what);
+  });
+  await page.addInitScript(() => {
+    const at = () => (navigator.serviceWorker.controller === null ? "free" : "controlled");
+    void globalThis.note(`loaded ${location.href} ${at()}`);
+    const replace = History.prototype.replaceState;
+    History.prototype.replaceState = function (...args) {
+      void globalThis.note(`replaced ${location.href} ${at()}`);
+      replace.apply(this, args);
+    };
+  });
+  // Every request for a pairing, and every socket.
+  const asked: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST") {
+      asked.push(`${new URL(request.url()).pathname} ${did.length}`);
+    }
+  });
+  page.on("websocket", () => asked.push(`socket ${did.length}`));
+
+  await page.goto(link);
+  // The pairing goes on as if the code had been typed.
+  await checkNumber(page);
+  await expect(page).toHaveURL(web.address);
+
+  // The load under the worker did nothing but reload: the code was still
+  // in the address for the next load, which no worker controlled and
+  // which took the code out.
+  expect(did).toEqual([
+    `loaded ${link} controlled`,
+    `loaded ${link} free`,
+    `replaced ${link} free`,
+  ]);
+  // Nothing was asked of the web monitor before that.
+  expect(asked.length).toBeGreaterThan(0);
+  expect(asked.filter((what) => !what.endsWith(" 3"))).toEqual([]);
 });
 
 test("WREQ-16 a worker that an impostor left is removed when the browser asks for its script @all", async ({

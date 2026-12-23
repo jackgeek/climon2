@@ -882,8 +882,9 @@ its address as it was opened and enters nothing.
 
 The key pair is one record of one IndexedDB database, `climon2`, and it is
 all the page keeps in the browser: no cookie, nothing in local storage, no
-cache, and in session storage only the [marker of one
-reload](#a-page-that-is-out-of-date). It is kept only when the browser is
+cache, and in session storage only the marker of one reload, of [a page
+that is out of date](#a-page-that-is-out-of-date) or of [a page under
+another program's worker](#a-page-under-another-programs-worker). It is kept only when the browser is
 paired, so a pairing that fails leaves a key that was kept before in place.
 The page opens the socket and signs in with a kept key before it shows
 anything; close code 4003 brings the pairing page. When a kept key is
@@ -934,6 +935,27 @@ is for that user. It does not keep what such a transport carries from
 whoever can read it. The
 [threat model](../../docs/for-humans/threat-model.md#how-the-web-monitor-is-reached)
 states what a transport and its provider are trusted with.
+
+### A page under another program's worker
+
+Before it signs in, each time it starts, the page unregisters every worker
+but the notification worker and deletes every cache (`page/src/foreign.ts`;
+THR-19). The notification worker's scope holds no page, so a worker that
+controls the page is another program's, and it goes on controlling the page
+until the page is loaded again. A page that finds itself controlled does
+nothing else on that load: it takes no pairing code out of its address,
+shows no pairing page, asks for nothing and does not sign in.
+
+1. When the browser says that it removed the registration of the worker
+   that controls the page, the page leaves a marker, `released`, in the
+   tab's session storage and reloads. The marker holds nothing else.
+2. The next page is under no worker. It takes a pairing code out of its
+   address, deletes the marker and starts.
+3. A page that is under a worker and finds the marker deletes it and stops.
+   So does one whose browser did not say that the registration was removed,
+   or whose tab allows no session storage. The document goes on saying that
+   climon2 could not start in this browser and to clear the site's data.
+   A reload by the user tries once more.
 
 ### A page that is out of date
 
@@ -1257,8 +1279,11 @@ in `pins/THIRD-PARTY-NOTICES.txt`.
   window reads nothing, sends it nowhere and tells it nothing. For WREQ-16
   the stand-in answers at the web monitor's address while that one is
   stopped and leaves a worker and a cache behind. With a worker that
-  answers nothing itself, the page loads first: the browser holds neither
-  at the moment the page opens its socket. With one that answers every
+  answers nothing itself, the page loads first, removes both and reloads:
+  the browser holds neither at the moment the page opens its socket, and
+  no worker controls the page then. Under such a worker the page of a
+  pairing link reloads before it takes the code out of its address, and
+  asks the web monitor for nothing until then. With one that answers every
   page load itself, the browser asks for its script, gets the worker that
   removes itself, and the page that then loads is the web monitor's. Either
   way the browser holds no worker and no cache afterwards, and the next

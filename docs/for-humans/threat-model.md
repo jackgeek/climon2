@@ -425,7 +425,13 @@ and recorded in
   worker's script other than the notification script with one that removes
   itself and reloads its pages. The page, each time it starts and before it
   signs in, removes every worker but the notification worker and empties
-  the browser's page cache. Both happen only when the browser next reaches
+  the browser's page cache. A page that finds a worker in control of it
+  does nothing else under that worker: no sign-in, no pairing and no
+  request. It reloads once, when the browser says the worker's registration
+  is removed, and the load that follows is under no worker. When the
+  browser does not say so, or the page is still under a worker after that
+  reload, or the tab allows no session storage, the page stops and says that climon2 could not start and to clear
+  the site's data. Both happen only when the browser next reaches
   the web monitor, and neither undoes what was done before then: that is
   why such a browser is paired again ([Outside the model](#outside-the-model)).
 - An address should not stay reachable while the web monitor is stopped,
@@ -465,7 +471,9 @@ view connects again by itself.
 - The page reloads itself after an upgrade. Across that one reload it keeps a
   marker in the tab: that it reloaded itself, and the identifier of the
   session it was showing. The marker holds no session content, is deleted
-  when read, and is the only thing the web view keeps for a reload.
+  when read, and is the only thing the web view keeps for a reload. A page
+  that reloads to be rid of an impostor's worker ([THR-19](#thr-19)) keeps
+  a like marker across that reload, which says only that it reloaded.
 
 One limit is stated: a phone keeps its own picture of a page for its app
 switcher, and the web view cannot clear it.
