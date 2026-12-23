@@ -49,7 +49,7 @@ impl Revoking {
     pub(crate) fn of(folder: &Path) -> Self {
         Self {
             folder: folder.to_owned(),
-            renamed: false,
+            renamed: bool::default(),
             gone: Vec::new(),
         }
     }
