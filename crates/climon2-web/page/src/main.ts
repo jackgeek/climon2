@@ -1,6 +1,7 @@
 // The page's one script. Where the browser gives it no secure context it
-// says so and does nothing else (secure.ts). A browser that is not paired is
-// shown the pairing page. A paired one signs in and is shown the web view:
+// says so and does nothing else (secure.ts). Anywhere else it first removes
+// what another program left in the browser at this address (foreign.ts). A
+// browser that is not paired is then shown the pairing page. A paired one signs in and is shown the web view:
 // so far the list of the user's sessions above an empty terminal that fills
 // the page, xterm.js with its fit addon in the shipped font. Everything else
 // a web view does arrives with later tickets of spec #1300.
@@ -12,6 +13,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
 import { type Wire, begin } from "./connection";
 import { credential, made } from "./credential";
+import { removed } from "./foreign";
 import { draw } from "./list";
 import { hello } from "./messages";
 import { suggested } from "./name";
@@ -143,10 +145,16 @@ if (document.getElementById("pairing")) {
   // The script has started, so the document's text that it did not goes.
   element("not-started").remove();
   // Nothing of the page is made before this: a page that refuses has read
-  // and kept nothing.
+  // and kept nothing. One that runs signs in only when every worker but
+  // the web monitor's own is gone, and the page cache is empty.
   secured({
     secure: globalThis.isSecureContext,
-    run: () => void start(page()),
+    run: () =>
+      void removed({
+        address: location.origin,
+        workers: navigator.serviceWorker,
+        caches: globalThis.caches,
+      }).then(() => start(page())),
     refuse() {
       element("not-secure").hidden = false;
     },

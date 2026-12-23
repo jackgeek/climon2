@@ -169,6 +169,7 @@ fn wreq_18_only_xterm_js_and_its_fit_addon_are_in_the_bundle() {
             "src/code.ts",
             "src/connection.ts",
             "src/credential.ts",
+            "src/foreign.ts",
             "src/list.ts",
             "src/main.css",
             "src/main.ts",
