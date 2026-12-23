@@ -111,6 +111,24 @@ fn an_argument_is_a_usage_error_that_touches_no_home() {
     assert!(left.is_empty(), "{left:?}");
 }
 
+/// `revoke`, by its name or its shortcut, needs no web monitor: in a home
+/// where no browser is paired it fails with the climon2 error code and
+/// one line that says that nobody has that name, and prints nothing else.
+/// (What it does to a paired browser is WREV-01, in `climon2-e2e`.)
+#[test]
+fn revoke_runs_with_no_web_monitor_and_says_whom_it_did_not_find() {
+    let home = Isolation::new();
+    for verb in ["revoke", "r"] {
+        let refused = refused(&home, &[verb, "Phone"]);
+        assert_eq!(refused.status.code(), Some(125), "{verb}");
+        assert_eq!(text(&refused.stdout), "", "{verb}");
+        assert_eq!(
+            text(&refused.stderr),
+            "climon2: error: no paired browser has the name or the browser ID \"Phone\"\n"
+        );
+    }
+}
+
 /// `pair`, by its name or its shortcut, needs a web monitor that runs in
 /// the home and a terminal: without either it fails with the climon2
 /// error code and one line that says which, and starts no pairing. The

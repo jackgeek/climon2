@@ -172,13 +172,17 @@ fn waits_on(answered: Option<bool>, clock: &mut dyn Clock, until: Duration) -> i
 /// gives what [`heard`] makes of it.
 fn waited(stream: &mut SocketStream, lines: &mut Lines) -> io::Result<Option<bool>> {
     let waited = waiting::wait(&mut [Watch::new(&*stream, Interest::Read)], TICK);
-    waited.map(drop).or_else(interrupted)?;
+    waited
+        .map(drop)
+        .or_else(|error| only(io::ErrorKind::Interrupted, error))?;
     heard(stream, lines)
 }
 
-/// A wait that a signal interrupted found nothing, and is no failure.
-fn interrupted(error: io::Error) -> io::Result<()> {
-    if error.kind() == io::ErrorKind::Interrupted {
+/// An `error` of the kind `kind` found nothing and is no failure: a wait
+/// that a signal interrupted, and a read that would have to wait. Any
+/// other is passed up.
+fn only(kind: io::ErrorKind, error: io::Error) -> io::Result<()> {
+    if error.kind() == kind {
         Ok(())
     } else {
         Err(error)
@@ -193,8 +197,7 @@ fn heard(stream: &mut SocketStream, lines: &mut Lines) -> io::Result<Option<bool
     match stream.read(&mut buffer) {
         Ok(0) => Ok(Some(false)),
         Ok(read) => Ok(lines.take(&buffer[..read]).iter().find_map(answer)),
-        Err(error) if error.kind() == io::ErrorKind::WouldBlock => Ok(None),
-        Err(error) => Err(error),
+        Err(error) => only(io::ErrorKind::WouldBlock, error).map(|()| None),
     }
 }
 
@@ -366,12 +369,15 @@ pub(crate) mod tests {
         }
     }
 
-    /// A wait that a signal interrupted goes on, and any other failure of
-    /// a wait ends it.
+    /// A wait that a signal interrupted goes on, as does a read that
+    /// would have to wait. Any other failure of either ends the wait.
     #[test]
     fn only_an_interrupted_wait_goes_on() {
-        assert!(interrupted(io::Error::from(io::ErrorKind::Interrupted)).is_ok());
-        let failed = interrupted(io::Error::from(io::ErrorKind::InvalidInput));
+        let (interrupted, blocked) = (io::ErrorKind::Interrupted, io::ErrorKind::WouldBlock);
+        assert!(only(interrupted, io::Error::from(interrupted)).is_ok());
+        assert!(only(blocked, io::Error::from(blocked)).is_ok());
+        assert!(only(blocked, io::Error::from(interrupted)).is_err());
+        let failed = only(interrupted, io::Error::from(io::ErrorKind::InvalidInput));
         assert_eq!(failed.unwrap_err().kind(), io::ErrorKind::InvalidInput);
     }
 

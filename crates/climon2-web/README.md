@@ -192,6 +192,10 @@ What it promises:
   with it. When the command revoked it and it has no web view connected,
   that pairing ends as any does whose browser stays away: nobody can
   approve it, and it is cancelled at five minutes.
+- A revoked browser is sent no notification from the moment the file is
+  changed: who is paired is looked up for each one. Its subscription stays
+  in `web/subscriptions.json` and counts for nothing until
+  [#1423](https://github.com/jackgeek/climon2/issues/1423) removes it.
 - A browser ID is looked for before a name, so the name of one browser never
   stands in the way of revoking another by its ID. A name that two browsers
   share revokes neither.
