@@ -12,8 +12,9 @@ So far it starts, listens and stops
 of its start, its stop and each day it runs
 ([#1326](https://github.com/jackgeek/climon2/issues/1326)), and serves the
 files of its page, which are compiled into it
-([#1329](https://github.com/jackgeek/climon2/issues/1329)). The page shows an
-empty terminal. It checks every request before it answers, and every answer
+([#1329](https://github.com/jackgeek/climon2/issues/1329)). The page shows
+[the pairing page](#the-pairing-page) to a browser that is not paired, and
+the list of sessions above an empty terminal to one that is. It checks every request before it answers, and every answer
 carries the fixed headers
 ([#1331](https://github.com/jackgeek/climon2/issues/1331)). `c2 web pair`
 pairs a browser with it
@@ -22,8 +23,8 @@ this same executable, so the CLI gains no dependency. A paired browser signs
 in on the socket
 ([#1333](https://github.com/jackgeek/climon2/issues/1333)), and is told what
 the monitor lists
-([#1337](https://github.com/jackgeek/climon2/issues/1337)). The page does not
-sign in yet, so it lists nothing so far
+([#1337](https://github.com/jackgeek/climon2/issues/1337)). The page pairs a
+browser with a code and signs it in
 ([#1336](https://github.com/jackgeek/climon2/issues/1336)). Showing a session,
 public addresses, the rest of its records and its
 limits arrive with later tickets of the specification.
@@ -391,6 +392,54 @@ built file is in the repository.
 
 Two builds of the same sources give the same files, byte for byte.
 
+### The pairing page
+
+A browser that kept no key, and one whose key the web monitor refuses, is
+shown the pairing page and nothing else
+([#1336](https://github.com/jackgeek/climon2/issues/1336)). It is one card
+with a box for each character of the
+[pairing code](../../GLOSSARY.md#web-monitor):
+
+1. **The code.** It is typed in any case, with a space or a hyphen between
+   its groups or with none, or pasted whole into any box. What a code cannot
+   hold fills no box. Enter, or the `Pair` button, enters it.
+2. **The key.** The page makes an ECDSA P-256 key pair whose private key
+   signs and cannot be exported, by this page's script or any other, and
+   sends its public key with the code
+   ([ADR 0018](../../docs/adr/0018-web-credential-is-a-non-exportable-signing-key.md)).
+   With it goes a suggested name, such as `Safari, iPhone`: the browser and
+   what it runs on, as far as the browser says.
+3. **The check number.** While it waits the page shows the key's
+   [check number](../../GLOSSARY.md#web-monitor) as text, in two groups of
+   three, with `Waiting for approval`, and asks every two seconds what
+   became of its pairing.
+4. **Paired.** Once the pairing is approved where it was started, the page
+   keeps the key pair, signs in with it and shows the web view. A pairing
+   that was refused, cancelled or left unanswered brings the boxes back with
+   a line that says so.
+
+The key pair is one record of one IndexedDB database, `climon2`, and it is
+all the page stores in the browser: no cookie, nothing in local or session
+storage, no cache. It is kept only when the browser is paired, so a pairing
+that fails leaves a key that was kept before in place. The page opens the
+socket and signs in with a kept key before it shows anything; close code
+4003 brings the pairing page.
+
+The check number shows that the browser being approved is the one in front
+of the user, provided that browser shows climon2's own page: the
+[threat model](../../docs/for-humans/threat-model.md#how-a-browser-is-paired)
+states this limit. A key that cannot be exported can still be used by any
+script that runs on the page, which is why the page runs only its own files.
+
+What the page decides is in `page/src/`, apart from the browser:
+`pairing.ts` (the pairing, from the code to the kept key), `signin.ts` (the
+challenge and its answer), `credential.ts` (the key, the check number and
+the bytes that are signed), `store.ts` (where the key is kept), `code.ts`
+(the boxes) and `name.ts` (the suggested name). `page/tests/` holds their
+unit tests, which the quality gate scores and mutates. `main.ts` and
+`pairing-page.ts` join them to the document and are covered by the page
+tests.
+
 ## What it promises, and what it does not
 
 - It listens on loopback only, and no setting names another address.
@@ -568,6 +617,19 @@ in `pins/THIRD-PARTY-NOTICES.txt`.
   `crates/climon2-e2e/tests/web_preferences.rs` (WPREF-01 to WPREF-03).
   A page test, `crates/climon2-e2e/browser/tests/sessions.spec.ts`, holds in
   three browsers that a session's text is listed as text.
+- `crates/climon2-e2e/browser/tests/pairing.spec.ts` holds the Page layer
+  of WSIGN-03 and, for a pairing that `c2 web pair` starts, of WSIGN-04, in
+  Chromium, Firefox and WebKit. A real browser's page enters the code typed
+  with a space, with a hyphen and in lower case, and pasted from the
+  clipboard; the page and the command's dialog show the same check number;
+  only the approval, by a click or by the keyboard and under a changed name
+  or the suggested one, pairs the browser, which then signs in. Enter alone
+  and another code pair nobody. A pairing left unanswered ends at five
+  minutes on the test's clocks, with the browser still waiting a millisecond
+  before, and both sides say that the time ran out. The paired browser
+  holds one record, a key pair whose private key is an ECDSA P-256 key that
+  signs and that the browser refuses to export in every form; nothing else
+  is stored; and the web monitor's file holds that public key.
 - Every one of those scenarios ends with the two
   [blanket checks](../../docs/for-humans/behaviour/web-monitor/acceptance.md#blanket-checks),
   which the harness makes. `crates/climon2-e2e/tests/web_checks.rs` and

@@ -15,7 +15,7 @@ const NOT_IN_CHROMIUM_ON_LINUX = ["bluetooth", "web-share"].map(
   (feature) => `Error with Permissions-Policy header: Unrecognized feature: '${feature}'.`,
 );
 
-test("the browser loads the document and its script draws the terminal @all", async ({
+test("the browser loads the document and its script draws the pairing page @all", async ({
   page,
   web,
   browserName,
@@ -35,7 +35,7 @@ test("the browser loads the document and its script draws the terminal @all", as
   expect(response?.status()).toBe(200);
   await expect(page).toHaveTitle("climon2");
   await expect(page.locator("html")).toHaveAttribute("data-build", /^[0-9a-f]{16}$/);
-  await expect(page.locator("#terminal .xterm-screen")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Pair this browser" })).toBeVisible();
   expect(failures).toEqual(browserName === "chromium" ? NOT_IN_CHROMIUM_ON_LINUX : []);
 });
 

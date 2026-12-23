@@ -11,7 +11,32 @@
 <script type="module" src="/assets/main.js"></script>
 </head>
 <body>
+<section id="pairing" aria-labelledby="pairing-title" hidden>
+<div class="card">
+<h1 id="pairing-title">Pair this browser</h1>
+<div id="pairing-entry">
+<p>Run <code>c2 web pair</code> on the machine that serves this page, and type the pairing code it shows.</p>
+<div id="pairing-code" role="group" aria-label="Pairing code">
+<input class="box" type="text" inputmode="text" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" aria-label="Character 1 of 8">
+<input class="box" type="text" inputmode="text" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" aria-label="Character 2 of 8">
+<input class="box" type="text" inputmode="text" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" aria-label="Character 3 of 8">
+<input class="box" type="text" inputmode="text" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" aria-label="Character 4 of 8">
+<input class="box" type="text" inputmode="text" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" aria-label="Character 5 of 8">
+<input class="box" type="text" inputmode="text" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" aria-label="Character 6 of 8">
+<input class="box" type="text" inputmode="text" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" aria-label="Character 7 of 8">
+<input class="box" type="text" inputmode="text" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" aria-label="Character 8 of 8">
+</div>
+<button id="pairing-enter" type="button" disabled>Pair</button>
+</div>
+<div id="pairing-check" hidden>
+<p>Check number</p>
+<p id="pairing-number"></p>
+<p>Approve this browser only where the pairing was started, and only if the same number is shown there.</p>
+</div>
+<p id="pairing-said" role="status"></p>
+</div>
+</section>
 <ul id="sessions" hidden></ul>
-<main id="terminal"></main>
+<main id="terminal" hidden></main>
 </body>
 </html>

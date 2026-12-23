@@ -28,6 +28,9 @@ const BUILD: &[&str] = &["test", "--workspace", "--locked", "--no-run"];
 /// The program of the blanket checks that end every scenario, which the
 /// build leaves beside the others. It is a test tool and is not installed.
 const BLANKET: &str = "climon2-blanket";
+/// The terminal in which a scenario runs a command such as `c2 web pair`:
+/// a test tool as the last is.
+const TERMINAL: &str = "climon2-page-terminal";
 
 /// Runs the page tests, passing `args` on to `playwright test`.
 pub(crate) fn run(root: &Path, args: &[OsString]) -> io::Result<()> {
@@ -45,10 +48,8 @@ pub(crate) fn run(root: &Path, args: &[OsString]) -> io::Result<()> {
         .map_or_else(|| target.join("page-tests"), PathBuf::from)
         .join("browser");
     fs::create_dir_all(&results)?;
-    let blanket = target.join("debug").join(BLANKET);
-    succeed(&mut playwright(
-        root, &tools, &home, &blanket, &results, args,
-    ))
+    let built = target.join("debug");
+    succeed(&mut playwright(root, &tools, &home, &built, &results, args))
 }
 
 /// Refuses a machine the tools are not pinned for.
@@ -67,13 +68,13 @@ fn target(root: &Path, named: Option<OsString>) -> PathBuf {
 }
 
 /// Playwright's test run with `args`, on the pinned Node, with `tools`'s
-/// browsers, the programs installed in `home` and the program `blanket` of
-/// the blanket checks. What it leaves of a failed test goes to `results`.
+/// browsers, the programs installed in `home` and the test tools of the
+/// folder `built`. What it leaves of a failed test goes to `results`.
 fn playwright(
     root: &Path,
     tools: &Path,
     home: &Path,
-    blanket: &Path,
+    built: &Path,
     results: &Path,
     args: &[OsString],
 ) -> Command {
@@ -91,7 +92,8 @@ fn playwright(
         // The builds that are pinned, whatever Linux this is.
         .env("PLAYWRIGHT_HOST_PLATFORM_OVERRIDE", "ubuntu24.04-x64")
         .env("CLIMON2_PAGE_PROGRAMS", home)
-        .env("CLIMON2_PAGE_BLANKET", blanket)
+        .env("CLIMON2_PAGE_BLANKET", built.join(BLANKET))
+        .env("CLIMON2_PAGE_TERMINAL", built.join(TERMINAL))
         .env("CLIMON2_PAGE_RESULTS", results);
     command
 }
@@ -138,7 +140,7 @@ mod tests {
             Path::new("/w"),
             Path::new("/t"),
             Path::new("/home"),
-            Path::new("/w/target/debug/climon2-blanket"),
+            Path::new("/w/target/debug"),
             Path::new("/results"),
             &["--project".into(), "firefox".into()],
         );
@@ -155,6 +157,10 @@ mod tests {
             ("PLAYWRIGHT_BROWSERS_PATH", "/t/browsers"),
             ("CLIMON2_PAGE_PROGRAMS", "/home"),
             ("CLIMON2_PAGE_BLANKET", "/w/target/debug/climon2-blanket"),
+            (
+                "CLIMON2_PAGE_TERMINAL",
+                "/w/target/debug/climon2-page-terminal",
+            ),
             ("CLIMON2_PAGE_RESULTS", "/results"),
         ] {
             assert!(named.contains(&expected), "{named:?}");

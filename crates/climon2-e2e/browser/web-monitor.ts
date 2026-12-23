@@ -8,6 +8,7 @@ import { type AddressInfo, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect } from "@playwright/test";
+import { Terminal } from "./terminal";
 
 /**
  * How often a start is tried again when another program took the port
@@ -67,8 +68,29 @@ async function freePort(): Promise<number> {
   return port;
 }
 
+/** The installed `c2`. */
+function c2(): string {
+  return join(named("CLIMON2_PAGE_PROGRAMS"), "c2");
+}
+
+/** The environment of a command of the climon2 home in the test's `folder`. */
+function environment(folder: string): NodeJS.ProcessEnv {
+  return {
+    HOME: folder,
+    CLIMON2_HOME: join(folder, "climon2"),
+    CLIMON2_TEST_TMP: process.env.CLIMON2_TEST_TMP,
+    TMPDIR: tmpdir(),
+    PATH: `${named("CLIMON2_PAGE_PROGRAMS")}:/usr/bin:/bin`,
+    LANG: "en_US.UTF-8",
+    SHELL: "/bin/sh",
+    TERM: "xterm-256color",
+  };
+}
+
 export class WebMonitor {
   private stopped = false;
+  /** The terminals of its home's commands, which end when it stops. */
+  private readonly terminals: Terminal[] = [];
 
   private constructor(
     /** Its climon2 home. */
@@ -101,20 +123,9 @@ export class WebMonitor {
     await mkdir(home);
     await writeFile(join(home, "config.toml"), `web.port = ${port}\n`);
     await writeFile(clockFile(folder), "0");
-    const programs = named("CLIMON2_PAGE_PROGRAMS");
-    const child = spawn(join(programs, "c2"), ["web"], {
+    const child = spawn(c2(), ["web"], {
       cwd: folder,
-      env: {
-        HOME: folder,
-        CLIMON2_HOME: home,
-        CLIMON2_WEB_CLOCK: clockFile(folder),
-        CLIMON2_TEST_TMP: process.env.CLIMON2_TEST_TMP,
-        TMPDIR: tmpdir(),
-        PATH: `${programs}:/usr/bin:/bin`,
-        LANG: "en_US.UTF-8",
-        SHELL: "/bin/sh",
-        TERM: "xterm-256color",
-      },
+      env: { ...environment(folder), CLIMON2_WEB_CLOCK: clockFile(folder) },
       stdio: ["ignore", "pipe", "pipe"],
     });
     let output = "";
@@ -148,6 +159,22 @@ export class WebMonitor {
   /** The names a browser has for it: each host with the port. */
   get hosts(): string[] {
     return ["localhost", "127.0.0.1", "[::1]"].map((host) => `${host}:${this.port}`);
+  }
+
+  /**
+   * Runs `c2` with `args` for its climon2 home in a terminal, as
+   * `c2 web pair` is run beside it. The terminal ends when it stops.
+   */
+  terminal(args: string[]): Terminal {
+    const terminal = Terminal.start(c2(), args, this.folder, environment(this.folder));
+    this.terminals.push(terminal);
+    return terminal;
+  }
+
+  /** What its file of paired browsers holds: each browser as the file has it. */
+  async paired(): Promise<Record<string, unknown>[]> {
+    const file = await contents(join(this.home, "web", "browsers.json"));
+    return file === undefined ? [] : JSON.parse(file).browsers;
   }
 
   /** Its process. */
@@ -195,6 +222,9 @@ export class WebMonitor {
       return;
     }
     this.stopped = true;
+    for (const terminal of this.terminals) {
+      terminal.end();
+    }
     if (!this.ended()) {
       this.process.kill("SIGTERM");
     }
