@@ -1054,6 +1054,68 @@ The Linux limit was 240 minutes until 2026-12-17, when #1257, which combines
 eighteen pull requests and has 893 mutants, reached it without a hang. The
 Windows limit was 120 minutes.
 
+## Memory
+
+On 2026-12-23 a mutant made one test program take memory without end. It
+reached 35 GB on the Linux PC, which has 60 GB, and everything else on the PC
+was pushed out to swap
+([#2037](https://github.com/jackgeek/climon2/issues/2037)). So a run of a
+mutant's tests now has a memory limit on Linux: 4 GiB for all its processes
+together, test programs and the daemons they start alike.
+
+`tools/test-mutation.py` adds up what those processes hold about twice a
+second. Over the limit, it ends the run with every process it started. The
+mutant then counts as killed, as one that outlives a timeout does. The gate's
+log names each such mutant and the largest processes, with the crate whose
+tests started them, before the mutator's results:
+
+```text
+1 mutants were stopped for memory, and count as killed:
+  crates/climon2-web/src/lib.rs:43: its tests held 4310 MiB of memory, over the limit of 4096 MiB; the largest of 21 processes: 4102 MiB server-1f2bffb6c07614f7 (tests of climon2-web), 31 MiB climon2-daemon (tests of climon2-web), 27 MiB python3.14
+```
+
+Where the same limit ends a run of the unmutated code, whether the mutator's
+own or the one that measures the timeouts, the gate fails and its log says
+`Stopped for memory: the unmutated code`.
+
+**What counts.** The limit bounds the memory the processes hold, in RAM or
+swapped out, and counts once what several of them share. Some tests fork over
+2,000 processes from one of about 40 MB. Added up one by one they seem to hold
+80 GB, when together they hold 0.6 GB. The limit does not bound:
+
+- **Address space:** memory a program reserves and does not use costs nothing.
+- **Files:** neither the pages Linux caches, which it can drop, nor what tests
+  write to `/tmp`, which on the PC is memory.
+- **The time between two looks:** a program can write about 4 GB a second on
+  the PC, so it can pass the limit by some 2 GB before it is seen, and by more
+  when the machine is loaded.
+- **Everything else in a gate:** builds, the coverage run, the load rounds and
+  the check of a worker with unchanged code.
+
+**Why 4 GiB.** The whole suite, run on 2026-12-23 as a worker runs it, with 8
+programs at once and 4 test threads each, held 0.84 GiB at its peak. The
+largest single test program held 0.6 GiB, and the eight largest would hold
+2.6 GiB if their peaks fell together. Eight workers at 4 GiB each hold 32 GiB,
+under the 40 GiB below. To try another limit, set
+`CLIMON2_MUTATION_MEMORY_LIMIT` to a number of MiB; to change it for good, change
+`MEMORY_LIMIT_MIB` in the script.
+
+Outside that limit, this is what bounds a gate's memory on each machine:
+
+| Machine | One mutant's tests | The whole gate |
+| --- | --- | --- |
+| Linux PC | 4 GiB, as above | 40 GiB with no swap: the runner's systemd service has `MemoryMax=40G` and `MemorySwapMax=0` |
+| Windows VM | Nothing | Nothing but the VM's own memory, 30 GB, and its page file. The rest of the PC is safe, but other work in the VM is not |
+| MacBook | Nothing | Nothing: the runner's launch daemon sets no limit, so a test can fill the laptop's memory and swap |
+
+On Windows and macOS a mutant that takes memory without end is stopped only by
+its [timeout](#timeouts), or when an allocation fails.
+
+The Linux limit is not a control group (cgroup) of its own for each mutant,
+which the kernel would enforce with no time between looks. The runner's account
+may not make one: its service does not delegate its cgroup (`Delegate=no`),
+and the account has no systemd user session.
+
 ## Sharing the PC
 
 The Linux gate and the Windows gate run on the same PC, the Windows one
@@ -1436,8 +1498,8 @@ fails when a file vanishes while it copies.
 So on every platform the gate now asks for proof of each kill. Each mutant's
 run writes a file in `target/mutation-record` that says how it ended, and
 `cargo xtask` compares those files with the mutator's results. A kill needs a
-build or test of that mutant that failed, or a test still running at the
-mutator's time limit. If anything else ended a run, such as a failed copy, the
+build or test of that mutant that failed, tests stopped for their
+[memory](#memory), or a test still running at the mutator's time limit. If anything else ended a run, such as a failed copy, the
 gate fails and gives the reason:
 
 ```text

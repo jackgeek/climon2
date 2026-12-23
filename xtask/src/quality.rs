@@ -1427,6 +1427,9 @@ fn mutate(
     // The mutator prints its results when it ends. They are shown once they are proven.
     let ended = mutation.stderr(Stdio::inherit()).output()?;
     let log = String::from_utf8_lossy(&ended.stdout);
+    if let Some(stopped) = mutation_record::stopped_for_memory(&record)? {
+        println!("{stopped}");
+    }
     if let Err(error) = mutation_record::verify(&record, &log) {
         // Nor may a later run of the mutator carry them forward.
         clear_mutation_history(root)?;
@@ -2309,9 +2312,9 @@ case "$*" in
         if [ "$LOAD_GATE_COPY_FAILS" = yes ]; then
             end='failed cp: no room'
         else
-            end='killed test --lib exit 101'
+            end='killed test --lib exit 137'
         fi
-        printf '%s:1\n%s\n' "$LOAD_GATE_SOURCE" "$end" > "$CLIMON2_MUTATION_RECORD/one.run"
+        printf '%s:1\nmemory its tests held 9 MiB\n%s\n' "$LOAD_GATE_SOURCE" "$end" > "$CLIMON2_MUTATION_RECORD/one.run"
         ;;
     *test-mutation.py*)
         build_environment stages
@@ -2558,6 +2561,12 @@ esac
                 assert_eq!(
                     run.output.contains(":1: cp: no room"),
                     copy_fails,
+                    "{os}: {}",
+                    run.output
+                );
+                // #2037: which tests took memory without end shows either way.
+                assert!(
+                    run.output.contains(".rs:1: its tests held 9 MiB"),
                     "{os}: {}",
                     run.output
                 );
