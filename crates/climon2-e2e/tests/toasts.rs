@@ -12,7 +12,7 @@ mod support;
 
 use climon2_test_term::{AnsiColor, Color, Terminal, dialog::palette as open_palette, give_up};
 use std::fs;
-use support::Package;
+use support::{NO_TIPS, Package};
 
 const ROWS: u16 = 30;
 const COLS: u16 = 120;
@@ -28,7 +28,7 @@ fn configure(package: &Package, saved: Option<&str>, settings: &str) {
     let deadlines = ["load_ms", "start_ms", "operation_ms"]
         .map(|name| format!("{name} = 60000"))
         .join("\n");
-    let config = format!("{settings}\n[monitor.limits.deadlines]\n{deadlines}\n");
+    let config = format!("{NO_TIPS}{settings}\n[monitor.limits.deadlines]\n{deadlines}\n");
     fs::write(home.join("config.toml"), config).unwrap();
 }
 

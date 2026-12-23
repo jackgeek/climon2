@@ -397,11 +397,16 @@ const PATIENT: [(&str, u32); 5] = [
     ("delivery_stall_ms", 60_000),
 ];
 
+/// The counts of the tips it has shown, none here ([`support::NO_TIPS`]).
+const TIPS: &str = "tip_attention_jump_shown = 0\ntip_name_and_colour_shown = 0\n\
+                    tip_snapshot_mode_shown = 0\ntip_machine_links_shown = 0\n\
+                    tip_vscode_title_shown = 0\n";
+
 /// The new preferences file a release writes when Don't show again is
 /// `suppressed`: the version and every current value.
 fn saved(suppressed: bool) -> String {
     format!(
-        "version = 1\nsessions_drawer = \"hidden\"\nsessions_drawer_collapsed = false\nchrome = true\ndrawers_hidden = false\nbell = true\nfirst_run_hint_shown = {suppressed}\n"
+        "version = 1\nsessions_drawer = \"hidden\"\nsessions_drawer_collapsed = false\nchrome = true\ndrawers_hidden = false\nbell = true\nfirst_run_hint_shown = {suppressed}\n{TIPS}"
     )
 }
 
@@ -553,7 +558,7 @@ fn memory([total, client, history, per_session]: [u64; 4]) -> String {
             "history_bytes_per_session": per_session
         },
         "resources": {"release_bytes": 1_048_576}
-    }}}))
+    }}, "tui": {"show_tips": false}}))
 }
 
 /// CFG-01 (Monitor), LIM-01 (Monitor: the client budget split, #119):
@@ -618,7 +623,7 @@ fn installed_monitor_without_key_hints_shows_none_and_still_exits() {
     let package = Package::new();
     fs::write(
         config_file(&package),
-        "future = []\nscrollback.max_rows = \"many\"\n[tui]\nshow_key_hints = false\n[monitor]\nfuture = 1\nbell = \"no\"\nshow_key_hints = true",
+        "future = []\nscrollback.max_rows = \"many\"\n[tui]\nshow_key_hints = false\nshow_tips = false\n[monitor]\nfuture = 1\nbell = \"no\"\nshow_key_hints = true",
     )
     .unwrap();
     let mut terminal = outer(&package, "c2 monitor");
@@ -639,7 +644,7 @@ fn editing_the_configuration_while_the_monitor_runs_changes_nothing() {
     let config = config_file(&package);
     fs::write(
         &config,
-        "client.escape_prefix = \"Ctrl+B\"\ntui.show_key_hints = false",
+        "client.escape_prefix = \"Ctrl+B\"\ntui.show_tips = false\ntui.show_key_hints = false",
     )
     .unwrap();
     let mut terminal = outer(&package, "c2 monitor");
@@ -720,7 +725,7 @@ fn installed_monitor_logs_its_effective_configuration() {
     without_first_run_toast(&package);
     fs::write(
         config_file(&package),
-        "client.take_control_key = \"Ctrl+A\"\nmonitor.bell = false\n[monitor.limits]\nhistory.max_rows = 200\nretry.cap_ms = 40000",
+        "client.take_control_key = \"Ctrl+A\"\ntui.show_tips = false\nmonitor.bell = false\n[monitor.limits]\nhistory.max_rows = 200\nretry.cap_ms = 40000",
     )
     .unwrap();
     let mut terminal = outer(&package, "c2 monitor");
@@ -985,7 +990,11 @@ fn installed_monitor_and_m_open_the_same_monitor() {
 fn installed_monitor_exits_with_the_configured_prefix() {
     let package = Package::new();
     without_first_run_toast(&package);
-    fs::write(config_file(&package), "client.escape_prefix = \"Ctrl+B\"").unwrap();
+    fs::write(
+        config_file(&package),
+        "client.escape_prefix = \"Ctrl+B\"\ntui.show_tips = false",
+    )
+    .unwrap();
     let mut ignoring = outer(&package, "c2 monitor");
     opened(&mut ignoring);
     assert_eq!(ignoring.screen(), expected_screen(ROWS, COLS));
@@ -1303,7 +1312,7 @@ fn installed_monitor_logs_content_free_records_to_its_general_log() {
 #[test]
 fn no_first_run_toast_once_shown_or_without_hints_and_a_later_file_is_kept() {
     let package = Package::new();
-    fs::write(config_file(&package), "tui.show_key_hints = false").unwrap();
+    fs::write(config_file(&package), QUIET).unwrap();
     let mut hidden = outer_rows(&package, CHROME_ROWS, "c2 monitor");
     let quiet = drawer_monitor(CHROME_ROWS, COLS, &[EMPTY]);
     opened_on(&mut hidden, &quiet);
@@ -1315,7 +1324,7 @@ fn no_first_run_toast_once_shown_or_without_hints_and_a_later_file_is_kept() {
     assert_released(&package, &mut hidden, 0);
     assert!(!preferences_file(&package).exists());
 
-    fs::remove_file(config_file(&package)).unwrap();
+    fs::write(config_file(&package), support::NO_TIPS).unwrap();
     let later = "version = 2\nfirst_run_hint_shown = true\n\n[tips]\nseen = [\"x\"]\n";
     fs::write(preferences_file(&package), later).unwrap();
     let mut suppressed = outer_rows(&package, CHROME_ROWS, "c2 monitor");
@@ -1342,9 +1351,9 @@ fn temporary_file(package: &Package) -> PathBuf {
         .join(format!("monitor-preferences.toml.{monitor}.tmp"))
 }
 
-/// Hints off, so no first-run toast saves anything, with the [`FLUSH`]
+/// Hints and tips off, so no toast about them saves anything, with the [`FLUSH`]
 /// toasts and patient deadlines.
-const QUIET: &str = "tui.show_key_hints = false\ntui.toast.margin = { rows = 0, columns = 0 }\n";
+const QUIET: &str = "tui.show_tips = false\ntui.show_key_hints = false\ntui.toast.margin = { rows = 0, columns = 0 }\n";
 
 /// The new preferences file a release writes once prefix+2 or prefix+1
 /// chose `mode`: the version, every current value, then the key mode.
@@ -1599,7 +1608,7 @@ fn with_escape_as_the_prefix_escape_cannot_close_the_key_bindings_and_prefix_x_s
     let package = Package::new();
     fs::write(
         config_file(&package),
-        "client.escape_prefix = \"Ctrl+[\"\ntui.show_key_hints = false",
+        "client.escape_prefix = \"Ctrl+[\"\ntui.show_tips = false\ntui.show_key_hints = false",
     )
     .unwrap();
     let mut terminal = outer_rows(&package, CHROME_ROWS, "c2 monitor");
@@ -2427,9 +2436,11 @@ fn limits_config(package: &Package, mut limits: serde_json::Value) {
 
 /// Toasts flush with the bottom-right corner of the session's area, as
 /// these tests were written for before toasts kept a margin (#859): TST-01
-/// is proven with the default margin in `tests/toasts.rs`.
-static FLUSH: std::sync::LazyLock<serde_json::Value> =
-    std::sync::LazyLock::new(|| json!({"toast": {"margin": {"rows": 0, "columns": 0}}}));
+/// is proven with the default margin in `tests/toasts.rs`. And no tip
+/// (`support::NO_TIPS`).
+static FLUSH: std::sync::LazyLock<serde_json::Value> = std::sync::LazyLock::new(
+    || json!({"show_tips": false, "toast": {"margin": {"rows": 0, "columns": 0}}}),
+);
 
 /// DSC-04 (Monitor, Fault): malformed and oversized metadata add no row and
 /// stay; a mismatched hello and a silent daemon show Unavailable rows, the
@@ -3410,7 +3421,11 @@ fn drw_03_escape_closes_and_an_escape_prefix_cannot() {
     terminal.send("\x1dx").unwrap();
     support::assert_released(&package, &mut terminal, 0);
 
-    fs::write(config_file(&package), "client.escape_prefix = \"Ctrl+[\"").unwrap();
+    fs::write(
+        config_file(&package),
+        "client.escape_prefix = \"Ctrl+[\"\ntui.show_tips = false",
+    )
+    .unwrap();
     let mut terminal = outer(&package, "c2 monitor");
     // Whichever session the initial selection takes, its top row must not
     // change while the drawer is open.
@@ -3966,7 +3981,7 @@ fn a_host_too_small_for_a_session_says_so_sends_no_resize_and_recovers() {
 #[test]
 fn without_key_hints_the_top_row_shows_no_hint() {
     let package = Package::new();
-    fs::write(config_file(&package), "tui.show_key_hints = false").unwrap();
+    fs::write(config_file(&package), QUIET).unwrap();
     fs::write(preferences_file(&package), SUPPRESSED).unwrap();
     kept(&package, &working(&titled_hold("Plain")), "finish");
     let mut terminal = outer(&package, "c2 monitor");

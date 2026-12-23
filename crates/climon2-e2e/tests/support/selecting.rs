@@ -1,7 +1,7 @@
 //! What the text selection and Snapshot mode suites share (#1505, #1508):
 //! a session that prints what a test gives it, `c2 monitor` showing it on a
 //! host that records the clipboard stores it is asked for, and the mouse.
-use super::{Package, scripted_to};
+use super::{NO_TIPS, Package, scripted_to};
 use climon2_test_term::{Color, Mouse, MouseButton, MouseModifiers, Options, Terminal, give_up};
 use std::{fs, process::Stdio};
 
@@ -24,7 +24,7 @@ pub fn configure_with(package: &Package, more: &str, limits: &str) {
     let deadlines = ["load_ms", "start_ms", "operation_ms"]
         .map(|name| format!("{name} = 60000"))
         .join("\n");
-    let config = format!("{limits}[monitor.limits.deadlines]\n{deadlines}\n");
+    let config = format!("{NO_TIPS}{limits}[monitor.limits.deadlines]\n{deadlines}\n");
     fs::write(home.join("config.toml"), config).unwrap();
 }
 

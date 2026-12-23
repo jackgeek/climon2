@@ -90,7 +90,11 @@ fn replay_of(fixture: &Fixture) -> Replay {
 fn watching(hub: &Package) -> Terminal {
     let home = hub.isolation.climon2_home();
     fs::write(home.join("monitor-preferences.toml"), SUPPRESSED).unwrap();
-    fs::write(home.join("config.toml"), "tui.show_key_hints = false\n").unwrap();
+    fs::write(
+        home.join("config.toml"),
+        "tui = { show_key_hints = false, show_tips = false }\n",
+    )
+    .unwrap();
     let mut command = hub.command("c2");
     command.arg("monitor");
     for (name, file) in StillLinks::new(hub).monitor() {

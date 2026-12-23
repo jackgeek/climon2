@@ -15,7 +15,7 @@ mod support;
 
 use climon2_test_term::{AnsiColor, Color, Mouse, MouseButton, Terminal, give_up, look};
 use std::{fs, process::Stdio};
-use support::{Package, scripted_to, sized, sizes};
+use support::{NO_TIPS, Package, scripted_to, sized, sizes};
 
 const ROWS: u16 = 30;
 /// Escape, then a focus-in report, so the monitor need not wait for a byte
@@ -34,7 +34,7 @@ fn configure(package: &Package) {
     let deadlines = ["load_ms", "start_ms", "operation_ms"]
         .map(|name| format!("{name} = 60000"))
         .join("\n");
-    let config = format!("[monitor.limits.deadlines]\n{deadlines}\n");
+    let config = format!("{NO_TIPS}[monitor.limits.deadlines]\n{deadlines}\n");
     fs::write(home.join("config.toml"), config).unwrap();
 }
 

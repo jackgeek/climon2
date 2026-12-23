@@ -18,7 +18,7 @@ use nix::{
     unistd::Pid,
 };
 use std::{fs, path::Path, process::Stdio};
-use support::{Package, assert_released, outer_with, scripted_to};
+use support::{NO_TIPS, Package, assert_released, outer_with, scripted_to};
 
 const ROWS: u16 = 30;
 const COLS: u16 = 120;
@@ -73,7 +73,7 @@ fn configure(package: &Package, config: &str) {
     ]
     .map(|name| format!("{name} = 60000"))
     .join("\n");
-    let config = format!("{config}\n[monitor.limits.deadlines]\n{deadlines}\n");
+    let config = format!("{NO_TIPS}{config}\n[monitor.limits.deadlines]\n{deadlines}\n");
     fs::write(home.join("config.toml"), config).unwrap();
 }
 
@@ -445,7 +445,7 @@ fn trm_07_the_colour_queries_go_whenever_colour_is_on() {
     for (color, asked) in [("auto", true), ("never", false)] {
         let package = Package::new();
         let tui = format!(
-            "[tui]\nanimations = false\ncolor = \"{color}\"\n\
+            "tui.animations = false\ntui.color = \"{color}\"\n\
              [tui.theme.drawer]\nbackground = \"red\"\n"
         );
         configure(&package, &tui);

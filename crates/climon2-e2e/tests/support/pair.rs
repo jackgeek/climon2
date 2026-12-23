@@ -161,6 +161,7 @@ fn spawn_hub(
         }
     }
     tui["show_key_hints"] = Value::from(chrome);
+    tui["show_tips"] = Value::from(false);
     let config = serde_json::json!({ "monitor": monitor, "tui": tui });
     fs::write(home.join("config.toml"), toml::to_string(&config).unwrap()).unwrap();
     let mut command = hub.command("c2");

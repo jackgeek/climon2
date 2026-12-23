@@ -55,6 +55,12 @@ use std::{
     time::Duration,
 };
 
+/// The setting of a monitor that shares no tip (#2082), so nothing a test
+/// did not ask for is on its screen; the tips themselves are proven in
+/// `tests/tips.rs`. A dotted key: it goes above a file's first table.
+#[allow(dead_code)]
+pub const NO_TIPS: &str = "tui.show_tips = false\n";
+
 /// The most bytes of input a host terminal holds unread on every platform
 /// the suites run on. A macOS terminal's input queue takes no more than
 /// `TTYHOG - 2`, 1022 bytes (Linux's takes 4096): a write of more to a

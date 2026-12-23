@@ -140,7 +140,7 @@ impl Hub {
         let home = self.home.home();
         let preferences = SUPPRESSED[usize::from(chrome)];
         fs::write(home.join("monitor-preferences.toml"), preferences).unwrap();
-        let tui = serde_json::json!({ "show_key_hints": chrome });
+        let tui = serde_json::json!({ "show_key_hints": chrome, "show_tips": false });
         let config = serde_json::json!({ "monitor": *self.monitor.borrow(), "tui": tui });
         fs::write(home.join("config.toml"), toml::to_string(&config).unwrap()).unwrap();
     }

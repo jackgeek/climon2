@@ -18,7 +18,7 @@ use climon2_test_term::{
     look::{self, SmallRow},
 };
 use std::{fs, process::Stdio};
-use support::{Package, scripted_to};
+use support::{NO_TIPS, Package, scripted_to};
 
 const ROWS: u16 = 30;
 const COLS: u16 = 120;
@@ -67,7 +67,7 @@ fn configure(package: &Package, chrome: bool, config: &str) {
     let deadlines = ["load_ms", "start_ms", "operation_ms"]
         .map(|name| format!("{name} = 60000"))
         .join("\n");
-    let config = format!("[monitor.limits.deadlines]\n{deadlines}\n{config}");
+    let config = format!("{NO_TIPS}[monitor.limits.deadlines]\n{deadlines}\n{config}");
     fs::write(home.join("config.toml"), config).unwrap();
 }
 

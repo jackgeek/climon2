@@ -36,7 +36,8 @@ fn configure(package: &Package, tui: &str) {
     collapsed::configure(package, "");
     let path = package.isolation.climon2_home().join("config.toml");
     let config = fs::read_to_string(&path).unwrap();
-    fs::write(&path, format!("{config}[tui]\n{tui}")).unwrap();
+    let tui: String = tui.lines().map(|line| format!("tui.{line}\n")).collect();
+    fs::write(&path, tui + &config).unwrap();
 }
 
 /// A kept session titled `title`, by its ID, that asks for attention each

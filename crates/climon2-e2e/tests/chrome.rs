@@ -17,7 +17,7 @@ use climon2_test_term::{
     give_up,
 };
 use std::{fs, process::Stdio};
-use support::{Package, scripted_to};
+use support::{NO_TIPS, Package, scripted_to};
 
 const ROWS: u16 = 30;
 const COLS: u16 = 120;
@@ -38,7 +38,7 @@ fn configure(package: &Package, more: &str) {
     let deadlines = ["load_ms", "start_ms", "operation_ms"]
         .map(|name| format!("{name} = 60000"))
         .join("\n");
-    let config = format!("[monitor.limits.deadlines]\n{deadlines}\n");
+    let config = format!("{NO_TIPS}[monitor.limits.deadlines]\n{deadlines}\n");
     fs::write(home.join("config.toml"), config).unwrap();
 }
 
@@ -340,11 +340,11 @@ fn chr_04_hide_all_drawers_gives_the_session_the_whole_host() {
     finished(&package);
 }
 
-/// Adds `settings` to the package's `config.toml`.
+/// Adds `settings`, dotted keys, to the package's `config.toml`.
 fn configured(package: &Package, settings: &str) {
     let path = package.isolation.climon2_home().join("config.toml");
     let config = fs::read_to_string(&path).unwrap();
-    fs::write(path, format!("{config}{settings}")).unwrap();
+    fs::write(path, format!("{settings}{config}")).unwrap();
 }
 
 /// CHR-07 (Monitor, #860): with animations on and off, the status drawer
@@ -354,7 +354,7 @@ fn configured(package: &Package, settings: &str) {
 /// between are proven by the monitor's pure tests.
 #[test]
 fn chr_07_start_hide_and_restore_end_in_place_resizing_once_per_change() {
-    for settings in ["", "[tui]\nanimations = false\n"] {
+    for settings in ["", "tui.animations = false\n"] {
         let package = Package::new();
         configure(&package, "");
         configured(&package, settings);

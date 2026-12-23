@@ -20,7 +20,7 @@ use nix::{
 };
 use std::{fs, path::Path};
 use support::{
-    Package, assert_released, outer, outer_with,
+    NO_TIPS, Package, assert_released, outer, outer_with,
     pair::{HUB_COLS, HUB_ROWS as ROWS, framed_monitor, leave},
     recorder::sizes_loop,
     remote::{enter, finish, kept_with, linked, received_by},
@@ -48,7 +48,7 @@ fn configure(package: &Package, saved: &str, settings: &str) {
         .map(|name| format!("{name} = 60000"))
         .join("\n");
     let config = format!(
-        "{settings}\n[tui.animation_ms]\ntoast_hold = 5000\n\
+        "{NO_TIPS}{settings}\n[tui.animation_ms]\ntoast_hold = 5000\n\
          [monitor.limits.deadlines]\n{deadlines}\n"
     );
     fs::write(home.join("config.toml"), config).unwrap();
@@ -601,7 +601,7 @@ fn coloured(package: &Package, environment: &str, label: &str) -> Terminal {
 #[test]
 fn set_02_unknown_names_are_ignored_and_fields_left_out_are_defaults() {
     let package = Package::new();
-    let settings = "[tui]\nfuture = 1\n\
+    let settings = "tui.future = 1\n\
                     [tui.theme.status]\nsleeping = { color = \"nope\" }\n\
                     running = { bold = true, future = 1 }\n\
                     [tui.keys]\nfuture = 1\n\

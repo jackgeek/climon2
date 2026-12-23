@@ -1,7 +1,7 @@
 //! What the collapsed sessions drawer's suites share (#1478, #2012): the
 //! host and the drawer's sizes, the sessions they start and the waits on
 //! what the packaged monitor shows of them.
-use super::{Package, scripted_to, sizes};
+use super::{NO_TIPS, Package, scripted_to, sizes};
 use climon2_test_term::{
     Mouse, MouseButton, Options, Terminal, give_up,
     look::{self, Block},
@@ -36,7 +36,7 @@ pub fn configure(package: &Package, more: &str) {
     let deadlines = ["load_ms", "start_ms", "operation_ms"]
         .map(|name| format!("{name} = 60000"))
         .join("\n");
-    let config = format!("[monitor.limits.deadlines]\n{deadlines}\n");
+    let config = format!("{NO_TIPS}[monitor.limits.deadlines]\n{deadlines}\n");
     fs::write(home.join("config.toml"), config).unwrap();
 }
 

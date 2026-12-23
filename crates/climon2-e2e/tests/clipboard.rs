@@ -112,7 +112,9 @@ fn configure(package: &Package, client: Value) {
         .map(|name| ((*name).to_owned(), json!(60_000)))
         .collect();
     let limits = json!({ "deadlines": deadlines, "payload": { "clipboard_kib": 64 } });
-    let config = json!({ "client": client, "monitor": { "limits": limits } });
+    let config = json!({
+        "client": client, "monitor": { "limits": limits }, "tui": { "show_tips": false },
+    });
     fs::write(home.join("config.toml"), toml::to_string(&config).unwrap()).unwrap();
 }
 

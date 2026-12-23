@@ -13,7 +13,7 @@ mod support;
 
 use climon2_test_term::{AnsiColor, Color, Options, Terminal, give_up};
 use std::{fs, ops::Range, process::Stdio};
-use support::{Package, scripted_to};
+use support::{NO_TIPS, Package, scripted_to};
 
 const COLS: u16 = 120;
 /// Escape, then a focus report that nothing takes: a lone Escape waits for
@@ -53,7 +53,7 @@ fn configure(package: &Package, chrome: bool) {
     let deadlines = ["load_ms", "start_ms", "operation_ms"]
         .map(|name| format!("{name} = 60000"))
         .join("\n");
-    let config = format!("[monitor.limits.deadlines]\n{deadlines}\n");
+    let config = format!("{NO_TIPS}[monitor.limits.deadlines]\n{deadlines}\n");
     fs::write(home.join("config.toml"), config).unwrap();
 }
 

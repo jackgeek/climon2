@@ -14,7 +14,7 @@ mod support;
 
 use climon2_test_term::{Terminal, give_up};
 use std::{fs, process::Stdio};
-use support::{Package, library::archive, scripted_to};
+use support::{NO_TIPS, Package, library::archive, scripted_to};
 
 const ROWS: u16 = 30;
 /// Wide enough for the band to hold the session's long label and the
@@ -32,7 +32,7 @@ fn configure(package: &Package) {
     let deadlines = ["load_ms", "start_ms", "operation_ms"]
         .map(|name| format!("{name} = 60000"))
         .join("\n");
-    let config = format!("[monitor.limits.deadlines]\n{deadlines}\n");
+    let config = format!("{NO_TIPS}[monitor.limits.deadlines]\n{deadlines}\n");
     fs::write(home.join("config.toml"), config).unwrap();
 }
 

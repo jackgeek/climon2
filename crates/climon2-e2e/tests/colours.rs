@@ -56,7 +56,8 @@ fn without_introduction(package: &Package) {
 }
 
 /// [`without_introduction`], with `tui` as the `tui` settings.
-fn configured(package: &Package, tui: Value) {
+fn configured(package: &Package, mut tui: Value) {
+    tui["show_tips"] = json!(false);
     let home = package.isolation.climon2_home();
     fs::write(
         home.join("monitor-preferences.toml"),

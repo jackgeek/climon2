@@ -24,7 +24,7 @@ use std::{
     process::{Command, Stdio},
     sync::atomic::{AtomicU8, Ordering},
 };
-use support::{Package, scripted_to, sizes};
+use support::{NO_TIPS, Package, scripted_to, sizes};
 
 const ROWS: u16 = 30;
 const COLS: u16 = 120;
@@ -50,7 +50,7 @@ fn configure(package: &Package, more: &str) {
     let deadlines = ["load_ms", "start_ms", "operation_ms"]
         .map(|name| format!("{name} = 60000"))
         .join("\n");
-    let config = format!("[monitor.limits.deadlines]\n{deadlines}\n");
+    let config = format!("{NO_TIPS}[monitor.limits.deadlines]\n{deadlines}\n");
     fs::write(home.join("config.toml"), config).unwrap();
 }
 
@@ -699,7 +699,7 @@ fn a_key_or_paste_read_with_a_command_that_resizes_the_session_reaches_it() {
     configure(&package, "");
     let path = package.isolation.climon2_home().join("config.toml");
     let config = fs::read_to_string(&path).unwrap();
-    fs::write(&path, format!("{config}[tui]\nanimations = false\n")).unwrap();
+    fs::write(&path, format!("tui.animations = false\n{config}")).unwrap();
     session(&package, "Alpha");
     let mut terminal = monitor(&package);
     sized(&package, &terminal, "Alpha", FULL);
@@ -800,7 +800,7 @@ fn lim_02_what_opening_the_drawer_brings_reaches_a_session_whose_operations_were
     let package = Package::new();
     configure(&package, "");
     // The daemon stays stopped for less than any limit ends a wait here.
-    let limits = "[monitor.limits]\ntransfer.chunk_bytes = 2\nqueues.operations = 3\n\
+    let limits = "tui.show_tips = false\n[monitor.limits]\ntransfer.chunk_bytes = 2\nqueues.operations = 3\n\
                   deadlines.load_ms = 600000\ndeadlines.start_ms = 600000\n\
                   deadlines.operation_ms = 600000\n";
     let home = package.isolation.climon2_home();

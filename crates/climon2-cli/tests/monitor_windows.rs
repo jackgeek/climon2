@@ -131,6 +131,7 @@ fn setup() -> Option<(Package, Home, PathBuf)> {
     let (package, home) = (Package::new(), Home::new());
     fs::create_dir_all(home.home()).unwrap();
     fs::write(home.home().join("monitor-preferences.toml"), SUPPRESSED).unwrap();
+    fs::write(home.home().join("config.toml"), "tui.show_tips = false\n").unwrap();
     fs::create_dir_all(work(&home)).unwrap();
     fs::write(work(&home).join("watched.ps1"), WATCHED).unwrap();
     Some((package, home, pwsh))
@@ -792,7 +793,7 @@ fn a_stalled_library_load_says_loading_slowly_and_never_holds_up_the_monitor() {
     let Some((package, home, pwsh)) = setup() else {
         return;
     };
-    let limits = "monitor.limits.deadlines.load_ms = 1000\n";
+    let limits = "tui.show_tips = false\nmonitor.limits.deadlines.load_ms = 1000\n";
     fs::write(home.home().join("config.toml"), limits).unwrap();
     let oplock = Oplock::on(&package.version().join("climon2_client.dll"));
     let mut terminal = outer(

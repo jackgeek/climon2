@@ -331,7 +331,11 @@ pub fn local_monitor(relay: &RelayHome) -> Terminal {
     let home = relay.home.home();
     let suppressed = "version = 1\nfirst_run_hint_shown = true\nchrome = false\n";
     fs::write(home.join("monitor-preferences.toml"), suppressed).unwrap();
-    fs::write(home.join("config.toml"), "tui.show_key_hints = false\n").unwrap();
+    fs::write(
+        home.join("config.toml"),
+        "tui = { show_key_hints = false, show_tips = false }\n",
+    )
+    .unwrap();
     let mut terminal = run(relay, "c2 m", 28, 110);
     let opened = terminal.wait_for_screen(super::hub::owns_the_console);
     if let Err(error) = opened {

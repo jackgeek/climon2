@@ -12,7 +12,7 @@ mod support;
 
 use climon2_test_term::{AnsiColor, Color, Options, Terminal, give_up};
 use std::{fs, process::Stdio};
-use support::{Package, scripted_to, sized, sizes};
+use support::{NO_TIPS, Package, scripted_to, sized, sizes};
 
 /// Escape, then a focus-in report, so the monitor need not wait for a byte
 /// after it to tell it from the start of a key.
@@ -32,7 +32,7 @@ fn configured(preferences: &str, config: &str) -> Package {
         .join("\n");
     fs::write(
         package.isolation.climon2_home().join("config.toml"),
-        format!("[monitor.limits.deadlines]\n{deadlines}\n{config}"),
+        format!("{NO_TIPS}[monitor.limits.deadlines]\n{deadlines}\n{config}"),
     )
     .unwrap();
     package
