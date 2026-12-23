@@ -16,16 +16,9 @@
 //! `platform` on macOS when what it changed affects macOS, and runs nothing
 //! else: `linux=off`.
 //!
-//! A pull request into the monitor links feature branch, or into one of its
-//! ticket branches, skips macOS (owner decision, 2026-11-27). It runs
-//! Windows's platform tier when its head is a Stack W ticket branch
-//! (`monitor-links/win-*`), or when its change affects Windows, and no
-//! Windows job otherwise (owner decision, 2026-11-28). A pull request into the
-//! TUI redo feature branch (#845), or into one of its ticket branches, runs
-//! neither macOS nor Windows (owner decision, 2026-12-11). A pull request into
-//! one of the TUI look feature's ticket branches (#1455) runs no Windows job
-//! (owner decision, 2026-12-18) and no macOS job (#1940); one into
-//! `feature/tui-look` itself follows the feature-branch rule (#1663).
+//! A pull request into one of the TUI look feature's ticket branches (#1455)
+//! runs no Windows job (owner decision, 2026-12-18) and no macOS job (#1940);
+//! one into `feature/tui-look` itself follows the feature-branch rule (#1663).
 #![cfg(unix)]
 
 use std::{
@@ -67,25 +60,18 @@ const BOTH: Affects = Affects {
     ..NEITHER
 };
 
-/// Runs the script for a pull request from `head` into `base_ref` (both empty
-/// for any other event), with a `python3` that records its arguments, prints
+/// Runs the script for a pull request into `base_ref` (empty for any other
+/// event), with a `python3` that records its arguments, prints
 /// `answer` and exits with `status`. Returns the script's output and Python's
 /// argument lists.
-fn script(
-    event: &str,
-    base_ref: &str,
-    head: &str,
-    answer: Affects,
-    status: i32,
-) -> (Output, Vec<String>) {
-    script_of(event, base_ref, head, answer, status, &[])
+fn script(event: &str, base_ref: &str, answer: Affects, status: i32) -> (Output, Vec<String>) {
+    script_of(event, base_ref, answer, status, &[])
 }
 
 /// `script`, with `more` variables set as well.
 fn script_of(
     event: &str,
     base_ref: &str,
-    head: &str,
     answer: Affects,
     status: i32,
     more: &[(&str, &str)],
@@ -109,7 +95,6 @@ fn script_of(
         .env("PATH", path)
         .env("EVENT", event)
         .env("BASE_REF", base_ref)
-        .env("HEAD_REF", head)
         .env("BASE", BASE)
         .env_remove("REF")
         .env_remove("BEFORE")
@@ -126,8 +111,8 @@ fn script_of(
 }
 
 /// The script's answer, with a `python3` that answers `answer` and succeeds.
-fn platforms(event: &str, base_ref: &str, head: &str, answer: Affects) -> Run {
-    let (output, python) = script(event, base_ref, head, answer, 0);
+fn platforms(event: &str, base_ref: &str, answer: Affects) -> Run {
+    let (output, python) = script(event, base_ref, answer, 0);
     answered(output, python)
 }
 
@@ -174,7 +159,7 @@ fn asked_once(run: &Run) {
 #[test]
 fn a_run_that_is_no_pull_request_runs_the_full_tier_on_both_systems() {
     for event in ["push", "workflow_call", "workflow_dispatch"] {
-        let run = platforms(event, "", "", NEITHER);
+        let run = platforms(event, "", NEITHER);
         assert_eq!(decided(&run), ("full", "full"), "{event}");
         assert!(run.python.is_empty(), "{event}");
     }
@@ -184,25 +169,19 @@ fn a_run_that_is_no_pull_request_runs_the_full_tier_on_both_systems() {
 /// affects that system, and otherwise that system's always tier alone.
 #[test]
 fn a_pull_request_runs_a_systems_platform_tier_only_when_it_affects_that_system() {
-    for (base_ref, head) in [
-        ("main", "fix/other"),
-        ("main", "monitor-links/win-544-windows-ci"),
-        ("main", "feature/monitor-links"),
-        ("main", "feature/web-monitor"),
+    for base_ref in [
+        "main",
+        "bundle/platform-timing-1",
+        // The web monitor's ticket branches have no rule of their own.
+        "web-monitor/1301-x",
         // A name that only resembles a feature's is not one of its branches.
-        ("x/monitor-links/1", "monitor-links/503-x"),
-        ("main", "feature/monitor-ui-redo"),
-        ("x/monitor-ui-redo/1", "monitor-ui-redo/850-x"),
-        ("main", "feature/tui-look"),
-        ("x/tui-look/1", "tui-look/1460-x"),
-        ("bundle/platform-timing-1", "platform/1663-windows-switch"),
-        ("x/feature/1", "fix/other"),
+        "x/tui-look/1",
+        "x/feature/1",
     ] {
         for (macos, windows) in [(false, false), (true, false), (false, true), (true, true)] {
             let run = platforms(
                 "pull_request",
                 base_ref,
-                head,
                 Affects {
                     macos,
                     windows,
@@ -213,7 +192,7 @@ fn a_pull_request_runs_a_systems_platform_tier_only_when_it_affects_that_system(
             assert_eq!(
                 decided(&run),
                 (tier(macos), tier(windows)),
-                "{base_ref} {head} {macos} {windows}"
+                "{base_ref} {macos} {windows}"
             );
             asked_once(&run);
         }
@@ -225,18 +204,14 @@ fn a_pull_request_runs_a_systems_platform_tier_only_when_it_affects_that_system(
 /// other system keeps the tier its own answer gives it.
 #[test]
 fn a_pull_request_runs_a_systems_full_tier_when_it_needs_its_full_tests() {
-    for (base_ref, head) in [
-        ("main", "fix/other"),
-        ("main", "feature/web-monitor"),
-        ("bundle/platform-timing-1", "platform/1663-windows-switch"),
-    ] {
+    for base_ref in ["main", "bundle/platform-timing-1"] {
         for affects in [false, true] {
             let windows = Affects {
                 windows: affects,
                 windows_full: true,
                 ..NEITHER
             };
-            let run = platforms("pull_request", base_ref, head, windows);
+            let run = platforms("pull_request", base_ref, windows);
             assert_eq!(decided(&run), ("smoke", "full"), "{base_ref} {affects}");
             asked_once(&run);
             let macos = Affects {
@@ -244,7 +219,7 @@ fn a_pull_request_runs_a_systems_full_tier_when_it_needs_its_full_tests() {
                 macos_full: true,
                 ..NEITHER
             };
-            let run = platforms("pull_request", base_ref, head, macos);
+            let run = platforms("pull_request", base_ref, macos);
             assert_eq!(decided(&run), ("full", "smoke"), "{base_ref} {affects}");
         }
     }
@@ -265,19 +240,10 @@ fn a_features_runs_are_the_same_whatever_needs_full_tests() {
             windows_full: true,
             ..without
         };
-        for (base_ref, head) in [
-            ("feature/web-monitor", "web-monitor/1301-x"),
-            ("feature/tui-look", "tui-look/1461-dialogs"),
-            ("tui-look/1460-x", "tui-look/1461-dialogs"),
-            ("feature/monitor-links", "monitor-links/503-x"),
-            ("feature/monitor-links", "monitor-links/win-544-windows-ci"),
-            ("monitor-links/502-x", "monitor-links/503-x"),
-            ("feature/monitor-ui-redo", "monitor-ui-redo/850-x"),
-            ("monitor-ui-redo/849-x", "monitor-ui-redo/850-x"),
-        ] {
-            let expected = platforms("pull_request", base_ref, head, without);
-            let run = platforms("pull_request", base_ref, head, with);
-            assert_eq!(decided(&run), decided(&expected), "{base_ref} {head}");
+        for base_ref in ["feature/web-monitor", "feature/tui-look", "tui-look/1460-x"] {
+            let expected = platforms("pull_request", base_ref, without);
+            let run = platforms("pull_request", base_ref, with);
+            assert_eq!(decided(&run), decided(&expected), "{base_ref}");
         }
         let push = |answer| pushed("refs/heads/feature/web-monitor", Some(BASE), answer);
         assert_eq!(decided(&push(with)), decided(&push(without)));
@@ -289,20 +255,15 @@ fn a_features_runs_are_the_same_whatever_needs_full_tests() {
 /// when its change affects Windows, and no macOS job whatever it changes.
 #[test]
 fn a_feature_pull_request_runs_windows_when_affected_and_never_macos() {
-    for (base_ref, head) in [
-        ("feature/web-monitor", "web-monitor/1301-x"),
-        ("feature/tui-look", "tui-look/1461-dialogs"),
-        ("feature/tui-look", "spec/1455-tui-web-look"),
-        ("feature/tui-look-2", "tui-look/1460-x"),
-        ("feature/monitor-links-2", "monitor-links/503-x"),
-        ("feature/monitor-ui-redo-2", "monitor-ui-redo/850-x"),
-        ("feature/anything", "fix/other"),
+    for base_ref in [
+        "feature/web-monitor",
+        "feature/tui-look",
+        "feature/anything",
     ] {
         for (macos, windows) in [(false, false), (true, false), (false, true), (true, true)] {
             let run = platforms(
                 "pull_request",
                 base_ref,
-                head,
                 Affects {
                     macos,
                     windows,
@@ -313,7 +274,7 @@ fn a_feature_pull_request_runs_windows_when_affected_and_never_macos() {
             assert_eq!(
                 decided(&run),
                 ("off", tier(windows)),
-                "{base_ref} {head} {macos} {windows}"
+                "{base_ref} {macos} {windows}"
             );
             asked_once(&run);
             assert_eq!(run.linux, "full", "a pull request runs its Linux jobs");
@@ -325,7 +286,7 @@ fn a_feature_pull_request_runs_windows_when_affected_and_never_macos() {
 fn pushed(reference: &str, before: Option<&str>, answer: Affects) -> Run {
     let mut more = vec![("REF", reference)];
     more.extend(before.map(|value| ("BEFORE", value)));
-    let (output, python) = script_of("push", "", "", answer, 0, &more);
+    let (output, python) = script_of("push", "", answer, 0, &more);
     assert!(output.status.success(), "{output:?}");
     answered(output, python)
 }
@@ -340,7 +301,6 @@ fn a_push_to_a_feature_branch_runs_macos_alone_for_what_it_changed() {
     for reference in [
         "refs/heads/feature/web-monitor",
         "refs/heads/feature/tui-look",
-        "refs/heads/feature/monitor-links",
         "refs/heads/feature/anything/below",
     ] {
         for (affects, macos) in [
@@ -413,64 +373,16 @@ fn a_failed_rule_fails_a_feature_pushs_decision() {
         ("REF", "refs/heads/feature/web-monitor"),
         ("BEFORE", "89abcdef0123456789abcdef0123456789abcdef"),
     ];
-    let (output, python) = script_of("push", "", "", BOTH, 1, &more);
+    let (output, python) = script_of("push", "", BOTH, 1, &more);
     assert!(!output.status.success());
     assert!(!String::from_utf8_lossy(&output.stdout).contains("macos="));
     assert_eq!(python.len(), 1);
 }
 
 #[test]
-fn a_stack_w_pull_request_runs_the_windows_platform_tier_and_no_macos_job() {
-    for base_ref in ["feature/monitor-links", "monitor-links/win-546-key-storage"] {
-        for answer in [BOTH, NEITHER] {
-            let run = platforms(
-                "pull_request",
-                base_ref,
-                "monitor-links/win-547-sockets",
-                answer,
-            );
-            assert_eq!(decided(&run), ("off", "platform"), "{base_ref}");
-        }
-    }
-}
-
-#[test]
-fn another_feature_pull_request_runs_windows_only_when_its_change_affects_windows() {
-    for head in [
-        "monitor-links/503-relay-pairing",
-        "monitor-links/window-503",
-        "x/monitor-links/win-503",
-    ] {
-        for base_ref in ["feature/monitor-links", "monitor-links/502-delete"] {
-            for (windows, answer) in [(true, "platform"), (false, "off")] {
-                // Even a change that affects macOS runs no macOS job.
-                let affects = Affects {
-                    macos: true,
-                    windows,
-                    ..NEITHER
-                };
-                let run = platforms("pull_request", base_ref, head, affects);
-                assert_eq!(
-                    decided(&run),
-                    ("off", answer),
-                    "{base_ref} {head} {windows}"
-                );
-                asked_once(&run);
-            }
-        }
-    }
-}
-
-#[test]
 fn a_failed_rule_fails_the_decision() {
-    for base_ref in ["main", "feature/monitor-links"] {
-        let (output, python) = script(
-            "pull_request",
-            base_ref,
-            "monitor-links/503-relay-pairing",
-            NEITHER,
-            1,
-        );
+    for base_ref in ["main", "feature/web-monitor"] {
+        let (output, python) = script("pull_request", base_ref, NEITHER, 1);
         assert!(!output.status.success(), "{base_ref}");
         let stdout = String::from_utf8_lossy(&output.stdout);
         assert!(
@@ -482,36 +394,14 @@ fn a_failed_rule_fails_the_decision() {
 }
 
 #[test]
-fn a_tui_redo_pull_request_runs_no_macos_or_windows_job() {
-    for base_ref in ["feature/monitor-ui-redo", "monitor-ui-redo/850-annotations"] {
-        for head in [
-            "monitor-ui-redo/851-panes",
-            "monitor-ui-redo/win-851-panes",
-            "fix/other",
-        ] {
-            // Even a pull request that changes platform code skips both.
-            let run = platforms("pull_request", base_ref, head, BOTH);
-            assert_eq!(decided(&run), ("off", "off"), "{base_ref} {head}");
-        }
-    }
-}
-
-#[test]
 fn a_tui_look_ticket_pull_request_runs_no_macos_or_windows_job() {
     for base_ref in ["tui-look/1460-drawers", "tui-look/1461-dialogs"] {
-        for head in [
-            "tui-look/1462-x",
-            "tui-look/win-1462-x",
-            "spec/1455-tui-web-look",
-        ] {
-            // Even a pull request that changes platform code skips both
-            // (#1940): it merges into the feature branch, whose push runs
-            // macOS.
-            for answer in [BOTH, NEITHER] {
-                let run = platforms("pull_request", base_ref, head, answer);
-                assert_eq!(decided(&run), ("off", "off"), "{base_ref} {head}");
-                asked_once(&run);
-            }
+        // Even a pull request that changes platform code skips both (#1940):
+        // it merges into the feature branch, whose push runs macOS.
+        for answer in [BOTH, NEITHER] {
+            let run = platforms("pull_request", base_ref, answer);
+            assert_eq!(decided(&run), ("off", "off"), "{base_ref}");
+            asked_once(&run);
         }
     }
 }
@@ -522,7 +412,7 @@ fn macos_runners(event: &str, reference: Option<&str>, release: Option<&str>) ->
     let mut more = Vec::new();
     more.extend(reference.map(|value| ("REF", value)));
     more.extend(release.map(|value| ("RELEASE", value)));
-    let (output, _) = script_of(event, "main", "fix/other", NEITHER, 0, &more);
+    let (output, _) = script_of(event, "main", NEITHER, 0, &more);
     assert!(output.status.success(), "{output:?}");
     let stdout = String::from_utf8(output.stdout).unwrap();
     let list = stdout
