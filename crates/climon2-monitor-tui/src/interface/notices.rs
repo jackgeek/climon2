@@ -4,11 +4,31 @@
 //! file, `Bell on` and `Bell off`, `Chrome on` and `Chrome off` while the
 //! drawers are hidden, and, while they are, each notice the status
 //! drawer's error slot would have shown (CHR-05), and the link toasts
-//! (LNK-08). Each goes through the
+//! (LNK-08), and the start's tip (#2082). Each goes through the
 //! library's queue, which merges identical ones.
 use super::*;
 use library::toast::Kind;
-use preferences::{Choice, Switch};
+use preferences::{Choice, Number, Switch};
+
+/// A start's one hint about the monitor itself.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Hint {
+    FirstRun,
+    Tip(tips::Tip),
+}
+
+impl Hint {
+    /// What is saved once it has shown, its tips having `shown` before.
+    fn shown(self, shown: tips::Showings) -> Choice {
+        match self {
+            Self::FirstRun => Choice::Switch(Switch::FirstRunHintShown, true),
+            Self::Tip(tip) => {
+                let showings = shown[tip as usize].saturating_add(1);
+                Choice::Number(Number::Tip(tip), showings)
+            }
+        }
+    }
+}
 
 impl Interface {
     /// Raises a toast of `kind` saying `text`, about no session.
@@ -64,6 +84,7 @@ impl Interface {
         let palette = self.first_key(Command::Consumer(ConsumerCommand::Palette));
         if let Some(key) = palette.filter(|_| !choices.first_run_hint_shown) {
             self.notice(Kind::Hint, format!("Press {key} for commands"));
+            self.hint = Some(Hint::FirstRun);
         }
         let hide = Command::Consumer(ConsumerCommand::HideDrawers);
         let keys = self.keymap.spelled(hide, self.mode).join(", ");
@@ -72,26 +93,44 @@ impl Interface {
         }
     }
 
+    /// The start's tip, if tips are on, with what it depends on (toasts.md,
+    /// "Tips"; #2082): none in a start with the first-run toast, or that
+    /// could not read the counts. Tips about a key are for key `hints` on.
+    pub(super) fn share(&mut self, hints: bool, tips: Option<tips::Start>) {
+        let due = self.hint.is_none() && !self.device.preferences.unread();
+        let Some(start) = tips.filter(|_| due) else {
+            return;
+        };
+        let key = |command| self.first_key(command).filter(|_| hints);
+        let shown = self.device.preferences.choices().tips;
+        if let Some((tip, text)) = tips::choose(start, shown, key) {
+            self.hint = Some(Hint::Tip(tip));
+            self.device.screen.tip(text.clone());
+            self.monitor.tip(text, tips::HOLD);
+        }
+    }
+
     /// The first key of `command`, spelled for the key mode.
     fn first_key(&self, command: Command) -> Option<String> {
         self.keymap.spelled(command, self.mode).into_iter().next()
     }
 
-    /// Once the first-run toast's title has been written, it has shown:
-    /// `first_run_hint_shown` is saved, so it never shows again (KEY-10).
-    /// In a run that saves nothing, as its preferences file could not be
-    /// read, that is not said again for a choice the user did not make
+    /// Once the title of the start's hint has been written, it has shown:
+    /// `first_run_hint_shown` is saved, so the first-run toast never shows
+    /// again (KEY-10), or the tip counts one more showing (TST-10), once a
+    /// start. In a run that saves nothing, as its preferences file could not
+    /// be read, that is not said again for a choice the user did not make
     /// (#1259).
     pub(super) fn hinted(&mut self) {
         let shown = self.monitor.toasts().shown().map(|toast| toast.kind);
-        let saved = self.device.preferences.choices().first_run_hint_shown;
-        if shown == Some(Kind::Hint) && !saved {
-            let hint = Choice::Switch(Switch::FirstRunHintShown, true);
-            if self.device.preferences.unread() {
-                self.device.preferences.hold(hint);
-            } else {
-                self.choose(hint);
-            }
+        let Some(hint) = self.hint.take_if(|_| shown == Some(Kind::Hint)) else {
+            return;
+        };
+        let choice = hint.shown(self.device.preferences.choices().tips);
+        if self.device.preferences.unread() {
+            self.device.preferences.hold(choice);
+        } else {
+            self.choose(choice);
         }
     }
 
@@ -142,8 +181,9 @@ impl Interface {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{Runtime, Stopping, started_with};
-    use super::{Choice, Kind, Switch};
+    use super::super::tests::{Runtime, Stopping, started_tipping, started_with};
+    use super::{Choice, Kind, Switch, tips};
+    use climon2_core::protocol::TerminalSize;
     use climon2_monitor::command::{Command, ConsumerCommand};
 
     /// The toasts shown and waiting, each kind and text.
@@ -386,5 +426,116 @@ mod tests {
         let mut expected = expected.to_vec();
         expected.truncate(2);
         assert_eq!(toasts(interface)[..2], expected);
+    }
+
+    /// An interface on `home` with `config`, on a host 120 columns wide,
+    /// whose random number chooses the first tip that applies.
+    fn tipping(home: &std::path::Path, config: &[u8]) -> Stopping {
+        let runtime = Runtime::prepared(home);
+        let size = TerminalSize {
+            cols: 120,
+            rows: 30,
+        };
+        let tips = tips::Start {
+            vscode: false,
+            random: 0,
+        };
+        Stopping(started_tipping(home, config, size, Some(tips)), runtime)
+    }
+
+    const JUMP: &str = "Press Ctrl+F to jump to a session that needs attention";
+    const SNAPSHOT: &str =
+        "Toggle snapshot mode, in the command palette, freezes the screen to copy text from it";
+
+    fn hint(text: &str) -> [(Kind, String); 1] {
+        [(Kind::Hint, text.to_owned())]
+    }
+
+    /// TST-09 and TST-10 (Monitor supplement, #2082): a start after the
+    /// first-run toast shares one tip, held for 8 seconds, naming its
+    /// command's key for the key mode; it is counted once its text has been
+    /// written, once a start, and after its second showing another comes.
+    #[test]
+    fn tst_09_a_start_shares_a_tip_and_counts_it_once_written() {
+        let (_directory, home) = home_with("version = 1\nfirst_run_hint_shown = true\n");
+        for count in 1..=2 {
+            let mut stopping = tipping(&home, INSTANT);
+            let interface = &mut stopping.0;
+            assert_eq!(toasts(interface), hint(JUMP));
+            assert_eq!(saved(&home).tips[0], count - 1);
+            written(interface);
+            assert_eq!(saved(&home).tips, [count, 0, 0, 0, 0]);
+            written(interface);
+            assert_eq!(saved(&home).tips[0], count);
+            let now = interface.clock.now();
+            let showing = interface.monitor.toasts().showing(now).unwrap();
+            assert_eq!(showing.timings.hold.as_secs(), 8);
+        }
+        assert_eq!(
+            toasts(&tipping(&home, INSTANT).0),
+            hint("Press Ctrl+E to name and colour a session")
+        );
+        let prefixed = "version = 1\nkey_mode = \"prefixed\"\nfirst_run_hint_shown = true\n";
+        let (_directory, home) = home_with(prefixed);
+        let said = "Press Ctrl+5 then Ctrl+F to jump to a session that needs attention";
+        assert_eq!(toasts(&tipping(&home, INSTANT).0), hint(said));
+    }
+
+    /// TST-09 (Monitor supplement, #2082): the start of the first-run toast
+    /// shares no tip, and counts none. With key hints off there is no
+    /// first-run toast, and only a tip that names no key; showing it does
+    /// not save that the first-run toast has shown.
+    #[test]
+    fn tst_09_no_tip_with_the_first_run_toast_and_none_about_a_key_without_hints() {
+        let (_directory, home) = home(None);
+        let mut stopping = tipping(&home, INSTANT);
+        assert_eq!(toasts(&stopping.0), hint("Press Ctrl+P for commands"));
+        written(&mut stopping.0);
+        let choices = saved(&home);
+        assert!(choices.first_run_hint_shown);
+        assert_eq!(choices.tips, [0; 5]);
+        drop(stopping);
+
+        let (_directory, home) = home_with("version = 1\n");
+        let off = [b"tui.show_key_hints = false\n", INSTANT].concat();
+        let mut stopping = tipping(&home, &off);
+        assert_eq!(toasts(&stopping.0), hint(SNAPSHOT));
+        written(&mut stopping.0);
+        let choices = saved(&home);
+        assert!(!choices.first_run_hint_shown);
+        assert_eq!(choices.tips, [0, 0, 1, 0, 0]);
+    }
+
+    /// TST-10 (Monitor supplement, #2082): a start that could not read the
+    /// preferences file shares no tip, as it cannot tell which have shown.
+    #[test]
+    fn tst_10_a_run_that_cannot_read_the_counts_shares_no_tip() {
+        let (_directory, home) = home(None);
+        std::fs::create_dir(home.join("monitor-preferences.toml")).unwrap();
+        let off = [b"tui.show_key_hints = false\n", INSTANT].concat();
+        let stopping = tipping(&home, &off);
+        let kinds = toasts(&stopping.0).into_iter().map(|(kind, _)| kind);
+        assert_eq!(kinds.collect::<Vec<_>>(), [Kind::Notice]);
+        let toasts = stopping.0.monitor.toasts();
+        assert!(
+            toasts
+                .shown()
+                .is_some_and(|toast| toast.kind == Kind::Notice)
+        );
+        assert!(stopping.0.hint.is_none());
+    }
+
+    /// TST-09 (Monitor supplement, #2082): a notice takes a tip off the
+    /// screen. Before the tip's text was written it does not count.
+    #[test]
+    fn tst_10_a_tip_another_toast_replaces_before_it_was_written_is_not_counted() {
+        let (_directory, home) = home_with("version = 1\nfirst_run_hint_shown = true\n");
+        let mut stopping = tipping(&home, INSTANT);
+        let interface = &mut stopping.0;
+        interface.notice(Kind::Notice, "Bell off".to_owned());
+        written(interface);
+        let bell = [(Kind::Notice, "Bell off".to_owned())];
+        assert_eq!(toasts(interface), bell);
+        assert_eq!(saved(&home).tips, [0; 5]);
     }
 }

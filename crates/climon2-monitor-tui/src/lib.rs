@@ -48,6 +48,7 @@ mod scroll_bar;
 mod selection;
 mod snapshot;
 mod theme;
+mod tips;
 mod title;
 mod toast;
 
@@ -142,12 +143,18 @@ fn start() -> Result<u32, Error> {
         .dispatch(filter.as_deref())
         .map_err(|error| Error::from(error).logged(&log))?;
     let filter = filter.unwrap_or_else(|| DEFAULT_FILTER.to_owned());
+    let vscode = tips::in_vscode(
+        |name| std::env::var_os(name),
+        library::own_session().is_some(),
+    );
+    let tips = tips::Start::drawn(startup.config.tui().show_tips, vscode);
     let started = Started {
         startup,
         preferences,
         bindings,
         dispatch,
         filter,
+        tips,
     };
     let dispatch = started.dispatch.clone();
     logging::everywhere(&dispatch, || monitor(started))
@@ -161,13 +168,15 @@ const BEL: &[u8] = b"\x07";
 const DEFAULT_FILTER: &str = "info";
 
 /// A validated start, the saved preferences and key bindings file, where the monitor's threads
-/// log, and the log filter every client library is given.
+/// log, the log filter every client library is given, and what its tip
+/// depends on, unless tips are off.
 struct Started {
     startup: Startup,
     preferences: Preferences,
     bindings: saved::Opened,
     dispatch: tracing::Dispatch,
     filter: String,
+    tips: Option<tips::Start>,
 }
 
 /// Records how the monitor ended: the host terminal may be gone, so a failure
@@ -289,7 +298,7 @@ impl Device {
         let (machine, name) = found.map_or((None, None), |(_, machine, name)| {
             (machine.as_deref(), name.as_deref())
         });
-        let lines = toast::lines(toast, (machine, name));
+        let lines = self.screen.says(toast, (machine, name));
         self.screen.place(&lines)
     }
 

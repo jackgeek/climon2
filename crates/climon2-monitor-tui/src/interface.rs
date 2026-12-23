@@ -75,6 +75,8 @@ pub(super) struct Interface {
     /// The Toggle snapshot mode command asked for the next frame to be
     /// frozen (#1508).
     freezing: bool,
+    /// The start's hint, first-run or tip, until its text has been written.
+    hint: Option<notices::Hint>,
     /// The bells rung for toasts Snapshot mode held (#1508).
     bells: crate::bells::Bells,
 }
@@ -171,6 +173,7 @@ impl Interface {
             bindings,
             dispatch,
             filter,
+            tips,
         } = started;
         let config = &startup.config;
         let prefix = config.escape_prefix();
@@ -247,6 +250,7 @@ impl Interface {
             // per control period and size.
             resize: bool::default(),
             freezing: false,
+            hint: None,
             bells: crate::bells::Bells::default(),
         };
         let screen = &mut interface.device.screen;
@@ -256,6 +260,7 @@ impl Interface {
         screen.text_fades(fades);
         screen.arrive(interface.clock.now());
         interface.started(hints, problem);
+        interface.share(hints, tips);
         interface.show().map(|()| interface)
     }
 
@@ -807,6 +812,17 @@ mod tests {
         config: &[u8],
         size: climon2_core::protocol::TerminalSize,
     ) -> super::Interface {
+        started_tipping(directory, config, size, None)
+    }
+
+    /// [`started_on`], sharing the tip that `tips` leads to: every other
+    /// test's interface starts as with `tui.show_tips` off.
+    pub(super) fn started_tipping(
+        directory: &std::path::Path,
+        config: &[u8],
+        size: climon2_core::protocol::TerminalSize,
+        tips: Option<super::tips::Start>,
+    ) -> super::Interface {
         let layout = climon2_core::layout::HomeLayout::at(directory).unwrap();
         let log = climon2_platform::logging::LogFile::monitor(directory).unwrap();
         let dispatch = log.dispatch(Some("info")).unwrap();
@@ -824,6 +840,7 @@ mod tests {
             bindings: climon2_monitor::saved::open(layout.keybindings(), patience),
             dispatch,
             filter: "info".to_owned(),
+            tips,
         };
         super::Interface::start(size, started).unwrap()
     }

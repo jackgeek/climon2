@@ -28,7 +28,9 @@ use std::{ops::Range, time::Duration};
 use unicode_width::UnicodeWidthStr;
 
 mod chip;
+mod tip;
 use chip::chip_style;
+use tip::{wrapped, wrapped_size};
 
 /// A toast is at most this percentage of the viewport's width.
 const WIDTH_PERCENT: u16 = 40;
@@ -80,6 +82,9 @@ pub(crate) struct Lines {
     /// The colour that name is drawn in, the toast's own without one.
     pub(crate) name_colour: Option<Color>,
     pub(crate) second: Option<String>,
+    /// Whether `first` takes as many lines as it needs, up to
+    /// three, instead of being cut: a tip's does (#2082).
+    pub(crate) wraps: bool,
 }
 
 /// What `toast` says: a toast about a session names it `name • label`
@@ -97,6 +102,7 @@ pub(crate) fn lines(toast: &Toast, (machine, name): (Option<&str>, Option<&str>)
         named: name.map_or(0, |name| name.width()),
         name_colour: None,
         second: toast.detail.clone(),
+        wraps: false,
     }
 }
 
@@ -115,14 +121,11 @@ pub(crate) struct Room<'a> {
 /// with its margin, the margin shrinking where the viewport is short of
 /// it. A spot over a cell it keeps clear of moves one row at a time away
 /// from its edge: a bottom spot up, a top spot down, a centre spot down
-/// and then up. None without room for one cell of text, or with no clear
-/// spot.
+/// and then up. None without room for one cell of text, or for the whole
+/// of a tip, or with no clear spot.
 pub(crate) fn place(lines: &Lines, room: Room<'_>) -> Option<Rect> {
     let viewport = room.viewport;
-    let (width, height) = size(lines, viewport);
-    if width <= PADDING || viewport.height < height {
-        return None;
-    }
+    let (width, height) = fitting(lines, viewport)?;
     let (vertical, horizontal) = room.settings.position;
     let x = viewport.x
         + spot(
@@ -160,17 +163,30 @@ fn clear_row(
     }
 }
 
-/// The width and height of a toast saying `lines` in `viewport`: the
-/// widest line and its padding, at most 40% of the viewport wide.
+/// The width and height of a toast saying `lines`, if `viewport` has room
+/// for one: for a cell of its text, or for the whole of a tip.
+fn fitting(lines: &Lines, viewport: Rect) -> Option<(u16, u16)> {
+    let (width, height) = match lines.wraps {
+        true => wrapped_size(&lines.first, viewport)?,
+        false => size(lines, viewport),
+    };
+    (width > PADDING && viewport.height >= height).then_some((width, height))
+}
+
+/// The width and height of a toast saying `lines` in `viewport`, a tip's
+/// aside: the widest line and its padding, at most 40% of the viewport wide.
 fn size(lines: &Lines, viewport: Rect) -> (u16, u16) {
     let first = lines.chip(usize::MAX).1 + lines.first.width();
     let second = lines.second.as_ref().map(|line| line.width());
     let widest = first.max(second.unwrap_or_default());
     let widest = u16::try_from(widest).unwrap_or(u16::MAX);
-    let width = widest
-        .saturating_add(PADDING)
-        .min(viewport.width * WIDTH_PERCENT / 100);
+    let width = widest.saturating_add(PADDING).min(widest_toast(viewport));
     (width, 3 + u16::from(lines.second.is_some()))
+}
+
+/// How wide a toast may be in `viewport`.
+fn widest_toast(viewport: Rect) -> u16 {
+    viewport.width * WIDTH_PERCENT / 100
 }
 
 /// The offset from the start of a line with `leftover` cells beside the
@@ -411,6 +427,13 @@ fn write(
 ) {
     let room = usize::from(rect.width - PADDING);
     let (x, y) = (rect.x + 2, rect.y + 1);
+    if lines.wraps {
+        let rows = (y..).zip(wrapped(&lines.first, room).unwrap_or_default());
+        for (y, line) in rows {
+            buffer.set_stringn(x, y, line, room, style);
+        }
+        return;
+    }
     let (machine, taken) = lines.chip(room);
     if let Some(machine) = machine {
         buffer.set_stringn(x, y, machine, room, chip);
@@ -554,7 +577,7 @@ pub(crate) mod tests {
         }
     }
 
-    fn room(viewport: Rect, position: (Vertical, Horizontal)) -> Room<'static> {
+    pub(super) fn room(viewport: Rect, position: (Vertical, Horizontal)) -> Room<'static> {
         Room {
             viewport,
             settings: settings(position),
@@ -682,6 +705,7 @@ pub(crate) mod tests {
                 machine: chip("yak"),
                 first: "api • a: copy too large".to_owned(),
                 named: 3,
+                wraps: false,
                 name_colour: None,
                 second: Some("the previous copy is still available".to_owned()),
             }

@@ -190,7 +190,7 @@ impl Interface {
     /// The drawer is `cells` wide: saved, and the session resized after
     /// the read's keys.
     fn rewidened(&mut self, cells: u16) {
-        let choice = preferences::Choice::SmallWidth(cells);
+        let choice = preferences::Choice::Number(preferences::Number::SmallWidth, cells);
         self.choose(choice);
         self.device.resessioned(self.clock.now());
         self.resize = true;

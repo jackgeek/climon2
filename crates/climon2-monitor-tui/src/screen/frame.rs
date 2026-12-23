@@ -267,7 +267,7 @@ impl Screen {
             .map(crate::annotations::draw_colour);
         let lines = toast::Lines {
             name_colour: colour.and_then(|colour| scene.theme.text(colour).fg),
-            ..toast::lines(showing.toast, (machine, name))
+            ..self.says(showing.toast, (machine, name))
         };
         let rect = self.place(&lines);
         self.unplaced = rect.is_none();

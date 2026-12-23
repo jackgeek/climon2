@@ -11,7 +11,11 @@ use climon2_monitor::SessionAt;
 use climon2_monitor::command::{Command, ConsumerCommand, KeyMode, Keymap};
 use climon2_monitor::view::{self as vt, Content, CursorShape, Modes, MouseReporting, Underline};
 pub(crate) use climon2_monitor::{Canvas, Session, TakeControlScreen};
-use climon2_monitor::{GONE, Recovery, View, toast::Toasts, truncate};
+use climon2_monitor::{
+    GONE, Recovery, View,
+    toast::{Kind, Toast, Toasts},
+    truncate,
+};
 use ratatui::{
     buffer::{Buffer, CellDiffOption},
     layout::{Constraint, Rect},
@@ -260,6 +264,9 @@ pub(crate) struct Screen {
     /// `tui.theme.toast`, #859).
     toast_settings: ToastSettings,
     toast_colours: ToastColors,
+    /// What the start's tip says, if it shares one: the toast that says it
+    /// may take more than one line (#2082).
+    tip: Option<String>,
     /// What the last frame drawn kept toasts clear of: a confirmation, the
     /// palette's query line and the capture prompt (toasts.md, "Keeping
     /// clear").
@@ -327,6 +334,7 @@ impl Screen {
             coherent: None,
             toast_settings: ToastSettings::default(),
             toast_colours: ToastColors::default(),
+            tip: None,
             clear: Vec::new(),
             toasted: None,
             topmost: None,
@@ -354,6 +362,19 @@ impl Screen {
     pub(crate) fn toasts(&mut self, settings: ToastSettings, colours: ToastColors) {
         self.toast_settings = settings;
         self.toast_colours = colours;
+    }
+
+    /// The hint toast that says `text` is a tip.
+    pub(crate) fn tip(&mut self, text: String) {
+        self.tip = Some(text);
+    }
+
+    /// What `toast` says, about a session on `machine` with `name`, if any.
+    pub(crate) fn says(&self, toast: &Toast, about: (Option<&str>, Option<&str>)) -> toast::Lines {
+        toast::Lines {
+            wraps: toast.kind == Kind::Hint && self.tip.as_ref() == Some(&toast.label),
+            ..toast::lines(toast, about)
+        }
     }
 
     /// Where a toast saying `lines` would sit now: in its viewport, clear of
