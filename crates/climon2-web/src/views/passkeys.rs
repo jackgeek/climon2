@@ -494,6 +494,37 @@ mod tests {
         assert_eq!(kept(&hall), [entry(&made, "Key", ELSEWHERE)]);
     }
 
+    /// P10: a browser that was paired at a public address adds a passkey
+    /// made for that address, as it is listed, with its port when it has
+    /// one. One made for `localhost`, or for that host name with another
+    /// scheme or port, is refused.
+    #[test]
+    fn a_passkey_is_added_at_a_public_address_for_that_address_alone() {
+        for public in [
+            "https://buildbox.example.net",
+            "https://buildbox.example.net:8443",
+        ] {
+            let (mut hall, [mut view]) = hall_of([paired_at(public, "Away")]);
+            let mut id = 0;
+            for elsewhere in [
+                HERE,
+                "http://buildbox.example.net",
+                "https://buildbox.example.net:9443",
+                "https://example.net",
+            ] {
+                let made = made_at(&mut hall, &mut view, id, elsewhere);
+                let added = answer(&mut hall, &mut view, &made.request(id + 1, "Key"));
+                assert_eq!(added, refused(id + 1, "invalid"), "{elsewhere} at {public}");
+                id += 2;
+            }
+            assert_eq!(kept(&hall), Vec::<Value>::new());
+            let made = made_at(&mut hall, &mut view, id, public);
+            let added = answer(&mut hall, &mut view, &made.request(id + 1, "Key"));
+            assert_eq!(added, done(id + 1), "{public}");
+            assert_eq!(kept(&hall), [entry(&made, "Key", public)]);
+        }
+    }
+
     /// WLIM-03 (M14): 32 passkeys are added. A 33rd is refused when it is
     /// begun, with `full` and no reason, and so is one that was begun
     /// before the 32nd was added. Nothing is removed to make room.

@@ -33,7 +33,7 @@ use serde_json::{Value, json};
 use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf, process::Output};
 use support::{
     Package, scripted,
-    web::{next, pair, paired, quiet, unhurried},
+    web::{listing, next, pair, pair_at, paired, quiet, unhurried},
 };
 
 /// A device that verifies its user, and one that does not.
@@ -380,5 +380,63 @@ fn a_passkey_is_removed_by_a_web_view_and_by_the_command_at_once() {
     web.stop(Signal::SIGTERM);
     assert_removed(&revoke(&package, &third.passkey_id()), "Third", &third);
     assert_eq!(names(&package), [] as [&str; 0]);
+    package.isolation.assert_clean();
+}
+
+/// P10, at a listed public address (A20-21): a browser that was paired at
+/// a public address adds a passkey there, made for that address exactly as
+/// it is listed, and the home's file says so. A passkey made for
+/// `localhost`, for the other listed address, or for that host name with
+/// another scheme or port is refused, and a browser paired at `localhost`
+/// adds none that was made for the public address: a passkey is good for
+/// the address of the connection that adds it and for no other.
+#[test]
+fn a_passkey_is_added_at_a_listed_public_address_for_that_address_alone() {
+    let package = Package::new();
+    let listed = [
+        "https://web.example.com".to_owned(),
+        "https://tunnel.example.net:8443".to_owned(),
+    ];
+    let web = unhurried(&package, &listing(&listed));
+    let local = here(&web);
+    let away = Browser::open_public(web.addresses()[0], "web.example.com");
+    assert_eq!(away.origin(), listed[0]);
+    pair_at(&package, &away, "Away", &listed[0]);
+    let mut view = opened(&away);
+    let mut id = 0;
+    for elsewhere in [
+        local.as_str(),
+        listed[1].as_str(),
+        "http://web.example.com",
+        "https://web.example.com:8443",
+        "https://example.com",
+    ] {
+        let (challenge, _, _) = begun(&mut view, id);
+        let made = VERIFYING.create(&challenge, elsewhere);
+        let added = answered(&mut view, &made.request(id + 1, "Key"));
+        assert_eq!(added, refused(id + 1, "invalid"), "{elsewhere}");
+        id += 2;
+    }
+    assert_eq!(kept(&package), Vec::<Value>::new());
+    let (challenge, _, _) = begun(&mut view, id);
+    let made = VERIFYING.create(&challenge, &listed[0]);
+    assert_eq!(
+        answered(&mut view, &made.request(id + 1, "Away's key")),
+        done(id + 1)
+    );
+    let all = kept(&package);
+    assert_eq!(all.len(), 1);
+    assert_eq!(all, [entry_of(&made, "Away's key", &listed[0], &all[0])]);
+
+    // A browser at localhost adds none that was made for the public
+    // address.
+    let phone = pair(&package, &web, "Phone");
+    let mut near = opened(&phone);
+    let (challenge, _, _) = begun(&mut near, 0);
+    let made = VERIFYING.create(&challenge, &listed[0]);
+    let added = answered(&mut near, &made.request(1, "Phone's key"));
+    assert_eq!(added, refused(1, "invalid"));
+    assert_eq!(kept(&package), all);
+    web.stop(Signal::SIGTERM);
     package.isolation.assert_clean();
 }
