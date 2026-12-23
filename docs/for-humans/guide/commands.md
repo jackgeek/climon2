@@ -638,8 +638,9 @@ what that leaves open.
 ### Revoking a browser
 
 `c2 web revoke <browser-or-passkey>`, or `c2 w r <browser-or-passkey>`,
-ends one browser's pairing, or [removes a passkey](#removing-a-passkey). Name the browser by its browser ID, or by the name you gave it when
-you approved it:
+ends one browser's pairing, or [removes a passkey](#removing-a-passkey).
+Name the browser by its browser ID, or by the name you gave it when you
+approved it:
 
 ```console
 $ c2 web revoke Phone
@@ -681,8 +682,8 @@ web view.
 
 ### Removing a passkey
 
-The same command removes a passkey. Name it by its passkey ID, the 8 digits
-that the web monitor's log gives when the passkey is added:
+The same command removes a passkey. Name it by its passkey ID, such as
+`1fe5bd18`, which the web monitor's log gives when the passkey is added:
 
 ```console
 $ c2 web revoke 1fe5bd18
@@ -704,8 +705,8 @@ climon2: error: "1fe5bd18" is the passkey ID of the passkey "Phone's key", and n
 ```
 
 Revoke the browser by its browser ID first, if that is what you want; the
-text then means the passkey. A browser ID and a passkey ID can be the same 8
-digits by accident. The command cannot tell the two apart then and revokes
+text then means the passkey. A browser ID and a passkey ID can be the same
+by accident. The command cannot tell the two apart then and revokes
 neither.
 
 A web monitor that does not answer within 5 seconds is left running here
