@@ -13,7 +13,9 @@
 //! from the request, and is never stored.
 
 /// A whole answer: its status line and headers, and the body that follows
-/// them, which is none for a `HEAD`.
+/// them, which is none for a `HEAD`. A body that was made for this one
+/// answer is no fixed text of this program: it is kept with the head
+/// ([`made`]).
 #[derive(Debug, Eq, PartialEq)]
 pub(crate) struct Answer {
     pub(crate) head: Vec<u8>,
@@ -106,6 +108,14 @@ pub(crate) fn object(json: &'static str) -> Answer {
         head: head("200 OK", JSON, json.len(), NEVER_KEPT, &[]),
         body: json.as_bytes(),
     }
+}
+
+/// The answer to a pairing request whose JSON object `json` was made for
+/// it: as [`object`], with the body kept after the head.
+pub(crate) fn made(json: &str) -> Answer {
+    let mut head = head("200 OK", JSON, json.len(), NEVER_KEPT, &[]);
+    head.extend_from_slice(json.as_bytes());
+    Answer { head, body: b"" }
 }
 
 /// The answer that makes a connection the socket: the upgrade a browser

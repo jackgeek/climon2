@@ -4,11 +4,17 @@
 //! read or still to come.
 //! Each expectation is written from those rows and from the web view
 //! protocol's Framing, Requests and Errors sections.
-use super::{AT, FIRST, Frame, Hall, MILLI, SECOND, quiet, said, set, told};
+use super::{AT, FIRST, Frame, HERE, Hall, MILLI, SECOND, WALL, quiet, said, set, told};
 use crate::{
     asked::tests::CODES,
+    clock::Now,
     hello::tests::knows,
+    key::tests::{BASE_POINT, text as key_text},
     library::actions::{Asked, messages},
+    pairing::Starter,
+    request::{Post, Posting},
+    signin::tests::paired_at,
+    site::Site,
     socket::{
         MESSAGE_MOST,
         tests::{closing, framed},
@@ -172,29 +178,86 @@ fn wmsg_02_a_browser_that_stays_after_a_message_too_long_is_let_go_at_10_seconds
 
 /// A way a request can fail: the code of its `result`, and what makes
 /// it fail so.
-type Fails = (&'static str, fn(&Hall));
+type Fails = (&'static str, fn(&mut Hall));
 
 /// One request that is built: its type, itself with the number `id`,
-/// and each way it can fail, as the code of its `result` and what makes
-/// it fail so.
+/// what must be so before it can be done, and each way it can fail, as
+/// the code of its `result` and what makes it fail so.
 struct Built {
     kind: &'static str,
     request: fn(u64) -> Value,
+    before: fn(&mut Hall),
     fails: Vec<Fails>,
+}
+
+/// The paired browser of the web view that [`Hall::opened`] gives, as
+/// the place that starts a pairing.
+fn place() -> Starter {
+    Starter::browser(&paired_at(HERE, "Phone").browser)
+}
+
+/// The paired browser of the one web view started a pairing, and a
+/// browser entered its code.
+fn a_browser_waits(hall: &mut Hall) {
+    let now = Now {
+        monotonic: AT,
+        wall: WALL,
+    };
+    let started = hall.site.start(place(), None, HERE, now).unwrap();
+    let (code, _) = started.expect("this address");
+    let body = json!({ "code": code.text(), "key": key_text(BASE_POINT), "name": "New" });
+    let body = body.to_string();
+    let posting = Posting {
+        post: Post::Pair,
+        address: HERE.to_owned(),
+        length: body.len(),
+    };
+    hall.site.post(&posting, body.as_bytes(), now);
 }
 
 /// Every request that is built so far. A ticket that builds one adds it
 /// here: [`wmsg_03_every_request_has_exactly_one_result`] fails for one
 /// that is read and is not listed.
 fn built() -> Vec<Built> {
-    vec![Built {
-        kind: "preference_set",
-        request: |id| json!({ "type": "preference_set", "id": id, "name": "bell", "value": true }),
-        fails: vec![("not_saved", |hall| {
-            let file = hall.home.path().join(climon2_core::layout::WEB_PREFERENCES);
-            std::fs::create_dir(file).unwrap();
-        })],
-    }]
+    vec![
+        Built {
+            kind: "preference_set",
+            request: |id| json!({ "type": "preference_set", "id": id, "name": "bell", "value": true }),
+            before: |_| {},
+            fails: vec![("not_saved", |hall| {
+                let file = hall.home.path().join(climon2_core::layout::WEB_PREFERENCES);
+                std::fs::create_dir(file).unwrap();
+            })],
+        },
+        Built {
+            kind: "pairing_start",
+            request: |id| json!({ "type": "pairing_start", "id": id, "address": HERE }),
+            before: |_| {},
+            // The system gives no randomness for a code.
+            fails: vec![("unavailable", |hall| {
+                let dry = |_: &mut [u8]| Err(std::io::Error::other("dry"));
+                hall.site = Site::new(hall.home.path(), 7280, dry);
+            })],
+        },
+        Built {
+            kind: "pairing_approve",
+            request: |id| json!({ "type": "pairing_approve", "id": id, "name": "Mine" }),
+            before: a_browser_waits,
+            fails: vec![
+                // No browser waits, and the one that waits cannot be saved.
+                ("unavailable", |hall| assert!(hall.site.cancel(&place()))),
+                ("unavailable", |hall| {
+                    std::fs::write(hall.home.path().join("browsers.json"), "damaged").unwrap();
+                }),
+            ],
+        },
+        Built {
+            kind: "pairing_cancel",
+            request: |id| json!({ "type": "pairing_cancel", "id": id }),
+            before: a_browser_waits,
+            fails: Vec::new(),
+        },
+    ]
 }
 
 /// The types in the first column of the table under `heading` of the
@@ -242,6 +305,7 @@ fn wmsg_03_every_request_has_exactly_one_result() {
     for Built {
         kind,
         request,
+        before,
         fails,
     } in &built
     {
@@ -249,7 +313,8 @@ fn wmsg_03_every_request_has_exactly_one_result() {
         for (id, (code, fail)) in (3..).zip([none].iter().chain(fails)) {
             let mut hall = Hall::new();
             let mut browser = hall.opened();
-            fail(&hall);
+            before(&mut hall);
+            fail(&mut hall);
             let request = request(id);
             assert_eq!(request["type"], *kind);
             let sent = vec![Frame::text(request.to_string())];

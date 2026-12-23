@@ -8,11 +8,12 @@ use crate::{
     clock::Now,
     control, heartbeat,
     log::Log,
-    pairing::{self, Ending, Event, Happened},
+    pairing::{self, Ending, Event, Happened, Starter},
     request,
     running::StillRunning,
     settings,
     start::Serving,
+    supplied::Supplied,
     terminal::Lines,
     views, visitors,
 };
@@ -95,17 +96,31 @@ impl Records {
     /// line holds a pairing code, a check number or a key (D9).
     pub(crate) fn pairing(&mut self, now: Now, event: &Event) {
         match &event.happened {
-            Happened::Started(address) => {
-                tracing::info!(%address, by = SERVING_MACHINE, "pairing started");
-                let line = format!("pairing started on {SERVING_MACHINE} for {address}");
-                self.say(now, &line);
-            }
+            Happened::Started { address, by } => self.pairing_started(now, event, address, by),
             Happened::WrongCode(address) => tracing::info!(%address, "wrong pairing code"),
             // It is told to the place that approves, and admits nobody.
             Happened::Entered(_) => {}
             Happened::Ended(ending) => self.pairing_ended(now, ending),
         }
         self.tell_trouble(now);
+    }
+
+    /// A pairing was started for `address`: on the serving machine, or
+    /// in a web view of the paired browser `by`, which is named with its
+    /// browser ID.
+    fn pairing_started(&mut self, now: Now, event: &Event, address: &str, by: &Option<Supplied>) {
+        let line = match (&event.starter, by) {
+            (Starter::Browser { key, .. }, Some(name)) => {
+                let id = key.browser_id();
+                tracing::info!(%address, by = %name, %id, "pairing started");
+                format!("pairing started in {name} ({id}) for {address}")
+            }
+            _ => {
+                tracing::info!(%address, by = SERVING_MACHINE, "pairing started");
+                format!("pairing started on {SERVING_MACHINE} for {address}")
+            }
+        };
+        self.say(now, &line);
     }
 
     /// A pairing ended. A completed one names the browser, its browser
@@ -321,17 +336,24 @@ pub(crate) mod tests {
     }
 
     fn event(happened: Happened) -> Event {
-        Event {
-            starter: crate::pairing::Starter(1),
-            happened,
-        }
+        from(Starter::Command(1), happened)
+    }
+
+    fn from(starter: Starter, happened: Happened) -> Event {
+        Event { starter, happened }
     }
 
     /// What one pairing event leaves in the log, after its level, and on
     /// the terminal, after its time.
     fn pairing_recorded(happened: Happened) -> (String, String) {
+        event_recorded(&event(happened))
+    }
+
+    /// What the pairing event `event` leaves, as [`pairing_recorded`]
+    /// gives it.
+    fn event_recorded(event: &Event) -> (String, String) {
         let (log, printed) = recorded(usize::MAX, |records| {
-            records.pairing(after(HOUR), &event(happened));
+            records.pairing(after(HOUR), event);
         });
         assert!(log.lines().count() <= 1, "{log}");
         let record = log.split_once(" INFO ").or(log.split_once(" ERROR "));
@@ -354,8 +376,12 @@ pub(crate) mod tests {
         use crate::pairing::{Ending, Why, tests::browser};
         const HERE: &str = "http://localhost:7280";
         let phone = || browser(crate::key::tests::BASE_POINT, "My \"phone\"\u{1b}[2J");
+        let started = |by: Option<&str>| Happened::Started {
+            address: HERE.to_owned(),
+            by: by.map(Supplied::new),
+        };
         assert_eq!(
-            pairing_recorded(Happened::Started(HERE.to_owned())),
+            pairing_recorded(started(None)),
             (
                 format!("pairing started address={HERE} by=\"this machine\"\n"),
                 format!("pairing started on this machine for {HERE}\n")
@@ -374,6 +400,25 @@ pub(crate) mod tests {
         );
         let named = "\"My \\\"phone\\\"[2J\"";
         let address = &phone().address;
+        // Started in a web view: the paired browser is named, with its
+        // browser ID. A name without a browser is no paired browser's.
+        let laptop = Starter::browser(&phone());
+        let by_laptop = started(Some("My \"phone\"\u{1b}[2J"));
+        assert_eq!(
+            event_recorded(&from(laptop.clone(), by_laptop.clone())),
+            (
+                format!("pairing started address={HERE} by={named} id=9ce2277e\n"),
+                format!("pairing started in {named} (9ce2277e) for {HERE}\n")
+            )
+        );
+        for event in [event(by_laptop), from(laptop, started(None))] {
+            let (record, line) = event_recorded(&event);
+            assert!(record.ends_with("by=\"this machine\"\n"), "{record}");
+            assert_eq!(
+                line,
+                format!("pairing started on this machine for {HERE}\n")
+            );
+        }
         assert_eq!(
             pairing_recorded(Happened::Ended(Ending::Paired(phone()))),
             (
@@ -441,12 +486,13 @@ pub(crate) mod tests {
             site.post(&posting, body.as_bytes(), after(0));
         };
         let (code, _) = site
-            .start(Starter(1), "http://localhost:7280", after(0))
+            .start(Starter::Command(1), None, "http://localhost:7280", after(0))
             .unwrap()
             .unwrap();
         post(&mut site, "33333333");
         post(&mut site, &code.text());
-        assert!(site.approve(Starter(1), "Phone", after(0)));
+        let approved = site.approve(&Starter::Command(1), "Phone", after(0));
+        assert_eq!(approved, Some(true));
         let events = site.events();
         assert_eq!(events.len(), 4);
         let (log, printed) = recorded(usize::MAX, |records| {

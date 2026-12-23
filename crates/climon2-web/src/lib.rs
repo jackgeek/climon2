@@ -46,6 +46,7 @@ mod setup;
 mod signin;
 mod site;
 mod socket;
+mod standing;
 mod start;
 mod state;
 mod supplied;

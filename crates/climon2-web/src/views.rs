@@ -22,15 +22,25 @@
 //! little but is there is never let go: so far one that takes a message
 //! more slowly than its silence lasts may be. How many web views there may
 //! be is [#1383](https://github.com/jackgeek/climon2/issues/1383)'s.
+//!
+//! A web view starts, approves and cancels the pairing of its own paired
+//! browser and of no other place, and is shown that pairing alone
+//! ([`crate::pairing`]). Only a connection that signed in and said `hello`
+//! is read for a request, so one that is no paired browser starts
+//! nothing.
 use crate::{
     asked::{Answer, Code, Refusal, Requests},
     board::Shown,
     browsers::Paired,
+    clock::Now,
     heartbeat::Heartbeat,
     hello::{self, Message, PreferenceSet},
+    pairing::Starter,
     preferences::{Choice, Preferences},
     setup::Setup,
+    site::Site,
     socket::{Heard, Socket, close},
+    standing,
     telling::Told,
     visitors::Signed,
 };
@@ -55,12 +65,23 @@ const PONG: &str = "{\"type\":\"pong\"}";
 /// What every web view of a turn is told, and when, and what it may
 /// change.
 pub(crate) struct News<'a> {
-    /// The turn's time on the monotonic clock.
-    pub(crate) now: Duration,
+    /// The turn's time.
+    pub(crate) now: Now,
     /// The newest state of the monitor.
     pub(crate) shown: &'a Arc<Shown>,
     pub(crate) setup: &'a Setup,
     pub(crate) preferences: &'a mut Preferences,
+    /// The pairing under way, which a web view may start, approve and
+    /// cancel for its own paired browser.
+    pub(crate) site: &'a mut Site,
+}
+
+/// The paired browser of a web view.
+#[derive(Debug)]
+struct Member {
+    paired: Paired,
+    /// It as the place that starts a pairing.
+    place: Starter,
 }
 
 /// How far a web view's connection has come.
@@ -92,7 +113,7 @@ struct Open {
 struct View {
     stream: TcpStream,
     socket: Socket,
-    browser: Paired,
+    browser: Member,
     stage: Stage,
 }
 
@@ -121,24 +142,24 @@ impl Stage {
 
     /// Takes the message `text`, which came in the turn of `news`. False
     /// when the protocol does not allow it now.
-    fn takes(&mut self, text: &str, news: &mut News<'_>) -> bool {
+    fn takes(&mut self, text: &str, browser: &Member, news: &mut News<'_>) -> bool {
         match (self, hello::read(text)) {
             // What a browser sent before it read the close is discarded.
             (Self::Closing(_), _) => true,
             (stage @ Self::Greeting(_), Some(Message::Hello(_))) => {
-                *stage = Self::Open(Open::at(news.now));
+                *stage = Self::Open(Open::at(news.now.monotonic));
                 true
             }
-            (Self::Open(open), Some(message)) => open.takes(message, news.preferences),
+            (Self::Open(open), Some(message)) => open.takes(message, browser, news),
             _ => false,
         }
     }
 
-    /// Whether the protocol allows what was `heard` in the turn of
-    /// `news`. What it allows is done.
-    fn allows(&mut self, heard: &Heard, news: &mut News<'_>) -> bool {
+    /// Whether the protocol allows what was `heard` from a web view of
+    /// `browser` in the turn of `news`. What it allows is done.
+    fn allows(&mut self, heard: &Heard, browser: &Member, news: &mut News<'_>) -> bool {
         match heard {
-            Heard::Said(text) => self.takes(text, news),
+            Heard::Said(text) => self.takes(text, browser, news),
             Heard::TooLong => false,
             _ => true,
         }
@@ -156,6 +177,43 @@ fn chooses(name: &str, value: Value, preferences: &mut Preferences) -> Option<An
     }))
 }
 
+/// Starts a pairing for `address` in the name of `browser`, in the turn
+/// of `news`. None when the web monitor is not served at `address`:
+/// nothing is started then. A pairing that took another's place leaves
+/// that to be said in `told`.
+fn starts(address: &str, browser: &Member, news: &mut News<'_>, told: &mut Told) -> Option<Answer> {
+    let by = Some(browser.paired.browser.name.clone());
+    let started = news
+        .site
+        .start(browser.place.clone(), by, address, news.now);
+    let begun = match started {
+        Ok(started) => started?.1,
+        Err(error) => return Some(unavailable(&error.to_string())),
+    };
+    if begun.replaced {
+        told.notice(standing::TOOK_PLACE);
+    }
+    Some(Ok(()))
+}
+
+/// Approves, under `name`, the browser that waits for the approval of
+/// `browser`, in the turn of `news`.
+fn approves(name: &str, browser: &Member, news: &mut News<'_>) -> Answer {
+    match news.site.approve(&browser.place, name, news.now) {
+        Some(true) => Ok(()),
+        Some(false) => unavailable(standing::NOT_SAVED),
+        None => unavailable(standing::NONE_WAITS),
+    }
+}
+
+/// A request that cannot be done now, for the reason `text` gives.
+fn unavailable(text: &str) -> Answer {
+    Err(Refusal {
+        code: Code::Unavailable,
+        text: Some(text.to_owned()),
+    })
+}
+
 impl Open {
     /// A web view that said `hello` at `now`.
     fn at(now: Duration) -> Self {
@@ -167,18 +225,34 @@ impl Open {
         }
     }
 
-    /// Takes `message`. False when it is not allowed after `hello`, and
-    /// for a request that is a protocol violation: then nothing is
-    /// changed. Every request is answered through
-    /// [`Requests::answers`], which holds what all requests share.
-    fn takes(&mut self, message: Message, preferences: &mut Preferences) -> bool {
+    /// Takes `message` of a web view of `browser`. False when it is not
+    /// allowed after `hello`, and for a request that is a protocol
+    /// violation: then nothing is changed. Every request is answered
+    /// through [`Requests::answers`], which holds what all requests share.
+    fn takes(&mut self, message: Message, browser: &Member, news: &mut News<'_>) -> bool {
+        let told = &mut self.told;
         match message {
             Message::Ping {} => self.asked = true,
             Message::Pong {} => {}
             Message::Hello(_) => return false,
             Message::PreferenceSet(PreferenceSet { id, name, value }) => {
-                let chooses = || chooses(&name, value, preferences);
+                let chooses = || chooses(&name, value, news.preferences);
                 return self.requests.answers(id, chooses);
+            }
+            Message::PairingStart { id, address } => {
+                let starts = || starts(&address, browser, news, told);
+                return self.requests.answers(id, starts);
+            }
+            Message::PairingApprove { id, name } => {
+                let approves = || Some(approves(&name, browser, news));
+                return self.requests.answers(id, approves);
+            }
+            // With none of its own under way it is as the request wants.
+            Message::PairingCancel { id } => {
+                return self.requests.answers(id, || {
+                    news.site.cancel(&browser.place);
+                    Some(Ok(()))
+                });
             }
         }
         true
@@ -186,18 +260,19 @@ impl Open {
 
     /// The next message for the web view of `browser`. None when there is
     /// nothing to say.
-    fn next(&mut self, browser: &Paired, news: &News<'_>) -> Option<String> {
+    fn next(&mut self, browser: &Member, news: &News<'_>) -> Option<String> {
         if std::mem::take(&mut self.asked) {
             return Some(PONG.to_owned());
         }
-        if self.heartbeat.pings(news.now) {
+        if self.heartbeat.pings(news.now.monotonic) {
             return Some(PING.to_owned());
         }
         let result = self.requests.result();
         result.or_else(|| {
-            let setup = || news.setup.message(browser);
-            self.told
-                .next(news.shown, news.preferences.message(), setup)
+            let setup = || news.setup.message(&browser.paired);
+            let pairing = news.site.standing(&browser.place, news.now);
+            let preferences = news.preferences.message();
+            self.told.next(news.shown, preferences, &pairing, setup)
         })
     }
 }
@@ -211,10 +286,14 @@ impl View {
             browser,
             ..
         } = signed;
+        let place = Starter::browser(&browser.browser);
         Self {
             stream,
             socket,
-            browser,
+            browser: Member {
+                paired: browser,
+                place,
+            },
             stage: Stage::Greeting(now + HELLO_WITHIN),
         }
     }
@@ -222,7 +301,7 @@ impl View {
     /// A turn: lets a late one go, reads what it sent when it is `ready`,
     /// and says what there is to say. False when its connection is over.
     fn attended(&mut self, ready: bool, news: &mut News<'_>) -> bool {
-        !self.stage.late(news.now) && self.is_there(ready, news) && self.speaks(news)
+        !self.stage.late(news.now.monotonic) && self.is_there(ready, news) && self.speaks(news)
     }
 
     /// Reads what it sent when it is `ready`. False when its connection is
@@ -230,8 +309,9 @@ impl View {
     /// first, so that a web monitor that stood still for a while finds what
     /// came meanwhile.
     fn is_there(&mut self, ready: bool, news: &mut News<'_>) -> bool {
-        let read = ready || self.stage.silent(news.now);
-        (!read || self.listens(news)) && !self.stage.silent(news.now)
+        let now = news.now.monotonic;
+        let read = ready || self.stage.silent(now);
+        (!read || self.listens(news)) && !self.stage.silent(now)
     }
 
     /// Reads what it sent, a turn's worth at most and nothing after a
@@ -259,11 +339,11 @@ impl View {
     /// Something came in the turn of `news`: what the protocol does not
     /// allow closes the socket.
     fn hears(&mut self, heard: &Heard, news: &mut News<'_>) {
-        self.stage.heard(news.now);
-        if !self.stage.allows(heard, news) {
+        self.stage.heard(news.now.monotonic);
+        if !self.stage.allows(heard, &self.browser, news) {
             // One whose close cannot be written is over at its next write.
             self.socket.close(&self.stream, close::VIOLATION);
-            self.stage = Stage::Closing(news.now + CLOSE_WITHIN);
+            self.stage = Stage::Closing(news.now.monotonic + CLOSE_WITHIN);
         }
     }
 
@@ -349,6 +429,12 @@ impl Views {
     pub(crate) fn len(&self) -> usize {
         self.views.len()
     }
+
+    /// The paired browser of each connection, as the place that starts
+    /// a pairing: one that signed in is there, whatever it said since.
+    pub(crate) fn places(&self) -> impl Iterator<Item = &Starter> {
+        self.views.iter().map(|view| &view.browser.place)
+    }
 }
 
 #[cfg(test)]
@@ -361,6 +447,7 @@ mod tests {
         hello::tests::HELLO,
         preferences::tests::preferences_in,
         signin::tests::{HERE, paired_at},
+        site::tests::zeros,
         socket::{
             MESSAGE_MOST,
             tests::{browser, closing, connected, framed, rest},
@@ -372,6 +459,7 @@ mod tests {
     use std::io::{Read, Write};
     use tungstenite::{Message as Frame, WebSocket};
 
+    mod pairing;
     mod wmsg;
 
     /// When these tests' web views sign in.
@@ -385,14 +473,19 @@ mod tests {
         shown: Arc<Shown>,
         setup: Setup,
         preferences: Preferences,
+        site: Site,
         home: tempfile::TempDir,
     }
+
+    /// The date of these tests' turns.
+    const WALL: Duration = Duration::from_secs(1_797_498_720);
 
     impl Hall {
         fn new() -> Self {
             let home = tempfile::tempdir().unwrap();
             Self {
                 preferences: preferences_in(home.path()),
+                site: Site::new(home.path(), 7280, zeros),
                 home,
                 views: Views::default(),
                 shown: shown(0, &[]),
@@ -402,25 +495,41 @@ mod tests {
 
         /// A web view that signs in at [`AT`]: its browser's end.
         fn signs_in(&mut self) -> TcpStream {
+            self.signs_in_as(paired_at(HERE, "Phone"), AT)
+        }
+
+        /// A web view of `paired` that signs in at `now`: its browser's
+        /// end.
+        fn signs_in_as(&mut self, paired: Paired, now: Duration) -> TcpStream {
             let (browser, stream) = connected();
             let signed = Signed {
                 stream,
                 socket: Socket::after(Vec::new()),
-                browser: paired_at(HERE, "Phone"),
-                since: AT,
+                browser: paired,
+                since: now,
             };
-            self.views.admit(vec![signed], AT);
+            self.views.admit(vec![signed], now);
             browser
         }
 
+        /// A turn as the web monitor's loop makes it: what is due of a
+        /// pairing, then the web views, then whether a pairing's paired
+        /// browser is still there.
         fn turn(&mut self, ready: &[bool], now: Duration) {
+            let now = Now {
+                monotonic: now,
+                wall: WALL,
+            };
+            self.site.turn(now);
             let mut news = News {
                 now,
                 shown: &self.shown,
                 setup: &self.setup,
                 preferences: &mut self.preferences,
+                site: &mut self.site,
             };
             self.views.attend(ready, &mut news);
+            self.site.attended(self.views.places(), now);
         }
 
         /// Whether the web view at `index` has something to read.
@@ -450,7 +559,14 @@ mod tests {
     }
 
     /// What a web view is told after its `hello`, in this order.
-    const FIRST: [&str; 5] = ["setup", "monitor", "sessions", "selection", "preferences"];
+    const FIRST: [&str; 6] = [
+        "setup",
+        "monitor",
+        "sessions",
+        "selection",
+        "preferences",
+        "pairing",
+    ];
 
     /// The type of the next message the web monitor sent.
     fn said(browser: &mut WebSocket<TcpStream>) -> String {
