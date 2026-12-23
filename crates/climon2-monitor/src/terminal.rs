@@ -186,11 +186,10 @@ impl Terminal {
         }
     }
 
-    /// Explicit selection asks for control.
-    pub(crate) fn acquire(&mut self) -> Request {
-        self.acquiring = Acquiring::Awaited;
-        self.error = None;
-        Request::Acquire
+    /// The session is shown, and control of it is asked for: what goes now
+    /// ([`Terminal::ask`]).
+    pub(crate) fn acquire(&mut self) -> Option<Request> {
+        self.ask(Request::Acquire)
     }
 
     /// Applies one report, feeding Display through the monitor's one shared
@@ -481,7 +480,7 @@ impl Terminal {
         }
         match self.held {
             Some(held) => held.control(),
-            None if self.acquiring == Acquiring::Awaited => Control::Acquiring,
+            None if self.awaits() => Control::Acquiring,
             None => Control::NotControlling,
         }
     }
@@ -546,7 +545,7 @@ mod tests {
         let mut parser = Parser::new();
         let mut terminal = Terminal::new(LIMITS);
         let held = authority(2, 3);
-        assert_eq!(terminal.acquire(), Request::Acquire);
+        assert_eq!(terminal.acquire(), Some(Request::Acquire));
         terminal.present(&mut parser, Presentation::Granted(held, geometry(10, 3)));
         terminal.present(&mut parser, Presentation::Begin(held, geometry(10, 3)));
         terminal.present(&mut parser, Presentation::Display(text.to_vec()));

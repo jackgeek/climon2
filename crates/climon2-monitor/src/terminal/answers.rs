@@ -43,7 +43,7 @@ impl Terminal {
         answer: Result<(), Declined>,
     ) -> Option<Request> {
         self.full = answer.as_ref().is_err_and(|declined| declined.full);
-        self.yielding.settle(&request, answer.as_ref().err());
+        self.yield_answered(&request, answer.as_ref().err());
         let current = self.current(&request);
         self.settled(&request);
         self.superseded(&request, &answer);
@@ -57,12 +57,17 @@ impl Terminal {
         self.again()
     }
 
-    /// The Yield that waited for room, once there may be some, otherwise
-    /// the Ready that did, for the restoration still applied.
+    /// The Yield that waited for room, once there may be some, or the
+    /// control wanted that waited for its answer; otherwise the Ready that
+    /// waited for room, for the restoration still applied. None takes
+    /// another's place: from the moment a Yield is owed until its answer no
+    /// control is held, so no Ready waits, and the control wanted goes with
+    /// that very answer.
     fn again(&mut self) -> Option<Request> {
-        if self.yielding.again(!self.full) {
-            return Some(Request::Yield);
-        }
+        self.leaves_or_returns().or_else(|| self.readies_again())
+    }
+
+    fn readies_again(&mut self) -> Option<Request> {
         let open = !self.full && self.finished.is_none();
         let held = self.held.as_mut().filter(|_| open)?;
         let waited = held.readied(Readiness::Waiting, Readiness::Submitted);
