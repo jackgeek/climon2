@@ -207,7 +207,9 @@ fn every_default_and_replacement_is_one_there_is() {
         let fits = match (field.default, field.kind) {
             (FieldDefault::Text(text), Kind::Choice(names)) => names.contains(&text),
             (FieldDefault::Boolean(_), Kind::Boolean) => true,
-            (FieldDefault::KeyRow, Kind::KeyRow) => true,
+            (FieldDefault::KeyRow(names), Kind::KeyRow) => {
+                web_preferences::key_row(names.iter().copied()) == names
+            }
             (FieldDefault::Integer(number), Kind::Integer { min, max }) => {
                 (min..=max).contains(&number)
             }
@@ -249,7 +251,7 @@ fn table(version: i64, fields: &[Field]) -> String {
             FieldDefault::Text(text) => format!("`\"{text}\"`"),
             FieldDefault::Boolean(on) => format!("`{on}`"),
             FieldDefault::Integer(number) => format!("{number}"),
-            FieldDefault::KeyRow => "[The default row](#the-key-row)".to_owned(),
+            FieldDefault::KeyRow(_) => "[The default row](#the-key-row)".to_owned(),
             FieldDefault::Setting(path) => format!("The setting `{path}`"),
         };
         let (name, changed_by) = (field.name, field.changed_by);

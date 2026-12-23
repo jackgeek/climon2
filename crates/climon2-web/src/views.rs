@@ -227,16 +227,21 @@ impl View {
     /// over.
     fn listens(&mut self, news: &mut News<'_>) -> bool {
         for _ in 0..TURN_MESSAGES {
-            if self.stage.owes() {
-                break;
-            }
-            match self.socket.hear(&self.stream) {
+            match self.hear() {
                 Heard::Over => return false,
                 Heard::Nothing => return true,
                 heard => self.hears(&heard, news),
             }
         }
         true
+    }
+
+    /// What it sent next: nothing while it has a `result` to come.
+    fn hear(&mut self) -> Heard {
+        if self.stage.owes() {
+            return Heard::Nothing;
+        }
+        self.socket.hear(&self.stream)
     }
 
     /// Something came in the turn of `news`: what the protocol does not

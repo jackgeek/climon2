@@ -174,11 +174,8 @@ impl Preferences {
 /// `settings`.
 fn defaults(settings: &Value) -> Map<String, Value> {
     let default = |field: &Field| match field.default {
-        FieldDefault::Text(text) => json!(text),
-        FieldDefault::Integer(number) => json!(number),
-        FieldDefault::Boolean(on) => json!(on),
-        FieldDefault::KeyRow => json!(web_preferences::default_key_row()),
         FieldDefault::Setting(path) => settings[path].clone(),
+        registered => json!(registered),
     };
     let fields = fields().iter();
     fields

@@ -108,7 +108,7 @@ const FIELDS: [Field; 14] = [
     Field {
         name: "key_row",
         kind: Kind::KeyRow,
-        default: FieldDefault::KeyRow,
+        default: FieldDefault::KeyRow(&DEFAULT_ROW),
         changed_by: "The key row's tab in Settings",
     },
     Field {
@@ -164,11 +164,6 @@ pub fn key_row_names() -> impl Iterator<Item = &'static str> {
     DEFAULT_ROW.into_iter().chain(OUTSIDE_THE_ROW)
 }
 
-/// The key row of a user who has not changed it.
-pub fn default_key_row() -> &'static [&'static str] {
-    &DEFAULT_ROW
-}
-
 /// The key row that `names` make: each name that is one of a key row, the
 /// first time it comes. The Sessions button comes first and the Settings
 /// button last when they are missing. What no key row holds is skipped: a
@@ -210,6 +205,6 @@ mod tests {
         assert_eq!(key_row(DEFAULT_ROW), DEFAULT_ROW);
         let all: Vec<_> = key_row_names().collect();
         assert_eq!(key_row(all.iter().copied()), all);
-        assert_eq!((all.len(), default_key_row().len()), (38, 21));
+        assert_eq!(all.len(), 38);
     }
 }

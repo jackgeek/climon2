@@ -15,6 +15,7 @@
 //!
 //! The file's `version` is not a preference, so it is not listed: the
 //! monitor library's `saved` module keeps the one rule for it.
+use serde::Serialize;
 use std::fmt;
 
 /// The version of the file this release writes: a new file's, and that of
@@ -49,13 +50,14 @@ pub enum Kind {
 }
 
 /// What a field is when the file leaves it out or holds a wrong value.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// Serialized, it is that value itself, and a setting its path.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(untagged)]
 pub enum FieldDefault {
     Text(&'static str),
     Integer(i64),
     Boolean(bool),
-    /// [`crate::web_preferences::default_key_row`].
-    KeyRow,
+    KeyRow(&'static [&'static str]),
     /// The `config.toml` setting at this path.
     Setting(&'static str),
 }

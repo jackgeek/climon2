@@ -21,6 +21,7 @@ use climon2_platform::{
     private,
     runtime::RuntimeDirectory,
 };
+use serde_json::Value;
 use std::{
     io,
     net::TcpListener,
@@ -104,7 +105,8 @@ pub(crate) fn start(home: &Path, bind: Bind<'_>, now: Duration) -> io::Result<Se
         since: now.as_secs(),
         socket: socket(&home, &config)?,
     };
-    Serving::begin(&home, config, &running, bind)
+    let settings = settings::effective(&config)?;
+    Serving::begin(&home, config, &settings, &running, bind)
 }
 
 /// Where the command socket goes: in the runtime directory that the
@@ -119,17 +121,18 @@ fn socket(home: &HomeLayout, config: &WebConfig) -> io::Result<String> {
 
 impl Serving {
     /// Takes what a web monitor holds while it runs, in the `web` folder of
-    /// `home`: the lock, then the listeners, then the command
-    /// socket, then the state file, which names that socket.
+    /// `home`: the lock, then the listeners, then the command socket, then
+    /// the state file, which names that socket. `settings` are the
+    /// effective ones of `config`.
     fn begin(
         home: &HomeLayout,
         config: WebConfig,
+        settings: &Value,
         running: &Running,
         bind: Bind<'_>,
     ) -> io::Result<Self> {
         let folder = home.web();
         let setup = Setup::of(&config);
-        let effective = settings::effective(&config)?;
         let lock = locked(&folder, running)?;
         let listeners = listen::loopback(running.port, bind)?;
         let control = Control::listen(Path::new(&running.socket))?;
@@ -141,7 +144,7 @@ impl Serving {
             folder,
             board: Board::default(),
             setup,
-            preferences: Preferences::read(home, &effective),
+            preferences: Preferences::read(home, settings),
             _state: state,
             _lock: lock,
         })

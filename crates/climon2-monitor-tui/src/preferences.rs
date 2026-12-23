@@ -793,7 +793,7 @@ mod tests {
                     FieldDefault::Text(text) => Some(format!("\"{text}\"")),
                     FieldDefault::Boolean(on) => Some(on.to_string()),
                     FieldDefault::Setting(_) => None,
-                    FieldDefault::Integer(_) | FieldDefault::KeyRow => {
+                    FieldDefault::Integer(_) | FieldDefault::KeyRow(_) => {
                         unreachable!("a web view's alone")
                     }
                 };
