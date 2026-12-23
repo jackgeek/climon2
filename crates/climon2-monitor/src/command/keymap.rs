@@ -145,6 +145,14 @@ impl Keymap {
         self.bound(scope, key)
     }
 
+    /// Whether `key` is a command's inside some element: there that command
+    /// has it, before one whose keys act everywhere.
+    pub fn is_local(&self, key: Key) -> bool {
+        let local = |command: &Command| command.scope() != Scope::Everywhere;
+        let mut keys = self.keys.iter().filter(|(command, _)| local(command));
+        keys.any(|(_, keys)| keys.iter().any(|(each, _)| *each == key))
+    }
+
     fn bound(&self, scope: Scope, key: Key) -> Option<Command> {
         self.keys
             .iter()

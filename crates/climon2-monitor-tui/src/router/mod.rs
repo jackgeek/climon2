@@ -43,10 +43,17 @@ pub(crate) enum Routed {
     /// A key that runs a command, as the command registry resolves it in
     /// the key mode (#851).
     Command(Command),
-    /// A key for the session: outside a prefix, after one in its place
-    /// (Direct mode's prefix and a command's Ctrl key), or the one literal
-    /// prefix a doubled prefix is.
+    /// A key pressed alone that runs a command, and is also an element's
+    /// own: inside that element its command has the key (ANN-04).
+    Shared(Command, Key),
+    /// A key for the session, pressed alone.
     Key(Key),
+    /// A key the user sent on to the session: after the prefix in its place
+    /// (Direct mode's prefix and a command's Ctrl key), the one literal
+    /// prefix a doubled prefix is, or the key Send next key awaited. The
+    /// session gets it even while the small sessions drawer has the focus
+    /// (KEY-05); elsewhere it is a key as any other.
+    Sent(Key),
     /// The prefix byte and a key that runs no command: an application
     /// receives both, a modal neither. Last, the key it names, decoded
     /// from the kitty keyboard protocol on a kitty host (#1503).
@@ -317,12 +324,20 @@ impl Router {
         if self.capturing {
             return Some(Routed::Captured(key, decoded));
         }
-        let pending = self.routing.pending();
+        let (pending, awaited) = (self.routing.pending(), self.routing.sending());
         let resolved = self.routing.press(decoded);
         // A key Send next key awaits leaves a pending prefix pending, and
         // goes as it is.
         let completed = pending && !self.routing.pending();
-        self.routed(resolved, completed, (key, decoded))
+        let shared = decoded.is_some_and(|key| self.routing.is_local(key));
+        let routed = self.routed(resolved, completed, (key.clone(), decoded));
+        match routed {
+            Some(Routed::Command(command)) if shared && !completed => {
+                Some(Routed::Shared(command, key))
+            }
+            Some(Routed::Key(key)) if completed || awaited => Some(Routed::Sent(key)),
+            routed => routed,
+        }
     }
 
     /// What `key`, named `decoded`, means as `resolved`, `completed` when it
@@ -375,6 +390,7 @@ mod tests {
     pub(super) const EXIT: Routed = consumer(ConsumerCommand::Exit);
     pub(super) const JUMP: Routed = library(LibraryCommand::Jump);
     pub(super) const LIST: Routed = consumer(ConsumerCommand::SessionsList);
+    pub(super) const NOTE: Routed = consumer(ConsumerCommand::Note);
     pub(super) const HELP: Routed = consumer(ConsumerCommand::KeyBindings);
     pub(super) const LINKS: Routed = consumer(ConsumerCommand::Links);
     pub(super) const ESCAPE: Routed = Routed::Key(Key::Escape);
@@ -402,6 +418,11 @@ mod tests {
 
     pub(super) fn typed(text: &[u8]) -> Vec<Routed> {
         text.iter().map(|byte| bytes(&[*byte])).collect()
+    }
+
+    /// `key` sent on to the session after the prefix or by Send next key.
+    pub(super) fn sent_on(key: &[u8]) -> Routed {
+        Routed::Sent(Key::Bytes(key.to_vec()))
     }
 
     pub(super) fn modes(cursor: bool, keypad: bool) -> Modes {
@@ -523,21 +544,19 @@ mod tests {
     #[test]
     fn the_prefix_and_a_prefix_commands_key_run_the_command() {
         assert_eq!(
-            router("Ctrl+]").read(b"\x1dg\x1dx\x1dj\x1dl\x1d?\x1dc"),
+            router("Ctrl+]").read(b"\x1d1\x1dx\x1dn\x1d2"),
             [
-                LIST,
+                consumer(ConsumerCommand::DirectMode),
                 EXIT,
-                JUMP,
-                LINKS,
-                HELP,
-                consumer(ConsumerCommand::Colour)
+                NOTE,
+                consumer(ConsumerCommand::PrefixedMode)
             ]
         );
         assert_eq!(
             router("Ctrl+]").read(b"\x1dL"),
             [unbound(0x1d, Key::Bytes(b"L".to_vec()))]
         );
-        assert_eq!(router("Ctrl+B").read(b"\x02g\x02x"), [LIST, EXIT]);
+        assert_eq!(router("Ctrl+B").read(b"\x02n\x02x"), [NOTE, EXIT]);
         assert_eq!(router("Ctrl+B").read(b"\x1dx"), typed(b"\x1dx"));
     }
 
@@ -554,8 +573,8 @@ mod tests {
             direct.read(b"\x13\x1b[1;3B"),
             [drawer.clone(), next.clone()]
         );
-        assert_eq!(direct.read(b"\x1d\x13"), typed(b"\x13"));
-        assert_eq!(direct.read(b"\x1d\x1b[1;3B"), [bytes(b"\x1b[1;3B")]);
+        assert_eq!(direct.read(b"\x1d\x13"), [sent_on(b"\x13")]);
+        assert_eq!(direct.read(b"\x1d\x1b[1;3B"), [sent_on(b"\x1b[1;3B")]);
         assert_eq!(direct.read(b"\x1d\x1b[B"), std::slice::from_ref(&next));
         let mut prefixed = moded("Ctrl+]", KeyMode::Prefixed);
         assert_eq!(prefixed.read(b"\x13"), typed(b"\x13"));
@@ -565,6 +584,41 @@ mod tests {
         );
         prefixed.switch(KeyMode::Direct);
         assert_eq!(prefixed.read(b"\x13"), [drawer]);
+    }
+
+    /// KEY-11 and INP-01 (pure input-router supplement): the byte each
+    /// default Ctrl key sends runs its command alone in Direct mode and
+    /// after the prefix in Prefixed mode; the prefix then the key in Direct
+    /// mode, and the key alone in Prefixed mode, go to the session.
+    #[test]
+    fn key_11_each_default_ctrl_key_runs_its_command_in_both_modes() {
+        let ran = [
+            JUMP,
+            LINKS,
+            HELP,
+            LIST,
+            consumer(ConsumerCommand::Annotations),
+            consumer(ConsumerCommand::HideDrawers),
+            consumer(ConsumerCommand::Delete),
+            consumer(ConsumerCommand::Rename),
+            consumer(ConsumerCommand::Colour),
+            consumer(ConsumerCommand::Palette),
+        ];
+        // Ctrl+R alone is Revert field in the annotations editor.
+        let mut pressed = ran.clone();
+        pressed[7] = Routed::Shared(
+            Command::Consumer(ConsumerCommand::Rename),
+            Key::Bytes(vec![0x12]),
+        );
+        let alone = b"\x06\x0c\x02\x07\x05\x0f\x0b\x12\x15\x10";
+        let prefixed: Vec<u8> = alone.iter().flat_map(|byte| [0x1d, *byte]).collect();
+        let mut direct = router("Ctrl+]");
+        assert_eq!(direct.read(alone), pressed);
+        let on: Vec<Routed> = alone.iter().map(|byte| sent_on(&[*byte])).collect();
+        assert_eq!(direct.read(&prefixed), on);
+        let mut after = moded("Ctrl+]", KeyMode::Prefixed);
+        assert_eq!(after.read(&prefixed), ran);
+        assert_eq!(after.read(alone), typed(alone));
     }
 
     /// KEY-07 (pure input-router supplement, #852): after Send next key to
@@ -577,10 +631,10 @@ mod tests {
         direct.send_next();
         assert_eq!(
             direct.read(b"\x10\x10"),
-            [bytes(b"\x10"), consumer(ConsumerCommand::Palette)]
+            [sent_on(b"\x10"), consumer(ConsumerCommand::Palette)]
         );
         direct.send_next();
-        assert_eq!(direct.read(b"\x1d"), typed(b"\x1d"));
+        assert_eq!(direct.read(b"\x1d"), [sent_on(b"\x1d")]);
         assert_eq!(direct.read(b"\x1dx"), [EXIT]);
         direct.send_next();
         direct.retarget();
@@ -596,7 +650,12 @@ mod tests {
     fn a_doubled_prefix_is_one_literal_prefix() {
         assert_eq!(
             router("Ctrl+]").read(b"\x1d\x1dx\x1d\x1d\x1d\x1d"),
-            typed(b"\x1dx\x1d\x1d")
+            [
+                sent_on(b"\x1d"),
+                bytes(b"x"),
+                sent_on(b"\x1d"),
+                sent_on(b"\x1d")
+            ]
         );
     }
 
@@ -685,21 +744,21 @@ mod tests {
     }
 
     /// INP-02 (pure input-router supplement), with Ctrl+[ as the prefix: a
-    /// bare Escape waits as the prefix, the legacy Alt+g, Alt+x, Alt+j and
-    /// Alt+? encodings are the commands, a doubled Escape is one literal
+    /// bare Escape waits as the prefix, the legacy Alt+n, Alt+x and Alt+1
+    /// encodings are the commands, a doubled Escape is one literal
     /// Escape (never a bare one), and cursor keys stay keys.
     #[test]
     fn with_escape_as_the_prefix_bare_escape_waits_and_alt_keys_are_actions() {
         let mut router = router("Ctrl+[");
         assert_eq!(
-            router.read(b"\x1bg\x1bx\x1bj\x1b?"),
-            [LIST, EXIT, JUMP, HELP]
+            router.read(b"\x1bn\x1bx\x1b1"),
+            [NOTE, EXIT, consumer(ConsumerCommand::DirectMode)]
         );
         assert_eq!(router.read(b"\x1b"), []);
         assert_eq!(router.release(), None);
         assert_eq!(router.read(b"x"), [EXIT]);
         assert_eq!(router.read(b"\x1b\x1b"), []);
-        assert_eq!(router.read(b"q"), [bytes(b"\x1b"), bytes(b"q")]);
+        assert_eq!(router.read(b"q"), [sent_on(b"\x1b"), bytes(b"q")]);
         assert_eq!(
             router.read(b"\x1b[A\x1bz"),
             [
@@ -716,7 +775,10 @@ mod tests {
     fn send_next_passes_a_bare_escape_on_as_escape() {
         let mut router = router("Ctrl+[");
         router.send_next();
-        assert_eq!(router.read(b"\x1bx"), [ESCAPE, bytes(b"x")]);
+        assert_eq!(
+            router.read(b"\x1bx"),
+            [Routed::Sent(Key::Escape), bytes(b"x")]
+        );
     }
 
     /// INP-04 (pure input-router supplement): a target change discards a

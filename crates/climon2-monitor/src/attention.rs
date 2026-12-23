@@ -1,7 +1,7 @@
 //! Attention as the monitor acts on it (spec #73, "Viewing, focus,
 //! acknowledgement and host signals"; #114): pure. An explicit action's
 //! acknowledgement waits until its target is viewed, the host hears whether
-//! any connected session needs attention, and prefix+j that finds nothing
+//! any connected session needs attention, and the attention jump that finds nothing
 //! says so for a while.
 use crate::machine::SessionAt;
 use crate::monitor::Event;
@@ -11,7 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// What prefix+j says when no session qualifies.
+/// What the attention jump says when no session qualifies.
 pub const NO_ATTENTION: &str = "No sessions need attention";
 /// How long [`NO_ATTENTION`] shows (owner decision on #114, 2026-11-16).
 const NOTICE_FOR: Duration = Duration::from_secs(3);
@@ -37,7 +37,7 @@ impl HostReport {
     }
 }
 
-/// [`NO_ATTENTION`], from when prefix+j found nothing until
+/// [`NO_ATTENTION`], from when the attention jump found nothing until
 /// [`NOTICE_FOR`] has passed.
 /// Prefix+c's confirmation shows the same way, with its own text (#476).
 #[derive(Default)]
@@ -70,7 +70,7 @@ impl Notice {
     }
 }
 
-/// An explicit action's acknowledgement (Enter, prefix+j, or closing the
+/// An explicit action's acknowledgement (Enter, the attention jump, or closing the
 /// selector back to the session), deferred until its target is viewed.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct Deferred {
@@ -198,8 +198,8 @@ mod tests {
     }
 
     /// NOT-03 (pure supplement; owner decision on #114): `No sessions need
-    /// attention` shows from prefix+j for 3 seconds, up to the limit and
-    /// not at it; a later prefix+j that finds nothing shows it afresh, and
+    /// attention` shows from the attention jump for 3 seconds, up to the limit and
+    /// not at it; a later the attention jump that finds nothing shows it afresh, and
     /// one that finds a session clears it.
     #[test]
     fn the_notice_shows_for_three_seconds() {

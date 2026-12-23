@@ -72,7 +72,7 @@ impl Interface {
     }
 
     /// The editor's own command whose key `input` is: Revert field.
-    fn editor_command(&self, input: &Routed) -> Option<Command> {
+    pub(super) fn editor_command(&self, input: &Routed) -> Option<Command> {
         let Routed::Key(key) = input else {
             return None;
         };
@@ -308,6 +308,29 @@ mod tests {
         for event in [Event::Idle, Event::Input(b"")] {
             assert!(interface.handle(event).unwrap().is_none());
         }
+    }
+
+    /// ANN-04 (Monitor supplement, #1498): Ctrl+R is Revert field while the
+    /// open editor holds the keys, not under the palette or the key bindings
+    /// screen, and is no element's own with the editor closed.
+    #[test]
+    fn ann_04_ctrl_r_is_revert_field_only_while_the_editor_holds_the_keys() {
+        let directory = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(directory.path()).unwrap();
+        let runtime = Runtime::prepared(&home);
+        let mut stopping = Stopping(started(&home), runtime);
+        let interface = &mut stopping.0;
+        let ctrl_r = crate::router::Routed::Key(crate::router::Key::Bytes(b"\x12".to_vec()));
+        assert_eq!(interface.local_command(&ctrl_r), None);
+        let id = SessionAt::local("00000000-0000-4000-8000-000000000001".parse().unwrap());
+        let open = Editor::open(id, Part::Name, &Default::default());
+        interface.device.editor = Some(open);
+        let revert = Some(super::Command::Consumer(
+            super::ConsumerCommand::RevertField,
+        ));
+        assert_eq!(interface.local_command(&ctrl_r), revert);
+        interface.device.palette.open(Default::default());
+        assert_eq!(interface.local_command(&ctrl_r), None);
     }
 
     /// ANN-01 and DRW-11 (Monitor supplement, #1493): a small drawer that

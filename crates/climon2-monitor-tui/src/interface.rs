@@ -910,9 +910,9 @@ mod tests {
         assert!(interface.hand_on().unwrap(), "the first frame");
         let first = String::from_utf8_lossy(interface.output.pending()).into_owned();
         assert!(!first.contains(NO_ATTENTION), "{first}");
-        // The host has not taken the first frame when prefix+j finds no
+        // The host has not taken the first frame when Ctrl+F finds no
         // session needing attention.
-        interface.input(b"\x1dj").unwrap();
+        interface.input(b"\x06").unwrap();
         interface.show().unwrap();
         assert!(interface.device.screen.undrawn());
         assert_eq!(interface.device.screen.commit(), None);

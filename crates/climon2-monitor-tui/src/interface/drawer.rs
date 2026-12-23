@@ -259,7 +259,7 @@ mod tests {
             let rows = interface.monitor.rows();
             library::Consumer::highlighted(&interface.device, &rows)
         };
-        interface.input(b"\x1dg").unwrap();
+        interface.input(b"\x07").unwrap();
         assert_eq!(state(interface), (Some(56), Presence::Covered, true));
         assert_eq!(highlighted(interface), Some(None));
         interface.input(b"\x1b\x1b[I").unwrap();
@@ -412,7 +412,7 @@ mod tests {
         interface.input(&report(0, 30, 2, 'm')).unwrap();
         assert_eq!(state(interface).0, Some(25));
         assert_eq!(saved(interface).small_width, Some(31));
-        interface.input(b"\x1dh").unwrap();
+        interface.input(b"\x0f").unwrap();
         assert_eq!(state(interface).0, Some(60));
         interface.input(b"\x13").unwrap();
         assert_eq!(state(interface), (Some(25), Presence::Glanced, true));
@@ -433,13 +433,13 @@ mod tests {
         let runtime = Runtime::prepared(&home);
         let mut stopping = Stopping(started(&home), runtime);
         let interface = &mut stopping.0;
-        interface.input(b"\x13\x1dk\x1b[3~").unwrap();
+        interface.input(b"\x13\x0b\x1b[3~").unwrap();
         assert!(interface.device.deleting.is_none());
         let context = interface.device.context();
         assert!(context.drawer_focused && context.highlighted.is_none());
         interface.input(b"\x10").unwrap();
         assert!(interface.device.palette.is_open());
-        interface.input(b"\x1b\x1b[I\x1dj").unwrap();
+        interface.input(b"\x1b\x1b[I\x06").unwrap();
         assert_eq!(state(interface), (Some(44), Presence::Viewed, false));
         interface.collected();
         interface.show().unwrap();
@@ -458,7 +458,7 @@ mod tests {
     /// returns it to hidden, neither resizing it (owner decision of
     /// 2026-12-12), and nothing is saved as large. From the focused small drawer `/` opens
     /// it large without a resize, and Escape returns to the focused small
-    /// drawer; prefix `G` from the small drawer, then the attention jump,
+    /// drawer; `Ctrl+G` from the small drawer, then the attention jump,
     /// returns to it with the focus in the session; typed and pasted text
     /// reaches the search, not the session.
     #[test]
@@ -483,9 +483,9 @@ mod tests {
         assert_eq!(large(interface), (true, Some(44), covered, Saved::Small));
         interface.input(b"\x1b\x1b[I").unwrap();
         assert_eq!(large(interface), (false, Some(44), glanced, Saved::Small));
-        interface.input(b"\x1dg").unwrap();
+        interface.input(b"\x07").unwrap();
         assert_eq!(large(interface), (true, Some(44), covered, Saved::Small));
-        interface.input(b"\x1dj").unwrap();
+        interface.input(b"\x06").unwrap();
         assert_eq!(large(interface), (false, Some(44), viewed, Saved::Small));
         interface.input(b"\x07").unwrap();
         interface.input(b"\x13").unwrap();

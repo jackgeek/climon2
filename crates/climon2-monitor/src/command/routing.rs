@@ -46,9 +46,21 @@ impl Routing {
         resolved
     }
 
+    /// Whether `key` is also a command's inside some element
+    /// ([`Keymap::is_local`]).
+    pub fn is_local(&self, key: Key) -> bool {
+        self.keymap.is_local(key)
+    }
+
     /// Whether a prefix waits for the key after it.
     pub fn pending(&self) -> bool {
         self.pending
+    }
+
+    /// Whether the next key goes to the session unchanged: Send next key to
+    /// session ran.
+    pub fn sending(&self) -> bool {
+        self.sending
     }
 
     /// The selected session, what covers it, or control changed: a pending
@@ -112,6 +124,17 @@ mod tests {
 
     fn pressed(routing: &mut Routing, keys: &[Option<Key>]) -> Vec<Resolved> {
         keys.iter().map(|key| routing.press(*key)).collect()
+    }
+
+    /// ANN-04 (pure supplement): Ctrl+R is also an element's own key, the
+    /// editor's Revert field; Ctrl+E is no element's.
+    #[test]
+    fn a_key_may_also_be_an_elements_own() {
+        let routing = routing(KeyMode::Direct);
+        let local = |text| routing.is_local(Key::parse(text).unwrap());
+        assert!(local("Ctrl+R"));
+        assert!(local("T"));
+        assert!(!local("Ctrl+E"));
     }
 
     /// INP-01 (pure supplement): a lone prefix waits, with no timer, and
@@ -180,11 +203,14 @@ mod tests {
     #[test]
     fn send_next_sends_one_key_unchanged() {
         let mut routing = routing(KeyMode::Direct);
+        assert!(!routing.sending());
         routing.send_next();
+        assert!(routing.sending());
         assert_eq!(
             pressed(&mut routing, &[key("Ctrl+P"), key("Ctrl+P")]),
             [Resolved::Send, PALETTE]
         );
+        assert!(!routing.sending());
         routing.send_next();
         assert_eq!(routing.press(key("Ctrl+5")), Resolved::Send);
         assert!(!routing.pending());

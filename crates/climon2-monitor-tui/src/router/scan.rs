@@ -278,7 +278,7 @@ mod tests {
     /// its reads, down to one byte per read.
     #[test]
     fn every_split_of_the_reads_routes_identically() {
-        let input: &[u8] = b"a\x1d\x1d\x1dg\x1b[A\x1bOB\x1b[1;5C\x1b[3~\x1bOP\x1bOp\x03\
+        let input: &[u8] = b"a\x1d\x1d\x1dx\x07\x1b[A\x1bOB\x1b[1;5C\x1b[3~\x1bOP\x1bOp\x03\
             \x1b[<0;5;5M\x1b[I\x1b[?1;2c\x1b]11;rgb:0/0/0\x07\x1bP1$r0m\x1b\\\
             \x1b[200~\x1dx\x1b[201~\x1b\x1bx\x1dJ\xff\x00";
         let whole = router("Ctrl+]").read(input);
@@ -286,7 +286,8 @@ mod tests {
             whole,
             [
                 bytes(b"a"),
-                bytes(b"\x1d"),
+                sent_on(b"\x1d"),
+                EXIT,
                 LIST,
                 Routed::Key(Key::Cursor(b'A')),
                 Routed::Key(Key::Cursor(b'B')),
