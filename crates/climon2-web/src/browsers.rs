@@ -125,11 +125,16 @@ fn changed<T>(folder: &Path, change: impl FnOnce(&mut Vec<Paired>) -> T) -> io::
     let mut browsers = were.clone();
     let made = change(&mut browsers);
     if browsers != were {
-        let fresh = folder.join(FRESH);
-        write(&fresh, &text(&browsers))?;
-        fs::rename(&fresh, folder.join(FILE))?;
+        save(folder, &browsers)?;
     }
     Ok(made)
+}
+
+/// Replaces the file of `folder` with one that holds `browsers`.
+fn save(folder: &Path, browsers: &[Paired]) -> io::Result<()> {
+    let fresh = folder.join(FRESH);
+    write(&fresh, &text(browsers))?;
+    fs::rename(&fresh, folder.join(FILE))
 }
 
 /// Adds `browser`, paired at the wall-clock time `now`, to the paired

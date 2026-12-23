@@ -98,8 +98,7 @@ impl Connection {
             (Stage::Opening, "hello") => self.hello(&message, build),
             (Stage::Open, "pair") => self.pair(&message, site, now),
             (Stage::Pairing, kind) => self.decide(kind, &message, site, now),
-            (Stage::Open | Stage::Foreign, "reread") => self.reread(&message),
-            _ => false,
+            (_, kind) => self.reread(kind, &message),
         });
         taken.unwrap_or(false)
     }
@@ -153,10 +152,14 @@ impl Connection {
         true
     }
 
-    /// `reread`: the file of paired browsers was changed. The command is
-    /// answered by [`Control::reread`], once the file was read again.
-    fn reread(&mut self, message: &Value) -> bool {
-        let asked = json::exactly(message, ["type"]).is_some();
+    /// A message of the type `kind` that is `reread`, and no other: the
+    /// file of paired browsers was changed. A command of
+    /// any build may say so once it has opened, and none before. The
+    /// command is answered by [`Control::reread`], once the file was read
+    /// again.
+    fn reread(&mut self, kind: &str, message: &Value) -> bool {
+        let opened = matches!(self.stage, Stage::Open | Stage::Foreign);
+        let asked = opened && kind == "reread" && json::exactly(message, ["type"]).is_some();
         if asked {
             self.stage = Stage::Rereading;
         }

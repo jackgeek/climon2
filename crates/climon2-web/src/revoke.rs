@@ -120,7 +120,8 @@ fn read_again(folder: &Path, clock: &mut dyn Clock) -> bool {
         return true;
     };
     match SocketStream::connect(&found.socket) {
-        Ok(stream) => asked(stream, clock).unwrap_or(false),
+        // A failure on the way is no answer.
+        Ok(stream) => asked(stream, clock).is_ok_and(|answered| answered),
         Err(error) => connection::nobody_listening(&error),
     }
 }
@@ -140,46 +141,60 @@ fn asked(mut stream: SocketStream, clock: &mut dyn Clock) -> io::Result<bool> {
     peer::authenticate(&stream)?;
     stream.write_all(asking().as_bytes())?;
     stream.set_nonblocking(true)?;
+    answered(&mut stream, clock)
+}
+
+/// Waits until the web monitor at the other end of `stream` says that it
+/// read the file again, for [`WITHIN`] by `clock` at most. False when it
+/// did not.
+fn answered(stream: &mut SocketStream, clock: &mut dyn Clock) -> io::Result<bool> {
     let until = clock.now().monotonic + WITHIN;
     let mut lines = Lines::default();
-    loop {
-        waiting::wait(&mut [Watch::new(&stream, Interest::Read)], TICK).or_else(interrupted)?;
-        if let Some(answered) = heard(&mut stream, &mut lines) {
-            return Ok(answered);
-        }
-        if clock.now().monotonic >= until {
-            return Ok(false);
-        }
+    let mut answered = waited(stream, &mut lines)?;
+    while waits_on(answered, clock, until)? {
+        answered = waited(stream, &mut lines)?;
+    }
+    Ok(answered.unwrap_or(false))
+}
+
+/// Whether the command waits on: nothing `answered` it yet, and `until`
+/// has not come by `clock`. The wait that ends here is then one more turn
+/// of the command.
+fn waits_on(answered: Option<bool>, clock: &mut dyn Clock, until: Duration) -> io::Result<bool> {
+    let on = answered.is_none() && clock.now().monotonic < until;
+    if on {
         clock.turn_ended()?;
     }
+    Ok(on)
+}
+
+/// Waits a moment for the web monitor to send something on `stream`, and
+/// gives what [`heard`] makes of it.
+fn waited(stream: &mut SocketStream, lines: &mut Lines) -> io::Result<Option<bool>> {
+    let waited = waiting::wait(&mut [Watch::new(&*stream, Interest::Read)], TICK);
+    waited.map(drop).or_else(interrupted)?;
+    heard(stream, lines)
 }
 
 /// A wait that a signal interrupted found nothing, and is no failure.
-fn interrupted(error: io::Error) -> io::Result<usize> {
+fn interrupted(error: io::Error) -> io::Result<()> {
     if error.kind() == io::ErrorKind::Interrupted {
-        Ok(0)
+        Ok(())
     } else {
         Err(error)
     }
 }
 
-/// Reads what the web monitor sent, without waiting. True once it said
-/// that it read the file again; false when it ended the connection or
-/// sent anything but its opening first; none while more may come.
-fn heard(stream: &mut SocketStream, lines: &mut Lines) -> Option<bool> {
+/// Reads once what the web monitor sent, without waiting. True once it
+/// said that it read the file again; false when it ended the connection
+/// or sent anything but its opening first; none while more may come.
+fn heard(stream: &mut SocketStream, lines: &mut Lines) -> io::Result<Option<bool>> {
     let mut buffer = [u8::default(); READ_BYTES];
-    loop {
-        match stream.read(&mut buffer) {
-            Ok(0) => return Some(false),
-            Ok(read) => {
-                let said = lines.take(&buffer[..read]);
-                if let Some(answered) = said.iter().find_map(answer) {
-                    return Some(answered);
-                }
-            }
-            Err(error) if error.kind() == io::ErrorKind::WouldBlock => return None,
-            Err(_) => return Some(false),
-        }
+    match stream.read(&mut buffer) {
+        Ok(0) => Ok(Some(false)),
+        Ok(read) => Ok(lines.take(&buffer[..read]).iter().find_map(answer)),
+        Err(error) if error.kind() == io::ErrorKind::WouldBlock => Ok(None),
+        Err(error) => Err(error),
     }
 }
 
@@ -342,6 +357,15 @@ mod tests {
             self.thread.join().unwrap();
             sent
         }
+    }
+
+    /// A wait that a signal interrupted goes on, and any other failure of
+    /// a wait ends it.
+    #[test]
+    fn only_an_interrupted_wait_goes_on() {
+        assert!(interrupted(io::Error::from(io::ErrorKind::Interrupted)).is_ok());
+        let failed = interrupted(io::Error::from(io::ErrorKind::InvalidInput));
+        assert_eq!(failed.unwrap_err().kind(), io::ErrorKind::InvalidInput);
     }
 
     const HELLO: &str = "{\"type\":\"hello\",\"build\":\"0123456789abcdef\",\"version\":\"0.4.0\"}";
