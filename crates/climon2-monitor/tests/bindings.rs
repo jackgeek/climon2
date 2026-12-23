@@ -589,6 +589,7 @@ fn key_08_commands_are_grouped_with_the_relay_commands_under_links_dialog() {
         ("session.take_control", Group::Sessions),
         ("session.send_key", Group::Sessions),
         ("selection.copy", Group::Sessions),
+        ("session.snapshot", Group::Sessions),
         ("session.note", Group::Annotations),
         ("session.revert_field", Group::Annotations),
         ("links.pair", Group::LinksDialog),

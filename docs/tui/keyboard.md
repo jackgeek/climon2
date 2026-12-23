@@ -76,6 +76,7 @@ heading goes.
 | `attention.jump` | Jump to session needing attention | `Ctrl+F` |
 | `clipboard.copy` | Copy session clipboard | `Ctrl+Y` |
 | `selection.copy` | Copy selection | none |
+| `session.snapshot` | Toggle snapshot mode | none |
 | `session.take_control` | Take control | `T`, on the take control screen only |
 | `session.delete` | Delete session | `Ctrl+K` |
 | `session.annotations` | Edit annotations | `Ctrl+E` |

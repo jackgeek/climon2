@@ -76,6 +76,10 @@ pub enum ConsumerCommand {
     /// clipboard, as a right-click on it does (text-selection.md,
     /// "Copying").
     CopySelection,
+    /// Turns Snapshot mode on or off: its consumer freezes its whole
+    /// screen so that anything on it can be selected and copied
+    /// (text-selection.md, "Snapshot mode").
+    Snapshot,
     HideDrawers,
     Chrome,
     Bell,
@@ -137,7 +141,7 @@ use Scope::{AnnotationsEditor, Everywhere, LinksDialog, TakeControlScreen};
 /// macOS terminal may not send Alt with an arrow. A plain key is a prefix
 /// command; the take-control key is `client.take_control_key`'s, not a
 /// default.
-const TABLE: [Entry; 30] = [
+const TABLE: [Entry; 31] = [
     entry(
         C(K::Palette),
         "palette",
@@ -205,6 +209,13 @@ const TABLE: [Entry; 30] = [
         C(K::CopySelection),
         "selection.copy",
         "Copy selection",
+        Everywhere,
+        &[],
+    ),
+    entry(
+        C(K::Snapshot),
+        "session.snapshot",
+        "Toggle snapshot mode",
         Everywhere,
         &[],
     ),
@@ -451,7 +462,8 @@ impl Command {
                 | K::Delete
                 | K::SendPrefix
                 | K::SendKey
-                | K::CopySelection,
+                | K::CopySelection
+                | K::Snapshot,
             ) => Group::Sessions,
             C(_) => Group::General,
         }
@@ -474,8 +486,8 @@ pub enum Modal {
 
 /// What a consumer tells the library of itself when it asks about a
 /// command: the modal element open, if any, whether the sessions drawer has
-/// focus, the row it highlights, the links dialog's highlighted relay, and
-/// whether it holds a text selection.
+/// focus, the row it highlights, the links dialog's highlighted relay,
+/// whether it holds a text selection, and whether it is in Snapshot mode.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Context {
     pub modal: Option<Modal>,
@@ -491,6 +503,11 @@ pub struct Context {
     /// (text-selection.md, "Copying"). Only the consumer knows: the
     /// library holds no text selection.
     pub text_selected: bool,
+    /// The consumer is in Snapshot mode, where Copy selection copies its
+    /// whole screen while nothing is selected (text-selection.md, "Copying
+    /// in Snapshot mode"). Only the consumer knows: the library holds no
+    /// picture.
+    pub snapshot: bool,
 }
 
 /// The links dialog's highlighted relay: its key, and which link actions
@@ -590,12 +607,11 @@ pub(crate) fn availability(
 }
 
 /// Whether there is anything for Copy selection to copy: a text selection
-/// its consumer holds. Snapshot mode (#1508), where the command copies the
-/// whole screen with nothing selected, is to be allowed here, from a field
-/// of [`Context`] its consumer sets.
+/// its consumer holds, or, in Snapshot mode (#1508), its whole screen.
 fn copyable(command: Command, context: &Context) -> Result<(), Unavailable> {
+    let nothing = !context.text_selected && !context.snapshot;
     failed(
-        command == C(K::CopySelection) && !context.text_selected,
+        command == C(K::CopySelection) && nothing,
         Unavailable::NoTextSelected,
     )
 }
