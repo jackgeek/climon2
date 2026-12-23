@@ -276,15 +276,28 @@ fn sta_10_the_band_and_small_drawer_have_no_chip_and_the_setting_styles_it() {
     let mut monitor = themed_monitor(&hub, tui, false);
     lists(&mut monitor, &all);
     give_up::wait_for("a bold chip, reversed no more than its row", || {
-        let row = row_of(&monitor, RELAYED)?;
-        let bold = text_of(&monitor.cells(row), |cell| cell.rendition.bold);
-        (bold == CHIP && apart(&monitor, row, RELAYED)?.is_empty()).then_some(())
+        bold_chip(&monitor).then_some(())
     });
 
     leave(monitor);
     finish(&relay.package);
     relay.stopped();
     hub.assert_clean();
+}
+
+/// Whether the chip alone is bold, and reversed no more than the title
+/// beside it, in the row of one of the relay's two sessions. The monitor
+/// selects one of them itself, whichever it lists first, and draws the
+/// selected session's whole row bold (#2019): the other row is the one
+/// that shows what the setting does.
+fn bold_chip(monitor: &Terminal) -> bool {
+    [TITLES[0], RELAYED].iter().any(|title| {
+        let Some(row) = row_of(monitor, title) else {
+            return false;
+        };
+        let bold = text_of(&monitor.cells(row), |cell| cell.rendition.bold);
+        bold == CHIP && apart(monitor, row, title).is_some_and(|runs| runs.is_empty())
+    })
 }
 
 /// The border cells of the link toast ` yak ` then `Link lost` where
