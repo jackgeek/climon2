@@ -70,6 +70,7 @@ impl Serving {
             listeners: &self.listeners,
             control: &mut self.control,
             folder: &self.folder,
+            addresses: &self.config.web().addresses,
             board: &self.board,
             setup: &self.setup,
             preferences: &mut self.preferences,

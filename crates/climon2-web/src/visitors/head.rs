@@ -4,7 +4,7 @@ use super::{HEAD_MOST, HEADERS_MOST};
 use crate::{
     answers::{Answer, Refusal},
     page,
-    request::{self, Asked, Opening, Posting, Request},
+    request::{self, Addresses, Asked, Opening, Posting, Request},
 };
 
 /// What the bytes read so far are of a request's first line and headers.
@@ -25,11 +25,11 @@ pub(super) enum Head {
 }
 
 /// Reads `bytes` as the start of an HTTP request to the web monitor that
-/// listens on `port`. A first line and headers longer than [`HEAD_MOST`],
+/// is served at `addresses`. A first line and headers longer than [`HEAD_MOST`],
 /// or more than [`HEADERS_MOST`] headers, get the refusal for that, whole
 /// or not. What follows the first line and headers does not count toward
 /// their length.
-pub(super) fn head(bytes: &[u8], port: u16) -> Head {
+pub(super) fn head(bytes: &[u8], addresses: &Addresses) -> Head {
     let mut headers = [httparse::EMPTY_HEADER; HEADERS_MOST];
     let mut parsed = httparse::Request::new(&mut headers);
     match parsed.parse(bytes) {
@@ -40,7 +40,7 @@ pub(super) fn head(bytes: &[u8], port: u16) -> Head {
                 target: parsed.path.unwrap_or(""),
                 headers: parsed.headers,
             };
-            asked(&request, &bytes[length..], port)
+            asked(&request, &bytes[length..], addresses)
         }
         Ok(httparse::Status::Partial) if bytes.len() < HEAD_MOST => Head::Partial,
         Ok(_) | Err(httparse::Error::TooManyHeaders) => Head::Complete(too_large(bytes)),
@@ -56,8 +56,8 @@ fn too_large(bytes: &[u8]) -> Answer {
 
 /// What the whole head `request` is, with `body`, the bytes that came after
 /// it so far.
-fn asked(request: &Request<'_>, body: &[u8], port: u16) -> Head {
-    match request::asked(request, port, page::FILES, page::BUILD) {
+fn asked(request: &Request<'_>, body: &[u8], addresses: &Addresses) -> Head {
+    match request::asked(request, addresses, page::FILES, page::BUILD) {
         Asked::Answer(answer) => Head::Complete(answer),
         Asked::Post(posting) => Head::Post(posting, body.to_vec()),
         Asked::Socket(opening) => Head::Socket(opening, body.to_vec()),
@@ -70,7 +70,7 @@ pub(crate) mod tests {
     use crate::visitors::tests::PORT;
 
     fn head(bytes: &[u8]) -> Head {
-        super::head(bytes, PORT)
+        super::head(bytes, &Addresses::new(PORT, &[]))
     }
 
     /// Whether `bytes` are a whole head.

@@ -3,7 +3,8 @@
 //! gives the request its one fixed refusal, and nothing after it is done:
 //!
 //! 1. **The address** (421). Exactly one `Host` header, naming
-//!    `localhost`, alone or with a port. A forwarded host header
+//!    `localhost`, alone or with a port, or exactly a public address
+//!    that the `web.addresses` setting lists. A forwarded host header
 //!    (`X-Forwarded-Host`, `X-Original-Host`, or a `host` in `Forwarded`)
 //!    must say the same as `Host`: it can refuse a request and never admit
 //!    one. A `GET` or `HEAD` whose `Host` is `127.0.0.1` or `[::1]` is
@@ -13,7 +14,8 @@
 //!    a file of the page, the socket, or one of the pairing requests.
 //! 3. **The origin** (403), on the socket and on every `POST`. Exactly
 //!    one `Origin` header, naming the scheme, host and port the request
-//!    was sent to.
+//!    was sent to: `http://` and what `Host` says at `localhost`,
+//!    `https://` and what `Host` says at a public address.
 //! 4. **The body** (413). A `POST` declares at most 16 KiB, and any other
 //!    request none. A request that declares its body in a way this web
 //!    monitor does not read is refused the same way.
@@ -40,7 +42,8 @@ use crate::{
     answers::{self, Answer, Refusal},
     page::{Accepts, File},
 };
-use host::{Host, forwarded_hosts};
+pub(crate) use host::Addresses;
+use host::{Host, Kind, forwarded_hosts};
 
 /// The most bytes of a pairing or passkey request's body (resolution
 /// #1134, item 29).
@@ -70,8 +73,8 @@ pub(crate) enum Post {
 pub(crate) struct Posting {
     pub(crate) post: Post,
     /// The address the request came to, as the browser names it, such as
-    /// `http://localhost:7280`: what its `Host` named, which its `Origin`
-    /// was held to.
+    /// `http://localhost:7280` or `https://web.example.com`: what its
+    /// `Host` named, which its `Origin` was held to.
     pub(crate) address: String,
     /// The bytes of body it declared, [`BODY_MOST`] at most.
     pub(crate) length: usize,
@@ -112,17 +115,17 @@ pub(crate) struct Request<'a> {
     pub(crate) headers: &'a [httparse::Header<'a>],
 }
 
-/// What `request` comes to at the web monitor that listens on `port`,
-/// serves `files` and has the build `build`.
+/// What `request` comes to at the web monitor that is served at
+/// `addresses`, serves `files` and has the build `build`.
 pub(crate) fn asked(
     request: &Request<'_>,
-    port: u16,
+    addresses: &Addresses,
     files: &'static [File],
     build: &str,
 ) -> Asked {
     let whole = request.method != "HEAD";
-    match request.checked(files, build) {
-        Ok(served) => served.asked(request, port, whole),
+    match request.checked(addresses, files, build) {
+        Ok(served) => served.asked(request, addresses.port(), whole),
         Err(refusal) => Asked::Answer(refusal.answer(whole)),
     }
 }
@@ -214,9 +217,14 @@ impl<'a> Request<'a> {
 
     /// Passes the request through every check in order, and gives what it
     /// is answered with or the refusal of the first check that failed.
-    fn checked(&self, files: &'static [File], build: &str) -> Result<Served, &'static Refusal> {
-        let host = self.address().ok_or(&Refusal::ADDRESS)?;
-        if host.numeric {
+    fn checked(
+        &self,
+        addresses: &Addresses,
+        files: &'static [File],
+        build: &str,
+    ) -> Result<Served, &'static Refusal> {
+        let host = self.address(addresses).ok_or(&Refusal::ADDRESS)?;
+        if host.kind == Kind::Numeric {
             return self.redirected();
         }
         let route = self.route(files).ok_or(&Refusal::PATH)?;
@@ -268,7 +276,7 @@ impl<'a> Request<'a> {
         }
         Ok(Served::Post(Posting {
             post,
-            address: format!("http://{}", host.named),
+            address: host.address(),
             length,
         }))
     }
@@ -280,10 +288,10 @@ impl<'a> Request<'a> {
         stated.and_then(|query| query.strip_prefix("build=")) == Some(build)
     }
 
-    /// The address the request was sent to, when it is one this web
-    /// monitor knows and every forwarded host header says the same.
-    fn address(&self) -> Option<Host<'a>> {
-        let host = Host::read(self.one("Host")?)?;
+    /// The address the request was sent to, when it is one of
+    /// `addresses` and every forwarded host header says the same.
+    fn address(&self, addresses: &Addresses) -> Option<Host<'a>> {
+        let host = addresses.host(self.one("Host")?)?;
         let same = |value: &[u8]| value == host.named.as_bytes();
         let agreed = self.all("X-Forwarded-Host").all(same)
             && self.all("X-Original-Host").all(same)
@@ -324,11 +332,10 @@ impl<'a> Request<'a> {
     }
 
     /// Whether the request's one `Origin` header names the address it was
-    /// sent to, `host`, over plain HTTP, which is how `localhost` is
-    /// served.
+    /// sent to, `host`, as a page loaded from there names itself: over
+    /// plain HTTP at `localhost`, and over HTTPS at a public address.
     fn sent_by_own_page(&self, host: Host<'_>) -> bool {
-        let own = format!("http://{}", host.named);
-        self.one("Origin") == Some(own.as_bytes())
+        self.one("Origin") == Some(host.address().as_bytes())
     }
 
     /// The length of the body the request declares: none declared is 0.
@@ -354,6 +361,7 @@ pub(crate) mod tests {
     // 18 to 21) and #1134 (item 29).
     use super::*;
     use crate::answers::tests::parts;
+    use climon2_core::config::web::Origin;
 
     static SAMPLE: &[File] = &[
         File {
@@ -390,7 +398,19 @@ pub(crate) mod tests {
             target: parsed.path.unwrap(),
             headers: parsed.headers,
         };
-        super::asked(&request, PORT, SAMPLE, BUILD)
+        super::asked(&request, &served(), SAMPLE, BUILD)
+    }
+
+    /// The public addresses the web monitor of these tests lists: one on
+    /// the port HTTPS means when none is named, and one on another.
+    pub(crate) const LISTED: [&str; 2] =
+        ["https://web.example.com", "https://tunnel.example.net:8443"];
+
+    /// The addresses the web monitor of these tests is served at:
+    /// `localhost` on [`PORT`] and each of [`LISTED`].
+    pub(crate) fn served() -> Addresses {
+        let listed = LISTED.map(|origin| Origin::parse(origin).expect("an origin"));
+        Addresses::new(PORT, &listed)
     }
 
     /// The answer to the request `text` holds, which is no `POST` that
@@ -914,7 +934,7 @@ pub(crate) mod tests {
             target: "/",
             headers: parsed.headers,
         };
-        let Asked::Answer(answer) = super::asked(&request, PORT, SAMPLE, BUILD) else {
+        let Asked::Answer(answer) = super::asked(&request, &served(), SAMPLE, BUILD) else {
             panic!("a file is answered at once");
         };
         assert_eq!(answer.body, gzip);

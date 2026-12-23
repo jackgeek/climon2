@@ -171,6 +171,7 @@ pub(crate) mod tests {
     use crate::{
         listen::tests::any_port,
         log::tests::{Held, logged},
+        request::Addresses,
         start,
         terminal::tests::Printed,
     };
@@ -429,7 +430,7 @@ pub(crate) mod tests {
             site::{Site, tests::zeros},
         };
         let folder = tempfile::tempdir().unwrap();
-        let mut site = Site::new(folder.path(), 7280, zeros);
+        let mut site = Site::new(folder.path(), Addresses::new(7280, &[]), zeros);
         let post = |site: &mut Site, code: &str| {
             let body = json!({ "code": code, "key": text(BASE_POINT), "name": "Phone" });
             let body = body.to_string();

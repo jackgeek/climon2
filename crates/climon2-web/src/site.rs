@@ -19,7 +19,7 @@ use crate::{
     json,
     key::PublicKey,
     pairing::{Begun, Browser, Entry, Event, Pairing, Starter, Status},
-    request::{Post, Posting},
+    request::{Addresses, Post, Posting},
     signin::{Challenge, NONCE_BYTES},
     supplied::Supplied,
     visitors::Desk,
@@ -54,9 +54,8 @@ pub(crate) struct Site {
     pairing: Pairing,
     /// The home's `web` folder, which holds the file of paired browsers.
     folder: PathBuf,
-    /// The address this web monitor is served at: `localhost` on its own
-    /// port.
-    address: String,
+    /// The addresses this web monitor is served at.
+    addresses: Addresses,
     random: Random,
 }
 
@@ -113,12 +112,13 @@ impl Site {
     }
 
     /// The site of the web monitor whose files are in the `web` folder
-    /// `folder` and that listens on `port`, drawing codes from `random`.
-    pub(crate) fn new(folder: &Path, port: u16, random: Random) -> Self {
+    /// `folder` and that is served at `addresses`, drawing codes from
+    /// `random`.
+    pub(crate) fn new(folder: &Path, addresses: Addresses, random: Random) -> Self {
         Self {
             pairing: Pairing::new(),
             folder: folder.to_owned(),
-            address: answers::localhost(port),
+            addresses,
             random,
         }
     }
@@ -170,7 +170,7 @@ impl Site {
         address: &str,
         now: Now,
     ) -> io::Result<Option<(Code, Begun)>> {
-        if address != self.address {
+        if !self.addresses.serves(address) {
             return Ok(None);
         }
         let code = Code::draw(self.random)?;
@@ -212,6 +212,7 @@ pub(crate) mod tests {
         key::tests::{BASE_POINT, DOUBLED, text as key_text},
         pairing::{CODE_LASTS, Ending, Happened, Why},
     };
+    use climon2_core::config::web::Origin;
     use std::{fs, time::Duration};
 
     pub(crate) const AT: Now = Now {
@@ -228,7 +229,7 @@ pub(crate) mod tests {
     }
 
     fn site(folder: &tempfile::TempDir) -> Site {
-        Site::new(folder.path(), 7280, zeros)
+        Site::new(folder.path(), Addresses::new(7280, &[]), zeros)
     }
 
     /// The status and the body of the answer to `post` with `body`, as if
@@ -388,9 +389,36 @@ pub(crate) mod tests {
             assert!(site.start(COMMAND, other, AT).unwrap().is_none(), "{other}");
         }
         assert_eq!(site.events(), []);
-        let mut dry = Site::new(folder.path(), 7280, |_| Err(io::Error::other("dry")));
+        let mut dry = Site::new(folder.path(), Addresses::new(7280, &[]), |_| {
+            Err(io::Error::other("dry"))
+        });
         assert_eq!(dry.start(COMMAND, HERE, AT).unwrap_err().to_string(), "dry");
         assert_eq!(dry.events(), []);
+    }
+
+    /// A web monitor that lists public addresses starts a pairing for
+    /// each of them, written as a browser names it, and for no other.
+    #[test]
+    fn a_pairing_is_started_for_a_listed_public_address() {
+        let folder = tempfile::tempdir().unwrap();
+        let listed = ["https://web.example.com", "https://tunnel.example.net:8443"];
+        let origins = listed.map(|origin| Origin::parse(origin).unwrap());
+        let mut site = Site::new(folder.path(), Addresses::new(7280, &origins), zeros);
+        for other in [
+            "http://web.example.com",
+            "https://web.example.com/",
+            "https://web.example.com:443",
+            "https://tunnel.example.net",
+            "https://unlisted.example.org",
+            "http://localhost:7281",
+        ] {
+            assert!(site.start(COMMAND, other, AT).unwrap().is_none(), "{other}");
+        }
+        assert_eq!(site.events(), []);
+        for address in [listed[0], listed[1], HERE] {
+            let started = site.start(COMMAND, address, AT).unwrap();
+            assert!(started.is_some(), "{address}");
+        }
     }
 
     /// W8: every refusal of a code is the same answer: a wrong code, a
@@ -546,7 +574,7 @@ pub(crate) mod tests {
     #[test]
     fn each_challenge_draws_its_own_32_bytes() {
         let folder = tempfile::tempdir().unwrap();
-        let mut site = Site::new(folder.path(), 7280, counted);
+        let mut site = Site::new(folder.path(), Addresses::new(7280, &[]), counted);
         let mut desk = site.at(AT);
         let first = desk.challenge(HERE).unwrap();
         let second = desk.challenge(HERE).unwrap();
@@ -562,7 +590,7 @@ pub(crate) mod tests {
             format!("{first:?}"),
             format!("{:?}", Challenge::new([9; 32], HERE))
         );
-        let mut site = Site::new(folder.path(), 7280, dry);
+        let mut site = Site::new(folder.path(), Addresses::new(7280, &[]), dry);
         assert!(site.at(AT).challenge(HERE).is_err());
     }
 
@@ -589,7 +617,7 @@ pub(crate) mod tests {
         );
         // Another site over the same folder: a web monitor that started
         // again.
-        let mut again = Site::new(folder.path(), 7280, zeros);
+        let mut again = Site::new(folder.path(), Addresses::new(7280, &[]), zeros);
         assert!(again.at(AT).admits(&challenge, &good).is_some());
         assert_eq!(
             again.at(AT).admits(&challenge, &answer(&[8; 32], HERE)),

@@ -13,7 +13,7 @@ impl Request<'_> {
         }
         let accept = socket::accept(self.minor, values).ok_or(&Refusal::OBJECT)?;
         Ok(Served::Socket(Opening {
-            address: format!("http://{}", host.named),
+            address: host.address(),
             accept,
             current: self.states(build),
         }))
@@ -87,6 +87,31 @@ mod tests {
             socket(&own, "localhost", &written),
             opening("localhost", true)
         );
+    }
+
+    /// P12 at a public address: an upgrade from the page there opens the
+    /// socket, held to that address over HTTPS, which is what a browser
+    /// that signs in on it must have been paired at.
+    #[test]
+    fn an_upgrade_at_a_public_address_is_held_to_that_address() {
+        let own = format!("/socket?build={BUILD}");
+        for at in ["web.example.com", "tunnel.example.net:8443"] {
+            let headers = format!("{}Origin: https://{at}\r\n{UPGRADE}", host(at));
+            let opened = met(&format!("GET {own} HTTP/1.1\r\n{headers}\r\n"));
+            let expected = Asked::Socket(Opening {
+                address: format!("https://{at}"),
+                accept: ACCEPT.to_owned(),
+                current: true,
+            });
+            assert_eq!(opened, expected, "{at}");
+            assert_eq!(status("GET", &own, &socket_headers(at)), FORBIDDEN, "{at}");
+        }
+    }
+
+    /// The headers of an upgrade at `at` from a page that names itself
+    /// over plain HTTP.
+    fn socket_headers(at: &str) -> String {
+        format!("{}Origin: http://{at}\r\n{UPGRADE}", host(at))
     }
 
     /// A request for the socket that is no WebSocket upgrade gets the 400:
