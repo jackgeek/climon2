@@ -36,6 +36,8 @@ it. Then it sends this, and ends the connection:
   asked, and the web monitor reads the file at every sign-in whether or not a
   `reread` came. A removed browser is therefore refused from the moment the
   file is changed, with or without an answer.
+- A pairing of another browser that such a web view's browser started is
+  cancelled.
 - A pairing is a key at an address. A web view stays when that pairing is
   still in the file, whatever else changed.
 - While the file cannot be read, nobody is paired: every web view is closed,

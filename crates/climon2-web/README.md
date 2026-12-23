@@ -73,7 +73,9 @@ and the web monitor ends its side when the answer is written. An answer is writt
 its body is the compiled-in file itself, never a copy. A client that ends
 its side once it has asked still gets its whole answer. A request that is not
 HTTP gets no answer. At most
-64 connections are held at once: the newest takes the place of the oldest.
+64 connections that have not signed in are held at once: the newest takes the
+place of the oldest. Each has 10 seconds from the moment it was accepted,
+whatever it has done by then, and is then ended (`src/visitors.rs`).
 One turn of the loop reads at most 64 KiB from a connection, writes at most
 64 KiB to it, and admits at most 64 new ones from a listener, so no
 connection keeps the web monitor from the others or from its stop.
@@ -81,8 +83,10 @@ connection keeps the web monitor from the others or from its stop.
 Each turn of the loop reads the clock once, at its start
 (`src/clock.rs`), and does what is due at that time. So far that is the
 "still running" record: one at the normal level for every 24 hours the web
-monitor runs, naming the hours (`src/running.rs`), and the end of a pairing
-code that nobody entered.
+monitor runs, naming the hours (`src/running.rs`); the end of a pairing
+code that nobody entered; the end of a connection that has not signed in
+within its 10 seconds; and, at each whole minute of the run, the summary of
+what visitors were refused ([Records](#records)).
 
 ## Pairing
 
@@ -94,11 +98,13 @@ say. The parts:
 
 | File | What it holds |
 |---|---|
-| `src/pairing.rs` | The pairing itself, as a state machine with no I/O: one outstanding code, its two minutes, the five wrong codes, the browser that waits and its five minutes, and who may approve. |
+| `src/pairing.rs` | The pairing itself, as a state machine with no I/O: one outstanding code, its two minutes, the five wrong codes, the browser that waits and its five minutes, who may approve, and the five minutes that a paired browser which started it may be away. |
+| `src/pairing/starter.rs` | The place that started a pairing: a connection of the command socket, or a paired browser, which is one key at one address. |
 | `src/code.rs` | A pairing code: drawn from the operating system's randomness with every character equally likely, and compared in constant time. |
 | `src/key.rs` | A browser's public key, accepted only as a point on the curve in the one encoding, and the check number and browser ID worked out from it. |
 | `src/browsers.rs` | `web/browsers.json`, the owner-only file of paired browsers: the name, the public key, the address and the time of each. |
-| `src/site.rs` | What joins them: the answers to `POST /pair` and `POST /pair/status`, and the start, approval and cancellation that the command socket asks for. |
+| `src/site.rs` | What joins them: the answers to `POST /pair` and `POST /pair/status`, and the start, approval and cancellation that the command socket or a web view asks for. |
+| `src/standing.rs` | What a web view is told of its paired browser's pairing: the `pairing` message, and the `notice` for one that ended with nobody paired. |
 | `src/control.rs` | The command socket: the peer check, the opening, and `pair`, `approve` and `cancel`. |
 | `src/pair.rs` | The command: what it shows, what it asks, and what it sends. Its dialogue is a pure function of what it is told and what is typed. |
 | `src/pair/approval.rs` | The approval dialog, with no I/O: its text, where its buttons are, which keys and clicks press them, and the name as it is edited. |
@@ -129,6 +135,32 @@ Ctrl+C, a termination signal or a hang-up stops it with 128 plus the
 signal's number: 130, 143 or 129. Any other failure is the climon2 error
 code, 125, with one line on stderr.
 
+A paired browser pairs another from a web view, with `pairing_start`,
+`pairing_approve` and `pairing_cancel` of the
+[web view protocol](../../docs/for-humans/protocol/web-view/README.md#pairing-another-browser).
+It is the same pairing with another place that started it: the code, the
+check number, the limits and the approval are the command's. What differs:
+
+- The place is the paired browser, one key at one address, and no
+  connection. The pairing stays under way when the web view that started it
+  loses its connection, and any web view of that browser is shown it and may
+  approve or cancel it.
+- Only the web views of that paired browser are told the code and the check
+  number. A web view of another paired browser is told that it has no
+  pairing, and its approval and its cancellation change nothing.
+- The browser that entered the code is told the name of the paired browser
+  whose approval it waits for.
+- Each turn of the loop notes whether that paired browser has a connection
+  that signed in. Five minutes after the last turn in which it had one, on
+  the web monitor's clock, the pairing is cancelled.
+- A pairing that ended with nobody paired is said in a `notice` to the web
+  views that were shown it. One that paired a browser has no message of its
+  own yet: its announcement comes with
+  [#1400](https://github.com/jackgeek/climon2/issues/1400).
+
+What it does not do yet: refuse a pairing when 32 browsers are paired
+([#1362](https://github.com/jackgeek/climon2/issues/1362)).
+
 ## Revoking a browser
 
 One paired browser is revoked from the serving machine with
@@ -156,6 +188,10 @@ What it promises:
 - The web monitor answers the command, and a web view's request, only after
   each web view of the browser has been closed. A closed web view is told
   nothing more, and nothing more is taken from it.
+- A pairing that the revoked browser started from a web view is cancelled
+  with it. When the command revoked it and it has no web view connected,
+  that pairing ends as any does whose browser stays away: nobody can
+  approve it, and it is cancelled at five minutes.
 - A browser ID is looked for before a name, so the name of one browser never
   stands in the way of revoking another by its ID. A name that two browsers
   share revokes neither.
@@ -224,9 +260,7 @@ What it promises:
   no visitor takes its place.
 
 What it does not do yet: the cap on web views
-([#1383](https://github.com/jackgeek/climon2/issues/1383)), and the 10
-seconds of a visitor that never asks for the socket
-([#1364](https://github.com/jackgeek/climon2/issues/1364)).
+([#1383](https://github.com/jackgeek/climon2/issues/1383)).
 
 ## Web views
 
@@ -247,6 +281,7 @@ The parts:
 | `src/heartbeat.rs` | When a `ping` is due and when a connection is silent for too long. |
 | `src/preferences.rs` | The web view preferences: read at the start, sent to every web view, and saved one at a time. See [Preferences](#preferences). |
 | `src/views.rs` | The connections themselves: their 10 seconds for `hello`, reading, writing and closing. |
+| `src/views/pairing.rs` | The requests that pair another browser: what each asks of the pairing, and its answer. |
 
 What it promises:
 
@@ -305,13 +340,14 @@ times of every climon2 log. So far it holds, at the normal level:
 
 | Record | Fields |
 |---|---|
-| `web monitor started` | `version`; `listen`, the addresses; `settings`; and the release's own limits: `visitors_most`, `request_head_bytes_most`, `request_headers_most`, `request_body_bytes_most`, `pairing_code_ms_most`, `pairing_wrong_codes_most`, `pairing_approval_ms_most`, `commands_most`, `command_message_bytes_most`, `hello_ms_most`, `ping_ms` and `silence_ms_most` |
+| `web monitor started` | `version`; `listen`, the addresses; `settings`; and the release's own limits: `visitors_most`, `visitor_ms_most`, `visitors_summary_ms`, `request_head_bytes_most`, `request_headers_most`, `request_body_bytes_most`, `pairing_code_ms_most`, `pairing_wrong_codes_most`, `pairing_approval_ms_most`, `commands_most`, `command_message_bytes_most`, `hello_ms_most`, `ping_ms` and `silence_ms_most` |
 | `web monitor still running` | `hours` |
-| `pairing started` | `address`, and `by`: `this machine` |
+| `pairing started` | `address`, and `by`: `this machine`, or the name of the paired browser that started it in a web view, with `id`, its browser ID |
 | `wrong pairing code` | `address`, the one the request came to |
 | `browser paired` | `browser`, its name; `id`, its browser ID; `address`; and `method`: `a pairing code` |
 | `pairing ended` | `result`: `expired`, `cancelled`, `replaced`, `wrong_codes` or `unanswered` |
 | `pairing failed: the browser could not be saved` | `error`. This one is at the error level. |
+| `visitors refused` | `total`, and one number for each reason: `address`, `path`, `origin`, `headers`, `body`, `build`, `request`, `not_http`, `not_paired`, `no_pairing`, `displaced` and `deadline` |
 | `web monitor stopped` | `status`, and `cause`: `Ctrl+C`, `a termination signal` or `its terminal closed` |
 
 `settings` is one JSON object with the effective value of each setting that
@@ -321,9 +357,41 @@ only whether `runtime.directory` is set, because its value is a path of the
 user's. A start or a run that fails leaves an error record,
 `web monitor failed`, instead of a stop record.
 
+**Visitors are counted, not listed** (`src/refused.rs`). Whatever a
+connection that has not signed in is refused adds one to a number, by reason:
+
+| Reason | What was refused |
+|---|---|
+| `address` | A request that names an address the web monitor does not serve (421). |
+| `path` | A method and path that are not on the closed list (404). |
+| `origin` | A request for the socket or a `POST` that is not from the page (403). |
+| `headers` | A first line and headers over 32 KiB, or more than 64 headers (431). |
+| `body` | A body over its cap, or one where none is read (413). |
+| `build` | A page of another build: the 409, or close code 4000 on the socket. |
+| `request` | A request that is not what its path expects (400). |
+| `not_http` | What is no HTTP request, which gets no answer. |
+| `not_paired` | An answer to a challenge that signs nobody in (close code 4003). |
+| `no_pairing` | A pairing code entered while none is outstanding. |
+| `displaced` | A connection that had not been answered and made room for a newer one. |
+| `deadline` | A connection that reached its 10 seconds without all of its answer. |
+
+At each whole minute that the web monitor has run, the numbers since the
+last summary leave as one `visitors refused` record and one terminal line,
+and a minute with nothing refused leaves neither. So the log and the terminal
+get at most one summary a minute, whatever visitors do. A wrong pairing code
+is not counted: it has its own record, and five of them end the pairing.
+What was counted in a run's last, unfinished minute is not told.
+
+One refusal is also a record of its own, `visitor refused` with its
+`reason`, at the debug level only: a release build records it when
+`CLIMON2_LOG` asks for that level. It holds nothing the visitor sent: no
+network address, no header and no description a browser gives of itself. A
+failed credential check, `not_paired`, has no record of its own at any level.
+
 **The terminal** (`src/terminal.rs`) gets plain lines, each with the date and
-time in local time: that it listens, that a pairing started and how it ended,
-and that it stopped and why. No record and no line holds a pairing code, a
+time in local time: that it listens, that a pairing started and how it ended, the summary of
+what visitors were refused, as `visitors refused: 3 (2 not found, 1 not
+paired)`, and that it stopped and why. No record and no line holds a pairing code, a
 check number or a key. When the log
 is full, cannot be written or could not be opened, one more line says so,
 once for each run, and the web monitor keeps serving.
@@ -570,9 +638,14 @@ yet.
   platform. Chromium on Linux has no Web Bluetooth and no Web Share, and
   says in its console that it does not know those two names. They stay
   denied, because Chromium has both on Windows and macOS.
-- A connection that never finishes its request holds one of the 64 places
-  until a newer one takes it: the 10-second limit comes with
-  [#1364](https://github.com/jackgeek/climon2/issues/1364).
+- A connection that has not signed in holds one of 64 places, for 10
+  seconds at most. A newer connection is never turned away for want of a
+  place: it takes the oldest one's. No request is refused for arriving too
+  often. A web view that is connected holds none of these places, and
+  nothing a visitor does closes it. This is the web monitor's part of
+  [THR-13](../../docs/for-humans/threat-model.md#thr-13).
+- The 10 seconds also end a file of the page that a slow connection has not
+  taken by then. The browser asks again.
 - The page it serves is the one compiled into it. No argument, setting,
   environment variable or file makes it read a page file from disk.
 - It serves no source map.
@@ -635,9 +708,11 @@ yet.
 - Whether a program that listens on every address at once also holds the
   loopback port is the operating system's rule. On Linux it does, and the
   start finds the port in use.
-- The 64 connections are a bound on what the web monitor holds, not a
-  defence against a program that keeps opening them. The specification's
-  limits are a later ticket.
+- The 64 places and the 10 seconds bound what visitors hold. They do not
+  promise a place to a connection that has not signed in yet: while newer
+  connections keep arriving, one that is still loading the page, pairing or
+  signing in can lose its place, and its browser then tries again. What was
+  displaced is counted in the minute's summary.
 
 ## On Windows
 
@@ -714,14 +789,17 @@ in `pins/THIRD-PARTY-NOTICES.txt`.
   `localhost` cases of WREQ-02, and WREQ-03, WREQ-08, WREQ-09 and WLIM-05
   for the paths that exist so far),
   `crates/climon2-e2e/tests/web_pairing.rs` (WSIGN-04 for a pairing that
-  `c2 web pair` starts, and the parts of WCMD-03 at `localhost`) and
+  `c2 web pair` starts, and the parts of WCMD-03 at `localhost`),
+  `crates/climon2-e2e/tests/web_pair_from_view.rs` (WSIGN-04 for a pairing
+  that a web view starts, and WSIGN-08) and
   `crates/climon2-e2e/tests/web_pairing_code.rs` (WSIGN-06 and WSIGN-07),
   which run the command in a terminal, `crates/climon2-e2e/tests/web_signin.rs`
   (WSIGN-01, and the 10 seconds a connection has to sign in), and
   `crates/climon2-e2e/tests/web_views.rs` (WMSG-01, WMSG-06 and WLOSS-01),
-  `crates/climon2-e2e/tests/web_messages.rs` (WMSG-02 and WMSG-04), and
+  `crates/climon2-e2e/tests/web_messages.rs` (WMSG-02 and WMSG-04),
   `crates/climon2-e2e/tests/web_preferences.rs` (WPREF-01 to WPREF-03),
-  and `crates/climon2-e2e/tests/web_revoke.rs` (WREV-01, and the web monitor
+  `crates/climon2-e2e/tests/web_visitors.rs` (WLIM-04 and WLOG-03), and
+  `crates/climon2-e2e/tests/web_revoke.rs` (WREV-01, and the web monitor
   that does not answer `c2 web revoke`).
   A page test, `crates/climon2-e2e/browser/tests/sessions.spec.ts`, holds in
   three browsers that a session's text is listed as text.
@@ -839,6 +917,12 @@ scenario say `supplement` there instead of a layer.
 | WSIGN-04 Web, for a pairing that `c2 web pair` starts: the code is 8 characters of the alphabet and is accepted with a space, with a hyphen, in lower case and pasted; both sides show the same six-digit check number, each by its own reckoning, and the command shows the address the new browser used; only the approval admits, under the name the user chose; the pairing is in an owner-only file that holds the public key only; the browser ID is the one the stand-in works out from its key | `wsign_04_a_browser_is_paired_once_the_command_approves_it` (`climon2-e2e/tests/web_pairing.rs`) |
 | WSIGN-04 Web, what admits nobody: another code, Enter with Cancel chosen as it is at the start, keys typed before the buttons were drawn, and a command that ended | `wsign_04_a_browser_that_is_not_approved_is_not_paired` (`climon2-e2e/tests/web_pairing.rs`) |
 | WSIGN-04 Web, the time limit: on the test's clock a browser still waits 299,999 ms after it entered the code, and at 300,000 ms the pairing has ended with nobody paired, the code refused, and the command and the browser each saying that the time ran out | `wsign_04_an_unanswered_pairing_ends_at_five_minutes` (`climon2-e2e/tests/web_pairing.rs`) |
+| WSIGN-04 Web, for a pairing that a web view starts: the code is 8 characters of the alphabet and is accepted in lower case with a hyphen; the new browser is told the name of the paired browser whose approval it waits for; the web view is shown the six-digit check number that the new browser reckons from its own key, the name it gave itself and the address it used; only the approval admits, under a changed name and under the suggested one, and the new browser then signs in; a connection that did not sign in starts nothing | `wsign_04_a_paired_web_view_pairs_another_browser` (`climon2-e2e/tests/web_pair_from_view.rs`) |
+| WSIGN-04 Web, the time limit of a pairing that a web view starts: on the test's clock, with the web view there all the time, a browser still waits 299,999 ms after it entered the code, and at 300,000 ms the pairing has ended with nobody paired, the code refused, and the web view and the browser each told that the time ran out | `wsign_04_a_web_views_unanswered_pairing_ends_at_five_minutes` (`climon2-e2e/tests/web_pair_from_view.rs`) |
+| WSIGN-08 Web: a pairing outlives the web view that started it and is shown with the same code in another web view of the same paired browser; a web view of a different paired browser is shown none and can neither approve nor cancel it; on the test's clock the code is taken 119,999 ms after it was made; the new browser is told whose approval it waits for; the check number returns in a web view of the browser that started the pairing and in no other's, and the approval there pairs | `wsign_08_a_pairing_survives_its_web_view_and_returns_in_its_browser_alone` (`climon2-e2e/tests/web_pair_from_view.rs`) |
+| WSIGN-08 Web, the five minutes away, on the test's clock: with a web view of a different paired browser connected meanwhile, the pairing still waits 299,999 ms after its browser's last web view left and is cancelled at 300,000 ms, with nobody paired and the waiting browser told that it ended; a pairing that `c2 web pair` started still waits with no web view connected for as long | `wsign_08_a_pairing_is_cancelled_when_its_browser_was_away_five_minutes` (`climon2-e2e/tests/web_pair_from_view.rs`) |
+| WSIGN-08 (supplement, #1359): a web view cancels its paired browser's pairing and each web view of that browser is told; the code is then refused; a `pairing_start` for an address the web monitor is not served at closes its socket and starts nothing | `wsign_08_a_web_view_cancels_its_browsers_pairing_and_each_of_its_web_views_is_told` (`climon2-e2e/tests/web_pair_from_view.rs`) |
+| WSIGN-08 (supplement, #1359), in the crate: who may see, approve and cancel a pairing; the five minutes away, to the millisecond, in the state machine and as a turn of the loop judges it; each state told once; the answers of each request | `a_pairing_is_cancelled_when_its_browser_was_away_five_minutes` (`src/pairing/starter.rs`), `a_pairing_is_cancelled_five_minutes_after_its_browser_was_last_there` (`src/site.rs`), `wsign_08_a_pairing_is_told_once_for_each_state_it_shows` (`src/telling.rs`), `wsign_08_the_pairing_reaches_every_web_view_of_its_browser_and_no_other` (`src/views/pairing.rs`) |
 | WSIGN-06 Web, one browser and one refusal: a code with none outstanding, a wrong one, one too short or too long, none at all, a used one from a second browser and from the first once it is paired each get the same answer in every byte; only the first browser to enter the code is paired; no record holds the code | `wsign_06_a_code_admits_one_browser_and_every_refusal_is_the_same_answer` (`climon2-e2e/tests/web_pairing_code.rs`) |
 | WSIGN-06 Web, the wrong codes: four leave the code good, the fifth cancels the pairing, the command says so, and the right code is then refused | `wsign_06_the_fifth_wrong_code_cancels_the_pairing` (`climon2-e2e/tests/web_pairing_code.rs`) |
 | WSIGN-06 Web, a newer pairing: it replaces the one under way, with its code still out or already entered; the older command says why it ended and the newer one that it took another's place; the older code is refused and the newer one pairs | `wsign_06_a_newer_pairing_replaces_the_one_under_way_and_both_places_are_told` (`climon2-e2e/tests/web_pairing_code.rs`) |
@@ -867,3 +951,7 @@ scenario say `supplement` there instead of a layer.
 | WREV-01 Web: a browser revoked by `c2 web revoke`, by another paired browser and by itself has its every web view closed at once with 4003, one that had not said `hello` included, and its good signature is refused from then on; no other browser's web view is touched; revoked with the web monitor stopped, it is refused when the web monitor runs again. Its Page layer is in the prose above | `wrev_01_a_revoked_browser_is_closed_at_once_and_signs_in_no_more` (`climon2-e2e/tests/web_revoke.rs`) |
 | WREV-01 (supplement, #1355): the request closes that browser's web views before its `result`, a closed web view is told and gives nothing more, a browser that revokes itself gets no `result`, and reading the file again closes the web views of a pairing that is gone, before the command is answered | `wrev_01_another_browser_revokes_and_every_web_view_closes_with_4003`, `wrev_01_a_closed_web_view_is_told_nothing_and_takes_nothing`, `wrev_01_a_browser_that_revokes_itself_is_closed_as_any_other`, `wrev_01_reading_the_file_again_closes_the_web_views_of_pairings_that_are_gone` (`src/views/revoking.rs`), `wrev_01_a_reread_closes_the_web_views_of_a_gone_pairing_and_then_answers` (`src/serve.rs`) |
 | WCMD-03 Web, the parts at `localhost`: the code in two groups, the address to open and no QR code; with no web monitor, and with no terminal, it exits 125 with its reason and starts nothing | `wcmd_03_pair_needs_a_running_web_monitor_and_a_terminal` (`climon2-e2e/tests/web_pairing.rs`) |
+| WLIM-04 Web, on the test's clock: with all 64 connections that have not signed in held by visitors that never finish, the page loads and the oldest connection, and no other, is ended for it; each unfinished connection is still held 9,999 ms after it was accepted and ended at 10,000 ms; with every place taken again a new browser is paired, both paired browsers connect, and the web view connected before is answered throughout | `wlim_04_visitors_that_never_finish_refuse_no_paired_browser` (`climon2-e2e/tests/web_visitors.rs`) |
+| WLIM-04 (supplement, #1364): every stage of a visitor ends at 10 seconds and not a millisecond before; the 65th displaces the oldest alone; a turn counts the displaced and those that reached their time | `every_visitor_has_10_seconds_whatever_it_has_done` (`src/visitors/signing.rs`), `at_most_64_visitors_are_held_and_the_newest_displaces_the_oldest` (`src/visitors.rs`), `a_turn_counts_its_visitors_and_the_minute_tells_them_once` (`src/serve.rs`) |
+| WLOG-03 Web, on the test's clock: 284 refusals of twelve kinds in one minute leave no record before the minute is over and then one summary record and one terminal line, by reason; a refusal in the next minute is told at its end, and a minute with none is not told; at the normal level no single refusal is recorded; at the most detailed level each has one record with its reason alone, and a failed credential check has none; no record and no line holds the address or the description that the visitors sent, or a visitor's own port | `wlog_03_visitors_are_counted_in_one_summary_a_minute` (`climon2-e2e/tests/web_visitors.rs`) |
+| WLOG-03 (supplement, #1364): the summary's record and line and their minute; the single record and its level; what a request, a socket and a pairing request are counted as | `wlog_03_the_visitors_are_one_record_and_one_line_a_minute_by_reason`, `wlog_03_a_single_refusal_is_recorded_only_at_the_most_detailed_level` (`src/records.rs`), `a_summary_is_due_every_minute_and_not_before`, `a_leap_past_several_minutes_is_due_once` (`src/refused.rs`), `each_refusal_is_counted_as_the_check_that_failed` (`src/request.rs`), `a_refused_request_is_counted_by_its_reason` (`src/visitors.rs`), `every_other_answer_closes_the_socket_with_not_paired` (`src/visitors/signing.rs`), `a_code_with_none_outstanding_and_a_wrong_body_are_counted` (`src/site.rs`) |

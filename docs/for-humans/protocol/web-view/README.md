@@ -65,6 +65,11 @@ Use the [overview](../README.md), the
 | [preference-set.md](preference-set.md) | `preference_set`: a web view changes one of them. |
 | [browser-revoke.md](browser-revoke.md) | `browser_revoke`: a web view revokes one paired browser. |
 | [result.md](result.md) | `result`: the one answer to a request. |
+| [pairing.md](pairing.md) | `pairing`: the pairing of another browser that this paired browser started. |
+| [pairing-start.md](pairing-start.md) | `pairing_start`: a web view starts pairing another browser. |
+| [pairing-approve.md](pairing-approve.md) | `pairing_approve`: a web view approves the browser that entered the code. |
+| [pairing-cancel.md](pairing-cancel.md) | `pairing_cancel`: a web view cancels its paired browser's pairing. |
+| [notice.md](notice.md) | `notice`: a brief message for one web view alone. |
 
 ## Lifecycle
 
@@ -206,7 +211,7 @@ the web monitor keeps only the newest of each.
 | `availability` | `commands` | For the selected session, each command that cannot run now and why. |
 | [`preferences`](preferences.md) | one field for each [web view preference](../../behaviour/web-monitor/preferences.md) | Sent to every web view when any of them changes. |
 | `browsers` | `browsers`, `passkeys` | Every paired browser (`id`, `name`, `address`, `paired`, `last_used`, `views`, `since`, `notifications`, `hide_names`) and every passkey (`id`, `name`, `added`, `last_used`). |
-| `pairing` | `pairing` | The browser pairing this paired browser started, or null. See [Pairing another browser](#pairing-another-browser). |
+| [`pairing`](pairing.md) | `pairing` | The browser pairing this paired browser started, or null. See [Pairing another browser](#pairing-another-browser). |
 
 A row of `sessions` is `{session, name, title, command, colour, note, state,
 status, changed, order, history, copy, delete, annotate}`:
@@ -235,7 +240,7 @@ half of its session reference.
 | [`result`](result.md) | `id`, `error`, and fields of the request | The one answer to a request. `error` is null when it succeeded. |
 | `bell` | `toast` | Ring once for this toast. Dropped for a web view that is behind. |
 | `announcement` | `id`, `kind`, `browser`, `by`, `address`, `method` | A pairing, revocation, expiry or added passkey. It is never dropped or dismissed by another web view. |
-| `notice` | `text` | A brief message for this web view alone. |
+| [`notice`](notice.md) | `text` | A brief message for this web view alone. |
 | `input_discarded` | | The web monitor could not take input. |
 
 ## Messages from the web view
@@ -285,9 +290,9 @@ never sent again.
 | `relay_pair` | `address`, `pin` | Pair a relay. |
 | `relay_edit` | `relay`, `name`, `address` | Change a relay's name, address or both. |
 | `relay_disconnect`, `relay_reconnect`, `relay_forget` | `relay` | The links dialog's commands. |
-| `pairing_start` | `address` | Start pairing another browser. |
-| `pairing_approve` | `name` | Approve it under this name. |
-| `pairing_cancel` | | Cancel it. |
+| [`pairing_start`](pairing-start.md) | `address` | Start pairing another browser. |
+| [`pairing_approve`](pairing-approve.md) | `name` | Approve it under this name. |
+| [`pairing_cancel`](pairing-cancel.md) | | Cancel it. |
 | `browser_rename` | `browser`, `name` | Rename a paired browser. |
 | [`browser_revoke`](browser-revoke.md) | `browser` | Revoke one. Its own ID means "Forget this browser". |
 | `browser_mute` | `browser` | Turn another browser's notifications off. |
@@ -350,7 +355,8 @@ cases generated from the library.
 
 ### Pairing another browser
 
-`pairing` reaches every web view of the paired browser that started it:
+[`pairing`](pairing.md) reaches every web view of the paired browser that
+started it, and no other's:
 
 | Field | Meaning |
 |---|---|
@@ -359,8 +365,13 @@ cases generated from the library.
 | `code`, `expires_ms` | In `code`: the [pairing code](../../../../GLOSSARY.md#web-monitor) and the time it has left. |
 | `check_number`, `suggested_name` | In `check`: what to compare, and a name to start from. |
 
-How it ended arrives as an `announcement`, or as a `notice` when nobody was
-paired.
+How it ended arrives as an `announcement`, or as a
+[`notice`](notice.md) when nobody was paired. The `announcement` is not
+implemented yet.
+
+The pairing outlives the connection it was started on. It returns in any web
+view of the same paired browser, and it is cancelled when that browser has
+had no web view connected for five minutes.
 
 ### Clipboard copies and snapshots
 
@@ -376,7 +387,7 @@ paired.
 ## Errors
 
 `error` is null or `{code, text}`. `text` is null unless the reason came from
-the monitor library or a relay.
+the monitor library, a relay or the serving machine.
 
 | Code | Meaning | Sent for |
 |---|---|---|

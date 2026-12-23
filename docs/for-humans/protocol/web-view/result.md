@@ -7,8 +7,11 @@ the [technical terms](../TERMS.md).
 
 **Status: implemented
 ([#1338](https://github.com/jackgeek/climon2/issues/1338)) for every request
-that is implemented. So far that is
-[`preference_set`](preference-set.md).**
+that is implemented. So far those are
+[`preference_set`](preference-set.md),
+[`pairing_start`](pairing-start.md),
+[`pairing_approve`](pairing-approve.md) and
+[`pairing_cancel`](pairing-cancel.md).**
 
 ## The web monitor sends
 

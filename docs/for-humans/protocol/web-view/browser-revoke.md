@@ -46,6 +46,8 @@ A web view that revokes its own browser gets no `result`. It is closed with
   closed with 4003, as that of any browser that is not paired.
 - A browser that is paired at more than one address has one browser ID, and
   is revoked at every one of them.
+- A pairing that the revoked browser started from one of its web views is
+  cancelled.
 - `gone`, with a null `text`: no paired browser has that browser ID. Any text
   that is no browser ID gets this answer too. Nothing is changed and nobody
   is closed.

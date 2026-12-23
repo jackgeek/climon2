@@ -6,10 +6,18 @@
 //! that message is made from the newest state and what the web view was
 //! told before, so a browser that takes little skips what was replaced
 //! meanwhile. What is kept for it is a pointer for each row it was told
-//! of, shared with every other web view unless that row changed since.
+//! of, shared with every other web view unless that row changed since,
+//! and one `notice` at most: a newer one takes the place of one that was
+//! not said yet.
+//!
+//! The `pairing` message is the one state that is not every web view's:
+//! a web view is told of the pairing that its own paired browser started
+//! and of no other ([`crate::standing`]).
 use crate::{
     board::{Row, Shown},
+    pairing::Mark,
     socket::MESSAGE_MOST,
+    standing::{self, Standing},
 };
 use serde_json::Value;
 use std::{
@@ -44,6 +52,11 @@ pub(crate) struct Told {
     selection: bool,
     /// The last `preferences` message.
     preferences: String,
+    /// What the last `pairing` message showed: the mark of a pairing, or
+    /// that there was none. None before the first.
+    pairing: Option<Option<Mark>>,
+    /// The text of a `notice` that is still to be said.
+    notice: Option<String>,
 }
 
 /// The room left in a message.
@@ -61,12 +74,14 @@ impl Room {
 
 impl Told {
     /// The next message for the web view, given the newest state `shown`,
-    /// the newest `preferences` message and what makes the web view's
-    /// `setup`. None when it has been told everything.
+    /// the newest `preferences` message, how the pairing of its paired
+    /// browser stands and what makes the web view's `setup`. None when it
+    /// has been told everything.
     pub(crate) fn next(
         &mut self,
         shown: &Arc<Shown>,
         preferences: &str,
+        pairing: &Standing,
         setup: impl FnOnce() -> String,
     ) -> Option<String> {
         if !self.setup {
@@ -77,6 +92,29 @@ impl Told {
             .or_else(|| self.sessions(shown))
             .or_else(|| self.selection())
             .or_else(|| newer(&mut self.preferences, preferences))
+            .or_else(|| self.pairing(pairing))
+            .or_else(|| self.notice.take().map(|text| standing::noticed(&text)))
+    }
+
+    /// The web view is to be told `text` in a `notice`, in place of one
+    /// that it was not told yet.
+    pub(crate) fn notice(&mut self, text: &str) {
+        self.notice = Some(text.to_owned());
+    }
+
+    /// The `pairing`, once and then whenever what it shows is another. A
+    /// web view that was shown a pairing and is now shown none is told
+    /// in a `notice` how that pairing ended, when nobody was paired.
+    fn pairing(&mut self, standing: &Standing) -> Option<String> {
+        let (mark, message) = standing.under.clone().unzip();
+        if self.pairing == Some(mark) {
+            return None;
+        }
+        let shown = self.pairing.replace(mark).flatten().is_some();
+        if shown && mark.is_none() && standing.ended.is_some() {
+            self.notice.clone_from(&standing.ended);
+        }
+        Some(message.unwrap_or_else(|| standing::message(None)))
     }
 
     /// The `selection`, once.
@@ -179,9 +217,26 @@ mod tests {
         every(told, shown, PREFERENCES)
     }
 
+    /// No pairing of the web view's paired browser, now or before.
+    const NO_PAIRING: Standing = Standing {
+        under: None,
+        ended: None,
+    };
+
     /// Everything `told` is told next, given `shown` and `preferences`.
     fn every(told: &mut Told, shown: &Arc<Shown>, preferences: &str) -> Vec<Value> {
-        std::iter::from_fn(|| told.next(shown, preferences, || SETUP.to_owned()))
+        with(told, shown, preferences, &NO_PAIRING)
+    }
+
+    /// Everything `told` is told next, given `shown`, `preferences` and
+    /// how its pairing stands.
+    fn with(
+        told: &mut Told,
+        shown: &Arc<Shown>,
+        preferences: &str,
+        pairing: &Standing,
+    ) -> Vec<Value> {
+        std::iter::from_fn(|| told.next(shown, preferences, pairing, || SETUP.to_owned()))
             .inspect(|message| assert!(message.len() <= MESSAGE_MOST, "{}", message.len()))
             .map(|message| serde_json::from_str(&message).unwrap())
             .collect()
@@ -194,8 +249,10 @@ mod tests {
     }
 
     /// WMSG-01 (B): a web view is told `setup`, `monitor`, `sessions`,
-    /// `selection` and `preferences`, once each and in that order, and nothing more until
-    /// something changes. With no session its list is empty and complete.
+    /// `selection`, `preferences` and `pairing`, once each and in that
+    /// order, and nothing more until something changes. With no session
+    /// its list is empty and complete, and with no pairing of its paired
+    /// browser its `pairing` is null.
     #[test]
     fn wmsg_01_every_state_message_comes_once() {
         let mut told = Told::default();
@@ -215,6 +272,7 @@ mod tests {
                 sessions(&[], &[], true),
                 selection,
                 json!({ "type": "preferences" }),
+                json!({ "type": "pairing", "pairing": null }),
             ]
         );
         assert_eq!(all(&mut told, &empty), [Value::Null; 0]);
@@ -347,5 +405,100 @@ mod tests {
         }
         let around = message(&[], &[], false).len();
         assert!(around <= AROUND, "{around}");
+    }
+
+    /// How a pairing with `number` stands, as `message` says, with a
+    /// browser that `entered` its code or none yet.
+    fn under(number: u64, entered: bool, message: &str) -> Standing {
+        Standing {
+            under: Some((Mark { number, entered }, message.to_owned())),
+            ended: None,
+        }
+    }
+
+    /// No pairing is under way, and the last one ended as `ended` says.
+    fn over(ended: Option<&str>) -> Standing {
+        Standing {
+            under: None,
+            ended: ended.map(str::to_owned),
+        }
+    }
+
+    /// Everything `told` is told next of a pairing that stands as
+    /// `pairing` says.
+    fn pairing(told: &mut Told, pairing: &Standing) -> Vec<Value> {
+        with(told, &shown(0, &[]), PREFERENCES, pairing)
+    }
+
+    /// WSIGN-08 (L33): a web view that connects while its paired browser
+    /// has a pairing under way is told of it in its first messages, in
+    /// the place of the null. Each state of the pairing is told once,
+    /// and the next pairing is another though it says the same.
+    #[test]
+    fn wsign_08_a_pairing_is_told_once_for_each_state_it_shows() {
+        let code = json!({ "type": "pairing", "pairing": { "state": "code" } });
+        let check = json!({ "type": "pairing", "pairing": { "state": "check" } });
+        let first = under(1, false, &code.to_string());
+        let mut told = Told::default();
+        let all = pairing(&mut told, &first);
+        assert_eq!(all.len(), 6);
+        assert_eq!(all[5], code);
+        assert_eq!(pairing(&mut told, &first), [Value::Null; 0]);
+        // What the message says is not what makes it another.
+        let same = under(1, false, "{}");
+        assert_eq!(pairing(&mut told, &same), [Value::Null; 0]);
+
+        let entered = under(1, true, &check.to_string());
+        assert_eq!(pairing(&mut told, &entered), [check]);
+        assert_eq!(pairing(&mut told, &entered), [Value::Null; 0]);
+        let next = under(2, true, &code.to_string());
+        assert_eq!(pairing(&mut told, &next), [code]);
+    }
+
+    /// WSIGN-04 (W7): a web view that was shown a pairing is told that
+    /// there is none any more, and then how it ended when nobody was
+    /// paired, once. One that was shown none is told nothing of an
+    /// ending, and neither is one whose pairing paired a browser.
+    #[test]
+    fn wsign_04_a_web_view_that_was_shown_a_pairing_is_told_how_it_ended() {
+        let none = json!({ "type": "pairing", "pairing": null });
+        let expired = json!({ "type": "notice", "text": "it ran out" });
+        let mut told = Told::default();
+        pairing(&mut told, &under(1, false, "{}"));
+        let ended = over(Some("it ran out"));
+        assert_eq!(pairing(&mut told, &ended), [none.clone(), expired]);
+        assert_eq!(pairing(&mut told, &ended), [Value::Null; 0]);
+
+        // It was not shown that pairing: it connected after the end.
+        let mut later = Told::default();
+        assert_eq!(pairing(&mut later, &ended)[5], none);
+        assert_eq!(pairing(&mut later, &ended), [Value::Null; 0]);
+        // And a pairing that follows is not said to have ended so.
+        assert_eq!(pairing(&mut later, &under(2, false, "{}")).len(), 1);
+        assert_eq!(pairing(&mut later, &under(3, false, "{}")).len(), 1);
+
+        // A browser was paired: the announcement says so.
+        let mut paired = Told::default();
+        pairing(&mut paired, &under(1, true, "{}"));
+        assert_eq!(pairing(&mut paired, &over(None)), [none]);
+    }
+
+    /// A `notice` is said after everything else, once, and the newest
+    /// takes the place of one that was not said yet. One that waits is
+    /// not lost to a pairing that ended with nothing to say.
+    #[test]
+    fn a_notice_is_said_once_and_the_newest_alone() {
+        let mut told = Told::default();
+        told.notice("first");
+        told.notice("second");
+        let all = pairing(&mut told, &under(1, false, "{}"));
+        assert_eq!(all.len(), 7);
+        assert_eq!(all[6], json!({ "type": "notice", "text": "second" }));
+        assert_eq!(pairing(&mut told, &under(1, false, "{}")), [Value::Null; 0]);
+
+        told.notice("kept");
+        let said = pairing(&mut told, &over(None));
+        assert_eq!(said.len(), 2);
+        assert_eq!(said[1], json!({ "type": "notice", "text": "kept" }));
     }
 }

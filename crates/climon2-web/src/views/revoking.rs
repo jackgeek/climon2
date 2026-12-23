@@ -13,6 +13,8 @@
 //! - A web view that is closed so is told nothing more, a `result` it was
 //!   owed among it, and what it sends is discarded. Its page shows what
 //!   the close code says, and the web monitor names no reason beside it.
+//! - A pairing that the browser started from a web view is cancelled with
+//!   it: a browser that is paired no longer admits no other.
 //!
 //! Revoking is the only way to cut a browser off: nothing here closes a
 //! web view and leaves its browser paired.
@@ -20,6 +22,8 @@ use super::{News, Stage, View, Views};
 use crate::{
     asked::{Answer, Code, Refusal},
     browsers::{self, Paired},
+    pairing::Starter,
+    site::Site,
     socket::close,
 };
 use std::{
@@ -81,23 +85,34 @@ impl View {
 
 impl Views {
     /// Closes with 4003, at `now`, every web view of a browser of which
-    /// `goes` says that its pairing is gone.
-    fn part(&mut self, goes: impl Fn(&Paired) -> bool, now: Duration) {
-        let gone = self.views.iter_mut().filter(|view| goes(&view.browser));
-        gone.for_each(|view| view.parts(now));
+    /// `goes` says that its pairing is gone, and cancels the pairing of
+    /// `site` when that browser started it.
+    fn part(&mut self, goes: impl Fn(&Paired) -> bool, now: Duration, site: &mut Site) {
+        let gone = |view: &&mut View| goes(&view.browser.paired);
+        for view in self.views.iter_mut().filter(gone) {
+            view.parts(now);
+            site.cancel(&view.browser.place);
+        }
     }
 
     /// Closes every web view of the browsers that a web view of the turn
-    /// of `news` revoked since this was last asked.
+    /// of `news` revoked since this was last asked, and cancels a pairing
+    /// that one of them started, whether or not it has a web view now.
     pub(super) fn revoked(&mut self, news: &mut News<'_>) {
         let gone = std::mem::take(&mut news.revoking.gone);
-        self.part(|browser| gone.iter().any(|gone| gone.is(browser)), news.now);
+        for gone in &gone {
+            news.site.cancel(&Starter::browser(&gone.browser));
+        }
+        let goes = |browser: &Paired| gone.iter().any(|gone| gone.is(browser));
+        self.part(goes, news.now.monotonic, news.site);
     }
 
     /// Closes, at `now`, every web view whose pairing is not among
-    /// `paired`: the file of paired browsers was read again.
-    pub(crate) fn keep(&mut self, paired: &[Paired], now: Duration) {
-        self.part(|browser| !paired.iter().any(|kept| kept.is(browser)), now);
+    /// `paired`: the file of paired browsers was read again. A pairing of
+    /// `site` that such a browser started is cancelled.
+    pub(crate) fn keep(&mut self, paired: &[Paired], now: Duration, site: &mut Site) {
+        let goes = |browser: &Paired| !paired.iter().any(|kept| kept.is(browser));
+        self.part(goes, now, site);
     }
 }
 
@@ -110,7 +125,8 @@ mod tests {
     // item 16, resolution #1015, items 28 to 30, and from the web view
     // protocol's close codes and the page of `browser_revoke`.
     use super::*;
-    use crate::views::tests::{AT, FIRST, Frame, Hall, MILLI, SECOND, quiet, said, told};
+    use crate::clock::Now;
+    use crate::views::tests::{AT, FIRST, Frame, Hall, MILLI, SECOND, WALL, quiet, said, told};
     use crate::{
         board::tests::shown,
         hello::tests::HELLO,
@@ -358,7 +374,8 @@ mod tests {
         give_up::wait_for("it to arrive", || hall.arrived(2).then_some(()));
         hall.turn(&[true; 3], AT + SECOND);
 
-        hall.views.keep(&[renamed, elsewhere], AT + 2 * SECOND);
+        hall.views
+            .keep(&[renamed, elsewhere], AT + 2 * SECOND, &mut hall.site);
         assert_eq!(close_code(&mut gone), 4003);
         assert_eq!(close_code(&mut violating), 4007);
         hall.shown = shown(1, &[]);
@@ -378,8 +395,50 @@ mod tests {
         // With nobody paired, nobody stays.
         let (mut hall, [phone, ..]) = self::hall();
         let mut only = opens(&mut hall, &phone);
-        hall.views.keep(&[], AT);
+        hall.views.keep(&[], AT, &mut hall.site);
         assert_eq!(close_code(&mut only), 4003);
+    }
+
+    /// `paired` starts a pairing, as one of its web views would.
+    fn starts_a_pairing(hall: &mut Hall, paired: &Paired) -> Starter {
+        let now = Now {
+            monotonic: AT,
+            wall: WALL,
+        };
+        let place = Starter::browser(&paired.browser);
+        let started = hall.site.start(place.clone(), None, HERE, now).unwrap();
+        assert!(started.is_some(), "a pairing is under way");
+        place
+    }
+
+    /// A browser that is revoked admits no other: the pairing it started
+    /// from a web view is cancelled with it, whether a web view revoked it
+    /// or the file was read again, and whether or not it has a web view
+    /// connected then. The pairing of another browser stays.
+    #[test]
+    fn a_pairing_that_a_revoked_browser_started_is_cancelled() {
+        // Revoked by a web view, with no web view of its own connected.
+        let (mut hall, [phone, laptop, _]) = hall();
+        let asking = opens(&mut hall, &phone);
+        let place = starts_a_pairing(&mut hall, &laptop);
+        revokes(&mut hall, 0, &asking, 1, ID_OF_DOUBLED);
+        assert!(!hall.site.cancel(&place), "it was cancelled already");
+
+        // Another browser's pairing is not touched.
+        let (mut hall, [phone, laptop, desk]) = self::hall();
+        let asking = opens(&mut hall, &phone);
+        let place = starts_a_pairing(&mut hall, &desk);
+        let _connected = opens(&mut hall, &desk);
+        revokes(&mut hall, 0, &asking, 1, ID_OF_DOUBLED);
+        assert!(hall.site.cancel(&place), "it was still under way");
+
+        // The file was read again: the web view's browser is gone from it.
+        let place = starts_a_pairing(&mut hall, &desk);
+        hall.views.keep(&[phone.clone()], AT, &mut hall.site);
+        assert!(!hall.site.cancel(&place), "it was cancelled already");
+        let place = starts_a_pairing(&mut hall, &phone);
+        hall.views.keep(&[phone, laptop], AT, &mut hall.site);
+        assert!(hall.site.cancel(&place), "its browser is still paired");
     }
 
     /// The paired browsers are read from the file as it is now, and while

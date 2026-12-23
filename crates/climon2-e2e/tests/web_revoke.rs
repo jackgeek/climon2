@@ -41,7 +41,14 @@ use support::{
 const NOT_PAIRED: [u8; 4] = [0x88, 0x02, 0x0f, 0xa3];
 
 /// What a web view is told after its `hello`, in this order.
-const FIRST: [&str; 5] = ["setup", "monitor", "sessions", "selection", "preferences"];
+const FIRST: [&str; 6] = [
+    "setup",
+    "monitor",
+    "sessions",
+    "selection",
+    "preferences",
+    "pairing",
+];
 
 /// A web view of `browser` that has read everything it is told at first.
 fn opened(browser: &Browser) -> Socket {
