@@ -165,12 +165,20 @@ fn wreq_18_only_xterm_js_and_its_fit_addon_are_in_the_bundle() {
     assert_eq!(
         own,
         [
+            "src/bytes.ts",
+            "src/code.ts",
             "src/connection.ts",
+            "src/credential.ts",
             "src/list.ts",
             "src/main.css",
             "src/main.ts",
             "src/messages.ts",
+            "src/name.ts",
+            "src/pairing-page.ts",
+            "src/pairing.ts",
             "src/rows.ts",
+            "src/signin.ts",
+            "src/store.ts",
         ]
     );
     assert_eq!(
