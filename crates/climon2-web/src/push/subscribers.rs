@@ -120,6 +120,22 @@ impl Offered {
         let endpoint = self.sent_to(browser, endpoint)?;
         // The home has its key before it has a subscription.
         Key::of(&self.store, self.random).map_err(Refused::unavailable)?;
+        let (changed, subscription) = self.with(browser, endpoint, to);
+        let host = subscription.endpoint.host().to_owned();
+        self.keep(changed, Some(subscription))?;
+        tracing::info!(browser = id, host, "notifications turned on");
+        Ok(())
+    }
+
+    /// The subscriptions as they are once `browser` is subscribed at
+    /// `endpoint` with the keys `to`, and that subscription: it takes the
+    /// place of the one the browser had, and keeps its choice of names.
+    fn with(
+        &self,
+        browser: &Browser,
+        endpoint: Endpoint,
+        to: Receiver,
+    ) -> (Vec<Subscription>, Subscription) {
         let place = self.place(browser);
         let subscription = Subscription {
             browser: browser.key,
@@ -133,10 +149,7 @@ impl Offered {
             Some(place) => changed[place] = subscription.clone(),
             None => changed.push(subscription.clone()),
         }
-        let host = subscription.endpoint.host().to_owned();
-        self.keep(changed, Some(subscription))?;
-        tracing::info!(browser = id, host, "notifications turned on");
-        Ok(())
+        (changed, subscription)
     }
 
     /// Where the subscription of `browser` is among those held.
