@@ -182,8 +182,10 @@ Built so far ([#1505](https://github.com/jackgeek/climon2/issues/1505),
 and the [copy](#copying) by a right-click or by the Copy selection command,
 with its notices and its 64 KiB limit. Run from the palette, the command
 copies the text selection made before the palette opened, as the session
-shows it when the command runs. Until Snapshot mode is built, the command is
-available only while there is a text selection. A text selection is its session's alone, on the screen, normal or
+shows it when the command runs; a text selection that ends while the palette
+is open leaves the command unavailable there, with `No text selected`. Until
+Snapshot mode is built, the command is available only while there is a text
+selection. A text selection is its session's alone, on the screen, normal or
 alternate, it was made on; while the other screen shows, it waits and is
 there again on the way back. The characters that draw nothing are those
 Unicode says a display ignores by default (`Default_Ignorable_Code_Point`);

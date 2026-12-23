@@ -142,10 +142,13 @@ impl Interface {
         taken
     }
 
-    /// Before a frame: the text selection ends unless the session showing
-    /// still shows what was selected.
+    /// Before a frame, and before a command is asked for: the text
+    /// selection ends unless the session showing still shows what was
+    /// selected, and the open palette learns whether one is left, so it
+    /// never offers Copy selection for one that has ended.
     pub(super) fn upkeep(&mut self) {
         self.selecting(keep);
+        self.device.palette.told(self.text_selected());
     }
 
     /// Each turn: a drag held past the top or bottom edge scrolls history
@@ -474,8 +477,9 @@ mod tests {
     /// command is unavailable with `No text selected`: its key writes
     /// nothing to the host and says nothing. A
     /// text selection left on a session that is not the selected one does
-    /// not make it available, and a run told there is one, as from a
-    /// palette opened before it ended, still writes and says nothing.
+    /// not make it available and has ended by the time the command is
+    /// asked for (#1508), and a run told there is one still writes and
+    /// says nothing.
     #[test]
     fn clp_04_copy_selection_does_nothing_without_a_text_selection() {
         use climon2_monitor::command::{Command, ConsumerCommand, Context, Unavailable};
@@ -525,7 +529,37 @@ mod tests {
         assert!(selecting.shown(Some(&elsewhere)).is_some());
         unavailable(interface);
         let kept = interface.selecting.shown(Some(&elsewhere));
-        assert!(kept.is_some(), "no session shows it, so nothing ended it");
+        assert!(kept.is_none(), "no session shows it, so it has ended");
+    }
+
+    /// CLP-04 (Monitor supplement, #1508): a palette opened while a text
+    /// selection was held learns before it acts that it has ended: Enter
+    /// on Copy selection then runs nothing and the palette stays open.
+    /// Told there still is one, it runs the command and closes.
+    #[test]
+    fn clp_04_the_palette_never_offers_a_text_selection_that_ended() {
+        use climon2_monitor::command::Context;
+        let directory = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(directory.path()).unwrap();
+        let runtime = Runtime::prepared(&home);
+        let mut stopping = Stopping(started_with(&home, STILL), runtime);
+        let interface = &mut stopping.0;
+        let held = Context {
+            text_selected: true,
+            ..interface.now()
+        };
+        interface.device.palette.open(held);
+        interface.input(b"copy selection").unwrap();
+        assert!(interface.device.palette.is_open());
+        interface.input(b"\r").unwrap();
+        assert!(interface.device.palette.is_open(), "nothing ran");
+        let under = interface.device.screen.dialogs();
+        let enter = crate::Routed::Key(crate::Key::Bytes(b"\r".to_vec()));
+        let ran = interface
+            .device
+            .palette
+            .input(&enter, under, &|_, _| Ok(()));
+        assert!(ran.is_some(), "the entry was highlighted all along");
     }
 
     /// CLP-04 (Monitor supplement, #1505): a copy is one OSC 52 write of

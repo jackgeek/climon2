@@ -7,8 +7,10 @@ use crate::annotations::Part;
 impl Interface {
     /// A command a key ran (#851): nothing, its key used up, unless the
     /// library says it can run now; then its library action, or what this
-    /// interface does for it.
+    /// interface does for it. A text selection that no longer shows what
+    /// was selected has ended by then.
     pub(super) fn command(&mut self, command: Command) -> Option<Ending> {
+        self.upkeep();
         let context = self.now();
         self.run(command, &context)
     }

@@ -412,6 +412,40 @@ fn clp_04_copy_selection_copies_from_the_palette_and_a_bound_key() {
     finish(&package);
 }
 
+/// CLP-04 (Monitor, against a real daemon; #1508): a text selection that
+/// ends while the palette is open over it, here because the program
+/// rewrote a selected cell, leaves Copy selection unavailable there with
+/// `No text selected`: Enter on it runs nothing, and nothing is written to
+/// the clipboard.
+#[test]
+fn clp_04_copy_selection_is_unavailable_once_the_text_selection_ended_under_the_palette() {
+    let package = Package::new();
+    configure(&package);
+    let mut terminal = monitor(&package, false);
+    print(&package, &mut terminal, &text(), "READY");
+    drag(&mut terminal, MouseModifiers::NONE, ((1, 4), (2, 6)));
+    selects(&terminal, false, &[(1, 4, 119), (2, 0, 6)]);
+    palette_on_copy_selection(&mut terminal);
+    until(&terminal, "the command to be available", |screen| {
+        !screen.contains(NO_TEXT)
+    });
+    print(
+        &package,
+        &mut terminal,
+        b"\x1b7\x1b[2;5HGONEX\x1b8",
+        "GONEX",
+    );
+    shows(&mut terminal, NO_TEXT);
+    terminal.send("\r").unwrap();
+    terminal.send("\x1b\x1b[I").unwrap();
+    until(&terminal, "the palette to close", |screen| {
+        !screen.contains(NO_TEXT) && screen.contains("GONEX")
+    });
+    assert!(stores(&terminal).is_empty(), "nothing is selected any more");
+    assert!(!terminal.screen().contains(SENT));
+    finish(&package);
+}
+
 /// INP-05 and FOC-02 (Monitor, against a real daemon; #1505): while the
 /// session's program takes mouse reports, every press reaches it where it
 /// was made, with Alt or Shift held as without, its drag, its release and

@@ -160,6 +160,16 @@ impl CommandPalette {
         self.opened.is_some()
     }
 
+    /// Tells the open palette whether a text selection is held now. What
+    /// it was opened over stays (KEY-05), but a text selection can end
+    /// while it is open, and Copy selection is offered only while there
+    /// is one to copy (text-selection.md, "Copying").
+    pub(crate) fn told(&mut self, text_selected: bool) {
+        if let Some(opened) = &mut self.opened {
+            opened.over.text_selected = text_selected;
+        }
+    }
+
     pub(crate) fn close(&mut self) {
         self.opened = None;
     }
@@ -948,6 +958,46 @@ mod tests {
         assert_eq!(key(&mut palette, Key::Escape), None);
         assert!(!palette.is_open());
         assert_eq!(key(&mut palette, bytes(b"\r")), None, "closed");
+    }
+
+    /// CLP-04 (pure supplement, #1508): the palette is told whether a text
+    /// selection is held as that changes while it is open, so Copy
+    /// selection is offered only while there is one to copy: once it has
+    /// ended, the entry is unavailable and Enter on it runs nothing; the
+    /// rest of what the palette was opened over stays. A closed palette
+    /// is told nothing.
+    #[test]
+    fn clp_04_the_open_palette_learns_that_the_text_selection_ended() {
+        let copy = Command::Consumer(ConsumerCommand::CopySelection);
+        let held = |command, context: &Context| {
+            if command == copy && !context.text_selected {
+                return Err(Unavailable::NoTextSelected);
+            }
+            Ok(())
+        };
+        let enter =
+            |palette: &mut CommandPalette| palette.input(&Routed::Key(bytes(b"\r")), AREA, &held);
+        let over = Context {
+            drawer_focused: true,
+            text_selected: true,
+            ..Context::default()
+        };
+        let mut palette = CommandPalette::new(vec![copy], 64);
+        palette.told(false);
+        assert!(!palette.is_open());
+        palette.open(over.clone());
+        palette.told(false);
+        assert_eq!(enter(&mut palette), None);
+        assert!(palette.is_open(), "nothing ran");
+        palette.told(true);
+        let ran = enter(&mut palette);
+        assert_eq!(
+            ran,
+            Some(Run {
+                command: copy,
+                over
+            })
+        );
     }
 
     /// KEY-07 (pure supplement): Up, Down, PageUp and PageDown move the

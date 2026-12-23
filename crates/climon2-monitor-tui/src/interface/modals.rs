@@ -51,8 +51,9 @@ impl Interface {
     }
 
     /// Input for the open palette: a command it runs, runs on what it was
-    /// opened over (KEY-05).
+    /// opened over (KEY-05), with the text selection as it is now.
     fn palette_input(&mut self, input: &Routed) -> Option<Ending> {
+        self.upkeep();
         let under = self.device.screen.dialogs();
         let monitor = &self.monitor;
         let available = |command, context: &Context| monitor.available(command, context);
