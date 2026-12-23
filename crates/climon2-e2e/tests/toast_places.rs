@@ -348,7 +348,7 @@ struct Kept {
     /// The keys that open it over the session.
     opens: &'static str,
     /// What its row, from 0, says once it is open, and what else is gone
-    /// once it is closed again.
+    /// once it is closed again, if more.
     says: (u16, &'static str),
     closes: &'static str,
     rows: u16,
@@ -400,14 +400,16 @@ fn kept_clear(margin: u16, kept: &[Kept]) {
                 None => host.none(mark, &what),
             }
             let mark = host.mark();
-            give_up::retrying(&format!("{says} to close"), |again| {
-                if again {
-                    host.terminal.send(ESCAPE).unwrap();
-                }
-                let screen = host.terminal.screen();
-                let open = [says, kept.closes].iter().any(|text| screen.contains(text));
-                (!open).then_some(())
-            });
+            // Escape first ends a capture, then closes the screen it is on.
+            for open in [says, kept.closes] {
+                give_up::retrying(&format!("{open} to close"), |again| {
+                    let closed = !host.terminal.screen().contains(open);
+                    if again && !closed {
+                        host.terminal.send(ESCAPE).unwrap();
+                    }
+                    closed.then_some(())
+                });
+            }
             if moved.is_none() {
                 host.placed(mark, (free, column), &format!("after {what}"));
             }
