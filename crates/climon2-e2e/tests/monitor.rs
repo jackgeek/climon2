@@ -397,7 +397,7 @@ const PATIENT: [(&str, u32); 5] = [
 /// `suppressed`: the version and every current value.
 fn saved(suppressed: bool) -> String {
     format!(
-        "version = 1\nsessions_drawer = \"hidden\"\nchrome = true\ndrawers_hidden = false\nbell = true\nfirst_run_hint_shown = {suppressed}\n"
+        "version = 1\nsessions_drawer = \"hidden\"\nsessions_drawer_collapsed = false\nchrome = true\ndrawers_hidden = false\nbell = true\nfirst_run_hint_shown = {suppressed}\n"
     )
 }
 

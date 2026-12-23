@@ -27,6 +27,18 @@ impl Interface {
         }
     }
 
+    /// `≪` and `≫`: collapses the drawer beside the session, or restores it
+    /// to its width (#1478). The choice is saved, the session resized once,
+    /// after the read's keys, and the keys stay where they were.
+    pub(super) fn fold_drawer(&mut self) {
+        let collapsed = self.device.drawer.fold();
+        let switch = preferences::Switch::DrawerCollapsed;
+        self.choose(preferences::Choice::Switch(switch, collapsed));
+        self.device.resessioned(self.clock.now());
+        self.resize = true;
+        self.reveal();
+    }
+
     /// "Delete session" opens the Delete confirmation on the highlighted
     /// row while the small sessions drawer has the focus, otherwise on the
     /// selected session (KEY-05).
@@ -66,9 +78,7 @@ impl Interface {
     }
 
     fn drawer_place(&self) -> Option<Place> {
-        let drawer = &self.device.drawer;
-        let shown = drawer.shown(self.host_cols());
-        self.device.screen.drawer((shown, drawer.is_large()))
+        self.device.screen.drawer(&self.device.drawer)
     }
 
     /// The host's width.
@@ -375,6 +385,66 @@ mod tests {
         interface.drawer_key(&Routed::Key(crate::router::Key::Bytes(b"+".to_vec())));
         assert!(interface.resize);
         assert_eq!(saved(interface).small_width, Some(13));
+    }
+
+    /// CHR-06, DRW-01 and SET-06 (Monitor supplement, #1478) on a 60-column
+    /// host: a click on `≪` collapses the drawer to 5 columns, the keys
+    /// staying in it, and one on `≫` restores its 12, each saved and
+    /// resizing the session once, after the read; a release or a click under
+    /// a dialog does neither. Hidden with `Ctrl+S` it comes back collapsed,
+    /// `+` changes nothing, the large drawer over it does not resize the
+    /// session, and a restart starts collapsed.
+    #[test]
+    fn chr_06_the_headings_marks_collapse_and_restore_the_drawer() {
+        let directory = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(directory.path()).unwrap();
+        let runtime = Runtime::prepared(&home);
+        let mut stopping = Stopping(started(&home), runtime);
+        let interface = &mut stopping.0;
+        let (glanced, viewed) = (Presence::Glanced, Presence::Viewed);
+        let collapsed = |interface: &Interface| saved(interface).sessions_drawer_collapsed;
+        interface.input(b"\x13").unwrap();
+        paint(interface);
+        interface.input(&report(0, 10, 0, 'm')).unwrap();
+        assert!(!collapsed(interface), "a release");
+        interface.input(&report(0, 10, 0, 'M')).unwrap();
+        assert_eq!(state(interface), (Some(51), glanced, true));
+        assert!(collapsed(interface));
+        interface.input(b"+").unwrap();
+        assert_eq!(state(interface), (Some(51), glanced, true));
+        assert_eq!(saved(interface).small_width, None);
+        interface.input(b"\x13").unwrap();
+        assert_eq!(state(interface), (Some(56), viewed, false));
+        assert!(collapsed(interface), "hidden, still collapsed");
+        interface.input(b"\x13/").unwrap();
+        assert_eq!(state(interface).0, Some(51), "under the large drawer");
+        paint(interface);
+        interface.input(&report(0, 2, 0, 'M')).unwrap();
+        assert!(collapsed(interface), "a click under a dialog");
+        interface.input(b"\x1b\x1b[I").unwrap();
+        paint(interface);
+        interface.resize = false;
+        interface.fold_drawer();
+        assert!(interface.resize, "once, after the read");
+        assert_eq!(state(interface).0, Some(44));
+        assert!(!collapsed(interface));
+        paint(interface);
+        interface.input(&report(0, 10, 0, 'M')).unwrap();
+        drop(stopping);
+
+        let runtime = Runtime::prepared(&home);
+        let mut stopping = Stopping(started(&home), runtime);
+        let interface = &mut stopping.0;
+        assert_eq!(state(interface), (Some(51), viewed, false));
+        paint(interface);
+        interface.input(&report(0, 2, 0, 'M')).unwrap();
+        assert_eq!(state(interface), (Some(44), viewed, false));
+    }
+
+    /// Draws a frame: the host has taken all that came before it.
+    fn paint(interface: &mut Interface) {
+        interface.output = crate::host::Output::default();
+        interface.show().unwrap();
     }
 
     fn report(code: u8, column: u16, row: u16, end: char) -> Vec<u8> {

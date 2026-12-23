@@ -25,6 +25,7 @@ settings there never change these files.
 version = 1
 key_mode = "direct"
 sessions_drawer = "small"
+sessions_drawer_collapsed = false
 small_width = 32
 chrome = true
 drawers_hidden = false
@@ -44,6 +45,7 @@ the monitor's reader and writer to it.
 | `version` | A whole number, at least 1 | The file counts as missing | A write, which raises it to 1, this release's version, and never lowers it |
 | `key_mode` | `"direct"` or `"prefixed"` | The setting `tui.keys.mode` | The key mode commands ([keys](keys.md#key-modes)) |
 | `sessions_drawer` | `"hidden"` or `"small"` | `"hidden"` | Opening and closing the drawer ([sessions drawer](sessions-drawer.md#states-focus-and-saving)) |
+| `sessions_drawer_collapsed` | `true` or `false` | `false` | "Toggle collapsed sessions drawer" ([sessions drawer](sessions-drawer.md#the-collapsed-drawer)) |
 | `small_width` | A whole number, 8 to 65535 | The setting `tui.chrome_dimensions.session_drawer.small.width` | `+`, `-` and dragging the drawer's edge |
 | `chrome` | `true` or `false` | `true` | "Toggle chrome" ([chrome](chrome.md#chrome-on-and-off)) |
 | `drawers_hidden` | `true` or `false` | `false` | "Hide all drawers" ([chrome](chrome.md#hiding-every-drawer)) |
@@ -56,20 +58,14 @@ the monitor's reader and writer to it.
 kept within the drawer's limits each time the drawer is drawn. There is no
 command to forget it: removing the line from the file brings back the setting.
 
-### Agreed, not implemented: the collapsed drawer
+The new setting `tui.chrome_dimensions.session_drawer.small.min_width`, agreed
+in [#1455](https://github.com/jackgeek/climon2/issues/1455) and not yet
+implemented, floors only a percentage width, so a `small_width` saved in cells
+may be under it.
 
-[#1455](https://github.com/jackgeek/climon2/issues/1455) adds one field. The
-table above gains its row when the preferences registry does.
-
-| Field | Values | When missing | Changed by |
-|---|---|---|---|
-| `sessions_drawer_collapsed` | `true` or `false` | `false` | "Toggle collapsed sessions drawer" ([sessions drawer](sessions-drawer.md#the-collapsed-drawer)) |
-
-It is kept apart from `sessions_drawer`, as `drawers_hidden` is, so the
-drawer's state and whether it is collapsed are saved separately. The field
-only adds to the file: a file without it behaves as today's does. The new
-setting `tui.chrome_dimensions.session_drawer.small.min_width` floors only a
-percentage width, so a `small_width` saved in cells may be under it.
+`sessions_drawer_collapsed` is kept apart from `sessions_drawer`, as
+`drawers_hidden` is, so the drawer's state and whether it is collapsed are
+saved separately. A file without the field shows the small drawer as before.
 
 ## The saved key bindings file
 

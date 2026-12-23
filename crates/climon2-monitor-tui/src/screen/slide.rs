@@ -202,12 +202,8 @@ impl super::Screen {
 
     /// [`Screen::sessions`](super::Screen::sessions), the drawer sliding
     /// from `now` as it opens or closes.
-    pub(crate) fn sessions_at(
-        &mut self,
-        width: Option<climon2_core::config::tui::Width>,
-        now: Instant,
-    ) {
-        self.resessioned(width, Some(now));
+    pub(crate) fn sessions_at(&mut self, beside: Option<crate::drawer::Beside>, now: Instant) {
+        self.resessioned(beside, Some(now));
     }
 
     /// At start-up every drawer slides in from `now`, the session already
@@ -254,7 +250,7 @@ impl super::Screen {
         top: u16,
     ) -> Option<crate::drawer::Place> {
         if drawer.is_large() {
-            return self.drawer((drawer.shown(self.size.cols), true));
+            return self.drawer(drawer);
         }
         let open = (self.left() != 0).then(|| drawer.shown(self.size.cols));
         let width = if sliding {
@@ -262,16 +258,21 @@ impl super::Screen {
         } else {
             open.unwrap_or(0)
         };
-        self.small_place(width, top)
+        self.small_place((width, drawer.shape()), top)
     }
 
-    /// Where the small sessions drawer is drawn `width` columns wide below
-    /// `top`; nowhere with no width or on a host too small.
-    pub(super) fn small_place(&self, width: u16, top: u16) -> Option<crate::drawer::Place> {
+    /// Where the drawer beside the session is drawn `width` columns wide
+    /// and of `shape`, below `top`; nowhere with no width or on a host too
+    /// small.
+    pub(super) fn small_place(
+        &self,
+        (width, shape): (u16, crate::drawer::Shape),
+        top: u16,
+    ) -> Option<crate::drawer::Place> {
         let width = std::num::NonZeroU16::new(width)?;
         self.desire()?;
         let area = self.slid_area((top, 0));
-        Some(self.small_in(area, width.get()))
+        Some(self.small_in(area, (width.get(), shape)))
     }
 
     /// Where the drawers show at `now`: the status drawer's or bar's rows
@@ -514,6 +515,35 @@ mod tests {
         );
     }
 
+    /// DRW-01 and DRW-11 (pure supplement, #1478): collapsing the drawer
+    /// and restoring it jump, resizing the session once; the collapsed
+    /// drawer slides out as it is, its blocks clipped at the host's edge.
+    #[test]
+    fn drw_01_collapsing_jumps_and_the_collapsed_drawer_slides_out_whole() {
+        let start = epoch();
+        let mut screen = screen(ON);
+        let mut drawer = crate::drawer::SessionsDrawer::new(true, Width::Cells(12));
+        screen.sessions(drawer.committed());
+        drawer.fold();
+        screen.sessions_at(drawer.committed(), start);
+        let (desire, rule, resized) = at(&mut screen, &drawer, (start, 0), 1);
+        assert_eq!((desire, resized), ((51, 5), false));
+        assert!(rule.starts_with("─────▄"), "{rule}");
+        let (_, band, _) = at(&mut screen, &drawer, (start, 0), 0);
+        assert!(band.starts_with("  ≫   Paint"), "{band}");
+        drawer.step(&[], None);
+        drawer.step(&[], None);
+        screen.sessions_at(drawer.committed(), start);
+        let (desire, rule, _) = at(&mut screen, &drawer, (start, 60), 1);
+        assert_eq!(desire, (56, 5));
+        assert!(rule.starts_with("───▄"), "{rule}");
+        let place = screen.drawer_place(&drawer, true, 1).unwrap();
+        assert_eq!(
+            (place.area.width, place.shape()),
+            (5, crate::drawer::Shape::Blocks)
+        );
+    }
+
     /// CHR-07 (pure supplement, #860): when the drawers come back from
     /// hidden the band slides down with the session frame's top, its
     /// padding row first, the session's text sliding down with it; the
@@ -583,7 +613,7 @@ mod tests {
         let off = Chrome { on: false, ..ON };
         screen.chrome_at(off, start);
         assert_eq!(screen.slid(start), (1, 12));
-        screen.sessions_at(Some(Width::Cells(20)), start);
+        screen.sessions_at(Some(crate::drawer::Beside::Small(Width::Cells(20))), start);
         assert_eq!(screen.slid(start), (1, 20));
         screen.resize(TerminalSize { cols: 60, rows: 5 });
         screen.chrome_at(HIDDEN, start);

@@ -1,29 +1,56 @@
 //! Where the small sessions drawer's rows go (sessions-drawer.md, "The small
 //! drawer"): every row takes [`LINES`] lines, then a rule, whatever it holds,
-//! so what is drawn, clicked and scrolled all count rows alike. Pure.
-use super::Place;
+//! so what is drawn, clicked and scrolled all count rows alike. In the
+//! collapsed drawer a row is one line, then a blank one (#1478). Pure.
+use super::{Place, Shape};
 use ratatui::layout::{Position, Rect};
 
-/// A row's lines: its name and status, a blank line, its title and machine.
+/// The small drawer's row: its name and status, a blank line, its title and
+/// machine.
 const LINES: u16 = 3;
-/// From one row's first line to the next one's: its lines and its rule.
-const PITCH: u16 = LINES + 1;
+
+impl Shape {
+    /// A row's lines.
+    fn lines(self) -> u16 {
+        match self {
+            Self::Lines => LINES,
+            Self::Blocks => 1,
+        }
+    }
+
+    /// From one row's first line to the next one's: its lines, and its rule
+    /// or the blank line between two blocks.
+    fn pitch(self) -> u16 {
+        self.lines() + 1
+    }
+
+    /// The lines a list must have for its last row to show whole: a rule
+    /// is part of its row, as the selected row's frame lies over it, and the
+    /// blank line after a block is not.
+    fn whole(self) -> u16 {
+        match self {
+            Self::Lines => self.pitch(),
+            Self::Blocks => self.lines(),
+        }
+    }
+}
 
 /// Where one row is drawn.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) struct Slot {
-    /// The row's lines, from edge to edge: fewer than [`LINES`] where the
+    /// The row's lines, from edge to edge: fewer than its shape's where the
     /// list ends first.
     pub(super) lines: Rect,
+    pub(super) shape: Shape,
     /// The rule after them, unless the list ends first.
     ruled: bool,
 }
 
 impl Slot {
     /// What the highlight fills: the row's lines but for a cell at each
-    /// side, where the selected row's frame is.
+    /// side, where the selected row's frame is; a block's whole line.
     pub(super) fn inside(self) -> Rect {
-        within(self.lines, 1)
+        within(self.lines, u16::from(self.shape == Shape::Lines))
     }
 
     /// Where the row's line `line`, from 0, holds text, while the list shows
@@ -81,13 +108,14 @@ impl Place {
     /// Each place in the list a row can go, from its top, the last one cut
     /// where the list ends.
     pub(super) fn slots(self) -> impl Iterator<Item = Slot> {
-        let list = self.list();
-        let tops = (list.y..list.bottom()).step_by(PITCH.into());
+        let (list, shape) = (self.list(), self.shape());
+        let tops = (list.y..list.bottom()).step_by(shape.pitch().into());
         tops.map(move |y| {
-            let height = LINES.min(list.bottom() - y);
+            let height = shape.lines().min(list.bottom() - y);
             Slot {
                 lines: Rect { y, height, ..list },
-                ruled: y + LINES < list.bottom(),
+                shape,
+                ruled: y + shape.lines() < list.bottom(),
             }
         })
     }
@@ -100,7 +128,9 @@ impl Place {
 
     /// How many rows the list shows whole, at least one.
     pub(super) fn visible(self) -> usize {
-        usize::from(self.list().height / PITCH).max(1)
+        let shape = self.shape();
+        let past_first = self.list().height.saturating_sub(shape.whole());
+        usize::from(past_first / shape.pitch()) + 1
     }
 
     /// The first of `count` rows in view with the list scrolled to its end.
@@ -117,7 +147,10 @@ mod tests {
     fn place(framed: bool, height: u16) -> Place {
         Place {
             area: Rect::new(0, 1, 20, height),
-            edge: Edge::Ruled { framed },
+            edge: Edge::Ruled {
+                framed,
+                shape: Shape::Lines,
+            },
         }
     }
 
@@ -178,6 +211,29 @@ mod tests {
             assert_eq!(place.last_top(3), last, "{height}");
         }
         assert_eq!(place(true, 9).last_top(0), 0);
+    }
+
+    /// DRW-12 (pure supplement, #1478): blocks go one line and a blank one
+    /// apart, each filling its own line from edge to edge; the last needs no
+    /// blank line to show whole, and a list too short still shows one.
+    #[test]
+    fn drw_12_every_block_takes_a_line_and_a_blank_one() {
+        let place = |height| Place {
+            area: Rect::new(0, 1, 5, height),
+            edge: Edge::Ruled {
+                framed: false,
+                shape: Shape::Blocks,
+            },
+        };
+        let slots: Vec<_> = place(6).slots().collect();
+        let lines: Vec<_> = slots.iter().map(|slot| slot.lines).collect();
+        assert_eq!(lines, [2, 4, 6].map(|y| Rect::new(0, y, 5, 1)));
+        assert_eq!(slots[0].inside(), slots[0].lines);
+        assert_eq!(slots[0].text(0, false), Some(Rect::new(1, 2, 3, 1)));
+        for (height, visible) in [(1, 1), (2, 1), (3, 1), (4, 2), (5, 2), (6, 3)] {
+            assert_eq!(place(height).visible(), visible, "{height}");
+        }
+        assert_eq!(place(6).last_top(5), 2);
     }
 
     /// DRW-02 (pure supplement): two texts share a line with a blank cell

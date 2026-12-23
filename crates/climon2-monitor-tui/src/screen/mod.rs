@@ -227,9 +227,9 @@ pub(crate) struct Screen {
     takeover: Option<String>,
     size: TerminalSize,
     chrome: Chrome,
-    /// The small sessions drawer's width while it is open (#857): the
-    /// session gives it its columns.
-    sessions: Option<climon2_core::config::tui::Width>,
+    /// The drawer beside the session while it is open (#857): the session
+    /// gives it its columns.
+    sessions: Option<crate::drawer::Beside>,
     /// `tui.status_bar.items`, or `None` for the default layout.
     items: Option<Vec<climon2_core::config::tui::StatusItem>>,
     /// Where the last frame drew the parts of the status drawer or bar
@@ -442,22 +442,18 @@ impl Screen {
         self.coherent = None;
     }
 
-    /// The next frame gives the small sessions drawer the columns `width`
+    /// The next frame gives the drawer `beside` the session the columns it
     /// takes while it is open, and none while it is hidden; a change is
     /// painted whole, and a canvas held for other columns is dropped.
-    pub(crate) fn sessions(&mut self, width: Option<climon2_core::config::tui::Width>) {
-        self.resessioned(width, None);
+    pub(crate) fn sessions(&mut self, beside: Option<crate::drawer::Beside>) {
+        self.resessioned(beside, None);
     }
 
     /// [`Screen::sessions`], the drawer sliding from `now`, if given, as it
     /// opens or closes (#860).
-    fn resessioned(
-        &mut self,
-        width: Option<climon2_core::config::tui::Width>,
-        now: Option<Instant>,
-    ) {
-        if width != self.sessions {
-            self.sessions = width;
+    fn resessioned(&mut self, beside: Option<crate::drawer::Beside>, now: Option<Instant>) {
+        if beside != self.sessions {
+            self.sessions = beside;
             self.retarget(now);
             self.repaint();
             self.coherent = None;
@@ -638,7 +634,8 @@ mod tests {
         };
         screen.present(mirrored, None).unwrap();
         screen.commit().unwrap();
-        screen.sessions(Some(climon2_core::config::tui::Width::Cells(12)));
+        let width = climon2_core::config::tui::Width::Cells(12);
+        screen.sessions(Some(crate::drawer::Beside::Small(width)));
         screen.resize(TerminalSize { cols: 40, rows: 9 });
         screen.present(screen.exit_frame(1), None).unwrap();
         let painted = painted_text(&screen.commit().unwrap());
@@ -709,31 +706,36 @@ mod tests {
     /// drawer lies nowhere.
     #[test]
     fn drw_01_the_small_drawer_and_the_session_share_the_hosts_columns() {
-        let small = Some(climon2_core::config::tui::Width::Cells(12));
-        let placed = |(cols, rows), chrome, width, shown| {
+        use crate::drawer::SessionsDrawer;
+        use climon2_core::config::tui::Width;
+        let drawer = |open| SessionsDrawer::new(open, Width::Cells(12));
+        let (small, shut) = (drawer(true), drawer(false));
+        let mut list = drawer(false).with_large(Width::Cells(50), 64);
+        list.enlarge(&[], None);
+        let placed = |(cols, rows), chrome, drawer: &SessionsDrawer| {
             let mut screen = Screen::new(TerminalSize { cols, rows }, &keymap("t"), true);
             screen.chrome(chrome);
-            screen.sessions(width);
-            let drawer = screen.drawer(shown).map(|place| place.area);
+            screen.sessions(drawer.committed());
+            let drawer = screen.drawer(drawer).map(|place| place.area);
             (drawer, screen.session_area())
         };
         let host = (60, 12);
         let beside = (Some(Rect::new(0, 1, 12, 11)), Rect::new(14, 3, 44, 7));
-        assert_eq!(placed(host, ON, small, (12, false)), beside);
+        assert_eq!(placed(host, ON, &small), beside);
         let unframed = (Some(Rect::new(0, 1, 12, 11)), Rect::new(12, 1, 48, 11));
-        assert_eq!(placed(host, OFF, small, (12, false)), unframed);
+        assert_eq!(placed(host, OFF, &small), unframed);
         let alone = (None, Rect::new(2, 3, 56, 7));
-        assert_eq!(placed(host, ON, None, (12, false)), alone);
+        assert_eq!(placed(host, ON, &shut), alone);
         let whole = (None, Rect::new(0, 0, 60, 12));
-        assert_eq!(placed(host, HIDDEN, small, (12, false)), whole);
+        assert_eq!(placed(host, HIDDEN, &small), whole);
         let narrow = (None, Rect::new(2, 3, 13, 7));
-        assert_eq!(placed((17, 12), ON, small, (12, false)), narrow);
-        let large = (Some(Rect::new(1, 1, 58, 10)), Rect::new(2, 3, 56, 7));
-        assert_eq!(placed(host, ON, None, (58, true)), large);
-        let bare = (Some(Rect::new(1, 1, 58, 10)), Rect::new(0, 0, 60, 12));
-        assert_eq!(placed(host, HIDDEN, None, (58, true)), bare, "no band");
+        assert_eq!(placed((17, 12), ON, &small), narrow);
+        let large = (Some(Rect::new(5, 1, 50, 10)), Rect::new(2, 3, 56, 7));
+        assert_eq!(placed(host, ON, &list), large);
+        let bare = (Some(Rect::new(5, 1, 50, 10)), Rect::new(0, 0, 60, 12));
+        assert_eq!(placed(host, HIDDEN, &list), bare, "no band");
         for size in [(60, 3), (4, 12)] {
-            assert_eq!(placed(size, ON, None, (60, true)).0, None, "{size:?}");
+            assert_eq!(placed(size, ON, &list).0, None, "{size:?}");
         }
     }
 

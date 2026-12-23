@@ -164,7 +164,7 @@ impl Screen {
             colours: scene.colours,
             fading,
             under: self
-                .small_place(self.left(), top)
+                .small_place((self.left(), scene.drawer.shape()), top)
                 .map(|place| (place, left)),
             backdrop: [Backdrop::NONE, scene.colours.backdrop()]
                 [usize::from(scene.drawer.is_large())],
