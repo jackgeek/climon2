@@ -8,9 +8,11 @@ the time between. `tools/test-mutation.py` notes each stage of each mutant in th
 
 Each line of FILE holds seven fields separated by tabs: when the stage ended, in seconds
 since 1970; the worker; the mutated source; the stage; `build`, `test`, `build before` or
-`copy`, a copy of the gate's warm build; the seconds it took; and its exit status. Only
-lines of a `worker-N` with a mutated source count as a worker's. A copy with the source
-`-` is the gate's own check of an unmutated worker, made while no worker runs.
+`copy`; the seconds it took; and its exit status. A `copy` of the stage `warm build` copies
+the gate's warm build whole, and one of the stage `kept build` brings a worker's own build
+back to it when the worker changes files. Only lines of a `worker-N` with a mutated source
+count as a worker's. A copy with the source `-` is the gate's own check of an unmutated
+worker, made while no worker runs.
 
 `summary` prints:
 
@@ -19,9 +21,9 @@ lines of a `worker-N` with a mutated source count as a worker's. A copy with the
 - the mutants whose copy of the warm build failed, if any. Their runs end there, with no
   test run, and no kill is counted for them; the gate fails.
 - what the workers' time went on, all together and each: building, testing and copying
-  the warm build; changing files, which is the time with no stage noted between two
-  mutants of different files, when the mutator deletes the worker's folder, build
-  included, and makes a new one; other waits; and idle time once the worker had no more
+  the warm build, whole or in part; changing files, which is the time with no stage noted
+  between two mutants of different files, when the mutator deletes the worker's folder
+  and makes a new one; other waits; and idle time once the worker had no more
   to run. FILE's times are whole seconds, so each wait can be a second out.
 - when the last mutant was handed out, and how long workers stood idle after that.
 - the ten slowest stages.
@@ -41,6 +43,8 @@ SLOWEST = 10
 # A stage can name every test file of a crate, so a longer name is cut.
 STAGE_WIDTH = 60
 WORKER = re.compile(r"worker-(\d+)")
+# The stage of a copy that brings a worker's kept build back to the warm build.
+RENEWED = "kept build"
 KINDS = ("build", "test", "copy", "change", "wait", "idle")
 
 
@@ -139,18 +143,26 @@ def copies(stages):
     """What the copies of the warm build took, one with no worker running first, and how
     many mutants a failed one left untested."""
     alone = [noted.seconds for noted in stages if noted.phase == "copy" and noted.source == "-"]
-    shared = sorted(
-        noted.seconds for noted in stages if noted.phase == "copy" and noted.source != "-"
+    whole, renewed = (
+        sorted(
+            noted.seconds for noted in stages
+            if noted.phase == "copy" and noted.source != "-"
+            and (noted.name == RENEWED) == kept
+        )
+        for kept in (False, True)
     )
     if alone:
         # The gate's own tests copy tiny builds of their own, in next to no time.
         yield f"Copying the warm build with no worker running took {max(alone):.1f} s."
-    if shared:
-        middle = shared[len(shared) // 2]
-        yield (
-            f"The workers copied it {len(shared)} times:"
-            f" {middle:.1f} s median, {shared[-1]:.1f} s longest."
-        )
+    for did, took in (
+        ("copied it", whole),
+        ("brought their own builds back to it", renewed),
+    ):
+        if took:
+            yield (
+                f"The workers {did} {len(took)} times:"
+                f" {took[len(took) // 2]:.1f} s median, {took[-1]:.1f} s longest."
+            )
     failed = sum(
         noted.phase == "copy" and noted.source != "-" and noted.status != "0"
         for noted in stages
