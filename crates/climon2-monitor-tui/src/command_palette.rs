@@ -1084,6 +1084,50 @@ mod tests {
         assert_eq!(ran, Command::all().nth(1));
     }
 
+    /// The palette drawn on a host `cols` wide, which its box fills.
+    fn narrow(palette: &CommandPalette, cols: u16) -> Buffer {
+        let mut buffer = Buffer::empty(Rect::new(0, 0, cols, 21));
+        let look = Look {
+            theme: Theme::new(None),
+            available: &available,
+            keys: &keys,
+            bell: true,
+        };
+        palette.render(&look, (Rect::new(0, 1, cols, 20), LINED), &mut buffer);
+        buffer
+    }
+
+    /// KEY-07 (pure supplement): on a narrow host an entry's keys are cut
+    /// to leave a space after its name.
+    #[test]
+    fn key_07_keys_cut_on_a_narrow_host_stay_a_space_from_the_name() {
+        let mut palette = CommandPalette::new(vec![EXIT], 64);
+        palette.open(Context::default());
+        // A box of 24 cells, 20 inside its padding: the name's 16, a space
+        // and 3.
+        let lines = lines(&narrow(&palette, 24));
+        assert_eq!(lines[5], "│ Exit the monitor Ct… │");
+    }
+
+    /// KEY-07 (pure supplement): the matched letters a cut name loses are
+    /// marked nowhere, not on the box's border beside it.
+    #[test]
+    fn key_07_letters_cut_off_a_name_do_not_mark_the_border() {
+        let mut palette = CommandPalette::new(vec![EXIT], 64);
+        palette.open(Context::default());
+        typed(&mut palette, "exit the mo");
+        // A box of 13 cells, 9 inside its padding: the name's tenth and
+        // eleventh letters, the last two typed, would be on the padding and
+        // the border.
+        let buffer = narrow(&palette, 13);
+        let lines = lines(&buffer);
+        assert_eq!(lines[5], "│ Exit the… │");
+        assert_eq!(buffer[(2, 5)].fg, Color::Yellow, "a letter in view");
+        assert_eq!([11, 12].map(|x| buffer[(x, 5)].symbol()), [" ", "│"]);
+        let marked = [11, 12].map(|x| buffer[(x, 5)].fg == Color::Yellow);
+        assert_eq!(marked, [false; 2]);
+    }
+
     /// TST-07 (pure supplement): the palette names the bell's state in
     /// "Toggle bell", and every other command as it is.
     #[test]

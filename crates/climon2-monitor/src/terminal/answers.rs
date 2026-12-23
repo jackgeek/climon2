@@ -6,13 +6,15 @@ use super::{Acquiring, Declined, Readiness, Request, Terminal};
 /// it was cut short (owner decision on #111).
 fn refusal(request: &Request, Declined { why: error, .. }: Declined) -> String {
     match request {
-        Request::Input(_, unsent) => format!(
-            "Input not sent ({} bytes; earlier input was accepted): {error}",
-            unsent.len()
-        ),
+        Request::Input(_, unsent) | Request::Pointer(_, unsent) => not_sent(unsent.len(), &error),
         Request::Paste(..) => PASTE_TRUNCATED.to_owned(),
         _ => error,
     }
+}
+
+/// What the error slot says of `bytes` of input not sent.
+pub(super) fn not_sent(bytes: usize, why: &str) -> String {
+    format!("Input not sent ({bytes} bytes; earlier input was accepted): {why}")
 }
 
 /// Whether `request`, refused as `declined` says, goes again once an
@@ -41,8 +43,10 @@ impl Terminal {
         answer: Result<(), Declined>,
     ) -> Option<Request> {
         self.full = answer.as_ref().is_err_and(|declined| declined.full);
+        self.yield_answered(&request, answer.as_ref().err());
         let current = self.current(&request);
         self.settled(&request);
+        self.superseded(&request, &answer);
         match answer {
             Ok(()) => self.accepted(&request),
             Err(declined) if current && !waits(&request, &declined) => {
@@ -50,12 +54,20 @@ impl Terminal {
             }
             Err(_) => self.unsent(&request),
         }
-        self.ready_again()
+        self.again()
     }
 
-    /// The Ready that waited for room, once there may be some, for the
-    /// restoration still applied.
-    fn ready_again(&mut self) -> Option<Request> {
+    /// The Yield that waited for room, once there may be some, or the
+    /// control wanted that waited for its answer; otherwise the Ready that
+    /// waited for room, for the restoration still applied. None takes
+    /// another's place: from the moment a Yield is owed until its answer no
+    /// control is held, so no Ready waits, and the control wanted goes with
+    /// that very answer.
+    fn again(&mut self) -> Option<Request> {
+        self.leaves_or_returns().or_else(|| self.readies_again())
+    }
+
+    fn readies_again(&mut self) -> Option<Request> {
         let open = !self.full && self.finished.is_none();
         let held = self.held.as_mut().filter(|_| open)?;
         let waited = held.readied(Readiness::Waiting, Readiness::Submitted);
@@ -66,7 +78,7 @@ impl Terminal {
     /// Set viewing lets the next of its kind go.
     fn settled(&mut self, request: &Request) {
         match request {
-            Request::Acquire => self.acquiring = Acquiring::No,
+            Request::Acquire | Request::Retake(_) => self.acquiring = Acquiring::No,
             Request::Focus(..) => self.focused.unanswered = false,
             Request::Viewing(..) => self.viewed.unanswered = false,
             _ => {}
@@ -81,6 +93,7 @@ impl Terminal {
             Request::Ready(authority)
             | Request::Resize(authority, _)
             | Request::Input(authority, _)
+            | Request::Pointer(authority, _)
             | Request::Paste(authority, _)
             | Request::Focus(authority, _)
             | Request::Viewing(authority, _)
@@ -134,6 +147,7 @@ impl Terminal {
             && held.authority == *authority
         {
             held.readied(Readiness::Submitted, Readiness::Accepted);
+            held.reach();
         }
     }
 }

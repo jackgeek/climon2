@@ -99,6 +99,45 @@ fn host() -> vt100::Parser {
     vt100::Parser::new(size(37), size(91), 0)
 }
 
+/// CTL-05 (Contract: a restoration goes on as the session does, #1892). A
+/// program keeps the last row still, as a package manager keeps its
+/// progress, by scrolling only the rows above it. A terminal that attaches
+/// after the program chose those rows shows the output that follows as the
+/// first terminal would.
+#[test]
+fn output_after_an_attach_scrolls_the_rows_the_program_chose() {
+    let session = Session::start("script");
+    let mut first = ready_attachment(&session, &[]);
+    let still = "print \\e[2J\\e[1;36r\\e[37;1HProgress: 40%\\e[35;1H";
+    crate::script(&session, still);
+    crate::script(&session, "text unpacking one");
+    // The terminal turns the line feed into its own carriage return and one.
+    first.until_displayed(b"unpacking one\r\r\n", 1);
+    let mut second = Attached::open(&session, geometry(91, 37), &[], geometry(91, 37));
+    second.confirm_ready();
+    let mark = second.display.len();
+    crate::script(&session, "text unpacking two");
+    crate::script(&session, "text unpacking three");
+    second.until_displayed(b"unpacking three\r\r\n", 1);
+    // Judged once the session is over: a failure must not leave it waiting.
+    end_by_kill(session);
+    let mut stayed = host();
+    stayed.process(&first.display);
+    stayed.process(&second.display[mark..]);
+    let mut attached = host();
+    attached.process(&second.display);
+    assert_eq!(attached.screen().contents(), stayed.screen().contents());
+    let rows: Vec<String> = attached.screen().rows(0, 91).collect();
+    let last = [
+        "unpacking one",
+        "unpacking two",
+        "unpacking three",
+        "",
+        "Progress: 40%",
+    ];
+    assert_eq!(rows[32..], last);
+}
+
 /// COM-03 (Contract, Acquire) and CTL-05 (Contract: a revoked controller).
 /// Section 6.2 over revision 1: a newer interactive Open takes control. The
 /// old controller's release leaves the alternate screen it entered, once,

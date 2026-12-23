@@ -29,7 +29,20 @@ fn run(path: &str, id: u32) -> Value {
 fn jobs(names: &[&str]) -> Value {
     let jobs: Vec<_> = names
         .iter()
-        .map(|name| json!({"name": name, "status": "completed", "conclusion": "success"}))
+        .map(|name| {
+            // A job's labels are the machine it asked for: a macOS job's name
+            // ends with it, and the macOS archive's job names none.
+            let machine = name.rsplit(" / ").next().unwrap();
+            let machine = if machine == "macos-universal" {
+                "macos-15"
+            } else {
+                machine
+            };
+            json!({
+                "name": name, "status": "completed", "conclusion": "success",
+                "labels": [machine],
+            })
+        })
         .collect();
     json!({"jobs": jobs})
 }
@@ -511,4 +524,240 @@ fn a_dependency_change_requires_the_dependency_check() {
         publish(every_job("crates/climon2-core/src/lib.rs"))["state"],
         "success"
     );
+}
+
+/// `data` with the Checks job `name` having asked for the machines `labels`.
+fn labelled(mut data: Value, name: &str, labels: Value) -> Value {
+    let job = data[jobs_path(2)]["jobs"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|job| job["name"] == name)
+        .unwrap_or_else(|| panic!("no job {name}"));
+    job["labels"] = labels;
+    data
+}
+
+/// A run whose change affects macOS, with its Smoke, Platform and Scenarios
+/// jobs named for the machine in `machines` each ran on, and its archive
+/// built on `artifact`. Every gate that change needs has passed.
+fn macos_on(artifact: &str, machines: [&str; 3]) -> Value {
+    let path = "crates/climon2-platform/src/host_name.unix.rs";
+    let names: Vec<_> = ["Smoke", "Platform", "Scenarios"]
+        .iter()
+        .zip(machines)
+        .map(|(kind, machine)| format!("{kind} / {machine}"))
+        .collect();
+    let names: Vec<_> = names.iter().map(String::as_str).collect();
+    let mut data = with(without(checked(path), "Smoke / macos-15"), &names);
+    data = labelled(
+        data,
+        "Release artifact / macos-universal",
+        json!([artifact]),
+    );
+    data[runs_path()]["workflow_runs"]
+        .as_array_mut()
+        .unwrap()
+        .push(run("quality", 3));
+    data[jobs_path(3)] = jobs(&[
+        "Select the gates and the changed-source mutation base",
+        "Linux CRAP and mutation / own hardware",
+    ]);
+    data
+}
+
+const PASSED: &str = "PR #7 passed against main 0000000000000000000000000000000000000001";
+
+/// #1914: an attempt of the macOS jobs may ask for another hosted machine
+/// than `macos-15` (`xtask/tests/check_platforms.rs`). A pass on one counts,
+/// and the status says which machines and processors they were, in the order
+/// they are tried; a pass on `macos-15` alone says nothing more than before.
+#[test]
+fn a_pass_on_another_macos_machine_counts_and_the_status_names_it() {
+    for (artifact, machines, note) in [
+        ("macos-15", ["macos-15"; 3], ""),
+        (
+            "macos-26",
+            ["macos-26"; 3],
+            "; macOS jobs on macos-26 (Apple silicon)",
+        ),
+        (
+            "macos-15-intel",
+            ["macos-15-intel"; 3],
+            "; macOS jobs on macos-15-intel (Intel)",
+        ),
+        // The archive's job names no machine: its labels alone say.
+        (
+            "macos-15-intel",
+            ["macos-15"; 3],
+            "; macOS jobs on macos-15-intel (Intel)",
+        ),
+        // A rerun of one failed job leaves the others where they passed.
+        (
+            "macos-15",
+            ["macos-15-intel", "macos-15", "macos-26"],
+            "; macOS jobs on macos-15-intel (Intel), macos-26 (Apple silicon)",
+        ),
+    ] {
+        let status = publish(macos_on(artifact, machines));
+        assert_eq!(status["state"], "success", "{artifact} {machines:?}");
+        assert_eq!(
+            status["description"],
+            format!("{PASSED}{note}"),
+            "{artifact} {machines:?}"
+        );
+        assert!(status["description"].as_str().unwrap().len() <= 140);
+    }
+}
+
+/// #1914: on whichever machine, each macOS job is still required and must
+/// have passed.
+#[test]
+fn every_macos_job_is_still_required_on_another_machine() {
+    for machine in ["macos-26", "macos-15-intel"] {
+        let passed = macos_on(machine, [machine; 3]);
+        for kind in ["Smoke", "Platform", "Scenarios"] {
+            let name = format!("{kind} / {machine}");
+            let missing = publish(without(passed.clone(), &name));
+            assert_eq!(missing["state"], "failure", "{name}");
+            assert_eq!(
+                missing["description"],
+                format!("Missing or unsuccessful: {kind} / macos-15")
+            );
+            for conclusion in ["skipped", "failure", "cancelled"] {
+                let data = concluded(passed.clone(), &name, conclusion);
+                assert_eq!(publish(data)["state"], "failure", "{name} {conclusion}");
+            }
+        }
+        let name = "Release artifact / macos-universal";
+        let failed = concluded(passed.clone(), name, "failure");
+        assert_eq!(publish(failed)["state"], "failure", "{machine}");
+    }
+}
+
+/// #1914: a macOS job counts only on a hosted machine the rule names. One
+/// named for another machine is missing; one that asked for other labels than
+/// its name says, such as a machine of the owner's, is refused by name.
+#[test]
+fn a_macos_job_on_a_machine_the_rule_does_not_name_never_counts() {
+    for machine in ["macos-14", "macos-26-intel", "self-hosted", "ubuntu-24.04"] {
+        let status = publish(macos_on("macos-15", [machine, "macos-15", "macos-15"]));
+        assert_eq!(status["state"], "failure", "{machine}");
+        assert_eq!(
+            status["description"],
+            "Missing or unsuccessful: Smoke / macos-15"
+        );
+    }
+    let passed = macos_on("macos-15", ["macos-15"; 3]);
+    for name in [
+        "Release artifact / macos-universal",
+        "Smoke / macos-15",
+        "Platform / macos-15",
+        "Scenarios / macos-15",
+    ] {
+        for labels in [
+            json!(["self-hosted", "macOS", "X64", "climon2-quality"]),
+            json!(["self-hosted"]),
+            json!(["macos-26-intel"]),
+            json!(["macos-15", "macos-26"]),
+            json!([]),
+            json!("macos-15"),
+            Value::Null,
+        ] {
+            let status = publish(labelled(passed.clone(), name, labels.clone()));
+            assert_eq!(status["state"], "failure", "{name} {labels}");
+            assert_eq!(
+                status["description"],
+                format!("On a machine this rule does not know: {name}")
+            );
+        }
+    }
+}
+
+/// Whether `verify` takes a `climon2/merge-ready` success whose description
+/// is `description` as the trusted pass of pull request 7.
+fn verifies(description: &str) -> bool {
+    let temp = tempfile::tempdir().unwrap();
+    let fixtures = temp.path().join("responses.json");
+    let replies = json!({
+        format!("repos/{REPO}/pulls/7"): pull(),
+        format!("repos/{REPO}/commits/{HEAD}/statuses?per_page=100"): [{
+            "context": "climon2/merge-ready", "state": "success",
+            "creator": {"login": "github-actions[bot]"}, "description": description,
+        }],
+    });
+    std::fs::write(&fixtures, replies.to_string()).unwrap();
+    let tool = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tools/merge-ready.py");
+    let status = std::process::Command::new(github::python())
+        .arg(tool)
+        .args(["verify", "--repo", REPO, "--pr", "7", "--head", HEAD])
+        .arg("--fixtures")
+        .arg(&fixtures)
+        .output()
+        .unwrap()
+        .status;
+    assert!(matches!(status.code(), Some(0 | 1)), "{status}");
+    status.success()
+}
+
+/// #1914: the merge takes a pass that names other macOS machines, and still
+/// only a pass for this pull request against this main.
+#[test]
+fn the_merge_takes_a_pass_that_names_other_macos_machines() {
+    assert!(verifies(PASSED));
+    assert!(verifies(&format!(
+        "{PASSED}; macOS jobs on macos-26 (Apple silicon)"
+    )));
+    for description in [
+        format!("{PASSED}0"),
+        format!("{PASSED} macOS jobs on macos-26"),
+        "PR #7 passed against main 0000000000000000000000000000000000000002".to_owned(),
+        format!("PR #70{}", &PASSED[5..]),
+        "; macOS jobs on macos-26 (Apple silicon)".to_owned(),
+        String::new(),
+    ] {
+        assert!(!verifies(&description), "{description}");
+    }
+}
+
+/// #1940 (owner decision, 2026-12-22): a pull request into a feature branch
+/// merges without waiting for GitHub's macOS machines, so its Checks run has
+/// no macOS job. `climon2/merge-ready` is main's rule alone: it publishes
+/// nothing for such a pull request, and a pull request into `main` whose run
+/// has no macOS job still fails, so everything passes on macOS before it
+/// reaches `main`.
+#[test]
+fn only_a_pull_request_into_main_is_judged_and_it_still_needs_its_macos_jobs() {
+    let path = "crates/climon2-platform/src/host_name.unix.rs";
+    let without_macos = |data: Value| {
+        let mut data = data;
+        data[jobs_path(2)]["jobs"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|job| {
+                let name = job["name"].as_str().unwrap();
+                !name.contains("macos")
+            });
+        data
+    };
+    let passed = macos_on("macos-15", ["macos-15"; 3]);
+    assert_eq!(publish(passed.clone())["state"], "success");
+    let status = publish(without_macos(passed.clone()));
+    assert_eq!(status["state"], "failure");
+    assert_eq!(
+        status["description"],
+        "Missing or unsuccessful: Release artifact / macos-universal"
+    );
+
+    let mut feature = without_macos(checked(path));
+    let pulls = format!("repos/{REPO}/commits/{HEAD}/pulls?per_page=100");
+    feature[&pulls][0]["base"]["ref"] = json!("feature/web-monitor");
+    let outcome = tool(
+        "merge-ready.py",
+        Path::new("."),
+        &["publish", "--repo", REPO, "--head", HEAD, "--run-id", "21"],
+        Some(feature),
+    );
+    assert!(outcome.writes.is_empty(), "{:?}", outcome.writes);
+    assert_eq!(outcome.stdout, "No open main PR for this head.\n");
 }

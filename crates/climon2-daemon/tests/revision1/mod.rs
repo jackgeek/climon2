@@ -5,8 +5,10 @@
 mod annotations;
 mod clipboard;
 mod ending;
+mod idle;
 mod interactive;
 mod kept;
+mod last_screen;
 mod limits;
 mod notifications;
 mod passive;
@@ -231,17 +233,40 @@ pub(super) fn stand_status_clock(command: &mut std::process::Command, home: &std
     command.env_remove(climon2_test_term::give_up::first_attach().0);
 }
 
-/// Sets the controllable clock `ms` milliseconds after [`T0`] and waits,
-/// bounded, until a daemon turn that read it has ended: the daemon then
-/// acknowledges the value, and that turn's records are queued before the
-/// answer to any later request.
+/// Sets the controllable clock `ms` milliseconds after [`T0`], wakes the
+/// daemon, and waits, bounded, until a daemon turn that read it has ended:
+/// the daemon then acknowledges the value, and that turn's records are
+/// queued before the answer to any later request.
 fn advance(session: &Session, ms: u64) {
-    let value = (T0 + ms).to_string();
+    move_clock(session, ms);
+    await_clock(&clock_file(session), &(T0 + ms).to_string(), ms);
+}
+
+/// Sets the controllable clock `ms` milliseconds after [`T0`] and wakes the
+/// daemon to read it.
+fn move_clock(session: &Session, ms: u64) {
     let path = clock_file(session);
     let staged = path.with_extension("tmp");
-    fs::write(&staged, &value).unwrap();
+    fs::write(&staged, (T0 + ms).to_string()).unwrap();
     fs::rename(&staged, &path).unwrap();
-    await_clock(&path, &value, ms);
+    wake(&path);
+}
+
+/// Wakes the daemon of the controllable clock at `path`, which once woken
+/// sleeps while time stands still, so that its next turn reads its clocks
+/// and the `.hold` file. A daemon that ended has nothing to read, so its
+/// refusal is no failure.
+fn wake(path: &std::path::Path) {
+    let _ = UnixStream::connect(path.with_extension("wake"));
+}
+
+/// The turns the daemon of `session` had started when it acknowledged the
+/// controllable clock's last value, and the sleeps it had taken with
+/// nothing under way.
+fn turns(session: &Session) -> (u64, u64) {
+    let counts = fs::read_to_string(clock_file(session).with_extension("turns")).unwrap();
+    let (turns, sleeps) = counts.split_once(' ').unwrap();
+    (turns.parse().unwrap(), sleeps.parse().unwrap())
 }
 
 /// Holds the daemon at the start of its next turn, through the controllable
@@ -252,6 +277,7 @@ fn hold(session: &Session) {
     let held = path.with_extension("held");
     let _ = fs::remove_file(&held);
     fs::write(path.with_extension("hold"), b"").unwrap();
+    wake(&path);
     give_up::wait_for("the daemon to be held", || held.exists().then_some(()));
 }
 

@@ -208,6 +208,10 @@ pub(crate) struct Screen {
     /// The reader takes nothing more until this is false again
     /// ([`Terminal::stop_reading`]).
     paused: bool,
+    /// The reader saw `paused` and takes nothing more. Until then it may
+    /// be in a read, or about to start one, that still takes output,
+    /// however long after `paused` was set (#2017).
+    parked: bool,
     error: Option<io::Error>,
 }
 
@@ -377,6 +381,7 @@ pub(crate) fn new_screen(
             total: 0,
             eof: false,
             paused: false,
+            parked: false,
             error: None,
         }),
         Condvar::new(),
@@ -417,7 +422,10 @@ pub(crate) fn spawn_reader(
         loop {
             drop(
                 changed
-                    .wait_while(screen.lock().expect("screen lock"), |state| state.paused)
+                    .wait_while(screen.lock().expect("screen lock"), |state| {
+                        state.parked = state.paused;
+                        state.paused
+                    })
                     .expect("screen wait"),
             );
             let result = input.read(&mut buffer);
@@ -534,9 +542,17 @@ impl Terminal {
 
     /// Stops reading what the programs on the terminal write, as a host
     /// that stops reading does: once the terminal's buffer is full, their
-    /// writes wait. What the reader already took is still parsed.
+    /// writes wait. What the reader already took is still parsed, and a
+    /// read under way takes what comes next: only once the reader is parked
+    /// does a full buffer stay full.
     pub fn stop_reading(&self) {
         self.screen.0.lock().expect("screen lock").paused = true;
+    }
+
+    /// Whether the reader stopped for [`Terminal::stop_reading`], so that
+    /// nothing more is read until [`Terminal::resume_reading`].
+    pub(crate) fn parked(&self) -> bool {
+        self.screen.0.lock().expect("screen lock").parked
     }
 
     /// Reads what the programs write again, from where reading stopped.
@@ -771,4 +787,66 @@ pub(crate) fn check_size(rows: u16, cols: u16) -> io::Result<()> {
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::give_up;
+
+    /// Output that says when a read of it starts, and gives each read the
+    /// next chunk the test sends.
+    struct Chunks {
+        reading: Sender<()>,
+        chunks: Receiver<&'static [u8]>,
+    }
+
+    impl Read for Chunks {
+        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+            // The test may be over.
+            let _ = self.reading.send(());
+            let chunk = self.chunks.recv().unwrap_or_default();
+            buffer[..chunk.len()].copy_from_slice(chunk);
+            Ok(chunk.len())
+        }
+    }
+
+    /// #2017: a reader told to stop while it is in a read is not parked
+    /// before that read has taken its output; parked, it starts no other
+    /// read until it is told to read again.
+    #[test]
+    fn a_reader_is_parked_only_once_its_last_read_is_over() {
+        let (screen, events) = new_screen(24, 80, Options::default());
+        let (reading, started) = mpsc::channel();
+        let (send, chunks) = mpsc::channel();
+        let reader = spawn_reader(
+            Feed {
+                input: Box::new(Chunks { reading, chunks }),
+                screen: screen.clone(),
+                writer: Arc::new(Mutex::new(Box::new(io::sink()))),
+                events,
+                recent: RECENT_BYTES,
+                hang_up: |_| false,
+            },
+            |_| (),
+        );
+        let (state, changed) = &*screen;
+        give_up::received("the first read", &started);
+        state.lock().unwrap().paused = true;
+        changed.notify_all();
+        assert!(!state.lock().unwrap().parked, "parked in a read");
+        send.send(b"late").unwrap();
+        give_up::wait_for("the reader to park", || {
+            state.lock().unwrap().parked.then_some(())
+        });
+        assert_eq!(state.lock().unwrap().recent, b"late");
+        assert!(started.try_recv().is_err(), "read while parked");
+        state.lock().unwrap().paused = false;
+        changed.notify_all();
+        give_up::received("the next read", &started);
+        assert!(!state.lock().unwrap().parked, "parked while reading");
+        drop(send);
+        reader.join().unwrap();
+        assert!(state.lock().unwrap().eof);
+    }
 }

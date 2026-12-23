@@ -180,10 +180,12 @@ fn detach(relay: &RelayHome, terminal: &mut Terminal, title: &str, id: &str) {
 /// both, so neither has a controller. Once the link is back the hub monitor
 /// takes control of Alpha again by itself, and not of Beta, which was not
 /// selected. Then the link drops again and a local client takes control of
-/// Alpha during the gap: after the reconnect the hub monitor shows the
-/// take control screen, and the local client keeps control.
+/// Alpha during the gap: after the reconnect the hub monitor, which shows
+/// Alpha, takes control of it again all the same (owner decision,
+/// 2026-12-22), and the local client shows that the session is viewed
+/// elsewhere.
 #[test]
-fn loss_06_only_the_selected_session_nobody_took_is_taken_back() {
+fn loss_06_only_the_selected_session_is_taken_back_whoever_took_it() {
     support::pair::outside(|| {
         let Some((hub, mut relay)) = linked(gapped()) else {
             return;
@@ -222,27 +224,23 @@ fn loss_06_only_the_selected_session_nobody_took_is_taken_back() {
         );
 
         let mut local = None;
-        let before = settles(&hub, &alpha);
         gap(&mut relay, &mut monitor, &cutting, 1, |relay| {
             controlled_until(relay, &alpha, false);
             let mut attached = attach(relay, &alpha);
             shows(&mut attached, "SIZE 24 80");
             local = Some(attached);
         });
-        let local = local.unwrap();
-        shows(&mut monitor, TAKE_CONTROL_SCREEN);
-        settled(&hub, &alpha, before, "loss-06 alpha settled");
+        let mut local = local.unwrap();
+        // The hub monitor takes Alpha back from the local client, as Alpha's
+        // new client opens.
+        shows(&mut local, VIEWED_ELSEWHERE);
+        shows(&mut monitor, &hub_size());
         assert!(
-            monitor.screen().contains(TAKE_CONTROL_SCREEN),
+            !monitor.screen().contains(TAKE_CONTROL_SCREEN),
             "{}",
             monitor.screen()
         );
-        assert!(
-            !local.screen().contains(VIEWED_ELSEWHERE),
-            "{}",
-            local.screen()
-        );
-        assert!(controlled(&relay, &alpha), "the local client's");
+        assert!(controlled(&relay, &alpha), "the hub monitor's");
 
         hub.leave(monitor);
         drop(local);

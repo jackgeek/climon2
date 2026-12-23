@@ -525,8 +525,12 @@ link code uses none of them: its callers do, and pass time and randomness in.
   (`Answer::or_ended`), so one arriving with or after Enter still ends exec.
   `termination_signal()` and `take_resize()` are polled by the event loop,
   which must reread the size and suppress unchanged resizes.
-  `Signals::daemon()` ignores HUP/INT/PIPE and defers TERM. Registrations are
-  unregistered on drop; no terminal operations run in signal handlers.
+  `Signals::daemon()` ignores HUP/INT/PIPE and defers TERM. TERM and CHLD
+  also write to a self-pipe, which `watch()` watches and `take_wakes()`
+  empties, so the session loop's wait never sleeps through a termination or
+  the command's exit, even one that came just before the wait began (#1461).
+  Registrations are unregistered on drop; no terminal operations run in
+  signal handlers.
 - On Unix, `Bridged` holds a private `Nonblocking` (`src/terminal.unix.rs`)
   that makes both terminal handles nonblocking. It saves both flags before
   changing either, because stdin and stdout may share one open-file
@@ -720,13 +724,17 @@ For the session daemon and detached `exec` (#317; docs/for-humans/windows/lifecy
   `CreateProcessW` carrying the pseudoconsole and the job, inheritance off
   and null standard handles, and releases the pseudoconsole. `Hosted` reads output and writes
   input through one thread each and a bounded channel; `output_ended` is
-  `ERROR_BROKEN_PIPE`. `try_wait` reads the leader's handle; `close`, `end`
+  `ERROR_BROKEN_PIPE`. `Hosted::wait` is one `WSAPoll` over the caller's
+  sockets and a `notifier::Waker`, which the output thread raises after each
+  chunk it queued and a third thread raises once the leader ended, so the
+  daemon sleeps until something happens (#1926). The output side is
+  `src/pty.output.windows.rs`. `try_wait` reads the leader's handle; `close`, `end`
   (the job terminated with `0xC000013A`, then the leader's status) and
   `finish` are hang-up's steps. The output thread drops the pseudoconsole's
   start-up negotiation from the start of the output (#325), and the input
   thread first answers its device attributes request, so the answer to the
   command's own request reaches the command (#328). From `close` on, the
-  output thread drops what it reads and the output wait only sleeps: nothing
+  output thread drops what it reads and no output ends a wait: nothing
   reads the output during the grace, and a program writing as it ends on the
   close, as vim does, would otherwise block until the job ends it (#328).
 - `src/command.rs` (#322; docs/for-humans/windows/lifecycle.md,
@@ -785,10 +793,14 @@ For the client library and `c2 kill` (#318; library embedding, "Windows"):
 `climon2-test-term` fetches and verifies. The unit tests in
 `src/pty.windows.rs` prove, against the same ConPTY, that `Hosted::send_break`
 and `break_console` end a program keeping the default handler while the
-helper survives its own Ctrl+Break, and that a working directory over 260
-characters fails to start (`WIN-11`); and, on a clock they own, that a wait
-for output passes its whole timeout after a hang-up. Detached `exec`'s tests in
-`climon2-cli` prove the daemon's start. `tests/notifier_windows.rs`,
+helper survives its own Ctrl+Break, that a break sent before the leader has
+joined its console reaches it once it has, and ends with a leader that never
+joins (#1788), and that a working directory over 260 characters fails to start
+(`WIN-11`). Those in `src/pty.output.windows.rs` prove, on waits without a
+timeout, that output queued after a wait looked and before it sleeps ends it,
+that everything queued ends waits until it is read, that the output's end ends
+one wait only (#1921), and that nothing does after a hang-up. Detached
+`exec`'s tests in `climon2-cli` prove the daemon's start. `tests/notifier_windows.rs`,
 `tests/native_path_windows.rs` and the new cases in `tests/connection_windows.rs`
 and `tests/process_windows.rs` prove the client library's seams;
 `tests/library_windows.rs` proves the loader against the client library
@@ -826,8 +838,9 @@ For interactive `exec` and `attach` (#321; docs/for-humans/windows/lifecycle.md,
   for the next byte.
 - `src/pty.windows.rs` (#326): `Hosted::send_break` starts a helper, given
   the leader's PID, detached and unwaited; `break_console` is the helper's
-  work: it attaches to the leader's console, ignores Ctrl+Break itself and
-  generates it there. On Unix, `Signals::take_break` is always false.
+  work: it attaches to the leader's console, once the leader has joined it
+  (#1788), ignores Ctrl+Break itself and generates it there. On Unix,
+  `Signals::take_break` is always false.
 - `src/handoff.windows.rs`: `replace` starts a child, waits for it and exits
   with its raw status, as the launcher hands off to the CLI;
   `wait_through_console_events` is its handler routine alone: Ctrl+C and

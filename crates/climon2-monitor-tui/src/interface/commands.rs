@@ -123,7 +123,8 @@ impl Interface {
 
     /// Sends one prefix to the selected session.
     fn send_prefix(&mut self) {
-        self.submit(&mut vec![self.prefix]);
+        let prefix = vec![self.prefix];
+        self.ask(library::Action::Drive(Drive::Input(prefix)));
     }
 }
 

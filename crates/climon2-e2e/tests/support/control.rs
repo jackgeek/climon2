@@ -441,6 +441,7 @@ pub fn begin(period: u64, restoration: u64) -> Value {
             "period": counter(period),
             "restoration_id": counter(restoration),
             "geometry": { "cols": 80, "rows": 24 },
+            "last_screen": false,
         }),
     )
 }

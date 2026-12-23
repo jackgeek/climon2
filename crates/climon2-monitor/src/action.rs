@@ -47,6 +47,13 @@ pub enum Choice {
     /// Enter on a row (spec #73, "Enter"): selects it, and takes control
     /// of a connected one.
     Select(SessionAt),
+    /// The session is shown again without its user choosing it, as after a
+    /// view's connection came back (ADR 0019): it is selected, and taken
+    /// back only if this monitor held it while it was shown and nobody has
+    /// controlled it since. Otherwise it shows the take control screen. The
+    /// terminal interface never asks for this: it takes control of every
+    /// session it comes to show.
+    Return(SessionAt),
     /// The attention jump (spec #73, "Attention jump target").
     Jump,
     /// A confirmed Delete (#117): kills the session first while its row
@@ -69,7 +76,13 @@ pub enum Drive {
     TakeControl,
     /// Application input for the current target, as opaque bytes. It is
     /// refused without control.
+    ///
+    /// Keys typed while a resize restores the session again are kept until
+    /// it takes them, while [`crate::Monitor::typing`] says so.
     Input(Vec<u8>),
+    /// A mouse report for the target taking input now. It is dropped if
+    /// the target takes none, and never sent again.
+    Pointer(Vec<u8>),
     /// One part of a paste, for the target that took input when it began.
     Paste(Paste),
     /// The size its consumer can show changed: the selected controller is

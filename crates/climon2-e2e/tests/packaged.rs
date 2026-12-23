@@ -446,8 +446,11 @@ fn killed_installed_client_uses_daemon_leave_policy_and_leaves_nothing() {
     // that ignores hangup still runs, and at five seconds the group is
     // killed. A release archive has no hook: there the scenario only waits
     // for the cleanup, and the five seconds' real-time bound belongs to the
-    // release-timing suite (#1820).
+    // release-timing suite (#1820). The clock moves only once the grace has
+    // begun at 0: a daemon that noticed its client's death after the move
+    // would count its five seconds from there, and keep the group (#2065).
     if let Some(timers) = &timers {
+        kept_at(&package, timers, "hang-up grace", 0);
         kept_at(&package, timers, "hang-up grace", 4_999);
         let alive = nix::sys::signal::kill(nix::unistd::Pid::from_raw(command), None);
         assert!(

@@ -84,6 +84,15 @@ pub(super) struct Opened {
     pull: Option<clipboard::Pull>,
 }
 
+impl Opened {
+    /// Whether a clipboard copy is still on its way to it: its next bytes
+    /// are queued by a turn once it has room, which nothing announces when
+    /// it read all that was queued (#1461).
+    pub(super) fn pulling(&self) -> bool {
+        self.pull.is_some()
+    }
+}
+
 enum Role {
     /// A passive monitor connection: registered, not an attachment until
     /// its Acquire or a promotion converts it.
@@ -746,6 +755,7 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
         let begin = RestorationBegin {
             authority: ids(authority),
             geometry: wire_geometry(geometry),
+            last_screen: false,
         };
         self.send_wire(id, &begin.to_frame());
     }
@@ -848,6 +858,7 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
             return;
         }
         self.command_result = Some(result.clone());
+        self.send_last_screen();
         let status = self.status.finish(&self.moment, result);
         self.send_final(result, status, |_| true);
     }

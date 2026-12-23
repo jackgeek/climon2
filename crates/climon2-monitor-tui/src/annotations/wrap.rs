@@ -89,6 +89,7 @@ mod tests {
         assert_eq!(wrapped("abcdefgh", 3), ["abc", "def", "gh"]);
         assert_eq!(wrapped("a bcdefgh", 3), ["a ", "bcd", "efg", "h"]);
         assert_eq!(wrapped("ab\tcde", 5), ["ab\t", "cde"]);
+        assert_eq!(wrapped("abc\td", 3), ["abc\t", "d"]);
         assert_eq!(wrapped("界界界", 5), ["界界", "界"]);
         assert_eq!(wrapped("a bbb界", 4), ["a ", "bbb", "界"]);
         assert_eq!(wrapped("abc   d", 3), ["abc   ", "d"]);

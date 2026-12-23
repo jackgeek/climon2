@@ -25,6 +25,11 @@ impl Registrations {
         self.0.len() != registered
     }
 
+    /// Whether `conn` is registered.
+    pub(super) fn holds(&self, conn: ConnectionId) -> bool {
+        self.0.contains(&conn)
+    }
+
     /// Ends the newest registration, the one a promotion picks.
     pub(super) fn newest(&mut self) -> Option<ConnectionId> {
         self.0.pop()

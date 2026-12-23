@@ -141,6 +141,30 @@ impl Held {
         self.served.send(1, RelayStream::RequestRefused(refused));
     }
 
+    /// The session refused `request` without effect: a newer restoration
+    /// had begun.
+    fn overtaken(&self, request: &client::Request) {
+        let response = client::Response {
+            request_id: request.id,
+            outcome: native::REJECTED,
+            error: client::Error {
+                origin: native::ORIGIN_DAEMON,
+                code: "stale_restoration".into(),
+                message: "a newer restoration has begun".into(),
+            },
+            answer: client::Answer::None,
+        };
+        self.data(client::Data::Response(response));
+    }
+
+    fn data(&self, data: client::Data) {
+        let event = client::Event {
+            generation: 1,
+            data,
+        };
+        self.served.send(1, RelayStream::Event(event));
+    }
+
     /// The session accepted `request`, which frees its room.
     fn accept(&self, request: &client::Request) {
         for answer in accepting(request, 1) {
@@ -230,6 +254,10 @@ impl Held {
 
     fn typed(&mut self, bytes: &[u8]) {
         self.act(Action::Drive(Drive::Input(bytes.to_vec())));
+    }
+
+    fn pointed(&mut self, bytes: &[u8]) {
+        self.act(Action::Drive(Drive::Pointer(bytes.to_vec())));
     }
 
     /// The selected session's error slot.
@@ -413,5 +441,78 @@ fn nothing_refused_goes_again_over_the_next_link() {
     held.relink();
     held.granted();
     held.nothing_sent();
+    held.leave();
+}
+
+/// CTL-05 (#1919): a resize restores the session again in its control
+/// period. A key the session refused because that restoration had begun and
+/// one typed until it takes input go together under it, in order, once. A
+/// mouse report refused so, or made meanwhile, never does. While a modal
+/// covers the session, or before its period first takes input, no key is
+/// for it.
+#[test]
+fn keys_a_resizes_restoration_overtakes_go_under_it_and_mouse_reports_do_not() {
+    let mut held = Held::new();
+    let (first, ready) = held.granted();
+    assert!(held.monitor.typing(&held.consumer).is_none());
+    held.typed(b"early");
+    for request in [&first, &ready] {
+        held.accept(request);
+    }
+    for expected in ["Focus 1", "Viewing 1"] {
+        let request = held.next(expected);
+        held.accept(&request);
+    }
+    held.nothing_sent();
+
+    held.resize(100, 30);
+    let resize = held.next("Resize 100x30");
+    held.accept(&resize);
+    held.typed(b"a");
+    held.pointed(b"m");
+    let (key, report) = (held.next("Input a"), held.next("Input m"));
+    let restoration = client::Restoration {
+        period: 1,
+        restoration_id: 2,
+        geometry: client::Geometry {
+            columns: 100,
+            rows: 30,
+        },
+    };
+    held.data(client::Data::RestorationStart(restoration));
+    let hidden = held.next("Viewing 0");
+    held.accept(&hidden);
+    held.nothing_sent();
+    assert!(held.monitor.taking(&held.consumer).is_none());
+    assert!(held.monitor.typing(&held.consumer).is_some());
+    held.typed(b"b");
+    held.pointed(b"n");
+    held.consumer.presence.set(Presence::Covered);
+    assert!(held.monitor.typing(&held.consumer).is_none());
+    held.typed(b"covered");
+    held.consumer.presence.set(Presence::Viewed);
+    held.overtaken(&key);
+    held.overtaken(&report);
+    held.nothing_sent();
+
+    let complete = client::Barrier {
+        period: 1,
+        restoration_id: 2,
+    };
+    held.data(client::Data::RestorationComplete(complete));
+    let ready = held.next("Ready");
+    held.nothing_sent();
+    held.accept(&ready);
+    let kept = held.next("Input ab");
+    let Arguments::Input(input) = &kept.arguments else {
+        unreachable!("named as input");
+    };
+    assert_eq!(input.authority.restoration_id, 2);
+    held.next("Focus 1");
+    held.next("Viewing 1");
+    held.typed(b"c");
+    held.next("Input c");
+    held.nothing_sent();
+    assert_eq!(held.error(), None);
     held.leave();
 }

@@ -18,6 +18,8 @@ use climon2_core::{
 use climon2_platform::{
     process,
     pty::{self, Clock, Hosted, Start, StartFailure, Startup},
+    runtime::{self, SocketStream},
+    waiting::{Interest, Watch},
 };
 use std::{
     ffi::{OsStr, OsString},
@@ -230,6 +232,75 @@ fn a_startup_socket_beside_no_folder_fails_the_start() {
             message: "cannot bind command startup socket",
         })
     );
+}
+
+/// One wait covers the terminal and the caller's own handles (#1461): it ends
+/// once either is ready, and goes on listening to the others once a hang-up
+/// closed the terminal. Without a timeout, a wait that missed what it watches
+/// would never end.
+#[test]
+fn a_wait_ends_on_output_or_on_another_handle() {
+    let mut hosted = start(&["sh", "-c", "read line; printf 'got\\n'; exec sleep 600"]);
+    let folder = tempfile::tempdir_in(runtime::temp_root()).unwrap();
+    let path = folder.path().join("s.sock");
+    let listener = runtime::bind(&path).unwrap();
+    let watched = || vec![Watch::new(&listener, Interest::Read)];
+    // The line's echo is output too.
+    hosted.write(b"\n").unwrap();
+    hosted.wait(watched(), Duration::MAX);
+    assert_ne!(hosted.read(&mut [0; 64]).unwrap(), 0);
+    let _client = SocketStream::connect(&path).unwrap();
+    hosted.wait(watched(), Duration::MAX);
+    hosted.hang_up().unwrap();
+    hosted.wait(watched(), Duration::MAX);
+    assert_eq!(ended(&mut hosted), signal(1));
+    hosted.end_hangup().unwrap();
+}
+
+/// A command that closed its terminal and goes on: nothing waits to be read,
+/// so a wait is not ended by it, only by what a process prints there again,
+/// be it a job that kept the terminal open or the command once it opened it
+/// anew. The output ends with the command (#1909). The command holds `go`
+/// open for writing too, so its second read never ends at the first line's
+/// writer closing late.
+#[test]
+fn a_command_that_closed_its_terminal_has_output_again_until_it_ends() {
+    let script = "mkfifo job go
+        (read line < job; echo job; exec <&- >&- 2>&-; : > closed) &
+        exec 3<>go <&- >&- 2>&-
+        read line <&3; echo again > /dev/tty
+        read line <&3; exit 7";
+    let folder = tempfile::tempdir().unwrap();
+    let mut hosted = started(&["sh", "-c", script], folder.path()).unwrap();
+    let tell = |pipe: &str| {
+        let pipe = folder.path().join(pipe);
+        give_up::wait_for("the command's pipe", || pipe.exists().then_some(()));
+        std::fs::write(pipe, "\n").unwrap();
+    };
+    tell("job");
+    read_until(&hosted, "job");
+    // Nothing has the terminal open any more, yet nothing ended.
+    let closed = folder.path().join("closed");
+    give_up::wait_for("the job to close the terminal", || {
+        closed.exists().then_some(())
+    });
+    let mut bytes = [0; 64];
+    let nothing = hosted.read(&mut bytes).unwrap_err();
+    assert_eq!(nothing.kind(), io::ErrorKind::WouldBlock);
+    tell("go");
+    // A wait may end early with nothing to read, as one did on macOS.
+    let count = loop {
+        hosted.wait(Vec::new(), Duration::MAX);
+        match hosted.read(&mut bytes) {
+            Ok(count) => break count,
+            Err(error) => assert_eq!(error.kind(), io::ErrorKind::WouldBlock),
+        }
+    };
+    assert_eq!(&bytes[..count], b"again\r\n");
+    tell("go");
+    assert_eq!(ended(&mut hosted), ExitStatus::Command(7));
+    let end = output_end(&hosted);
+    assert!(is_output_end(&end), "{end:?}");
 }
 
 /// Hanging up closes the terminal: its command gets SIGHUP and ends, and its

@@ -255,6 +255,11 @@ mod tests {
         assert_eq!(note("one two three four"), ["one two", "three", "four"]);
         assert_eq!(note("a\tb\n\nc"), ["a b", "", "c"]);
         assert_eq!(
+            note("abcdefgh\ti"),
+            ["abcdefgh", "i", ""],
+            "a tab after a full row"
+        );
+        assert_eq!(
             note("abcdefghijklmnopqrstuvwx"),
             ["abcdefgh", "ijklmnop", "qrstuvwx"]
         );

@@ -209,7 +209,7 @@ fn resizes_between_direct_and_derived_switch_presentation() {
     assert_eq!(
         update,
         [
-            "\x1b[?2026l\x1b[r\x1b[?6l\x1b[4l\x1b[20l\x1b[?7h\x1b[0m",
+            "\x1b[?2026l\x1b[r\x1b[?6l\x1b[4l\x1b[20l\x1b[?7h\x1b[0m\x0f\x1b(B\x1b)B\x1b[?5W",
             &painted(1, "a"),
             &painted(2, ""),
             "\x1b[3;1H\x1b[0m\x1b[J\x1b[1;2H",
@@ -236,7 +236,7 @@ fn resizes_between_direct_and_derived_switch_presentation() {
             painted(1, "a"),
             painted(2, ""),
             painted(3, ""),
-            "\x1b[1;2H\x1b[?6l\x1b[20l\x1b[?7h\x1b[4h\x1b[1;2H\x1b[0m".into()
+            "\x1b[1;2H\x1b[1;1H\x1b[0ma\x1b[?6l\x1b[20l\x1b[?7h\x1b[4h\x1b[1;2H\x1b[0m".into()
         ]
         .concat()
     );

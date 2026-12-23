@@ -5,6 +5,7 @@
 //! only when the user asks for a text selection's copy, by either. The
 //! session showing is asked afresh for each report, each copy and before
 //! each frame, so a text selection never outlasts what it showed.
+use super::input::{Gathered, Kind};
 use super::*;
 use library::{Canvas, Session, SessionAt};
 use ratatui::layout::Rect;
@@ -81,13 +82,14 @@ impl Interface {
         &mut self,
         (mouse, cell): (Mouse, mouse::Cell),
         (modes, within): (&Modes, bool),
-        typed: &mut Vec<u8>,
+        typed: &mut Gathered,
     ) {
         let off = modes.mouse_reporting == MouseReporting::Off;
         if self.selecting.owns(mouse, within, off) {
             self.selected(mouse);
         } else {
-            mouse::encode(mouse, cell, modes, typed);
+            let reports = self.gather(typed, Kind::Reports);
+            mouse::encode(mouse, cell, modes, reports);
         }
     }
 
@@ -228,7 +230,9 @@ impl Interface {
 
 #[cfg(test)]
 mod tests {
+    use super::super::Drive;
     use super::super::tests::{Runtime, STILL, Still, Stopping, started_with};
+    use super::Gathered;
     use super::{Canvas, Copy, Lines, Mouse, Rect, Selecting, Session, SessionAt};
     use crate::mouse::Cell;
     use climon2_monitor::{Clock, TakeControlScreen};
@@ -510,9 +514,13 @@ mod tests {
             released,
         };
         let mut sent = |code, released, modes| {
-            let mut typed = Vec::new();
+            let mut typed = Gathered::default();
             interface.pointed((report(code, released), cell), (modes, true), &mut typed);
-            String::from_utf8(typed).unwrap()
+            match typed.take() {
+                None => String::new(),
+                Some(Drive::Pointer(sent)) => String::from_utf8(sent).unwrap(),
+                Some(other) => panic!("mouse reports sent as {other:?}"),
+            }
         };
         for held in [0, 12] {
             let said = |code: u16, last: char| format!("\x1b[<{code};3;2{last}");

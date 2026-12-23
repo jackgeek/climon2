@@ -1,11 +1,12 @@
 //! The unchanged Alacritty engine behind a small private seam: feeding steps,
 //! draining events, history capacity and reading grids.
 
-use crate::geometry::Geometry;
+use crate::{carried::Carried, classify::Policy, geometry::Geometry, onward::Onward, token::Kind};
 use alacritty_terminal::{
     Grid, Term,
     event::{Event, EventListener},
     grid::{Dimensions, Scroll},
+    index::Column,
     term::{Config, Osc52, TermMode, cell::Cell},
     vte::ansi::{CursorStyle, Handler, NamedPrivateMode, PrivateMode, Processor, Timeout},
 };
@@ -34,6 +35,9 @@ impl Timeout for Unbuffered {
         false
     }
 }
+
+/// A new or reset engine has a tab stop every so many columns.
+const USUAL_TABS: usize = 8;
 
 struct Size(Geometry);
 
@@ -91,6 +95,7 @@ pub(crate) struct Core<L> {
     /// The cursor style the engine reports while the application has set
     /// none.
     unset: CursorStyle,
+    carried: Carried,
 }
 
 impl<L: EventListener> Core<L> {
@@ -98,6 +103,7 @@ impl<L: EventListener> Core<L> {
         let mut core = Self {
             term: Term::new(config(history, unset), &Size(geometry), listener),
             unset,
+            carried: Carried::new(usize::from(geometry.rows())),
         };
         core.reset();
         core
@@ -112,6 +118,55 @@ impl<L: EventListener> Core<L> {
 
     pub(crate) fn advance(&mut self, parser: &mut Parser, bytes: &[u8]) {
         parser.0.advance(&mut self.term, bytes);
+    }
+
+    /// Follow a token whose `bytes` were just executed in what a
+    /// restoration carries.
+    pub(crate) fn follow(&mut self, kind: Kind, bytes: &[u8], policy: &Policy) {
+        let rows = self.term.screen_lines();
+        self.carried.follow(kind, bytes, policy, rows);
+    }
+
+    pub(crate) fn carried(&self) -> Carried {
+        self.carried
+    }
+
+    /// What a host that shows both screens needs for later output to paint
+    /// there as it does here.
+    pub(crate) fn onward(&mut self) -> Onward<'_> {
+        let tabs = self.tab_stops();
+        Onward {
+            mode: self.mode(),
+            active: self.active(),
+            carried: self.carried,
+            tabs,
+        }
+    }
+
+    /// The columns of the tab stops, unless they are the usual ones. The
+    /// engine keeps them private, so its cursor is moved between them and put
+    /// back. A stop in the last column, where a tab stops anyway, is not
+    /// seen: it would count only once the terminal was widened.
+    fn tab_stops(&mut self) -> Option<Vec<usize>> {
+        let usual = |column: &usize| column.is_multiple_of(USUAL_TABS);
+        let cursor = self.term.grid().cursor.clone();
+        let last = self.term.columns() - 1;
+        self.term.grid_mut().cursor.point.column = Column(1);
+        self.term.move_backward_tabs(1);
+        let first = Some(0).filter(|_| self.column() == 0);
+        self.term.grid_mut().cursor.point.column = Column(0);
+        let rest = std::iter::from_fn(|| {
+            self.term.move_forward_tabs(1);
+            Some(self.column()).filter(|&column| column < last)
+        });
+        let stops: Vec<usize> = first.into_iter().chain(rest).collect();
+        self.term.grid_mut().cursor = cursor;
+        (!stops.iter().copied().eq((0..last).filter(usual))).then_some(stops)
+    }
+
+    /// The cursor's column on the active screen, counted from 0.
+    fn column(&self) -> usize {
+        self.active().cursor.point.column.0
     }
 
     /// Print `character` `count` times, as vte does for `CSI n b`.
@@ -308,6 +363,16 @@ impl Engine {
         self.core.mode()
     }
 
+    /// See [`Core::follow`].
+    pub(crate) fn follow(&mut self, kind: Kind, bytes: &[u8], policy: &Policy) {
+        self.core.follow(kind, bytes, policy);
+    }
+
+    /// See [`Core::onward`].
+    pub(crate) fn onward(&mut self) -> Onward<'_> {
+        self.core.onward()
+    }
+
     /// Change the normal screen's history capacity, dropping its oldest rows
     /// beyond it. The title event `set_options` always emits is discarded.
     pub(crate) fn set_history(&mut self, rows: usize) {
@@ -317,6 +382,7 @@ impl Engine {
 
     pub(crate) fn resize(&mut self, geometry: Geometry) {
         self.core.term.resize(Size(geometry));
+        self.core.carried.resized(usize::from(geometry.rows()));
         self.remember_cursor();
     }
 

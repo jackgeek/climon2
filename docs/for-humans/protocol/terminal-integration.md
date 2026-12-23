@@ -78,8 +78,10 @@ selected connected session the monitor does not control shows only the
 one is bound and key hints are on), never its cache; that key, unprefixed,
 acquires it and is consumed, even on a host too small to show it (owner
 decision on #110), does nothing in a modal and is ordinary input for a
-ready controller. Switching keeps background control, and the monitor
-never takes control back by itself. Each
+ready controller. Switching away yields the session left where its
+session daemon offers `yield-v1`, and otherwise keeps background control
+([Retained control](README.md#retained-control)); the monitor
+never takes control back by itself from another client. Each
 [session](../../../GLOSSARY.md#sessions) has one allocation-bounded model, kept for
 the monitor's run: each [restoration](../../../GLOSSARY.md#restoration-and-presentation)
 is staged and replaces the model whole once complete, and only then is
@@ -101,7 +103,9 @@ host under four rows or five columns shows `Terminal too small` and sends no
 resize. Input readiness (applied, Ready accepted and a frame that shows the
 restoration now: selected, uncovered and with room) is tracked for the input
 router ([#109](https://github.com/jackgeek/climon2/issues/109)), which
-forwards keys to the selected session only while that readiness holds.
+forwards keys to the selected session only while that readiness holds, or
+[keeps them](#transparent-keyboard-and-exact-paste) while a resize restores it
+again ([#1919](https://github.com/jackgeek/climon2/issues/1919)).
 
 **Implemented with packaged evidence ([#111](https://github.com/jackgeek/climon2/issues/111)):**
 [exact paste](#transparent-keyboard-and-exact-paste), mouse and focus for
@@ -111,7 +115,8 @@ bracketed-paste mode is on; a pending prefix before it becomes one literal
 prefix for that target, and none is left pending. A paste or gesture whose
 target stops taking input (a modal, a switch, a new control period or
 restoration, revocation or disconnect) is discarded through its end marker
-or release, and a pending prefix is discarded on such a change. A bracketed
+or release, and a pending prefix is discarded on such a change, except a new
+restoration in the same control period. A bracketed
 paste cut short while its control period lasts (a new restoration, a host
 too small) owes its application the end marker, sent under the session's
 current authority once that restoration is ready (owner decision on #111);
@@ -233,14 +238,46 @@ colors/rendition, cursor, modes, and
 This is fidelity to the
 [qualified engine and filtering/restoration limits](../../adr/0007-daemon-owned-virtual-terminal.md),
 not a claim of complete xterm support. The current engine supports alternate
-screen mode 1049, not 47/1047. Current restoration omits scroll regions, tab
-stops, character sets, palette changes, keyboard-protocol modes, and hyperlinks;
+screen mode 1049, not 47/1047. Current restoration omits palette changes, keyboard-protocol modes, and hyperlinks;
 the normal saved-cursor exception and moving history restoration still apply.
 Keyboard-protocol negotiation, [OSC](TERMS.md#osc) clipboard and hyperlinks
 remain filtered, not newly supported by choosing a renderer: a session's
 clipboard writes reach the host only through the monitor's consent key
 ([below](#session-clipboard-copies)). Invalid
 [UTF-8](TERMS.md#unicode-and-utf-8) application bytes alone are not a protocol error.
+
+**Implemented ([#1892](https://github.com/jackgeek/climon2/issues/1892)):** a
+restoration also carries state that paints nothing itself but decides what
+later output paints. After the screen it sends, in this order and only where
+they differ from a fresh terminal's:
+
+1. The tab stops: `ESC [ 3 g`, then `ESC [ n G` and `ESC H` for each stop.
+2. The character sets G0 and G1 as text or line drawing (`ESC ( 0`,
+   `ESC ) 0`), and `SO` when G1 is in use. The saved cursor's sets are sent
+   with the saved cursor.
+3. The character that `ESC [ n b` repeats: it is printed once more over a cell
+   that already shows it, or on a blank cell that is then erased, so the
+   screen does not change.
+4. The scroll region, `ESC [ top ; bottom r`. In origin mode the cursor is then
+   positioned from the region's top row.
+
+When the cursor waits to wrap after the last column, the character there is
+printed again after the scroll region, with the character sets and the repeated
+character. The restoration's first bytes put a host an earlier stream used back
+to text in both sets, `SI` and the usual tab stops, and so does the release;
+the tab stops with `ESC [ ? 5 W`, which some terminals ignore. A client or
+renderer needs nothing new: it applies the bytes in order. Left out are:
+
+- a repeated character that is a combining mark, one that the screen neither
+  shows nor has a blank cell for, and one that is not the character before
+  a waiting wrap;
+- a cursor above the scroll region in origin mode, which no sequence can
+  position: it goes to the region's top row;
+- the character sets G2 and G3, which the engine never puts in use;
+- a wrap waiting at the saved cursor, and which rows of the screen a wrap
+  joined, which matters only when the terminal is resized;
+- a tab stop in the last column, where a tab stops anyway: it is missing only
+  once the terminal is widened.
 
 **Implemented ([#179](https://github.com/jackgeek/climon2/issues/179)):** the
 session's virtual terminal starts with alternate scroll (mode 1007) off, as
@@ -249,8 +286,8 @@ application turns it on with `ESC [ ? 1007 h`; `ESC [ ? 1007 l` and a full
 reset (`ESC c`) turn it off again. Every restoration sends the mode as the
 application left it, so a restoration before the application set it sends
 `ESC [ ? 1007 l`, and one after sends `ESC [ ? 1007 h`. **Decided (owner,
-2026-11-13):** for ordinary attaches this is the one intended change to the
-restoration bytes, which used to send `ESC [ ? 1007 h` although no application
+2026-11-13):** for ordinary attaches this was then the one intended change to
+the restoration bytes, which used to send `ESC [ ? 1007 h` although no application
 asked for it. A monitor's model starts the same way, so its views report
 alternate scroll only once the application enables it.
 
@@ -523,7 +560,14 @@ The unprefixed takeover key only takes control of the selected revoked target,
 is consumed rather than replayed, and is ordinary input when controlling/ready.
 Selector/modal UI owns nonglobal keys/paste and never takes over via that key.
 Empty, revoked, restoring, stale-inspection, and too-small targets do not buffer
-application input for later.
+application input for later. A resize is the one exception ([#1919](https://github.com/jackgeek/climon2/issues/1919)):
+it restores the session again within its control period, and the user goes on
+typing at the same session. Once a restoration of that period has taken input,
+keys typed while a resize restores it again are kept, at most 64 KiB, and sent
+once, in order, when the new restoration is ready. Keys the daemon refused
+without effect because that restoration overtook them are sent again before
+them. Kept keys never outlive the control period. Mouse reports and pastes are
+not kept.
 
 Ctrl+[ remains allowed as prefix: bare Escape waits, and legacy
 Alt+x or Alt+n can be identical to prefix+x or prefix+n.
@@ -546,9 +590,11 @@ prefix+j. If paste begins after a pending prefix, emit one literal prefix to the
 current accepting target (otherwise discard it), then handle paste as data.
 Pasted bytes never complete a pending command; paste end leaves no pending prefix.
 
-Opening/closing modal UI, switching target, changing control period, new
-restoration, disconnect/revocation, or otherwise losing input validity clears
-pending prefix and invalidates an open paste. Discard remaining payload through
+Opening/closing modal UI, switching target, changing control period,
+disconnect/revocation, or otherwise losing input validity clears
+pending prefix and invalidates an open paste. A new restoration in the same
+control period, which only a resize brings, invalidates an open paste but
+leaves a pending prefix waiting for its key ([#1919](https://github.com/jackgeek/climon2/issues/1919)). Discard remaining payload through
 its end marker even if a target later becomes ready. Never forward an old paste
 or gesture to another session/generation/authority.
 

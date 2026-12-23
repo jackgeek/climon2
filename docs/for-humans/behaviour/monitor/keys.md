@@ -142,7 +142,8 @@ These rules are older than the key modes, and unchanged:
   second prefix sends one through, the key-mode slot shows the
   [pending-prefix cue](chrome.md#the-pending-prefix-cue) (KEY-15).
 - A pending prefix is dropped when the selected session, what covers it, or
-  control changes.
+  control changes. A resize changes none of them: the prefix still waits, and
+  keys typed while the session is redrawn at its new size reach it.
 - A paste after a pending prefix gives a session that takes input one literal
   prefix, then the paste. A paste never runs or completes a command.
 - A lone Escape is classified by the byte after it.

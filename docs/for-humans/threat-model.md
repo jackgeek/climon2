@@ -39,7 +39,18 @@ Two other boundaries have their own records and are not repeated here:
   a user who chooses one must put it where no other user can replace it. On
   Linux and macOS each daemon also checks that every connection comes from the
   same OS user; on Windows the directory's access control is the only barrier
-  ([ADR 0003](../adr/0003-platform-and-shell-seams.md)).
+  ([ADR 0003](../adr/0003-platform-and-shell-seams.md)). Every connection a
+  daemon accepts is therefore the user's own. A daemon sends a session's
+  screen to a connection that does not control the session in one case
+  only without being asked: once, as the session ends, to the one
+  connection that [yielded](../../GLOSSARY.md#attachment-and-control)
+  control of it last, and only if nobody has controlled the session since
+  ([last screen](protocol/daemon-client/event-restoration-begin.md#last-screen)).
+  It grants that connection nothing. A connection that never controlled the
+  session receives none, and no connection receives a running session's
+  output without controlling it. This is not a defence against another
+  program of the same user, which can take control of a session and read
+  its screen.
 - **Monitor links** between machines treat the network as hostile and encrypt
   end to end ([monitor link protocol](protocol/monitor-link/README.md), threat
   model on [#192](https://github.com/jackgeek/climon2/issues/192)).

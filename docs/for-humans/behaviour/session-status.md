@@ -411,7 +411,13 @@ Implementing progress [UI](../protocol/TERMS.md#ui) is not part of this revision
 [attachment](../../../GLOSSARY.md#attachment-and-control). Only a connected controller
 whose selected session has reached displayed
 [readiness](../../../GLOSSARY.md#protocol-and-plugin-concepts) can count as viewing.
-A background client may retain control without viewing.
+A [monitor](../../../GLOSSARY.md#sessions)
+[yields](../../../GLOSSARY.md#attachment-and-control) a session it stops
+showing, and takes control of it again when it next shows it
+([control follows showing](monitor/lifecycle.md#control-follows-showing)).
+A background client retains control without viewing only where it cannot
+yield: with a session daemon that lacks `yield-v1`, and for a remote
+session.
 
 Switching away, exiting, disconnecting, or
 [revocation](../../../GLOSSARY.md#attachment-and-control) clears that attachment's
@@ -744,6 +750,11 @@ first hands back to the most recently controlling attachment, otherwise promotes
 the newest accepted passive registration, before final-participant
 [leave policy](../../../GLOSSARY.md#attachment-and-control). Registration alone does
 not take over a detached session. Committed termination overrides succession.
+A yield is not such a departure: it hands back to a remaining attachment and
+never promotes, and with no attachment left the session runs on with no
+controller and reports the `detached` lifecycle. So an ordinary session
+outlives a monitor that yielded it and then exited or was killed
+([ADR 0019](../../adr/0019-control-follows-showing.md)).
 No new native-crash survival guarantee is implied.
 [Kept sessions](../../../GLOSSARY.md#sessions) explicitly survive zero clients for
 their entire lifetime, including later attachment loss, until command completion

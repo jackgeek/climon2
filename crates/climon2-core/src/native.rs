@@ -139,6 +139,10 @@ pub const GEOMETRY: u32 = 13;
 pub const DIAGNOSTIC: u32 = 14;
 pub const CLIPBOARD: u32 = 15;
 pub const ANNOTATIONS: u32 = 16;
+/// The beginning of a session's last screen (#1913): `data.restoration`,
+/// as a restoration's beginning, but with no grant before it and no
+/// control with it. Its Display and its complete follow.
+pub const LAST_SCREEN_BEGIN: u32 = 17;
 
 pub const ATTACH: u32 = 1;
 pub const TAKE_CONTROL: u32 = 2;

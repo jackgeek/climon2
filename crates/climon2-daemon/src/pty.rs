@@ -12,14 +12,22 @@ use climon2_core::{
     protocol::TerminalSize,
     wire::{CommandResult, Family},
 };
-use climon2_platform::pty::{self, Clock as _, Hosted, Start, StartFailure};
+use climon2_platform::{
+    pty::{self, Clock as _, Hosted, Start, StartFailure},
+    waiting::Watch,
+};
 use std::{
     io,
     process::Command,
     time::{Duration, Instant},
 };
 
+/// How soon job looks follow each other while the terminal is active.
 const OBSERVE_JOBS: Duration = Duration::from_millis(100);
+/// How long after its last input or output the terminal stays active.
+const ACTIVE: Duration = Duration::from_secs(1);
+/// How soon job looks follow each other once the terminal is quiet.
+const QUIET_LOOKS: Duration = Duration::from_secs(1);
 /// How long a command has to start, inside the launcher's five seconds.
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(4);
 
@@ -33,7 +41,7 @@ pub(crate) const BREAK: Option<Family> = if pty::CTRL_BREAK {
 
 pub(crate) struct Pty {
     hosted: Hosted,
-    job_looks: Paced,
+    job_looks: JobLooks,
     /// The command's result; `None` until its leader has exited.
     status: Option<CommandResult>,
 }
@@ -52,7 +60,7 @@ impl Pty {
         tracing::debug!(command_pid = hosted.pid(), "command terminal created");
         Ok(Self {
             hosted,
-            job_looks: Paced::new(OBSERVE_JOBS, crate::timers::now()),
+            job_looks: JobLooks::new(crate::timers::now()),
             status: None,
         })
     }
@@ -79,12 +87,23 @@ impl Pty {
         }
         #[cfg(feature = "test-hooks")]
         let bytes = trickle(bytes);
-        self.hosted.write(bytes)
+        let written = self.hosted.write(bytes);
+        self.job_looks.carried(&written);
+        written
     }
 
-    /// Waits at most `open` for output (or hangup) without reading it;
-    /// after hang-up, with no terminal to wait on and so no output to end
-    /// the wait, `closed` on the daemon's clock.
+    /// Waits at most `timeout` for output (or hangup) without reading it,
+    /// or for any of `others`; on Windows also for the command's end
+    /// ([`Hosted::wait`]).
+    pub fn wait<'a>(&'a self, others: Vec<Watch<'a>>, timeout: Duration) {
+        self.hosted.wait(others, timeout);
+    }
+
+    /// The session loop's wait while a test hook that it finds by looking
+    /// at a file is set: at most `open` for output alone; after hang-up,
+    /// with no terminal to wait on and so no output to end the wait,
+    /// `closed` on the daemon's clock.
+    #[cfg(feature = "test-hooks")]
     pub fn wait_readable(&self, open: Duration, closed: Duration) {
         if self.hosted.wait_readable(open) {
             return;
@@ -93,8 +112,10 @@ impl Pty {
     }
 
     /// Only the session output pump calls this, while the terminal is open.
-    pub fn read_output(&self, bytes: &mut [u8]) -> io::Result<usize> {
-        self.hosted.read(bytes)
+    pub fn read_output(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+        let read = self.hosted.read(bytes);
+        self.job_looks.carried(&read);
+        read
     }
 
     pub fn try_wait(&mut self) -> io::Result<Option<CommandResult>> {
@@ -146,11 +167,16 @@ impl Pty {
     }
 
     /// Records the command session's job groups while its leader may still hold the terminal;
-    /// at most every `OBSERVE_JOBS`, as each look lists the terminal's processes.
+    /// paced by [`JobLooks`], as each look lists the terminal's processes.
     pub fn observe_jobs(&mut self) -> io::Result<()> {
         let hosted = &mut self.hosted;
         self.job_looks
             .run(crate::timers::now, || hosted.observe_jobs())
+    }
+
+    /// When the next job look is due, on the daemon's clock.
+    pub fn next_look(&self) -> Instant {
+        self.job_looks.due()
     }
 }
 
@@ -223,29 +249,60 @@ fn trickle(bytes: &[u8]) -> &[u8] {
     &bytes[..bytes.len().min(1)]
 }
 
-/// An action paced to once per `period`, counted from when its last run
-/// ended: an action slower than its period, as the job look is on a loaded
-/// machine, still leaves a period of turns without it (#645).
-struct Paced {
-    period: Duration,
+/// When the command session's job groups are looked at (#1461). While the
+/// terminal carried input or output within [`ACTIVE`], as when a shell
+/// starts the jobs it was told to, a look follows the last one's end by
+/// [`OBSERVE_JOBS`]; once it has been quiet, by [`QUIET_LOOKS`], so a session
+/// that prints nothing wakes its daemon rarely. Either period counts from
+/// when the last look ended: a look slower than its period, as on a loaded
+/// machine, still leaves a period of turns without one (#645).
+struct JobLooks {
     ended: Instant,
+    active_until: Instant,
+    /// The terminal carried bytes since the last [`JobLooks::run`].
+    touched: bool,
 }
 
-impl Paced {
-    fn new(period: Duration, now: Instant) -> Self {
-        Self { period, ended: now }
+impl JobLooks {
+    /// The terminal counts as active at `now`, as its command just started.
+    fn new(now: Instant) -> Self {
+        Self {
+            ended: now,
+            active_until: now + ACTIVE,
+            touched: false,
+        }
     }
 
-    /// Runs `action` if it is due by `clock`, returning its result.
+    /// A read or write of the terminal: bytes it carried make the next run
+    /// note the terminal active.
+    fn carried(&mut self, result: &io::Result<usize>) {
+        self.touched |= matches!(result, Ok(count) if *count > 0);
+    }
+
+    /// When the next look is due. Bytes not yet noted keep the terminal
+    /// active.
+    fn due(&self) -> Instant {
+        let soon = self.ended + OBSERVE_JOBS;
+        if self.touched || soon <= self.active_until {
+            return soon;
+        }
+        self.ended + QUIET_LOOKS
+    }
+
+    /// Runs `look` if it is due by `clock`, returning its result.
     fn run(
         &mut self,
         clock: impl Fn() -> Instant,
-        action: impl FnOnce() -> io::Result<()>,
+        look: impl FnOnce() -> io::Result<()>,
     ) -> io::Result<()> {
-        if clock().saturating_duration_since(self.ended) < self.period {
+        let now = clock();
+        if std::mem::take(&mut self.touched) {
+            self.active_until = now + ACTIVE;
+        }
+        if now < self.due() {
             return Ok(());
         }
-        let result = action();
+        let result = look();
         self.ended = clock();
         result
     }
@@ -254,17 +311,17 @@ impl Paced {
 #[cfg(test)]
 mod tests {
     use super::{
-        CommandResult, ExitStatus, Paced, StartFailure, command_result, failure, no_break,
+        ACTIVE, CommandResult, ExitStatus, JobLooks, OBSERVE_JOBS, QUIET_LOOKS, StartFailure,
+        command_result, failure, no_break,
     };
     use climon2_platform::clock::epoch;
     use std::{
         cell::{Cell, RefCell},
         io,
         num::NonZeroU32,
-        time::{Duration, Instant},
+        time::Duration,
     };
 
-    const PERIOD: Duration = Duration::from_millis(100);
     const TICK: Duration = Duration::from_nanos(1);
 
     #[test]
@@ -273,39 +330,42 @@ mod tests {
         assert_eq!(error.kind(), io::ErrorKind::Unsupported);
     }
 
-    /// A clock the test moves, and the times at which the action ran.
+    /// A clock the test moves, and the times at which a look ran, both
+    /// counted from the clock's start.
     struct Turns {
-        start: Instant,
-        now: Cell<Instant>,
+        now: Cell<Duration>,
         runs: RefCell<Vec<Duration>>,
+        looks: RefCell<JobLooks>,
     }
 
     impl Turns {
         fn new() -> Self {
-            let start = epoch();
             Self {
-                start,
-                now: Cell::new(start),
+                now: Cell::default(),
                 runs: RefCell::default(),
+                looks: RefCell::new(JobLooks::new(epoch())),
             }
         }
 
-        fn at(&self, offset: Duration) {
-            self.now.set(self.start + offset);
+        /// One turn at `now` whose look, if it runs, takes `lasting`.
+        fn turn(&self, now: Duration, lasting: Duration) {
+            self.now.set(now);
+            let look = || {
+                self.runs.borrow_mut().push(self.now.get());
+                self.now.set(self.now.get() + lasting);
+                Ok(())
+            };
+            let clock = || epoch() + self.now.get();
+            self.looks.borrow_mut().run(clock, look).unwrap();
         }
 
-        /// One turn whose action, if it runs, takes `lasting`.
-        fn turn(&self, paced: &mut Paced, lasting: Duration) {
-            paced
-                .run(
-                    || self.now.get(),
-                    || {
-                        self.runs.borrow_mut().push(self.now.get() - self.start);
-                        self.now.set(self.now.get() + lasting);
-                        Ok(())
-                    },
-                )
-                .unwrap();
+        /// The terminal's last read or write came to `result`.
+        fn carried(&self, result: io::Result<usize>) {
+            self.looks.borrow_mut().carried(&result);
+        }
+
+        fn due(&self) -> Duration {
+            self.looks.borrow().due() - epoch()
         }
 
         fn runs(&self) -> Vec<Duration> {
@@ -313,44 +373,65 @@ mod tests {
         }
     }
 
+    /// While the command has just started, a look is due once its period
+    /// has passed, and not again within the next.
     #[test]
-    fn an_action_is_due_once_its_period_has_passed() {
+    fn an_active_terminal_is_looked_at_once_per_period() {
         let turns = Turns::new();
-        let mut paced = Paced::new(PERIOD, turns.start);
-        turns.at(PERIOD - TICK);
-        turns.turn(&mut paced, Duration::ZERO);
+        assert_eq!(turns.due(), OBSERVE_JOBS);
+        turns.turn(OBSERVE_JOBS - TICK, Duration::ZERO);
         assert!(turns.runs().is_empty());
-        turns.at(PERIOD);
-        turns.turn(&mut paced, Duration::ZERO);
-        turns.turn(&mut paced, Duration::ZERO);
-        assert_eq!(turns.runs(), [PERIOD]);
+        turns.turn(OBSERVE_JOBS, Duration::ZERO);
+        turns.turn(OBSERVE_JOBS, Duration::ZERO);
+        assert_eq!(turns.runs(), [OBSERVE_JOBS]);
+        assert_eq!(turns.due(), OBSERVE_JOBS * 2);
     }
 
     /// #645: a job look slower than its period, as the /proc scan is under
     /// load, still leaves a whole period of turns without a look after it.
     #[test]
-    fn an_action_slower_than_its_period_waits_a_period_after_it_ended() {
+    fn a_look_slower_than_its_period_waits_a_period_after_it_ended() {
         let turns = Turns::new();
-        let mut paced = Paced::new(PERIOD, turns.start);
-        turns.at(PERIOD);
-        turns.turn(&mut paced, PERIOD * 3);
-        let ended = PERIOD * 4;
-        turns.turn(&mut paced, Duration::ZERO);
-        turns.at(ended + PERIOD - TICK);
-        turns.turn(&mut paced, Duration::ZERO);
-        assert_eq!(turns.runs(), [PERIOD]);
-        turns.at(ended + PERIOD);
-        turns.turn(&mut paced, Duration::ZERO);
-        assert_eq!(turns.runs(), [PERIOD, ended + PERIOD]);
+        turns.turn(OBSERVE_JOBS, OBSERVE_JOBS * 3);
+        let ended = OBSERVE_JOBS * 4;
+        turns.turn(ended, Duration::ZERO);
+        turns.turn(ended + OBSERVE_JOBS - TICK, Duration::ZERO);
+        assert_eq!(turns.runs(), [OBSERVE_JOBS]);
+        turns.turn(ended + OBSERVE_JOBS, Duration::ZERO);
+        assert_eq!(turns.runs(), [OBSERVE_JOBS, ended + OBSERVE_JOBS]);
+    }
+
+    /// #1461: once the terminal carried nothing for `ACTIVE`, looks follow
+    /// each other by `QUIET_LOOKS`; bytes it carries, read or written, bring
+    /// the short period back for `ACTIVE` from the turn that notes them,
+    /// and an empty read or a failed one does not.
+    #[test]
+    fn a_quiet_terminal_is_looked_at_rarely_until_it_carries_bytes() {
+        let turns = Turns::new();
+        turns.turn(ACTIVE, Duration::ZERO);
+        assert_eq!(turns.due(), ACTIVE + QUIET_LOOKS);
+        turns.carried(Ok(0));
+        turns.carried(Err(io::ErrorKind::WouldBlock.into()));
+        assert_eq!(turns.due(), ACTIVE + QUIET_LOOKS);
+
+        turns.carried(Ok(1));
+        assert_eq!(turns.due(), ACTIVE + OBSERVE_JOBS);
+        let noted = ACTIVE + QUIET_LOOKS * 5;
+        turns.turn(noted, Duration::ZERO);
+        assert_eq!(turns.due(), noted + OBSERVE_JOBS);
+        let last = noted + ACTIVE - OBSERVE_JOBS;
+        turns.turn(last, Duration::ZERO);
+        assert_eq!(turns.due(), noted + ACTIVE);
+        turns.turn(noted + ACTIVE, Duration::ZERO);
+        assert_eq!(turns.due(), noted + ACTIVE + QUIET_LOOKS);
+        assert_eq!(turns.runs(), [ACTIVE, noted, last, noted + ACTIVE]);
     }
 
     #[test]
-    fn a_failed_action_is_returned() {
-        let start = epoch();
-        let mut paced = Paced::new(PERIOD, start);
-        let error = paced
-            .run(|| start + PERIOD, || Err(io::Error::other("look failed")))
-            .unwrap_err();
+    fn a_failed_look_is_returned() {
+        let mut looks = JobLooks::new(epoch());
+        let failed = || Err(io::Error::other("look failed"));
+        let error = looks.run(|| epoch() + ACTIVE, failed).unwrap_err();
         assert_eq!(error.to_string(), "look failed");
     }
 

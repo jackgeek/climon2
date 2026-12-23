@@ -104,9 +104,10 @@ fn single(byte: u8) -> Option<Key> {
 }
 
 /// The character a control byte is `Ctrl` with: a letter for 0x01 to
-/// 0x1a, otherwise `[`, `\`, `]`, `^` or `_`.
+/// 0x1a, whose case [`Key::new`] settles, otherwise `[`, `\`, `]`, `^`
+/// or `_`.
 fn control(byte: u8) -> char {
-    char::from(byte + [0x40, 0x60][usize::from(byte <= 0x1a)])
+    char::from(byte + 0x40)
 }
 
 /// The cursor keys by their final byte.
@@ -235,6 +236,19 @@ mod tests {
         }
         let alt_down = Key::parse("Alt+Down").unwrap();
         assert_eq!(decode(&bytes(b"\x1b[1;3B")), Some(alt_down));
+    }
+
+    /// KEY-01 (pure supplement): the control byte of every letter is Ctrl
+    /// and that letter, Ctrl+A to Ctrl+Z, but Ctrl+I's, which is Tab's.
+    #[test]
+    fn every_control_byte_of_a_letter_is_ctrl_and_the_letter() {
+        for (byte, letter) in (0x01..=0x1a).zip('a'..='z') {
+            let key = match letter {
+                'i' => tab(false),
+                _ => ctrl(letter),
+            };
+            assert_eq!(decode(&bytes(&[byte])), Some(key), "{letter}");
+        }
     }
 
     /// Keys the registry cannot name decode to none.

@@ -55,6 +55,11 @@ impl PtyWrites {
         }
     }
 
+    /// Nothing is owed to the PTY.
+    pub fn idle(&self) -> bool {
+        self.writing.is_none() && self.daemon.is_empty() && self.input.is_empty()
+    }
+
     /// Offers bytes in order until `write` takes less than offered; returns
     /// the input bytes written, for the paste tracker.
     pub fn write_with(
@@ -103,6 +108,28 @@ mod tests {
             written.extend_from_slice(&bytes[..count]);
             Ok(count)
         }
+    }
+
+    /// #1461: the session loop looks every tick while anything is owed to
+    /// the PTY: queued input, a reply, or the rest of a started write.
+    #[test]
+    fn the_writes_are_idle_only_with_nothing_owed() {
+        let mut writes = PtyWrites::default();
+        let mut pty_bytes = Vec::new();
+        assert!(writes.idle());
+        writes.input(1, b"ab");
+        assert!(!writes.idle());
+        writes.write_with(pty(&mut pty_bytes, 1)).unwrap();
+        assert!(!writes.idle());
+        writes.write_with(pty(&mut pty_bytes, 1)).unwrap();
+        assert!(writes.idle());
+        writes.daemon(b"R");
+        assert!(!writes.idle());
+        writes.write_with(pty(&mut pty_bytes, 0)).unwrap();
+        assert!(!writes.idle());
+        writes.write_with(pty(&mut pty_bytes, 1)).unwrap();
+        assert!(writes.idle());
+        assert_eq!(pty_bytes, b"abR");
     }
 
     #[test]

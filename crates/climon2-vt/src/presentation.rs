@@ -10,7 +10,7 @@ const END_SYNC: &[u8] = b"\x1b[?2026l";
 /// alternate screen are left (plan section 1.7.1).
 const BASELINE: &[u8] = b"\x1b[r\x1b[?6l\x1b[4l\x1b[20l\x1b[?7h\
 \x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1005l\x1b[?1006l\x1b[?1004l\x1b[?2004l\
-\x1b[?1l\x1b>\x1b[?25h\x1b[0 q\x1b[0m";
+\x1b[?1l\x1b>\x1b[?25h\x1b[0 q\x1b[0m\x0f\x1b(B\x1b)B\x1b[?5W";
 
 /// How live output reaches a controller's host.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

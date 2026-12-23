@@ -453,13 +453,59 @@ library implement it ([#607](https://github.com/jackgeek/climon2/issues/607),
 
 ## Retained control
 
+Control follows showing
+([ADR 0019](../../adr/0019-control-follows-showing.md)): a
+[monitor](../../../GLOSSARY.md#sessions) controls only a
+[shown session](../../../GLOSSARY.md#attachment-and-control). The monitor
+does this for the sessions of its own machine
+([#1310](https://github.com/jackgeek/climon2/issues/1310)), with a session
+daemon that offers `yield-v1`:
+
+- A monitor [yields](../../../GLOSSARY.md#attachment-and-control) a session
+  it stops showing, with [Yield](monitor-client/request-yield.md). Its
+  connection stays open as a
+  [passive monitor connection](../../../GLOSSARY.md#attachment-and-control).
+  From the moment it stops showing the session it treats its control as
+  over: it does not wait for the answer.
+- The terminal monitor takes control of a session whenever it comes to
+  show it, with [Take control](monitor-client/request-take-control.md),
+  whoever controls it (owner decisions, 2026-12-22). It sends no Retake.
+- A monitor may instead
+  [retake](../../../GLOSSARY.md#attachment-and-control) a session it
+  yielded with [Retake](monitor-client/request-retake.md), which names the
+  [control period](../../../GLOSSARY.md#attachment-and-control) the monitor
+  held when it yielded. The session daemon grants it only if no control
+  period has started since. Declined, the monitor shows the
+  [take control screen](../../../GLOSSARY.md#attachment-and-control) until its user
+  takes control. The web monitor is to use it for a return its user did
+  not choose ([#1137](https://github.com/jackgeek/climon2/issues/1137)).
+- A monitor granted control of a session it is not showing, as a
+  [promotion](../../../GLOSSARY.md#attachment-and-control) does, yields at
+  once, and that yield gives it nothing to retake.
+- A yielded session sends the monitor none of its output while it runs. If
+  it ends while nobody has controlled it since the yield, its session
+  daemon sends that monitor its
+  [last screen](monitor-client/event-last-screen.md) once, with no control
+  ([#1913](https://github.com/jackgeek/climon2/issues/1913)). The monitor
+  shows it read-only, as it shows any session that ended.
+
 Switching away retains a client and its existing control until
-[revocation](../../../GLOSSARY.md#attachment-and-control). Background clients receive
-neither application input nor monitor resize requests. A revoked client shows a
-[take control screen](../../../GLOSSARY.md#attachment-and-control), not live screen mirroring,
-and must not automatically take control back. Core title/status data continues
+[revocation](../../../GLOSSARY.md#attachment-and-control) in two cases: with
+a session daemon that does not offer `yield-v1`, and for a remote session,
+until the monitor link carries the two requests
+([#1312](https://github.com/jackgeek/climon2/issues/1312)).
+
+In every case, background clients receive neither application input nor
+monitor resize requests. A revoked client shows a
+[take control screen](../../../GLOSSARY.md#attachment-and-control), not live
+screen mirroring, and must not take control back because it lost it. A
+Retake takes nothing from a client that controlled the
+session since: the session daemon checks the period and grants in one step.
+Core title/status data continues
 to flow regardless of control, as does structured notification/progress
 metadata ([#98](https://github.com/jackgeek/climon2/issues/98)); future plugin implementation remains deferred.
+The monitor's [lifecycle](../behaviour/monitor/lifecycle.md#control-follows-showing)
+states what each race comes to.
 
 ## Shared in-process communication contract
 

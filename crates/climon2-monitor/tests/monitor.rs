@@ -157,6 +157,23 @@ fn a_chosen_runtime_directory_that_cannot_be_made_refuses_the_start() {
     assert!(error.to_string().starts_with(&named), "{error}");
 }
 
+/// #134 and #439: a monitor says which runtime directory it uses: the
+/// folder `runtime.directory` names, else climon2's own for its home.
+#[test]
+fn a_monitor_names_the_runtime_directory_it_uses() {
+    let (_directory, root) = home();
+    let chosen = root.join("run");
+    let config = format!("runtime.directory = '{}'", chosen.display());
+    let mut monitor = started_with(&root, &config).unwrap();
+    assert_eq!(monitor.runtime(), chosen);
+    assert_eq!(leave(&mut monitor), Verdict::Clean);
+    let mut monitor = started(&root);
+    let own = climon2_platform::runtime::RuntimeDirectory::prepare(&root).unwrap();
+    assert_eq!(monitor.runtime(), own.path());
+    assert_eq!(leave(&mut monitor), Verdict::Clean);
+    fs::remove_dir(own.path()).unwrap();
+}
+
 /// Session metadata in `home` that discovery cannot judge: nothing listens
 /// on its socket, but its daemon cannot be proved dead, so the session is
 /// uncertain and its row unavailable, and no client starts for it. Its
