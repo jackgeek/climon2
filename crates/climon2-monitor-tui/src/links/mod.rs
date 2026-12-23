@@ -17,7 +17,6 @@ mod forms;
 mod table;
 mod toasts;
 
-use crate::delete::DELETE_KEY;
 pub(crate) use draw::Look;
 pub(crate) use toasts::Watch;
 
@@ -89,18 +88,15 @@ impl LinksDialog {
     }
 
     /// The buttons name the keys `keymap` gives the relay commands, from
-    /// now on (#853): Delete as the Delete confirmation names it, `Del`,
-    /// and on macOS with the key most keyboards send it with (#117).
+    /// now on (#853): Delete as `Del` on every platform, so that the
+    /// buttons of a relay waiting to be redialled fit with their keys
+    /// (#1489).
     pub(crate) fn rehint(&mut self, keymap: &Keymap) {
         let first = |(command, _)| {
             let spelled = keymap.spelled(Command::Consumer(command), KeyMode::Direct);
             let key = spelled.into_iter().next()?;
-            let key = if key == "Delete" {
-                DELETE_KEY.to_owned()
-            } else {
-                key
-            };
-            Some((command, key))
+            let short = (key == "Delete").then(|| "Del".to_owned());
+            Some((command, short.unwrap_or(key)))
         };
         self.keys = RELAY_COMMANDS.into_iter().filter_map(first).collect();
     }
@@ -544,8 +540,7 @@ mod tests {
         assert_eq!(drawn, drawn_at);
         let (lines, reversed) = super::tests::drawn(&buffer);
         let print = listed[0].fingerprint.clone();
-        let bar =
-            format!("[ P Pair ] [ E Edit ] [ D Disconnect ] [ {DELETE_KEY} Forget ] [ Esc Close ]");
+        let bar = "[ P Pair ] [ E Edit ] [ D Disconnect ] [ Del Forget ] [ Esc Close ]";
         assert_eq!(
             inside(&lines),
             [
@@ -556,7 +551,7 @@ mod tests {
                 &separator(90),
                 &format!("Fingerprint {print} · paired 2026-11-27"),
                 &separator(90),
-                &bar,
+                bar,
             ]
         );
         assert!(
@@ -584,16 +579,12 @@ mod tests {
         dialog.input(&DOWN, &listed);
         let shown = inside(&rendered(&dialog, &listed, 100, 20).0);
         assert!(shown.contains(&"link lost; redialling, next attempt in 3s".to_owned()));
-        // Every command: with Delete named as on macOS, too wide for the keys.
-        let bar = match DELETE_KEY {
-            "Del" => {
-                "[ P Pair ] [ E Edit ] [ D Disconnect ] [ R Reconnect ] [ Del Forget ] [ Esc Close ]"
-            }
-            _ => "[ Pair ] [ Edit ] [ Disconnect ] [ Reconnect ] [ Forget ] [ Close ]",
-        };
+        // Every command, with its key.
+        let bar =
+            "[ P Pair ] [ E Edit ] [ D Disconnect ] [ R Reconnect ] [ Del Forget ] [ Esc Close ]";
         assert_eq!(shown.last().map(String::as_str), Some(bar));
         dialog.input(&DOWN, &listed);
-        let bar = format!("[ P Pair again ] [ E Edit ] [ {DELETE_KEY} Forget ] [ Esc Close ]");
+        let bar = "[ P Pair again ] [ E Edit ] [ Del Forget ] [ Esc Close ]";
         assert_eq!(buttons(&dialog, &listed), bar);
 
         let (lines, _) = rendered(&opened(), &[], 100, 20);
@@ -624,9 +615,15 @@ mod tests {
         let mut dialog = LinksDialog::new(prefix(), &keymap(), true);
         dialog.rehint(&rebound);
         dialog.open();
-        let bar = format!(
-            "[ P Pair ] [ Edit ] [ Ctrl+L Disconnect ] [ {DELETE_KEY} Forget ] [ Esc Close ]"
-        );
+        let bar = "[ P Pair ] [ Edit ] [ Ctrl+L Disconnect ] [ Del Forget ] [ Esc Close ]";
+        assert_eq!(buttons(&dialog, &relays()), bar);
+        // Delete is `Del` for whichever command has it; no other key is.
+        let swapped = [
+            ("links.edit", &["Delete"][..]),
+            ("links.forget", &["Ctrl+K"]),
+        ];
+        dialog.rehint(&keymap_with(&swapped));
+        let bar = "[ P Pair ] [ Del Edit ] [ D Disconnect ] [ Ctrl+K Forget ] [ Esc Close ]";
         assert_eq!(buttons(&dialog, &relays()), bar);
         let mut quiet = LinksDialog::new(prefix(), &keymap(), false);
         quiet.open();

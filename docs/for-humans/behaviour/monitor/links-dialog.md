@@ -129,6 +129,9 @@ name (`[ P Pair ]`); while it is off, the name alone (`[ Pair ]`). A relay
 showing `Pair again` has `[ P Pair again ]` in place of `[ P Pair ]`. With no
 relays the buttons are `[ P Pair ] [ Esc Close ]`.
 
+The Delete key is shown as `Del`, on macOS too, so that every button of a relay
+waiting to be redialled keeps its key letter.
+
 Tab and Shift+Tab walk the table, then each button. Left and Right move
 between buttons, and Space or Enter presses the focused one. The focused
 button is bold on the highlight's fill. A relay command's key still works

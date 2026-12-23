@@ -50,17 +50,6 @@ fn buttons(offer: Offer) -> [Button; 2] {
     [Button::new("Cancel"), Button::danger(confirm)]
 }
 
-/// Forward Delete, as the Delete confirmation's key: where keyboards send
-/// it only with Fn held, the keys most of them send it with (owner decision
-/// on #117).
-pub(crate) const DELETE_KEY: &str =
-    delete_key(climon2_platform::presentation::forward_delete_needs_fn());
-
-/// How the Delete key is named, given whether Forward Delete needs Fn.
-const fn delete_key(needs_fn: bool) -> &'static str {
-    if needs_fn { "Del (fn+⌫)" } else { "Del" }
-}
-
 impl Confirmation {
     pub(crate) fn new(target: SessionAt) -> Self {
         Self {
@@ -216,15 +205,6 @@ mod tests {
         let mut buffer = Buffer::empty(area);
         confirmation.render((row, offer), area, (Theme::new(None), LINED), &mut buffer);
         drawn(&buffer)
-    }
-
-    /// Owner decision on #117: where Forward Delete needs Fn, as on macOS,
-    /// the key is named with the keys that send it; elsewhere "Del" alone.
-    /// Which platform needs Fn is `climon2-platform`'s fact.
-    #[test]
-    fn the_delete_key_is_named_with_fn_only_where_forward_delete_needs_it() {
-        assert_eq!(delete_key(true), "Del (fn+⌫)");
-        assert_eq!(delete_key(false), "Del");
     }
 
     /// DEL-01 and DRW-08 (pure supplement, owner decision on #117; #1486):

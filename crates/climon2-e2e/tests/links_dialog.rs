@@ -14,7 +14,7 @@ mod support;
 use climon2_link::{Advertisement, Session};
 use climon2_test_term::{
     Mouse, MouseButton, Terminal,
-    dialog::{LINKED_BUTTONS, LINKS, boxed, waiting_buttons},
+    dialog::{LINKED_BUTTONS, LINKS, WAITING_BUTTONS, boxed},
     give_up,
     refusing::Refusing,
 };
@@ -298,12 +298,12 @@ fn dlg_01_the_dialog_lists_every_relay_in_its_state() {
         (
             1,
             "on hold; retrying every minute, next attempt in ",
-            waiting_buttons(),
+            WAITING_BUTTONS,
         ),
         (
             2,
             "incompatible; upgrade climon2 on this machine, next attempt in ",
-            waiting_buttons(),
+            WAITING_BUTTONS,
         ),
         (
             3,

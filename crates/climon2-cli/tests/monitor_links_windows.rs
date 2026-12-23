@@ -26,7 +26,7 @@ use climon2_link_peers::{
 };
 use climon2_test_term::{
     HostModel, HostSettings, JobShape, Options, Terminal,
-    dialog::{LINKED_BUTTONS, waiting_buttons},
+    dialog::{LINKED_BUTTONS, WAITING_BUTTONS},
     rerun_outside,
 };
 use portable_pty::CommandBuilder;
@@ -638,12 +638,12 @@ fn dlg_01_the_dialog_lists_every_relay_in_its_state(model: HostModel) {
         (
             1,
             "on hold; retrying every minute, next attempt in ",
-            waiting_buttons(),
+            WAITING_BUTTONS,
         ),
         (
             2,
             "incompatible; upgrade climon2 on this machine, next attempt in ",
-            waiting_buttons(),
+            WAITING_BUTTONS,
         ),
         (
             3,

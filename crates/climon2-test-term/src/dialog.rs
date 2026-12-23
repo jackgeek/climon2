@@ -10,17 +10,10 @@ pub const LINKS: &str = " links ";
 /// linked relay (links-dialog.md, "Buttons").
 pub const LINKED_BUTTONS: &str = "[ P Pair ] [ E Edit ] [ D Disconnect ] [ Del";
 
-/// How it starts for a relay waiting to be dialled again. That relay has
-/// every button, and where Delete's key takes two keys to press and so more
-/// cells to name, the whole row is too wide for the dialog and drops its
-/// keys.
-pub const fn waiting_buttons() -> &'static str {
-    if climon2_platform::presentation::forward_delete_needs_fn() {
-        "[ Pair ] [ Edit ] [ Disconnect ] [ Reconnect ]"
-    } else {
-        "[ P Pair ] [ E Edit ] [ D Disconnect ] [ R Reconnect ]"
-    }
-}
+/// How it starts for a relay waiting to be dialled again, which has every
+/// button.
+pub const WAITING_BUTTONS: &str =
+    "[ P Pair ] [ E Edit ] [ D Disconnect ] [ R Reconnect ] [ Del Forget ]";
 
 /// The lines inside the box on `screen` whose top edge starts with
 /// `title`, without its line or the spaces that pad them, an inner rule
@@ -126,7 +119,7 @@ fn closes(rule: &[char]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{LINKED_BUTTONS, LINKS, boxed, palette, waiting_buttons};
+    use super::{LINKS, boxed, palette};
 
     /// The sessions list's search is no palette, with chrome on or off, nor
     /// is one whose title a repaint has cleared before it (#1489).
@@ -143,22 +136,6 @@ mod tests {
         assert_eq!(palette(bare), None);
         let over = palette(&bare.replace("sessions", "a shell "));
         assert_eq!(over.expect("over a session's text").query, "a");
-    }
-
-    /// The dialog's inside is 88 cells: a waiting relay's whole row fits
-    /// them with its keys, or is expected without (#1487).
-    #[test]
-    fn a_waiting_relays_buttons_show_their_keys_where_they_fit() {
-        let delete = ["Del", "Del (fn+⌫)"]
-            [usize::from(climon2_platform::presentation::forward_delete_needs_fn())];
-        let row = format!(
-            "[ P Pair ] [ E Edit ] [ D Disconnect ] [ R Reconnect ] [ {delete} Forget ] [ Esc Close ]"
-        );
-        assert!(row.starts_with(LINKED_BUTTONS.trim_end_matches(" [ Del")));
-        assert_eq!(
-            row.starts_with(waiting_buttons()),
-            row.chars().count() <= 88
-        );
     }
 
     /// A dialog's lines are read inside its line, its rule among them;

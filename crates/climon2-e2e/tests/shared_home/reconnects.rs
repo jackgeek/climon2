@@ -14,12 +14,12 @@ use crate::support::{
 };
 use climon2_test_term::{
     Terminal,
-    dialog::{LINKED_BUTTONS, waiting_buttons},
+    dialog::{LINKED_BUTTONS, WAITING_BUTTONS},
 };
 use serde_json::json;
 
 /// What the links dialog offers for a relay whose link is down.
-const DOWN: &str = waiting_buttons();
+const DOWN: &str = WAITING_BUTTONS;
 /// What it offers for a linked relay.
 const UP: &str = LINKED_BUTTONS;
 
