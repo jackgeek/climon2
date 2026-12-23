@@ -151,76 +151,38 @@ fn report_state(home: &Home, name: &str, state: &str) {
     fs::rename(staged, work(home).join(format!("{name}.state"))).unwrap();
 }
 
-/// The codes of the characters `name`'s program has read so far, after the
-/// probes and the mark [`keys_flow`] typed.
+/// The codes of the characters `name`'s program has read so far.
 fn got(home: &Home, name: &str) -> String {
-    let codes = fs::read_to_string(work(home).join(format!("{name}.got"))).unwrap_or_default();
-    let mut rest = probed(&codes);
-    if let Some(after) = rest.strip_prefix(MARK_CODE) {
-        rest = after;
-    }
-    rest.to_owned()
+    fs::read_to_string(work(home).join(format!("{name}.got"))).unwrap_or_default()
 }
 
-/// `codes` after the probes they start with.
-fn probed(codes: &str) -> &str {
-    let mut rest = codes;
-    while let Some(after) = rest.strip_prefix(PROBE_CODE) {
-        rest = after;
-    }
-    rest
-}
-
-/// What [`keys_flow`] types, and its code as the session program keeps it.
-const PROBE: &str = "~";
-const PROBE_CODE: &str = "126 ";
-/// What [`keys_flow`] types once a probe arrived, and its code: keys arrive
-/// in order, so once it has, every probe typed before it has too.
-const MARK: &str = "`";
-const MARK_CODE: &str = "96 ";
-
-/// Waits until keys typed into the monitor reach `name`'s program, by
-/// typing a probe until it arrives: keys typed while the monitor is still
-/// restoring a session's screen reach no session, as the monitor
-/// specification says.
-fn keys_flow(terminal: &mut Terminal, home: &Home, name: &str) {
-    let path = work(home).join(format!("{name}.got"));
-    let reached = climon2_test_term::give_up::poll_for(|| {
-        if fs::read_to_string(&path).is_ok_and(|codes| codes.starts_with(PROBE_CODE)) {
-            return Some(());
-        }
-        terminal.send(PROBE).unwrap();
-        None
+/// Waits until the session just selected takes keys: the monitor shows that
+/// it controls it, and the session's screen under that, at the size the
+/// monitor gave it. Keys typed before that reach no session. It types none
+/// itself: a test that typed a key every 10 ms until one arrived had 16 of
+/// them unanswered whenever the session's daemon got no CPU for a moment,
+/// and the monitor then refuses the next key, as it should (#1847).
+fn takes_keys(terminal: &mut Terminal, home: &Home) {
+    let size = format!("SIZE {} {COLS}", ROWS - 1);
+    let settled = terminal.wait_for_screen(|screen| {
+        let mut rows = screen.lines();
+        rows.next().is_some_and(|row| row.contains(CONTROLLING))
+            && rows.any(|row| row.trim_end() == size)
     });
-    let codes = || fs::read_to_string(&path).unwrap_or_default();
-    assert!(
-        reached.is_some(),
-        "no key reached {name}: it read {:?}\nLOGS:\n{}",
-        codes(),
-        home.logs()
-    );
-    // A probe typed last may still be on its way: the mark comes after it.
-    terminal.send(MARK).unwrap();
-    let marked = climon2_test_term::give_up::poll_for(|| {
-        let codes = fs::read_to_string(&path).unwrap_or_default();
-        probed(&codes).starts_with(MARK_CODE).then_some(())
-    });
-    assert!(
-        marked.is_some(),
-        "the mark never reached {name}: it read {:?}\nLOGS:\n{}",
-        codes(),
-        home.logs()
-    );
+    if let Err(error) = settled {
+        panic!("{error}\nLOGS:\n{}", home.logs());
+    }
 }
 
-/// Waits until `name`'s program has read exactly `codes` after the probes.
-fn got_exactly(home: &Home, name: &str, codes: &str) {
+/// Waits until `name`'s program has read exactly `codes`. A failure shows
+/// the screen, whose top row says why input was refused.
+fn got_exactly(terminal: &Terminal, home: &Home, name: &str, codes: &str) {
     climon2_test_term::give_up::poll_for(|| (got(home, name) == codes).then_some(()));
-    let read = fs::read_to_string(work(home).join(format!("{name}.got"))).unwrap_or_default();
     assert_eq!(
         got(home, name),
         codes,
-        "{name} read {read:?}\nLOGS:\n{}",
+        "what {name} read\nSCREEN:\n{}\nLOGS:\n{}",
+        terminal.screen(),
         home.logs()
     );
 }
@@ -385,13 +347,13 @@ fn opens_lists_switches_and_types_only_into_the_selected_session(model: HostMode
     let beta = kept(&package, &home, &pwsh, "Beta");
     let mut terminal = outer(&package, &home, &pwsh, model, "c2 m");
     select(&mut terminal, &home, "Alpha");
-    keys_flow(&mut terminal, &home, "Alpha");
+    takes_keys(&mut terminal, &home);
     terminal.send("ab\x03").unwrap();
-    got_exactly(&home, "Alpha", "97 98 3 ");
+    got_exactly(&terminal, &home, "Alpha", "97 98 3 ");
     select(&mut terminal, &home, "Beta");
-    keys_flow(&mut terminal, &home, "Beta");
+    takes_keys(&mut terminal, &home);
     terminal.send("cd").unwrap();
-    got_exactly(&home, "Beta", "99 100 ");
+    got_exactly(&terminal, &home, "Beta", "99 100 ");
     assert_eq!(got(&home, "Alpha"), "97 98 3 ");
 
     exit_monitor(&mut terminal, &home);
@@ -433,7 +395,7 @@ fn a_host_that_stops_reading_recovers_once_it_reads_again(model: HostModel) {
     kept(&package, &home, &pwsh, "Flood");
     let mut terminal = outer(&package, &home, &pwsh, model, "c2 m");
     select(&mut terminal, &home, "Flood");
-    keys_flow(&mut terminal, &home, "Flood");
+    takes_keys(&mut terminal, &home);
     fs::write(work(&home).join("Flood.flood"), b"").unwrap();
     wait(&mut terminal, &home, "tick 5");
     terminal.stop_reading();
@@ -453,7 +415,7 @@ fn a_host_that_stops_reading_recovers_once_it_reads_again(model: HostModel) {
         .unwrap_or_else(|error| panic!("{error}\nLOGS:\n{}", home.logs()));
     top_row_starts(&mut terminal, &home, "Flood");
     terminal.send("ab").unwrap();
-    got_exactly(&home, "Flood", "97 98 ");
+    got_exactly(&terminal, &home, "Flood", "97 98 ");
     // Waits for it: the session's output redraws the screen (#1170).
     top_row_contains(&mut terminal, &home, CONTROLLING);
     let logs = home.logs();
