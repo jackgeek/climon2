@@ -93,7 +93,10 @@ Windows has four kinds of job, as macOS has
 ([#1612](https://github.com/jackgeek/climon2/issues/1612),
 [#1663](https://github.com/jackgeek/climon2/issues/1663)). Two always run;
 two run only when the change affects Windows (see
-[When a change affects Windows](#when-a-change-affects-windows)):
+[When a change affects Windows](#when-a-change-affects-windows)). The full
+tests, in the Test and Test hooks jobs, run on `main`, and on a pull request that
+changes a **Windows-only test file**: a test file no other system compiles, such
+as `exec_windows.rs`:
 
 | Job | When | What it does |
 | --- | --- | --- |
@@ -103,8 +106,8 @@ two run only when the change affects Windows (see
 | Scenarios | When affected | The platform scenarios, `scenarios_windows.rs` and `scenarios_windows_relays.rs`, against that exact zip |
 | Archive | When affected and packaging changed | The installer's archive tests and an `install.ps1` smoke test on that exact zip, under Windows PowerShell 5.1 and PowerShell 7 |
 | Quality | When affected | The native-only gate over Windows platform files; during development, only when its own switch is on (see [The Quality job during development](#the-quality-job-during-development)) |
-| Test | `main`, tags and releases | The full Windows tests: every workspace test that builds on Windows, the CLI's Windows suites and the harness's host-model scenarios among them, the smoke test against the zip ([#321](https://github.com/jackgeek/climon2/issues/321)) |
-| Test hooks | `main`, tags and releases | The CLI's Windows suites that check more in a test build than against the zip, run against a test build's programs ([#1827](https://github.com/jackgeek/climon2/issues/1827)) |
+| Test | `main`, tags and releases; a changed Windows-only test file | The full Windows tests: every workspace test that builds on Windows, the CLI's Windows suites and the harness's host-model scenarios among them, the smoke test against the zip ([#321](https://github.com/jackgeek/climon2/issues/321)) |
+| Test hooks | `main`, tags and releases; a changed Windows-only test file | The CLI's Windows suites that check more in a test build than against the zip, run against a test build's programs ([#1827](https://github.com/jackgeek/climon2/issues/1827)) |
 
 The Test job runs the CLI's Windows suites against the release zip, whose
 programs have no **test hooks**: code, compiled only into test builds, that a
@@ -118,8 +121,13 @@ zip, so it runs beside the Test and Dist jobs
 suites in `check.yml`, and `xtask/tests/workflows/windows.rs` fails when a suite
 that asks whether it runs against a zip is missing from that list.
 
-A test that runs only in the Test or Test hooks job is not run on Windows for a
-pull request. A push to `main` runs it within the hour, so a difference that
+A pull request that changes a Windows-only test file runs the Test and Test
+hooks jobs, unless Platform, Smoke or Scenarios already runs that file, and has
+Platform and Scenarios beside them
+([#2009](https://github.com/jackgeek/climon2/issues/2009);
+[Quality runners](../quality-runners.md#one-systems-test-files) says how such a
+file is recognised). For any other pull request, a test that runs only in the
+Test or Test hooks job is not run on Windows. A push to `main` runs it within the hour, so a difference that
 shows only on Windows is caught there; a failure on `main` gets its own ticket,
 ahead of other work (owner decision on
 [#1663](https://github.com/jackgeek/climon2/issues/1663), 2026-12-21). The

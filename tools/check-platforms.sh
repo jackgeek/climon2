@@ -18,7 +18,10 @@
 #             base
 #   full      also the full test job and the final archive's end-to-end run:
 #             every run that is not a pull request, which is a push to main,
-#             a tag or a release
+#             a tag or a release; and a pull request, into any branch but a
+#             feature's, that changes a test file only that system compiles
+#             and no job of the platform tier runs, as tools/affected.py
+#             decides (#2009)
 #
 # A pull request into a feature branch, feature/*, runs Windows's platform
 # tier when its change affects Windows, and no macOS job: it does not wait for
@@ -51,6 +54,8 @@ if [[ "$EVENT" == pull_request ]]; then
   fi
   if [[ "$affected" == *macos=true* ]]; then macos=platform; fi
   if [[ "$affected" == *windows=true* ]]; then windows=platform; fi
+  if [[ "$affected" == *macos_full=true* ]]; then macos=full; fi
+  if [[ "$affected" == *windows_full=true* && "$BASE_REF" != feature/* ]]; then windows=full; fi
   # A pull request into a feature branch never waits for macOS (#1940).
   if [[ "$BASE_REF" == feature/* ]]; then macos=off; fi
 fi
