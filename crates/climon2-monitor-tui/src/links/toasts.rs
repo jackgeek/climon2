@@ -45,11 +45,15 @@ impl Watch {
     fn went_down(&self, relay: &RelayView) -> Option<SessionState> {
         let mut heard = self.states.iter();
         let (_, before) = heard.find(|(key, _)| *key == relay.relay)?;
-        let now = relay.value?;
-        let lost = before.is_none() && !ASKED.contains(&now);
-        let marked = now == SessionState::PairAgain && *before != Some(now);
-        (lost || marked).then_some(now)
+        relay.value.filter(|now| told(*before, *now))
     }
+}
+
+/// Whether a link going from `before`, none while linked, to `now` raises
+/// a toast.
+fn told(before: Option<SessionState>, now: SessionState) -> bool {
+    let lost = before.is_none() && !ASKED.contains(&now);
+    lost || now == SessionState::PairAgain && before != Some(now)
 }
 
 #[cfg(test)]

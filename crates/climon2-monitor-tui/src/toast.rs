@@ -227,15 +227,20 @@ pub(crate) fn border_colour(kind: Kind, theme: Theme, settings: &ToastColors) ->
     }
 }
 
+/// The session state whose colour each kind of session news borrows.
+const NEWS: [(Kind, SessionState); 3] = [
+    (Kind::Attention, SessionState::NeedsAttention),
+    (Kind::Failed, SessionState::FailedExit),
+    (Kind::Succeeded, SessionState::Succeeded),
+];
+
 /// The state whose colour a toast of `kind` borrows, if any.
 fn session_state(kind: Kind) -> Option<SessionState> {
-    match kind {
-        Kind::Attention => Some(SessionState::NeedsAttention),
-        Kind::Failed => Some(SessionState::FailedExit),
-        Kind::Succeeded => Some(SessionState::Succeeded),
-        Kind::Link(state) => Some(state),
-        _ => None,
+    if let Kind::Link(state) = kind {
+        return Some(state);
     }
+    let news = NEWS.iter().find(|(news, _)| *news == kind);
+    news.map(|(_, state)| *state)
 }
 
 /// The `theme.toast` colour of `kind`, a kind no state colours.
@@ -895,6 +900,7 @@ pub(crate) mod tests {
                 (Color::Yellow, &colours),
                 &mut buffer,
             );
+            assert_eq!(buffer[(width - 1, 1)].fg, Color::Yellow, "the border");
             (2..width - 2)
                 .map(|x| buffer[(x, 1)].fg)
                 .collect::<Vec<_>>()
@@ -907,6 +913,8 @@ pub(crate) mod tests {
         assert_eq!(remote[5..], line(blue, yellow));
         assert!(!remote[..5].contains(&blue), "{remote:?}");
         assert_eq!(named(None, Some(blue), 400, 7), [blue; 3]);
+        let cut = named(Some("pi"), Some(blue), 400, 11);
+        assert_eq!(cut[5..], [blue; 2], "cut after the chip");
         let (half, fading) = (Color::Rgb(0, 0, 100), Color::Rgb(100, 50, 0));
         assert_eq!(named(None, Some(blue), 2550, 14), line(half, fading));
         let unknown = named(None, Some(Color::Cyan), 2550, 14);
