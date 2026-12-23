@@ -814,8 +814,10 @@ character other than a space, `Shift` and a letter, or one of the `Ctrl`
 keys above; it travels to the session as one byte, so no `Alt` or named key
 can be it, and it cannot be turned off. A plain character or `Shift` and a
 letter never clashes with anything, because typed keys reach no session
-while the take control screen shows. With `Ctrl` it cannot be the prefix or any
-command's key, nor a key that cannot be bound.
+while the take control screen shows. It cannot be the prefix or `Ctrl+[`, and
+climon2 refuses no other of these keys. If it is also a command's key, such as
+`Ctrl+B`, it takes control while the take control screen shows and runs the
+command everywhere else.
 
 **Error messages.** Each starts `config.toml is invalid:` and names the
 setting by its full path. The first error found is reported:

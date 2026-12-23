@@ -212,8 +212,8 @@ reach a session then, so the plain `T` is never stolen from it; with the
 monitor in control, `T` is an ordinary key. Its key comes from
 `client.take_control_key`, which now defaults to `t` and accepts a plain
 character, for `c2 attach` as well as the monitor: its take control screen
-passes no input either; the [keys that cannot be bound](#keys-that-cannot-be-bound) apply
-to it only when it is a Ctrl key. Browsers keep `Ctrl+T` for a new tab.
+passes no input either. It cannot be the prefix or `Ctrl+[`; a command's key
+takes control on that screen and runs the command elsewhere. Browsers keep `Ctrl+T` for a new tab.
 
 ### Areas and stops
 
