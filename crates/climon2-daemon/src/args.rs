@@ -252,7 +252,11 @@ mod tests {
         "1024",
     ];
 
+    /// The daemon's arguments, their paths absolute on every platform:
+    /// `/home/test` is not on Windows.
     fn arguments(max_rows: Option<&str>) -> Vec<OsString> {
+        let home = std::env::current_dir().unwrap();
+        let home = home.to_str().unwrap();
         let mut args = vec![
             "--session-id",
             "01234567-89ab-4cde-8fab-0123456789ab",
@@ -261,15 +265,15 @@ mod tests {
             "--cli-pid",
             "1",
             "--home",
-            "/home/test",
+            home,
             "--socket",
-            "/tmp/session.sock",
+            home,
             "--rows",
             "24",
             "--cols",
             "80",
             "--cwd",
-            "/home/test",
+            home,
             "--lifetime",
             "ordinary",
         ];
