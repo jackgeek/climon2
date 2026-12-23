@@ -380,26 +380,50 @@ impl Socket {
         nonce
     }
 
+    /// What the web monitor sent next that is no `browsers` message. The
+    /// list of paired browsers is told again to every web view whenever a
+    /// browser connects or leaves, so it may come at any moment while a
+    /// test has other connections; a test of the list reads it with
+    /// [`Self::message`].
+    pub fn hear_past_lists(&mut self) -> Heard {
+        loop {
+            let heard = self.hear();
+            let Heard::Frame(frame) = &heard else {
+                return heard;
+            };
+            let message = frame.text().map(serde_json::from_str::<serde_json::Value>);
+            let Some(Ok(message)) = message else {
+                return heard;
+            };
+            if message["type"] != "browsers" {
+                return heard;
+            }
+        }
+    }
+
     /// Asks the web monitor whether it is still there, and returns
-    /// whether the very next thing it sends is the answer to that. So the
-    /// web monitor sent nothing else first, and still holds the socket.
+    /// whether the next thing it sends is the answer to that. So the web
+    /// monitor sent nothing else first but lists of paired browsers
+    /// ([`Self::hear_past_lists`]), and still holds the socket.
     pub fn is_open_and_quiet(&mut self) -> bool {
         let asked = b"still there?";
         if !self.send(PING, asked) {
             return false;
         }
-        matches!(self.hear(), Heard::Frame(frame) if frame.kind == PONG && frame.payload == asked)
+        matches!(self.hear_past_lists(), Heard::Frame(frame) if frame.kind == PONG && frame.payload == asked)
     }
 
-    /// The close frame the web monitor sent next. The stand-in answers it
-    /// as a browser does, and the web monitor then ends the connection.
+    /// The close frame the web monitor sent next, after nothing but lists
+    /// of paired browsers ([`Self::hear_past_lists`]). The stand-in
+    /// answers it as a browser does, and the web monitor then ends the
+    /// connection.
     ///
     /// # Panics
     ///
     /// When what comes next is not a close with a code, or the connection
     /// does not end after it.
     pub fn closed(&mut self) -> Frame {
-        let heard = self.hear();
+        let heard = self.hear_past_lists();
         let Heard::Frame(frame) = heard else {
             panic!("the connection ended with no close frame");
         };

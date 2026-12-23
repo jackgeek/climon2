@@ -220,7 +220,7 @@ impl Serving {
 /// The one configuration snapshot: every table of the file is checked, and
 /// the monitor's limits must hold one session, as `c2 config` checks them
 /// for the web monitor. Nothing reads the file again.
-fn configuration(home: &HomeLayout) -> io::Result<WebConfig> {
+pub(crate) fn configuration(home: &HomeLayout) -> io::Result<WebConfig> {
     ConfigSource::read(home)
         .and_then(|source| source.web())
         .and_then(|config| config.admitted(climon2_config::admissible))
@@ -292,7 +292,7 @@ pub(crate) mod tests {
         let flags = flags.iter().map(std::ffi::OsString::from);
         match WebArgs::parse(flags).unwrap() {
             WebArgs::Run(replaced) => replaced,
-            WebArgs::Pair(_) | WebArgs::Revoke(_) => panic!("flags, not a verb"),
+            _ => panic!("flags, not a verb"),
         }
     }
 

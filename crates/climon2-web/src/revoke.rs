@@ -23,37 +23,23 @@
 //!   ([`crate::control`]), which closes every web view of a browser that
 //!   is paired no longer before it answers. It asks even when it removed
 //!   nobody, so that running it again after a failure finishes the work.
-//! - A web monitor that does not answer within [`WITHIN`] is left as it
-//!   is: this command stops no process. It fails with the climon2 error
+//! - A web monitor that does not answer in time ([`crate::question`]) is
+//!   left as it is: this command stops no process. It fails with the climon2 error
 //!   code then, and says what shuts every browser out.
 use crate::{
     Error,
     browsers::{self, Paired, Unnamed},
     clock::{self, Clock},
-    page,
-    pair::{Input, Lines},
     passkeys::{Passkey, Passkeys},
-    state,
+    question,
     supplied::Supplied,
 };
 use climon2_core::{exit, layout::HomeLayout};
-use climon2_platform::{
-    connection, peer, randomness,
-    runtime::SocketStream,
-    waiting::{self, Interest, Watch},
-};
-use serde_json::json;
+use climon2_platform::randomness;
 use std::{
-    io::{self, Read, Write},
+    io::{self, Write},
     path::Path,
-    time::Duration,
 };
-
-/// How long a web monitor has to say that it read the file again.
-const WITHIN: Duration = Duration::from_secs(5);
-/// How long one wait for its answer lasts before the clock is read again.
-const TICK: Duration = Duration::from_millis(20);
-const READ_BYTES: usize = 4096;
 
 const UNCONFIRMED: &str = "the web monitor did not answer, so a web view of that browser may still \
                            be connected. Nothing was stopped. To shut every browser out, run c2 \
@@ -65,7 +51,7 @@ const UNCONFIRMED_PASSKEY: &str = "the web monitor did not answer, so it may not
                                    removal of that passkey. Nothing was stopped. To shut every \
                                    browser out, run c2 web revoke --all";
 
-fn failure(message: impl std::fmt::Display) -> Error {
+pub(crate) fn failure(message: impl std::fmt::Display) -> Error {
     Error::new(exit::CLIMON2_ERROR, message)
 }
 
@@ -174,7 +160,7 @@ fn carried(
     for line in revoked.lines() {
         writeln!(said, "{line}")?;
     }
-    let read_again = read_again(folder, clock);
+    let read_again = question::read_again(folder, clock);
     revoked.ended(read_again)
 }
 
@@ -263,7 +249,7 @@ fn nobody<T>(named: &str, read: io::Result<T>) -> Error {
 
 /// The refusal of `named`, the name that the paired browsers with the
 /// browser IDs `ids` share.
-fn shared(named: &str, ids: &[String]) -> Error {
+pub(crate) fn shared(named: &str, ids: &[String]) -> Error {
     let typed = Supplied::new(named);
     failure(format!(
         "the name {typed} is shared by the paired browsers with the browser IDs {}; name one \
@@ -288,113 +274,6 @@ fn both(named: &str, ids: &[String], held: &[Passkey]) -> Error {
     ))
 }
 
-/// Has the web monitor that the `web` folder `folder` says is running read
-/// the file of paired browsers again. True when it said that it did, and
-/// when none runs: no state file, no socket and nobody listening all mean
-/// that. False when one may run and did not confirm.
-fn read_again(folder: &Path, clock: &mut dyn Clock) -> bool {
-    let Ok(found) = state::found(folder) else {
-        return false;
-    };
-    let Some(found) = found else {
-        return true;
-    };
-    match SocketStream::connect(&found.socket) {
-        // A failure on the way is no answer.
-        Ok(stream) => asked(stream, clock).is_ok_and(|answered| answered),
-        Err(error) => connection::nobody_listening(&error),
-    }
-}
-
-/// What the command sends: the opening and `reread`, which are the same in
-/// every version, so the answer is not waited for in between.
-fn asking() -> String {
-    let hello = json!({ "type": "hello", "build": page::BUILD });
-    format!("{hello}\n{}\n", json!({ "type": "reread" }))
-}
-
-/// Asks the web monitor at the other end of `stream` to read the file
-/// again, and waits until it says that it did, for [`WITHIN`] by `clock`
-/// at most. False when its answer did not come, or the socket is not this
-/// user's: nothing is sent then.
-fn asked(mut stream: SocketStream, clock: &mut dyn Clock) -> io::Result<bool> {
-    peer::authenticate(&stream)?;
-    stream.write_all(asking().as_bytes())?;
-    stream.set_nonblocking(true)?;
-    answered(&mut stream, clock)
-}
-
-/// Waits until the web monitor at the other end of `stream` says that it
-/// read the file again, for [`WITHIN`] by `clock` at most. False when it
-/// did not.
-fn answered(stream: &mut SocketStream, clock: &mut dyn Clock) -> io::Result<bool> {
-    let until = clock.now().monotonic + WITHIN;
-    let mut lines = Lines::default();
-    let mut answered = waited(stream, &mut lines)?;
-    while waits_on(answered, clock, until)? {
-        answered = waited(stream, &mut lines)?;
-    }
-    Ok(answered.unwrap_or(false))
-}
-
-/// Whether the command waits on: nothing `answered` it yet, and `until`
-/// has not come by `clock`. The wait that ends here is then one more turn
-/// of the command.
-fn waits_on(answered: Option<bool>, clock: &mut dyn Clock, until: Duration) -> io::Result<bool> {
-    let on = answered.is_none() && clock.now().monotonic < until;
-    if on {
-        clock.turn_ended()?;
-    }
-    Ok(on)
-}
-
-/// Waits a moment for the web monitor to send something on `stream`, and
-/// gives what [`heard`] makes of it.
-fn waited(stream: &mut SocketStream, lines: &mut Lines) -> io::Result<Option<bool>> {
-    let waited = waiting::wait(&mut [Watch::new(&*stream, Interest::Read)], TICK);
-    waited
-        .map(drop)
-        .or_else(|error| only(io::ErrorKind::Interrupted, error))?;
-    heard(stream, lines)
-}
-
-/// An `error` of the kind `kind` found nothing and is no failure: a wait
-/// that a signal interrupted, and a read that would have to wait. Any
-/// other is passed up.
-fn only(kind: io::ErrorKind, error: io::Error) -> io::Result<()> {
-    if error.kind() == kind {
-        Ok(())
-    } else {
-        Err(error)
-    }
-}
-
-/// Reads once what the web monitor sent, without waiting. True once it
-/// said that it read the file again; false when it ended the connection
-/// or sent anything but its opening first; none while more may come.
-fn heard(stream: &mut SocketStream, lines: &mut Lines) -> io::Result<Option<bool>> {
-    let mut buffer = [u8::default(); READ_BYTES];
-    match stream.read(&mut buffer) {
-        Ok(0) => Ok(Some(false)),
-        Ok(read) => Ok(lines.take(&buffer[..read]).iter().find_map(answer)),
-        Err(error) => only(io::ErrorKind::WouldBlock, error).map(|()| None),
-    }
-}
-
-/// What one message of the web monitor says of the request: true for
-/// `reread_done`, none for its opening, which says nothing of it, and
-/// false for anything else.
-fn answer(input: &Input) -> Option<bool> {
-    let Input::Told(message) = input else {
-        return Some(false);
-    };
-    match message["type"].as_str() {
-        Some("reread_done") => Some(true),
-        Some("hello") => None,
-        _ => Some(false),
-    }
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -404,6 +283,7 @@ pub(crate) mod tests {
             BASE_POINT, BROWSER_OF_SAME, DOUBLED, ID_OF_BASE, ID_OF_DOUBLED, PASSKEY_OF_DOUBLED,
             PASSKEY_OF_SAME, SAME_ID, key,
         },
+        page,
         pairing::{Browser, tests::browser},
         passkeys::tests::{counted, passkey},
         state::{Running, StateFile},
@@ -414,22 +294,23 @@ pub(crate) mod tests {
         io::{BufRead, BufReader},
         sync::mpsc::{self, Receiver, Sender},
         thread::{self, JoinHandle},
+        time::Duration,
     };
 
-    const THEN: Duration = Duration::from_secs(1_797_498_720);
-    const SECOND: Duration = Duration::from_secs(1);
+    pub(crate) const THEN: Duration = Duration::from_secs(1_797_498_720);
+    pub(crate) const SECOND: Duration = Duration::from_secs(1);
 
     /// A clock that moves on by `step` each time it is read, and counts
     /// its readings and the turns that ended.
-    struct Stepping {
+    pub(crate) struct Stepping {
         now: Duration,
         step: Duration,
-        read: u32,
-        ended: u32,
+        pub(crate) read: u32,
+        pub(crate) ended: u32,
     }
 
     impl Stepping {
-        fn by(step: Duration) -> Self {
+        pub(crate) fn by(step: Duration) -> Self {
             Self {
                 now: 100 * SECOND,
                 step,
@@ -457,13 +338,13 @@ pub(crate) mod tests {
     }
 
     /// A `web` folder that only its user can reach, as a home's is.
-    struct Folder {
+    pub(crate) struct Folder {
         _parent: tempfile::TempDir,
         web: std::path::PathBuf,
     }
 
     impl Folder {
-        fn new() -> Self {
+        pub(crate) fn new() -> Self {
             let parent = tempfile::tempdir().unwrap();
             let web = parent.path().join("web");
             climon2_platform::private::private_directory(&web).unwrap();
@@ -473,13 +354,13 @@ pub(crate) mod tests {
             }
         }
 
-        fn path(&self) -> &Path {
+        pub(crate) fn path(&self) -> &Path {
             &self.web
         }
     }
 
     /// A `web` folder with the paired browsers "Phone" and "Laptop".
-    fn paired() -> Folder {
+    pub(crate) fn paired() -> Folder {
         let folder = Folder::new();
         for added in [browser(BASE_POINT, "Phone"), browser(DOUBLED, "Laptop")] {
             browsers::add(folder.path(), &added, THEN).unwrap();
@@ -487,7 +368,7 @@ pub(crate) mod tests {
         folder
     }
 
-    fn names(folder: &Folder) -> Vec<String> {
+    pub(crate) fn names(folder: &Folder) -> Vec<String> {
         let paired = browsers::read(folder.path()).unwrap();
         let names = paired.iter().map(|paired| paired.browser.name.text());
         names.map(str::to_owned).collect()
@@ -500,7 +381,7 @@ pub(crate) mod tests {
 
     /// The passkey "Key", whose passkey ID is [`PASSKEY_OF_DOUBLED`], is
     /// kept in `folder`.
-    fn keyed(folder: &Folder) {
+    pub(crate) fn keyed(folder: &Folder) {
         passkeys(folder).begin().unwrap();
         passkeys(folder).add(passkey(&[1], "Key")).unwrap();
     }
@@ -539,14 +420,14 @@ pub(crate) mod tests {
     /// names a socket on which it takes one command, tells the test what
     /// that command sent first, and then does `answers`: says each of its
     /// lines, and ends the connection once the test lets it.
-    struct Monitor {
+    pub(crate) struct Monitor {
         _state: StateFile,
         sent: Receiver<String>,
-        release: Sender<()>,
+        pub(crate) release: Sender<()>,
         thread: JoinHandle<()>,
     }
 
-    fn monitor(folder: &Folder, answers: &'static [&'static str]) -> Monitor {
+    pub(crate) fn monitor(folder: &Folder, answers: &'static [&'static str]) -> Monitor {
         let socket = folder.path().join("web.sock");
         let _ = fs::remove_file(&socket);
         let listener: SocketListener = runtime::bind(&socket).unwrap();
@@ -586,7 +467,7 @@ pub(crate) mod tests {
 
     impl Monitor {
         /// What the command sent, once it is done.
-        fn asked(self) -> String {
+        pub(crate) fn asked(self) -> String {
             let sent = self.sent.recv().unwrap();
             let _ = self.release.send(());
             self.thread.join().unwrap();
@@ -594,20 +475,9 @@ pub(crate) mod tests {
         }
     }
 
-    /// A wait that a signal interrupted goes on, as does a read that
-    /// would have to wait. Any other failure of either ends the wait.
-    #[test]
-    fn only_an_interrupted_wait_goes_on() {
-        let (interrupted, blocked) = (io::ErrorKind::Interrupted, io::ErrorKind::WouldBlock);
-        assert!(only(interrupted, io::Error::from(interrupted)).is_ok());
-        assert!(only(blocked, io::Error::from(blocked)).is_ok());
-        assert!(only(blocked, io::Error::from(interrupted)).is_err());
-        let failed = only(interrupted, io::Error::from(io::ErrorKind::InvalidInput));
-        assert_eq!(failed.unwrap_err().kind(), io::ErrorKind::InvalidInput);
-    }
-
-    const HELLO: &str = "{\"type\":\"hello\",\"build\":\"0123456789abcdef\",\"version\":\"0.4.0\"}";
-    const DONE: &str = "{\"type\":\"reread_done\"}";
+    pub(crate) const HELLO: &str =
+        "{\"type\":\"hello\",\"build\":\"0123456789abcdef\",\"version\":\"0.4.0\"}";
+    pub(crate) const DONE: &str = "{\"type\":\"reread_done\"}";
 
     fn revoked_line() -> String {
         format!("Revoked \"Phone\" (browser ID {ID_OF_BASE}).\n")
@@ -1040,18 +910,5 @@ pub(crate) mod tests {
         unconfirmed(ended);
         assert_eq!(said, revoked_line());
         assert_eq!(names(&folder), ["Laptop"]);
-    }
-
-    /// A message without a type, and one whose type is no text, are no
-    /// answer; the opening alone says nothing yet.
-    #[test]
-    fn only_reread_done_is_the_answer() {
-        let told = |text: &str| Input::Told(serde_json::from_str(text).unwrap());
-        assert_eq!(answer(&told(DONE)), Some(true));
-        assert_eq!(answer(&told(HELLO)), None);
-        assert_eq!(answer(&told("{\"type\":7}")), Some(false));
-        assert_eq!(answer(&told("{}")), Some(false));
-        assert_eq!(answer(&told("{\"type\":\"reread\"}")), Some(false));
-        assert_eq!(answer(&Input::Lost), Some(false));
     }
 }

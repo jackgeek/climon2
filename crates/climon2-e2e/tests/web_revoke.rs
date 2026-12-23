@@ -58,11 +58,13 @@ fn opened(browser: &Browser) -> Socket {
 }
 
 /// Holds that the web monitor closed `view` with 4003 and told it nothing
-/// before that, and ended the connection once the close was answered. On a
-/// release archive's clock a `ping` may come first, which is answered.
+/// before that but the list of paired browsers, which is told whenever
+/// a browser connects or leaves, and ended the connection once the close
+/// was answered. On a release archive's clock a `ping` may come first,
+/// which is answered.
 fn assert_closed(view: &mut Socket, what: &str) {
     loop {
-        let Heard::Frame(frame) = view.hear() else {
+        let Heard::Frame(frame) = view.hear_past_lists() else {
             panic!("{what}: the connection ended with no close");
         };
         if archive() && frame.text() == Some("{\"type\":\"ping\"}") {

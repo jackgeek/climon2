@@ -18,7 +18,8 @@ use crate::{
     supplied::Supplied,
     terminal::Lines,
     transport::{Reach, Reader, Reported},
-    views, visitors,
+    views::{self, Arrived},
+    visitors,
 };
 use std::io;
 
@@ -226,6 +227,21 @@ impl Records {
                 let line = "pairing failed: the browser could not be saved. The log says why.";
                 self.say(now, line);
             }
+        }
+    }
+
+    /// A web view signed in as `arrived` says (D2, D14, D17): one record
+    /// for each, with its paired browser's name and browser ID, the
+    /// address it came through and how many web views that browser has
+    /// now, and one line on the terminal for the first web view of a
+    /// browser.
+    pub(crate) fn connected(&mut self, now: Now, arrived: &Arrived) {
+        let Arrived { browser, views } = arrived;
+        let id = browser.id();
+        let (name, address) = (&browser.browser.name, &browser.browser.address);
+        tracing::info!(browser = %name, %id, %address, views, "web view connected");
+        if *views == 1 {
+            self.say(now, &format!("{name} ({id}) connected at {address}"));
         }
     }
 
@@ -684,6 +700,41 @@ pub(crate) mod tests {
             record.unwrap_or_default(),
             line.unwrap_or_default().to_owned(),
         )
+    }
+
+    /// D2, D14, D17: every web view that connects is one record, with its
+    /// paired browser, that browser's ID and address and how many web
+    /// views it has now. A browser's first web view is one line on the
+    /// terminal as well; one that joins others is none. A name is shown
+    /// cleaned and in quotes.
+    #[test]
+    fn a_web_view_that_connects_is_a_record_and_a_browsers_first_is_a_line() {
+        use crate::{browsers::Paired, pairing::tests::browser, views::Arrived};
+        let phone = browser(crate::key::tests::BASE_POINT, "My \"phone\"\u{1b}[2J");
+        let address = phone.address.clone();
+        let named = "\"My \\\"phone\\\"[2J\"";
+        let connected = |views: usize| {
+            let arrived = Arrived {
+                browser: Paired::at(phone.clone(), 5),
+                views,
+            };
+            let (log, printed) = recorded(usize::MAX, |records| {
+                records.connected(after(HOUR), &arrived);
+            });
+            let (_, record) = log.split_once(" INFO ").expect("a record");
+            assert_eq!(log.lines().count(), 1, "{log}");
+            (record.replace("climon2_web::records: ", ""), printed)
+        };
+        let record = |views| {
+            format!(
+                "web view connected browser={named} id=9ce2277e address={address} views={views}\n"
+            )
+        };
+        let line =
+            format!("2026-12-23 01:05:09 c2 web: {named} (9ce2277e) connected at {address}\n");
+        assert_eq!(connected(1), (record(1), line));
+        assert_eq!(connected(2), (record(2), String::new()));
+        assert_eq!(connected(0), (record(0), String::new()));
     }
 
     /// WREV-03 (D2, D14): a pairing that ended without use is one record

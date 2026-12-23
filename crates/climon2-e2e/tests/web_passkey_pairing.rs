@@ -23,7 +23,7 @@ use climon2_test_term::{
     Terminal,
     browser_pairing::{Browser, dialog_reads_keys},
     browser_passkey::{Created, Device},
-    browser_signin::Socket,
+    browser_signin::{PONG_MESSAGE, Socket},
     give_up,
     web::{Answer, WebMonitor, lines},
 };
@@ -58,6 +58,26 @@ fn opened(browser: &Browser) -> Socket {
     let mut view = browser.view();
     while next(&mut view)["type"] != "pairing" {}
     view
+}
+
+/// The next `browsers` message of `view` that lists `count` browsers.
+/// Every message before it is a `browsers` message too: the list is told
+/// again whenever a browser connects or leaves, and nothing else is due.
+/// [`next`] passes these over, so they are read here as `web_list.rs`
+/// reads them, a release archive's `ping` answered as a page does.
+fn listed(view: &mut Socket, count: usize) -> Value {
+    for _ in 0..8 {
+        let message = view.message();
+        if archive() && message["type"] == "ping" {
+            view.say(PONG_MESSAGE);
+            continue;
+        }
+        assert_eq!(message["type"], "browsers", "{message}");
+        if message["browsers"].as_array().map(Vec::len) == Some(count) {
+            return message;
+        }
+    }
+    panic!("the list never held {count} browsers");
 }
 
 /// The `result` of `request`, which `view` sends: the next message it is
@@ -136,7 +156,8 @@ fn revoke(package: &Package, named: &str) {
 /// it was given, and it returns on another connection. The pairing is a
 /// new paired browser beside the first: in the file with its own key,
 /// its name, the address and a last use, in one record and one terminal
-/// line that name the passkey, and it signs in. Sending the same again
+/// line that name the passkey, in the `browsers` message a web view is
+/// told then (WREV-05), and it signs in. Sending the same again
 /// changes nothing. A browser whose device did not verify its user is
 /// not paired.
 #[test]
@@ -163,8 +184,23 @@ fn wsign_11_a_listed_passkey_pairs_a_new_browser_with_no_code() {
     assert_eq!(paired(&package).len(), 1);
     assert_eq!(tablet.status(), "ended", "no code's pairing is its own");
 
+    // A web view of the first browser is told who is paired, and is
+    // told again once the passkey pairs another.
+    let mut watching = opened(&phone);
+    assert!(quiet(&mut watching));
     let used = VERIFYING.uses(&made, &challenge, &here);
     assert_eq!(tablet.passkey(&used, "Tablet"), "paired");
+    let told = listed(&mut watching, 2);
+    let listed = told["browsers"].as_array().expect("the browsers");
+    let ids: Vec<&Value> = listed.iter().map(|browser| &browser["id"]).collect();
+    assert_eq!(
+        ids,
+        [&json!(phone.browser_id()), &json!(tablet.browser_id())]
+    );
+    assert_eq!(listed[1]["name"], "Tablet");
+    assert_eq!(listed[1]["address"], here);
+    assert_eq!(told["passkeys"][0]["id"], made.passkey_id());
+    drop(watching);
     let all = paired(&package);
     assert_eq!(all.len(), 2, "a new paired browser, beside the first");
     let entry = &all[1];

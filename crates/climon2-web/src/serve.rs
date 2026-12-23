@@ -7,6 +7,7 @@ use crate::{
     browsers::Life,
     clock::{Clock, Now},
     control::Control,
+    listing::Listing,
     page,
     passkeys::Passkeys,
     preferences::Preferences,
@@ -75,6 +76,9 @@ struct Hall<'a> {
     revoking: Revoking,
     /// When each paired browser that is connected was last used.
     uses: Uses,
+    /// The list of paired browsers and passkeys, as the web views are
+    /// told it.
+    listing: Listing,
     notifications: &'a mut Subscribers,
 }
 
@@ -94,6 +98,7 @@ impl<'a> Hall<'a> {
             preferences: doors.preferences,
             revoking: Revoking::of(doors.folder),
             uses: Uses::of(doors.folder, doors.life),
+            listing: Listing::of(doors.folder, doors.life),
             notifications: doors.notifications,
         })
     }
@@ -167,7 +172,13 @@ fn port(listeners: &[TcpListener]) -> io::Result<u16> {
 /// turn's web views have it, and a pairing that was not used for its days
 /// and has no web view ends and is recorded ([`crate::uses`]). For a command that asked for it, the file
 /// of paired browsers is read again, and the web views of every pairing
-/// that is gone from it are closed before that command is answered.
+/// that is gone from it are closed, and every other takes the name its
+/// browser has there, before that command is answered. A web view that
+/// signed in is recorded. At the end the list of paired browsers and
+/// passkeys is made of what the files hold and of who is connected now
+/// ([`crate::listing`]), so without a pairing that ended in this turn: a
+/// command that asked for it is answered with it,
+/// and the web views are told it from the next turn on.
 fn turn(hall: &mut Hall<'_>, ready: &[bool], now: Now, records: &mut Records) -> io::Result<()> {
     let (accepting, calling) = ready.split_at(hall.listeners.len());
     let (visiting, calling) = calling.split_at(hall.visitors.len());
@@ -183,12 +194,16 @@ fn turn(hall: &mut Hall<'_>, ready: &[bool], now: Now, records: &mut Records) ->
         revoking: &mut hall.revoking,
         notifications: hall.notifications,
         passkeys: &hall.passkeys,
+        browsers: hall.listing.message(),
     };
     hall.views.attend(viewing, &mut news);
     let signed = hall
         .visitors
         .attend(visiting, now.monotonic, &mut site.at(now));
-    hall.views.admit(signed, now.monotonic);
+    let arrived = hall.views.admit(signed, now);
+    arrived
+        .iter()
+        .for_each(|arrived| records.connected(now, arrived));
     site.attended(hall.views.places(), now);
     hall.uses.turn(hall.views.paired(), now);
     for ended in hall.uses.expired(now) {
@@ -203,10 +218,23 @@ fn turn(hall: &mut Hall<'_>, ready: &[bool], now: Now, records: &mut Records) ->
         records.pairing(now, &event);
     }
     let (views, revoking) = (&mut hall.views, &hall.revoking);
-    hall.control
-        .reread(|| views.keep(&revoking.paired(), now.monotonic, site));
+    hall.control.reread(|| {
+        let paired = revoking.paired();
+        views.keep(&paired, now.monotonic, site);
+        views.named(&paired);
+    });
     records.visitors(now, site.refused());
+    listed(hall, now);
     Ok(())
+}
+
+/// The end of a turn at `now`: makes the list of paired browsers and
+/// passkeys for the web views, and answers each command that asked for it.
+fn listed(hall: &mut Hall<'_>, now: Now) {
+    let asked = hall.control.lists();
+    if let Some(list) = hall.listing.turn(&hall.views.viewing(), asked, now.wall) {
+        hall.control.list(&list);
+    }
 }
 
 /// Whether each listener, then each visitor, then each web view, then
@@ -912,12 +940,12 @@ pub(crate) mod tests {
     }
 
     /// One turn of the loop, as it runs: its own wait, then what is due.
-    fn turn_of(hall: &mut Hall<'_>) {
+    pub(super) fn turn_of(hall: &mut Hall<'_>) {
         timed(hall, &mut Turns::default(), &mut unread(START)).unwrap();
     }
 
     /// Everything that has arrived on `stream`, which does not wait.
-    fn taken(mut stream: &TcpStream) -> Vec<u8> {
+    pub(super) fn taken(mut stream: &TcpStream) -> Vec<u8> {
         let (mut taken, mut buffer) = (Vec::new(), [0; 4096]);
         while let Ok(read @ 1..) = stream.read(&mut buffer) {
             taken.extend_from_slice(&buffer[..read]);
@@ -927,7 +955,7 @@ pub(crate) mod tests {
 
     /// Runs turns until `enough` of what the web monitor sent `stream`
     /// has arrived, and gives all of it.
-    fn sent_to(hall: &mut Hall<'_>, stream: &TcpStream, enough: usize) -> Vec<u8> {
+    pub(super) fn sent_to(hall: &mut Hall<'_>, stream: &TcpStream, enough: usize) -> Vec<u8> {
         let mut sent = Vec::new();
         give_up::wait_for("what the web monitor sends", || {
             turn_of(hall);
@@ -940,7 +968,7 @@ pub(crate) mod tests {
     /// Runs `test` with a hall that one browser is paired with, that
     /// browser's connection, which has opened the socket and has its
     /// challenge, and the `sign_in` that answers it.
-    fn challenged(test: impl FnOnce(&mut Hall<'_>, &TcpStream, String)) {
+    pub(super) fn challenged(test: impl FnOnce(&mut Hall<'_>, &TcpStream, String)) {
         use crate::{
             browsers,
             signin::tests::{answer, paired_at},
@@ -1004,7 +1032,7 @@ pub(crate) mod tests {
                 browser,
                 since,
             };
-            hall.views.admit(vec![signed], since);
+            hall.views.admit(vec![signed], START);
             browsers.push(end);
         }
         let mut command = SocketStream::connect(folder.join("web.sock")).unwrap();
@@ -1167,14 +1195,14 @@ pub(crate) mod tests {
         assert_eq!(ready(&hall).unwrap(), [false, false]);
     }
 
-    const START: Now = Now {
+    pub(super) const START: Now = Now {
         monotonic: Duration::ZERO,
         wall: Duration::ZERO,
     };
 
     /// A clock that stands still at the start and counts what it is told.
     #[derive(Default)]
-    struct Turns {
+    pub(super) struct Turns {
         read: u32,
         ended: u32,
         failing: bool,
@@ -1357,7 +1385,7 @@ pub(crate) mod tests {
                 browser: paired.clone(),
                 since: now.monotonic,
             };
-            hall.views.admit(vec![signed], now.monotonic);
+            hall.views.admit(vec![signed], now);
             end
         }
 
@@ -1507,6 +1535,245 @@ pub(crate) mod tests {
             assert_eq!(last(&folder), [bound]);
             turn_at(&mut hall, at(bound + SECOND));
             assert_eq!(last(&folder), [bound]);
+        }
+    }
+
+    /// What a turn of the loop does for the list of paired browsers (spec
+    /// #1300, WREV-05 and WCMD-04; resolutions #236, items 13 and 15, #1132,
+    /// items 2, 14, 15 and 17, and #1142, items 5 and 11). Each expectation
+    /// is written from those rows.
+    mod listed {
+        use super::{super::*, Place, START, Turns, challenged, sent_to, taken, turn_of};
+        use crate::{records::tests::unread, socket::tests::framed};
+        use climon2_platform::loopback::Loopback;
+        use climon2_test_term::give_up;
+        use std::io::{Read, Write};
+        use tungstenite::Message;
+
+        /// What the web monitor of `hall` answers a command of its own build
+        /// that asks `question` on the command socket of `folder`.
+        fn answered(hall: &mut Hall<'_>, folder: &Path, question: &str) -> serde_json::Value {
+            use climon2_platform::runtime::SocketStream;
+            let mut command = SocketStream::connect(folder.join("web.sock")).unwrap();
+            let hello = format!("{{\"type\":\"hello\",\"build\":\"{}\"}}", page::BUILD);
+            writeln!(command, "{hello}\n{{\"type\":\"{question}\"}}").unwrap();
+            command.set_nonblocking(true).unwrap();
+            let mut said = Vec::new();
+            give_up::wait_for("the command's answer", || {
+                turn_of(hall);
+                let mut buffer = [u8::default(); 4096];
+                while let Ok(read @ 1..) = command.read(&mut buffer) {
+                    said.extend_from_slice(&buffer[..read]);
+                }
+                let lines: Vec<&[u8]> = said.split_inclusive(|byte| *byte == b'\n').collect();
+                let answer = lines.get(1).filter(|line| line.ends_with(b"\n"))?;
+                Some(serde_json::from_slice(answer).unwrap())
+            })
+        }
+
+        /// WREV-05, WCMD-04 (P15, C5, C11, D15): a command that asks who is
+        /// connected is answered with the browsers and passkeys that the
+        /// files hold and each browser's web views as they are then. A web
+        /// view is told the same list after its `hello`. Once a command has
+        /// had the file read again, every web view knows its browser by the
+        /// name the file has, before that command is answered, and nobody is
+        /// disconnected.
+        #[test]
+        fn wrev_05_the_list_is_what_the_files_hold_and_who_is_connected() {
+            use crate::{
+                browsers,
+                hello::tests::HELLO,
+                signin::tests::{HERE, paired_at},
+                socket::{Socket, tests::connected},
+                supplied::Supplied,
+                visitors::Signed,
+            };
+            let listener = Loopback::V4.listen(0).unwrap().expect("IPv4 loopback");
+            let (listeners, mut place) = ([listener], Place::new());
+            let folder = place.folder().to_owned();
+            // One browser, paired at two addresses.
+            let (phone, laptop) = (paired_at(HERE, "Phone"), paired_at("http://there", "Phone"));
+            for paired in [&phone, &laptop] {
+                browsers::add(&folder, &paired.browser, Duration::from_secs(5)).unwrap();
+            }
+            let mut hall = Hall::behind(place.doors(&listeners)).unwrap();
+            let nobody = answered(&mut hall, &folder, "list");
+            let rows = |list: &serde_json::Value| -> Vec<(String, u64)> {
+                let rows = list["browsers"].as_array().unwrap().iter();
+                let row = |row: &serde_json::Value| {
+                    let name = row["name"].as_str().unwrap().to_owned();
+                    (name, row["views"].as_u64().unwrap())
+                };
+                rows.map(row).collect()
+            };
+            let of = |views: u64, name: &str| vec![(name.to_owned(), views), (name.to_owned(), 0)];
+            assert_eq!(nobody["type"], "list");
+            assert_eq!(rows(&nobody), of(0, "Phone"));
+            assert_eq!(nobody["passkeys"], serde_json::json!([]));
+            assert_eq!(nobody.as_object().unwrap().len(), 3);
+
+            let mut ends = Vec::new();
+            for _ in 0..2 {
+                let (end, stream) = connected();
+                let signed = Signed {
+                    stream,
+                    socket: Socket::after(Vec::new()),
+                    browser: phone.clone(),
+                    since: START.monotonic,
+                };
+                hall.views.admit(vec![signed], START);
+                ends.push(end);
+            }
+            let both = answered(&mut hall, &folder, "list");
+            assert_eq!(rows(&both), of(2, "Phone"));
+            assert_eq!(both["browsers"][0]["since"], 0);
+            assert_eq!(both["browsers"][1]["since"], serde_json::Value::Null);
+
+            // A web view is told the list that a command is.
+            let mut view = &ends[0];
+            view.set_nonblocking(true).unwrap();
+            view.write_all(&framed(vec![Message::text(HELLO)])).unwrap();
+            let mut told = sent_to(&mut hall, view, 1);
+            for _ in 0..3 {
+                turn_of(&mut hall);
+                told.extend(taken(view));
+            }
+            let mut message = both.clone();
+            message["type"] = "browsers".into();
+            let message = framed_by_the_monitor(&message.to_string());
+            let found = told.windows(message.len()).filter(|part| *part == message);
+            assert_eq!(found.count(), 1, "{}", String::from_utf8_lossy(&told));
+
+            let new = Supplied::name("Desk").unwrap();
+            browsers::rename(&folder, &laptop.id(), &new).unwrap();
+            let known = |hall: &Hall<'_>| -> Vec<String> {
+                let viewing = hall.views.viewing();
+                let names = viewing.iter().map(|view| view.browser.browser.name.text());
+                names.map(str::to_owned).collect()
+            };
+            assert_eq!(known(&hall), ["Phone", "Phone"]);
+            let renamed = answered(&mut hall, &folder, "list");
+            assert_eq!(rows(&renamed), of(2, "Desk"), "the file is read each time");
+
+            let mine = Supplied::name("Mine").unwrap();
+            browsers::rename(&folder, &phone.id(), &mine).unwrap();
+            assert_eq!(known(&hall), ["Phone", "Phone"]);
+            let done = answered(&mut hall, &folder, "reread");
+            assert_eq!(done, serde_json::json!({ "type": "reread_done" }));
+            assert_eq!(known(&hall), ["Mine", "Mine"]);
+            assert_eq!(hall.views.len(), 2);
+        }
+
+        /// The one frame in which the web monitor sends the text `text`.
+        fn framed_by_the_monitor(text: &str) -> Vec<u8> {
+            let mut frame = vec![0x81];
+            match text.len() {
+                length @ ..126 => frame.push(u8::try_from(length).unwrap()),
+                length => {
+                    frame.push(126);
+                    frame.extend(u16::try_from(length).unwrap().to_be_bytes());
+                }
+            }
+            frame.extend_from_slice(text.as_bytes());
+            frame
+        }
+
+        /// D2, D14, D17: a web view that signs in is recorded, and its
+        /// browser's first is a line on the terminal. The web view itself is
+        /// told nothing of it.
+        #[test]
+        fn a_web_view_that_signs_in_is_recorded_and_printed() {
+            use crate::{
+                log::tests::{Held, logged},
+                terminal::tests::Printed,
+            };
+            challenged(|hall, mut stream, sign_in| {
+                let (held, printed) = (Held::with_room(usize::MAX), Printed::default());
+                logged(&held, |log| {
+                    let mut records = Records::since(START, log, printed.lines(|_| 0));
+                    stream
+                        .write_all(&framed(vec![Message::text(sign_in)]))
+                        .unwrap();
+                    give_up::wait_for("the sign-in", || {
+                        timed(hall, &mut Turns::default(), &mut records).unwrap();
+                        (hall.views.len() == 1).then_some(())
+                    });
+                    timed(hall, &mut Turns::default(), &mut records).unwrap();
+                });
+                let log = held.text();
+                let connected: Vec<_> = log
+                    .lines()
+                    .filter(|line| line.contains("web view connected"))
+                    .collect();
+                assert_eq!(connected.len(), 1, "{log}");
+                assert!(connected[0].contains("browser=\"Mine\""), "{log}");
+                assert!(connected[0].ends_with("views=1"), "{log}");
+                let printed = printed.text();
+                assert_eq!(printed.matches("\"Mine\" (").count(), 1, "{printed}");
+                assert!(
+                    printed.contains(") connected at http://localhost:"),
+                    "{printed}"
+                );
+                assert_eq!(taken(stream), b"", "nothing is told before its hello");
+            });
+        }
+
+        /// WREV-03, WREV-05 (P13, P15): a pairing that ends without use is out
+        /// of the list that the web views are told in the turn that ends it,
+        /// and of the list a command is given: no web view of its own was there
+        /// to close, so nothing else would say so.
+        #[test]
+        fn wrev_05_a_pairing_that_ends_is_out_of_the_list_in_that_turn() {
+            use crate::{
+                browsers::{self, Life},
+                signin::tests::{HERE, paired_at},
+                socket::{Socket, tests::connected},
+                visitors::Signed,
+            };
+            const THEN: Duration = Duration::from_secs(1_797_498_720);
+            let at = |after: Duration| Now {
+                monotonic: after,
+                wall: THEN + after,
+            };
+            let listener = Loopback::V4.listen(0).unwrap().expect("IPv4 loopback");
+            let (listeners, mut place) = ([listener], Place::new());
+            place.life = Life::days(2);
+            let folder = place.folder().to_owned();
+            let (phone, laptop) = (
+                paired_at(HERE, "Phone"),
+                paired_at("http://there", "Laptop"),
+            );
+            for paired in [&phone, &laptop] {
+                browsers::add(&folder, &paired.browser, THEN).unwrap();
+            }
+            let mut hall = Hall::behind(place.doors(&listeners)).unwrap();
+            let bound = Duration::from_secs(2 * 86_400);
+            let before = at(bound - Duration::from_secs(1));
+            let (_end, stream) = connected();
+            let signed = Signed {
+                stream,
+                socket: Socket::after(Vec::new()),
+                browser: laptop.clone(),
+                since: before.monotonic,
+            };
+            hall.views.admit(vec![signed], before);
+            let turn_at = |hall: &mut Hall<'_>, now: Now| {
+                let nothing = vec![false; hall.listeners.len() + hall.views.len()];
+                turn(hall, &nothing, now, &mut unread(at(Duration::ZERO))).unwrap();
+                let message: serde_json::Value =
+                    serde_json::from_str(hall.listing.message()).unwrap();
+                let rows = message["browsers"].as_array().unwrap().clone();
+                rows.iter()
+                    .map(|row| row["name"].as_str().unwrap().to_owned())
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(turn_at(&mut hall, before), ["Phone", "Laptop"]);
+            assert_eq!(
+                turn_at(&mut hall, at(bound)),
+                ["Laptop"],
+                "in the turn that ended it"
+            );
+            assert_eq!(browsers::read(&folder).unwrap().len(), 1);
         }
     }
 }

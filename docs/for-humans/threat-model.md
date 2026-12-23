@@ -19,7 +19,11 @@ notifications on, over its signed-in connection, and until one does the web
 monitor contacts nothing outside the machine and has no key to send with;
 and a notification goes only to a browser that is paired at that moment
 ([#1419](https://github.com/jackgeek/climon2/issues/1419)). Removing the
-subscription of a pairing that ended is not. No released web monitor sends
+subscription of a pairing that ended is not. Of [THR-12](#thr-12), the list
+on the serving machine, `c2 web list`, and the list that a web view is told
+are implemented
+([#1356](https://github.com/jackgeek/climon2/issues/1356)); the page does
+not draw it yet. No released web monitor sends
 a notification yet or lets a browser subscribe: it has nothing that carries
 one to a push service. Nothing else here is implemented.** It comes from
 [Define the web monitor threat model and security goals](https://github.com/jackgeek/climon2/issues/234),

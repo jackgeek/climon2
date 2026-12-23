@@ -56,11 +56,13 @@ use climon2_platform::waiting::{Interest, Watch};
 use serde_json::Value;
 use std::{iter::repeat_n, net::TcpStream, sync::Arc, time::Duration};
 
+mod browsers;
 mod notifications;
 mod pairing;
 mod passkeys;
 mod revoking;
 
+pub(crate) use browsers::Arrived;
 use pairing::{approves, starts};
 pub(crate) use revoking::Revoking;
 
@@ -97,6 +99,9 @@ pub(crate) struct News<'a> {
     pub(crate) notifications: &'a mut Subscribers,
     /// The passkeys, to which a web view may add one.
     pub(crate) passkeys: &'a Passkeys,
+    /// The newest `browsers` message: the list of paired browsers and
+    /// passkeys, with who is connected.
+    pub(crate) browsers: &'a str,
 }
 
 /// The paired browser of a web view.
@@ -113,7 +118,7 @@ enum Stage {
     /// It signed in, and has until then to say `hello`.
     Greeting(Duration),
     /// It said `hello`.
-    Open(Open),
+    Open(Box<Open>),
     /// Its socket was closed, and its browser has until then to answer.
     Closing(Duration),
 }
@@ -139,6 +144,8 @@ struct View {
     stream: TcpStream,
     socket: Socket,
     browser: Member,
+    /// When its connection was accepted, in seconds since the Unix epoch.
+    since: u64,
     stage: Stage,
 }
 
@@ -172,7 +179,7 @@ impl Stage {
             // What a browser sent before it read the close is discarded.
             (Self::Closing(_), _) => true,
             (stage @ Self::Greeting(_), Some(Message::Hello(_))) => {
-                *stage = Self::Open(Open::at(news.now.monotonic));
+                *stage = Self::Open(Box::new(Open::at(news.now.monotonic)));
                 true
             }
             (Self::Open(open), Some(message)) => open.takes(message, browser, news),
@@ -261,6 +268,10 @@ impl Open {
             Message::PreferenceSet(PreferenceSet { id, name, value }) => {
                 let chooses = || chooses(&name, value, news.preferences);
                 Err(self.requests.answers(id, chooses))
+            }
+            Message::BrowserRename { id, browser, name } => {
+                let renames = || Some(news.revoking.renames(&browser, &name));
+                Err(self.requests.answers(id, renames))
             }
             Message::BrowserRevoke { id, browser } => {
                 let revokes = || Some(news.revoking.revokes(&browser));
@@ -356,21 +367,24 @@ impl Open {
             let offered = news.notifications.is_offered();
             let setup = || news.setup.message(&browser.paired, offered);
             let pairing = news.site.standing(&browser.place, news.now);
-            let preferences = news.preferences.message();
-            self.told.next(news.shown, preferences, &pairing, setup)
+            let lists = [news.preferences.message(), news.browsers];
+            self.told.next(news.shown, lists, &pairing, setup)
         })
     }
 }
 
 impl View {
-    /// The web view of a connection that signed in at `now`.
-    fn of(signed: Signed, now: Duration) -> Self {
+    /// The web view of a connection that signed in at `now`. Its
+    /// connection was accepted as long before the date of `now` as before
+    /// its time.
+    fn of(signed: Signed, now: Now) -> Self {
         let Signed {
             stream,
             socket,
             browser,
-            ..
+            since,
         } = signed;
+        let ago = now.monotonic.saturating_sub(since);
         let place = Starter::browser(&browser.browser);
         Self {
             stream,
@@ -379,7 +393,8 @@ impl View {
                 paired: browser,
                 place,
             },
-            stage: Stage::Greeting(now + HELLO_WITHIN),
+            since: now.wall.saturating_sub(ago).as_secs(),
+            stage: Stage::Greeting(now.monotonic + HELLO_WITHIN),
         }
     }
 
@@ -484,10 +499,14 @@ pub(crate) struct Views {
 }
 
 impl Views {
-    /// Takes the connections that signed in at `now`.
-    pub(crate) fn admit(&mut self, signed: Vec<Signed>, now: Duration) {
-        self.views
-            .extend(signed.into_iter().map(|signed| View::of(signed, now)));
+    /// Takes the connections that signed in at `now`, and gives each as
+    /// it arrived: with the web views its paired browser has from then on.
+    pub(crate) fn admit(&mut self, signed: Vec<Signed>, now: Now) -> Vec<Arrived> {
+        let arrived = signed.into_iter().map(|signed| {
+            self.views.push(View::of(signed, now));
+            self.arrived()
+        });
+        arrived.collect()
     }
 
     /// A wait slot for each web view, in order: for what it sends, and
@@ -510,14 +529,17 @@ impl Views {
     /// is new in `news`. A preference that one changes is told to those
     /// after it in the same turn, and to those before it in the next. A
     /// browser that one revokes has its every web view closed before
-    /// that one is told that it was done. Lets go of those whose
-    /// connections are over.
+    /// that one is told that it was done.
+    /// A browser that one renames is known by its new name to every web
+    /// view before that one is told that it was done. Lets go of those
+    /// whose connections are over.
     pub(crate) fn attend(&mut self, ready: &[bool], news: &mut News<'_>) {
         let mut ready = ready.iter().copied();
         let mut stay = Vec::with_capacity(self.views.len());
         for index in 0..self.views.len() {
             let reached = self.views[index].reached(ready.next().unwrap_or_default(), news);
             self.revoked(news);
+            self.renamed(news);
             stay.push(reached && self.views[index].speaks(news));
         }
         let mut stay = stay.into_iter();
@@ -877,6 +899,26 @@ mod tests {
                     fails: Vec::new(),
                 },
                 Built {
+                    kind: "browser_rename",
+                    request: |id| {
+                        let (browser, name) = (ID_OF_DOUBLED, "Desk");
+                        json!({ "type": "browser_rename", "id": id, "browser": browser, "name": name })
+                    },
+                    // Another browser is paired.
+                    before: |hall| {
+                        let laptop = crate::pairing::tests::browser(DOUBLED, "Laptop");
+                        browsers::add(hall.home.path(), &laptop, AT).unwrap();
+                    },
+                    fails: vec![
+                        ("gone", |hall| {
+                            browsers::remove(hall.home.path(), ID_OF_DOUBLED).unwrap();
+                        }),
+                        ("unavailable", |hall| {
+                            std::fs::write(hall.home.path().join("browsers.json"), "{").unwrap();
+                        }),
+                    ],
+                },
+                Built {
                     kind: "browser_revoke",
                     request: |id| json!({ "type": "browser_revoke", "id": id, "browser": ID_OF_DOUBLED }),
                     // Another browser is paired.
@@ -1042,6 +1084,15 @@ mod tests {
                     "notifications_on",
                     |id| subscribe(id, "http://push.example.net/push/one"),
                     "push_host",
+                ),
+                // Nothing of the name is left.
+                (
+                    "browser_rename",
+                    |id| {
+                        let (browser, name) = (ID_OF_DOUBLED, " \u{7} ");
+                        json!({ "type": "browser_rename", "id": id, "browser": browser, "name": name })
+                    },
+                    "invalid",
                 ),
             ]
         }
@@ -1272,6 +1323,8 @@ mod tests {
         pub(super) carried: Kept,
         /// The passkeys, with random bytes that count up from 1.
         pub(super) passkeys: Passkeys,
+        /// The `browsers` message that the web views are told.
+        pub(super) browsers: String,
         pub(super) home: Home,
     }
 
@@ -1312,6 +1365,7 @@ mod tests {
                 site: Site::new(home.path(), Addresses::new(7280, &[]), zeros, LIFE),
                 passkeys: Passkeys::of(home.path(), counted),
                 revoking: Revoking::of(home.path()),
+                browsers: LISTED.to_owned(),
                 home,
                 views: Views::default(),
                 shown: shown(0, &[]),
@@ -1333,6 +1387,10 @@ mod tests {
                 socket: Socket::after(Vec::new()),
                 browser: paired,
                 since: now,
+            };
+            let now = Now {
+                monotonic: now,
+                wall: WALL,
             };
             self.views.admit(vec![signed], now);
             browser
@@ -1356,6 +1414,7 @@ mod tests {
                 revoking: &mut self.revoking,
                 notifications: &mut self.notifications,
                 passkeys: &self.passkeys,
+                browsers: &self.browsers,
             };
             self.views.attend(ready, &mut news);
             self.site.attended(self.views.places(), now);
@@ -1393,14 +1452,19 @@ mod tests {
     }
 
     /// What a web view is told after its `hello`, in this order.
-    pub(super) const FIRST: [&str; 6] = [
+    pub(super) const FIRST: [&str; 7] = [
         "setup",
         "monitor",
         "sessions",
         "selection",
         "preferences",
+        "browsers",
         "pairing",
     ];
+
+    /// The `browsers` message that these tests' web views are told until
+    /// a test puts another in its place: nobody is listed.
+    pub(super) const LISTED: &str = "{\"type\":\"browsers\",\"browsers\":[],\"passkeys\":[]}";
 
     /// The type of the next message the web monitor sent.
     pub(super) fn said(browser: &mut WebSocket<TcpStream>) -> String {

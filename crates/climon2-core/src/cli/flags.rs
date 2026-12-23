@@ -99,6 +99,11 @@ pub const NAME: Flag = Flag {
     repeatable: false,
     help: "The name to remember the relay by",
 };
+/// `web edit`'s `--name`: the same flag as `monitor`'s, for a browser.
+pub const BROWSER_NAME: Flag = Flag {
+    help: "The paired browser's new name",
+    ..NAME
+};
 pub const ADDRESS: Flag = Flag {
     long: "--address",
     short: 'a',

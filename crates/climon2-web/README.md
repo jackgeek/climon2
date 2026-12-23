@@ -259,6 +259,71 @@ no control that sends `browser_revoke`
 own key is never removed by the web monitor: a revoked browser still holds
 it, and it is refused.
 
+## The list of paired browsers
+
+`c2 web list` lists the paired browsers and the passkeys of the climon2 home,
+`c2 web edit --name <name> <browser>` renames a browser, and a web view is
+told the same list in the
+[`browsers`](../../docs/for-humans/protocol/web-view/browsers.md) message
+and renames a browser with
+[`browser_rename`](../../docs/for-humans/protocol/web-view/browser-rename.md)
+([#1356](https://github.com/jackgeek/climon2/issues/1356)). The parts:
+
+| File | What it holds |
+|---|---|
+| `src/listing.rs` | The rows of the list, made of the two files and of who is connected, for the `browsers` message and for the answer to [`list`](../../docs/for-humans/protocol/web-control/list.md). |
+| `src/list.rs` | `c2 web list`: it reads the files itself, asks a running web monitor who is connected, and writes the tables or one line of JSON. |
+| `src/edit.rs` | `c2 web edit`: it changes the name in the file itself, says what it renamed, and sends `reread` to a running web monitor. |
+| `src/question.rs` | One question of a command to the running web monitor, and the 5 seconds it waits for the answer. `c2 web revoke` asks through it too. |
+| `src/views/browsers.rs` | A web view's request to rename a browser, which web views count for which browser, and the names the web views take from the file. |
+| `src/control.rs` | `list` on the command socket, from a command of the web monitor's own build. |
+
+What it promises:
+
+- Who is paired is read from the files each time, by the command and by
+  the web monitor: neither keeps a copy that could go stale.
+- `c2 web list` needs no web monitor. With none running, nobody is
+  connected. When one may run and does not say who is connected, the
+  command lists what the files hold, shows `not known`, and exits 125: it
+  never says that nobody is connected without knowing so.
+- A pairing that was not used for its days is not listed, whether or not a
+  web monitor has removed it from the file yet. One that has a web view is
+  in use and is listed whatever the file says. `c2 web list` reads the days
+  from `config.toml`, and fails before it lists anything when that file
+  cannot be used.
+- The table names a browser's row `BROWSER` and a passkey's `PASSKEY`, each
+  with the ID that `c2 web revoke` takes.
+- A name and an address are text that a browser supplied. The table shows
+  them cleaned, cut and in quotes; `-j` and the `browsers` message hold them
+  as plain data.
+- A rename changes the name alone, at every address the browser was paired
+  at. Its key, its dates and its last use stay, and nobody is disconnected.
+  The new name is cleaned and cut as any name is, and one with nothing left
+  is refused.
+- A running web monitor has taken a new name when `c2 web edit` returns
+  with 0, and when a web view has the `result` of its `browser_rename`.
+  The `browsers` message follows within a turn of the loop.
+- A web view counts for its browser from the moment it signed in. The
+  first web view of a browser prints one line on the terminal; every web
+  view that connects is one record in the log. No toast is made for it.
+- The list says who is connected now. Nothing keeps a history of
+  connections, and nothing ends a connection but revoking the browser.
+
+What it does not do yet:
+
+- Whether a browser has notifications on, and `c2 web edit --notifications
+  off`, come with [#1423](https://github.com/jackgeek/climon2/issues/1423).
+- When a passkey was last used is not kept, so a passkey has no last use.
+  The browser that one paired has its own, and its record names the passkey.
+- The page keeps the `browsers` message and draws nothing of it until the
+  Settings panel ([#1360](https://github.com/jackgeek/climon2/issues/1360)).
+- While a web view is connected, or a command asks, the web monitor reads
+  both files once in each turn of its loop.
+- A file that was changed by hand to hold a list longer than one message
+  of 65,536 bytes ends the connections of the web views it is told to.
+  climon2 itself writes at most 32 browsers and 32 passkeys, whose list
+  always fits.
+
 ## A pairing that ends without use
 
 A pairing ends when its browser was not used for the days of the setting
@@ -1298,6 +1363,8 @@ in `pins/THIRD-PARTY-NOTICES.txt`.
   makes (`climon2-test-term`, `src/browser_passkey.rs`),
   `crates/climon2-e2e/tests/web_revoke.rs` (WREV-01, and the web monitor
   that does not answer `c2 web revoke`),
+  `crates/climon2-e2e/tests/web_list.rs` (WREV-05 and WREV-06, and the
+  listing and renaming of WCMD-04, the web monitor running and stopped),
   `crates/climon2-e2e/tests/web_impostor.rs` (WREQ-04, WREQ-16 and WSIGN-02,
   against the impostor stand-in, `climon2_test_term::impostor`),
   `crates/climon2-e2e/tests/web_expiry.rs` (WREV-03 and WREV-04, on the
@@ -1521,6 +1588,12 @@ scenario say `supplement` there instead of a layer.
 | WREV-03 (supplement, #1358): the rule to the second, the ending of the unused and never of the connected, a date that leaps, the judging once a second, a pairing that cannot be removed, the sign-in that refuses an ended pairing the file still holds, and the record and line | `wrev_03_a_pairing_ends_when_it_was_not_used_for_its_days`, `the_pairings_that_end_go_from_the_file_and_no_other` (`src/browsers.rs`), `wrev_03_an_unused_pairing_ends_at_the_bound_and_a_connected_one_never`, `wrev_03_the_days_count_from_the_last_use`, `wrev_03_a_date_that_leaps_ends_no_pairing_in_use`, `the_pairings_are_judged_once_a_second`, `an_ended_pairing_that_cannot_be_removed_is_recorded_once_and_tried_again` (`src/uses.rs`), `wrev_03_an_ended_pairing_signs_in_no_more_though_the_file_holds_it` (`src/site.rs`), `wrev_03_an_expiry_is_one_record_and_one_line` (`src/records.rs`), `wrev_03_a_turn_ends_the_pairing_that_was_not_used_for_its_days` (`src/serve.rs`) |
 | WREV-04 Web: last used is saved when the browser connects, at the hour and not a second before, and when its last web view leaves, not when one of two does; it is in the file after a restart, and the browser signs in again. That a notification is no use comes with #1423 | `wrev_04_last_used_is_saved_on_connecting_each_hour_and_on_leaving_and_is_kept` (`climon2-e2e/tests/web_expiry.rs`) |
 | WREV-04 (supplement, #1358): when a last use is saved and which time, the hour on the measuring clock, a save that fails, and the file's entry | `wrev_04_a_last_use_is_saved_on_connecting_and_once_an_hour`, `wrev_04_a_last_use_is_saved_when_the_last_web_view_has_left`, `the_hour_is_measured_and_the_date_is_saved`, `a_last_use_that_cannot_be_saved_is_recorded_and_tried_again` (`src/uses.rs`), `a_last_use_is_saved_for_the_pairings_named_and_no_other`, `a_last_use_is_not_saved_to_a_damaged_file_or_without_the_lock`, `an_entry_with_no_last_use_counts_from_its_pairing` (`src/browsers.rs`), `wrev_04_a_turn_saves_the_last_use_of_a_browser_that_connects_and_that_leaves` (`src/serve.rs`) |
+| WCMD-04 Web, listing and renaming; muting comes with #1423 and revoking is WREV-01's: `c2 web list` and `c2 web edit` work with the web monitor running and stopped; a browser is named by its name or its browser ID; a shared name is refused with the IDs; `edit` needs its option; a running web monitor has acted on a rename when the command returns; stopped, a pairing whose days are over is not listed, and a `config.toml` that cannot be used fails the list | `wcmd_04_list_and_edit_work_with_the_web_monitor_running_and_stopped` (`climon2-e2e/tests/web_list.rs`) |
+| WCMD-04 (supplement, #1356): the table and the JSON of a known home; who is connected as a running web monitor says it; `not known` and 125 when it does not say within 5 seconds or is another build; a damaged file; names shown in quotes; each refusal of a rename; the `list` command on the socket | the tests of `src/list.rs` and `src/edit.rs`, `a_question_is_answered_or_not_within_5_seconds` (`src/question.rs`), `list_is_answered_with_the_list_once`, `a_list_that_is_not_in_order_closes_its_connection` (`src/control.rs`) |
+| WREV-05 Web, without notifications, which come with #1423: a web view and `c2 web list` give the same list, each browser with its name, browser ID, pairing date, last use, address, and how many web views it has and since when, with the passkeys beside them; the list in a web view follows a browser that connects, leaves, renames itself and shares a name | `wrev_05_a_web_view_and_the_command_list_the_same_browsers_live` (`climon2-e2e/tests/web_list.rs`) |
+| WREV-05 (supplement, #1356): the rows and nothing else in them; a full home's list is one message; the list is made while there is somebody to tell; the message is told whenever it is another; a rename from a web view at every address, and each refusal; the names the web views take when the file is read again | `wrev_05_a_row_holds_what_the_list_shows_and_nothing_else`, `the_list_of_a_full_home_is_one_message`, `a_web_monitor_makes_the_list_while_there_is_somebody_to_tell`, `a_pairing_that_ended_is_not_listed_unless_it_may_be_connected` (`src/listing.rs`), `a_pairing_that_ended_is_not_listed` (`src/list.rs`), `wrev_05_a_pairing_that_ends_is_out_of_the_list_in_that_turn` (`src/serve.rs`), `wrev_05_the_list_of_browsers_is_told_whenever_it_is_another` (`src/telling.rs`), `wrev_05_a_web_view_renames_a_browser_wherever_it_was_paired`, `wrev_05_a_rename_that_cannot_be_done_renames_nobody` (`src/views/browsers.rs`), `wrev_05_the_list_is_what_the_files_hold_and_who_is_connected` (`src/serve.rs`) |
+| WREV-06 Web: a second paired browser that connects while a web view is open changes the list, prints one line on the terminal and leaves a record; the web view is told by the list alone and gets no toast; a message that would disconnect a browser or ask for a history is no request and closes the socket. Its Page layer comes with the Settings panel (#1360) | `wrev_06_a_browser_that_connects_is_a_line_a_record_and_no_toast` (`climon2-e2e/tests/web_list.rs`) |
+| WREV-06 (supplement, #1356): the record and the line, a browser's first web view alone, with a name cleaned and in quotes | `a_web_view_that_connects_is_a_record_and_a_browsers_first_is_a_line` (`src/records.rs`), `a_web_view_that_signs_in_is_recorded_and_printed` (`src/serve.rs`), `a_web_view_counts_for_its_pairing_since_it_signed_in` (`src/views/browsers.rs`) |
 | WCMD-03 Web, the parts at `localhost`: the code in two groups, the address to open and no QR code; with no web monitor, and with no terminal, it exits 125 with its reason and starts nothing | `wcmd_03_pair_needs_a_running_web_monitor_and_a_terminal` (`climon2-e2e/tests/web_pairing.rs`) |
 | WLIM-03 Web, the passkey half: a paired browser adds 32 passkeys in a web view, each made by the stand-in's device for the challenge it was given; a 33rd `passkey_begin` is refused with `full` and no reason, a passkey without a challenge is refused, and the file holds the same 32 afterwards | `wlim_03_a_33rd_passkey_is_refused_when_it_is_begun` (`climon2-e2e/tests/web_passkeys.rs`) |
 | WLIM-03 (supplement, #1361): the limit in the store and in the requests, where a passkey that was begun before the 32nd was added is refused with `full` when it is added | `wlim_03_a_33rd_passkey_is_refused_and_nothing_is_removed`, `wlim_03_a_33rd_passkey_is_refused_with_full_and_the_32_are_kept` |

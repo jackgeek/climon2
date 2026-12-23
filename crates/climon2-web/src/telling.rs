@@ -10,6 +10,10 @@
 //! and one `notice` at most: a newer one takes the place of one that was
 //! not said yet.
 //!
+//! The `browsers` message, the list of paired browsers and passkeys
+//! ([`crate::listing`]), is every web view's alike, and is told again
+//! whenever it is another than the last.
+//!
 //! The `pairing` message is the one state that is not every web view's:
 //! a web view is told of the pairing that its own paired browser started
 //! and of no other ([`crate::standing`]).
@@ -52,6 +56,8 @@ pub(crate) struct Told {
     selection: bool,
     /// The last `preferences` message.
     preferences: String,
+    /// The last `browsers` message.
+    browsers: String,
     /// What the last `pairing` message showed: the mark of a pairing, or
     /// that there was none. None before the first.
     pairing: Option<Option<Mark>>,
@@ -74,13 +80,13 @@ impl Room {
 
 impl Told {
     /// The next message for the web view, given the newest state `shown`,
-    /// the newest `preferences` message, how the pairing of its paired
-    /// browser stands and what makes the web view's `setup`. None when it
-    /// has been told everything.
+    /// the newest `preferences` and `browsers` messages, how the pairing
+    /// of its paired browser stands and what makes the web view's `setup`.
+    /// None when it has been told everything.
     pub(crate) fn next(
         &mut self,
         shown: &Arc<Shown>,
-        preferences: &str,
+        [preferences, browsers]: [&str; 2],
         pairing: &Standing,
         setup: impl FnOnce() -> String,
     ) -> Option<String> {
@@ -92,6 +98,7 @@ impl Told {
             .or_else(|| self.sessions(shown))
             .or_else(|| self.selection())
             .or_else(|| newer(&mut self.preferences, preferences))
+            .or_else(|| newer(&mut self.browsers, browsers))
             .or_else(|| self.pairing(pairing))
             .or_else(|| self.notice.take().map(|text| standing::noticed(&text)))
     }
@@ -212,6 +219,8 @@ mod tests {
 
     const PREFERENCES: &str = "{\"type\":\"preferences\"}";
 
+    const LISTED: &str = "{\"type\":\"browsers\"}";
+
     /// Everything `told` is told next, given `shown`.
     fn all(told: &mut Told, shown: &Arc<Shown>) -> Vec<Value> {
         every(told, shown, PREFERENCES)
@@ -241,7 +250,8 @@ mod tests {
         preferences: &str,
         pairing: &Standing,
     ) -> Vec<Value> {
-        let mut next = || told.next(shown, preferences, pairing, || SETUP.to_owned());
+        let lists = [preferences, LISTED];
+        let mut next = || told.next(shown, lists, pairing, || SETUP.to_owned());
         let messages: Vec<_> = (0..=TOLD_MOST).map_while(|_| next()).collect();
         assert!(messages.len() <= TOLD_MOST, "it is told without end");
         let parsed = |message: &String| {
@@ -281,10 +291,47 @@ mod tests {
                 sessions(&[], &[], true),
                 selection,
                 json!({ "type": "preferences" }),
+                json!({ "type": "browsers" }),
                 json!({ "type": "pairing", "pairing": null }),
             ]
         );
         assert_eq!(all(&mut told, &empty), [Value::Null; 0]);
+    }
+
+    /// WREV-05 (P15, D15): the list of paired browsers is told once, and
+    /// again whenever it is another than the one the web view was told
+    /// last, after what the monitor shows and before a `notice`.
+    #[test]
+    fn wrev_05_the_list_of_browsers_is_told_whenever_it_is_another() {
+        let mut told = Told::default();
+        let shown = shown(0, &[]);
+        let pairing = &NO_PAIRING;
+        let with = |told: &mut Told, shown: &Arc<Shown>, browsers: &str| {
+            let lists = [PREFERENCES, browsers];
+            let mut next = || told.next(shown, lists, pairing, || SETUP.to_owned());
+            let messages: Vec<String> = (0..=TOLD_MOST).map_while(|_| next()).collect();
+            assert!(messages.len() <= TOLD_MOST, "it is told without end");
+            messages
+        };
+        let (one, two) = (
+            "{\"type\":\"browsers\",\"browsers\":[1]}",
+            "{\"browsers\":[2]}",
+        );
+        let first = with(&mut told, &shown, one);
+        assert_eq!(first.len(), 7);
+        assert_eq!(first[5], one);
+        assert_eq!(with(&mut told, &shown, one), [""; 0]);
+        assert_eq!(with(&mut told, &shown, two), [two]);
+        assert_eq!(with(&mut told, &shown, two), [""; 0]);
+        assert_eq!(with(&mut told, &shown, one), [one]);
+        // With a count that changed and a notice that waits.
+        told.notice("last");
+        let changed = crate::board::tests::shown(3, &[]);
+        let said = with(&mut told, &changed, two);
+        assert_eq!(said.len(), 3);
+        assert!(said[0].contains("\"attention\":3"), "{}", said[0]);
+        assert_eq!(said[1], two);
+        assert!(said[2].contains("\"notice\""), "{}", said[2]);
     }
 
     /// After that only what changed is told: a new count alone, a row that
@@ -450,8 +497,8 @@ mod tests {
         let first = under(1, false, &code.to_string());
         let mut told = Told::default();
         let all = pairing(&mut told, &first);
-        assert_eq!(all.len(), 6);
-        assert_eq!(all[5], code);
+        assert_eq!(all.len(), 7);
+        assert_eq!(all[6], code);
         assert_eq!(pairing(&mut told, &first), [Value::Null; 0]);
         // What the message says is not what makes it another.
         let same = under(1, false, "{}");
@@ -480,7 +527,7 @@ mod tests {
 
         // It was not shown that pairing: it connected after the end.
         let mut later = Told::default();
-        assert_eq!(pairing(&mut later, &ended)[5], none);
+        assert_eq!(pairing(&mut later, &ended)[6], none);
         assert_eq!(pairing(&mut later, &ended), [Value::Null; 0]);
         // And a pairing that follows is not said to have ended so.
         assert_eq!(pairing(&mut later, &under(2, false, "{}")).len(), 1);
@@ -501,8 +548,8 @@ mod tests {
         told.notice("first");
         told.notice("second");
         let all = pairing(&mut told, &under(1, false, "{}"));
-        assert_eq!(all.len(), 7);
-        assert_eq!(all[6], json!({ "type": "notice", "text": "second" }));
+        assert_eq!(all.len(), 8);
+        assert_eq!(all[7], json!({ "type": "notice", "text": "second" }));
         assert_eq!(pairing(&mut told, &under(1, false, "{}")), [Value::Null; 0]);
 
         told.notice("kept");

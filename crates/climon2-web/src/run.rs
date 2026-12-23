@@ -2,8 +2,9 @@
 use crate::{
     Error,
     clock::{self, Clock, Now},
-    control,
+    control, edit,
     library::{self, Library, Verdict},
+    list,
     log::{self, Log},
     pair,
     push::{self, Subscribers},
@@ -18,7 +19,7 @@ use crate::{
 use climon2_core::{
     cli::Usage,
     layout::{ExecutableHome, HomeLayout},
-    web::{Replaced, WebArgs},
+    web::{Browsers, Replaced, WebArgs},
 };
 use climon2_platform::{
     descriptor_limit, home,
@@ -44,9 +45,21 @@ pub fn run(arguments: impl IntoIterator<Item = OsString>) -> Result<u32, Error> 
 /// runs the web monitor, or a verb for the one that runs.
 fn carry_out(arguments: WebArgs, home: &Path) -> Result<u32, Error> {
     match arguments {
-        WebArgs::Run(replaced) => Ok(logged(home, |log| web(home, &replaced, log))?),
+        WebArgs::Run(replaced) => {
+            logged(home, |log| web(home, &replaced, log)).map_err(Error::from)
+        }
         WebArgs::Pair(address) => pair::pair(home, address.as_ref()),
+        WebArgs::Browsers(asked) => browsers(asked, home),
         WebArgs::Revoke(browser) => revoke::revoke(home, &browser),
+    }
+}
+
+/// Lists the paired browsers of the canonical climon2 home `home`, or
+/// renames one, as `asked` says.
+fn browsers(asked: Browsers, home: &Path) -> Result<u32, Error> {
+    match asked {
+        Browsers::List { json } => list::list(home, json),
+        Browsers::Edit { browser, name } => edit::edit(home, &browser, &name),
     }
 }
 
