@@ -481,9 +481,21 @@ mod tests {
         stream.write_all(b"\x02").unwrap();
         let mut answer = String::new();
         stream.read_to_string(&mut answer).unwrap();
-        assert!(answer.starts_with("HTTP/1.1 201 Created\r\n"), "{answer}");
-        let received = service.awaited(1);
-        assert_eq!(received.len(), 1);
+        assert!(answer.starts_with("HTTP/1.1 201 "), "{answer}");
+        // Told to answer otherwise, it does from the next request on, and
+        // still keeps what it receives.
+        service.answer_with(410);
+        let mut stream = TcpStream::connect(service.address()).unwrap();
+        stream
+            .write_all(b"POST /send/b HTTP/1.1\r\nContent-Length: 0\r\n\r\n")
+            .unwrap();
+        let mut refused = String::new();
+        stream.read_to_string(&mut refused).unwrap();
+        assert!(refused.starts_with("HTTP/1.1 410 "), "{refused}");
+        assert_eq!(service.awaited(2)[1].path, "/send/b");
+        service.answer_with(201);
+        let received = service.awaited(2);
+        assert_eq!(received.len(), 2);
         assert_eq!(
             (received[0].method.as_str(), received[0].path.as_str()),
             ("POST", "/send/a")
