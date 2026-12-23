@@ -227,7 +227,7 @@ mod tests {
             "▄".repeat(56),
             format!("█{:54}█", ""),
             format!("╭─ sessions {}╮", "─".repeat(43)),
-            inside(" s001"),
+            inside(&format!(" [ {:48} ]", "s001")),
             format!("├{}┤", "─".repeat(54)),
             inside("▶…asure workload --title n001            Unavailable "),
             inside(" s001                                    Running     "),
@@ -278,7 +278,7 @@ mod tests {
         let rule = "─".repeat(list);
         let mut lines = vec![
             format!("╭─ sessions {}╮", "─".repeat(list - 11)),
-            format!("│ {:<1$}│", "r006", list - 1),
+            format!("│ [ {:<1$} ] │", "r006", list - 6),
             format!("├{rule}┤"),
         ];
         lines.extend(rows.map(|(status, machine, title)| {
@@ -339,7 +339,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_switch_that_stops_closes_the_drawer() {
-        let searched = drawer().replacen("│ s001 ", "│ s009 ", 1);
+        let searched = drawer().replacen("│ [ s001 ", "│ [ s009 ", 1);
         let stopped = stopped(drawn(&searched), "s009");
         assert_eq!(stopped.len(), 1, "{stopped:?}");
         assert_eq!(stopped[0].session, "s009");
