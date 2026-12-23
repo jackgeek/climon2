@@ -1,20 +1,24 @@
-//! How the large sessions drawer is drawn (sessions-drawer.md, "Large
-//! layout"): a [dialog](crate::dialog), the search on the first line
-//! inside, a rule under it, one line per matching row with the status column, the machine
-//! column while a relay is remembered and `name • title`, the name in the
-//! session's colour; the highlighted row [highlighted](crate::highlight), a `▌` marking the selected session;
-//! the highlighted row's annotations in the right half, split off by a
-//! `│` in the dialog's line while there are 60 cells inside; and a hub monitor's
-//! status strip, or why the search refused an edit, on the last line.
-//! Pure.
-use super::{Large, Parts};
+//! How the large sessions drawer is drawn (sessions-drawer.md, "The
+//! sessions list"): a [dialog](crate::dialog), the search on the first line
+//! inside, a rule under it, one line per matching row in the
+//! [columns](super::columns) name, title, machine and status, the name bold
+//! in the session's colour; the highlighted row [highlighted](crate::highlight)
+//! across the list, a `▶` marking the selected session; and after another
+//! rule a hub monitor's status strip, or why the search refused an edit, on
+//! the last line. Pure.
+use super::{
+    Large,
+    columns::{Columns, chip, inside, label, named},
+};
 use crate::{
+    dialog,
     drawer::{Edge, Look, Place, coloured, frame},
     highlight::{Highlight, lit},
     paint::HostCursor,
-    screen, theme,
+    screen,
+    theme::{self, Theme},
 };
-use climon2_monitor::{View, annotations::Annotations, truncate};
+use climon2_monitor::{View, truncate};
 use ratatui::{
     buffer::Buffer,
     layout::Rect,
@@ -38,14 +42,15 @@ impl Large {
         Clear.render(place.area, buffer);
         frame(look, place, buffer);
         let parts = self.parts(place);
-        separator(look, place, parts, buffer);
-        self.list(look, parts.list, place, buffer);
-        if let Some(pane) = parts.pane {
-            divider(look, place, pane, buffer);
-            self.pane(look, pane, buffer);
+        let dialog = look.dialog(matches!(place.edge, Edge::Dialog { lined: true }));
+        for rule in [parts.separator, parts.rule] {
+            for line in rule.rows() {
+                dialog.rule(place.area, line.y, buffer);
+            }
         }
+        self.list(look, parts.list, place, buffer);
         let bottom = self.bottom(look.strip);
-        text_at(buffer, parts.bottom, &bottom, Style::new());
+        text_at(buffer, inside(parts.bottom), &bottom, Style::new());
         self.search_line(parts.search, buffer)
     }
 
@@ -58,105 +63,49 @@ impl Large {
         strip.unwrap_or_default().to_owned()
     }
 
-    /// The matching rows in view, each after the marker's column: a status
-    /// column as wide as the widest status label, each padded with a space
-    /// each side, then a space, a machine column as wide as the widest
-    /// machine chip and a space while any row is remote, blank for a local
-    /// session, then `name • title`, or an unnamed session's title alone.
+    /// The matching rows in view, in columns as wide as every row needs,
+    /// whether the search matches it or not, so that they stay put while the
+    /// search is typed.
     fn list(&self, look: &Look<'_>, list: Rect, place: Place, buffer: &mut Buffer) {
-        let rows = look.rows;
-        let labels: Vec<String> = rows.iter().map(label).collect();
-        let status = widest(labels.iter().map(String::as_str));
-        let chips: Vec<Option<String>> = rows.iter().map(chip).collect();
-        let machine = widest(chips.iter().flatten().map(String::as_str));
-        let matching = self.matching(rows);
+        let columns = Columns::of(look.rows, list);
+        let matching = self.matching(look.rows);
         let first = self.first(matching.len(), place);
         for (line, row) in list.rows().zip(matching.into_iter().skip(first)) {
-            let label = label(row);
-            let chip = chip(row).unwrap_or_default();
-            let column = Some(padded(&chip, machine)).filter(|_| machine != 0);
-            let before = padded(&label, status);
-            let columns = Columns {
-                status: label.width(),
-                chip: (before.width(), chip.width()),
-                text: before + &column.unwrap_or_default(),
-            };
-            self.row(look, row, (line, &columns), buffer);
+            self.row(look, row, (line, columns), buffer);
         }
     }
 
-    /// One row on `line`, its status and machine `columns` before its
-    /// label, the whole cut at its end: highlighted across `line`; its
-    /// status label in its state's style alone; its machine's chip, which
-    /// stands apart from the row whether that is brightened or reversed;
-    /// any name in the session's colour; marked and its title bold while
-    /// selected.
+    /// One row on `line`, highlighted across it: its name and title; its
+    /// machine's chip, which stands apart from the row whether that is
+    /// brightened or reversed; its status label in its state's style alone;
+    /// and the mark of the selected session.
     fn row(
         &self,
         look: &Look<'_>,
         row: &View,
-        (line, columns): (Rect, &Columns),
+        (line, columns): (Rect, Columns),
         buffer: &mut Buffer,
     ) {
-        let Columns { status, chip, .. } = *columns;
-        let columns = columns.text.as_str();
         let highlighted = self.highlight.as_ref() == Some(&row.id);
         let selected = look.selected == Some(&row.id);
         let highlight = highlighted.then(|| look.theme.drawer_highlight());
-        let bold = [Modifier::empty(), Modifier::BOLD][usize::from(selected)];
-        let after = Rect {
-            x: line.x + 1,
-            width: line.width.saturating_sub(1),
-            ..line
-        };
-        let text = format!("{columns}{}", screen::named(&row.annotations, &row.label));
-        let name = row.annotations.name.as_ref();
-        let name = name.map_or(0, |name| name.as_str().width());
-        let name = cells(after, columns.width(), name);
-        let title = row.label.width();
-        let title = cells(after, text.width().saturating_sub(title), title);
-        let status = cells(after, 0, status);
-        let chip = cells(after, chip.0, chip.1);
         let reversed = highlight.is_some_and(Highlight::reverses);
+        let places = columns.on(line);
         lit(highlight, line, buffer, |buffer| {
-            text_at(buffer, after, &text, Style::new());
-            buffer.set_style(name, coloured(look.theme, &row.annotations));
-            buffer.set_style(title, Style::new().add_modifier(bold));
-            theme::restyle(buffer, status, look.theme.status(row.state));
-            theme::restyle(buffer, chip, look.theme.machine(reversed));
+            texts(
+                look.theme,
+                row,
+                (places.name, places.title, selected),
+                buffer,
+            );
+            let chip = chip(row).unwrap_or_default();
+            pill(places.machine, &chip, look.theme.machine(reversed), buffer);
+            let label = label(row, places.status.width);
+            pill(places.status, &label, look.theme.status(row.state), buffer);
             if selected {
                 marker(look, line, buffer);
             }
         });
-    }
-
-    /// The highlighted row's annotations, read-only, one cell in from the
-    /// divider (#861): its name in its colour and bold, or `Unnamed`, then
-    /// its note wrapped to the pane and cut with `…` at its last row, or
-    /// `No note`.
-    fn pane(&self, look: &Look<'_>, pane: Rect, buffer: &mut Buffer) {
-        let Some(id) = self.highlighted(look.rows) else {
-            return;
-        };
-        let Some(row) = look.rows.iter().find(|row| row.id == id) else {
-            return;
-        };
-        let inside = Rect {
-            x: pane.x + 1,
-            width: pane.width.saturating_sub(1),
-            ..pane
-        };
-        let mut lines = inside.rows();
-        if let Some(line) = lines.next() {
-            let (text, style) = name(look.theme, &row.annotations);
-            text_at(buffer, line, text, style);
-        }
-        let lines: Vec<Rect> = lines.collect();
-        let note = row.annotations.note.as_ref().map(|note| note.as_str());
-        let width = usize::from(inside.width);
-        for (line, (text, style)) in lines.iter().zip(noted(note, width, lines.len())) {
-            text_at(buffer, *line, &text, style);
-        }
     }
 
     /// The search text after the marker's column, scrolled to keep its
@@ -180,71 +129,47 @@ impl Large {
     }
 }
 
-/// The selected session's `▌` in the drawer's first inner column, never
-/// reversed, in the line of its frame.
+/// The selected session's `▶` in the list's first column, never reversed,
+/// in the line of its frame.
 fn marker(look: &Look<'_>, line: Rect, buffer: &mut Buffer) {
-    let style = look.frame();
-    theme::restyle(buffer, Rect { width: 1, ..line }, style);
-    buffer.set_string(line.x, line.y, "▌", style);
+    pill(Rect { width: 1, ..line }, "▶", look.frame(), buffer);
 }
 
-/// The rule under the search, joined to the dialog's line while it has one
-/// and to the divider with `┬`.
-fn separator(look: &Look<'_>, place: Place, parts: Parts, buffer: &mut Buffer) {
-    let area = parts.separator;
-    if area.is_empty() {
-        return;
-    }
-    let dialog = look.dialog(lined(place));
-    dialog.rule(place.area, area.y, buffer);
-    if let Some(pane) = parts.pane {
-        buffer.set_string(pane.x - 1, area.y, "┬", dialog.line());
-    }
-}
-
-/// The `│` left of `pane`, down the list, joined to the dialog's bottom
-/// line with `┴` where it meets it.
-fn divider(look: &Look<'_>, place: Place, pane: Rect, buffer: &mut Buffer) {
-    let line = look.dialog(lined(place)).line();
-    for y in pane.y..pane.bottom() {
-        buffer.set_string(pane.x - 1, y, "│", line);
-    }
-    if lined(place) && pane.bottom() + 1 == place.area.bottom() {
-        buffer.set_string(pane.x - 1, pane.bottom(), "┴", line);
+/// `row`'s name in its column `name`, bold in the session's colour, and its
+/// title in `title`, styled while `selected` as in the small drawer. With no
+/// name column a named session's title follows its name in one text, cut at
+/// its end.
+fn texts(
+    theme: Theme,
+    row: &View,
+    (name, title, selected): (Rect, Rect, bool),
+    buffer: &mut Buffer,
+) {
+    let named = named(row);
+    let bold = coloured(theme, &row.annotations).add_modifier(Modifier::BOLD);
+    let plain = [Style::new(), theme.selected_title()][usize::from(selected)];
+    if name.is_empty() {
+        let shared = screen::named(&row.annotations, &row.label);
+        text_at(buffer, title, &shared, Style::new());
+        let after = shared.width().saturating_sub(row.label.width());
+        buffer.set_style(cells(title, 0, named.width()), bold);
+        buffer.set_style(cells(title, after, row.label.width()), plain);
+    } else {
+        text_at(buffer, name, named, bold);
+        text_at(buffer, title, &row.label, plain);
     }
 }
 
-fn lined(place: Place) -> bool {
-    matches!(place.edge, Edge::Dialog { lined: true })
-}
-
-/// What a row shows before its label: the `text` of its status and machine
-/// columns, how many cells its status label takes from the start, and
-/// where its machine's chip is, the cell it starts at and its cells.
-struct Columns {
-    text: String,
-    status: usize,
-    chip: (usize, usize),
-}
-
-/// A remote `row`'s machine as a chip; none for a local session, or while
-/// no relay is remembered.
-fn chip(row: &View) -> Option<String> {
-    let machine = row.machine.as_deref()?;
-    Some(machine)
-        .filter(|machine| *machine != climon2_monitor::LOCAL)
-        .and_then(|machine| theme::chip(machine, theme::CHIP_CELLS))
-}
-
-/// `row`'s status label as the list shows it: with a space each side.
-fn label(row: &View) -> String {
-    theme::padded(&row.status)
+/// `text`, no wider than its `column`, drawn in `style` alone.
+fn pill(column: Rect, text: &str, style: Style, buffer: &mut Buffer) {
+    text_at(buffer, column, text, Style::new());
+    theme::restyle(buffer, cells(column, 0, text.width()), style);
 }
 
 /// The `count` cells of the one-row `line` from its cell `from`, as far as
 /// it goes.
 fn cells(line: Rect, from: usize, count: usize) -> Rect {
-    let at = |cell: usize| u16::try_from(cell).map_or(line.width, |cell| cell.min(line.width));
+    let at = |cell: usize| dialog::cells(cell).min(line.width);
     Rect {
         x: line.x + at(from),
         width: at(from + count) - at(from),
@@ -252,76 +177,8 @@ fn cells(line: Rect, from: usize, count: usize) -> Rect {
     }
 }
 
-/// The display cells of the widest of `texts`.
-fn widest<'a>(texts: impl Iterator<Item = &'a str>) -> usize {
-    texts.map(UnicodeWidthStr::width).max().unwrap_or_default()
-}
-
-/// `text` padded with spaces to `cells` display cells, then a space.
-fn padded(text: &str, cells: usize) -> String {
-    let pad = cells.saturating_sub(text.width());
-    format!("{text}{} ", " ".repeat(pad))
-}
-
 /// `text` on the one-row `area`, ending in `…` when it does not fit, never
 /// splitting a wide character.
-/// `note`'s lines wrapped at `width` cells, at most `rows` of them, the
-/// last cut with `…` when more would follow.
-fn wrapped(note: &str, width: usize, rows: usize) -> Vec<String> {
-    let mut lines: Vec<String> = note
-        .split('\n')
-        .flat_map(|line| wrap(line, width))
-        .collect();
-    if lines.len() > rows {
-        lines.truncate(rows);
-        // With no row, the last is nothing and the truncate below drops it.
-        let last = lines.pop().unwrap_or_default();
-        lines.push(truncate(&format!("{last}…"), width).into_owned());
-    }
-    lines.truncate(rows);
-    lines
-}
-
-/// `line` wrapped at `width` cells, never splitting a wide character.
-fn wrap(line: &str, width: usize) -> Vec<String> {
-    let mut lines = Vec::new();
-    let mut current = String::new();
-    for character in line.chars() {
-        let cells = unicode_width::UnicodeWidthChar::width(character).unwrap_or(0);
-        if current.width() + cells > width.max(1) {
-            lines.push(std::mem::take(&mut current));
-        }
-        current.push(character);
-    }
-    lines.push(current);
-    lines
-}
-
-/// A pane's name line: the name in its colour and bold, or `Unnamed` in
-/// italic.
-fn name(theme: theme::Theme, annotations: &Annotations) -> (&str, Style) {
-    let named = annotations.name.as_ref().map(|name| {
-        let style = coloured(theme, annotations);
-        (name.as_str(), style.add_modifier(Modifier::BOLD))
-    });
-    named.unwrap_or(("Unnamed", Style::new().add_modifier(Modifier::ITALIC)))
-}
-
-/// A pane's note lines: the note wrapped into `rows` lines of `width`
-/// cells, or `No note` in italic.
-fn noted(note: Option<&str>, width: usize, rows: usize) -> Vec<(String, Style)> {
-    match note {
-        Some(note) => wrapped(note, width, rows)
-            .into_iter()
-            .map(|line| (line, Style::new()))
-            .collect(),
-        None => vec![(
-            "No note".to_owned(),
-            Style::new().add_modifier(Modifier::ITALIC),
-        )],
-    }
-}
-
 fn text_at(buffer: &mut Buffer, area: Rect, text: &str, style: Style) {
     if area.is_empty() {
         return;
@@ -342,10 +199,10 @@ mod tests {
     use std::ffi::OsStr;
     use theme::Theme;
 
-    /// A drawer with 60 cells inside, its list in the left 29.
-    const WIDE: u16 = 62;
-    /// A drawer on a host narrower than 60 cells: its list has 38.
-    const NARROW: u16 = 40;
+    /// A drawer whose list has 80 cells, and its gaps two.
+    const WIDE: u16 = 82;
+    /// A drawer whose list has every column, its gaps one.
+    const NARROW: u16 = 60;
 
     /// Idle rows of `(machine, name, colour, title)`.
     type Row<'a> = (&'a str, &'a str, Option<Colour>, &'a str);
@@ -363,9 +220,9 @@ mod tests {
         rows
     }
 
-    /// The drawer `width` wide with a border, the first row selected and
-    /// `highlight` highlighted.
-    fn drawn(rows: &[View], highlight: usize, width: u16, no_color: Option<&str>) -> Buffer {
+    /// The drawer `width` wide with a border, in `theme`, the first row
+    /// selected and `highlight` highlighted.
+    fn themed(rows: &[View], highlight: usize, width: u16, theme: Theme) -> Buffer {
         let selected: SessionAt = id(0);
         let large = Large::new((4096, false), rows, Some(&id(highlight)));
         let height = u16::try_from(rows.len()).unwrap() + 4;
@@ -375,9 +232,9 @@ mod tests {
         };
         let look = Look {
             rows,
-            theme: Theme::new(no_color.map(OsStr::new)),
+            theme,
             tint: None,
-            line: ratatui::style::Color::DarkGray,
+            line: Color::DarkGray,
             selected: Some(&selected),
             keys: true,
             strip: None,
@@ -387,185 +244,247 @@ mod tests {
         buffer
     }
 
-    /// What the list shows of each of `count` rows, after its machine
-    /// column: the status label's 6 cells, the chip's 8 and a space after
-    /// each, from the marker's column.
-    fn labels(buffer: &Buffer, count: usize) -> Vec<String> {
-        let shown = lines(buffer);
-        let labels = shown[3..3 + count].iter().map(|line| {
-            let line = line.split('│').nth(1).unwrap();
-            line.chars().skip(17).collect::<String>().trim_end().into()
-        });
-        labels.collect()
+    fn drawn(rows: &[View], highlight: usize, width: u16, no_color: Option<&str>) -> Buffer {
+        themed(rows, highlight, width, Theme::new(no_color.map(OsStr::new)))
     }
 
-    /// The text of the list's row `row`, after its marker and status
-    /// label, in the cells `kept` keeps.
-    fn kept(buffer: &Buffer, row: u16, kept: impl Fn(&Cell) -> bool) -> String {
-        let cells = (8..buffer.area.width - 1).map(|x| &buffer[(x, row + 3)]);
-        cells
-            .filter(|cell| kept(cell))
-            .map(|cell| cell.symbol())
+    /// The list's lines, between the dialog's.
+    fn listed(buffer: &Buffer, count: usize) -> Vec<String> {
+        let shown = lines(buffer);
+        let rows = shown[3..3 + count].iter();
+        rows.map(|line| line.split('│').nth(1).unwrap().to_owned())
             .collect()
     }
 
-    /// DRW-02 and SEL-04 (pure supplement, large layout, #1270): a named
-    /// row's label is `name • title`, an unnamed one's its title alone,
-    /// after the machine column, beside the annotations and on a host too
-    /// narrow for them. One too long for the list is cut at its end, so
-    /// its title goes first, and never through a wide character.
+    /// The text of the list's row `row` in the cells `kept` keeps, a wide
+    /// character's second cell, which no host is sent, left out.
+    fn kept(buffer: &Buffer, row: u16, kept: impl Fn(&Cell) -> bool) -> String {
+        let mut text = String::new();
+        let mut x = 1;
+        while x < buffer.area.width - 1 {
+            let cell = &buffer[(x, row + 3)];
+            if kept(cell) {
+                text.push_str(cell.symbol());
+            }
+            x += u16::try_from(cell.symbol().width()).unwrap();
+        }
+        text
+    }
+
+    fn has(modifier: Modifier) -> impl Fn(&Cell) -> bool {
+        move |cell| cell.modifier.contains(modifier)
+    }
+
+    /// A list's line: its mark, then each text padded to its cells, a gap
+    /// after it included.
+    fn line(mark: &str, columns: &[(&str, usize)]) -> String {
+        let padded = columns
+            .iter()
+            .map(|(text, cells)| format!("{text}{}", " ".repeat(cells - text.width())));
+        [mark.to_owned()].into_iter().chain(padded).collect()
+    }
+
+    /// DRW-02 and SEL-04 (pure supplement, the sessions list): each row's
+    /// name, title, machine and status start in the same cells of every
+    /// line, an unnamed session's name and a local one's machine blank; a
+    /// text too long for its column ends in `…`, never through a wide
+    /// character nor into the next column. `▶` marks the selected session.
     #[test]
-    fn a_rows_label_is_its_name_and_title() {
-        let rows = annotated(&[
+    fn drw_02_the_list_has_four_columns() {
+        let (long, wide) = ("x".repeat(60), "語".repeat(30));
+        let name = "日本語日本語日本語日本語日";
+        let mut rows = annotated(&[
             ("local", "api", None, "vim notes.txt"),
-            ("local", "", None, "make test"),
-            ("laptop", "web", None, "npm run dev"),
-            ("laptop", "", None, "a title too long for the list"),
-            ("local", "a-very-long-session-name-indeed", None, "vim"),
-            ("local", "日本語", None, "東京タワー"),
-            ("local", "日本語日本語日本語", None, "東京タワー"),
+            ("laptop", "", None, &long),
+            ("local", "a-very-long-session-name-indeed", None, &wide),
+            ("a-long-machine-name", name, None, "日本"),
         ]);
-        let shown = |width| labels(&drawn(&rows, 0, width, None), rows.len());
+        rows[3].status = "Needs attention".to_owned();
+        let row = |mark: &str, [name, title, machine, status]: [&str; 4]| {
+            let columns = [(name, 26), (title, 17), (machine, 18), (status, 18)];
+            line(mark, &columns)
+        };
+        let long = format!("{}…", "x".repeat(14));
+        let wide = format!("{}…", "語".repeat(7));
+        let chip = " a-long-machin… ";
         assert_eq!(
-            shown(WIDE),
+            listed(&drawn(&rows, 0, WIDE, None), 4),
             [
-                "api • vim n…",
-                "make test",
-                "web • npm r…",
-                "a title too…",
-                "a-very-long…",
-                "日本語 • 東…",
-                "日本語日本…",
+                row("▶", ["api", "vim notes.txt", "", " Idle "]),
+                row(" ", ["", &long, " laptop ", " Idle "]),
+                row(" ", ["a-very-long-session-nam…", &wide, "", " Idle "]),
+                row(
+                    " ",
+                    ["日本語日本語日本語日本…", "日本", chip, " Needs attention "]
+                ),
             ]
-        );
-        assert_eq!(
-            shown(NARROW),
-            [
-                "api • vim notes.txt",
-                "make test",
-                "web • npm run dev",
-                "a title too long for…",
-                "a-very-long-session-…",
-                "日本語 • 東京タワー",
-                "日本語日本語日本語 •…",
-            ]
-        );
-        let whole = lines(&drawn(&rows, 0, NARROW, None));
-        assert_eq!(
-            whole[5],
-            format!("│  Idle   laptop  web • npm run dev{:4}│", "")
         );
     }
 
-    /// DRW-02 (pure supplement, large layout, #1270): a row's name is in
-    /// its session's colour, a black one's in bright black, and the rest
-    /// of it in the default foreground, so an unnamed row's colour does
-    /// not show; the selected row's title alone is bold; the highlighted
-    /// row is reversed, its name too, but for its status label. In
-    /// monochrome no text has a colour.
+    /// DRW-02 (pure supplement, the sessions list): where the title would
+    /// get under 10 cells the machine goes, then the name shares the
+    /// title's column as `name • title`, an unnamed row's title alone, the
+    /// whole cut at its end, never through a wide character.
     #[test]
-    fn a_rows_name_is_in_its_sessions_colour() {
-        let long = "a-very-long-session-name-indeed";
+    fn drw_02_a_narrow_list_shows_name_and_title_in_one_column() {
         let rows = annotated(&[
-            ("local", "api", Some(Colour::Cyan), "vim notes.txt and more"),
+            ("local", "api", None, "vim notes.txt and more"),
+            ("laptop", "", None, "make test"),
+            ("local", "日本語日本", None, "東京タワー"),
+        ]);
+        let shown = |width| listed(&drawn(&rows, 0, width, None), 3);
+        let four = |mark: &str, [name, title, machine]: [&str; 3]| {
+            line(
+                mark,
+                &[(name, 11), (title, 11), (machine, 9), (" Idle ", 7)],
+            )
+        };
+        assert_eq!(
+            shown(41),
+            [
+                four("▶", ["api", "vim notes…", ""]),
+                four(" ", ["", "make test", " laptop "]),
+                four(" ", ["日本語日本", "東京タワー", ""]),
+            ]
+        );
+        let three = |mark: &str, name, title| line(mark, &[(name, 11), (title, 11), (" Idle ", 7)]);
+        assert_eq!(
+            shown(32),
+            [
+                three("▶", "api", "vim notes…"),
+                three(" ", "", "make test"),
+                three(" ", "日本語日本", "東京タワー"),
+            ]
+        );
+        let two = |mark: &str, text| line(mark, &[(text, 21), (" Idle ", 7)]);
+        assert_eq!(
+            shown(31),
+            [
+                two("▶", "api • vim notes.txt…"),
+                two(" ", "make test"),
+                two(" ", "日本語日本 • 東京タ…"),
+            ]
+        );
+    }
+
+    /// DRW-02 (pure supplement, the sessions list): a name is bold and in
+    /// its session's colour, a black one's in bright black, whether it has
+    /// its own column or shares the title's; an unnamed row's colour does
+    /// not show; the selected row's title alone is bold and `▶` before it is
+    /// in its frame's colour; the highlighted row is reversed across the
+    /// list, but for its status label. In monochrome no text has a colour.
+    #[test]
+    fn drw_02_a_name_is_bold_in_its_sessions_colour() {
+        let rows = annotated(&[
+            ("local", "api", Some(Colour::Cyan), "vim"),
             ("laptop", "web", Some(Colour::Green), "top"),
             ("local", "", Some(Colour::Red), "make test"),
             ("local", "db", Some(Colour::Black), "psql"),
             ("local", "日本", Some(Colour::Green), "htop"),
-            ("local", long, Some(Colour::Green), "vim"),
         ]);
         let names = [
-            (0, Color::Cyan, "api"),
+            (0, Color::Cyan, "▶api"),
             (1, Color::Green, "web"),
-            (3, Color::DarkGray, "db"),
-            (4, Color::Green, "日 本 "),
-            (5, Color::Green, "a-very-long-session-…"),
+            (2, Color::Red, ""),
+            (3, Color::DarkGray, "db Idle"),
+            (4, Color::Green, "日本"),
         ];
-        let buffer = drawn(&rows, 1, NARROW, None);
-        for (row, colour, name) in names {
-            let coloured = |cell: &Cell| cell.fg == colour;
-            assert_eq!(kept(&buffer, row, coloured), name);
-        }
-        let label = |cell: &Cell| cell.fg == Color::Reset;
-        assert_eq!(kept(&buffer, 0, label).trim(), "• vim notes.txt …");
-        assert!(kept(&buffer, 2, label).contains("make test"));
-        assert_eq!(buffer[(NARROW - 1, 8)].fg, Color::DarkGray, "the line");
-        let mono = drawn(&rows, 1, NARROW, Some("1"));
-        for row in 0..6 {
-            assert_eq!(
-                kept(&mono, row, |cell| cell.fg != Color::Reset),
-                "",
-                "{row}"
-            );
-        }
-        for buffer in [buffer, mono] {
-            let has = |modifier| move |cell: &Cell| cell.modifier.contains(modifier);
-            let bold = |row| kept(&buffer, row, has(Modifier::BOLD));
-            assert_eq!(bold(0), "vim notes.txt …");
-            assert_eq!(bold(1), "");
-            let reversed = |row| kept(&buffer, row, has(Modifier::REVERSED));
-            assert_eq!(reversed(0), "");
-            // The highlighted row is reversed but for its machine's chip.
-            assert_eq!(reversed(1), format!("  web • top{:12}", ""));
-            let chip = &buffer[(10, 4)];
-            assert_eq!(chip.symbol(), "l");
-            assert!(!has(Modifier::REVERSED)(chip), "its chip");
-            let status = &buffer[(2, 4)];
-            assert!(!has(Modifier::REVERSED)(status), "its status label");
+        // The first has every column, the second one for name and title.
+        for width in [NARROW, 25] {
+            let buffer = drawn(&rows, 1, width, None);
+            for (row, colour, name) in names {
+                let coloured = kept(&buffer, row, |cell| cell.fg == colour);
+                assert_eq!(coloured.trim_end(), name.trim_end());
+            }
+            let mono = drawn(&rows, 1, width, Some("1"));
+            for row in 0..5 {
+                let coloured = kept(&mono, row, |cell| cell.fg != Color::Reset);
+                assert_eq!(coloured, "", "{row}");
+            }
+            for buffer in [buffer, mono] {
+                let bold = |row| kept(&buffer, row, has(Modifier::BOLD)).replace(' ', "");
+                assert_eq!(bold(0), "apivim");
+                assert_eq!([bold(1), bold(2), bold(4)], ["web", "", "日本"]);
+                let reversed = |row| kept(&buffer, row, has(Modifier::REVERSED));
+                assert!(!reversed(0).contains("vim"));
+                let row = reversed(1);
+                assert!(row.starts_with(" web"), "{row}");
+                assert!(!row.contains("Idle"), "{row}");
+                // The dialog's last cell inside, beside the label.
+                assert!(has(Modifier::REVERSED)(&buffer[(width - 2, 4)]));
+                assert!(!has(Modifier::REVERSED)(&buffer[(width - 1, 4)]));
+            }
         }
     }
 
-    /// DRW-02 (pure supplement, large layout, #1477): where the host allows,
-    /// the highlighted row is brightened across the list, the selected
-    /// row's mark and its status label's fill with it, every character
-    /// keeping its colour; no other row changes.
+    /// DRW-02 (pure supplement, #1477): where the host allows, the
+    /// highlighted row is brightened across the list, the selected row's
+    /// mark and its status label's fill with it, every character keeping
+    /// its colour; no other row changes.
     #[test]
-    fn the_highlighted_row_brightens_across_the_list() {
+    fn drw_02_the_highlighted_row_brightens_across_the_list() {
         use crate::theme::tests::{BRIGHT, BRIGHT_RUNNING, bright};
         let mut rows = annotated(&[
             ("local", "api", Some(Colour::Cyan), "vim"),
             ("local", "web", None, "top"),
         ]);
         rows[0].state = climon2_monitor::SessionState::Running;
-        let large = Large::new((4096, false), &rows, Some(&id(0)));
-        let place = Place {
-            area: Rect::new(0, 0, 40, 6),
-            edge: crate::drawer::Edge::Dialog { lined: true },
-        };
-        let look = Look {
-            rows: &rows,
-            theme: bright(),
-            tint: Some(Color::Rgb(16, 16, 16)),
-            line: Color::DarkGray,
-            selected: Some(&id(0)),
-            keys: false,
-            strip: None,
-        };
-        let mut buffer = Buffer::empty(place.area);
-        large.render(&look, place, &mut buffer);
-        // The label's text is `Idle`, a space each side.
+        let buffer = themed(&rows, 0, 40, bright());
+        // The label's text is `Idle`, a space each side, a cell from the end.
         for x in 1..39 {
-            let wanted = [BRIGHT, BRIGHT_RUNNING][usize::from((2..8).contains(&x))];
+            let wanted = [BRIGHT, BRIGHT_RUNNING][usize::from((32..38).contains(&x))];
             assert_eq!(buffer[(x, 3)].bg, wanted, "{x}");
-            assert_eq!(buffer[(x, 4)].bg, Color::Rgb(16, 16, 16), "{x}");
+            assert_eq!(buffer[(x, 4)].bg, Color::Reset, "{x}");
         }
-        assert_eq!(buffer[(0, 3)].bg, Color::Rgb(16, 16, 16), "the line");
-        assert!(kept(&buffer, 0, |cell| cell.fg == Color::Cyan).contains("api"));
-        assert!(!buffer[(30, 3)].modifier.contains(Modifier::REVERSED));
+        assert_eq!(buffer[(0, 3)].bg, Color::Reset, "the dialog's line");
+        assert_eq!(kept(&buffer, 0, |cell| cell.fg == Color::Cyan), "▶api");
+        assert_eq!(kept(&buffer, 0, has(Modifier::REVERSED)), "");
     }
 
-    /// STA-10 and SEL-04 (pure supplement, large layout, #1474): a remote
-    /// row's machine is a chip, reversed and padded, a local row's cell is
-    /// blank, and no name or title is reversed, whatever it holds: a
-    /// machine's name and `: `, padding, wide and combining characters. On
-    /// the highlighted row the chip alone is not reversed. So with colour
-    /// and in monochrome the chip is the one run drawn the other way about
-    /// from its row. A chip is at most 16 cells.
+    /// STA-09 (pure supplement, the sessions list): a status label's cells
+    /// take their state's colour and style alone, a space each side with
+    /// them, and lie left-aligned in the column whatever their length; the
+    /// session's colour does not change them, and by default only `Needs
+    /// attention` is solid.
+    #[test]
+    fn sta_09_a_status_label_is_its_own_pill() {
+        use climon2_monitor::SessionState;
+        let states = [
+            (
+                SessionState::NeedsAttention,
+                "Needs attention",
+                Color::Yellow,
+            ),
+            (SessionState::Running, "Running", Color::Green),
+            (SessionState::Idle, "Idle", Color::Gray),
+        ];
+        let mut rows = annotated(&[("local", "api", Some(Colour::Red), "vim"); 3]);
+        for (row, (state, status, _)) in rows.iter_mut().zip(states) {
+            (row.state, row.status) = (state, status.to_owned());
+        }
+        let buffer = drawn(&rows, 2, NARROW, None);
+        for (row, (_, status, colour)) in (0..).zip(states) {
+            let pill = kept(&buffer, row, |cell| cell.fg == colour);
+            assert_eq!(pill, format!(" {status} "));
+            assert_eq!(buffer[(41, row + 3)].fg, colour, "left-aligned");
+        }
+        let solid = |row| kept(&buffer, row, has(Modifier::REVERSED));
+        assert_eq!([solid(0), solid(1)], [" Needs attention ", ""]);
+        assert!(!solid(2).contains("Idle"), "on the highlighted row");
+    }
+
+    /// STA-10 and SEL-04 (pure supplement, the sessions list, #1474): a
+    /// remote row's machine is a chip, reversed and padded, a local row's
+    /// cell is blank, and no name or title is reversed, whatever it holds: a
+    /// machine's name and `: `, a status, padding, wide and combining
+    /// characters. On the highlighted row the chip alone is not reversed.
+    /// So with colour and in monochrome the chip is the one run drawn the
+    /// other way about from its row. A chip is at most 16 cells.
     #[test]
     fn sta_10_only_a_remote_rows_machine_is_a_chip() {
         let rows = annotated(&[
             ("laptop", "web", Some(Colour::Green), "top"),
-            ("local", "laptop: db", None, " laptop  psql"),
+            ("local", "laptop: db", None, " laptop   Idle "),
             ("local", " 東京 ", None, "laptop: e\u{301}a\u{300}"),
             (
                 "a-machine-with-a-long-name",
@@ -574,58 +493,47 @@ mod tests {
                 "laptop: vim",
             ),
         ]);
-        let has = |modifier| move |cell: &Cell| cell.modifier.contains(modifier);
+        let chips = [" laptop ", "", "", " a-machine-wit… "];
         for no_color in [None, Some("1")] {
-            // The second row is highlighted, a local one.
-            let plain = drawn(&rows, 1, 58, no_color);
-            let reversed = |row| kept(&plain, row, has(Modifier::REVERSED));
-            assert_eq!(reversed(0), " laptop ");
-            assert_eq!(reversed(1).trim(), "laptop: db •  laptop  psql");
-            assert_eq!(reversed(2), "");
-            assert_eq!(reversed(3), " a-machine-wit… ");
-            let shown = lines(&plain);
-            assert!(
-                shown[3].starts_with("│▌ Idle   laptop          web • top"),
-                "{}",
-                shown[3]
-            );
-            assert!(
-                shown[4].starts_with("│  Idle                   laptop: db •  laptop  psql"),
-                "{}",
-                shown[4]
-            );
             for highlight in 0..4 {
-                let buffer = drawn(&rows, highlight, 58, no_color);
-                let across = |row| kept(&buffer, row, |cell: &Cell| !has(Modifier::REVERSED)(cell));
-                let chips = ["laptop", "", "", "a-machine-wit…"];
-                let chip = chips[highlight];
-                let apart = across(u16::try_from(highlight).unwrap());
-                assert_eq!(apart.trim(), chip, "the highlighted row {highlight}");
+                let buffer = drawn(&rows, highlight, WIDE, no_color);
+                for (row, chip) in (0..).zip(chips) {
+                    let reversed = has(Modifier::REVERSED);
+                    if usize::from(row) == highlight {
+                        let apart = kept(&buffer, row, |cell| !reversed(cell));
+                        let mark = ["", "▶"][usize::from(row == 0)];
+                        assert_eq!(apart, format!("{mark}{chip} Idle "));
+                    } else {
+                        assert_eq!(kept(&buffer, row, reversed), chip);
+                    }
+                }
             }
         }
     }
 
     /// LIM-13 and SEL-04 (pure supplement, #1214, #1474): on a host of 80
-    /// columns, whose list has 30 cells, the widest status leaves a title of
-    /// four cells whole beside a chip that names a machine in one, as the
-    /// measurement harness names its relay to find its sessions here.
+    /// columns the widest status leaves a short title whole beside the
+    /// widest chip, as the measurement harness finds its sessions by theirs.
     #[test]
-    fn lim_13_a_one_letter_machine_leaves_a_short_title_whole_at_80_columns() {
-        let mut rows = annotated(&[("r", "", None, "r010"), ("r", "", None, "r006")]);
+    fn lim_13_the_widest_status_and_chip_leave_a_short_title_whole_at_80_columns() {
+        let machine = "a-machine-with-a-long-name";
+        let mut rows = annotated(&[(machine, "", None, "r010"), (machine, "", None, "r006")]);
         rows[0].status = "Awaiting resources".to_owned();
-        rows[1].status = "Running".to_owned();
-        let shown = lines(&drawn(&rows, 0, 64, None));
-        let list = |row: &str| row.split('│').nth(1).unwrap().to_owned();
-        let listed = [&shown[3], &shown[4]].map(|row| list(row));
-        let wanted = [
-            "▌ Awaiting resources   r  r010",
-            "  Running              r  r006",
-        ];
-        assert_eq!(listed, wanted);
+        let row = |mark: &str, title, status| {
+            let chip = " a-machine-wit… ";
+            line(mark, &[(title, 23), (chip, 17), (status, 21)])
+        };
+        assert_eq!(
+            listed(&drawn(&rows, 0, 64, None), 2),
+            [
+                row("▶", "r010", " Awaiting resources "),
+                row(" ", "r006", " Idle "),
+            ]
+        );
     }
 
-    /// STA-10 and DRW-02 (pure supplement, large layout, #1474, #1477): on a
-    /// brightened row, which is not reversed, a remote row's chip stays
+    /// STA-10 and DRW-02 (pure supplement, the sessions list, #1474, #1477):
+    /// on a brightened row, which is not reversed, a remote row's chip stays
     /// reversed and is the one run that is; the name and title beside it lie
     /// on the row's brightened background, whatever they hold.
     #[test]
@@ -635,29 +543,14 @@ mod tests {
             ("laptop", " laptop ", Some(Colour::Green), "laptop: top"),
             ("local", " laptop ", None, " laptop  psql"),
         ]);
-        let area = Rect::new(0, 0, 58, 6);
-        let place = Place {
-            area,
-            edge: crate::drawer::Edge::Dialog { lined: true },
-        };
         for (highlighted, chip) in [(0, " laptop "), (1, "")] {
-            let large = Large::new((4096, false), &rows, Some(&id(highlighted)));
-            let look = Look {
-                rows: &rows,
-                theme: bright(),
-                tint: None,
-                line: Color::DarkGray,
-                selected: Some(&id(highlighted)),
-                keys: false,
-                strip: None,
-            };
-            let mut buffer = Buffer::empty(area);
-            large.render(&look, place, &mut buffer);
+            let buffer = themed(&rows, highlighted, NARROW, bright());
             let row = u16::try_from(highlighted).unwrap();
-            let reversed = |cell: &Cell| cell.modifier.contains(Modifier::REVERSED);
-            assert_eq!(kept(&buffer, row, reversed), chip);
-            let beside = kept(&buffer, row, |cell| !reversed(cell) && cell.bg == BRIGHT);
-            assert!(beside.contains(" laptop  • "), "{beside}");
+            assert_eq!(kept(&buffer, row, has(Modifier::REVERSED)), chip);
+            let beside = kept(&buffer, row, |cell| cell.bg == BRIGHT);
+            let title = &rows[highlighted].label;
+            assert!(beside.contains(" laptop  "), "{beside}");
+            assert!(beside.contains(title), "{beside}");
         }
     }
 
@@ -676,29 +569,6 @@ mod tests {
         let mut buffer = Buffer::empty(place.area);
         let cursor = large.render(&look, place, &mut buffer);
         (lines(&buffer), cursor)
-    }
-
-    /// DRW-02 (pure supplement, #861): a note that fills the pane's rows
-    /// exactly shows whole; one more cell cuts its last row with `…` in
-    /// that row's last cell.
-    #[test]
-    fn a_note_cut_only_when_more_follows_its_last_row() {
-        use climon2_monitor::annotations::Note;
-        let place = Place {
-            area: Rect::new(0, 0, 61, 6),
-            edge: crate::drawer::Edge::Dialog { lined: false },
-        };
-        let note_rows = |note: String| {
-            let mut rows = rows(&[("Running", None, "Alpha")]);
-            rows[0].annotations.note = Note::new(note);
-            let large = Large::new((4096, false), &rows, None);
-            let (shown, _) = shown(&large, &rows, place);
-            [4, 5].map(|row| shown[row].split('│').nth(1).unwrap().to_owned())
-        };
-        let full = format!(" {}", "x".repeat(29));
-        assert_eq!(note_rows("x".repeat(58)), [full.clone(), full.clone()]);
-        let cut = format!(" {}…", "x".repeat(28));
-        assert_eq!(note_rows("x".repeat(59)), [full, cut]);
     }
 
     /// DRW-03 (pure supplement, large layout): a search longer than its
