@@ -47,6 +47,13 @@ interface Fixtures {
   clocks: Clocks;
   /** What the scenario used that must be nowhere it may not be. */
   used: Used;
+  /**
+   * The hosts, each with its port, of the hostile sites that the scenario
+   * sends its browser to on purpose: sites of the impostor stand-in. A
+   * request to one of them is that site's own, and left the page for no
+   * other address. A scenario adds each as it starts the site.
+   */
+  sites: string[];
   blanket: undefined;
 }
 
@@ -74,14 +81,17 @@ function scenarios(judge: (faults: string[]) => void) {
     used: async ({}, use) => {
       await use(new Used());
     },
+    sites: async ({}, use) => {
+      await use([]);
+    },
     // Every scenario ends with the blanket checks, whether or not it asks
     // for them. One that has already failed is not checked.
     blanket: [
-      async ({ context, web, used }, use, info) => {
+      async ({ context, web, used, sites }, use, info) => {
         const requests = new Requests(context);
         await use(undefined);
         if (info.errors.length === 0) {
-          judge(await found(context, web, used, requests));
+          judge(await found(context, web, used, requests, sites));
         }
       },
       { auto: true },

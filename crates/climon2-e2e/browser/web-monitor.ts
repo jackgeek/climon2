@@ -57,7 +57,7 @@ async function contents(path: string): Promise<string | undefined> {
 }
 
 /** A port nothing listened on a moment ago. */
-async function freePort(): Promise<number> {
+export async function freePort(): Promise<number> {
   const server = createServer();
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
@@ -89,22 +89,59 @@ function environment(folder: string): NodeJS.ProcessEnv {
 
 export class WebMonitor {
   private stopped = false;
+  /** Whether it is stopped for a while, by `pause`. */
+  private paused = false;
   /** The terminals of its home's commands, which end when it stops. */
   private readonly terminals: Terminal[] = [];
+  /** All that every process of it has printed so far. */
+  private output = "";
+  private process: ChildProcess;
 
   private constructor(
     /** Its climon2 home. */
     readonly home: string,
     /** The test's own folder, which holds the home and is no part of it. */
     readonly folder: string,
-    private readonly process: ChildProcess,
-    /** All it has printed so far, on stdout and stderr. */
-    readonly printed: () => string,
     /** The port it listens on, on loopback. */
     readonly port: number,
     /** The public addresses it lists, each as `web.addresses` names it. */
     private readonly addresses: readonly string[],
-  ) {}
+  ) {
+    this.process = this.spawned();
+  }
+
+  /** All it has printed so far, on stdout and stderr. */
+  readonly printed = (): string => this.output;
+
+  /** A new `c2 web` for its home, whose output is added to what it printed. */
+  private spawned(): ChildProcess {
+    const child = spawn(c2(), ["web"], {
+      cwd: this.folder,
+      env: { ...environment(this.folder), CLIMON2_WEB_CLOCK: clockFile(this.folder) },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    for (const stream of [child.stdout, child.stderr]) {
+      stream.setEncoding("utf8").on("data", (text: string) => {
+        this.output += text;
+      });
+    }
+    return child;
+  }
+
+  /**
+   * Whether its process serves: true once its state file names it, false
+   * when it ended instead. The launcher and the CLI become the web monitor,
+   * so the process started here is the one the file names.
+   */
+  private serves(): Promise<boolean> {
+    return waitFor("the web monitor to serve or to end", async () => {
+      if (this.ended()) {
+        return false;
+      }
+      const state = await contents(join(this.home, "web", "state.json"));
+      return state && JSON.parse(state).pid === this.process.pid ? true : undefined;
+    });
+  }
 
   /**
    * Starts `c2 web` on a free port, its clock stopped at its start. It
@@ -134,32 +171,34 @@ export class WebMonitor {
     const listed = `web.addresses = ${JSON.stringify(addresses)}`;
     await writeFile(join(home, "config.toml"), `web.port = ${port}\n${listed}\n`);
     await writeFile(clockFile(folder), "0");
-    const child = spawn(c2(), ["web"], {
-      cwd: folder,
-      env: { ...environment(folder), CLIMON2_WEB_CLOCK: clockFile(folder) },
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    let output = "";
-    for (const stream of [child.stdout, child.stderr]) {
-      stream.setEncoding("utf8").on("data", (text: string) => {
-        output += text;
-      });
-    }
-    const web = new WebMonitor(home, folder, child, () => output, port, addresses);
-    // The launcher and the CLI become the web monitor, so it serves once its
-    // state file names the process started here.
-    const serves = await waitFor("the web monitor to serve or to end", async () => {
-      if (web.ended()) {
-        return false;
-      }
-      const state = await contents(join(home, "web", "state.json"));
-      return state && JSON.parse(state).pid === child.pid ? true : undefined;
-    });
-    if (serves) {
+    const web = new WebMonitor(home, folder, port, addresses);
+    if (await web.serves()) {
       return web;
     }
     await rm(folder, { recursive: true });
-    return output;
+    return web.output;
+  }
+
+  /**
+   * Stops it for a while, as a user stops `c2 web`: its home and its port
+   * stay its own, and `resume` starts it again there. Fails if it had
+   * already ended or ends otherwise than told to.
+   */
+  async pause(): Promise<void> {
+    await this.end();
+    this.paused = true;
+  }
+
+  /**
+   * Starts it again after `pause`, in the same home and on the same port.
+   * Its clock goes on from where the test last moved it.
+   */
+  async resume(): Promise<void> {
+    this.process = this.spawned();
+    if (!(await this.serves())) {
+      throw new Error(`c2 web did not start again: ${this.output}`);
+    }
+    this.paused = false;
   }
 
   /** Where a browser finds the page. */
@@ -240,6 +279,13 @@ export class WebMonitor {
     for (const terminal of this.terminals) {
       terminal.end();
     }
+    if (!this.paused) {
+      await this.end();
+    }
+  }
+
+  /** Ends its process, and fails unless it ends as one told to does. */
+  private async end(): Promise<void> {
     if (!this.ended()) {
       this.process.kill("SIGTERM");
     }

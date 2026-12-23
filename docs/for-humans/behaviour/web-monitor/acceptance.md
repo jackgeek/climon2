@@ -123,7 +123,9 @@ them out. A scenario that has already failed is not checked.
   private key may be in a key file of `links/`. A pairing code may be in no
   file: `c2 web pair` shows it in its own terminal, which is not searched.
 - **The page's requests** are every request and every socket that Playwright
-  reports for the scenario's browser.
+  reports for the scenario's browser. A scenario that sends its browser to a
+  hostile site of the impostor stand-in names that site, and requests to it
+  are the site's own.
 - **The web monitor's contacts** are the internet sockets that the operating
   system lists for its process when the harness signals it or ends it. Each
   must be bound to a loopback address, and connected to none but a loopback

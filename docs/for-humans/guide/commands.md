@@ -569,7 +569,11 @@ reachable. You list public addresses in
 - **Stop the transport too.** While the web monitor is stopped and its
   address is still reachable, another program could answer there. So stop
   the transport when you stop the web monitor, and take particular care on
-  a computer that other people can log in to.
+  a computer that other people can log in to. When the web monitor runs
+  again, it and its page remove what such a program left in a browser. That
+  is no full repair: if a paired browser opened the address while another
+  program answered there, clear this site's data in that browser, and then
+  pair it again.
 - **For one run.** `--port`, `--address` and `--transport` each take the
   place of a setting, `web.port`, `web.addresses` and `web.transport`, for
   that run only. Give `--address` once for each address; together they

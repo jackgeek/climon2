@@ -115,22 +115,33 @@ impl Paired {
     }
 
     fn read(entry: &Value) -> Option<Self> {
-        let [key, name, address] = json::texts(entry, ["key", "name", "address"])?;
-        let browser = Browser {
-            key: PublicKey::read(key)?,
-            name: Supplied::name(name)?,
-            address: address.to_owned(),
-        };
+        let browser = Self::browser(entry)?;
         let paired = json::number(entry, "paired")?;
-        let used = match entry.get("used") {
-            Some(_) => json::number(entry, "used")?,
-            None => paired,
-        };
+        let used = Self::last_use(entry, paired)?;
         Some(Self {
             browser,
             paired,
             used,
         })
+    }
+
+    /// The browser that `entry` names.
+    fn browser(entry: &Value) -> Option<Browser> {
+        let [key, name, address] = json::texts(entry, ["key", "name", "address"])?;
+        Some(Browser {
+            key: PublicKey::read(key)?,
+            name: Supplied::name(name)?,
+            address: address.to_owned(),
+        })
+    }
+
+    /// The last use that `entry` names, and `paired`, the time of its
+    /// pairing, when it names none: it was not used since.
+    fn last_use(entry: &Value, paired: u64) -> Option<u64> {
+        match entry.get("used") {
+            Some(_) => json::number(entry, "used"),
+            None => Some(paired),
+        }
     }
 }
 

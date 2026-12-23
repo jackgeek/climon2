@@ -29,6 +29,8 @@ pub mod give_up;
 #[cfg(unix)]
 mod hello;
 pub mod hook_clock;
+#[cfg(unix)]
+pub mod impostor;
 mod input;
 mod inside;
 pub mod invitation;

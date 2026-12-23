@@ -84,7 +84,21 @@ Use the [overview](../README.md), the
 ## Lifecycle
 
 1. The browser loads the page. The page checks that it runs in a secure
-   context and removes what an impostor may have left.
+   context and removes what an impostor may have left: every worker but the
+   notification worker, and every cache. A page that a worker controls
+   goes no further on that load. The notification worker's scope holds no
+   page, so any worker that controls the page is another program's.
+   - When the browser says that it removed the registration of that
+     worker, and the page is not here by such a reload already, the page
+     reloads. The next load is under no worker and goes on from here. A
+     pairing code in the address is still there for it. Across the reload
+     the page keeps a marker in the tab's session storage, which holds
+     nothing else and which the next page deletes.
+   - Otherwise the page stops. It opens no socket and asks for nothing,
+     and goes on saying that climon2 could not start in this browser and
+     to clear the site's data. A reload by the user tries again. A tab
+     that allows no session storage stops too: its page could not tell
+     that it had reloaded.
 2. The page opens `/socket?build=<build>`. The web monitor checks the build
    before anything else ([Versions](#versions)).
 3. The web monitor sends `challenge`. The page answers `sign_in`, and may send

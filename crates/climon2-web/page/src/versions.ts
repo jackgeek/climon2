@@ -4,7 +4,7 @@
 //
 // Across that one reload the tab keeps a marker in its session storage,
 // which the next page deletes as it reads it. Nothing else is ever stored
-// there (docs/for-humans/threat-model.md).
+// there but the like marker of foreign.ts (docs/for-humans/threat-model.md).
 
 /** The marker's name. It holds nothing yet but that the page reloaded itself. */
 const MARKER = "reloaded";
