@@ -73,6 +73,20 @@ fn text<'a>(message: &'a Value, name: &str) -> Option<&'a str> {
     message.get(name)?.as_str()
 }
 
+/// The whole minutes the `code` message `message` says its code is good
+/// for. None when it does not say.
+fn good_for_minutes(message: &Value) -> Option<u64> {
+    Some(message.get("expires_ms")?.as_u64()? / 60_000)
+}
+
+/// What the `code` message `message` has its command say of a pairing it
+/// replaced: a line when it took another's place, and nothing when it took
+/// none. None when the message does not say which.
+fn replaced_another(message: &Value) -> Option<&'static str> {
+    let replaced = message.get("replaced")?.as_bool()?;
+    Some(if replaced { REPLACED_ANOTHER } else { "" })
+}
+
 /// `digits` in two groups, when it is `length` characters that `allowed`
 /// admits: a code or a check number as the user reads it.
 fn grouped(digits: &str, length: usize, allowed: fn(&char) -> bool) -> Option<String> {
@@ -156,12 +170,8 @@ impl Dialogue {
     /// took another's place, when it did.
     fn coded(&mut self, message: &Value) -> Option<Vec<Step>> {
         let code = grouped(text(message, "code")?, 8, char::is_ascii_alphanumeric)?;
-        let minutes = message.get("expires_ms")?.as_u64()? / 60_000;
-        let replaced = if message.get("replaced")?.as_bool()? {
-            REPLACED_ANOTHER
-        } else {
-            ""
-        };
+        let minutes = good_for_minutes(message)?;
+        let replaced = replaced_another(message)?;
         self.stage = Stage::Waiting;
         Some(vec![Step::Say(format!(
             "Pairing code: {code}\n\n\
