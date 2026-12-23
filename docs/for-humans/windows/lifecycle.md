@@ -366,6 +366,14 @@ short-lived detached helper, its own executable with the private
 outside the session job, and the daemon does not wait for it. In the probes a
 default-handler program ended with `0xC000013A` and the shell survived, with
 the helper inside or outside the session job.
+
+The leader joins its console only as it starts up, so a break can come before
+it is there. `AttachConsole` then fails with `ERROR_GEN_FAILURE`, and the
+helper looks again every 10 ms until the leader has joined
+([#1788](https://github.com/jackgeek/climon2/issues/1788)). It gives up, with
+exit status 125, when the leader ends first or has no console, as a program
+with only windows of its own has none.
+
 Windows Terminal also sends a key-up record carrying `0x03` with Ctrl+Break;
 ignoring key-up records keeps it from arriving as Ctrl+C.
 

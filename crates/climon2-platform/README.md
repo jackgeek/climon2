@@ -793,13 +793,14 @@ For the client library and `c2 kill` (#318; library embedding, "Windows"):
 `climon2-test-term` fetches and verifies. The unit tests in
 `src/pty.windows.rs` prove, against the same ConPTY, that `Hosted::send_break`
 and `break_console` end a program keeping the default handler while the
-helper survives its own Ctrl+Break, and that a working directory over 260
-characters fails to start (`WIN-11`). Those in `src/pty.output.windows.rs`
-prove, on waits without a timeout, that output queued after a wait looked and
-before it sleeps ends it, that everything queued ends waits until it is read,
-that the output's end ends one wait only (#1921), and that nothing does after
-a hang-up. Detached `exec`'s tests in
-`climon2-cli` prove the daemon's start. `tests/notifier_windows.rs`,
+helper survives its own Ctrl+Break, that a break sent before the leader has
+joined its console reaches it once it has, and ends with a leader that never
+joins (#1788), and that a working directory over 260 characters fails to start
+(`WIN-11`). Those in `src/pty.output.windows.rs` prove, on waits without a
+timeout, that output queued after a wait looked and before it sleeps ends it,
+that everything queued ends waits until it is read, that the output's end ends
+one wait only (#1921), and that nothing does after a hang-up. Detached
+`exec`'s tests in `climon2-cli` prove the daemon's start. `tests/notifier_windows.rs`,
 `tests/native_path_windows.rs` and the new cases in `tests/connection_windows.rs`
 and `tests/process_windows.rs` prove the client library's seams;
 `tests/library_windows.rs` proves the loader against the client library
@@ -837,8 +838,9 @@ For interactive `exec` and `attach` (#321; docs/for-humans/windows/lifecycle.md,
   for the next byte.
 - `src/pty.windows.rs` (#326): `Hosted::send_break` starts a helper, given
   the leader's PID, detached and unwaited; `break_console` is the helper's
-  work: it attaches to the leader's console, ignores Ctrl+Break itself and
-  generates it there. On Unix, `Signals::take_break` is always false.
+  work: it attaches to the leader's console, once the leader has joined it
+  (#1788), ignores Ctrl+Break itself and generates it there. On Unix,
+  `Signals::take_break` is always false.
 - `src/handoff.windows.rs`: `replace` starts a child, waits for it and exits
   with its raw status, as the launcher hands off to the CLI;
   `wait_through_console_events` is its handler routine alone: Ctrl+C and

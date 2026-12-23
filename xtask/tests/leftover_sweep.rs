@@ -124,10 +124,11 @@ fn issue1748_the_sweep_ends_orphans_in_its_folder_while_their_parent_forks() {
             .unwrap(),
     );
     // The forking stand-in and every child it forks hold the launcher's output: it ends
-    // only once the last of them has.
+    // only once the last of them has. The launcher's libtest writes its own line there in
+    // pieces, so FORKING may come in the middle of one.
     let mut output = BufReader::new(launcher.0.stdout.take().unwrap());
     let mut line = String::new();
-    while line.trim() != FORKING {
+    while !line.contains(FORKING) {
         line.clear();
         assert_ne!(
             output.read_line(&mut line).unwrap(),

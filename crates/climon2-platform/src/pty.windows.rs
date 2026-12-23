@@ -24,7 +24,8 @@
 //! Ctrl+Break has no byte the pseudoconsole could turn into an event, so a
 //! short-lived helper with no console of its own attaches to the leader's
 //! console and generates `CTRL_BREAK_EVENT` there (#326; lifecycle.md,
-//! "Ctrl+C and Ctrl+Break").
+//! "Ctrl+C and Ctrl+Break"). A leader joins its console only as it starts
+//! up, so the helper waits for that first (#1788).
 //!
 //! The pseudoconsole starts its output with its own negotiation with a host
 //! (#325, `WIN-08`). The output thread drops it: a session's clients, and the
@@ -36,6 +37,7 @@
 //! What the neutral interface adds on Windows, starting the command from the
 //! daemon's plain values and its helpers, is `pty.start.windows.rs`.
 use crate::{
+    clock,
     command::Launch,
     notifier::{Notifier, Waker},
     waiting::Watch,
@@ -61,7 +63,8 @@ use std::{
 use windows_sys::{
     Win32::{
         Foundation::{
-            ERROR_BROKEN_PIPE, FALSE, HANDLE, STATUS_CONTROL_C_EXIT, TRUE, WAIT_OBJECT_0,
+            ERROR_BROKEN_PIPE, ERROR_GEN_FAILURE, FALSE, HANDLE, STATUS_CONTROL_C_EXIT, TRUE,
+            WAIT_OBJECT_0,
         },
         System::{
             Console::{
@@ -550,12 +553,39 @@ fn await_end(process: &OwnedHandle) {
 /// `leader`'s, ignores Ctrl+Break itself, and generates it for every process
 /// on that console.
 pub(super) fn break_console(leader: u32) -> io::Result<()> {
+    break_once_joined(leader, || ())
+}
+
+/// [`break_console`], calling `not_yet` each time it finds that `leader` has
+/// still to join its console.
+fn break_once_joined(leader: u32, not_yet: impl FnMut()) -> io::Result<()> {
+    attach(leader, not_yet)?;
     // SAFETY (each): plain console calls; the handler lives as long as the
     // process.
-    check(unsafe { AttachConsole(leader) })?;
     check(unsafe { SetConsoleCtrlHandler(Some(handled), TRUE) })?;
     check(unsafe { GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, 0) })
 }
+
+/// Attaches this process to `leader`'s console once `leader` is on it. A
+/// process joins its console as it starts up, and until then attaching to it
+/// is `ERROR_GEN_FAILURE`; nothing announces the moment, so this looks again
+/// until then (#1788). It needs no limit: a leader that has no console, or
+/// that ended, joined or not, is another error, and final.
+fn attach(leader: u32, mut not_yet: impl FnMut()) -> io::Result<()> {
+    // SAFETY: a plain console call.
+    while let Err(error) = check(unsafe { AttachConsole(leader) }) {
+        if error.raw_os_error() != Some(ERROR_GEN_FAILURE as i32) {
+            return Err(error);
+        }
+        not_yet();
+        clock::rest(LOOK_AGAIN);
+    }
+    Ok(())
+}
+
+/// The pause before the helper looks again whether the leader has joined its
+/// console.
+const LOOK_AGAIN: Duration = Duration::from_millis(10);
 
 /// A handler routine that handles every event, so the helper outlives its
 /// own Ctrl+Break.
@@ -605,7 +635,7 @@ fn hresult(result: i32) -> io::Result<()> {
 mod tests {
     use super::*;
     use climon2_test_term::give_up;
-    use std::{ffi::OsString, os::windows::process::CommandExt};
+    use std::{ffi::OsString, os::windows::process::CommandExt, process::Child};
     use windows_sys::Win32::{
         Foundation::STILL_ACTIVE,
         System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION},
@@ -635,6 +665,9 @@ mod tests {
     /// Set when the test binary runs as the Ctrl+Break helper, as the daemon
     /// runs itself.
     const BREAK_HELPER: &str = "CLIMON2_PTY_BREAK_HELPER";
+    /// Names a file the helper writes each time it finds its leader not on
+    /// its console yet.
+    const NOT_YET: &str = "CLIMON2_PTY_BREAK_NOT_YET";
     /// The test that is the helper's role.
     const HELPER_TEST: &str = "pty::windows::tests::the_break_helper";
 
@@ -648,6 +681,11 @@ mod tests {
         }
         let named = std::env::args_os().next_back().unwrap();
         let leader: u32 = named.to_str().unwrap().parse().unwrap();
+        if let Some(file) = std::env::var_os(NOT_YET) {
+            let broken = break_once_joined(leader, || std::fs::write(&file, "").unwrap());
+            // The daemon's helper's statuses, neither of them a panic's.
+            std::process::exit(broken.map_or(125, |()| 0));
+        }
         // As the daemon's helper does: 0 once the event was generated.
         assert_eq!(break_helper(&[named]), 0);
         // Opening by PID has no preconditions; the handle keeps the PID ours.
@@ -677,23 +715,32 @@ mod tests {
     }
 
     /// Windows' own `timeout`, which keeps the default handler, so Ctrl+Break
-    /// ends it, once it has written its countdown: only a leader that has
-    /// joined its console can be attached to and broken. It waits `timeout`'s
-    /// longest, over a day, so it cannot end by itself first (#1760). It is
-    /// named by its full path: a `PATH` from Git Bash, as on the own Windows
-    /// runner, finds GNU `timeout` first, which refuses `/t` and ends at once.
-    /// The countdown is known by its number, which no display language
-    /// changes and which starts with 999 for its first quarter hour, however
-    /// late the pseudoconsole first paints it; a wait that gives up shows what
-    /// the leader wrote and whether it ended.
+    /// ends it. It waits its longest, over a day, so it cannot end by itself
+    /// first (#1760). It is named by its full path: a `PATH` from Git Bash, as
+    /// on the own Windows runner, finds GNU `timeout` first, which refuses
+    /// `/t` and ends at once.
+    fn timeout() -> [String; 3] {
+        let system = std::env::var("SystemRoot").unwrap();
+        [
+            format!(r"{system}\System32\timeout.exe"),
+            "/t".into(),
+            "99999".into(),
+        ]
+    }
+
+    /// [`timeout`], just started: it may still have to join its console.
+    fn new_leader() -> Hosted {
+        let argv = timeout();
+        started(&argv.each_ref().map(String::as_str), &std::env::temp_dir()).unwrap()
+    }
+
+    /// [`timeout`] on its console: it has written its countdown. The countdown
+    /// is known by its number, which no display language changes and which
+    /// starts with 999 for its first quarter hour, however late the
+    /// pseudoconsole first paints it; a wait that gives up shows what the
+    /// leader wrote and whether it ended.
     fn waiting_leader() -> Hosted {
-        let timeout =
-            Path::new(&std::env::var_os("SystemRoot").unwrap()).join(r"System32\timeout.exe");
-        let hosted = started(
-            &[timeout.to_str().unwrap(), "/t", "99999"],
-            &std::env::temp_dir(),
-        )
-        .unwrap();
+        let hosted = new_leader();
         let mut shown = Vec::new();
         give_up::until(|gave_up| {
             let mut bytes = [0u8; 512];
@@ -719,10 +766,11 @@ mod tests {
     }
 
     /// #326: `send_break` starts the helper, detached and given the leader's
-    /// PID, and its Ctrl+Break ends a program that keeps the default handler.
+    /// PID, and its Ctrl+Break ends a program that keeps the default handler,
+    /// however soon after its start it is sent (#1788).
     #[test]
     fn send_break_gives_the_leaders_console_ctrl_break() {
-        let hosted = waiting_leader();
+        let hosted = new_leader();
         hosted.send_break(&mut helper()).unwrap();
         assert_eq!(
             ended(&hosted),
@@ -735,19 +783,99 @@ mod tests {
     #[test]
     fn break_console_breaks_the_leaders_console_and_the_helper_survives() {
         let hosted = waiting_leader();
-        let status = helper()
-            .arg(hosted.pid().to_string())
-            .creation_flags(DETACHED_PROCESS)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .unwrap();
+        let status = detached(&mut helper(), hosted.pid()).wait().unwrap();
         assert!(status.success(), "{status:?}");
         assert_eq!(
             ended(&hosted),
             ExitStatus::Command(STATUS_CONTROL_C_EXIT as u32)
         );
+    }
+
+    /// `helper` given `leader`, started as `send_break` starts it, but kept.
+    fn detached(helper: &mut Command, leader: u32) -> Child {
+        helper
+            .arg(leader.to_string())
+            .creation_flags(DETACHED_PROCESS)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap()
+    }
+
+    /// A leader that has run nothing yet, so it is not on its console, and
+    /// the helper breaking it, which has found that out and is waiting.
+    struct Early {
+        hosted: Hosted,
+        process: OwnedHandle,
+        thread: OwnedHandle,
+        helper: Child,
+        /// Holds the file the helper writes at each look.
+        _folder: tempfile::TempDir,
+    }
+
+    impl Early {
+        /// The helper's exit status, once it has exited.
+        fn helped(&mut self) -> Option<i32> {
+            let status = give_up::wait_for("the helper's end", || self.helper.try_wait().unwrap());
+            status.code()
+        }
+    }
+
+    /// [`timeout`] suspended as the product creates it, with the helper
+    /// started on it. Fails if the helper ends rather than waits.
+    fn broken_early() -> Early {
+        let argv = timeout();
+        let arguments: Vec<OsString> = argv[1..].iter().map(OsString::from).collect();
+        let cwd = std::env::temp_dir();
+        let launch = crate::command::launch(OsStr::new(&argv[0]), &arguments, &cwd).unwrap();
+        let conpty = ConPty::load(climon2_test_term::ConPty::pinned().unwrap().folder()).unwrap();
+        let opened = open(conpty, 24, 80).unwrap();
+        prepare(&[]).unwrap();
+        let mut attributes = opened.console.attributes().unwrap();
+        let (process, thread, pid) = create(&mut attributes, &launch, &cwd).unwrap();
+        opened.console.release().unwrap();
+        let hosted = Hosted::new(opened, process.try_clone().unwrap(), pid).unwrap();
+
+        let folder = tempfile::tempdir().unwrap();
+        let not_yet = folder.path().join("not-yet");
+        let mut helper = detached(helper().env(NOT_YET, &not_yet), pid);
+        give_up::wait_for("the helper to find the leader not on its console", || {
+            let ended = helper.try_wait().unwrap();
+            assert_eq!(ended, None, "the helper ended before the leader had run");
+            not_yet.exists().then_some(())
+        });
+        Early {
+            hosted,
+            process,
+            thread,
+            helper,
+            _folder: folder,
+        }
+    }
+
+    /// #1788: a break sent before the leader joins its console waits for it,
+    /// then ends it.
+    #[test]
+    fn a_break_before_the_leader_joins_its_console_reaches_it() {
+        let mut early = broken_early();
+        let console = &early.hosted.console;
+        console.enter(&early.process, &early.thread).unwrap();
+        assert_eq!(early.helped(), Some(0));
+        assert_eq!(
+            ended(&early.hosted),
+            ExitStatus::Command(STATUS_CONTROL_C_EXIT as u32)
+        );
+    }
+
+    /// #1788: the helper does not outlive a leader that ends without ever
+    /// joining its console, and reports the break as not given.
+    #[test]
+    fn a_break_ends_with_a_leader_that_never_joins_its_console() {
+        let mut early = broken_early();
+        // The handle has every access; the process has run nothing.
+        check(unsafe { TerminateProcess(early.process.as_raw_handle(), 1) }).unwrap();
+        assert_eq!(early.helped(), Some(125));
     }
 
     /// `WIN-11` (#322): `CreateProcessW` refuses a working directory over 260
