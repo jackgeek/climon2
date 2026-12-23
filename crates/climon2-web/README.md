@@ -447,7 +447,10 @@ Its third-party crates are the closed list of
 `httparse`, `serde_json` and `tracing`; `p256`, to accept a browser's key only
 when it is a point on the curve; `sha2`, for the check number and the browser
 ID, and in its build script, which checks the pinned Bun with it; and
-`base64`, for keys in JSON. Randomness comes through the platform crate's
+`base64`, for keys in JSON; `serde`, to refuse a JSON object that names a
+member twice; and `tungstenite`, for the WebSocket once a request has been
+upgraded, with its `handshake` feature alone. The signature check is
+`p256`'s. Randomness comes through the platform crate's
 seam. It never depends on the virtual terminal
 crate, Ratatui or the relay. The architecture guard
 (`xtask/tests/architecture.rs`) holds all of it.
@@ -484,10 +487,11 @@ in `pins/THIRD-PARTY-NOTICES.txt`.
   the notification worker's script, which does not exist yet, and the Web
   part of WREQ-18) and `crates/climon2-e2e/tests/web_requests.rs` (the
   `localhost` cases of WREQ-02, and WREQ-03, WREQ-08, WREQ-09 and WLIM-05
-  for the paths that exist so far) and
+  for the paths that exist so far),
   `crates/climon2-e2e/tests/web_pairing.rs` (WSIGN-04 for a pairing that
   `c2 web pair` starts, and the parts of WCMD-03 at `localhost`), which runs
-  the command in a terminal.
+  the command in a terminal, and `crates/climon2-e2e/tests/web_signin.rs`
+  (WSIGN-01, and the 10 seconds a connection has to sign in).
 
 They use the Web harness, `climon2_test_term::web`: it starts the program,
 waits for its state file, asks the operating system what it listens on,
@@ -547,7 +551,7 @@ scenario say `supplement` there instead of a layer.
 | WLOG-01 Web, the "still running" record: the run's log gets one when 24 hours have passed on the test's clock, and none before | `wlog_01_a_still_running_record_comes_at_24_hours_and_not_before` (`climon2-e2e/tests/web.rs`) |
 | WLOG-06 Web: with the log full and its file then taken away, and with a log that the operating system refuses to write, the terminal says so once and the web monitor keeps serving | `wlog_06_a_full_log_is_told_once_and_c2_web_keeps_serving`, `wlog_06_an_unwritable_log_is_told_once_and_c2_web_keeps_serving` (`climon2-e2e/tests/web.rs`) |
 | WREQ-02 Web, the `localhost` cases: `localhost` on any port is served; the two numeric addresses are redirected with 307 to the root of `localhost` on the web monitor's own port, whatever path was asked for; anything else, a missing or repeated `Host` included, gets 421 and the one fixed line; asked again afterwards, each address is answered as before | `wreq_02_localhost_is_served_the_numeric_addresses_redirected_and_the_rest_refused` (`climon2-e2e/tests/web_requests.rs`) |
-| WREQ-03 Web: on the socket and each `POST`, only an `Origin` that matches `Host` passes, and every other case is 403; a forwarded host header refuses a request and never admits one. A pairing request that passes and states no build of this web monitor gets the 409; the socket and the passkey requests are not built yet, so one that passes gets the 404 | `wreq_03_only_a_matching_origin_passes_and_a_forwarded_host_only_refuses` (`climon2-e2e/tests/web_requests.rs`) |
+| WREQ-03 Web: on the socket and each `POST`, only an `Origin` that matches `Host` passes, and every other case is 403; a forwarded host header refuses a request and never admits one. A pairing request that passes and states no build of this web monitor gets the 409; a request for the socket that passes and is no WebSocket upgrade gets the 400; the passkey requests are not built yet, so one that passes gets the 404 | `wreq_03_only_a_matching_origin_passes_and_a_forwarded_host_only_refuses` (`climon2-e2e/tests/web_requests.rs`) |
 | WREQ-08 Web, for the paths that exist so far: the page's files answer `GET` and `HEAD`; every other path and method, a cross-origin preflight request included, gets the one fixed 404 | `wreq_08_only_the_closed_list_answers_and_everything_else_gets_the_one_404` (`climon2-e2e/tests/web_requests.rs`) |
 | WREQ-09 Web, except the notification worker's answer, which does not exist yet: every answer of WREQ-02, 03 and 08, errors and redirects included, carries the exact policy and every fixed header with an exact content type, and none that must never be sent | `wreq_09_every_answer_carries_the_fixed_headers_and_none_that_must_never_be_sent` (`climon2-e2e/tests/web_requests.rs`) |
 | WREQ-15 Web, except the notification worker's script, which does not exist yet: the document and the manifest are never stored, every other file is kept for a year under a name that holds the hash of its content, and each text file comes plain or as a compressed copy that decodes to it, as the request accepts. A build compiles in the copies it made: `climon2-web`'s supplement | `wreq_15_the_document_and_the_manifest_are_never_stored_and_named_files_are_kept_a_year`, `wreq_15_each_file_comes_plain_or_as_a_compressed_copy_that_decodes_to_it` (`climon2-e2e/tests/web_page.rs`); supplement: `wreq_18_the_program_answers_with_the_page_that_was_built` (`climon2-web/tests/page.rs`) |
@@ -557,4 +561,6 @@ scenario say `supplement` there instead of a layer.
 | WSIGN-04 Web, for a pairing that `c2 web pair` starts: the code is 8 characters of the alphabet and is accepted with a space, with a hyphen, in lower case and pasted; both sides show the same six-digit check number, each by its own reckoning, and the command shows the address the new browser used; only the approval admits, under the name the user chose; the pairing is in an owner-only file that holds the public key only; the browser ID is the one the stand-in works out from its key | `wsign_04_a_browser_is_paired_once_the_command_approves_it` (`climon2-e2e/tests/web_pairing.rs`) |
 | WSIGN-04 Web, what admits nobody: another code, Enter with Cancel chosen as it is at the start, keys typed before the buttons were drawn, and a command that ended | `wsign_04_a_browser_that_is_not_approved_is_not_paired` (`climon2-e2e/tests/web_pairing.rs`) |
 | WSIGN-04 Web, the time limit: on the test's clock a browser still waits 299,999 ms after it entered the code, and at 300,000 ms the pairing has ended with nobody paired, the code refused, and the command and the browser each saying that the time ran out | `wsign_04_an_unanswered_pairing_ends_at_five_minutes` (`climon2-e2e/tests/web_pairing.rs`) |
+| WSIGN-01 Web: each connection of a paired browser has its own challenge; only a good signature of that challenge, by a key paired at the address the connection came to, signs in; a signature made for the other connection or for another address, a damaged and an empty one, an unknown key and a message that is no `sign_in` each get the same bytes, the close with code 4003; neither key nor signature is in the log; the pairing lasts across a restart of the web monitor. The stand-in's signed bytes, message and frames are its own code | `wsign_01_only_a_good_signature_of_its_own_challenge_signs_in` (`climon2-e2e/tests/web_signin.rs`) |
+| The 10 seconds to sign in (#1333), on the test's clock: an answer 9,999 ms after the connection was accepted signs in, and at 10,000 ms the connection has been ended with no close code; a connection that signed in is not ended | `a_connection_has_10_seconds_to_sign_in_and_not_a_millisecond_less` (`climon2-e2e/tests/web_signin.rs`) |
 | WCMD-03 Web, the parts at `localhost`: the code in two groups, the address to open and no QR code; with no web monitor, and with no terminal, it exits 125 with its reason and starts nothing | `wcmd_03_pair_needs_a_running_web_monitor_and_a_terminal` (`climon2-e2e/tests/web_pairing.rs`) |

@@ -63,15 +63,15 @@ const POSTS: [&str; 4] = ["/pair", "/pair/status", "/passkey/challenge", "/passk
 /// What a request for `target` gets once it has passed the checks of its
 /// address, its path, its origin and its body, when it states no build or
 /// one that is not the web monitor's. The two pairing requests are built
-/// (#1332) and say that the page is of another build. The socket and the
-/// passkey requests are on the closed list and not built yet (#1333,
-/// #1362): the 404.
+/// (#1332) and say that the page is of another build. The socket is built
+/// (#1333), and a request for it that is no WebSocket upgrade, as every
+/// one here, is not what its path expects: the 400. The passkey requests
+/// are on the closed list and not built yet (#1362): the 404.
 fn passed(target: &str) -> &'static str {
-    let path = target.split('?').next().unwrap_or(target);
-    if ["/pair", "/pair/status"].contains(&path) {
-        OTHER_BUILD
-    } else {
-        NOT_FOUND
+    match target.split('?').next().unwrap_or(target) {
+        "/pair" | "/pair/status" => OTHER_BUILD,
+        "/socket" => NOT_THE_OBJECT,
+        _ => NOT_FOUND,
     }
 }
 
