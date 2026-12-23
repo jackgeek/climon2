@@ -1363,6 +1363,21 @@ No page is built for a Windows target: `pins/bun.txt` pins no Bun for
 Windows, and the table compiled in there is empty.
 [#1433](https://github.com/jackgeek/climon2/issues/1433) builds it there.
 
+That only the user reaches what the web monitor keeps (WREV-07, WCMD-07) is
+shown on macOS and Linux alone so far. Three things are left for Windows:
+
+- The Windows forms of the two scenarios, `WREV-07-W` and `WCMD-07-W`: the
+  owner and the access list of each file, each folder and the command
+  socket are read, and a changed one is refused by name and left as it was
+  ([ADR 0025](../../docs/adr/0025-web-monitor-windows-security.md)).
+- The harness's check of what a web monitor keeps
+  (`climon2_test_term::web::kept`) reads owners and file modes. On Windows it
+  has to read the private descriptor instead.
+- No connection's peer is checked on Windows, which reports none, so the
+  part of WCMD-07 that gives the web monitor another user's identity has no
+  Windows form: the runtime directory's descriptor is the only barrier
+  there.
+
 ## Dependencies
 
 Its third-party crates are the closed list of
@@ -1461,6 +1476,9 @@ in `pins/THIRD-PARTY-NOTICES.txt`.
   test's clock; a web view stays connected over days because the web
   monitor is stopped while the clock moves and finds the web view's
   message when it goes on),
+  `crates/climon2-e2e/tests/web_owner_only.rs` (WREV-07 and WCMD-07, with
+  every program started under no umask; what another user is kept from is
+  shown by owners and permissions, since no test can be a second user),
   and `crates/climon2-e2e/tests/web_notifications.rs` (WPUSH-01, WPUSH-02,
   WPUSH-03 and WLOG-07), which runs on a test build alone: only one is told of the
   push service stand-in, and a release archive sends to real push services
@@ -1554,12 +1572,16 @@ in `pins/THIRD-PARTY-NOTICES.txt`.
   nor the stand-in saw a socket or any request but for the page's files.
   `page/tests/secure.test.ts` holds that only a browser that says yes runs
   the page.
-- Every one of those scenarios ends with the two
+- Every one of those scenarios ends with the
   [blanket checks](../../docs/for-humans/behaviour/web-monitor/acceptance.md#blanket-checks),
-  which the harness makes. `crates/climon2-e2e/tests/web_checks.rs` and
+  which the harness makes: two after every Web and Page scenario, and after
+  every Web scenario a third, that all the web monitor keeps is its user's
+  alone. `crates/climon2-e2e/tests/web_checks.rs` and
   `crates/climon2-e2e/browser/tests/blanket.spec.ts` hold that each check
-  fails a scenario that leaves a secret, session text, a stored value or a
-  request to another address where it may not be.
+  fails a scenario that leaves a secret, session text, a stored value, a
+  request to another address or a file that others may open where it may
+  not be. A test that puts a file into the home's `web` folder by hand
+  makes it the user's alone, as the web monitor would.
 
 They use the Web harness, `climon2_test_term::web`: it starts the program,
 waits for its state file, asks the operating system what it listens on,
@@ -1733,3 +1755,8 @@ scenario say `supplement` there instead of a layer.
 | WPUSH-03 Contract: over a web view's connection, `notifications_on` is done only at a known push host or a listed one over HTTPS; a name that only resembles one, plain HTTP, a loopback and a private address get the same refusal with no reason, and nothing is kept, made or sent | `wpush_03_only_a_known_or_listed_push_host_is_taken_and_the_web_view_learns_no_reason` (`src/views/notifications.rs`) |
 | WPUSH-03 Web: a paired browser's subscriptions at a name that only resembles a known push host, over plain HTTP, at a loopback and a private address and at a host nobody listed are refused with nothing stored or sent, the web view learns only that it did not work, and the terminal names the host and the setting; at each known push host and at a listed one the test notification is sent; with the listed host removed, its subscription is kept, named as not working and sent nothing; an answer that redirects is not followed: one request, recorded as refused. On a test build alone | `wpush_03_only_a_known_or_listed_push_host_is_ever_sent_to` (`climon2-e2e/tests/web_notifications.rs`) |
 | WPUSH-03 (supplement, #1420, #1418): the rule itself, each known host and each name that resembles one; the refusal, its record and its line; the check at every send; what the start says; what the connection refuses | `wpush_03_each_known_push_host_is_allowed_and_named_by_its_company`, `wpush_03_a_name_that_only_resembles_a_known_push_host_is_refused`, `wpush_03_a_listed_host_is_allowed_by_its_exact_name_alone`, `wpush_03_the_companies_and_each_listed_host_are_named` (`src/push/hosts.rs`), `wpush_03_a_subscription_is_taken_only_at_a_known_or_listed_host` (`src/push/subscribers.rs`), `wpush_03_a_subscription_whose_host_is_no_longer_known_is_kept_and_sent_nothing` (`src/push/outbox.rs`), `wpush_03_the_start_says_where_notifications_go_and_which_do_not_work` (`src/push.rs`), `wpush_03_a_turn_prints_what_there_is_to_say_of_notifications_once` (`src/serve.rs`); a redirect and an address that is not public, at the connection: `wpush_03_a_redirect_is_not_followed`, `wpush_03_a_name_that_leads_to_a_loopback_address_is_not_contacted`, `wpush_03_only_a_public_address_is_one_a_push_service_can_be_at` (`src/push/https.rs`) |
+| WREV-07 Contract: a web monitor that started, paired a browser, added a passkey, made its notification key, took a subscription, saved a preference and opened its log keeps each in a file that is its user's alone, in folders that are its user's alone, beside its locks and its state file, with its command socket alone in such a folder; the home and that folder are listed, and nothing else is there. The stand-in that holds the whole file of paired browsers and no browser's key is admitted with none of the answers it makes from it, and the browser's own answer is | `wrev_07_everything_a_web_monitor_keeps_is_its_users_alone` (`src/push.rs`), `wrev_07_what_the_file_of_paired_browsers_holds_signs_nobody_in` (`src/signin.rs`) |
+| WREV-07 Web: with no umask at all, the packaged web monitor keeps its pairings, passkeys, notification key, subscriptions, locks, state file and log in files with mode 600 that its user owns, in folders with mode 700, the folder of its command socket among them, and the preferences file it wrote is the same; the list is found by listing and holds nothing else; the user opens each; what `c2 web edit` writes while no web monitor runs is the same. The file of paired browsers holds a public key, a name, an address and two dates for each browser; the stand-in that is given all of it gets the one refusal for each answer it makes from it, and the browsers sign in before and after. Against a release archive no subscription is made | `wrev_07_only_the_user_can_open_what_the_web_monitor_keeps`, `wrev_07_what_the_file_of_paired_browsers_holds_signs_no_browser_in` (`climon2-e2e/tests/web_owner_only.rs`) |
+| WREV-07 (supplement, #1365): the harness's check, made as it ends the web monitor of every Web scenario: what is kept is found by listing; any permission of the group or of others, another owner and a link are each said with the name; a scenario whose web monitor keeps such a file, folder or socket fails. The stand-in that holds a file presents each value as a signature and as a key, and would sign in with a file that held a private key | `what_is_kept_is_found_by_listing`, `any_permission_of_another_is_said_with_the_name`, `another_users_file_and_a_link_are_said` (`climon2-test-term`, `src/web/kept.rs`), `what_others_than_the_user_may_open_fails_the_scenario` (`climon2-e2e/tests/web_checks.rs`), `a_file_holder_presents_each_value_as_a_signature_and_as_a_private_key` (`climon2-test-term`, `src/sign_in.rs`) |
+| WCMD-07 Contract: a web monitor that takes its peers for another user's closes a command's connection unread, and a command that takes its peer for another user's says so and sends nothing; neither starts a pairing. An unknown message closes its connection with no answer and no other: a pairing under way, a connection that said nothing and one that only opened go on and are served. A message of the web-control protocol from a web view that signed in closes its socket, the same lines sent to a listener get no answer, and the command socket holds no connection throughout | `wcmd_07_the_command_socket_is_for_this_users_processes_alone` (`tests/web.rs`), `wcmd_07_an_unknown_message_closes_its_own_connection_alone` (`src/control.rs`), `wcmd_07_nothing_a_browser_sends_reaches_the_command_socket` (`src/serve.rs`) |
+| WCMD-07 Web: the command socket is a socket its user owns with no permission for others, in a folder with mode 700, and the web monitor's internet listeners are its loopback ones alone. Each of eight unknown messages, sent by a program of the user, closes its connection with no answer; a pairing under way then pairs its browser, a silent connection is still held, a web view is told nothing and `c2 web list` is served. A request at the socket's path or with a command's lines gets the refusal of any unknown path; a web view that sends a command's message is closed as a protocol violation; no pairing starts and the file of paired browsers is as it was | `wcmd_07_an_unknown_message_on_the_command_socket_closes_that_connection_alone`, `wcmd_07_no_request_of_a_browser_reaches_the_command_socket` (`climon2-e2e/tests/web_owner_only.rs`) |

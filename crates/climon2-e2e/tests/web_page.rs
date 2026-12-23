@@ -102,6 +102,21 @@ fn page(address: SocketAddr) -> BTreeMap<String, Vec<u8>> {
     files
 }
 
+/// Makes the folder `folder` and all that is in it the user's alone: mode
+/// 700 for a folder and 600 for a file.
+fn private(folder: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(folder, fs::Permissions::from_mode(0o700)).unwrap();
+    for entry in fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            private(&path);
+        } else {
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        }
+    }
+}
+
 /// An asset's name without its hash, and the hash:
 /// `/assets/<name>.<hash>.<extension>` (web view protocol, HTTP paths).
 fn unhashed(path: &str) -> (String, &str) {
@@ -475,6 +490,9 @@ fn wreq_18_the_page_is_inside_the_executable_and_no_file_on_disk_changes_it() {
             fs::write(folder.join("assets").join(unhashed(path).0), "planted").unwrap();
         }
     }
+    // What is planted in the web monitor's own folder is as private as
+    // what it keeps there, which the harness checks of all that is in it.
+    private(&climon2.join("web"));
     let web = started(&package, "");
     let address = web.addresses()[0];
     assert_eq!(page(address), files);

@@ -69,7 +69,9 @@ fn filled(home: &Isolation) -> PathBuf {
     // As the web monitor makes it: for its user alone.
     fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
     for file in REMOVED {
-        fs::write(folder.join(file), "{}").unwrap();
+        let file = folder.join(file);
+        fs::write(&file, "{}").unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
     }
     fs::write(home.climon2_home().join("web-preferences.toml"), "").unwrap();
     folder

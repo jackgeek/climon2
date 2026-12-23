@@ -53,7 +53,14 @@ fn main() -> std::process::ExitCode {
 mod unix {
     use climon2_test_term::{blanket, web};
     use nix::{sys::signal, unistd::Pid};
-    use std::{fs, net::TcpListener, path::Path, thread};
+    use std::{
+        fs,
+        io::Write as _,
+        net::TcpListener,
+        os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _},
+        path::Path,
+        thread,
+    };
 
     /// Each function here gives whether its arguments could be read, and
     /// panics with what a check found.
@@ -120,7 +127,12 @@ mod unix {
         };
         let home = std::env::var_os("CLIMON2_HOME").expect("CLIMON2_HOME");
         let file = web::state_file(Path::new(&home));
-        fs::create_dir_all(file.parent().expect("the web folder")).expect("the web folder");
+        // As a web monitor keeps them: its user's alone, which the harness
+        // checks of everything in the folder.
+        let folder = file.parent().expect("the web folder");
+        let mut private = fs::DirBuilder::new();
+        private.recursive(true).mode(0o700);
+        private.create(folder).expect("the web folder");
         let state = serde_json::json!({
             "addresses": [],
             "pid": std::process::id(),
@@ -130,7 +142,13 @@ mod unix {
             "version": "",
         });
         println!("{printed}");
-        fs::write(file, state.to_string()).expect("the state file");
+        let mut written = fs::OpenOptions::new();
+        written.write(true).create(true).truncate(true).mode(0o600);
+        let mut written = written.open(file).expect("the state file");
+        written
+            .write_all(state.to_string().as_bytes())
+            .expect("the state file");
+        drop(written);
         loop {
             thread::park();
         }

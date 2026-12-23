@@ -110,6 +110,11 @@ scenario was about:
   monitor's, and the web monitor contacted nothing but the push service
   stand-in.
 
+After every Web scenario the harness makes a third:
+
+- **The user's alone.** Every file, folder and socket that the web monitor
+  keeps is owned by its user, and nobody else has any permission on it.
+
 No scenario calls the checks. The harness makes them as it ends a scenario's
 web monitor, its climon2 home and its browser, so a scenario cannot leave
 them out. A scenario that has already failed is not checked.
@@ -133,9 +138,21 @@ them out. A scenario that has already failed is not checked.
   process holds at those moments: a connection that it opened and closed
   before then is not seen.
 
-Each check has tests of its own at each layer, which leave a secret, a stored
-value or a request where the check must find it, and pass only when the
-scenario's ending fails.
+- **What the web monitor keeps** is found by listing, each time the harness
+  signals the web monitor or ends it: everything in the `web` folder of the
+  climon2 home, everything in the folder that holds the command socket, and
+  each log of a web monitor with the folders it is in. A file that the web
+  monitor comes to keep later is therefore checked without a scenario naming
+  it. `web-preferences.toml` is not in the list, because the user may write
+  it by hand: WREV-07 shows how the web monitor writes it. No test can be a
+  second user, so the check reads each owner and each permission, and rests
+  on the operating system holding to them. The
+  [Windows forms](#windows) of WREV-07 and WCMD-07 read owners and access
+  lists in its place.
+
+Each check has tests of its own at each layer it is made at, which leave a
+secret, a stored value, a request or a file that others may open where the
+check must find it, and pass only when the scenario's ending fails.
 
 ### What runs where
 

@@ -218,17 +218,18 @@ fn pair_needs_a_running_web_monitor_and_a_terminal() {
     assert!(!state.socket.exists(), "the command socket is left behind");
 }
 
-/// The command socket takes this user's commands alone, and each end
-/// checks who is at the other before a byte is read. No test can connect
-/// as a second user, so the platform's hook has one end take its peer
-/// for another user's (`climon2_platform::peer::hook`).
+/// WCMD-07 (W12), with the identity of another user: the command socket
+/// takes this user's commands alone, and each end checks who is at the
+/// other before a byte is read. No test can connect as a second user, so
+/// the platform's hook has one end take its peer for another user's
+/// (`climon2_platform::peer::hook`).
 ///
 /// - A web monitor that takes its peers for foreign closes the command's
 ///   connection unread: the command fails and no pairing starts.
 /// - A command that takes its peer for foreign says that the socket is
 ///   not this user's and sends nothing: no pairing starts.
 #[test]
-fn the_command_socket_is_for_this_users_processes_alone() {
+fn wcmd_07_the_command_socket_is_for_this_users_processes_alone() {
     use climon2_platform::peer::hook::FOREIGN;
     let home = Isolation::new();
     let mut wary = home.command(&*WEB);
