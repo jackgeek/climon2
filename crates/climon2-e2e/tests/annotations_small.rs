@@ -166,7 +166,9 @@ fn ann_02_a_narrow_host_shows_a_row_a_field_then_the_whole_width() {
         compact(screen, (26, 0), true)
             && from(screen, 26, 0).starts_with("  Name   [ api                ]  cyan")
             && from(screen, 25, 5) == "▀".repeat(39)
-            && from(screen, 29, 0).trim_end().ends_with(']')
+            // The note's scroll bar is after its bracket: the thumb fills
+            // the one row's track, as the note is longer than the row.
+            && from(screen, 29, 0).trim_end().ends_with("]█")
     };
     shows(&terminal, "the whole width in 39 cells", whole);
     let cols = 44 - 5 - 4;
@@ -286,7 +288,9 @@ fn ann_02_a_short_host_shows_every_field() {
 /// the foreground, or the colour set. Where neither can be made, on a host
 /// that answers no colour queries or in monochrome, a `─` edge runs along
 /// its top instead, on a row more. The drawer over an editor of the whole
-/// width keeps its own tint or `│` edge.
+/// width keeps its own tint or `│` edge. The note's scroll bar (#1497), in
+/// the cells after its bracket, is on its own track: the background 30%
+/// toward the foreground, or bright black, or none in monochrome.
 #[test]
 fn chr_08_without_chrome_the_editor_is_on_the_tint_or_under_an_edge() {
     const REPLIES: &[(usize, [u8; 3])] = &[(256, [200, 200, 200]), (257, [0, 0, 0])];
@@ -294,17 +298,19 @@ fn chr_08_without_chrome_the_editor_is_on_the_tint_or_under_an_edge() {
     let truecolor = &[("COLORTERM", "truecolor")][..];
     let red = "[tui.theme.drawer]\nbackground = \"red\"\n";
     let gray = Color::Ansi(AnsiColor::BrightBlack);
-    for (config, colours, env, tint, line) in [
-        ("", REPLIES, truecolor, Some(auto), gray),
+    let mixed = Color::Rgb(60, 60, 60);
+    let plain = Color::Default;
+    for (config, colours, env, tint, (line, track)) in [
+        ("", REPLIES, truecolor, Some(auto), (gray, mixed)),
         (
             red,
             &[][..],
             &[][..],
             Some(Color::Ansi(AnsiColor::Red)),
-            gray,
+            (gray, gray),
         ),
-        ("", &[][..], &[][..], None, gray),
-        (red, REPLIES, &[("NO_COLOR", "1")][..], None, Color::Default),
+        ("", &[][..], &[][..], None, (gray, gray)),
+        (red, REPLIES, &[("NO_COLOR", "1")][..], None, (plain, plain)),
     ] {
         let package = configured("chrome = false\nsessions_drawer = \"small\"\n", config);
         session(&package, "bare", &["--color", "cyan"]);
@@ -327,19 +333,27 @@ fn chr_08_without_chrome_the_editor_is_on_the_tint_or_under_an_edge() {
             sized(&package, "bare", 19 - editor - edge, cols - drawer);
             let background = tint.unwrap_or(Color::Default);
             give_up::wait_for("the tint or the edge", || {
-                let on = |row: usize, column: usize| terminal.cells(row)[column].background;
-                let editor = (top..20).all(|row| {
-                    (left..usize::from(cols)).all(|column| on(row, column) == background)
+                let rows: Vec<_> = (top..20).map(|row| terminal.cells(row)).collect();
+                // The bar is after the note's bracket, the last of the
+                // editor's bottom row.
+                let bar = 1 + rows.last()?.iter().rposition(|cell| cell.text == "]")?;
+                let editor = rows.iter().all(|row| {
+                    (left..usize::from(cols)).all(|column| {
+                        let barred = column == bar && row[bar - 1].text == "]";
+                        row[column].background == [background, track][usize::from(barred)]
+                    })
                 });
                 let over = terminal.cells(top - 1);
                 let edged = over[left..]
                     .iter()
                     .all(|cell| cell.text == "─" && cell.foreground == line);
-                (editor && edged == tint.is_none()).then_some(())
+                // The drawer is drawn in the same frame, which the wait
+                // may read before the host has taken all of it.
+                let beside = &terminal.cells(8)[usize::from(drawer) - 1];
+                let drawn =
+                    beside.background == background && (beside.text == "│") == tint.is_none();
+                (editor && drawn && edged == tint.is_none()).then_some(())
             });
-            let beside = &terminal.cells(8)[usize::from(drawer) - 1];
-            assert_eq!(beside.background, background);
-            assert_eq!(beside.text == "│", tint.is_none(), "{beside:?}");
         }
         terminal.send(ESCAPE).unwrap();
         sized(&package, "bare", 19, 44 - 5);
