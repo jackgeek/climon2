@@ -135,10 +135,10 @@ fn blank(buffer: &mut Buffer, area: Rect) {
     }
 }
 
-/// The session frame's line: the selected session's colour, bright black
-/// without one (chrome.md, "The session frame").
+/// The session frame's line: the selected session's colour, or that of
+/// `tui.theme.drawer.selected` without one (chrome.md, "The session frame").
 pub(super) fn line(status: &Status<'_>, theme: Theme) -> Style {
-    Style::new().fg(theme.colour(status.colour.unwrap_or(Color::DarkGray)))
+    theme.frame(status.colour)
 }
 
 #[cfg(test)]
@@ -151,6 +151,13 @@ mod tests {
     };
     use super::*;
     use climon2_core::config::tui::Width;
+    use climon2_test_net::look;
+
+    /// `buffer`'s screen text, as a reader of the host gets it.
+    fn shown(buffer: &Buffer) -> String {
+        let rows = (0..buffer.area.height).map(|y| text(buffer, y));
+        rows.collect::<Vec<_>>().join("\n")
+    }
 
     /// The text of `buffer`'s row `y`.
     fn row(buffer: &Buffer, y: u16) -> String {
@@ -452,6 +459,11 @@ mod tests {
         assert_eq!(row(1), format!("{}{}", "─".repeat(12), "▄".repeat(48)));
         assert_eq!(frame.buffer[(5, 1)].fg, Color::DarkGray, "the rule");
         assert_eq!(row(3), format!("{:12}█ {:44} █", "", "top"));
+        // The suites and the measurement harness find both by these (#1920).
+        let seen = shown(&frame.buffer);
+        assert_eq!(look::small_drawer(&seen), Some(12));
+        assert!(look::names(&seen, "Paint"), "{seen}");
+        assert!(!look::names(&seen, "Pain"), "{seen}");
         let cursor = frame.cursor.map(|cursor| (cursor.column, cursor.row));
         assert_eq!(cursor, Some((18, 4)));
         assert_eq!(screen.on_status((8, 0)), Some(Some(Spot::Search)));
@@ -459,6 +471,7 @@ mod tests {
         let off = Chrome { on: false, ..on };
         let (_, frame) = drawered(10, off, &session, &drawer);
         assert_eq!(text(&frame.buffer, 1).trim_end(), "────────────top");
+        assert!(look::names(&shown(&frame.buffer), "Paint"), "chrome off");
         assert_eq!(text(&frame.buffer, 2).trim_end(), "           │next");
         let hidden = Chrome { hidden: true, ..on };
         let (screen, frame) = drawered(10, hidden, &session, &drawer);

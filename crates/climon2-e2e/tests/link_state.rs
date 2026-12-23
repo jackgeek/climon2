@@ -17,6 +17,7 @@ use climon2_test_term::{
     AnsiColor, Color, Mouse, MouseButton, Terminal,
     dialog::{LINKS, boxed},
     give_up::wait_for,
+    look,
 };
 use std::{
     fs,
@@ -28,7 +29,7 @@ use std::{
 use support::{
     Package, UNTIMED, kill_session,
     pair::{
-        RelayHome, StillLinks, disconnect, framed_monitor, framed_monitor_in, host_name,
+        HUB_COLS, RelayHome, StillLinks, disconnect, framed_monitor, framed_monitor_in, host_name,
         hub_monitor, hub_monitor_in, kept, leave, links, links_file, lists, pair, pair_piped,
         rename, strip,
     },
@@ -191,16 +192,27 @@ fn sel_05_to_sel_07_each_down_relay_says_why_in_its_rows_strip_and_chrome() {
         &["Disconnected", "gone", "gone-cmd"],
     ];
     lists(&mut monitor, &down);
-    // LNK-10: the small drawer's rows, beside the session, say the same.
+    // LNK-10 and DRW-10: the small drawer's rows, beside the session, say
+    // the same, each beside its machine, and it shows no links strip.
     monitor.send("\x1b\x1b[I\x13").unwrap();
-    let labels = ["Link lost", "On hold", "Upgrade", "Disconnected"];
+    let said = [
+        (RELAYED, "Link lost", "yak"),
+        (UNTIMED[1].command, "Link lost", "yak"),
+        ("held-cmd", "On hold", "held"),
+        ("newer-cmd", "Upgrade", "newer"),
+        ("gone-cmd", "Disconnected", "gone"),
+    ];
     let small = |screen: &str| {
-        let left: Vec<String> = screen
-            .lines()
-            .map(|line| line.chars().take(32).collect())
-            .collect();
-        let said = |label: &&str| left.iter().any(|line| line.contains(*label));
-        !support::drawer::any(screen) && labels.iter().all(said)
+        let rows = look::small_rows(screen, usize::from(HUB_COLS) / 5);
+        let whole = |(label, status, machine): &(&str, &str, &str)| {
+            rows.iter().any(|row| {
+                row.status == *status && row.third == *machine && row.label.contains(*label)
+            })
+        };
+        !support::drawer::any(screen)
+            && rows.len() == said.len()
+            && said.iter().all(whole)
+            && !screen.contains("; redialling")
     };
     if monitor.wait_for_screen(small).is_err() {
         panic!("the small drawer never said why:\n{}", monitor.screen());

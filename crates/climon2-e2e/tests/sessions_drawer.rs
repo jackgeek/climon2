@@ -11,7 +11,10 @@
 #[allow(dead_code)]
 mod support;
 
-use climon2_test_term::{Mouse, MouseButton, Options, Terminal, give_up};
+use climon2_test_term::{
+    AnsiColor, Color, Mouse, MouseButton, Options, Terminal, give_up,
+    look::{self, SmallRow},
+};
 use nix::{
     sys::signal::{Signal, kill},
     unistd::Pid,
@@ -53,9 +56,14 @@ fn configure(package: &Package, more: &str) {
 /// A kept session titled `title`, held at Running, that reports focus and
 /// SGR clicks, shows `size` and its terminal's rows and columns each time
 /// they change and appends them to `$HOME/<title>.sizes`, and appends
-/// every byte it receives to `$HOME/<title>.got`. It ends once
-/// `$HOME/finish` exists.
+/// every byte it receives to `$HOME/<title>.got`. It reports `blocked` once
+/// `$HOME/<title>.asks` exists, and ends once `$HOME/finish` does.
 fn session(package: &Package, title: &str) {
+    session_with(package, title, &[]);
+}
+
+/// Like [`session`], started with `options` of `c2 exec`.
+fn session_with(package: &Package, title: &str, options: &[&str]) {
     let script = format!(
         "printf '\\033]7501;state=working\\033\\\\'; printf '\\033]2;{title}\\007'; \
          printf '\\033[?1004h\\033[?1000h\\033[?1006h'; stty raw -echo; \
@@ -63,9 +71,11 @@ fn session(package: &Package, title: &str) {
          until [ -e \"$HOME/finish\" ]; do \
          s=$(stty size </dev/tty); if [ \"$s\" != \"$p\" ]; then \
          printf '\\033[H\\033[2Jsize %s' \"$s\"; echo \"$s\" >> \"$HOME/{title}.sizes\"; \
-         p=$s; fi; sleep 0.05; done"
+         p=$s; fi; if [ -e \"$HOME/{title}.asks\" ]; then rm \"$HOME/{title}.asks\"; \
+         printf '\\033]7501;state=blocked\\033\\\\'; fi; sleep 0.05; done"
     );
-    let args = ["exec", "--detached", "/bin/bash", "-c", &script];
+    let command = ["--detached", "/bin/bash", "-c", &script];
+    let args = [&["exec"], options, &command].concat();
     let output = scripted_to(package, "c2", &args, Stdio::piped());
     assert_eq!(output.status.code(), Some(0), "{output:?}");
 }
@@ -124,23 +134,29 @@ fn shows(terminal: &Terminal, what: &str, shown: impl Fn(&str) -> bool) -> Strin
 /// Whether the drawer shows: its heading on the band, and its rule under
 /// it beside the session frame's top edge.
 fn drawer(screen: &str) -> bool {
-    let mut rows = screen.lines();
-    let heading = rows.next().is_some_and(|row| row.starts_with(" c2 "));
-    let rule = rows.next().is_some_and(|row| {
-        let small = usize::from(SMALL);
-        row.chars().take(small).all(|cell| cell == '─') && row.chars().nth(small) == Some('▄')
-    });
-    heading && rule
+    look::small_drawer(screen) == Some(SMALL.into())
 }
 
 /// Whether the band's label, after any drawer's heading, is `title`.
 fn labelled(screen: &str, title: &str) -> bool {
-    let band = screen.lines().next().unwrap_or_default();
-    let heading = ["c2", "⌕", "≪"];
-    let mut words = band
-        .split_whitespace()
-        .skip_while(|word| heading.contains(word));
-    words.next() == Some(title)
+    look::header(screen).split_whitespace().next() == Some(title)
+}
+
+/// Whether the session `title`, beside the open small drawer, is selected
+/// and takes input: the band says `Controlling`, and its application has
+/// redrawn at the narrowed size.
+fn ready(screen: &str, title: &str) -> bool {
+    let narrowed = format!("size {SESSION_ROWS} {}", FULL - SMALL);
+    let shows = |row: usize, text: &str| {
+        let line = screen.lines().nth(row);
+        line.is_some_and(|line| line.contains(text))
+    };
+    labelled(screen, title) && shows(0, "Controlling") && shows(3, &narrowed)
+}
+
+/// The small drawer's rows on `screen`.
+fn small(screen: &str) -> Vec<SmallRow> {
+    look::small_rows(screen, SMALL.into())
 }
 
 fn preferences(package: &Package) -> String {
@@ -458,15 +474,12 @@ fn drw_04_enter_a_click_and_alt_arrows_switch_sessions() {
     session(&package, "Alpha");
     session(&package, "Beta");
     let mut terminal = monitor(&package);
-    // A row's title, on its second line, in the drawer's columns.
-    let title = |screen: &str, line: usize| {
-        let row = screen.lines().nth(line).unwrap_or_default();
-        let drawer: String = row.chars().take(usize::from(SMALL)).collect();
-        drawer.trim_matches(['│', ' ', '▌']).to_owned()
-    };
+    let titles =
+        |screen: &str| -> Vec<String> { small(screen).into_iter().map(|row| row.label).collect() };
     let listed = |screen: &str| {
-        let titles = [title(screen, 3), title(screen, 6)];
-        titles.contains(&"Alpha".to_owned()) && titles.contains(&"Beta".to_owned())
+        let mut titles = titles(screen);
+        titles.sort_unstable();
+        titles == ["Alpha", "Beta"]
     };
     shows(&terminal, "a session selected", |screen| {
         labelled(screen, "Alpha") || labelled(screen, "Beta")
@@ -475,7 +488,7 @@ fn drw_04_enter_a_click_and_alt_arrows_switch_sessions() {
     let screen = shows(&terminal, "both rows in the drawer", |screen| {
         drawer(screen) && listed(screen)
     });
-    let (upper, lower) = (title(&screen, 3), title(&screen, 6));
+    let [upper, lower] = <[String; 2]>::try_from(titles(&screen)).unwrap();
     terminal.send("\x1b\x1b[I\x1b[1;3A").unwrap();
     shows(&terminal, "Alt+Up", |screen| labelled(screen, &upper));
     terminal.send("\x1b[1;3B").unwrap();
@@ -488,17 +501,8 @@ fn drw_04_enter_a_click_and_alt_arrows_switch_sessions() {
     terminal.send("\r").unwrap();
     // Once its application has redrawn at the narrowed size, the session
     // takes input.
-    let narrowed = format!("size {SESSION_ROWS} {}", FULL - SMALL);
     shows(&terminal, "Enter switched and controlling", |screen| {
-        let narrowed = screen
-            .lines()
-            .nth(3)
-            .is_some_and(|row| row.contains(&narrowed));
-        let controlling = screen
-            .lines()
-            .next()
-            .is_some_and(|row| row.contains("Controlling"));
-        labelled(screen, &lower) && controlling && narrowed
+        ready(screen, &lower)
     });
     terminal.send("e").unwrap();
     // The focus-in can follow the key: it waits while the focus-out of the
@@ -530,6 +534,139 @@ fn drw_04_enter_a_click_and_alt_arrows_switch_sessions() {
     shows(&terminal, "the confirmation cancelled", |screen| {
         !screen.contains("Delete session") && labelled(screen, &upper)
     });
+    exited(terminal);
+    finished(&package);
+}
+
+/// DRW-02 (Monitor, #1476): beside a session, the small drawer's rows are
+/// three lines and a rule. A named session's name is bold in its colour
+/// with the status at the right, and its title is on the third line; an
+/// unnamed session's title is bold on the first. The selected row is framed
+/// in its colour, or in bright black without one, with its title bold: with
+/// chrome on up to the session frame, with chrome off up to the drawer's
+/// edge.
+#[test]
+fn drw_02_the_selected_small_row_is_framed_with_chrome_on_and_off() {
+    let package = Package::new();
+    session_with(&package, "Alpha", &["--name", "api", "--color", "cyan"]);
+    session(&package, "Beta");
+    for (chrome, width) in [(true, 24), (false, 23)] {
+        configure(
+            &package,
+            &format!("chrome = {chrome}\nsessions_drawer = \"small\"\n"),
+        );
+        let mut terminal = monitor(&package);
+        // Each session selected in turn: its label, its frame's colour, and
+        // both rows whichever is first.
+        for (label, colour) in [("api", AnsiColor::Cyan), ("Beta", AnsiColor::BrightBlack)] {
+            shows(&terminal, "both rows", |screen| small(screen).len() == 2);
+            if !small(&terminal.screen())
+                .iter()
+                .any(|row| row.selected && row.label == label)
+            {
+                let up = small(&terminal.screen())[0].label == label;
+                terminal
+                    .send(["\x1b[1;3B", "\x1b[1;3A"][usize::from(up)])
+                    .unwrap();
+            }
+            shows(&terminal, &format!("{label} framed"), |screen| {
+                framed(&terminal, screen, (label, colour), width)
+            });
+        }
+        exited(terminal);
+    }
+    finished(&package);
+}
+
+/// Whether the drawer of `screen`, on `terminal`, shows `api`'s row and
+/// `Beta`'s whole in `width` columns, with the row labelled `selected`
+/// framed in `colour`.
+fn framed(
+    terminal: &Terminal,
+    screen: &str,
+    (selected, colour): (&str, AnsiColor),
+    width: usize,
+) -> bool {
+    let rows = small(screen);
+    let lines: Vec<String> = screen
+        .lines()
+        .map(|line| line.chars().take(width).collect())
+        .collect();
+    let line = |row: usize, text: String| lines[row] == text;
+    let cell = |row: usize, column: usize| terminal.cells(row)[column].clone();
+    let drawn = |row: &SmallRow| {
+        let (side, inner) = [(" ", width - 2), ("█ ", width - 4)][usize::from(row.selected)];
+        let close: String = side.chars().rev().collect();
+        let named = row.label == "api";
+        let third = ["", "Alpha"][usize::from(named)];
+        let gap = inner - row.label.len() - row.status.len() - 1;
+        let first = format!("{side}{}{:gap$}{} {close}", row.label, "", row.status);
+        let middle = [format!("{:width$}", ""), format!("█▶{:1$}◀█", "", inner)];
+        let (above, below) = [("─", "─"), ("▄", "▀")][usize::from(row.selected)];
+        let at = side.chars().count();
+        let name = [Color::Default, Color::Ansi(AnsiColor::Cyan)][usize::from(named)];
+        let frame = !row.selected
+            || [
+                (row.at - 1, 0),
+                (row.at, 0),
+                (row.at + 1, 1),
+                (row.at + 3, 0),
+            ]
+            .iter()
+            .chain(&[(row.at - 1, width - 1), (row.at + 2, width - 1)])
+            .all(|(row, column)| cell(*row, *column).foreground == Color::Ansi(colour));
+        row.selected == (row.label == selected)
+            && line(row.at, first)
+            && line(row.at + 1, middle[usize::from(row.selected)].clone())
+            && line(row.at + 2, format!("{side}{third:inner$}{close}"))
+            // The other row's frame takes a rule it shares.
+            && (!row.selected
+                || line(row.at - 1, above.repeat(width)) && line(row.at + 3, below.repeat(width)))
+            && cell(row.at, at).foreground == name
+            && cell(row.at, at).rendition.bold
+            && (!named || cell(row.at + 2, at).rendition.bold == row.selected)
+            && frame
+    };
+    rows.len() == 2
+        && rows.iter().all(drawn)
+        && line(9, ["─", "▀"][usize::from(rows[1].selected)].repeat(width))
+}
+
+/// DRW-10 (Monitor, #1476): prefix+j with the focus in the small drawer
+/// returns the focus to the session, then jumps to the one that needs
+/// attention: its row is then the selected one, and a typed key reaches it.
+#[test]
+fn drw_10_a_jump_from_the_small_drawer_returns_the_focus() {
+    let package = Package::new();
+    configure(&package, "");
+    session(&package, "Alpha");
+    let mut terminal = monitor(&package);
+    sized(&package, &terminal, "Alpha", FULL);
+    session(&package, "Beta");
+    terminal.send("\x13").unwrap();
+    shows(&terminal, "both rows", |screen| {
+        drawer(screen) && small(screen).len() == 2 && ready(screen, "Alpha")
+    });
+    receives(&package, "Alpha", "the focus-out", |got| {
+        got.ends_with(b"\x1b[O")
+    });
+    fs::write(package.isolation.home().join("Beta.asks"), b"").unwrap();
+    // Too long for the row beside its label, which gives way to it.
+    shows(&terminal, "a row that needs attention", |screen| {
+        small(screen)
+            .iter()
+            .any(|row| row.status == "Needs attention" && !row.selected)
+    });
+    terminal.send("\x1dj").unwrap();
+    shows(&terminal, "the jump", |screen| {
+        let selected = small(screen).into_iter().find(|row| row.selected);
+        ready(screen, "Beta") && selected.is_some_and(|row| row.label.starts_with('B'))
+    });
+    terminal.send("e").unwrap();
+    receives(&package, "Beta", "a key after the jump", |got| {
+        got.contains(&b'e')
+    });
+    assert!(!got(&package, "Alpha").contains(&b'e'));
     exited(terminal);
     finished(&package);
 }

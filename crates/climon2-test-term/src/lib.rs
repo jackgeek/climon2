@@ -27,6 +27,7 @@ mod inside;
 pub mod invitation;
 #[cfg(unix)]
 mod isolation;
+pub mod look;
 mod output;
 #[cfg(unix)]
 mod ownership;

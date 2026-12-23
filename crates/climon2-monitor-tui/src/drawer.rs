@@ -17,20 +17,15 @@ use climon2_monitor::{SessionAt, View};
 use ratatui::layout::{Position, Rect};
 
 mod draw;
-mod heights;
 mod keys;
 mod large;
 mod mouse;
+mod rows;
 
 pub(crate) use draw::{Look, empty};
-use draw::{coloured, frame, marker};
-use heights::{fitting_back, lines};
+use draw::{coloured, frame};
 pub(crate) use keys::keyed;
 use large::{Large, Said};
-
-/// Each row's lines: its status, its title and a separator, and a named
-/// session's name between its status and its title (#861).
-const LINES: u16 = 3;
 
 /// The sessions list's most cells across.
 const WIDEST: u16 = 110;
@@ -98,16 +93,18 @@ impl Place {
     }
 
     /// The rows' area: inside a dialog's line or under its heading,
-    /// otherwise below the small drawer's rule and all but its right edge.
+    /// otherwise below the small drawer's rule: up to the session frame, or
+    /// all but the drawer's right edge without one.
     pub(crate) fn list(self) -> Rect {
         let area = self.area;
-        if let Edge::Dialog { lined } = self.edge {
-            return dialog::inside(area, true, lined).across;
-        }
+        let framed = match self.edge {
+            Edge::Dialog { lined } => return dialog::inside(area, true, lined).across,
+            Edge::Ruled { framed } => framed,
+        };
         let ruled = area.height.min(1);
         Rect {
             y: area.y + ruled,
-            width: area.width.saturating_sub(1),
+            width: area.width.saturating_sub(u16::from(!framed)),
             height: area.height - ruled,
             ..area
         }
@@ -341,15 +338,15 @@ impl SessionsDrawer {
             return large.reveal(rows, place);
         }
         if let Some(index) = self.index(rows) {
-            let visible = fitting_back(rows, index, place.list().height);
-            self.top = self.top.min(index).max((index + 1).saturating_sub(visible));
+            let least = (index + 1).saturating_sub(place.visible());
+            self.top = self.top.min(index).max(least);
         }
     }
 
     /// The first row in view: never so far down that rows could show and
     /// do not.
     fn first(&self, rows: &[View], place: Place) -> usize {
-        self.top.min(place.last_top(rows))
+        self.top.min(place.last_top(rows.len()))
     }
 
     /// After rows changed: a highlighted row that is gone loses the
@@ -397,7 +394,10 @@ pub(crate) fn clamped(width: Width, cols: u16) -> u16 {
 pub(super) mod tests {
     use super::*;
     use crate::theme::Theme;
-    use climon2_monitor::SessionState;
+    use climon2_monitor::{
+        SessionState,
+        annotations::{Color as Colour, Name},
+    };
     use ratatui::{buffer::Buffer, style::Modifier};
     use std::time::SystemTime;
     use unicode_width::UnicodeWidthStr;
@@ -438,10 +438,16 @@ pub(super) mod tests {
         rows(&shown)
     }
 
-    /// A bordered drawer 20 wide showing two rows (8 lines inside).
+    /// A small drawer 20 wide beside the session frame, showing two rows.
     pub(super) const PLACE: Place = Place {
+        area: Rect::new(0, 1, 20, 9),
+        edge: Edge::Ruled { framed: true },
+    };
+
+    /// A large drawer with its line round it.
+    const LARGE: Place = Place {
         area: Rect::new(0, 1, 20, 8),
-        edge: crate::drawer::Edge::Dialog { lined: true },
+        edge: Edge::Dialog { lined: true },
     };
 
     pub(super) fn key(drawer: &mut SessionsDrawer, key: Key, rows: &[View]) -> Asked {
@@ -505,7 +511,7 @@ pub(super) mod tests {
         let large = |bytes: &[u8]| Routed::Key(Key::Bytes(bytes.to_vec()));
         let mut drawer = SessionsDrawer::new(false, Width::Percent(20));
         let input =
-            |drawer: &mut SessionsDrawer, input: &Routed| drawer.large_input(input, &rows, PLACE);
+            |drawer: &mut SessionsDrawer, input: &Routed| drawer.large_input(input, &rows, LARGE);
         assert_eq!(input(&mut drawer, &large(b"\r")), Asked::Nothing);
         drawer.enlarge(&rows, Some(&id(1)));
         assert_eq!(
@@ -603,6 +609,7 @@ pub(super) mod tests {
             tint,
             line: ratatui::style::Color::DarkGray,
             selected,
+            keys: true,
             strip: None,
         };
         drawer.render(&look, place, &mut buffer);
@@ -611,87 +618,208 @@ pub(super) mod tests {
 
     use ratatui::style::Color;
 
-    /// DRW-02 (pure supplement, small layout): each row is its status
-    /// line, title and a bright black separator; a remote session's
-    /// machine sits on the right one space from the border, a local one's
-    /// nowhere; the machine is cut first, then the label, with `…`;
-    /// every label takes its width and a space each side; the border
-    /// is rounded and bright black with ` sessions ` in its top.
+    /// `rows`, each named and coloured as the entry of `given` at its place
+    /// says.
+    fn named(mut rows: Vec<View>, given: &[(&str, Option<Colour>)]) -> Vec<View> {
+        for (row, (name, colour)) in rows.iter_mut().zip(given) {
+            row.annotations.name = Name::new((*name).to_owned());
+            row.annotations.color = *colour;
+        }
+        rows
+    }
+
+    /// A small drawer `width` wide beside the session frame, tall enough
+    /// for `rows` rows.
+    fn tall(width: u16, rows: u16) -> Place {
+        Place {
+            area: Rect::new(0, 0, width, 1 + 4 * rows),
+            edge: Edge::Ruled { framed: true },
+        }
+    }
+
+    /// DRW-02 and monitor-link SEL-04's small rows (pure supplement,
+    /// #1476): each row is three lines, whatever it holds: the name, or an
+    /// unnamed session's title, and the status; a blank line; a named
+    /// session's title and a remote session's machine in bright black;
+    /// then a bright black rule. The name is bold in its colour, an
+    /// unnamed session's title bold in the default colour, and the third
+    /// line's title plain. The machine is cut first, then the title.
     #[test]
-    fn drw_02_small_rows_are_status_title_and_separator() {
-        let rows = rows(&[
-            (
-                "Running",
-                SessionState::Running,
-                Some("laptop"),
-                "vim notes",
-            ),
-            (
-                "Failed (exit 2)",
-                SessionState::FailedExit,
-                Some("local"),
-                "make test",
-            ),
-            (
-                "Awaiting resources",
-                SessionState::AwaitingResources,
-                Some("build-server"),
-                "a very long title",
-            ),
-            ("Idle", SessionState::Idle, None, "a title too long to fit"),
-            ("Idle", SessionState::Idle, None, "日本語のタイトル"),
-        ]);
-        let drawer = SessionsDrawer::new(true, Width::Cells(20));
-        let place = Place {
-            area: Rect::new(0, 0, 20, 17),
-            edge: crate::drawer::Edge::Dialog { lined: true },
-        };
-        let buffer = drawn(&drawer, &rows, place, (None, None));
+    fn drw_02_small_rows_are_three_lines_and_a_rule() {
+        use SessionState::{AwaitingResources, FailedExit, Idle, Running};
+        let rows = named(
+            rows(&[
+                ("Running", Running, Some("laptop"), "npm run dev"),
+                ("Running", Running, None, "cargo test --workspace"),
+                ("Failed (exit 2)", FailedExit, Some("local"), "make test"),
+                ("Idle", Idle, Some("build-server"), "cargo build --all"),
+                (
+                    "Awaiting resources",
+                    AwaitingResources,
+                    Some("build-server"),
+                    "a title much too long to fit",
+                ),
+                ("Idle", Idle, Some("a-machine-with-a-long-name"), "make all"),
+            ]),
+            &[
+                ("web", Some(Colour::Cyan)),
+                ("", None),
+                ("日本語", None),
+                ("deploy", None),
+                ("a long name", None),
+                ("", Some(Colour::Red)),
+            ],
+        );
+        let drawer = SessionsDrawer::new(true, Width::Cells(30));
+        let buffer = drawn(&drawer, &rows, tall(30, 6), (None, None));
         assert_eq!(
             lines(&buffer),
             [
-                "╭─ sessions ───────╮",
-                "│  Running  laptop │",
-                "│ vim notes        │",
-                "│ ─────────────────│",
-                "│  Failed (exit 2) │",
-                "│ make test        │",
-                "│ ─────────────────│",
-                "│  Awaiting resou… │",
-                "│ a very long title│",
-                "│ ─────────────────│",
-                "│  Idle            │",
-                "│ a title too long…│",
-                "│ ─────────────────│",
-                "│  Idle            │",
-                "│ 日本語のタイトル │",
-                "│ ─────────────────│",
-                "╰──────────────────╯",
+                "─".repeat(30).as_str(),
+                " web                 Running  ",
+                "                              ",
+                " npm run dev           laptop ",
+                "─".repeat(30).as_str(),
+                " cargo test --work…  Running  ",
+                "                              ",
+                "                              ",
+                "─".repeat(30).as_str(),
+                " 日本語      Failed (exit 2)  ",
+                "                              ",
+                " make test                    ",
+                "─".repeat(30).as_str(),
+                " deploy                 Idle  ",
+                "                              ",
+                " cargo build --all build-ser… ",
+                "─".repeat(30).as_str(),
+                " a long…  Awaiting resources  ",
+                "                              ",
+                " a title much too long … bui… ",
+                "─".repeat(30).as_str(),
+                " make all               Idle  ",
+                "                              ",
+                "   a-machine-with-a-long-name ",
+                "─".repeat(30).as_str(),
             ]
         );
-        assert_eq!(buffer[(0, 0)].fg, Color::DarkGray);
-        assert_eq!(buffer[(3, 3)].fg, Color::DarkGray, "separator");
-        let label = &buffer[(2, 1)];
+        let cell = |x: u16, y: u16| {
+            let cell = &buffer[(x, y)];
+            (cell.fg, cell.modifier)
+        };
+        let (bold, plain) = (Modifier::BOLD, Modifier::empty());
+        assert_eq!(cell(1, 1), (Color::Cyan, bold), "the name");
+        assert_eq!(cell(1, 3), (Color::Reset, plain), "the title");
+        assert_eq!(cell(23, 3), (Color::DarkGray, plain), "the machine");
+        assert_eq!(cell(1, 5), (Color::Reset, bold), "an unnamed session");
         assert_eq!(
-            (label.fg, label.modifier),
-            (Color::Green, Modifier::empty())
+            cell(1, 21),
+            (Color::Reset, bold),
+            "its colour is its name's"
         );
-        assert_eq!(buffer[(11, 1)].fg, Color::Reset, "the machine");
-        let narrow = Place {
-            area: Rect::new(0, 0, 20, 5),
-            edge: crate::drawer::Edge::Dialog { lined: true },
+        assert_eq!(cell(22, 1), (Color::Green, plain), "the status");
+        assert_eq!(cell(0, 4), (Color::DarkGray, plain), "a rule");
+    }
+
+    /// DRW-02 (pure supplement, #1476): on a drawer with too little room the
+    /// status label stays whole and the name gives way; a label too wide
+    /// for the drawer is cut itself, inside its own padding.
+    #[test]
+    fn drw_02_a_narrow_row_keeps_its_status() {
+        let rows = rows(&[("Awaiting resources", SessionState::Running, None, "vim")]);
+        let first = |width| {
+            let drawer = SessionsDrawer::new(true, Width::Cells(width));
+            let buffer = drawn(&drawer, &rows, tall(width, 1), (None, None));
+            lines(&buffer).swap_remove(1)
         };
-        let mut short = rows[..1].to_vec();
-        short[0].machine = Some("a-long-machine".to_owned());
-        let buffer = drawn(&drawer, &short, narrow, (None, None));
-        assert_eq!(lines(&buffer)[1], "│  Running  a-lon… │");
-        // One cell of room left for the machine shows its `…`.
-        let one = Place {
-            area: Rect::new(0, 0, 15, 5),
-            ..narrow
+        assert_eq!(first(26), " vim  Awaiting resources  ");
+        assert_eq!(first(24), " …  Awaiting resources  ");
+        assert_eq!(first(22), "  Awaiting resources  ");
+        assert_eq!(first(12), "  Awaitin…  ");
+    }
+
+    /// DRW-02, DRW-10 and STA-09 (pure supplement, #1476): the selected row
+    /// is framed in half blocks in its colour, over the rules above and
+    /// below it and across the drawer, with `▶ ◀` inside on its middle line;
+    /// its text keeps a blank cell from the frame and its title is bold.
+    /// Only `Needs attention` is solid, and no other row changes.
+    #[test]
+    fn drw_02_the_selected_row_is_framed_like_a_tab() {
+        let state = SessionState::NeedsAttention;
+        let given = rows(&[
+            ("Running", SessionState::Running, None, "cargo test"),
+            ("Needs attention", state, Some("laptop"), "vim notes.txt"),
+            ("Running", SessionState::Running, None, "npm run dev"),
+        ]);
+        let given = named(
+            given,
+            &[("", None), ("api", Some(Colour::Cyan)), ("web", None)],
+        );
+        let drawer = SessionsDrawer::new(true, Width::Cells(30));
+        let shown = |selected| drawn(&drawer, &given, tall(30, 3), (None, Some(&id(selected))));
+        let buffer = shown(1);
+        assert_eq!(
+            lines(&buffer),
+            [
+                "─".repeat(30).as_str(),
+                " cargo test          Running  ",
+                "                              ",
+                "                              ",
+                "▄".repeat(30).as_str(),
+                "█ api       Needs attention  █",
+                "█▶                          ◀█",
+                "█ vim notes.txt       laptop █",
+                "▀".repeat(30).as_str(),
+                " web                 Running  ",
+                "                              ",
+                " npm run dev                  ",
+                "─".repeat(30).as_str(),
+            ]
+        );
+        for at in [(0, 4), (29, 4), (0, 5), (29, 7), (1, 6), (28, 6), (0, 8)] {
+            assert_eq!(buffer[at].fg, Color::Cyan, "{at:?}");
+        }
+        assert!(
+            buffer[(2, 7)].modifier.contains(Modifier::BOLD),
+            "the title"
+        );
+        assert!(!buffer[(1, 11)].modifier.contains(Modifier::BOLD));
+        let solid: Vec<_> = (0..13)
+            .flat_map(|y| (0..30).map(move |x| (x, y)))
+            .filter(|at| buffer[*at].modifier.contains(Modifier::REVERSED))
+            .collect();
+        let label: Vec<_> = (11..28).map(|x| (x, 5)).collect();
+        assert_eq!(solid, label, "only Needs attention");
+        // The first row's frame takes the rule under the band.
+        let buffer = shown(0);
+        assert_eq!(lines(&buffer)[0], "▄".repeat(30));
+        assert_eq!(
+            buffer[(0, 0)].fg,
+            Color::DarkGray,
+            "a session with no colour"
+        );
+        assert_eq!(buffer[(3, 1)].fg, Color::Reset, "its title is no line");
+    }
+
+    /// DRW-02 (pure supplement, #1476): a selected row the list cuts off
+    /// keeps what shows of its frame, and one scrolled out above leaves the
+    /// top rule alone.
+    #[test]
+    fn drw_02_a_selected_row_cut_off_keeps_the_frame_that_shows() {
+        let rows = letters(3);
+        let mut drawer = SessionsDrawer::new(true, Width::Cells(16));
+        let place = Place {
+            area: Rect::new(0, 0, 16, 7),
+            edge: Edge::Ruled { framed: true },
         };
-        let buffer = drawn(&drawer, &short, one, (None, None));
-        assert_eq!(lines(&buffer)[1], "│  Running  … │");
+        let shown = |drawer: &SessionsDrawer, selected| {
+            lines(&drawn(drawer, &rows, place, (None, Some(&id(selected)))))
+        };
+        let cut = shown(&drawer, 1);
+        let frame = ["▄".repeat(16), "█ b   Running  █".to_owned()];
+        assert_eq!(cut[4..6], frame);
+        assert_eq!(cut[6], format!("█▶{:12}◀█", ""));
+        drawer.top = 1;
+        assert_eq!(shown(&drawer, 0)[0], "─".repeat(16));
     }
 
     /// CHR-02, CHR-03 and CHR-08 (pure supplement; chrome.md, "The band"):
@@ -702,86 +830,138 @@ pub(super) mod tests {
     #[test]
     fn chr_02_the_small_drawer_starts_under_a_rule() {
         let rows = letters(1);
-        let drawer = SessionsDrawer::new(true, Width::Cells(12));
+        let drawer = SessionsDrawer::new(true, Width::Cells(13));
         let place = |framed| Place {
-            area: Rect::new(0, 1, 12, 5),
+            area: Rect::new(0, 1, 13, 5),
             edge: crate::drawer::Edge::Ruled { framed },
         };
-        assert_eq!(place(true).list(), Rect::new(0, 2, 11, 4));
+        assert_eq!(place(true).list(), Rect::new(0, 2, 13, 4));
+        assert_eq!(place(false).list(), Rect::new(0, 2, 12, 4));
         let framed = drawn(&drawer, &rows, place(true), (None, None));
         assert_eq!(
             lines(&framed),
             [
-                "────────────",
-                "  Running   ",
-                " a          ",
-                " ────────── ",
-                "            ",
+                "─────────────",
+                " a  Running  ",
+                "             ",
+                "             ",
+                "─────────────",
             ]
         );
         assert_eq!(framed[(0, 1)].fg, Color::DarkGray, "the rule");
         let edged = drawn(&drawer, &rows, place(false), (None, None));
-        assert_eq!(lines(&edged)[0], "────────────");
-        assert_eq!(lines(&edged)[1], "  Running  │");
+        assert_eq!(lines(&edged)[0], "─────────────");
+        assert_eq!(lines(&edged)[1], "   Running  │");
+        assert_eq!(lines(&edged)[4], "────────────│");
         let tint = Color::Rgb(20, 20, 20);
         let tinted = drawn(&drawer, &rows, place(false), (Some(tint), None));
-        assert_eq!((tinted[(0, 1)].bg, tinted[(11, 5)].bg), (tint, tint));
-        assert_eq!(framed[(11, 5)].bg, Color::Reset);
+        assert_eq!((tinted[(0, 1)].bg, tinted[(12, 5)].bg), (tint, tint));
+        assert_eq!(framed[(12, 5)].bg, Color::Reset);
         let empty = Place {
-            area: Rect::new(0, 1, 12, 0),
+            area: Rect::new(0, 1, 13, 0),
             edge: crate::drawer::Edge::Ruled { framed: true },
         };
-        assert_eq!(empty.list(), Rect::new(0, 1, 11, 0));
+        assert_eq!(empty.list(), Rect::new(0, 1, 13, 0));
     }
 
-    /// DRW-02 (pure supplement): the highlighted row is reversed on all its
-    /// lines but for its status label, which keeps its state's style; the
-    /// selected session's lines carry a magenta `▌` and its title is bold;
-    /// with chrome off the drawer is tinted, or has a bright black edge
-    /// without a tint.
+    /// DRW-02 (pure supplement): the highlighted row is reversed on its
+    /// three lines inside the margins, never on a rule or the frame, but
+    /// for its status label, which keeps its state's style; with chrome off
+    /// the drawer is tinted, or has a bright black edge without a tint,
+    /// beside the selected row's frame.
     #[test]
-    fn drw_02_the_highlight_and_the_selected_marker_are_styled() {
+    fn drw_02_the_highlight_fills_a_row_inside_its_margins() {
         let rows = letters(2);
-        let mut drawer = SessionsDrawer::new(false, Width::Cells(12));
+        let mut drawer = SessionsDrawer::new(false, Width::Cells(20));
         drawer.step(&rows, Some(&id(1)));
         let place = Place {
-            area: Rect::new(0, 0, 12, 7),
-            edge: crate::drawer::Edge::Ruled { framed: false },
+            area: Rect::new(0, 0, 20, 9),
+            edge: Edge::Ruled { framed: false },
         };
-        let buffer = drawn(&drawer, &rows, place, (None, Some(&id(1))));
+        let buffer = drawn(&drawer, &rows, place, (None, Some(&id(0))));
         assert_eq!(
             lines(&buffer),
             [
-                "────────────",
-                "  Running  │",
-                " a         │",
-                " ──────────│",
-                "▌ Running  │",
-                "▌b         │",
-                "▌──────────│",
+                "▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄─",
+                "█ a      Running  █│",
+                "█▶               ◀█│",
+                "█                 █│",
+                "▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│",
+                " b        Running  │",
+                "                   │",
+                "                   │",
+                "───────────────────│",
             ]
         );
-        let reversed = |x: u16, y: u16| buffer[(x, y)].modifier.contains(Modifier::REVERSED);
-        for y in 4..7 {
-            assert!(reversed(10, y), "highlighted line {y}");
-            assert!(!reversed(0, y), "the marker");
-            assert_eq!(buffer[(0, y)].fg, Color::Magenta);
-            assert!(!reversed(10, y - 3), "not highlighted");
-        }
-        assert_eq!(buffer[(11, 1)].fg, Color::DarkGray, "the edge");
-        let label = theme_status(SessionState::Running);
-        assert_eq!(buffer[(2, 4)].modifier, label.add_modifier, "label alone");
-        assert!(
-            buffer[(1, 5)].modifier.contains(Modifier::BOLD),
-            "selected title"
+        let reversed: Vec<_> = (0..9)
+            .flat_map(|y| (0..20).map(move |x| (x, y)))
+            .filter(|at| buffer[*at].modifier.contains(Modifier::REVERSED))
+            .collect();
+        let label = 9..18;
+        let filled: Vec<_> = (5..8)
+            .flat_map(|y| (1..18).map(move |x| (x, y)))
+            .filter(|(x, y)| *y != 5 || !label.contains(x))
+            .collect();
+        assert_eq!(reversed, filled);
+        assert_eq!(buffer[(19, 1)].fg, Color::DarkGray, "the edge");
+        let running = theme_status(SessionState::Running);
+        assert_eq!(
+            buffer[(10, 5)].modifier,
+            running.add_modifier,
+            "label alone"
         );
-        assert!(!buffer[(1, 2)].modifier.contains(Modifier::BOLD));
         let tinted = drawn(&drawer, &rows, place, (Some(Color::Rgb(1, 2, 3)), None));
-        assert_eq!(tinted[(11, 1)].bg, Color::Rgb(1, 2, 3));
-        assert_eq!(tinted[(11, 1)].symbol(), " ");
-        let hidden = SessionsDrawer::new(false, Width::Cells(12));
+        assert_eq!(tinted[(19, 1)].bg, Color::Rgb(1, 2, 3));
+        assert_eq!(tinted[(19, 1)].symbol(), " ");
+        let hidden = SessionsDrawer::new(false, Width::Cells(20));
         let blank = drawn(&hidden, &rows, place, (None, None));
         assert_eq!(blank, Buffer::empty(place.area));
+    }
+
+    /// CHR-09 and CHR-10 (pure supplement, #1210, #1476): a black session's
+    /// name is bright black, to be read, and its frame black; a bright
+    /// black session has bright black for both. On a host whose bright
+    /// black is unreadable the name takes the default foreground, and the
+    /// frame does not change.
+    #[test]
+    fn chr_10_a_black_sessions_name_is_bright_black_and_its_frame_black() {
+        use crate::{
+            palette::{Reply, Slot},
+            theme::Colours,
+        };
+        let drawer = SessionsDrawer::new(true, Width::Cells(20));
+        let unreadable = [(Slot::Index(8), [0x30; 3]), (Slot::Background, [0; 3])];
+        for (replies, text) in [
+            (&unreadable[..0], Color::DarkGray),
+            (&unreadable, Color::Reset),
+        ] {
+            let mut colours = Colours::new(None);
+            for (slot, rgb) in replies.iter().copied() {
+                colours.reply(Reply { slot, rgb });
+            }
+            for (colour, line) in [
+                (Colour::Black, Color::Black),
+                (Colour::BrightBlack, Color::DarkGray),
+            ] {
+                let rows = named(letters(1), &[("api", Some(colour))]);
+                let look = Look {
+                    rows: &rows,
+                    theme: colours.theme(),
+                    tint: None,
+                    line: Color::Rgb(7, 7, 7),
+                    selected: Some(&rows[0].id),
+                    keys: true,
+                    strip: None,
+                };
+                let mut buffer = Buffer::empty(PLACE.area);
+                drawer.render(&look, PLACE, &mut buffer);
+                let cell = |x, y| (buffer[(x, y)].symbol(), buffer[(x, y)].fg);
+                assert_eq!(cell(2, 2), ("a", text), "the name");
+                assert_eq!(cell(2, 4), ("a", Color::Reset), "the title");
+                assert_eq!(cell(0, 2), ("█", line), "the frame");
+                assert_eq!(cell(1, 3), ("▶", line), "its mark");
+            }
+        }
     }
 
     fn theme_status(state: SessionState) -> ratatui::style::Style {
@@ -798,8 +978,8 @@ pub(super) mod tests {
         drawer.step(&rows, Some(&id(3)));
         drawer.reveal(&rows, PLACE);
         let shown = lines(&drawn(&drawer, &rows, PLACE, (None, None)));
-        assert_eq!(shown[2].trim_matches(['│', ' ']), "c");
-        assert_eq!(shown[5].trim_matches(['│', ' ']), "d");
+        assert!(shown[1].starts_with(" c "), "{shown:?}");
+        assert!(shown[5].starts_with(" d "), "{shown:?}");
         drawer.dismissed(&id(3), &rows, &rows[..3]);
         assert_eq!(highlighted(&drawer), Some(id(2)));
         drawer.dismissed(&id(0), &rows, &rows[1..]);

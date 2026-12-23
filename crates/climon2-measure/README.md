@@ -18,7 +18,10 @@ The harness drives the monitor's
 [large sessions drawer](../../docs/for-humans/behaviour/monitor/sessions-drawer.md),
 which replaced the selector, and a hub monitor's links dialog. It finds them
 on the host screen with the readers the packaged suites use
-(`climon2-test-term`'s `drawer` and `dialog`).
+(`climon2-test-term`'s `drawer` and `dialog`). It finds the header, the small
+drawer and toasts with `look`, which the monitor's own unit tests hold to the
+frames they draw, so a change of the look fails a fast test and not a
+measurement ([#1920](https://github.com/jackgeek/climon2/issues/1920)).
 
 ```sh
 cargo xtask dist
@@ -115,7 +118,7 @@ probe tokens are uppercase, so only the terminal's echo can show them.
 | passive-idle | Nothing; only sampling. |
 | background-output | Input probe on `s001`; sessions list and Escape every 5 s; every 5 s the next unselected session that has not yet done so reports attention (toast shown, its text shown, toast gone), then works again: a monitor toasts each attention episode once. |
 | cold-warm-loading | The client(s) start, until every session is connected, then exit (prefix+x) or detach, repeatedly; the first start is cold. |
-| restoration-switching | Select the next session through the large sessions drawer's search and a click on its row, until the status drawer's top border names it and its restored start line shows; sessions list and Escape every 5 s. |
+| restoration-switching | Select the next session through the large sessions drawer's search and a click on its row, until the header names it and its restored start line shows; sessions list and Escape every 5 s. |
 | selected-sustained-output | Sessions list and Escape; at the start a heuristic session `h001` arrives, titled, and falls silent, until its attention toast shows (STA-02). Typed input is not probed: its echo scrolls away between frames. |
 | reconnect-storm | Every 15 s from the fifth: every daemon stopped for 3 s (sessions list probed meanwhile), then resumed, until typed input echoes (recovery); input probes otherwise. |
 | continuous-arrivals | Every 2 s a new session `aNNN`, until a client is connected to it (standalone: a new attach for it); input probes. |

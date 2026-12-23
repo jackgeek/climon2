@@ -2,7 +2,7 @@
 //! [dialog](crate::dialog) titled `links`, at most 92 cells wide and as
 //! tall as its content up to the host's height minus 4. Inside: the table
 //! of relays (name, state, release, address and when each last linked)
-//! under bold headings, the highlighted row reversed but for its state;
+//! under bold headings, the highlighted row [highlighted](crate::highlight);
 //! after a rule the detail strip and any message; after another the key bar,
 //! while key hints are on. With no relays, what a relay is and how to get a
 //! PIN. A form replaces all but the frame, its focused field showing the
@@ -16,6 +16,7 @@ use super::{
 };
 use crate::{
     dialog::{self, Inside, cells},
+    highlight::lit,
     keys::select_key,
     paint::HostCursor,
     theme::Theme,
@@ -104,7 +105,7 @@ impl LinksDialog {
         let content = look.dialog.draw(area, TITLE, buffer);
         self.table
             .set(listed.map(|(count, first)| (rows(content.across, count), first)));
-        let cursor = draw_parts(parts, (area, &content), look.dialog, buffer);
+        let cursor = draw_parts(parts, (area, &content), (look.dialog, look.theme), buffer);
         let confirmation = self
             .forgetting()
             .map(|asked| boxed(asked, look.dialog, under, buffer));
@@ -241,13 +242,13 @@ impl LinksDialog {
 fn draw_parts(
     parts: Vec<Part>,
     (area, content): (Rect, &Inside),
-    look: dialog::Look,
+    (look, theme): (dialog::Look, Theme),
     buffer: &mut Buffer,
 ) -> Option<HostCursor> {
     let rows = content.text.rows().zip(content.across.rows());
     let cursors = rows
         .zip(parts)
-        .map(|((row, across), part)| draw_part(part, (row, across, area), look, buffer));
+        .map(|((row, across), part)| draw_part(part, (row, across, area), (look, theme), buffer));
     cursors.fold(None, Option::or)
 }
 
@@ -257,7 +258,7 @@ fn draw_parts(
 fn draw_part(
     part: Part,
     (row, across, area): (Rect, Rect, Rect),
-    look: dialog::Look,
+    (look, theme): (dialog::Look, Theme),
     buffer: &mut Buffer,
 ) -> Option<HostCursor> {
     match part {
@@ -269,7 +270,12 @@ fn draw_part(
             line,
             highlighted,
             state,
-        } => draw_row((&line, highlighted, state), (row, across), buffer),
+        } => {
+            let highlight = highlighted.then(|| theme.drawer_highlight());
+            lit(highlight, across, buffer, |buffer| {
+                draw_row((&line, state), row, buffer);
+            });
+        }
         Part::Field {
             label,
             field,
@@ -279,17 +285,9 @@ fn draw_part(
     None
 }
 
-/// Draws a table row: its line, reversed across the box while it is
-/// `highlighted`, then its state label's cells in its state's style
-/// alone.
-fn draw_row(
-    (line, highlighted, state): (&Line<'static>, bool, Option<Style>),
-    (row, across): (Rect, Rect),
-    buffer: &mut Buffer,
-) {
-    if highlighted {
-        buffer.set_style(across, Style::new().reversed());
-    }
+/// Draws a table row: its line, then its state label's cells in its
+/// state's style alone.
+fn draw_row((line, state): (&Line<'static>, Option<Style>), row: Rect, buffer: &mut Buffer) {
     buffer.set_line(row.x, row.y, line, row.width);
     // A row with a state is a table row: its cells before the label, then
     // the label ([`table_row`]).

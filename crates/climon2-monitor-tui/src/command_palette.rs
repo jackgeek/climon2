@@ -12,12 +12,13 @@
 //!
 //! Typing, Backspace, Left, Right, Home and End edit the query, and a paste
 //! goes in as one line, as in the session search. Up, Down, PageUp and
-//! PageDown move the reversed highlight without wrapping. Enter, or a click
+//! PageDown move the highlight without wrapping. Enter, or a click
 //! on an entry, runs it and closes the palette, unless it cannot run now:
 //! then nothing happens, as for a click outside. Escape closes. A command
 //! runs on what the palette was opened over (KEY-05).
 use crate::{
     dialog::{self, cells},
+    highlight::lit,
     mouse::{Gesture, Mouse},
     paint::HostCursor,
     router::{Begin, Key, Pasted, Routed},
@@ -478,8 +479,16 @@ impl Drawn<'_> {
     /// The entry on the one-row `row`: its name, the matched letters in
     /// `palette.match`, and its keys or why it cannot run right-aligned in
     /// the room the name leaves, cut with `…`;
-    /// reversed when highlighted, italic when it cannot run.
+    /// highlighted or not, italic when it cannot run.
     fn render(&self, look: &Look<'_>, row: Rect, buffer: &mut Buffer) {
+        let highlight = self.highlighted.then(|| look.theme.palette_highlight());
+        lit(highlight, row, buffer, |buffer| {
+            self.text(look, row, buffer);
+        });
+    }
+
+    /// The entry's text on `row`.
+    fn text(&self, look: &Look<'_>, row: Rect, buffer: &mut Buffer) {
         let style = self.style();
         buffer.set_style(row, style);
         let cells = usize::from(row.width);
@@ -503,9 +512,8 @@ impl Drawn<'_> {
     }
 
     fn style(&self) -> Style {
-        let reversed = [Modifier::empty(), Modifier::REVERSED][usize::from(self.highlighted)];
         let italic = [Modifier::empty(), Modifier::ITALIC][usize::from(self.unavailable.is_some())];
-        Style::new().add_modifier(reversed | italic)
+        Style::new().add_modifier(italic)
     }
 
     /// Its keys, or why it cannot run now.
@@ -591,9 +599,13 @@ mod tests {
     }
 
     fn drawn(palette: &CommandPalette) -> (Buffer, Option<HostCursor>) {
+        drawn_in(palette, Theme::new(None))
+    }
+
+    fn drawn_in(palette: &CommandPalette, theme: Theme) -> (Buffer, Option<HostCursor>) {
         let mut buffer = Buffer::empty(Rect::new(0, 0, 80, 21));
         let look = Look {
-            theme: Theme::new(None),
+            theme,
             available: &available,
             keys: &keys,
             bell: true,
@@ -772,6 +784,28 @@ mod tests {
 
     fn lines_of(palette: &CommandPalette) -> Vec<String> {
         lines(&drawn(palette).0)
+    }
+
+    /// KEY-07 (pure supplement, #1477): where the host allows, the
+    /// highlighted entry is brightened across the list, its matched letters
+    /// still yellow; no other entry changes.
+    #[test]
+    fn key_07_the_highlighted_entry_brightens() {
+        use crate::theme::tests::{BRIGHT, bright};
+        let mut palette = opened();
+        typed(&mut palette, "kys mod");
+        let (buffer, _) = drawn_in(&palette, bright());
+        for x in TEXT..TEXT + 68 {
+            assert_eq!(
+                (buffer[(x, 5)].bg, buffer[(x, 6)].bg),
+                (BRIGHT, Color::Reset)
+            );
+        }
+        let letter = &buffer[(13, 5)];
+        assert_eq!(
+            (letter.fg, letter.modifier),
+            (Color::Yellow, Modifier::BOLD)
+        );
     }
 
     /// KEY-07 (pure supplement): typing, editing and pasting the query

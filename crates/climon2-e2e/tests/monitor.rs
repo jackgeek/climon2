@@ -6849,9 +6849,12 @@ fn killed_and_ended_sessions_stay_read_only_and_are_never_retried() {
     // was read.
     terminal.send("\x13").unwrap();
     whole_frame_shows(&terminal, "the small drawer beside the history", |screen| {
-        let mut rows = screen.lines().skip(1);
-        rows.next().is_some_and(|row| row.starts_with("──"))
-            && rows.next().is_some_and(|row| row.contains("line12"))
+        let rows = climon2_test_term::look::small_rows(screen, usize::from(COLS) / 5);
+        rows.iter().any(|row| row.selected && row.label == "Lost")
+            && screen
+                .lines()
+                .nth(2)
+                .is_some_and(|row| row.contains("line12"))
     });
     terminal.mouse(Mouse::WheelUp, 10, 2).unwrap();
     terminal.send("\x13").unwrap();

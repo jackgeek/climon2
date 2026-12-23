@@ -671,6 +671,39 @@ mod tests {
         assert_eq!(state(&dialog, "yak", "Link lost"), vec![red; 11]);
     }
 
+    /// LNK-02 (pure supplement, #1477): where the host allows, the
+    /// highlighted relay's row is brightened across the dialog, its STATE's
+    /// colour kept; no other row changes.
+    #[test]
+    fn lnk_02_the_highlighted_relay_brightens_across_the_dialog() {
+        use crate::theme::tests::{BRIGHT, bright};
+        let mut dialog = opened();
+        let listed = relays();
+        dialog.input(&DOWN, &listed);
+        let area = Rect::new(0, 0, 100, 20);
+        let mut buffer = Buffer::empty(area);
+        let look = Look {
+            relays: &listed,
+            theme: bright(),
+            dialog: LINED,
+        };
+        dialog.render(look, area, &mut buffer);
+        let (lines, reversed) = drawn(&buffer);
+        assert_eq!(reversed, "");
+        let y = lines.iter().position(|line| line.contains("yak")).unwrap();
+        let y = u16::try_from(y).unwrap();
+        // The dialog is 92 cells wide, a line at each side.
+        for x in 0..100 {
+            let wanted = [Color::Reset, BRIGHT][usize::from((5..95).contains(&x))];
+            assert_eq!(buffer[(x, y)].bg, wanted, "{x}");
+            assert_eq!(buffer[(x, y + 1)].bg, Color::Reset, "{x}");
+        }
+        let red = (0..100)
+            .filter(|x| buffer[(*x, y)].fg == Color::Red)
+            .count();
+        assert_eq!(red, 11, "Link lost, padded");
+    }
+
     /// LNK-03 (pure supplement): the relay a relay command acts on is the
     /// highlighted one, with what applies to it, while the dialog is open
     /// and no pairing runs; it follows its relay however the rows change.

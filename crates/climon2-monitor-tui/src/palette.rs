@@ -31,7 +31,7 @@ const BRIGHT_BLACK: usize = 8;
 const READABLE: f64 = 4.5;
 
 /// The colours the host has reported so far.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) struct Palette {
     indexes: [Option<Rgb>; 16],
     foreground: Option<Rgb>,
@@ -69,6 +69,10 @@ const TINT: f64 = 0.08;
 /// background (docs/tui/colours.md, "Fill and brighten").
 const FILL: f64 = 0.3;
 
+/// How far the highlight moves what is behind its text toward the
+/// foreground (docs/tui/colours.md, "Fill and brighten").
+const BRIGHTEN: f64 = 0.22;
+
 impl Palette {
     /// The drawer tint (chrome.md, "Chrome on and off"): the background
     /// blended 8% toward the foreground, each channel rounded; none while
@@ -86,6 +90,14 @@ impl Palette {
     pub(crate) fn fill(&self, colour: ratatui::style::Color) -> Option<Rgb> {
         let (ink, background) = self.rgb(colour, Ground::Fore).zip(self.background)?;
         Some(mix(background, ink, FILL))
+    }
+
+    /// `colour`, drawn as `ground`, moved 22% toward the foreground, each
+    /// channel rounded: the brightened fill, of the default background. None
+    /// while either RGB value is unknown.
+    pub(crate) fn brightened(&self, colour: ratatui::style::Color, ground: Ground) -> Option<Rgb> {
+        let (behind, foreground) = self.rgb(colour, ground).zip(self.foreground)?;
+        Some(mix(behind, foreground, BRIGHTEN))
     }
 
     /// `colour`, an ANSI colour or RGB, `share` (0 to 1) of the way to the
@@ -263,6 +275,32 @@ mod tests {
             rgb: [110, 120, 130],
         });
         assert_eq!(palette.fill(Color::Reset), Some([40, 50, 60]));
+    }
+
+    /// DRW-02 and SET-01 (pure supplement, #1477): the brightened fill is
+    /// the background moved 22% toward the foreground, each channel rounded,
+    /// lighter on a dark theme and darker on a light one; a label's fill
+    /// moves as far from its own colour; none until both RGB values are
+    /// known.
+    #[test]
+    fn the_brightened_fill_moves_22_percent_toward_the_foreground() {
+        use ratatui::style::Color;
+        let set = |slot, rgb| Reply { slot, rgb };
+        let mut palette = Palette::default();
+        let behind = |palette: &Palette| palette.brightened(Color::Reset, Ground::Back);
+        palette.keep(set(Slot::Background, [10, 20, 30]));
+        assert_eq!(behind(&palette), None, "no foreground yet");
+        palette.keep(set(Slot::Foreground, [110, 120, 0]));
+        assert_eq!(behind(&palette), Some([32, 42, 23]));
+        let label = palette.brightened(Color::Rgb(0, 60, 200), Ground::Back);
+        assert_eq!(label, Some([24, 73, 156]));
+        assert_eq!(palette.brightened(Color::Yellow, Ground::Fore), None);
+        palette.keep(index(3, [210, 20, 100]));
+        let solid = palette.brightened(Color::Yellow, Ground::Fore);
+        assert_eq!(solid, Some([188, 42, 78]));
+        palette.keep(set(Slot::Background, [255; 3]));
+        palette.keep(set(Slot::Foreground, [0; 3]));
+        assert_eq!(behind(&palette), Some([199; 3]), "a light theme");
     }
 
     /// CHR-09 (pure supplement): bright black is unreadable only once the

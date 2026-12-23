@@ -42,24 +42,17 @@ impl SessionsDrawer {
     }
 
     /// A click on the drawer's last column starts a drag of its border; a
-    /// click on any line of a row switches to it.
+    /// click on any line of a row switches to it, and one on the rule
+    /// between two does nothing.
     fn click(&mut self, mouse: Mouse, rows: &[View], place: Place) -> Asked {
         let (column, line) = mouse.host_cell();
         if column + 1 == place.area.right() {
             self.dragging = Some(place.area.width);
             return Asked::Nothing;
         }
-        let list = place.list();
-        if !list.contains(Position::new(column, line)) {
-            return Asked::Nothing;
-        }
         let first = self.first(rows, place);
-        let mut top = list.y;
-        let found = rows.iter().skip(first).find(|row| {
-            top += lines(row);
-            line < top
-        });
-        let Some(row) = found else {
+        let slot = place.slot_at(Position::new(column, line));
+        let Some(row) = slot.and_then(|slot| rows.get(first + slot)) else {
             return Asked::Nothing;
         };
         self.highlight = Some(row.id.clone());
@@ -70,7 +63,7 @@ impl SessionsDrawer {
     /// Scrolls the list a row `by`, as far as it goes, leaving the
     /// highlight where it is.
     fn scroll(&mut self, rows: &[View], place: Place, by: isize) -> Asked {
-        let most = place.last_top(rows);
+        let most = place.last_top(rows.len());
         self.top = self.first(rows, place).saturating_add_signed(by).min(most);
         Asked::Nothing
     }
@@ -88,15 +81,20 @@ mod tests {
     #[test]
     fn a_click_switches_and_the_wheel_scrolls_without_moving_the_highlight() {
         let rows = letters(4);
-        let mut drawer = SessionsDrawer::new(true, Width::Cells(20));
+        let mut drawer = SessionsDrawer::new(false, Width::Cells(20));
+        drawer.step(&rows, None);
+        assert!(drawer.is_focused());
         let mouse = |drawer: &mut SessionsDrawer, mouse| drawer.mouse(mouse, &rows, PLACE, 120);
-        // Row b's three lines are host rows 5 to 7.
-        for line in 5..8 {
+        // Row b's three lines are host rows 6 to 8, between two rules.
+        for line in 6..9 {
             assert_eq!(mouse(&mut drawer, click(3, line)), Asked::Switch(id(1)));
         }
+        assert!(!drawer.is_focused(), "the focus goes to the session");
+        for line in [5, 9] {
+            assert_eq!(mouse(&mut drawer, click(3, line)), Asked::Nothing, "rule");
+        }
         assert_eq!(highlighted(&drawer), Some(id(1)));
-        assert_eq!(mouse(&mut drawer, click(3, 1)), Asked::Nothing, "border");
-        assert_eq!(mouse(&mut drawer, click(0, 3)), Asked::Nothing, "border");
+        assert_eq!(mouse(&mut drawer, click(3, 1)), Asked::Nothing, "the top");
         assert_eq!(
             mouse(&mut drawer, report(64 + 1, 3, 3, false)),
             Asked::Nothing
@@ -119,7 +117,7 @@ mod tests {
         assert_eq!(mouse(&mut drawer, report(3, 3, 2, true)), Asked::Nothing);
         let mut few = SessionsDrawer::new(true, Width::Cells(20));
         assert_eq!(
-            few.mouse(click(3, 5), &rows[..1], PLACE, 120),
+            few.mouse(click(3, 6), &rows[..1], PLACE, 120),
             Asked::Nothing
         );
     }

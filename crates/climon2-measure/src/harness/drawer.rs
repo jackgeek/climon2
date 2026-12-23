@@ -2,7 +2,9 @@
 //! sessions-drawer.md): the large drawer, which replaced the selector,
 //! opened with prefix+g and closed with Escape, and a session selected by
 //! a click on its row. The drawer is found on the host screen the way the
-//! packaged suites find it (`climon2_test_term::drawer`).
+//! packaged suites find it (`climon2_test_term::drawer`), and the selected
+//! session by the header's label, with the reader the monitor's own tests
+//! hold to the frames it draws (`climon2_test_term::look`; #1920).
 
 use super::{PREFIX, PROBE, Probes, SETUP, host};
 use crate::harness::within::Within;
@@ -10,6 +12,7 @@ use crate::{evaluate::Probe, gaps};
 use climon2_test_term::{
     Mouse, MouseButton, Terminal,
     drawer::{Large, any, large},
+    look,
 };
 use std::{
     fmt, io,
@@ -55,19 +58,11 @@ fn open(terminal: &mut Terminal) -> Option<Duration> {
     Some(start.elapsed())
 }
 
-/// Whether the screen shows session `title` selected: the status drawer's
-/// top border names it (a remote one after its machine) and, for a silent
-/// session, its start line is restored (output scrolls a writing
-/// session's away).
+/// Whether the screen shows session `title` selected: the header names it
+/// (a remote one after its machine) and, for a silent session, its start
+/// line is restored (output scrolls a writing session's away).
 pub(super) fn shows(screen: &str, title: &str, silent: bool) -> bool {
-    let Some(label) = screen.strip_prefix("╭─ ") else {
-        return false;
-    };
-    let named = |label: &str| label.starts_with(&format!("{title} "));
-    let remote = label
-        .split_once(": ")
-        .is_some_and(|(machine, rest)| !machine.contains(' ') && named(rest));
-    (named(label) || remote) && (!silent || screen.contains(&format!("started {title}")))
+    look::names(screen, title) && (!silent || screen.contains(&format!("started {title}")))
 }
 
 /// The host cell (row, column) of the large drawer's row labelled
@@ -118,17 +113,15 @@ impl fmt::Display for Stopped {
             Self::Searching => "the drawer's search did not show the title",
             Self::Finding => "no row of the drawer was labelled with the title",
             Self::Clicking => "the host would not send the click on its row",
-            Self::Naming => "the status drawer did not name the session after the click on its row",
-            Self::Restoring => {
-                "the status drawer named the session, but its start line was not restored"
-            }
+            Self::Naming => "the header did not name the session after the click on its row",
+            Self::Restoring => "the header named the session, but its start line was not restored",
             Self::Closing => "the drawer did not close",
         })
     }
 }
 
 /// The step a switch stopped at whose session did not show on `screen`:
-/// the status drawer naming it, or, for a silent session, its start line
+/// the header naming it, or, for a silent session, its start line
 /// restored after that.
 fn unshown(screen: &str, title: &str) -> Stopped {
     if shows(screen, title, false) {
@@ -222,16 +215,17 @@ mod tests {
     use super::*;
     use crate::harness::remote::pairing;
 
-    /// A large drawer at 56x9, chrome on: the search `s001`, then the rows
-    /// it matches. The stalled session n001's label is its command line,
-    /// which fuzzily matches `s001` too, so the search keeps n001
-    /// highlighted; only s001's own row (host row 7) is where to click.
+    /// A large drawer at 56x9, chrome on, under the band and the top of the
+    /// session frame: the search `s001`, then the rows it matches. The
+    /// stalled session n001's label is its command line, which fuzzily
+    /// matches `s001` too, so the search keeps n001 highlighted; only
+    /// s001's own row (host row 7) is where to click.
     fn drawer() -> String {
         let inside = |text: &str| format!("│{text:<54}│");
         [
-            format!("╭─ n001 {}╮", "─".repeat(47)),
-            inside(" Unavailable"),
-            format!("╰{}╯", "─".repeat(54)),
+            format!("{:<56}", " n001    Unavailable"),
+            "▄".repeat(56),
+            format!("█{:54}█", ""),
             format!("╭─ sessions {}╮", "─".repeat(43)),
             inside(" s001"),
             format!("├{}┤", "─".repeat(54)),
@@ -357,14 +351,13 @@ mod tests {
         assert_eq!(stopped[0].step, Stopped::Clicking.to_string());
     }
 
-    /// A session that did not show after the click stopped at the status
-    /// drawer naming it, or, named but silent, at its start line being
-    /// restored: which one tells a lost switch from a slow restoration
-    /// (#1228).
+    /// A session that did not show after the click stopped at the header
+    /// naming it, or, named but silent, at its start line being restored: which
+    /// one tells a lost switch from a slow restoration (#1228).
     #[test]
     fn a_session_that_did_not_show_names_the_step_it_stopped_at() {
-        assert_eq!(unshown("╭─ s100 ───╮", "s001"), Stopped::Naming);
-        assert_eq!(unshown("╭─ s001 ───╮", "s001"), Stopped::Restoring);
+        assert_eq!(unshown(" s100    Running ", "s001"), Stopped::Naming);
+        assert_eq!(unshown(" s001    Running ", "s001"), Stopped::Restoring);
         let steps = [Stopped::Clicking, Stopped::Naming, Stopped::Restoring];
         let [clicking, naming, restoring] = steps.map(|step| step.to_string());
         assert!(clicking.contains("would not send the click"), "{clicking}");
@@ -375,18 +368,20 @@ mod tests {
         );
     }
 
-    /// The status drawer's top border names the selected session, a remote
-    /// one after its machine; a silent one shows only once its start line
-    /// is restored.
+    /// The header names the selected session, beside the small drawer's
+    /// heading too, a remote one after its machine; a silent one shows only
+    /// once its start line is restored.
     #[test]
-    fn a_session_shows_once_the_status_drawer_names_it() {
-        let screen = "╭─ s001 ───╮\n│ Running │\nstarted s001";
-        assert!(shows(screen, "s001", true));
-        assert!(shows("╭─ s001 ───╮", "s001", false));
-        assert!(!shows("╭─ s001 ───╮", "s001", true));
-        assert!(!shows("╭─ s0012 ───╮", "s001", false));
-        assert!(shows("╭─ laptop: r006 ─╮", "r006", false));
-        assert!(!shows("╭─ a b: r006 ─╮", "r006", false));
-        assert!(!shows("s001 ", "s001", false));
+    fn a_session_shows_once_the_header_names_it() {
+        let named = " s001    Running            Controlling \n▄▄▄▄\n";
+        let screen = format!("{named}█ started s001 █\n");
+        assert!(shows(&screen, "s001", true));
+        assert!(shows(named, "s001", false));
+        assert!(!shows(named, "s001", true));
+        assert!(!shows(&screen, "s002", false));
+        let beside = " c2     ⌕ ≪  s001    Running \n────────────▄▄▄▄\n";
+        assert!(shows(beside, "s001", false));
+        assert!(shows(" relay: r006    Running ", "r006", false));
+        assert!(!shows("╭─ s001 ───╮\n│ Running │", "s001", false));
     }
 }

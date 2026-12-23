@@ -13,7 +13,7 @@
 #[allow(dead_code)]
 mod support;
 
-use climon2_test_term::{AnsiColor, Color, Mouse, MouseButton, Terminal, give_up};
+use climon2_test_term::{AnsiColor, Color, Mouse, MouseButton, Terminal, give_up, look};
 use std::{fs, process::Stdio};
 use support::{Package, scripted_to, sized, sizes};
 
@@ -94,10 +94,7 @@ fn row(screen: &str, row: usize) -> &str {
 
 /// Whether the band's label is `label`.
 fn labelled(screen: &str, label: &str) -> bool {
-    let band = screen.lines().next().unwrap_or_default();
-    // After the open sessions drawer's heading, ` c2 … ⌕ ≪ `, if any.
-    let header = band.split_once('≪').map_or(band, |(_, header)| header);
-    header.trim_start().starts_with(&format!("{label} "))
+    look::header(screen).starts_with(&format!("{label} "))
 }
 
 /// Row `row` of the open editor on `screen`, from 0, its heading; empty
@@ -326,7 +323,7 @@ fn drw_02_the_large_drawer_lists_names_wide_and_narrow() {
 
 /// CHR-10 (Monitor, #1210, #1475): a session coloured black has its name
 /// and title in bright black on the band, and its name in the sessions
-/// drawer, while the session frame and its marker are black; bright black,
+/// drawer, while the session frame and its row's are black; bright black,
 /// one Down from it in the picker, has bright black for all.
 #[test]
 fn chr_10_a_black_session_is_named_in_bright_black() {
@@ -342,15 +339,16 @@ fn chr_10_a_black_session_is_named_in_bright_black() {
     terminal.send("\x13").unwrap();
     for lines in [black, gray] {
         // The band's label after the drawer's 24 columns and a cell, the
-        // session frame beside the drawer, and the drawer's row under its
-        // rule.
+        // session frame beside the drawer, and the drawer's row in
+        // its own frame.
         let cells = [
             (1, 24, "▄", lines),
             (2, 24, "█", lines),
             (0, 25, "a", gray),
             (0, 31, "n", gray),
-            (2, 0, "▌", lines),
-            (3, 1, "a", gray),
+            (2, 0, "█", lines),
+            (3, 1, "▶", lines),
+            (2, 2, "a", gray),
         ];
         shows(&terminal, "the text and the lines", |screen| {
             labelled(screen, "api • night")

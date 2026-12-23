@@ -1,5 +1,5 @@
 //! `tui.theme`: a colour and the true-or-false styles `bold`, `inverted`,
-//! `italic` and `fill` for each session status and each element, a border
+//! `italic`, `fill` and `brighten` for each session status and each element, a border
 //! colour for each toast kind, and the drawers' background with chrome off. A
 //! missing field takes its default, field by field.
 use super::{Section, built};
@@ -113,6 +113,10 @@ pub struct Style {
     /// quiet fill. `inverted` wins over it (docs/tui/colours.md, "Fill and
     /// brighten").
     pub fill: bool,
+    /// The cells on the terminal's background brightened toward its text
+    /// colour, every character keeping its own. `inverted` is ignored while
+    /// it is drawn, and drawn where it cannot be.
+    pub brighten: bool,
 }
 
 impl Style {
@@ -123,6 +127,7 @@ impl Style {
             inverted: false,
             italic: false,
             fill: false,
+            brighten: false,
         }
     }
 
@@ -130,6 +135,14 @@ impl Style {
         Self {
             inverted: true,
             ..Self::plain(color)
+        }
+    }
+
+    /// The highlight: brightened, or inverted where that cannot be drawn.
+    const fn brightened(color: Color) -> Self {
+        Self {
+            brighten: true,
+            ..Self::inverted(color)
         }
     }
 
@@ -153,6 +166,7 @@ impl Style {
             inverted,
             italic,
             fill,
+            brighten,
         } = self;
         json!({
             "color": color.name(),
@@ -160,6 +174,7 @@ impl Style {
             "inverted": inverted,
             "italic": italic,
             "fill": fill,
+            "brighten": brighten,
         })
     }
 
@@ -176,6 +191,7 @@ impl Style {
                     &|s| flag("inverted", &mut s.inverted),
                     &|s| flag("italic", &mut s.italic),
                     &|s| flag("fill", &mut s.fill),
+                    &|s| flag("brighten", &mut s.brighten),
                 ],
             )
         })
@@ -261,8 +277,8 @@ styles!(
     /// `theme.drawer`'s styles: the sessions list's highlighted row, the
     /// selected session, titles and separators.
     DrawerStyles {
-        highlight: Style::inverted(Color::Default),
-        selected: Style { bold: true, ..Style::plain(MAGENTA) },
+        highlight: Style::brightened(Color::Default),
+        selected: Style { bold: true, ..Style::plain(BRIGHT_BLACK) },
         title: Style { bold: true, ..Style::plain(Color::Default) },
         separator: Style::plain(BRIGHT_BLACK),
     }
@@ -272,7 +288,7 @@ styles!(
     /// `theme.palette`: the command palette.
     PaletteTheme {
         r#match: Style { bold: true, ..Style::plain(YELLOW) },
-        highlight: Style::inverted(Color::Default),
+        highlight: Style::brightened(Color::Default),
         keys: Style::plain(Color::Default),
         unavailable: Style { italic: true, ..Style::plain(Color::Default) },
     }

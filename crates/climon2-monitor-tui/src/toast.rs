@@ -359,7 +359,7 @@ fn glyph(rect: Rect, x: u16, y: u16) -> &'static str {
 
 /// Blanks each wide character that `rect`'s left edge would cut, so the
 /// host never covers the border with it.
-fn unwiden(rect: Rect, buffer: &mut Buffer) {
+pub(crate) fn unwiden(rect: Rect, buffer: &mut Buffer) {
     let Some(x) = rect.x.checked_sub(1) else {
         return;
     };
@@ -755,6 +755,20 @@ mod tests {
                 "xxxxxxxxxxxx└──────┘",
             ]
         );
+    }
+
+    /// The suites and the measurement harness find a toast by its first
+    /// corner, which it draws before it says anything, and by its text, until
+    /// that has faded (#1920).
+    #[test]
+    fn a_toast_is_found_by_its_first_corner_and_then_its_text() {
+        use climon2_test_net::look::{toast_begun, toast_says};
+        let shown = toast(Kind::Attention, "s001");
+        let screen = |elapsed| drawn(&shown, elapsed, &Colours::new(None)).1.join("\n");
+        let found = |screen: String| (toast_begun(&screen), toast_says(&screen, "s001"));
+        assert_eq!(found(screen(100)), (true, false), "its border is drawn");
+        assert_eq!(found(screen(400)), (true, true), "it is shown");
+        assert_eq!(found(screen(2900)), (false, false), "it is erased");
     }
 
     /// TST-08 (pure supplement): with the RGB values of the colour and the

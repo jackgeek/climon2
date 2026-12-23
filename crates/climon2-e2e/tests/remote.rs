@@ -12,6 +12,7 @@
 mod support;
 
 use climon2_link::{Advertisement, Session};
+use climon2_test_term::{AnsiColor, Color, give_up, look};
 use nix::{
     sys::signal::{Signal, kill},
     unistd::Pid,
@@ -22,8 +23,8 @@ use support::{
     Package, UNTIMED, kill_session,
     library::archive,
     pair::{
-        RelayHome, StillLinks, hub_monitor, hub_monitor_in, kept, leave, lists, pair, pair_piped,
-        rename, says,
+        HUB_COLS, RelayHome, StillLinks, hub_monitor, hub_monitor_in, kept, leave, lists, pair,
+        pair_piped, rename, says,
     },
     stand_in::StandInRelay,
 };
@@ -39,7 +40,8 @@ const RELAYED: &str = "/bin/bash -c until";
 /// status as its own session stream reports it (#503). A session started
 /// on a relay's machine after the link appears, and one ended there stays
 /// with its outcome, as a local session that was connected does.
-/// Searching a relay's name lists only its sessions.
+/// Searching a relay's name lists only its sessions. The small drawer lists
+/// them in the same order, each remote one with its machine.
 #[test]
 fn adv_01_two_relays_sessions_join_the_hub_monitors_list_by_machine() {
     let hub = Package::new();
@@ -89,6 +91,49 @@ fn adv_01_two_relays_sessions_join_the_hub_monitors_list_by_machine() {
         &mut monitor,
         &[&["yak", RELAYED], &["Failed", "yak", UNTIMED[1].command]],
     );
+
+    // The small drawer's rows, in the same order: a remote session's
+    // machine alone, in bright black, at the right of its third line, and
+    // nothing for the local one.
+    monitor.send("\x7f\x7f\x7f").unwrap();
+    let large = lists(
+        &mut monitor,
+        &[
+            &["local", UNTIMED[0].command],
+            &["zebra", RELAYED],
+            &["yak", RELAYED],
+            &["Failed", "yak", UNTIMED[1].command],
+        ],
+    );
+    let order: Vec<&str> = large
+        .iter()
+        .map(|row| {
+            let machines = ["zebra", "yak"];
+            let found = machines.into_iter().find(|name| row.contains(name));
+            found.unwrap_or_default()
+        })
+        .collect();
+    monitor.send("\x1b\x1b[I\x13").unwrap();
+    let columns = usize::from(HUB_COLS) / 5;
+    let small = |screen: &str| {
+        let rows = look::small_rows(screen, columns);
+        let machines: Vec<&str> = rows.iter().map(|row| row.third.as_str()).collect();
+        // A blank cell and the drawer's edge follow it; the selected row's
+        // frame moves it in by one cell more.
+        let drawn = |row: &look::SmallRow| {
+            let end = columns - 2 - usize::from(row.selected);
+            let start = end - row.third.len();
+            let cells = &monitor.cells(row.at + 2)[start..end];
+            let text: String = cells.iter().map(|cell| cell.text.as_str()).collect();
+            let gray = Color::Ansi(AnsiColor::BrightBlack);
+            text == row.third && cells.iter().all(|cell| cell.foreground == gray)
+        };
+        !support::drawer::any(screen) && machines == order && rows.iter().all(drawn)
+    };
+    let shown = give_up::poll_for(|| small(&monitor.screen()).then_some(()));
+    if shown.is_none() {
+        panic!("{order:?} never in the small drawer:\n{}", monitor.screen());
+    }
 
     leave(monitor);
     kill_session(&hub, &local);

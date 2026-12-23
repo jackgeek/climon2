@@ -42,8 +42,15 @@ const fn style(color: Color, bold: bool, inverted: bool, italic: bool) -> Style 
         inverted,
         italic,
         fill: false,
+        brighten: false,
     }
 }
+
+/// The highlight's default: brightened, inverted where that cannot be drawn.
+const HIGHLIGHT: Style = Style {
+    brighten: true,
+    ..style(Color::Default, false, true, false)
+};
 
 /// `color` on its quiet fill, with no other style.
 const fn filled(color: Color) -> Style {
@@ -167,8 +174,8 @@ fn set02_every_default_is_the_documented_one() {
             drawer.styles.separator
         ],
         [
-            style(Color::Default, false, true, false),
-            style(magenta, true, false, false),
+            HIGHLIGHT,
+            style(grey, true, false, false),
             style(Color::Default, true, false, false),
             plain(grey),
         ]
@@ -184,7 +191,7 @@ fn set02_every_default_is_the_documented_one() {
         ],
         [
             style(yellow, true, false, false),
-            style(Color::Default, false, true, false),
+            HIGHLIGHT,
             plain(Color::Default),
             style(Color::Default, false, false, true),
         ]
@@ -223,6 +230,9 @@ fn set01_every_setting_accepts_its_limits() {
         failed = { color = "#FfA0b1", fill = true }
         [tui.theme.drawer.highlight]
         fill = false
+        brighten = false
+        [tui.theme.bar]
+        mode = { brighten = true }
         [tui.theme.toast]
         copy = { color = "color(255)" }
         [tui.theme.drawer]
@@ -266,7 +276,9 @@ fn set01_every_setting_accepts_its_limits() {
         settings.theme.status.failed,
         filled(Color::Rgb(0xff, 0xa0, 0xb1))
     );
-    assert!(!settings.theme.drawer.styles.highlight.fill);
+    let highlight = settings.theme.drawer.styles.highlight;
+    assert!(!highlight.fill && !highlight.brighten);
+    assert!(settings.theme.bar.mode.brighten);
     assert_eq!(settings.theme.toast.copy, Color::Indexed(255));
     assert_eq!(
         settings.theme.drawer.background,
@@ -378,6 +390,10 @@ fn set01_each_fault_is_refused_with_the_listed_message() {
             "tui.theme.bar.mode.fill must be true or false".to_owned(),
         ),
         (
+            "tui.theme.palette.highlight.brighten = \"yes\"".to_owned(),
+            "tui.theme.palette.highlight.brighten must be true or false".to_owned(),
+        ),
+        (
             "tui.theme.bar.error.inverted = []".to_owned(),
             "tui.theme.bar.error.inverted must be true or false".to_owned(),
         ),
@@ -455,6 +471,34 @@ fn set01_fill_keeps_its_default_when_missing_and_inverted_wins_over_it() {
     let off = tui("[tui.theme.status]\nrunning = { fill = false }");
     assert!(!off.theme.status.running.fills());
     assert!(!style(ansi(2), false, false, false).fills());
+}
+
+/// SET-01 (`brighten`, #1477): a file without the key keeps each style's
+/// own `brighten`, on for the two highlights alone, whose `inverted` stays on
+/// for a host that cannot draw it; set, it is read on any style, with `fill`
+/// and `inverted`.
+#[test]
+fn set01_brighten_keeps_its_default_when_missing_and_is_read_on_any_style() {
+    let old = tui(
+        "[tui.theme.drawer]\nhighlight = { color = \"blue\", inverted = true }\n\
+         [tui.theme.palette]\nhighlight = { bold = true }",
+    );
+    let blue = Style {
+        color: ansi(4),
+        ..HIGHLIGHT
+    };
+    assert_eq!(old.theme.drawer.styles.highlight, blue);
+    let bold = Style {
+        bold: true,
+        ..HIGHLIGHT
+    };
+    assert_eq!(old.theme.palette.highlight, bold);
+    let off = tui("[tui.theme.drawer]\nhighlight = { brighten = false }");
+    let reversed = style(Color::Default, false, true, false);
+    assert_eq!(off.theme.drawer.styles.highlight, reversed);
+    let all = tui("[tui.theme.status]\nidle = { fill = true, brighten = true, inverted = true }");
+    let idle = all.theme.status.idle;
+    assert!(idle.fill && idle.brighten && idle.inverted);
 }
 
 /// SET-02: unknown fields and statuses are ignored, whatever their value,
