@@ -1,6 +1,7 @@
 //! The large sessions drawer (#858; sessions-drawer.md, "The sessions
 //! list", "Keys", "Mouse" and "Search"): modal, it covers the session with a
-//! search over a list of four columns (#1490). Typing, pastes, Backspace, Left, Right, Home and
+//! search over a list of four columns (#1490) and the highlighted session's
+//! annotations under it (#1491). Typing, pastes, Backspace, Left, Right, Home and
 //! End edit the search, which keeps the rows it matches in row order; Up,
 //! Down, PageUp and PageDown move the highlight among them without
 //! wrapping; Enter switches to the highlighted row and Escape closes;
@@ -9,6 +10,7 @@
 //! highlight a row. Pure.
 use super::Place;
 use crate::{
+    dialog,
     mouse::{Gesture, Mouse},
     router::{Begin, Key, Pasted, Routed},
 };
@@ -22,6 +24,12 @@ mod columns;
 mod draw;
 mod keys;
 mod mouse;
+mod pane;
+
+/// The least rows the annotations pane takes, its rule included.
+const PANE_ROWS: u16 = 5;
+/// The least rows of the list that let the pane stay.
+const LIST_ROWS: u16 = 6;
 
 /// What the large drawer asks of the interface after taking input.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -60,6 +68,9 @@ pub(super) struct Parts {
     /// The rule under the search.
     separator: Rect,
     list: Rect,
+    /// The rule over the annotations pane, and the pane, while there is one.
+    divider: Rect,
+    pane: Rect,
     /// The rule over the last line, while there is one.
     rule: Rect,
     /// The last line, for the strip or a refusal.
@@ -171,10 +182,10 @@ impl Large {
     }
 
     /// The drawer's parts in `place`: the search line, the rule under it,
-    /// the list, and while the last line holds the strip or a refusal, a
-    /// rule and that line. The last line goes before the list, and its rule
-    /// only once the list keeps a row. The annotations pane goes between
-    /// the list and that rule (#1491).
+    /// the list, a rule and the annotations pane, and while the last line
+    /// holds the strip or a refusal, a rule and that line. As the drawer
+    /// gets shorter the pane goes first, with its rule, then the last
+    /// line's rule, then the list, then the last line.
     pub(super) fn parts(&self, place: Place) -> Parts {
         let inner = place.list();
         let mut left = inner;
@@ -191,14 +202,27 @@ impl Large {
         let under = inner.height - search.height - separator.height;
         let bottom = u16::from(self.strip || self.refused).min(under);
         let rule = u16::from(under > 2).min(bottom);
+        let above = under - rule - bottom;
+        let pane = pane_rows(under, above);
+        let divider = pane.min(1);
         Parts {
             search,
             separator,
-            list: take(under - rule - bottom),
+            list: take(above - pane),
+            divider: take(divider),
+            pane: take(pane - divider),
             rule: take(rule),
             bottom: take(bottom),
         }
     }
+}
+
+/// The rows of the annotations pane, its rule included: 30% of `under`,
+/// the drawer's rows below the search and its rule, and at least 5; none
+/// where that would leave the list under 6 of the `above` rows the two share.
+fn pane_rows(under: u16, above: u16) -> u16 {
+    let wanted = dialog::cells(usize::from(under) * 3 / 10).max(PANE_ROWS);
+    [0, wanted][usize::from(above >= wanted + LIST_ROWS)]
 }
 
 #[cfg(test)]
@@ -314,6 +338,7 @@ mod tests {
             selected,
             keys: true,
             strip,
+            unsupported: false,
         };
         let cursor = large.render(&look, place, &mut buffer);
         (buffer, cursor)
@@ -492,12 +517,14 @@ mod tests {
         );
     }
 
-    /// DRW-02 (pure supplement, the sessions list): the strip and its rule
-    /// take their lines from the list, which with no strip has them all. On
-    /// a drawer too short the rule goes first, then the list: the search,
-    /// its rule and the strip stay.
+    /// DRW-02 (pure supplement, the sessions list, #1490, #1491): the
+    /// annotations pane takes 30% of the lines below the search, its rule
+    /// included, and at least 5; the strip and its rule take two; the list
+    /// has the rest. As the drawer gets shorter the pane goes first, once
+    /// the list would get under 6 lines, then the strip's rule, then the
+    /// list, then the strip.
     #[test]
-    fn drw_02_the_strip_and_its_rule_take_their_lines_from_the_list() {
+    fn drw_02_a_short_drawer_drops_the_pane_then_the_rule_then_the_list() {
         let rows = letters(7);
         let heights = |strip, inside: u16| {
             let place = Place {
@@ -509,6 +536,8 @@ mod tests {
                 parts.search,
                 parts.separator,
                 parts.list,
+                parts.divider,
+                parts.pane,
                 parts.rule,
                 parts.bottom,
             ];
@@ -520,14 +549,20 @@ mod tests {
             assert_eq!(y, 3 + inside, "every line is a part's");
             parts.map(|part| part.height)
         };
-        assert_eq!(heights(false, 9), [1, 1, 7, 0, 0]);
-        assert_eq!(heights(true, 9), [1, 1, 5, 1, 1]);
-        assert_eq!(heights(true, 5), [1, 1, 1, 1, 1]);
-        assert_eq!(heights(true, 4), [1, 1, 1, 0, 1]);
-        assert_eq!(heights(true, 3), [1, 1, 0, 0, 1]);
-        assert_eq!(heights(true, 2), [1, 1, 0, 0, 0]);
-        assert_eq!(heights(true, 1), [1, 0, 0, 0, 0]);
-        assert_eq!(heights(true, 0), [0; 5]);
+        assert_eq!(heights(false, 42), [1, 1, 28, 1, 11, 0, 0], "30%");
+        assert_eq!(heights(true, 42), [1, 1, 26, 1, 11, 1, 1]);
+        assert_eq!(heights(false, 22), [1, 1, 14, 1, 5, 0, 0], "30% is 6");
+        assert_eq!(heights(false, 21), [1, 1, 14, 1, 4, 0, 0], "at least 5");
+        assert_eq!(heights(false, 13), [1, 1, 6, 1, 4, 0, 0]);
+        assert_eq!(heights(false, 12), [1, 1, 10, 0, 0, 0, 0], "the pane goes");
+        assert_eq!(heights(true, 15), [1, 1, 6, 1, 4, 1, 1]);
+        assert_eq!(heights(true, 14), [1, 1, 10, 0, 0, 1, 1], "the pane goes");
+        assert_eq!(heights(true, 5), [1, 1, 1, 0, 0, 1, 1]);
+        assert_eq!(heights(true, 4), [1, 1, 1, 0, 0, 0, 1]);
+        assert_eq!(heights(true, 3), [1, 1, 0, 0, 0, 0, 1]);
+        assert_eq!(heights(true, 2), [1, 1, 0, 0, 0, 0, 0]);
+        assert_eq!(heights(true, 1), [1, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(heights(true, 0), [0; 7]);
     }
 
     /// DRW-06 (pure supplement, large layout): a search edit that changes

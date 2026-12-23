@@ -11,9 +11,9 @@ mod draw;
 mod layout;
 mod picker;
 mod text;
-mod wrap;
+pub(crate) mod wrap;
 
-pub(crate) use draw::{Look, drawn as draw_colour};
+pub(crate) use draw::{Look, drawn as draw_colour, named as colour_name};
 pub(crate) use layout::{Layout, Shown};
 
 use crate::router::{Key, Routed};

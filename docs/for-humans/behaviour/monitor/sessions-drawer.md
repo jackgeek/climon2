@@ -249,11 +249,8 @@ With no sessions, the small drawer is blank.
 
 ### The sessions list
 
-**Implemented** ([#1490](https://github.com/jackgeek/climon2/issues/1490))
-but for the annotations pane and its rule, which
-[#1491](https://github.com/jackgeek/climon2/issues/1491) adds. Until then
-the list takes the pane's rows, and a note shows only in the
-[annotations editor](annotations.md).
+**Implemented** ([#1490](https://github.com/jackgeek/climon2/issues/1490),
+[#1491](https://github.com/jackgeek/climon2/issues/1491)).
 
 The large drawer is drawn as a [dialog](chrome.md#dialogs): centred, never
 over the band, with the frame, backdrop and placement that page gives. Its
@@ -293,17 +290,36 @@ With no sessions the list reads `No sessions to show.`; when the search
 matches none, it reads `No session matches` in italic.
 
 **The annotations pane** is read-only and follows the highlight. It takes 30%
-of the dialog below the search, its rule included, and at least 5 rows. It
-shows:
+of the rows below the search and its rule, rounded down, and at least 5 rows,
+its own rule included:
+
+```text
+├──────────────────────────────────────────────────┤
+│ Name    api                         Colour  cyan │
+│ Note    Deploys from main. Ask Sam before        │
+│         killing it.                              │
+│                                                  │
+```
+
+It shows:
 
 - `Name`, then the name in its colour, or `Unnamed` in italic;
-- `Colour`, with the colour's name at the right of the same line;
+- `Colour`, with the colour's name, or `none`, at the right of the same line;
 - `Note`, then the note wrapped to the pane's width and cut with `…` on the
   last line that fits, or `No note` in italic.
 
+The name and every line of the note start in one column, right of the words
+`Name` and `Note`, so no text in them can pass for a rule or for one of those
+words. A name too long is cut with `…`, and `Colour` goes where it would leave
+the name under 10 cells. With no row highlighted the pane is blank.
+
 For a daemon without `annotations-v1` it shows `This session's daemon cannot
-store a name, colour or note.` instead. The pane goes first when keeping it
-would leave the list under 6 rows.
+store a name, colour or note.` instead.
+
+A shorter dialog gives way in this order: first the pane goes, with its rule,
+when keeping it would leave the list under 6 rows; then the rule over the
+links strip, when the list would have none; then the list; then the strip. The
+search stays.
 
 ## Small hosts
 

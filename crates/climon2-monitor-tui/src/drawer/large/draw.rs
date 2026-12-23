@@ -3,12 +3,13 @@
 //! inside, a rule under it, one line per matching row in the
 //! [columns](super::columns) name, title, machine and status, the name bold
 //! in the session's colour; the highlighted row [highlighted](crate::highlight)
-//! across the list, a `▶` marking the selected session; and after another
-//! rule a hub monitor's status strip, or why the search refused an edit, on
+//! across the list, a `▶` marking the selected session; after another rule
+//! the highlighted row's annotations ([`super::pane`]); and after one more a hub monitor's status strip, or why the search refused an edit, on
 //! the last line. Pure.
 use super::{
     Large,
     columns::{Columns, chip, inside, label, named},
+    pane,
 };
 use crate::{
     dialog,
@@ -43,12 +44,17 @@ impl Large {
         frame(look, place, buffer);
         let parts = self.parts(place);
         let dialog = look.dialog(matches!(place.edge, Edge::Dialog { lined: true }));
-        for rule in [parts.separator, parts.rule] {
+        for rule in [parts.separator, parts.divider, parts.rule] {
             for line in rule.rows() {
                 dialog.rule(place.area, line.y, buffer);
             }
         }
         self.list(look, parts.list, place, buffer);
+        let highlighted = self.highlighted(look.rows);
+        let mut rows = look.rows.iter();
+        if let Some(row) = rows.find(|row| Some(&row.id) == highlighted.as_ref()) {
+            pane::draw(look, row, inside(parts.pane), buffer);
+        }
         let bottom = self.bottom(look.strip);
         text_at(buffer, inside(parts.bottom), &bottom, Style::new());
         self.search_line(parts.search, buffer)
@@ -179,7 +185,7 @@ fn cells(line: Rect, from: usize, count: usize) -> Rect {
 
 /// `text` on the one-row `area`, ending in `…` when it does not fit, never
 /// splitting a wide character.
-fn text_at(buffer: &mut Buffer, area: Rect, text: &str, style: Style) {
+pub(super) fn text_at(buffer: &mut Buffer, area: Rect, text: &str, style: Style) {
     if area.is_empty() {
         return;
     }
@@ -238,6 +244,7 @@ mod tests {
             selected: Some(&selected),
             keys: true,
             strip: None,
+            unsupported: false,
         };
         let mut buffer = Buffer::empty(place.area);
         large.render(&look, place, &mut buffer);
@@ -565,6 +572,7 @@ mod tests {
             selected: None,
             keys: true,
             strip: None,
+            unsupported: false,
         };
         let mut buffer = Buffer::empty(place.area);
         let cursor = large.render(&look, place, &mut buffer);

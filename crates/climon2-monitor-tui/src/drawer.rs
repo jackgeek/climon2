@@ -656,6 +656,7 @@ pub(super) mod tests {
             selected,
             keys: true,
             strip: None,
+            unsupported: false,
         };
         drawer.render(&look, place, &mut buffer);
         buffer
@@ -1025,6 +1026,7 @@ pub(super) mod tests {
                     selected: Some(&rows[0].id),
                     keys: true,
                     strip: None,
+                    unsupported: false,
                 };
                 let mut buffer = Buffer::empty(PLACE.area);
                 drawer.render(&look, PLACE, &mut buffer);

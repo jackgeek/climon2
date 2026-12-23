@@ -64,10 +64,9 @@ pub(crate) fn drawn(colour: Colour) -> Color {
     ANSI[colour.number() as usize - 1]
 }
 
-/// The colour picker's name for its choice `index`: `none`, or the
-/// colour's token with spaces.
-fn named(index: usize) -> String {
-    colour(index).map_or_else(
+/// What a session's `colour` is called: `none`, or its token with spaces.
+pub(crate) fn named(colour: Option<Colour>) -> String {
+    colour.map_or_else(
         || "none".to_owned(),
         |colour| colour.token().replace('-', " "),
     )
@@ -161,14 +160,16 @@ impl Editor {
         let Some(area) = layout.field(Part::Colour) else {
             return;
         };
-        let chosen = index(self.choice(look.values));
+        let choice = self.choice(look.values);
+        let chosen = index(choice);
         let mark = bold(self.focus == Part::Colour);
         for index in 0..COLOURS {
             let bracket = (index == chosen).then_some(mark);
             swatch(index, bracket, (look.theme, area), buffer);
         }
-        if let Some((x, y)) = choice_name(layout, &named(chosen)) {
-            buffer.set_string(x, y, named(chosen), Style::new());
+        let name = named(choice);
+        if let Some((x, y)) = choice_name(layout, &name) {
+            buffer.set_string(x, y, name, Style::new());
         }
     }
 
@@ -574,6 +575,7 @@ mod tests {
         assert_eq!((swatches(18, 9), swatches(19, 9)), (plain, bright));
         assert_eq!(drawn(Colour::White), Color::Gray);
         assert_eq!(drawn(Colour::BrightWhite), Color::White);
-        assert_eq!([0, 7, 9].map(named), ["none", "cyan", "bright black"]);
+        let choices = [None, Some(Colour::Cyan), Some(Colour::BrightBlack)];
+        assert_eq!(choices.map(named), ["none", "cyan", "bright black"]);
     }
 }

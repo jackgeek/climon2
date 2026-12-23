@@ -44,6 +44,9 @@ pub(crate) struct Look<'a> {
     pub(crate) keys: bool,
     /// A hub monitor's status strip for the large drawer's highlight.
     pub(crate) strip: Option<&'a str>,
+    /// Whether the highlighted session's daemon cannot store annotations,
+    /// which the large drawer's pane then says.
+    pub(crate) unsupported: bool,
 }
 
 impl Look<'_> {
@@ -307,6 +310,7 @@ mod tests {
             selected: Some(&id(selected)),
             keys,
             strip: None,
+            unsupported: false,
         };
         let place = Place {
             area: Rect::new(0, 0, 20, 9),
@@ -364,6 +368,7 @@ mod tests {
             selected: None,
             keys: true,
             strip: None,
+            unsupported: false,
         };
         let place = Place {
             area: Rect::new(0, 0, 20, 5),

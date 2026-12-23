@@ -3,8 +3,9 @@
 //! list"): a dialog titled `sessions` centred on the host, the search on its
 //! first line inside, a rule under it joined to the dialog's line while
 //! chrome is on, one line per matching row in the columns name, title,
-//! machine and status, and another rule over a hub monitor's status strip
-//! on its last line. Screen text has one character per host column.
+//! machine and status, another rule over the highlighted row's annotations
+//! where there is room (#1491), and one over a hub monitor's status strip on
+//! its last line. Screen text has one character per host column.
 use crate::Terminal;
 
 /// The open large drawer, as one whole frame shows it.
@@ -13,6 +14,8 @@ pub struct Large {
     /// The search text.
     pub search: String,
     pub rows: Vec<Row>,
+    /// The annotations pane's lines as drawn, while there is one.
+    pub pane: Option<Vec<String>>,
     /// The last line, while it holds a strip or a refusal.
     pub strip: Option<String>,
     /// The host columns: the first after the marker's, and the one after
@@ -70,17 +73,25 @@ pub fn large(screen: &str) -> Option<Large> {
     let said = |row: usize| text(&lines[row], marker + 1, edge);
     let end = drawn.last(&lines)?;
     let mut inside = drawn.separator + 1..end;
-    let rule = inside.clone().find(|row| drawn.ruled(&lines[*row]));
-    let rule = rule.unwrap_or(end);
-    let whole = inside.all(|row| row == rule || drawn.whole(&lines[row]));
+    let ruled = |row: &usize| drawn.ruled(&lines[*row]);
+    let whole = inside.all(|row| ruled(&row) || drawn.whole(&lines[row]));
     let marked = |row: usize| lines[row].get(marker) == Some(&'▶');
-    let rows = drawn.separator + 1..rule;
+    let rule_after = |row: usize| (row..end).find(ruled).unwrap_or(end);
+    let rows = drawn.separator + 1..rule_after(drawn.separator + 1);
+    let under = (rows.end + 1).min(end);
+    let pane = under..rule_after(under);
+    // The strip is one line, and the pane never so short.
+    let pane = [under..under, pane.clone()][usize::from(pane.len() > 1)].clone();
     whole.then(|| Large {
         search: said(drawn.separator - 1),
         rows: rows
             .filter_map(|row| Row::read(row, marked(row), &said(row)))
             .collect(),
-        strip: (rule + 1..end).map(said).find(|said| !said.is_empty()),
+        strip: (pane.end..end)
+            .filter(|row| !ruled(row))
+            .map(said)
+            .find(|said| !said.is_empty()),
+        pane: (!pane.is_empty()).then(|| pane.map(said).collect()),
         columns: (marker + 1, edge),
     })
 }
@@ -285,7 +296,7 @@ mod tests {
     /// The large drawer is read inside its line, centred over the session
     /// and the small drawer (#1484): not while it is still moving to its
     /// place, nor half drawn. Each row's status is parted from its label
-    /// (#1490), and what follows the second rule is the strip.
+    /// (#1490), and one line after another rule is the strip.
     #[test]
     fn the_large_drawer_is_read_once_it_is_centred() {
         let whole = "\
@@ -308,12 +319,39 @@ mod tests {
         assert_eq!(found.rows, rows);
         assert_eq!(found.texts()[0], "api  a b  pi  Failed");
         assert_eq!(found.strip.as_deref(), Some("● pi"));
+        assert_eq!(found.pane, None);
         assert!(any(whole));
         let moving: String = whole.lines().map(|line| format!("{line}    \n")).collect();
         assert_eq!(large(&moving), None, "left of its place");
         assert!(any(&moving));
         assert_eq!(large(&whole.replace('╰', " ")), None);
         assert_eq!(large(&whole.replace("Failed │", "Failed  ")), None);
+    }
+
+    /// The lines after the list's rule are the annotations pane's, blank
+    /// ones too, and a strip's after one more (#1491).
+    #[test]
+    fn the_annotations_pane_is_read_between_the_list_and_the_strip() {
+        let strip = "├───────────────┤\n│ ● pi          │\n";
+        let whole = format!(
+            "\
+╭─ sessions ────╮\n\
+│               │\n\
+├───────────────┤\n\
+│▶api      Idle │\n\
+├───────────────┤\n\
+│ Name    api   │\n\
+│ Note    a  b  │\n\
+│               │\n\
+{strip}╰───────────────╯\n"
+        );
+        let pane = ["Name    api", "Note    a  b", ""].map(str::to_owned);
+        for (screen, strip) in [(whole.replace(strip, ""), None), (whole, Some("● pi"))] {
+            let found = large(&screen).expect("drawn whole");
+            assert_eq!(found.rows, [row(3, true, "api", "Idle")]);
+            assert_eq!(found.pane.as_deref(), Some(&pane[..]));
+            assert_eq!(found.strip.as_deref(), strip);
+        }
     }
 
     /// With chrome off it has a heading and no line; on a host of 10 rows
@@ -325,12 +363,10 @@ mod tests {
 x sessions   x\n\
 x api        x\n\
 x ────────── x\n\
-x▶api   Idle x\n\
-x ────────── x\n\
-x ● laptop   x\n"
+x▶api   Idle x\n"
             .to_owned();
         screen.push_str(&"x            x\n".repeat(3));
-        screen.push_str("$ sessions    \n");
+        screen.push_str("x ────────── x\nx ● laptop   x\n$ sessions    \n");
         let found = large(&screen).expect("drawn whole");
         assert_eq!((found.search.as_str(), found.columns), ("api", (2, 13)));
         assert_eq!(found.rows, [row(4, true, "api", "Idle")]);

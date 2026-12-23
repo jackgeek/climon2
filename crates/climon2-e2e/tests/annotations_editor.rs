@@ -372,6 +372,93 @@ fn drw_02_the_sessions_list_shows_columns_and_joins_them_on_a_narrow_host() {
     finished(&package);
 }
 
+/// DRW-02 and DRW-04 (Monitor, #1491): under the sessions list a pane shows
+/// the highlighted session's name in its colour, its colour's name and its
+/// wrapped note, cut with `…`, or `Unnamed` and `No note` in italic; Up,
+/// Down and a wheel notch over the pane move it with the highlight, and the
+/// selected session stays. On a host of 17 rows, where it leaves the list 6
+/// lines, it shows; on one of 16 it is gone.
+#[test]
+fn drw_02_the_annotations_pane_follows_the_highlight() {
+    let package = Package::new();
+    configure(&package);
+    let note = format!("Ask Sam before killing it.\n{}", "日本語 ".repeat(60));
+    let options = ["--name", "api", "--color", "green", "--note", &note];
+    session_with(&package, "titled", &options);
+    session(&package, "plain");
+    let words = |line: &str| line.split_whitespace().collect::<Vec<_>>().join(" ");
+    let pane = |screen: &str| support::drawer::large(screen).and_then(|large| large.pane);
+    let named = |screen: &str| {
+        pane(screen).is_some_and(|pane| {
+            pane.len() == 4
+                && words(&pane[0]) == "Name api Colour green"
+                && pane[1] == "Note    Ask Sam before killing it."
+                && pane[2].starts_with("        日")
+                && pane[3].ends_with('…')
+        })
+    };
+    let unnamed = |screen: &str| {
+        pane(screen).is_some_and(|pane| {
+            words(&pane[0]) == "Name Unnamed Colour none"
+                && pane[1..] == ["Note    No note", "", ""]
+        })
+    };
+    let listing =
+        |screen: &str| support::drawer::large(screen).filter(|large| large.rows.len() == 2);
+    // The pane's cell that starts `text`, on its first line.
+    let at = |terminal: &Terminal, text: &str| {
+        let screen = terminal.screen();
+        let mut lines = screen.lines().enumerate();
+        let (row, line) = lines.find(|(_, line)| line.contains("│ Name    ")).unwrap();
+        (row, line[..line.find(text).unwrap()].chars().count())
+    };
+
+    let mut terminal = monitor(&package, 17);
+    shows(&terminal, "a session selected", |screen| {
+        labelled(screen, "api • titled") || labelled(screen, "plain")
+    });
+    let header = row(&terminal.screen(), 0).to_owned();
+    terminal.send("\x07").unwrap();
+    shows(&terminal, "the list", |screen| listing(screen).is_some());
+    let list = listing(&terminal.screen()).unwrap();
+    let first = list.rows[0].label.starts_with("api");
+    let [up, down] = ["\x1b[A", "\x1b[B"];
+    let [to, back] = [[down, up], [up, down]][usize::from(first)];
+    terminal.send(to).unwrap();
+    shows(&terminal, "the named session's", named);
+    let (row_at, column) = at(&terminal, "api");
+    let name = terminal.cells(row_at)[column].clone();
+    assert_eq!(name.foreground, Color::Ansi(AnsiColor::Green));
+    assert!(name.rendition.bold);
+    // Its rule is the list's seventh line.
+    assert_eq!(row_at, list.rows[0].at + 7);
+    terminal.send(back).unwrap();
+    shows(&terminal, "the unnamed session's", unnamed);
+    let (row_at, column) = at(&terminal, "Unnamed");
+    assert!(terminal.cells(row_at)[column].rendition.italic);
+    let notch = [Mouse::WheelDown, Mouse::WheelUp][usize::from(first)];
+    terminal.mouse(notch, row_at, column).unwrap();
+    shows(&terminal, "the named session's by the wheel", named);
+    terminal.send(ESCAPE).unwrap();
+    shows(&terminal, "the same session selected", |screen| {
+        support::drawer::large(screen).is_none() && row(screen, 0) == header
+    });
+    exited(terminal);
+
+    let mut terminal = monitor(&package, 16);
+    shows(&terminal, "a session selected", |screen| {
+        labelled(screen, "api • titled") || labelled(screen, "plain")
+    });
+    terminal.send("\x07").unwrap();
+    shows(&terminal, "the list", |screen| listing(screen).is_some());
+    let screen = terminal.screen();
+    assert_eq!(pane(&screen), None, "{screen}");
+    assert!(!screen.contains("Colour"), "{screen}");
+    terminal.send(ESCAPE).unwrap();
+    exited(terminal);
+    finished(&package);
+}
+
 /// CHR-10 (Monitor, #1210, #1475): a session coloured black has its name
 /// and title in bright black on the band, and its name in the sessions
 /// drawer, while the session frame and its row's are black; bright black,

@@ -157,6 +157,7 @@ impl Screen {
             selected: scene.selected,
             keys: scene.drawer_has_keys(),
             strip: scene.strip.as_deref(),
+            unsupported: scene.unsupported,
         };
         let drawing = Drawing {
             look: &look,

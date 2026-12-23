@@ -504,9 +504,10 @@ impl Interface {
         device.links.notice(self.monitor.store_notice());
         // A hub monitor, which remembers a relay, has a status strip
         // (#511).
-        let strip = self
-            .monitor
-            .strip(device.drawer.highlighted(&rows).as_ref());
+        let highlighted = device.drawer.highlighted(&rows);
+        let strip = self.monitor.strip(highlighted.as_ref());
+        let annotatable = highlighted.map(|id| self.monitor.annotatable(&id));
+        let unsupported = annotatable.is_some_and(annotations::unsupported);
         device.drawer.keep_strip(strip.is_some());
         let monitor = &self.monitor;
         let (keymap, mode) = (&self.keymap, self.mode);
@@ -527,6 +528,7 @@ impl Interface {
             drawer: &device.drawer,
             selected: self.monitor.selected(),
             strip,
+            unsupported,
             asking: asking(device.deleting.as_ref(), &self.monitor, &rows),
             incomplete: self.monitor.incomplete(),
             progress: self.monitor.progress(),
