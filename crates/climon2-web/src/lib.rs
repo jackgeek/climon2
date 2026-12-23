@@ -25,6 +25,7 @@ mod browsers;
 mod clock;
 mod code;
 mod control;
+mod described;
 mod heartbeat;
 mod hello;
 mod json;
@@ -54,6 +55,7 @@ mod state;
 mod supplied;
 mod telling;
 mod terminal;
+mod transport;
 mod views;
 mod visitors;
 

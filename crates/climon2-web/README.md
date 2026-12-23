@@ -36,13 +36,17 @@ specification.
 
 A start checks these in order, and the first that fails ends it:
 
-1. **Arguments.** None, which runs the web monitor, or the verb `pair`
-   ([Pairing](#pairing)): `climon2_core::web` parses them. Anything else is
-   a usage error (status 2), before the climon2 home is touched.
+1. **Arguments.** None or the flags that replace a setting for one run
+   ([Addresses, transports and flags](#addresses-transports-and-flags)),
+   which run the web monitor, or the verb `pair` ([Pairing](#pairing)):
+   `climon2_core::web` parses them. Anything else is a usage error
+   (status 2), before the climon2 home is touched.
 2. **Configuration.** One read of `config.toml`, which checks every table,
    and the check that the monitor's limits hold one session
    (`climon2-config`). A mistake stops the start with the registry's
-   message. The file is not read again.
+   message. The file is not read again. The flags are put over what was
+   read, and a transport that names no installed plugin stops the start
+   here.
 3. **The home's lock.** `web/web.lock` in the climon2 home, in the
    owner-only folder `web`, held for the web monitor's whole life. It notes
    the process ID and the port at once, so a second start in the home fails
@@ -50,7 +54,8 @@ A start checks these in order, and the first that fails ends it:
 4. **The listeners.** TCP on `127.0.0.1` and `::1`, on the port `web.port`
    sets, through the platform's loopback seam, which can name no other
    address. A port in use refuses the start, and no other port is tried. A
-   machine that lacks one of the two addresses gets the other alone.
+   machine that lacks one of the two addresses gets the other alone. The
+   chosen transport is started here, once the port is held.
 5. **The command socket.** `web.sock` in the private runtime directory
    that the configuration names, through the platform's runtime seam, which
    makes the directory when it is missing and refuses one that is not this
@@ -358,6 +363,8 @@ times of every climon2 log. So far it holds, at the normal level:
 | Record | Fields |
 |---|---|
 | `web monitor started` | `version`; `listen`, the addresses; `settings`; and the release's own limits: `visitors_most`, `visitor_ms_most`, `visitors_summary_ms`, `request_head_bytes_most`, `request_headers_most`, `request_body_bytes_most`, `pairing_code_ms_most`, `pairing_wrong_codes_most`, `pairing_approval_ms_most`, `commands_most`, `command_message_bytes_most`, `hello_ms_most`, `ping_ms` and `silence_ms_most` |
+| `transport reported an address` | `transport`, the plugin's name; `address`, as the web monitor read it; `reads`: `your devices only`, the provider's name as it is shown, or `not known`; `reach`: `gated`, `open` or `not known`. One for each address, after the start record. No shipped build writes it yet: see [Addresses, transports and flags](#addresses-transports-and-flags) |
+| `transport reported what is no address` | `transport`. At the warning level, and it repeats nothing the plugin sent |
 | `web monitor still running` | `hours` |
 | `pairing started` | `address`, and `by`: `this machine`, or the name of the paired browser that started it in a web view, with `id`, its browser ID |
 | `wrong pairing code` | `address`, the one the request came to |
@@ -406,7 +413,10 @@ network address, no header and no description a browser gives of itself. A
 failed credential check, `not_paired`, has no record of its own at any level.
 
 **The terminal** (`src/terminal.rs`) gets plain lines, each with the date and
-time in local time: that it listens, that a pairing started and how it ended, the summary of
+time in local time: that it listens, each address it is served at with who
+can read its traffic, the advice to stop the transport with the web monitor
+(see [Addresses, transports and flags](#addresses-transports-and-flags)),
+that a pairing started and how it ended, the summary of
 what visitors were refused, as `visitors refused: 3 (2 not found, 1 not
 paired)`, and that it stopped and why. No record and no line holds a pairing code, a
 check number or a key. When the log
@@ -488,6 +498,50 @@ same fixed headers: the content security policy, `X-Frame-Options: DENY`,
 `Referrer-Policy: no-referrer`, `X-Robots-Tag: noindex, nofollow`, a
 `Permissions-Policy` that denies every feature it names but the clipboard,
 passkeys, full screen and the screen wake lock, and `Connection: close`. The HTTP paths page gives each value.
+
+## Addresses, transports and flags
+
+**For one run.** `c2 web` takes `-p, --port`, `-a, --address` (once for each
+address) and `-t, --transport`. Each takes the place of its setting,
+`web.port`, `web.addresses` and `web.transport`, in the one configuration
+snapshot of that run (`Replaced`, in `climon2-core`'s `src/web.rs`). A value
+the setting would refuse is a usage error. The start record holds the
+settings as they are for the run. Nothing in the web monitor writes
+`config.toml`.
+
+**What the start says** (`src/described.rs`). After the line that it
+listens, the web monitor prints `localhost` at its port, then each public
+address, then the advice of resolution #1014, item 31. All of it is handed
+to the terminal as one piece, so a terminal that is only slow loses no part
+of it.
+
+| Address | What is printed under it |
+|---|---|
+| `localhost` | `The web monitor cannot tell what forwards to this port: whatever does is served as localhost, and only a paired browser gets in.` |
+| One the user listed | `Treat this address as readable and changeable by a third party.` and `The web monitor cannot tell whether this address is open to anyone; only a paired browser gets in.` |
+| One a transport reported, tagged `transport <name>` | The sentence of each of its two facts, from resolution #938, item 34. A fact that is missing gets the worst sentence of its kind |
+
+The last line is always `Stop the transport when you stop the web monitor,
+and take particular care on a machine other people can log in to.`
+
+**The seam** (`src/transport.rs`). `Plugins` finds an installed transport
+plugin by name, and `Plugin` starts it with the loopback port and gives what
+it reports. It is the one way a transport's address reaches the web
+monitor. The transport is started only once the listeners are bound, so it
+never carries to a port another program holds. The web monitor reads each
+reported address itself: only an `https` origin is served, for that run
+only, held in memory beside the listed ones. A provider's name is cut to
+its first 40 characters that are a space or visible ASCII.
+
+This release has no plugin machinery: the shipped web monitor is built with
+`NoPlugins`, which finds none, and there is no hook, variable or file that
+gives it another. Only this crate's own tests drive the seam, with a
+stand-in that is compiled into tests alone. So a `web.transport` or a
+`--transport` other than `none` stops `c2 web` at start, with the climon2
+error code and a message that names the setting. The
+[transport plugin specification](https://github.com/jackgeek/climon2/issues/895)
+drives the seam later: its own tickets bring the plugins, a report that
+arrives or changes after the start, and the states of a plugin.
 
 ## The page
 
@@ -652,6 +706,18 @@ yet.
   forwarded host header can only refuse one.
 - A key works only at the address its browser was paired at. An address
   change never carries a pairing with it.
+- When it starts it says, for each public address, who can read its
+  traffic, and where a transport reported it, whether anyone can reach it.
+  Of an address the user listed it knows nothing, and says so: it cannot
+  tell whether that address is open to anyone. It always starts, and never
+  refuses a transport for what it lets through.
+- It serves `localhost` on any port a request names, so it cannot tell
+  whether another program forwards to its port, and its start says so. It
+  never finds out by itself where it can be reached.
+- A flag replaces a setting for one run, and an address a transport
+  reported is served for one run. Neither is written to `config.toml`.
+- It does not check that the transport stops when the web monitor does. It
+  advises the user to stop it.
 - It cannot tell a transport that rewrites the address headers, and says
   nothing of it, from a program on the same machine. Such a transport is not
   supported. What it carries is held to the rules for `localhost`.
@@ -826,6 +892,11 @@ in `pins/THIRD-PARTY-NOTICES.txt`.
   for the paths that exist so far), `crates/climon2-e2e/tests/web_addresses.rs`
   (the public address cases of WREQ-02, WREQ-05 and WSIGN-12, the last two
   through the transport stand-in, `climon2-transport-stand-in`),
+  `crates/climon2-e2e/tests/web_start.rs` (WREQ-06 and WCMD-09, except
+  their halves that need a transport plugin's report: those are proven in
+  this crate through the seam of `src/transport.rs`, and the
+  [transport plugin specification](https://github.com/jackgeek/climon2/issues/895)'s
+  own tickets prove them at the Web layer),
   `crates/climon2-e2e/tests/web_pairing.rs` (WSIGN-04 for a pairing that
   `c2 web pair` starts, and the parts of WCMD-03 at `localhost`),
   `crates/climon2-e2e/tests/web_pair_from_view.rs` (WSIGN-04 for a pairing
@@ -943,6 +1014,10 @@ scenario say `supplement` there instead of a layer.
 | WREQ-02 Web, the public address cases: each listed public address is served exactly as it is listed; an unlisted name, and a listed name with another port, with port 443 written out or in another case, get 421 and the one fixed line; a page at a public address is that address over HTTPS and nothing else; `localhost` and the numeric addresses are answered as before; asked again afterwards, each address is answered as it was | `wreq_02_each_listed_public_address_is_served_and_no_other_name` (`climon2-e2e/tests/web_addresses.rs`) |
 | WREQ-02 (supplement, #1351): the same cases on the request checks themselves, the forwarded host headers at a public address, and the addresses a pairing is started for | `each_listed_public_address_is_served`, `a_public_address_is_served_only_as_it_is_listed`, `the_origin_of_a_public_address_is_that_address_over_https`, `a_forwarded_host_must_name_the_public_address_host_names`, `the_served_addresses_are_localhost_and_those_listed` (`src/request/host.rs`), `the_listed_public_addresses_are_served` (`src/serve.rs`), `a_pairing_is_started_for_a_listed_public_address` (`src/site.rs`) |
 | WREQ-05 Web: through the transport stand-in with both header options unchanged, the page is served at the listed address, and a browser is paired there and signs in; with the default rewriting every request gets the 421; no rule is loosened for a transport that rewrites one header alone, or both without saying so: its page's requests are refused, and a browser that came through it is paired at no public address and signs in at none | `wreq_05_unchanged_headers_work_and_rewritten_headers_are_refused` (`climon2-e2e/tests/web_addresses.rs`) |
+| WREQ-06 Web, except the address a plugin reports, which the transport plugin specification's own tickets prove at this layer: with no public address, and with public addresses and the one transport this release knows, `none`, the web monitor always starts; it prints `localhost`, then under each public address who can read its traffic and that it cannot tell whether the address is open to anyone, then the advice to stop the transport when the web monitor stops; a `web.transport` or `--transport` that names no installed plugin stops it at start with a climon2 error naming the setting | `wreq_06_with_no_public_address_c2_web_names_localhost_and_gives_the_advice`, `wreq_06_c2_web_says_who_can_read_the_traffic_of_each_public_address`, `wreq_06_a_transport_that_is_not_installed_stops_c2_web_naming_the_setting` (`climon2-e2e/tests/web_start.rs`) |
+| WREQ-06 (supplement, #1352), the plugin half through the seam, and the lines themselves: an address a transport reported is tagged with it and has the fixed sentence of each value of its two facts, the worst one for a fact that is missing, a port open to anyone included; a report that is no `https` origin is not served and is one line that repeats nothing of it; a provider's name is cut to 40 printable characters; the chosen plugin is started once, with the loopback port, and only once the port is held | `wreq_06_with_no_public_address_it_names_localhost_and_gives_the_advice`, `wreq_06_a_listed_address_is_treated_as_readable_by_a_third_party`, `wreq_06_a_reported_address_has_the_sentence_of_each_fact`, `a_report_that_is_no_address_is_said_to_be_not_served` (`src/described.rs`), `a_transport_that_names_no_installed_plugin_refuses_the_start`, `the_chosen_plugin_is_started_with_the_port_and_its_reports_are_taken`, `a_reported_address_that_is_no_https_origin_is_not_served`, `a_providers_name_is_cut_to_40_printable_characters` (`src/transport.rs`), `a_transport_that_is_not_installed_stops_the_start_naming_the_setting`, `a_refused_start_starts_no_transport` (`src/start.rs`), `wreq_06_a_start_says_who_can_read_each_address_and_records_what_was_reported` (`src/records.rs`), `lines_said_together_take_one_place_and_are_all_printed` (`src/terminal.rs`) |
+| WCMD-09 Web, except the address a plugin reports, which the transport plugin specification's own tickets prove at this layer: `-p`, `-a` and `-t`, short and long, each replace their setting for that run: the port listened on and the addresses served; `config.toml` is byte for byte as it was, and none is made where there was none; the next run is as the file has it | `wcmd_09_each_flag_replaces_its_setting_for_that_run_and_nothing_is_written` (`climon2-e2e/tests/web_start.rs`) |
+| WCMD-09 (supplement, #1352), the plugin half through the seam, and the flags themselves: an address a transport reported is served and described for that run beside the listed ones, is never written to `config.toml`, and is gone at the next run; each flag replaces its own setting and no other; a value its setting would refuse is a usage error; the CLI hands the flags to the web monitor in their long forms | `wcmd_09_a_reported_address_is_served_and_described_for_that_run_only`, `wcmd_09_a_flag_replaces_its_setting_for_that_run_and_writes_no_config` (`src/start.rs`), `the_three_flags_are_read_in_both_forms_and_handed_on_long`, `a_flag_value_its_setting_would_refuse_is_a_usage_error`, `each_flag_replaces_its_own_setting_and_no_other` (`climon2-core/tests/web.rs`), `the_flags_of_web_are_handed_to_the_web_monitor_in_their_long_forms` (`climon2-cli/tests/web.rs`) |
 | WREQ-03 Web: on the socket and each `POST`, only an `Origin` that matches `Host` passes, and every other case is 403; a forwarded host header refuses a request and never admits one. A pairing request that passes and states no build of this web monitor gets the 409; a request for the socket that passes and is no WebSocket upgrade gets the 400; the passkey requests are not built yet, so one that passes gets the 404 | `wreq_03_only_a_matching_origin_passes_and_a_forwarded_host_only_refuses` (`climon2-e2e/tests/web_requests.rs`) |
 | WREQ-08 Web, for the paths that exist so far: the page's files answer `GET` and `HEAD`; every other path and method, a cross-origin preflight request included, gets the one fixed 404 | `wreq_08_only_the_closed_list_answers_and_everything_else_gets_the_one_404` (`climon2-e2e/tests/web_requests.rs`) |
 | WREQ-09 Web, except the notification worker's answer, which does not exist yet: every answer of WREQ-02, 03 and 08, errors and redirects included, carries the exact policy and every fixed header with an exact content type, and none that must never be sent | `wreq_09_every_answer_carries_the_fixed_headers_and_none_that_must_never_be_sent` (`climon2-e2e/tests/web_requests.rs`) |

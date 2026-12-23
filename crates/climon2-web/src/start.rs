@@ -1,20 +1,29 @@
 //! Everything that can refuse the web monitor, checked in order: the one
-//! configuration snapshot, the home's lock, the listeners, the command
-//! socket and the state file. A web monitor that started holds the lock,
-//! the bound listeners and the socket until it ends.
+//! configuration snapshot, with what the flags put in place of a setting
+//! for this run, the transport plugin it names, the home's lock, the
+//! listeners, the command socket and the state file. A web monitor that
+//! started holds the lock, the bound listeners and the socket until it
+//! ends. The transport is started once the listeners are bound, so it
+//! never carries to a port that another program holds.
 use crate::{
     board::Board,
     control::Control,
+    described,
     listen::{self, Bind},
     preferences::Preferences,
     serve::Doors,
     settings,
     setup::Setup,
     state::{self, LOCK, Running, StateFile},
+    transport::{self, Chosen, Plugins, Reported},
 };
 use climon2_core::{
-    config::{ConfigSource, web::WebConfig},
+    config::{
+        ConfigSource,
+        web::{Origin, WebConfig},
+    },
     layout::HomeLayout,
+    web::Replaced,
 };
 use climon2_platform::{
     home_lock::{self, Held, Taken},
@@ -42,8 +51,13 @@ pub(crate) struct Serving {
     listeners: Vec<TcpListener>,
     /// The command socket, in the private runtime directory.
     control: Control,
-    /// The one configuration snapshot.
+    /// The one configuration snapshot, as it is for this run.
     config: WebConfig,
+    /// What the transport reported, for this run only.
+    reported: Vec<Reported>,
+    /// Every public address served: those the settings list, and those
+    /// of `reported`. Held in memory alone.
+    served: Vec<Origin>,
     /// The home's `web` folder.
     folder: PathBuf,
     /// Where the monitor library's thread puts its newest state.
@@ -70,7 +84,7 @@ impl Serving {
             listeners: &self.listeners,
             control: &mut self.control,
             folder: &self.folder,
-            addresses: &self.config.web().addresses,
+            addresses: &self.served,
             board: &self.board,
             setup: &self.setup,
             preferences: &mut self.preferences,
@@ -93,13 +107,40 @@ impl Serving {
     pub(crate) fn preferences(&self) -> &Preferences {
         &self.preferences
     }
+
+    /// What is said of its addresses when it starts: who can read the
+    /// traffic of each, and the advice.
+    pub(crate) fn described(&self) -> Vec<String> {
+        let web = self.config.web();
+        described::lines(web.port, &web.addresses, &self.reported)
+    }
+
+    /// What the transport reported.
+    pub(crate) fn reported(&self) -> &[Reported] {
+        &self.reported
+    }
+}
+
+/// What a start is given besides its home: what the flags of `c2 web` put
+/// in place of a setting for this run, and the transport plugins that are
+/// installed.
+pub(crate) struct Given<'a> {
+    pub(crate) replaced: &'a Replaced,
+    pub(crate) plugins: &'a dyn Plugins,
 }
 
 /// Starts the web monitor of the canonical climon2 home `home`, at the
-/// wall-clock time `now`, binding its listeners with `bind`.
-pub(crate) fn start(home: &Path, bind: Bind<'_>, now: Duration) -> io::Result<Serving> {
+/// wall-clock time `now`, binding its listeners with `bind`, with what it
+/// is `given`.
+pub(crate) fn start(
+    home: &Path,
+    bind: Bind<'_>,
+    now: Duration,
+    given: &Given<'_>,
+) -> io::Result<Serving> {
     let home = HomeLayout::at(home).map_err(io::Error::other)?;
-    let config = configuration(&home)?;
+    let config = given.replaced.applied(configuration(&home)?);
+    let transport = transport::chosen(&config.web().transport, given.plugins)?;
     let running = Running {
         pid: std::process::id(),
         port: config.web().port,
@@ -107,7 +148,7 @@ pub(crate) fn start(home: &Path, bind: Bind<'_>, now: Duration) -> io::Result<Se
         socket: socket(&home, &config)?,
     };
     let settings = settings::effective(&config)?;
-    Serving::begin(&home, config, &settings, &running, bind)
+    Serving::begin(&home, config, &settings, &running, (bind, transport))
 }
 
 /// Where the command socket goes: in the runtime directory that the
@@ -122,26 +163,36 @@ fn socket(home: &HomeLayout, config: &WebConfig) -> io::Result<String> {
 
 impl Serving {
     /// Takes what a web monitor holds while it runs, in the `web` folder of
-    /// `home`: the lock, then the listeners, then the command socket, then
-    /// the state file, which names that socket. `settings` are the
-    /// effective ones of `config`.
+    /// `home`: the lock, then the listeners, then what the `transport`
+    /// reports once it is started, then the command socket, then the state
+    /// file, which names that socket. `settings` are the effective ones of
+    /// `config`.
     fn begin(
         home: &HomeLayout,
         config: WebConfig,
         settings: &Value,
         running: &Running,
-        bind: Bind<'_>,
+        (bind, transport): (Bind<'_>, Option<Chosen>),
     ) -> io::Result<Self> {
         let folder = home.web();
         let setup = Setup::of(&config);
         let lock = locked(&folder, running)?;
         let listeners = listen::loopback(running.port, bind)?;
+        let reported = transport.map(|transport| transport.start(running.port));
+        let reported = reported.unwrap_or_default();
         let control = Control::listen(Path::new(&running.socket))?;
         let state = StateFile::write(&folder, running)?;
+        let listed = config.web().addresses.iter();
+        let served = listed
+            .chain(transport::served(&reported))
+            .cloned()
+            .collect();
         Ok(Self {
             listeners,
             control,
             config,
+            reported,
+            served,
             folder,
             board: Board::default(),
             setup,
@@ -185,11 +236,61 @@ fn lock(folder: &Path, running: &Running) -> io::Result<Held> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::{key_files, listen::tests::any_port};
+    use crate::{
+        key_files,
+        listen::tests::any_port,
+        request::Addresses,
+        transport::{
+            NoPlugins, Reach, Reads, Report,
+            tests::{StandIn, report},
+        },
+    };
+    use climon2_core::web::WebArgs;
     use climon2_platform::runtime::SocketStream;
     use std::{fs, net::TcpStream};
 
     const NOW: Duration = Duration::from_secs(1_797_498_720);
+
+    /// A start with no flag and no plugin installed, as `c2 web` alone
+    /// starts.
+    fn start(home: &Path, bind: Bind<'_>, now: Duration) -> io::Result<Serving> {
+        let given = Given {
+            replaced: &Replaced::default(),
+            plugins: &NoPlugins,
+        };
+        super::start(home, bind, now, &given)
+    }
+
+    /// A start of the home at `home` whose flag names the transport
+    /// `name`, which is installed and reports `reports`.
+    pub(crate) fn reporting(home: &Path, name: &'static str, reports: Vec<Report>) -> Serving {
+        let replaced = flags(&["--transport", name]);
+        let plugins = StandIn::named(name, reports);
+        let given = Given {
+            replaced: &replaced,
+            plugins: &plugins,
+        };
+        super::start(home, &any_port, NOW, &given).unwrap()
+    }
+
+    /// What the flags `flags` put in place of a setting.
+    fn flags(flags: &[&str]) -> Replaced {
+        let flags = flags.iter().map(std::ffi::OsString::from);
+        match WebArgs::parse(flags).unwrap() {
+            WebArgs::Run(replaced) => replaced,
+            WebArgs::Pair => panic!("flags, not a verb"),
+        }
+    }
+
+    /// Whether `serving` is served at `address`, as a browser names it.
+    fn serves(serving: &mut Serving, address: &str) -> bool {
+        Addresses::new(7280, serving.doors().addresses).serves(address)
+    }
+
+    /// A start of the home at `home` with no flag and no plugin installed.
+    pub(crate) fn plain(home: &Path) -> Serving {
+        start(home, &any_port, Duration::ZERO).unwrap()
+    }
 
     /// A climon2 home of a test's own, whose runtime directory goes when
     /// it does.
@@ -338,6 +439,198 @@ pub(crate) mod tests {
         assert_eq!(asked.get(), 7399);
         assert!(state(&home).contains("\"port\":7399,"), "{}", state(&home));
         drop(serving);
+    }
+
+    /// WCMD-09 (C6): each flag replaces its setting for that run: the port
+    /// listened on and named in the state file, and the public addresses
+    /// served. A setting with no flag stays. Nothing is written to
+    /// `config.toml`, and none is made where there was none.
+    #[test]
+    fn wcmd_09_a_flag_replaces_its_setting_for_that_run_and_writes_no_config() {
+        let file = "[web]\nport = 7301\naddresses = [\"https://file.example\"]\n";
+        for config in [Some(file), None] {
+            let home = home();
+            let path = home.path().join("config.toml");
+            if let Some(text) = config {
+                configured(&home, text);
+            }
+            let replaced = flags(&[
+                "--port",
+                "7399",
+                "--address",
+                "https://flag.example",
+                "--address",
+                "https://other.example:8443",
+                "--transport",
+                "none",
+            ]);
+            let asked = std::cell::Cell::new(0);
+            let bind = |family, port| {
+                asked.set(port);
+                any_port(family, port)
+            };
+            let given = Given {
+                replaced: &replaced,
+                plugins: &NoPlugins,
+            };
+            let mut serving = super::start(home.path(), &bind, NOW, &given).unwrap();
+            assert_eq!(asked.get(), 7399, "{config:?}");
+            assert!(state(&home).contains("\"port\":7399,"), "{}", state(&home));
+            assert!(serves(&mut serving, "https://flag.example"));
+            assert!(serves(&mut serving, "https://other.example:8443"));
+            assert!(!serves(&mut serving, "https://file.example"));
+            assert_eq!(serving.config().web().port, 7399);
+            drop(serving);
+            assert_eq!(fs::read_to_string(&path).ok().as_deref(), config);
+
+            // The next run has no flag: the settings are as the file has them.
+            let address_only = flags(&["--address", "https://flag.example"]);
+            let given = Given {
+                replaced: &address_only,
+                plugins: &NoPlugins,
+            };
+            let mut next = super::start(home.path(), &bind, NOW, &given).unwrap();
+            let filed = config.map_or(7280, |_| 7301);
+            assert_eq!(asked.get(), filed, "{config:?}");
+            assert!(serves(&mut next, "https://flag.example"));
+            drop(next);
+            let mut plain = start(home.path(), &bind, NOW).unwrap();
+            assert_eq!(asked.get(), filed, "{config:?}");
+            assert!(!serves(&mut plain, "https://flag.example"));
+            assert_eq!(serves(&mut plain, "https://file.example"), config.is_some());
+            assert_eq!(fs::read_to_string(&path).ok().as_deref(), config);
+        }
+    }
+
+    /// WCMD-09 (C18) and WREQ-06 (R10), the plugin halves, through the
+    /// seam: the transport the settings or the flag name is started, with
+    /// the loopback port and once. An address it reports is served for
+    /// that run beside the listed ones, and described. It is never written
+    /// to `config.toml`, and the next run does not serve it. The web
+    /// monitor starts whatever the transport reports, a port open to
+    /// anyone included.
+    #[test]
+    fn wcmd_09_a_reported_address_is_served_and_described_for_that_run_only() {
+        let listed = "[web]\naddresses = [\"https://file.example\"]\n";
+        let named = "[web]\naddresses = [\"https://file.example\"]\ntransport = \"mytunnel\"\n";
+        for (config, flag) in [(listed, &["--transport", "mytunnel"][..]), (named, &[])] {
+            let home = home();
+            configured(&home, config);
+            let reports = vec![
+                report(
+                    "https://open.example",
+                    Some(Reads::Provider("ngrok".to_owned())),
+                    Some(Reach::Open),
+                ),
+                report("not an address", Some(Reads::Devices), Some(Reach::Gated)),
+            ];
+            let plugins = StandIn::named("mytunnel", reports);
+            let replaced = flags(flag);
+            let given = Given {
+                replaced: &replaced,
+                plugins: &plugins,
+            };
+            let mut serving = super::start(home.path(), &any_port, NOW, &given).unwrap();
+            assert_eq!(*plugins.started.borrow(), [7280], "{config:?}");
+            assert!(serves(&mut serving, "https://open.example"));
+            assert!(serves(&mut serving, "https://file.example"));
+            assert!(serves(&mut serving, "http://localhost:7280"));
+            assert!(!serves(&mut serving, "https://not an address"));
+            assert_eq!(serving.doors().addresses.len(), 2);
+            let described = serving.described();
+            let at = described
+                .iter()
+                .position(|line| line == "  https://open.example        transport mytunnel")
+                .expect("the reported address is described");
+            assert_eq!(
+                described[at + 1..at + 3],
+                [
+                    "      ngrok can read and change everything sent through this address.",
+                    "      Anyone who knows this address can reach it; only a paired browser \
+                     gets in."
+                ]
+            );
+            assert!(described.contains(&"  https://file.example".to_owned()));
+            assert_eq!(serving.reported().len(), 2);
+            drop(serving);
+            let file = fs::read_to_string(home.path().join("config.toml")).unwrap();
+            assert_eq!(file, config);
+
+            // The next run, with no transport: the address is gone.
+            let none = flags(&["--transport", "none"]);
+            let given = Given {
+                replaced: &none,
+                plugins: &plugins,
+            };
+            let mut next = super::start(home.path(), &any_port, NOW, &given).unwrap();
+            assert_eq!(plugins.started.borrow().len(), 1, "started no second time");
+            assert!(!serves(&mut next, "https://open.example"));
+            assert!(serves(&mut next, "https://file.example"));
+            assert!(next.reported().is_empty());
+            let described = next.described().join("\n");
+            assert!(!described.contains("open.example"), "{described}");
+        }
+    }
+
+    /// A `web.transport` or a `--transport` that names no installed
+    /// plugin stops the start with an error that names the setting,
+    /// before the home's `web` folder is made. `--transport none` in
+    /// place of such a setting starts.
+    #[test]
+    fn a_transport_that_is_not_installed_stops_the_start_naming_the_setting() {
+        let message = "no transport plugin named \"tailscale\" is installed (the web.transport \
+                       setting, or --transport, names it; \"none\" starts no transport)";
+        for (config, flag) in [
+            ("web.transport = \"tailscale\"\n", &[][..]),
+            ("", &["--transport", "tailscale"]),
+            ("web.transport = \"none\"\n", &["--transport", "tailscale"]),
+        ] {
+            let home = home();
+            configured(&home, config);
+            let replaced = flags(flag);
+            let other = StandIn::named("ngrok", Vec::new());
+            let plugins: [&dyn Plugins; 2] = [&NoPlugins, &other];
+            for plugins in plugins {
+                let given = Given {
+                    replaced: &replaced,
+                    plugins,
+                };
+                let refused = refusal(super::start(home.path(), &any_port, NOW, &given));
+                assert_eq!(refused, message, "{config:?} {flag:?}");
+                assert!(!home.path().join("web").exists(), "{config:?} {flag:?}");
+            }
+            assert!(other.started.borrow().is_empty());
+        }
+        let home = home();
+        configured(&home, "web.transport = \"tailscale\"\n");
+        let replaced = flags(&["--transport", "none"]);
+        let given = Given {
+            replaced: &replaced,
+            plugins: &NoPlugins,
+        };
+        super::start(home.path(), &any_port, NOW, &given).expect("none starts no transport");
+    }
+
+    /// The transport is started only once the web monitor holds its port:
+    /// a start that the home's lock or a taken port refuses starts none.
+    #[test]
+    fn a_refused_start_starts_no_transport() {
+        let home = home();
+        let plugins = StandIn::named("mytunnel", Vec::new());
+        let replaced = flags(&["--transport", "mytunnel"]);
+        let given = Given {
+            replaced: &replaced,
+            plugins: &plugins,
+        };
+        let taken = |_, _| Err(io::Error::from(io::ErrorKind::AddrInUse));
+        assert!(super::start(home.path(), &taken, NOW, &given).is_err());
+        assert!(plugins.started.borrow().is_empty(), "the port was taken");
+        let first = start(home.path(), &any_port, NOW).unwrap();
+        assert!(super::start(home.path(), &any_port, NOW, &given).is_err());
+        assert!(plugins.started.borrow().is_empty(), "the home was locked");
+        drop(first);
+        super::start(home.path(), &any_port, NOW, &given).unwrap();
+        assert_eq!(*plugins.started.borrow(), [7280]);
     }
 
     /// PS2-3 (WLIFE-01): a second start in a home fails naming the first

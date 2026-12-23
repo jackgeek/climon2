@@ -91,6 +91,17 @@ pub fn unhurried(package: &Package, rest: &str) -> WebMonitor {
     }
 }
 
+/// `c2 <args>` for a web monitor as [`unhurried`] starts it: its clock
+/// stands still at its start, where the build has such a clock.
+pub fn unhurried_command(package: &Package, args: &[&str]) -> CommandBuilder {
+    let mut command = c2(package, args);
+    if !archive() {
+        let clock = WebClock::stopped(package.isolation.home().join("web-clock"));
+        command.env("CLIMON2_WEB_CLOCK", clock.file());
+    }
+    command
+}
+
 /// How many pings in a row [`next`] answers: 5 minutes of them.
 const PINGS: u32 = 60;
 
