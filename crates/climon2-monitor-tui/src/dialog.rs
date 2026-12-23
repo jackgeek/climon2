@@ -6,7 +6,12 @@
 //! the tint. Each is centred on the host and never over the band, at most
 //! as wide as its cap, otherwise as the host less a cell on each side, and
 //! on a host too small even for that it fills the area under the band.
-//! Pure.
+//! Each darkens what lies behind it first ([`crate::backdrop`]). Pure.
+use crate::{
+    backdrop::Backdrop,
+    buttons::{self, Button, Foot},
+    theme::Theme,
+};
 use climon2_monitor::truncate;
 use ratatui::{
     buffer::Buffer,
@@ -91,6 +96,8 @@ pub(crate) struct Look {
     pub(crate) line: Color,
     /// The drawers' background, if it can be made.
     pub(crate) tint: Option<Color>,
+    /// What darkens the cells behind it.
+    pub(crate) backdrop: Backdrop,
 }
 
 impl Look {
@@ -98,9 +105,27 @@ impl Look {
         Style::new().fg(self.line)
     }
 
-    /// Draws an empty dialog in `area` over whatever `buffer` holds there,
-    /// titled `title` unless that is empty; returns where its content goes.
+    /// Draws an empty dialog in `area` over whatever `buffer` holds, which
+    /// it darkens, titled `title` unless that is empty; returns where its
+    /// content goes.
     pub(crate) fn draw(self, area: Rect, title: &str, buffer: &mut Buffer) -> Inside {
+        // On a host too small for a dialog there is nothing to be behind.
+        if !area.is_empty() {
+            self.backdrop.behind_dialog(buffer);
+        }
+        self.panel(area, title, buffer)
+    }
+
+    /// [`Look::draw`] for a confirmation, which darkens less.
+    pub(crate) fn ask(self, area: Rect, title: &str, buffer: &mut Buffer) -> Inside {
+        if !area.is_empty() {
+            self.backdrop.behind_confirmation(buffer);
+        }
+        self.panel(area, title, buffer)
+    }
+
+    /// The empty dialog alone.
+    fn panel(self, area: Rect, title: &str, buffer: &mut Buffer) -> Inside {
         Clear.render(area, buffer);
         if let Some(tint) = self.tint {
             buffer.set_style(area, Style::new().bg(tint));
@@ -138,22 +163,33 @@ impl Look {
         buffer.set_stringn(area.x, y, rule, area.width.into(), self.line());
     }
 
-    /// Draws a confirmation titled `title` saying `lines`, centred on the
-    /// host over whatever `buffer` holds, as wide and tall as they need
-    /// and `under`, the host below the band, allows; returns where.
+    /// Draws a confirmation titled `title` saying `lines`, then after an
+    /// empty line its buttons, centred on the host over whatever `buffer`
+    /// holds, as wide and tall as they need and `under`, the host below the
+    /// band, allows; returns where. The buttons keep the last row on a host
+    /// too short for it all.
     pub(crate) fn confirm(
         self,
         (title, lines): (&str, Vec<Line<'static>>),
+        (foot, buttons, theme): (&Foot, &[Button], Theme),
         under: Rect,
         buffer: &mut Buffer,
     ) -> Rect {
-        let widest = lines.iter().map(Line::width).max().unwrap_or_default();
+        let widths = lines.iter().map(Line::width);
+        let widest = widths.chain([buttons::width(buttons)]).max();
+        let widest = widest.unwrap_or_default();
         // The title has a space, a cell of the edge and a corner each side.
         let width = cells(widest.max(title.width() + 2)).saturating_add(self.sides());
-        let height = cells(lines.len()).saturating_add(frame_rows(true, self.lined));
+        let height = cells(lines.len() + 2).saturating_add(frame_rows(true, self.lined));
         let area = centred(under, (width.min(across(under.width, width)), height));
-        let content = self.draw(area, title, buffer);
-        Paragraph::new(lines).render(content.text, buffer);
+        let content = self.ask(area, title, buffer);
+        let row = last_row(content.text);
+        let above = Rect {
+            height: content.text.height - row.height,
+            ..content.text
+        };
+        Paragraph::new(lines).render(above, buffer);
+        foot.draw(buttons, theme, row, buffer);
         area
     }
 
@@ -166,6 +202,16 @@ impl Look {
     pub(crate) fn room(self, under: Rect) -> usize {
         let width = across(under.width, u16::MAX);
         usize::from(width.saturating_sub(self.sides()))
+    }
+}
+
+/// The last row of `area`, if it has one.
+pub(crate) fn last_row(area: Rect) -> Rect {
+    let height = area.height.min(1);
+    Rect {
+        y: area.bottom() - height,
+        height,
+        ..area
     }
 }
 
@@ -184,6 +230,7 @@ pub(crate) mod tests {
         lined: true,
         line: Color::DarkGray,
         tint: None,
+        backdrop: Backdrop::NONE,
     };
     pub(crate) const BARE: Look = Look {
         lined: false,
@@ -319,6 +366,8 @@ pub(crate) mod tests {
         assert_eq!(drawn(LINED, 10, 3)[0], "╭─ key …─╮");
         assert_eq!(drawn(LINED, 4, 3)[0].trim_end(), "╭──╮");
         assert_eq!(drawn(BARE, 10, 3)[0], " key bin… ");
+        assert_eq!(drawn(BARE, 10, 1)[0], " key bin… ", "its only row");
+        assert_eq!(drawn(BARE, 3, 3)[0].trim(), "…", "its only cell");
         assert_eq!(drawn(BARE, 10, 0).concat().trim(), "");
         assert_eq!(drawn(LINED, 0, 0).concat().trim(), "");
     }
@@ -330,28 +379,31 @@ pub(crate) mod tests {
     fn chr_11_a_confirmation_is_as_wide_as_it_needs() {
         let asked = |look: Look, text: &str, (cols, rows): (u16, u16)| {
             let mut buffer = Buffer::empty(Rect::new(0, 0, cols, rows));
-            let lines = vec![Line::from(text.to_owned()), Line::from("[ Cancel ]")];
-            let area = look.confirm(("Reset all", lines), below(cols, rows), &mut buffer);
+            let lines = vec![Line::from(text.to_owned())];
+            let asked = (&Foot::new(0, 1), &[Button::new("Cancel")][..], plain());
+            let area = look.confirm(("Reset all", lines), asked, below(cols, rows), &mut buffer);
             (area, lines_of(&buffer, area))
         };
         let (area, shown) = asked(LINED, "Reset every key?", (80, 24));
-        assert_eq!(area, Rect::new(30, 10, 20, 4));
+        assert_eq!(area, Rect::new(30, 9, 20, 5));
         assert_eq!(
             shown,
             [
                 "╭─ Reset all ──────╮",
                 "│ Reset every key? │",
+                "│                  │",
                 "│ [ Cancel ]       │",
                 "╰──────────────────╯",
             ]
         );
         let (area, shown) = asked(BARE, "Reset every key?", (80, 24));
-        assert_eq!(area, Rect::new(31, 10, 18, 3));
+        assert_eq!(area, Rect::new(31, 10, 18, 4));
         assert_eq!(
             shown,
             [
                 " Reset all        ",
                 " Reset every key? ",
+                "                  ",
                 " [ Cancel ]       "
             ]
         );
@@ -364,10 +416,75 @@ pub(crate) mod tests {
         assert_eq!(LINED.room(Rect::ZERO), 0);
     }
 
+    fn plain() -> Theme {
+        Theme::new(None)
+    }
+
+    /// CHR-11, LNK-05 and DRW-08 (pure supplement, #1486): a confirmation
+    /// is as wide as its buttons need, and on a host too short for it all
+    /// they keep its last row, under the lines that fit, or show nothing.
+    #[test]
+    fn chr_11_a_short_confirmation_keeps_its_buttons() {
+        let asked = |rows: u16| {
+            let mut buffer = Buffer::empty(Rect::new(0, 0, 40, rows));
+            let lines = vec![Line::from("one"), Line::from("two")];
+            let buttons = [Button::new("Cancel"), Button::danger("Remove")];
+            let asked = (&Foot::new(0, 2), &buttons[..], plain());
+            let under = Rect::new(0, 0, 40, rows);
+            let area = LINED.confirm(("", lines), asked, under, &mut buffer);
+            let shown = lines_of(&buffer, area);
+            let lines = shown.iter().map(|line| line.trim_matches(['│', ' ']));
+            lines.map(str::to_owned).collect::<Vec<_>>()
+        };
+        let edge = "─".repeat(23);
+        let (top, bottom) = (format!("╭{edge}╮"), format!("╰{edge}╯"));
+        let (top, bottom) = (top.as_str(), bottom.as_str());
+        let buttons = "[ Cancel ] [ Remove ]";
+        assert_eq!(asked(9), [top, "one", "two", "", buttons, bottom]);
+        assert_eq!(asked(5), [top, "one", "two", buttons, bottom]);
+        assert_eq!(asked(4), [top, "one", buttons, bottom]);
+        assert_eq!(asked(3), [top, buttons, bottom]);
+        assert_eq!(asked(2), [top, bottom]);
+    }
+
     fn lines_of(buffer: &Buffer, area: Rect) -> Vec<String> {
         let row = |y| (area.x..area.right()).map(move |x| (x, y));
         (area.y..area.bottom())
             .map(|y| row(y).map(|cell| buffer[cell].symbol()).collect())
             .collect()
+    }
+
+    /// CHR-11 (pure supplement; chrome.md, "The backdrop"): a dialog darkens
+    /// all it lies over by half and a confirmation by 40%, never itself;
+    /// one with no room to be drawn darkens nothing.
+    #[test]
+    fn chr_11_a_dialog_darkens_what_it_lies_over_but_not_itself() {
+        let host = Rect::new(0, 0, 13, 7);
+        let look = Look {
+            backdrop: Backdrop::of(crate::backdrop::tests::host()),
+            ..LINED
+        };
+        let shown = |draw: &dyn Fn(&mut Buffer)| {
+            let mut buffer = Buffer::empty(host);
+            draw(&mut buffer);
+            [(0, 0), (12, 6), (0, 3), (4, 3)].map(|cell: (u16, u16)| buffer[cell].bg)
+        };
+        let area = Rect::new(2, 1, 5, 3);
+        let gray = |level| Color::Rgb(level, level, level);
+        let around = |dark| [dark, dark, dark, Color::Reset];
+        let drawn = shown(&|buffer| {
+            look.draw(area, "", buffer);
+        });
+        assert_eq!(drawn, around(gray(50)));
+        let asked = shown(&|buffer| {
+            let asked = (&Foot::new(0, 1), &[Button::new("")][..], plain());
+            look.confirm(("", Vec::new()), asked, host, buffer);
+        });
+        assert_eq!(asked, around(gray(60)));
+        let nowhere = shown(&|buffer| {
+            look.draw(Rect::ZERO, "", buffer);
+            look.ask(Rect::ZERO, "", buffer);
+        });
+        assert_eq!(nowhere, [Color::Reset; 4]);
     }
 }

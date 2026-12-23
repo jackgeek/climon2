@@ -568,7 +568,17 @@ page's title and the browser's clipboard.
   reads the host's clipboard.
 - A remote session's machine is drawn as a reversed chip, and the monitor
   never draws text from a session or a relay reversed as a run of its own, so
-  no title or name can pass for another machine's chip.
+  no title, name or note can pass for a machine's chip
+  ([#1474](https://github.com/jackgeek/climon2/issues/1474)). The monitor
+  draws a chip only from the machine it holds for a session or a relay, never
+  from a label's text, and the chip stays reversed with colour off. It
+  promises no more than that: the chip shows the name this home remembers
+  the relay by, which is not proof of which machine it is, and two names may
+  look alike or be cut to the same 16 cells; the links dialog shows each
+  relay's key fingerprint. A user who sets `tui.theme.machine` to a plain
+  style gives the difference up. The promise covers the chrome, not the
+  session's own screen, which the session draws as it likes inside its
+  frame.
 - A session's own clipboard writes still reach the host only through the
   user's copy command, as a
   [clipboard copy](../../GLOSSARY.md#status-and-attention).

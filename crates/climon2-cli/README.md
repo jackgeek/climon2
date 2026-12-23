@@ -112,7 +112,7 @@ running `pwsh` scripts, the monitor lists them, the selector switches
 between them, typed keys (Ctrl+C as `0x03`) reach only the selected one,
 a resize redraws the monitor and resizes the selected session, a session
 needing attention is toasted with one bell, the host hears only the
-monitor's own attention reports, prefix+j jumps to it, and prefix+x exits 0
+monitor's own attention reports, Ctrl+F jumps to it, and prefix+x exits 0
 leaving every session running. Each of these runs under both the Windows
 Terminal and the VS Code host models. Closing the console ends the monitor
 and leaves sessions running, and a library load held by an oplock leaves

@@ -133,6 +133,12 @@ impl Mouse {
         }
     }
 
+    /// The rows a wheel notch moves down a list: one, or one up when
+    /// negative; none for any other report.
+    pub(crate) fn notch(self) -> Option<isize> {
+        Notch::of(self).map(|notch| -notch.rows())
+    }
+
     /// The host cell as a 0-based column and row.
     pub(crate) fn host_cell(self) -> (u16, u16) {
         (self.column.saturating_sub(1), self.row.saturating_sub(1))
@@ -704,6 +710,9 @@ mod tests {
             assert_eq!(gesture(modifiers, false), Gesture::Click);
             assert_eq!(gesture(64 + modifiers, false), Gesture::WheelUp);
             assert_eq!(gesture(65 + modifiers, false), Gesture::WheelDown);
+            assert_eq!(mouse(64 + modifiers, 3, 3, false).notch(), Some(-1));
+            assert_eq!(mouse(65 + modifiers, 3, 3, false).notch(), Some(1));
+            assert_eq!(mouse(modifiers, 3, 3, false).notch(), None);
         }
         for (code, released) in [
             (0, true),

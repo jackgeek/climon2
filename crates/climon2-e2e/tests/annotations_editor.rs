@@ -1,6 +1,6 @@
 //! The annotations editor (#861;
 //! docs/for-humans/behaviour/monitor/annotations.md) through the packaged
-//! product, against real daemons: prefix+r, prefix+c and prefix+n open it
+//! product, against real daemons: Ctrl+R, Ctrl+U and prefix+n open it
 //! under the session, which it resizes (#1493), on their field; a colour is saved the moment
 //! it is chosen (#1203), and the name and note when the focus leaves them
 //! and when the editor closes, and another monitor sees it at once; a change
@@ -157,7 +157,7 @@ fn finished(package: &Package) {
 }
 
 /// ANN-01, ANN-02, ANN-03, ANN-04 and ANN-05 (Monitor, #861, #1493):
-/// prefix+r opens the editor under the session's frame, the band keeping
+/// Ctrl+R opens the editor under the session's frame, the band keeping
 /// its label and hiding its palette hint, and nothing typed reaches the
 /// session, which is resized once as it opens and once as it closes; the
 /// name typed and Tab save only the name, which the band and the heading
@@ -180,7 +180,7 @@ fn ann_01_each_field_is_saved_and_shown() {
     // once it has recorded the monitor's.
     sized(&package, "editee", ROWS - 5, COLS - 4);
     let before = sizes(&package, "editee").len();
-    terminal.send("\x1dr").unwrap();
+    terminal.send("\x12").unwrap();
     shows(&terminal, "the editor on the name", |screen| {
         editing(screen, "editee")
             && labelled(screen, "editee")
@@ -333,7 +333,7 @@ fn chr_10_a_black_session_is_named_in_bright_black() {
     let mut terminal = monitor(&package, ROWS);
     started(&terminal, "night");
     let (black, gray) = (AnsiColor::Black, AnsiColor::BrightBlack);
-    terminal.send("\x1drapi\r\x1b[C").unwrap();
+    terminal.send("\x12api\r\x1b[C").unwrap();
     terminal.send(ESCAPE).unwrap();
     shows(&terminal, "named", |screen| labelled(screen, "api • night"));
     terminal.send("\x13").unwrap();
@@ -357,7 +357,7 @@ fn chr_10_a_black_session_is_named_in_bright_black() {
                     cell.text == *text && cell.foreground == Color::Ansi(*colour)
                 })
         });
-        terminal.send(format!("\x1dc\x1b[B{ESCAPE}")).unwrap();
+        terminal.send(format!("\x15\x1b[B{ESCAPE}")).unwrap();
     }
     exited(terminal);
     finished(&package);
@@ -385,7 +385,7 @@ fn ann_03_each_colour_chosen_is_saved_at_once() {
     let mut second = monitor(&package, ROWS);
     started(&second, "painted");
     for terminal in [&mut first, &mut second] {
-        terminal.send("\x1dc").unwrap();
+        terminal.send("\x15").unwrap();
         shows(terminal, "the picker on none", |screen| {
             editing(screen, "painted") && chosen(screen, "none")
         });
@@ -450,10 +450,10 @@ fn ann_07_a_change_elsewhere_keeps_the_draft() {
     started(&first, "shared");
     let mut second = monitor(&package, ROWS);
     started(&second, "shared");
-    first.send("\x1dr").unwrap();
+    first.send("\x12").unwrap();
     first.send("mine").unwrap();
     shows(&first, "the draft", |screen| named(screen, "mine"));
-    second.send("\x1dr").unwrap();
+    second.send("\x12").unwrap();
     second.send(format!("theirs{ESCAPE}")).unwrap();
     shows(&second, "renamed", |screen| {
         labelled(screen, "theirs • shared")
@@ -461,7 +461,7 @@ fn ann_07_a_change_elsewhere_keeps_the_draft() {
     shows(&first, "the conflict", |screen| {
         named(screen, "mine") && screen.contains("Changed on another monitor")
     });
-    second.send(format!("\x1dc\x1b[C\x1b[C{ESCAPE}")).unwrap();
+    second.send(format!("\x15\x1b[C\x1b[C{ESCAPE}")).unwrap();
     shows(&first, "red in place", |screen| chosen(screen, "red"));
     first.send("\x12").unwrap();
     shows(&first, "the new name restored", |screen| {
@@ -476,7 +476,7 @@ fn ann_07_a_change_elsewhere_keeps_the_draft() {
     finished(&package);
 }
 
-/// ANN-01 and ANN-09 (Monitor, #861): on a 4-row host prefix+r does
+/// ANN-01 and ANN-09 (Monitor, #861): on a 4-row host Ctrl+R does
 /// nothing; on a 5-row host it opens below the status bar; shrinking the
 /// host to 4 rows with a draft closes the editor as Escape does, saving
 /// the draft, and a `Host too small` toast says why.
@@ -494,9 +494,9 @@ fn ann_09_a_host_too_small_closes_the_editor() {
     // finds both waiting takes the resize first, and one woken by the keys
     // reads them first. So each step waits for the monitor to have acted
     // on the one before (#1102). The monitor takes keys in order: the dot
-    // reaching the session shows that both prefix+r went to a 4-row
+    // reaching the session shows that both Ctrl+R went to a 4-row
     // monitor, which passed neither on.
-    terminal.send("\x1dr\x1dr.").unwrap();
+    terminal.send("\x12\x12.").unwrap();
     give_up::wait_for("the keys taken at 4 rows", || {
         (!got(&package, "tiny").is_empty()).then_some(())
     });
@@ -507,7 +507,7 @@ fn ann_09_a_host_too_small_closes_the_editor() {
     shows(&terminal, "the bar on 5 rows", |screen| {
         row(screen, 0).contains("tiny") && !screen.contains("Name ")
     });
-    terminal.send("\x1dr").unwrap();
+    terminal.send("\x12").unwrap();
     shows(&terminal, "the editor below the bar", |screen| {
         row(screen, 1).starts_with("  Name   [ ")
     });
@@ -594,7 +594,7 @@ fn ann_08_an_ended_session_is_read_only() {
     shows(&terminal, "the session ended", |screen| {
         labelled(screen, "ended") && row(screen, 0).contains("Succeeded")
     });
-    terminal.send("\x1dr").unwrap();
+    terminal.send("\x12").unwrap();
     shows(&terminal, "read-only", |screen| {
         editing(screen, "ended") && screen.contains("The session has ended")
     });
@@ -626,7 +626,7 @@ fn ann_02_the_editor_resizes_the_session_and_its_note_scrolls() {
     let cols = COLS - 24 - 4;
     sized(&package, "beside", ROWS - 5, cols);
     let before = sizes(&package, "beside").len();
-    terminal.send("\x1dr").unwrap();
+    terminal.send("\x12").unwrap();
     let beside = |screen: &str, row: usize| -> String {
         let line = screen.lines().nth(row).unwrap_or_default();
         line.chars().skip(24).collect()
@@ -651,9 +651,9 @@ fn ann_02_the_editor_resizes_the_session_and_its_note_scrolls() {
         opens(screen, 24, "beside") && !screen.contains("Names are at most")
     });
     sized(&package, "beside", ROWS - 5 - 6, cols);
-    // Prefix+h, then on to the note: the drawers stay. Leaving the name
+    // Ctrl+O, then on to the note: the drawers stay. Leaving the name
     // saves it, so the heading ends up naming the session by it.
-    terminal.send("\x1dh\t\r").unwrap();
+    terminal.send("\x0f\t\r").unwrap();
     let words: Vec<String> = (10..80).map(|word| format!("word{word}")).collect();
     terminal.send(words.join(" ")).unwrap();
     let saved = format!("{} • beside", "n".repeat(63));
@@ -680,7 +680,7 @@ fn ann_02_the_editor_resizes_the_session_and_its_note_scrolls() {
 }
 
 /// CHR-12 (Monitor, #911, #1493): with a one-second slide, on a host that
-/// answers the colour queries, prefix+r opens the editor with no slide of
+/// answers the colour queries, Ctrl+R opens the editor with no slide of
 /// its own and the name typed after it goes to its name field; Escape saves
 /// the name and closes it. The session is resized once for each, and gets
 /// none of the keys.
@@ -706,7 +706,7 @@ fn chr_12_the_editor_opens_and_closes_without_a_slide() {
     started(&terminal, "editee");
     sized(&package, "editee", ROWS - 5, COLS - 4);
     let before = sizes(&package, "editee").len();
-    terminal.send("\x1drapi").unwrap();
+    terminal.send("\x12api").unwrap();
     shows(&terminal, "the editor open on the name typed", |screen| {
         editing(screen, "editee") && named(screen, "api")
     });

@@ -78,7 +78,10 @@ each element takes its setting, and a missing field its default. The session
 frame, the selected drawer row's frame and the band's label take the selected
 session's colour. A session with no colour takes `tui.theme.drawer.selected`,
 whose default is `{ color = "bright-black", bold = true }` (it was magenta,
-the colour of an earlier marker). Dialog lines never take a session's colour:
+the colour of an earlier marker). Its colour is the frame's alone, and the
+selected row's title takes only its `bold` and `italic`: the title is the
+session's own text, so no setting reverses or fills it, which would let it
+look like a [machine chip](#the-machine-chip). Dialog lines never take a session's colour:
 see [Dialogs](#dialogs). The exception is
 [a black session](annotations.md#a-black-or-bright-black-session): its frames
 are black, but its label and name are bright black, so that they can be read.
@@ -365,9 +368,11 @@ The [read-only history](#read-only-history) tab sits in the frame's top edge.
 
 ## The machine chip
 
-A remote session's machine, the name of the relay it is reached through, is
-drawn as a **chip**: reversed in the default colours, padded one space each
-side (` laptop `). It appears:
+**Implemented** ([#1474](https://github.com/jackgeek/climon2/issues/1474)).
+A remote session's machine, the name this climon2 home remembers its relay
+by, is drawn as a **chip**: reversed in the default colours, padded one space
+each side (` laptop `). A chip is at most 16 cells wide, padding included; a
+longer name is cut with `…` at a cell-safe width. It appears:
 
 - in the sessions list's machine column;
 - in toasts about a session: the chip, a space, then the label, where
@@ -376,16 +381,38 @@ side (` laptop `). It appears:
 - in [link toasts](toasts.md#link-toasts): the relay's chip, then what
   happened, such as ` buildbox ` then `Link lost`.
 
-The small drawer's rows keep the machine as plain text, the collapsed drawer
-shows no machine, and a local session has no chip. The sessions search still
+The small drawer's rows keep the machine as plain bright black text, the
+collapsed drawer and the band show no machine, and a local session has no
+chip: its cell in the sessions list is blank. The sessions search still
 matches a machine's text. The chip's style is `tui.theme.machine`, whose
-default is `{ inverted = true }`; a user may set it quieter.
+default is `{ inverted = true }`; a user may set it quieter. In a toast the
+chip fades with the toast's text.
 
 Text that comes from a session or a relay, such as a title, a name or a
 note, is never drawn reversed in the chrome as a run of its own, so nothing a
 session writes can pass for a chip: a title or name that holds a machine's
 name and `: ` draws no chip (STA-10). A reversed highlight across a whole row
-is not such a run.
+is not such a run, nor is a [brightened](#colour) one. On the highlighted row
+of the sessions list the chip still stands apart from the name and title
+beside it: where the row is brightened the chip stays reversed, and where the
+row is reversed the chip is drawn the other way about, as the row's status
+label is. In the small drawer the machine on a brightened row keeps its
+bright black, and on a reversed row it takes the row's own style.
+
+The monitor draws a chip only from the machine it holds for the row or the
+relay, never from a label's text. With colour off the chip stays reversed,
+because reversing is not a colour, so it is told apart as it is with colour
+on. Three limits remain:
+
+- The chip shows a name, not a proof. The name is the one the user accepted
+  or typed when pairing, and no two relays of one home share a name, but two
+  names may look alike, and two long names cut to 16 cells may read the same.
+  The [links dialog](links-dialog.md) shows each relay's whole name and key
+  fingerprint.
+- A user who sets `tui.theme.machine` to a style with nothing reversed, bold
+  or coloured gives up the difference: the chip is then padded plain text.
+- The session's own screen is the session's to draw. Reversed text there is
+  inside the session frame, not in the chrome.
 
 ## The pending-prefix cue
 
@@ -492,7 +519,9 @@ or `[ Keep name ]`; a confirmation ends with
 - The focused button is bold on the highlight's [brightened fill](#colour),
   or reversed where that cannot be drawn.
 - A row of buttons too wide for its dialog drops its key letters first, then
-  whole buttons, whose keys still work.
+  whole buttons from its end, whose keys still work. The focused button is
+  never dropped, so no key presses a button out of sight; moving the focus to
+  a dropped button shows it.
 
 ## Scroll bars
 

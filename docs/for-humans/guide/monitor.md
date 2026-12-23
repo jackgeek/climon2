@@ -100,7 +100,8 @@ session again in the selector also takes control.
 The selector lists every session with its status on the left and its title
 (or its command, if it has no title) on the right. Sessions that need
 attention come first. While the monitor remembers a relay, a machine column
-sits between them: `local`, or the relay's name (see
+sits between them: blank for this machine's sessions, and the relay's name on
+a reversed patch, a chip, for a session on another machine (see
 [Sessions on other machines](links.md#what-the-monitor-shows)).
 
 | Key | Action |
@@ -142,13 +143,13 @@ rules.
 When a session starts needing attention, the monitor:
 
 - shows a **toast**, a short notice in the bottom-right corner that names the
-  session and the keys to jump to it (`Ctrl+] then j` by default);
+  session and the keys to jump to it (`Ctrl+F` by default);
 - rings your terminal's bell, once per toast;
 - tells your terminal that something needs attention, through its own
   [OSC 7501 reports](../protocol/README.md#monitor-to-host-status-and-bell).
   Your terminal can use this to flag the window or tab.
 
-The escape prefix then `j` jumps to the session that most recently started
+`Ctrl+F` jumps to the session that most recently started
 needing attention. That may not be the session the toast was about, if
 another one came after it.
 
@@ -221,8 +222,8 @@ Plain `c2 exec` and `c2 attach` never pass a copy on, and no setting lets a
 copy reach your terminal without the key.
 
 A copy made inside a session on another machine, reached through a link,
-is offered the same way, and its toast names the machine
-(`Alpha on yak: copied 5 B`). The copy stays on that machine until you
+is offered the same way, and its toast starts with the machine's chip
+(` yak ` then `Alpha: copied 5 B`). The copy stays on that machine until you
 press the key. This monitor's own limit applies to it.
 
 ## The key introduction
@@ -268,10 +269,9 @@ escape prefix and your take-control key (the line is left out when that key is
 - Space ticks **Don't show again**, or unticks it, and saves your choice at
   once. While it is ticked, the monitor starts without the dialog. It also
   starts without it while `tui.show_key_hints` is false.
-- The escape prefix then `?` always opens it again, as help. If you open help
-  over the session list, closing it takes you back to your search.
+- `Ctrl+B` lists every key at any time, on the key bindings screen.
 - The dialog ignores every other key and any paste. The escape prefix then `x`
-  still exits, and the escape prefix then `j` closes it and jumps.
+  still exits, and `Ctrl+F` closes it and jumps.
 - Pressing the escape prefix twice sends that key to the dialog. So with
   `Ctrl+M` (Enter) as the prefix, Enter Enter continues.
 - A bare Escape closes it, unless `Ctrl+[` is your prefix. Then Escape is the

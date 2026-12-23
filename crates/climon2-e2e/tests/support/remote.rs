@@ -179,7 +179,7 @@ pub fn sessions_until(package: &Package, done: impl Fn(&[String]) -> bool) {
 /// there, and Enter waits until the screen shows it highlighted: an Enter
 /// with no row highlighted would do nothing, and nothing would show it.
 pub fn enter(monitor: &mut Terminal, text: &str) {
-    monitor.send("\x1dg").unwrap();
+    monitor.send("\x07").unwrap();
     let open = |screen: &str| super::drawer::large(screen).is_some();
     monitor.wait_for_screen(open).unwrap();
     monitor.send(text).unwrap();

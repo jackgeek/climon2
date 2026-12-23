@@ -1,13 +1,14 @@
 //! The key bindings screen (#853; docs/for-humans/behaviour/monitor/keys.md,
-//! "Key bindings screen"; docs/tui/keyboard.md): prefix `?` opens it, a
+//! "Key bindings screen"; docs/tui/keyboard.md): `Ctrl+B` opens it, a
 //! modal box below the top row that lists every command under its group
 //! with its keys in Direct and Prefixed mode and where they come from.
 //! Enter captures a new key for the highlighted command, refusing keys
 //! that cannot be bound with why; Delete removes one of its keys, `R`
-//! resets it and `Shift+R` resets every command after a confirmation.
+//! resets it and `Shift+R` resets every command after a confirmation. A
+//! wheel notch over the list moves the highlight as Up and Down do.
 //! Every change is saved to `keybindings.toml` through the library's
 //! [`Bindings`].
-use crate::{keys, router::Key as HostKey, router::Routed};
+use crate::{keys, mouse::Mouse, router::Key as HostKey, router::Routed};
 use climon2_monitor::{
     command::{
         Bindings, Capture, Code, Command, Key, KeyMode, Keymap, LibraryCommand, Mark, marks,
@@ -154,12 +155,18 @@ impl KeyBindings {
         self.open && matches!(self.state, State::Capturing(_))
     }
 
-    /// Input while it is open; pastes and mouse reports do nothing, and a
-    /// paste is never captured. Returns whether the keys changed.
+    /// Input while it is open; pastes do nothing, and are never captured.
+    /// Returns whether the keys changed.
     pub(crate) fn input(&mut self, input: &Routed) -> bool {
-        let Some((key, named)) = named(input) else {
-            return false;
-        };
+        if let Routed::Mouse(mouse) = input {
+            return self.mouse(*mouse);
+        }
+        named(input).is_some_and(|(key, named)| self.pressed(key, named))
+    }
+
+    /// A key for the list, the capture or the confirmation, whichever is
+    /// open. Returns whether the keys changed.
+    fn pressed(&mut self, key: &HostKey, named: Option<Key>) -> bool {
         let message = self.message.take();
         match std::mem::replace(&mut self.state, State::Browsing) {
             State::Browsing => self.browse(key, message),
@@ -167,6 +174,15 @@ impl KeyBindings {
             State::Replacing(capture, replace) => self.replacing(key, capture, replace),
             State::ResettingAll(reset) => self.resetting(key, reset),
         }
+    }
+
+    /// A wheel notch in the list moves the highlight a command, what the
+    /// last action said staying; one while a key is captured or a
+    /// confirmation asks, and any other report, does nothing.
+    fn mouse(&mut self, mouse: Mouse) -> bool {
+        let browsing = matches!(self.state, State::Browsing);
+        let notch = mouse.notch().filter(|_| browsing);
+        notch.is_some_and(|by| self.step(by))
     }
 
     fn highlighted(&self) -> Command {
@@ -455,10 +471,7 @@ pub(crate) mod tests {
         screen.open();
         assert!(screen.input(&bytes(DELETE)));
         let text = || std::fs::read_to_string(home.layout.keybindings()).unwrap();
-        assert_eq!(
-            text(),
-            "version = 1\n\n[bindings]\npalette = [\"Ctrl+P\"]\n"
-        );
+        assert_eq!(text(), "version = 1\n\n[bindings]\npalette = []\n");
         assert!(screen.input(&bytes(b"r")));
         assert_eq!(text(), "version = 1\n\n[bindings]\n");
         screen.input(&bytes(DELETE));
@@ -489,7 +502,54 @@ pub(crate) mod tests {
         assert!(screen.input(&bytes(ENTER)));
         assert_eq!(text(), "version = 1\n\n[bindings]\n");
         let palette = Command::by_id("palette").unwrap();
-        assert_eq!(screen.keymap().keys(palette).len(), 2);
+        assert_eq!(screen.keymap().keys(palette).len(), 1);
+    }
+
+    /// KEY-08 (pure supplement, #1488): each wheel notch moves the
+    /// highlight one command, never wrapping and changing no key, and what
+    /// the last action said stays until the next key; it does nothing while
+    /// a key is captured or a confirmation asks.
+    #[test]
+    fn key_08_the_wheel_moves_the_highlight_only_in_the_list() {
+        let home = home();
+        let mut screen = closed(&home.layout);
+        screen.open();
+        let wheel = |code: u16| {
+            Routed::Mouse(crate::mouse::Mouse {
+                code,
+                column: 9,
+                row: 9,
+                released: false,
+            })
+        };
+        let (up, down) = (wheel(64), wheel(65));
+        let all = commands();
+        assert!(!screen.input(&up));
+        assert_eq!(screen.highlighted(), all[0], "no wrap");
+        screen.message = Some("said".to_owned());
+        assert!(!screen.input(&down));
+        assert_eq!(screen.highlighted(), all[1]);
+        assert_eq!(screen.message.as_deref(), Some("said"));
+        assert!(!screen.input(&wheel(0)), "a click");
+        assert_eq!(screen.highlighted(), all[1]);
+        screen.input(&up);
+        assert_eq!(screen.highlighted(), all[0]);
+        for _ in 0..all.len() {
+            screen.input(&down);
+        }
+        assert_eq!(Some(&screen.highlighted()), all.last(), "no wrap");
+
+        screen.highlight = 0;
+        screen.input(&bytes(ENTER));
+        screen.input(&down);
+        assert!(screen.capturing(), "still awaited");
+        screen.input(&ESCAPE);
+        assert_eq!(screen.highlighted(), all[0], "while capturing");
+        screen.input(&bytes(b"R"));
+        screen.input(&down);
+        assert!(matches!(screen.state, State::ResettingAll(false)));
+        screen.input(&ESCAPE);
+        assert_eq!(screen.highlighted(), all[0], "over the confirmation");
     }
 
     /// KEY-09 (pure supplement, #854): on a kitty host the screen binds the
@@ -514,7 +574,7 @@ pub(crate) mod tests {
             .iter()
             .map(|(key, _)| key.to_string())
             .collect();
-        assert_eq!(shown, ["J", "Ctrl+Shift+S"]);
+        assert_eq!(shown, ["Ctrl+F", "Ctrl+Shift+S"]);
     }
 
     /// KEY-09: Enter captures a key: refused keys say why and capture
@@ -563,7 +623,7 @@ pub(crate) mod tests {
             .iter()
             .map(|(key, _)| key.to_string())
             .collect();
-        assert_eq!(shown, ["J", "Alt+Right"]);
+        assert_eq!(shown, ["Ctrl+F", "Alt+Right"]);
         screen.input(&bytes(ENTER));
         assert!(screen.input(&bytes(b"U")));
         let shown: Vec<String> = screen
@@ -572,10 +632,10 @@ pub(crate) mod tests {
             .iter()
             .map(|(key, _)| key.to_string())
             .collect();
-        assert_eq!(shown, ["J", "Shift+U"]);
+        assert_eq!(shown, ["Ctrl+F", "Shift+U"]);
         assert_eq!(
             screen.keymap().spelled(jump, KeyMode::Direct),
-            ["Ctrl+5 then J", "Ctrl+5 then Shift+U"]
+            ["Ctrl+F", "Ctrl+5 then Shift+U"]
         );
         screen.input(&bytes(ENTER));
         assert!(!screen.input(&bytes(b"\x19")));
@@ -629,7 +689,7 @@ pub(crate) mod tests {
         assert!(screen.input(&bytes(DELETE)));
         assert!(reason(&screen, 200, 40).starts_with("Could not save key bindings: "));
         let palette = Command::by_id("palette").unwrap();
-        assert_eq!(screen.keymap().keys(palette).len(), 1);
+        assert!(screen.keymap().keys(palette).is_empty());
     }
 
     /// SET-08 (#975): `R` on a command whose entry is ignored, its keys the
@@ -639,28 +699,31 @@ pub(crate) mod tests {
     fn set08_an_ignored_entry_can_be_reset() {
         let one: &[&[u8]] = &[b"r"];
         let all: &[&[u8]] = &[b"R", b"\t", ENTER];
-        let palette = "Direct: Ctrl+P, Ctrl+5 then P  \
-                       Prefixed: Ctrl+5 then P, Ctrl+5 then Ctrl+P";
+        let shown = "Direct: Alt+Down, Ctrl+5 then Down  \
+                     Prefixed: Ctrl+5 then Alt+Down, Ctrl+5 then Down";
         for resetting in [one, all] {
             let home = home();
             fs_write(
                 &home.layout,
-                "version = 1\n[bindings]\npalette = \"F13\"\n\"some.later\" = \"F13\"\n",
+                "version = 1\n[bindings]\n\"sessions.next\" = \"F13\"\n\"some.later\" = \"F13\"\n",
             );
             let mut screen = closed(&home.layout);
             screen.open();
-            assert!(reason(&screen, 200, 40).starts_with("Saved key bindings: palette: "));
+            assert!(reason(&screen, 200, 40).starts_with("Saved key bindings: sessions.next: "));
+            highlight(&mut screen, "sessions.next");
             for key in resetting {
                 screen.input(&bytes(key));
             }
-            assert_eq!(reason(&screen, 200, 40), palette);
+            assert_eq!(reason(&screen, 200, 40), shown);
             assert_eq!(
                 std::fs::read_to_string(home.layout.keybindings()).unwrap(),
                 "version = 1\n[bindings]\n\"some.later\" = \"F13\"\n"
             );
             let mut again = closed(&home.layout);
             again.open();
-            assert_eq!(reason(&again, 200, 40), palette);
+            assert_eq!(reason(&again, 200, 40), "");
+            highlight(&mut again, "sessions.next");
+            assert_eq!(reason(&again, 200, 40), shown);
         }
     }
 
@@ -706,7 +769,7 @@ pub(crate) mod tests {
         screen.input(&bytes(b"\x1b[Z"));
         assert!(screen.input(&bytes(ENTER)), "Reset all had the focus");
         let palette = Command::by_id("palette").unwrap();
-        assert_eq!(screen.keymap().keys(palette).len(), 2);
+        assert_eq!(screen.keymap().keys(palette).len(), 1);
     }
 
     /// SET-08: a failed save's message is not replaced by the captured
@@ -719,8 +782,8 @@ pub(crate) mod tests {
         screen.open();
         highlight(&mut screen, "attention.jump");
         screen.input(&bytes(ENTER));
-        // Ctrl+U, which a legacy host sends as it sends Ctrl+Shift+U.
-        assert!(screen.input(&bytes(b"\x15")));
+        // Ctrl+A, which a legacy host sends as it sends Ctrl+Shift+A.
+        assert!(screen.input(&bytes(b"\x01")));
         assert!(reason(&screen, 200, 40).starts_with("Could not save key bindings: "));
     }
 }

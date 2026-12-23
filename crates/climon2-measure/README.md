@@ -153,9 +153,10 @@ remote, in place of local ones:
    `s001`..., are local and write at the background rate.
 2. That user runs `c2 relay --listen 127.0.0.1:0` at the default
    `relay.limits`. The case's hub monitor pairs with it as `c2 monitor pair`
-   does, with the PIN its pair box shows, and names it `relay`: the host name
-   it suggests can be 64 bytes long, which leaves the sessions drawer's rows
-   no room for the titles the harness finds sessions by (#1214).
+   does, with the PIN its pair box shows, and names it `r`: its chip then
+   leaves the sessions drawer's rows room for the titles the harness finds
+   sessions by, beside the widest status on 80 columns. The host name the
+   relay suggests can be 64 bytes long and leave none (#1214).
 3. The hub monitor dials a loopback forwarder in the harness rather than the
    relay. The forwarder carries the hub monitor's bytes at once and the
    relay's at 65536 B/s, a quarter of one remote session's output, with a
@@ -265,9 +266,9 @@ per run. `report.json` keeps every latency sample.
 - **Latency** (`evaluate.rs`), from the probe's keys or trigger to the first
   host bytes or screen state that show the result on an emulated host terminal
   (`climon2-test-term`): input (echo round trip, an upper bound on dispatch),
-  sessions list (prefix+g until the large drawer starts to slide in; its
+  sessions list (Ctrl+G until the large drawer starts to slide in; its
   designed 150 ms slide is not latency), global action (Escape, until it
-  starts to slide out), links dialog (prefix+l until it is drawn), attention
+  starts to slide out), links dialog (Ctrl+L until it is drawn), attention
   (until the toast starts to show, its top-left corner drawn: the redesigned
   toast rings its bell only after its 400 ms border draw, so the bell no
   longer marks it), exit start (prefix+x until the host leaves the alternate

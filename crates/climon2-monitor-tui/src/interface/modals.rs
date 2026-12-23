@@ -23,6 +23,27 @@ impl Interface {
     /// Input no application takes goes to the command palette while it is
     /// open, over whatever else is; otherwise to what lies under it.
     fn modal_input(&mut self, input: &Routed) -> Option<Ending> {
+        match input {
+            Routed::Mouse(mouse) if self.device.screen.on_backdrop(mouse.host_cell()) => {
+                self.backdrop_input(*mouse)
+            }
+            _ => self.topmost_input(input),
+        }
+    }
+
+    /// A mouse report on the backdrop, which nothing beneath gets: a click
+    /// is Escape to the topmost dialog, or nothing to a form (chrome.md,
+    /// "Closing with a click"), and the wheel and any other report do
+    /// nothing.
+    fn backdrop_input(&mut self, mouse: Mouse) -> Option<Ending> {
+        let click = mouse.gesture() == mouse::Gesture::Click;
+        if click && self.device.dismissible() {
+            return self.topmost_input(&Routed::Key(router::Key::Escape));
+        }
+        None
+    }
+
+    fn topmost_input(&mut self, input: &Routed) -> Option<Ending> {
         if self.device.palette.is_open() {
             return self.palette_input(input);
         }
@@ -76,6 +97,23 @@ impl Interface {
             return self.session_key(input);
         }
         None
+    }
+
+    /// The command `input` runs as a key of the element that holds the keys
+    /// now, which comes before one that acts everywhere: the open
+    /// annotations editor's, the links dialog's, or, with nothing open, the
+    /// take control screen's.
+    pub(super) fn local_command(&self, input: &Routed) -> Option<Command> {
+        if self.device.palette.is_open() || self.device.bindings.is_open() {
+            return None;
+        }
+        if self.device.editor.is_some() {
+            return self.editor_command(input);
+        }
+        self.relay_command(input).or_else(|| {
+            let command = self.take_control_command(input)?;
+            self.runnable(command, &self.now()).then_some(command)
+        })
     }
 
     /// The command a key runs on the take control screen: the take-control key's.
@@ -157,7 +195,7 @@ mod tests {
     use super::super::tests::{Runtime, Stopping, started};
     use super::{Command, ConsumerCommand, revealed};
 
-    /// KEY-08 (Monitor supplement, #853): prefix+? opens the key bindings
+    /// KEY-08 (Monitor supplement, #853): Ctrl+B opens the key bindings
     /// screen; a key captured there for exit takes effect at once, is shown
     /// in the hints and is saved; while capturing, a command's key is
     /// captured, not run.
@@ -168,29 +206,29 @@ mod tests {
         let runtime = Runtime::prepared(&home);
         let mut stopping = Stopping(started(&home), runtime);
         let interface = &mut stopping.0;
-        interface.input(b"\x1d?").unwrap();
+        interface.input(b"\x02").unwrap();
         assert!(interface.device.bindings.is_open());
         assert_eq!(
             interface.device.context().modal,
             Some(super::Modal::KeyBindings)
         );
-        // Exit is the ninth command; Enter captures, and Ctrl+P, the
-        // palette's key, is captured for it.
+        // Exit is the ninth command; Enter captures, and Ctrl+A is
+        // captured for it.
         interface.input(&b"\x1b[B".repeat(8)).unwrap();
         interface.input(b"\r").unwrap();
         assert!(interface.device.bindings.capturing());
-        assert_eq!(interface.input(b"\x0f").unwrap(), None);
+        assert_eq!(interface.input(b"\x01").unwrap(), None);
         assert!(!interface.device.bindings.capturing());
         let saved = std::fs::read_to_string(home.join("keybindings.toml")).unwrap();
         assert_eq!(
             saved,
-            "version = 1\n\n[bindings]\nexit = [\"X\", \"Ctrl+O\"]\n"
+            "version = 1\n\n[bindings]\nexit = [\"X\", \"Ctrl+A\"]\n"
         );
         interface.input(b"\x1b\x1b[I").unwrap();
         assert!(!interface.device.bindings.is_open());
         interface.collected();
         interface.show().unwrap();
-        assert_eq!(interface.input(b"\x0f").unwrap(), Some(super::Ending::Exit));
+        assert_eq!(interface.input(b"\x01").unwrap(), Some(super::Ending::Exit));
     }
 
     /// KEY-07 and KEY-04 (Monitor supplement, #852): Ctrl+P opens the
@@ -215,7 +253,7 @@ mod tests {
             super::Consumer::presence(&interface.device),
             super::Presence::Covered
         );
-        interface.input(b"\x1dl\x07").unwrap();
+        interface.input(b"\x0c\x07").unwrap();
         assert_eq!(modal(interface), Some(Modal::Palette), "covered keys");
         interface.input(b"links\r").unwrap();
         assert_eq!(modal(interface), Some(Modal::LinksDialog));
@@ -223,12 +261,180 @@ mod tests {
         assert_eq!(modal(interface), Some(Modal::Palette), "over the dialog");
         interface.input(b"\x1b\x1b[I").unwrap();
         assert_eq!(modal(interface), Some(Modal::LinksDialog));
-        interface.input(b"\x1b\x1b[I\x1dg\x10").unwrap();
+        interface.input(b"\x1b\x1b[I\x07\x10").unwrap();
         assert_eq!(modal(interface), Some(Modal::SessionsList), "not over it");
         interface.input(b"\x1b\x1b[I\x10exit").unwrap();
         interface.show().unwrap();
         assert_eq!(interface.input(b"\r").unwrap(), Some(super::Ending::Exit));
         interface.collected();
+    }
+
+    /// Draws what `interface` shows now, the host having taken all before.
+    fn shown(interface: &mut super::Interface) {
+        interface.output = crate::host::Output::default();
+        interface.show().unwrap();
+    }
+
+    /// A click, its press and release, on the host cell `(column, row)`,
+    /// from 1, once the host shows what is open.
+    fn click(interface: &mut super::Interface, (column, row): (u16, u16)) {
+        shown(interface);
+        for end in ['M', 'm'] {
+            let report = format!("\x1b[<0;{column};{row}{end}");
+            assert_eq!(interface.input(report.as_bytes()).unwrap(), None);
+        }
+    }
+
+    /// Runs `test` on an interface on an empty home, on a host 60 by 12.
+    fn on_a_host(test: impl FnOnce(&mut super::Interface)) {
+        let directory = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(directory.path()).unwrap();
+        let runtime = Runtime::prepared(&home);
+        let mut stopping = Stopping(started(&home), runtime);
+        test(&mut stopping.0);
+        stopping.0.collected();
+        stopping.0.show().unwrap();
+    }
+
+    /// CHR-11, INP-05, KEY-07 and DRW-04 (Monitor supplement, #1485): a
+    /// click on the backdrop, the band's part a click acts on included,
+    /// closes the topmost dialog alone and does nothing else; one inside
+    /// it, a release, another button and the wheel close nothing.
+    #[test]
+    fn chr_11_a_click_on_the_backdrop_closes_the_topmost_dialog_alone() {
+        use climon2_monitor::command::Modal;
+        const BACKDROP: (u16, u16) = (1, 6);
+        on_a_host(|interface| {
+            let modal = |interface: &super::Interface| interface.device.context().modal;
+            for (keys, open) in [
+                (&b"\x10"[..], Modal::Palette),
+                (b"\x0c", Modal::LinksDialog),
+                (b"\x02", Modal::KeyBindings),
+                (b"\x07", Modal::SessionsList),
+            ] {
+                shown(interface);
+                let mut spots = (1..=60).filter(|column| {
+                    let spot = interface.device.screen.on_status((column - 1, 0));
+                    spot.flatten().is_some()
+                });
+                let spot = spots.next_back().expect("the palette's hint");
+                for outside in [BACKDROP, (spot, 1)] {
+                    interface.input(keys).unwrap();
+                    assert_eq!(modal(interface), Some(open));
+                    shown(interface);
+                    for still in ["2;1;6M", "0;1;6m", "64;1;6M", "65;1;6M"] {
+                        interface
+                            .input(format!("\x1b[<{still}").as_bytes())
+                            .unwrap();
+                        assert_eq!(modal(interface), Some(open), "{still}");
+                    }
+                    let screen = &interface.device.screen;
+                    let edge = (0..60)
+                        .rev()
+                        .find(|column| !screen.on_backdrop((*column, 5)));
+                    click(interface, (edge.expect("the dialog's line") + 1, 6));
+                    assert_eq!(modal(interface), Some(open), "its own line");
+                    click(interface, outside);
+                    assert_eq!(modal(interface), None, "{open:?} at {outside:?}");
+                }
+            }
+            interface.input(b"\x0c\x10").unwrap();
+            click(interface, BACKDROP);
+            assert_eq!(modal(interface), Some(Modal::LinksDialog), "alone");
+            click(interface, BACKDROP);
+            assert_eq!(modal(interface), None);
+        });
+    }
+
+    /// INP-05, KEY-07 and KEY-08 (Monitor supplement, #1488): a wheel notch
+    /// over the dialog moves its highlight and leaves it open; one on the
+    /// backdrop moves nothing. Enter and Delete tell what is highlighted.
+    #[test]
+    fn inp_05_the_wheel_moves_a_dialogs_highlight_but_not_from_the_backdrop() {
+        use climon2_monitor::command::Modal;
+        const OVER: (u16, u16) = (30, 6);
+        const BACKDROP: (u16, u16) = (1, 6);
+        on_a_host(|interface| {
+            let down = |interface: &mut super::Interface, (column, row): (u16, u16)| {
+                shown(interface);
+                let notch = format!("\x1b[<65;{column};{row}M");
+                assert_eq!(interface.input(notch.as_bytes()).unwrap(), None);
+            };
+            let mode =
+                |interface: &super::Interface| interface.device.preferences.choices().key_mode;
+            let first = mode(interface);
+            interface.input(b"\x10keys mode").unwrap();
+            down(interface, BACKDROP);
+            interface.input(b"\r").unwrap();
+            assert_eq!(mode(interface), first, "Direct keys mode");
+            interface.input(b"\x10keys mode").unwrap();
+            down(interface, OVER);
+            let open = interface.device.context().modal;
+            assert_eq!(open, Some(Modal::Palette), "nothing ran");
+            interface.input(b"\r").unwrap();
+            assert_ne!(mode(interface), first, "Prefixed keys mode");
+
+            interface.input(b"\x1d\x02").unwrap();
+            down(interface, BACKDROP);
+            down(interface, OVER);
+            down(interface, OVER);
+            interface.input(b"\x1b[3~").unwrap();
+            let keys = |id: &str| {
+                let command = Command::by_id(id).unwrap();
+                interface.device.bindings.keymap().keys(command).len()
+            };
+            assert_eq!([keys("mode.direct"), keys("mode.prefixed")], [1, 0]);
+        });
+    }
+
+    /// CHR-11, LNK-06 and KEY-08 (Monitor supplement, #1485): a click on
+    /// the backdrop leaves a links form as it is and a key being captured
+    /// still awaited, and cancels a confirmation, back to what it was over.
+    #[test]
+    fn chr_11_a_click_on_the_backdrop_leaves_a_form_and_cancels_a_confirmation() {
+        const BACKDROP: (u16, u16) = (1, 6);
+        on_a_host(|interface| {
+            interface.input(b"\x0cp").unwrap();
+            click(interface, BACKDROP);
+            assert!(interface.device.links.typing(), "the pair form");
+            interface.input(b"\x1b\x1b[I\x1b\x1b[I").unwrap();
+            assert!(!interface.device.links.is_open());
+
+            interface.input(b"\x02\r").unwrap();
+            click(interface, BACKDROP);
+            assert!(interface.device.bindings.capturing());
+            interface.input(b"\x1b\x1b[I").unwrap();
+            // Reset all's confirmation has the backdrop within the screen.
+            interface.input(b"R").unwrap();
+            click(interface, BACKDROP);
+            assert!(interface.device.bindings.is_open(), "only cancelled");
+            click(interface, BACKDROP);
+            assert!(!interface.device.bindings.is_open());
+        });
+    }
+
+    /// CHR-11 (Monitor supplement, #1485): with no dialog, or on a host too
+    /// small to show one, no click is on a backdrop; an open dialog the
+    /// host cannot show stays open.
+    #[test]
+    fn chr_11_a_dialog_the_host_cannot_show_has_no_backdrop() {
+        on_a_host(|interface| {
+            shown(interface);
+            assert!(!interface.device.screen.on_backdrop((0, 5)));
+            assert!(!interface.device.dismissible(), "nothing is open");
+            let id = "00000000-0000-4000-8000-0000000000d1".parse().unwrap();
+            let id = climon2_monitor::SessionAt::local(id);
+            interface.device.deleting = Some(super::Confirmation::new(id));
+            assert!(interface.device.dismissible(), "a confirmation");
+            interface.device.deleting = None;
+            interface.input(b"\x10").unwrap();
+            shown(interface);
+            assert!(interface.device.screen.on_backdrop((0, 5)));
+            let small = climon2_core::protocol::TerminalSize { cols: 60, rows: 3 };
+            interface.handle(super::Event::Resize(small)).unwrap();
+            click(interface, (1, 2));
+            assert!(interface.device.palette.is_open());
+        });
     }
 
     /// INP-05 (pure supplement, #851): on the take control screen only the
@@ -257,13 +463,13 @@ mod tests {
         interface.show().unwrap();
     }
 
-    /// DLG-01 (#474, item 1) and KEY-04 (#851): prefix+l opens the links
-    /// dialog, which owns what is typed while it is open: prefix+g opens no
-    /// large sessions drawer under it and prefix+? no help over it, and Escape closes
+    /// DLG-01 (#474, item 1) and KEY-04 (#851): Ctrl+L opens the links
+    /// dialog, which owns what is typed while it is open: Ctrl+G opens no
+    /// large sessions drawer under it and Ctrl+B no key bindings over it, and Escape closes
     /// what is on top. A selection closes it, the library's link news
-    /// reaches it, and inside a Delete confirmation prefix+l does nothing.
+    /// reaches it, and inside a Delete confirmation Ctrl+L does nothing.
     #[test]
-    fn prefix_l_opens_the_links_dialog_over_what_is_shown() {
+    fn ctrl_l_opens_the_links_dialog_over_what_is_shown() {
         use climon2_monitor::{Event, LinkNews};
         let directory = tempfile::tempdir().unwrap();
         let home = std::fs::canonicalize(directory.path()).unwrap();
@@ -271,15 +477,15 @@ mod tests {
         let mut stopping = Stopping(started(&home), runtime);
         let interface = &mut stopping.0;
         let escape = b"\x1b\x1b[I";
-        interface.input(b"\x1dl").unwrap();
+        interface.input(b"\x0c").unwrap();
         assert!(interface.device.links.is_open());
         assert_eq!(
             super::Consumer::presence(&interface.device),
             super::Presence::Covered
         );
-        interface.input(b"\x1dg").unwrap();
+        interface.input(b"\x07").unwrap();
         assert!(!interface.device.drawer.is_large(), "the dialog owns keys");
-        interface.input(b"\x1d?").unwrap();
+        interface.input(b"\x02").unwrap();
         assert!(
             !interface.device.bindings.is_open(),
             "no key bindings over it"
@@ -294,7 +500,7 @@ mod tests {
             super::Presence::Viewed
         );
 
-        interface.input(b"\x1dl").unwrap();
+        interface.input(b"\x0c").unwrap();
         let refused = LinkNews::Refused("refused".to_owned());
         interface.deliver(vec![Event::Link(refused), Event::Bell]);
         assert!(interface.output.pending().ends_with(super::BEL));
@@ -312,7 +518,7 @@ mod tests {
         assert!(!interface.device.links.is_open());
         interface.device.deleting = None;
         // A removed row moves only the sessions drawer's highlight.
-        interface.input(b"\x1dg").unwrap();
+        interface.input(b"\x07").unwrap();
         let (before, after) = (Vec::new(), Vec::new());
         interface.deliver(vec![Event::Removed { id, before, after }]);
         assert!(interface.device.drawer.is_large());

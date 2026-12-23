@@ -42,6 +42,14 @@ impl Screen {
         self.editor_layout().map_or(0, |layout| layout.area.height)
     }
 
+    /// The rows the open editor takes from under the small sessions drawer:
+    /// none while it sits beside it.
+    pub(super) fn under_drawer(&self) -> u16 {
+        let under = |layout: &Layout| layout.area.x < self.left();
+        let layout = self.editor_layout().filter(under);
+        layout.map_or(0, |layout| layout.area.height)
+    }
+
     /// The field, and for the picker the swatch, that the last frame drew
     /// at host cell `(column, row)`, if the editor was drawn there; none
     /// for a cell outside it.
@@ -232,6 +240,72 @@ mod tests {
         assert!(host.0.coherent.is_some());
         host.0.edits(shown(false, false), instant());
         assert!(host.0.coherent.is_none());
+    }
+
+    /// ANN-02 (pure supplement, #1494): with under 40 cells beside the
+    /// small drawer the editor takes the host's whole width, and the drawer
+    /// ends above it, with the session's frame; clicks land where each was
+    /// drawn. With 40 cells the drawer runs to the bottom of the host.
+    #[test]
+    fn ann_02_the_drawer_ends_above_an_editor_of_the_whole_width() {
+        let values = Annotations::default();
+        let editor = Editor::open(id(), Part::Name, &values);
+        let mut host = host((51, 20), true, 12);
+        let closed = frame(&mut host, None, None);
+        assert_eq!(host.0.drawer(&host.1).unwrap().area.height, 19);
+        assert!(text(&closed.buffer, 15).starts_with("   "), "the drawer");
+        let open = frame(&mut host, Some((&editor, &values)), Some("Why"));
+        let row = |y| text(&open.buffer, y);
+        assert_eq!(
+            &row(14).chars().skip(12).collect::<String>(),
+            &"▀".repeat(39)
+        );
+        assert!(row(15).starts_with("  Name   [ "), "{}", row(15));
+        assert!(row(16).starts_with("  Colour[∅]█ █"), "{}", row(16));
+        assert!(row(18).starts_with("  Note   [ "), "{}", row(18));
+        assert!(row(19).starts_with("  Why"), "{}", row(19));
+        let drawer = host.0.drawer(&host.1).unwrap().area;
+        assert_eq!(drawer, Rect::new(0, 1, 12, 14));
+        assert_eq!(host.0.session_area(), Rect::new(14, 3, 35, 10));
+        assert_eq!(host.0.on_editor((9, 15)), Some((Part::Name, None)));
+        host.0.resize(TerminalSize { cols: 52, rows: 20 });
+        frame(&mut host, Some((&editor, &values)), Some("Why"));
+        let drawer = host.0.drawer(&host.1).unwrap().area;
+        assert_eq!(drawer, Rect::new(0, 1, 12, 19));
+        assert_eq!(host.0.on_editor((9, 15)), None);
+    }
+
+    /// ANN-02 and DRW-11 (pure supplement, #1494): on a 5-row host an
+    /// editor of the whole width leaves the small drawer no row, as the
+    /// drawer comes back from large and at rest.
+    #[test]
+    fn ann_02_an_editor_may_leave_the_drawer_no_row() {
+        let values = Annotations::default();
+        let editor = Editor::open(id(), Part::Name, &values);
+        let mut host = host((45, 5), true, 12);
+        frame(&mut host, None, None);
+        host.1.enlarge(&[], None);
+        frame(&mut host, None, None);
+        host.0.covering.rest();
+        frame(&mut host, None, None);
+        host.1.close_large();
+        for elapsed in [0, 75, 149, 150] {
+            host.0.edits(shown(false, false), instant());
+            let (session, colours) = (model(80, 40, b"x"), Colours::new(None));
+            let editing = Editing {
+                editor: &editor,
+                values: &values,
+                message: None,
+                label: "Paint".to_owned(),
+            };
+            let parts = (&session, &host.1, &[][..]);
+            let now = instant() + Duration::from_millis(elapsed);
+            let open = framed_in(&mut host.0, parts, now, (&colours, Some(editing)));
+            assert_eq!(host.0.drawer(&host.1).unwrap().area.height, 0);
+            if elapsed == 150 {
+                assert!(text(&open.buffer, 1).starts_with("  Name   [ "));
+            }
+        }
     }
 
     /// ANN-02 (pure supplement, #1493): with chrome off the editor is under

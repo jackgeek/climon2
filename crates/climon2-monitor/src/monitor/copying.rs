@@ -5,7 +5,7 @@
 //! the notice says how any other run ended.
 use super::{Event, Monitor};
 use crate::{
-    clipboard::{self, Ended, Heard, Notice, Reach},
+    clipboard::{Ended, Heard, Notice, Reach},
     consumer::Consumer,
     machine::SessionAt,
     terminal::Presentation,
@@ -25,13 +25,14 @@ impl Monitor {
     }
 
     /// A notice from `id`: its toast, if it is news, names the session and
-    /// the size, never the text.
+    /// the size, never the text, and a remote session's machine apart from
+    /// them (#1474).
     fn noticed(&mut self, id: &SessionAt, notice: &Notice) {
         let label = self.registry.label(id).unwrap_or_default();
-        let machine = id.machine.relay().map(|relay| self.remote.name(&relay));
-        let label = clipboard::named(&label, machine.as_deref());
         if let Some(offered) = self.clipboard.noticed(id, notice, &label) {
-            self.toasts.copied(id, offered.label, offered.hint);
+            let machine = id.machine.relay().map(|relay| self.remote.name(&relay));
+            self.toasts
+                .copied(id, machine, (offered.label, offered.hint));
         }
     }
 

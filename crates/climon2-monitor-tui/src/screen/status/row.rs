@@ -266,6 +266,25 @@ mod tests {
         }
     }
 
+    /// CHR-02 (pure supplement; chrome.md, "Too narrow"): items that fit
+    /// exactly keep everything: the hint beside a `Rest` item with no text,
+    /// and that item's text once the hint is gone.
+    #[test]
+    fn chr_02_items_that_fit_exactly_give_up_nothing() {
+        let label = Item::new("vim", Width::Natural);
+        let hint = Item::new("Ctrl+P", Width::Natural).spot(Spot::Hint);
+        let mut items = vec![label.clone(), Item::new("", Width::Rest), hint];
+        let whole = items.clone();
+        yield_to_rest(&mut items, 3 + GAP + 6);
+        assert_eq!(items, whole);
+        let mut items = vec![label, Item::new("refused", Width::Rest)];
+        let whole = items.clone();
+        yield_to_rest(&mut items, 3);
+        assert_eq!(items, whole);
+        yield_to_rest(&mut items, 2);
+        assert_eq!(items[1].text, "", "they do not fit");
+    }
+
     /// #658: a status label wider than the slot's 18 cells with its
     /// padding, a Windows NTSTATUS or an 18-cell label (#1473), widens the
     /// slot to show it whole, the error giving up the cells it takes.

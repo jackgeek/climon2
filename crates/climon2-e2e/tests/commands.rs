@@ -15,7 +15,7 @@ mod support;
 
 use climon2_test_term::{
     Terminal,
-    dialog::{LINKS, boxed},
+    dialog::{LINKED_BUTTONS, LINKS, boxed},
     give_up,
 };
 use serde_json::{Value, json};
@@ -23,7 +23,7 @@ use std::{fs, net::TcpListener, os::unix::fs::PermissionsExt, path::Path, proces
 use support::{
     Package, kill_session,
     pair::{
-        RelayHome, framed_monitor, framed_monitor_with, host_name, kept, leave,
+        RelayHome, chip, framed_monitor, framed_monitor_with, host_name, kept, leave,
         links as links_folder, links_file, lists, pair, pair_piped, piped, says, second_host_name,
         strip, times,
     },
@@ -32,6 +32,10 @@ use support::{
 
 /// The kept session every relay home starts with.
 const RELAYED: &str = "/bin/bash -c until";
+
+/// How the row of this machine's own session starts: its command, which no
+/// relay's session shares. Its machine cell is blank (#1474).
+const LOCAL: &str = "/bin/bash -c until false";
 const LINKED: &str = " p Pair  c Cut the link  f Forget  s Stop";
 /// What a hub monitor's strip said while another monitor held the links,
 /// before no monitor held them (spec #705, M7).
@@ -113,10 +117,10 @@ fn in_box(monitor: &mut Terminal, title: &str, wanted: &[&str]) {
     }
 }
 
-/// Opens `monitor`'s links dialog with prefix+l.
+/// Opens `monitor`'s links dialog with Ctrl+L.
 fn open(monitor: &mut Terminal) {
-    monitor.send("\x1b\x1b[I\x1dl").unwrap();
-    in_box(monitor, LINKS, &["P Pair"]);
+    monitor.send("\x1b\x1b[I\x0c").unwrap();
+    in_box(monitor, LINKS, &["[ P Pair ]"]);
 }
 
 /// Waits until `monitor` shows no box titled `title`, or for a form's
@@ -170,7 +174,7 @@ fn table_row(cells: &[&str]) -> String {
 }
 
 /// Waits until `monitor`'s links dialog lists a relay whose row reads
-/// `cells`, with the keys in `offered` in its key bar.
+/// `cells`, with the buttons starting with `offered`.
 fn row(monitor: &mut Terminal, cells: &[&str], offered: &str) {
     in_box(monitor, LINKS, &[&table_row(cells), offered]);
 }
@@ -199,10 +203,10 @@ fn no_retired_files(hub: &Package) {
     }
 }
 
-/// A local session in `hub`'s home, which the sessions drawer lists as `local`
-/// while the home remembers a relay, and with no machine column while it
-/// remembers none. It runs until the test kills it at its end. Its row is
-/// labelled by its command, which starts as [`RELAYED`] says.
+/// A local session in `hub`'s home, which the sessions drawer lists with a
+/// blank machine cell while the home remembers a relay, and with no machine
+/// column while it remembers none. It runs until the test kills it at its
+/// end. Its row is labelled by its command, which starts as [`LOCAL`] says.
 fn local(hub: &Package) -> String {
     kept(
         hub,
@@ -230,7 +234,7 @@ fn cmd_03_each_command_changes_the_store_and_the_running_monitor_acts() {
     pair(&hub, &mut relay);
     let host = host_name();
     let mut monitor = framed_monitor(&hub);
-    lists(&mut monitor, &[&[&host, RELAYED]]);
+    lists(&mut monitor, &[&[&chip(&host), RELAYED]]);
     relay.wait_for(LINKED);
     // The pairing command's first link, then the monitor's.
     says(&relay.package, "relay", "linked to ", 2);
@@ -255,7 +259,7 @@ fn cmd_03_each_command_changes_the_store_and_the_running_monitor_acts() {
 
     let mut other = RelayHome::start();
     pair(&hub, &mut other);
-    lists(&mut monitor, &[&["yak", RELAYED], &[&host, RELAYED]]);
+    lists(&mut monitor, &[&["yak", RELAYED], &[&chip(&host), RELAYED]]);
     refused(
         &c2(&hub, &["m", "e", "yak", "--name", &host]),
         &format!("climon2: error: another relay is already named {host}\n"),
@@ -282,7 +286,7 @@ fn sto_06_a_relay_paired_while_a_monitor_runs_is_dialled() {
     let mut relay = RelayHome::start();
     let mut monitor = framed_monitor(&hub);
     pair(&hub, &mut relay);
-    lists(&mut monitor, &[&[&host_name(), RELAYED]]);
+    lists(&mut monitor, &[&[&chip(&host_name()), RELAYED]]);
     relay.wait_for(LINKED);
     // The pairing command's first link, then the monitor's.
     says(&relay.package, "relay", "linked to ", 2);
@@ -306,7 +310,7 @@ fn sto_06_every_running_monitor_acts_on_each_command() {
     let mut monitors = [framed_monitor(&hub), framed_monitor(&hub)];
     pair(&hub, &mut relay);
     for monitor in &mut monitors {
-        lists(monitor, &[&["local", RELAYED], &[&host, RELAYED]]);
+        lists(monitor, &[&[LOCAL], &[&chip(&host), RELAYED]]);
         strip_says(monitor, &format!("● {host}"));
     }
     relay.wait_for(LINKED);
@@ -320,7 +324,7 @@ fn sto_06_every_running_monitor_acts_on_each_command() {
     for monitor in &mut monitors {
         lists(
             monitor,
-            &[&["local", RELAYED], &["Disconnected", &host, RELAYED]],
+            &[&[LOCAL], &["Disconnected", &chip(&host), RELAYED]],
         );
     }
 
@@ -329,14 +333,14 @@ fn sto_06_every_running_monitor_acts_on_each_command() {
     relay.wait_for(LINKED);
     silent(&c2(&hub, &["m", "e", &host, "--name", "yak"]));
     for monitor in &mut monitors {
-        lists(monitor, &[&["local", RELAYED], &["yak", RELAYED]]);
+        lists(monitor, &[&[LOCAL], &["yak", RELAYED]]);
         strip_says(monitor, "● yak");
     }
 
     silent(&c2(&hub, &["monitor", "forget", "yak"]));
     for monitor in &mut monitors {
-        // No relay is remembered, so no machine column says `local`.
-        lists(monitor, &[&[RELAYED]]);
+        // No relay is remembered, so there is no machine column.
+        lists(monitor, &[&[LOCAL]]);
     }
     relay.wait_for(" Listening");
     assert!(records(&hub).is_empty());
@@ -372,8 +376,8 @@ fn sto_05_every_monitor_has_the_full_dialog_and_follows_each_change() {
     let mut first = framed_monitor(&hub);
     let mut second = framed_monitor(&hub);
     for monitor in [&mut first, &mut second] {
-        // No relay is remembered yet, so no machine column says `local`.
-        lists(monitor, &[&[RELAYED]]);
+        // No relay is remembered yet, so there is no machine column.
+        lists(monitor, &[&[LOCAL]]);
         open(monitor);
         none_listed(monitor);
     }
@@ -391,7 +395,7 @@ fn sto_05_every_monitor_has_the_full_dialog_and_follows_each_change() {
     let lock = links_folder(&hub).join("monitor.lock");
     left_behind(&lock, "pid 1");
     let linked = [host.as_str(), "Linked", RELEASE, address.as_str()];
-    let full = "P Pair  D Disconnect  E Edit";
+    let full = LINKED_BUTTONS;
     for monitor in [&mut first, &mut second] {
         row(monitor, &linked, full);
     }
@@ -402,7 +406,7 @@ fn sto_05_every_monitor_has_the_full_dialog_and_follows_each_change() {
     // Disconnected in the second monitor's dialog: both links close,
     // after the pairing's check link closed so too.
     second.send("d").unwrap();
-    let waiting = "P Pair  R Reconnect  E Edit";
+    let waiting = "[ P Pair ] [ E Edit ] [ R Reconnect ]";
     for monitor in [&mut first, &mut second] {
         row(monitor, &[&host, "Disconnected", RELEASE], waiting);
     }
@@ -425,7 +429,7 @@ fn sto_05_every_monitor_has_the_full_dialog_and_follows_each_change() {
     assert_eq!((kept(".json"), kept(".lock")), (2, 2), "one each");
     for monitor in [&mut first, &mut second] {
         close(monitor, LINKS);
-        lists(monitor, &[&["local", RELAYED], &[&host, RELAYED]]);
+        lists(monitor, &[&[LOCAL], &[&chip(&host), RELAYED]]);
         strip_says(monitor, &format!("● {host}"));
         assert!(!monitor.screen().contains(ELSEWHERE));
         open(monitor);
@@ -439,7 +443,7 @@ fn sto_05_every_monitor_has_the_full_dialog_and_follows_each_change() {
     for monitor in [&mut first, &mut second] {
         none_listed(monitor);
         close(monitor, LINKS);
-        lists(monitor, &[&[RELAYED]]);
+        lists(monitor, &[&[LOCAL]]);
     }
     relay.wait_for(" Listening");
     assert!(records(&hub).is_empty());
@@ -471,7 +475,7 @@ fn sto_05_a_form_writes_only_what_changed_and_a_forgotten_relay_is_refused() {
     for monitor in [&mut first, &mut second] {
         lists(monitor, &[&["yak", RELAYED]]);
         open(monitor);
-        row(monitor, &["yak", "Linked", RELEASE, &address], "P Pair");
+        row(monitor, &["yak", "Linked", RELEASE, &address], "[ P Pair ]");
     }
     says(&relay.package, "relay", "relay link up", 3);
 
@@ -493,7 +497,7 @@ fn sto_05_a_form_writes_only_what_changed_and_a_forgotten_relay_is_refused() {
     );
     first.send("\x7f\x7f\x7fox\r").unwrap();
     closed(&mut first, " Edit the relay ");
-    row(&mut first, &["ox", "Linked"], "P Pair");
+    row(&mut first, &["ox", "Linked"], "[ P Pair ]");
     assert_eq!(records(&hub)[0]["name"], "ox");
 
     // The second changes only the address, to another name of the same
@@ -504,7 +508,7 @@ fn sto_05_a_form_writes_only_what_changed_and_a_forgotten_relay_is_refused() {
     second.send(format!("{moved}\r")).unwrap();
     closed(&mut second, " Edit the relay ");
     for monitor in [&mut first, &mut second] {
-        row(monitor, &["ox", "Linked", RELEASE, &moved], "P Pair");
+        row(monitor, &["ox", "Linked", RELEASE, &moved], "[ P Pair ]");
     }
     let stored = records(&hub).remove(0);
     assert_eq!(

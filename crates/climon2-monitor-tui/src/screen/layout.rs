@@ -3,27 +3,32 @@
 //! drawer and the session, as chrome, the drawers and the host's size
 //! decide. Pure.
 use super::*;
-use crate::dialog;
+use crate::{
+    dialog,
+    drawer::{Place, SessionsDrawer, Shape},
+};
 
 impl Screen {
     /// The host columns the small sessions drawer takes from the session:
     /// none while it or every drawer is hidden.
     pub(crate) fn left(&self) -> u16 {
-        let width = self.sessions.filter(|_| !self.chrome.hidden);
-        width.map_or(0, |width| crate::drawer::clamped(width, self.size.cols))
+        let beside = self.sessions.filter(|_| !self.chrome.hidden);
+        beside.map_or(0, |beside| beside.cells(self.size.cols))
     }
 
-    /// Where the sessions drawer is drawn `shown` columns wide: the small
-    /// one from below the band to the bottom of the host, nowhere while it
-    /// takes no columns; the `large` one, which covers the session without
-    /// taking any (#858), centred as every dialog is.
-    pub(crate) fn drawer(&self, (shown, large): (u16, bool)) -> Option<crate::drawer::Place> {
+    /// Where the sessions `drawer` is drawn: the small or collapsed one from
+    /// below the band to the bottom of the host, or to an annotations editor
+    /// under it, nowhere while it takes no columns; the large one, which
+    /// covers the session without taking any (#858), centred as every
+    /// dialog is.
+    pub(crate) fn drawer(&self, drawer: &SessionsDrawer) -> Option<Place> {
         self.desire()?;
         let under = self.dialogs().0;
-        if large {
+        let shown = drawer.shown(self.size.cols);
+        if drawer.is_large() {
             return Some(self.listed(under, shown));
         }
-        (self.left() != 0).then(|| self.small_in(under, shown))
+        (self.left() != 0).then(|| self.small_in(under, (shown, drawer.shape())))
     }
 
     /// The sessions list `shown` columns wide in `under`, the host below
@@ -38,16 +43,20 @@ impl Screen {
         }
     }
 
-    /// The small sessions drawer `shown` columns wide in `area`, ruled
-    /// along its top, beside the session frame while it shows.
-    pub(super) fn small_in(&self, area: Rect, shown: u16) -> crate::drawer::Place {
+    /// The drawer beside the session, `shown` columns wide and of `shape`,
+    /// in `area`, which reaches the bottom of the host, less the rows of an
+    /// annotations editor under it: ruled along its top, beside the session
+    /// frame while it shows.
+    pub(super) fn small_in(&self, area: Rect, (shown, shape): (u16, Shape)) -> Place {
         crate::drawer::Place {
             area: Rect {
                 width: shown.min(area.width),
+                height: area.height.saturating_sub(self.under_drawer()),
                 ..area
             },
             edge: crate::drawer::Edge::Ruled {
                 framed: self.framed(),
+                shape,
             },
         }
     }
@@ -99,8 +108,11 @@ impl Screen {
     pub(super) fn framed(&self) -> bool {
         let TerminalSize { cols, rows } = self.size;
         let beside = cols.saturating_sub(self.left());
-        let editor = self.editing.map_or(0, |shown| shown.rows((beside, rows)));
-        self.chrome.on && rows >= FRAME_HOST_ROWS && rows > BAND_ROWS + 2 * FRAME + editor
+        let above = |editor| rows > BAND_ROWS + 2 * FRAME + editor;
+        let fits = self
+            .editing
+            .is_none_or(|shown| above(shown.rows((beside, rows))));
+        self.chrome.on && rows >= FRAME_HOST_ROWS && fits
     }
 
     /// The band's rows: none while every drawer is hidden.

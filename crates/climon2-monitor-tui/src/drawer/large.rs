@@ -5,8 +5,8 @@
 //! Down, PageUp and PageDown move the highlight among them without
 //! wrapping; Enter switches to the highlighted row and Escape closes;
 //! Delete asks for the Delete confirmation. A click on a row switches to
-//! it, a click elsewhere does nothing, and the wheel scrolls the list.
-//! Pure.
+//! it, a click elsewhere does nothing, and a wheel notch moves the
+//! highlight a row. Pure.
 use super::Place;
 use crate::{
     mouse::{Gesture, Mouse},
@@ -480,8 +480,8 @@ mod tests {
                 format!("╭─ sessions {}╮", "─".repeat(13)),
                 format!("│ l{:22}│", ""),
                 format!("├{}┤", "─".repeat(24)),
-                "│▌ Running  laptop Alpha │".to_owned(),
-                "│  Idle     local  日本… │".to_owned(),
+                "│▌ Running   laptop  Alp…│".to_owned(),
+                "│  Idle              日… │".to_owned(),
                 format!("│● laptop{:16}│", ""),
                 format!("╰{}╯", "─".repeat(24)),
             ]
@@ -495,10 +495,11 @@ mod tests {
             })
         );
         let reversed = |x: u16, y: u16| buffer[(x, y)].modifier.contains(Modifier::REVERSED);
-        assert!(reversed(15, 4) && !reversed(2, 4), "all but the label");
-        assert!(!reversed(15, 3) && !reversed(2, 3), "not highlighted");
+        assert!(reversed(23, 4) && !reversed(2, 4), "all but the label");
+        assert!(!reversed(22, 3) && !reversed(2, 3), "not highlighted");
+        assert!(reversed(12, 3), "the machine's chip");
         assert_eq!(buffer[(2, 3)].fg, ratatui::style::Color::Green, "Running");
-        assert!(buffer[(20, 3)].modifier.contains(Modifier::BOLD));
+        assert!(buffer[(21, 3)].modifier.contains(Modifier::BOLD));
         typed(&mut large, "abcd", &rows);
         let (buffer, _) = drawn(&large, &rows, place, (None, None));
         assert_eq!(lines(&buffer)[5], "│Search is limited to 4 …│");
@@ -665,5 +666,39 @@ mod tests {
         let name = &buffer[(32, 3)];
         assert_eq!(name.fg, ratatui::style::Color::Cyan);
         assert!(name.modifier.contains(Modifier::BOLD));
+    }
+
+    /// STA-10 (pure supplement, #1474): the annotations pane draws a name
+    /// and a note plain, whatever they hold: a machine's name padded like
+    /// a chip or before `: `, wide and combining characters. No cell of
+    /// the pane is reversed, beside a highlighted row that is.
+    #[test]
+    fn sta_10_the_annotations_pane_reverses_no_name_or_note() {
+        use climon2_monitor::annotations::{Name, Note};
+        let mut rows = rows(&[("Running", Some("laptop"), "Alpha")]);
+        rows[0].annotations.name = Name::new("laptop: api".to_owned());
+        let note = " laptop  psql\nlaptop: 東京 e\u{301}\n laptop ";
+        rows[0].annotations.note = Note::new(note.to_owned());
+        let large = opened(&rows, Some(1));
+        let place = Place {
+            area: Rect::new(0, 0, 61, 7),
+            edge: crate::drawer::Edge::Dialog { lined: false },
+        };
+        let (buffer, _) = drawn(&large, &rows, place, (None, None));
+        let shown = lines(&buffer);
+        assert!(
+            shown[3].ends_with(&format!("│ {:29}", "laptop: api")),
+            "{shown:?}"
+        );
+        assert!(
+            shown[4].ends_with(&format!("│ {:29}", " laptop  psql")),
+            "{shown:?}"
+        );
+        let reversed = |x: u16, y: u16| buffer[(x, y)].modifier.contains(Modifier::REVERSED);
+        for y in 0..7 {
+            let pane: Vec<u16> = (30..61).filter(|x| reversed(*x, y)).collect();
+            assert_eq!(pane, [0u16; 0], "row {y}");
+        }
+        assert!(reversed(29, 3), "the highlighted row beside it");
     }
 }

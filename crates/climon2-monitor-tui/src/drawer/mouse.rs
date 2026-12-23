@@ -15,17 +15,8 @@ impl SessionsDrawer {
         if mouse.gesture() == Gesture::Click {
             return self.click(mouse, rows, place);
         }
-        self.wheeled(mouse.gesture(), rows, place)
-    }
-
-    /// A wheel notch scrolls the list a row; any other gesture does
-    /// nothing.
-    fn wheeled(&mut self, gesture: Gesture, rows: &[View], place: Place) -> Asked {
-        match gesture {
-            Gesture::WheelUp => self.scroll(rows, place, -1),
-            Gesture::WheelDown => self.scroll(rows, place, 1),
-            _ => Asked::Nothing,
-        }
+        let notch = mouse.notch();
+        notch.map_or(Asked::Nothing, |by| self.scroll(rows, place, by))
     }
 
     /// A report within a drag of the border: the drawer follows the mouse,
@@ -41,12 +32,14 @@ impl SessionsDrawer {
         self.resized(wanted, was)
     }
 
-    /// A click on the drawer's last column starts a drag of its border; a
+    /// A click on the small drawer's last column starts a drag of its
+    /// border, which the collapsed one, of one width, does not have; a
     /// click on any line of a row switches to it, and one on the rule
     /// between two does nothing.
     fn click(&mut self, mouse: Mouse, rows: &[View], place: Place) -> Asked {
         let (column, line) = mouse.host_cell();
-        if column + 1 == place.area.right() {
+        let border = place.shape() == Shape::Lines;
+        if border && column + 1 == place.area.right() {
             self.dragging = Some(place.area.width);
             return Asked::Nothing;
         }

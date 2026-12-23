@@ -9,8 +9,10 @@
 //! no colour at all in monochrome, `tui.color = "never"` or `NO_COLOR` set
 //! and not empty, where bold and inverted still apply. Pure.
 use crate::{
+    backdrop::Backdrop,
     highlight::Highlight,
-    palette::{Ground, Palette, Reply},
+    mix::ink,
+    palette::{Ground, Palette, Reply, Rgb},
 };
 use climon2_core::config::tui::{
     Background, Color as Setting, StatusStyles, Style as Styled, TuiSettings,
@@ -42,6 +44,8 @@ pub(crate) struct Settings {
     /// selected row's title.
     selected: Styled,
     highlights: Highlights<Styled>,
+    /// `tui.theme.machine`, the machine chip's setting (#1474).
+    machine: Styled,
 }
 
 /// How each list draws its highlighted row.
@@ -75,6 +79,7 @@ impl Settings {
             status: StatusStyles::default(),
             selected: TuiSettings::default().theme.drawer.styles.selected,
             highlights: Highlights::of(&TuiSettings::default()),
+            machine: TuiSettings::default().theme.machine,
         }
     }
 
@@ -91,6 +96,7 @@ impl Settings {
             status: tui.theme.status,
             selected: tui.theme.drawer.styles.selected,
             highlights: Highlights::of(tui),
+            machine: tui.theme.machine,
         }
     }
 }
@@ -117,7 +123,25 @@ pub(crate) struct Theme {
     line: Color,
     title: Style,
     highlights: Highlights<Highlight>,
+    /// The machine chip's style as drawn.
+    machine: Style,
+    /// The host's colours, by which a block's letter is black or white.
+    palette: Palette,
+    /// That black and white: in 24-bit colour where the host takes it, as a
+    /// theme may give the ANSI ones any colour.
+    inks: [Color; 2],
 }
+
+/// The ANSI colours that white reads better on than black does on the usual
+/// palettes, for a host that has not said what they are.
+const DARK: [Color; 6] = [
+    Color::Black,
+    Color::Red,
+    Color::Blue,
+    Color::Magenta,
+    BRIGHT_BLACK,
+    Color::LightBlue,
+];
 
 impl Theme {
     /// The theme of the default labels before any host colour is known,
@@ -142,6 +166,9 @@ impl Theme {
                 drawer: Highlight::new(Style::new(), None),
                 palette: Highlight::new(Style::new(), None),
             },
+            machine: Style::new(),
+            palette: *palette,
+            inks: inks(settings.direct),
         };
         theme.line = theme.colour(converted(settings.selected.color));
         // A fill needs colour and a host that takes 24-bit colour.
@@ -149,16 +176,15 @@ impl Theme {
         let set = ordered(settings.status);
         let defaults = ordered(StatusStyles::default());
         theme.labels = std::array::from_fn(|at| theme.drawn((set[at], defaults[at]), fills));
-        theme.title = Style {
-            fg: None,
-            ..theme.drawn((settings.selected, settings.selected), fills)
-        };
+        theme.title = plain(settings.selected);
         let default = Highlights::of(&TuiSettings::default());
         let set = settings.highlights;
         theme.highlights = Highlights {
             drawer: theme.highlight((set.drawer, default.drawer), fills),
             palette: theme.highlight((set.palette, default.palette), fills),
         };
+        let chip = TuiSettings::default().theme.machine;
+        theme.machine = theme.drawn((settings.machine, chip), fills);
         theme
     }
 
@@ -196,14 +222,8 @@ impl Theme {
         let fg = [self.colour(colour), self.readable(colour)][usize::from(checked)];
         let bright = fills.filter(|_| set.brighten);
         let bright = bright.and_then(|palette| palette.brightened(Color::Reset, Ground::Back));
-        let styles = [
-            (set.bold, Modifier::BOLD),
-            (set.inverted && bright.is_none(), Modifier::REVERSED),
-            (set.italic, Modifier::ITALIC),
-        ];
-        let on = styles.into_iter().filter(|(on, _)| *on);
-        let modifier = on.fold(Modifier::empty(), |all, (_, one)| all | one);
-        let style = Style::new().fg(fg).add_modifier(modifier);
+        let inverted = set.inverted && bright.is_none();
+        let style = modified(Styled { inverted, ..set }).fg(fg);
         let fill = fills
             .filter(|_| set.fills())
             .and_then(|palette| palette.fill(fg));
@@ -245,10 +265,23 @@ impl Theme {
         Style::new().fg(colour.map_or(self.line, |colour| self.colour(colour)))
     }
 
-    /// The selected row's title: `drawer.selected` but for its colour, which
-    /// is the frame's alone.
+    /// The selected row's title: bold and italic as `drawer.selected` says,
+    /// whose colour is the frame's alone.
     pub(crate) fn selected_title(self) -> Style {
         self.title
+    }
+
+    /// The block of a session whose status is `state`, filled with `fill`:
+    /// its letter black or white, whichever has the better contrast on it.
+    /// Monochrome has no block, so the letter takes the style of its status
+    /// label: only `Needs attention` stands out.
+    pub(crate) fn block(self, state: SessionState, fill: Color) -> Style {
+        if !self.colour {
+            return self.status(state);
+        }
+        let known = self.palette.rgb(fill, Ground::Back);
+        let white = known.map_or(DARK.contains(&fill), |rgb| ink(rgb) != Rgb::default());
+        Style::new().fg(self.inks[usize::from(white)]).bg(fill)
     }
 
     /// A separator line, `drawer.separator`: bright black, or the default
@@ -259,6 +292,13 @@ impl Theme {
         Style::new().fg(self.colour(colour))
     }
 
+    /// A remote session's machine where it is plain text, in the small
+    /// drawer's rows: bright black, or the default foreground once the host
+    /// shows bright black unreadable, and no colour in monochrome.
+    pub(crate) fn machine_text(self) -> Style {
+        Style::new().fg(self.readable(BRIGHT_BLACK))
+    }
+
     /// The command palette's matched letters, `palette.match`: yellow and
     /// bold (docs/tui/colours.md, "Theme settings").
     pub(crate) fn palette_match(self) -> Style {
@@ -267,11 +307,71 @@ impl Theme {
             .add_modifier(Modifier::BOLD)
     }
 
+    /// The machine chip's style, `tui.theme.machine`: reversed in the
+    /// default colours unless set otherwise, in monochrome too. On a row
+    /// drawn `reversed`, the highlighted one, it is the other way about, so
+    /// the chip stands apart from its row as it does on any other.
+    pub(crate) fn machine(self, reversed: bool) -> Style {
+        let flip = [Modifier::empty(), Modifier::REVERSED][usize::from(reversed)];
+        let modifier = self.machine.add_modifier ^ flip;
+        Style {
+            add_modifier: modifier,
+            ..self.machine
+        }
+    }
+
     /// `text`, the label of `state`, in its style, padded one space each
     /// side in the same style.
     pub(crate) fn label(self, state: SessionState, text: &str) -> Span<'static> {
         Span::styled(padded(text), self.status(state))
     }
+}
+
+/// Black and white: `direct`, in 24-bit colour, or the ANSI ones.
+fn inks(direct: bool) -> [Color; 2] {
+    let ansi = [Color::Black, Color::White];
+    let rgb = [Color::Rgb(0, 0, 0), Color::Rgb(0xff, 0xff, 0xff)];
+    [ansi, rgb][usize::from(direct)]
+}
+
+/// The widest a machine chip is drawn, its padding included
+/// (sessions-drawer.md, "Large layout").
+pub(crate) const CHIP_CELLS: usize = 16;
+
+/// A remote session's machine, the relay `name`, as a chip (chrome.md, "The
+/// machine chip"; #1474): padded one space each side, at most `room` cells
+/// and never over [`CHIP_CELLS`], the name cut with `…`. None without room
+/// for one cell of the name.
+///
+/// Only this draws text from a session or a relay as a styled run of its
+/// own in the chrome: a title, a name or a note is drawn plain, or in its
+/// session's colour, so none of them can look like a chip.
+pub(crate) fn chip(name: &str, room: usize) -> Option<String> {
+    let cells = room.min(CHIP_CELLS).checked_sub(2)?;
+    let shown = climon2_monitor::truncate(name, cells);
+    (!shown.is_empty()).then(|| padded(&shown))
+}
+
+/// The selected row's title in the style `set`, `drawer.selected`: bold and
+/// italic alone. The title is the session's own text, and drawn reversed or
+/// on a fill it would be a run apart from its row, as only the machine chip
+/// may be (chrome.md, "The machine chip").
+fn plain(set: Styled) -> Style {
+    modified(Styled {
+        inverted: false,
+        ..set
+    })
+}
+
+/// What `set` makes text besides its colour and what is behind it.
+fn modified(set: Styled) -> Style {
+    let styles = [
+        (set.bold, Modifier::BOLD),
+        (set.inverted, Modifier::REVERSED),
+        (set.italic, Modifier::ITALIC),
+    ];
+    let on = styles.into_iter().filter(|(on, _)| *on);
+    Style::new().add_modifier(on.fold(Modifier::empty(), |all, (_, one)| all | one))
 }
 
 /// A status label's text as drawn: one space each side.
@@ -376,6 +476,17 @@ impl Colours {
             .faded(Color::Reset, LINE)
             .filter(|_| self.settings.direct);
         gray.unwrap_or_else(|| self.theme.colour(BRIGHT_BLACK))
+    }
+
+    /// What darkens the cells behind a dialog (chrome.md, "The backdrop"):
+    /// nothing in monochrome, or on a host that has not reported its
+    /// colours or takes no 24-bit colour.
+    pub(crate) fn backdrop(&self) -> Backdrop {
+        if self.settings.colour && self.settings.direct {
+            Backdrop::of(self.palette)
+        } else {
+            Backdrop::NONE
+        }
     }
 
     /// Keeps the colour a host reply reported, whenever it arrives.
@@ -485,6 +596,38 @@ pub(crate) mod tests {
             palette.keep(Reply { slot, rgb });
         }
         palette
+    }
+
+    /// DRW-12 (pure supplement, #1478): a block's letter is black or white,
+    /// whichever contrasts better with its fill as the host reported it,
+    /// and, where it did not, as the usual palettes have it; in 24-bit
+    /// colour where the host takes it, so that a theme's own black does not
+    /// replace it.
+    #[test]
+    fn drw_12_a_blocks_letter_is_black_or_white_by_contrast() {
+        let running = SessionState::Running;
+        let (black, white) = (Color::Black, Color::White);
+        let unknown = Theme::new(None);
+        for fill in crate::paint::ANSI {
+            let dark = [0, 1, 4, 5, 8, 12].map(|at: usize| crate::paint::ANSI[at]);
+            let ink = [black, white][usize::from(dark.contains(&fill))];
+            let wanted = Style::new().fg(ink).bg(fill);
+            assert_eq!(unknown.block(running, fill), wanted, "{fill:?}");
+        }
+        assert_eq!(unknown.block(running, Color::Rgb(0, 0, 90)).fg, Some(white));
+        // A host whose red is pale and whose cyan is dark.
+        let mut palette = Palette::default();
+        for (slot, rgb) in [(1, [255, 200, 200]), (6, [0, 60, 60])] {
+            let slot = Slot::Index(slot);
+            palette.keep(Reply { slot, rgb });
+        }
+        let inks = |settings| {
+            let theme = Theme::made(settings, &palette);
+            [Color::Red, Color::Cyan].map(|fill| theme.block(running, fill).fg)
+        };
+        assert_eq!(inks(Settings::new(None)), [Some(black), Some(white)]);
+        let exact = [Color::Rgb(0, 0, 0), Color::Rgb(255, 255, 255)];
+        assert_eq!(inks(direct(StatusStyles::default())), exact.map(Some));
     }
 
     /// SET-01 (pure supplement, #1477): each highlight follows its own
@@ -609,6 +752,65 @@ pub(crate) mod tests {
         assert_eq!(drawn(set), (none, none, italic));
     }
 
+    /// STA-10 and SET-01 (pure supplement, #1474, #1476): however
+    /// `drawer.selected` is set, the selected row's title, which the
+    /// session writes, is never reversed nor on a fill, so it cannot pass
+    /// for a machine's chip.
+    #[test]
+    fn sta_10_no_setting_draws_the_selected_title_as_a_run_apart() {
+        for (inverted, fill, brighten) in [
+            (true, false, false),
+            (false, true, false),
+            (false, false, true),
+            (true, true, true),
+        ] {
+            let selected = Styled {
+                color: Setting::Ansi(2),
+                bold: true,
+                inverted,
+                italic: true,
+                fill,
+                brighten,
+            };
+            let settings = Settings {
+                selected,
+                ..direct(StatusStyles::default())
+            };
+            let bold = Style::new().add_modifier(Modifier::BOLD | Modifier::ITALIC);
+            for palette in [answered(), Palette::default()] {
+                let title = Theme::made(settings, &palette).selected_title();
+                assert_eq!(title, bold, "{inverted} {fill} {brighten}");
+            }
+        }
+    }
+
+    /// CHR-11 and CHR-10 (pure supplement; chrome.md, "The backdrop"):
+    /// cells darken only on a host that reported its colours and takes
+    /// 24-bit colour, and never in monochrome.
+    #[test]
+    fn chr_11_the_backdrop_needs_the_hosts_colours_and_24_bit_colour() {
+        let backdrop = |no_color: Option<&str>, colorterm: Option<&str>, replied: bool| {
+            let host = (no_color.map(OsStr::new), colorterm.map(OsStr::new));
+            let mut colours = Colours::with(Settings::of(&TuiSettings::default(), host));
+            for slot in [Slot::Foreground, Slot::Background] {
+                let rgb = [100; 3];
+                if replied {
+                    colours.reply(Reply { slot, rgb });
+                }
+            }
+            colours.backdrop()
+        };
+        assert_ne!(backdrop(None, Some("truecolor"), true), Backdrop::NONE);
+        for (no_color, colorterm, replied) in [
+            (None, Some("truecolor"), false),
+            (None, None, true),
+            (Some("1"), Some("truecolor"), true),
+        ] {
+            let made = backdrop(no_color, colorterm, replied);
+            assert_eq!(made, Backdrop::NONE, "{no_color:?} {colorterm:?}");
+        }
+    }
+
     /// CHR-11 (pure supplement; chrome.md, "Dialogs"): a dialog's line is
     /// the default foreground moved 35% into the background on a host that
     /// reported both and takes 24-bit colour, bright black on any other,
@@ -706,6 +908,70 @@ pub(crate) mod tests {
             failed,
             Span::styled(" Failed (exit 2) ", style(Color::Red, plain))
         );
+    }
+
+    /// STA-10 (pure supplement, #1474): a chip is the machine's name padded
+    /// one space each side, at most 16 cells and the room it has, its name
+    /// cut with `…` and never through a wide or combining character; with
+    /// no room for a cell of the name there is none.
+    #[test]
+    fn sta_10_a_chip_is_the_padded_name_cut_cell_safe() {
+        use unicode_width::UnicodeWidthStr;
+        assert_eq!(chip("laptop", 40).as_deref(), Some(" laptop "));
+        assert_eq!(chip("laptop", 8).as_deref(), Some(" laptop "));
+        assert_eq!(chip("laptop", 7).as_deref(), Some(" lapt… "));
+        assert_eq!(chip("laptop", 3).as_deref(), Some(" … "));
+        assert_eq!(chip("laptop", 2), None);
+        assert_eq!(chip("", 40), None);
+        let long = chip("a-machine-with-a-long-name", 40).unwrap();
+        assert_eq!(long, " a-machine-wit… ");
+        assert_eq!(long.width(), CHIP_CELLS);
+        assert_eq!(chip("東京タワー", 9).as_deref(), Some(" 東京タ… "));
+        assert_eq!(chip("東京タワー", 8).as_deref(), Some(" 東京… "));
+        assert_eq!(
+            chip("e\u{301}a\u{300}", 40).as_deref(),
+            Some(" e\u{301}a\u{300} ")
+        );
+        assert_eq!(chip("e\u{301}a\u{300}b", 4).as_deref(), Some(" e\u{301}… "));
+    }
+
+    /// STA-10 and CHR-10 (pure supplement, #1474): the chip is reversed in
+    /// the default colours, in monochrome too, and as `tui.theme.machine`
+    /// sets it; on a reversed row it is the other way about, so it stands
+    /// apart from its row either way.
+    #[test]
+    fn sta_10_the_chip_is_reversed_unless_set_and_stands_apart_on_a_reversed_row() {
+        let reversed = Modifier::REVERSED;
+        for no_color in [None, Some(OsStr::new("1"))] {
+            let theme = Theme::new(no_color);
+            assert_eq!(theme.machine(false), style(Color::Reset, reversed));
+            assert_eq!(theme.machine(true), style(Color::Reset, Modifier::empty()));
+        }
+        let config = b"[tui.theme.machine]\ncolor = \"cyan\"\nbold = true\ninverted = false\n";
+        let config = climon2_core::config::MonitorConfig::parse(config).unwrap();
+        let tui = config.tui();
+        let set = |no_color: Option<&str>| {
+            let host = (no_color.map(OsStr::new), None);
+            Theme::made(Settings::of(tui, host), &Palette::default())
+        };
+        assert_eq!(set(None).machine(false), style(Color::Cyan, Modifier::BOLD));
+        assert_eq!(
+            set(None).machine(true),
+            style(Color::Cyan, Modifier::BOLD | reversed)
+        );
+        assert_eq!(
+            set(Some("1")).machine(false),
+            style(Color::Reset, Modifier::BOLD)
+        );
+        // In the small drawer the machine is plain text: bright black, the
+        // default foreground where that is unreadable, no colour in
+        // monochrome.
+        let plain = |theme: Theme| theme.machine_text();
+        assert_eq!(plain(Theme::new(None)), Style::new().fg(Color::DarkGray));
+        let muted = Theme::made(Settings::new(None), &palette(0x30));
+        assert_eq!(plain(muted), Style::new().fg(Color::Reset));
+        let mono = Theme::new(Some(OsStr::new("1")));
+        assert_eq!(plain(mono), Style::new().fg(Color::Reset));
     }
 
     /// A host that takes 24-bit colour, with `status` as the labels'

@@ -56,8 +56,11 @@ impl SessionsDrawer {
     }
 
     /// Widens the drawer `by` cells within its limits on a host `cols`
-    /// wide; at a limit nothing changes.
-    fn widen(&mut self, cols: u16, by: i32) -> Asked {
+    /// wide; at a limit nothing changes, nor while it shows collapsed.
+    fn widen(&mut self, Pressed { place, cols, .. }: Pressed, by: i32) -> Asked {
+        if place.shape() == Shape::Blocks {
+            return Asked::Nothing;
+        }
         let cells = clamped(self.width, cols);
         let wanted = u16::try_from(i32::from(cells) + by).unwrap_or_default();
         self.resized(clamped(Width::Cells(wanted), cols), cells)
@@ -117,8 +120,8 @@ const BYTES: [(&[u8], Action); 9] = [
     (b"\r", |drawer, pressed| drawer.enter(pressed.rows)),
     (b"/", |_, _| Asked::Large),
     (b"\x1b[3~", |_, _| Asked::Delete),
-    (b"+", |drawer, pressed| drawer.widen(pressed.cols, 1)),
-    (b"-", |drawer, pressed| drawer.widen(pressed.cols, -1)),
+    (b"+", |drawer, pressed| drawer.widen(pressed, 1)),
+    (b"-", |drawer, pressed| drawer.widen(pressed, -1)),
 ];
 
 /// The action `table` gives `key`, if any.

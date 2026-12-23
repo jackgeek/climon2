@@ -27,6 +27,12 @@ impl Highlight {
         Self { under, host }
     }
 
+    /// Whether it draws its row reversed, so that a label to stand apart
+    /// from the row, as the machine chip does, is drawn the other way about.
+    pub(crate) fn reverses(self) -> bool {
+        self.under.add_modifier.contains(Modifier::REVERSED)
+    }
+
     /// Brightens the cells of `area`, which had `rest` behind them before
     /// their text was drawn.
     fn brighten(self, area: Rect, rest: Color, buffer: &mut Buffer) {

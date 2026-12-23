@@ -298,8 +298,8 @@ fn chr_03_toggle_chrome_shows_the_status_bar_and_is_kept() {
     finished(&package);
 }
 
-/// CHR-04 (Monitor, #855): Hide all drawers (prefix+h) gives the session
-/// the whole host and is saved, so a restart starts hidden; prefix+h again
+/// CHR-04 (Monitor, #855): Hide all drawers (Ctrl+O) gives the session
+/// the whole host and is saved, so a restart starts hidden; Ctrl+O again
 /// brings the drawer back, and so does opening the sessions list while
 /// hidden.
 #[test]
@@ -309,7 +309,7 @@ fn chr_04_hide_all_drawers_gives_the_session_the_whole_host() {
     session(&package, false);
     let mut terminal = monitor(&package, ROWS);
     rows_are(&terminal, &band());
-    terminal.send("\x1dh").unwrap();
+    terminal.send("\x0f").unwrap();
     sized(&package, &terminal, (ROWS, COLS));
     // The session is resized first; then the drawer slides away (#860).
     top_row_is(&terminal, "size 30 120");
@@ -318,10 +318,10 @@ fn chr_04_hide_all_drawers_gives_the_session_the_whole_host() {
 
     let mut terminal = monitor(&package, ROWS);
     sized(&package, &terminal, (ROWS, COLS));
-    terminal.send("\x1dh").unwrap();
+    terminal.send("\x0f").unwrap();
     rows_are(&terminal, &band());
     sized(&package, &terminal, (FRAMED_ROWS, FRAMED_COLS));
-    terminal.send("\x1dh").unwrap();
+    terminal.send("\x0f").unwrap();
     sized(&package, &terminal, (ROWS, COLS));
     terminal.send("\x07").unwrap();
     give_up::wait_for("the sessions list over the drawer", || {
@@ -358,10 +358,10 @@ fn chr_07_start_hide_and_restore_end_in_place_resizing_once_per_change() {
         let mut terminal = monitor(&package, ROWS);
         rows_are(&terminal, &band());
         sized(&package, &terminal, (FRAMED_ROWS, FRAMED_COLS));
-        terminal.send("\x1dh").unwrap();
+        terminal.send("\x0f").unwrap();
         sized(&package, &terminal, (ROWS, COLS));
         top_row_is(&terminal, "size 30 120");
-        terminal.send("\x1dh").unwrap();
+        terminal.send("\x0f").unwrap();
         rows_are(&terminal, &band());
         sized(&package, &terminal, (FRAMED_ROWS, FRAMED_COLS));
         let path = package.isolation.home().join("sizes");
@@ -464,8 +464,8 @@ const ESCAPE: &str = "\x1b\x1b[I";
 /// cells across on a host 160 wide.
 const DIALOGS: [(&str, &str, Option<usize>); 5] = [
     ("\x10", "", Some(72)),
-    ("\x1d?", "key bindings", Some(96)),
-    ("\x1dl", "links", Some(92)),
+    ("\x02", "key bindings", Some(96)),
+    ("\x0c", "links", Some(92)),
     ("\x07", "sessions", Some(110)),
     ("\x07\x1b[3~", "Delete session", None),
 ];
@@ -672,4 +672,120 @@ fn chr_08_without_chrome_dialogs_have_a_bold_heading_and_no_line() {
     }
     exited(terminal);
     finished(&package);
+}
+
+/// The colours of a host with a light foreground on a gray background,
+/// which a darkened cell differs from.
+const GRAY: &[(usize, [u8; 3])] = &[(256, [200, 200, 200]), (257, [100, 100, 100])];
+
+fn gray(level: u8) -> Color {
+    Color::Rgb(level, level, level)
+}
+
+/// A host cell the test looks at: its row and column.
+type At = (usize, usize);
+
+/// Clicks the left button on `(row, column)`.
+fn click(terminal: &mut Terminal, (row, column): At) {
+    let left = MouseButton::Left;
+    terminal.mouse(Mouse::Press(left), row, column).unwrap();
+    terminal.mouse(Mouse::Release(left), row, column).unwrap();
+}
+
+/// Waits until the backgrounds of `at` are `wanted`, whole frames only.
+fn backgrounds(terminal: &Terminal, at: &[At], wanted: &[Color]) {
+    let mut last = Vec::new();
+    give_up::wait_for(&format!("the backgrounds {wanted:?} at {at:?}"), || {
+        let shown = at.iter().map(|(row, column)| {
+            let cells = terminal.cells(*row);
+            cells.get(*column).map(|cell| cell.background)
+        });
+        let shown: Vec<_> = shown.collect();
+        if shown != last {
+            eprintln!("{shown:?}");
+            last.clone_from(&shown);
+        }
+        let wanted = wanted.iter().copied().map(Some);
+        shown.into_iter().eq(wanted).then_some(())
+    });
+}
+
+/// The band's hint, and the session at the left of every dialog on a host
+/// 160 wide.
+const BAND: At = (0, 150);
+const BESIDE: At = (10, 5);
+
+/// CHR-11 and INP-05 (Monitor, #1485): on a host that reports its colours
+/// and takes 24-bit colour, every cell behind a dialog, the band included,
+/// is half way to black, and behind the Delete confirmation, over the
+/// sessions list, 40% further; on a host that does neither nothing darkens.
+/// On both, the wheel over the backdrop does nothing, and a click on it, on
+/// the session or on the band's hint, closes the dialog and does nothing
+/// else: the session receives none of it, and the hint opens no palette. A
+/// click once no dialog is open reaches the session.
+#[test]
+fn chr_11_a_click_on_the_dark_backdrop_closes_the_dialog_and_nothing_else() {
+    let package = Package::new();
+    configure(&package, "");
+    session(&package, true);
+    let host = (ROWS, 160);
+    let got = package.isolation.home().join("got");
+    let mut expected: Vec<u8> = Vec::new();
+    for (colours, half, both) in [
+        (GRAY, gray(50), gray(30)),
+        (&[], Color::Default, Color::Default),
+    ] {
+        let mut terminal = monitor_on(&package, host, colours);
+        sized(&package, &terminal, (FRAMED_ROWS, 156));
+        give_up::wait_for("control of the session", || {
+            terminal.row(0).contains("Controlling").then_some(())
+        });
+        let light = [Color::Default; 2];
+        for (keys, title, _) in DIALOGS {
+            for outside in [BESIDE, BAND] {
+                let [row, left, ..] = centred(&mut terminal, (keys, title), host);
+                let asking = title == "Delete session";
+                let dark = [half, both][usize::from(asking)];
+                backgrounds(&terminal, &[BESIDE, BAND], &[dark; 2]);
+                let own = terminal.cells(row)[left].background;
+                assert!(
+                    ![half, both].contains(&own) || colours.is_empty(),
+                    "{own:?}"
+                );
+                terminal
+                    .mouse(Mouse::WheelDown, BESIDE.0, BESIDE.1)
+                    .unwrap();
+                click(&mut terminal, outside);
+                gone_from(&terminal, title);
+                if asking {
+                    // Cancelled, back to the list it was over.
+                    backgrounds(&terminal, &[BESIDE, BAND], &[half; 2]);
+                    give_up::wait_for("the sessions list", || {
+                        framed_at(&terminal.screen(), "sessions")
+                    });
+                    click(&mut terminal, outside);
+                    gone_from(&terminal, "sessions");
+                }
+                backgrounds(&terminal, &[BESIDE, BAND], &light);
+                assert!(open_palette(&terminal.screen()).is_none(), "{title:?}");
+            }
+        }
+        // The session starts at row 3 and column 2.
+        click(&mut terminal, BESIDE);
+        expected.extend(b"\x1b[<0;4;8M\x1b[<0;4;8m");
+        let mut last = Vec::new();
+        give_up::wait_for("the session's own click alone", || {
+            last = fs::read(&got).unwrap_or_default();
+            (last == expected).then_some(())
+        });
+        exited(terminal);
+    }
+    finished(&package);
+}
+
+/// Waits until the dialog titled `title` has gone from the host.
+fn gone_from(terminal: &Terminal, title: &str) {
+    give_up::wait_for(&format!("the dialog {title:?} gone"), || {
+        framed_at(&terminal.screen(), title).is_none().then_some(())
+    });
 }

@@ -180,7 +180,7 @@ impl Shown {
     /// after all of that, so whatever it was to write to its terminal for
     /// what came before is written by the time the dialog has gone.
     fn settle(&mut self) {
-        self.terminal.send("\x1dl").unwrap();
+        self.terminal.send("\x0c").unwrap();
         self.dialog(true);
         escape(&mut self.terminal);
         self.dialog(false);

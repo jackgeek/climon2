@@ -203,11 +203,16 @@ impl Interface {
 
     /// A report on the status drawer or bar (chrome.md, "Mouse"): a click on
     /// the label opens the annotations editor, on the links slot the links
-    /// dialog and on the hint the command palette; anything else does
-    /// nothing and never reaches the session.
+    /// dialog, on the hint the command palette and on `⌕` the sessions list,
+    /// and on `≪` or `≫` collapses the sessions drawer or restores it;
+    /// anything else does nothing and never reaches the session.
     fn status_click(&mut self, mouse: Mouse, spot: Option<Spot>) -> Option<Ending> {
         let spot = spot.filter(|_| mouse.gesture() == mouse::Gesture::Click)?;
-        self.command(spot.command())
+        let Some(command) = spot.command() else {
+            self.fold_drawer();
+            return None;
+        };
+        self.command(command)
     }
 
     /// A vertical wheel notch, with no modal open, scrolls the selected
@@ -227,8 +232,23 @@ impl Interface {
             }
             None => {
                 self.submit(typed);
+                let routed = self.claimed(routed);
                 self.unencoded(routed)
             }
+        }
+    }
+
+    /// `routed` where no session takes it: a key shared with an element is
+    /// the command of the one that holds the keys, else its own, and a key
+    /// sent on is a key as any other.
+    pub(super) fn claimed(&self, routed: Routed) -> Routed {
+        match routed {
+            Routed::Shared(command, key) => {
+                let local = self.local_command(&Routed::Key(key));
+                Routed::Command(local.unwrap_or(command))
+            }
+            Routed::Sent(key) => Routed::Key(key),
+            routed => routed,
         }
     }
 
@@ -248,10 +268,10 @@ impl Interface {
     }
 
     /// The modes `routed` is encoded in for the selected session, while it
-    /// accepts application input and `routed` runs no command.
+    /// takes input and `routed` is for it.
     fn application(&self, routed: &Routed) -> Option<Modes> {
-        let command = matches!(routed, Routed::Command(_));
-        self.accepting().filter(|_| !command)
+        let taking = self.monitor.taking(&self.device)?;
+        for_session(routed, self.device.drawer.is_focused()).then_some(taking.modes)
     }
 
     /// The selected session's terminal modes while it accepts application
@@ -292,6 +312,17 @@ impl Interface {
     }
 }
 
+/// Whether `routed` is for a session taking input: a command never is, a
+/// key sent on to it always, and any other key unless the small sessions
+/// drawer is `focused` (KEY-05).
+fn for_session(routed: &Routed, focused: bool) -> bool {
+    match routed {
+        Routed::Command(_) | Routed::Shared(..) => false,
+        Routed::Sent(_) => true,
+        _ => !focused,
+    }
+}
+
 /// The rows a mouse report scrolls read-only history `view` by: a vertical
 /// wheel notch over its normal screen, as over a live one whose
 /// application does not report the mouse; nothing on its alternate screen,
@@ -310,8 +341,45 @@ fn inspected(mouse: Mouse, view: &vt::View<'_>) -> Option<isize> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{Runtime, Stopping, started};
-    use super::{Mouse, inspected};
+    use super::super::tests::{Runtime, Stopping, started, started_with};
+    use super::{Mouse, for_session, inspected};
+    use crate::router::{Key, Routed};
+    use climon2_monitor::command::{Command, ConsumerCommand};
+
+    /// KEY-05 (pure supplement): with the small drawer focused, a session
+    /// taking input gets only the keys the user sent on to it; without, any
+    /// key but a command's.
+    #[test]
+    fn key_05_a_key_sent_on_reaches_the_session_past_the_focused_drawer() {
+        let key = Key::Bytes(b"\x0c".to_vec());
+        let reach = |routed: Routed| [false, true].map(|focused| for_session(&routed, focused));
+        let exit = Command::Consumer(ConsumerCommand::Exit);
+        assert_eq!(reach(Routed::Sent(key.clone())), [true, true]);
+        assert_eq!(reach(Routed::Key(key.clone())), [true, false]);
+        assert_eq!(reach(Routed::Unknown(0x1d, key, None)), [true, false]);
+        assert_eq!(reach(Routed::Command(exit)), [false, false]);
+        let shared = Routed::Shared(exit, Key::Escape);
+        assert_eq!(reach(shared), [false, false]);
+    }
+
+    /// INP-01 (Monitor supplement): with Enter as the prefix, the prefix
+    /// twice is Enter in a dialog, here running the palette's first entry.
+    #[test]
+    fn inp_01_a_doubled_prefix_is_its_key_in_a_dialog() {
+        let directory = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(directory.path()).unwrap();
+        let runtime = Runtime::prepared(&home);
+        let config = b"client.escape_prefix = \"Ctrl+M\"\n";
+        let mut stopping = Stopping(started_with(&home, config), runtime);
+        let interface = &mut stopping.0;
+        interface.input(b"\x10links\r").unwrap();
+        assert!(interface.device.palette.is_open());
+        interface.input(b"\r").unwrap();
+        assert!(!interface.device.palette.is_open());
+        assert!(interface.device.links.is_open());
+        interface.collected();
+        interface.show().unwrap();
+    }
 
     /// CHR-06 (Monitor supplement, #855): a click on the band's palette
     /// hint opens the command palette; a wheel notch there, or a click on

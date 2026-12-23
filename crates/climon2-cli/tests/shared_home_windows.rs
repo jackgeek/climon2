@@ -30,7 +30,9 @@ mod faults;
 #[path = "shared_home_windows/reconnects.rs"]
 mod reconnects;
 
-use climon2_test_term::{HostModel, Terminal, give_up, hook_clock::StillClock};
+use climon2_test_term::{
+    HostModel, Terminal, dialog::LINKED_BUTTONS, give_up, hook_clock::StillClock,
+};
 use serde_json::{Value, json};
 use std::{
     io::{ErrorKind, Read},
@@ -155,14 +157,14 @@ fn take(relay: &RelayHome, monitor: &mut Terminal, title: &str, live: &str) {
     controls(relay, monitor, title, live);
 }
 
-/// Opens `monitor`'s links dialog with prefix+l, once any large sessions
+/// Opens `monitor`'s links dialog with Ctrl+L, once any large sessions
 /// drawer is closed: the dialog does not open over it (KEY-04, #851).
 fn open_dialog(monitor: &mut Terminal) {
     if drawer::any(&monitor.screen()) {
         escape(monitor);
         drawer::wait_closed(monitor);
     }
-    monitor.send("\x1dl").unwrap();
+    monitor.send("\x0c").unwrap();
 }
 
 /// Closes `monitor`'s links dialog with Escape, and waits until it has
@@ -176,7 +178,7 @@ fn close_dialog(monitor: &mut Terminal) {
 }
 
 /// Waits until `monitor`'s links dialog, opened here and closed again,
-/// lists the relay `name` in `state`, with `offered` in its key bar.
+/// lists the relay `name` in `state`, with its buttons starting with `offered`.
 fn dialog_says(monitor: &mut Terminal, name: &str, state: &str, offered: &str) {
     open_dialog(monitor);
     let row = table_row(&[name, state]);
@@ -256,7 +258,7 @@ fn home_01_two_monitors_of_one_home_each_drive_a_remote_session() {
 
         // Delete from each: a Kill across that monitor's own stream.
         for (monitor, title, id) in [(&mut first, "Alpha", &alpha), (&mut second, "Beta", &beta)] {
-            monitor.send("\x1dg").unwrap();
+            monitor.send("\x07").unwrap();
             monitor.send(title).unwrap();
             lists(monitor, &[&["yak", title]]);
             monitor.send("\x1b[3~").unwrap();
@@ -442,7 +444,7 @@ fn home_06_a_forget_on_the_relay_reaches_every_monitor_of_the_home() {
         says(&hub.home, "monitor", &not_paired, 4);
         for monitor in [&mut first, &mut second] {
             lists(monitor, &[&["Disconnected", "yak", RELAYED]]);
-            dialog_says(monitor, "yak", "Pair again", "P Pair again  E Edit");
+            dialog_says(monitor, "yak", "Pair again", "[ P Pair again ] [ E Edit ]");
         }
         let kept = hub.relays()["relays"][0].clone();
         assert_eq!(kept["forgotten_by_relay"], true);
@@ -459,7 +461,7 @@ fn home_06_a_forget_on_the_relay_reaches_every_monitor_of_the_home() {
         says(&relay.home, "relay", "relay link up", linked + 3);
         relay.wait_for(LINKED);
         for monitor in [&mut first, &mut second] {
-            dialog_says(monitor, "yak", "Linked", "P Pair  D Disconnect");
+            dialog_says(monitor, "yak", "Linked", LINKED_BUTTONS);
         }
         hub.leave(first);
         hub.leave(second);
@@ -531,7 +533,7 @@ fn home_06_an_upgrade_restart_closes_every_link_and_every_monitor_links_again() 
         says(&relay.home, "relay", "relay link up", 5);
         relay.wait_for(LINKED);
         for monitor in [&mut first, &mut second] {
-            dialog_says(monitor, "yak", "Linked", "P Pair  D Disconnect");
+            dialog_says(monitor, "yak", "Linked", LINKED_BUTTONS);
         }
         assert_eq!(hub.relays()["relays"][0]["public_key"], paired);
         hub.leave(first);
@@ -663,7 +665,7 @@ fn home_08_a_pairing_outlives_every_monitor_of_its_home() {
         says(&relay.home, "relay", "relay link up", 4);
         relay.wait_for(LINKED);
         for monitor in [&mut second, &mut third] {
-            dialog_says(monitor, "yak", "Linked", "P Pair  D Disconnect");
+            dialog_says(monitor, "yak", "Linked", LINKED_BUTTONS);
         }
         assert!(last_linked(&hub) >= once);
         let shown = [
@@ -715,7 +717,7 @@ fn home_08_pairing_again_has_every_monitor_of_the_home_redial_at_once() {
         relay.wait_for(LINKED);
         for monitor in [&mut first, &mut second] {
             lists(monitor, &listed);
-            dialog_says(monitor, "yak", "Linked", "P Pair  D Disconnect");
+            dialog_says(monitor, "yak", "Linked", LINKED_BUTTONS);
         }
         let paired = record(&hub);
         assert_ne!(paired["public_key"], before["public_key"]);
@@ -762,7 +764,7 @@ fn home_09_every_monitor_follows_the_first_one_told_the_relay_forgot_the_home() 
         // The refusal, and that the relay is not dialled again.
         says(&hub.home, "monitor", &not_paired, 2);
         assert_eq!(record(&hub)["forgotten_by_relay"], true);
-        let asks = "P Pair again  E Edit";
+        let asks = "[ P Pair again ] [ E Edit ]";
         for monitor in [&mut first, &mut second] {
             lists(monitor, &[&["Disconnected", "yak", RELAYED]]);
             dialog_says(monitor, "yak", "Pair again", asks);
@@ -787,7 +789,7 @@ fn home_09_every_monitor_follows_the_first_one_told_the_relay_forgot_the_home() 
         assert_eq!(record(&hub)["forgotten_by_relay"], false);
         for monitor in [&mut first, &mut second, &mut told, &mut later] {
             lists(monitor, &listed);
-            dialog_says(monitor, "yak", "Linked", "P Pair  D Disconnect");
+            dialog_says(monitor, "yak", "Linked", LINKED_BUTTONS);
         }
         for monitor in [first, second, told, later] {
             hub.leave(monitor);
@@ -864,7 +866,12 @@ fn sto_05_a_dial_under_way_is_abandoned_on_a_disconnect_and_a_forget() {
         let dial = silent.dialled();
         hub.ran(&["monitor", "disconnect", "yak"]);
         left(dial);
-        dialog_says(&mut monitor, "yak", "Disconnected", "P Pair  R Reconnect");
+        dialog_says(
+            &mut monitor,
+            "yak",
+            "Disconnected",
+            "[ P Pair ] [ E Edit ] [ R Reconnect ]",
+        );
 
         hub.ran(&["monitor", "reconnect", "yak"]);
         let dial = silent.dialled();

@@ -3,21 +3,21 @@
 //! tall as its content up to the host's height minus 4. Inside: the table
 //! of relays (name, state, release, address and when each last linked)
 //! under bold headings, the highlighted row [highlighted](crate::highlight);
-//! after a rule the detail strip and any message; after another the key bar,
-//! while key hints are on. With no relays, what a relay is and how to get a
+//! after a rule the detail strip and any message; after another the
+//! [buttons](super::bar) (#1487), always. With no relays, what a relay is and how to get a
 //! PIN. A form replaces all but the frame, its focused field showing the
-//! terminal's cursor; the forget confirmation is a box of its own over the
-//! dialog. Every text is cut with `…` to the room it has, and every
+//! terminal's cursor, and ends in its buttons; the forget confirmation is a
+//! box of its own over the dialog. Every text is cut with `…` to the room it has, and every
 //! relay's text arrives from the monitor library already shown literally.
 use super::{
-    LinksDialog,
+    Act, Bar, LinksDialog,
     field::Field,
     forms::{Editing, Forgetting, Form, Naming, Pairing},
 };
 use crate::{
+    buttons::{Button, Foot},
     dialog::{self, Inside, cells},
     highlight::lit,
-    keys::select_key,
     paint::HostCursor,
     theme::Theme,
 };
@@ -29,6 +29,7 @@ use ratatui::{
     style::Style,
     text::{Line, Span},
 };
+use std::cell::Ref;
 use unicode_width::UnicodeWidthStr;
 
 const TITLE: &str = "links";
@@ -61,17 +62,19 @@ pub(crate) struct Look<'a> {
     pub(crate) dialog: dialog::Look,
 }
 
-/// What a drawn dialog tells the frame: where the forget confirmation is,
+/// What a drawn dialog tells the frame: where it is, or the forget
+/// confirmation over it, which a click outside closes; where that confirmation is,
 /// which a toast keeps clear of (#859), and where the terminal's cursor
 /// shows, in a form's focused field.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Drawn {
+    pub(crate) area: Option<Rect>,
     pub(crate) confirmation: Option<Rect>,
     pub(crate) cursor: Option<HostCursor>,
 }
 
 /// One line of the dialog's content.
-enum Part {
+enum Part<'a> {
     Text(Line<'static>),
     /// A rule across the dialog, joined to its line.
     Rule,
@@ -89,6 +92,19 @@ enum Part {
         field: Field,
         focused: bool,
     },
+    /// The buttons the dialog or a form ends in, and the focus.
+    Buttons(Vec<Button>, &'a Foot),
+}
+
+impl Part<'_> {
+    /// Whether it has the focus, and so is kept in view.
+    fn is_focused(&self) -> bool {
+        match self {
+            Self::Field { focused, .. } => *focused,
+            Self::Buttons(_, foot) => foot.button().is_some(),
+            _ => false,
+        }
+    }
 }
 
 impl LinksDialog {
@@ -96,20 +112,27 @@ impl LinksDialog {
     /// open; then any forget confirmation over it.
     pub(crate) fn render(&self, look: Look<'_>, under: Rect, buffer: &mut Buffer) -> Drawn {
         self.table.set(None);
+        self.bar.borrow().foot().hide();
+        if let Some(form) = &self.form {
+            form.foot().hide();
+        }
         if !self.open {
             return Drawn::default();
         }
         let space = Space::new(under, look.dialog.lined);
-        let (parts, listed) = self.parts(look, space);
+        let bar = self.bar_for(look.relays);
+        let (parts, listed) = self.parts(look, space, &bar);
         let area = space.area(parts.len());
         let content = look.dialog.draw(area, TITLE, buffer);
+        let above = scrolled(&parts, content.text.height);
         self.table
-            .set(listed.map(|(count, first)| (rows(content.across, count), first)));
+            .set(listed.map(|(count, first)| (rows(content.across, count, above == 0), first)));
+        let parts = parts.into_iter().skip(above);
         let cursor = draw_parts(parts, (area, &content), (look.dialog, look.theme), buffer);
-        let confirmation = self
-            .forgetting()
-            .map(|asked| boxed(asked, look.dialog, under, buffer));
+        let form = self.form.as_ref();
+        let confirmation = form.and_then(|form| boxed(form, look, under, buffer));
         Drawn {
+            area: confirmation.or(Some(area)),
             confirmation,
             cursor,
         }
@@ -118,30 +141,49 @@ impl LinksDialog {
     /// What the dialog's box holds: the open form, or the table under no
     /// form or the forget confirmation, which draws its own box; and with
     /// the table, what it lists.
-    fn parts(&self, look: Look<'_>, space: Space) -> (Vec<Part>, Listed) {
-        let (title, form) = match &self.form {
-            Some(Form::Pair(pairing)) => (pairing.title(), pairing.parts(self.prefix)),
-            Some(Form::Naming(naming)) => ("Name the relay", naming.parts(self.prefix)),
-            Some(Form::Edit(editing)) => ("Edit the relay", editing.parts(self.prefix)),
-            _ => return self.table_parts(look, space),
+    fn parts<'a>(&'a self, look: Look<'_>, space: Space, bar: &'a Bar) -> (Vec<Part<'a>>, Listed) {
+        let (title, body) = match &self.form {
+            Some(Form::Pair(pairing)) => (pairing.title(), pairing.parts()),
+            Some(Form::Naming(naming)) => ("Name the relay", naming.parts()),
+            Some(Form::Edit(editing)) => ("Edit the relay", editing.parts()),
+            _ => return self.table_parts(look, space, bar),
         };
-        (self.form_parts(title, form, space.room()), None)
+        let buttons = self
+            .form
+            .iter()
+            .map(|form| Part::Buttons(form.buttons(), form.foot()));
+        let parts = form_parts(title, body, space.room());
+        (parts.into_iter().chain(buttons).collect(), None)
     }
 
-    /// The forget confirmation, while it is open.
-    fn forgetting(&self) -> Option<&Forgetting> {
-        match &self.form {
-            Some(Form::Forget(forgetting)) => Some(forgetting),
-            _ => None,
+    /// The buttons, as this frame shows them for the highlighted one of
+    /// `relays`; a form covers them, and leaves them as they were.
+    fn bar_for(&self, relays: &[RelayView]) -> Ref<'_, Bar> {
+        if !self.typing() {
+            self.bar.borrow_mut().shown(self.highlighted(relays));
         }
+        self.bar.borrow()
     }
 
-    /// The table, the detail strip, the message and the key bar, as many
-    /// relays' rows as `space` has room for, the highlighted one in view.
-    fn table_parts(&self, look: Look<'_>, space: Space) -> (Vec<Part>, Listed) {
+    /// The table, the detail strip, the message and the buttons of `bar`, as
+    /// many relays' rows as `space` has room for, the highlighted one in
+    /// view. A dialog too short for all of it leaves out what is between
+    /// the table and the buttons, from the top.
+    fn table_parts<'a>(
+        &self,
+        look: Look<'_>,
+        space: Space,
+        bar: &'a Bar,
+    ) -> (Vec<Part<'a>>, Listed) {
         let room = space.room();
         let highlighted = self.highlighted(look.relays);
-        let after = self.after(highlighted, room);
+        let mut after = self.after(highlighted, room);
+        // The buttons, and the least of the table: its headings and a row,
+        // or a line of text.
+        let least = 2 + usize::from(!look.relays.is_empty());
+        let most = space.lines().saturating_sub(least);
+        after.drain(..after.len().saturating_sub(most));
+        let visible = space.lines().saturating_sub(after.len() + least - 1).max(1);
         let mut parts = Vec::new();
         let mut listed = None;
         if look.relays.is_empty() {
@@ -149,13 +191,13 @@ impl LinksDialog {
             parts.extend(
                 empty(pair)
                     .iter()
+                    .take(visible)
                     .map(|line| Part::Text(clipped(line, room))),
             );
         } else {
             let widths = widths(room);
             let heading = Line::from(row(&HEADINGS.map(str::to_owned), widths));
             parts.push(Part::Text(fit(heading, room).style(Style::new().bold())));
-            let visible = space.lines().saturating_sub(after.len() + 1).max(1);
             let at = self.index(look.relays);
             let first = (at + 1).saturating_sub(visible);
             let shown = look.relays.iter().enumerate().skip(first).take(visible);
@@ -167,12 +209,15 @@ impl LinksDialog {
             listed = Some((visible, first));
         }
         parts.extend(after);
+        let again = highlighted.is_some_and(|relay| relay.offers.pair_again);
+        let buttons = bar.buttons(again, |act| self.key_shown(act));
+        parts.push(Part::Buttons(buttons, bar.foot()));
         (parts, listed)
     }
 
-    /// What follows the table: the detail strip and any message after a
-    /// rule, then the key bar after another while key hints are on.
-    fn after(&self, highlighted: Option<&RelayView>, room: usize) -> Vec<Part> {
+    /// What is between the table and the buttons: the detail strip and any
+    /// message after a rule, then another.
+    fn after(&self, highlighted: Option<&RelayView>, room: usize) -> Parts {
         let mut after = Vec::new();
         let detail = highlighted.map_or_else(Vec::new, |relay| detail(relay, room));
         let messages = [self.said.as_deref(), self.notice.as_deref()];
@@ -185,33 +230,17 @@ impl LinksDialog {
         }
         after.extend(detail);
         after.extend(messages);
-        if self.hints {
-            after.push(Part::Rule);
-            after.push(Part::Text(clipped(&self.key_bar(highlighted), room)));
-        }
+        after.push(Part::Rule);
         after
     }
 
-    /// The key bar: the relay commands that apply to the highlighted
-    /// relay, each with its key in the dialog, then Escape's.
-    fn key_bar(&self, highlighted: Option<&RelayView>) -> String {
-        let offers = highlighted.map(|relay| relay.offers).unwrap_or_default();
-        let relay = highlighted.is_some();
-        let pair = ["Pair", "Pair again"][usize::from(offers.pair_again)];
-        let listed = [
-            (ConsumerCommand::Pair, true, pair),
-            (ConsumerCommand::Disconnect, offers.disconnect, "Disconnect"),
-            (ConsumerCommand::Reconnect, offers.reconnect, "Reconnect"),
-            (ConsumerCommand::Edit, relay, "Edit"),
-            (ConsumerCommand::Forget, relay, "Forget"),
-        ];
-        let shown = listed.into_iter().filter(|(_, applies, _)| *applies);
-        let named = shown.filter_map(|(command, _, name)| {
-            let key = self.key_of(command)?;
-            Some(format!("{key} {name}"))
-        });
-        let close = format!("{} Close", cancel_key(self.prefix));
-        named.chain([close]).collect::<Vec<_>>().join("  ")
+    /// The key the button that does `act` shows, while key hints are on.
+    fn key_shown(&self, act: Act) -> Option<String> {
+        let key = match act {
+            Act::Run(command) => self.key_of(command).map(str::to_owned),
+            Act::Close => Some(cancel_key(self.prefix)),
+        };
+        key.filter(|_| self.hints)
     }
 
     /// The first key of the relay command `command`, if it has one.
@@ -219,28 +248,32 @@ impl LinksDialog {
         let key = self.keys.iter().find(|(each, _)| *each == command);
         key.map(|(_, key)| key.as_str())
     }
+}
 
-    /// The open form, within `room` cells: its heading, then its lines and
-    /// fields, then its keys while key hints are on.
-    fn form_parts(&self, title: &'static str, (body, keys): Parts, room: usize) -> Vec<Part> {
-        let heading = Line::from(title).style(Style::new().bold());
-        let mut parts = vec![Part::Text(fit(heading, room))];
-        parts.extend(body.into_iter().map(|part| match part {
-            Part::Text(line) => Part::Text(fit(line, room)),
-            part => part,
-        }));
-        if self.hints {
-            parts.push(Part::Text(Line::default()));
-            parts.push(Part::Text(clipped(&keys, room)));
-        }
-        parts
-    }
+/// The open form, within `room` cells, but for its buttons: its heading,
+/// its lines and fields, and the empty line before the buttons.
+fn form_parts(title: &'static str, body: Parts, room: usize) -> Parts {
+    let heading = Line::from(title).style(Style::new().bold());
+    let body = body.into_iter().map(|part| match part {
+        Part::Text(line) => Part::Text(fit(line, room)),
+        part => part,
+    });
+    let parts = [Part::Text(fit(heading, room))].into_iter().chain(body);
+    parts.chain([Part::Text(Line::default())]).collect()
+}
+
+/// How many of `parts` are above the first of the `height` rows the dialog
+/// has for them, for the focused one to be in view.
+fn scrolled(parts: &[Part<'_>], height: u16) -> usize {
+    let focused = parts.iter().position(Part::is_focused);
+    let above = |at: usize| (at + 1).checked_sub(height.into());
+    focused.and_then(above).unwrap_or_default()
 }
 
 /// Draws `parts`, one to a row of the `content` of the dialog in `area`, as
 /// many as it holds; returns where the focused field's cursor is.
-fn draw_parts(
-    parts: Vec<Part>,
+fn draw_parts<'a>(
+    parts: impl Iterator<Item = Part<'a>>,
     (area, content): (Rect, &Inside),
     (look, theme): (dialog::Look, Theme),
     buffer: &mut Buffer,
@@ -256,16 +289,17 @@ fn draw_parts(
 /// dialog in `area`; returns where the cursor is if it is the focused
 /// field.
 fn draw_part(
-    part: Part,
+    part: Part<'_>,
     (row, across, area): (Rect, Rect, Rect),
     (look, theme): (dialog::Look, Theme),
     buffer: &mut Buffer,
 ) -> Option<HostCursor> {
     match part {
-        Part::Text(line) => {
-            buffer.set_line(row.x, row.y, &line, row.width);
-        }
-        Part::Rule => look.rule(area, row.y, buffer),
+        Part::Field {
+            label,
+            field,
+            focused,
+        } => return draw_field((label, &field), row, buffer).filter(|_| focused),
         Part::Row {
             line,
             highlighted,
@@ -276,13 +310,20 @@ fn draw_part(
                 draw_row((&line, state), row, buffer);
             });
         }
-        Part::Field {
-            label,
-            field,
-            focused,
-        } => return draw_field((label, &field), row, buffer).filter(|_| focused),
+        Part::Rule => look.rule(area, row.y, buffer),
+        part => draw_plain(&part, row, theme, buffer),
     }
     None
+}
+
+/// Draws a line of text or the buttons on `row`.
+fn draw_plain(part: &Part<'_>, row: Rect, theme: Theme, buffer: &mut Buffer) {
+    if let Part::Text(line) = part {
+        buffer.set_line(row.x, row.y, line, row.width);
+    }
+    if let Part::Buttons(buttons, foot) = part {
+        foot.draw(buttons, theme, row, buffer);
+    }
 }
 
 /// Draws a table row: its line, then its state label's cells in its
@@ -346,7 +387,11 @@ impl Space {
 
     /// The dialog's inside at its tallest, wherever it is.
     fn inside(self) -> Inside {
-        let whole = Rect::new(0, 0, self.width, self.tallest);
+        let whole = Rect {
+            width: self.width,
+            height: self.tallest,
+            ..Rect::ZERO
+        };
         dialog::inside(whole, true, self.lined)
     }
 
@@ -368,11 +413,11 @@ impl Space {
     }
 }
 
-/// The table's `count` rows, under its headings on the first row `across`
-/// the dialog.
-fn rows(across: Rect, count: usize) -> Rect {
+/// The table's `count` rows, from the first row `across` the dialog, or
+/// under the headings while those are in view.
+fn rows(across: Rect, count: usize, headed: bool) -> Rect {
     let rows = Rect {
-        y: across.y.saturating_add(1),
+        y: across.y.saturating_add(headed.into()),
         height: cells(count),
         ..across
     };
@@ -404,7 +449,7 @@ fn table_row(
     relay: &RelayView,
     (theme, widths, room): (Theme, [usize; 5], usize),
     highlighted: bool,
-) -> Part {
+) -> Part<'static> {
     let state = relay.value.map(|state| theme.status(state));
     let label = [relay.state.to_owned(), crate::theme::padded(relay.state)];
     let cells = [
@@ -449,7 +494,7 @@ fn cell(text: &str, most: usize) -> String {
 
 /// The detail strip for `relay`: its key fingerprint and pairing date,
 /// and while its link is down, why and what happens next.
-fn detail(relay: &RelayView, room: usize) -> Vec<Part> {
+fn detail(relay: &RelayView, room: usize) -> Parts {
     let print = format!(
         "Fingerprint {} · paired {}",
         relay.fingerprint, relay.paired
@@ -460,10 +505,10 @@ fn detail(relay: &RelayView, room: usize) -> Vec<Part> {
     lines
 }
 
-/// A form's lines and fields, and its keys.
-type Parts = (Vec<Part>, String);
+/// A form's lines and fields.
+type Parts = Vec<Part<'static>>;
 
-fn field(label: &'static str, field: &Field, focused: bool) -> Part {
+fn field(label: &'static str, field: &Field, focused: bool) -> Part<'static> {
     Part::Field {
         label,
         field: field.clone(),
@@ -471,7 +516,7 @@ fn field(label: &'static str, field: &Field, focused: bool) -> Part {
     }
 }
 
-fn text(text: impl Into<String>) -> Part {
+fn text(text: impl Into<String>) -> Part<'static> {
     Part::Text(Line::from(text.into()))
 }
 
@@ -481,78 +526,56 @@ impl Pairing {
         ["Pair with a relay", "Pair again"][usize::from(self.again.is_some())]
     }
 
-    fn parts(&self, prefix: ControlKey) -> Parts {
+    fn parts(&self) -> Parts {
+        let at = self.foot.field();
         let mut parts = match &self.again {
             Some(name) => vec![text(format!(
                 "Pair again with {name} at {}",
                 self.address.text()
             ))],
-            None => vec![field("Address", &self.address, !self.on_pin)],
+            None => vec![field("Address", &self.address, at == Some(0))],
         };
-        parts.push(field("PIN", &self.pin, self.on_pin));
+        // The PIN is the last field, or the only one.
+        let last = usize::from(self.again.is_none());
+        parts.push(field("PIN", &self.pin, at == Some(last)));
         let pairing = format!("Pairing with the relay at {}...", self.address.text());
         let said = self.error.clone().or(self.pairing.then_some(pairing));
         parts.extend(said.map(text));
-        let tab = ["  Tab Next field", ""][usize::from(self.again.is_some())];
-        let keys = format!(
-            "{} Pair{tab}  {} Cancel",
-            select_key(prefix),
-            cancel_key(prefix)
-        );
-        (parts, keys)
+        parts
     }
 }
 
 impl Naming {
-    fn parts(&self, prefix: ControlKey) -> Parts {
+    fn parts(&self) -> Parts {
         let paired = &self.paired;
         let mut parts = vec![
             text(format!("Paired. Suggested name: {}.", paired.suggested)),
             text(format!("Its key fingerprint is {}:", paired.fingerprint)),
             text("compare it with the relay's screen."),
-            field("Name", &self.name, true),
+            field("Name", &self.name, self.foot.field().is_some()),
         ];
         parts.extend(self.error.clone().map(text));
-        let keys = format!(
-            "{} Keep this name  {} Keep {}",
-            select_key(prefix),
-            cancel_key(prefix),
-            paired.name
-        );
-        (parts, keys)
+        parts
     }
 }
 
 impl Editing {
-    fn parts(&self, prefix: ControlKey) -> Parts {
+    fn parts(&self) -> Parts {
         let mut parts = vec![
-            field("Name", &self.name, !self.on_address),
-            field("Address", &self.address, self.on_address),
+            field("Name", &self.name, self.foot.field() == Some(0)),
+            field("Address", &self.address, self.foot.field() == Some(1)),
         ];
         parts.extend(self.error.clone().map(text));
-        let keys = format!(
-            "{} Save  Tab Next field  {} Cancel",
-            select_key(prefix),
-            cancel_key(prefix)
-        );
-        (parts, keys)
+        parts
     }
 }
 
 impl Forgetting {
     fn lines(&self) -> Vec<Line<'static>> {
-        let styles = [Style::new(), Style::new().reversed()];
-        let focused = |focused: bool| styles[usize::from(focused)];
         vec![
             Line::from(format!("Forget {}?", self.name)),
             Line::from("Its link closes now if one is up, its sessions leave the list,"),
             Line::from("and linking with it again needs a new PIN."),
-            Line::default(),
-            Line::from(vec![
-                Span::styled("[ Cancel ]", focused(!self.confirming)),
-                Span::raw("  "),
-                Span::styled("[ Forget ]", focused(self.confirming)),
-            ]),
         ]
     }
 }
@@ -583,33 +606,43 @@ fn fit(line: Line<'static>, room: usize) -> Line<'static> {
     Line::from(spans.collect::<Vec<_>>()).style(line.style)
 }
 
-/// Draws the forget confirmation centred over whatever `buffer` holds, as
+/// Draws the forget confirmation, if `form` is that, centred over whatever `buffer` holds, as
 /// tall and wide as it needs and `under`, the host below the band, allows;
 /// returns where.
-fn boxed(forgetting: &Forgetting, look: dialog::Look, under: Rect, buffer: &mut Buffer) -> Rect {
-    let room = look.room(under);
+fn boxed(form: &Form, look: Look<'_>, under: Rect, buffer: &mut Buffer) -> Option<Rect> {
+    let Form::Forget(forgetting) = form else {
+        return None;
+    };
+    let room = look.dialog.room(under);
     let lines = forgetting.lines();
     let lines = lines.into_iter().map(|line| fit(line, room)).collect();
-    look.confirm(("Forget the relay", lines), under, buffer)
+    let asked = (form.foot(), &form.buttons()[..], look.theme);
+    let said = ("Forget the relay", lines);
+    Some(look.dialog.confirm(said, asked, under, buffer))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::*;
+    use super::super::{LinksDialog, tests::*};
+    use crate::{
+        mouse::Mouse,
+        router::{Key, Routed},
+    };
     use ratatui::style::Color;
     use unicode_width::UnicodeWidthStr;
 
     /// LNK-02 (pure supplement): a dialog too short for any relay's row
-    /// beside its heading, detail strip and key bar still shows the
-    /// highlighted relay's row.
+    /// beside its heading, detail strip and buttons still shows the
+    /// highlighted relay's row, down to one with room for that row alone
+    /// under the heading.
     #[test]
     fn lnk_02_a_dialog_too_short_for_the_table_shows_the_highlighted_row() {
-        let (lines, reversed) = rendered(&opened(), &relays(), 100, 9);
-        assert!(reversed.contains("buildbox"), "{lines:#?}");
-        assert!(
-            lines.iter().any(|line| line.contains("buildbox")),
-            "{lines:#?}"
-        );
+        let (mut dialog, relays) = (opened(), relays());
+        inputs(&mut dialog, &[Routed::Key(Key::Cursor(b'B'))], &relays);
+        for rows in 4..10 {
+            let (lines, reversed) = rendered(&dialog, &relays, 100, rows);
+            assert!(reversed.contains("yak"), "{rows} rows: {lines:#?}");
+        }
     }
 
     /// STA-09 (pure supplement, #848): in a dialog whose NAME column is
@@ -642,5 +675,50 @@ mod tests {
         assert_eq!(cursor.column, 2, "the one cell of room");
         let (_, drawn) = painted(&dialog, &[], 4, 20);
         assert!(drawn.cursor.is_none());
+    }
+
+    /// LNK-04 (pure supplement, #1486): on a host too short for a form the
+    /// field or button with the focus stays in view, and a button that is
+    /// not shown is not under a click. The buttons show with key hints off
+    /// too.
+    #[test]
+    fn lnk_04_a_short_form_keeps_the_focus_in_view() {
+        let mut dialog = LinksDialog::new(prefix(), &keymap(), false);
+        dialog.open();
+        dialog.pair(None);
+        // Four rows of host leave the form two of its five lines.
+        let shown = |dialog: &LinksDialog, rows: u16| {
+            let (buffer, _) = painted(dialog, &[], 60, rows);
+            inside(&drawn(&buffer).0)
+        };
+        let whole = [
+            "Pair with a relay",
+            "Address",
+            "PIN",
+            "",
+            "[ Cancel ] [ Pair ]",
+        ];
+        assert_eq!(shown(&dialog, 30), whole);
+        let rows = 4;
+        let click = |dialog: &mut LinksDialog| {
+            // The first cell of the last line of the form.
+            let (lines, _) = rendered(dialog, &[], 60, rows);
+            let row = lines.iter().rposition(|line| line.contains('╰')).unwrap();
+            let mouse = Mouse {
+                code: 0,
+                column: 4,
+                row: u16::try_from(row).unwrap(),
+                released: false,
+            };
+            dialog.input(&Routed::Mouse(mouse), &[]);
+            dialog.form.is_some()
+        };
+        let tab = Routed::Key(Key::Bytes(b"\t".to_vec()));
+        for lines in [&whole[..2], &whole[1..3], &whole[3..]] {
+            assert_eq!(shown(&dialog, rows), lines);
+            rendered(&dialog, &[], 60, 30);
+            assert_eq!(click(&mut dialog), lines != &whole[3..], "{lines:?}");
+            dialog.input(&tab, &[]);
+        }
     }
 }

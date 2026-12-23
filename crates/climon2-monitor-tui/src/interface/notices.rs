@@ -123,7 +123,7 @@ impl Interface {
         let toasts = self.watch.heard(&relays, notice.as_deref());
         toasts
             .into_iter()
-            .for_each(|toast| self.notice(Kind::Notice, toast));
+            .for_each(|toast| self.ask(library::Action::Look(library::Look::Toast(toast))));
     }
 
     /// While the drawers are hidden, a notice the error slot would show,
@@ -208,7 +208,10 @@ mod tests {
         let (_directory, home) = home_with(prefixed);
         let runtime = Runtime::prepared(&home);
         let stopping = Stopping(started_with(&home, b""), runtime);
-        let hint = (Kind::Hint, "Press Ctrl+5 then P for commands".to_owned());
+        let hint = (
+            Kind::Hint,
+            "Press Ctrl+5 then Ctrl+P for commands".to_owned(),
+        );
         assert_eq!(toasts(&stopping.0), [hint]);
         drop(stopping);
         let (_directory, home) = home_with("version = 1\n");
@@ -363,14 +366,14 @@ mod tests {
         let said = |text: &str| (Kind::Notice, text.to_owned());
         assert_eq!(
             toasts(interface),
-            [said("Drawers hidden: Ctrl+5 then H shows them")]
+            [said("Drawers hidden: Ctrl+O shows them")]
         );
         let jump = "No sessions need attention";
         interface.slot_notice(Some(jump.to_owned()));
         interface.slot_notice(Some(jump.to_owned()));
         interface.command(Command::Consumer(ConsumerCommand::Chrome));
         let expected = [
-            said("Drawers hidden: Ctrl+5 then H shows them"),
+            said("Drawers hidden: Ctrl+O shows them"),
             said(jump),
             said("Chrome off"),
         ];

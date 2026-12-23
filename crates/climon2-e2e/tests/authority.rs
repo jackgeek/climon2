@@ -118,7 +118,7 @@ fn auth_01_a_remembered_hub_monitor_links_with_no_prompt_and_is_shown() {
         host_name()
     ));
 
-    monitor.send("\x1b\x1b[I\x1dg").unwrap();
+    monitor.send("\x1b\x1b[I\x07").unwrap();
     support::drawer::wait_open(&mut monitor);
     monitor.send("printf").unwrap();
     lists(&mut monitor, &[&["-c while"]]);

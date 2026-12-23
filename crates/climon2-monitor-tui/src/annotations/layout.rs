@@ -2,10 +2,11 @@
 //! the bottom of the host, under the session and beside the sessions
 //! drawer, which the session makes room for. Where the host has room it is
 //! the full form: a heading, captions above the fields, and the note four
-//! rows tall beside the name and the colour. Elsewhere each field has a
-//! row of its own beside its label (#1494 finishes that form); a 4-row host
-//! with a failed save's draft shows only the field being edited and the
-//! message. Pure.
+//! rows tall beside the name and the colour. Elsewhere it is compact: each
+//! field has a row of its own beside its label. With too few cells beside
+//! the drawer it takes the host's whole width, and the drawer ends above
+//! it. A 4-row host with a failed save's draft shows only the field being
+//! edited and the message. Pure.
 use super::{
     Part,
     picker::{ROWS, chosen_at},
@@ -14,7 +15,7 @@ use ratatui::layout::Rect;
 
 /// The full form's column of the name and the colour.
 pub(super) const COLUMN: u16 = 24;
-/// The labels' column where each field has its own row.
+/// The compact form's column of labels.
 const LABELS: u16 = 7;
 /// The name field's width beside its label.
 const NAMED: u16 = 22;
@@ -22,14 +23,16 @@ const NAMED: u16 = 22;
 const PICKER: u16 = 19;
 /// The fields' distance from the drawer, or from the host's left edge.
 const MARGIN: u16 = 2;
-/// The rows of the full form, its note's included, and of the other.
+/// The rows of the full form, its note's included, and of the compact one.
 const FULL_ROWS: u16 = 6;
 const NOTE_ROWS: u16 = 4;
-const INLINE_ROWS: u16 = 4;
+const COMPACT_ROWS: u16 = 4;
 /// The least host, and the least cells beside the drawer, that show the
 /// full form.
 const FULL_HOST_ROWS: u16 = 16;
 const FULL_WIDTH: u16 = 60;
+/// The least cells beside the drawer that keep the editor beside it.
+const BESIDE_WIDTH: u16 = 40;
 /// The host that shows one field alone.
 const ONE_FIELD_HOST_ROWS: u16 = 4;
 
@@ -47,7 +50,7 @@ pub(crate) struct Shown {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Form {
     Full,
-    Inline,
+    Compact,
     OneField,
 }
 
@@ -58,8 +61,16 @@ fn form((beside, rows): (u16, u16)) -> Form {
     } else if rows >= FULL_HOST_ROWS && beside >= FULL_WIDTH {
         Form::Full
     } else {
-        Form::Inline
+        Form::Compact
     }
+}
+
+/// The first column and the cells across of an editor on a host `cols`
+/// wide, `left` of them the drawer's: beside the drawer, or the host's
+/// whole width where that leaves too few.
+fn across(cols: u16, left: u16) -> (u16, u16) {
+    let beside = cols.saturating_sub(left);
+    [(left, beside), (0, cols)][usize::from(beside < BESIDE_WIDTH)]
 }
 
 impl Shown {
@@ -68,7 +79,7 @@ impl Shown {
     pub(crate) fn rows(self, (beside, rows): (u16, u16)) -> u16 {
         let fields = match form((beside, rows)) {
             Form::Full => FULL_ROWS,
-            Form::Inline => INLINE_ROWS,
+            Form::Compact => COMPACT_ROWS,
             Form::OneField => [1, ROWS][usize::from(self.focus == Part::Colour)],
         };
         (fields + u16::from(self.message)).min(rows.saturating_sub(1))
@@ -78,7 +89,8 @@ impl Shown {
 /// Where each part of the editor is, in host cells, for one frame.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct Layout {
-    /// The rows it takes, from the drawer's edge to the host's right edge.
+    /// The rows it takes, from the drawer's edge, or the host's left one
+    /// where it takes the whole width, to the host's right edge.
     pub(crate) area: Rect,
     /// The bright black `─` edge along its top, with no session frame and
     /// no tint, where the host has a row for it.
@@ -100,16 +112,17 @@ impl Layout {
         // A row for the edge, and at least one of the session, under the
         // band.
         let edge = !framed && !shown.tint && rows > taken + 2;
-        let area = |taken| Rect::new(left, rows - taken, beside, taken);
+        let (x, width) = across(cols, left);
+        let area = |taken| Rect::new(x, rows - taken, width, taken);
         let within = area(taken);
         let form = form((beside, rows));
         let last = taken.saturating_sub(1);
         Self {
             area: area(taken + u16::from(edge)),
             edge,
-            heading: placed(within, 0, (0, 1), beside).filter(|_| form == Form::Full),
+            heading: placed(within, 0, (0, 1), width).filter(|_| form == Form::Full),
             fields: fields(form, within, shown),
-            message: placed(within, 0, (last, 1), beside).filter(|_| shown.message),
+            message: placed(within, 0, (last, 1), width).filter(|_| shown.message),
         }
     }
 }
@@ -130,7 +143,7 @@ fn rest(within: Rect, x: u16) -> u16 {
 
 /// The fields in the editor's rows `within`, by [`Part`].
 fn fields(form: Form, within: Rect, shown: Shown) -> [Option<Rect>; 3] {
-    let noted = within.height >= INLINE_ROWS + u16::from(shown.message);
+    let noted = within.height >= COMPACT_ROWS + u16::from(shown.message);
     match form {
         Form::Full => [
             placed(within, 0, (2, 1), COLUMN),
@@ -138,7 +151,7 @@ fn fields(form: Form, within: Rect, shown: Shown) -> [Option<Rect>; 3] {
             placed(within, COLUMN + 2, (2, NOTE_ROWS), rest(within, COLUMN + 2)),
         ],
         // With no row for a message, it takes the note's.
-        Form::Inline => [
+        Form::Compact => [
             inline(within, Part::Name, 0),
             inline(within, Part::Colour, 1),
             inline(within, Part::Note, 3).filter(|_| noted),
@@ -282,6 +295,29 @@ mod tests {
         );
         let least = Layout::new((5, 12), 0, true, shown(false, Part::Name));
         assert_eq!(fields(&least), [None; 3]);
+    }
+
+    /// ANN-02 (pure supplement, #1494): with under 40 cells beside the
+    /// drawer the editor takes the host's whole width, each field a row of
+    /// its own, the edge too, and on a 4-row host the one field shown.
+    #[test]
+    fn ann_02_under_forty_cells_the_editor_takes_the_whole_width() {
+        let beside = Layout::new((70, 20), 30, true, shown(true, Part::Name));
+        assert_eq!(beside.area, Rect::new(30, 15, 40, 5));
+        let full = Layout::new((69, 20), 30, true, shown(true, Part::Name));
+        assert_eq!(full.area, Rect::new(0, 15, 69, 5));
+        assert_eq!(full.heading, None, "compact however wide the host");
+        let placed = [rect(9, 15, 22, 1), rect(8, 16, 19, 2), rect(9, 18, 59, 1)];
+        assert_eq!(fields(&full), placed);
+        assert_eq!(full.message, rect(2, 19, 67, 1));
+        let untinted = Shown {
+            tint: false,
+            ..shown(false, Part::Note)
+        };
+        let edged = Layout::new((69, 7), 30, false, untinted);
+        assert_eq!((edged.edge, edged.area), (true, Rect::new(0, 2, 69, 5)));
+        let one = Layout::new((69, 4), 30, false, shown(true, Part::Note));
+        assert_eq!(one.field(Part::Note), rect(9, 2, 59, 1));
     }
 
     /// ANN-02 (pure supplement, #1493): with no session frame and no tint

@@ -12,7 +12,7 @@
 mod support;
 
 use climon2_test_term::{
-    AnsiColor, Cell, Color, Options, Terminal, give_up,
+    AnsiColor, Cell, Color, Mouse, MouseButton, Options, Terminal, give_up,
     look::{self, SmallRow},
 };
 use std::{fs, process::Stdio};
@@ -25,6 +25,8 @@ const SMALL: usize = 24;
 /// Escape, then a focus report that nothing takes: a lone Escape waits for
 /// the byte after it.
 const ESCAPE: &str = "\x1b\x1b[I";
+/// Forward Delete, as a host sends it.
+const DELETE: &str = "\x1b[3~";
 const CUE: &str = " Keys go to the sessions drawer · Esc returns to the session ";
 
 /// A host that answers its colours: green, yellow, and gray on black.
@@ -39,6 +41,8 @@ const ANSWERS: &[(usize, [u8; 3])] = &[
 const BRIGHT: Color = Color::Rgb(44, 44, 44);
 const BRIGHT_RUNNING: Color = Color::Rgb(44, 91, 67);
 const BRIGHT_YELLOW: Color = Color::Rgb(200, 122, 44);
+/// Its yellow behind a dialog, half of the way to black.
+const DARK_YELLOW: Color = Color::Rgb(100, 50, 0);
 const TINT: Color = Color::Rgb(16, 16, 16);
 const YELLOW: Color = Color::Ansi(AnsiColor::Yellow);
 const GREEN: Color = Color::Ansi(AnsiColor::Green);
@@ -194,8 +198,10 @@ fn lit(terminal: &Terminal, host: Host, label: Option<&str>) -> bool {
                     let wanted = [(resting, true), (BRIGHT, false)][usize::from(host.answers)];
                     return (fill, reversed) == wanted;
                 }
-                // Another row's solid label is reversed, never brightened.
-                fill != BRIGHT && fill != BRIGHT_RUNNING && (!reversed || ink == YELLOW)
+                // Another row's solid label is reversed, never brightened,
+                // and darkened behind a dialog.
+                let solid = [YELLOW, DARK_YELLOW].contains(&ink);
+                fill != BRIGHT && fill != BRIGHT_RUNNING && (!reversed || solid)
             })
     })
 }
@@ -426,4 +432,185 @@ fn set_01_brighten_draws_each_highlight_and_inverted_where_it_is_off() {
         exited(terminal);
     }
     finished(&package);
+}
+
+/// The backgrounds of the sessions list's rows, whole and in order, each
+/// read two cells inside the list's right edge.
+fn list_fills(terminal: &Terminal) -> Option<Vec<Color>> {
+    let list = climon2_test_term::drawer::large(&terminal.screen())?;
+    let fill = |(row, _): &(usize, String)| terminal.cells(*row)[list.columns.1 - 2].background;
+    Some(list.rows.iter().map(fill).collect())
+}
+
+/// DRW-04, CHR-11 and DRW-08 (Monitor, #1477, #1485, #1488): over the
+/// darkened session a wheel notch moves the sessions list's brightened
+/// highlight, whose fill the list's own backdrop leaves alone; the Delete
+/// confirmation over the list then darkens the highlight with the rest,
+/// and Cancel brings it back on the same row.
+#[test]
+fn drw_04_the_wheel_moves_a_brightened_highlight_that_a_confirmation_darkens() {
+    let host = Host {
+        chrome: true,
+        answers: true,
+    };
+    let package = Package::new();
+    configure(&package, host.chrome, "");
+    session(&package, "Alpha", &[]);
+    session(&package, "B", &[]);
+    let mut terminal = monitor(&package, host);
+    select(&mut terminal, "Alpha");
+    let first = row(&terminal, "Alpha").unwrap().at == 2;
+    terminal.send("\x07").unwrap();
+    let filled = |terminal: &Terminal, wanted: [Color; 2]| {
+        list_fills(terminal).is_some_and(|fills| fills == wanted)
+    };
+    let mut plain = [TINT; 2];
+    plain[usize::from(!first)] = BRIGHT;
+    until(&terminal, "Alpha highlighted", || filled(&terminal, plain));
+    let mut moved = plain;
+    moved.reverse();
+    let list = climon2_test_term::drawer::large(&terminal.screen()).unwrap();
+    let (at, column) = (list.rows[0].0, list.columns.0 + 4);
+    let notch = [Mouse::WheelUp, Mouse::WheelDown][usize::from(first)];
+    terminal.mouse(notch, at, column).unwrap();
+    until(&terminal, "B highlighted by the wheel", || {
+        filled(&terminal, moved)
+    });
+    let of = |terminal: &Terminal| {
+        let row = at + usize::from(first);
+        terminal.cells(row)[list.columns.1 - 2].background
+    };
+    assert_eq!(of(&terminal), BRIGHT);
+    terminal.send("\x1b[3~").unwrap();
+    // 40% of the way from 44 to 0.
+    let dark = Color::Rgb(26, 26, 26);
+    until(&terminal, "the highlight darkened", || {
+        terminal.screen().contains("Delete session") && of(&terminal) == dark
+    });
+    terminal.send(ESCAPE).unwrap();
+    until(&terminal, "the highlight back on B", || {
+        filled(&terminal, moved)
+    });
+    terminal.send(ESCAPE).unwrap();
+    until(&terminal, "the list closed", || {
+        climon2_test_term::drawer::large(&terminal.screen()).is_none()
+    });
+    exited(terminal);
+    finished(&package);
+}
+
+/// Waits until the Delete confirmation's buttons are drawn as `host`
+/// allows, `[ Terminate and remove ]` red and Cancel not, the one focused,
+/// `deleting` or not, alone bold on the highlight's fill; gives the row and
+/// each button's first column.
+fn buttons(terminal: &Terminal, host: Host, deleting: bool) -> (usize, [usize; 2]) {
+    const ROW: &str = "│ [ Cancel ] [ Terminate and remove ] │";
+    let red = Color::Ansi(AnsiColor::Red);
+    let found = std::cell::Cell::new(None);
+    until(terminal, "the buttons drawn", || {
+        let screen = terminal.screen();
+        let at = screen.lines().enumerate().find_map(|(row, line)| {
+            let at = line.find(ROW)?;
+            Some((row, line[..at].chars().count() + 2))
+        });
+        let Some((row, left)) = at else {
+            return false;
+        };
+        // Cancel's ten cells, a space, then the other's 24.
+        let columns = [left, left + 11];
+        found.set(Some((row, columns)));
+        let cells = terminal.cells(row);
+        let look = |cell: &Cell| (drawn(cell), cell.rendition.bold);
+        let wanted = |focused: bool, ink: Color| {
+            let resting = [Color::Default, TINT][usize::from(host.answers)];
+            match (focused, host.answers) {
+                (true, true) => ((BRIGHT, ink, false), true),
+                (true, false) => ((resting, ink, true), true),
+                (false, _) => ((resting, ink, false), false),
+            }
+        };
+        let (cancel, gap) = (&cells[left..left + 10], &cells[left + 10]);
+        let delete = &cells[left + 11..left + 35];
+        cancel
+            .iter()
+            .all(|cell| look(cell) == wanted(!deleting, Color::Default))
+            && look(gap) == wanted(false, Color::Default)
+            && delete
+                .iter()
+                .all(|cell| look(cell) == wanted(deleting, red))
+    });
+    found.get().expect("the buttons drawn")
+}
+
+/// DRW-08 (Monitor, #1486), on `host`: Delete over the sessions list opens
+/// on Cancel; Tab, Shift+Tab, Left and Right move the focus, and only
+/// moving it there lets a key terminate. A click on Cancel, and Space on
+/// it, go back to the list with both sessions; a click on Terminate and
+/// remove, wherever the focus is, removes the highlighted session alone.
+fn delete_ends_in_buttons(host: Host) {
+    let package = Package::new();
+    configure(&package, host.chrome, "");
+    session(&package, "Alpha", &[]);
+    session(&package, "B", &[]);
+    let mut terminal = monitor(&package, host);
+    select(&mut terminal, "Alpha");
+    let listed = |terminal: &Terminal, count: usize| {
+        until(terminal, &format!("the list of {count} alone"), || {
+            let screen = terminal.screen();
+            let list = climon2_test_term::drawer::large(&screen);
+            !screen.contains("Delete session") && list.is_some_and(|list| list.rows.len() == count)
+        });
+    };
+    let click = |terminal: &mut Terminal, row: usize, column: usize| {
+        let left = MouseButton::Left;
+        terminal.mouse(Mouse::Press(left), row, column).unwrap();
+        terminal.mouse(Mouse::Release(left), row, column).unwrap();
+    };
+    terminal.send("\x07").unwrap();
+    listed(&terminal, 2);
+    terminal.send(DELETE).unwrap();
+    buttons(&terminal, host, false);
+    for (key, deleting) in [
+        ("\t", true),
+        ("\x1b[Z", false),
+        ("\x1b[C", true),
+        ("\x1b[D", false),
+    ] {
+        terminal.send(key).unwrap();
+        buttons(&terminal, host, deleting);
+    }
+    terminal.send(" ").unwrap();
+    listed(&terminal, 2);
+    terminal.send(DELETE).unwrap();
+    let (row, [cancel, _]) = buttons(&terminal, host, false);
+    click(&mut terminal, row, cancel);
+    listed(&terminal, 2);
+    terminal.send(DELETE).unwrap();
+    let (row, [_, delete]) = buttons(&terminal, host, false);
+    click(&mut terminal, row, delete);
+    listed(&terminal, 1);
+    let list = climon2_test_term::drawer::large(&terminal.screen()).unwrap();
+    assert!(!list.rows[0].1.contains("Alpha"), "{list:?}");
+    terminal.send(ESCAPE).unwrap();
+    until(&terminal, "the list closed", || {
+        climon2_test_term::drawer::large(&terminal.screen()).is_none()
+    });
+    exited(terminal);
+    finished(&package);
+}
+
+#[test]
+fn drw_08_deletes_buttons_take_the_focus_on_a_host_with_colours() {
+    delete_ends_in_buttons(Host {
+        chrome: true,
+        answers: true,
+    });
+}
+
+#[test]
+fn drw_08_deletes_buttons_take_the_focus_on_a_host_without() {
+    delete_ends_in_buttons(Host {
+        chrome: true,
+        answers: false,
+    });
 }

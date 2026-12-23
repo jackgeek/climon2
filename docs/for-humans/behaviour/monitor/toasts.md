@@ -17,7 +17,11 @@ Today's monitor shows every toast here, the link toasts since
 narrow the viewport for a small sessions drawer.
 [Give the TUI the web view's look](https://github.com/jackgeek/climon2/issues/1455)
 amends the borders, the machine chip, link toasts' colours, and toasts behind
-dialogs and in Snapshot mode; those amendments are agreed, not implemented.
+dialogs and in Snapshot mode. Today's monitor draws the machine chip
+([#1474](https://github.com/jackgeek/climon2/issues/1474)), the rounded
+borders and link toasts' colours
+([#1492](https://github.com/jackgeek/climon2/issues/1492)); the rest is
+agreed, not implemented.
 
 ## Terms
 

@@ -17,7 +17,6 @@ impl Screen {
         let area = Rect::new(0, 0, self.size.cols, self.size.rows);
         let mut buffer = Buffer::empty(area);
         let mut underlines = Underlines::new();
-        let (under, lined) = self.dialogs();
         let slid = self.slid(scene.now);
         let cursor = self.upper(scene, (&mut buffer, &mut underlines), slid);
         // The drawer's rule runs beside the frame's top edge, as it slides.
@@ -27,28 +26,7 @@ impl Screen {
         // the sessions list does when it leaves, is drawn on top.
         let editing = self.editor(scene, &mut buffer);
         let search = self.sessions_drawer(scene, &mut buffer, (band, slid.1));
-        let theme = scene.theme;
-        let mut clear = std::mem::take(&mut self.clear);
-        let dialog = crate::dialog::Look {
-            lined,
-            line: scene.colours.dialog_line(),
-            tint: scene.tint,
-        };
-        if let Some(asking) = &scene.asking {
-            clear.push(asking.render(under, (theme, dialog), &mut buffer));
-        }
-        let look = crate::links::Look {
-            relays: scene.relays,
-            theme,
-            dialog,
-        };
-        let links = scene.links.render(look, under, &mut buffer);
-        clear.extend(links.confirmation);
-        clear.extend(scene.bindings.render(under, dialog, &mut buffer));
-        let palette = (under, dialog);
-        let query = (scene.palette).render(&scene.palette_look, palette, &mut buffer);
-        clear.extend(scene.palette.query_line((under, lined)));
-        self.clear = clear;
+        let over = self.over(scene, &mut buffer);
         self.toasted = self.toast(scene, &mut buffer);
         let modes = self.followed(scene);
         self.overran &= self.covering.changing();
@@ -57,7 +35,7 @@ impl Screen {
             cursor: shown_cursor(
                 scene,
                 cursor.filter(|_| self.desire().is_some()),
-                query.or(links.cursor).or(search).or(editing),
+                over.or(search).or(editing),
             ),
             keypad: modes.is_some_and(|modes| modes.application_keypad),
             tracking: modes.and_then(|modes| tracking(modes.mouse_reporting)),
@@ -129,6 +107,7 @@ impl Screen {
             framed,
             theme: scene.theme,
             tint: scene.tint,
+            shape: scene.drawer.shape(),
         };
         let row = Rect { height: 1, ..area };
         let spots = band::band(status, &mut drawn, (row, left), form);
@@ -280,7 +259,13 @@ impl Screen {
         let name = row
             .and_then(|row| row.annotations.name.as_ref())
             .map(|name| name.as_str());
-        let lines = toast::lines(showing.toast, (machine, name));
+        let colour = row
+            .and_then(|row| row.annotations.color)
+            .map(crate::annotations::draw_colour);
+        let lines = toast::Lines {
+            name_colour: colour.and_then(|colour| scene.theme.text(colour).fg),
+            ..toast::lines(showing.toast, (machine, name))
+        };
         let rect = self.place(&lines);
         self.unplaced = rect.is_none();
         let colour = toast::border_colour(showing.toast.kind, scene.theme, &self.toast_colours);
@@ -358,7 +343,7 @@ impl Screen {
     }
 }
 
-/// The body's state with nothing selected: prefix+j's `notice` while it
+/// The body's state with nothing selected: the attention jump's `notice` while it
 /// shows (owner decision on #114), otherwise the startup progress while the
 /// initial collection lasts, otherwise the empty state until a row exists,
 /// then that nothing is selected.
@@ -400,7 +385,7 @@ pub(super) mod tests {
     use climon2_vt::{Model, Parser};
 
     /// KEY-06 and CHR-01 (pure supplement): the status drawer's hint
-    /// names the command palette's key for the mode, a plain key after the
+    /// names the command palette's key for the mode, the same key after the
     /// prefix in Prefixed mode; with key hints off there is none.
     #[test]
     fn the_palette_hint_follows_the_key_mode() {
@@ -409,7 +394,7 @@ pub(super) mod tests {
         assert_eq!(screen.hint(KeyMode::Direct), Some("Ctrl+P: Commands"));
         assert_eq!(
             screen.hint(KeyMode::Prefixed),
-            Some("Ctrl+5 then P: Commands")
+            Some("Ctrl+5 then Ctrl+P: Commands")
         );
         let quiet = Screen::new(size, &keymap("t"), false);
         assert_eq!(quiet.hint(KeyMode::Direct), None);
@@ -529,7 +514,7 @@ pub(super) mod tests {
     /// DSC-01 (initial-selection case, pure supplement) and the owner's
     /// wording of 2026-11-16: with nothing selected the body reads the
     /// startup progress while collecting, otherwise the empty state until a
-    /// row exists and then that nothing is selected; prefix+j's notice
+    /// row exists and then that nothing is selected; the attention jump's notice
     /// replaces either while it shows (NOT-03, owner decision on #114); an
     /// incomplete pass and
     /// a collection that ended with sessions still starting are each said
@@ -765,7 +750,7 @@ pub(super) mod tests {
             flash,
             session: Some(session),
             selection,
-            theme: Theme::new(None),
+            theme: colours.theme(),
             mode: KeyMode::Direct,
             waiting: false,
             store_notice: false,
@@ -932,8 +917,9 @@ pub(super) mod tests {
         assert_eq!(live, (String::new(), vec![]));
     }
 
-    /// TST-05 (pure supplement): a session's toast names its row's machine
-    /// while that is remote, and no machine while it is this one.
+    /// TST-05 (pure supplement, #1474): a session's toast starts with its
+    /// row's machine as a chip while that is remote, and names no machine
+    /// while it is this one.
     #[test]
     fn tst_05_a_toast_names_a_remote_rows_machine_only() {
         let toasted = |machine: &str| {
@@ -964,10 +950,56 @@ pub(super) mod tests {
             (0..10).map(|y| text(&frame.buffer, y)).collect::<String>()
         };
         let remote = toasted("pi");
-        assert!(remote.contains("pi: web"), "{remote}");
+        assert!(remote.contains("│  pi  web"), "{remote}");
         let local = toasted(climon2_monitor::LOCAL);
-        assert!(local.contains("web"), "{local}");
-        assert!(!local.contains(": web"), "{local}");
+        assert!(local.contains("│ web"), "{local}");
+    }
+
+    /// TST-05 (pure supplement, #1492): a session's toast draws its name in
+    /// its row's colour, a black one bright black to be read, and in no
+    /// colour in monochrome; the border stays in the toast's.
+    #[test]
+    fn tst_05_a_toasts_name_takes_its_rows_colour() {
+        use climon2_monitor::annotations::{Color as Session, Name};
+        let drawn = |colour, no_color: Option<&str>| {
+            let mut toasts = Toasts::new(climon2_monitor::toast::Timings {
+                border: std::time::Duration::ZERO,
+                hold: std::time::Duration::from_secs(5),
+                fade: std::time::Duration::ZERO,
+            });
+            let news = climon2_monitor::News::Final { succeeded: false };
+            toasts.announce(&id(), news, "vim".to_owned(), false);
+            let now = instant();
+            toasts.advance(now, |_| true);
+            let row = View {
+                id: id(),
+                status: "Failed".into(),
+                state: SessionState::FailedExit,
+                machine: None,
+                label: "vim".into(),
+                since: std::time::SystemTime::UNIX_EPOCH,
+                annotations: climon2_monitor::annotations::Annotations {
+                    name: Name::new("web".to_owned()),
+                    color: Some(colour),
+                    ..Default::default()
+                },
+            };
+            let mut screen = Screen::new(TerminalSize { cols: 60, rows: 10 }, &keymap("t"), true);
+            let closed = crate::drawer::SessionsDrawer::new(false, Width::Percent(20));
+            let colours = crate::theme::Colours::new(no_color.map(std::ffi::OsStr::new));
+            let shown = (&model(60, 7, b""), &closed, std::slice::from_ref(&row));
+            let frame = framed_toasting(&mut screen, shown, now, (&colours, None), &toasts);
+            let line = text(&frame.buffer, 7);
+            let start = line.find("│ web • vim │").expect("the toast");
+            let start = line[..start].chars().count() as u16;
+            [0, 2, 4, 8].map(|at| frame.buffer[(start + at, 7)].fg)
+        };
+        let (red, green) = (ratatui::style::Color::Red, ratatui::style::Color::Green);
+        assert_eq!(drawn(Session::Green, None), [red, green, green, red]);
+        let gray = ratatui::style::Color::DarkGray;
+        assert_eq!(drawn(Session::Black, None), [red, gray, gray, red]);
+        let none = ratatui::style::Color::Reset;
+        assert_eq!(drawn(Session::Green, Some("1")), [none; 4]);
     }
 
     /// TST-04 (pure supplement): a frame too narrow for the shown toast
