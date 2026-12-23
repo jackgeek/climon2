@@ -7,7 +7,9 @@ code that `c2 web pair` starts at `localhost`, up to `paired`, with the check
 number and the browser ID. With
 [#1333](https://github.com/jackgeek/climon2/issues/1333): signing in on the
 socket, with [challenge](challenge.md) and [sign_in](sign-in-message.md).
-Nothing about passkeys is implemented.**
+With [#1336](https://github.com/jackgeek/climon2/issues/1336): the page's
+side of both, for a code that is typed or pasted. The page does not read a
+code from its address yet. Nothing about passkeys is implemented.**
 How a browser proves its credential on every connection, and the two ways it
 gets one. See the [shared rules](README.md), the
 [glossary](../../../../GLOSSARY.md) and the [technical terms](../TERMS.md).

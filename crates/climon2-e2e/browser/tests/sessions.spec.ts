@@ -1,6 +1,6 @@
-// The page's list of sessions (#1337) in a real browser. The page does not
-// sign in yet (#1336), so the test hands the page's own script a socket of
-// its own and sends on it what the web monitor would.
+// The page's list of sessions (#1337) in a real browser. The test hands the
+// page's own script a socket of its own and sends on it what the web
+// monitor would of sessions: the harness starts none yet.
 import { expect, test } from "../harness";
 
 test("a session's text is listed as text and never as markup @all", async ({
@@ -12,6 +12,7 @@ test("a session's text is listed as text and never as markup @all", async ({
   await page.goto(web.address);
   const script = await page.locator("script[type=module]").getAttribute("src");
   await expect(page.locator("#sessions")).toBeHidden();
+  await expect(page.getByRole("heading", { name: "Pair this browser" })).toBeVisible();
 
   await page.evaluate(async (script) => {
     const { signedIn } = await import(script);

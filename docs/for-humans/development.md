@@ -146,6 +146,12 @@ To write a page test, import `test` from `crates/climon2-e2e/browser/harness.ts`
   the harness makes without being asked: a test that leaves what it used in
   a log, in the climon2 home, in the browser's storage or in a request to
   another address fails.
+- `pair` from `crates/climon2-e2e/browser/pairing.ts` pairs the test's
+  browser as a user does and waits until it has signed in: it runs
+  `c2 web pair` in a terminal, types the code into the page and approves in
+  the command's dialog. `web.terminal` runs any other `c2` command of the
+  test's climon2 home in a terminal. A key is sent to the approval dialog
+  only after `dialogReadsKeys`, which waits as the Rust tests do.
 - A test runs in Chromium. With `@all` in its title it runs in all three
   browsers: use it for a scenario of the layer `Page, all`.
 

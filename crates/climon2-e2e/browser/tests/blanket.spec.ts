@@ -17,7 +17,7 @@ test("a scenario that leaves nothing behind ends well @all", async ({ page, web,
   await page.evaluate(() => {
     localStorage.setItem("shown", "nothing of a session");
   });
-  await expect(page.locator("#terminal .xterm-screen")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Pair this browser" })).toBeVisible();
 });
 
 const logged = planted("a pairing code the run used is in ");

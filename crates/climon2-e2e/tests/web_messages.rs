@@ -14,7 +14,7 @@ use nix::sys::signal::Signal;
 use serde_json::{Value, json};
 use support::{
     Package,
-    web::{pair, stopped_clock},
+    web::{pair, quiet, unhurried},
 };
 
 /// The most bytes of one message.
@@ -32,14 +32,18 @@ fn padded(message: &str, bytes: usize) -> String {
     format!("{body}{}}}", " ".repeat(bytes - message.len()))
 }
 
-/// The next message of the type `kind` that `view` is told. The web
-/// monitor's clock stands still in this test, so no ping keeps a wait for
-/// one that never comes from being given up.
+/// The next message of the type `kind` that `view` is told. On a test
+/// build the web monitor's clock stands still, so no ping comes. Against a
+/// release archive one comes every 5 seconds and is answered as a page
+/// answers it.
 fn next(view: &mut Socket, kind: &str) -> Value {
     loop {
         let message = view.message();
         if message["type"] == kind {
             return message;
+        }
+        if message["type"] == "ping" {
+            view.say("{\"type\":\"pong\"}");
         }
     }
 }
@@ -55,7 +59,7 @@ fn next(view: &mut Socket, kind: &str) -> Value {
 #[test]
 fn wmsg_02_a_violation_closes_its_socket_with_4007_and_takes_no_effect() {
     let package = Package::new();
-    let (web, _clock) = stopped_clock(&package, "");
+    let web = unhurried(&package, "");
     let (laptop, phone) = (
         pair(&package, &web, "Laptop"),
         pair(&package, &web, "Phone"),
@@ -87,8 +91,8 @@ fn wmsg_02_a_violation_closes_its_socket_with_4007_and_takes_no_effect() {
         next(&mut wrong, "preferences");
         wrong.say(violation);
         assert_eq!(wrong.closed().close_code(), Some(VIOLATION), "{name}");
-        assert!(other.is_open_and_quiet(), "{name}");
-        assert!(same.is_open_and_quiet(), "{name}");
+        assert!(quiet(&mut other), "{name}");
+        assert!(quiet(&mut same), "{name}");
         assert!(!file.exists(), "{name}");
     }
 
@@ -102,8 +106,8 @@ fn wmsg_02_a_violation_closes_its_socket_with_4007_and_takes_no_effect() {
         assert_eq!(next(&mut wrong, "result"), result);
         wrong.say(&ask(again));
         assert_eq!(wrong.closed().close_code(), Some(VIOLATION), "{again}");
-        assert!(other.is_open_and_quiet(), "{again}");
-        assert!(same.is_open_and_quiet(), "{again}");
+        assert!(quiet(&mut other), "{again}");
+        assert!(quiet(&mut same), "{again}");
     }
 
     // The same request at the limit is taken, and does what it says.
