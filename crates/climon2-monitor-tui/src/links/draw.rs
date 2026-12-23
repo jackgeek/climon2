@@ -272,7 +272,7 @@ fn scrolled(parts: &[Part<'_>], height: u16) -> usize {
 
 /// Draws the table's scroll bar beside the rows of the relays `listed`,
 /// those of them in view `across` the dialog, whose first `above` parts
-/// are out of view: the headings, then the first of the rows.
+/// are out of view: the headings, then the rows.
 fn scroll_bar(
     look: Look<'_>,
     (count, first): (usize, usize),
@@ -280,13 +280,13 @@ fn scroll_bar(
     buffer: &mut Buffer,
 ) {
     let total = look.relays.len();
-    let gone = above.saturating_sub(1);
-    let shown = count.min(total).saturating_sub(gone);
+    // A dialog that short lists one relay, so past the headings it is gone.
+    let shown = [count.min(total), 0][usize::from(above > 1)];
     let rows = rows(across, shown, above == 0);
     let scrolled = Scrolled {
         total,
         shown: rows.height.into(),
-        above: first + gone,
+        above: first,
     };
     let text = rows.inner(Margin::new(1, 0));
     look.dialog.scroll_bar(text, scrolled, buffer);
@@ -695,6 +695,28 @@ mod tests {
             let (lines, reversed) = rendered(&dialog, &relays, 100, rows);
             assert!(reversed.contains("yak"), "{rows} rows: {lines:#?}");
         }
+    }
+
+    /// LNK-02 (pure supplement, #1497; chrome.md, "Scroll bars"): the
+    /// table's scroll bar is beside the relays' rows alone, wherever a short
+    /// dialog shows them: under the headings, on the first line once the
+    /// focused buttons have taken the headings' place, and nowhere in a
+    /// dialog with a line for the headings or the buttons alone.
+    #[test]
+    fn lnk_02_the_tables_scroll_bar_is_beside_the_relays_rows_alone() {
+        let (mut dialog, relays) = (opened(), relays());
+        let barred = |dialog: &LinksDialog, rows: u16| {
+            let (buffer, _) = painted(dialog, &relays, 100, rows);
+            let track = |y: &u16| buffer[(94, *y)].bg == Color::DarkGray;
+            let on_track: Vec<u16> = (0..rows).filter(track).collect();
+            let thumb = |y: &u16| buffer[(94, *y)].symbol() == "█";
+            assert!(on_track.iter().all(thumb), "one of three relays");
+            on_track
+        };
+        let beside = |dialog: &LinksDialog| [3, 4, 5, 7].map(|rows| barred(dialog, rows));
+        assert_eq!(beside(&dialog), [vec![], vec![2], vec![2], vec![2]]);
+        dialog.input(&key(b"\t"), &relays);
+        assert_eq!(beside(&dialog), [vec![], vec![1], vec![2], vec![2]]);
     }
 
     /// STA-09 (pure supplement, #848): in a dialog whose NAME column is
