@@ -40,7 +40,7 @@ text, and ends the connection.
   that address.
 - Everything else gets the same close: a key that is not paired, a pairing
   made at another address, a signature that does not check, a field that is
-  missing or cannot be read, and a first message that is not `sign_in` at
+  missing, given twice or cannot be read, and a first message that is not `sign_in` at
   all. The close is the same bytes each time, and the web monitor does the
   same work before it sends them, so the answer does not say what was wrong.
 - The web monitor reads the list of paired browsers from its file for each

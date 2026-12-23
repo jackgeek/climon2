@@ -77,9 +77,10 @@ fn signature(text: &str) -> Option<[u8; SIGNATURE_BYTES]> {
 
 impl Claim {
     /// What the message `answer` claims. A `sign_in` is one JSON object
-    /// with exactly `type`, `key` and `signature`, each text.
+    /// with exactly `type`, `key` and `signature`, each text and each
+    /// named once.
     fn read(answer: &str) -> Self {
-        let message: Value = serde_json::from_str(answer).unwrap_or(Value::Null);
+        let message = json::object(answer.as_bytes()).unwrap_or(Value::Null);
         let members = json::exactly(&message, ["type", "key", "signature"]);
         let [kind, key, signed] = members.unwrap_or([""; 3]);
         let (key, signature) = (PublicKey::read(key), signature(signed));
@@ -312,6 +313,11 @@ pub(crate) mod tests {
             (
                 "one member more",
                 whole.replace('{', "{\"build\":\"1\","),
+                own(),
+            ),
+            (
+                "a member twice",
+                whole.replacen('{', &format!("{{\"key\":\"{key}\","), 1),
                 own(),
             ),
             (
