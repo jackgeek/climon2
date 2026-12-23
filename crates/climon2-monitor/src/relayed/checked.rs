@@ -4,6 +4,11 @@
 //! metadata, and holds only values within the annotations limits. One
 //! that breaks any of these is a stream violation, as a local client's
 //! `invalid_record` fails its connection; the value is never truncated.
+//!
+//! The beginning of a last screen (#1913, #1312) comes only on a stream
+//! whose Open selected `yield-v1`, and once: the two rules the client
+//! library checks for a local session that the hub monitor can check of a
+//! relay's records. One that breaks either is a stream violation too.
 use climon2_core::{
     native,
     wire::{Name, Note},
@@ -11,8 +16,9 @@ use climon2_core::{
 use climon2_embed::instance::OPEN_ID;
 use climon2_link::client::{AnnotationText, Annotations, Answer, Data, Response};
 
-/// The family whose records are checked here.
+/// The families whose records are checked here.
 const ANNOTATIONS: &str = "annotations-v1";
+const YIELD: &str = climon2_link::client::YIELD;
 /// The highest colour a record may state: `CM1_COLOR_BRIGHT_WHITE`.
 const COLOR_MOST: u32 = native::COLOR_BRIGHT_WHITE;
 
@@ -24,6 +30,10 @@ pub(super) struct Checked {
     selected: bool,
     /// Initial metadata has arrived.
     described: bool,
+    /// Monitor Open's answer selected `yield-v1`.
+    yielding: bool,
+    /// A last screen has begun.
+    last: bool,
 }
 
 impl Checked {
@@ -34,6 +44,7 @@ impl Checked {
             Data::Response(response) => self.answered(response),
             Data::InitialMetadata(_) => self.described = true,
             Data::Annotations(values) => return self.annotated(values),
+            Data::LastScreenStart(_) => return self.last_begins(),
             _ => {}
         }
         true
@@ -42,8 +53,15 @@ impl Checked {
     /// Notes whether monitor Open's `response` selected `annotations-v1`.
     fn answered(&mut self, response: &Response) {
         if response.request_id == OPEN_ID {
-            self.selected = selects(&response.answer);
+            self.selected = selects(&response.answer, ANNOTATIONS);
+            self.yielding = selects(&response.answer, YIELD);
         }
+    }
+
+    /// Whether a last screen may begin now: `yield-v1` was selected and
+    /// none has begun on the stream.
+    fn last_begins(&mut self) -> bool {
+        self.yielding && !std::mem::replace(&mut self.last, true)
     }
 
     /// Whether an Annotations record of `values` may come now: the family
@@ -78,12 +96,12 @@ impl super::State {
     }
 }
 
-/// Whether monitor Open's `answer` selected `annotations-v1`.
-fn selects(answer: &Answer) -> bool {
+/// Whether monitor Open's `answer` selected `family`.
+fn selects(answer: &Answer, family: &str) -> bool {
     let Answer::Opened(opened) = answer else {
         return false;
     };
-    opened.selected.iter().any(|token| token == ANNOTATIONS)
+    opened.selected.iter().any(|token| token == family)
 }
 
 /// Whether `values` are within the annotations limits: a colour from 0 to
@@ -286,6 +304,45 @@ mod tests {
         for (what, record) in refused {
             assert!(!described().admits(&record), "{what}");
         }
+    }
+
+    /// #1312: the beginning of a last screen is taken once, on a stream
+    /// whose Open selected `yield-v1`. A second one, and one on a stream
+    /// whose Open did not select the family or was not answered Opened, is
+    /// refused, whatever else was selected.
+    #[test]
+    fn a_last_screen_begins_once_and_only_where_yield_was_selected() {
+        let last = || {
+            Data::LastScreenStart(climon2_link::client::Restoration {
+                period: 2,
+                restoration_id: 5,
+                geometry: climon2_link::client::Geometry {
+                    columns: 80,
+                    rows: 24,
+                },
+            })
+        };
+        let mut yielding = Checked::default();
+        assert!(yielding.admits(&opened(&["status-v1", YIELD])));
+        assert!(yielding.admits(&last()), "before Initial metadata too");
+        assert!(!yielding.admits(&last()), "a second one");
+
+        let mut unselected = Checked::default();
+        assert!(unselected.admits(&opened(&[ANNOTATIONS])));
+        assert!(!unselected.admits(&last()), "not selected");
+        assert!(!Checked::default().admits(&last()), "never opened");
+        let mut other = Checked::default();
+        let opened = Answer::Opened(Opened {
+            connection_id: [0; 16],
+            selected: vec![YIELD.to_owned()],
+        });
+        assert!(other.admits(&response(OPEN_ID + 1, opened)));
+        assert!(!other.admits(&last()), "another request's answer");
+        // Selecting `yield-v1` admits no Annotations record.
+        let mut described = Checked::default();
+        assert!(described.admits(&super::tests::opened(&[YIELD])));
+        assert!(described.admits(&metadata()));
+        assert!(!described.admits(&annotations(6, absent(), absent())));
     }
 
     /// HOS-06 (pure supplement; #862): an Annotations record before Initial

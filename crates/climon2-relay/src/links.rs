@@ -1062,6 +1062,16 @@ impl Randomness for System {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #1312: the relay's Hello lists the `yield-v1` link capability, and
+    /// nothing else, with the name and the ceiling it is given.
+    #[test]
+    fn the_relays_hello_lists_the_yield_capability() {
+        let hello = largest("forge", 16_384);
+        let listed: Vec<&str> = hello.capabilities().iter().map(String::as_str).collect();
+        assert_eq!(listed, ["yield-v1"]);
+        assert_eq!((hello.name(), hello.largest_record()), ("forge", 16_384));
+    }
     use crate::advertise::{
         Found,
         tests::{id, live},
