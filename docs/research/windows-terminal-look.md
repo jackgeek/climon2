@@ -410,15 +410,13 @@ is the owner's to decide:
    invisible there (user story 109). Either the Windows pages state it, or
    the guide tells VS Code users to set `terminal.integrated.tabs.title` to
    include `${sequence}`.
-3. **A right-click in VS Code also pastes**, measured. The monitor would copy the
-   selection and, at once, receive a paste of the clipboard, which it
-   forwards to the session as typed input. Measured with bracketed paste
-   on, the paste is framed by `CSI 200 ~` and `CSI 201 ~` and falls
-   wholly between the right button's press and its release, so the
-   monitor can recognise it. That breaks "nothing is sent to
-   the session" for the right-click copy (user story 96). Choices include
-   ignoring a paste that arrives right after a right-click, not copying on a
-   right-click in VS Code and leaving Copy selection, or stating the limit.
+3. **A right-click in VS Code also pastes**, measured, and decided: with
+   bracketed paste on, the paste is framed by `CSI 200 ~` and `CSI 201 ~` and
+   falls wholly between the right button's press and its release. After a
+   right-click that copied, the monitor drops it
+   ([#2048](https://github.com/jackgeek/climon2/issues/2048)), so the copy
+   still sends nothing to the session (user story 96). Not yet tried with the
+   monitor itself in VS Code.
 
 A fourth is smaller and measured too: **VS Code's minimum contrast** redraws text that the
 specification says keeps its colour where its contrast is low (the

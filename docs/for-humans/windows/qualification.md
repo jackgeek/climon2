@@ -538,6 +538,10 @@ both with default settings. The limits that follow:
   right-click**, as `terminal.integrated.rightClickBehavior` is `copyPaste`
   by default on Windows, so the monitor receives the clipboard's text
   between the right button's press and its release, as a bracketed paste.
+  When that right-click copied, the monitor drops the paste, so it reaches
+  neither the session nor a dialog and leaves Snapshot mode on
+  ([#2048](https://github.com/jackgeek/climon2/issues/2048)); after a
+  right-click that copied nothing, the paste goes to the session.
 - **Copying.** An OSC 52 copy of 64 KiB, the monitor's largest, reaches the
   clipboard whole in both hosts while the terminal has the focus.
 - **Half and eighth blocks.** Both hosts draw them without gaps at their
