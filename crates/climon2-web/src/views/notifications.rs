@@ -287,4 +287,62 @@ mod tests {
         assert!(!hall.home.path().join(KEY_FILE).exists());
         assert!(hall.carried.posts().is_empty());
     }
+
+    /// WPUSH-03 at Contract (N30; K7, K10-12): `notifications_on` is done
+    /// only for an address at a known push host or at a listed one, over
+    /// HTTPS. For any other, such as a name that only resembles a known
+    /// one, plain HTTP, a loopback or a private address, the `result` is
+    /// the same refusal with no reason, whatever was wrong, so that the
+    /// web view learns only that it did not work. Nothing is kept, made
+    /// or sent for it.
+    #[test]
+    fn wpush_03_only_a_known_or_listed_push_host_is_taken_and_the_web_view_learns_no_reason() {
+        let mut hall = Hall::new();
+        let mut view = hall.opened();
+        let refused = [
+            "https://webpush.apple.com/a",
+            "https://push.apple.com/a",
+            "https://fcm.googleapis.com.example.org/a",
+            "https://www.googleapis.com/a",
+            "https://push.example.org/a",
+            "http://web.push.apple.com/a",
+            "http://push.example.net/a",
+            "https://localhost/a",
+            "https://127.0.0.1/a",
+            "https://[::1]/a",
+            "https://192.168.1.5/a",
+            "https://10.0.0.1:8443/a",
+        ];
+        let mut id = 0;
+        for endpoint in refused {
+            id += 1;
+            let result = answer(&mut hall, 0, &mut view, &on(id, endpoint));
+            let error = json!({ "code": "push_host", "text": null });
+            let expected = json!({ "type": "result", "id": id, "error": error });
+            assert_eq!(result, expected, "{endpoint}");
+            assert_eq!(file(&hall), None, "{endpoint}");
+            assert!(!hall.home.path().join(KEY_FILE).exists(), "{endpoint}");
+        }
+        assert!(hall.carried.posts().is_empty());
+        let taken = [
+            "https://web.push.apple.com/a",
+            "https://fcm.googleapis.com/fcm/send/a",
+            "https://jmt17.google.com/fcm/send/a",
+            "https://wns2-by3p.notify.windows.com/w/?token=a",
+            "https://updates.push.services.mozilla.com/wpush/v2/a",
+            // The one host that the setting lists in these tests.
+            "https://push.example.net/a",
+        ];
+        for (sent, endpoint) in (1..).zip(taken) {
+            id += 1;
+            let result = answer(&mut hall, 0, &mut view, &on(id, endpoint));
+            assert_eq!(result, done(id), "{endpoint}");
+            let kept = file(&hall).expect("a subscription");
+            assert_eq!(kept.len(), 1);
+            assert_eq!(kept[0].1, endpoint);
+            let posts = hall.carried.awaited(sent);
+            assert_eq!(posts.len(), sent);
+            assert_eq!(posts[sent - 1].endpoint.text(), endpoint);
+        }
+    }
 }

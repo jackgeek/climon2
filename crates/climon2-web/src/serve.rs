@@ -174,15 +174,18 @@ fn port(listeners: &[TcpListener]) -> io::Result<u16> {
 /// of paired browsers is read again, and the web views of every pairing
 /// that is gone from it are closed, and every other takes the name its
 /// browser has there, before that command is answered. A web view that
-/// signed in is recorded. At the end the list of paired browsers and
-/// passkeys is made of what the files hold and of who is connected now
-/// ([`crate::listing`]), so without a pairing that ended in this turn: a
-/// command that asked for it is answered with it,
-/// and the web views are told it from the next turn on.
+/// signed in is recorded. What there is to say of notifications since the
+/// last turn began is printed first, so that what is said of them at the
+/// start comes before anything a turn does. At the end the list of paired
+/// browsers and passkeys is made of what the files hold and of who is
+/// connected now ([`crate::listing`]), so without a pairing that ended in
+/// this turn: a command that asked for it is answered with it, and the web
+/// views are told it from the next turn on.
 fn turn(hall: &mut Hall<'_>, ready: &[bool], now: Now, records: &mut Records) -> io::Result<()> {
     let (accepting, calling) = ready.split_at(hall.listeners.len());
     let (visiting, calling) = calling.split_at(hall.visitors.len());
     let (viewing, commanding) = calling.split_at(hall.views.len());
+    records.notifications(now, &hall.notifications.lines());
     let site = &mut hall.site;
     site.turn(now);
     let mut news = News {
@@ -1253,6 +1256,27 @@ pub(crate) mod tests {
         /// Whether the web monitor ended `stream`, which holds nothing unread.
         fn ended(mut stream: &TcpStream) -> bool {
             stream.read(&mut [0]).is_ok_and(|read| read == 0)
+        }
+
+        /// K13, K16: what there is to say of notifications is printed by
+        /// the turn that finds it, once.
+        #[test]
+        fn wpush_03_a_turn_prints_what_there_is_to_say_of_notifications_once() {
+            let listener = Loopback::V4.listen(0).unwrap().expect("IPv4 loopback");
+            let (listeners, mut place) = ([listener], Place::new());
+            let web = place.folder.path().join("web");
+            place.notifications = crate::push::tests::offered(&web).0;
+            let mut hall = Hall::behind(place.doors(&listeners)).unwrap();
+            let printed = Printed::default();
+            let mut records = printing(at(0), printed.lines(|_| 0));
+            turn_at(&mut hall, at(0), &mut records);
+            turn_at(&mut hall, at(1), &mut records);
+            drop(records);
+            let line = "1970-01-01 00:00:00 c2 web: notifications: browsers that have them on: 0. \
+                        They go only to the push services of Apple, Google, Microsoft and \
+                        Mozilla and to the hosts that web.notifications.extra_push_hosts lists: \
+                        push.example.net.\n";
+            assert_eq!(printed.text().replace('|', ""), line);
         }
 
         /// A turn counts what its visitors are refused: a request that fails a

@@ -163,6 +163,15 @@ impl Records {
         self.tell_trouble(now);
     }
 
+    /// What there is to say of notifications at `now` (resolution #1130,
+    /// items 13 and 16): each of `lines` is printed. Their records are
+    /// made where they arise ([`crate::push`]).
+    pub(crate) fn notifications(&mut self, now: Now, lines: &[String]) {
+        for line in lines {
+            self.say(now, line);
+        }
+    }
+
     /// The web monitor stopped at `now`, on `signal`.
     pub(crate) fn stopped(&mut self, now: Now, signal: u32) {
         let cause = cause(signal);

@@ -24,7 +24,7 @@ holds a [JSON](../TERMS.md#json) object with exactly these fields:
 | `strip_items` | list or null | The setting `web.strip.items`, in the same way. |
 | `show_key_hints` | true or false | The setting `tui.show_key_hints`. |
 | `limits` | object | One field, `clipboard_bytes`: the most [bytes](../TERMS.md#byte) of a clipboard copy, from `monitor.limits.payload.clipboard_kib`. |
-| `notifications` | true or false | Whether this web monitor [offers notifications](notifications-key.md#where-notifications-are-offered): whether a browser can turn them on. It is false in every released web monitor so far. It holds no key: [`notifications_key`](notifications-key.md) gives that. |
+| `notifications` | true or false | Whether this web monitor [offers notifications](notifications-key.md#where-notifications-are-offered): whether a browser can turn them on. It holds no key: [`notifications_key`](notifications-key.md) gives that. |
 
 ## Rules
 
