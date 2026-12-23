@@ -339,7 +339,7 @@ passkeys, full screen and the screen wake lock, and `Connection: close`. The HTT
 The page is the web view's own TypeScript, with xterm.js 6.0.0 and its fit
 addon 0.11.0, unmodified
 ([ADR 0021](../../docs/adr/0021-web-view-runs-only-its-own-code-and-xterm-js.md)).
-Its sources are in `page/`. The built page is eight files:
+Its sources are in `page/`. The built page is nine files:
 
 | Path | File | Stored by a browser |
 |---|---|---|
@@ -349,6 +349,7 @@ Its sources are in `page/`. The built page is eight files:
 | `/assets/main.<hash>.css` | The one stylesheet, with xterm.js's. | One year, `immutable` |
 | `/assets/JetBrainsMono-Regular.<hash>.woff2`, `/assets/JetBrainsMono-Bold.<hash>.woff2` | The terminal's font, JetBrains Mono 2.304, unmodified. | One year, `immutable` |
 | `/assets/icon-192.<hash>.png`, `/assets/icon-512.<hash>.png` | The icons. | One year, `immutable` |
+| `/assets/logo.<hash>.png` | The logo of the load screen: `assets/climon2.png` on black, 640 pixels square in 256 colours. | One year, `immutable` |
 
 `<hash>` is the first 16 hexadecimal digits of the file's SHA-256, so a
 changed file has a new name. The **build** is 16 hexadecimal digits of a
@@ -392,6 +393,26 @@ built file is in the repository.
    includes. A file of a kind with no agreed content type fails the build.
 
 Two builds of the same sources give the same files, byte for byte.
+
+### What the document shows by itself
+
+Two things need no script
+([#1348](https://github.com/jackgeek/climon2/issues/1348)), and both are in
+`index.html` and `main.css`:
+
+- **The load screen.** Every load shows the logo centred on black. It holds
+  for a second from when the browser first draws it, fades over 0.6 seconds
+  and is gone, whether or not the script has started.
+- **The text for a script that did not start.** Under the load screen the
+  document says `climon2 could not start in this browser.` and to clear the
+  site's data and reload the page. The script removes the text when it
+  starts. A script that takes longer to arrive than the load screen lasts
+  leaves the text in sight until then.
+
+The manifest names the page `climon2` and opens it as an app of its own, with
+no browser bars (`standalone`), on the page's dark background. Its icon is
+one design, at 192 and 512 pixels, and the larger is also the icon that a
+system may cut to its own shape.
 
 ### The pairing page
 
@@ -632,6 +653,13 @@ in `pins/THIRD-PARTY-NOTICES.txt`.
   holds one record, a key pair whose private key is an ECDSA P-256 key that
   signs and that the browser refuses to export in every form; nothing else
   is stored; and the web monitor's file holds that public key.
+- `crates/climon2-e2e/browser/tests/load-screen.spec.ts` holds WUI-10 in
+  Chromium. With the script held back, the load screen covers the page for a
+  second, fades and uncovers the document's text, which goes when the script
+  arrives; with the script missing, the text stays. The fade is the
+  stylesheet's and not the script's, so the tests hold it still and set its
+  time themselves. Chromium's own reader of the manifest finds the agreed
+  name, display and icons.
 - Every one of those scenarios ends with the two
   [blanket checks](../../docs/for-humans/behaviour/web-monitor/acceptance.md#blanket-checks),
   which the harness makes. `crates/climon2-e2e/tests/web_checks.rs` and

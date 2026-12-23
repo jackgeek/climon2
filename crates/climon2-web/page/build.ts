@@ -25,6 +25,7 @@ const STATIC = [
   "src/fonts/JetBrainsMono-Bold.woff2",
   "src/icons/icon-192.png",
   "src/icons/icon-512.png",
+  "src/icons/logo.png",
 ];
 /** The served files that are text, which get compressed copies. */
 const TEXT = [".html", ".js", ".css", ".webmanifest"];

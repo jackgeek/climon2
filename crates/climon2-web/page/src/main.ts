@@ -106,5 +106,8 @@ function page(): Page {
 }
 
 if (document.getElementById("pairing")) {
-  void start(page());
+  const opened = page();
+  // The script has started, so the document's text that it did not goes.
+  element("not-started").remove();
+  void start(opened);
 }

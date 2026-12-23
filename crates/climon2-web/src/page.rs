@@ -1,5 +1,5 @@
 //! The page (ADR 0021): the document, its script and stylesheet, the
-//! terminal's font, the icons and the manifest, compiled into the program
+//! terminal's font, the icons, the logo and the manifest, compiled into the program
 //! as a fixed table and answered from memory. Bun built them when the
 //! program was built (`build.rs`); nothing here reads a file.
 //!
@@ -321,8 +321,8 @@ mod tests {
     }
 
     /// The compiled-in page is the document, the manifest and, under
-    /// `/assets/`, one script, one stylesheet, the font in two weights and
-    /// the icons; every one of them is answered.
+    /// `/assets/`, one script, one stylesheet, the font in two weights,
+    /// the icons and the logo; every one of them is answered.
     #[test]
     fn the_page_is_one_document_script_and_stylesheet_with_its_font_icons_and_manifest() {
         let mut kinds: Vec<_> = FILES
@@ -345,6 +345,7 @@ mod tests {
                 "JetBrainsMono-Regular woff2",
                 "icon-192 png",
                 "icon-512 png",
+                "logo png",
                 "main css",
                 "main js",
                 "manifest webmanifest",
@@ -376,7 +377,7 @@ mod tests {
     }
 
     /// The text files have both compressed copies, each smaller than the
-    /// file. The fonts and icons, which are compressed already, have none.
+    /// file. The fonts and pictures, which are compressed already, have none.
     #[test]
     fn text_files_have_compressed_copies() {
         for file in FILES {
@@ -395,7 +396,7 @@ mod tests {
     }
 
     /// The document states the build, and names the script, the stylesheet,
-    /// an icon and the manifest by the paths they are served at. The
+    /// an icon, the logo and the manifest by the paths they are served at. The
     /// stylesheet names both fonts, and the manifest the icons.
     #[test]
     fn the_document_states_the_build_and_names_its_files_by_their_served_paths() {
@@ -430,7 +431,7 @@ mod tests {
             }
             paths
         };
-        assert_eq!(served(document).len(), 3, "{document}");
+        assert_eq!(served(document).len(), 4, "{document}");
         let fonts = served(text(asset(".css").path));
         assert_eq!(fonts.len(), 2);
         assert!(fonts.iter().all(|font| font.ends_with(".woff2")));

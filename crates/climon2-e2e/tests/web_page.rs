@@ -163,6 +163,7 @@ fn wreq_15_the_document_and_the_manifest_are_never_stored_and_named_files_are_ke
                 "JetBrainsMono-Regular.woff2",
                 "icon-192.png",
                 "icon-512.png",
+                "logo.png",
                 "main.css",
                 "main.js",
             ]
