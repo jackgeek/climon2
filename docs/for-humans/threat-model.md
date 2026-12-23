@@ -370,6 +370,12 @@ and recorded in
   needs it.
 - Where the browser supports it, the page's own code cannot turn text into
   markup ([THR-07](#thr-07)).
+- Every response also tells the browser which of its features the page may
+  ask for. The page may read and write the clipboard, use passkeys, fill the
+  screen and keep the screen awake, each at its own address only: a page of
+  another site that the browser shows inside it gets none of them. Every
+  other feature the list names is denied, the camera, the microphone and the
+  location among them.
 - No other site can frame the page ([THR-08](#thr-08)), read its files or keep
   a handle on its window. The web monitor never grants another site access to
   a response.

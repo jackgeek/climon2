@@ -263,8 +263,8 @@ same fixed headers: the content security policy, `X-Frame-Options: DENY`,
 `Cross-Origin-Opener-Policy` and `Cross-Origin-Resource-Policy` of
 `same-origin`, `X-Content-Type-Options: nosniff`,
 `Referrer-Policy: no-referrer`, `X-Robots-Tag: noindex, nofollow`, a
-`Permissions-Policy` that denies every feature it names but the clipboard
-and passkeys, and `Connection: close`. The HTTP paths page gives each value.
+`Permissions-Policy` that denies every feature it names but the clipboard,
+passkeys, full screen and the screen wake lock, and `Connection: close`. The HTTP paths page gives each value.
 
 ## The page
 

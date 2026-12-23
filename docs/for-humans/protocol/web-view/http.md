@@ -107,7 +107,7 @@ each once:
 | `X-Content-Type-Options` | `nosniff` |
 | `Referrer-Policy` | `no-referrer` |
 | `X-Robots-Tag` | `noindex, nofollow` |
-| `Permissions-Policy` | Every feature it names is denied (`camera=()` and so on), except `clipboard-read`, `clipboard-write`, `publickey-credentials-create` and `publickey-credentials-get`, which are allowed for the page's own address (`(self)`). |
+| `Permissions-Policy` | Every feature it names is denied (`camera=()` and so on), except `clipboard-read`, `clipboard-write`, `publickey-credentials-create`, `publickey-credentials-get`, `fullscreen` and `screen-wake-lock`, which are allowed for the page's own address (`(self)`) and for no other. |
 | `Connection` | `close` |
 
 Each answer also states an exact `Content-Type`, its `Content-Length` and a

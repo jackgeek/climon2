@@ -31,9 +31,9 @@ pub(crate) const POLICY: &str = "default-src 'none'; script-src 'self'; \
     form-action 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'; \
     trusted-types climon2-worker";
 
-/// What the page may ask a browser for: reading and writing the clipboard
-/// and passkeys, at its own address. Every other feature named here is
-/// denied.
+/// What the page may ask a browser for: reading and writing the clipboard,
+/// passkeys, full screen and the screen wake lock (#1934), at its own
+/// address. Every other feature named here is denied.
 ///
 /// A browser says in its console that it does not know a name it has no
 /// feature for, so the list holds only names that a browser knows on some
@@ -42,13 +42,13 @@ pub(crate) const POLICY: &str = "default-src 'none'; script-src 'self'; \
 /// counts.
 pub(crate) const PERMISSIONS: &str = "accelerometer=(), autoplay=(), bluetooth=(), camera=(), \
     compute-pressure=(), cross-origin-isolated=(), display-capture=(), encrypted-media=(), \
-    fullscreen=(), gamepad=(), geolocation=(), gyroscope=(), hid=(), \
+    gamepad=(), geolocation=(), gyroscope=(), hid=(), \
     identity-credentials-get=(), idle-detection=(), local-fonts=(), magnetometer=(), \
     microphone=(), midi=(), otp-credentials=(), payment=(), picture-in-picture=(), \
-    screen-wake-lock=(), serial=(), speaker-selection=(), storage-access=(), usb=(), \
+    serial=(), speaker-selection=(), storage-access=(), usb=(), \
     web-share=(), window-management=(), xr-spatial-tracking=(), clipboard-read=(self), \
     clipboard-write=(self), publickey-credentials-create=(self), \
-    publickey-credentials-get=(self)";
+    publickey-credentials-get=(self), fullscreen=(self), screen-wake-lock=(self)";
 
 /// The headers every answer carries besides its own, in the order sent.
 pub(crate) const FIXED: [(&str, &str); 8] = [
@@ -354,11 +354,11 @@ pub(crate) mod tests {
         }
     }
 
-    /// The permissions policy denies every feature it names but the four
+    /// The permissions policy denies every feature it names but the six
     /// the web view uses, which it allows at the page's own address only,
     /// and names no feature twice.
     #[test]
-    fn the_permissions_policy_allows_only_the_clipboard_and_passkeys() {
+    fn the_permissions_policy_allows_only_what_the_web_view_uses() {
         let mut allowed = Vec::new();
         let mut names = Vec::new();
         for feature in PERMISSIONS.split(", ") {
@@ -376,7 +376,9 @@ pub(crate) mod tests {
                 "clipboard-read",
                 "clipboard-write",
                 "publickey-credentials-create",
-                "publickey-credentials-get"
+                "publickey-credentials-get",
+                "fullscreen",
+                "screen-wake-lock"
             ]
         );
         for denied in [
