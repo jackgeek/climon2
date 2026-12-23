@@ -427,13 +427,18 @@ cargo xtask page-gate
 
   A script anywhere else is not checked. The configurations are in
   `tools/page-gate/types`.
+- **No comment turns the type check off:** ESLint fails on `@ts-ignore`,
+  `@ts-expect-error` and `@ts-nocheck` in every part of that table. Correct
+  the type instead. A comment counts when it starts with one of them, or when
+  the last line of a block comment does, which is where TypeScript looks. The
+  words in a string or in the middle of a sentence are allowed.
 - **The gate proves itself** at every run. On a small page in
   `xtask/tests/fixtures/page-gate` it must refuse an uncovered function and a
   survivor, and accept both once their files are listed as drawing code. In
-  the tests of `xtask/tests/fixtures/page-timing`, it must find the faults that
-  the comments name, each at its line, and no other. It must do the same with
-  the type errors of `xtask/tests/fixtures/page-types`, which has some in each
-  part.
+  the code of `xtask/tests/fixtures/page-lint`, ESLint must find the faults that
+  the comments name, each at its line, and no other. TypeScript must do the same
+  with the type errors of `xtask/tests/fixtures/page-types`, which has some in
+  each part.
 
 The gate works on copies in `target/page-gate`. The first run
 downloads StrykerJS, ESLint, TypeScript and the types there from `registry.npmjs.org`, at the versions
