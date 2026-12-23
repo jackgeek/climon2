@@ -41,8 +41,15 @@ fn issue1357_a_stop_kills_and_refuses_pid_zero() {
     let (mut child, _master) = fixture("ignore");
     let pid = child.id();
     let started = process::start_time(pid).unwrap().unwrap();
-    assert!(process::stop(pid, started).unwrap());
-    assert_eq!(child.wait().unwrap().signal(), Some(libc::SIGKILL));
+    let stopped = process::stop(pid, started);
+    // A child that was not stopped is ended by its handle, so that a
+    // stop that fails leaves no process behind and nothing waits on it.
+    if stopped.as_ref().ok() != Some(&true) {
+        child.kill().unwrap();
+    }
+    let status = child.wait().unwrap();
+    assert!(stopped.unwrap());
+    assert_eq!(status.signal(), Some(libc::SIGKILL));
     assert!(process::stop(0, started).is_err());
 }
 

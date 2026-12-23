@@ -126,9 +126,12 @@ fn issue1357_a_process_named_by_its_own_start_time_is_stopped_at_once() {
     let mut child = role();
     let pid = child.id();
     let started = process::start_time(pid).unwrap().unwrap();
-    assert!(process::stop(pid, started).unwrap());
-    // Its standard input is still open: only the stop ends it.
+    let stopped = process::stop(pid, started);
+    // Its standard input closes only now: a process that was not stopped
+    // leaves by itself with its own status, and nothing waits on it.
+    drop(child.stdin.take());
     let status = child.wait().unwrap();
+    assert!(stopped.unwrap());
     assert!(!status.success(), "{status:?}");
     assert_ne!(status.code(), Some(7), "it did not leave by itself");
     assert!(!process::stop(pid, started).unwrap(), "it is gone");

@@ -23,7 +23,7 @@ use climon2_test_term::{
     browser_passkey::Device,
     browser_signin::{Answering, CLOSE, HELLO, Heard, PONG_MESSAGE, Socket},
     give_up,
-    push_service::{PushService, Subscription, VARIABLE},
+    push_service::{PushService, Subscription},
     web::{WebClock, WebMonitor},
 };
 use nix::sys::signal::Signal;
@@ -332,9 +332,13 @@ fn wrev_02_the_subscriptions_and_the_key_go_and_visitors_cannot_delay_it() {
     let clock = WebClock::stopped(package.isolation.home().join("web-clock"));
     let mut command = c2(&package, &["web"]);
     command.env("CLIMON2_WEB_CLOCK", clock.file());
-    command.env(VARIABLE, service.address().to_string());
+    for (variable, value) in service.variables() {
+        command.env(variable, value);
+    }
+    // The stand-in's host is listed, as a push host that is not known is.
+    let listed = "web.notifications.extra_push_hosts = [\"push.example.net\"]";
     let mut web =
-        WebMonitor::start_on_free_port(&package.isolation, &command, |port| config(port, ""))
+        WebMonitor::start_on_free_port(&package.isolation, &command, |port| config(port, listed))
             .unwrap_or_else(|refused| panic!("c2 web did not start: {refused:?}"));
     let phone = pair(&package, &web, "Phone");
     let mut view = view_of(&phone);
