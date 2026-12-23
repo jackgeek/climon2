@@ -148,9 +148,10 @@ fn browsers_named(paired: &io::Result<Vec<Paired>>, named: &str) -> Vec<String> 
 
 /// The passkeys of `kept` that have `named` as their passkey ID. A file
 /// that could not be read holds none.
-fn passkeys_named<'a>(kept: &'a io::Result<Vec<Passkey>>, named: &str) -> Vec<&'a Passkey> {
+fn passkeys_named(kept: &io::Result<Vec<Passkey>>, named: &str) -> Vec<Passkey> {
     let kept = kept.iter().flatten();
-    kept.filter(|passkey| passkey.id() == named).collect()
+    let held = kept.filter(|passkey| passkey.id() == named);
+    held.cloned().collect()
 }
 
 /// Removes what `named` names from the files of `folder`, and gives what
@@ -163,11 +164,20 @@ fn revoked(folder: &Path, named: &str) -> Result<Gone, Error> {
     let ids = browsers_named(&paired, named);
     let held = passkeys_named(&kept, named);
     match (ids.as_slice(), held.is_empty()) {
-        ([], true) => Err(nobody(named, paired.and(kept))),
         ([], false) => Ok(Gone::Passkeys(passkeys.remove(named)?)),
         ([id], true) => Ok(Gone::Browser(browsers::remove(folder, id)?)),
-        (ids, true) => Err(shared(named, ids)),
-        (ids, false) => Err(both(named, ids, &held)),
+        (ids, _) => Err(unnamed(named, ids, &held, paired.and(kept))),
+    }
+}
+
+/// The refusal of `named`, which names no one thing: nothing at all, in
+/// the files as `read` says they were read, or the browsers with the
+/// browser IDs `ids`, alone or with the passkeys `held`.
+fn unnamed<T>(named: &str, ids: &[String], held: &[Passkey], read: io::Result<T>) -> Error {
+    match (ids.is_empty(), held.is_empty()) {
+        (true, _) => nobody(named, read),
+        (false, true) => shared(named, ids),
+        (false, false) => both(named, ids, held),
     }
 }
 
@@ -197,7 +207,7 @@ fn shared(named: &str, ids: &[String]) -> Error {
 
 /// The refusal of `named`, which names the paired browsers with the
 /// browser IDs `ids` and is the passkey ID of `held` as well.
-fn both(named: &str, ids: &[String], held: &[&Passkey]) -> Error {
+fn both(named: &str, ids: &[String], held: &[Passkey]) -> Error {
     let typed = Supplied::new(named);
     let names: Vec<_> = held
         .iter()
@@ -706,7 +716,7 @@ pub(crate) mod tests {
     #[test]
     fn a_browser_id_that_is_a_passkey_id_is_said_to_be_both() {
         let (key, twin) = (passkey(&[1], "Key"), passkey(&[2], "Twin"));
-        let refusal = both("1fe5bd18", &["1fe5bd18".to_owned()], &[&key, &twin]);
+        let refusal = both("1fe5bd18", &["1fe5bd18".to_owned()], &[key, twin]);
         assert_eq!(
             refusal.to_string(),
             "\"1fe5bd18\" is the passkey ID of the passkey \"Key\" and \"Twin\", and names a \

@@ -11,6 +11,10 @@
 //! each passkey is made by the stand-in's own device
 //! (`climon2_test_term::browser_passkey`), which writes what a browser
 //! returns byte by byte. Nothing here needs time to pass.
+//!
+//! A passkey is removed by a web view (`passkey_revoke`) and by the
+//! packaged `c2 web revoke`, by its passkey ID (resolution #1142, items
+//! 2, 4 and 5), with the web monitor running and stopped.
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
 #[allow(dead_code)]
@@ -26,10 +30,10 @@ use climon2_test_term::{
 };
 use nix::sys::signal::Signal;
 use serde_json::{Value, json};
-use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf};
+use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf, process::Output};
 use support::{
-    Package,
-    web::{next, pair, quiet, unhurried},
+    Package, scripted,
+    web::{next, pair, paired, quiet, unhurried},
 };
 
 /// A device that verifies its user, and one that does not.
@@ -247,5 +251,134 @@ fn wlim_03_a_33rd_passkey_is_refused_when_it_is_begun() {
     assert_eq!(names, expected);
     assert!(quiet(&mut view));
     web.stop(Signal::SIGTERM);
+    package.isolation.assert_clean();
+}
+
+/// `c2 web revoke <named>`, run as a script runs it.
+fn revoke(package: &Package, named: &str) -> Output {
+    scripted(package, "c2", &["web", "revoke", named])
+}
+
+/// What a failed `revoked` said on stderr, after the climon2 error code.
+/// It printed nothing else.
+fn refusal(revoked: &Output) -> String {
+    assert_eq!(revoked.status.code(), Some(125), "{revoked:?}");
+    assert!(revoked.stdout.is_empty(), "{revoked:?}");
+    String::from_utf8(revoked.stderr.clone()).expect("UTF-8 on stderr")
+}
+
+/// Holds that `revoked` succeeded and said that it removed the passkey
+/// `made`, added under `name`, and nothing else.
+fn assert_removed(revoked: &Output, name: &str, made: &Created) {
+    assert_eq!(revoked.status.code(), Some(0), "{revoked:?}");
+    let said = format!(
+        "Removed the passkey \"{name}\" (passkey ID {}).\n",
+        made.passkey_id()
+    );
+    assert_eq!(String::from_utf8_lossy(&revoked.stdout), said);
+    assert!(revoked.stderr.is_empty(), "{revoked:?}");
+}
+
+/// The names of the passkeys that the package's home holds, in order.
+fn names(package: &Package) -> Vec<String> {
+    let kept = kept(package);
+    let names = kept.iter().map(|kept| kept["name"].as_str());
+    names.map(|name| name.expect("a name").to_owned()).collect()
+}
+
+/// Asks on `view`, as request `id`, for the passkey `made` to be removed,
+/// and gives the `result`.
+fn removed(view: &mut Socket, id: u64, made: &Created) -> Value {
+    let passkey = made.passkey_id();
+    answered(
+        view,
+        &json!({ "type": "passkey_revoke", "id": id, "passkey": passkey }),
+    )
+}
+
+/// Removing a passkey (C2, C4-5, W9): any paired browser removes one in a
+/// web view, by its passkey ID, and `c2 web revoke` removes one from the
+/// serving machine, with the web monitor running and stopped. That
+/// passkey alone goes, nothing is asked first, and the web monitor that
+/// runs knows it no longer from that moment: the next passkey that is
+/// begun is not told of it, and it cannot be removed again. No web view
+/// is closed. Text that names a paired browser and is a passkey ID as
+/// well revokes neither, and a passkey's name is no way to name it.
+#[test]
+fn a_passkey_is_removed_by_a_web_view_and_by_the_command_at_once() {
+    let package = Package::new();
+    let web = unhurried(&package, "");
+    let phone = pair(&package, &web, "Phone");
+    let laptop = pair(&package, &web, "Laptop");
+    let here = here(&web);
+    let mut view = opened(&phone);
+    let [first, second, third] = [(0, "First"), (2, "Second"), (4, "Third")].map(|(id, name)| {
+        let (challenge, _, _) = begun(&mut view, id);
+        let made = VERIFYING.create(&challenge, &here);
+        assert_eq!(
+            answered(&mut view, &made.request(id + 1, name)),
+            done(id + 1)
+        );
+        made
+    });
+
+    // From a web view of another paired browser.
+    let mut other = opened(&laptop);
+    assert_eq!(removed(&mut other, 1, &first), done(1));
+    assert_eq!(names(&package), ["Second", "Third"]);
+    let (_, _, exclude) = begun(&mut view, 6);
+    assert_eq!(
+        exclude,
+        [second.credential.clone(), third.credential.clone()]
+    );
+    assert_eq!(removed(&mut other, 2, &first), refused(2, "gone"));
+
+    // From the serving machine, with the web monitor running.
+    assert_removed(&revoke(&package, &second.passkey_id()), "Second", &second);
+    assert_eq!(names(&package), ["Third"]);
+    let (_, _, exclude) = begun(&mut view, 7);
+    assert_eq!(exclude, std::slice::from_ref(&third.credential));
+    assert_eq!(removed(&mut view, 8, &second), refused(8, "gone"));
+    assert!(quiet(&mut view) && quiet(&mut other), "nobody is closed");
+
+    // Its name does not name it, and text that names a browser as well
+    // revokes neither.
+    let nobody = "climon2: error: no paired browser has the name or the browser ID \"Third\", and \
+                  no passkey has that passkey ID\n";
+    assert_eq!(refusal(&revoke(&package, "Third")), nobody);
+    let namesake = pair(&package, &web, &third.passkey_id());
+    let both = format!(
+        "climon2: error: \"{id}\" is the passkey ID of the passkey \"Third\", and names a paired \
+         browser as well (browser ID {}). Nothing was revoked. A browser is also named by its \
+         browser ID\n",
+        namesake.browser_id(),
+        id = third.passkey_id()
+    );
+    assert_eq!(refusal(&revoke(&package, &third.passkey_id())), both);
+    assert_eq!(names(&package), ["Third"]);
+    assert_eq!(paired(&package).len(), 3);
+    assert!(namesake.sign_in().is_open_and_quiet(), "it stays paired");
+    let revoked = revoke(&package, &namesake.browser_id());
+    assert_eq!(revoked.status.code(), Some(0), "{revoked:?}");
+    assert_eq!(paired(&package).len(), 2);
+
+    // One record of the web monitor for the passkey a web view removed.
+    let log = web.log();
+    let records: Vec<&str> = log
+        .lines()
+        .filter(|line| line.contains("passkey removed"))
+        .collect();
+    assert_eq!(records.len(), 1, "{log}");
+    let record = format!(
+        "passkey removed passkey=\"First\" id=\"{}\" by=\"Laptop\" browser=\"{}\"",
+        first.passkey_id(),
+        laptop.browser_id()
+    );
+    assert!(records[0].ends_with(&record), "{log}");
+
+    // With the web monitor stopped.
+    web.stop(Signal::SIGTERM);
+    assert_removed(&revoke(&package, &third.passkey_id()), "Third", &third);
+    assert_eq!(names(&package), [] as [&str; 0]);
     package.isolation.assert_clean();
 }

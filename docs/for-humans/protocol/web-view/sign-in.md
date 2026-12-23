@@ -11,7 +11,8 @@ With [#1336](https://github.com/jackgeek/climon2/issues/1336): the page's
 side of both, for a code that is typed or pasted. The page does not read a
 code from its address yet. With
 [#1361](https://github.com/jackgeek/climon2/issues/1361): the web monitor's
-side of [adding a passkey](#adding-a-passkey). The page's side of it, and
+side of [adding a passkey](#adding-a-passkey), and removing one
+([`passkey_revoke`](passkey-revoke.md)). The page's side of both, and
 pairing with a passkey, are not implemented.**
 How a browser proves its credential on every connection, and the two ways it
 gets one. See the [shared rules](README.md), the
@@ -148,6 +149,8 @@ The first 4 bytes, written as eight hexadecimal digits in lower case. The
 public key is the passkey's, as a 65-byte uncompressed point. It names a
 passkey in lists and records as the [browser ID](#the-browser-id) names a
 browser, and like it is no secret and proves nothing.
+[`passkey_revoke`](passkey-revoke.md) and `c2 web revoke` remove a passkey by
+it.
 
 ## Pairing with a passkey
 

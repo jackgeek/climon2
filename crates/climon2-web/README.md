@@ -34,8 +34,9 @@ limits arrive with later tickets of the specification.
 A start checks these in order, and the first that fails ends it:
 
 1. **Arguments.** None, which runs the web monitor, the verb `pair`
-   ([Pairing](#pairing)) or the verb `revoke` with one browser
-   ([Revoking a browser](#revoking-a-browser)): `climon2_core::web` parses
+   ([Pairing](#pairing)) or the verb `revoke` with one browser or passkey
+   ([Revoking a browser](#revoking-a-browser),
+   [Passkeys](#passkeys)): `climon2_core::web` parses
    them. Anything else is
    a usage error (status 2), before the climon2 home is touched.
 2. **Configuration.** One read of `config.toml`, which checks every table,
@@ -174,7 +175,7 @@ The parts:
 | File | What it holds |
 |---|---|
 | `src/browsers.rs` | Who a name or a browser ID means, the removal of a browser wherever it was paired, and the lock, `web/browsers.lock`, that every change of the file holds. |
-| `src/revoke.rs` | The command: it changes the file, says what it revoked, sends [`reread`](../../docs/for-humans/protocol/web-control/reread.md) to a running web monitor and waits 5 seconds for the answer. |
+| `src/revoke.rs` | The command, which also [removes a passkey](#passkeys): it changes the file, says what it revoked, sends [`reread`](../../docs/for-humans/protocol/web-control/reread.md) to a running web monitor and waits 5 seconds for the answer. |
 | `src/control.rs` | `reread` on the command socket, from a command of any build, and its answer once the web views are closed. |
 | `src/views/revoking.rs` | A web view's request, and the closing of the web views of a pairing that is gone. |
 
@@ -287,7 +288,7 @@ The parts:
 | `src/views.rs` | The connections themselves: their 10 seconds for `hello`, reading, writing and closing. |
 | `src/views/pairing.rs` | The requests that pair another browser: what each asks of the pairing, and its answer. |
 | `src/views/notifications.rs` | The requests about a browser's own notifications, and their answers. See [Notifications](#notifications). |
-| `src/views/passkeys.rs` | The two requests that add a passkey, and the challenge a connection was given. See [Passkeys](#passkeys). |
+| `src/views/passkeys.rs` | The requests about passkeys, which are a family of their own among a web view's requests, and the challenge a connection was given. See [Passkeys](#passkeys). |
 
 What it promises:
 
@@ -313,14 +314,20 @@ A **passkey** is a sign-in key that a device or a password manager keeps
 and uses only after it checked its user. A paired browser adds one in a web
 view, so that it can pair again later without a code if it loses its own
 key ([ADR 0018](../../docs/adr/0018-web-credential-is-a-non-exportable-signing-key.md)).
-**So far a passkey can only be added.** Pairing with one, the page's side,
-listing, removing and announcing come with their own tickets.
+**So far a passkey can be added and removed.** Pairing with one
+([#1362](https://github.com/jackgeek/climon2/issues/1362)), the page's side
+([#1363](https://github.com/jackgeek/climon2/issues/1363)), listing
+([#1356](https://github.com/jackgeek/climon2/issues/1356)), removing all at
+once ([#1357](https://github.com/jackgeek/climon2/issues/1357)) and
+announcing ([#1400](https://github.com/jackgeek/climon2/issues/1400)) come
+with their own tickets.
 
 | File | What it holds |
 |---|---|
-| `src/passkeys.rs` | The owner-only file `web/passkeys.json`, through the platform's key storage: each passkey's credential ID, public key, name, address and date, and the 16 bytes a device knows this home's user by. The limit of 32. |
+| `src/passkeys.rs` | The owner-only file `web/passkeys.json`, through the platform's key storage: each passkey's credential ID, public key, name, address and date, and the 16 bytes a device knows this home's user by. The limit of 32, the removal by passkey ID, and the lock, `web/passkeys.lock`, that every change of the file holds. |
 | `src/passkeys/attested.rs` | The checks of what a browser returns for a new passkey. |
-| `src/views/passkeys.rs` | `passkey_begin` and `passkey_add`, and the one challenge of a connection. |
+| `src/views/passkeys.rs` | `passkey_begin`, `passkey_add` and [`passkey_revoke`](../../docs/for-humans/protocol/web-view/passkey-revoke.md), and the one challenge of a connection. |
+| `src/revoke.rs` | `c2 web revoke` with a passkey ID: it removes the passkey from the file itself, says which, and sends `reread` as it does for a browser. |
 
 What it promises:
 
@@ -340,12 +347,53 @@ What it promises:
 - A file that is not whole and valid is damage: nothing is begun or added,
   and it is neither repaired nor read as empty.
 - An added passkey is one record, with its name and ID and the browser that
-  added it.
+  added it. So is one that a web view removed.
+- A passkey is removed by its passkey ID, by any paired browser in a web
+  view and by `c2 web revoke` on the serving machine, which needs no web
+  monitor. Nothing is asked first. Passkeys that share an ID all go.
+- A removed passkey is known to nobody at once. The web monitor keeps no
+  copy of the file and reads it whenever it is asked about a passkey, so the
+  moment the file is replaced is the moment the passkey is gone, whichever
+  process replaced it and whether or not the web monitor was told. Today
+  that shows in two places: the next `passkey_begin` does not list it, and
+  it cannot be removed again. Nothing signs in with a passkey yet; what
+  does ([#1362](https://github.com/jackgeek/climon2/issues/1362)) must read
+  the file the same way, and the tests
+  `a_removed_passkey_is_known_to_nobody_at_once` (`src/passkeys.rs`) and
+  `a_passkey_the_command_removed_is_gone_at_once`
+  (`src/views/passkeys.rs`) are where its refusal is to be added.
+- Removing a passkey closes no web view and ends no pairing. A web view is
+  signed in with its browser's own key, and that pairing ends when the
+  browser is revoked.
+- No change of the file is lost to another: the web monitor and the command
+  each hold `web/passkeys.lock` while they read and write, and so does the
+  first `passkey_begin` of a home, which draws the bytes a device knows the
+  user by. It is a lock of its own, not that of the paired browsers. Nothing
+  changes both files in one step, so one lock for both would only make a
+  pairing wait for a passkey, and with one lock each no process ever holds
+  two.
+- `c2 web revoke` never guesses. Text that names a paired browser, by its
+  browser ID or its name, and is a passkey ID as well revokes neither: the
+  command fails and lists both. The browser can then be revoked by its
+  browser ID, after which the text means the passkey alone.
+- A file that cannot be read does not stand in the way of the other. With a
+  damaged `passkeys.json` the command still revokes a browser, and with a
+  damaged `browsers.json` it still removes a passkey. When the text then
+  names nothing, the command fails with the damage.
+- A web monitor that does not answer within 5 seconds is left running, as
+  for a browser. The passkey is out of the file by then, and the command
+  exits 125 and says that the web monitor may not have acted on the removal.
 
 What it does not promise: it asks for no attestation, so it does not know
 which make of device holds a passkey, and it relies on the device's own
 statement that it verified its user. A passkey that a password manager
-syncs is accepted.
+syncs is accepted. A browser ID and a passkey ID are both 8 digits, and
+`c2 web revoke` cannot tell a browser from a passkey when the two IDs are
+the same: it revokes neither then, every time. A web view's requests can,
+since [`browser_revoke`](../../docs/for-humans/protocol/web-view/browser-revoke.md)
+and `passkey_revoke` each name one kind. A browser whose name is a passkey's
+ID keeps the command from removing that passkey until the browser is
+revoked.
 
 The JSON is read by `serde_json`, the attestation object by `ciborium`, the
 public key by `coset` and the point by `p256`. Only the authenticator data,
@@ -953,7 +1001,8 @@ in `pins/THIRD-PARTY-NOTICES.txt`.
   `crates/climon2-e2e/tests/web_preferences.rs` (WPREF-01 to WPREF-03),
   `crates/climon2-e2e/tests/web_visitors.rs` (WLIM-04 and WLOG-03),
   `crates/climon2-e2e/tests/web_passkeys.rs` (the passkey half of WLIM-03,
-  and adding a passkey), whose passkeys the browser stand-in's own device
+  adding a passkey, and removing one from a web view and with
+  `c2 web revoke`, the web monitor running and stopped), whose passkeys the browser stand-in's own device
   makes (`climon2-test-term`, `src/browser_passkey.rs`),
   `crates/climon2-e2e/tests/web_revoke.rs` (WREV-01, and the web monitor
   that does not answer `c2 web revoke`),

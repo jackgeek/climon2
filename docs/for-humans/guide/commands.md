@@ -52,7 +52,7 @@ and `c2 home` and `c2 config` take verbs without one. Options come before what t
 | `relay` | `r` | `[-f] [-l <ip>:<port>]...` |
 | `web` | `w` | `[-f] [<verb>]` |
 | `web pair` | `p` | `` |
-| `web revoke` | `r` | `<browser>` |
+| `web revoke` | `r` | `<browser-or-passkey>` |
 | `home` | `h` | `[<verb>]` |
 | `home release` | none | `[-f]` |
 | `config` | `c` | `[-d] [-c] [-j] [<path>]` |
@@ -495,7 +495,9 @@ Its only option is `--force` (see
   name, its public key, the address it was paired at and when. The file
   holds no secret, because a browser's private key never leaves the
   browser. `browsers.lock`, an empty file beside it, is held for the moment
-  in which the list is changed. These files are climon2's own, and their form can change with any
+  in which the list is changed. Once a passkey is begun the folder holds
+  `passkeys.json` too, the public part of each passkey, and
+  `passkeys.lock`, which is held in the same way. These files are climon2's own, and their form can change with any
   version. Beside that folder, `web-preferences.toml` holds
   [the choices you made in web views](../behaviour/web-monitor/preferences.md),
   which every browser shares. You may edit it while `c2 web` does not run.
@@ -635,8 +637,8 @@ what that leaves open.
 
 ### Revoking a browser
 
-`c2 web revoke <browser>`, or `c2 w r <browser>`, ends one browser's
-pairing. Name the browser by its browser ID, or by the name you gave it when
+`c2 web revoke <browser-or-passkey>`, or `c2 w r <browser-or-passkey>`,
+ends one browser's pairing, or [removes a passkey](#removing-a-passkey). Name the browser by its browser ID, or by the name you gave it when
 you approved it:
 
 ```console
@@ -660,7 +662,7 @@ name you gave, neither is revoked, and the command lists their browser IDs
 for you to choose from:
 
 ```text
-climon2: error: no paired browser has the name or the browser ID "Tablet"
+climon2: error: no paired browser has the name or the browser ID "Tablet", and no passkey has that passkey ID
 climon2: error: the name "Phone" is shared by the paired browsers with the browser IDs 5f2c91ab and c04d7e12; name one by its browser ID
 ```
 
@@ -676,6 +678,39 @@ The command exits with 125 then, as it does for every other failure. Run it
 again once the web monitor answers and it finishes the work. `c2 web revoke
 --all` is not built yet; until it is, stopping the web monitor closes every
 web view.
+
+### Removing a passkey
+
+The same command removes a passkey. Name it by its passkey ID, the 8 digits
+that the web monitor's log gives when the passkey is added:
+
+```console
+$ c2 web revoke 1fe5bd18
+Removed the passkey "Phone's key" (passkey ID 1fe5bd18).
+```
+
+Nothing is asked first, and the command works whether or not a web monitor
+runs. A passkey's name does not name it here. The passkey is gone for the
+web monitor from the moment the command has changed `passkeys.json`. No web
+view is closed and no browser's pairing ends: a browser that was paired
+stays paired until you revoke the browser.
+
+The command never guesses between a browser and a passkey. When the text is
+a passkey ID and also names a paired browser, it revokes neither and says
+so:
+
+```text
+climon2: error: "1fe5bd18" is the passkey ID of the passkey "Phone's key", and names a paired browser as well (browser ID 5f2c91ab). Nothing was revoked. A browser is also named by its browser ID
+```
+
+Revoke the browser by its browser ID first, if that is what you want; the
+text then means the passkey. A browser ID and a passkey ID can be the same 8
+digits by accident. The command cannot tell the two apart then and revokes
+neither.
+
+A web monitor that does not answer within 5 seconds is left running here
+too, and the command exits with 125. The passkey is out of the file all the
+same.
 
 The browser keeps its own key after it is revoked. The key is worth nothing
 to this web monitor until the browser is paired again, and the

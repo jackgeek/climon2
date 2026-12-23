@@ -12,8 +12,9 @@ device verified its user. It is the second step of
 
 **Status: implemented
 ([#1361](https://github.com/jackgeek/climon2/issues/1361)). A passkey that
-was added cannot be used to pair yet, and cannot be listed or removed yet:
-those come with their own tickets.**
+was added is removed with [`passkey_revoke`](passkey-revoke.md). It cannot be
+used to pair yet, and no message lists the passkeys yet: those come with
+their own tickets.**
 
 ## The web view sends
 

@@ -71,6 +71,7 @@ Use the [overview](../README.md), the
 | [pairing-cancel.md](pairing-cancel.md) | `pairing_cancel`: a web view cancels its paired browser's pairing. |
 | [passkey-begin.md](passkey-begin.md) | `passkey_begin`: a web view asks for a challenge to make a passkey with. |
 | [passkey-add.md](passkey-add.md) | `passkey_add`: a web view adds the passkey a device made. |
+| [passkey-revoke.md](passkey-revoke.md) | `passkey_revoke`: a web view removes a passkey. |
 | [notice.md](notice.md) | `notice`: a brief message for one web view alone. |
 | [notification.md](notification.md) | The notification payload, and the request that hands it to a push service. |
 | [notifications-key.md](notifications-key.md) | `notifications_key`: a web view asks for the key its browser subscribes with. |
@@ -305,7 +306,7 @@ never sent again.
 | `browser_mute` | `browser` | Turn another browser's notifications off. |
 | [`passkey_begin`](passkey-begin.md) | | Ask for a challenge to make a passkey with. See [sign-in](sign-in.md#adding-a-passkey). |
 | [`passkey_add`](passkey-add.md) | `name`, `credential`, `client_data`, `attestation` | Add the passkey a device made. |
-| `passkey_revoke` | `passkey` | Remove a passkey. |
+| [`passkey_revoke`](passkey-revoke.md) | `passkey` | Remove a passkey, named by its [passkey ID](sign-in.md#the-passkey-id). |
 | [`notifications_key`](notifications-key.md) | | Ask for the key this browser subscribes with. The home's notification key is made by the first such request. |
 | [`notifications_on`](notifications-on.md) | `endpoint`, `key`, `secret` | Subscribe this browser. |
 | [`notifications_off`](notifications-off.md) | | Unsubscribe this browser. |

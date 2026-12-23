@@ -254,20 +254,29 @@ impl Passkeys {
         Ok(kept.map_or_else(Vec::new, |kept| kept.passkeys))
     }
 
-    /// What the file holds. With no file, one is made that holds no
-    /// passkey and newly drawn bytes for a device to know the user by:
-    /// alone, so that no two processes draw different bytes.
-    fn kept(&self) -> io::Result<Kept> {
-        let _alone = self.alone()?;
-        if let Some(kept) = self.read()? {
-            return Ok(kept);
-        }
+    /// The lock, and what the file holds while it is held. None when
+    /// there is no file.
+    fn held(&self) -> io::Result<(home_lock::Held, Option<Kept>)> {
+        let alone = self.alone()?;
+        Ok((alone, self.read()?))
+    }
+
+    /// A new file, which holds no passkey and newly drawn bytes for a
+    /// device to know the user by.
+    fn made(&self) -> io::Result<Kept> {
         let mut user = [u8::default(); USER_BYTES];
         (self.random)(&mut user)?;
         let passkeys = Vec::new();
         let kept = Kept { user, passkeys };
         self.write(&kept)?;
         Ok(kept)
+    }
+
+    /// What the file holds. With no file, one is made: alone, so that no
+    /// two processes draw different bytes for the user.
+    fn kept(&self) -> io::Result<Kept> {
+        let (_alone, kept) = self.held()?;
+        kept.map_or_else(|| self.made(), Ok)
     }
 
     /// Begins a passkey: a new challenge, and what the file holds for a
@@ -293,8 +302,8 @@ impl Passkeys {
     /// are kept, when one with its credential ID is, and when no passkey
     /// was begun in this home, which has no file then.
     pub(crate) fn add(&self, passkey: Passkey) -> Result<(), Refused> {
-        let _alone = self.alone()?;
-        let mut kept = self.read()?.ok_or_else(gone)?;
+        let (_alone, kept) = self.held()?;
+        let mut kept = kept.ok_or_else(gone)?;
         kept.takes(&passkey)?;
         kept.passkeys.push(passkey);
         Ok(self.write(&kept)?)
@@ -305,8 +314,7 @@ impl Passkeys {
     /// it was then, and none is made. Once this returns, the file holds
     /// none of them.
     pub(crate) fn remove(&self, id: &str) -> io::Result<Vec<Passkey>> {
-        let _alone = self.alone()?;
-        let Some(mut kept) = self.read()? else {
+        let (_alone, Some(mut kept)) = self.held()? else {
             return Ok(Vec::new());
         };
         let all = std::mem::take(&mut kept.passkeys);
