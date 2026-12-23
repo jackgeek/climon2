@@ -103,8 +103,11 @@ impl Screen {
     pub(super) fn framed(&self) -> bool {
         let TerminalSize { cols, rows } = self.size;
         let beside = cols.saturating_sub(self.left());
-        let editor = self.editing.map_or(0, |shown| shown.rows((beside, rows)));
-        self.chrome.on && rows >= FRAME_HOST_ROWS && rows > BAND_ROWS + 2 * FRAME + editor
+        let above = |editor| rows > BAND_ROWS + 2 * FRAME + editor;
+        let fits = self
+            .editing
+            .is_none_or(|shown| above(shown.rows((beside, rows))));
+        self.chrome.on && rows >= FRAME_HOST_ROWS && fits
     }
 
     /// The band's rows: none while every drawer is hidden.

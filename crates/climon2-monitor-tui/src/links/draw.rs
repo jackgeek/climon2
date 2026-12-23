@@ -349,7 +349,11 @@ impl Space {
 
     /// The dialog's inside at its tallest, wherever it is.
     fn inside(self) -> Inside {
-        let whole = Rect::new(0, 0, self.width, self.tallest);
+        let whole = Rect {
+            width: self.width,
+            height: self.tallest,
+            ..Rect::ZERO
+        };
         dialog::inside(whole, true, self.lined)
     }
 

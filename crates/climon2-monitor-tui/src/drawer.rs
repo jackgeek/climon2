@@ -268,7 +268,7 @@ impl SessionsDrawer {
             return dialog::across(cols, wanted.min(WIDEST));
         }
         self.dragging
-            .filter(|_| cells > 0)
+            .filter(|_| self.narrows())
             .map_or(cells, |width| clamped(Width::Cells(width), cols))
     }
 
@@ -313,8 +313,7 @@ impl SessionsDrawer {
         if let Some(large) = &self.large {
             return large.highlighted(rows);
         }
-        let id = self.highlight.as_ref()?;
-        rows.iter().any(|row| &row.id == id).then(|| id.clone())
+        self.index(rows).map(|index| rows[index].id.clone())
     }
 
     /// The width is `cells` from `was`: a change, unless they are the same
@@ -979,6 +978,43 @@ pub(super) mod tests {
 
     fn theme_status(state: SessionState) -> ratatui::style::Style {
         Theme::new(None).status(state)
+    }
+
+    /// DRW-02 (pure supplement): a row the list has no room for whole is
+    /// drawn as far as the list goes, and no further: its title, on its
+    /// third line, waits below.
+    #[test]
+    fn drw_02_the_last_row_is_cut_where_the_list_ends() {
+        let rows = named(letters(2), &[("x", None), ("y", None)]);
+        let drawer = SessionsDrawer::new(true, Width::Cells(15));
+        let place = Place {
+            area: Rect::new(0, 0, 15, 7),
+            edge: Edge::Ruled { framed: false },
+        };
+        assert_eq!(
+            lines(&drawn(&drawer, &rows, place, (None, None))),
+            [
+                "───────────────",
+                " x   Running  │",
+                "              │",
+                " a            │",
+                "──────────────│",
+                " y   Running  │",
+                "              │",
+            ]
+        );
+    }
+
+    /// DRW-09 (pure supplement): any new width is a change to save, but not
+    /// the width it has nor that of a host with no room for the drawer.
+    #[test]
+    fn only_a_new_width_with_room_is_a_change() {
+        let mut drawer = SessionsDrawer::new(true, Width::Cells(20));
+        assert_eq!(drawer.resized(20, 20), Asked::Nothing);
+        assert_eq!(drawer.resized(0, 20), Asked::Nothing);
+        assert_eq!(drawer.committed(), Some(Width::Cells(20)));
+        assert_eq!(drawer.resized(1, 20), Asked::Width(1));
+        assert_eq!(drawer.committed(), Some(Width::Cells(1)));
     }
 
     /// DRW-02 and DSC-05 (pure supplement): the list scrolls to keep the

@@ -249,6 +249,7 @@ fn last_row(area: Rect) -> Rect {
 mod tests {
     use super::super::tests::*;
     use super::*;
+    use crate::dialog::tests::BARE;
 
     /// KEY-08: on a legacy host the header says `Legacy keys` and the
     /// prefix as `Ctrl+5`; each row shows a command's name, its keys in
@@ -489,8 +490,24 @@ mod tests {
         assert!(rows[rows.len() - 1].starts_with('╰'), "{rows:#?}");
     }
 
-    /// KEY-08: on a host too narrow for a confirmation's text, the dialog
-    /// is still drawn, within the host.
+    /// KEY-08 and CHR-11 (pure supplement): a confirmation takes a heading's
+    /// row with chrome off, where its line takes two with chrome on.
+    #[test]
+    fn key_08_a_confirmation_with_chrome_off_has_a_heading_row() {
+        let home = home();
+        let mut screen = closed(&home.layout);
+        screen.open();
+        screen.input(&bytes(b"R"));
+        let area = Rect::new(0, 1, 100, 39);
+        let height = |look| {
+            let mut buffer = Buffer::empty(Rect::new(0, 0, 100, 40));
+            screen.render(area, look, &mut buffer).clear[0].height
+        };
+        assert_eq!((height(BARE), height(LINED)), (5, 6));
+    }
+
+    /// KEY-08: on a host too narrow for a confirmation's text, or for any,
+    /// the dialog is still drawn, within the host.
     #[test]
     fn key_08_a_confirmation_on_a_narrow_host_still_draws() {
         let home = home();
@@ -498,14 +515,16 @@ mod tests {
         screen.open();
         screen.input(&bytes(DELETE));
         screen.input(&bytes(b"R"));
-        let area = Rect::new(0, 1, 8, 11);
-        let mut buffer = Buffer::empty(Rect::new(0, 0, 8, 12));
-        let drawn = screen.render(area, LINED, &mut buffer);
-        let [dialog] = drawn.clear[..] else {
-            panic!("{drawn:?}")
-        };
-        assert_eq!(dialog.intersection(area), dialog);
-        let rows = within(&buffer, dialog);
-        assert!(rows[0].starts_with('╭'), "{rows:#?}");
+        for cols in [8, 4] {
+            let area = Rect::new(0, 1, cols, 11);
+            let mut buffer = Buffer::empty(Rect::new(0, 0, cols, 12));
+            let drawn = screen.render(area, LINED, &mut buffer);
+            let [dialog] = drawn.clear[..] else {
+                panic!("{drawn:?}")
+            };
+            assert_eq!(dialog.intersection(area), dialog);
+            let rows = within(&buffer, dialog);
+            assert!(rows[0].starts_with('╭'), "{rows:#?}");
+        }
     }
 }
