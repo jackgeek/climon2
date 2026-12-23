@@ -78,7 +78,7 @@ const TIPS: [(Tip, &str, About); 5] = [
         Tip::VsCodeTitle,
         "tip_vscode_title_shown",
         About::VsCode(
-            "VS Code: add ${sequence} to terminal.integrated.tabs.title to see on the tab how many sessions need attention",
+            "VS Code can show how many sessions need attention on the tab: see the user guide",
         ),
     ),
 ];
@@ -167,7 +167,8 @@ mod tests {
     const SNAPSHOT: &str =
         "Toggle snapshot mode, in the command palette, freezes the screen to copy text from it";
     const LINKS: &str = "Press K to link another machine and see its sessions here";
-    const VSCODE: &str = "VS Code: add ${sequence} to terminal.integrated.tabs.title to see on the tab how many sessions need attention";
+    const VSCODE: &str =
+        "VS Code can show how many sessions need attention on the tab: see the user guide";
 
     fn keyed(_: Command) -> Option<String> {
         Some("K".to_owned())

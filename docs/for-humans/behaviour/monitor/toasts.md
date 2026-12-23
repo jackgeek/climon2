@@ -136,7 +136,7 @@ tips, with the keys a new climon2 home has in Direct mode:
 | `Press Ctrl+E to name and colour a session` | While key hints are on and "Edit annotations" has a key |
 | `Toggle snapshot mode, in the command palette, freezes the screen to copy text from it` | Always |
 | `Press Ctrl+L to link another machine and see its sessions here` | While key hints are on and "Monitor links" has a key |
-| `VS Code: add ${sequence} to terminal.integrated.tabs.title to see on the tab how many sessions need attention` | In VS Code's own terminal |
+| `VS Code can show how many sessions need attention on the tab: see the user guide` | In VS Code's own terminal |
 
 A tip names its command's first key as it is bound and in the key mode the
 monitor starts in, so in Prefixed mode the first says
@@ -174,7 +174,8 @@ border and the fade take `toast_border` and `toast_fade`, as every toast's do.
 
 **It is never cut.** A tip breaks at its spaces into at most three lines within
 the toast's width. When it does not fit whole, or has no clear spot, it waits
-until it does. The longest, about VS Code, needs a viewport 110 columns wide.
+until it does. With the keys a new climon2 home has, every tip fits in a
+viewport 80 columns wide.
 
 **It gives way.** A tip shows only when no other toast shows or waits. When any
 other toast is due, it takes the tip's place at once, and the tip does not come

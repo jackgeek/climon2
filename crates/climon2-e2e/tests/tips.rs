@@ -72,11 +72,14 @@ const LINKS: Tip = Tip {
 const TITLE: Tip = Tip {
     field: "tip_vscode_title_shown",
     at_120: &[
-        "VS Code: add ${sequence} to",
-        "terminal.integrated.tabs.title to see on the",
-        "tab how many sessions need attention",
+        "VS Code can show how many sessions need",
+        "attention on the tab: see the user guide",
     ],
-    at_80: &[],
+    at_80: &[
+        "VS Code can show how many",
+        "sessions need attention on",
+        "the tab: see the user guide",
+    ],
 };
 const TIPS: [&Tip; 5] = [&JUMP, &NAME, &SNAPSHOT, &LINKS, &TITLE];
 
@@ -294,9 +297,6 @@ fn tst_09_each_tip_shows_whole_at_120_and_80_columns() {
         (&TITLE, &[VSCODE]),
     ] {
         for (cols, lines) in [(120, tip.at_120), (80, tip.at_80)] {
-            if lines.is_empty() {
-                continue;
-            }
             let package = package(STILL, &only(tip, ""));
             let terminal = monitor(&package, cols, environment);
             until(&terminal, "the tip", |screen| says(screen, lines));
@@ -409,7 +409,7 @@ fn tst_09_the_vs_code_tip_shows_only_there_and_only_whole() {
         &[VSCODE, ("TMUX", "/tmp/tmux/default,1,0")],
     );
 
-    let mut terminal = monitor(&package, 80, &[VSCODE]);
+    let mut terminal = monitor(&package, 70, &[VSCODE]);
     until(&terminal, "the empty monitor", |screen| {
         screen.contains("No sessions to show.")
     });
