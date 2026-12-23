@@ -254,7 +254,7 @@ pub(crate) mod tests {
         site.turn(at(end));
         assert_eq!(status(&mut site, BASE_POINT), "{\"result\":\"unanswered\"}");
         assert_eq!(status(&mut site, DOUBLED), "{\"result\":\"ended\"}");
-        let ended = Happened::Ended(Ending::Unpaired(Why::Unanswered));
+        let ended = Happened::Ended(Ending::Unpaired(Why::UNANSWERED));
         assert_eq!(site.events().pop().map(|event| event.happened), Some(ended));
         assert!(!site.approve(COMMAND, "Phone", at(end)));
         assert_eq!(browsers::read(folder.path()).unwrap(), []);
@@ -498,7 +498,7 @@ pub(crate) mod tests {
         assert!(site.cancel(COMMAND));
         assert_eq!(
             site.events().last().unwrap().happened,
-            Happened::Ended(Ending::Unpaired(Why::Cancelled))
+            Happened::Ended(Ending::Unpaired(Why::CANCELLED))
         );
     }
 }

@@ -126,6 +126,22 @@ const TOO_SMALL: [&str; 3] = [
 /// What begins the name's line.
 const NAME: &str = "  Name: ";
 
+/// What draws `lines` on a cleared terminal of `size`, from its first row
+/// down, and leaves the cursor at the row and column `cursor`, counted
+/// from 1 and kept on the screen. Each line is cut to the terminal's
+/// width, and only the rows that the terminal has are written: a terminal
+/// puts what is written past its last row on that row.
+fn placed(lines: &[String], (row, column): (u16, usize), size: Size) -> String {
+    let columns = usize::from(size.columns);
+    let mut text = "\u{1b}[2J".to_owned();
+    for (row, line) in (1..=size.rows).zip(lines) {
+        let cut: String = line.chars().take(columns).collect();
+        text.push_str(&format!("\u{1b}[{row};1H{cut}"));
+    }
+    text.push_str(&format!("\u{1b}[{row};{}H", column.min(columns)));
+    text
+}
+
 /// The dialog and what the user has done in it so far.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct Approval {
@@ -369,32 +385,33 @@ impl Approval {
 
     /// Draws the dialog for a terminal of `size`, which shows it from now
     /// on: each line at its own row and cut to the terminal's width, and
-    /// the cursor after the name. Only the rows that the terminal has are
-    /// written, since a terminal puts what is written past its last row
-    /// on that row. A terminal too small to show the dialog gets
-    /// [`TOO_SMALL`] in its place. On a terminal of another size than the
-    /// dialog was last drawn on, Cancel is the chosen button again.
+    /// the cursor after the name. A terminal too small to show the dialog
+    /// gets [`TOO_SMALL`] in its place. On a terminal of another size than
+    /// the dialog was last drawn on, Cancel is the chosen button again.
     pub(crate) fn frame(&mut self, size: Size) -> Frame {
-        let clickable = self.fits(size);
+        let clickable = self.drawn_on(size);
+        let (lines, cursor) = if clickable {
+            (self.lines(), (NAME_ROW, self.after_name()))
+        } else {
+            (TOO_SMALL.map(str::to_owned).to_vec(), (1, 1))
+        };
+        Frame {
+            text: placed(&lines, cursor, size),
+            clickable,
+        }
+    }
+
+    /// Takes note that the terminal of `size` is drawn on now, and gives
+    /// whether it has room for the dialog. When it is of another size than
+    /// the dialog was last drawn on, nothing that was chosen or pressed
+    /// there is kept.
+    fn drawn_on(&mut self, size: Size) -> bool {
+        let fits = self.fits(size);
         if !self.shown_on(size) {
             self.reset();
         }
-        self.shown = clickable.then_some(size);
-        let lines = match clickable {
-            true => self.lines(),
-            false => TOO_SMALL.map(str::to_owned).to_vec(),
-        };
-        let mut text = "\u{1b}[2J".to_owned();
-        for (row, line) in (1..=size.rows).zip(lines) {
-            let cut: String = line.chars().take(usize::from(size.columns)).collect();
-            text.push_str(&format!("\u{1b}[{row};1H{cut}"));
-        }
-        let (row, column) = match clickable {
-            true => (NAME_ROW, self.after_name().min(usize::from(size.columns))),
-            false => (1, 1),
-        };
-        text.push_str(&format!("\u{1b}[{row};{column}H"));
-        Frame { text, clickable }
+        self.shown = fits.then_some(size);
+        fits
     }
 
     /// The column after the name as it is shown.

@@ -587,7 +587,7 @@ mod tests {
         let mut command = desk.sent(&[HELLO, PAIR]);
         command.say("{\"type\":\"cancel\"}");
         let events = desk.turn();
-        let cancelled = Happened::Ended(Ending::Unpaired(Why::Cancelled));
+        let cancelled = Happened::Ended(Ending::Unpaired(Why::CANCELLED));
         assert_eq!(events.last().unwrap().happened, cancelled);
         assert_eq!(command.heard(), Some(hello()));
         assert_eq!(command.heard(), Some(code()));
@@ -609,7 +609,7 @@ mod tests {
             }
             drop(command);
             let events = desk.turn();
-            let cancelled = Happened::Ended(Ending::Unpaired(Why::Cancelled));
+            let cancelled = Happened::Ended(Ending::Unpaired(Why::CANCELLED));
             assert_eq!(events.last().unwrap().happened, cancelled, "{entered}");
             assert_eq!(desk.control.len(), 0);
             assert!(desk.enter("22222222").contains("refused"));
@@ -739,7 +739,7 @@ mod tests {
             let mut command = desk.sent(&[HELLO, PAIR]);
             command.say(line);
             let events = desk.turn();
-            let cancelled = Happened::Ended(Ending::Unpaired(Why::Cancelled));
+            let cancelled = Happened::Ended(Ending::Unpaired(Why::CANCELLED));
             assert_eq!(events.last().unwrap().happened, cancelled, "{line}");
             assert!(desk.enter("22222222").contains("refused"), "{line}");
         }
@@ -857,7 +857,7 @@ mod tests {
         desk.control.connections[0].unsent.push(b'\n');
         desk.control.send(&mut desk.site);
         assert_eq!(desk.control.len(), 0);
-        let cancelled = Happened::Ended(Ending::Unpaired(Why::Cancelled));
+        let cancelled = Happened::Ended(Ending::Unpaired(Why::CANCELLED));
         assert_eq!(desk.site.events().last().unwrap().happened, cancelled);
     }
 
