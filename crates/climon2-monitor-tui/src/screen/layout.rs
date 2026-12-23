@@ -75,14 +75,11 @@ impl Screen {
     /// columns and the annotations editor's rows, and less the session
     /// frame and its padding while they show.
     pub(crate) fn session_area(&self) -> Rect {
-        let overlay = self.overlay();
-        let left = self.left().min(overlay.width);
+        let viewport = self.viewport();
         inset(
             Rect {
-                x: left,
-                width: overlay.width - left,
-                height: overlay.height.saturating_sub(self.editor_rows()),
-                ..overlay
+                height: viewport.height.saturating_sub(self.editor_rows()),
+                ..viewport
             },
             self.inset(),
         )
@@ -183,8 +180,21 @@ impl Screen {
         self.size.cols >= MIN_HOST_COLS && self.size.rows >= MIN_HOST_ROWS
     }
 
-    /// Where toasts and the session sit: every row below the band and any
-    /// session frame's top.
+    /// Where toasts are placed (toasts.md, "Terms"): the overlay less the
+    /// columns of the drawer beside the session. A drawer that covers the
+    /// session and the annotations editor leave it as it is.
+    pub(super) fn viewport(&self) -> Rect {
+        let overlay = self.overlay();
+        let left = self.left().min(overlay.width);
+        Rect {
+            x: left,
+            width: overlay.width - left,
+            ..overlay
+        }
+    }
+
+    /// The host below the band and any session frame's top, which toasts
+    /// and the session share with the drawer beside them.
     pub(crate) fn overlay(&self) -> Rect {
         let top = self.origin().min(self.size.rows);
         Rect::new(0, top, self.size.cols, self.size.rows - top)
