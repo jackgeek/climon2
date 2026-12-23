@@ -117,7 +117,8 @@ that survives. It mutates all the logic each time, on every runner that gates sh
                     "\
 Before that, ESLint reads the page's unit tests and the page tests, and fails on a real clock
 or timer in one. Then TypeScript checks the types of the page, its unit tests, its build.ts
-and the page tests, strictly.",
+and the page tests, strictly. ESLint also fails on a comment in any of them that turns this
+check off: @ts-ignore, @ts-expect-error or @ts-nocheck.",
                     "\
 Each part first proves, on a fixture, that it refuses what it should. The command needs
 setup-quality, and the network the first time, for StrykerJS, ESLint and

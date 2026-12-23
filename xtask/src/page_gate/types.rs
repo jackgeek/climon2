@@ -13,7 +13,7 @@ use std::{
 };
 
 /// The parts: each one's configuration, and the folder or file it reads.
-const PARTS: [(&str, &str); 4] = [
+pub(super) const PARTS: [(&str, &str); 4] = [
     ("page.json", "crates/climon2-web/page/src"),
     ("unit-tests.json", "crates/climon2-web/page/tests"),
     ("build.json", "crates/climon2-web/page/build.ts"),
