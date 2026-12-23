@@ -12,6 +12,15 @@
 //!   address headers of each connection's request as its [`Headers`] say
 //!   ([`headers`]), and carries every other byte, in both directions, as
 //!   it came.
+//! - **When it reaches the web monitor.** A front made by
+//!   [`Transport::open`] connects to the web monitor once a request's
+//!   first line and headers have come over TLS. One made by
+//!   [`Transport::open_connecting_first`] connects for every connection
+//!   it accepts, before anything has come, and in the order it accepted
+//!   them: a visitor that never finishes its TLS handshake then holds a
+//!   connection of the web monitor, which ends it as it ends any that
+//!   says nothing. When the web monitor ends such a connection, the front
+//!   ends the visitor's.
 //! - **Trust.** The certificate is signed by itself and exists only in
 //!   the memory of the test that opened the front. Nothing vouches for it
 //!   but the test: [`Transport::door`] is a plain port whose connections
@@ -40,7 +49,10 @@ use std::{
     io::{self, Read, Write},
     net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream},
     ops::DerefMut,
-    sync::{Arc, Mutex, OnceLock},
+    sync::{
+        Arc, Mutex, OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
     thread,
 };
 
@@ -59,6 +71,9 @@ struct Route {
     /// The front's own port.
     port: u16,
     headers: Headers,
+    /// Whether the web monitor is connected to before anything has come
+    /// over TLS.
+    first: bool,
     /// The web monitor's listener, once it is known.
     backend: OnceLock<SocketAddr>,
 }
@@ -67,6 +82,14 @@ impl Route {
     /// The front's public address as `Host` names it.
     fn host(&self) -> String {
         format!("{}:{}", self.name, self.port)
+    }
+
+    /// A new connection to the web monitor.
+    fn connected(&self) -> io::Result<TcpStream> {
+        let backend = self.backend.get().ok_or(io::ErrorKind::NotConnected)?;
+        let plain = TcpStream::connect(backend)?;
+        plain.set_nodelay(true)?;
+        Ok(plain)
     }
 }
 
@@ -90,6 +113,23 @@ impl Transport {
     /// When loopback has no free port, or `name` is no host name.
     #[must_use]
     pub fn open(name: &str, headers: Headers) -> Self {
+        Self::opened(name, headers, false)
+    }
+
+    /// As [`Self::open`], with a front that connects to the web monitor
+    /// for every connection it accepts, before anything has come over
+    /// TLS, in the order it accepted them. The door's connections reach
+    /// the front in the order they came to the door.
+    ///
+    /// # Panics
+    ///
+    /// When loopback has no free port, or `name` is no host name.
+    #[must_use]
+    pub fn open_connecting_first(name: &str, headers: Headers) -> Self {
+        Self::opened(name, headers, true)
+    }
+
+    fn opened(name: &str, headers: Headers, first: bool) -> Self {
         let made = rcgen::generate_simple_self_signed(vec![name.to_owned()])
             .unwrap_or_else(|error| panic!("a certificate for {name}: {error}"));
         let certificate = made.cert.der().clone();
@@ -101,18 +141,32 @@ impl Transport {
             name: name.to_owned(),
             port: front_at.port(),
             headers,
+            first,
             backend: OnceLock::new(),
         });
         let server = Arc::new(server(certificate.clone(), key));
         let client = Arc::new(trusting(std::slice::from_ref(&certificate)));
-        let fronted = Arc::clone(&route);
-        each_connection(front, move |secure| {
-            let _ = serve(secure, Arc::clone(&server), &fronted);
-        });
+        let (connecting, fronted) = (Arc::clone(&route), Arc::clone(&route));
+        each_connection(
+            front,
+            move |_| {
+                connecting
+                    .first
+                    .then(|| connecting.connected().ok())
+                    .flatten()
+            },
+            move |secure, plain| {
+                let _ = serve(secure, plain, Arc::clone(&server), &fronted);
+            },
+        );
         let name = ServerName::try_from(name.to_owned()).expect("a host name");
-        each_connection(door, move |plain| {
-            let _ = enter(plain, Arc::clone(&client), name.clone(), front_at);
-        });
+        each_connection(
+            door,
+            move |_| TcpStream::connect(front_at),
+            move |plain, secure| {
+                let _ = enter(plain, secure, Arc::clone(&client), name.clone());
+            },
+        );
         Self {
             route,
             front: front_at,
@@ -181,13 +235,20 @@ fn address_of(listener: &TcpListener) -> SocketAddr {
 }
 
 /// Runs `serve` for each connection `listener` accepts, each on a thread
-/// of its own, for as long as the test's process lives.
-fn each_connection(listener: TcpListener, serve: impl Fn(TcpStream) + Send + Sync + 'static) {
+/// of its own, for as long as the test's process lives. What `first`
+/// makes of a connection is made before the next one is accepted, and is
+/// given to `serve` with it.
+fn each_connection<T: Send + 'static>(
+    listener: TcpListener,
+    first: impl Fn(&TcpStream) -> T + Send + 'static,
+    serve: impl Fn(TcpStream, T) + Send + Sync + 'static,
+) {
     let serve = Arc::new(serve);
     thread::spawn(move || {
         for stream in listener.incoming().flatten() {
+            let made = first(&stream);
             let serve = Arc::clone(&serve);
-            thread::spawn(move || serve(stream));
+            thread::spawn(move || serve(stream, made));
         }
     });
 }
@@ -224,27 +285,62 @@ pub fn trusting(certificates: &[CertificateDer<'static>]) -> ClientConfig {
 
 /// One connection to the front: reads the request's first line and
 /// headers, sends them on as the route's [`Headers`] say, and carries the
-/// rest both ways. A connection that sends nothing over TLS, one that is
+/// rest both ways. `connected` is its connection to the web monitor when
+/// that was made first; the visitor's connection then ends when that one
+/// does. Otherwise a connection that sends nothing over TLS, one that is
 /// not TLS included, is not carried at all.
-fn serve(mut secure: TcpStream, config: Arc<ServerConfig>, route: &Route) -> io::Result<()> {
+fn serve(
+    mut secure: TcpStream,
+    connected: Option<TcpStream>,
+    config: Arc<ServerConfig>,
+    route: &Route,
+) -> io::Result<()> {
+    let asked = Arc::new(AtomicBool::new(false));
+    if let Some(plain) = &connected {
+        ending_with(plain, &secure, Arc::clone(&asked))?;
+    }
     let mut tls = ServerConnection::new(config).map_err(io::Error::other)?;
     let begun = begun(&mut rustls::Stream::new(&mut tls, &mut secure));
     if begun.is_empty() {
-        // Whoever sent nothing over TLS reaches no web monitor.
+        // Whoever sent nothing over TLS reaches no web monitor, or holds
+        // its connection no longer.
+        if let Some(plain) = connected {
+            let _ = plain.shutdown(Shutdown::Both);
+        }
         return Ok(());
     }
-    let backend = route.backend.get().ok_or(io::ErrorKind::NotConnected)?;
-    let mut plain = TcpStream::connect(backend)?;
-    plain.set_nodelay(true)?;
+    asked.store(true, Ordering::Release);
+    let mut plain = match connected {
+        Some(plain) => plain,
+        None => route.connected()?,
+    };
     let ends = Ends {
         public: &route.host(),
-        port: backend.port(),
+        port: plain.peer_addr()?.port(),
     };
     let head = headers::head_length(&begun).unwrap_or(0);
     let (head, rest) = begun.split_at(head);
-    plain.write_all(&headers::forwarded(head, route.headers, ends))?;
-    plain.write_all(rest)?;
+    // A web monitor that answers before it has read all of this may take
+    // no more of it: its answer is carried all the same.
+    let _ = plain
+        .write_all(&headers::forwarded(head, route.headers, ends))
+        .and_then(|()| plain.write_all(rest));
     carry(tls, secure, plain);
+    Ok(())
+}
+
+/// Ends `secure` when `plain` ends before anything was `asked` of it: a
+/// web monitor that ends a connection which asked nothing of it ends the
+/// visitor's. Once something was asked, or `plain` sends, this is over,
+/// and nothing was taken from `plain`.
+fn ending_with(plain: &TcpStream, secure: &TcpStream, asked: Arc<AtomicBool>) -> io::Result<()> {
+    let (plain, secure) = (plain.try_clone()?, secure.try_clone()?);
+    thread::spawn(move || {
+        let sent = plain.peek(&mut [u8::default()]);
+        if !sent.is_ok_and(|sent| sent > 0) && !asked.load(Ordering::Acquire) {
+            let _ = secure.shutdown(Shutdown::Both);
+        }
+    });
     Ok(())
 }
 
@@ -263,16 +359,16 @@ fn begun(stream: &mut impl Read) -> Vec<u8> {
     begun
 }
 
-/// One connection to the door: carried to the front at `front` over TLS,
-/// by a client of `config` that asks for `name`. A front it does not
-/// trust gets nothing, and the connection ends.
+/// One connection to the door: carried over `secure`, its connection to
+/// the front, by a TLS client of `config` that asks for `name`. A front
+/// it does not trust gets nothing, and the connection ends.
 fn enter(
     plain: TcpStream,
+    secure: io::Result<TcpStream>,
     config: Arc<ClientConfig>,
     name: ServerName<'static>,
-    front: SocketAddr,
 ) -> io::Result<()> {
-    let mut secure = TcpStream::connect(front)?;
+    let mut secure = secure?;
     secure.set_nodelay(true)?;
     plain.set_nodelay(true)?;
     let mut tls = ClientConnection::new(config, name).map_err(io::Error::other)?;

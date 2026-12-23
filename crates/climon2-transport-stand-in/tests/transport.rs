@@ -28,7 +28,7 @@ fn backend(after: impl Fn(TcpStream) + Send + 'static) -> (SocketAddr, mpsc::Rec
             give_up::limit_tcp_reads(&stream);
             let mut head = Vec::new();
             while !head.ends_with(b"\r\n\r\n") {
-                let mut byte = [0];
+                let mut byte = [u8::default()];
                 match stream.read(&mut byte) {
                     Ok(1) => head.push(byte[0]),
                     _ => break,
@@ -104,7 +104,7 @@ fn a_request_is_carried_with_its_headers_as_told_and_the_answer_comes_back() {
 #[test]
 fn a_connection_is_carried_both_ways_until_it_ends() {
     let (monitor, heads) = backend(|mut stream| {
-        let mut piece = [0; 4096];
+        let mut piece = [u8::default(); 4096];
         loop {
             match stream.read(&mut piece) {
                 Ok(read) if read > 0 => stream.write_all(&piece[..read]).unwrap(),
@@ -119,7 +119,7 @@ fn a_connection_is_carried_both_ways_until_it_ends() {
     stream
         .write_all(b"GET /socket HTTP/1.1\r\n\r\nfirst")
         .unwrap();
-    let mut echoed = [0; 5];
+    let mut echoed = [u8::default(); 5];
     stream.read_exact(&mut echoed).unwrap();
     assert_eq!(&echoed, b"first", "what came with the headers is carried");
     assert!(
@@ -135,7 +135,7 @@ fn a_connection_is_carried_both_ways_until_it_ends() {
             let sent = sent.clone();
             thread::spawn(move || writer.write_all(&sent).unwrap())
         };
-        let mut back = vec![0; sent.len()];
+        let mut back = vec![u8::default(); sent.len()];
         stream.read_exact(&mut back).unwrap();
         writing.join().unwrap();
         assert!(back == sent, "round {round}");
@@ -237,4 +237,74 @@ fn a_front_carries_to_the_first_web_monitor_it_is_told_of() {
         asked(transport.door(), b"GET /x HTTP/1.1\r\n\r\n"),
         b"first"
     );
+}
+
+/// Whether `stream` ended, having sent nothing more.
+fn ended(stream: &mut TcpStream) -> bool {
+    match stream.read(&mut [u8::default()]) {
+        Ok(read) => read == 0,
+        Err(error) => error.kind() == std::io::ErrorKind::ConnectionReset,
+    }
+}
+
+/// A front that connects first holds one connection of the web monitor
+/// for each of its own, in their order, before anything has come over
+/// TLS: for a visitor that never begins TLS, one that stops within its
+/// handshake and one that stops within its headers. When the web monitor
+/// ends a connection that was sent nothing, its visitor's ends too, and
+/// no other. When a visitor leaves, its connection of the web monitor
+/// ends. A whole request is carried on the connection that was made for
+/// it.
+#[test]
+fn a_front_that_connects_first_holds_a_connection_of_the_web_monitor_for_each_of_its_own() {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let transport = Transport::open_connecting_first(NAME, Headers::UNCHANGED);
+    transport.forward_to(listener.local_addr().unwrap());
+    let held = || {
+        let stream = listener.accept().unwrap().0;
+        give_up::limit_tcp_reads(&stream);
+        stream
+    };
+    let mut silent = connected(transport.front());
+    let silent_held = held();
+    let mut stalled = connected(transport.front());
+    stalled.write_all(&[0x16, 0x03, 0x01]).unwrap();
+    let stalled_held = held();
+    let mut partial = connected(transport.door());
+    partial.write_all(b"GET /x HTTP/1.1\r\n").unwrap();
+    let partial_held = held();
+    let leaving = connected(transport.front());
+    let mut left_held = held();
+
+    // Each visitor's connection ends with its own of the web monitor.
+    drop(stalled_held);
+    assert!(ended(&mut stalled));
+    drop(partial_held);
+    assert!(ended(&mut partial));
+    drop(silent_held);
+    assert!(ended(&mut silent));
+    drop(leaving);
+    assert!(ended(&mut left_held));
+
+    let mut whole = connected(transport.door());
+    let host = transport.host();
+    let request = REQUEST.replace("HOST", &host);
+    whole.write_all(request.as_bytes()).unwrap();
+    let mut carried = held();
+    let mut head = Vec::new();
+    while !head.ends_with(b"\r\n\r\n") {
+        let mut byte = [u8::default()];
+        carried.read_exact(&mut byte).unwrap();
+        head.push(byte[0]);
+    }
+    let expected = format!(
+        "GET /x HTTP/1.1\r\nHost: {host}\r\nOrigin: https://{host}\r\n\
+         X-Forwarded-Host: {host}\r\n\r\n"
+    );
+    assert_eq!(String::from_utf8(head).unwrap(), expected);
+    carried.write_all(ANSWER).unwrap();
+    drop(carried);
+    let mut answer = Vec::new();
+    whole.read_to_end(&mut answer).unwrap();
+    assert_eq!(answer, ANSWER);
 }
