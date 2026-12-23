@@ -31,18 +31,31 @@ fn reported(one: &Reported) {
         tracing::warn!(transport, "transport reported what is no address");
         return;
     };
-    let reads = match &one.reads {
-        Some(Reader::Devices) => "your devices only",
-        Some(Reader::Provider(provider)) => provider.as_str(),
-        None => "not known",
-    };
-    let reach = match one.reach {
-        Some(Reach::Gated) => "gated",
-        Some(Reach::Open) => "open",
-        None => "not known",
-    };
+    let (reads, reach) = (read_by(one.reads.as_ref()), reached_by(one.reach));
     tracing::info!(transport, %address, reads, reach, "transport reported an address");
 }
+
+/// Who reads an address, as a record says it.
+fn read_by(reads: Option<&Reader>) -> &str {
+    match reads {
+        Some(Reader::Devices) => "your devices only",
+        Some(Reader::Provider(provider)) => provider.as_str(),
+        None => NOT_KNOWN,
+    }
+}
+
+/// Who reaches an address, as a record says it.
+fn reached_by(reach: Option<Reach>) -> &'static str {
+    match reach {
+        Some(Reach::Gated) => "gated",
+        Some(Reach::Open) => "open",
+        None => NOT_KNOWN,
+    }
+}
+
+/// A fact that a transport did not report, or reported in words the web
+/// monitor does not know.
+const NOT_KNOWN: &str = "not known";
 
 pub(crate) struct Records {
     log: Log,

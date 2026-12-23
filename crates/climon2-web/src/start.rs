@@ -139,8 +139,7 @@ pub(crate) fn start(
     given: &Given<'_>,
 ) -> io::Result<Serving> {
     let home = HomeLayout::at(home).map_err(io::Error::other)?;
-    let config = given.replaced.applied(configuration(&home)?);
-    let transport = transport::chosen(&config.web().transport, given.plugins)?;
+    let (config, transport) = given.settled(&home)?;
     let running = Running {
         pid: std::process::id(),
         port: config.web().port,
@@ -149,6 +148,16 @@ pub(crate) fn start(
     };
     let settings = settings::effective(&config)?;
     Serving::begin(&home, config, &settings, &running, (bind, transport))
+}
+
+impl Given<'_> {
+    /// The configuration of `home` as it is for this run, and the
+    /// transport plugin it names, found installed and not yet started.
+    fn settled(&self, home: &HomeLayout) -> io::Result<(WebConfig, Option<Chosen>)> {
+        let config = self.replaced.applied(configuration(home)?);
+        let transport = transport::chosen(&config.web().transport, self.plugins)?;
+        Ok((config, transport))
+    }
 }
 
 /// Where the command socket goes: in the runtime directory that the
