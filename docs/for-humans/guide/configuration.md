@@ -801,7 +801,8 @@ These cannot be bound, with or without Shift, because they belong to the
 terminal or the shell: `Ctrl+C`, `Ctrl+D`, `Ctrl+Z`, `Ctrl+\`, `Ctrl+H`
 (Backspace), `Ctrl+I` (Tab), `Ctrl+J` and `Ctrl+M` (Enter), and `Ctrl+[`
 (Escape). Neither can `Ctrl+Alt` with a letter, which is AltGr on Windows,
-nor `session.take_control`, whose key is `client.take_control_key`.
+nor `session.take_control`, whose key is `client.take_control_key`, nor
+`Tab` and `Shift+Tab`, which move between areas after the prefix.
 
 No command may use the prefix, so a default that is the prefix is dropped:
 with the prefix `Ctrl+P`, the palette has no key until you give it one. A key
@@ -837,8 +838,9 @@ screen and in the notice about a saved file that holds one. The reasons are
 `Ctrl+C is interrupt`,
 `Ctrl+D is end of input`, `Ctrl+Z is suspend`, `Ctrl+\ is quit`,
 `Ctrl+H is Backspace`, `Ctrl+I is Tab`, `Ctrl+J is Enter`,
-`Ctrl+M is Enter`, `Ctrl+[ is Escape`, `Ctrl+Alt is AltGr on Windows` and
-`Alt+Shift+O looks like the start of another key`.
+`Ctrl+M is Enter`, `Ctrl+[ is Escape`, `Ctrl+Alt is AltGr on Windows`,
+`Alt+Shift+O looks like the start of another key`, `Tab moves between areas`
+and `Shift+Tab moves between areas`.
 
 ### The status bar items
 

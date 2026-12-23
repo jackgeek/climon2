@@ -202,8 +202,14 @@ the drawer or the editor is moving them into the monitor's **interface**.
 Focus next area (`focus.next`) and Focus previous area (`focus.previous`) are
 fixed on prefix `Tab` and prefix `Shift+Tab` in both key modes. They are built
 into routing, as the prefix then the prefix is, so they cannot be removed or
-given another key, and the palette and the key bindings screen show their keys
-as fixed.
+given another key. The palette shows their keys as
+`Ctrl+5 then Tab (fixed)`, and the key bindings screen gives their source as
+`fixed` and refuses to change them with `Its key is fixed`. A saved entry for
+either is ignored with the same reason.
+
+Most terminals send `Tab` and `Ctrl+I` as one byte. With `Ctrl+I` as the
+prefix, `Tab` is the prefix too, so the prefix then `Tab` sends one prefix, and
+Focus next area is reached from the palette.
 
 - **From the session,** both move the keys into the small drawer, with the
   highlight on the selected session, as `Ctrl+S` does from the session. Unlike
@@ -299,7 +305,9 @@ INP-06 covers this section.
 - The element's own commands work: Revert field in the annotations editor,
   and the relay commands in the links dialog.
 - Over the links dialog, the palette command opens the palette, so the relay
-  commands can run from it, as it opens over the key bindings screen.
+  commands can run from it, as it opens over the key bindings screen. It does
+  not open while that screen captures a key, which takes the palette's key as
+  any other, or asks for a confirmation, which is a modal element of its own.
 - Focus next area and Focus previous area do nothing under a dialog. From the
   annotations editor they move the keys to the next area, as
   [Areas and Tab](#areas-and-tab) says.
@@ -337,7 +345,7 @@ it; no toast is shown. Choosing the mode already in use does nothing.
 ## Command palette
 
 `Ctrl+P` (Direct mode) or prefix `Ctrl+P` (Prefixed mode) opens it, unless a
-modal element other than the links dialog is open; in Direct mode, prefix then
+modal element other than the links dialog or the key bindings screen is open; in Direct mode, prefix then
 `Ctrl+P` sends `Ctrl+P` to the session. It is a [dialog](chrome.md#dialogs)
 with no title, centred and at most 72 cells wide. Its first row is the query
 field, `[ Type a command ]` while it is empty, with
@@ -402,14 +410,15 @@ is part of the search and presses nothing.
 
 Each row shows a command's
 name, its keys in Direct mode, its keys in Prefixed mode, and where they come
-from: `default`, `saved`, or `settings` for a
-take-control key that `client.take_control_key` sets. Rows sit under their
+from: `default`, `saved`, `settings` for a
+take-control key that `client.take_control_key` sets, or `fixed` for the focus
+commands' keys. Rows sit under their
 group's heading, which shows only while a command is left under it. A heading
 is bold bright white on a band between the drawer tint and the highlight, or
 bold and underlined without 24-bit colour. The relay
 commands are under the heading `Links dialog`; their key acts in the dialog
 without the prefix, so the Direct and Prefixed columns show the same key. The
-focus commands' keys show as fixed. A key that needs the kitty protocol,
+focus commands' keys cannot be changed or removed. A key that needs the kitty protocol,
 or that browsers keep for themselves, carries a marker; the highlighted row
 shows the reason in full. The source column is 9 cells
 and the command column as wide as the longest name; the Direct and Prefixed
@@ -451,6 +460,7 @@ waits for another key:
 - `Ctrl+Alt` with a letter: `Ctrl+Alt is AltGr on Windows`;
 - `Alt+Shift+O`: `Alt+Shift+O looks like the start of another key`;
 - `session.take_control`'s key: `Set client.take_control_key instead`;
+- a focus command's key: `Its key is fixed`;
 - a key outside the binding vocabulary, such as an F-key:
   `The monitor cannot bind this key`.
 

@@ -547,6 +547,92 @@ fn key_08_the_screen_is_searched_and_its_buttons_act() {
     package.assert_clean();
 }
 
+/// KEY-04, KEY-09, KEY-14, SET-03 and CHR-11 (Monitor, #1499): a saved
+/// entry that binds `Tab` is ignored with its reason while the entry beside
+/// it holds; the key bindings screen shows a focus command's key as fixed;
+/// the palette opens over that screen, but its key is captured while the
+/// screen captures, where `Tab` and `Shift+Tab` are refused with their
+/// reasons; and under each dialog prefix `Tab` and prefix `Shift+Tab` do
+/// nothing and reach no session. Alone, both reach it.
+#[test]
+fn key_04_the_focus_commands_wait_under_a_dialog_and_tab_is_never_bound() {
+    let package = Package::new();
+    configure(&package);
+    let saved = package.isolation.climon2_home().join("keybindings.toml");
+    let text =
+        "version = 1\n[bindings]\n\"exit\" = [\"Q\", \"Tab\"]\n\"bell.toggle\" = \"Ctrl+T\"\n";
+    fs::write(&saved, text).unwrap();
+    recording(&package);
+    let hint = "Ctrl+P: Commands";
+    let mut terminal = monitor(&package, "Direct", hint);
+    let closed = |terminal: &mut Terminal, shown: &str| {
+        terminal.send("\x1b\x1b[I").unwrap();
+        terminal
+            .wait_for_screen(|screen| !screen.contains(shown))
+            .unwrap_or_else(|_| panic!("{shown:?} stayed:\n{}", terminal.screen()));
+    };
+    terminal.send("\x02").unwrap();
+    waits_for(
+        &mut terminal,
+        "exit: Tab cannot be bound: Tab moves between areas",
+    );
+    terminal.send("toggle b").unwrap();
+    let (row, ..) = drawn(&terminal, "Toggle bell");
+    let bell = terminal.row(row);
+    assert!(bell.contains("Ctrl+T") && bell.contains("saved"), "{bell}");
+    terminal.send("\x10").unwrap();
+    waits_for(&mut terminal, "[  Type a command");
+    closed(&mut terminal, "[  Type a command");
+    waits_for(&mut terminal, "[ toggle b");
+    terminal
+        .send(format!("{}focus next", "\x7f".repeat(8)))
+        .unwrap();
+    let (row, ..) = drawn(&terminal, "Focus next area");
+    let focus = terminal.row(row);
+    assert_eq!(focus.matches("Ctrl+5 then Tab").count(), 2, "{focus}");
+    assert!(focus.contains("fixed"), "{focus}");
+    terminal
+        .send(format!("{}toggle b\r", "\x7f".repeat(10)))
+        .unwrap();
+    waits_for(&mut terminal, "Press a key for Toggle bell; Escape cancels");
+    for (key, why) in [
+        ("\t", "Tab moves between areas"),
+        ("\x1b[Z", "Shift+Tab moves between areas"),
+    ] {
+        terminal.send(key).unwrap();
+        waits_for(&mut terminal, &format!("{why}; press another key"));
+    }
+    terminal.send("\x10").unwrap();
+    waits_for(&mut terminal, "Ctrl+P is bound to Command palette");
+    terminal.send("\x10").unwrap();
+    closed(&mut terminal, "Ctrl+P is bound to Command palette");
+    assert!(!terminal.screen().contains("Type a command"));
+    closed(&mut terminal, " key bindings ");
+    assert_eq!(fs::read_to_string(&saved).unwrap(), text);
+
+    for (opens, shown) in [
+        ("\x10", "Type a command"),
+        ("\x02", "Search commands"),
+        ("\x0c", " links "),
+        ("\x0b", "Delete session"),
+        ("\x07", "Unnamed"),
+    ] {
+        terminal.send(opens).unwrap();
+        waits_for(&mut terminal, shown);
+        terminal.send("\x1d\t\x1d\x1b[Z").unwrap();
+        closed(&mut terminal, shown);
+        // Neither the drawer nor its cue: the session has the keys.
+        top_row(&mut terminal, "Direct", hint);
+    }
+    assert!(!terminal.screen().contains("Keys go to"));
+    terminal.send("\t\x1b[Z").unwrap();
+    received(&package, b"\t\x1b[Z");
+    terminal.send("\x1dx").unwrap();
+    assert_eq!(terminal.wait_exit().unwrap(), 0);
+    drop(terminal);
+    finished(&package);
+}
+
 /// Waits until the palette's highlight, reversed, is on the entry at
 /// `index` alone.
 fn palette_highlights(terminal: &Terminal, index: usize) {
