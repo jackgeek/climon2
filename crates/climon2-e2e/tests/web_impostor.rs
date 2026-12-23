@@ -29,7 +29,9 @@ use climon2_test_term::{
 use nix::sys::signal::Signal;
 use support::{
     Package,
-    web::{listing, next, pair, paired, quiet, shown_code, terminal, unhurried, unhurried_command},
+    web::{
+        listing, next, pair, pairings, quiet, shown_code, terminal, unhurried, unhurried_command,
+    },
 };
 
 const OK: &str = "200 OK";
@@ -62,7 +64,7 @@ fn wreq_04_another_site_reads_no_answer_opens_no_connection_and_changes_nothing(
     let mut view = browser.view();
     while next(&mut view)["type"] != LAST_AT_FIRST {}
     assert!(quiet(&mut view));
-    let before = paired(&package);
+    let before = pairings(&package);
     assert_eq!(before.len(), 1);
 
     // A pairing waits for its code, which the hostile site has learned.
@@ -142,13 +144,13 @@ fn wreq_04_another_site_reads_no_answer_opens_no_connection_and_changes_nothing(
 
     // Nothing changed. No browser was paired, and the web view was told
     // nothing and is still held.
-    assert_eq!(paired(&package), before);
+    assert_eq!(pairings(&package), before);
     assert!(quiet(&mut view));
     // The code was neither taken nor counted against: the browser it was
     // meant for enters it, and now waits for approval.
     assert_eq!(newcomer.enter(&code, "Tablet")["result"], "waiting");
     command.wait_for_text("[> Cancel <]").expect("the dialog");
-    assert_eq!(paired(&package), before);
+    assert_eq!(pairings(&package), before);
 
     drop(command);
     assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
@@ -294,7 +296,7 @@ fn wsign_02_what_an_impostor_received_signs_in_to_nothing_and_pairs_nothing() {
     let host = local(&web);
     let addresses = web.addresses();
     let browser = pair(&package, &web, "Phone");
-    let before = paired(&package);
+    let before = pairings(&package);
     assert_eq!(before.len(), 1);
     // A pairing code that the user was shown before the web monitor
     // stopped.
@@ -390,7 +392,7 @@ fn wsign_02_what_an_impostor_received_signs_in_to_nothing_and_pairs_nothing() {
     let challenge = socket.challenge();
     socket.say(&own.answer(&socket, &challenge, Answering::Rightly));
     assert_eq!(socket.closed().close_code(), Some(NOT_PAIRED));
-    assert_eq!(paired(&package), before);
+    assert_eq!(pairings(&package), before);
 
     // The browser is paired as before, and signs in.
     assert!(browser.sign_in().is_open_and_quiet());

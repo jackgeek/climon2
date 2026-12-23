@@ -281,3 +281,19 @@ pub fn paired(package: &Package) -> Vec<Value> {
     let file: Value = serde_json::from_str(&text).expect("JSON");
     file["browsers"].as_array().expect("browsers").clone()
 }
+
+/// The entries of [`paired`] without their last use: who is paired, and as
+/// what. A paired browser's last use moves whenever a web view of it comes
+/// or goes, on whatever clock the web monitor reads, so a test that says
+/// that nobody was added, removed or changed compares these.
+///
+/// # Panics
+///
+/// As [`paired`] does.
+pub fn pairings(package: &Package) -> Vec<Value> {
+    let mut entries = paired(package);
+    for entry in &mut entries {
+        entry.as_object_mut().expect("an entry").remove("used");
+    }
+    entries
+}
