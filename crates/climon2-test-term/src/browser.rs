@@ -23,18 +23,21 @@ pub const POLICY: &str = "default-src 'none'; script-src 'self'; \
     form-action 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'; \
     trusted-types climon2-worker";
 
-/// The features the page may use, at its own address only. Every other
+/// The features the page may use, at its own address only: the clipboard,
+/// passkeys, full screen and the screen wake lock (#1934). Every other
 /// feature the permissions policy names is denied.
-pub const ALLOWED_FEATURES: [&str; 4] = [
+pub const ALLOWED_FEATURES: [&str; 6] = [
     "clipboard-read",
     "clipboard-write",
     "publickey-credentials-create",
     "publickey-credentials-get",
+    "fullscreen",
+    "screen-wake-lock",
 ];
 
 /// Features a terminal page has no use for, which the permissions policy
 /// must deny by name. The policy may deny more.
-pub const DENIED_FEATURES: [&str; 12] = [
+pub const DENIED_FEATURES: [&str; 10] = [
     "camera",
     "microphone",
     "geolocation",
@@ -45,8 +48,6 @@ pub const DENIED_FEATURES: [&str; 12] = [
     "bluetooth",
     "payment",
     "midi",
-    "fullscreen",
-    "screen-wake-lock",
 ];
 
 /// The headers every answer carries, each exactly once with exactly this
@@ -212,6 +213,12 @@ impl Visitor {
         Self { address }
     }
 
+    /// The listener it visits.
+    #[must_use]
+    pub fn address(&self) -> SocketAddr {
+        self.address
+    }
+
     /// Sends `request` on a connection of its own and returns the checked
     /// answer.
     ///
@@ -280,6 +287,37 @@ pub fn fault(method: &str, answer: &web::Answer) -> Option<String> {
     checks.into_iter().flatten().next()
 }
 
+/// The headers of the upgrade itself, which the answer that opens the
+/// socket carries and no other answer does.
+const UPGRADE: [&str; 3] = ["Upgrade", "Connection", "Sec-WebSocket-Accept"];
+
+/// The first thing wrong with `answer`, the 101 that opens the socket:
+/// none when it carries every fixed header but `Connection: close`, the
+/// permissions policy, the three headers of the upgrade, and nothing
+/// else. It has no body, so it states no content.
+#[must_use]
+pub fn upgrade_fault(answer: &web::Answer) -> Option<String> {
+    let fixed = FIXED.iter().filter(|(name, _)| *name != "Connection");
+    let fixed: Vec<_> = fixed.collect();
+    let wrong = fixed.iter().find_map(|(name, value)| {
+        let got = answer.header(name);
+        (got != Some(*value))
+            .then(|| format!("{name} is {got:?}, and must be there once as {value:?}"))
+    });
+    let policy = answer.header("Permissions-Policy").map_or_else(
+        || Some("no one Permissions-Policy".to_owned()),
+        permissions_fault,
+    );
+    let other = answer.headers.iter().find_map(|(name, _)| {
+        let listed = fixed.iter().any(|(fixed, _)| fixed == name)
+            || UPGRADE.contains(&name.as_str())
+            || name == "Permissions-Policy";
+        (!listed).then(|| format!("it carries {name}, which a 101 does not"))
+    });
+    let body = (!answer.body.is_empty()).then(|| "it has a body".to_owned());
+    [wrong, policy, other, body].into_iter().flatten().next()
+}
+
 fn status_fault(answer: &web::Answer) -> Option<String> {
     let status = answer.status.strip_prefix("HTTP/1.1 ");
     let code = status.and_then(|status| status.split(' ').next());
@@ -302,7 +340,7 @@ fn fixed_fault(answer: &web::Answer) -> Option<String> {
 }
 
 /// What is wrong with a permissions policy: it must deny every feature
-/// it names but the four allowed ones, allow those for the page's own
+/// it names but the six allowed ones, allow those for the page's own
 /// address only, and deny each feature of [`DENIED_FEATURES`] by name.
 #[must_use]
 pub fn permissions_fault(policy: &str) -> Option<String> {
@@ -364,9 +402,10 @@ mod tests {
     use super::*;
 
     const PERMISSIONS: &str = "camera=(), microphone=(), geolocation=(), display-capture=(), \
-        usb=(), serial=(), hid=(), bluetooth=(), payment=(), midi=(), fullscreen=(), \
-        screen-wake-lock=(), clipboard-read=(self), clipboard-write=(self), \
-        publickey-credentials-create=(self), publickey-credentials-get=(self)";
+        usb=(), serial=(), hid=(), bluetooth=(), payment=(), midi=(), \
+        clipboard-read=(self), clipboard-write=(self), \
+        publickey-credentials-create=(self), publickey-credentials-get=(self), \
+        fullscreen=(self), screen-wake-lock=(self)";
 
     /// An answer with everything every answer must carry.
     fn sound() -> web::Answer {
@@ -471,7 +510,7 @@ mod tests {
         assert!(fault("HEAD", &sound()).is_some());
     }
 
-    /// The permissions policy must deny what it names, allow the four
+    /// The permissions policy must deny what it names, allow the six
     /// features for the page alone and name every feature it must deny.
     #[test]
     fn a_permissions_policy_that_allows_more_or_names_less_is_a_fault() {
@@ -483,6 +522,15 @@ mod tests {
             PERMISSIONS.replace("clipboard-read=(self)", "clipboard-read=*"),
             PERMISSIONS.replace("clipboard-read=(self)", "clipboard-read=()"),
             PERMISSIONS.replace(", publickey-credentials-get=(self)", ""),
+            PERMISSIONS.replace("fullscreen=(self)", "fullscreen=()"),
+            PERMISSIONS.replace("fullscreen=(self)", "fullscreen=*"),
+            PERMISSIONS.replace(
+                "fullscreen=(self)",
+                "fullscreen=(self \"https://example.com\")",
+            ),
+            PERMISSIONS.replace("screen-wake-lock=(self)", "screen-wake-lock=()"),
+            PERMISSIONS.replace("screen-wake-lock=(self)", "screen-wake-lock=*"),
+            PERMISSIONS.replace(", screen-wake-lock=(self)", ""),
             format!("{PERMISSIONS}, nonsense"),
             String::new(),
         ] {

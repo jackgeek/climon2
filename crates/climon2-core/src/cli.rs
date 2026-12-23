@@ -19,7 +19,7 @@ mod help;
 
 use flags::{
     CHANGED, COLOR, CONFIG_JSON, DEFAULTS, DETACHED, FORCE, Flag, JSON, KEEP, LISTEN, NESTED, NOTE,
-    Reach, SESSION_NAME,
+    PORT, Reach, SESSION_NAME, TRANSPORT, WEB_ADDRESS,
 };
 pub use help::{Problem, Usage, help};
 
@@ -325,8 +325,8 @@ static SUBCOMMANDS: [Subcommand; 9] = [
             name: "web",
             shortcut: "w",
             operands: "[<verb>]",
-            summary: "Run the web monitor on this machine's loopback addresses, or pair a browser with it",
-            flags: &[FORCE],
+            summary: "Run the web monitor on this machine's loopback addresses, or pair or revoke a browser",
+            flags: &[FORCE, PORT, WEB_ADDRESS, TRANSPORT],
         },
         parse: |arguments| Ok(CliArgs::Web(WebArgs::parse(arguments)?)),
         forcible: true,

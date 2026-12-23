@@ -9,6 +9,10 @@ how to write one.
 | File | What it holds |
 |---|---|
 | `tests/` | The tests. |
-| `harness.ts` | What each test gets: a web monitor of its own, and both clocks, stopped. |
-| `web-monitor.ts` | Starts and stops `c2 web`, moves its clock and reads its log. |
+| `harness.ts` | What each test gets: a web monitor of its own, both clocks, stopped, and the two checks at its end. |
+| `blanket.ts` | The two checks that end every test: nothing the test used is where it may not be, and no request left the page for another address. |
+| `web-monitor.ts` | Starts and stops `c2 web`, moves its clock and reads its log and its file of paired browsers. |
+| `terminal.ts` | A command of the test's climon2 home in a terminal, such as `c2 web pair`: the terminal of the Rust tests, run by the test tool `climon2-page-terminal`. |
+| `plain-transport.ts` | A transport that supplies no HTTPS: the browser's proxy, which brings it to the web monitor at a public address over plain HTTP, where the page has no secure context. |
+| `pairing.ts` | A pairing as a user makes it, and `pair`, which gives a test a browser that is paired and has signed in. |
 | `playwright.config.ts` | The three browsers, which tests run in each, and the limits that end a hung test: the one place that names real time. |

@@ -11,9 +11,12 @@
 //!
 //! A refusal is one fixed status and one fixed line. It repeats nothing
 //! from the request, and is never stored.
+use crate::refused::Reason;
 
 /// A whole answer: its status line and headers, and the body that follows
-/// them, which is none for a `HEAD`.
+/// them, which is none for a `HEAD`. A body that was made for this one
+/// answer is no fixed text of this program: it is kept with the head
+/// ([`made`]).
 #[derive(Debug, Eq, PartialEq)]
 pub(crate) struct Answer {
     pub(crate) head: Vec<u8>,
@@ -31,9 +34,9 @@ pub(crate) const POLICY: &str = "default-src 'none'; script-src 'self'; \
     form-action 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'; \
     trusted-types climon2-worker";
 
-/// What the page may ask a browser for: reading and writing the clipboard
-/// and passkeys, at its own address. Every other feature named here is
-/// denied.
+/// What the page may ask a browser for: reading and writing the clipboard,
+/// passkeys, full screen and the screen wake lock (#1934), at its own
+/// address. Every other feature named here is denied.
 ///
 /// A browser says in its console that it does not know a name it has no
 /// feature for, so the list holds only names that a browser knows on some
@@ -42,13 +45,13 @@ pub(crate) const POLICY: &str = "default-src 'none'; script-src 'self'; \
 /// counts.
 pub(crate) const PERMISSIONS: &str = "accelerometer=(), autoplay=(), bluetooth=(), camera=(), \
     compute-pressure=(), cross-origin-isolated=(), display-capture=(), encrypted-media=(), \
-    fullscreen=(), gamepad=(), geolocation=(), gyroscope=(), hid=(), \
+    gamepad=(), geolocation=(), gyroscope=(), hid=(), \
     identity-credentials-get=(), idle-detection=(), local-fonts=(), magnetometer=(), \
     microphone=(), midi=(), otp-credentials=(), payment=(), picture-in-picture=(), \
-    screen-wake-lock=(), serial=(), speaker-selection=(), storage-access=(), usb=(), \
+    serial=(), speaker-selection=(), storage-access=(), usb=(), \
     web-share=(), window-management=(), xr-spatial-tracking=(), clipboard-read=(self), \
     clipboard-write=(self), publickey-credentials-create=(self), \
-    publickey-credentials-get=(self)";
+    publickey-credentials-get=(self), fullscreen=(self), screen-wake-lock=(self)";
 
 /// The headers every answer carries besides its own, in the order sent.
 pub(crate) const FIXED: [(&str, &str); 8] = [
@@ -108,11 +111,40 @@ pub(crate) fn object(json: &'static str) -> Answer {
     }
 }
 
+/// The answer to a pairing request whose JSON object `json` was made for
+/// it: as [`object`], with the body kept after the head.
+pub(crate) fn made(json: &str) -> Answer {
+    let mut head = head("200 OK", JSON, json.len(), NEVER_KEPT, &[]);
+    head.extend_from_slice(json.as_bytes());
+    Answer { head, body: b"" }
+}
+
+/// The answer that makes a connection the socket: the upgrade a browser
+/// asked for, with `accept` proving that this web monitor read its
+/// request. It has no body, so it states no content type, and the
+/// connection stays open. The fixed headers follow, as on every answer.
+pub(crate) fn switching(accept: &str) -> Answer {
+    let mut head = format!(
+        "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n\
+         Connection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n"
+    );
+    for (name, value) in &FIXED {
+        head.push_str(&format!("{name}: {value}\r\n"));
+    }
+    head.push_str("\r\n");
+    Answer {
+        head: head.into_bytes(),
+        body: b"",
+    }
+}
+
 /// One of the fixed refusals (web view protocol, HTTP paths, Refusals).
 #[derive(Debug, Eq, PartialEq)]
 pub(crate) struct Refusal {
     status: &'static str,
     line: &'static str,
+    /// What it is counted as.
+    pub(crate) reason: Reason,
 }
 
 impl Refusal {
@@ -121,27 +153,32 @@ impl Refusal {
     pub(crate) const HEADERS: Self = Self {
         status: "431 Request Header Fields Too Large",
         line: "Request headers too large\n",
+        reason: Reason::Headers,
     };
     /// The request names an address that the web monitor does not serve.
     pub(crate) const ADDRESS: Self = Self {
         status: "421 Misdirected Request",
         line: "climon2: the web monitor is not served at this address. To serve it here, add \
                the address to the web.addresses setting.\n",
+        reason: Reason::Address,
     };
     /// The method and path are not on the closed list.
     pub(crate) const PATH: Self = Self {
         status: "404 Not Found",
         line: "Not found\n",
+        reason: Reason::Path,
     };
     /// The request does not come from the web monitor's own page.
     pub(crate) const ORIGIN: Self = Self {
         status: "403 Forbidden",
         line: "Forbidden\n",
+        reason: Reason::Origin,
     };
     /// The request has a body where none is read, or one over the cap.
     pub(crate) const BODY: Self = Self {
         status: "413 Content Too Large",
         line: "Request body too large or not allowed\n",
+        reason: Reason::Body,
     };
 
     /// The page that asks is of another build than this web monitor, or
@@ -149,11 +186,15 @@ impl Refusal {
     pub(crate) const BUILD: Self = Self {
         status: "409 Conflict",
         line: "This page is from another version of climon2. Reload it.\n",
+        reason: Reason::Build,
     };
-    /// The body is not the object that its path expects.
+    /// The request is not what its path expects: a `POST` whose body is
+    /// not the object, or a request for the socket that is no WebSocket
+    /// upgrade.
     pub(crate) const OBJECT: Self = Self {
         status: "400 Bad Request",
         line: "Bad request\n",
+        reason: Reason::Request,
     };
 
     /// The refusal as an answer: `whole` with its line, or its status
@@ -163,8 +204,8 @@ impl Refusal {
     }
 }
 
-/// The address of the web monitor that listens on `port`: `localhost` on
-/// that port, the one address it is served at so far.
+/// The local address of the web monitor that listens on `port`:
+/// `localhost` on that port, as a browser names it.
 pub(crate) fn localhost(port: u16) -> String {
     format!("http://localhost:{port}")
 }
@@ -225,6 +266,31 @@ pub(crate) mod tests {
         ]
         .map(|(name, value)| (name.to_owned(), value.to_owned()))
         .to_vec()
+    }
+
+    /// The answer that opens the socket is the 101 with the three headers
+    /// of the upgrade, then every fixed header but `Connection: close`:
+    /// the connection stays. It has no body and states no content.
+    #[test]
+    fn the_upgrade_is_answered_with_the_101_and_the_fixed_headers() {
+        let accept = "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=";
+        let (status, headers, body) = parts(&switching(accept));
+        assert_eq!(status, "HTTP/1.1 101 Switching Protocols");
+        let mut expected: Vec<(String, String)> = [
+            ("Upgrade", "websocket"),
+            ("Connection", "Upgrade"),
+            ("Sec-WebSocket-Accept", accept),
+        ]
+        .map(|(name, value)| (name.to_owned(), value.to_owned()))
+        .to_vec();
+        let mut fixed = fixed();
+        assert_eq!(
+            fixed.pop(),
+            Some(("Connection".to_owned(), "close".to_owned()))
+        );
+        expected.extend(fixed);
+        assert_eq!(headers, expected);
+        assert_eq!(body, b"");
     }
 
     /// The headers of a refusal whose line is `length` bytes, with `own`
@@ -308,11 +374,11 @@ pub(crate) mod tests {
         }
     }
 
-    /// The permissions policy denies every feature it names but the four
+    /// The permissions policy denies every feature it names but the six
     /// the web view uses, which it allows at the page's own address only,
     /// and names no feature twice.
     #[test]
-    fn the_permissions_policy_allows_only_the_clipboard_and_passkeys() {
+    fn the_permissions_policy_allows_only_what_the_web_view_uses() {
         let mut allowed = Vec::new();
         let mut names = Vec::new();
         for feature in PERMISSIONS.split(", ") {
@@ -330,7 +396,9 @@ pub(crate) mod tests {
                 "clipboard-read",
                 "clipboard-write",
                 "publickey-credentials-create",
-                "publickey-credentials-get"
+                "publickey-credentials-get",
+                "fullscreen",
+                "screen-wake-lock"
             ]
         );
         for denied in [

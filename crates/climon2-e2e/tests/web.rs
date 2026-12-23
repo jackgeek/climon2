@@ -53,7 +53,7 @@ fn wreq_01_c2_web_listens_on_tcp_loopback_only_and_speaks_plain_http() {
         (
             "w",
             "web.addresses = [\"https://web.example.com\", \"https://other.example:8443\"]\n\
-             web.transport = \"tailscale\"",
+             web.transport = \"none\"",
         ),
     ] {
         let command = c2(&package, &[launched]);
@@ -148,7 +148,11 @@ fn c2_web_keeps_owner_only_files_and_stops_on_ctrl_c() {
     assert_eq!(stopped.status.code(), Some(130));
     assert_eq!(
         web::lines(&stopped.stdout),
-        [web::start_line(port), "c2 web: stopped: Ctrl+C".to_owned()]
+        [
+            web::start_lines(port),
+            vec!["c2 web: stopped: Ctrl+C".to_owned()]
+        ]
+        .concat()
     );
     assert_eq!(String::from_utf8(stopped.stderr).unwrap(), "");
     assert!(!folder.join("state.json").exists());
@@ -294,7 +298,7 @@ fn wcmd_08_c2_web_checks_every_other_web_setting() {
     for accepted in [
         "web.notifications.enabled = false".to_owned(),
         format!("web.addresses = [{}]", sixteen.join(", ")),
-        format!("web.transport = \"{longest}\""),
+        "web.transport = \"none\"".to_owned(),
         "web.notifications.extra_push_hosts = [\"push.example.com\"]".to_owned(),
         "web.header.items = []\nweb.strip.items = [{ item = \"label\", width = 65535 }, \
          { item = \"status\", width = \"100%\" }]"
@@ -302,6 +306,17 @@ fn wcmd_08_c2_web_checks_every_other_web_setting() {
     ] {
         assert_accepted(&package, &accepted);
     }
+    // The longest name a plugin may have passes the check of the file.
+    // No plugin can be installed yet, so the start stops on that instead.
+    let named = format!("web.transport = \"{longest}\"");
+    let said = refusal(&refused(&package, &["web"], &named));
+    assert_eq!(
+        said,
+        format!(
+            "climon2: error: no transport plugin named \"{longest}\" is installed (the \
+             web.transport setting, or --transport, names it; \"none\" starts no transport)\n"
+        )
+    );
     let origin = "must be an \"https://\" origin: a host name and an optional port, with no path";
     let transport = "web.transport must be \"none\" or a transport plugin's name: 1 to 32 of \
                      a-z, 0-9 and -, starting with a letter";
@@ -502,15 +517,19 @@ fn serves_on(web: &mut WebMonitor, clock: Option<&WebClock>) {
 }
 
 /// The one line about the log among what a stopped web monitor printed: it
-/// printed its start line, that line and its stop line, and nothing else
-/// about the log, on stderr either.
+/// printed its start lines, that line and its stop line, and nothing else
+/// about the log, on stderr either. The requests that show it still serves
+/// are refused ones, so a minute's summary of the visitors may be printed
+/// too (#1364): those lines are set aside.
 fn told_of_the_log(stopped: &std::process::Output, port: u16) -> String {
     assert_eq!(stopped.status.code(), Some(143), "{stopped:?}");
-    let lines = web::lines(&stopped.stdout);
-    let [start, told, stop] = lines.as_slice() else {
-        panic!("not three lines: {lines:?}");
+    let mut lines = web::lines(&stopped.stdout);
+    lines.retain(|line| !line.starts_with("c2 web: visitors refused: "));
+    let started = web::start_lines(port);
+    assert_eq!(lines[..started.len().min(lines.len())], started);
+    let [told, stop] = &lines[started.len()..] else {
+        panic!("not two lines after the start: {lines:?}");
     };
-    assert_eq!(start, &web::start_line(port));
     assert_eq!(stop, "c2 web: stopped: a termination signal");
     let stderr = String::from_utf8_lossy(&stopped.stderr);
     assert!(!stderr.contains("event"), "{stderr}");

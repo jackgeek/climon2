@@ -14,6 +14,9 @@ pub mod blanket;
 pub mod browser;
 #[cfg(unix)]
 pub mod browser_pairing;
+pub mod browser_passkey;
+#[cfg(unix)]
+pub mod browser_signin;
 mod cell;
 #[cfg(unix)]
 pub mod daemon_clock;
@@ -36,6 +39,8 @@ mod output;
 mod ownership;
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 pub mod ptrace;
+pub mod push_service;
+pub mod qr;
 pub mod refusing;
 pub mod release_timing;
 #[cfg(unix)]

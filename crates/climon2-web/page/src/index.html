@@ -11,6 +11,52 @@
 <script type="module" src="/assets/main.js"></script>
 </head>
 <body>
-<main id="terminal"></main>
+<section id="not-started">
+<p>climon2</p>
+<h1>climon2 could not start in this browser.</h1>
+<p>Clear this site's data in the browser's settings, then reload this page.</p>
+</section>
+<div id="load-screen" aria-hidden="true"><img src="/assets/logo.png" alt=""></div>
+<section id="pairing" aria-labelledby="pairing-title" hidden>
+<div class="card">
+<h1 id="pairing-title">Pair this browser</h1>
+<div id="pairing-entry">
+<p>Run <code>c2 web pair</code> on the machine that serves this page, and type the pairing code it shows.</p>
+<div id="pairing-code" role="group" aria-label="Pairing code">
+<input class="box" type="text" inputmode="text" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" aria-label="Character 1 of 8">
+<input class="box" type="text" inputmode="text" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" aria-label="Character 2 of 8">
+<input class="box" type="text" inputmode="text" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" aria-label="Character 3 of 8">
+<input class="box" type="text" inputmode="text" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" aria-label="Character 4 of 8">
+<input class="box" type="text" inputmode="text" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" aria-label="Character 5 of 8">
+<input class="box" type="text" inputmode="text" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" aria-label="Character 6 of 8">
+<input class="box" type="text" inputmode="text" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" aria-label="Character 7 of 8">
+<input class="box" type="text" inputmode="text" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" aria-label="Character 8 of 8">
+</div>
+<button id="pairing-enter" type="button" disabled>Pair</button>
+</div>
+<div id="pairing-check" hidden>
+<p>Check number</p>
+<p id="pairing-number"></p>
+<p>Approve this browser only where the pairing was started, and only if the same number is shown there.</p>
+</div>
+<p id="pairing-said" role="status"></p>
+</div>
+</section>
+<section id="out-of-date" role="alert" aria-labelledby="out-of-date-title" hidden>
+<div class="card">
+<h1 id="out-of-date-title">This page is out of date.</h1>
+<p>It is from another version of climon2 than the web monitor. Reload it to try again.</p>
+<button id="reload" type="button">Reload</button>
+</div>
+</section>
+<section id="not-secure" role="alert" aria-labelledby="not-secure-title" hidden>
+<div class="card">
+<h1 id="not-secure-title">climon2 cannot run at this address.</h1>
+<p>The browser lets climon2 keep this browser's key only at a secure address, and this one is not.</p>
+<p>Open climon2 at an address that begins with <code>https://</code>, or at <code>http://localhost</code> on the machine that serves it.</p>
+</div>
+</section>
+<ul id="sessions" hidden></ul>
+<main id="terminal" hidden></main>
 </body>
 </html>

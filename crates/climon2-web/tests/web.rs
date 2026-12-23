@@ -5,12 +5,15 @@
 //! statuses and what it prints.
 #![cfg(unix)]
 
+mod installed;
+
 use climon2_test_term::{
     Isolation, Mouse, MouseButton, Terminal,
-    browser_pairing::Browser,
+    browser_pairing::{Browser, dialog_reads_keys},
     give_up,
     web::{self, Answer, WebClock, WebMonitor},
 };
+use installed::{BUILT, WEB};
 use nix::sys::signal::Signal;
 use std::{
     ffi::CString,
@@ -22,21 +25,19 @@ use std::{
     process::Output,
 };
 
-const WEB: &str = env!("CARGO_BIN_EXE_climon2-web");
-
 fn port_only(port: u16) -> String {
     format!("[web]\nport = {port}\n")
 }
 
 /// A web monitor in `home`, on a free port.
 fn started(home: &Isolation) -> WebMonitor {
-    WebMonitor::start_on_free_port(home, &home.command(WEB), port_only)
+    WebMonitor::start_on_free_port(home, &home.command(&*WEB), port_only)
         .unwrap_or_else(|refused| panic!("the web monitor did not start: {refused:?}"))
 }
 
 /// The output of a start that was refused.
 fn refused(home: &Isolation, args: &[&str]) -> Output {
-    let mut command = home.command(WEB);
+    let mut command = home.command(&*WEB);
     command.args(args);
     match WebMonitor::start(home, &command) {
         Ok(_) => panic!("the web monitor started"),
@@ -71,12 +72,12 @@ fn it_serves_on_loopback_until_a_signal_stops_it() {
             }
         }
         let state_file = web.state_file().to_owned();
-        let start_line = web::start_line(web.port());
+        let start_lines = web::start_lines(web.port());
         let stopped = web.stop(signal);
         assert_eq!(stopped.status.code(), Some(status), "{signal}");
         assert_eq!(
             web::lines(&stopped.stdout),
-            [start_line, format!("c2 web: stopped: {cause}")],
+            [start_lines, vec![format!("c2 web: stopped: {cause}")]].concat(),
             "{signal}"
         );
         assert_eq!(text(&stopped.stderr), "", "{signal}");
@@ -91,7 +92,12 @@ fn it_serves_on_loopback_until_a_signal_stops_it() {
 fn an_argument_is_a_usage_error_that_touches_no_home() {
     let home = Isolation::new();
     for args in [
-        &["--port", "1"][..],
+        &["-p", "1"][..],
+        &["--port", "0"],
+        &["--port"],
+        &["--address", "http://web.example.com"],
+        &["--transport", "None"],
+        &["--transport", "none", "pair"],
         &["status"],
         &["--force"],
         &["pair", "now"],
@@ -102,12 +108,34 @@ fn an_argument_is_a_usage_error_that_touches_no_home() {
         let said = text(&refused.stderr);
         assert!(said.starts_with("climon2: error: "), "{said}");
         assert!(
-            said.ends_with("\nusage: c2 web [-f] [<verb>]\nRun 'c2 web --help' for more.\n"),
+            said.ends_with(
+                "\nusage: c2 web [-f] [-p <port>] [-a <https origin>]... [-t <name>|none] \
+                 [<verb>]\nRun 'c2 web --help' for more.\n"
+            ),
             "{said}"
         );
     }
     let left: Vec<_> = fs::read_dir(home.climon2_home()).unwrap().collect();
     assert!(left.is_empty(), "{left:?}");
+}
+
+/// `revoke`, by its name or its shortcut, needs no web monitor: in a home
+/// where no browser is paired it fails with the climon2 error code and
+/// one line that says that nobody has that name, and prints nothing else.
+/// (What it does to a paired browser is WREV-01, in `climon2-e2e`.)
+#[test]
+fn revoke_runs_with_no_web_monitor_and_says_whom_it_did_not_find() {
+    let home = Isolation::new();
+    for verb in ["revoke", "r"] {
+        let refused = refused(&home, &[verb, "Phone"]);
+        assert_eq!(refused.status.code(), Some(125), "{verb}");
+        assert_eq!(text(&refused.stdout), "", "{verb}");
+        assert_eq!(
+            text(&refused.stderr),
+            "climon2: error: no paired browser has the name or the browser ID \"Phone\", and no \
+             passkey has that passkey ID\n"
+        );
+    }
 }
 
 /// `pair`, by its name or its shortcut, needs a web monitor that runs in
@@ -158,11 +186,11 @@ fn pair_needs_a_running_web_monitor_and_a_terminal() {
 fn the_command_socket_is_for_this_users_processes_alone() {
     use climon2_platform::peer::hook::FOREIGN;
     let home = Isolation::new();
-    let mut wary = home.command(WEB);
+    let mut wary = home.command(&*WEB);
     wary.env(FOREIGN, "1");
     let web = WebMonitor::start_on_free_port(&home, &wary, port_only)
         .unwrap_or_else(|refused| panic!("the web monitor did not start: {refused:?}"));
-    let mut command = home.command(WEB);
+    let mut command = home.command(&*WEB);
     command.arg("pair");
     let mut terminal = Terminal::spawn(command, 30, 120).unwrap();
     let ended = |screen: &str| screen.contains("climon2: error: ") || screen.contains("Pairing");
@@ -177,7 +205,7 @@ fn the_command_socket_is_for_this_users_processes_alone() {
     web.stop(Signal::SIGTERM);
 
     let web = started(&home);
-    let mut command = home.command(WEB);
+    let mut command = home.command(&*WEB);
     command.arg("pair");
     command.env(FOREIGN, "1");
     let refused = match WebMonitor::start(&home, &command) {
@@ -195,10 +223,10 @@ fn the_command_socket_is_for_this_users_processes_alone() {
 }
 
 /// `pair` in a terminal of `home`, whose web monitor is `web`, up to the
-/// approval dialog for a browser that calls itself Phone. Before the
-/// browser enters the code, `ahead` is typed.
+/// approval dialog for a browser that calls itself Phone, which reads its
+/// keys. Before the browser enters the code, `ahead` is typed.
 fn asked_to_approve(home: &Isolation, web: &WebMonitor, ahead: &str) -> (Terminal, Browser) {
-    let mut command = home.command(WEB);
+    let mut command = home.command(&*WEB);
     command.arg("pair");
     let mut terminal = Terminal::spawn(command, 30, 120).unwrap();
     terminal
@@ -213,6 +241,7 @@ fn asked_to_approve(home: &Isolation, web: &WebMonitor, ahead: &str) -> (Termina
     let browser = Browser::open(web.addresses()[0]);
     assert_eq!(browser.enter(&code, "Phone")["result"], "waiting");
     terminal.wait_for_text("[> Cancel <]").unwrap();
+    dialog_reads_keys(&mut terminal);
     (terminal, browser)
 }
 
@@ -367,7 +396,7 @@ fn ctrl_c_ends_pair_with_130_and_gives_the_terminal_back() {
     });
     assert_eq!(browser.status(), "ended");
 
-    let mut command = home.command(WEB);
+    let mut command = home.command(&*WEB);
     command.arg("pair");
     let mut terminal = Terminal::spawn(command, 30, 120).unwrap();
     terminal
@@ -413,7 +442,7 @@ const TOO_SMALL: [&str; 3] = [
 fn pair_in_a_small_terminal_approves_only_once_it_is_enlarged() {
     let home = Isolation::new();
     let web = started(&home);
-    let mut command = home.command(WEB);
+    let mut command = home.command(&*WEB);
     command.arg("pair");
     let mut terminal = Terminal::spawn(command, 10, 80).unwrap();
     terminal
@@ -424,7 +453,7 @@ fn pair_in_a_small_terminal_approves_only_once_it_is_enlarged() {
     let code = code.lines().next().unwrap().trim().to_owned();
     let browser = Browser::open(web.addresses()[0]);
     assert_eq!(browser.enter(&code, "Phone")["result"], "waiting");
-    terminal.wait_for_text(TOO_SMALL[2]).unwrap();
+    dialog_reads_keys(&mut terminal);
     let mut too_small = TOO_SMALL.map(str::to_owned).to_vec();
     too_small.resize(10, String::new());
     assert_eq!(rows(&terminal, 10), too_small);
@@ -497,7 +526,7 @@ fn an_unanswered_pairing_ends_at_five_minutes_on_the_tests_clock() {
     let home = Isolation::new();
     let folder = tempfile::tempdir().unwrap();
     let clock = WebClock::stopped(folder.path().join("clock"));
-    let mut command = home.command(WEB);
+    let mut command = home.command(&*WEB);
     command.env("CLIMON2_WEB_CLOCK", clock.file());
     let mut web = WebMonitor::start_on_free_port(&home, &command, port_only)
         .unwrap_or_else(|refused| panic!("the web monitor did not start: {refused:?}"));
@@ -519,6 +548,24 @@ fn an_unanswered_pairing_ends_at_five_minutes_on_the_tests_clock() {
     let log = web.log();
     assert!(log.contains("pairing ended result=\"unanswered\""), "{log}");
     web.stop(Signal::SIGTERM);
+}
+
+/// Outside a version folder the web monitor could load no client library,
+/// so it does not start, and writes no state file.
+#[test]
+fn it_does_not_start_outside_a_version_folder() {
+    let home = Isolation::new();
+    let refused = match WebMonitor::start(&home, &home.command(BUILT)) {
+        Ok(_) => panic!("the web monitor started"),
+        Err(refused) => refused,
+    };
+    assert_eq!(refused.status.code(), Some(125));
+    let said = text(&refused.stderr);
+    let expected = "climon2: error: cannot find the climon2 executable home: ";
+    assert!(said.starts_with(expected), "{said}");
+    assert_eq!(said.lines().count(), 1, "{said}");
+    assert!(!web::state_file(&home.climon2_home()).exists());
+    home.assert_clean();
 }
 
 /// A start that is refused fails with the climon2 error code and one line
@@ -586,7 +633,7 @@ fn a_still_running_record_comes_every_24_hours_on_the_tests_clock() {
     let home = Isolation::new();
     let folder = tempfile::tempdir().unwrap();
     let clock = WebClock::stopped(folder.path().join("clock"));
-    let mut command = home.command(WEB);
+    let mut command = home.command(&*WEB);
     command.env("CLIMON2_WEB_CLOCK", clock.file());
     let mut web = WebMonitor::start_on_free_port(&home, &command, port_only)
         .unwrap_or_else(|refused| panic!("the web monitor did not start: {refused:?}"));
@@ -613,7 +660,7 @@ fn a_still_running_record_comes_every_24_hours_on_the_tests_clock() {
 }
 
 /// D2, D14: the log of a run has one start record, with the settings of
-/// `config.toml` and the release's limits, and one stop record. The two
+/// `config.toml` and the release's limits, and one stop record. The
 /// lines on the terminal are dated in local time, here five and a half hours
 /// ahead of UTC, by the clock that dates the state file.
 #[test]
@@ -621,7 +668,7 @@ fn a_run_records_its_start_and_its_stop_and_dates_its_lines_in_local_time() {
     let home = Isolation::new();
     let folder = tempfile::tempdir().unwrap();
     let clock = WebClock::stopped(folder.path().join("clock"));
-    let mut command = home.command(WEB);
+    let mut command = home.command(&*WEB);
     command.env("CLIMON2_WEB_CLOCK", clock.file());
     command.env("TZ", "XXX-5:30");
     let config = |port| format!("web.port = {port}\nweb.pairing_days = 7\n");
@@ -647,6 +694,7 @@ fn a_run_records_its_start_and_its_stop_and_dates_its_lines_in_local_time() {
         "\"monitor.limits.memory.total_bytes\":".to_owned(),
         " visitors_most=64".to_owned(),
         " request_head_bytes_most=32768".to_owned(),
+        " ping_ms=5000".to_owned(),
     ] {
         assert!(started[0].contains(&field), "{field}: {log}");
     }
@@ -662,7 +710,8 @@ fn a_run_records_its_start_and_its_stop_and_dates_its_lines_in_local_time() {
         let (hours, minutes) = (seconds / 3600, seconds / 60 % 60);
         format!("{hours:02}:{minutes:02}:{:02}", seconds % 60)
     };
-    assert_eq!(times, [local(0), local(90)], "{printed}");
+    let start = [local(0), local(0), local(0), local(0)];
+    assert_eq!(times, [&start[..], &[local(90)]].concat(), "{printed}");
     home.assert_clean();
 }
 
@@ -678,11 +727,13 @@ fn a_log_that_cannot_be_opened_leaves_it_serving() {
         b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n",
     );
     assert!(Answer::parse(&answer).is_some(), "{answer:?}");
+    let web_port = web.port();
     let stopped = web.stop(Signal::SIGTERM);
     assert_eq!(stopped.status.code(), Some(143));
     let lines = web::lines(&stopped.stdout);
-    assert_eq!(lines.len(), 3, "{lines:?}");
-    let said = &lines[1];
+    assert_eq!(lines.len(), 6, "{lines:?}");
+    assert_eq!(lines[..4], web::start_lines(web_port));
+    let said = &lines[4];
     assert!(said.starts_with("c2 web: this run has no log ("), "{said}");
     assert!(
         said.ends_with("). The web monitor keeps serving."),
@@ -726,7 +777,8 @@ fn an_output_that_takes_nothing_holds_up_neither_serving_nor_the_stop() {
     let _held = full_pipe(&output);
     let clock = WebClock::stopped(folder.path().join("clock"));
     let mut command = home.command("/bin/sh");
-    command.args(["-c", "exec \"$0\" >\"$1\"", WEB]);
+    command.args(["-c", "exec \"$0\" >\"$1\""]);
+    command.arg(&*WEB);
     command.arg(&output);
     command.env("CLIMON2_WEB_CLOCK", clock.file());
     let mut web = WebMonitor::start_on_free_port(&home, &command, port_only)

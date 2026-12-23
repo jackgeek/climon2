@@ -33,8 +33,10 @@ pub fn watched(package: &Package, title: &str) -> String {
     kept(package, &watching(title))
 }
 
-/// What a [`watched`] session titled `title` runs.
+/// What a [`watched`] session titled `title` runs. The title is session
+/// text, which the blanket check of a web monitor scenario looks for.
 fn watching(title: &str) -> String {
+    climon2_test_term::blanket::web::session_text(title);
     format!(
         "printf '\\033]7501;state=working\\033\\\\'; printf '\\033]2;{title}\\007'; \
          stty raw -echo; cat </dev/tty >\"$HOME/{title}.got\" & \

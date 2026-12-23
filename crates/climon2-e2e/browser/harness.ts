@@ -1,6 +1,8 @@
 // What a page test gets besides Playwright's own `page`: a web monitor of its
 // own, and the clocks of both, which stand still until the test moves them.
-import { type Page, test as base } from "@playwright/test";
+// Every test ends with the two blanket checks (blanket.ts).
+import { type Page, test as base, expect } from "@playwright/test";
+import { Requests, Used, found } from "./blanket";
 import { WebMonitor } from "./web-monitor";
 
 export { expect } from "@playwright/test";
@@ -33,18 +35,74 @@ export class Clocks {
   }
 }
 
-export const test = base.extend<{ web: WebMonitor; clocks: Clocks }>({
-  web: async ({}, use) => {
-    const web = await WebMonitor.start();
-    await use(web);
-    await web.stop();
-  },
-  // Every test's clocks are stopped, whether or not it moves them.
-  clocks: [
-    async ({ page, web }, use) => {
-      await page.clock.pauseAt(START);
-      await use(new Clocks(page, web));
+/** What a scenario gets. */
+interface Fixtures {
+  /**
+   * The public addresses the scenario's web monitor lists, as the
+   * `web.addresses` setting names them. None, unless a file's `test.use`
+   * says otherwise.
+   */
+  addresses: string[];
+  web: WebMonitor;
+  clocks: Clocks;
+  /** What the scenario used that must be nowhere it may not be. */
+  used: Used;
+  blanket: undefined;
+}
+
+/**
+ * The tests whose every scenario ends with the two blanket checks, and
+ * `judge` given what they found.
+ */
+function scenarios(judge: (faults: string[]) => void) {
+  return base.extend<Fixtures>({
+    addresses: [[], { option: true }],
+    web: async ({ addresses }, use) => {
+      const web = await WebMonitor.start(addresses);
+      await use(web);
+      await web.stop();
+      await web.remove();
     },
-    { auto: true },
-  ],
+    // Every test's clocks are stopped, whether or not it moves them.
+    clocks: [
+      async ({ page, web }, use) => {
+        await page.clock.pauseAt(START);
+        await use(new Clocks(page, web));
+      },
+      { auto: true },
+    ],
+    used: async ({}, use) => {
+      await use(new Used());
+    },
+    // Every scenario ends with the blanket checks, whether or not it asks
+    // for them. One that has already failed is not checked.
+    blanket: [
+      async ({ context, web, used }, use, info) => {
+        const requests = new Requests(context);
+        await use(undefined);
+        if (info.errors.length === 0) {
+          judge(await found(context, web, used, requests));
+        }
+      },
+      { auto: true },
+    ],
+  });
+}
+
+/** What every Page scenario is written with. */
+export const test = scenarios((faults) => {
+  if (faults.length > 0) {
+    throw new Error(`The blanket checks failed: ${faults.join("; ")}`);
+  }
 });
+
+/**
+ * For the tests of the blanket checks themselves, and no scenario: a test
+ * that leaves something where it may not be, and passes only when the
+ * checks find exactly that, saying `fault`.
+ */
+export function planted(fault: string) {
+  return scenarios((faults) => {
+    expect(faults).toEqual([expect.stringContaining(fault)]);
+  });
+}

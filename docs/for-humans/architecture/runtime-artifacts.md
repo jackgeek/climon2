@@ -44,12 +44,12 @@ flowchart TB
         monitor -->|"monitor pair: pairing and the first monitor link over TCP/IP"| relay
         monitor -->|"hub monitor: monitor links carrying advertisement over TCP/IP"| relay
         monitor -->|"hub monitor: session streams over monitor links, one per remote session's client"| relay
-        web -.->|"hub monitor: monitor link over TCP/IP; planned"| relay
+        web -->|"hub monitor: monitor links carrying advertisement over TCP/IP"| relay
         cli -->|"web / w: execs own version"| web
         cli -->|"relay / r: execs own version"| relay
         relay -->|"upgrade restart: execs the launcher, handing over its listener and lock"| launcher
-        web -.->|"hello probes for discovery; planned"| daemon
-        web -.->|"loads session-version library, as the monitor does; planned"| library
+        web -->|"hello probes for discovery"| daemon
+        web -->|"loads session-version library, as the monitor does"| library
         relay -->|"hello probes for discovery on its own machine, only while linked"| daemon
         relay -->|"loads session-version library through the shared loader, on its own machine; one owner thread per session stream's client"| library
         browser -.->|"web view over WebSocket; planned"| web
@@ -165,6 +165,14 @@ such as `0xC000013A`
 ([Windows platform and lifecycle contract](../windows/lifecycle.md#session-job-and-hang-up)).
 
 For workspace crate consumption, see the [crate diagram](crate-relationships.md).
+
+`climon2-test-term` also builds `climon2-blanket` as test tooling on Linux
+and macOS, never as a release payload. It makes the
+[blanket checks](../behaviour/web-monitor/README.md) of the web monitor's
+scenarios for the page tests, whose harness is not written in Rust, and
+poses as a web monitor for the tests of those checks. It builds
+`climon2-page-terminal` the same way: it runs a command such as
+`c2 web pair` in the terminal of the Rust tests, for the page tests.
 
 `climon2-test-term` builds `climon2-test-owned` as test tooling on Linux and
 macOS, never as a release payload. It opens one test-owned file descriptor
@@ -435,11 +443,12 @@ Dashed arrows above point from consumer to provider, not in the direction
 No native client library is assumed inside a browser. How a browser signs in
 and what it exchanges with the web monitor are agreed in
 the [web view protocol](../protocol/web-view/README.md), and implemented
-there as far as pairing;
+there as far as the list of sessions;
 same-[UID](../protocol/TERMS.md#uid)/private-directory local checks do not define
 them. Of the web monitor its start, its page's files, the checks on every
-request and pairing are built (#1325, #1329, #1331 and #1332, below): it
-shows no session yet, and each dashed arrow at `climon2-web` is still
+request, pairing, signing in and the list of sessions are built (#1325,
+#1329, #1331, #1332, #1333 and #1337, below). It shows no session yet, and
+the page does not sign in yet, so the dashed arrow from the browser is still
 planned.
 
 **Current (#1325):** every version folder on macOS and x86-64 GNU/Linux ships
@@ -450,8 +459,8 @@ starts it. It needs no terminal and runs in the foreground until a signal
 stops it. At its start it checks every table of `config.toml`, takes the web
 monitor lock of its climon2 home (`web/web.lock`) and listens on TCP at
 `127.0.0.1` and `::1`, on the port `web.port` sets and on no other address. While it
-runs, `web/state.json` in the home holds its process ID, its port, when it
-started and its version. The `web` folder and both files are readable by
+runs, `web/state.json` in the home holds its process ID, its port, the
+public addresses it serves, when it started and its version. The `web` folder and both files are readable by
 their owner alone, and they are private to climon2: their form can change
 with any version. On
 Windows no version folder holds a `climon2-web.exe` yet
@@ -481,6 +490,45 @@ request to the web monitor's own port. An approved browser's public key,
 name and address are kept in `web/browsers.json` in the home, readable by
 its owner alone and private to climon2 as the other files of the `web`
 folder are. The web monitor holds no private key of a browser.
+
+**Current (#1333):** a paired browser signs in on a
+[WebSocket](../protocol/TERMS.md#websocket) at `/socket`, on the web
+monitor's own port: the web monitor sends a challenge that is new for each
+connection, and the browser answers with its public key and a signature
+that only its private key can make. The web monitor reads
+`web/browsers.json` for each answer, so a pairing lasts across a restart and
+ends when the file no longer holds it. A connection that has not signed in
+within 10 seconds is ended.
+
+**Current (#1355):** `c2 web revoke <browser>` is the same executable run
+with `revoke`. It removes the browser from `web/browsers.json` itself, and
+then asks a running web monitor over the command socket to read the file
+again; the web monitor closes that browser's web views before it answers. A
+web view can ask for the same of any paired browser. Every change of the
+file, the web monitor's own included, is made while holding
+`web/browsers.lock`, an empty owner-only file, so that no two of them lose
+each other's change.
+
+**Current (#1361):** the same command, given a passkey ID, removes that
+passkey from `web/passkeys.json`, and a web view can ask for the same. The
+web monitor keeps no copy of that file and reads it whenever it is asked
+about a passkey. Every change of it is made while holding
+`web/passkeys.lock`, an empty owner-only file of its own.
+
+**Current (#1337):** the web monitor runs a whole monitor of its own, beside
+any monitor in a terminal: it finds the sessions of its climon2 home, loads
+the client library of each session's release from the executable home it was
+started from, and dials the relays the home remembers. It therefore starts
+only from a version folder. It takes control of no session. A web view that
+signed in and said `hello` is told the monitor's rows and then what changes,
+and each side gives the other up after 15 seconds of silence.
+
+**Current (#1345):** the web monitor keeps the
+[web view preferences](../behaviour/web-monitor/preferences.md), one set for
+every web view, in `web-preferences.toml` at the root of the climon2 home. It
+reads the file when it starts and replaces it when a web view changes a
+choice, by the rules of the TUI monitor's saved files. A web view can change
+only the listed preferences, each to a value it may have.
 
 **Current (#499):** every version folder on macOS and x86-64 GNU/Linux ships
 the `climon2-relay` executable. `c2 relay` and `c2 r` reach it through the

@@ -136,9 +136,28 @@ names them. The step `Install Linux packages` in
 To write a page test, import `test` from `crates/climon2-e2e/browser/harness.ts`:
 
 - `web` is the test's web monitor, and `web.address` the page's address.
+  A file whose tests need a web monitor that lists public addresses names
+  them with `test.use({ addresses: [...] })`, as the `web.addresses` setting
+  has them. `PlainTransport` from
+  `crates/climon2-e2e/browser/plain-transport.ts` then brings the browser to
+  one of them over plain HTTP, where a browser gives the page no secure
+  context: `tests/secure-context.spec.ts` shows how.
 - `clocks` holds the page's clock and the web monitor's. Both stand still
   from the start, and `clocks.advance` moves them together. A page test uses
   no other time, and [the quality gate](#the-quality-gate) checks that.
+- `used` records each secret and each piece of session text that the test
+  makes up, with `used.pairingCode`, `used.key` and `used.sessionText`. Every
+  test ends with the two
+  [blanket checks](behaviour/web-monitor/acceptance.md#blanket-checks), which
+  the harness makes without being asked: a test that leaves what it used in
+  a log, in the climon2 home, in the browser's storage or in a request to
+  another address fails.
+- `pair` from `crates/climon2-e2e/browser/pairing.ts` pairs the test's
+  browser as a user does and waits until it has signed in: it runs
+  `c2 web pair` in a terminal, types the code into the page and approves in
+  the command's dialog. `web.terminal` runs any other `c2` command of the
+  test's climon2 home in a terminal. A key is sent to the approval dialog
+  only after `dialogReadsKeys`, which waits as the Rust tests do.
 - A test runs in Chromium. With `@all` in its title it runs in all three
   browsers: use it for a scenario of the layer `Page, all`.
 
@@ -408,13 +427,18 @@ cargo xtask page-gate
 
   A script anywhere else is not checked. The configurations are in
   `tools/page-gate/types`.
+- **No comment turns the type check off:** ESLint fails on `@ts-ignore`,
+  `@ts-expect-error` and `@ts-nocheck` in every part of that table. Correct
+  the type instead. A comment counts when it starts with one of them, or when
+  the last line of a block comment does, which is where TypeScript looks. The
+  words in a string or in the middle of a sentence are allowed.
 - **The gate proves itself** at every run. On a small page in
   `xtask/tests/fixtures/page-gate` it must refuse an uncovered function and a
   survivor, and accept both once their files are listed as drawing code. In
-  the tests of `xtask/tests/fixtures/page-timing`, it must find the faults that
-  the comments name, each at its line, and no other. It must do the same with
-  the type errors of `xtask/tests/fixtures/page-types`, which has some in each
-  part.
+  the code of `xtask/tests/fixtures/page-lint`, ESLint must find the faults that
+  the comments name, each at its line, and no other. TypeScript must do the same
+  with the type errors of `xtask/tests/fixtures/page-types`, which has some in
+  each part.
 
 The gate works on copies in `target/page-gate`. The first run
 downloads StrykerJS, ESLint, TypeScript and the types there from `registry.npmjs.org`, at the versions

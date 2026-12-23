@@ -19,7 +19,12 @@
 
 #[cfg(windows)]
 mod descriptor;
+pub mod web;
 
+use base64::{
+    Engine,
+    engine::general_purpose::{STANDARD_NO_PAD, URL_SAFE_NO_PAD},
+};
 use climon2_core::pairing::{RELAY_IDENTITY_FILE, RELAYS_FILE};
 use std::{
     fs,
@@ -64,8 +69,8 @@ pub fn pin(pin: &str) {
     });
 }
 
-/// Registers the key `key`, a private or a session key: its bytes, and
-/// its hexadecimal digits in either case.
+/// Registers the key `key`, a private or a session key: its bytes, its
+/// hexadecimal digits in either case, and its base64 in either alphabet.
 pub fn key(key: &[u8]) {
     register(Secret {
         what: "a key",
@@ -79,6 +84,9 @@ fn key_forms(key: &[u8]) -> Vec<Form> {
         Form::Bytes(key.to_vec()),
         Form::Bytes(lower.to_uppercase().into_bytes()),
         Form::Bytes(lower.into_bytes()),
+        // Without padding, which the padded text begins with.
+        Form::Bytes(STANDARD_NO_PAD.encode(key).into_bytes()),
+        Form::Bytes(URL_SAFE_NO_PAD.encode(key).into_bytes()),
     ]
 }
 
@@ -301,6 +309,11 @@ mod tests {
         assert!(found(b"key=AB01"));
         assert!(found(&[0, 0xab, 0x01, 0]));
         assert!(!found(b"key=ab02"));
+        let forms = key_forms(&[0xfb, 0xff, 0xbe, 0x01]);
+        let found = |bytes: &[u8]| forms.iter().any(|form| holds(bytes, form));
+        assert!(found(b"\"+/++AQ==\""));
+        assert!(found(b"key=-_--AQ"));
+        assert!(!found(b"key=-_--AA"));
     }
 
     /// A home as a scenario leaves it: an owner-only `links/` with a key

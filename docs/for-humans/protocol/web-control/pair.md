@@ -6,10 +6,14 @@ it. See the [shared rules](README.md), the
 What the new browser sends meanwhile is in
 [web-view](../web-view/README.md).
 
-**Status: implemented for `localhost`
-([#1332](https://github.com/jackgeek/climon2/issues/1332)).
-[Public addresses](../../../../GLOSSARY.md#web-monitor), `link` and the
-result `full` are agreed and not implemented.**
+**Status: implemented
+([#1332](https://github.com/jackgeek/climon2/issues/1332),
+[#1350](https://github.com/jackgeek/climon2/issues/1350)), and for a listed
+[public address](../../../../GLOSSARY.md#web-monitor) with
+[#1351](https://github.com/jackgeek/climon2/issues/1351). `c2 web pair`
+chooses the address and draws the QR code of `link` with
+[#1354](https://github.com/jackgeek/climon2/issues/1354). The result `full`
+is agreed and not implemented.**
 
 ## The command sends
 
@@ -18,7 +22,7 @@ Allowed once, after [hello](hello.md), when the builds are the same.
 | Field | Type | Meaning |
 |---|---|---|
 | `type` | text | `pair` |
-| `address` | text | The address the pairing is for: `http://localhost:<port>`, with the web monitor's own port. |
+| `address` | text | The address the pairing is for: `http://localhost:<port>`, with the web monitor's own port, or a public address that the `web.addresses` setting lists, as that setting holds it, such as `https://buildbox.example.net`. |
 
 An `address` the web monitor is not served at closes the connection, and
 nothing is started.
@@ -37,7 +41,8 @@ Sent at once.
 | `type` | text | `code` |
 | `code` | text | The [pairing code](../../../../GLOSSARY.md#web-monitor): 8 characters, without the space it is shown with. |
 | `expires_ms` | number | How long the code is good for, in milliseconds from now: 120000. |
-| `link` | text or null | The text of a QR code. Null at `localhost`, which has none. |
+| `link` | text or null | The text of a QR code: `address`, then `/#pair=`, then `code`, such as `https://buildbox.example.net/#pair=7KQ2MZ4T`. Null at `localhost`, which has none. |
+| `replaced` | true or false | True when this pairing took the place of one that was under way. That one's code is good no longer, and its place was sent `ended` with `replaced`. |
 
 ### check
 
@@ -50,7 +55,7 @@ code's own two minutes no longer count.
 | `type` | text | `check` |
 | `check_number` | text | The [check number](../../../../GLOSSARY.md#web-monitor) of the browser's key: six digits, without the space it is shown with. |
 | `suggested_name` | text | The name the browser gave itself, without control characters and at most 64 [bytes](../TERMS.md#byte). `Browser` when it gave none. |
-| `address` | text | The address the browser's request came to. |
+| `address` | text | The address the browser's request came to, which need not be the one the pairing was started for. The browser is paired at this address and can sign in at no other. |
 
 `suggested_name` and `address` come from the browser. The web monitor cleans
 them, and a command should still show them as data, never as part of its own
@@ -80,16 +85,31 @@ connection.
 ## Rules
 
 - A browser is paired only by `approve`. Entering the code admits nobody.
+- Only one pairing is under way at a time. A `pair` while another is under
+  way replaces it, whether or not a browser entered its code, and both
+  places are told: the older one with `ended`, the newer one with `replaced`
+  in its `code`.
 - A connection that closes before `ended` cancels its pairing, so a command
   that ends leaves no code behind.
 - The code is in this message and on the user's terminal, and nowhere else:
-  the web monitor writes it to no file and no log.
+  the web monitor writes it to no file and no log. `link` holds the code
+  too, and is kept as the code is: the command draws it as a QR code on the
+  terminal and writes it nowhere.
+- `c2 web pair` reads the public addresses it may name from the web
+  monitor's state file, `web/state.json`, whose `addresses` member lists
+  them for the run. With none it names `localhost`, with one that one, and
+  with several the one its user chooses or `--address` names. The web
+  monitor checks the address whatever the command read.
+- The code after the `#` of `link` is no part of any request: a browser
+  sends nothing after a `#`. The page takes it out of its address before it
+  does anything else ([web-view](../web-view/README.md)).
 
 ## Example
 
 ```text
 -> {"type":"pair","address":"http://localhost:7280"}
-<- {"type":"code","code":"7KQ2MZ4T","expires_ms":120000,"link":null}
+<- {"type":"code","code":"7KQ2MZ4T","expires_ms":120000,"link":null,
+    "replaced":false}
 <- {"type":"check","check_number":"041977","suggested_name":"Safari, iPhone",
     "address":"http://localhost:7280"}
 -> {"type":"approve","name":"My phone"}

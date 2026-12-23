@@ -4,3 +4,4 @@
 # TypeScript file under src/ is the page's logic, held to the same rules as
 # Rust. One file a line, by its path here.
 src/main.ts
+src/pairing-page.ts

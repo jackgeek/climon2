@@ -49,11 +49,14 @@ enum Stage {
     Opening,
     /// The opening is done and the builds agree: a command is in order.
     Open,
-    /// The opening is done and the builds differ: no command of this
-    /// ticket is in order.
+    /// The opening is done and the builds differ: only `reread` is in
+    /// order, which is the same in every version.
     Foreign,
     /// Its pairing is under way: `approve` and `cancel` are in order.
     Pairing,
+    /// It asked for the file of paired browsers to be read again, and is
+    /// answered once that is done: nothing more is in order.
+    Rereading,
     /// Its command is done: nothing more is in order.
     Done,
 }
@@ -69,6 +72,18 @@ struct Connection {
     read: Vec<u8>,
     /// What is still to be written to it.
     unsent: Vec<u8>,
+}
+
+/// What begins a public address, which alone has a QR code.
+const SECURE: &str = "https://";
+
+/// The text of the QR code of a pairing for `address` whose code is
+/// `code`: the address with the code after a `#`, where no request
+/// carries it. None at `localhost`, which has no QR code. The web monitor
+/// keeps the text nowhere: it is in the `code` message alone.
+fn link(address: &str, code: &str) -> Option<String> {
+    let public = address.starts_with(SECURE);
+    public.then(|| format!("{address}/#pair={code}"))
 }
 
 /// The message `line` holds: its `type` and the whole object. None for
@@ -95,7 +110,7 @@ impl Connection {
             (Stage::Opening, "hello") => self.hello(&message, build),
             (Stage::Open, "pair") => self.pair(&message, site, now),
             (Stage::Pairing, kind) => self.decide(kind, &message, site, now),
-            _ => false,
+            (_, kind) => self.reread(kind, &message),
         });
         taken.unwrap_or(false)
     }
@@ -104,8 +119,8 @@ impl Connection {
     fn decide(&mut self, kind: &str, message: &Value, site: &mut Site, now: Now) -> bool {
         match kind {
             "approve" => json::exactly(message, ["type", "name"])
-                .is_some_and(|[_, name]| site.approve(self.starter, name, now)),
-            "cancel" => json::exactly(message, ["type"]).is_some() && site.cancel(self.starter),
+                .is_some_and(|[_, name]| site.approve(&self.starter, name, now).is_some()),
+            "cancel" => json::exactly(message, ["type"]).is_some() && site.cancel(&self.starter),
             _ => false,
         }
     }
@@ -133,25 +148,41 @@ impl Connection {
     /// its code.
     fn pair(&mut self, message: &Value, site: &mut Site, now: Now) -> bool {
         let address = json::exactly(message, ["type", "address"]).map(|[_, address]| address);
-        let started = address.map(|address| site.start(self.starter, address, now));
-        let Some(Ok(Some((code, lasts)))) = started else {
+        let address = address.unwrap_or_default();
+        let started = site.start(self.starter.clone(), None, address, now);
+        let Ok(Some((code, begun))) = started else {
             return false;
         };
         self.stage = Stage::Pairing;
+        let code = code.text();
         self.say(&json!({
             "type": "code",
-            "code": code.text(),
-            "expires_ms": u64::try_from(lasts.as_millis()).unwrap_or(u64::MAX),
-            // The text of a QR code, which only a public address has.
-            "link": null,
+            "link": link(address, &code),
+            "code": code,
+            "expires_ms": u64::try_from(begun.lasts.as_millis()).unwrap_or(u64::MAX),
+            "replaced": begun.replaced,
         }));
         true
+    }
+
+    /// A message of the type `kind` that is `reread`, and no other: the
+    /// file of paired browsers was changed. A command of
+    /// any build may say so once it has opened, and none before. The
+    /// command is answered by [`Control::reread`], once the file was read
+    /// again.
+    fn reread(&mut self, kind: &str, message: &Value) -> bool {
+        let opened = matches!(self.stage, Stage::Open | Stage::Foreign);
+        let asked = opened && kind == "reread" && json::exactly(message, ["type"]).is_some();
+        if asked {
+            self.stage = Stage::Rereading;
+        }
+        asked
     }
 
     /// Tells the command what `happened` to its pairing.
     fn tell(&mut self, happened: &Happened) {
         match happened {
-            Happened::Started(_) | Happened::WrongCode(_) => {}
+            Happened::Started { .. } | Happened::WrongCode(_) => {}
             Happened::Entered(browser) => self.say(&json!({
                 "type": "check",
                 "check_number": browser.key.check_number().digits(),
@@ -254,6 +285,10 @@ pub(crate) struct Control {
     connections: Vec<Connection>,
     /// The number the next connection gets.
     next: u64,
+    /// Whether a command asked for the file of paired browsers to be read
+    /// again and that is still to be done. It is done for a command that
+    /// has gone since, too: its file is changed all the same.
+    rereads: bool,
 }
 
 impl Control {
@@ -272,6 +307,7 @@ impl Control {
             connections: Vec::new(),
             // Any numbers do, as long as no two connections share one.
             next: u64::default(),
+            rereads: false,
         })
     }
 
@@ -319,7 +355,7 @@ impl Control {
             return;
         }
         self.connections.push(Connection {
-            starter: Starter(self.next),
+            starter: Starter::Command(self.next),
             stream,
             stage: Stage::Opening,
             read: Vec::new(),
@@ -340,10 +376,14 @@ impl Control {
     /// cancels that pairing.
     fn attend(&mut self, ready: &[bool], site: &mut Site, build: &str, now: Now) {
         let mut ready = ready.iter().copied();
+        let rereads = &mut self.rereads;
         self.connections.retain_mut(|connection| {
             let kept = !ready.next().unwrap_or(false) || connection.hear(site, build, now);
+            if connection.stage == Stage::Rereading {
+                *rereads = true;
+            }
             if !kept {
-                site.cancel(connection.starter);
+                site.cancel(&connection.starter);
             }
             kept
         });
@@ -365,10 +405,27 @@ impl Control {
         self.connections.retain_mut(|connection| {
             let kept = connection.send();
             if !kept {
-                site.cancel(connection.starter);
+                site.cancel(&connection.starter);
             }
             kept
         });
+    }
+
+    /// When a command asked since this was last called for the file of
+    /// paired browsers to be read again: has `read_again` do that, once
+    /// however many asked, and then answers each of them `reread_done`,
+    /// which ends its command. So whatever `read_again` does is done
+    /// before any of them is answered, and it is done for a command that
+    /// did not wait for its answer too.
+    pub(crate) fn reread(&mut self, read_again: impl FnOnce()) {
+        if std::mem::take(&mut self.rereads) {
+            read_again();
+        }
+        let asking = |connection: &&mut Connection| connection.stage == Stage::Rereading;
+        for connection in self.connections.iter_mut().filter(asking) {
+            connection.stage = Stage::Done;
+            connection.say(&json!({ "type": "reread_done" }));
+        }
     }
 
     #[cfg(test)]
@@ -390,7 +447,7 @@ mod tests {
         browsers,
         key::tests::{BASE_POINT, CHECK_OF_BASE, ID_OF_BASE, text as key_text},
         pairing::{CODE_LASTS, Why},
-        request::{Post, Posting},
+        request::{Addresses, Post, Posting},
         site::tests::{AT, zeros},
     };
     use climon2_test_term::give_up;
@@ -413,7 +470,7 @@ mod tests {
     fn desk() -> Desk {
         let folder = tempfile::tempdir().unwrap();
         let control = Control::listen(&folder.path().join("web.sock")).unwrap();
-        let site = Site::new(folder.path(), 7280, zeros);
+        let site = Site::new(folder.path(), Addresses::new(7280, &[]), zeros);
         Desk {
             folder,
             control,
@@ -502,8 +559,20 @@ mod tests {
         json!({ "type": "hello", "build": BUILD, "version": env!("CARGO_PKG_VERSION") })
     }
 
+    /// The `code` message of a pairing that took the place of one under
+    /// way, when `replaced`.
+    fn code_of(replaced: bool) -> Value {
+        json!({
+            "type": "code",
+            "code": "22222222",
+            "expires_ms": 120_000,
+            "link": null,
+            "replaced": replaced,
+        })
+    }
+
     fn code() -> Value {
-        json!({ "type": "code", "code": "22222222", "expires_ms": 120_000, "link": null })
+        code_of(false)
     }
 
     fn ended(result: &str) -> Value {
@@ -558,6 +627,38 @@ mod tests {
         assert_eq!(desk.control.len(), 0);
         let saved = browsers::read(desk.folder.path()).unwrap();
         assert_eq!(saved[0].browser.name.text(), "My phone");
+    }
+
+    /// WCMD-03: a pairing for a listed public address is told the text
+    /// of its QR code, which is that address with the code after a `#`.
+    /// A pairing at `localhost` has none.
+    #[test]
+    fn a_pairing_for_a_public_address_is_told_the_text_of_its_qr_code() {
+        let mut desk = desk();
+        let listed = ["https://web.example.com", "https://tunnel.example.net:8443"];
+        let listed =
+            listed.map(|address| climon2_core::config::web::Origin::parse(address).unwrap());
+        desk.site = Site::new(desk.folder.path(), Addresses::new(7280, &listed), zeros);
+        for (address, link) in [
+            (
+                "https://web.example.com",
+                json!("https://web.example.com/#pair=22222222"),
+            ),
+            (
+                "https://tunnel.example.net:8443",
+                json!("https://tunnel.example.net:8443/#pair=22222222"),
+            ),
+            (HERE, Value::Null),
+        ] {
+            let pair = json!({ "type": "pair", "address": address }).to_string();
+            let mut command = desk.sent(&[HELLO, &pair]);
+            assert_eq!(command.heard(), Some(hello()));
+            let code = command.heard().unwrap();
+            assert_eq!(code["link"], link, "{address}");
+            assert_eq!(code["code"], json!("22222222"));
+        }
+        assert_eq!(link("http://localhost:7280", "22222222"), None);
+        assert_eq!(link("https", "22222222"), None);
     }
 
     /// Messages that arrive together are taken in order, and so are those
@@ -619,7 +720,8 @@ mod tests {
 
     /// A pairing that ends by itself is told to its command, whose
     /// connection ends: a code that expired, and a pairing that a newer
-    /// one replaced.
+    /// one replaced. M15: the command of the newer one is told that its
+    /// pairing took another's place.
     #[test]
     fn a_pairing_that_ends_by_itself_is_told_to_its_command() {
         let mut desk = desk();
@@ -630,7 +732,7 @@ mod tests {
         assert_eq!(first.heard(), Some(ended("replaced")));
         assert_eq!(first.heard(), None);
         assert_eq!(second.heard(), Some(hello()));
-        assert_eq!(second.heard(), Some(code()));
+        assert_eq!(second.heard(), Some(code_of(true)));
         assert!(second.waits());
         desk.now.monotonic += CODE_LASTS;
         desk.turn();
@@ -664,6 +766,83 @@ mod tests {
         command.say(PAIR);
         assert_eq!(desk.turn(), []);
         assert_eq!(command.heard(), None);
+    }
+
+    /// W12, C5: `reread` is in order after the opening, from a command of
+    /// this build and of any other. The command is answered `reread_done`
+    /// only once the file was read again, which is done once for all that
+    /// asked, and its connection ends then. With nobody asking, nothing
+    /// is read again.
+    #[test]
+    fn reread_is_answered_once_the_file_was_read_again_whatever_the_build() {
+        const REREAD: &str = "{\"type\":\"reread\"}";
+        let mut desk = desk();
+        let mut read_again = 0;
+        desk.control.reread(|| read_again += 1);
+        let mut same = desk.sent(&[HELLO]);
+        desk.control.reread(|| read_again += 1);
+        assert_eq!(read_again, 0, "nobody asked");
+        let foreign = "{\"type\":\"hello\",\"build\":\"fedcba9876543210\"}";
+        let mut other = desk.sent(&[foreign, REREAD]);
+        same.say(REREAD);
+        assert_eq!(desk.turn(), []);
+        for command in [&mut same, &mut other] {
+            assert_eq!(command.heard(), Some(hello()));
+            assert!(command.waits(), "not before the file was read again");
+        }
+        desk.control.reread(|| read_again += 1);
+        assert_eq!(read_again, 1, "once for both");
+        desk.turn();
+        for command in [&mut same, &mut other] {
+            assert_eq!(command.heard(), Some(json!({ "type": "reread_done" })));
+            assert_eq!(command.heard(), None, "its command is done");
+        }
+        assert_eq!(desk.control.len(), 0);
+        desk.control.reread(|| read_again += 1);
+        assert_eq!(read_again, 1, "each asks once");
+
+        // A command that asked and did not wait for its answer.
+        let mut left = desk.connect();
+        left.say(HELLO);
+        left.say(REREAD);
+        drop(left);
+        desk.turn();
+        desk.turn();
+        assert_eq!(desk.control.len(), 0);
+        desk.control.reread(|| read_again += 1);
+        assert_eq!(read_again, 2, "the file is read again all the same");
+        desk.control.reread(|| read_again += 1);
+        assert_eq!(read_again, 2);
+    }
+
+    /// A `reread` before the opening, one with a member it should not
+    /// have, and anything sent after one close the connection, which is
+    /// not answered. The first two have nothing read again.
+    #[test]
+    fn a_reread_that_is_not_in_order_closes_its_connection() {
+        let mut read_again = 0;
+        for lines in [
+            &["{\"type\":\"reread\"}"][..],
+            &[HELLO, "{\"type\":\"reread\",\"all\":true}"],
+            &[HELLO, "{\"type\":\"reread\",\"type\":\"reread\"}"],
+        ] {
+            let mut desk = desk();
+            let mut command = desk.sent(lines);
+            desk.control.reread(|| read_again += 1);
+            desk.turn();
+            let said = std::iter::from_fn(|| command.heard()).last();
+            assert_ne!(said, Some(json!({ "type": "reread_done" })), "{lines:?}");
+        }
+        assert_eq!(read_again, 0);
+        for after in ["{\"type\":\"reread\"}", PAIR, "{\"type\":\"cancel\"}"] {
+            let mut desk = desk();
+            let mut command = desk.sent(&[HELLO, "{\"type\":\"reread\"}"]);
+            command.say(after);
+            assert_eq!(desk.turn(), [], "{after}");
+            assert_eq!(command.heard(), Some(hello()));
+            assert_eq!(command.heard(), None, "{after}");
+            assert_eq!(desk.control.len(), 0);
+        }
     }
 
     /// A message that is unknown, has a member it should not have, lacks

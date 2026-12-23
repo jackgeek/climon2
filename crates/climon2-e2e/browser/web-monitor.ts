@@ -8,6 +8,7 @@ import { type AddressInfo, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect } from "@playwright/test";
+import { Terminal } from "./terminal";
 
 /**
  * How often a start is tried again when another program took the port
@@ -67,20 +68,52 @@ async function freePort(): Promise<number> {
   return port;
 }
 
+/** The installed `c2`. */
+function c2(): string {
+  return join(named("CLIMON2_PAGE_PROGRAMS"), "c2");
+}
+
+/** The environment of a command of the climon2 home in the test's `folder`. */
+function environment(folder: string): NodeJS.ProcessEnv {
+  return {
+    HOME: folder,
+    CLIMON2_HOME: join(folder, "climon2"),
+    CLIMON2_TEST_TMP: process.env.CLIMON2_TEST_TMP,
+    TMPDIR: tmpdir(),
+    PATH: `${named("CLIMON2_PAGE_PROGRAMS")}:/usr/bin:/bin`,
+    LANG: "en_US.UTF-8",
+    SHELL: "/bin/sh",
+    TERM: "xterm-256color",
+  };
+}
+
 export class WebMonitor {
+  private stopped = false;
+  /** The terminals of its home's commands, which end when it stops. */
+  private readonly terminals: Terminal[] = [];
+
   private constructor(
     /** Its climon2 home. */
     readonly home: string,
-    private readonly folder: string,
+    /** The test's own folder, which holds the home and is no part of it. */
+    readonly folder: string,
     private readonly process: ChildProcess,
-    private readonly printed: () => string,
-    private readonly port: number,
+    /** All it has printed so far, on stdout and stderr. */
+    readonly printed: () => string,
+    /** The port it listens on, on loopback. */
+    readonly port: number,
+    /** The public addresses it lists, each as `web.addresses` names it. */
+    private readonly addresses: readonly string[],
   ) {}
 
-  /** Starts `c2 web` on a free port, its clock stopped at its start. */
-  static async start(): Promise<WebMonitor> {
+  /**
+   * Starts `c2 web` on a free port, its clock stopped at its start. It
+   * lists the public addresses `addresses`, each written as the
+   * `web.addresses` setting has it: `https://` and a host name.
+   */
+  static async start(addresses: readonly string[] = []): Promise<WebMonitor> {
     for (let tries = 1; ; tries += 1) {
-      const started = await WebMonitor.tried(await freePort());
+      const started = await WebMonitor.tried(await freePort(), addresses);
       if (started instanceof WebMonitor) {
         return started;
       }
@@ -91,26 +124,19 @@ export class WebMonitor {
   }
 
   /** One start on `port`: the web monitor, or what it printed as it ended. */
-  private static async tried(port: number): Promise<WebMonitor | string> {
+  private static async tried(
+    port: number,
+    addresses: readonly string[],
+  ): Promise<WebMonitor | string> {
     const folder = await mkdtemp(join(tmpdir(), "page-"));
     const home = join(folder, "climon2");
     await mkdir(home);
-    await writeFile(join(home, "config.toml"), `web.port = ${port}\n`);
+    const listed = `web.addresses = ${JSON.stringify(addresses)}`;
+    await writeFile(join(home, "config.toml"), `web.port = ${port}\n${listed}\n`);
     await writeFile(clockFile(folder), "0");
-    const programs = named("CLIMON2_PAGE_PROGRAMS");
-    const child = spawn(join(programs, "c2"), ["web"], {
+    const child = spawn(c2(), ["web"], {
       cwd: folder,
-      env: {
-        HOME: folder,
-        CLIMON2_HOME: home,
-        CLIMON2_WEB_CLOCK: clockFile(folder),
-        CLIMON2_TEST_TMP: process.env.CLIMON2_TEST_TMP,
-        TMPDIR: tmpdir(),
-        PATH: `${programs}:/usr/bin:/bin`,
-        LANG: "en_US.UTF-8",
-        SHELL: "/bin/sh",
-        TERM: "xterm-256color",
-      },
+      env: { ...environment(folder), CLIMON2_WEB_CLOCK: clockFile(folder) },
       stdio: ["ignore", "pipe", "pipe"],
     });
     let output = "";
@@ -119,7 +145,7 @@ export class WebMonitor {
         output += text;
       });
     }
-    const web = new WebMonitor(home, folder, child, () => output, port);
+    const web = new WebMonitor(home, folder, child, () => output, port, addresses);
     // The launcher and the CLI become the web monitor, so it serves once its
     // state file names the process started here.
     const serves = await waitFor("the web monitor to serve or to end", async () => {
@@ -139,6 +165,41 @@ export class WebMonitor {
   /** Where a browser finds the page. */
   get address(): string {
     return `http://localhost:${this.port}/`;
+  }
+
+  /**
+   * The names a browser has for it: each loopback host with the port, and
+   * the host of each public address it lists.
+   */
+  get hosts(): string[] {
+    const local = ["localhost", "127.0.0.1", "[::1]"].map((host) => `${host}:${this.port}`);
+    return [...local, ...this.addresses.map((address) => new URL(address).host)];
+  }
+
+  /**
+   * Runs `c2` with `args` for its climon2 home in a terminal, as
+   * `c2 web pair` is run beside it. The terminal ends when it stops.
+   */
+  terminal(args: string[]): Terminal {
+    const terminal = Terminal.start(c2(), args, this.folder, environment(this.folder));
+    this.terminals.push(terminal);
+    return terminal;
+  }
+
+  /** What its file of paired browsers holds: each browser as the file has it. */
+  async paired(): Promise<Record<string, unknown>[]> {
+    const file = await contents(join(this.home, "web", "browsers.json"));
+    return file === undefined ? [] : JSON.parse(file).browsers;
+  }
+
+  /** Its process. */
+  get pid(): number {
+    return this.process.pid as number;
+  }
+
+  /** Whether it still runs. */
+  runs(): boolean {
+    return !this.ended();
   }
 
   /**
@@ -167,8 +228,18 @@ export class WebMonitor {
     return readFile(join(folder, logs[0]), "utf8");
   }
 
-  /** Stops it, and fails if it had already ended or ends otherwise than told to. */
+  /**
+   * Stops it, and fails if it had already ended or ends otherwise than told
+   * to. A second call does nothing. Its folder stays until `remove`.
+   */
   async stop(): Promise<void> {
+    if (this.stopped) {
+      return;
+    }
+    this.stopped = true;
+    for (const terminal of this.terminals) {
+      terminal.end();
+    }
     if (!this.ended()) {
       this.process.kill("SIGTERM");
     }
@@ -177,6 +248,10 @@ export class WebMonitor {
     if (exitCode !== TERMINATED) {
       throw new Error(`the web monitor ended with ${exitCode ?? signalCode}: ${this.printed()}`);
     }
+  }
+
+  /** Removes the test's folder, with the home, once it is stopped. */
+  async remove(): Promise<void> {
     await rm(this.folder, { recursive: true });
   }
 

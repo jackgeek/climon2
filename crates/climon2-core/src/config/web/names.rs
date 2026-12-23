@@ -84,7 +84,7 @@ impl Origin {
 }
 
 /// `digits` as a port: 1 to 65535, with no sign and no leading zero.
-fn port(digits: &str) -> Option<u16> {
+pub fn port(digits: &str) -> Option<u16> {
     let canonical = digits.bytes().all(|digit| digit.is_ascii_digit()) && !digits.starts_with('0');
     digits.parse().ok().filter(|port| canonical && *port != 0)
 }

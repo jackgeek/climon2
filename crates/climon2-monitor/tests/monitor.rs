@@ -216,6 +216,32 @@ fn a_discovered_session_is_listed_and_selected_through_the_library() {
     assert_eq!(leave(&mut monitor), Verdict::Clean);
 }
 
+/// #1337: a consumer that shows no session yet reads what it lists of
+/// each: the counts of the startup progress while it lasts, and each
+/// row's title and command apart. The monitor selects nothing by itself.
+#[test]
+fn a_consumer_that_selects_for_itself_reads_the_progress_and_each_rows_detail() {
+    let (_directory, root) = home();
+    let session: SessionId = "0d5c0000-0000-4000-8000-0000000004a2".parse().unwrap();
+    uncertain(&root, &session);
+    let id = SessionAt::local(session);
+    let mut monitor = started(&root);
+    monitor.selects_nothing();
+    assert_eq!(monitor.starting(), Some((0, 0)));
+    assert_eq!(monitor.detail(&id), None);
+    let consumer = Fake;
+    until(&mut monitor, &consumer, |monitor| {
+        monitor.listed(&id) && monitor.starting().is_none()
+    });
+    let detail = monitor.detail(&id).expect("its row");
+    assert_eq!((detail.title, detail.command.as_str()), (None, "bash"));
+    assert!(!detail.needs_attention);
+    assert_eq!(detail.order, 6, "not connected: the last group");
+    assert_eq!(detail.changed, monitor.rows()[0].since);
+    assert_eq!(monitor.selected(), None);
+    assert_eq!(leave(&mut monitor), Verdict::Clean);
+}
+
 /// Spec #73 "Paste rules" and "Delete" through the library: a selected
 /// session the monitor does not control takes nothing that would drive it,
 /// and looking at it changes nothing it shows; a confirmed Delete is then

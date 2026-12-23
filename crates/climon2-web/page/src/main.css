@@ -24,6 +24,196 @@ body {
   background: #14161b;
 }
 
+body {
+  display: flex;
+  flex-direction: column;
+}
+
+/* The load screen: the logo on black over the whole page, held for a second
+   and then faded. No script has a part in it. */
+#load-screen {
+  position: fixed;
+  z-index: 1000;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #000;
+  animation: load-screen-fade 0.6s ease 1s forwards;
+}
+
+#load-screen img {
+  max-width: 60%;
+  max-height: 60%;
+  object-fit: contain;
+}
+
+@keyframes load-screen-fade {
+  to {
+    visibility: hidden;
+    opacity: 0;
+  }
+}
+
+/* What the document says until the script starts and removes it. */
+#not-started {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem;
+  padding: 1.5rem;
+  color: #d8dbe2;
+  font-family: system-ui, sans-serif;
+  text-align: center;
+}
+
+#not-started h1,
+#not-started p {
+  max-width: 26rem;
+  margin: 0;
+}
+
+#not-started h1 {
+  font-size: 1.125rem;
+}
+
+#not-started p:first-child {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 1.375rem;
+  font-weight: 700;
+}
+
+#sessions {
+  box-sizing: border-box;
+  max-height: 50%;
+  margin: 0;
+  padding: 0.5rem;
+  overflow: auto;
+  color: #d8dbe2;
+  font-family: "JetBrains Mono", monospace;
+  list-style: none;
+}
+
+#sessions[hidden] {
+  display: none;
+}
+
 #terminal {
-  height: 100%;
+  flex: 1;
+  min-height: 0;
+}
+
+#terminal[hidden] {
+  display: none;
+}
+
+/* The pairing page, and what a page says that is out of date or has no
+   secure context: each is one card in the middle of the page. */
+#pairing,
+#out-of-date,
+#not-secure {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  color: #d8dbe2;
+  font-family: system-ui, sans-serif;
+}
+
+#pairing[hidden],
+#out-of-date[hidden],
+#not-secure[hidden],
+#pairing [hidden] {
+  display: none;
+}
+
+#pairing .card,
+#out-of-date .card,
+#not-secure .card {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 26rem;
+  padding: 1.5rem;
+  border: 1px solid #3a3f4b;
+  border-radius: 0.5rem;
+  background: #1c1f26;
+}
+
+#pairing h1,
+#out-of-date h1,
+#not-secure h1 {
+  margin: 0 0 1rem;
+  font-size: 1.25rem;
+}
+
+#pairing code,
+#not-secure code,
+#pairing-number,
+#pairing .box {
+  font-family: "JetBrains Mono", monospace;
+}
+
+#pairing-code {
+  display: flex;
+  gap: 0.375rem;
+  margin: 1rem 0;
+}
+
+#pairing .box {
+  box-sizing: border-box;
+  flex: 1;
+  width: 0;
+  min-width: 0;
+  height: 3rem;
+  padding: 0;
+  border: 1px solid #5b6270;
+  border-radius: 0.25rem;
+  background: #14161b;
+  color: inherit;
+  font-size: 1.5rem;
+  text-align: center;
+  text-transform: uppercase;
+}
+
+/* The code is shown as two groups of four. */
+#pairing .box:nth-child(5) {
+  margin-left: 0.75rem;
+}
+
+#pairing .box:focus-visible,
+#pairing button:focus-visible,
+#out-of-date button:focus-visible {
+  outline: 2px solid #7aa2f7;
+  outline-offset: 1px;
+}
+
+#pairing button,
+#out-of-date button {
+  padding: 0.5rem 1.5rem;
+  border: 1px solid #7aa2f7;
+  border-radius: 0.25rem;
+  background: #7aa2f7;
+  color: #14161b;
+  font: inherit;
+  font-weight: 700;
+}
+
+#pairing button:disabled,
+#pairing .box:disabled {
+  opacity: 0.5;
+}
+
+#pairing-number {
+  margin: 0.25rem 0 1rem;
+  font-size: 2rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+}
+
+#pairing-said {
+  min-height: 1.5em;
+  margin: 1rem 0 0;
 }

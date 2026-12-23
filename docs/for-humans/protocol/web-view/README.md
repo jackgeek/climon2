@@ -6,7 +6,16 @@ requests that load the page and pair a browser, and the messages on the one
 [WebSocket](../TERMS.md#websocket) each web view keeps.
 
 **Status: agreed in
-[#1143](https://github.com/jackgeek/climon2/issues/1143), not implemented.**
+[#1143](https://github.com/jackgeek/climon2/issues/1143). Implemented so far:
+the HTTP paths and pairing with a code, as their own pages say, and the
+socket up to a web view that has said `hello`, is told the state of the
+monitor and its sessions, and is pinged
+([#1337](https://github.com/jackgeek/climon2/issues/1337)), and the rules
+that every message and every request of a web view is held to
+([#1338](https://github.com/jackgeek/climon2/issues/1338)): [Framing](#framing)
+and [`result`](result.md). Of the messages below, those with a page of their
+own are implemented. Any other that a web view sends closes the socket with
+code 4007 until its ticket builds it.**
 This page names every message, field and close code. A page for each message
 is written with the code that sends it. The behaviour behind the messages is
 decided on the tickets of
@@ -43,6 +52,32 @@ Use the [overview](../README.md), the
 | [sign-in.md](sign-in.md) | How a browser signs in, pairs with a code and pairs with a passkey: the exact bytes signed and derived. |
 | [post-pair.md](post-pair.md) | `POST /pair`: a new browser enters a pairing code. |
 | [post-pair-status.md](post-pair-status.md) | `POST /pair/status`: that browser asks what became of its pairing. |
+| [challenge.md](challenge.md) | `challenge`: the web monitor asks a browser to prove its key. |
+| [sign-in-message.md](sign-in-message.md) | `sign_in`: the browser's answer, and the one refusal. |
+| [hello.md](hello.md) | `hello`: a signed-in web view starts. |
+| [ping.md](ping.md) | `ping`: either side asks whether the other is there. |
+| [pong.md](pong.md) | `pong`: the answer to a `ping`. |
+| [setup.md](setup.md) | `setup`: what does not change while a web view is connected. |
+| [monitor.md](monitor.md) | `monitor`: the monitor's start, its discovery error and the count of sessions that need attention. |
+| [sessions.md](sessions.md) | `sessions`: the rows that changed and the sessions no longer listed. |
+| [selection.md](selection.md) | `selection`: what this web view shows. |
+| [preferences.md](preferences.md) | `preferences`: the web view preferences that every web view shares. |
+| [preference-set.md](preference-set.md) | `preference_set`: a web view changes one of them. |
+| [browser-revoke.md](browser-revoke.md) | `browser_revoke`: a web view revokes one paired browser. |
+| [result.md](result.md) | `result`: the one answer to a request. |
+| [pairing.md](pairing.md) | `pairing`: the pairing of another browser that this paired browser started. |
+| [pairing-start.md](pairing-start.md) | `pairing_start`: a web view starts pairing another browser. |
+| [pairing-approve.md](pairing-approve.md) | `pairing_approve`: a web view approves the browser that entered the code. |
+| [pairing-cancel.md](pairing-cancel.md) | `pairing_cancel`: a web view cancels its paired browser's pairing. |
+| [passkey-begin.md](passkey-begin.md) | `passkey_begin`: a web view asks for a challenge to make a passkey with. |
+| [passkey-add.md](passkey-add.md) | `passkey_add`: a web view adds the passkey a device made. |
+| [passkey-revoke.md](passkey-revoke.md) | `passkey_revoke`: a web view removes a passkey. |
+| [notice.md](notice.md) | `notice`: a brief message for one web view alone. |
+| [notification.md](notification.md) | The notification payload, and the request that hands it to a push service. |
+| [notifications-key.md](notifications-key.md) | `notifications_key`: a web view asks for the key its browser subscribes with. |
+| [notifications-on.md](notifications-on.md) | `notifications_on`: a web view turns its browser's notifications on. |
+| [notifications-off.md](notifications-off.md) | `notifications_off`: a web view turns its browser's notifications off. |
+| [notifications-hide-names.md](notifications-hide-names.md) | `notifications_hide_names`: a web view chooses fixed words for its browser's notifications. |
 
 ## Lifecycle
 
@@ -80,8 +115,16 @@ On code 4000 or status 409 the page reloads itself, with two exceptions:
 
 - It holds unsaved text. It says `climon2 was upgraded. Reload to continue.`
   and waits for the user.
-- It has just reloaded itself for this reason. It shows an error with a Reload
-  button and does not try again, so a page can never reload in a loop.
+- It has just reloaded itself for this reason. It says
+  `This page is out of date.` with a Reload button and does not try again, so
+  a page can never reload in a loop.
+
+So that the next page knows, the page leaves a marker before it reloads
+itself, in the browser's session storage, which belongs to that one tab. The
+next page deletes it as it reads it. A page counts as just reloaded until the
+web monitor sends it a challenge or answers its `POST` with status 200. Where
+the browser keeps no session storage, the page does not reload itself and
+shows the button at once.
 
 ## Framing
 
@@ -90,9 +133,18 @@ On code 4000 or status 409 the page reloads itself, with two exceptions:
   else.
 - No message in either direction is larger than 65,536 bytes. Anything larger
   is sent in parts ([Parts](#parts)).
-- A message with an unknown `type`, an unknown or missing field, a value out
-  of range, or one that is not allowed yet is a protocol violation. Either
-  side then closes with code 4007.
+- A message is a protocol violation when it is larger than that, is not
+  JSON or not one JSON object, has an unknown `type`, an unknown or missing
+  field, a field given twice or a value out of range, or is not allowed
+  yet. So is a request whose `id` does not rise ([Requests](#requests)).
+  Either side then closes with code 4007.
+- A violation takes no effect: nothing the message asks for is done, and no
+  other web view is told of it or closed for it. The web monitor knows a
+  message that is too large from its start, keeps none of it, and reads no
+  message from that connection afterwards. From a browser that has not
+  signed in yet, such a message ends the connection without a close code.
+- The web monitor writes no message larger than the limit. If it ever made
+  one, it would end that connection and send none of it.
 - The WebSocket's own pings and compression are not used.
 - Times are whole milliseconds. A point in time is milliseconds since the Unix
   epoch, by the web monitor's clock.
@@ -144,9 +196,9 @@ own, many to a message.
 
 | Type | Fields | Purpose |
 |---|---|---|
-| `challenge` | `nonce` | Ask the browser to prove its credential. See [sign-in](sign-in.md). |
-| `ping` | | Sent every 5 seconds. The web view answers `pong`. |
-| `pong` | | Answers the web view's own `ping`. |
+| [`challenge`](challenge.md) | `nonce` | Ask the browser to prove its credential. See [sign-in](sign-in.md). |
+| [`ping`](ping.md) | | Sent every 5 seconds. The web view answers `pong`. |
+| [`pong`](pong.md) | | Answers the web view's own `ping`. |
 
 Each side counts the other lost after 15 seconds of receiving nothing.
 
@@ -157,29 +209,29 @@ the web monitor keeps only the newest of each.
 
 | Type | Fields | Purpose |
 |---|---|---|
-| `setup` | `browser` ([browser ID](../../../../GLOSSARY.md#web-monitor)), `address`, `wide_from_px`, `header_items`, `strip_items`, `show_key_hints`, `limits`, `notifications` | What does not change while connected. `limits` holds the clipboard limit. `notifications` is null when the serving machine's setting turns them off, otherwise the web monitor's push key. An items list is null for the defaults. |
-| `monitor` | `starting`, `discovery_error`, `attention` | The monitor as a whole. `starting` is null or `{total, ready}`. `attention` is how many connected sessions need attention, for the count in the page title. |
-| `sessions` | `rows`, `gone`, `complete` | Rows that are new or changed, and session references no longer listed. `complete` is false until the first full list has been sent. |
-| `selection` | `session`, `view`, `control`, `message`, `older_omitted` | What this web view shows. See [Selection](#selection). |
+| [`setup`](setup.md) | `browser` ([browser ID](../../../../GLOSSARY.md#web-monitor)), `address`, `wide_from_px`, `header_items`, `strip_items`, `show_key_hints`, `limits`, `notifications` | What does not change while connected. `limits` holds the clipboard limit. `notifications` is true when a browser can turn notifications on here, and false otherwise; the key to subscribe with comes from [`notifications_key`](notifications-key.md). An items list is null for the defaults. |
+| [`monitor`](monitor.md) | `starting`, `discovery_error`, `attention` | The monitor as a whole. `starting` is null or `{total, ready}`. `attention` is how many connected sessions need attention, for the count in the page title. |
+| [`sessions`](sessions.md) | `rows`, `gone`, `complete` | Rows that are new or changed, and session references no longer listed. `complete` is false until the first full list has been sent. |
+| [`selection`](selection.md) | `session`, `view`, `control`, `message`, `older_omitted` | What this web view shows. See [Selection](#selection). |
 | `relays` | `rows`, `gone`, `complete`, `notice`, `pairing` | The links dialog and the links slot. `notice` is set while changes are not followed. `pairing` says whether a relay pairing is under way. |
 | `toast` | `toast` | The [toast](../../../../GLOSSARY.md#status-and-attention) showing now, or null: `{id, kind, session, text, detail, remaining_ms}`. |
 | `bindings` | `prefix`, `take_control`, `commands`, `notice` | The key table: for each command its ID, keys, each key's source and warnings. `notice` names a problem with the saved file. |
 | `availability` | `commands` | For the selected session, each command that cannot run now and why. |
-| `preferences` | one field for each [web view preference](https://github.com/jackgeek/climon2/issues/1142#issuecomment-7805274425) | Sent to every web view when any of them changes. |
+| [`preferences`](preferences.md) | one field for each [web view preference](../../behaviour/web-monitor/preferences.md) | Sent to every web view when any of them changes. |
 | `browsers` | `browsers`, `passkeys` | Every paired browser (`id`, `name`, `address`, `paired`, `last_used`, `views`, `since`, `notifications`, `hide_names`) and every passkey (`id`, `name`, `added`, `last_used`). |
-| `pairing` | `pairing` | The browser pairing this paired browser started, or null. See [Pairing another browser](#pairing-another-browser). |
+| [`pairing`](pairing.md) | `pairing` | The browser pairing this paired browser started, or null. See [Pairing another browser](#pairing-another-browser). |
 
 A row of `sessions` is `{session, name, title, command, colour, note, state,
 status, changed, order, history, copy, delete, annotate}`:
 
-- `name`, `title`, `colour` and `note` are null when unset. A title is cut
-  with `…` where the row would not fit a message.
+- `name`, `title`, `colour` and `note` are null when unset. A long title or
+  command is cut with `…`, so that a row always fits a message.
 - `state` is the status as a closed set of words, and `status` its text.
 - `changed` is when the status changed. The page sorts by `order`, a number,
   then by `changed` with the newest first, then by session ID. That is the
   monitor's order.
 - `copy` is null or `{number, size}`: the session's latest clipboard copy.
-- `delete` is `terminate`, `remove`, `pending` or null: what Delete offers.
+- `delete` is `terminate`, `remove` or `pending`: what Delete offers.
 - `annotate` is null, or why annotations cannot be changed now.
 
 A row of `relays` is `{relay, name, state, version, address, last_linked,
@@ -193,10 +245,10 @@ half of its session reference.
 | `show` | `restoration`, `session`, `columns`, `rows` | Discard everything drawn, take exactly this size, and draw the binary messages that follow. |
 | `part` | `id`, `number`, `text` or `rows`, `last` | One part of the answer to request `id`. A snapshot sends `rows`, each `{text, wrapped}`. A copy sends `text`. |
 | `part_ack` | `id`, `number` | The web monitor has taken this part of a paste. |
-| `result` | `id`, `error`, and fields of the request | The one answer to a request. `error` is null when it succeeded. |
+| [`result`](result.md) | `id`, `error`, and fields of the request | The one answer to a request. `error` is null when it succeeded. |
 | `bell` | `toast` | Ring once for this toast. Dropped for a web view that is behind. |
 | `announcement` | `id`, `kind`, `browser`, `by`, `address`, `method` | A pairing, revocation, expiry or added passkey. It is never dropped or dismissed by another web view. |
-| `notice` | `text` | A brief message for this web view alone. |
+| [`notice`](notice.md) | `text` | A brief message for this web view alone. |
 | `input_discarded` | | The web monitor could not take input. |
 
 ## Messages from the web view
@@ -207,10 +259,10 @@ Reports have no answer.
 
 | Type | Fields | Purpose |
 |---|---|---|
-| `sign_in` | `key`, `signature` | Answers `challenge`. See [sign-in](sign-in.md). |
-| `hello` | `opened`, `session`, `notification`, `report` | Start. See [Hello](#hello). |
-| `pong` | | Answers `ping`. |
-| `ping` | | Asks whether a connection that reads as open still works. |
+| [`sign_in`](sign-in-message.md) | `key`, `signature` | Answers `challenge`. See [sign-in](sign-in.md). |
+| [`hello`](hello.md) | `opened`, `session`, `notification`, `report` | Start. See [Hello](#hello). |
+| [`pong`](pong.md) | | Answers `ping`. |
+| [`ping`](ping.md) | | Asks whether a connection that reads as open still works. |
 | `ack` | `restoration`, `bytes` | Bytes drawn since that `show`. |
 | `part_ack` | `id`, `number` | The page has taken this part. |
 | `report` | `visible`, `focused`, `presence`, `size`, `scrolled`, `highlighted` | How the web view presents its session. `presence` is `covered`, `glanced` or `viewed`. `size` is `{columns, rows}` or null with no room. |
@@ -222,9 +274,11 @@ Reports have no answer.
 
 ### Requests
 
-Every request carries `id`, a number that rises by at least one with each
-request on a connection. Each is answered by exactly one `result`. A request
-in flight when the connection is lost is never sent again.
+Every request carries `id`, a whole number from 0 that rises by at least one
+with each request on a connection. Each is answered by exactly one
+[`result`](result.md). A request whose `id` is not above the one before it is
+a protocol violation. A request in flight when the connection is lost is
+never sent again.
 
 | Type | Fields | Purpose |
 |---|---|---|
@@ -240,21 +294,23 @@ in flight when the connection is lost is never sent again.
 | `binding_set` | `command`, `key`, `replace` | Bind a key. Refused with `conflict` and the other command's ID unless `replace` is true. |
 | `binding_remove` | `command`, `key` | Remove a key. |
 | `binding_reset` | `command` | Restore one command's keys, or all when null. |
-| `preference_set` | `name`, `value` | Change one web view preference. |
+| [`preference_set`](preference-set.md) | `name`, `value` | Change one web view preference. |
 | `relay_pair` | `address`, `pin` | Pair a relay. |
 | `relay_edit` | `relay`, `name`, `address` | Change a relay's name, address or both. |
 | `relay_disconnect`, `relay_reconnect`, `relay_forget` | `relay` | The links dialog's commands. |
-| `pairing_start` | `address` | Start pairing another browser. |
-| `pairing_approve` | `name` | Approve it under this name. |
-| `pairing_cancel` | | Cancel it. |
+| [`pairing_start`](pairing-start.md) | `address` | Start pairing another browser. |
+| [`pairing_approve`](pairing-approve.md) | `name` | Approve it under this name. |
+| [`pairing_cancel`](pairing-cancel.md) | | Cancel it. |
 | `browser_rename` | `browser`, `name` | Rename a paired browser. |
-| `browser_revoke` | `browser` | Revoke one. Its own ID means "Forget this browser". |
+| [`browser_revoke`](browser-revoke.md) | `browser` | Revoke one. Its own ID means "Forget this browser". |
 | `browser_mute` | `browser` | Turn another browser's notifications off. |
-| `passkey_begin`, `passkey_add` | see [sign-in](sign-in.md#adding-a-passkey) | Add a passkey. |
-| `passkey_revoke` | `passkey` | Remove a passkey. |
-| `notifications_on` | `endpoint`, `key`, `secret` | Subscribe this browser. |
-| `notifications_off` | | Unsubscribe this browser. |
-| `notifications_hide_names` | `hide` | Use fixed words in this browser's notifications. |
+| [`passkey_begin`](passkey-begin.md) | | Ask for a challenge to make a passkey with. See [sign-in](sign-in.md#adding-a-passkey). |
+| [`passkey_add`](passkey-add.md) | `name`, `credential`, `client_data`, `attestation` | Add the passkey a device made. |
+| [`passkey_revoke`](passkey-revoke.md) | `passkey` | Remove a passkey, named by its [passkey ID](sign-in.md#the-passkey-id). |
+| [`notifications_key`](notifications-key.md) | | Ask for the key this browser subscribes with. The home's notification key is made by the first such request. |
+| [`notifications_on`](notifications-on.md) | `endpoint`, `key`, `secret` | Subscribe this browser. |
+| [`notifications_off`](notifications-off.md) | | Unsubscribe this browser. |
+| [`notifications_hide_names`](notifications-hide-names.md) | `hide` | Use fixed words in this browser's notifications. |
 
 The web view's own `part` is `{id, number, text, last}`, for a paste.
 
@@ -309,7 +365,8 @@ cases generated from the library.
 
 ### Pairing another browser
 
-`pairing` reaches every web view of the paired browser that started it:
+[`pairing`](pairing.md) reaches every web view of the paired browser that
+started it, and no other's:
 
 | Field | Meaning |
 |---|---|
@@ -318,8 +375,13 @@ cases generated from the library.
 | `code`, `expires_ms` | In `code`: the [pairing code](../../../../GLOSSARY.md#web-monitor) and the time it has left. |
 | `check_number`, `suggested_name` | In `check`: what to compare, and a name to start from. |
 
-How it ended arrives as an `announcement`, or as a `notice` when nobody was
-paired.
+How it ended arrives as an `announcement`, or as a
+[`notice`](notice.md) when nobody was paired. The `announcement` is not
+implemented yet.
+
+The pairing outlives the connection it was started on. It returns in any web
+view of the same paired browser, and it is cancelled when that browser has
+had no web view connected for five minutes.
 
 ### Clipboard copies and snapshots
 
@@ -335,18 +397,18 @@ paired.
 ## Errors
 
 `error` is null or `{code, text}`. `text` is null unless the reason came from
-the monitor library or a relay.
+the monitor library, a relay or the serving machine.
 
 | Code | Meaning | Sent for |
 |---|---|---|
 | `gone` | The session, relay, browser or passkey no longer exists. | Any request naming one |
 | `unavailable` | It cannot be done now; `text` says why. | Any |
-| `invalid` | The value is refused; `text` says why. | Annotations, bindings, names, relays |
+| `invalid` | The value is refused; `text` says why, except for a passkey. | Annotations, bindings, names, relays, `passkey_add` |
 | `conflict` | Another command has the key, or the offer changed. | `binding_set`, `session_delete` |
 | `busy` | One is already under way. | `relay_pair`, `snapshot_take` |
 | `not_saved` | It applies now but could not be saved; `text` says why. | Bindings, preferences |
 | `no_room` | The web monitor has no memory for it. | `snapshot_take` |
-| `full` | 32 browsers or 32 passkeys already. | `pairing_start`, `passkey_begin` |
+| `full` | 32 browsers or 32 passkeys already. | `pairing_start`, `passkey_begin`, `passkey_add` |
 | `push_host` | This browser's push service is not allowed. The serving machine names it. | `notifications_on` |
 | `no_copy` | The session has no copy. | `clipboard_pull` |
 | `ended` | The copy went with the session. | `clipboard_pull` |

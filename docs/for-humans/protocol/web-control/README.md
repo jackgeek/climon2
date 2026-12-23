@@ -8,7 +8,12 @@ same [climon2 home](../../../../GLOSSARY.md#sessions).
 [#1143](https://github.com/jackgeek/climon2/issues/1143). Implemented so far
 ([#1332](https://github.com/jackgeek/climon2/issues/1332)), on macOS and
 Linux: the socket, the opening, and `pair`, `approve` and `cancel` for a
-pairing at `localhost`. Nothing more of this page is implemented.**
+pairing at `localhost` or, with
+[#1351](https://github.com/jackgeek/climon2/issues/1351), at a listed public
+address, whose QR code `c2 web pair` draws
+([#1354](https://github.com/jackgeek/climon2/issues/1354)), and `reread`
+([#1355](https://github.com/jackgeek/climon2/issues/1355)), which
+`c2 web revoke` sends. Nothing more of this page is implemented.**
 The commands themselves are decided on
 [Define c2 web's commands, flags and config.toml settings](https://github.com/jackgeek/climon2/issues/1142#issuecomment-7805274425).
 
@@ -31,13 +36,15 @@ A page for each message is written with the code that sends it.
 | [pair.md](pair.md) | Start a pairing, and the `code`, `check` and `ended` messages that answer it. |
 | [approve.md](approve.md) | Approve the browser that entered the code. |
 | [cancel.md](cancel.md) | Cancel the pairing. |
+| [reread.md](reread.md) | The file of paired browsers changed: read it again. |
 
 ## The socket
 
 - The web monitor listens on a Unix domain socket in the private
   [runtime directory](../../../../GLOSSARY.md#sessions). Its state file,
   `web/state.json` in the climon2 home, names the path in its `socket`
-  member. The socket is there while the web monitor runs and is removed when
+  member, and in `addresses` the public addresses the web monitor serves
+  for this run. The socket is there while the web monitor runs and is removed when
   it stops.
 - Only the OS user can open it. On macOS and Linux the web monitor also checks
   that the peer has its own [UID](../TERMS.md#uid), as a session daemon does.
@@ -68,7 +75,7 @@ web monitor.
 |---|---|---|
 | `status` | `status`: the transport's state, push hosts refused, web views and paired browsers counted | The live part of `c2 web status`. |
 | `list` | `list`: the rows of the `browsers` message in [web-view](../web-view/README.md) | `c2 web list`, with who is connected now. |
-| `reread` | `reread_done` | The files of paired browsers changed. The web monitor reads them again, and closes every web view whose pairing is gone before it answers. |
+| [`reread`](reread.md) | `reread_done` | The files of paired browsers changed. The web monitor reads them again, and closes every web view whose pairing is gone before it answers. |
 | `pair` with `address` | `code`, then `check`, then `ended` | Pair a browser. |
 | `approve` with `name` | `ended` | Approve the pairing under way on this connection. |
 | `cancel` | `ended` | Cancel it. |
@@ -77,7 +84,7 @@ The messages of a pairing:
 
 | Type | Fields |
 |---|---|
-| `code` | `code`, `expires_ms`, `link` (the text of the QR code, null at `localhost`) |
+| `code` | `code`, `expires_ms`, `link` (the text of the QR code, null at `localhost`), `replaced` (whether it took the place of a pairing under way) |
 | `check` | `check_number`, `suggested_name`, `address` (the one the new browser used) |
 | `ended` | `result`: `paired`, `expired`, `cancelled`, `replaced`, `wrong_codes`, `unanswered`, `failed` or `full`; `browser`, the new browser ID, when paired |
 
@@ -100,7 +107,7 @@ The messages of a pairing:
 <- {"type":"hello","build":"9f31c2d07a4be815","version":"0.4.0"}
 -> {"type":"pair","address":"https://buildbox.example.net"}
 <- {"type":"code","code":"7KQ2MZ4T","expires_ms":120000,
-    "link":"https://buildbox.example.net/#pair=7KQ2MZ4T"}
+    "link":"https://buildbox.example.net/#pair=7KQ2MZ4T","replaced":false}
 <- {"type":"check","check_number":"041977","suggested_name":"Safari, iPhone",
     "address":"https://buildbox.example.net"}
 -> {"type":"approve","name":"My phone"}

@@ -113,6 +113,38 @@ pub const LISTEN: Flag = Flag {
     repeatable: true,
     help: "An address to listen on, such as 0.0.0.0:7222 or [::]:7222; by default the last ones used, at first 127.0.0.1:7222",
 };
+/// `web`'s `--port`.
+pub const PORT: Flag = Flag {
+    long: "--port",
+    short: 'p',
+    value: Some("<port>"),
+    repeatable: false,
+    help: "Serve on this port for this run, in place of the web.port setting",
+};
+/// `web`'s `--address`; `monitor edit` has its own.
+pub const WEB_ADDRESS: Flag = Flag {
+    long: "--address",
+    short: 'a',
+    value: Some("<https origin>"),
+    repeatable: true,
+    help: "Serve at this public address for this run, in place of the web.addresses setting",
+};
+/// `web pair`'s `--address`: the same flag as `web`'s, taken once.
+pub const PAIR_ADDRESS: Flag = Flag {
+    long: "--address",
+    short: 'a',
+    value: Some("<https origin>"),
+    repeatable: false,
+    help: "Pair at this public address of the web monitor, without asking which",
+};
+/// `web`'s `--transport`.
+pub const TRANSPORT: Flag = Flag {
+    long: "--transport",
+    short: 't',
+    value: Some("<name>|none"),
+    repeatable: false,
+    help: "Start this transport plugin, or none, for this run, in place of the web.transport setting",
+};
 pub const HELP: Flag = Flag {
     long: "--help",
     short: 'h',

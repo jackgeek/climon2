@@ -10,11 +10,16 @@ redirect from the two numeric addresses; the refusals 431, 421, 404, 403 and
 413; and the headers that every answer carries. With
 [#1332](https://github.com/jackgeek/climon2/issues/1332):
 [`POST /pair`](post-pair.md) and [`POST /pair/status`](post-pair-status.md),
-and the refusals 409 and 400 on those two. A request for `/socket` or for a
-passkey path that passes the checks of its address, origin and body gets the
-404 until that path is built. Only `localhost` is served: listed public addresses come
-with [#1351](https://github.com/jackgeek/climon2/issues/1351). Nothing more
-of this page is implemented.**
+and the refusals 409 and 400 on those two. With
+[#1333](https://github.com/jackgeek/climon2/issues/1333): `GET /socket`, the
+upgrade to a WebSocket, and the 10 seconds a connection has to
+[sign in](sign-in.md) on it. With
+[#1364](https://github.com/jackgeek/climon2/issues/1364): the 10 seconds of
+every connection without a credential, whatever it asked for. A request for a passkey path that passes the
+checks of its address, origin and body gets the 404 until that path is
+built. With [#1351](https://github.com/jackgeek/climon2/issues/1351): the
+listed public addresses, beside `localhost`. Nothing more of this page is
+implemented.**
 Every HTTP request a [web monitor](../../../../GLOSSARY.md#web-monitor)
 answers. See the [shared rules](README.md), the
 [glossary](../../../../GLOSSARY.md) and the [technical terms](../TERMS.md).
@@ -63,23 +68,35 @@ repeats nothing from the request.
 | 403 | `Origin` is missing or does not match `Host`, on `/socket` or a `POST`. |
 | 413 | A `POST` body is larger than 16 KiB, or any other request has a body. |
 | 409 | The query is not exactly `build=` and this web monitor's build, on a `POST`. On `/socket` this is close code 4000 instead. |
-| 400 | A `POST` body is not the object its path expects. |
+| 400 | A `POST` body is not the object its path expects, or a request for `/socket` is not a WebSocket upgrade. |
 
 The web monitor compares what a request sent byte for byte. It folds no name
 to one case, and decodes, shortens or completes nothing.
 
-- **`Host`.** A request has exactly one `Host` header: `localhost`, in lower
-  case, alone or followed by `:` and a port from 1 to 65535 with no leading
-  zero. A request with no `Host`, with two, or with any other value gets the
-  421.
+- **`Host`.** A request has exactly one `Host` header. It is `localhost`, in
+  lower case, alone or followed by `:` and a port from 1 to 65535 with no
+  leading zero. Or it is a public address that the `web.addresses` setting
+  lists, written as that setting holds it without its `https://`: the host
+  name in lower case, followed by `:` and the port only when the port is not
+  443. A request with no `Host`, with two, or with any other value gets the
+  421. So does a listed name with another port, with port 443 written out,
+  or in another case.
+- **What is never learned.** The addresses are fixed when the web monitor
+  starts. No request adds one or changes one.
 - **Forwarded host headers.** These are `X-Forwarded-Host`,
   `X-Original-Host` and a `host` parameter of `Forwarded`. Each one present
-  must hold exactly the value of `Host`, or the request gets the 421. A
-  forwarded header can refuse a request and never admits one.
+  must hold exactly the value of `Host`, or the request gets the 421, even
+  when it names another address the web monitor is served at. A forwarded
+  header can refuse a request and never admits one.
 - **`Origin`.** On `/socket` and on a `POST`, a request has exactly one
   `Origin` header. At `localhost` it is `http://` followed by the value of
+  `Host`. At a public address it is `https://` followed by the value of
   `Host`. A missing one, `null`, a repeated one and any other value get the
   403.
+- **Transports.** A transport that passes `Host` and `Origin` on as the
+  browser sent them works at its listed address. One that rewrites either is
+  not supported, and no check is loosened for it: its requests are held to
+  the same rules as any other, and fail them.
 - **Bodies.** A request declares its body with one `Content-Length` of
   decimal digits. A repeated `Content-Length`, one that is not a number, and
   any `Transfer-Encoding` get the 413, as a body over the cap does.
@@ -104,12 +121,29 @@ each once:
 | `X-Content-Type-Options` | `nosniff` |
 | `Referrer-Policy` | `no-referrer` |
 | `X-Robots-Tag` | `noindex, nofollow` |
-| `Permissions-Policy` | Every feature it names is denied (`camera=()` and so on), except `clipboard-read`, `clipboard-write`, `publickey-credentials-create` and `publickey-credentials-get`, which are allowed for the page's own address (`(self)`). |
+| `Permissions-Policy` | Every feature it names is denied (`camera=()` and so on), except `clipboard-read`, `clipboard-write`, `publickey-credentials-create`, `publickey-credentials-get`, `fullscreen` and `screen-wake-lock`, which are allowed for the page's own address (`(self)`) and for no other. |
 | `Connection` | `close` |
 
 Each answer also states an exact `Content-Type`, its `Content-Length` and a
 `Cache-Control`, which is `no-store` for every refusal and for the redirect.
 The web monitor answers one request on a connection and then ends its side.
+The one exception is the upgrade on `/socket`.
+
+## The upgrade
+
+A request for `/socket` that passes the checks above is a WebSocket upgrade
+when it is a `GET` of HTTP/1.1 with exactly one each of `Upgrade: websocket`,
+`Connection: Upgrade`, `Sec-WebSocket-Version: 13` and a `Sec-WebSocket-Key`.
+Anything else gets the 400.
+
+The answer is `101 Switching Protocols` with `Upgrade`, `Connection` and
+`Sec-WebSocket-Accept`, and the headers every answer carries except
+`Connection: close`. The web monitor agrees to no subprotocol and no
+extension. A message on the socket is 65,536 bytes at most.
+
+The build in the query is checked after the upgrade and not before it,
+because a page cannot read an HTTP status. A page of another build gets the
+101 and then close code 4000, with nothing sent between.
 
 No answer carries a header that lets another site read it (no
 `Access-Control-` header), a `Server` header, `Strict-Transport-Security`, a
@@ -120,3 +154,7 @@ cookie or `Service-Worker-Allowed`.
 A connection without a credential has 10 seconds. At most 64 exist at once,
 and the newest takes the place of the oldest. A `/socket` connection counts
 until it has signed in. No request is refused for arriving too often.
+
+The 10 seconds run from the moment the web monitor accepted the connection,
+and it is then ended with nothing more sent, an answer that was not yet
+taken in full included.

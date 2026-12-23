@@ -3,8 +3,25 @@
 **Agreed specification. Implemented so far: the web monitor's start on
 loopback, its page, the checks on every request and pairing at `localhost`
 with `c2 web pair`
-([#1332](https://github.com/jackgeek/climon2/issues/1332)). Nothing else
-here is implemented.** It comes from
+([#1332](https://github.com/jackgeek/climon2/issues/1332)), and a paired
+browser's sign-in on the socket
+([#1333](https://github.com/jackgeek/climon2/issues/1333)), after which it is
+told what the monitor lists
+([#1337](https://github.com/jackgeek/climon2/issues/1337)), and can pair
+another browser
+([#1359](https://github.com/jackgeek/climon2/issues/1359)). Of
+notifications, what makes one private in transit ([THR-17](#thr-17)) is
+implemented: its encryption to the browser, its one size and its signed
+request
+([#1418](https://github.com/jackgeek/climon2/issues/1418)). Of
+[THR-18](#thr-18), this much is implemented: a browser turns its own
+notifications on, over its signed-in connection, and until one does the web
+monitor contacts nothing outside the machine and has no key to send with;
+and a notification goes only to a browser that is paired at that moment
+([#1419](https://github.com/jackgeek/climon2/issues/1419)). Removing the
+subscription of a pairing that ended is not. No released web monitor sends
+a notification yet or lets a browser subscribe: it has nothing that carries
+one to a push service. Nothing else here is implemented.** It comes from
 [Define the web monitor threat model and security goals](https://github.com/jackgeek/climon2/issues/234),
 part of
 [Chart the web monitor specification](https://github.com/jackgeek/climon2/issues/229),
@@ -273,6 +290,23 @@ and recorded in
   web monitor for five minutes.
 - A passkey, opted into after pairing, lets a browser pair again without a
   code. The web monitor stores only its public part.
+- A passkey is added only over a paired browser's signed-in connection, for
+  a challenge that connection was given in the last two minutes, and only
+  when its device says that it verified its user and that it made the
+  passkey for the address that browser was paired at. Anything else the
+  browser returns is refused: another algorithm than ES256, an attestation,
+  an extension, and bytes after what the protocol names.
+- A passkey is removed from the serving machine and from any paired
+  browser's web view, and nothing is asked first. The web monitor keeps no
+  copy of its file of passkeys, so a removed passkey is known to it no
+  longer from the moment the file is changed. Removing a passkey ends no
+  pairing: a browser that is paired stays paired until it is revoked
+  ([THR-01](#thr-01)).
+- **Stated limit:** the web monitor asks for no attestation, so it does not
+  know which make of device holds a passkey and relies on the device's own
+  statement that it verified its user. A passkey that a password manager
+  syncs to the user's other devices is accepted: adding one is the user's
+  own act ([THR-11](#thr-11)).
 - The code that checks a browser's signature, and a passkey's, comes from
   RustCrypto, a project that publishes cryptography written in Rust
   ([ADR 0024](../adr/0024-web-monitor-links-a-closed-list-of-crates.md)).
@@ -368,6 +402,12 @@ and recorded in
   needs it.
 - Where the browser supports it, the page's own code cannot turn text into
   markup ([THR-07](#thr-07)).
+- Every response also tells the browser which of its features the page may
+  ask for. The page may read and write the clipboard, use passkeys, fill the
+  screen and keep the screen awake, each at its own address only: a page of
+  another site that the browser shows inside it gets none of them. Every
+  other feature the list names is denied, the camera, the microphone and the
+  location among them.
 - No other site can frame the page ([THR-08](#thr-08)), read its files or keep
   a handle on its window. The web monitor never grants another site access to
   a response.

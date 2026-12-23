@@ -6,22 +6,63 @@
 //! through [`crate::supplied`] first.
 use crate::{
     clock::Now,
-    control,
+    control, heartbeat,
     log::Log,
-    pairing::{self, Ending, Event, Happened},
+    pairing::{self, Ending, Event, Happened, Starter},
+    refused::{self, Counts, Minutes, Reason},
     request,
     running::StillRunning,
     settings,
     start::Serving,
+    supplied::Supplied,
     terminal::Lines,
-    visitors,
+    transport::{Reach, Reader, Reported},
+    views, visitors,
 };
 use std::io;
+
+/// A transport reported `one`: what it is served as for this run, or
+/// that it is no address. The record holds nothing the transport wrote
+/// but the address the web monitor read, and the provider's name as it
+/// is shown.
+fn reported(one: &Reported) {
+    let transport = one.transport.as_str();
+    let Some(address) = &one.address else {
+        tracing::warn!(transport, "transport reported what is no address");
+        return;
+    };
+    let (reads, reach) = (read_by(one.reads.as_ref()), reached_by(one.reach));
+    tracing::info!(transport, %address, reads, reach, "transport reported an address");
+}
+
+/// Who reads an address, as a record says it.
+fn read_by(reads: Option<&Reader>) -> &str {
+    match reads {
+        Some(Reader::Devices) => "your devices only",
+        Some(Reader::Provider(provider)) => provider.as_str(),
+        None => NOT_KNOWN,
+    }
+}
+
+/// Who reaches an address, as a record says it.
+fn reached_by(reach: Option<Reach>) -> &'static str {
+    match reach {
+        Some(Reach::Gated) => "gated",
+        Some(Reach::Open) => "open",
+        None => NOT_KNOWN,
+    }
+}
+
+/// A fact that a transport did not report, or reported in words the web
+/// monitor does not know.
+const NOT_KNOWN: &str = "not known";
 
 pub(crate) struct Records {
     log: Log,
     terminal: Lines,
     running: StillRunning,
+    /// When the next summary of the visitors is due.
+    minutes: Minutes,
 }
 
 impl Records {
@@ -31,6 +72,7 @@ impl Records {
             log,
             terminal,
             running: StillRunning::since(started.monotonic),
+            minutes: Minutes::since(started.monotonic),
         }
     }
 
@@ -44,6 +86,8 @@ impl Records {
             listen = %listening,
             settings = %settings::effective(serving.config())?,
             visitors_most = visitors::MOST,
+            visitor_ms_most = visitors::WITHIN.as_millis(),
+            visitors_summary_ms = refused::EVERY.as_millis(),
             request_head_bytes_most = visitors::HEAD_MOST,
             request_headers_most = visitors::HEADERS_MOST,
             request_body_bytes_most = request::BODY_MOST,
@@ -52,18 +96,68 @@ impl Records {
             pairing_approval_ms_most = pairing::APPROVAL_WITHIN.as_millis(),
             commands_most = control::MOST,
             command_message_bytes_most = control::LINE_MOST,
+            hello_ms_most = views::HELLO_WITHIN.as_millis(),
+            ping_ms = heartbeat::EVERY.as_millis(),
+            silence_ms_most = heartbeat::SILENCE.as_millis(),
             "web monitor started"
         );
-        let line = format!("listening on {listening}. Press Ctrl+C to stop.");
-        self.say(now, &line);
+        serving.reported().iter().for_each(reported);
+        let mut lines = vec![format!("listening on {listening}. Press Ctrl+C to stop.")];
+        lines.extend(serving.described());
+        self.terminal.say_all(now.wall, &lines);
+        if let Some(problem) = serving.preferences().problem() {
+            self.preferences_problem(now, problem);
+        }
         self.tell_trouble(now);
         Ok(())
+    }
+
+    /// The web view preferences file has `problem`, its first, which names
+    /// a field or a kind of mistake and nothing the file holds (F18).
+    fn preferences_problem(&mut self, now: Now, problem: &str) {
+        tracing::warn!(problem, "web view preferences not used as they are");
+        let line = format!("web view preferences: {problem}; using defaults");
+        self.say(now, &line);
     }
 
     /// A turn of the web monitor's loop begins at `now`: records and tells
     /// what is due then.
     pub(crate) fn turn(&mut self, now: Now) {
         self.running.record(now.monotonic);
+        self.tell_trouble(now);
+    }
+
+    /// A turn of the web monitor's loop ends at `now`, with `refused`
+    /// holding what its visitors were refused since the last summary (D5,
+    /// D14, M39). At each whole minute of the run, the numbers there are
+    /// leave as one record and one line, by reason, and none are left. A
+    /// minute with nothing refused leaves nothing. So there is at most one
+    /// summary a minute, whatever the visitors do.
+    pub(crate) fn visitors(&mut self, now: Now, refused: &mut Counts) {
+        if !self.minutes.due(now.monotonic) {
+            return;
+        }
+        let Some(counts) = refused.take() else {
+            return;
+        };
+        tracing::info!(
+            total = counts.total(),
+            address = counts.of(Reason::Address),
+            path = counts.of(Reason::Path),
+            origin = counts.of(Reason::Origin),
+            headers = counts.of(Reason::Headers),
+            body = counts.of(Reason::Body),
+            build = counts.of(Reason::Build),
+            request = counts.of(Reason::Request),
+            not_http = counts.of(Reason::NotHttp),
+            not_paired = counts.of(Reason::NotPaired),
+            no_pairing = counts.of(Reason::NoPairing),
+            displaced = counts.of(Reason::Displaced),
+            deadline = counts.of(Reason::Deadline),
+            "visitors refused"
+        );
+        let line = format!("visitors refused: {} ({})", counts.total(), counts.said());
+        self.say(now, &line);
         self.tell_trouble(now);
     }
 
@@ -81,17 +175,31 @@ impl Records {
     /// line holds a pairing code, a check number or a key (D9).
     pub(crate) fn pairing(&mut self, now: Now, event: &Event) {
         match &event.happened {
-            Happened::Started(address) => {
-                tracing::info!(%address, by = SERVING_MACHINE, "pairing started");
-                let line = format!("pairing started on {SERVING_MACHINE} for {address}");
-                self.say(now, &line);
-            }
+            Happened::Started { address, by } => self.pairing_started(now, event, address, by),
             Happened::WrongCode(address) => tracing::info!(%address, "wrong pairing code"),
             // It is told to the place that approves, and admits nobody.
             Happened::Entered(_) => {}
             Happened::Ended(ending) => self.pairing_ended(now, ending),
         }
         self.tell_trouble(now);
+    }
+
+    /// A pairing was started for `address`: on the serving machine, or
+    /// in a web view of the paired browser `by`, which is named with its
+    /// browser ID.
+    fn pairing_started(&mut self, now: Now, event: &Event, address: &str, by: &Option<Supplied>) {
+        let line = match (&event.starter, by) {
+            (Starter::Browser { key, .. }, Some(name)) => {
+                let id = key.browser_id();
+                tracing::info!(%address, by = %name, %id, "pairing started");
+                format!("pairing started in {name} ({id}) for {address}")
+            }
+            _ => {
+                tracing::info!(%address, by = SERVING_MACHINE, "pairing started");
+                format!("pairing started on {SERVING_MACHINE} for {address}")
+            }
+        };
+        self.say(now, &line);
     }
 
     /// A pairing ended. A completed one names the browser, its browser
@@ -130,6 +238,23 @@ impl Records {
     }
 }
 
+/// The choice of a web view for the preference `field` could not be saved
+/// (F19). The web view says so to its user, and the terminal does not. The
+/// record does not hold the choice.
+pub(crate) fn preference_not_saved(field: &str, error: &io::Error) {
+    tracing::warn!(field, %error, "web view preference not saved");
+}
+
+/// A visitor was refused for `reason` (D5, D7, D8). It is one record at the
+/// most detailed level, which holds the reason and nothing the visitor
+/// sent: no address and no description of a browser. A failed credential
+/// check has no record of its own at any level.
+pub(crate) fn visitor_refused(reason: Reason) {
+    if reason.listed() {
+        tracing::debug!(reason = reason.word(), "visitor refused");
+    }
+}
+
 /// Where a pairing is started with `c2 web pair`.
 const SERVING_MACHINE: &str = "this machine";
 /// The method of a pairing that a code started.
@@ -148,10 +273,11 @@ fn cause(signal: u32) -> &'static str {
 pub(crate) mod tests {
     use super::*;
     use crate::{
-        listen::tests::any_port,
-        log::tests::{Held, logged},
+        log::tests::{Held, logged, logged_at},
+        request::Addresses,
         start,
         terminal::tests::Printed,
+        transport::{Reach, Reads, tests::report},
     };
     use serde_json::{Value, json};
     use std::{fs, time::Duration};
@@ -193,6 +319,89 @@ pub(crate) mod tests {
         value.split(' ').next().unwrap()
     }
 
+    /// WLOG-03 (D5, D14, M39): what the visitors were refused leaves as
+    /// one record and one line at each whole minute of the run, by reason,
+    /// and not a millisecond before. Nothing is left to count twice, and a
+    /// minute with nothing refused leaves nothing.
+    #[test]
+    fn wlog_03_the_visitors_are_one_record_and_one_line_a_minute_by_reason() {
+        let milli_before = Now {
+            monotonic: Duration::from_millis(59_999),
+            ..after(59)
+        };
+        let mut refused = Counts::default();
+        let (log, printed) = recorded(usize::MAX, |records| {
+            for (times, reason) in Reason::ALL.into_iter().enumerate() {
+                (0..=times).for_each(|_| refused.count(reason));
+            }
+            records.visitors(milli_before, &mut refused);
+            assert_eq!(refused.total(), 78, "not due yet");
+            records.visitors(after(60), &mut refused);
+            assert_eq!(refused.total(), 0, "taken");
+            // Nothing was refused in the second minute.
+            records.visitors(after(120), &mut refused);
+            // Refused in the third, and told at its end.
+            refused.count(Reason::Deadline);
+            records.visitors(after(179), &mut refused);
+            records.visitors(after(180), &mut refused);
+            records.visitors(after(180), &mut refused);
+        });
+        let records: Vec<&str> = log.lines().collect();
+        assert_eq!(records.len(), 2, "{log}");
+        assert!(records[0].contains(" INFO "), "{log}");
+        assert!(
+            records[0].ends_with(
+                "visitors refused total=78 address=1 path=2 origin=3 headers=4 body=5 \
+                 build=6 request=7 not_http=8 not_paired=9 no_pairing=10 displaced=11 \
+                 deadline=12"
+            ),
+            "{log}"
+        );
+        assert!(
+            records[1].ends_with(
+                "visitors refused total=1 address=0 path=0 origin=0 headers=0 body=0 \
+                 build=0 request=0 not_http=0 not_paired=0 no_pairing=0 displaced=0 \
+                 deadline=1"
+            ),
+            "{log}"
+        );
+        assert_eq!(
+            printed,
+            "2026-12-23 00:06:09 c2 web: visitors refused: 78 (1 at an address not served, \
+             2 not found, 3 not from the page, 4 with headers too large, \
+             5 with a body too large or not allowed, 6 from another version's page, \
+             7 malformed, 8 not HTTP, 9 not paired, 10 pairing with no code outstanding, \
+             11 displaced by newer connections, 12 unfinished after 10 seconds)\n\
+             2026-12-23 00:08:09 c2 web: visitors refused: 1 (1 unfinished after 10 seconds)\n"
+        );
+    }
+
+    /// WLOG-03 (D5, D7, D8): one refusal is one record at the most detailed
+    /// level, which holds its reason and nothing else, and no record at the
+    /// normal level. A failed credential check has no record of its own at
+    /// any level.
+    #[test]
+    fn wlog_03_a_single_refusal_is_recorded_only_at_the_most_detailed_level() {
+        let refuse_all = || Reason::ALL.into_iter().for_each(visitor_refused);
+        let held = Held::with_room(usize::MAX);
+        logged_at("info", &held, |_| refuse_all());
+        assert_eq!(held.text(), "", "at the normal level");
+        let held = Held::with_room(usize::MAX);
+        logged(&held, |_| refuse_all());
+        let log = held.text();
+        let records: Vec<&str> = log.lines().collect();
+        let listed = Reason::ALL.into_iter().filter(|reason| reason.listed());
+        let expected: Vec<String> = listed
+            .map(|reason| format!("visitor refused reason=\"{}\"", reason.word()))
+            .collect();
+        assert_eq!(records.len(), expected.len(), "{log}");
+        for (record, expected) in records.iter().zip(&expected) {
+            assert!(record.contains(" DEBUG "), "{log}");
+            assert!(record.ends_with(expected.as_str()), "{log}");
+        }
+        assert!(!log.contains("not_paired"), "{log}");
+    }
+
     /// D2, M37, D14: a start leaves one record, with the version, the
     /// addresses, the effective settings and the release's limits, and one
     /// line that names the addresses.
@@ -200,7 +409,7 @@ pub(crate) mod tests {
     fn a_start_is_one_record_with_its_settings_and_limits_and_one_line() {
         let home = start::tests::home();
         fs::write(home.path().join("config.toml"), "web.pairing_days = 7\n").unwrap();
-        let serving = start::start(home.path(), &any_port, Duration::ZERO).unwrap();
+        let serving = start::tests::plain(home.path());
         let listening = serving.listening().unwrap();
         let (log, printed) = recorded(usize::MAX, |records| {
             records.started(after(0), &serving).unwrap();
@@ -217,6 +426,11 @@ pub(crate) mod tests {
         assert_eq!(settings["web.pairing_days"], json!(7));
         assert_eq!(settings["web.port"], json!(7280));
         assert_eq!(field(&log, "visitors_most"), "64");
+        assert_eq!(field(&log, "visitor_ms_most"), "10000");
+        assert_eq!(field(&log, "visitors_summary_ms"), "60000");
+        assert_eq!(field(&log, "hello_ms_most"), "10000");
+        assert_eq!(field(&log, "ping_ms"), "5000");
+        assert_eq!(field(&log, "silence_ms_most").trim_end(), "15000");
         assert_eq!(field(&log, "request_head_bytes_most"), "32768");
         assert_eq!(field(&log, "request_headers_most"), "64");
         assert_eq!(field(&log, "request_body_bytes_most"), "16384");
@@ -225,12 +439,148 @@ pub(crate) mod tests {
         assert_eq!(field(&log, "pairing_approval_ms_most"), "300000");
         assert_eq!(field(&log, "commands_most"), "16");
         assert_eq!(field(&log, "command_message_bytes_most").trim(), "65536");
+        let lines: Vec<&str> = printed.lines().collect();
         assert_eq!(
-            printed,
-            format!(
-                "2026-12-23 00:05:09 c2 web: listening on {listening}. Press Ctrl+C to stop.\n"
-            )
+            lines[0],
+            format!("2026-12-23 00:05:09 c2 web: listening on {listening}. Press Ctrl+C to stop.")
         );
+        assert_eq!(
+            lines[1..],
+            [
+                "2026-12-23 00:05:09 c2 web:   http://localhost:7280",
+                "2026-12-23 00:05:09 c2 web:       The web monitor cannot tell what forwards to \
+                 this port: whatever does is served as localhost, and only a paired browser \
+                 gets in.",
+                "2026-12-23 00:05:09 c2 web: Stop the transport when you stop the web monitor, \
+                 and take particular care on a machine other people can log in to.",
+            ]
+        );
+    }
+
+    /// WREQ-06 (R10, A31; D14): after the line that it listens come the
+    /// lines about its addresses and the advice, each dated as every line
+    /// is. An address a transport reported is one record more, with the
+    /// transport and what is known of who reads and who reaches it; a
+    /// report that is no address is a warning that repeats nothing of it.
+    #[test]
+    fn wreq_06_a_start_says_who_can_read_each_address_and_records_what_was_reported() {
+        let home = start::tests::home();
+        let listed = "web.addresses = [\"https://web.example.com\"]\n";
+        fs::write(home.path().join("config.toml"), listed).unwrap();
+        let reports = vec![
+            report(
+                "https://box.tail1234.ts.net",
+                Some(Reads::Devices),
+                Some(Reach::Gated),
+            ),
+            report(
+                "https://abc.devtunnels.example",
+                Some(Reads::Provider("Micro\u{1b}soft".to_owned())),
+                Some(Reach::Open),
+            ),
+            report("https://quiet.example", None, None),
+            report("http://secret.example/\u{1b}", None, None),
+        ];
+        let serving = start::tests::reporting(home.path(), "mytunnel", reports);
+        let listening = serving.listening().unwrap();
+        let (log, printed) = recorded(usize::MAX, |records| {
+            records.started(after(0), &serving).unwrap();
+        });
+        let records: Vec<&str> = log.lines().collect();
+        assert_eq!(records.len(), 5, "{log}");
+        assert!(records[0].contains("web monitor started"), "{log}");
+        for (record, expected) in records[1..].iter().zip([
+            "INFO climon2_web::records: transport reported an address transport=\"mytunnel\" \
+             address=https://box.tail1234.ts.net reads=\"your devices only\" reach=\"gated\"",
+            "INFO climon2_web::records: transport reported an address transport=\"mytunnel\" \
+             address=https://abc.devtunnels.example reads=\"Microsoft\" reach=\"open\"",
+            "INFO climon2_web::records: transport reported an address transport=\"mytunnel\" \
+             address=https://quiet.example reads=\"not known\" reach=\"not known\"",
+            "WARN climon2_web::records: transport reported what is no address transport=\"mytunnel\"",
+        ]) {
+            assert!(record.trim_end().ends_with(expected), "{record}");
+        }
+        assert!(!log.contains("secret") && !printed.contains("secret"));
+
+        let third = "Treat this address as readable and changeable by a third party.";
+        let open = "Anyone who knows this address can reach it; only a paired browser gets in.";
+        let expected = [
+            format!("listening on {listening}. Press Ctrl+C to stop."),
+            "  http://localhost:7280".to_owned(),
+            "      The web monitor cannot tell what forwards to this port: whatever does is \
+             served as localhost, and only a paired browser gets in."
+                .to_owned(),
+            "  https://web.example.com".to_owned(),
+            format!("      {third}"),
+            "      The web monitor cannot tell whether this address is open to anyone; only a \
+             paired browser gets in."
+                .to_owned(),
+            "  https://box.tail1234.ts.net        transport mytunnel".to_owned(),
+            "      Only your own devices can read this traffic.".to_owned(),
+            "      The provider lets in only the people you allowed; after that, only a paired \
+             browser gets in."
+                .to_owned(),
+            "  https://abc.devtunnels.example        transport mytunnel".to_owned(),
+            "      Microsoft can read and change everything sent through this address.".to_owned(),
+            format!("      {open}"),
+            "  https://quiet.example        transport mytunnel".to_owned(),
+            format!("      {third}"),
+            format!("      {open}"),
+            "  transport mytunnel: an address it reported is not an \"https://\" origin and is \
+             not served"
+                .to_owned(),
+            "Stop the transport when you stop the web monitor, and take particular care on a \
+             machine other people can log in to."
+                .to_owned(),
+        ];
+        let dated: Vec<String> = expected
+            .iter()
+            .map(|line| format!("2026-12-23 00:05:09 c2 web: {line}"))
+            .collect();
+        assert_eq!(printed.lines().collect::<Vec<_>>(), dated);
+    }
+
+    /// WPREF-02 (F18, D9): a preferences file with problems leaves one more
+    /// record and one more line. Both name its first problem and hold
+    /// nothing of the file.
+    #[test]
+    fn wpref_02_a_wrong_preferences_file_is_one_record_and_one_line() {
+        let home = start::tests::home();
+        let text = "version = 1\nsidebar = \"secret\"\nbell = \"secret\"\n";
+        fs::write(home.path().join("web-preferences.toml"), text).unwrap();
+        let serving = start::tests::plain(home.path());
+        let (log, printed) = recorded(usize::MAX, |records| {
+            records.started(after(0), &serving).unwrap();
+        });
+        let [_, record] = log.lines().collect::<Vec<_>>()[..] else {
+            panic!("{log}");
+        };
+        let must = "must be \"expanded\" or \"collapsed\" or \"closed\"";
+        assert!(record.contains(" WARN "), "{record}");
+        assert!(record.contains("web view preferences not used as they are"));
+        assert!(record.contains(&format!("sidebar {}", must.replace('"', "\\\""))));
+        let [_, _, _, _, line] = printed.lines().collect::<Vec<_>>()[..] else {
+            panic!("{printed}");
+        };
+        let expected = format!("web view preferences: sidebar {must}; using defaults");
+        assert_eq!(line, format!("2026-12-23 00:05:09 c2 web: {expected}"));
+        assert!(!log.contains("secret") && !printed.contains("secret"));
+    }
+
+    /// WPREF-03 (F19): a choice that cannot be saved is one record, with
+    /// the field and why.
+    #[test]
+    fn wpref_03_a_choice_not_saved_is_one_record() {
+        let (log, printed) = recorded(usize::MAX, |_| {
+            preference_not_saved("bell", &io::Error::other("no room"));
+        });
+        assert_eq!(log.lines().count(), 1, "{log}");
+        assert!(log.contains(" WARN "), "{log}");
+        assert!(
+            log.ends_with("web view preference not saved field=\"bell\" error=no room\n"),
+            "{log}"
+        );
+        assert_eq!(printed, "");
     }
 
     /// D2, D14: a stop leaves one record and one line, which say what
@@ -254,17 +604,24 @@ pub(crate) mod tests {
     }
 
     fn event(happened: Happened) -> Event {
-        Event {
-            starter: crate::pairing::Starter(1),
-            happened,
-        }
+        from(Starter::Command(1), happened)
+    }
+
+    fn from(starter: Starter, happened: Happened) -> Event {
+        Event { starter, happened }
     }
 
     /// What one pairing event leaves in the log, after its level, and on
     /// the terminal, after its time.
     fn pairing_recorded(happened: Happened) -> (String, String) {
+        event_recorded(&event(happened))
+    }
+
+    /// What the pairing event `event` leaves, as [`pairing_recorded`]
+    /// gives it.
+    fn event_recorded(event: &Event) -> (String, String) {
         let (log, printed) = recorded(usize::MAX, |records| {
-            records.pairing(after(HOUR), &event(happened));
+            records.pairing(after(HOUR), event);
         });
         assert!(log.lines().count() <= 1, "{log}");
         let record = log.split_once(" INFO ").or(log.split_once(" ERROR "));
@@ -287,8 +644,12 @@ pub(crate) mod tests {
         use crate::pairing::{Ending, Why, tests::browser};
         const HERE: &str = "http://localhost:7280";
         let phone = || browser(crate::key::tests::BASE_POINT, "My \"phone\"\u{1b}[2J");
+        let started = |by: Option<&str>| Happened::Started {
+            address: HERE.to_owned(),
+            by: by.map(Supplied::new),
+        };
         assert_eq!(
-            pairing_recorded(Happened::Started(HERE.to_owned())),
+            pairing_recorded(started(None)),
             (
                 format!("pairing started address={HERE} by=\"this machine\"\n"),
                 format!("pairing started on this machine for {HERE}\n")
@@ -307,6 +668,25 @@ pub(crate) mod tests {
         );
         let named = "\"My \\\"phone\\\"[2J\"";
         let address = &phone().address;
+        // Started in a web view: the paired browser is named, with its
+        // browser ID. A name without a browser is no paired browser's.
+        let laptop = Starter::browser(&phone());
+        let by_laptop = started(Some("My \"phone\"\u{1b}[2J"));
+        assert_eq!(
+            event_recorded(&from(laptop.clone(), by_laptop.clone())),
+            (
+                format!("pairing started address={HERE} by={named} id=9ce2277e\n"),
+                format!("pairing started in {named} (9ce2277e) for {HERE}\n")
+            )
+        );
+        for event in [event(by_laptop), from(laptop, started(None))] {
+            let (record, line) = event_recorded(&event);
+            assert!(record.ends_with("by=\"this machine\"\n"), "{record}");
+            assert_eq!(
+                line,
+                format!("pairing started on this machine for {HERE}\n")
+            );
+        }
         assert_eq!(
             pairing_recorded(Happened::Ended(Ending::Paired(phone()))),
             (
@@ -362,7 +742,7 @@ pub(crate) mod tests {
             site::{Site, tests::zeros},
         };
         let folder = tempfile::tempdir().unwrap();
-        let mut site = Site::new(folder.path(), 7280, zeros);
+        let mut site = Site::new(folder.path(), Addresses::new(7280, &[]), zeros);
         let post = |site: &mut Site, code: &str| {
             let body = json!({ "code": code, "key": text(BASE_POINT), "name": "Phone" });
             let body = body.to_string();
@@ -374,12 +754,13 @@ pub(crate) mod tests {
             site.post(&posting, body.as_bytes(), after(0));
         };
         let (code, _) = site
-            .start(Starter(1), "http://localhost:7280", after(0))
+            .start(Starter::Command(1), None, "http://localhost:7280", after(0))
             .unwrap()
             .unwrap();
         post(&mut site, "33333333");
         post(&mut site, &code.text());
-        assert!(site.approve(Starter(1), "Phone", after(0)));
+        let approved = site.approve(&Starter::Command(1), "Phone", after(0));
+        assert_eq!(approved, Some(true));
         let events = site.events();
         assert_eq!(events.len(), 4);
         let (log, printed) = recorded(usize::MAX, |records| {
@@ -450,17 +831,19 @@ pub(crate) mod tests {
         );
     }
 
-    /// D13: a start whose own record is lost says so right after its line.
+    /// D13: a start whose own record is lost says so right after its
+    /// lines.
     #[test]
     fn a_log_that_fails_at_the_start_is_told_after_the_start_line() {
         let home = start::tests::home();
-        let serving = start::start(home.path(), &any_port, Duration::ZERO).unwrap();
+        let serving = start::tests::plain(home.path());
         let (_, printed) = recorded(0, |records| {
             records.started(after(0), &serving).unwrap();
         });
         let lines: Vec<_> = printed.lines().collect();
-        assert_eq!(lines.len(), 2, "{printed}");
+        assert_eq!(lines.len(), 5, "{printed}");
         assert!(lines[0].contains("listening on "), "{printed}");
-        assert!(lines[1].contains("the log cannot be written"), "{printed}");
+        assert!(lines[3].contains("Stop the transport when"), "{printed}");
+        assert!(lines[4].contains("the log cannot be written"), "{printed}");
     }
 }

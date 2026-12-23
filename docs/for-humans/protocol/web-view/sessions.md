@@ -1,0 +1,77 @@
+# sessions
+
+The sessions the monitor lists: which are new or changed, and which are no
+longer listed. See the
+[shared rules](README.md), the [glossary](../../../../GLOSSARY.md) and the
+[technical terms](../TERMS.md).
+
+**Status: implemented
+([#1337](https://github.com/jackgeek/climon2/issues/1337)). `history`
+is always false and `copy` always null until a web view can show a session
+and fetch a copy.**
+
+## The web monitor sends
+
+After [`hello`](hello.md), as many messages as the whole list takes, and at
+least one. Later, one or more whenever rows change. Each is one text message
+that holds a [JSON](../TERMS.md#json) object with exactly these fields:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `type` | text | `sessions` |
+| `rows` | list of rows | Each row that is new or changed, whole. |
+| `gone` | list of text | The session reference of each session that is no longer listed. |
+| `complete` | true or false | False until the message that ends the first full list. True in that one and every later one. |
+
+A row has exactly these fields:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `session` | text | Its session reference. |
+| `name`, `note` | text or null | Its [annotations](../../../../GLOSSARY.md#annotations), null when unset. |
+| `colour` | text or null | The token of its colour, such as `bright-blue`. |
+| `title` | text or null | The latest title its program set. |
+| `command` | text | Its command and arguments. |
+| `state` | text | Its status as one of the words below. |
+| `status` | text | Its status in the monitor's own words, such as `Failed (exit 3)`. |
+| `changed` | whole number | When its status changed, in milliseconds since the Unix epoch. |
+| `order` | whole number from 0 | Its place among the monitor's groups. |
+| `history` | true or false | Whether its earlier output is kept for this monitor. |
+| `copy` | object or null | `number` and `size` of its latest clipboard copy. |
+| `delete` | text | What Delete offers: `terminate`, `remove`, or `pending` while one is under way. |
+| `annotate` | text or null | Why its annotations cannot be changed now, if they cannot. |
+
+`state` is one of `needs_attention`, `acknowledged`, `running`, `idle`,
+`failed_exit`, `failed_signal`, `succeeded`, `starting`,
+`awaiting_resources`, `unavailable`, `disconnected`, `link_lost`, `on_hold`,
+`upgrade`, `link_disconnected`, `dialling`, `terminating`, `removing`,
+`relay_full` and `pair_again`.
+
+## Rules
+
+- The web view keeps the rows it has and changes only those a message names.
+  It first removes the sessions in `gone`, then takes each row in place of
+  the one it had for that session.
+- The page sorts by `order`, the smallest first, then by `changed`, the
+  newest first, then by session ID, and by relay for two sessions of one ID.
+  That is the monitor's order, which the rows of one message also have.
+- A row always fits one message. A title or a command that takes more than
+  24,000 [bytes](../TERMS.md#byte) as JSON is cut between characters and ends
+  with `…`.
+- Control characters in a title or a command are written out as text, such as
+  `\u{1b}`. The page shows every text as text and never as markup, because a
+  program in a session, perhaps on another machine, chose it.
+- A web view that is behind gets the newest rows alone. It may never hear of
+  a session that came and went.
+- It has no answer.
+
+## Example
+
+```text
+<- {"type":"sessions","rows":[{"session":"0b7c…","name":"api","title":null,
+    "command":"cargo watch","colour":"bright-blue","note":null,
+    "state":"running","status":"Running","changed":1797498720123,"order":2,
+    "history":false,"copy":null,"delete":"terminate","annotate":null}],
+    "gone":[],"complete":true}
+<- {"type":"sessions","rows":[],"gone":["0b7c…"],"complete":true}
+```

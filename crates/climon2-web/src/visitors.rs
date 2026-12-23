@@ -1,11 +1,12 @@
-//! The connections of visitors: everyone who reaches the web monitor
-//! without a credential, which so far is everyone. A visitor's request is
-//! checked ([`crate::request`]) and gets a file of the page, the redirect
-//! to `localhost` or one fixed refusal, each with the fixed headers
-//! ([`crate::answers`]).
+//! The connections of visitors: everyone who reaches the web monitor and
+//! has not signed in. A visitor's request is checked ([`crate::request`])
+//! and gets a file of the page, the redirect to `localhost` or one fixed
+//! refusal, each with the fixed headers ([`crate::answers`]).
 //!
 //! No visitor can make the web monitor wait or hold more than a bounded
-//! amount: a connection is only read when it has bytes, and for at most
+//! amount: a connection has [`WITHIN`] from the moment it was accepted,
+//! whatever it has done by then, and is then closed without a word; it is
+//! only read when it has bytes, and for at most
 //! [`TURN_MOST`] bytes before the others get their turn; a request's head
 //! is at most [`HEAD_MOST`] bytes; an answer is written only as fast as
 //! the visitor takes it, at most [`TURN_MOST`] bytes a turn, and its body
@@ -13,20 +14,45 @@
 //! visitors exist at once, the newest taking the place of the oldest. A
 //! pairing request's body is read for no more than the bytes it declared,
 //! [`request::BODY_MOST`] at most, and answered once those have arrived.
+//!
+//! A visitor that asks for the socket is still a visitor: it is sent a
+//! challenge, and stays one until it has signed in ([`crate::signin`]),
+//! within the same [`WITHIN`]. A good answer makes it a web view's
+//! connection, which leaves this module ([`Signed`]). Any other message
+//! closes the socket with "not paired", and so does every answer that
+//! does not sign a browser in: none is told what was wrong. A page of
+//! another build is told to reload before any challenge.
+//!
+//! What a visitor is refused is told to the [`Desk`], which counts it by
+//! reason ([`crate::refused`]): each refusal, a connection that made room
+//! for a newer one and one that reached its time without its answer.
 use crate::{
-    answers::{Answer, Refusal},
-    page,
-    request::{self, Asked, Posting, Request},
+    answers::{self, Answer},
+    browsers::Paired,
+    refused::Reason,
+    request::{Addresses, Opening, Posting},
+    signin::Challenge,
+    socket::Socket,
 };
 use climon2_platform::waiting::{Interest, Watch};
+use head::{Head, head};
+pub(crate) use signing::Signed;
 use std::{
     collections::VecDeque,
     io::{self, IoSlice, Read, Write},
+    mem,
     net::{Shutdown, TcpStream},
+    time::Duration,
 };
 
-/// The most visitors at once (resolution #1134).
+mod head;
+mod signing;
+
+/// The most visitors at once (resolution #1134, item 30).
 pub(crate) const MOST: usize = 64;
+/// How long a visitor's connection lasts at most, from the moment it was
+/// accepted (resolution #1134, items 25 and 30).
+pub(crate) const WITHIN: Duration = Duration::from_secs(10);
 /// The most bytes of a request's first line and headers (web view
 /// protocol, HTTP paths, Refusals).
 pub(crate) const HEAD_MOST: usize = 32 * 1024;
@@ -38,50 +64,6 @@ const TURN_READS: usize = 16;
 /// The most bytes read from one visitor, and the most written to it,
 /// before the others get their turn.
 pub(crate) const TURN_MOST: usize = TURN_READS * READ_BYTES;
-
-/// What the bytes read so far are of a request's first line and headers.
-#[derive(Debug, Eq, PartialEq)]
-enum Head {
-    /// The answer to the request: its head is whole, or is already more
-    /// than this web monitor reads.
-    Complete(Answer),
-    /// A pairing request whose head is whole, and what came of its body
-    /// with the head.
-    Post(Posting, Vec<u8>),
-    /// More bytes are needed to tell.
-    Partial,
-    /// Not an HTTP request: it gets no answer.
-    Malformed,
-}
-
-/// Reads `bytes` as the start of an HTTP request to the web monitor that
-/// listens on `port`. A first line and headers longer than [`HEAD_MOST`],
-/// or more than [`HEADERS_MOST`] headers, get the refusal for that, whole
-/// or not. What follows the first line and headers does not count toward
-/// their length.
-fn head(bytes: &[u8], port: u16) -> Head {
-    let mut headers = [httparse::EMPTY_HEADER; HEADERS_MOST];
-    let mut parsed = httparse::Request::new(&mut headers);
-    match parsed.parse(bytes) {
-        Ok(httparse::Status::Complete(length)) if length <= HEAD_MOST => {
-            let request = Request {
-                method: parsed.method.unwrap_or(""),
-                target: parsed.path.unwrap_or(""),
-                headers: parsed.headers,
-            };
-            asked(&request, &bytes[length..], port)
-        }
-        Ok(httparse::Status::Partial) if bytes.len() < HEAD_MOST => Head::Partial,
-        Ok(_) | Err(httparse::Error::TooManyHeaders) => Head::Complete(too_large(bytes)),
-        Err(_) => Head::Malformed,
-    }
-}
-
-/// The refusal of a request whose first line and headers are more than
-/// this web monitor reads, without a body when the request is a `HEAD`.
-fn too_large(bytes: &[u8]) -> Answer {
-    Refusal::HEADERS.answer(!bytes.starts_with(b"HEAD "))
-}
 
 /// What one read of a visitor's connection came to.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -107,6 +89,15 @@ struct Sending {
 }
 
 impl Sending {
+    /// `answer`, of which nothing is written yet.
+    fn of(answer: Answer) -> Self {
+        Self {
+            answer,
+            sent: 0,
+            ended: false,
+        }
+    }
+
     /// What is written next: the rest of the head and the rest of the
     /// body, [`TURN_MOST`] bytes of the two at most. Both are empty once
     /// all is written.
@@ -134,8 +125,36 @@ enum Stage {
     /// Its answer, not yet all written. What it sends meanwhile is
     /// discarded.
     Answering(Sending),
+    /// The answer that opens the socket, not yet all written, and what
+    /// the visitor sent after its request. Nothing more is read from it
+    /// until the answer is written.
+    Upgrading(Sending, Opening, Vec<u8>),
+    /// The socket of a browser that was sent its challenge and has not
+    /// signed in.
+    Signing(Socket, Challenge),
+    /// A socket whose close is not all written yet.
+    Closing(Socket),
     /// It has its answer; what it sends after that is discarded.
     Answered,
+}
+
+impl Stage {
+    /// Whether the visitor is on its way to signing in: it asked for the
+    /// socket and has neither signed in nor been refused.
+    fn signing_in(&self) -> bool {
+        matches!(self, Self::Upgrading(..) | Self::Signing(..))
+    }
+
+    /// Whether the visitor has all of its answer, so that the end of its
+    /// connection takes nothing from it.
+    fn answered(&self) -> bool {
+        matches!(self, Self::Answered)
+    }
+
+    /// Whether the connection is a socket now: frames are read from it.
+    fn socket(&self) -> bool {
+        matches!(self, Self::Signing(..) | Self::Closing(_))
+    }
 }
 
 /// One visitor's connection.
@@ -143,40 +162,101 @@ enum Stage {
 struct Visitor {
     stream: TcpStream,
     stage: Stage,
+    /// When the connection was accepted, on the monotonic clock.
+    since: Duration,
+}
+
+/// What attending to a visitor came to.
+#[derive(Debug, Eq, PartialEq)]
+enum Attended {
+    /// It is still a visitor.
+    Stays,
+    /// Its connection is over.
+    Over,
+    /// It signed in as this paired browser.
+    SignedIn(Paired),
+}
+
+impl Attended {
+    /// A visitor that stays while `stays`, and is over otherwise.
+    fn while_it(stays: bool) -> Self {
+        if stays { Self::Stays } else { Self::Over }
+    }
 }
 
 impl Visitor {
-    /// Reads what the visitor has sent, without waiting for more and for
-    /// no more than a turn's worth, answers its request once the head is
-    /// whole, and writes what the visitor takes of the answer. False when
-    /// the connection is over. `posts` answers a pairing request.
-    fn attend(&mut self, port: u16, posts: Posts<'_>) -> bool {
-        let mut buffer = [u8::default(); READ_BYTES];
-        turn(|| self.read(&mut buffer, port, posts)) && self.send()
+    /// What a turn at `now` comes to for the visitor: over when its time
+    /// is up, attended to when it is `ready`, and otherwise as it was.
+    fn attended(
+        &mut self,
+        ready: bool,
+        now: Duration,
+        addresses: &Addresses,
+        desk: &mut dyn Desk,
+    ) -> Attended {
+        if now.saturating_sub(self.since) >= WITHIN {
+            self.cut(Reason::Deadline, desk);
+            Attended::Over
+        } else if ready {
+            self.attend(addresses, desk)
+        } else {
+            Attended::Stays
+        }
     }
 
-    /// Reads once, without waiting, and takes what was read.
-    fn read(&mut self, buffer: &mut [u8], port: u16, posts: Posts<'_>) -> Step {
+    /// The connection is ended for `reason`, which is none of the
+    /// visitor's own doing now. It is counted unless the visitor has all
+    /// of its answer.
+    fn cut(&self, reason: Reason, desk: &mut dyn Desk) {
+        if !self.stage.answered() {
+            desk.refused(reason);
+        }
+    }
+
+    /// Reads what the visitor has sent, without waiting for more and for
+    /// no more than a turn's worth, answers its request once the head is
+    /// whole, and writes what the visitor takes of the answer. Once its
+    /// connection is a socket, its messages are read instead. `desk`
+    /// answers a pairing request and judges an answer to a challenge.
+    fn attend(&mut self, addresses: &Addresses, desk: &mut dyn Desk) -> Attended {
+        if self.stage.socket() {
+            return self.converse(desk);
+        }
+        let mut buffer = [u8::default(); READ_BYTES];
+        if turn(|| self.read(&mut buffer, addresses, desk)) && self.send() {
+            self.upgraded(desk)
+        } else {
+            Attended::Over
+        }
+    }
+
+    /// Reads once, without waiting, and takes what was read. Nothing is
+    /// read while the answer that opens the socket is on its way: what
+    /// the visitor sends then is the socket's to read.
+    fn read(&mut self, buffer: &mut [u8], addresses: &Addresses, desk: &mut dyn Desk) -> Step {
+        if matches!(self.stage, Stage::Upgrading(..)) {
+            return Step::Wait;
+        }
         match self.stream.read(buffer) {
-            Ok(read) => self.take(&buffer[..read], port, posts),
+            Ok(read) => self.take(&buffer[..read], addresses, desk),
             Err(error) => failed(&error),
         }
     }
 
     /// Takes `bytes` the visitor sent: none when it ended its side.
-    fn take(&mut self, bytes: &[u8], port: u16, posts: Posts<'_>) -> Step {
+    fn take(&mut self, bytes: &[u8], addresses: &Addresses, desk: &mut dyn Desk) -> Step {
         if bytes.is_empty() {
             return self.end();
         }
         match &mut self.stage {
             Stage::Asking(asked) => {
                 asked.extend_from_slice(bytes);
-                let head = head(asked, port);
-                return self.headed(head, posts);
+                let head = head(asked, addresses);
+                return self.headed(head, desk);
             }
             Stage::Posting(_, body) => {
                 body.extend_from_slice(bytes);
-                self.posted(posts);
+                self.posted(desk);
             }
             // What it sends once it is answered is discarded.
             _ => {}
@@ -184,40 +264,57 @@ impl Visitor {
         Step::More
     }
 
-    /// Acts on what the bytes read so far are of the request's `head`.
-    fn headed(&mut self, head: Head, posts: Posts<'_>) -> Step {
+    /// Acts on what the bytes read so far are of the request's `head`. A
+    /// refusal is counted, and so is what is no request, which ends the
+    /// connection.
+    fn headed(&mut self, head: Head, desk: &mut dyn Desk) -> Step {
+        let head = match head {
+            Head::Malformed => {
+                desk.refused(Reason::NotHttp);
+                return Step::Over;
+            }
+            Head::Refused(reason, answer) => {
+                desk.refused(reason);
+                Head::Complete(answer)
+            }
+            head => head,
+        };
+        self.begin(head, desk);
+        Step::More
+    }
+
+    /// Begins what the request's `head` asks for, once it is whole.
+    fn begin(&mut self, head: Head, desk: &mut dyn Desk) {
         match head {
-            Head::Complete(answer) => self.answer(answer),
+            Head::Complete(answer) | Head::Refused(_, answer) => self.answer(answer),
             Head::Post(posting, body) => {
                 self.stage = Stage::Posting(posting, body);
-                self.posted(posts);
+                self.posted(desk);
             }
-            Head::Partial => {}
-            Head::Malformed => return Step::Over,
+            Head::Socket(opening, early) => {
+                let sending = Sending::of(answers::switching(&opening.accept));
+                self.stage = Stage::Upgrading(sending, opening, early);
+            }
+            Head::Partial | Head::Malformed => {}
         }
-        Step::More
     }
 
     /// Answers a pairing request once the body it declared has arrived.
     /// What it sent beyond that is not read.
-    fn posted(&mut self, posts: Posts<'_>) {
+    fn posted(&mut self, desk: &mut dyn Desk) {
         let Stage::Posting(posting, body) = &mut self.stage else {
             return;
         };
         if body.len() < posting.length {
             return;
         }
-        let answer = posts(posting, &body[..posting.length]);
+        let answer = desk.post(posting, &body[..posting.length]);
         self.answer(answer);
     }
 
     /// `answer` is on its way to the visitor from now on.
     fn answer(&mut self, answer: Answer) {
-        self.stage = Stage::Answering(Sending {
-            answer,
-            sent: 0,
-            ended: false,
-        });
+        self.stage = Stage::Answering(Sending::of(answer));
     }
 
     /// The visitor ended its side. Its connection is over, unless an
@@ -234,10 +331,11 @@ impl Visitor {
     /// Writes once, without waiting, what comes next of an answer that is
     /// on its way. When all of it is written, ends this side of the
     /// connection, which stays until the visitor ends its side: closed
-    /// while it still sends, it could lose the answer. False when the
-    /// answer could not be written.
+    /// while it still sends, it could lose the answer. The answer that
+    /// opens the socket ends nothing. False when the answer could not be
+    /// written.
     fn send(&mut self) -> bool {
-        let Stage::Answering(sending) = &mut self.stage else {
+        let (Stage::Answering(sending) | Stage::Upgrading(sending, ..)) = &mut self.stage else {
             return true;
         };
         match self
@@ -247,7 +345,7 @@ impl Visitor {
             Ok(written) => sending.sent += written,
             Err(error) => return failed(&error) == Step::Wait,
         }
-        if !sending.done() {
+        if !sending.done() || self.stage.signing_in() {
             return true;
         }
         self.stage = Stage::Answered;
@@ -259,10 +357,22 @@ impl Visitor {
     /// its side it sends nothing, and only the room is waited for.
     fn interest(&self) -> Interest {
         match &self.stage {
-            Stage::Answering(Sending { ended: true, .. }) => Interest::Write,
+            Stage::Answering(Sending { ended: true, .. })
+            | Stage::Upgrading(..)
+            | Stage::Closing(_) => Interest::Write,
             Stage::Answering(_) => Interest::ReadWrite,
-            Stage::Asking(_) | Stage::Posting(..) | Stage::Answered => Interest::Read,
+            Stage::Signing(socket, _) if socket.unsent() => Interest::ReadWrite,
+            Stage::Asking(_) | Stage::Posting(..) | Stage::Signing(..) | Stage::Answered => {
+                Interest::Read
+            }
         }
+    }
+
+    /// Whether its socket may hold a message that is to be read, which
+    /// the connection gives no sign of. Only a visitor that has its
+    /// challenge is read from its socket.
+    fn held(&self) -> bool {
+        matches!(&self.stage, Stage::Signing(socket, _) if socket.may_hold_more())
     }
 
     /// Whether the visitor's answer is still on its way.
@@ -272,17 +382,22 @@ impl Visitor {
     }
 }
 
-/// What answers a pairing request that passed every check, given its body:
-/// exactly the bytes it declared.
-pub(crate) type Posts<'a> = &'a mut dyn FnMut(&Posting, &[u8]) -> Answer;
+/// What the visitors are attended with: the pairing and the paired
+/// browsers of the web monitor.
+pub(crate) trait Desk {
+    /// The answer to a pairing request that passed every check, given
+    /// its body: exactly the bytes it declared.
+    fn post(&mut self, posting: &Posting, body: &[u8]) -> Answer;
 
-/// What the whole head `request` is, with `body`, the bytes that came after
-/// it so far.
-fn asked(request: &Request<'_>, body: &[u8], port: u16) -> Head {
-    match request::asked(request, port, page::FILES, page::BUILD) {
-        Asked::Answer(answer) => Head::Complete(answer),
-        Asked::Post(posting) => Head::Post(posting, body.to_vec()),
-    }
+    /// A new challenge for a connection whose request came to `address`.
+    fn challenge(&mut self, address: &str) -> io::Result<Challenge>;
+
+    /// The paired browser that the message `answer` signs in on the
+    /// connection that was sent `challenge`.
+    fn admits(&mut self, challenge: &Challenge, answer: &str) -> Option<Paired>;
+
+    /// A visitor was refused, or its connection ended, for `reason`.
+    fn refused(&mut self, reason: Reason);
 }
 
 /// One visitor's turn: takes a `step` at a time until one is not
@@ -307,31 +422,36 @@ pub(crate) fn failed(error: &io::Error) -> Step {
 #[derive(Debug)]
 pub(crate) struct Visitors {
     visitors: VecDeque<Visitor>,
-    /// The web monitor's own port, which the redirect names.
-    port: u16,
+    /// The addresses the web monitor is served at, which every request is
+    /// held to.
+    addresses: Addresses,
 }
 
 impl Visitors {
-    /// No visitors yet, of the web monitor that listens on `port`.
-    pub(crate) fn of(port: u16) -> Self {
+    /// No visitors yet, of the web monitor that is served at `addresses`.
+    pub(crate) fn of(addresses: Addresses) -> Self {
         Self {
             visitors: VecDeque::new(),
-            port,
+            addresses,
         }
     }
 
-    /// Takes a newly accepted connection. With [`MOST`] already there, the
-    /// oldest is closed to make room.
-    pub(crate) fn admit(&mut self, stream: TcpStream) {
+    /// Takes a connection that was accepted at `now`, on the monotonic
+    /// clock. With [`MOST`] already there, the oldest is closed to make
+    /// room, which `desk` is told unless that one had its answer.
+    pub(crate) fn admit(&mut self, stream: TcpStream, now: Duration, desk: &mut dyn Desk) {
         if stream.set_nonblocking(true).is_err() {
             return;
         }
-        if self.visitors.len() >= MOST {
-            self.visitors.pop_front();
+        if self.visitors.len() >= MOST
+            && let Some(oldest) = self.visitors.pop_front()
+        {
+            oldest.cut(Reason::Displaced, desk);
         }
         self.visitors.push_back(Visitor {
             stream,
             stage: Stage::Asking(Vec::new()),
+            since: now,
         });
     }
 
@@ -342,16 +462,41 @@ impl Visitors {
         visitors.map(|visitor| Watch::new(&visitor.stream, visitor.interest()))
     }
 
+    /// For each visitor, in the order of [`Self::watches`]: whether it
+    /// is to be attended to without waiting for its connection, because
+    /// its socket may hold a message that was read already.
+    pub(crate) fn held(&self) -> impl Iterator<Item = bool> {
+        self.visitors.iter().map(Visitor::held)
+    }
+
     /// Attends to each visitor whose slot of `ready`, in the order of
     /// [`Self::watches`], says it has something to read or room for more
-    /// of its answer, and drops those whose connections are over. `posts`
-    /// answers each pairing request whose body has arrived.
-    pub(crate) fn attend(&mut self, ready: &[bool], posts: Posts<'_>) {
+    /// of its answer, and drops those whose connections are over. `desk`
+    /// answers each pairing request whose body has arrived and judges
+    /// each answer to a challenge. Gives the connections that signed in,
+    /// which are no visitors' any more.
+    ///
+    /// First, a connection that is still a visitor's [`WITHIN`] after it
+    /// was accepted, at `now` on the monotonic clock, is closed without a
+    /// word, whatever it has sent.
+    pub(crate) fn attend(
+        &mut self,
+        ready: &[bool],
+        now: Duration,
+        desk: &mut dyn Desk,
+    ) -> Vec<Signed> {
         let mut ready = ready.iter().copied();
-        let port = self.port;
-        self.visitors.retain_mut(|visitor| {
-            !ready.next().unwrap_or(false) || visitor.attend(port, &mut *posts)
-        });
+        let addresses = &self.addresses;
+        let mut signed = Vec::new();
+        for mut visitor in mem::take(&mut self.visitors) {
+            let ready = ready.next().unwrap_or(false);
+            match visitor.attended(ready, now, addresses, desk) {
+                Attended::Stays => self.visitors.push_back(visitor),
+                Attended::Over => {}
+                Attended::SignedIn(browser) => signed.extend(visitor.signed(browser)),
+            }
+        }
+        signed
     }
 
     /// How many visitors are held.
@@ -361,94 +506,70 @@ impl Visitors {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
+pub(crate) mod tests {
+    use super::{
+        head::tests::{answered, pairing},
+        *,
+    };
+    use crate::signin::tests::{HERE, NONCE, paired_at};
+    use crate::{answers::Refusal, page};
     use climon2_test_term::give_up;
     use socket2::SockRef;
     use std::net::TcpListener;
 
     /// The port of the web monitor these tests ask.
-    const PORT: u16 = 7280;
+    pub(crate) const PORT: u16 = 7280;
 
-    fn head(bytes: &[u8]) -> Head {
-        super::head(bytes, PORT)
+    /// When these tests' visitors are accepted, and when they are
+    /// attended to unless a test says otherwise.
+    const AT: Duration = Duration::from_secs(50);
+
+    /// A desk whose pairing requests `posts` answers. Every challenge has
+    /// the nonce [`NONCE`], and the one paired browser is the example key
+    /// at [`HERE`].
+    pub(crate) struct Posts<F>(F, pub(crate) Vec<Reason>);
+
+    impl<F: FnMut(&Posting, &[u8]) -> Answer> Desk for Posts<F> {
+        fn post(&mut self, posting: &Posting, body: &[u8]) -> Answer {
+            (self.0)(posting, body)
+        }
+
+        fn challenge(&mut self, address: &str) -> io::Result<Challenge> {
+            Ok(Challenge::new(NONCE, address))
+        }
+
+        fn admits(&mut self, challenge: &Challenge, answer: &str) -> Option<Paired> {
+            challenge.admits(answer, &[paired_at(HERE, "Mine")])
+        }
+
+        fn refused(&mut self, reason: Reason) {
+            self.1.push(reason);
+        }
+    }
+
+    /// A pairing request that no test here expects.
+    fn unposted(posting: &Posting, _: &[u8]) -> Answer {
+        panic!("{posting:?} was posted")
+    }
+
+    /// A desk that is asked for no pairing, which keeps what it is told of
+    /// refusals, in order.
+    pub(crate) fn desk() -> Posts<fn(&Posting, &[u8]) -> Answer> {
+        Posts(unposted, Vec::new())
     }
 
     /// Attends to the one visitor, which sends no pairing request.
     fn attend(visitors: &mut Visitors) {
-        visitors.attend(&[true], &mut |posting, _| panic!("{posting:?} was posted"));
-    }
-
-    /// Whether `bytes` are a whole head.
-    fn whole(bytes: &[u8]) -> bool {
-        matches!(head(bytes), Head::Complete(_))
-    }
-
-    /// The refusal of a head that is more than is read.
-    fn too_large() -> Head {
-        Head::Complete(Refusal::HEADERS.answer(true))
-    }
-
-    /// A request's head is whole at its blank line, partial before it, and
-    /// anything that is not HTTP is malformed. More than 64 headers are
-    /// refused as too large.
-    #[test]
-    fn a_head_is_whole_at_its_blank_line() {
-        assert!(whole(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n"));
-        assert!(whole(b"POST /pair HTTP/1.1\r\n\r\nbody"));
-        assert_eq!(head(b""), Head::Partial);
-        assert_eq!(
-            head(b"GET / HTTP/1.1\r\nHost: localhost\r\n"),
-            Head::Partial
-        );
-        assert_eq!(head(b"\x16\x03\x01\x02\x00\x01\x00"), Head::Malformed);
-        assert_eq!(head(b"GET / HTTP/1.1\r\nno colon\r\n\r\n"), Head::Malformed);
-        let many = "X: y\r\n".repeat(HEADERS_MOST);
-        let request = format!("GET /x HTTP/1.1\r\nHost: localhost\r\n{many}\r\n");
-        assert_eq!(head(request.as_bytes()), too_large());
-        let most = "X: y\r\n".repeat(HEADERS_MOST - 1);
-        let request = format!("GET /x HTTP/1.1\r\nHost: localhost\r\n{most}\r\n");
-        assert_eq!(head(request.as_bytes()), not_found());
-    }
-
-    fn not_found() -> Head {
-        Head::Complete(Refusal::PATH.answer(true))
-    }
-
-    /// A pairing request with a body of `length` bytes declared, from the
-    /// page of this build.
-    fn pairing(length: usize) -> String {
-        format!(
-            "POST /pair?build={} HTTP/1.1\r\nHost: localhost:{PORT}\r\n\
-             Origin: http://localhost:{PORT}\r\nSec-Fetch-Site: same-origin\r\n\
-             Content-Type: application/json\r\nContent-Length: {length}\r\n\r\n",
-            page::BUILD
-        )
-    }
-
-    /// The head of a pairing request that passed every check names the
-    /// request and holds what followed the head, which begins its body.
-    #[test]
-    fn a_pairing_requests_head_says_where_its_body_begins() {
-        let request = pairing(9);
-        let posting = Posting {
-            post: crate::request::Post::Pair,
-            address: format!("http://localhost:{PORT}"),
-            length: 9,
-        };
-        for body in ["", "{\"a\":1}", "{\"a\":12}", "{\"a\":12} and more"] {
-            let whole = format!("{request}{body}");
-            let expected = Head::Post(posting.clone(), body.as_bytes().to_vec());
-            assert_eq!(head(whole.as_bytes()), expected, "{body}");
-        }
+        let signed = visitors.attend(&[true], AT, &mut desk());
+        assert!(signed.is_empty());
     }
 
     /// What the web monitor sent the visitor, once it has ended its side.
-    fn sent(visitor: &mut TcpStream, visitors: &mut Visitors, posts: Posts<'_>) -> Vec<u8> {
+    fn sent(visitor: &mut TcpStream, visitors: &mut Visitors, desk: &mut dyn Desk) -> Vec<u8> {
         visitor.set_nonblocking(true).unwrap();
         let mut answer = Vec::new();
         give_up::wait_for("the answer and its end", || {
-            visitors.attend(&[true], &mut *posts);
+            visitors.attend(&[true], AT, &mut *desk);
             let mut buffer = [0; READ_BYTES];
             match visitor.read(&mut buffer) {
                 Ok(0) => Some(()),
@@ -476,13 +597,14 @@ mod tests {
         for pieces in [request.len(), 1, 7] {
             let (mut visitor, mut visitors) = visited();
             let mut posted = Vec::new();
-            let mut posts = |posting: &Posting, body: &[u8]| {
+            let posting = |posting: &Posting, body: &[u8]| {
                 posted.push((posting.clone(), body.to_vec()));
                 Refusal::OBJECT.answer(true)
             };
+            let mut posts = Posts(posting, Vec::new());
             for piece in request.as_bytes().chunks(pieces) {
                 visitor.write_all(piece).unwrap();
-                visitors.attend(&[true], &mut posts);
+                visitors.attend(&[true], AT, &mut posts);
             }
             assert_eq!(sent(&mut visitor, &mut visitors, &mut posts), expected);
             assert_eq!(posted.len(), 1, "{pieces}");
@@ -499,10 +621,11 @@ mod tests {
         let (mut visitor, mut visitors) = visited();
         visitor.write_all(pairing(0).as_bytes()).unwrap();
         let bodies = std::cell::RefCell::new(Vec::new());
-        let mut posts = |_: &Posting, body: &[u8]| {
+        let posting = |_: &Posting, body: &[u8]| {
             bodies.borrow_mut().push(body.to_vec());
             Refusal::OBJECT.answer(true)
         };
+        let mut posts = Posts(posting, Vec::new());
         assert!(!sent(&mut visitor, &mut visitors, &mut posts).is_empty());
         assert_eq!(*bodies.borrow(), [b""]);
 
@@ -517,69 +640,7 @@ mod tests {
         assert_eq!(sent(&mut visitor, &mut visitors, &mut posts), b"");
         assert_eq!(visitors.len(), 0);
         assert_eq!(bodies.borrow().len(), 1);
-    }
-
-    /// 32 KiB of first line and headers is read, and not one byte more,
-    /// whole or not: one byte more gets the refusal for that, without a
-    /// body when the request is a `HEAD`. A body after the head does not
-    /// count.
-    #[test]
-    fn a_head_over_32_kib_is_refused_as_too_large() {
-        let sized = |bytes: usize| {
-            let fixed = "GET /x HTTP/1.1\r\nHost: localhost\r\nX: \r\n\r\n".len();
-            let filler = "a".repeat(bytes - fixed);
-            format!("GET /x HTTP/1.1\r\nHost: localhost\r\nX: {filler}\r\n\r\n")
-        };
-        let exact = sized(HEAD_MOST);
-        assert_eq!(exact.len(), 32 * 1024);
-        assert_eq!(head(exact.as_bytes()), not_found());
-        assert_eq!(head(format!("{exact}a body").as_bytes()), not_found());
-        assert_eq!(head(&exact.as_bytes()[..HEAD_MOST - 1]), Head::Partial);
-        assert_eq!(head(sized(HEAD_MOST + 1).as_bytes()), too_large());
-        let partial = format!("GET / HTTP/1.1\r\nX: {}", "a".repeat(HEAD_MOST));
-        assert_eq!(head(&partial.as_bytes()[..HEAD_MOST - 1]), Head::Partial);
-        assert_eq!(head(&partial.as_bytes()[..HEAD_MOST]), too_large());
-        let headed = sized(HEAD_MOST + 1).replacen("GET ", "HEAD ", 1);
-        assert_eq!(
-            head(&headed.as_bytes()[..HEAD_MOST]),
-            Head::Complete(Refusal::HEADERS.answer(false))
-        );
-        assert_eq!(head(&vec![b'a'; HEAD_MOST - 1]), Head::Partial);
-        assert_eq!(head(&vec![b'a'; HEAD_MOST]), too_large());
-    }
-
-    /// The answer to `request`, which is a whole head.
-    fn answered(request: &str) -> Answer {
-        match head(request.as_bytes()) {
-            Head::Complete(answer) => answer,
-            other => panic!("{request:?} is {other:?}"),
-        }
-    }
-
-    /// A whole head is answered as the request checks say, from the page
-    /// that is compiled in and with the web monitor's own port: a file of
-    /// the page, the redirect or a refusal.
-    #[test]
-    fn a_whole_head_gets_the_checked_answer() {
-        let document = page::FILES.iter().find(|file| file.path == "/").unwrap();
-        let got = answered("GET / HTTP/1.1\r\nHost: localhost\r\nAccept-Encoding: br\r\n\r\n");
-        assert!(got.head.starts_with(b"HTTP/1.1 200 OK\r\n"));
-        assert_eq!(Some(got.body), document.brotli);
-        let headed = answered("HEAD / HTTP/1.1\r\nHost: localhost\r\n\r\n");
-        assert!(headed.head.starts_with(b"HTTP/1.1 200 OK\r\n"));
-        assert_eq!(headed.body, b"");
-        assert_eq!(
-            answered("GET /x HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"),
-            crate::answers::redirect(PORT, true)
-        );
-        assert_eq!(
-            answered("GET / HTTP/1.1\r\n\r\n"),
-            Refusal::ADDRESS.answer(true)
-        );
-        assert_eq!(
-            answered("POST / HTTP/1.1\r\nHost: localhost\r\n\r\n"),
-            Refusal::PATH.answer(true)
-        );
+        assert_eq!(posts.1, [], "the desk counts what it refuses itself");
     }
 
     /// An answer is written head first, then body, in pieces of 64 KiB at
@@ -645,8 +706,8 @@ mod tests {
         SockRef::from(&stream)
             .set_send_buffer_size(READ_BYTES)
             .unwrap();
-        let mut visitors = Visitors::of(PORT);
-        visitors.admit(stream);
+        let mut visitors = Visitors::of(Addresses::new(PORT, &[]));
+        visitors.admit(stream, AT, &mut desk());
         (visitor, visitors)
     }
 
@@ -679,7 +740,7 @@ mod tests {
             |visitors: &Visitors| match &visitors.visitors.front().expect("the visitor").stage {
                 Stage::Asking(_) | Stage::Posting(..) => None,
                 Stage::Answering(sending) => Some(sending.sent),
-                Stage::Answered => panic!("the connection took the whole answer unread"),
+                stage => panic!("the connection took the whole answer unread: {stage:?}"),
             };
         let mut before = None;
         let stalled = give_up::wait_for("the connection to take no more", || {
@@ -837,34 +898,69 @@ mod tests {
         assert!(visitor.send());
     }
 
-    /// 64 visitors are held at once and no more: the 65th closes the
-    /// oldest, and only the oldest.
+    /// M30, M39: 64 visitors are held at once and no more: the 65th closes
+    /// the oldest, and only the oldest, which is counted as displaced. One
+    /// that had all of its answer is displaced without being counted.
     #[test]
     fn at_most_64_visitors_are_held_and_the_newest_displaces_the_oldest() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
-        let mut visitors = Visitors::of(PORT);
-        let mut connect = || {
+        let mut visitors = Visitors::of(Addresses::new(PORT, &[]));
+        let mut desk = desk();
+        let mut connect = |visitors: &mut Visitors| {
             let visitor = TcpStream::connect(address).unwrap();
             give_up::limit_tcp_reads(&visitor);
-            visitors.admit(listener.accept().unwrap().0);
-            (visitor, visitors.len())
+            visitors.admit(listener.accept().unwrap().0, AT, &mut desk);
+            (visitor, visitors.len(), desk.1.clone())
         };
         let mut held: Vec<_> = (1..=MOST)
             .map(|count| {
-                let (visitor, len) = connect();
-                assert_eq!(len, count);
+                let (visitor, len, counted) = connect(&mut visitors);
+                assert_eq!((len, counted), (count, vec![]));
                 visitor
             })
             .collect();
-        let (_newest, len) = connect();
-        assert_eq!(len, MOST);
+        visitors.visitors[1].stage = Stage::Answered;
+        let (_newest, len, counted) = connect(&mut visitors);
+        assert_eq!((len, counted), (MOST, vec![Reason::Displaced]));
         // The oldest was closed: its read ends. The second oldest was not:
         // its read finds nothing yet.
         assert_eq!(held[0].read(&mut [0]).unwrap(), 0);
         held[1].set_nonblocking(true).unwrap();
         let open = held[1].read(&mut [0]).unwrap_err();
         assert_eq!(open.kind(), io::ErrorKind::WouldBlock);
+        // The second oldest has its answer, and is not counted.
+        let (_newer, len, counted) = connect(&mut visitors);
+        assert_eq!((len, counted), (MOST, vec![Reason::Displaced]));
+        held[1].set_nonblocking(false).unwrap();
+        assert_eq!(held[1].read(&mut [0]).unwrap(), 0);
+    }
+
+    /// D5: a request that is refused is counted as the check it failed,
+    /// what is no HTTP request is counted too, and a request that is
+    /// answered is counted as nothing.
+    #[test]
+    fn a_refused_request_is_counted_by_its_reason() {
+        for (request, counted) in [
+            (
+                &b"GET /nothing HTTP/1.1\r\nHost: localhost\r\n\r\n"[..],
+                vec![Reason::Path],
+            ),
+            (
+                b"GET / HTTP/1.1\r\nHost: example.com\r\n\r\n",
+                vec![Reason::Address],
+            ),
+            (b"\x16\x03\x01\x02\x00\x01\x00", vec![Reason::NotHttp]),
+            (b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n", vec![]),
+            (b"GET / HTTP/1.1\r\nHost: localhost\r\n", vec![]),
+        ] {
+            let (mut visitor, mut visitors) = visited();
+            visitor.write_all(request).unwrap();
+            visitor.shutdown(Shutdown::Write).unwrap();
+            let mut desk = desk();
+            sent(&mut visitor, &mut visitors, &mut desk);
+            assert_eq!(desk.1, counted, "{:?}", String::from_utf8_lossy(request));
+        }
     }
 
     /// A visitor that sends without end is read for a turn's worth and no
@@ -874,8 +970,8 @@ mod tests {
     fn a_visitor_is_read_for_one_turns_worth_at_a_time() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let mut sender = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
-        let mut visitors = Visitors::of(PORT);
-        visitors.admit(listener.accept().unwrap().0);
+        let mut visitors = Visitors::of(Addresses::new(PORT, &[]));
+        visitors.admit(listener.accept().unwrap().0, AT, &mut desk());
         sender
             .write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
             .unwrap();
@@ -892,12 +988,13 @@ mod tests {
         };
         give_up::wait_for("the request", || arrived(&visitors));
         // Only a visitor said to have something to read is read.
-        visitors.attend(&[], &mut |_, _| panic!());
-        visitors.attend(&[false], &mut |_, _| panic!());
+        visitors.attend(&[], AT, &mut desk());
+        visitors.attend(&[false], AT, &mut desk());
         let stage = |visitors: &Visitors| match visitors.visitors.front().unwrap().stage {
             Stage::Asking(_) | Stage::Posting(..) => "asking",
             Stage::Answering(_) => "answering",
             Stage::Answered => "answered",
+            _ => "a socket",
         };
         assert_eq!(stage(&visitors), "asking");
         attend(&mut visitors);

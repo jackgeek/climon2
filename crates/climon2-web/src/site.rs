@@ -1,7 +1,12 @@
 //! What a web monitor's visitors and commands act on: the pairing under
-//! way and the file of paired browsers. A pairing request arrives here as
-//! the body of a `POST` that passed every check ([`crate::request`]), and
-//! a command as a message of the command socket ([`crate::control`]).
+//! way and the file of paired browsers. A browser that answers its
+//! challenge is judged against that file as it is at that moment
+//! ([`crate::signin`]), so a pairing is good from the moment it is saved,
+//! across a restart, and until the file no longer holds it. A pairing
+//! request arrives here as the body of a `POST` that passed every check
+//! ([`crate::request`]), and a command as a message of the command socket
+//! ([`crate::control`]). What its visitors were refused is counted here
+//! ([`crate::refused`]), by reason and never one by one.
 //!
 //! Every answer to a pairing request is one of a few fixed JSON objects
 //! with status 200, and every refusal of a code is the same one, whatever
@@ -9,25 +14,26 @@
 //! its path expects gets the 400.
 use crate::{
     answers::{self, Answer, Refusal},
-    browsers,
+    browsers::{self, Paired},
     clock::Now,
     code::Code,
     json,
     key::PublicKey,
-    pairing::{Browser, Entry, Event, Pairing, Starter, Status},
-    request::{Post, Posting},
+    pairing::{Begun, Browser, Entry, Event, Pairing, Starter, Status},
+    records,
+    refused::{Counts, Reason},
+    request::{Addresses, Post, Posting},
+    signin::{Challenge, NONCE_BYTES},
+    standing::{self, Standing},
     supplied::Supplied,
+    visitors::Desk,
 };
+use serde_json::json;
 use std::{
     io,
     path::{Path, PathBuf},
-    time::Duration,
 };
 
-/// The answer to a code that was the outstanding one. `started_by` names
-/// the paired browser that started the pairing, and is null for the
-/// serving machine, the one place that starts a pairing so far.
-const WAITING_FOR_APPROVAL: &str = "{\"result\":\"waiting\",\"started_by\":null}";
 /// The answer to every other code.
 const REFUSED: &str = "{\"result\":\"refused\"}";
 const WAITING: &str = "{\"result\":\"waiting\"}";
@@ -49,10 +55,11 @@ pub(crate) struct Site {
     pairing: Pairing,
     /// The home's `web` folder, which holds the file of paired browsers.
     folder: PathBuf,
-    /// The address this web monitor is served at: `localhost` on its own
-    /// port.
-    address: String,
+    /// The addresses this web monitor is served at.
+    addresses: Addresses,
     random: Random,
+    /// What visitors were refused since the last summary.
+    refused: Counts,
 }
 
 /// The text of each member of the JSON object `body` holds, when it has
@@ -61,6 +68,23 @@ pub(crate) struct Site {
 fn members<const N: usize>(body: &[u8], names: [&str; N]) -> Option<[String; N]> {
     let value = json::object(body)?;
     Some(json::exactly(&value, names)?.map(str::to_owned))
+}
+
+/// The answer to a code that was the outstanding one, whose pairing was
+/// started on the serving machine.
+const WAITING_FOR_APPROVAL: &str = "{\"result\":\"waiting\",\"started_by\":null}";
+
+/// The answer to a code that was the outstanding one. `started_by` names
+/// the paired browser that started the pairing, and is null for one that
+/// was started on the serving machine.
+fn waiting_for_approval(started_by: Option<&Supplied>) -> Answer {
+    started_by.map_or_else(
+        || answers::object(WAITING_FOR_APPROVAL),
+        |name| {
+            let waiting = json!({ "result": "waiting", "started_by": name.text() });
+            answers::made(&waiting.to_string())
+        },
+    )
 }
 
 /// The answer that tells a browser its pairing's `status`.
@@ -73,15 +97,54 @@ fn said(status: Status) -> &'static str {
     }
 }
 
+/// A site at one turn of the loop: what the visitors of that turn are
+/// attended with.
+pub(crate) struct Attending<'a> {
+    site: &'a mut Site,
+    now: Now,
+}
+
+impl Desk for Attending<'_> {
+    fn post(&mut self, posting: &Posting, body: &[u8]) -> Answer {
+        self.site.post(posting, body, self.now)
+    }
+
+    fn refused(&mut self, reason: Reason) {
+        self.site.refuse(reason);
+    }
+
+    /// The challenge's nonce is 32 bytes of the web monitor's randomness,
+    /// new each time.
+    fn challenge(&mut self, address: &str) -> io::Result<Challenge> {
+        let mut nonce = [u8::default(); NONCE_BYTES];
+        (self.site.random)(&mut nonce)?;
+        Ok(Challenge::new(nonce, address))
+    }
+
+    /// Judged against the file of paired browsers as it is now. While the
+    /// file cannot be read, nobody is signed in.
+    fn admits(&mut self, challenge: &Challenge, answer: &str) -> Option<Paired> {
+        let paired = browsers::read(&self.site.folder).unwrap_or_default();
+        challenge.admits(answer, &paired)
+    }
+}
+
 impl Site {
+    /// The site at `now`, for the visitors of one turn.
+    pub(crate) fn at(&mut self, now: Now) -> Attending<'_> {
+        Attending { site: self, now }
+    }
+
     /// The site of the web monitor whose files are in the `web` folder
-    /// `folder` and that listens on `port`, drawing codes from `random`.
-    pub(crate) fn new(folder: &Path, port: u16, random: Random) -> Self {
+    /// `folder` and that is served at `addresses`, drawing codes from
+    /// `random`.
+    pub(crate) fn new(folder: &Path, addresses: Addresses, random: Random) -> Self {
         Self {
             pairing: Pairing::new(),
             folder: folder.to_owned(),
-            address: answers::localhost(port),
+            addresses,
             random,
+            refused: Counts::default(),
         }
     }
 
@@ -90,74 +153,128 @@ impl Site {
         self.pairing.turn(now.monotonic);
     }
 
+    /// A visitor was refused for `reason`: it is counted, and recorded by
+    /// itself only at the most detailed level.
+    fn refuse(&mut self, reason: Reason) {
+        self.refused.count(reason);
+        records::visitor_refused(reason);
+    }
+
+    /// What visitors were refused since this was last taken.
+    pub(crate) fn refused(&mut self) -> &mut Counts {
+        &mut self.refused
+    }
+
     /// The answer to the pairing request `posting` with `body`, at `now`.
+    /// A body that is not what its path expects is counted as a refusal,
+    /// and so is a code that came while none was outstanding.
     pub(crate) fn post(&mut self, posting: &Posting, body: &[u8], now: Now) -> Answer {
         let answered = match posting.post {
             Post::Pair => self.enter(&posting.address, body, now),
             Post::Status => self.status(body),
         };
-        answered.map_or_else(|| Refusal::OBJECT.answer(true), answers::object)
+        let Some(answered) = answered else {
+            self.refuse(Reason::Request);
+            return Refusal::OBJECT.answer(true);
+        };
+        answered
     }
 
     /// `POST /pair`: a browser enters a code. None when the body is not
     /// the object with `code`, `key` and `name`, or `key` is no public
     /// key: the code is not looked at then.
-    fn enter(&mut self, address: &str, body: &[u8], now: Now) -> Option<&'static str> {
+    fn enter(&mut self, address: &str, body: &[u8], now: Now) -> Option<Answer> {
         let [code, key, name] = members(body, ["code", "key", "name"])?;
         let browser = Browser {
             key: PublicKey::read(&key)?,
             name: Supplied::name(&name).unwrap_or_else(|| Supplied::new(UNNAMED)),
             address: address.to_owned(),
         };
-        Some(match self.pairing.enter(&code, browser, now.monotonic) {
-            Entry::Waiting => WAITING_FOR_APPROVAL,
-            Entry::Refused => REFUSED,
-        })
+        self.pairing.turn(now.monotonic);
+        let awaited = self.pairing.awaits_code();
+        let entry = self.pairing.enter(&code, browser, now.monotonic);
+        Some(self.entered(entry, awaited))
+    }
+
+    /// The answer to a code whose `entry` this is. One that was refused
+    /// while no code was `awaited` is counted; a wrong code is not, because
+    /// it has a record of its own (D6).
+    fn entered(&mut self, entry: Entry, awaited: bool) -> Answer {
+        if entry == Entry::Waiting {
+            return waiting_for_approval(self.pairing.started_by());
+        }
+        if !awaited {
+            self.refuse(Reason::NoPairing);
+        }
+        answers::object(REFUSED)
     }
 
     /// `POST /pair/status`: a browser asks after its pairing. None when
     /// the body is not the object with `key`, a public key.
-    fn status(&self, body: &[u8]) -> Option<&'static str> {
+    fn status(&self, body: &[u8]) -> Option<Answer> {
         let [key] = members(body, ["key"])?;
         let key = PublicKey::read(&key)?;
-        Some(said(self.pairing.status(&key)))
+        Some(answers::object(said(self.pairing.status(&key))))
     }
 
-    /// `starter` starts a pairing for `address` at `now`. Gives the code
-    /// and how long it is good for, or none when `address` is not one
+    /// `starter` starts a pairing for `address` at `now`. `by` is its
+    /// name when it is a paired browser. Gives the code and what its
+    /// place is told of the start, or none when `address` is not one
     /// this web monitor is served at: nothing is started then.
     pub(crate) fn start(
         &mut self,
         starter: Starter,
+        by: Option<Supplied>,
         address: &str,
         now: Now,
-    ) -> io::Result<Option<(Code, Duration)>> {
-        if address != self.address {
+    ) -> io::Result<Option<(Code, Begun)>> {
+        if !self.addresses.serves(address) {
             return Ok(None);
         }
         let code = Code::draw(self.random)?;
-        let lasts = self.pairing.start(starter, code, address, now.monotonic);
-        Ok(Some((code, lasts)))
+        let now = now.monotonic;
+        let begun = self.pairing.start(starter, by, code, address, now);
+        Ok(Some((code, begun)))
     }
 
     /// `starter` approves the browser that waits, under `name` when that
     /// names anything, at `now`: the browser is saved to the file of
-    /// paired browsers and only then admitted. False when no browser
-    /// waits for this place's approval.
-    pub(crate) fn approve(&mut self, starter: Starter, name: &str, now: Now) -> bool {
-        let Some(browser) = self.pairing.approve(starter, Supplied::name(name)) else {
-            return false;
-        };
+    /// paired browsers and only then admitted. None when no browser
+    /// waits for this place's approval; otherwise whether the browser
+    /// was saved, and so is paired.
+    pub(crate) fn approve(&mut self, starter: &Starter, name: &str, now: Now) -> Option<bool> {
+        let browser = self.pairing.approve(starter, Supplied::name(name))?;
         let saved = browsers::add(&self.folder, &browser, now.wall);
+        let paired = saved.is_ok();
         self.pairing
             .saved(browser, saved.map_err(|error| error.to_string()));
-        true
+        Some(paired)
     }
 
     /// `starter` cancels its pairing, or went away. False when it has
     /// none under way.
-    pub(crate) fn cancel(&mut self, starter: Starter) -> bool {
+    pub(crate) fn cancel(&mut self, starter: &Starter) -> bool {
         self.pairing.cancel(starter)
+    }
+
+    /// The paired browsers `there` each have a web view connected at
+    /// `now`. A pairing whose paired browser has had none for five
+    /// minutes on end is cancelled.
+    pub(crate) fn attended<'a>(&mut self, there: impl Iterator<Item = &'a Starter>, now: Now) {
+        for starter in there {
+            self.pairing.seen(starter, now.monotonic);
+        }
+        self.pairing.away(now.monotonic);
+    }
+
+    /// What a web view of the paired browser `starter` is shown at `now`
+    /// of the pairing that browser started.
+    pub(crate) fn standing(&self, starter: &Starter, now: Now) -> Standing {
+        let shown = self.pairing.shown(starter, now.monotonic);
+        Standing {
+            under: shown.map(|(mark, shown)| (mark, standing::message(Some(&shown)))),
+            ended: self.pairing.ended(starter).and_then(standing::notice),
+        }
     }
 
     /// What happened to pairings since this was last asked.
@@ -174,14 +291,15 @@ pub(crate) mod tests {
         key::tests::{BASE_POINT, DOUBLED, text as key_text},
         pairing::{CODE_LASTS, Ending, Happened, Why},
     };
-    use std::fs;
+    use climon2_core::config::web::Origin;
+    use std::{fs, time::Duration};
 
     pub(crate) const AT: Now = Now {
         monotonic: Duration::from_secs(50),
         wall: Duration::from_secs(1_797_498_720),
     };
     const HERE: &str = "http://localhost:7280";
-    const COMMAND: Starter = Starter(1);
+    const COMMAND: Starter = Starter::Command(1);
 
     /// Random bytes that are all zero: the code is `22222222`.
     pub(crate) fn zeros(bytes: &mut [u8]) -> io::Result<()> {
@@ -190,7 +308,7 @@ pub(crate) mod tests {
     }
 
     fn site(folder: &tempfile::TempDir) -> Site {
-        Site::new(folder.path(), 7280, zeros)
+        Site::new(folder.path(), Addresses::new(7280, &[]), zeros)
     }
 
     /// The status and the body of the answer to `post` with `body`, as if
@@ -243,7 +361,7 @@ pub(crate) mod tests {
     fn an_unanswered_pairing_ends_at_five_minutes_with_nobody_paired() {
         let folder = tempfile::tempdir().unwrap();
         let mut site = site(&folder);
-        site.start(COMMAND, HERE, AT).unwrap().unwrap();
+        site.start(COMMAND, None, HERE, AT).unwrap().unwrap();
         pair(&mut site, "22222222", BASE_POINT, "Phone");
         site.events();
         let at = |monotonic: Duration| Now { monotonic, ..AT };
@@ -256,7 +374,7 @@ pub(crate) mod tests {
         assert_eq!(status(&mut site, DOUBLED), "{\"result\":\"ended\"}");
         let ended = Happened::Ended(Ending::Unpaired(Why::UNANSWERED));
         assert_eq!(site.events().pop().map(|event| event.happened), Some(ended));
-        assert!(!site.approve(COMMAND, "Phone", at(end)));
+        assert_eq!(site.approve(&COMMAND, "Phone", at(end)), None);
         assert_eq!(browsers::read(folder.path()).unwrap(), []);
         assert_eq!(
             pair(&mut site, "22222222", BASE_POINT, "Phone"),
@@ -273,18 +391,26 @@ pub(crate) mod tests {
     fn a_started_pairing_admits_the_browser_once_it_is_approved_and_saved() {
         let folder = tempfile::tempdir().unwrap();
         let mut site = site(&folder);
-        let (code, lasts) = site.start(COMMAND, HERE, AT).unwrap().unwrap();
-        assert_eq!((code.text().as_str(), lasts), ("22222222", CODE_LASTS));
+        let (code, begun) = site.start(COMMAND, None, HERE, AT).unwrap().unwrap();
+        let fresh = Begun {
+            lasts: CODE_LASTS,
+            replaced: false,
+        };
+        assert_eq!((code.text().as_str(), begun), ("22222222", fresh));
         assert_eq!(
             pair(&mut site, "2222 2222", BASE_POINT, "Safari, iPhone"),
             ok("{\"result\":\"waiting\",\"started_by\":null}")
         );
         assert_eq!(status(&mut site, BASE_POINT), "{\"result\":\"waiting\"}");
         assert_eq!(browsers::read(folder.path()).unwrap(), []);
-        assert!(!site.approve(Starter(2), "Theirs", AT), "another place");
+        assert_eq!(
+            site.approve(&Starter::Command(2), "Theirs", AT),
+            None,
+            "another place"
+        );
         assert_eq!(status(&mut site, BASE_POINT), "{\"result\":\"waiting\"}");
 
-        assert!(site.approve(COMMAND, " My phone ", AT));
+        assert_eq!(site.approve(&COMMAND, " My phone ", AT), Some(true));
         assert_eq!(status(&mut site, BASE_POINT), "{\"result\":\"paired\"}");
         assert_eq!(status(&mut site, DOUBLED), "{\"result\":\"ended\"}");
         let paired = browsers::read(folder.path()).unwrap();
@@ -297,7 +423,11 @@ pub(crate) mod tests {
         let [started, entered, ended] = events.as_slice() else {
             panic!("{events:?}");
         };
-        assert_eq!(started.happened, Happened::Started(HERE.to_owned()));
+        let by_command = Happened::Started {
+            address: HERE.to_owned(),
+            by: None,
+        };
+        assert_eq!(started.happened, by_command);
         let Happened::Entered(entered) = &entered.happened else {
             panic!("{entered:?}");
         };
@@ -307,7 +437,7 @@ pub(crate) mod tests {
             Happened::Ended(Ending::Paired(paired[0].browser.clone()))
         );
         assert_eq!(site.events(), []);
-        assert!(!site.approve(COMMAND, "Again", AT));
+        assert_eq!(site.approve(&COMMAND, "Again", AT), None);
     }
 
     /// The browser's address is the one its request came to, which need
@@ -316,13 +446,13 @@ pub(crate) mod tests {
     fn the_browser_is_paired_at_the_address_its_request_came_to() {
         let folder = tempfile::tempdir().unwrap();
         let mut site = site(&folder);
-        site.start(COMMAND, HERE, AT).unwrap().unwrap();
+        site.start(COMMAND, None, HERE, AT).unwrap().unwrap();
         let body =
             serde_json::json!({ "code": "22222222", "key": key_text(BASE_POINT), "name": "" });
         let forwarded = "http://localhost:9000";
         let answered = posted(&mut site, Post::Pair, forwarded, &body.to_string());
         assert_eq!(answered.0, "HTTP/1.1 200 OK");
-        assert!(site.approve(COMMAND, "", AT));
+        assert_eq!(site.approve(&COMMAND, "", AT), Some(true));
         let paired = browsers::read(folder.path()).unwrap();
         assert_eq!(paired[0].browser.address, forwarded);
         assert_eq!(paired[0].browser.name.text(), "Browser", "it gave no name");
@@ -343,12 +473,48 @@ pub(crate) mod tests {
             "https://buildbox.example.net",
             "",
         ] {
-            assert!(site.start(COMMAND, other, AT).unwrap().is_none(), "{other}");
+            assert!(
+                site.start(COMMAND, None, other, AT).unwrap().is_none(),
+                "{other}"
+            );
         }
         assert_eq!(site.events(), []);
-        let mut dry = Site::new(folder.path(), 7280, |_| Err(io::Error::other("dry")));
-        assert_eq!(dry.start(COMMAND, HERE, AT).unwrap_err().to_string(), "dry");
+        let mut dry = Site::new(folder.path(), Addresses::new(7280, &[]), |_| {
+            Err(io::Error::other("dry"))
+        });
+        assert_eq!(
+            dry.start(COMMAND, None, HERE, AT).unwrap_err().to_string(),
+            "dry"
+        );
         assert_eq!(dry.events(), []);
+    }
+
+    /// A web monitor that lists public addresses starts a pairing for
+    /// each of them, written as a browser names it, and for no other.
+    #[test]
+    fn a_pairing_is_started_for_a_listed_public_address() {
+        let folder = tempfile::tempdir().unwrap();
+        let listed = ["https://web.example.com", "https://tunnel.example.net:8443"];
+        let origins = listed.map(|origin| Origin::parse(origin).unwrap());
+        let mut site = Site::new(folder.path(), Addresses::new(7280, &origins), zeros);
+        for other in [
+            "http://web.example.com",
+            "https://web.example.com/",
+            "https://web.example.com:443",
+            "https://tunnel.example.net",
+            "https://unlisted.example.org",
+            "http://localhost:7281",
+        ] {
+            assert!(
+                site.start(COMMAND, None, other, AT).unwrap().is_none(),
+                "{other}"
+            );
+        }
+        assert_eq!(site.events(), []);
+        for address in [listed[0], listed[1], HERE] {
+            let started = site.start(COMMAND, None, address, AT).unwrap();
+            assert!(started.is_some(), "{address}");
+        }
     }
 
     /// W8: every refusal of a code is the same answer: a wrong code, a
@@ -359,20 +525,20 @@ pub(crate) mod tests {
         let mut site = site(&folder);
         let refused = ok("{\"result\":\"refused\"}");
         assert_eq!(pair(&mut site, "22222222", BASE_POINT, "Phone"), refused);
-        site.start(COMMAND, HERE, AT).unwrap().unwrap();
+        site.start(COMMAND, None, HERE, AT).unwrap().unwrap();
         assert_eq!(pair(&mut site, "22222223", BASE_POINT, "Phone"), refused);
         assert_eq!(pair(&mut site, "", BASE_POINT, "Phone"), refused);
         assert_ne!(pair(&mut site, "22222222", BASE_POINT, "Phone"), refused);
         assert_eq!(pair(&mut site, "22222222", DOUBLED, "Other"), refused);
-        assert!(site.cancel(COMMAND));
+        assert!(site.cancel(&COMMAND));
         assert_eq!(pair(&mut site, "22222222", BASE_POINT, "Phone"), refused);
-        site.start(COMMAND, HERE, AT).unwrap().unwrap();
+        site.start(COMMAND, None, HERE, AT).unwrap().unwrap();
         site.turn(Now {
             monotonic: AT.monotonic + CODE_LASTS,
             ..AT
         });
         assert_eq!(pair(&mut site, "22222222", BASE_POINT, "Phone"), refused);
-        assert!(!site.cancel(COMMAND), "it expired");
+        assert!(!site.cancel(&COMMAND), "it expired");
     }
 
     /// A body that is not the object its path expects gets the 400, and
@@ -382,7 +548,7 @@ pub(crate) mod tests {
     fn a_body_that_is_not_the_expected_object_gets_the_400() {
         let folder = tempfile::tempdir().unwrap();
         let mut site = site(&folder);
-        site.start(COMMAND, HERE, AT).unwrap().unwrap();
+        site.start(COMMAND, None, HERE, AT).unwrap().unwrap();
         site.events();
         let key = key_text(BASE_POINT);
         let off_curve = format!("{}A", &key[..key.len() - 1]);
@@ -440,7 +606,7 @@ pub(crate) mod tests {
     fn a_supplied_name_is_cleaned_before_anything_shows_it() {
         let folder = tempfile::tempdir().unwrap();
         let mut site = site(&folder);
-        site.start(COMMAND, HERE, AT).unwrap().unwrap();
+        site.start(COMMAND, None, HERE, AT).unwrap().unwrap();
         let body = format!(
             "{{\"name\":\"\\u001b[2J  Evil\\r\\nphone{}\",\"key\":\"{}\",\"code\":\"2222-2222\"}}",
             "x".repeat(100),
@@ -467,11 +633,11 @@ pub(crate) mod tests {
     fn a_browser_that_cannot_be_saved_is_not_admitted() {
         let folder = tempfile::tempdir().unwrap();
         let mut site = site(&folder);
-        site.start(COMMAND, HERE, AT).unwrap().unwrap();
+        site.start(COMMAND, None, HERE, AT).unwrap().unwrap();
         pair(&mut site, "22222222", BASE_POINT, "Phone");
         fs::write(folder.path().join("browsers.json"), "damaged").unwrap();
         site.events();
-        assert!(site.approve(COMMAND, "Phone", AT));
+        assert_eq!(site.approve(&COMMAND, "Phone", AT), Some(false));
         assert_eq!(status(&mut site, BASE_POINT), "{\"result\":\"ended\"}");
         let reason = "browsers.json is damaged: no browser was added or removed";
         let events = site.events();
@@ -486,19 +652,345 @@ pub(crate) mod tests {
         );
     }
 
+    /// Random bytes that count up from 1 with each draw.
+    fn counted(bytes: &mut [u8]) -> io::Result<()> {
+        static DRAWN: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+        let drawn = DRAWN.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        bytes.fill(drawn);
+        Ok(())
+    }
+
+    fn dry(_: &mut [u8]) -> io::Result<()> {
+        Err(io::Error::other("no randomness"))
+    }
+
+    /// A challenge is for the address its connection came to, and its
+    /// nonce is 32 bytes drawn for it alone. Without randomness there is
+    /// no challenge.
+    #[test]
+    fn each_challenge_draws_its_own_32_bytes() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut site = Site::new(folder.path(), Addresses::new(7280, &[]), counted);
+        let mut desk = site.at(AT);
+        let first = desk.challenge(HERE).unwrap();
+        let second = desk.challenge(HERE).unwrap();
+        assert_ne!(first.message(), second.message());
+        let nonce = |challenge: &Challenge| {
+            let message: serde_json::Value = serde_json::from_str(&challenge.message()).unwrap();
+            let nonce = message["nonce"].as_str().unwrap().to_owned();
+            assert_eq!(nonce.len(), 43, "32 bytes in base64url");
+            nonce
+        };
+        assert_ne!(nonce(&first), nonce(&second));
+        assert_eq!(
+            format!("{first:?}"),
+            format!("{:?}", Challenge::new([9; 32], HERE))
+        );
+        let mut site = Site::new(folder.path(), Addresses::new(7280, &[]), dry);
+        assert!(site.at(AT).challenge(HERE).is_err());
+    }
+
+    /// An answer is judged against the file of paired browsers as it is
+    /// at that moment: a browser signs in once it is in the file, a site
+    /// that was made anew reads the same file, and a browser that is no
+    /// longer in it signs in no more. A file that cannot be read as the
+    /// list signs nobody in, and is left as it is.
+    #[test]
+    fn an_answer_is_judged_against_the_file_as_it_is_now() {
+        use crate::signin::tests::{NONCE, answer, paired_at};
+        let folder = tempfile::tempdir().unwrap();
+        let mut site = site(&folder);
+        let challenge = Challenge::new(NONCE, HERE);
+        let good = answer(&NONCE, HERE);
+        assert_eq!(site.at(AT).admits(&challenge, &good), None);
+
+        let paired = paired_at(HERE, "Phone");
+        browsers::add(folder.path(), &paired.browser, AT.wall).unwrap();
+        let admitted = site.at(AT).admits(&challenge, &good);
+        assert_eq!(
+            admitted.map(|paired| paired.browser),
+            Some(paired.browser.clone())
+        );
+        // Another site over the same folder: a web monitor that started
+        // again.
+        let mut again = Site::new(folder.path(), Addresses::new(7280, &[]), zeros);
+        assert!(again.at(AT).admits(&challenge, &good).is_some());
+        assert_eq!(
+            again.at(AT).admits(&challenge, &answer(&[8; 32], HERE)),
+            None
+        );
+
+        let file = folder.path().join("browsers.json");
+        fs::write(&file, "damaged").unwrap();
+        assert_eq!(site.at(AT).admits(&challenge, &good), None);
+        assert_eq!(fs::read_to_string(&file).unwrap(), "damaged");
+        fs::remove_file(&file).unwrap();
+        assert_eq!(site.at(AT).admits(&challenge, &good), None);
+    }
+
+    /// A pairing request that comes through the desk of a turn is
+    /// answered as at that turn's time.
+    #[test]
+    fn the_desk_of_a_turn_answers_a_pairing_request_at_its_time() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut site = site(&folder);
+        site.start(COMMAND, None, HERE, AT).unwrap().unwrap();
+        let body = serde_json::json!({
+            "code": "22222222", "key": key_text(BASE_POINT), "name": "Phone",
+        })
+        .to_string();
+        let posting = Posting {
+            post: Post::Pair,
+            address: HERE.to_owned(),
+            length: body.len(),
+        };
+        let late = Now {
+            monotonic: AT.monotonic + CODE_LASTS,
+            ..AT
+        };
+        let (_, _, waiting) = parts(&site.at(AT).post(&posting, body.as_bytes()));
+        assert_eq!(waiting, b"{\"result\":\"waiting\",\"started_by\":null}");
+        let other = tempfile::tempdir().unwrap();
+        let mut site = self::site(&other);
+        site.start(COMMAND, None, HERE, AT).unwrap().unwrap();
+        let (_, _, refused) = parts(&site.at(late).post(&posting, body.as_bytes()));
+        assert_eq!(refused, b"{\"result\":\"refused\"}");
+    }
+
+    /// D5, D6: of what a pairing request is refused, a code that comes
+    /// while none is outstanding is counted, and so is a body that is not
+    /// its path's object. A wrong code is not: it has a record of its own.
+    /// Nothing else is counted: a code that is taken, a browser that asks
+    /// after its pairing, and what the desk is told by the visitors.
+    #[test]
+    fn a_code_with_none_outstanding_and_a_wrong_body_are_counted() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut site = site(&folder);
+        let counted = |site: &mut Site| {
+            let counts = *site.refused();
+            let by = [Reason::NoPairing, Reason::Request].map(|reason| counts.of(reason));
+            (by, counts.total())
+        };
+        assert_eq!(counted(&mut site), ([0, 0], 0));
+        pair(&mut site, "22222222", BASE_POINT, "Phone");
+        assert_eq!(counted(&mut site), ([1, 0], 1), "no code outstanding");
+        site.start(COMMAND, None, HERE, AT).unwrap().unwrap();
+        pair(&mut site, "22222223", BASE_POINT, "Phone");
+        assert_eq!(counted(&mut site), ([1, 0], 1), "a wrong code");
+        pair(&mut site, "22222222", BASE_POINT, "Phone");
+        status(&mut site, BASE_POINT);
+        assert_eq!(counted(&mut site), ([1, 0], 1), "the code, and a status");
+        pair(&mut site, "22222222", DOUBLED, "Other");
+        assert_eq!(counted(&mut site), ([2, 0], 2), "the code is spent");
+        assert_eq!(posted(&mut site, Post::Pair, HERE, "{}"), bad());
+        assert_eq!(counted(&mut site), ([2, 1], 3));
+        assert_eq!(posted(&mut site, Post::Status, HERE, "[]"), bad());
+        assert_eq!(counted(&mut site), ([2, 2], 4));
+        site.at(AT).refused(Reason::Deadline);
+        assert_eq!(site.refused().of(Reason::Deadline), 1);
+        assert_eq!(site.refused().take().map(|taken| taken.total()), Some(5));
+        assert_eq!(counted(&mut site), ([0, 0], 0), "taken");
+
+        // A code whose two minutes are over when the request is answered
+        // is outstanding no longer, whether or not a turn said so.
+        site.start(COMMAND, None, HERE, AT).unwrap().unwrap();
+        let body = serde_json::json!({
+            "code": "22222223", "key": key_text(BASE_POINT), "name": "Phone",
+        })
+        .to_string();
+        let posting = Posting {
+            post: Post::Pair,
+            address: HERE.to_owned(),
+            length: body.len(),
+        };
+        let late = Now {
+            monotonic: AT.monotonic + CODE_LASTS,
+            ..AT
+        };
+        site.post(&posting, body.as_bytes(), late);
+        assert_eq!(counted(&mut site), ([1, 0], 1));
+    }
+
     /// Cancelling ends the pairing of the place that cancels, and no
     /// other's.
     #[test]
     fn a_pairing_is_cancelled_by_its_own_place() {
         let folder = tempfile::tempdir().unwrap();
         let mut site = site(&folder);
-        assert!(!site.cancel(COMMAND));
-        site.start(COMMAND, HERE, AT).unwrap().unwrap();
-        assert!(!site.cancel(Starter(2)));
-        assert!(site.cancel(COMMAND));
+        assert!(!site.cancel(&COMMAND));
+        site.start(COMMAND, None, HERE, AT).unwrap().unwrap();
+        assert!(!site.cancel(&Starter::Command(2)));
+        assert!(site.cancel(&COMMAND));
         assert_eq!(
             site.events().last().unwrap().happened,
             Happened::Ended(Ending::Unpaired(Why::CANCELLED))
         );
+    }
+
+    /// The paired browser that starts the pairings below, and its name.
+    fn laptop() -> (Starter, Option<Supplied>) {
+        let laptop = crate::pairing::tests::browser(DOUBLED, "Büro \"Laptop\"");
+        (Starter::browser(&laptop), Some(laptop.name))
+    }
+
+    /// Everything the web monitor sends for `code` entered at [`HERE`]
+    /// with the key [`BASE_POINT`].
+    fn sent_for(site: &mut Site, code: &str) -> Vec<u8> {
+        let body = serde_json::json!({ "code": code, "key": key_text(BASE_POINT), "name": "" });
+        let body = body.to_string();
+        let posting = Posting {
+            post: Post::Pair,
+            address: HERE.to_owned(),
+            length: body.len(),
+        };
+        let answer = site.post(&posting, body.as_bytes(), AT);
+        [&answer.head[..], answer.body].concat()
+    }
+
+    /// L32: the browser that entered the code of a pairing that a paired
+    /// browser started is told that browser's name, as JSON holds it, in
+    /// an answer that is otherwise the one for a command's pairing. The
+    /// same request again gets the same answer in every byte.
+    #[test]
+    fn the_new_browser_is_told_the_name_of_the_paired_browser_that_waits_to_approve() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut site = site(&folder);
+        site.start(COMMAND, None, HERE, AT).unwrap().unwrap();
+        let by_command = String::from_utf8(sent_for(&mut site, "22222222")).unwrap();
+        let null = "{\"result\":\"waiting\",\"started_by\":null}";
+        assert!(
+            by_command.ends_with(&format!("\r\n\r\n{null}")),
+            "{by_command}"
+        );
+
+        let (starter, name) = laptop();
+        site.start(starter, name, HERE, AT).unwrap().unwrap();
+        let named = "{\"result\":\"waiting\",\"started_by\":\"Büro \\\"Laptop\\\"\"}";
+        let expected = by_command
+            .replace(null, named)
+            .replace("Content-Length: 38", "Content-Length: 52");
+        assert_eq!((null.len(), named.len()), (38, 52));
+        let answered = sent_for(&mut site, "22222222");
+        assert_eq!(String::from_utf8(answered.clone()).unwrap(), expected);
+        assert_eq!(sent_for(&mut site, "2222 2222"), answered);
+    }
+
+    /// D5, D8 with L32: a pairing that a paired browser started is counted
+    /// as a command's is. A code with none outstanding and a wrong body are
+    /// counted once each; a wrong code and the answer that names the paired
+    /// browser are counted as nothing. The single records hold their
+    /// reasons alone: the paired browser's name is in none of them.
+    #[test]
+    fn a_paired_browsers_pairing_is_counted_as_a_commands_is() {
+        use crate::log::tests::{Held, logged};
+        let folder = tempfile::tempdir().unwrap();
+        let mut site = site(&folder);
+        let held = Held::with_room(usize::MAX);
+        logged(&held, |_| {
+            sent_for(&mut site, "22222222");
+            assert_eq!(site.refused().of(Reason::NoPairing), 1);
+            let (starter, name) = laptop();
+            site.start(starter, name, HERE, AT).unwrap().unwrap();
+            sent_for(&mut site, "22222223");
+            let named = sent_for(&mut site, "22222222");
+            assert!(String::from_utf8(named.clone()).unwrap().contains("Laptop"));
+            assert_eq!(sent_for(&mut site, "22222222"), named);
+            assert_eq!(site.refused().total(), 1, "a wrong code and the code");
+            pair(&mut site, "22222222", DOUBLED, "Other");
+            assert_eq!(site.refused().of(Reason::NoPairing), 2, "the code is spent");
+            assert_eq!(posted(&mut site, Post::Pair, HERE, "{}"), bad());
+            assert_eq!(site.refused().of(Reason::Request), 1);
+            assert_eq!(site.refused().total(), 3);
+        });
+        let log = held.text();
+        let records: Vec<&str> = log.lines().collect();
+        assert_eq!(records.len(), 3, "{log}");
+        let reasons = ["no_pairing", "no_pairing", "request"];
+        for (record, reason) in records.iter().zip(reasons) {
+            let expected = format!("visitor refused reason=\"{reason}\"");
+            assert!(record.ends_with(&expected), "{log}");
+        }
+        assert!(!log.contains("Laptop"), "{log}");
+    }
+
+    /// A web view is shown the pairing its own paired browser started,
+    /// as that stands at the moment, and how its last one ended when
+    /// nobody was paired. Another place is shown neither.
+    #[test]
+    fn a_paired_browser_is_shown_how_its_own_pairing_stands() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut site = site(&folder);
+        let (starter, name) = laptop();
+        let message = |standing: &Standing| -> serde_json::Value {
+            let (_, message) = standing.under.as_ref().expect("a pairing under way");
+            serde_json::from_str(message).unwrap()
+        };
+        let nothing = site.standing(&starter, AT);
+        assert!(nothing.under.is_none() && nothing.ended.is_none());
+
+        site.start(starter.clone(), name, HERE, AT)
+            .unwrap()
+            .unwrap();
+        let later = Now {
+            monotonic: AT.monotonic + Duration::from_millis(1500),
+            ..AT
+        };
+        let code = site.standing(&starter, later);
+        let expected = serde_json::json!({ "type": "pairing", "pairing": {
+            "state": "code", "address": HERE, "code": "22222222", "expires_ms": 118_500,
+        }});
+        assert_eq!(message(&code), expected);
+        assert_eq!(code.ended, None);
+        assert!(site.standing(&COMMAND, later).under.is_none());
+
+        sent_for(&mut site, "22222222");
+        let check = site.standing(&starter, later);
+        let expected = serde_json::json!({ "type": "pairing", "pairing": {
+            "state": "check", "address": HERE, "check_number": "249807",
+            "suggested_name": "Browser",
+        }});
+        assert_eq!(message(&check), expected);
+        assert_ne!(check.under.unwrap().0, code.under.unwrap().0);
+
+        assert!(site.cancel(&starter));
+        let ended = site.standing(&starter, later);
+        assert!(ended.under.is_none());
+        let cancelled = "No browser was paired: it was cancelled.";
+        assert_eq!(ended.ended.as_deref(), Some(cancelled));
+        assert_eq!(site.standing(&COMMAND, later).ended, None);
+    }
+
+    /// L34: a paired browser that has a web view connected in a turn is
+    /// there, and its pairing is cancelled five minutes after the last
+    /// such turn. Who else is there does not count.
+    #[test]
+    fn a_pairing_is_cancelled_five_minutes_after_its_browser_was_last_there() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut site = site(&folder);
+        let (starter, name) = laptop();
+        let after = |seconds: u64, millis: u64| Now {
+            monotonic: AT.monotonic + Duration::from_secs(seconds) + Duration::from_millis(millis),
+            ..AT
+        };
+        site.start(starter.clone(), name, HERE, AT)
+            .unwrap()
+            .unwrap();
+        let there = [COMMAND, starter.clone()];
+        site.attended(there.iter(), after(100, 0));
+        site.turn(after(100, 0));
+        sent_for(&mut site, "22222222");
+        site.events();
+        let others = [COMMAND];
+        site.attended(others.iter(), after(399, 999));
+        assert_eq!(site.events(), []);
+        assert!(site.standing(&starter, AT).under.is_some());
+        site.attended(others.iter(), after(400, 0));
+        let cancelled = Happened::Ended(Ending::Unpaired(Why::CANCELLED));
+        assert_eq!(
+            site.events().pop().map(|event| event.happened),
+            Some(cancelled)
+        );
+        assert_eq!(site.approve(&starter, "", after(400, 0)), None);
+        assert_eq!(status(&mut site, BASE_POINT), "{\"result\":\"ended\"}");
     }
 }

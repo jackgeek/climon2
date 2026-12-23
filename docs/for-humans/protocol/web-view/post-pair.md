@@ -7,9 +7,11 @@ the [shared rules](README.md), the
 [HTTP paths](http.md) the checks every request passes first.
 
 **Status: implemented for a pairing that `c2 web pair` starts at `localhost`
-([#1332](https://github.com/jackgeek/climon2/issues/1332)). A pairing started
-from a paired [web view](../../../../GLOSSARY.md#web-monitor), which gives `started_by` a name, is agreed and not
-implemented.**
+([#1332](https://github.com/jackgeek/climon2/issues/1332),
+[#1350](https://github.com/jackgeek/climon2/issues/1350)), and for one that a
+paired [web view](../../../../GLOSSARY.md#web-monitor) starts with
+[`pairing_start`](pairing-start.md)
+([#1359](https://github.com/jackgeek/climon2/issues/1359)).**
 
 ## Request
 
@@ -29,7 +31,7 @@ Status 200 with `Cache-Control: no-store` and one JSON object:
 
 | Answer | When |
 |---|---|
-| `{"result":"waiting","started_by":null}` | The code is the outstanding one. The browser now waits for approval. `started_by` is null for a pairing the serving machine started. |
+| `{"result":"waiting","started_by":null}` | The code is the outstanding one. The browser now waits for approval. `started_by` is null for a pairing the serving machine started. For one that a paired browser started it is that browser's name, as text, so that the page can say where the approval is waited for. |
 | `{"result":"refused"}` | Anything else: a wrong code, a used one, an expired one, or none outstanding. The answer does not say which. |
 
 ## Rules
@@ -38,9 +40,19 @@ Status 200 with `Cache-Control: no-store` and one JSON object:
   started the pairing approves it, and learns of that from
   [POST /pair/status](post-pair-status.md).
 - A code is taken by the first key that enters it. That key gets the same
-  `waiting` again if it repeats the request while it waits; any other key is
+  `waiting` again if it repeats the request while it waits, and the repeat
+  counts as no wrong code and gives it no more time; any other key is
   refused.
-- The fifth wrong code cancels the pairing.
+- A code is good for two minutes from the moment its pairing was started, and
+  for as long as the web monitor that made it runs. A newer pairing ends it
+  at once. A restart ends it too: a code is kept in memory only.
+- The fifth wrong code cancels the pairing. Wrong codes are counted only
+  while a code is outstanding.
+- Every `refused` is the same answer, in every byte of
+  its headers and body, whatever was wrong. The code is compared whole: the
+  comparison takes the same time wherever a wrong code differs.
+- The answer comes at once and the connection then closes, as after every
+  request. Nothing waits for the approval on it.
 - A body that is not this object, that gives a field twice, or whose `key`
   is not a point on the curve in that exact encoding, gets the 400 of
   [HTTP paths](http.md). Such a

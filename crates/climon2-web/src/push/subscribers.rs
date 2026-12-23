@@ -1,0 +1,560 @@
+//! Who is subscribed, as the web monitor's loop holds it (resolution
+//! #927, items 21 and 23): a paired browser turns its own notifications
+//! on and off and chooses whether they name sessions, and nobody does
+//! that for another browser. Every method here acts for the one browser
+//! it is given, which is the browser of the signed-in connection that
+//! asked.
+//!
+//! Each change is written to the home's file of subscriptions before it
+//! counts, and is then told to the thread that sends. A change that
+//! cannot be written is not made.
+//!
+//! The home's notification key is made here, the first time a browser
+//! asks for it or turns notifications on. Until then the home has none.
+//!
+//! Where notifications are not offered nothing is read, made, written or
+//! sent, and every request is refused with the reason: the setting
+//! `web.notifications.enabled` is off, the file of subscriptions is
+//! damaged, or this build has nothing that reaches a push service.
+use super::{
+    outbox::Told,
+    post::Endpoint,
+    sealed::Receiver,
+    subscriptions::{self, Subscription},
+    token::{Key, Random},
+};
+use crate::pairing::Browser;
+use climon2_platform::key_storage::KeyStore;
+use std::sync::mpsc::Sender;
+
+/// Why nothing is offered with the setting off.
+pub(crate) const TURNED_OFF: &str = "Notifications are turned off on the serving machine.";
+/// Why nothing is offered by a build that reaches no push service.
+pub(crate) const NO_CARRIER: &str = "This version of climon2 cannot send notifications yet.";
+/// Why a browser without a subscription cannot choose what its
+/// notifications say.
+pub(crate) const NOT_ON: &str = "Notifications are not on in this browser.";
+
+/// Why a request about notifications was not done.
+#[derive(Debug, Eq, PartialEq)]
+pub(crate) enum Refused {
+    /// It cannot be done now, for this reason.
+    Unavailable(String),
+    /// The browser's push service is not one that is sent to.
+    PushHost,
+}
+
+impl Refused {
+    fn unavailable(why: impl ToString) -> Self {
+        Self::Unavailable(why.to_string())
+    }
+}
+
+/// The subscriptions while notifications are offered.
+struct Offered {
+    store: KeyStore,
+    random: Random,
+    /// Every subscription of the file, in its order.
+    held: Vec<Subscription>,
+    /// Where the thread that sends is told who is subscribed.
+    outbox: Sender<Told>,
+}
+
+impl Offered {
+    /// Makes `changed` the subscriptions: written first, then told to the
+    /// thread that sends, with the one that is to get the test
+    /// notification. When they cannot be written nothing changes.
+    fn keep(&mut self, changed: Vec<Subscription>, test: Option<Subscription>) -> Answer {
+        subscriptions::write(&self.store, &changed).map_err(Refused::unavailable)?;
+        self.held.clone_from(&changed);
+        let all = changed;
+        // The thread that sends ends only with the web monitor.
+        let test = test.map(Box::new);
+        let _ = self.outbox.send(Told::Subscribed { all, test });
+        Ok(())
+    }
+
+    /// Subscribes `browser` at `endpoint` with the keys `to`.
+    fn subscribe(&mut self, browser: &Browser, endpoint: &str, to: Receiver) -> Answer {
+        let id = browser.key.browser_id();
+        let Some(endpoint) = Endpoint::read(endpoint) else {
+            tracing::warn!(
+                browser = id,
+                "notifications not turned on: the browser's push address is not one that is sent to"
+            );
+            return Err(Refused::PushHost);
+        };
+        // The home has its key before it has a subscription.
+        Key::of(&self.store, self.random).map_err(Refused::unavailable)?;
+        let place = self.place(browser);
+        let subscription = Subscription {
+            browser: browser.key,
+            address: browser.address.clone(),
+            endpoint,
+            to,
+            hide_names: place.is_some_and(|place| self.held[place].hide_names),
+        };
+        let mut changed = self.held.clone();
+        match place {
+            Some(place) => changed[place] = subscription.clone(),
+            None => changed.push(subscription.clone()),
+        }
+        let host = subscription.endpoint.host().to_owned();
+        self.keep(changed, Some(subscription))?;
+        tracing::info!(browser = id, host, "notifications turned on");
+        Ok(())
+    }
+
+    /// Where the subscription of `browser` is among those held.
+    fn place(&self, browser: &Browser) -> Option<usize> {
+        let same = |held: &Subscription| held.is_of(&browser.key, &browser.address);
+        self.held.iter().position(same)
+    }
+}
+
+/// What a request came to.
+type Answer = Result<(), Refused>;
+
+/// Who is subscribed, or why notifications are not offered.
+pub(crate) struct Subscribers(Result<Offered, String>);
+
+impl Subscribers {
+    /// Notifications are not offered, because of `why`.
+    pub(crate) fn none(why: impl ToString) -> Self {
+        Self(Err(why.to_string()))
+    }
+
+    /// Notifications are offered: `held` are the subscriptions of the
+    /// file in `store`, and `outbox` is told of each change.
+    pub(super) fn offered(
+        store: KeyStore,
+        random: Random,
+        held: Vec<Subscription>,
+        outbox: Sender<Told>,
+    ) -> Self {
+        Self(Ok(Offered {
+            store,
+            random,
+            held,
+            outbox,
+        }))
+    }
+
+    /// Whether a browser can turn notifications on here.
+    pub(crate) fn is_offered(&self) -> bool {
+        self.0.is_ok()
+    }
+
+    fn open(&mut self) -> Result<&mut Offered, Refused> {
+        self.0.as_mut().map_err(Refused::unavailable)
+    }
+
+    /// The public half of the home's notification key, which a browser
+    /// subscribes with. A home that has no key gets one made.
+    pub(crate) fn key(&mut self) -> Result<String, Refused> {
+        let offered = self.open()?;
+        let key = Key::of(&offered.store, offered.random).map_err(Refused::unavailable)?;
+        Ok(key.public())
+    }
+
+    /// Turns the notifications of `browser` on: they go to `endpoint`,
+    /// sealed for `key` and `secret`. The subscription takes the place of
+    /// the one the browser had, and keeps that one's choice of what its
+    /// notifications say. The browser is then sent one test notification.
+    /// None when `key` and `secret` are not a subscription's keys: nothing
+    /// is changed then.
+    pub(crate) fn turn_on(
+        &mut self,
+        browser: &Browser,
+        endpoint: &str,
+        key: &str,
+        secret: &str,
+    ) -> Option<Answer> {
+        let offered = match self.open() {
+            Ok(offered) => offered,
+            Err(refused) => return Some(Err(refused)),
+        };
+        let to = Receiver::read(key, secret)?;
+        Some(offered.subscribe(browser, endpoint, to))
+    }
+
+    /// Turns the notifications of `browser` off: its subscription goes.
+    /// One that has none stays as it is.
+    pub(crate) fn turn_off(&mut self, browser: &Browser) -> Answer {
+        let offered = self.open()?;
+        let Some(place) = offered.place(browser) else {
+            return Ok(());
+        };
+        let mut changed = offered.held.clone();
+        changed.remove(place);
+        offered.keep(changed, None)?;
+        let browser = browser.key.browser_id();
+        tracing::info!(browser, "notifications turned off");
+        Ok(())
+    }
+
+    /// Chooses whether the notifications of `browser` say fixed words and
+    /// no session's name. Only a browser whose notifications are on has
+    /// the choice.
+    pub(crate) fn hide_names(&mut self, browser: &Browser, hide: bool) -> Answer {
+        let offered = self.open()?;
+        let place = offered
+            .place(browser)
+            .ok_or_else(|| Refused::unavailable(NOT_ON))?;
+        let mut changed = offered.held.clone();
+        changed[place].hide_names = hide;
+        offered.keep(changed, None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        key::PublicKey,
+        key_files,
+        log::tests::{Held, logged},
+        push::{
+            sealed::tests::{BROWSER_AUTH, BROWSER_PUBLIC},
+            subscriptions::tests::{ENDPOINT, HERE, entry, file, paired},
+            token::{self, tests::store},
+        },
+    };
+    use climon2_platform::randomness;
+    use serde_json::{Value, json};
+    use std::{
+        fs, io,
+        path::PathBuf,
+        sync::mpsc::{self, Receiver as Told_},
+    };
+
+    const THERE: &str = "https://c2.example.org";
+    const OTHER: &str = "https://push.example.net/push/two";
+
+    /// A home, who is subscribed in it as `entries` say, and what the
+    /// thread that sends is told.
+    struct Home {
+        _folder: tempfile::TempDir,
+        web: PathBuf,
+        subscribers: Subscribers,
+        told: Told_<Told>,
+    }
+
+    fn home_with(entries: &[Value], random: Random) -> Home {
+        let (folder, store) = store();
+        let web = store.directory().to_owned();
+        if !entries.is_empty() {
+            store.store(subscriptions::FILE, &file(entries)).unwrap();
+        }
+        let held = subscriptions::read(&store).unwrap();
+        let (outbox, told) = mpsc::channel();
+        Home {
+            _folder: folder,
+            web,
+            subscribers: Subscribers::offered(store, random, held, outbox),
+            told,
+        }
+    }
+
+    fn home(entries: &[Value]) -> Home {
+        home_with(entries, randomness::fill)
+    }
+
+    impl Home {
+        /// The entries of the file of subscriptions. None without a file.
+        fn file(&self) -> Option<Value> {
+            let text = fs::read(self.web.join(subscriptions::FILE)).ok()?;
+            let file: Value = serde_json::from_slice(&text).unwrap();
+            assert_eq!(file["version"], 1);
+            assert_eq!(file.as_object().unwrap().len(), 2);
+            Some(file["subscriptions"].clone())
+        }
+
+        fn has_key(&self) -> bool {
+            self.web.join(token::FILE).exists()
+        }
+
+        /// What the thread that sends was told once and no more: the
+        /// address each subscription is sent to with what it hides, and
+        /// the address of the one to test.
+        fn told(&self) -> (Vec<(String, bool)>, Option<String>) {
+            let Ok(Told::Subscribed { all, test }) = self.told.try_recv() else {
+                panic!("the thread was not told who is subscribed");
+            };
+            assert!(self.told.try_recv().is_err(), "told once");
+            let sent = |one: &Subscription| one.endpoint.text();
+            let all = all.iter().map(|one| (sent(one), one.hide_names));
+            (all.collect(), test.as_deref().map(sent))
+        }
+
+        fn untold(&self) -> bool {
+            self.told.try_recv().is_err()
+        }
+
+        fn on(&mut self, address: &str, endpoint: &str) -> Option<Answer> {
+            let browser = paired(address).browser;
+            self.subscribers
+                .turn_on(&browser, endpoint, BROWSER_PUBLIC, BROWSER_AUTH)
+        }
+    }
+
+    fn sent_to(address: &str, endpoint: &str, hide: bool) -> Value {
+        let mut entry = entry(address);
+        entry["endpoint"] = json!(endpoint);
+        entry["hide_names"] = json!(hide);
+        entry
+    }
+
+    fn unavailable(why: &str) -> Refused {
+        Refused::Unavailable(why.to_owned())
+    }
+
+    /// N29: the home's key is made the first time a browser asks for it,
+    /// owner-only, and is the same from then on. Without random bytes
+    /// none is made, and the browser is told why.
+    #[test]
+    fn wpush_01_the_key_is_made_when_a_browser_first_asks_for_it() {
+        let mut home = home(&[]);
+        assert!(home.subscribers.is_offered());
+        assert!(!home.has_key());
+        let key = home.subscribers.key().unwrap();
+        key_files::assert_owner_only_file(&home.web.join(token::FILE));
+        // An uncompressed point of 65 bytes, as base64url.
+        assert_eq!(key.len(), 87);
+        assert!(key.starts_with('B'));
+        assert_eq!(home.subscribers.key().unwrap(), key);
+        assert!(home.untold());
+        assert_eq!(home.file(), None);
+
+        let mut dry = home_with(&[], |_| Err(io::Error::other("no random bytes")));
+        assert_eq!(dry.subscribers.key(), Err(unavailable("no random bytes")));
+        assert!(!dry.has_key());
+        assert_eq!(
+            dry.on(HERE, ENDPOINT),
+            Some(Err(unavailable("no random bytes")))
+        );
+        assert!(!dry.has_key() && dry.untold());
+        assert_eq!(dry.file(), None);
+    }
+
+    /// N21: a browser that turns notifications on has one subscription,
+    /// written to the file before the thread that sends is told, and is
+    /// the one to get the test notification. The home has its key by
+    /// then. Each browser has its own, in the order they subscribed.
+    #[test]
+    fn wpush_01_turning_on_keeps_one_subscription_for_the_browser_and_tests_it() {
+        let mut home = home(&[]);
+        assert_eq!(home.on(HERE, ENDPOINT), Some(Ok(())));
+        assert!(home.has_key(), "the key comes before the subscription");
+        key_files::assert_owner_only_file(&home.web.join(subscriptions::FILE));
+        assert_eq!(home.file(), Some(json!([entry(HERE)])));
+        let one = (ENDPOINT.to_owned(), false);
+        assert_eq!(home.told(), (vec![one.clone()], Some(ENDPOINT.to_owned())));
+
+        assert_eq!(home.on(THERE, OTHER), Some(Ok(())));
+        let both = json!([entry(HERE), sent_to(THERE, OTHER, false)]);
+        assert_eq!(home.file(), Some(both));
+        let two = (OTHER.to_owned(), false);
+        assert_eq!(
+            home.told(),
+            (vec![one, two.clone()], Some(OTHER.to_owned()))
+        );
+
+        // The same browser again: its subscription is replaced in place.
+        let newer = "https://push.example.net/push/three";
+        assert_eq!(home.on(HERE, newer), Some(Ok(())));
+        let both = json!([sent_to(HERE, newer, false), sent_to(THERE, OTHER, false)]);
+        assert_eq!(home.file(), Some(both));
+        let told = home.told();
+        assert_eq!(told.0, [(newer.to_owned(), false), two]);
+        assert_eq!(told.1.as_deref(), Some(newer));
+    }
+
+    /// A subscription that takes another's place keeps what that one
+    /// chose to hide.
+    #[test]
+    fn a_new_subscription_keeps_the_browsers_choice_to_hide_names() {
+        let mut home = home(&[sent_to(HERE, ENDPOINT, true), sent_to(THERE, OTHER, false)]);
+        assert_eq!(home.on(HERE, OTHER), Some(Ok(())));
+        assert_eq!(home.on(THERE, ENDPOINT), Some(Ok(())));
+        let both = json!([sent_to(HERE, OTHER, true), sent_to(THERE, ENDPOINT, false)]);
+        assert_eq!(home.file(), Some(both));
+    }
+
+    /// What is no subscription changes nothing: keys that are not a
+    /// subscription's are a violation, and an address that is not sent
+    /// to is refused as the push host. Neither makes the home's key, is
+    /// written or is told to the thread that sends. The record of the
+    /// refusal names the browser and nothing of the address.
+    #[test]
+    fn wpush_01_what_is_no_subscription_is_not_kept_and_makes_no_key() {
+        let mut home = home(&[]);
+        let browser = paired(HERE).browser;
+        let mut on = |endpoint: &str, key: &str, secret: &str| {
+            home.subscribers.turn_on(&browser, endpoint, key, secret)
+        };
+        assert_eq!(on(ENDPOINT, BROWSER_AUTH, BROWSER_AUTH), None);
+        assert_eq!(on(ENDPOINT, BROWSER_PUBLIC, BROWSER_PUBLIC), None);
+        assert_eq!(on(ENDPOINT, "", ""), None);
+        // The keys are looked at first.
+        assert_eq!(on("http://push.example.net/secret-path", "", ""), None);
+        let held = Held::with_room(usize::MAX);
+        for refused in [
+            "http://push.example.net/secret-path",
+            "https://Push.example.net/a",
+            "",
+        ] {
+            let turned = logged(&held, |_| on(refused, BROWSER_PUBLIC, BROWSER_AUTH));
+            assert_eq!(turned, Some(Err(Refused::PushHost)), "{refused}");
+        }
+        let log = held.text();
+        assert_eq!(log.lines().count(), 3, "{log}");
+        let id = PublicKey::nobody().browser_id();
+        let record = format!(
+            "notifications not turned on: the browser's push address is not one that is sent \
+             to browser=\"{id}\""
+        );
+        for line in log.lines() {
+            assert!(line.contains(" WARN ") && line.ends_with(&record), "{log}");
+        }
+        assert!(!home.has_key());
+        assert_eq!(home.file(), None);
+        assert!(home.untold());
+    }
+
+    /// N23: a browser turns its own notifications off, and no other's.
+    /// One that has none stays as it is, and nothing is written.
+    #[test]
+    fn wpush_01_turning_off_removes_the_browsers_own_subscription_alone() {
+        let mut home = home(&[entry(HERE), sent_to(THERE, OTHER, true)]);
+        let (here, there) = (paired(HERE).browser, paired(THERE).browser);
+        assert_eq!(home.subscribers.turn_off(&here), Ok(()));
+        assert_eq!(home.file(), Some(json!([sent_to(THERE, OTHER, true)])));
+        assert_eq!(home.told(), (vec![(OTHER.to_owned(), true)], None));
+        // Again: it has none.
+        fs::remove_file(home.web.join(subscriptions::FILE)).unwrap();
+        assert_eq!(home.subscribers.turn_off(&here), Ok(()));
+        assert_eq!(home.file(), None, "nothing is written");
+        assert!(home.untold());
+        // The same address under another key is another browser.
+        let mut other = there.clone();
+        other.key = PublicKey::read(BROWSER_PUBLIC).unwrap();
+        assert_eq!(home.subscribers.turn_off(&other), Ok(()));
+        assert!(home.untold());
+        assert_eq!(home.subscribers.turn_off(&there), Ok(()));
+        assert_eq!(home.file(), Some(json!([])));
+        assert_eq!(home.told(), (Vec::new(), None));
+        assert!(!home.has_key(), "turning off makes no key");
+    }
+
+    /// N10: a browser whose notifications are on chooses whether they
+    /// name sessions, for itself alone. One whose notifications are off
+    /// has no such choice.
+    #[test]
+    fn a_browser_chooses_what_its_own_notifications_say() {
+        let mut home = home(&[entry(HERE), sent_to(THERE, OTHER, false)]);
+        let (here, there) = (paired(HERE).browser, paired(THERE).browser);
+        assert_eq!(home.subscribers.hide_names(&there, true), Ok(()));
+        let both = json!([entry(HERE), sent_to(THERE, OTHER, true)]);
+        assert_eq!(home.file(), Some(both));
+        let told = vec![(ENDPOINT.to_owned(), false), (OTHER.to_owned(), true)];
+        assert_eq!(home.told(), (told, None));
+        assert_eq!(home.subscribers.hide_names(&there, false), Ok(()));
+        let both = json!([entry(HERE), sent_to(THERE, OTHER, false)]);
+        assert_eq!(home.file(), Some(both.clone()));
+        home.told();
+
+        assert_eq!(home.subscribers.turn_off(&here), Ok(()));
+        home.told();
+        let not_on = unavailable("Notifications are not on in this browser.");
+        assert_eq!(home.subscribers.hide_names(&here, true), Err(not_on));
+        assert!(home.untold());
+        assert_eq!(home.file(), Some(json!([sent_to(THERE, OTHER, false)])));
+    }
+
+    /// A change that cannot be written is not made: the browser is told
+    /// why, the thread that sends is told nothing, and who is subscribed
+    /// stays as it was.
+    #[test]
+    fn a_change_that_cannot_be_written_is_not_made() {
+        let mut home = home(&[entry(HERE)]);
+        let here = paired(HERE).browser;
+        // A folder in the file's place, which nothing is renamed over.
+        let file = home.web.join(subscriptions::FILE);
+        fs::remove_file(&file).unwrap();
+        fs::create_dir(&file).unwrap();
+        fs::write(file.join("kept"), "x").unwrap();
+        let refused = |answer: Answer| {
+            let Err(Refused::Unavailable(why)) = answer else {
+                panic!("{answer:?}");
+            };
+            assert!(!why.is_empty());
+        };
+        refused(home.on(THERE, OTHER).unwrap());
+        refused(home.subscribers.hide_names(&here, true));
+        refused(home.subscribers.turn_off(&here));
+        assert!(home.untold());
+        // What is held is what it was: the one subscription, unhidden.
+        fs::remove_dir_all(&file).unwrap();
+        assert_eq!(home.subscribers.hide_names(&here, false), Ok(()));
+        assert_eq!(home.file(), Some(json!([entry(HERE)])));
+    }
+
+    /// Turning notifications on and off are each one record, with the
+    /// browser's ID, and the push host when they are turned on.
+    #[test]
+    fn turning_on_and_off_are_each_one_record() {
+        let mut home = home(&[]);
+        let held = Held::with_room(usize::MAX);
+        logged(&held, |_| {
+            assert_eq!(
+                home.on(HERE, "https://push.example.net:8443/a/b"),
+                Some(Ok(()))
+            );
+            let here = paired(HERE).browser;
+            assert_eq!(home.subscribers.turn_off(&here), Ok(()));
+            assert_eq!(home.subscribers.turn_off(&here), Ok(()));
+        });
+        let log = held.text();
+        let records: Vec<&str> = log.lines().collect();
+        assert_eq!(records.len(), 2, "{log}");
+        let id = PublicKey::nobody().browser_id();
+        let on = format!("notifications turned on browser=\"{id}\" host=\"push.example.net\"");
+        assert!(
+            records[0].contains(" INFO ") && records[0].ends_with(&on),
+            "{log}"
+        );
+        let off = format!("notifications turned off browser=\"{id}\"");
+        assert!(
+            records[1].contains(" INFO ") && records[1].ends_with(&off),
+            "{log}"
+        );
+        assert!(!log.contains("/a/b") && !log.contains("8443"), "{log}");
+    }
+
+    /// Where notifications are not offered every request is refused with
+    /// the reason, whatever it says.
+    #[test]
+    fn where_nothing_is_offered_every_request_is_refused_with_the_reason() {
+        let mut none = Subscribers::none("why not");
+        assert!(!none.is_offered());
+        let here = paired(HERE).browser;
+        assert_eq!(none.key(), Err(unavailable("why not")));
+        let turned = none.turn_on(&here, ENDPOINT, BROWSER_PUBLIC, BROWSER_AUTH);
+        assert_eq!(turned, Some(Err(unavailable("why not"))));
+        assert_eq!(
+            none.turn_on(&here, "", "", ""),
+            Some(Err(unavailable("why not")))
+        );
+        assert_eq!(none.turn_off(&here), Err(unavailable("why not")));
+        assert_eq!(none.hide_names(&here, false), Err(unavailable("why not")));
+        assert_eq!(
+            TURNED_OFF,
+            "Notifications are turned off on the serving machine."
+        );
+        assert_eq!(
+            NO_CARRIER,
+            "This version of climon2 cannot send notifications yet."
+        );
+    }
+}

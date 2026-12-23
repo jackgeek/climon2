@@ -9,8 +9,14 @@
 //! as empty and never repaired, so a damaged file can lose nobody's
 //! pairing and admit nobody. It is opened only when it is a plain file,
 //! never through a link, and replaced whole under a new name.
+//!
+//! The file is changed by the web monitor, which adds a browser it pairs
+//! and removes one that a web view revokes, and by `c2 web revoke`, which
+//! works whether a web monitor runs or not (resolution #1142, item 5). So
+//! whoever changes it holds a lock of its own meanwhile, and no change of
+//! one is lost to another's.
 use crate::{json, key::PublicKey, pairing::Browser, state, supplied::Supplied};
-use climon2_platform::private;
+use climon2_platform::{home_lock, private};
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -23,6 +29,8 @@ use std::{
 const FILE: &str = "browsers.json";
 /// Where a new one is written before it takes the file's name.
 const FRESH: &str = "browsers.json.new";
+/// The lock that whoever changes the file holds while it does.
+const LOCK: &str = "browsers.lock";
 /// The one version of the file so far.
 const VERSION: u64 = 1;
 /// The most bytes of the file that are read: far more than the browsers a
@@ -38,6 +46,17 @@ pub(crate) struct Paired {
 }
 
 impl Paired {
+    /// Its browser ID.
+    pub(crate) fn id(&self) -> String {
+        self.browser.key.browser_id()
+    }
+
+    /// Whether `other` is this pairing: the same key at the same address,
+    /// whatever its name and its date.
+    pub(crate) fn is(&self, other: &Self) -> bool {
+        (self.browser.key, &self.browser.address) == (other.browser.key, &other.browser.address)
+    }
+
     fn written(&self) -> Value {
         json!({
             "key": self.browser.key.text(),
@@ -94,23 +113,86 @@ fn text(browsers: &[Paired]) -> String {
     format!("{}\n", json!({ "version": VERSION, "browsers": browsers }))
 }
 
+/// Changes the paired browsers of `folder` as `change` does, and gives
+/// what `change` made of them. Only one process at a time is here, so the
+/// browsers that `change` is given are those its result replaces. The file
+/// is written only when they are others than before: whole under a new
+/// name, owner-only, and renamed into place, so it is never seen half
+/// written.
+fn changed<T>(folder: &Path, change: impl FnOnce(&mut Vec<Paired>) -> T) -> io::Result<T> {
+    let _alone = home_lock::wait(&folder.join(LOCK))?;
+    let were = read(folder)?;
+    let mut browsers = were.clone();
+    let made = change(&mut browsers);
+    if browsers != were {
+        save(folder, &browsers)?;
+    }
+    Ok(made)
+}
+
+/// Replaces the file of `folder` with one that holds `browsers`.
+fn save(folder: &Path, browsers: &[Paired]) -> io::Result<()> {
+    let fresh = folder.join(FRESH);
+    write(&fresh, &text(browsers))?;
+    fs::rename(&fresh, folder.join(FILE))
+}
+
 /// Adds `browser`, paired at the wall-clock time `now`, to the paired
 /// browsers of `folder`. A browser that was already paired at that
-/// address is paired anew: its earlier entry goes. The file is written
-/// whole under a new name, owner-only, and renamed into place, so it is
-/// never seen half written. The caller holds the folder's lock.
+/// address is paired anew: its earlier entry goes.
 pub(crate) fn add(folder: &Path, browser: &Browser, now: Duration) -> io::Result<()> {
-    let mut browsers = read(folder)?;
-    browsers.retain(|paired| {
-        (paired.browser.key, &paired.browser.address) != (browser.key, &browser.address)
-    });
-    browsers.push(Paired {
-        browser: browser.clone(),
-        paired: now.as_secs(),
-    });
-    let fresh = folder.join(FRESH);
-    write(&fresh, &text(&browsers))?;
-    fs::rename(&fresh, folder.join(FILE))
+    changed(folder, |browsers| {
+        let anew = Paired {
+            browser: browser.clone(),
+            paired: now.as_secs(),
+        };
+        browsers.retain(|paired| !paired.is(&anew));
+        browsers.push(anew);
+    })
+}
+
+/// Revokes the paired browser with the browser ID `id`: removes it from
+/// the paired browsers of `folder`, at every address it was paired at,
+/// and gives what was removed. Nothing, when no browser has that ID: the
+/// file is left as it was then. Once this returns, nothing that browser
+/// signs is accepted.
+pub(crate) fn remove(folder: &Path, id: &str) -> io::Result<Vec<Paired>> {
+    changed(folder, |browsers| {
+        let all = std::mem::take(browsers);
+        let (gone, kept) = all.into_iter().partition(|paired| paired.id() == id);
+        *browsers = kept;
+        gone
+    })
+}
+
+/// Why some text names no one paired browser.
+#[derive(Debug, Eq, PartialEq)]
+pub(crate) enum Unnamed {
+    /// No browser has it as its browser ID or as its name.
+    Nobody,
+    /// It is the name of browsers with these browser IDs, in order.
+    Shared(Vec<String>),
+}
+
+/// The browser ID of the one of `browsers` that `named` names: the browser
+/// with that browser ID, and else the only one with that name (resolution
+/// #1142, item 2). A browser ID is looked for first, so that no name a
+/// browser was given can stand in the way of revoking another by its ID.
+pub(crate) fn named(browsers: &[Paired], named: &str) -> Result<String, Unnamed> {
+    if browsers.iter().any(|paired| paired.id() == named) {
+        return Ok(named.to_owned());
+    }
+    let called = browsers
+        .iter()
+        .filter(|paired| paired.browser.name.text() == named);
+    let mut ids: Vec<_> = called.map(Paired::id).collect();
+    ids.sort();
+    ids.dedup();
+    match ids.len() {
+        0 => Err(Unnamed::Nobody),
+        1 => Ok(ids.remove(0)),
+        _ => Err(Unnamed::Shared(ids)),
+    }
 }
 
 /// Writes `text` to a new owner-only file at `fresh`, in place of any that
@@ -126,7 +208,7 @@ fn write(fresh: &Path, text: &str) -> io::Result<()> {
 pub(crate) mod tests {
     use super::*;
     use crate::{
-        key::tests::{BASE_POINT, DOUBLED, text as key_text},
+        key::tests::{BASE_POINT, DOUBLED, ID_OF_BASE, ID_OF_DOUBLED, text as key_text},
         key_files,
         pairing::tests::browser,
     };
@@ -285,5 +367,102 @@ pub(crate) mod tests {
         fs::create_dir(blocked.path().join(FRESH)).unwrap();
         assert!(add(blocked.path(), &browser(BASE_POINT, "Phone"), THEN).is_err());
         assert!(!file(&blocked).exists());
+    }
+
+    /// The same key at another address, which is another paired browser
+    /// with the same browser ID (P12).
+    fn elsewhere(name: &str) -> Browser {
+        Browser {
+            address: "http://localhost:9000".to_owned(),
+            ..browser(BASE_POINT, name)
+        }
+    }
+
+    /// P16: a revoked browser is gone from the file at every address it
+    /// was paired at, and nobody else is. Revoking a browser that is not
+    /// there removes nobody and writes nothing.
+    #[test]
+    fn revoking_removes_that_browser_alone_and_wherever_it_was_paired() {
+        let folder = tempfile::tempdir().unwrap();
+        assert_eq!(remove(folder.path(), ID_OF_BASE).unwrap(), []);
+        assert!(!file(&folder).exists(), "nothing to change makes no file");
+        let (phone, laptop) = (browser(BASE_POINT, "Phone"), browser(DOUBLED, "Laptop"));
+        for added in [&phone, &laptop, &elsewhere("Phone, forwarded")] {
+            add(folder.path(), added, THEN).unwrap();
+        }
+        let gone = remove(folder.path(), ID_OF_BASE).unwrap();
+        let names: Vec<_> = gone.iter().map(|gone| gone.browser.name.text()).collect();
+        assert_eq!(names, ["Phone", "Phone, forwarded"]);
+        let kept = [Paired {
+            browser: laptop,
+            paired: THEN.as_secs(),
+        }];
+        assert_eq!(read(folder.path()).unwrap(), kept);
+        key_files::assert_owner_only_file(&file(&folder));
+        assert!(!folder.path().join(FRESH).exists());
+        let written = written(&folder);
+        // Left as it is: a file that were written again would replace this.
+        key_files::hand_made_file(&file(&folder), written.as_bytes());
+        let was = fs::metadata(file(&folder)).unwrap().permissions();
+        assert_eq!(remove(folder.path(), ID_OF_BASE).unwrap(), []);
+        assert_eq!(remove(folder.path(), "Laptop").unwrap(), [], "no name");
+        assert_eq!(fs::metadata(file(&folder)).unwrap().permissions(), was);
+        assert_eq!(read(folder.path()).unwrap(), kept);
+    }
+
+    /// A damaged file loses nobody's pairing to a revocation either: it
+    /// fails, and the file is left exactly as it was.
+    #[test]
+    fn revoking_from_a_damaged_file_fails_and_leaves_it() {
+        let folder = tempfile::tempdir().unwrap();
+        fs::write(file(&folder), "{").unwrap();
+        let failed = remove(folder.path(), ID_OF_BASE).unwrap_err();
+        assert_eq!(failed.kind(), io::ErrorKind::InvalidData);
+        assert_eq!(written(&folder), "{");
+    }
+
+    /// Whoever changes the file holds its lock first: where the lock
+    /// cannot be held, nothing is added and nothing removed.
+    #[test]
+    fn nothing_is_changed_without_the_lock() {
+        let folder = tempfile::tempdir().unwrap();
+        add(folder.path(), &browser(BASE_POINT, "Phone"), THEN).unwrap();
+        key_files::assert_owner_only_file(&folder.path().join(LOCK));
+        let was = written(&folder);
+        fs::remove_file(folder.path().join(LOCK)).unwrap();
+        fs::create_dir(folder.path().join(LOCK)).unwrap();
+        assert!(add(folder.path(), &browser(DOUBLED, "Laptop"), THEN).is_err());
+        assert!(remove(folder.path(), ID_OF_BASE).is_err());
+        assert_eq!(written(&folder), was);
+    }
+
+    /// C2: a browser is named by its browser ID or by its name. A name
+    /// that browsers with different IDs share names none of them, and
+    /// their IDs are given. An ID is found before any name is looked at.
+    #[test]
+    fn a_browser_is_named_by_its_id_or_by_a_name_that_is_its_alone() {
+        let paired = |browser: Browser| Paired { browser, paired: 5 };
+        let other = ID_OF_DOUBLED;
+        let browsers = [
+            paired(browser(BASE_POINT, "Phone")),
+            paired(browser(DOUBLED, "Laptop")),
+            paired(elsewhere("Phone")),
+            paired(elsewhere("Shared")),
+            paired(browser(DOUBLED, "Shared")),
+            // A browser that was given another's browser ID as its name.
+            paired(browser(DOUBLED, ID_OF_BASE)),
+        ];
+        let id = |text: &str| Ok(text.to_owned());
+        assert_eq!(named(&browsers, ID_OF_BASE), id(ID_OF_BASE));
+        assert_eq!(named(&browsers, other), id(other));
+        assert_eq!(named(&browsers, "Laptop"), id(other));
+        assert_eq!(named(&browsers, "Phone"), id(ID_OF_BASE), "one browser");
+        let mut both = vec![other.to_owned(), ID_OF_BASE.to_owned()];
+        both.sort();
+        assert_eq!(named(&browsers, "Shared"), Err(Unnamed::Shared(both)));
+        for nobody in ["", "phone", "Phone ", "Tablet", &ID_OF_BASE[..7]] {
+            assert_eq!(named(&browsers, nobody), Err(Unnamed::Nobody), "{nobody}");
+        }
+        assert_eq!(named(&[], ID_OF_BASE), Err(Unnamed::Nobody));
     }
 }

@@ -13,6 +13,7 @@
 
 #[path = "../builder/bun.rs"]
 mod bun;
+mod installed;
 #[path = "../builder/page.rs"]
 mod page;
 #[allow(dead_code)]
@@ -161,7 +162,28 @@ fn wreq_18_only_xterm_js_and_its_fit_addon_are_in_the_bundle() {
     let inputs = fs::read_to_string(built.folder.join("inputs.txt")).unwrap();
     let (own, packaged): (Vec<_>, Vec<_>) =
         inputs.lines().partition(|input| input.starts_with("src/"));
-    assert_eq!(own, ["src/main.css", "src/main.ts"]);
+    assert_eq!(
+        own,
+        [
+            "src/bytes.ts",
+            "src/code.ts",
+            "src/connection.ts",
+            "src/credential.ts",
+            "src/link.ts",
+            "src/list.ts",
+            "src/main.css",
+            "src/main.ts",
+            "src/messages.ts",
+            "src/name.ts",
+            "src/pairing-page.ts",
+            "src/pairing.ts",
+            "src/rows.ts",
+            "src/secure.ts",
+            "src/signin.ts",
+            "src/store.ts",
+            "src/versions.ts",
+        ]
+    );
     assert_eq!(
         packaged,
         [
@@ -513,12 +535,12 @@ fn a_build_reads_only_the_pages_sources_and_replaces_the_last() {
 fn wreq_18_the_program_answers_with_the_page_that_was_built() {
     let built = built("program");
     let home = Isolation::new();
-    let command = home.command(env!("CARGO_BIN_EXE_climon2-web"));
+    let command = home.command(&*installed::WEB);
     let web =
         WebMonitor::start_on_free_port(&home, &command, |port| format!("[web]\nport = {port}\n"))
             .unwrap_or_else(|refused| panic!("the web monitor did not start: {refused:?}"));
     let address = web.addresses()[0];
-    assert_eq!(built.paths.len(), 8);
+    assert_eq!(built.paths.len(), 9);
     let mut copies = 0;
     for path in &built.paths {
         let request = format!("GET {path} HTTP/1.1\r\nHost: localhost\r\n\r\n");

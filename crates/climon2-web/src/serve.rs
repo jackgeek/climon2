@@ -3,19 +3,27 @@
 //! until it is told to stop. Nothing in it waits on one connection, so no
 //! visitor and no command holds up another or the stop.
 use crate::{
+    board::Board,
     clock::{Clock, Now},
     control::Control,
     page,
+    passkeys::Passkeys,
+    preferences::Preferences,
+    push::Subscribers,
     records::Records,
+    request::Addresses,
+    setup::Setup,
     site::Site,
-    visitors::{MOST, Visitors},
+    views::{News, Revoking, Views},
+    visitors::{Desk, MOST, Visitors},
 };
+use climon2_core::config::web::Origin;
 use climon2_platform::{
     randomness,
     waiting::{self, Interest, Watch},
 };
 use std::{
-    io,
+    io, iter,
     net::{TcpListener, TcpStream},
     path::Path,
     time::Duration,
@@ -33,6 +41,17 @@ pub(crate) struct Doors<'a> {
     pub(crate) control: &'a mut Control,
     /// The home's `web` folder.
     pub(crate) folder: &'a Path,
+    /// The public addresses its settings list.
+    pub(crate) addresses: &'a [Origin],
+    /// Where the newest state of the monitor is put.
+    pub(crate) board: &'a Board,
+    /// What each web view is told of the configuration.
+    pub(crate) setup: &'a Setup,
+    /// The web view preferences, which a web view may change.
+    pub(crate) preferences: &'a mut Preferences,
+    /// Who is subscribed to notifications, which a web view may change
+    /// for its own paired browser.
+    pub(crate) notifications: &'a mut Subscribers,
 }
 
 /// What the turns of the loop act on.
@@ -40,25 +59,43 @@ struct Hall<'a> {
     listeners: &'a [TcpListener],
     control: &'a mut Control,
     visitors: Visitors,
+    /// The connections that signed in.
+    views: Views,
     site: Site,
+    /// The passkeys, to which a web view may add one.
+    passkeys: Passkeys,
+    board: &'a Board,
+    setup: &'a Setup,
+    preferences: &'a mut Preferences,
+    /// The paired browsers, for what revokes one.
+    revoking: Revoking,
+    notifications: &'a mut Subscribers,
 }
 
 impl<'a> Hall<'a> {
     /// The hall behind `doors`, with nobody in it yet.
     fn behind(doors: Doors<'a>) -> io::Result<Self> {
-        let port = port(doors.listeners)?;
+        let addresses = Addresses::new(port(doors.listeners)?, doors.addresses);
         Ok(Self {
             listeners: doors.listeners,
             control: doors.control,
-            visitors: Visitors::of(port),
-            site: Site::new(doors.folder, port, randomness::fill),
+            visitors: Visitors::of(addresses.clone()),
+            views: Views::default(),
+            site: Site::new(doors.folder, addresses, randomness::fill),
+            passkeys: Passkeys::of(doors.folder, randomness::fill),
+            board: doors.board,
+            setup: doors.setup,
+            preferences: doors.preferences,
+            revoking: Revoking::of(doors.folder),
+            notifications: doors.notifications,
         })
     }
 }
 
 /// Serves behind `doors` until `stopped` names the signal that stops the
-/// web monitor, and returns that signal. Each turn reads `clock` once, after
-/// its wait, and `records` records what is due then.
+/// web monitor, and returns that signal, or until the monitor library's
+/// thread ends by itself, which is a failure. Each turn reads `clock` once,
+/// after its wait, and `records` records what is due then.
 pub(crate) fn until_stopped(
     doors: Doors<'_>,
     clock: &mut dyn Clock,
@@ -75,8 +112,11 @@ pub(crate) fn until_stopped(
 }
 
 /// One turn at the time `clock` reads once its wait is over, which is told
-/// when the turn has ended.
+/// when the turn has ended. There is none once the monitor has ended.
 fn timed(hall: &mut Hall<'_>, clock: &mut dyn Clock, records: &mut Records) -> io::Result<()> {
+    if hall.board.is_left() {
+        return Err(io::Error::other("the monitor ended by itself"));
+    }
     timed_after(ready, hall, clock, records)
 }
 
@@ -108,54 +148,117 @@ fn port(listeners: &[TcpListener]) -> io::Result<u16> {
 }
 
 /// One turn, at `now`, which was read after the wait that found `ready`:
-/// does what is due at `now`, attends to the visitors and the commands
-/// that sent some and admits the new connections. What happened to a
-/// pairing meanwhile is recorded and told to the command that started it.
+/// does what is due at `now`, attends to the visitors, the web views and
+/// the commands that sent some and admits the new connections. A visitor
+/// whose time is up at `now` is closed before anything it sent is read.
+/// What the visitors were refused is counted, and leaves as one summary
+/// when a minute of the run is over. What happened to a pairing meanwhile
+/// is recorded and told to the command that started it. A pairing that a
+/// paired browser started is cancelled once that browser has had no web
+/// view connected for five minutes, judged after this turn's web views
+/// were attended to. For a command that asked for it, the file
+/// of paired browsers is read again, and the web views of every pairing
+/// that is gone from it are closed before that command is answered.
 fn turn(hall: &mut Hall<'_>, ready: &[bool], now: Now, records: &mut Records) -> io::Result<()> {
     let (accepting, calling) = ready.split_at(hall.listeners.len());
-    let (visiting, commanding) = calling.split_at(hall.visitors.len());
+    let (visiting, calling) = calling.split_at(hall.visitors.len());
+    let (viewing, commanding) = calling.split_at(hall.views.len());
     let site = &mut hall.site;
     site.turn(now);
-    hall.visitors
-        .attend(visiting, &mut |posting, body| site.post(posting, body, now));
+    let mut news = News {
+        now,
+        shown: &hall.board.newest(),
+        setup: hall.setup,
+        preferences: hall.preferences,
+        site,
+        revoking: &mut hall.revoking,
+        notifications: hall.notifications,
+        passkeys: &hall.passkeys,
+    };
+    hall.views.attend(viewing, &mut news);
+    let signed = hall
+        .visitors
+        .attend(visiting, now.monotonic, &mut site.at(now));
+    hall.views.admit(signed, now.monotonic);
+    site.attended(hall.views.places(), now);
     let listening = hall.listeners.iter().zip(accepting);
     for (listener, _) in listening.filter(|(_, ready)| **ready) {
-        admit(|| waiting_on(listener), &mut hall.visitors);
+        let visitors = &mut hall.visitors;
+        admit(|| waiting_on(listener), now, visitors, &mut site.at(now));
     }
     for event in hall.control.turn(commanding, site, page::BUILD, now) {
         records.pairing(now, &event);
     }
+    let (views, revoking) = (&mut hall.views, &hall.revoking);
+    hall.control
+        .reread(|| views.keep(&revoking.paired(), now.monotonic, site));
+    records.visitors(now, site.refused());
     Ok(())
 }
 
-/// Whether each listener, then each visitor, then each command has
-/// something to act on, after waiting a tick for any. A wait that a signal
-/// interrupted finds nothing, and the caller checks for a stop before it
-/// waits again.
+/// Whether each listener, then each visitor, then each web view, then
+/// each command has something to act on, after waiting a tick for any.
+/// A wait that a signal interrupted finds nothing, and the caller checks
+/// for a stop before it waits again.
+///
+/// A connection whose socket may hold a message that was read already
+/// ([`held`]) has something to act on whatever its connection says, and
+/// while there is one the wait is no wait at all.
 fn ready(hall: &Hall<'_>) -> io::Result<Vec<bool>> {
     let listening = hall.listeners.iter();
     let listening = listening.map(|listener| Watch::new(listener, Interest::Read));
-    let calling = hall.visitors.watches().chain(hall.control.watches());
+    let calling = hall.visitors.watches().chain(hall.views.watches());
+    let calling = calling.chain(hall.control.watches());
     let mut watches: Vec<_> = listening.chain(calling).collect();
+    let held = held(hall);
     // An interrupted wait leaves every watch as it was made: not ready.
-    if let Err(error) = waiting::wait(&mut watches, TICK)
+    if let Err(error) = waiting::wait(&mut watches, patience(&held))
         && error.kind() != io::ErrorKind::Interrupted
     {
         return Err(error);
     }
-    Ok(watches.iter().map(Watch::ready).collect())
+    let held = held.into_iter().chain(iter::repeat(false));
+    let ready = watches.iter().zip(held);
+    Ok(ready.map(|(watch, held)| watch.ready() | held).collect())
+}
+
+/// For each listener, then each visitor, then each web view, in the
+/// order of [`ready`]: whether its socket may hold a message that was
+/// read from its connection already. Such a message is in no connection
+/// any more, so no wait for the network would find it. A listener holds
+/// nothing.
+fn held(hall: &Hall<'_>) -> Vec<bool> {
+    let listening = hall.listeners.iter().map(|_| false);
+    let calling = hall.visitors.held().chain(hall.views.held());
+    listening.chain(calling).collect()
+}
+
+/// How long a turn waits for the network: a tick, and not at all while
+/// one of `held` says that a message may be waiting here already.
+fn patience(held: &[bool]) -> Duration {
+    if held.contains(&true) {
+        Duration::ZERO
+    } else {
+        TICK
+    }
 }
 
 /// Admits the connections that `waiting` gives until it has none: at most
 /// as many in a turn as are held at once, so connections that keep coming
 /// cannot keep the web monitor from its visitors or from its stop. The
-/// next turn admits the rest.
-fn admit(mut waiting: impl FnMut() -> Option<TcpStream>, visitors: &mut Visitors) {
+/// next turn admits the rest. `desk` is told of each visitor that made
+/// room for a newer one.
+fn admit(
+    mut waiting: impl FnMut() -> Option<TcpStream>,
+    now: Now,
+    visitors: &mut Visitors,
+    desk: &mut dyn Desk,
+) {
     for _ in 0..MOST {
         let Some(stream) = waiting() else {
             return;
         };
-        visitors.admit(stream);
+        visitors.admit(stream, now.monotonic, desk);
     }
 }
 
@@ -171,7 +274,12 @@ pub(crate) mod tests {
     use crate::{
         answers::{self, Refusal},
         clock::Now,
+        preferences::tests::preferences_in,
         records::tests::{printing, unread},
+        socket::{
+            close,
+            tests::{closing, framed},
+        },
         terminal::tests::stopped,
         visitors::HEAD_MOST,
     };
@@ -183,6 +291,7 @@ pub(crate) mod tests {
         sync::atomic::{AtomicU32, Ordering},
         thread,
     };
+    use tungstenite::Message;
 
     /// The bytes of `answer` as they are sent.
     fn sent(answer: answers::Answer) -> Vec<u8> {
@@ -201,13 +310,29 @@ pub(crate) mod tests {
     pub(crate) struct Place {
         folder: tempfile::TempDir,
         control: Control,
+        board: Board,
+        setup: Setup,
+        preferences: Preferences,
+        notifications: Subscribers,
+        /// The public addresses its web monitor lists: none, unless a
+        /// test names some.
+        addresses: Vec<Origin>,
     }
 
     impl Place {
         pub(crate) fn new() -> Self {
             let folder = tempfile::tempdir().unwrap();
             let control = Control::listen(&folder.path().join("web.sock")).unwrap();
-            Self { folder, control }
+            let config = climon2_core::config::web::WebConfig::parse(b"").unwrap();
+            Self {
+                preferences: preferences_in(folder.path()),
+                notifications: Subscribers::none("not in this test"),
+                folder,
+                control,
+                board: Board::default(),
+                setup: Setup::of(&config),
+                addresses: Vec::new(),
+            }
         }
 
         pub(crate) fn doors<'a>(&'a mut self, listeners: &'a [TcpListener]) -> Doors<'a> {
@@ -215,6 +340,11 @@ pub(crate) mod tests {
                 listeners,
                 control: &mut self.control,
                 folder: self.folder.path(),
+                addresses: &self.addresses,
+                board: &self.board,
+                setup: &self.setup,
+                preferences: &mut self.preferences,
+                notifications: &mut self.notifications,
             }
         }
     }
@@ -222,10 +352,17 @@ pub(crate) mod tests {
     /// Serves on a loopback listener until `visit` returns, then stops
     /// with signal 15 and gives what `visit` returned.
     fn served<T>(visit: impl FnOnce(SocketAddr) -> T) -> T {
+        served_at(Vec::new(), visit)
+    }
+
+    /// As [`served`], by a web monitor that lists the public addresses
+    /// `listed`.
+    fn served_at<T>(listed: Vec<Origin>, visit: impl FnOnce(SocketAddr) -> T) -> T {
         let listener = Loopback::V4.listen(0).unwrap().expect("IPv4 loopback");
         let address = listener.local_addr().unwrap();
         let stop = AtomicU32::new(0);
         let (listeners, mut place) = ([listener], Place::new());
+        place.addresses = listed;
         thread::scope(|scope| {
             let serving = scope.spawn(|| {
                 until_stopped(
@@ -396,6 +533,29 @@ pub(crate) mod tests {
                     stream.write_all(&[*byte]).unwrap();
                 }
                 assert_eq!(&answer(&stream), expected, "{}", request.escape_ascii());
+            }
+        });
+    }
+
+    /// R4 and R5 over a real connection: the web monitor is served at the
+    /// public addresses its settings list and at `localhost`, and at no
+    /// other name.
+    #[test]
+    fn the_listed_public_addresses_are_served() {
+        let listed = Origin::parse("https://web.example.com").unwrap();
+        served_at(vec![listed], |address| {
+            let asked = |host: &str| {
+                let mut stream = visitor(address);
+                let request = format!("GET /nothing HTTP/1.1\r\nHost: {host}\r\n\r\n");
+                stream.write_all(request.as_bytes()).unwrap();
+                answer(&stream)
+            };
+            for host in ["web.example.com", "localhost"] {
+                assert_eq!(asked(host), not_found(), "{host}");
+            }
+            for host in ["web.example.com:8443", "unlisted.example.org"] {
+                let refused = sent(Refusal::ADDRESS.answer(true));
+                assert_eq!(asked(host), refused, "{host}");
             }
         });
     }
@@ -572,18 +732,18 @@ pub(crate) mod tests {
             (client, listener.accept().unwrap().0)
         };
         let (_clients, mut waiting): (Vec<_>, Vec<_>) = (0..70).map(|_| connected()).unzip();
-        let mut visitors = Visitors::of(7280);
-        admit(|| waiting.pop(), &mut visitors);
+        let mut visitors = Visitors::of(Addresses::new(7280, &[]));
+        let mut desk = crate::visitors::tests::desk();
+        admit(|| waiting.pop(), START, &mut visitors, &mut desk);
         assert_eq!((waiting.len(), visitors.len()), (6, 64));
         let mut asked = 0;
-        admit(
-            || {
-                asked += 1;
-                None
-            },
-            &mut visitors,
-        );
+        let none = || {
+            asked += 1;
+            None
+        };
+        admit(none, START, &mut visitors, &mut desk);
         assert_eq!((asked, visitors.len()), (1, 64));
+        assert_eq!(desk.1, [], "nobody made room");
     }
 
     /// The stop is checked before anything else, and a stopped web monitor
@@ -597,6 +757,21 @@ pub(crate) mod tests {
         let stopped = until_stopped(doors, &mut clock, &mut unread(START), || Some(2));
         assert_eq!(stopped.unwrap(), 2);
         assert_eq!((clock.read, clock.ended), (0, 0));
+    }
+
+    /// A monitor that ended by itself ends the web monitor, which would
+    /// otherwise go on telling its web views what is long over.
+    #[test]
+    fn a_monitor_that_ended_by_itself_is_a_failure() {
+        let listener = Loopback::V4.listen(0).unwrap().expect("IPv4 loopback");
+        let mut clock = Turns::default();
+        let (listeners, mut place) = ([listener], Place::new());
+        place.board.leave();
+        let doors = place.doors(&listeners);
+        let failed = until_stopped(doors, &mut clock, &mut unread(START), || None);
+        let failed = failed.unwrap_err().to_string();
+        assert_eq!(failed, "the monitor ended by itself");
+        assert_eq!(clock.read, 0);
     }
 
     /// Each turn reads the clock once, after its wait, and tells it when the
@@ -655,7 +830,7 @@ pub(crate) mod tests {
         let here = format!("localhost:{}", address.port());
         let started = hall
             .site
-            .start(Starter(1), &format!("http://{here}"), START);
+            .start(Starter::Command(1), None, &format!("http://{here}"), START);
         let (code, _) = started.unwrap().expect("this address");
         let body = serde_json::json!({
             "code": code.text(), "key": key_text(BASE_POINT), "name": "Phone",
@@ -670,7 +845,12 @@ pub(crate) mod tests {
         let mut stream = TcpStream::connect(address).unwrap();
         stream.write_all(request.as_bytes()).unwrap();
         stream.set_nonblocking(true).unwrap();
-        // The connection is admitted, and its request is not read yet.
+        // The connection is admitted a second before the code's two
+        // minutes are over, and its request is not read yet.
+        time.set(Now {
+            monotonic: START.monotonic + CODE_LASTS - Duration::from_secs(1),
+            ..START
+        });
         give_up::wait_for("the visitor to be admitted", || {
             timed(&mut hall, &mut clock, &mut records).unwrap();
             (hall.visitors.len() == 1).then_some(())
@@ -708,6 +888,262 @@ pub(crate) mod tests {
         assert!(answer.ends_with("{\"result\":\"refused\"}"), "{answer}");
     }
 
+    /// One turn of the loop, as it runs: its own wait, then what is due.
+    fn turn_of(hall: &mut Hall<'_>) {
+        timed(hall, &mut Turns::default(), &mut unread(START)).unwrap();
+    }
+
+    /// Everything that has arrived on `stream`, which does not wait.
+    fn taken(mut stream: &TcpStream) -> Vec<u8> {
+        let (mut taken, mut buffer) = (Vec::new(), [0; 4096]);
+        while let Ok(read @ 1..) = stream.read(&mut buffer) {
+            taken.extend_from_slice(&buffer[..read]);
+        }
+        taken
+    }
+
+    /// Runs turns until `enough` of what the web monitor sent `stream`
+    /// has arrived, and gives all of it.
+    fn sent_to(hall: &mut Hall<'_>, stream: &TcpStream, enough: usize) -> Vec<u8> {
+        let mut sent = Vec::new();
+        give_up::wait_for("what the web monitor sends", || {
+            turn_of(hall);
+            sent.extend(taken(stream));
+            (sent.len() >= enough).then_some(())
+        });
+        sent
+    }
+
+    /// Runs `test` with a hall that one browser is paired with, that
+    /// browser's connection, which has opened the socket and has its
+    /// challenge, and the `sign_in` that answers it.
+    fn challenged(test: impl FnOnce(&mut Hall<'_>, &TcpStream, String)) {
+        use crate::{
+            browsers,
+            signin::tests::{answer, paired_at},
+            socket::tests::upgrade,
+        };
+        use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+        let listener = Loopback::V4.listen(0).unwrap().expect("IPv4 loopback");
+        let host = format!("localhost:{}", listener.local_addr().unwrap().port());
+        let here = format!("http://{host}");
+        let mut stream = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (listeners, mut place) = ([listener], Place::new());
+        let mine = paired_at(&here, "Mine").browser;
+        browsers::add(place.folder.path(), &mine, Duration::from_secs(5)).unwrap();
+        let mut hall = Hall::behind(place.doors(&listeners)).unwrap();
+        let request = upgrade(&host, page::BUILD);
+        stream.write_all(request.as_bytes()).unwrap();
+        stream.set_nonblocking(true).unwrap();
+        // The answer that upgrades, then the challenge: one text frame.
+        let mut sent = Vec::new();
+        let challenge = give_up::wait_for("the challenge", || {
+            turn_of(&mut hall);
+            sent.extend(taken(&stream));
+            let head = sent.windows(4).position(|end| end == b"\r\n\r\n")? + 4;
+            let frame = sent.get(head + 2..)?;
+            let text = frame.get(..usize::from(sent[head + 1]))?;
+            Some(serde_json::from_slice::<serde_json::Value>(text).unwrap())
+        });
+        let nonce = challenge["nonce"].as_str().expect("a nonce");
+        let nonce = URL_SAFE_NO_PAD.decode(nonce).unwrap();
+        test(&mut hall, &stream, answer(&nonce, &here));
+    }
+
+    /// WREV-01 (P16, C5): a command that asks for the file of paired
+    /// browsers to be read again is answered `reread_done` once the web
+    /// views of every pairing that the file of this web monitor's own
+    /// folder no longer holds are closed with 4003. A web view whose
+    /// pairing is there is told nothing of it.
+    #[test]
+    fn wrev_01_a_reread_closes_the_web_views_of_a_gone_pairing_and_then_answers() {
+        use crate::{
+            browsers,
+            signin::tests::{HERE, paired_at},
+            socket::{Socket, tests::connected},
+            visitors::Signed,
+        };
+        use climon2_platform::runtime::SocketStream;
+        let listener = Loopback::V4.listen(0).unwrap().expect("IPv4 loopback");
+        let (listeners, mut place) = ([listener], Place::new());
+        let folder = place.folder.path().to_owned();
+        let (kept, gone) = (paired_at(HERE, "Kept"), paired_at("http://gone", "Gone"));
+        browsers::add(&folder, &kept.browser, START.wall).unwrap();
+        let mut hall = Hall::behind(place.doors(&listeners)).unwrap();
+        let mut browsers = Vec::new();
+        for browser in [kept, gone] {
+            let (end, stream) = connected();
+            let socket = Socket::after(Vec::new());
+            let since = START.monotonic;
+            let signed = Signed {
+                stream,
+                socket,
+                browser,
+                since,
+            };
+            hall.views.admit(vec![signed], since);
+            browsers.push(end);
+        }
+        let mut command = SocketStream::connect(folder.join("web.sock")).unwrap();
+        let hello = format!("{{\"type\":\"hello\",\"build\":\"{}\"}}", page::BUILD);
+        writeln!(command, "{hello}\n{{\"type\":\"reread\"}}").unwrap();
+        command.set_nonblocking(true).unwrap();
+        let mut answered = Vec::new();
+        give_up::wait_for("the command's answer", || {
+            turn_of(&mut hall);
+            let mut buffer = [u8::default(); 512];
+            while let Ok(read @ 1..) = command.read(&mut buffer) {
+                answered.extend_from_slice(&buffer[..read]);
+            }
+            answered
+                .ends_with(b"{\"type\":\"reread_done\"}\n")
+                .then_some(())
+        });
+        let mut closed = closing(close::NOT_PAIRED);
+        (&browsers[1]).read_exact(&mut closed).unwrap();
+        assert_eq!(closed, closing(4003));
+        browsers[0].set_nonblocking(true).unwrap();
+        assert_eq!(taken(&browsers[0]), b"", "its pairing is there");
+        assert_eq!(hall.views.len(), 2);
+    }
+
+    /// The pongs that answer pings of one byte each, `0..count`.
+    fn pongs(count: u8) -> Vec<u8> {
+        (0..count).flat_map(|ping| [0x8a, 1, ping]).collect()
+    }
+
+    fn pings(count: u8) -> Vec<Message> {
+        let ping = |ping| Message::Ping(vec![ping].into());
+        (0..count).map(ping).collect()
+    }
+
+    /// What a browser sends straight after its `sign_in`, in the same
+    /// write, is read without waiting for it to send more: the web
+    /// monitor's socket read both at once, and the connection that just
+    /// signed in gets its turn for the second.
+    #[test]
+    fn what_follows_a_sign_in_at_once_is_read() {
+        challenged(|hall, mut stream, sign_in| {
+            let asked = Message::Ping(b"there?".to_vec().into());
+            let both = framed(vec![Message::text(sign_in), asked]);
+            stream.write_all(&both).unwrap();
+            assert_eq!(sent_to(hall, stream, 8), b"\x8a\x06there?");
+            assert_eq!((hall.visitors.len(), hall.views.len()), (0, 1));
+        });
+    }
+
+    /// A web view that sends more small messages at once than one turn
+    /// reads has the rest read in the turns that follow, with no wait for
+    /// it to send more.
+    #[test]
+    fn more_messages_than_a_turn_reads_are_read_in_the_next_turns() {
+        challenged(|hall, mut stream, sign_in| {
+            stream
+                .write_all(&framed(vec![Message::text(sign_in)]))
+                .unwrap();
+            give_up::wait_for("the browser to sign in", || {
+                turn_of(hall);
+                (hall.views.len() == 1).then_some(())
+            });
+            stream.write_all(&framed(pings(40))).unwrap();
+            assert_eq!(sent_to(hall, stream, 120), pongs(40));
+        });
+    }
+
+    /// WMSG-01: a page may send its `hello` in one write with its
+    /// `sign_in`, and is told the newest state with no wait for it to
+    /// send more.
+    #[test]
+    fn wmsg_01_a_hello_sent_with_the_sign_in_is_answered_with_the_state() {
+        use crate::{board::tests::row, hello::tests::HELLO};
+        challenged(|hall, mut stream, sign_in| {
+            hall.board
+                .put(crate::board::Shown::new(None, None, 3, vec![row("a", "A")]));
+            let both = framed(vec![Message::text(sign_in), Message::text(HELLO)]);
+            stream.write_all(&both).unwrap();
+            let mut sent = String::new();
+            give_up::wait_for("the last of the state messages", || {
+                turn_of(hall);
+                sent += &String::from_utf8_lossy(&taken(stream));
+                sent.contains("phone_zoom").then_some(())
+            });
+            let at = ["setup", "monitor", "sessions", "selection", "preferences"]
+                .map(|kind| sent.find(&format!("\"type\":\"{kind}\"")).expect(kind));
+            assert!(at.is_sorted(), "{sent}");
+            assert!(sent.contains("\"attention\":3") && sent.contains("\"name\":\"A\""));
+        });
+    }
+
+    /// A browser that sends a turn's worth of pings and then its
+    /// `sign_in`, all at once, signs in: its answer is read in the next
+    /// turn, with no wait for it to send more.
+    #[test]
+    fn an_answer_behind_a_turns_worth_of_pings_signs_in() {
+        challenged(|hall, mut stream, sign_in| {
+            let mut all = pings(16);
+            all.push(Message::text(sign_in));
+            stream.write_all(&framed(all)).unwrap();
+            give_up::wait_for("the browser to sign in", || {
+                turn_of(hall);
+                (hall.views.len() == 1).then_some(())
+            });
+            assert_eq!(sent_to(hall, stream, 48), pongs(16));
+        });
+    }
+
+    /// A connection is waited on for a tick while its socket holds
+    /// nothing. A socket that just gave a message may hold another, so
+    /// the next turn does not wait and reads it; when it finds nothing,
+    /// the connection is waited on again. A visitor whose socket is
+    /// closing is read no more, and is waited on whatever it sent.
+    #[test]
+    fn a_socket_that_holds_nothing_is_waited_on() {
+        assert_eq!(patience(&[]), TICK);
+        assert_eq!(patience(&[false, false]), TICK);
+        assert_eq!(patience(&[false, true]), Duration::ZERO);
+        challenged(|hall, mut stream, sign_in| {
+            // The listener, then the visitor, which has its challenge
+            // and has sent nothing.
+            assert_eq!(held(hall), [false, false]);
+            assert!(!ready(hall).unwrap().contains(&true));
+            let answer = framed(vec![Message::text(sign_in)]);
+            stream.write_all(&answer).unwrap();
+            give_up::wait_for("the browser to sign in", || {
+                turn_of(hall);
+                (hall.views.len() == 1).then_some(())
+            });
+            assert_eq!(held(hall), [false, true]);
+            assert_eq!(ready(hall).unwrap()[..2], [false, true]);
+            turn_of(hall);
+            assert_eq!(held(hall), [false, false]);
+            assert!(!ready(hall).unwrap().contains(&true));
+        });
+        challenged(|hall, mut stream, _| {
+            let answer = framed(vec![Message::text("{}"), Message::text("{}")]);
+            stream.write_all(&answer).unwrap();
+            assert_eq!(sent_to(hall, stream, 4), closing(close::NOT_PAIRED));
+            assert_eq!(hall.visitors.len(), 1);
+            assert_eq!(held(hall), [false, false]);
+        });
+    }
+
+    /// A command that has sent nothing has nothing to act on, as a
+    /// listener that nobody came to: both are waited on.
+    #[test]
+    fn a_command_that_sent_nothing_is_waited_on() {
+        use climon2_platform::runtime::SocketStream;
+        let listener = Loopback::V4.listen(0).unwrap().expect("IPv4 loopback");
+        let (listeners, mut place) = ([listener], Place::new());
+        let socket = place.folder.path().join("web.sock");
+        let mut hall = Hall::behind(place.doors(&listeners)).unwrap();
+        let _command = SocketStream::connect(socket).unwrap();
+        give_up::wait_for("the command to be admitted", || {
+            turn_of(&mut hall);
+            (hall.control.len() == 1).then_some(())
+        });
+        assert_eq!(ready(&hall).unwrap(), [false, false]);
+    }
+
     const START: Now = Now {
         monotonic: Duration::ZERO,
         wall: Duration::ZERO,
@@ -733,6 +1169,121 @@ pub(crate) mod tests {
                 true => Err(io::Error::other("turn not ended")),
                 false => Ok(()),
             }
+        }
+    }
+
+    /// What a turn of the loop counts of its visitors, and when the summary
+    /// leaves (spec #1300, WLIM-04 and WLOG-03; resolution #1134, items 30 and
+    /// 39). Each expectation is written from those rows.
+    mod counted {
+        use super::{super::*, Place};
+        use crate::records::tests::printing;
+        use crate::{refused::Reason, terminal::tests::Printed, visitors::WITHIN};
+        use climon2_platform::loopback::Loopback;
+        use climon2_test_term::give_up;
+        use std::io::{Read, Write};
+
+        /// `millis` after a start at zero.
+        fn at(millis: u64) -> Now {
+            Now {
+                monotonic: Duration::from_millis(millis),
+                wall: Duration::from_millis(millis),
+            }
+        }
+
+        /// One turn of `hall` at `now`, with its own wait.
+        fn turn_at(hall: &mut Hall<'_>, now: Now, records: &mut Records) {
+            let ready = ready(hall).unwrap();
+            turn(hall, &ready, now, records).unwrap();
+        }
+
+        /// Whether the web monitor ended `stream`, which holds nothing unread.
+        fn ended(mut stream: &TcpStream) -> bool {
+            stream.read(&mut [0]).is_ok_and(|read| read == 0)
+        }
+
+        /// A turn counts what its visitors are refused: a request that fails a
+        /// check, a visitor that made room for a newer one, and one that reached
+        /// its 10 seconds unfinished, which is closed then and not a millisecond
+        /// before. A visitor that was answered and left is counted once, for its
+        /// refusal. The numbers leave as one line when the minute is over, and
+        /// none are left.
+        #[test]
+        fn a_turn_counts_its_visitors_and_the_minute_tells_them_once() {
+            let listener = Loopback::V4.listen(0).unwrap().expect("IPv4 loopback");
+            let address = listener.local_addr().unwrap();
+            let (listeners, mut place) = ([listener], Place::new());
+            let mut hall = Hall::behind(place.doors(&listeners)).unwrap();
+            let printed = Printed::default();
+            let mut records = printing(at(0), printed.lines(|_| 0));
+            let connect = || {
+                let stream = TcpStream::connect(address).unwrap();
+                stream.set_nonblocking(true).unwrap();
+                stream
+            };
+
+            // One request for what is not on the closed list, answered and gone.
+            let mut asking = connect();
+            asking
+                .write_all(b"GET /nothing HTTP/1.1\r\nHost: localhost\r\n\r\n")
+                .unwrap();
+            give_up::wait_for("the refusal and its end", || {
+                turn_at(&mut hall, at(0), &mut records);
+                let mut answer = [0; 1024];
+                matches!(asking.read(&mut answer), Ok(0)).then_some(())
+            });
+            drop(asking);
+            give_up::wait_for("the visitor to be let go", || {
+                turn_at(&mut hall, at(0), &mut records);
+                (hall.visitors.len() == 0).then_some(())
+            });
+            assert_eq!(hall.site.refused().of(Reason::Path), 1);
+            assert_eq!(hall.site.refused().total(), 1);
+
+            // 64 that never finish, and one more: the oldest makes room.
+            let silent: Vec<_> = (0..MOST).map(|_| connect()).collect();
+            give_up::wait_for("all 64 to be admitted", || {
+                turn_at(&mut hall, at(0), &mut records);
+                (hall.visitors.len() == MOST).then_some(())
+            });
+            assert_eq!(hall.site.refused().total(), 1, "none made room yet");
+            let newest = connect();
+            give_up::wait_for("the oldest to make room", || {
+                turn_at(&mut hall, at(1), &mut records);
+                ended(&silent[0]).then_some(())
+            });
+            assert_eq!(hall.visitors.len(), MOST);
+            assert_eq!(hall.site.refused().of(Reason::Displaced), 1);
+
+            // A millisecond before their 10 seconds all are still held.
+            let last = u64::try_from(WITHIN.as_millis()).unwrap() - 1;
+            turn_at(&mut hall, at(last), &mut records);
+            assert_eq!(hall.visitors.len(), MOST);
+            assert_eq!(hall.site.refused().of(Reason::Deadline), 0);
+            // At 10 seconds the 63 accepted at zero are closed, and the newest,
+            // accepted a millisecond later, is not.
+            turn_at(&mut hall, at(last + 1), &mut records);
+            assert_eq!(hall.visitors.len(), 1);
+            assert_eq!(hall.site.refused().of(Reason::Deadline), 63);
+            assert!(silent[1..].iter().all(ended));
+            assert!(!ended(&newest));
+            turn_at(&mut hall, at(last + 2), &mut records);
+            assert_eq!(hall.visitors.len(), 0);
+            assert_eq!(hall.site.refused().of(Reason::Deadline), 64);
+            assert!(ended(&newest));
+
+            // Nothing is told before the minute is over, and all of it then.
+            turn_at(&mut hall, at(59_999), &mut records);
+            assert_eq!(hall.site.refused().total(), 66);
+            turn_at(&mut hall, at(60_000), &mut records);
+            assert_eq!(hall.site.refused().total(), 0);
+            turn_at(&mut hall, at(120_000), &mut records);
+            drop(records);
+            assert_eq!(
+                printed.text().replace('|', ""),
+                "1970-01-01 00:01:00 c2 web: visitors refused: 66 (1 not found, \
+                 1 displaced by newer connections, 64 unfinished after 10 seconds)\n"
+            );
         }
     }
 }

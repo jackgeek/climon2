@@ -52,3 +52,5 @@ climon2 changes `config.toml` only when the user runs `c2 config set` or `c2 con
 ## The monitor's other saved files
 
 The monitor's preferences file and its saved key bindings file follow the same rules: fields and command IDs are never dropped or changed in path, type or meaning, one no longer used is retired, accepted and ignored, and what a release does not know is ignored. Each is detailed by its own issue: [the preferences file](https://github.com/jackgeek/climon2/issues/974) and [the saved key bindings file](https://github.com/jackgeek/climon2/issues/975).
+
+The web monitor's [preferences file](../for-humans/behaviour/web-monitor/preferences.md) follows them too, the names its key row may hold among them ([#1345](https://github.com/jackgeek/climon2/issues/1345)). It has a registry of its own beside the TUI monitor's.

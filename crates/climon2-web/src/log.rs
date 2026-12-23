@@ -150,9 +150,15 @@ pub(crate) mod tests {
         tracing::callsite::rebuild_interest_cache();
     }
 
-    /// Runs `work` with a log in `held`.
+    /// Runs `work` with a log in `held`, at the most detailed level.
     pub(crate) fn logged<T>(held: &Held, work: impl FnOnce(Log) -> T) -> T {
-        let (dispatch, log) = kept(CappedWriter::new(held.clone()), Some("trace")).unwrap();
+        logged_at("trace", held, work)
+    }
+
+    /// Runs `work` with a log in `held` that takes the records passing
+    /// `filter`.
+    pub(crate) fn logged_at<T>(filter: &str, held: &Held, work: impl FnOnce(Log) -> T) -> T {
+        let (dispatch, log) = kept(CappedWriter::new(held.clone()), Some(filter)).unwrap();
         tracing::dispatcher::with_default(&dispatch, || {
             apart();
             work(log)

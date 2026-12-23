@@ -7,7 +7,10 @@
 //! protocol and from nothing in the web monitor. So a test that compares
 //! what the stand-in shows with what the web monitor shows compares two
 //! separate reckonings, as a user compares a phone with a terminal.
-use crate::browser::{Answer, Request, Visitor};
+use crate::{
+    Terminal,
+    browser::{Answer, Request, Visitor},
+};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use p256::{ecdsa::SigningKey, elliptic_curve::Generate as _};
 use sha2::{Digest as _, Sha256};
@@ -48,11 +51,53 @@ pub fn stated_build(document: &str) -> Option<&str> {
     Some(build)
 }
 
+/// The last line of the approval dialog of `c2 web pair`, and of what it
+/// shows in a terminal too small for it.
+const DIALOG_ENDS: &str = "Escape or Ctrl+C cancels.";
+
+/// Waits until the approval dialog in `terminal` reads its keys: what is
+/// sent after this is taken.
+///
+/// The dialog drops what was typed before it was drawn, and does so once it
+/// is on the screen, so a key sent as soon as it shows there can be dropped
+/// too. No key is sent to find that out. The terminal becomes a column
+/// wider instead, then as wide as it was: the command draws the dialog
+/// again for a new size only from the loop that reads its keys. A terminal
+/// that changed its size has Cancel chosen, as it is at the start.
+///
+/// # Panics
+///
+/// When the command ends or never draws the dialog.
+pub fn dialog_reads_keys(terminal: &mut Terminal) {
+    terminal.wait_for_text(DIALOG_ENDS).expect("the dialog");
+    let (rows, columns) = terminal.size();
+    for columns in [columns + 1, columns] {
+        let mark = terminal.received_total();
+        terminal.resize(rows, columns).expect("a new size");
+        terminal
+            .wait_for_bytes_since(mark, DIALOG_ENDS.as_bytes())
+            .expect("the dialog drawn again");
+    }
+}
+
+/// Registers `code`, which a browser is about to send, for the blanket
+/// check of secrets, when it has the eight characters of a pairing code:
+/// the right code, or one mistyped. Anything else is no code.
+fn typed(code: &str) {
+    if code.chars().filter(char::is_ascii_alphanumeric).count() == 8 {
+        crate::blanket::web::pairing_code(code);
+    }
+}
+
 /// A browser with a key of its own, at the page of one web monitor.
 pub struct Browser {
     visitor: Visitor,
-    /// `localhost` at the web monitor's port, as the browser names it.
+    /// The address of its page as `Host` names it: `localhost` at the
+    /// web monitor's port, or a public address.
     local: String,
+    /// What its page was loaded over: `http://` at `localhost`, and
+    /// `https://` at a public address.
+    scheme: &'static str,
     /// The build its page states.
     build: String,
     key: SigningKey,
@@ -67,23 +112,91 @@ impl Browser {
     /// When the page is not served, or states no build.
     #[must_use]
     pub fn open(address: SocketAddr) -> Self {
-        let visitor = Visitor::at(address);
         let local = format!("localhost:{}", address.port());
-        let page = visitor.ask(&Request::new("GET", "/").host(&local));
-        assert_eq!(page.status, "200 OK", "the page of {address}");
+        Self::open_at(address, "http://", &local)
+    }
+
+    /// Opens the page of a web monitor at the public address
+    /// `https://<host>`, through `door`: the port of a client that
+    /// reaches that address, such as the transport stand-in's door. It
+    /// makes a new key, as a browser has one for each address.
+    ///
+    /// # Panics
+    ///
+    /// When the page is not served, or states no build.
+    #[must_use]
+    pub fn open_public(door: SocketAddr, host: &str) -> Self {
+        Self::open_at(door, "https://", host)
+    }
+
+    fn open_at(address: SocketAddr, scheme: &'static str, host: &str) -> Self {
+        let visitor = Visitor::at(address);
+        let page = visitor.ask(&Request::new("GET", "/").host(host));
+        assert_eq!(page.status, "200 OK", "the page of {scheme}{host}");
         let build = stated_build(page.text()).expect("the page states its build");
+        let key = SigningKey::try_generate().expect("a new key");
+        // The blanket check looks for it wherever the run wrote.
+        crate::blanket::key(&key.to_bytes());
         Self {
             visitor,
             build: build.to_owned(),
-            local,
-            key: SigningKey::try_generate().expect("a new key"),
+            local: host.to_owned(),
+            scheme,
+            key,
         }
+    }
+
+    /// The same browser at another of the web monitor's addresses,
+    /// `https://<host>` through `door`, holding this one's key: what a
+    /// key that was carried from one address to another would be. A real
+    /// browser keeps a key of its own for each address.
+    #[must_use]
+    pub fn carried_to_public(&self, door: SocketAddr, host: &str) -> Self {
+        Self {
+            key: self.key.clone(),
+            ..Self::open_public(door, host)
+        }
+    }
+
+    /// The same browser at `localhost` on the web monitor that listens at
+    /// `address`, holding this one's key.
+    #[must_use]
+    pub fn carried_to_local(&self, address: SocketAddr) -> Self {
+        Self {
+            key: self.key.clone(),
+            ..Self::open(address)
+        }
+    }
+
+    /// The address of its page, as a browser names it: its origin.
+    #[must_use]
+    pub fn origin(&self) -> String {
+        format!("{}{}", self.scheme, self.local)
     }
 
     /// The build its page states.
     #[must_use]
     pub fn build(&self) -> &str {
         &self.build
+    }
+
+    /// The address of its page as `Host` names it: `localhost` at the
+    /// web monitor's port, or a public address.
+    #[must_use]
+    pub fn local(&self) -> &str {
+        &self.local
+    }
+
+    /// The listener of the web monitor it is at.
+    #[must_use]
+    pub fn address(&self) -> SocketAddr {
+        self.visitor.address()
+    }
+
+    /// Its key, the private half included: it never leaves a real
+    /// browser, and here it signs the stand-in's answers.
+    pub(crate) fn signing_key(&self) -> &SigningKey {
+        &self.key
     }
 
     /// Its public key: the 65 bytes of the uncompressed point.
@@ -119,14 +232,31 @@ impl Browser {
     /// As [`Visitor::ask`].
     #[must_use]
     pub fn post(&self, path: &str, body: &str) -> Answer {
+        self.visitor.ask(&self.request(path, body))
+    }
+
+    /// The `POST` of `body` to `path` as its page sends it, stating the
+    /// page's build.
+    fn request(&self, path: &str, body: &str) -> Request {
         let target = format!("{path}?build={}", self.build);
-        let request = Request::new("POST", &target)
+        Request::new("POST", &target)
             .host(&self.local)
-            .origin(&format!("http://{}", self.local))
+            .origin(&self.origin())
             .header("Content-Type: application/json")
             .header(&format!("Content-Length: {}", body.len()))
-            .body(body.as_bytes());
-        self.visitor.ask(&request)
+            .body(body.as_bytes())
+    }
+
+    /// Enters the pairing code `code` as [`Self::enter`] does, and
+    /// returns every byte the web monitor sent back until it ended the
+    /// connection, status line and headers included, unchecked: what two
+    /// answers are compared by when they must be the same answer.
+    #[must_use]
+    pub fn enter_bytes(&self, code: &str, name: &str) -> Vec<u8> {
+        typed(code);
+        let body = serde_json::json!({ "code": code, "key": self.key_text(), "name": name });
+        let request = self.request("/pair", &body.to_string());
+        self.visitor.send(&request.bytes())
     }
 
     /// Enters the pairing code `code` as the user typed it, under the
@@ -137,6 +267,7 @@ impl Browser {
     /// When the answer is not 200 with a JSON object.
     #[must_use]
     pub fn enter(&self, code: &str, name: &str) -> serde_json::Value {
+        typed(code);
         let body = serde_json::json!({ "code": code, "key": self.key_text(), "name": name });
         self.answered("/pair", &body)
     }
