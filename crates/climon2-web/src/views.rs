@@ -28,6 +28,10 @@
 //! ([`crate::pairing`]). Only a connection that signed in and said `hello`
 //! is read for a request, so one that is no paired browser starts
 //! nothing.
+//!
+//! A web view turns the notifications of its own paired browser on and
+//! off, and of no other: a request names no browser, and acts for the one
+//! whose connection it came on ([`crate::push::Subscribers`]).
 use crate::{
     asked::{Answer, Code, Refusal, Requests},
     board::Shown,
@@ -37,6 +41,7 @@ use crate::{
     hello::{self, Message, PreferenceSet},
     pairing::Starter,
     preferences::{Choice, Preferences},
+    push::Subscribers,
     setup::Setup,
     site::Site,
     socket::{Heard, Socket, close},
@@ -47,6 +52,7 @@ use climon2_platform::waiting::{Interest, Watch};
 use serde_json::Value;
 use std::{iter::repeat_n, net::TcpStream, sync::Arc, time::Duration};
 
+mod notifications;
 mod pairing;
 mod revoking;
 
@@ -81,6 +87,9 @@ pub(crate) struct News<'a> {
     /// The pairing under way, which a web view may start, approve and
     /// cancel for its own paired browser.
     pub(crate) site: &'a mut Site,
+    /// Who is subscribed to notifications, which a web view may change
+    /// for its own paired browser.
+    pub(crate) notifications: &'a mut Subscribers,
 }
 
 /// The paired browser of a web view.
@@ -228,6 +237,26 @@ impl Open {
                 let revokes = || Some(news.revoking.revokes(&browser));
                 return self.requests.answers(id, revokes);
             }
+            Message::NotificationsKey { id } => {
+                return self.requests.gives(id, || Some(notifications::key(news)));
+            }
+            Message::NotificationsOn {
+                id,
+                endpoint,
+                key,
+                secret,
+            } => {
+                let turns_on = || notifications::turns_on(&endpoint, &key, &secret, browser, news);
+                return self.requests.answers(id, turns_on);
+            }
+            Message::NotificationsOff { id } => {
+                let turns_off = || Some(notifications::turns_off(browser, news));
+                return self.requests.answers(id, turns_off);
+            }
+            Message::NotificationsHideNames { id, hide } => {
+                let hides = || Some(notifications::hides(hide, browser, news));
+                return self.requests.answers(id, hides);
+            }
         }
         true
     }
@@ -243,7 +272,8 @@ impl Open {
         }
         let result = self.requests.result();
         result.or_else(|| {
-            let setup = || news.setup.message(&browser.paired);
+            let offered = news.notifications.is_offered();
+            let setup = || news.setup.message(&browser.paired, offered);
             let pairing = news.site.standing(&browser.place, news.now);
             let preferences = news.preferences.message();
             self.told.next(news.shown, preferences, &pairing, setup)
@@ -434,6 +464,7 @@ mod tests {
         board::tests::{row, shown},
         hello::tests::HELLO,
         preferences::tests::preferences_in,
+        push::tests::{Kept, offered},
         signin::tests::{HERE, paired_at},
         site::tests::zeros,
         socket::{
@@ -464,6 +495,10 @@ mod tests {
             key::tests::{BASE_POINT, DOUBLED, ID_OF_DOUBLED, text as key_text},
             library::tests::actions::{Asked, messages},
             pairing::Starter,
+            push::{
+                Subscribers,
+                tests::{KEY_FILE, SUBSCRIPTION, SUBSCRIPTIONS_FILE},
+            },
             request::{Post, Posting},
             signin::tests::paired_at,
             site::Site,
@@ -752,8 +787,95 @@ mod tests {
                         }),
                     ],
                 },
+                Built {
+                    kind: "notifications_key",
+                    request: |id| json!({ "type": "notifications_key", "id": id }),
+                    before: |_| {},
+                    // Not offered, and a key file that holds no key.
+                    fails: vec![
+                        ("unavailable", not_offered),
+                        ("unavailable", |hall| {
+                            std::fs::write(hall.home.path().join(KEY_FILE), "damaged").unwrap();
+                        }),
+                    ],
+                },
+                Built {
+                    kind: "notifications_on",
+                    request: |id| subscribe(id, SUBSCRIPTION[0]),
+                    before: |_| {},
+                    // Not offered, and a file that cannot be replaced.
+                    fails: vec![("unavailable", not_offered), ("unavailable", unwritable)],
+                },
+                Built {
+                    kind: "notifications_off",
+                    request: |id| json!({ "type": "notifications_off", "id": id }),
+                    before: subscribed,
+                    fails: vec![("unavailable", not_offered), ("unavailable", unwritable)],
+                },
+                Built {
+                    kind: "notifications_hide_names",
+                    request: |id| json!({ "type": "notifications_hide_names", "id": id, "hide": true }),
+                    before: subscribed,
+                    // Not offered, not on in this browser, and not written.
+                    fails: vec![
+                        ("unavailable", not_offered),
+                        ("unavailable", |hall| {
+                            let phone = paired_at(HERE, "Phone").browser;
+                            hall.notifications.turn_off(&phone).unwrap();
+                        }),
+                        ("unavailable", unwritable),
+                    ],
+                },
             ]
         }
+
+        /// The request `id` that turns notifications on, sent to `endpoint`.
+        fn subscribe(id: u64, endpoint: &str) -> Value {
+            let [_, key, secret] = SUBSCRIPTION;
+            json!({ "type": "notifications_on", "id": id, "endpoint": endpoint, "key": key,
+                "secret": secret })
+        }
+
+        /// Notifications are not offered.
+        fn not_offered(hall: &mut Hall) {
+            hall.notifications = Subscribers::none("They are not offered here.");
+        }
+
+        /// The paired browser of the one web view has notifications on.
+        fn subscribed(hall: &mut Hall) {
+            let phone = paired_at(HERE, "Phone").browser;
+            let [endpoint, key, secret] = SUBSCRIPTION;
+            let turned = hall.notifications.turn_on(&phone, endpoint, key, secret);
+            assert_eq!(turned, Some(Ok(())));
+        }
+
+        /// The file of subscriptions cannot be replaced: a folder that is
+        /// not empty is in its place.
+        fn unwritable(hall: &mut Hall) {
+            let file = hall.home.path().join(SUBSCRIPTIONS_FILE);
+            let _ = std::fs::remove_file(&file);
+            std::fs::create_dir(&file).unwrap();
+            std::fs::write(file.join("kept"), "x").unwrap();
+        }
+
+        /// A request that is refused for what it says: its type, itself with
+        /// the number `id`, and the code of its `result`.
+        type Said = (&'static str, fn(u64) -> Value, &'static str);
+
+        /// The requests that are refused for what they say, whatever the web
+        /// monitor holds: the type, the request with the number `id`, and
+        /// the code of its `result`.
+        fn refused_as_said() -> Vec<Said> {
+            vec![(
+                "notifications_on",
+                |id| subscribe(id, "http://push.example.net/push/one"),
+                "push_host",
+            )]
+        }
+
+        /// The one request whose `result` holds a field of its own when it
+        /// was done, and that field.
+        const GIVES: (&str, &str) = ("notifications_key", "key");
 
         /// The types in the first column of the table under `heading` of the
         /// protocol's document, which ends at the next heading.
@@ -800,6 +922,40 @@ mod tests {
         fn wmsg_03_every_request_has_exactly_one_result() {
             let codes = CODES.map(|(_, word)| word);
             let built = built();
+            // What `request`, sent to a web view of `hall`, got as its one
+            // `result`, which has the code `code` or no error.
+            let answered = |hall: &mut Hall,
+                            browser: &mut WebSocket<TcpStream>,
+                            request: Value,
+                            code: &str| {
+                let kind = request["type"].as_str().unwrap().to_owned();
+                let sent = vec![Frame::text(request.to_string())];
+                hall.sent(browser.get_ref(), sent, AT);
+                let mut told = all(hall, browser);
+                let results = told.remove("result").unwrap_or_default();
+                assert_eq!(results.len(), 1, "{kind} {code}: {results:?}");
+                let result = &results[0];
+                assert_eq!(result["id"], request["id"], "{kind} {code}");
+                let error = &result["error"];
+                let mut members = 3;
+                if code.is_empty() {
+                    assert_eq!(*error, Value::Null, "{kind}");
+                    // One request gives a field of its own, and no other
+                    // `result` holds anything but its type, number and error.
+                    if kind == GIVES.0 {
+                        assert!(result[GIVES.1].is_string(), "{kind}");
+                        members = 4;
+                    }
+                } else {
+                    assert_eq!(error["code"], *code, "{kind}");
+                    assert!(codes.contains(&code), "{kind} {code}");
+                    let text = &error["text"];
+                    assert!(text.is_null() || text.is_string(), "{kind} {code}");
+                    assert_eq!(error.as_object().unwrap().len(), 2, "{kind} {code}");
+                }
+                assert_eq!(result.as_object().unwrap().len(), members, "{kind} {code}");
+                assert_eq!(hall.views.len(), 1, "{kind} {code}");
+            };
             for Built {
                 kind,
                 request,
@@ -815,31 +971,21 @@ mod tests {
                     fail(&mut hall);
                     let request = request(id);
                     assert_eq!(request["type"], *kind);
-                    let sent = vec![Frame::text(request.to_string())];
-                    hall.sent(browser.get_ref(), sent, AT);
-                    let mut told = all(&mut hall, &mut browser);
-                    let results = told.remove("result").unwrap_or_default();
-                    assert_eq!(results.len(), 1, "{kind} {code}: {results:?}");
-                    let result = &results[0];
-                    assert_eq!(result["id"], id, "{kind} {code}");
-                    let error = &result["error"];
-                    if code.is_empty() {
-                        assert_eq!(*error, Value::Null, "{kind}");
-                    } else {
-                        assert_eq!(error["code"], *code, "{kind}");
-                        assert!(codes.contains(code), "{kind} {code}");
-                        let text = &error["text"];
-                        assert!(text.is_null() || text.is_string(), "{kind} {code}");
-                        assert_eq!(error.as_object().unwrap().len(), 2, "{kind} {code}");
-                    }
-                    assert_eq!(result.as_object().unwrap().len(), 3, "{kind} {code}");
-                    assert_eq!(hall.views.len(), 1, "{kind} {code}");
+                    answered(&mut hall, &mut browser, request, code);
                 }
+            }
+            for (kind, request, code) in refused_as_said() {
+                assert!(built.iter().any(|built| built.kind == kind), "{kind}");
+                let request = request(7);
+                assert_eq!(request["type"], kind);
+                let mut hall = Hall::new();
+                let mut browser = hall.opened();
+                answered(&mut hall, &mut browser, request, code);
             }
 
             let kinds: Vec<_> = built.iter().map(|built| built.kind).collect();
             let requests = listed("\n### Requests\n");
-            assert_eq!(requests.len(), 30, "{requests:?}");
+            assert_eq!(requests.len(), 31, "{requests:?}");
             let read: Vec<_> = requests.into_iter().filter(|kind| knows(kind)).collect();
             assert_eq!(read, kinds, "each request that is read is sent here");
 
@@ -931,7 +1077,34 @@ mod tests {
         pub(super) preferences: Preferences,
         pub(super) site: Site,
         pub(super) revoking: Revoking,
-        pub(super) home: tempfile::TempDir,
+        /// Who is subscribed to notifications, which are offered.
+        pub(super) notifications: Subscribers,
+        /// What carries the notifications, and keeps them.
+        pub(super) carried: Kept,
+        pub(super) home: Home,
+    }
+
+    /// The `web` folder of a test's own home, which only its user can
+    /// reach, as the web monitor's is.
+    pub(super) struct Home {
+        _parent: tempfile::TempDir,
+        web: std::path::PathBuf,
+    }
+
+    impl Home {
+        fn new() -> Self {
+            let parent = tempfile::tempdir().unwrap();
+            let web = parent.path().join("web");
+            climon2_platform::private::private_directory(&web).unwrap();
+            Self {
+                _parent: parent,
+                web,
+            }
+        }
+
+        pub(super) fn path(&self) -> &std::path::Path {
+            &self.web
+        }
     }
 
     /// The date of these tests' turns.
@@ -939,8 +1112,11 @@ mod tests {
 
     impl Hall {
         pub(super) fn new() -> Self {
-            let home = tempfile::tempdir().unwrap();
+            let home = Home::new();
+            let (notifications, carried) = offered(home.path());
             Self {
+                notifications,
+                carried,
                 preferences: preferences_in(home.path()),
                 site: Site::new(home.path(), 7280, zeros),
                 revoking: Revoking::of(home.path()),
@@ -986,6 +1162,7 @@ mod tests {
                 preferences: &mut self.preferences,
                 site: &mut self.site,
                 revoking: &mut self.revoking,
+                notifications: &mut self.notifications,
             };
             self.views.attend(ready, &mut news);
             self.site.attended(self.views.places(), now);

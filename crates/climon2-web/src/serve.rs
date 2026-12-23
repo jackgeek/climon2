@@ -8,6 +8,7 @@ use crate::{
     control::Control,
     page,
     preferences::Preferences,
+    push::Subscribers,
     records::Records,
     setup::Setup,
     site::Site,
@@ -43,6 +44,9 @@ pub(crate) struct Doors<'a> {
     pub(crate) setup: &'a Setup,
     /// The web view preferences, which a web view may change.
     pub(crate) preferences: &'a mut Preferences,
+    /// Who is subscribed to notifications, which a web view may change
+    /// for its own paired browser.
+    pub(crate) notifications: &'a mut Subscribers,
 }
 
 /// What the turns of the loop act on.
@@ -58,6 +62,7 @@ struct Hall<'a> {
     preferences: &'a mut Preferences,
     /// The paired browsers, for what revokes one.
     revoking: Revoking,
+    notifications: &'a mut Subscribers,
 }
 
 impl<'a> Hall<'a> {
@@ -74,6 +79,7 @@ impl<'a> Hall<'a> {
             setup: doors.setup,
             preferences: doors.preferences,
             revoking: Revoking::of(doors.folder),
+            notifications: doors.notifications,
         })
     }
 }
@@ -158,6 +164,7 @@ fn turn(hall: &mut Hall<'_>, ready: &[bool], now: Now, records: &mut Records) ->
         preferences: hall.preferences,
         site,
         revoking: &mut hall.revoking,
+        notifications: hall.notifications,
     };
     hall.views.attend(viewing, &mut news);
     let signed = hall
@@ -297,6 +304,7 @@ pub(crate) mod tests {
         board: Board,
         setup: Setup,
         preferences: Preferences,
+        notifications: Subscribers,
     }
 
     impl Place {
@@ -306,6 +314,7 @@ pub(crate) mod tests {
             let config = climon2_core::config::web::WebConfig::parse(b"").unwrap();
             Self {
                 preferences: preferences_in(folder.path()),
+                notifications: Subscribers::none("not in this test"),
                 folder,
                 control,
                 board: Board::default(),
@@ -321,6 +330,7 @@ pub(crate) mod tests {
                 board: &self.board,
                 setup: &self.setup,
                 preferences: &mut self.preferences,
+                notifications: &mut self.notifications,
             }
         }
     }

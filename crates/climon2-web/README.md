@@ -275,13 +275,14 @@ The parts:
 | `src/library.rs` | The one thread that owns the monitor library ([ADR 0011](../../docs/adr/0011-monitor-library-and-client-embedding.md)), and the one module that names it. It steps a monitor of its own and turns what it lists into messages. |
 | `src/board.rs` | The newest state, which that thread puts there and the serving loop reads. |
 | `src/telling.rs` | What one web view has been told, and so which message it gets next. |
-| `src/setup.rs` | The `setup` message, from the configuration. |
+| `src/setup.rs` | The `setup` message, from the configuration, and whether notifications are offered. |
 | `src/hello.rs` | The messages a web view may send so far, and the check of every field. |
-| `src/asked.rs` | The rule of every request: a number that rises, exactly one `result`, and the closed list of its errors. |
+| `src/asked.rs` | The rule of every request: a number that rises, exactly one `result`, the closed list of its errors, and the one field a `result` may hold besides. |
 | `src/heartbeat.rs` | When a `ping` is due and when a connection is silent for too long. |
 | `src/preferences.rs` | The web view preferences: read at the start, sent to every web view, and saved one at a time. See [Preferences](#preferences). |
 | `src/views.rs` | The connections themselves: their 10 seconds for `hello`, reading, writing and closing. |
 | `src/views/pairing.rs` | The requests that pair another browser: what each asks of the pairing, and its answer. |
+| `src/views/notifications.rs` | The requests about a browser's own notifications, and their answers. See [Notifications](#notifications). |
 
 What it promises:
 
@@ -327,6 +328,106 @@ What is left: a session's own bytes, with their window and queue
 ([#1382](https://github.com/jackgeek/climon2/issues/1382)). Until then a
 browser that takes longer than 15 seconds over what waits for it may be let
 go, because it cannot answer in time.
+
+## Notifications
+
+A **notification** is a message the user's device shows outside the web
+view. The web monitor sends one by Web Push
+([ADR 0020](../../docs/adr/0020-notifications-use-web-push.md)): it hands
+the message to the **push service** of the browser's vendor, which delivers
+it to the device. A **subscription** is what a paired browser gives the web
+monitor for that: an address at its push service, a public key and a
+secret.
+
+**Not offered yet.** A shipped web monitor has nothing that carries a
+request to a push service: that needs TLS, which comes with a later change.
+Until then it offers no notifications: `setup` tells every web view so, a
+request to turn them on is refused with the reason, no key is made, no
+subscription is kept and nothing is sent. It never sends one without TLS.
+If a home holds a subscription of a paired browser all the same, the log
+says once, at the start, that notifications are not sent. Only a test build
+that is told of the push service stand-in offers them. What is built and
+tested is everything up to the connection (`src/push.rs` and `src/push/`):
+
+- **Turning them on** is a browser's own act, over its signed-in
+  connection (`src/push/subscribers.rs`, `src/views/notifications.rs`).
+  Four requests of a web view act for the paired browser of the connection
+  they came on, and none names another: `notifications_key` gives the key
+  to subscribe with, `notifications_on` keeps the browser's subscription
+  and sends it one test notification (`Notifications are on`),
+  `notifications_off` removes it, and `notifications_hide_names` chooses
+  fixed words. Until the first browser asks, the web monitor contacts
+  nothing outside the machine and the home has no notification key.
+- **Which events.** A session that comes to need attention, and a
+  session's final outcome, each once. An outcome is told only of a session
+  that the web monitor saw before it ended. Every subscribed browser that
+  is paired at that moment is told at once; when a notification is
+  withheld for another reason, limits and retries come with their own
+  tickets.
+- **What it says.** The title is the session's label as a toast has it
+  (`laptop: web • npm run dev`), without control characters and without
+  the characters that change the direction of text, cut to 100 characters.
+  The body is `Needs attention`, `Succeeded` or `Failed`. For a browser
+  that hides session names the title is `climon2` and the body is
+  `A session needs attention`, `A session succeeded` or `A session failed`.
+- **One payload**, in the declarative format of Web Push, with four
+  members: the title, the body, the address a tap opens and a key that
+  asks the device to replace the session's older notification. The address
+  is the one the browser was paired at, followed by `#notification=` and a
+  number. The number stands for the session while the web monitor runs. It
+  is drawn at random and means nothing to anybody else.
+- **Sealed and of one size.** The payload is encrypted to the browser's
+  key ([RFC 8291](https://www.rfc-editor.org/rfc/rfc8291)) and padded
+  inside the encrypted part, so the body of every request is 2,048 bytes
+  whatever it says.
+- **The request** is the same for every session outside its body: the
+  subscription's address, `TTL: 3600` (the push service may hold it for an
+  hour), `Urgency: high`, and the token that names this web monitor
+  ([RFC 8292](https://www.rfc-editor.org/rfc/rfc8292)). It never carries a
+  `Topic` header. The token says which push service it is for, that it
+  ends 12 hours later, and `https://github.com/jackgeek/climon2` as the
+  contact. A request that fails or is refused is not tried again.
+- **The record.** Each send is one record (`src/push/outbox.rs`): the
+  browser ID, the push host, the kind (`attention`, `outcome` or `test`),
+  the session reference and the result (`accepted`, `refused`,
+  `unreachable`, or `not made` when the request could not be made). It
+  holds nothing else: not the rest of the subscription's address, no key
+  and nothing a session says. A notification that is withheld, because its
+  browser is no longer paired, is recorded at the most detailed level
+  alone. Turning notifications on and off are a record each.
+- **The notification key** signs the token. A climon2 home has one, in
+  `web/notification.key`, an owner-only file written through the
+  platform's key storage. It is made when a browser first asks for it or
+  first turns notifications on, so a home where no browser did has none.
+- **Subscriptions** are kept in `web/subscriptions.json`, an owner-only
+  file: one for each paired browser, with the browser's key, the address
+  it was paired at, where its notifications go, the keys they are sealed
+  for and whether they hide names. The file is read at the start and
+  replaced whole at each change, before the change counts. A subscription
+  counts only while its browser is in the file of paired browsers, at the
+  address it was paired at: that is looked up again for each
+  notification. Removing the subscription of a browser whose pairing
+  ended comes with
+  [#1423](https://github.com/jackgeek/climon2/issues/1423). A file that is
+  not whole and valid is an error in the log, and then nothing is offered
+  or sent, and the file is left as it is.
+- **Which hosts.** Any `https` address with a plain host name is taken as
+  a subscription's so far. That only known and listed push hosts are comes
+  with [#1420](https://github.com/jackgeek/climon2/issues/1420).
+- **The setting** `web.notifications.enabled`, when it is off, stops all
+  of it: no file of subscriptions is read, no key is made, nothing is
+  offered and nothing is sent.
+
+A push service learns that this web monitor sent something, to which
+device, when and from which IP address, and the public half of the
+notification key, which is the same for all of the user's subscribed
+browsers. It cannot read a notification or tell one session from another
+by what it receives. It can drop, delay, repeat or reorder one.
+
+A **test build** is told the address of the push service stand-in by
+`CLIMON2_WEB_PUSH_STAND_IN`, which must be a loopback address, and sends
+every request there as plain HTTP. The code that does so is compiled only
+with `test-hooks`, which release builds never enable.
 
 ## Records
 
@@ -747,7 +848,9 @@ ID, and in its build script, which checks the pinned Bun with it; and
 `base64`, for keys in JSON; `serde`, to refuse a JSON object that names a
 member twice; and `tungstenite`, for the WebSocket once a request has been
 upgraded, with its `handshake` feature alone. The signature check is
-`p256`'s. Randomness comes through the platform crate's
+`p256`'s. A notification is sealed with `p256`'s key agreement, `hkdf` and
+`aes-gcm`, the last with its `aes` feature alone, and its token is signed
+by `p256`. Randomness comes through the platform crate's
 seam. It never depends on the virtual terminal
 crate, Ratatui or the relay. The architecture guard
 (`xtask/tests/architecture.rs`) holds all of it.
@@ -798,9 +901,18 @@ in `pins/THIRD-PARTY-NOTICES.txt`.
   `crates/climon2-e2e/tests/web_views.rs` (WMSG-01, WMSG-06 and WLOSS-01),
   `crates/climon2-e2e/tests/web_messages.rs` (WMSG-02 and WMSG-04),
   `crates/climon2-e2e/tests/web_preferences.rs` (WPREF-01 to WPREF-03),
-  `crates/climon2-e2e/tests/web_visitors.rs` (WLIM-04 and WLOG-03), and
+  `crates/climon2-e2e/tests/web_visitors.rs` (WLIM-04 and WLOG-03),
   `crates/climon2-e2e/tests/web_revoke.rs` (WREV-01, and the web monitor
-  that does not answer `c2 web revoke`).
+  that does not answer `c2 web revoke`),
+  and `crates/climon2-e2e/tests/web_notifications.rs` (WPUSH-01, WPUSH-02
+  and WLOG-07), which runs on a test build alone: only one is told of the
+  push service stand-in.
+- `tests/notifications.rs` runs the executable in a home that holds a
+  subscription: told of the push service stand-in it offers notifications
+  through it, told of nothing or of an address that is not loopback it
+  says once that notifications are not sent, and with the setting off it
+  does neither.
+  The stand-in itself is `climon2_test_term::push_service`.
   A page test, `crates/climon2-e2e/browser/tests/sessions.spec.ts`, holds in
   three browsers that a session's text is listed as text.
 - `crates/climon2-e2e/browser/tests/revoked.spec.ts` holds the Page layer
@@ -955,3 +1067,9 @@ scenario say `supplement` there instead of a layer.
 | WLIM-04 (supplement, #1364): every stage of a visitor ends at 10 seconds and not a millisecond before; the 65th displaces the oldest alone; a turn counts the displaced and those that reached their time | `every_visitor_has_10_seconds_whatever_it_has_done` (`src/visitors/signing.rs`), `at_most_64_visitors_are_held_and_the_newest_displaces_the_oldest` (`src/visitors.rs`), `a_turn_counts_its_visitors_and_the_minute_tells_them_once` (`src/serve.rs`) |
 | WLOG-03 Web, on the test's clock: 284 refusals of twelve kinds in one minute leave no record before the minute is over and then one summary record and one terminal line, by reason; a refusal in the next minute is told at its end, and a minute with none is not told; at the normal level no single refusal is recorded; at the most detailed level each has one record with its reason alone, and a failed credential check has none; no record and no line holds the address or the description that the visitors sent, or a visitor's own port | `wlog_03_visitors_are_counted_in_one_summary_a_minute` (`climon2-e2e/tests/web_visitors.rs`) |
 | WLOG-03 (supplement, #1364): the summary's record and line and their minute; the single record and its level; what a request, a socket and a pairing request are counted as | `wlog_03_the_visitors_are_one_record_and_one_line_a_minute_by_reason`, `wlog_03_a_single_refusal_is_recorded_only_at_the_most_detailed_level` (`src/records.rs`), `a_summary_is_due_every_minute_and_not_before`, `a_leap_past_several_minutes_is_due_once` (`src/refused.rs`), `each_refusal_is_counted_as_the_check_that_failed` (`src/request.rs`), `a_refused_request_is_counted_by_its_reason` (`src/visitors.rs`), `every_other_answer_closes_the_socket_with_not_paired` (`src/visitors/signing.rs`), `a_code_with_none_outstanding_and_a_wrong_body_are_counted` (`src/site.rs`) |
+| WLOG-07 Web, for what is sent so far: two browsers turn notifications on, a session needs attention and ends, the push service refuses and then cannot be reached; each send is one record with the browser ID, the push host, the kind, the session reference and the result, and no record holds the rest of a subscription's address or its keys; a notification withheld because its browser is no longer paired is recorded at the most detailed level alone. The other reasons to withhold, the pairing kind and a subscription that is gone come with their tickets. On a test build alone | `wlog_07_each_send_is_one_record_and_a_withheld_one_only_at_the_most_detailed_level` (`climon2-e2e/tests/web_notifications.rs`) |
+| WLOG-07 (supplement, #1419): each result and each kind in its record, and the level of a withheld one | `wlog_07_each_send_is_one_record_with_browser_host_kind_session_and_result`, `wlog_07_a_withheld_notification_is_recorded_only_at_the_most_detailed_level` (`src/push/outbox.rs`), `wlog_07_each_kind_has_its_word_in_a_record` (`src/push/text.rs`) |
+| WPUSH-01 Web: with two browsers paired and signed in and a session needing attention, the stand-in receives nothing and the home has no notification key and no subscription; the first request for the key makes it, owner-only; turning notifications on sends that browser one test notification, signed with that key, and events follow to it alone; nothing a connection sends before it signed in and nothing another browser's web view sends turns them on; with the setting off `setup` offers nothing, every request is refused and an event sends nothing. On a test build alone | `wpush_01_nothing_leaves_the_machine_until_a_browser_turns_notifications_on_itself` (`climon2-e2e/tests/web_notifications.rs`) |
+| WPUSH-01 (supplement, #1419): the key made on first use; one subscription for each browser, written before it counts; what is no subscription; a browser's own subscription alone; where nothing is offered; the test notification; only a browser that is paired now | `wpush_01_the_key_is_made_when_a_browser_first_asks_for_it`, `wpush_01_turning_on_keeps_one_subscription_for_the_browser_and_tests_it`, `wpush_01_what_is_no_subscription_is_not_kept_and_makes_no_key`, `wpush_01_turning_off_removes_the_browsers_own_subscription_alone` (`src/push/subscribers.rs`), `wpush_01_nothing_is_sent_and_no_key_is_made_until_a_browser_turns_them_on`, `wpush_01_nothing_is_offered_made_or_sent_without_a_carrier_or_with_damaged_files`, `wpush_01_with_the_setting_off_nothing_is_read_offered_or_sent` (`src/push.rs`), `wpush_01_the_browser_that_turned_them_on_gets_one_test_notification`, `thr_18_only_a_browser_that_is_paired_now_is_sent_a_notification` (`src/push/outbox.rs`), `wpush_01_the_test_notification_says_that_notifications_are_on` (`src/push/text.rs`), `wpush_01_setup_says_whether_notifications_are_offered` (`src/setup.rs`), `wpush_01_a_browser_turns_its_own_notifications_on_and_gets_one_test`, `wpush_01_where_they_are_not_offered_setup_says_so_and_every_request_is_refused`, `wpush_01_what_is_no_subscription_is_refused_and_nothing_is_kept` (`src/views/notifications.rs`) |
+| WPUSH-02 Web: a named, an unnamed and a remote session need attention and end in success or failure, with a long title and a character that changes the direction of text, for a browser that shows names and one that hides them; the stand-in opens each notification with its subscription's keys alone, all are 2,048 bytes, the text is the label and status, cleaned and cut, or the fixed words, nothing outside the sealed part differs between sessions, and each asks for one hour. On a test build alone | `wpush_02_each_notification_is_sealed_for_its_browser_and_all_are_one_size` (`climon2-e2e/tests/web_notifications.rs`) |
+| WPUSH-02 (supplement, #1418): the encryption against the worked examples of RFC 8291 and RFC 8188 and the token against RFC 8292's, which is evidence for THR-17; the padding, the text, the request and which changes of a session are news | `thr_17_rfc_8291s_example_is_reproduced_byte_for_byte`, `thr_17_rfc_8188s_example_is_reproduced_byte_for_byte`, `thr_17_a_body_is_padded_with_zeros_to_exactly_the_size_asked_for` (`src/push/sealed.rs`), `thr_17_a_token_is_made_as_rfc_8292s_example_is` (`src/push/token.rs`), `wpush_02_a_payload_says_the_label_and_the_status_in_the_declarative_format`, `wpush_02_hidden_names_give_fixed_words`, `wpush_02_control_and_direction_characters_are_removed`, `wpush_02_a_long_label_is_cut_at_100_characters` (`src/push/text.rs`), `wpush_02_a_request_asks_for_an_hour_and_carries_no_topic` (`src/push/post.rs`), `wpush_02_coming_to_need_attention_is_news_once`, `wpush_02_a_final_outcome_is_news_once_of_a_session_seen_before_it_ended` (`src/push/news.rs`), `wpush_02_every_notification_is_one_size_and_only_its_browser_reads_it`, `wpush_02_a_browser_that_hides_names_gets_fixed_words_of_the_same_size` (`src/push.rs`), `wpush_02_notifications_are_told_how_a_session_stands_and_its_toast_label` (`src/library.rs`) |

@@ -7,6 +7,7 @@ use crate::{
     control::Control,
     listen::{self, Bind},
     preferences::Preferences,
+    push::Subscribers,
     serve::Doors,
     settings,
     setup::Setup,
@@ -65,7 +66,7 @@ impl Serving {
 
     /// Where it is reached and where it keeps what it remembers, for the
     /// loop that serves.
-    pub(crate) fn doors(&mut self) -> Doors<'_> {
+    pub(crate) fn doors<'a>(&'a mut self, notifications: &'a mut Subscribers) -> Doors<'a> {
         Doors {
             listeners: &self.listeners,
             control: &mut self.control,
@@ -73,6 +74,7 @@ impl Serving {
             board: &self.board,
             setup: &self.setup,
             preferences: &mut self.preferences,
+            notifications,
         }
     }
 

@@ -9,8 +9,19 @@ browser's sign-in on the socket
 told what the monitor lists
 ([#1337](https://github.com/jackgeek/climon2/issues/1337)), and can pair
 another browser
-([#1359](https://github.com/jackgeek/climon2/issues/1359)). Nothing else
-here is implemented.** It comes from
+([#1359](https://github.com/jackgeek/climon2/issues/1359)). Of
+notifications, what makes one private in transit ([THR-17](#thr-17)) is
+implemented: its encryption to the browser, its one size and its signed
+request
+([#1418](https://github.com/jackgeek/climon2/issues/1418)). Of
+[THR-18](#thr-18), this much is implemented: a browser turns its own
+notifications on, over its signed-in connection, and until one does the web
+monitor contacts nothing outside the machine and has no key to send with;
+and a notification goes only to a browser that is paired at that moment
+([#1419](https://github.com/jackgeek/climon2/issues/1419)). Removing the
+subscription of a pairing that ended is not. No released web monitor sends
+a notification yet or lets a browser subscribe: it has nothing that carries
+one to a push service. Nothing else here is implemented.** It comes from
 [Define the web monitor threat model and security goals](https://github.com/jackgeek/climon2/issues/234),
 part of
 [Chart the web monitor specification](https://github.com/jackgeek/climon2/issues/229),

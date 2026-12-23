@@ -70,6 +70,11 @@ Use the [overview](../README.md), the
 | [pairing-approve.md](pairing-approve.md) | `pairing_approve`: a web view approves the browser that entered the code. |
 | [pairing-cancel.md](pairing-cancel.md) | `pairing_cancel`: a web view cancels its paired browser's pairing. |
 | [notice.md](notice.md) | `notice`: a brief message for one web view alone. |
+| [notification.md](notification.md) | The notification payload, and the request that hands it to a push service. |
+| [notifications-key.md](notifications-key.md) | `notifications_key`: a web view asks for the key its browser subscribes with. |
+| [notifications-on.md](notifications-on.md) | `notifications_on`: a web view turns its browser's notifications on. |
+| [notifications-off.md](notifications-off.md) | `notifications_off`: a web view turns its browser's notifications off. |
+| [notifications-hide-names.md](notifications-hide-names.md) | `notifications_hide_names`: a web view chooses fixed words for its browser's notifications. |
 
 ## Lifecycle
 
@@ -201,7 +206,7 @@ the web monitor keeps only the newest of each.
 
 | Type | Fields | Purpose |
 |---|---|---|
-| [`setup`](setup.md) | `browser` ([browser ID](../../../../GLOSSARY.md#web-monitor)), `address`, `wide_from_px`, `header_items`, `strip_items`, `show_key_hints`, `limits`, `notifications` | What does not change while connected. `limits` holds the clipboard limit. `notifications` is null when the serving machine's setting turns them off, otherwise the web monitor's push key. An items list is null for the defaults. |
+| [`setup`](setup.md) | `browser` ([browser ID](../../../../GLOSSARY.md#web-monitor)), `address`, `wide_from_px`, `header_items`, `strip_items`, `show_key_hints`, `limits`, `notifications` | What does not change while connected. `limits` holds the clipboard limit. `notifications` is true when a browser can turn notifications on here, and false otherwise; the key to subscribe with comes from [`notifications_key`](notifications-key.md). An items list is null for the defaults. |
 | [`monitor`](monitor.md) | `starting`, `discovery_error`, `attention` | The monitor as a whole. `starting` is null or `{total, ready}`. `attention` is how many connected sessions need attention, for the count in the page title. |
 | [`sessions`](sessions.md) | `rows`, `gone`, `complete` | Rows that are new or changed, and session references no longer listed. `complete` is false until the first full list has been sent. |
 | [`selection`](selection.md) | `session`, `view`, `control`, `message`, `older_omitted` | What this web view shows. See [Selection](#selection). |
@@ -298,9 +303,10 @@ never sent again.
 | `browser_mute` | `browser` | Turn another browser's notifications off. |
 | `passkey_begin`, `passkey_add` | see [sign-in](sign-in.md#adding-a-passkey) | Add a passkey. |
 | `passkey_revoke` | `passkey` | Remove a passkey. |
-| `notifications_on` | `endpoint`, `key`, `secret` | Subscribe this browser. |
-| `notifications_off` | | Unsubscribe this browser. |
-| `notifications_hide_names` | `hide` | Use fixed words in this browser's notifications. |
+| [`notifications_key`](notifications-key.md) | | Ask for the key this browser subscribes with. The home's notification key is made by the first such request. |
+| [`notifications_on`](notifications-on.md) | `endpoint`, `key`, `secret` | Subscribe this browser. |
+| [`notifications_off`](notifications-off.md) | | Unsubscribe this browser. |
+| [`notifications_hide_names`](notifications-hide-names.md) | `hide` | Use fixed words in this browser's notifications. |
 
 The web view's own `part` is `{id, number, text, last}`, for a paste.
 

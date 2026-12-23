@@ -437,6 +437,14 @@ not the monitor itself.
 A user identifier assigned by the operating system. Same-UID peer checks are
 part of the current local socket deployment, not a remote authentication scheme.
 
+## Web Push
+
+The standard by which a server sends a message to a browser that is not
+running a page: the server hands the message, encrypted to the browser, to a
+relay that the browser's vendor runs, and the relay delivers it. Defined in
+RFC 8030, with the encryption in RFC 8291 and the sender's identification in
+RFC 8292.
+
 ## WebSocket
 
 A browser-compatible bidirectional transport over a network connection.
