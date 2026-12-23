@@ -12,7 +12,7 @@
 mod support;
 
 use climon2_link::{Advertisement, Session};
-use climon2_test_term::{AnsiColor, Color, give_up, look};
+use climon2_test_term::{AnsiColor, Cell, Color, give_up, look};
 use nix::{
     sys::signal::{Signal, kill},
     unistd::Pid,
@@ -100,7 +100,7 @@ fn adv_01_two_relays_sessions_join_the_hub_monitors_list_by_machine() {
     let large = lists(
         &mut monitor,
         &[
-            &["local", UNTIMED[0].command],
+            &[UNTIMED[0].command],
             &["zebra", RELAYED],
             &["yak", RELAYED],
             &["Failed", "yak", UNTIMED[1].command],
@@ -126,8 +126,13 @@ fn adv_01_two_relays_sessions_join_the_hub_monitors_list_by_machine() {
             let start = end - row.third.len();
             let cells = &monitor.cells(row.at + 2)[start..end];
             let text: String = cells.iter().map(|cell| cell.text.as_str()).collect();
+            // Plain bright black, or on the highlighted row, reversed on
+            // this host, the row's own style.
             let gray = Color::Ansi(AnsiColor::BrightBlack);
-            text == row.third && cells.iter().all(|cell| cell.foreground == gray)
+            let plain = |cell: &Cell| {
+                cell.foreground == [gray, Color::Default][usize::from(cell.rendition.inverse)]
+            };
+            text == row.third && cells.iter().all(plain)
         };
         !support::drawer::any(screen) && machines == order && rows.iter().all(drawn)
     };

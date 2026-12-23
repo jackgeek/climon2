@@ -15,11 +15,11 @@
 mod support;
 
 use base64::Engine;
-use climon2_test_term::{AnsiColor, Cell, Color, Terminal, drawer, give_up};
+use climon2_test_term::{AnsiColor, Cell, Color, Terminal, drawer, give_up, look};
 use std::fs;
 use support::{
     Package,
-    pair::{framed_monitor, hub_monitor, leave, lists, themed_monitor},
+    pair::{HUB_COLS, framed_monitor, hub_monitor, leave, lists, themed_monitor},
     remote::*,
 };
 
@@ -218,22 +218,17 @@ fn text_of(cells: &[Cell], kept: impl Fn(&Cell) -> bool) -> String {
     kept.map(|cell| cell.text.as_str()).collect()
 }
 
-/// The cells of the small drawer's status line over the row titled by the
-/// relay's kept session, from the host's edge to the end of the machine
-/// it names, once the drawer has slid in whole: `None` until then.
+/// The third line, across the small drawer, of the row of the relay's kept
+/// session, which is not the selected one, once the drawer has slid in
+/// whole: `None` until then.
 fn small_machine(terminal: &Terminal) -> Option<Vec<Cell>> {
+    let columns = usize::from(HUB_COLS) / 5;
     let screen = terminal.screen();
-    let titled = screen.lines().position(|line| line.contains(RELAYED))?;
-    let cells = terminal.cells(titled.checked_sub(1)?);
-    let line = text_of(&cells, |_| true);
-    let end = line.find("yak")? + "yak".len();
-    line.contains("Idle").then_some(())?;
-    let mut cut = 0;
-    let within = cells.into_iter().take_while(|cell| {
-        cut += cell.text.len();
-        cut <= end
-    });
-    Some(within.collect())
+    (look::small_drawer(&screen) == Some(columns)).then_some(())?;
+    let rows = look::small_rows(&screen, columns);
+    let kept = |row: &look::SmallRow| !row.selected && row.status == "Idle" && row.third == "yak";
+    let row = rows.into_iter().find(kept)?;
+    Some(terminal.cells(row.at + 2)[..columns].to_vec())
 }
 
 /// STA-10 at the Monitor layer, where no chip is drawn and where the
@@ -260,8 +255,7 @@ fn sta_10_the_band_and_small_drawer_have_no_chip_and_the_setting_styles_it() {
     });
     assert_eq!(text_of(&machine, |cell| cell.rendition.inverse), "");
     let muted = |cell: &Cell| cell.foreground == Color::Ansi(AnsiColor::BrightBlack);
-    let named = &machine[machine.len() - "yak".len()..];
-    assert_eq!(text_of(named, muted), "yak", "{named:?}");
+    assert_eq!(text_of(&machine, muted), "yak", "{machine:?}");
     let band = monitor.cells(0);
     let shown = text_of(&band, |_| true);
     // The links slot, at the band's other end, names the relay as its own
