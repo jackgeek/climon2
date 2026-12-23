@@ -507,7 +507,7 @@ table below.
 ### States as the monitor shows them
 
 The monitor shows each row's state as one label, the same text in the status
-column of the [selector](../../../GLOSSARY.md#attachment-and-control) and in
+column of the [sessions list](../../../GLOSSARY.md#monitor-interface) and in
 the status slot of the top row. The table lists every label, highest ordering
 group first. When several apply, a Delete under way wins over a
 [final outcome](../../../GLOSSARY.md#status-and-attention), which wins over a

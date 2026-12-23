@@ -204,7 +204,7 @@ Direct mode and `Ctrl+5 then Ctrl+P: Commands` in Prefixed mode.
 
 ## Areas and Tab
 
-An [area](../../../../GLOSSARY.md#attachment-and-control) is a part of the screen that can hold
+An [area](../../../../GLOSSARY.md#monitor-interface) is a part of the screen that can hold
 the keys: the session, the small sessions drawer (shown small or
 [collapsed](sessions-drawer.md#the-collapsed-drawer)), and the annotations
 editor while it is open. Each area has **stops**, the places within it that

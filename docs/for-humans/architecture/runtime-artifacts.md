@@ -246,7 +246,7 @@ passive client has its own owner thread. Clients start eagerly, newest created
 first, with bounded concurrent starts; continuous discovery adds clients for
 new sessions, and background clients never take control. Native client crashes
 can terminate the entire monitor. Ratatui draws the permanent top row, the
-body and the basic [selector](../../../GLOSSARY.md#attachment-and-control).
+body and the [sessions drawer](../../../GLOSSARY.md#monitor-interface).
 
 **Current (#108):** Enter acquires the selected session through its client,
 which relays its control, restorations and display. The monitor parses them

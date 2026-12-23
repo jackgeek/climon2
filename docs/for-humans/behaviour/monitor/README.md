@@ -11,7 +11,7 @@ ships.
 The monitor lists the sessions it tracks in the
 [sessions drawer](sessions-drawer.md) on the left of the screen, which the user
 opens to pick one. The drawer replaced the
-[selector](../../../../GLOSSARY.md#attachment-and-control), an overlaid list
+[selector](selector.md), an overlaid list
 that several of these pages still take rules from. Showing a session's terminal to the
 user is [viewing](../../../../GLOSSARY.md#status-and-attention) it; typing into
 it requires holding [control](../../../../GLOSSARY.md#attachment-and-control)

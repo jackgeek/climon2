@@ -53,7 +53,7 @@ drawer, that takes its rows from the session. Each of its three parts is a
 **field**. The **draft** of the name or the note is what the user has typed
 but not yet saved; the colour has no draft, because it is
 [saved as it is chosen](#the-colour-picker). While the editor is open it is
-an [area](../../../../GLOSSARY.md#attachment-and-control), a part of the
+an [area](../../../../GLOSSARY.md#monitor-interface), a part of the
 screen that can hold the keys, and its fields are its stops.
 
 ## Opening

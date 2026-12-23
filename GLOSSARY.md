@@ -207,21 +207,75 @@ _Avoid_: Placeholder (an empty field's text), viewer mode, read-only view (what 
 The italic text an empty field of a monitor shows to say what the field is for, gone at the first character typed.
 _Avoid_: Hint, prompt, take control screen (the screen a non-controlling client shows)
 
-**Selector**:
-The monitor's overlaid list of every session row it tracks, opened with the client escape prefix and s, showing each row's status and label without resizing any session; its always-focused search narrows the list to the rows that match.
-_Avoid_: Session picker, menu, switcher, session list window
+**Run-local dismissal**:
+A monitor's record that a confirmed Delete removed a session's row, so that monitor never lists the session again until it exits; nothing is persisted and nothing else is deleted.
+_Avoid_: Archive, hidden session, forgetting
+
+## Monitor interface
+
+**Chrome**:
+Everything a monitor draws that is not the selected session's own content. **Chrome on** draws a line round the session and round each dialog; **chrome off** sets them apart by their background instead.
+_Avoid_: Decoration, UI, frame (the session frame)
+
+**Band**:
+The top row of a monitor's chrome: the sessions drawer's heading and, beside it, the selected session's label, status, control and key mode. With chrome off it is drawn as the **status bar**.
+_Avoid_: Status drawer, title bar, header (only its part about the session)
+
+**Session frame**:
+The line round the selected session with chrome on, in that session's colour.
+_Avoid_: Border, window
+
+**Sessions drawer**:
+The panel on the left of a monitor that lists every session the monitor tracks: small or collapsed beside the session, which it narrows, large over it as the sessions list, or hidden.
+_Avoid_: Sidebar, selector (the earlier interface)
+
+**Sessions list**:
+The sessions drawer at its large size: a dialog with a search and a pane about the highlighted session.
+_Avoid_: Selector, session picker, switcher, session list window
+
+**Row**:
+One session's entry in the sessions drawer, whatever number of lines it takes.
+_Avoid_: Item, line, card
+
+**Highlighted row**:
+The row the user has moved to while browsing, on which Enter and Delete act; it may not be the selected session's.
+_Avoid_: Selected row, cursor, text selection
+
+**Dialog**:
+A box drawn over everything else that takes every key while it is open: the sessions list, the command palette, the key bindings screen, the links dialog and confirmations. The annotations editor is not one.
+_Avoid_: Popup, modal, window, overlay
+
+**Annotations editor**:
+The part of a monitor's screen, below the session, where the user edits the selected session's name, colour and note.
+_Avoid_: Annotations dialog, details pane
 
 **Area**:
 A part of a monitor's screen that can hold the keys: the session, the small sessions drawer (shown small or collapsed), or the annotations editor while it is open. Dialogs and the top row of chrome are not areas.
 _Avoid_: Pane, panel, focus zone, region
 
-**Run-local dismissal**:
-A monitor's record that a confirmed Delete removed a session's row, so that monitor never lists the session again until it exits; nothing is persisted and nothing else is deleted.
-_Avoid_: Archive, hidden session, forgetting
+**Machine chip**:
+A machine's short name on a coloured ground, which marks a remote session wherever a monitor names it.
+_Avoid_: Tag, badge, relay label
 
-**Key introduction**:
-The monitor's modal list of its key actions, spelled with the configured client escape prefix, shown at startup until the user declines it for that climon2 home, and on request as help.
-_Avoid_: Splash screen, onboarding, welcome screen
+**Read-only history tab**:
+The label over a session's kept history that says why the session cannot be used now.
+_Avoid_: Overlay, banner, reconnecting message
+
+**Key mode**:
+Whether a command's key runs it alone (**Direct**) or only after the client escape prefix (**Prefixed**).
+_Avoid_: Keyboard mode, prefix mode
+
+**Toast**:
+A small box a monitor shows for a few seconds over everything else, about an event or with a tip.
+_Avoid_: Notification (what a session sends), popup, banner
+
+**Tip**:
+One short piece of advice about using climon2, shared in a toast when the monitor starts, each at most twice.
+_Avoid_: Hint, key introduction, onboarding
+
+**First-run toast**:
+The toast at the first start in a climon2 home that names the command palette's key.
+_Avoid_: Key introduction, splash screen, welcome screen, tip
 
 ## Status and attention
 
@@ -246,7 +300,7 @@ A connected controller's unobstructed, ready presentation of its selected sessio
 _Avoid_: Attachment, control ownership
 
 **Deferred acknowledgement**:
-An explicit user action's acknowledgement of a session's pending attention (selecting it, jumping to it, or closing the selector back to it), held until the monitor views that session and dropped if the user moves on first.
+An explicit user action's acknowledgement of a session's pending attention (selecting it, jumping to it, or closing the sessions list back to it), held until the monitor views that session and dropped if the user moves on first.
 _Avoid_: Auto-acknowledgement, acknowledgement on visibility
 
 **Attention jump**:

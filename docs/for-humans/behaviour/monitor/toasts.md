@@ -21,9 +21,13 @@ dialogs and in Snapshot mode.
 A **toast** is a small box the monitor shows for a few seconds over everything
 else, to report an event, or a tip. A **tip** is one short piece of advice
 about using climon2; [Tips](#tips) says which there are. The **viewport** is the part of the
-[host](../../../../GLOSSARY.md#sessions) a toast is placed in: the host minus
-the [band](chrome.md#the-band) or the status bar (neither while every
-drawer is hidden), and minus a small or collapsed sessions drawer's width. Drawers that
+[host](../../../../GLOSSARY.md#sessions) a toast is placed in. It starts below
+the [band](chrome.md#the-band), the
+[session frame](chrome.md#the-session-frame)'s top edge and the padding under
+it, or below the status bar where no frame shows; while every drawer is hidden
+it starts at the host's first row. It leaves out a small or collapsed sessions
+drawer's width. The frame's other three edges are inside it, so a toast may lie
+over them. Drawers that
 cover the session, and the annotations editor, do not change the viewport; a
 toast is drawn over them.
 

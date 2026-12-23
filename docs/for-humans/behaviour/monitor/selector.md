@@ -18,7 +18,7 @@ that typed prefix+x exits it, with the
 [#105](https://github.com/jackgeek/climon2/issues/105).
 That dialog closes on a bare Escape when Escape is not the prefix
 ([#109](https://github.com/jackgeek/climon2/issues/109)), and opens over the
-selector ([#113](https://github.com/jackgeek/climon2/issues/113)). The basic [selector](../../../../GLOSSARY.md#attachment-and-control) of
+selector ([#113](https://github.com/jackgeek/climon2/issues/113)). The basic selector of
 [#106](https://github.com/jackgeek/climon2/issues/106) is implemented: prefix+s
 overlays the captionless double border with status and title columns and a
 reversed highlight, Up and Down move it without wrapping, and Escape closes

@@ -24,7 +24,7 @@ bracketed-paste, mouse and focus reporting, and never gives the host a
 session's title.
 Then only the typed [client escape prefix](../../../GLOSSARY.md#attachment-and-control)
 followed by x (exit) or ? (the modal
-[key introduction](../../../GLOSSARY.md#attachment-and-control), also opened at
+[key introduction](../behaviour/monitor/selector.md#key-introduction-and-help), also opened at
 startup while key hints are on and its suppression is unsaved) acted (s and j
 came with the selector and the attention jump, below), and the
 open dialog takes the other typed keys, a doubled prefix as one literal prefix,
