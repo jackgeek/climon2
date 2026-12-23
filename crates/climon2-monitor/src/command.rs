@@ -495,15 +495,19 @@ impl Command {
     /// sessions drawer in the sessions list, which is that drawer, large;
     /// and the palette over what it opens over.
     fn owned_by(self, modal: Modal) -> bool {
-        let own = match modal {
+        self.belongs_to(modal) || self.opens_over(modal)
+    }
+
+    /// Whether this is one of `modal`'s own commands.
+    fn belongs_to(self, modal: Modal) -> bool {
+        match modal {
             Modal::AnnotationsEditor => {
                 [C(K::RevertField), C(K::FocusNext), C(K::FocusPrevious)].contains(&self)
             }
             Modal::LinksDialog => self.scope() == LinksDialog,
             Modal::SessionsList => self == C(K::CollapseDrawer),
             _ => false,
-        };
-        own || self.opens_over(modal)
+        }
     }
 
     /// Whether this is the palette and it opens over `modal`: the links
