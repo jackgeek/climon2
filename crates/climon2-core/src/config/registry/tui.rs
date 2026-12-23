@@ -146,7 +146,7 @@ pub(super) const TUI: [Setting; 16] = [
 const fn style(
     path: &'static str,
     color: &'static str,
-    [bold, inverted, italic, fill]: [bool; 4],
+    [bold, inverted, italic, fill, brighten]: [bool; 5],
     description: &'static str,
 ) -> Setting {
     let default = Value::Style {
@@ -155,6 +155,7 @@ const fn style(
         inverted,
         italic,
         fill,
+        brighten,
     };
     Setting::new(path, Kind::Style, default, description).to(MONITOR)
 }
@@ -163,18 +164,18 @@ const fn border(path: &'static str, color: &'static str, description: &'static s
     Setting::new(path, Kind::Border, Value::Border { color }, description).to(MONITOR)
 }
 
-const PLAIN: [bool; 4] = [false, false, false, false];
-const BOLD: [bool; 4] = [true, false, false, false];
-const INVERTED: [bool; 4] = [false, true, false, false];
-const ITALIC: [bool; 4] = [false, false, true, false];
-const FILL: [bool; 4] = [false, false, false, true];
+const PLAIN: [bool; 5] = [false; 5];
+const BOLD: [bool; 5] = [true, false, false, false, false];
+const BRIGHTENED: [bool; 5] = [false, true, false, false, true];
+const ITALIC: [bool; 5] = [false, false, true, false, false];
+const FILL: [bool; 5] = [false, false, false, true, false];
 
 /// `tui.theme`: 35 settings, one for each style.
 pub(super) const THEME: [Setting; 35] = [
     style(
         "tui.theme.status.needs_attention",
         "yellow",
-        [true, true, false, false],
+        [true, true, false, false, false],
         "How a session that needs attention is drawn.",
     ),
     style(
@@ -308,7 +309,7 @@ pub(super) const THEME: [Setting; 35] = [
     style(
         "tui.theme.drawer.highlight",
         "default",
-        INVERTED,
+        BRIGHTENED,
         "How the highlighted row of a drawer is drawn.",
     ),
     style(
@@ -345,7 +346,7 @@ pub(super) const THEME: [Setting; 35] = [
     style(
         "tui.theme.palette.highlight",
         "default",
-        INVERTED,
+        BRIGHTENED,
         "How the command palette draws its highlighted command.",
     ),
     style(

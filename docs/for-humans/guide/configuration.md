@@ -326,7 +326,7 @@ Linux and macOS print; Windows prints one of its own.
 # width = "50%"
 
 [tui.theme.status]
-# A style is { color, bold, inverted, italic, fill }. A member left out keeps its default.
+# A style is { color, bold, inverted, italic, fill, brighten }. A member left out keeps its default.
 # How a session that needs attention is drawn.
 # needs_attention = { color = "yellow", bold = true, inverted = true }
 # How a session whose attention was acknowledged is drawn.
@@ -378,7 +378,7 @@ Linux and macOS print; Windows prints one of its own.
 
 [tui.theme.drawer]
 # How the highlighted row of a drawer is drawn.
-# highlight = { color = "default", inverted = true }
+# highlight = { color = "default", inverted = true, brighten = true }
 # The selected session: the frame's colour without a session colour, and the title's style.
 # selected = { color = "bright-black", bold = true }
 # How a drawer's titles are drawn.
@@ -392,7 +392,7 @@ Linux and macOS print; Windows prints one of its own.
 # How the command palette draws the letters a search matched.
 # match = { color = "yellow", bold = true }
 # How the command palette draws its highlighted command.
-# highlight = { color = "default", inverted = true }
+# highlight = { color = "default", inverted = true, brighten = true }
 # How the command palette draws a command's keys.
 # keys = { color = "default" }
 # How the command palette draws a command that cannot run now.
@@ -717,9 +717,9 @@ away from the edges: `rows` and `columns` are whole numbers from 0 to 10.
 environment variable to anything nonempty is the same as `"never"`, though a
 `color` that is neither value is still an error. Without colour the monitor
 sends no colour queries, ignores every `color` in `theme` and
-`drawer.background`, draws no `fill`, and keeps `bold`, `inverted` and
-`italic`; drawers then show their edges with lines and the status bar is
-reversed.
+`drawer.background`, draws no `fill` and no `brighten`, and keeps `bold`,
+`inverted` and `italic`; drawers then show their edges with lines and the
+status bar is reversed.
 
 A colour is one of:
 
@@ -733,18 +733,23 @@ ANSI names follow your terminal's theme; the others do not.
 
 **Theme.** Each status under `theme.status`, and every other element under
 `theme`, takes `color` and the true-or-false styles `bold`, `inverted`,
-`italic` and `fill`: the session list's highlighted row, selected session,
-titles and separators (`drawer`), the command palette (`palette`) and the
-status bar's slots (`bar`). A missing field takes the default above. `fill`
-draws the text on its colour mixed 30% into your terminal's background, a
-quiet fill, but only where the terminal answered the colour queries and
-takes 24-bit colour (`COLORTERM` is `truecolor` or `24bit`); `inverted` wins over
-it. Only the status labels draw it so far. A
-toast border under `theme.toast` reads only `color`. Borders follow the
-session's own colour and have no setting. `drawer.background` colours the
-drawers with chrome off: `"auto"` blends your terminal's own background
-slightly toward its text colour, `"default"` draws no tint, and any colour
-paints it.
+`italic`, `fill` and `brighten`: the session list's highlighted row, selected
+session, titles and separators (`drawer`), the command palette (`palette`) and
+the status bar's slots (`bar`). A missing field takes the default above. `fill`
+draws the text on its colour mixed 30% into your terminal's background, a quiet
+fill, but only where the terminal answered the colour queries and takes 24-bit
+colour (`COLORTERM` is `truecolor` or `24bit`); `inverted` wins over it.
+`brighten` draws the cells on your terminal's background moved 22% toward its
+text colour, every character keeping its own colour, under the same conditions;
+`inverted` is ignored while it is drawn, and used where it cannot be. Both
+`highlight` settings have both on, so a terminal that cannot draw the one shows
+the other. For a reversed highlight everywhere, set `brighten = false`. The
+status labels and the two `highlight` settings draw these styles so far;
+`drawer.highlight` styles the links dialog's highlighted relay too. A toast
+border under `theme.toast` reads only `color`. Borders follow the session's own
+colour and have no setting. `drawer.background` colours the drawers with chrome
+off: `"auto"` blends your terminal's own background slightly toward its text
+colour, `"default"` draws no tint, and any colour paints it.
 
 **Keys.** `keys.mode`, `"direct"` or `"prefixed"`, is the starting key mode
 until you switch it in the monitor, which remembers your choice.

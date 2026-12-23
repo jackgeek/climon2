@@ -118,14 +118,14 @@ running = { color = \"green\" }";
     assert!(theme.contains(running), "{theme}");
     assert!(
         theme.starts_with(
-            "[tui.theme.status]\n# A style is { color, bold, inverted, italic, fill }. \
+            "[tui.theme.status]\n# A style is { color, bold, inverted, italic, fill, brighten }. \
              A member left out keeps its default.\n"
         ),
         "{theme}"
     );
     assert!(view.ends_with("\n# mode = \"direct\"\n"), "{view}");
     let styles = view
-        .matches("\n# A style is { color, bold, inverted, italic, fill }.")
+        .matches("\n# A style is { color, bold, inverted, italic, fill, brighten }.")
         .count();
     assert_eq!(styles, 1, "only the first theme table says what a style is");
 }
@@ -764,7 +764,7 @@ fn json_holds_every_field_in_registry_order() {
     assert_eq!(animations["allowed"], Value::Null);
     let running = setting(&object, "tui.theme.status.running");
     let style = json!({
-        "color": "green", "bold": false, "inverted": false, "italic": false, "fill": true,
+        "color": "green", "bold": false, "inverted": false, "italic": false, "fill": true, "brighten": false,
     });
     assert_eq!(running["value"], style);
     assert_eq!(running["default"], style);
