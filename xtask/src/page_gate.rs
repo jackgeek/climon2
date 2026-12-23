@@ -15,8 +15,11 @@
 //! milliseconds, so there is no choice of functions to get wrong, and a test
 //! that grows weaker is caught as well as a function that changes.
 //!
-//! The gate also holds the page's tests to no real timers ([`timing`]).
+//! The gate also holds the page's tests to no real timers ([`timing`]), and
+//! checks the types of all the web monitor's TypeScript ([`types`]).
+mod faults;
 mod timing;
+mod types;
 
 #[allow(dead_code, reason = "the page's build uses the rest")]
 #[path = "../../crates/climon2-web/builder/bun.rs"]
@@ -36,7 +39,17 @@ const BUN_PIN: &str = include_str!("../../pins/bun.txt");
 const DRAWING: &str = "drawing.txt";
 /// What of a page the gate copies, where it has it.
 const PAGE: [&str; 5] = ["package.json", "bun.lock", "bunfig.toml", "src", "tests"];
-/// The packages of StrykerJS and ESLint, and ESLint's rules.
+/// What of a page the type check copies besides: the page's build.
+const BUILD: &str = "build.ts";
+/// The type check's configurations, in the folder `types` of the tools.
+const CONFIGURATIONS: [&str; 5] = [
+    "base.json",
+    "page.json",
+    "unit-tests.json",
+    "build.json",
+    "page-tests.json",
+];
+/// The packages of StrykerJS, ESLint and TypeScript, and ESLint's rules.
 const TOOLS: [&str; 4] = [
     "package.json",
     "bun.lock",
@@ -67,6 +80,9 @@ pub(crate) fn check(
 ) -> io::Result<()> {
     let gate = Gate::prepare(root, crapper, limit, workers)?;
     timing::check(root, |folder| gate.eslint(folder))?;
+    let proof = gate.typed(root, &root.join(types::FIXTURE), "proof")?;
+    let tree = gate.typed(root, root, "tree")?;
+    types::check(root, &proof, &tree, |folder| gate.typescript(folder))?;
     prove(root, &gate)?;
     let page = root.join("crates/climon2-web/page");
     let verdict = gate.judge(&page, &drawing(&page)?)?;
@@ -134,7 +150,7 @@ struct Verdict {
 /// The gate's tools, ready to run.
 struct Gate<'a, C> {
     bun: PathBuf,
-    /// Holds StrykerJS, ESLint, Bun's package cache and the copy of the page.
+    /// Holds StrykerJS, ESLint, TypeScript, Bun's package cache and the copies of the page.
     work: PathBuf,
     crapper: C,
     limit: &'a str,
@@ -142,7 +158,7 @@ struct Gate<'a, C> {
 }
 
 impl<'a, C: Fn() -> Command> Gate<'a, C> {
-    /// Installs StrykerJS and ESLint as their lockfile pins them, under
+    /// Installs StrykerJS, ESLint and TypeScript as their lockfile pins them, under
     /// `target`. Once they are there this downloads nothing.
     fn prepare(root: &Path, crapper: C, limit: &'a str, workers: &'a str) -> io::Result<Self> {
         let work = root.join("target/page-gate");
@@ -192,6 +208,36 @@ impl<'a, C: Fn() -> Command> Gate<'a, C> {
             .arg("--config")
             .arg(tools.join("eslint.config.js"));
         command
+    }
+
+    /// TypeScript's compiler, to run in `folder`.
+    fn typescript(&self, folder: &Path) -> Command {
+        let program = "node_modules/typescript/bin/tsc";
+        let mut command = self.bun(folder);
+        command.arg("--bun").arg(self.tools().join(program));
+        command
+    }
+
+    /// Lays out the TypeScript of `from`, a tree with the repository's
+    /// folders, to be checked: a copy below the tools, whose packages have
+    /// the types of Bun, Node and Playwright, with the page's own packages
+    /// and the configurations of `root`.
+    fn typed(&self, root: &Path, from: &Path, name: &str) -> io::Result<PathBuf> {
+        let to = self.tools().join("typed").join(name);
+        if to.exists() {
+            fs::remove_dir_all(&to)?;
+        }
+        let configurations = root.join("tools/page-gate/types");
+        copy(&configurations, &to, &CONFIGURATIONS)?;
+        let [web, e2e] = ["crates/climon2-web", "crates/climon2-e2e"];
+        copy(&from.join(e2e), &to.join(e2e), &["browser"])?;
+        let page = to.join(web).join("page");
+        let of_page = [&PAGE[..], &[BUILD]].concat();
+        copy(&from.join(web).join("page"), &page, &of_page)?;
+        if page.join("bun.lock").exists() {
+            self.install(&page)?;
+        }
+        Ok(to)
     }
 
     /// Judges the page of the folder `page`, whose files `drawing` are

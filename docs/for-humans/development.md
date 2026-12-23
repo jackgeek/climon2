@@ -120,7 +120,7 @@ GNU/Linux, `curl`, `unzip`, and a `tar` that reads `.tar.xz`. It does this:
    archive against the SHA-256 hash in `pins/page-tests.txt`, and unpacks
    none that differs. Nothing goes to your home folder or your system, and no
    other command needs these tools. A changed pin file fetches them all
-   again and removes the old ones.
+   again and removes the old ones, and so does a file missing from them.
 2. It builds the workspace's programs with their test hooks, and installs
    them into a temporary folder under `target`.
 3. It runs the tests in `crates/climon2-e2e/browser/tests`. A failed test's
@@ -144,7 +144,7 @@ To write a page test, import `test` from `crates/climon2-e2e/browser/harness.ts`
 
 To upgrade, replace the addresses and hashes in `pins/page-tests.txt`. The
 browsers' build numbers are those that the new Playwright's `browsers.json`
-names.
+names. [The quality gate](#the-quality-gate) has the same Playwright, for its types.
 
 ## What CI runs
 
@@ -364,8 +364,9 @@ It comes in two levels:
 chooses as the ticket gate does, and does not measure load.
 
 **The web monitor's page.** The page's logic is TypeScript, and the gate holds
-it to the same two rules. It also holds the page's tests to no real time. The Linux gate does so first, in `cargo xtask check`
-and in `cargo xtask mutate`. To run this part alone, which takes seconds:
+it to the same two rules. It also checks the types of all the web
+monitor's TypeScript, and holds the page's tests to no real time. The Linux gate
+does so first, in `cargo xtask check` and in `cargo xtask mutate`. To run this part alone, which takes seconds:
 
 ```sh
 cargo xtask setup-quality   # once
@@ -395,17 +396,34 @@ cargo xtask page-gate
   limits, each at least 60 seconds and written as a number. The rules are in
   `tools/page-gate/eslint.config.js`, and no comment turns one off. For Rust
   tests, `cargo test -p xtask --test test_timing` does the same.
+- **Types:** Bun ignores types, so TypeScript's own compiler checks them,
+  strictly. Each part is checked against what it has where it runs:
+
+  | Part | It may use |
+  |---|---|
+  | `crates/climon2-web/page/src` | the browser, and the page's own packages |
+  | `crates/climon2-web/page/tests` | the same, and Bun |
+  | `crates/climon2-web/page/build.ts` | Bun, and no browser |
+  | `crates/climon2-e2e/browser`, the page tests | Node, Playwright, and the browser |
+
+  A script anywhere else is not checked. The configurations are in
+  `tools/page-gate/types`.
 - **The gate proves itself** at every run. On a small page in
   `xtask/tests/fixtures/page-gate` it must refuse an uncovered function and a
   survivor, and accept both once their files are listed as drawing code. In
   the tests of `xtask/tests/fixtures/page-timing`, it must find the faults that
-  the comments name, each at its line, and no other.
+  the comments name, each at its line, and no other. It must do the same with
+  the type errors of `xtask/tests/fixtures/page-types`, which has some in each
+  part.
 
-The gate works on a copy of the page in `target/page-gate`. The first run
-downloads StrykerJS and ESLint there from `registry.npmjs.org`, at the versions
+The gate works on copies in `target/page-gate`. The first run
+downloads StrykerJS, ESLint, TypeScript and the types there from `registry.npmjs.org`, at the versions
 and hashes in `tools/page-gate/bun.lock`. To upgrade one, edit `package.json` in
 `tools/page-gate`, run the pinned Bun's `install` there and commit the new
-lockfile.
+lockfile. The types must be those of the versions the repository pins: `bun-types`
+of the Bun in `pins/bun.txt`, and `@playwright/test` and the major version of
+`@types/node` of those in `pins/page-tests.txt`. A test in `xtask` fails when
+they differ.
 
 **Platform files.** A **platform file** holds code for one kind of operating
 system and is named by its suffix: `.unix.rs`, `.linux.rs`, `.macos.rs` or
