@@ -31,7 +31,7 @@ fn answered(id: u64, tag: u32, result: native::ResponseResult) -> Record {
 }
 
 /// The answer to monitor Open, request 1, that selected `tokens`.
-fn opened_with(tokens: &'static [&'static [u8]]) -> Record {
+pub(crate) fn opened_with(tokens: &'static [&'static [u8]]) -> Record {
     let selected: Vec<Bytes> = tokens.iter().map(|token| counted(token)).collect();
     let selected: &'static [Bytes] = Box::leak(selected.into_boxed_slice());
     let opened = native::Opened {
@@ -45,7 +45,7 @@ fn opened_with(tokens: &'static [&'static [u8]]) -> Record {
 }
 
 /// A Yielded answer to request `id`.
-fn yielded(id: u64) -> Record {
+pub(crate) fn yielded(id: u64) -> Record {
     answered(id, native::YIELDED, native::ResponseResult { changed: 1 })
 }
 
@@ -78,7 +78,7 @@ fn deliver(streams: &mut Streams<'_>, link: &mut Link, last: u8, records: Vec<Re
     served(streams, link, |_, _| fake.state().queue.is_empty());
 }
 
-const YIELD: &[&[u8]] = &[b"status-v1", b"yield-v1"];
+pub(crate) const YIELD: &[&[u8]] = &[b"status-v1", b"yield-v1"];
 
 /// The Yield the relay submits itself as request `id`.
 fn relays_yield(id: u64) -> String {

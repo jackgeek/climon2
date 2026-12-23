@@ -938,7 +938,7 @@ pub(crate) mod tests {
         time::{Duration, Instant},
     };
 
-    mod parting;
+    pub(crate) mod parting;
 
     mod several {
         //! The session streams of several linked monitors of one hub home (#708;
@@ -1738,7 +1738,7 @@ pub(crate) mod tests {
         HubRecord { stream, record }
     }
 
-    fn monitor_open() -> HubStream {
+    pub(crate) fn monitor_open() -> HubStream {
         HubStream::Request(Request {
             id: 1,
             arguments: Arguments::TakeControl(GENERATION),
@@ -1827,7 +1827,7 @@ pub(crate) mod tests {
     }
 
     /// The requests submitted to `fake`, in order.
-    fn submits(fake: &Fake) -> Vec<String> {
+    pub(crate) fn submits(fake: &Fake) -> Vec<String> {
         let calls = fake.calls();
         let submits = calls.into_iter().filter(|call| call.starts_with("submit"));
         submits.collect()
@@ -2664,7 +2664,7 @@ pub(crate) mod tests {
     }
 
     /// A record of `tag` in the hub monitor's generation, its data all zero.
-    fn plain(tag: u32) -> Record {
+    pub(crate) fn plain(tag: u32) -> Record {
         // SAFETY: an all-zero record is a valid plain value.
         let mut record: Record = unsafe { std::mem::zeroed() };
         record.tag = tag;
