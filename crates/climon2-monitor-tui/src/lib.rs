@@ -14,6 +14,7 @@ mod backdrop;
 mod bells;
 mod bindings;
 mod buttons;
+mod characters;
 mod click_paste;
 mod clipboard;
 mod command_palette;

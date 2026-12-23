@@ -254,6 +254,42 @@ fn ann_01_each_field_is_saved_and_shown() {
     finished(&package);
 }
 
+/// ANN-02 (Monitor, #2068): a name and a note typed with letters of two,
+/// three and four bytes, one of them split between two reads, are shown and
+/// saved as typed, and Backspace takes a whole letter off.
+#[test]
+fn ann_02_letters_outside_ascii_are_saved_as_typed() {
+    let package = Package::new();
+    configure(&package);
+    session(&package, "editee");
+    let mut terminal = monitor(&package, ROWS);
+    started(&terminal, "editee");
+    terminal.send("\x12").unwrap();
+    shows(&terminal, "the editor", |screen| editing(screen, "editee"));
+    let (first, rest) = "Zoë".as_bytes().split_at(3);
+    terminal.send(first).unwrap();
+    terminal.wait_for_unread_input(0).unwrap();
+    terminal.send(rest).unwrap();
+    shows(&terminal, "the name typed", |screen| named(screen, "Zoë"));
+    terminal.send("é\x7f\t").unwrap();
+    shows(&terminal, "the name saved", |screen| {
+        editing(screen, "Zoë • editee")
+    });
+    terminal.send("\tnaïve 界🦀").unwrap();
+    terminal.send(ESCAPE).unwrap();
+    shows(&terminal, "the editor closed", |screen| {
+        !screen.contains("Colour")
+    });
+    give_up::wait_for("the note saved", || {
+        let listed = package.list();
+        (listed[0]["note"].as_str() == Some("naïve 界🦀")).then_some(())
+    });
+    assert_eq!(package.list()[0]["name"].as_str(), Some("Zoë"));
+    assert_eq!(got(&package, "editee"), b"", "nothing reached the session");
+    exited(terminal);
+    finished(&package);
+}
+
 /// #600: a session `c2 exec` started with a name, a colour and a note has
 /// them in `c2 list` and in the first monitor to attach, as if a monitor had
 /// set them.

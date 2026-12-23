@@ -19,16 +19,13 @@ impl Large {
         }
     }
 
-    /// A key sent as `bytes`: one the table names, or one typed byte for
-    /// the search.
+    /// A key sent as `bytes`: one the table names, or text for the search.
     fn bytes(&mut self, bytes: &[u8], pressed: Pressed) -> Said {
         if let Some(run) = found(&BYTES, &bytes) {
             return run(self, pressed);
         }
-        if let [byte] = bytes {
-            let edit = self.search.typed(*byte);
-            self.edited(edit, pressed.rows, pressed.place);
-        }
+        let edit = query::text(&mut self.search, bytes);
+        self.edited(edit, pressed.rows, pressed.place);
         Said::Nothing
     }
 
