@@ -29,6 +29,7 @@ mod cue;
 mod editing;
 mod fade;
 mod frame;
+mod frozen;
 mod history;
 mod layout;
 mod over;
@@ -40,6 +41,7 @@ mod top;
 use canvas::*;
 pub(crate) use editing::Editing;
 use frame::*;
+pub(crate) use frozen::{Freeze, Frozen, Stretch, Subject};
 use layout::inset;
 use slide::shifted;
 pub(crate) use status::Spot;
@@ -195,6 +197,9 @@ pub(crate) struct Scene<'a> {
     pub(crate) tint: Option<Color>,
     /// The annotations editor, while it is open (#861).
     pub(crate) editing: Option<Editing<'a>>,
+    /// Snapshot mode, while it is on (#1508): the frame shows its frozen
+    /// one in place of everything above but the palette.
+    pub(crate) freeze: Option<Freeze<'a>>,
 }
 
 /// Whether modal or overlaid UI covers the canvas: the large sessions

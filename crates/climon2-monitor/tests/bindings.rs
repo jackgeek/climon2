@@ -673,6 +673,8 @@ fn key_08_the_commands_fall_into_six_groups() {
             "Session",
             &[
                 "clipboard.copy",
+                "selection.copy",
+                "session.snapshot",
                 "session.take_control",
                 "session.delete",
                 "session.annotations",

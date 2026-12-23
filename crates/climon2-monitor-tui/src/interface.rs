@@ -13,7 +13,9 @@ mod notices;
 mod relays;
 mod reports;
 mod selecting;
+mod snapshot;
 
+use crate::snapshot::Snapshot;
 pub(crate) use annotations::EDITOR_HOST_ROWS;
 use modals::asking;
 
@@ -51,6 +53,10 @@ pub(super) struct Interface {
     /// The clock the interface paints, animates and acts by: the
     /// system's, which a test replaces with one it moves.
     clock: std::sync::Arc<dyn library::Clock + Send + Sync>,
+    /// When the host read being routed arrived, on that clock: the time of
+    /// every mouse press in it, so the count of a double click that arrives
+    /// whole never depends on how long the monitor took over it (#1506).
+    read: Instant,
     /// The error slot's notice last raised as a toast while the drawers
     /// are hidden (CHR-05).
     said: Option<String>,
@@ -66,6 +72,11 @@ pub(super) struct Interface {
     /// reaches the session before the restoration the resize brings
     /// (#929).
     resize: bool,
+    /// The Toggle snapshot mode command asked for the next frame to be
+    /// frozen (#1508).
+    freezing: bool,
+    /// The bells rung for toasts Snapshot mode held (#1508).
+    bells: crate::bells::Bells,
 }
 
 /// The selected session, its presence, and the authority its control
@@ -110,6 +121,7 @@ impl Device {
             background,
             machines: Vec::new(),
             editor: None,
+            snapshot: None,
         }
     }
 }
@@ -202,6 +214,7 @@ impl Interface {
             shutdown_clock: std::sync::Arc::new(library::Shutdown),
             toasts: timings,
         })?;
+        let clock = interface_clock();
         let mut interface = Self {
             monitor,
             device: Device::new(
@@ -223,7 +236,8 @@ impl Interface {
             queries: queries::Queries::default(),
             query_clock,
             asked,
-            clock: interface_clock(),
+            read: clock.now(),
+            clock,
             said: None,
             flash: dropped::Flash::new(beat),
             watch: links::Watch::default(),
@@ -232,6 +246,8 @@ impl Interface {
             // the session already has, which the library submits only once
             // per control period and size.
             resize: bool::default(),
+            freezing: false,
+            bells: crate::bells::Bells::default(),
         };
         let screen = &mut interface.device.screen;
         screen.toasts(toast_settings, toast_colours);
@@ -328,9 +344,11 @@ impl Interface {
         let events = self.monitor.step(&System, &self.device);
         self.deliver(events);
         self.collected();
+        self.outlive();
         self.link_toasts();
         self.retarget();
         self.settle(self.clock.now());
+        self.creep();
         self.frame(read)?;
         self.pump(host)
     }
@@ -399,11 +417,20 @@ impl Interface {
         }
     }
 
-    /// Rings the host's bell for a toast, unless the saved `bell` choice is
-    /// off (#849). The library reports a bell only for a toast whose frame
-    /// the host has taken ([`Interface::hand_on`]), so at most one waits
-    /// for each frame handed on (#1905).
+    /// The library's bell for the toast whose title the host has taken
+    /// ([`Interface::hand_on`]), so at most one waits for each frame
+    /// handed on (#1905). It rings unless it already rang while Snapshot
+    /// mode held the toast (#1508).
     fn ring(&mut self) {
+        let shown = self.monitor.toasts().shown();
+        if self.bells.rings(shown) {
+            self.sound();
+        }
+    }
+
+    /// Rings the host's bell, unless the saved `bell` choice is off
+    /// (#849).
+    fn sound(&mut self) {
         if self.device.preferences.choices().bell {
             self.output.queue(BEL);
         }
@@ -457,6 +484,8 @@ impl Interface {
         match event {
             Event::End(ending) => Ok(Some(ending)),
             Event::Resize(size) => {
+                self.thaw();
+                self.selecting.end();
                 self.device.screen.resize(size);
                 self.shrunk();
                 self.placed();
@@ -501,8 +530,11 @@ impl Interface {
         #[cfg(feature = "test-hooks")]
         self.enhanced_faults()?;
         let now = self.clock.now();
+        self.upkeep();
         self.frames.painted(now);
         self.monitor.frame(now, &self.device);
+        self.held_bells(now);
+        let freezing = mem::take(&mut self.freezing);
         let titling = self.monitor.titling(now, &self.device);
         let rows = self.monitor.rows();
         let relays = self.monitor.relays();
@@ -523,7 +555,7 @@ impl Interface {
         let (keymap, mode) = (&self.keymap, self.mode);
         let available = |command, context: &Context| monitor.available(command, context);
         let keys = |command, over: &Context| keymap.spelled_over(command, mode, over.modal);
-        let scene = Scene {
+        let mut scene = Scene {
             palette: &device.palette,
             palette_look: command_palette::Look {
                 theme: device.colours.theme(),
@@ -565,7 +597,10 @@ impl Interface {
                     message: edited.1.as_deref(),
                     label: edited.2.clone(),
                 }),
+            freeze: None,
         };
+        let froze = Self::frozen_now(freezing, (&mut device.screen, &mut device.snapshot), &scene);
+        scene.freeze = device.snapshot.as_ref().map(Snapshot::freeze);
         let drawing = self.clock.now();
         draw(&mut device.screen, &self.output, &scene, titling)?;
         let drawn = self.clock.now();
@@ -578,6 +613,7 @@ impl Interface {
             )));
         }
         self.slot_notice(slot);
+        self.froze(froze);
         let events = self.monitor.painted(&self.device);
         self.deliver(events);
         Ok(())

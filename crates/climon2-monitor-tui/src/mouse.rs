@@ -92,7 +92,7 @@ impl Mouse {
     /// The application cell under the report, from 1, when it falls inside
     /// `area` (the application's columns and rows the host shows) below
     /// the status drawer or bar.
-    fn inside(self, area: Area) -> Option<Cell> {
+    pub(crate) fn inside(self, area: Area) -> Option<Cell> {
         let host = self.row.checked_sub(1)?;
         let row = host.checked_sub(area.top)? + 1;
         let column = self.column.checked_sub(area.left.saturating_add(1))? + 1;
@@ -101,7 +101,7 @@ impl Mouse {
 
     /// The application cell nearest the report, for a gesture the
     /// application owns that strays outside its area.
-    fn clamped(self, area: Area) -> Cell {
+    pub(crate) fn clamped(self, area: Area) -> Cell {
         Cell {
             column: (self.column.saturating_sub(1).saturating_sub(area.left) + 1)
                 .clamp(1, area.cols),
@@ -187,6 +187,35 @@ impl Mouse {
     /// Whether a button went down.
     pub(crate) fn pressed(self) -> bool {
         self.kind() == Kind::Press
+    }
+
+    /// The edge of `area` the report is past: above its first row or below
+    /// its last.
+    pub(crate) fn past(self, area: Area) -> Option<Edge> {
+        let (_, row) = self.host_cell();
+        if row < area.top {
+            return Some(Edge::Above);
+        }
+        (row - area.top >= area.rows).then_some(Edge::Below)
+    }
+}
+
+/// The top or the bottom edge of the session's area, which a drag held past
+/// it scrolls history from (#1506; text-selection.md, "Rows and history").
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Edge {
+    Above,
+    Below,
+}
+
+impl Edge {
+    /// The rows a drag held past it scrolls history: back past the top,
+    /// forward past the bottom.
+    pub(crate) fn rows(self) -> isize {
+        match self {
+            Self::Above => 1,
+            Self::Below => -1,
+        }
     }
 }
 
@@ -760,5 +789,27 @@ mod tests {
         assert!(!drag(1, 1).pressed());
         assert!(!release(1, 1).pressed());
         assert!(!mouse(64, 1, 1, false).pressed());
+    }
+
+    /// CLP-04 (pure supplement, #1506): a report is past the top edge of
+    /// the session's area above its first row and past the bottom edge
+    /// below its last, and past neither on any row of it, whatever its
+    /// column; past the top scrolls history back and past the bottom
+    /// forward.
+    #[test]
+    fn clp_04_a_report_is_past_an_edge_only_outside_the_areas_rows() {
+        let area = Area {
+            cols: 10,
+            rows: 3,
+            top: 2,
+            left: 4,
+        };
+        // Host rows from 1: the area's are 3, 4 and 5.
+        let past = |row| drag(1, row).past(area);
+        assert_eq!([1, 2].map(past), [Some(Edge::Above); 2]);
+        assert_eq!([3, 4, 5].map(past), [None; 3]);
+        assert_eq!([6, 7, 60].map(past), [Some(Edge::Below); 3]);
+        assert_eq!(drag(40, 4).past(area), None);
+        assert_eq!((Edge::Above.rows(), Edge::Below.rows()), (1, -1));
     }
 }

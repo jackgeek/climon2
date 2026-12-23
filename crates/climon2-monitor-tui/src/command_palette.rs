@@ -154,6 +154,18 @@ impl CommandPalette {
         self.opened.is_some()
     }
 
+    /// Tells the open palette whether a text selection is held now, and
+    /// whether Snapshot mode is on. What it was opened over stays
+    /// (KEY-05), but a text selection or the mode can end while it is
+    /// open, and Copy selection is offered only while there is something
+    /// to copy (text-selection.md, "Copying").
+    pub(crate) fn told(&mut self, text_selected: bool, snapshot: bool) {
+        if let Some(opened) = &mut self.opened {
+            opened.over.text_selected = text_selected;
+            opened.over.snapshot = snapshot;
+        }
+    }
+
     pub(crate) fn close(&mut self) {
         self.opened = None;
     }
@@ -609,13 +621,16 @@ mod tests {
         let all: Vec<Command> = Command::all().collect();
         let mut expected = names(&all[..12]);
         expected[0] = padded("Command palette", "Ctrl+P, Ctrl+5 then P");
-        expected[10] = padded("Take control", "Only on the take control screen");
         assert_eq!(shown, expected);
         assert_eq!(highlighted, Some(0));
         let mut short = CommandPalette::new(vec![EXIT], 64);
         short.open(Context::default());
         let (shown, _) = entries(&short);
         assert_eq!(shown, [padded("Exit the monitor", "Ctrl+5 then X")]);
+        let mut taken = CommandPalette::new(vec![TAKE], 64);
+        taken.open(Context::default());
+        let reason = "Only on the take control screen";
+        assert_eq!(entries(&taken).0, [padded("Take control", reason)]);
         let next = Command::Consumer(ConsumerCommand::FocusNext);
         let mut fixed = CommandPalette::new(vec![next], 64);
         fixed.open(Context::default());
@@ -926,6 +941,46 @@ mod tests {
         assert_eq!(key(&mut palette, bytes(b"\r")), None, "closed");
     }
 
+    /// CLP-04 (pure supplement, #1508): the palette is told whether a text
+    /// selection is held as that changes while it is open, so Copy
+    /// selection is offered only while there is one to copy: once it has
+    /// ended, the entry is unavailable and Enter on it runs nothing; the
+    /// rest of what the palette was opened over stays. A closed palette
+    /// is told nothing.
+    #[test]
+    fn clp_04_the_open_palette_learns_that_the_text_selection_ended() {
+        let copy = Command::Consumer(ConsumerCommand::CopySelection);
+        let held = |command, context: &Context| {
+            if command == copy && !context.text_selected {
+                return Err(Unavailable::NoTextSelected);
+            }
+            Ok(())
+        };
+        let enter =
+            |palette: &mut CommandPalette| palette.input(&Routed::Key(bytes(b"\r")), AREA, &held);
+        let over = Context {
+            drawer_focused: true,
+            text_selected: true,
+            ..Context::default()
+        };
+        let mut palette = CommandPalette::new(vec![copy], 64);
+        palette.told(false, false);
+        assert!(!palette.is_open());
+        palette.open(over.clone());
+        palette.told(false, false);
+        assert_eq!(enter(&mut palette), None);
+        assert!(palette.is_open(), "nothing ran");
+        palette.told(true, false);
+        let ran = enter(&mut palette);
+        assert_eq!(
+            ran,
+            Some(Run {
+                command: copy,
+                over
+            })
+        );
+    }
+
     /// KEY-07 (pure supplement): Up, Down, PageUp and PageDown move the
     /// highlight without wrapping, PageUp and PageDown by the 12 entries in
     /// view, scrolling to keep it in view. The scroll bar (#1497) shows
@@ -943,7 +998,7 @@ mod tests {
             (first.unwrap(), highlighted.unwrap())
         };
         // The scroll bar, in the padding inside the line's right side
-        // beside the 12 entries: 36 eighths of its 96 for 12 of 32.
+        // beside the 12 entries: 34 eighths of its 96 for 12 of 34.
         let bar = |palette: &CommandPalette| {
             let buffer = drawn(palette).0;
             let track = |y: u16| buffer[(74, y)].bg == Color::DarkGray;
@@ -953,29 +1008,29 @@ mod tests {
         };
         key(&mut palette, Key::Cursor(b'A'));
         assert_eq!(at(&palette), (0, 0), "no wrap");
-        assert_eq!(bar(&palette), format!("████▄~{:7}", ""));
+        assert_eq!(bar(&palette), format!("████▆~{:7}", ""));
         key(&mut palette, bytes(b"\x1b[6~"));
         assert_eq!(at(&palette), (1, 11));
-        assert_eq!(bar(&palette), format!("▅███▁~{:7}", ""));
+        assert_eq!(bar(&palette), format!("▅███▃~{:7}", ""));
         key(&mut palette, Key::Cursor(b'B'));
         assert_eq!(at(&palette), (2, 11));
         for _ in 0..3 {
             key(&mut palette, bytes(b"\x1b[6~"));
         }
-        assert_eq!(at(&palette), (20, 11), "no wrap");
-        assert_eq!(bar(&palette), format!("{:7}▄████", ""));
+        assert_eq!(at(&palette), (22, 11), "no wrap");
+        assert_eq!(bar(&palette), format!("{:7}▂████", ""));
         assert_eq!(
             entries(&palette).0[11],
             padded("Exit the monitor", "Ctrl+5 then X")
         );
         key(&mut palette, bytes(b"\x1b[5~"));
-        assert_eq!(at(&palette), (19, 0));
+        assert_eq!(at(&palette), (21, 0));
         key(&mut palette, Key::Cursor(b'A'));
-        assert_eq!(at(&palette), (18, 0));
-        assert_eq!(bar(&palette), format!("{:6}▂████▆~", ""));
+        assert_eq!(at(&palette), (20, 0));
+        assert_eq!(bar(&palette), format!("{:7}████▆~", ""));
         key(&mut palette, Key::Keypad(b'p'));
         palette.input(&Routed::Focus(true), AREA, &available);
-        assert_eq!(at(&palette), (18, 0));
+        assert_eq!(at(&palette), (20, 0));
     }
 
     /// KEY-07 (pure supplement, #1497; chrome.md, "Scroll bars"): with

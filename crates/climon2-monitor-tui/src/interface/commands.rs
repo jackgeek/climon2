@@ -7,28 +7,35 @@ use crate::annotations::Part;
 impl Interface {
     /// A command a key ran (#851): nothing, its key used up, unless the
     /// library says it can run now; then its library action, or what this
-    /// interface does for it.
+    /// interface does for it. A text selection that no longer shows what
+    /// was selected has ended by then.
     pub(super) fn command(&mut self, command: Command) -> Option<Ending> {
+        self.upkeep();
         let context = self.now();
         self.run(command, &context)
     }
 
     /// What the library is told of this interface now: the device's
-    /// context, and the links dialog's highlighted relay.
+    /// context, the links dialog's highlighted relay, and whether the
+    /// selected session has a text selection.
     pub(super) fn now(&self) -> Context {
         let relay = self.device.links.relay(&self.monitor.relays());
         Context {
             relay,
+            text_selected: self.text_selected(),
             ..self.device.context()
         }
     }
 
     /// Runs `command` in `context`, the interface's now or what the palette
-    /// was opened over (KEY-05), if it can run there.
+    /// was opened over (KEY-05), if it can run there. In Snapshot mode any
+    /// command but Copy selection, the palette and the toggle turns the
+    /// mode off first (#1508).
     pub(super) fn run(&mut self, command: Command, context: &Context) -> Option<Ending> {
         if !self.runnable(command, context) {
             return None;
         }
+        self.thaw_for(command);
         match command {
             Command::Library(command) => {
                 self.library_command(command, context);
@@ -125,7 +132,7 @@ type Handler = fn(&mut Interface, &Context) -> Option<Ending>;
 
 /// Each consumer command this interface offers ([`keys::offered`]), and
 /// what it does for it.
-const HANDLERS: [(ConsumerCommand, Handler); 27] = [
+const HANDLERS: [(ConsumerCommand, Handler); 29] = [
     (ConsumerCommand::Exit, |interface, _| {
         interface.finish_editor();
         Some(Ending::Exit)
@@ -235,6 +242,14 @@ const HANDLERS: [(ConsumerCommand, Handler); 27] = [
         interface.revert_field();
         None
     }),
+    (ConsumerCommand::CopySelection, |interface, _| {
+        interface.copy_selection();
+        None
+    }),
+    (ConsumerCommand::Snapshot, |interface, _| {
+        interface.toggle_snapshot();
+        None
+    }),
 ];
 
 #[cfg(test)]
@@ -290,6 +305,29 @@ mod tests {
         }
         interface.collected();
         interface.show().unwrap();
+    }
+
+    /// ANN-01 and CLP-04 (Monitor supplement, #1507): the library is told
+    /// the host is too small for the annotations editor under 5 rows and
+    /// not at 5, and of no relay or text selection while the links dialog
+    /// is closed and nothing is selected.
+    #[test]
+    fn ann_01_the_library_is_told_a_host_under_five_rows_is_too_small() {
+        use climon2_core::protocol::TerminalSize;
+        let directory = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(directory.path()).unwrap();
+        let runtime = Runtime::prepared(&home);
+        let mut stopping = Stopping(started(&home), runtime);
+        let interface = &mut stopping.0;
+        for (rows, too_small) in [(12, false), (5, false), (4, true)] {
+            let size = TerminalSize { cols: 60, rows };
+            interface.device.screen.resize(size);
+            let expected = super::Context {
+                too_small,
+                ..super::Context::default()
+            };
+            assert_eq!(interface.now(), expected, "{rows} rows");
+        }
     }
 
     /// CHR-03 and CHR-04 (#855): Toggle chrome switches between the status

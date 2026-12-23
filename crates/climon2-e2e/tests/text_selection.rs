@@ -1,162 +1,76 @@
-//! Text selection and its copy (#1505;
+//! Text selection and its copy (#1505, #1506, #1507;
 //! docs/for-humans/behaviour/monitor/text-selection.md) through the
-//! packaged product: a drag selects a session's text and a right-click
-//! copies it to the host, which is the test terminal and records each
-//! clipboard store it was asked for; a program that takes mouse reports
-//! keeps every press. Nothing here needs a test hook, so every test also
-//! runs against a release archive.
+//! packaged product: a drag selects a session's text and a right-click or
+//! the Copy selection command copies it to the host, which is the test
+//! terminal and records each clipboard store it was asked for; a program
+//! that takes mouse reports keeps every press. A double click selects a
+//! word and a triple click a line, a drag held past an edge scrolls
+//! history, and a text selection ends once it means nothing (#1506).
+//! Nothing here needs a test hook, so every test also runs against a
+//! release archive: a double click is sent in one write, which the monitor
+//! reads at one time, and a drag held past an edge is waited for until
+//! history has scrolled as far as it goes.
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
 #[allow(dead_code)]
 mod support;
 
 use climon2_test_term::{
-    AnsiColor, Color, Mouse, MouseButton, MouseModifiers, Options, Terminal, give_up, look,
+    AnsiColor, Click, Color, Mouse, MouseButton, MouseModifiers, Terminal, give_up, look,
 };
 use std::{fs, process::Stdio};
+use support::selecting::{
+    COLS, FILL, ROWS, SENT, TOO_LARGE, configure_with, drag, finish, monitor, print, right_click,
+    shows, stores, stores_are, until,
+};
 use support::{Package, scripted_to};
 
-const ROWS: u16 = 30;
-const COLS: u16 = 120;
 /// The small sessions drawer's default width on this host.
 const SMALL: usize = 30;
-const SENT: &str = "Sent to your terminal's clipboard";
-const TOO_LARGE: &str = "Selection too large to copy (over 64 KiB)";
-
-/// A host that answers its default colours: gray on black.
-const ANSWERS: &[(usize, [u8; 3])] = &[(256, [200, 200, 200]), (257, [0, 0, 0])];
-/// On that host, black moved 22% toward the gray: the highlight's fill.
-const FILL: Color = Color::Rgb(44, 44, 44);
 
 /// Chrome off, so the session's rows are the host's below the status bar,
 /// and patient deadlines.
 fn configure(package: &Package) {
-    let home = package.isolation.climon2_home();
-    let preferences = "version = 1\nfirst_run_hint_shown = true\nchrome = false\n";
-    fs::write(home.join("monitor-preferences.toml"), preferences).unwrap();
-    let deadlines = ["load_ms", "start_ms", "operation_ms"]
-        .map(|name| format!("{name} = 60000"))
-        .join("\n");
-    let config = format!("[monitor.limits.deadlines]\n{deadlines}\n");
-    fs::write(home.join("config.toml"), config).unwrap();
+    configure_with(package, "chrome = false\n", "");
 }
 
-/// A kept session titled `Text` that prints whatever `$HOME/print` holds,
-/// then removes it, until `$HOME/finish` exists. It reads nothing, so its
-/// terminal echoes whatever is sent to it, an Escape as `^[`.
-fn session(package: &Package) {
-    let script = "printf '\\033]7501;state=working\\033\\\\\\033]2;Text\\007'; \
-         until [ -e \"$HOME/finish\" ]; do \
-         if [ -e \"$HOME/print\" ]; then cat \"$HOME/print\"; rm \"$HOME/print\"; fi; \
-         sleep 0.05; done";
-    let args = ["exec", "--detached", "/bin/bash", "-c", script];
-    let output = scripted_to(package, "c2", &args, Stdio::piped());
-    assert_eq!(output.status.code(), Some(0), "{output:?}");
+/// Gives Copy selection, which has no default key, the key `Ctrl+T`.
+fn bind_copy_selection(package: &Package) {
+    let saved = package.isolation.climon2_home().join("keybindings.toml");
+    let bindings = "version = 1\n[bindings]\n\"selection.copy\" = [\"Ctrl+T\"]\n";
+    fs::write(saved, bindings).unwrap();
 }
 
-/// Has the session print `bytes`, once it has printed what it was given
-/// before, and waits until the host shows `marker`.
-fn print(package: &Package, terminal: &mut Terminal, bytes: &[u8], marker: &str) {
-    let home = package.isolation.home();
-    let pending = home.join("print");
-    give_up::wait_for("the session to print", || (!pending.exists()).then_some(()));
-    let staged = home.join("print.new");
-    fs::write(&staged, bytes).unwrap();
-    fs::rename(staged, pending).unwrap();
-    shows(terminal, marker);
-}
+/// `Ctrl+T`, the key [`bind_copy_selection`] gives Copy selection.
+const COPY_KEY: &str = "\x14";
+/// `Ctrl+P`, the palette's key.
+const PALETTE_KEY: &str = "\x10";
+const NO_TEXT: &str = "No text selected";
 
-/// Waits until the host's screen is as `wanted` says; each screen it shows
-/// meanwhile is printed, for a failure to be read from.
-fn until(terminal: &Terminal, what: &str, wanted: impl Fn(&str) -> bool) {
-    let mut last = String::new();
-    give_up::wait_for(what, || {
-        let screen = terminal.screen();
-        if screen != last {
-            eprintln!("waiting for {what}:\n{screen}");
-            last = screen;
-        }
-        wanted(&last).then_some(())
+/// Opens the palette and narrows it to Copy selection alone, which it
+/// then highlights.
+fn palette_on_copy_selection(terminal: &mut Terminal) {
+    terminal.send(PALETTE_KEY).unwrap();
+    shows(terminal, "Type a command");
+    terminal.send("copy selection").unwrap();
+    until(terminal, "Copy selection alone", |screen| {
+        screen.contains("Copy selection") && !screen.contains("Copy session clipboard")
     });
-}
-
-/// Waits until the host shows `text`.
-fn shows(terminal: &mut Terminal, text: &str) {
-    until(terminal, text, |screen| screen.contains(text));
-}
-
-/// `c2 monitor` on a host that answers its colours or not, once it shows
-/// the session, selected and controlled.
-fn monitor(package: &Package, answers: bool) -> Terminal {
-    let mut command = package.command("c2");
-    command.arg("monitor");
-    command.env("COLORTERM", "truecolor");
-    let options = Options {
-        colours: [&[][..], ANSWERS][usize::from(answers)],
-        ..Options::default()
-    };
-    let mut terminal = Terminal::spawn_with(command, ROWS, COLS, options).unwrap();
-    session(package);
-    terminal
-        .wait_for_screen(|screen| {
-            let top = look::header(screen);
-            top.starts_with("Text") && top.contains("Controlling")
-        })
-        .unwrap_or_else(|_| panic!("never controlled:\n{}", terminal.screen()));
-    terminal
-}
-
-/// The clipboard stores the host was asked for, in order.
-fn stores(terminal: &Terminal) -> Vec<String> {
-    let requests = terminal.host_requests();
-    let stores = requests
-        .into_iter()
-        .filter(|request| request.starts_with("ClipboardStore"));
-    stores.collect()
-}
-
-/// Waits until the host has been asked for exactly `expected` stores.
-fn stores_are(terminal: &Terminal, expected: &[&str]) {
-    let expected: Vec<_> = expected
-        .iter()
-        .map(|text| format!("ClipboardStore(Clipboard, {text})"))
-        .collect();
-    give_up::wait_for("the expected clipboard stores", || {
-        (stores(terminal) == expected).then_some(())
-    });
-}
-
-/// Presses the left button at host cell `from`, row first, with
-/// `modifiers` held, drags to `to` and releases.
-fn drag(
-    terminal: &mut Terminal,
-    modifiers: MouseModifiers,
-    (from, to): ((usize, usize), (usize, usize)),
-) {
-    let left = MouseButton::Left;
-    for (action, (row, column)) in [
-        (Mouse::Press(left), from),
-        (Mouse::Drag(left), to),
-        (Mouse::Release(left), to),
-    ] {
-        terminal.mouse_with(action, modifiers, row, column).unwrap();
-    }
-}
-
-/// Clicks the right button at host cell (`row`, `column`).
-fn right_click(terminal: &mut Terminal, row: usize, column: usize) {
-    let right = MouseButton::Right;
-    terminal.mouse(Mouse::Press(right), row, column).unwrap();
-    terminal.mouse(Mouse::Release(right), row, column).unwrap();
 }
 
 /// The host cells of the session's rows drawn as selected text, row
 /// first: on the fill where the host `answers` its colours, otherwise
 /// reversed.
 fn selected(terminal: &Terminal, answers: bool) -> Vec<(usize, usize)> {
+    selected_from(terminal, answers, 0)
+}
+
+/// [`selected`], of the cells from host column `left` on: those of a
+/// session beside the small sessions drawer.
+fn selected_from(terminal: &Terminal, answers: bool, left: usize) -> Vec<(usize, usize)> {
     let mut selected = Vec::new();
     for row in 1..usize::from(ROWS) {
-        for (column, cell) in terminal.cells(row).iter().enumerate() {
+        for (column, cell) in terminal.cells(row).iter().enumerate().skip(left) {
             let marked = [cell.rendition.inverse, cell.background == FILL][usize::from(answers)];
             if marked {
                 selected.push((row, column));
@@ -182,23 +96,6 @@ fn selects(terminal: &Terminal, answers: bool, runs: &[(usize, usize, usize)]) {
         }
         (last == expected).then_some(())
     });
-}
-
-/// Ends the session and waits until its metadata is gone.
-fn finish(package: &Package) {
-    fs::write(package.isolation.home().join("finish"), b"").unwrap();
-    let sessions = package.isolation.climon2_home().join("sessions");
-    let left = || {
-        fs::read_dir(&sessions).map_or(0, |entries| {
-            entries
-                .filter(|entry| {
-                    let path = entry.as_ref().unwrap().path();
-                    path.extension().is_some_and(|extension| extension == "pty")
-                })
-                .count()
-        })
-    };
-    give_up::wait_for("the session to end", || (left() == 0).then_some(()));
 }
 
 /// What the session prints: two short lines, the second with red text and
@@ -396,6 +293,109 @@ fn origin(terminal: &Terminal, text: &str) -> (usize, usize) {
     (row, line[..line.find(text).unwrap()].chars().count())
 }
 
+/// CLP-04 and KEY-11 (Monitor, against a real daemon; #1507): Copy
+/// selection has no key until the user gives it one. With no text
+/// selection its key does nothing and the palette lists it as unavailable
+/// with `No text selected`, where Enter runs nothing. With one, the
+/// command run from the palette copies what was selected before the
+/// palette opened, and run by its key copies too: each writes the text
+/// once, ends the text selection and says it was sent, as a right-click
+/// does. Nothing is sent to the session, which stays controlled.
+#[test]
+fn clp_04_copy_selection_copies_from_the_palette_and_a_bound_key() {
+    let package = Package::new();
+    configure(&package);
+    bind_copy_selection(&package);
+    let mut terminal = monitor(&package, false);
+    print(&package, &mut terminal, &text(), "READY");
+
+    terminal.send(COPY_KEY).unwrap();
+    palette_on_copy_selection(&mut terminal);
+    shows(&mut terminal, NO_TEXT);
+    terminal.send("\r").unwrap();
+    // Escape, then a focus report that nothing takes: a lone Escape waits
+    // for the byte after it.
+    terminal.send("\x1b\x1b[I").unwrap();
+    until(&terminal, "the palette to close", |screen| {
+        !screen.contains(NO_TEXT) && screen.contains("READY")
+    });
+    assert!(stores(&terminal).is_empty(), "nothing was selected");
+    assert!(!terminal.screen().contains(SENT));
+
+    drag(&mut terminal, MouseModifiers::NONE, ((1, 4), (2, 6)));
+    selects(&terminal, false, &[(1, 4, 119), (2, 0, 6)]);
+    palette_on_copy_selection(&mut terminal);
+    until(&terminal, "the command to be available", |screen| {
+        screen.contains("Ctrl+T") && !screen.contains(NO_TEXT)
+    });
+    assert!(
+        stores(&terminal).is_empty(),
+        "the palette alone copies nothing"
+    );
+    terminal.send("\r").unwrap();
+    stores_are(&terminal, &["two\nthree f"]);
+    shows(&mut terminal, SENT);
+    selects(&terminal, false, &[]);
+
+    drag(&mut terminal, MouseModifiers::NONE, ((2, 5), (2, 60)));
+    selects(&terminal, false, &[(2, 5, 60)]);
+    terminal.send(COPY_KEY).unwrap();
+    stores_are(&terminal, &["two\nthree f", " four"]);
+    selects(&terminal, false, &[]);
+    // No text selection is left for the key to copy again.
+    terminal.send(COPY_KEY).unwrap();
+
+    // The key is all the session ever received: its terminal would have
+    // echoed anything else, the command's key as `^T`.
+    terminal.send("Q").unwrap();
+    terminal
+        .wait_for_screen(|screen| screen.contains("READYQ"))
+        .unwrap_or_else(|_| panic!("the key never echoed:\n{}", terminal.screen()));
+    assert!(!terminal.screen().contains('^'), "{}", terminal.screen());
+    let top = terminal.row(0);
+    assert!(top.starts_with("Text") && top.contains("Controlling"));
+    assert_eq!(
+        stores(&terminal).len(),
+        2,
+        "each run with a text selection wrote once"
+    );
+    finish(&package);
+}
+
+/// CLP-04 (Monitor, against a real daemon; #1508): a text selection that
+/// ends while the palette is open over it, here because the program
+/// rewrote a selected cell, leaves Copy selection unavailable there with
+/// `No text selected`: Enter on it runs nothing, and nothing is written to
+/// the clipboard.
+#[test]
+fn clp_04_copy_selection_is_unavailable_once_the_text_selection_ended_under_the_palette() {
+    let package = Package::new();
+    configure(&package);
+    let mut terminal = monitor(&package, false);
+    print(&package, &mut terminal, &text(), "READY");
+    drag(&mut terminal, MouseModifiers::NONE, ((1, 4), (2, 6)));
+    selects(&terminal, false, &[(1, 4, 119), (2, 0, 6)]);
+    palette_on_copy_selection(&mut terminal);
+    until(&terminal, "the command to be available", |screen| {
+        !screen.contains(NO_TEXT)
+    });
+    print(
+        &package,
+        &mut terminal,
+        b"\x1b7\x1b[2;5HGONEX\x1b8",
+        "GONEX",
+    );
+    shows(&mut terminal, NO_TEXT);
+    terminal.send("\r").unwrap();
+    terminal.send("\x1b\x1b[I").unwrap();
+    until(&terminal, "the palette to close", |screen| {
+        !screen.contains(NO_TEXT) && screen.contains("GONEX")
+    });
+    assert!(stores(&terminal).is_empty(), "nothing is selected any more");
+    assert!(!terminal.screen().contains(SENT));
+    finish(&package);
+}
+
 /// INP-05 and FOC-02 (Monitor, against a real daemon; #1505): while the
 /// session's program takes mouse reports, every press reaches it where it
 /// was made, with Alt or Shift held as without, its drag, its release and
@@ -441,14 +441,16 @@ fn inp_05_a_program_that_takes_the_mouse_keeps_every_press() {
     finish(&package);
 }
 
-/// CLP-04 (Monitor, against a real daemon; #1505): a text selection made
-/// across history, by scrolling while the button is held, copies whole at
-/// 65,536 bytes; one byte more writes nothing, and the notice says the
-/// text selection is too large.
+/// CLP-04 (Monitor, against a real daemon; #1505, #1507): a text selection
+/// made across history, by scrolling while the button is held, copies whole
+/// at 65,536 bytes; one byte more writes nothing, and the notice says the
+/// text selection is too large, for a right-click and for the Copy
+/// selection command alike.
 #[test]
 fn clp_04_a_copy_over_64_kib_writes_nothing() {
     let package = Package::new();
     configure(&package);
+    bind_copy_selection(&package);
     let mut terminal = monitor(&package, false);
     // One line of 65,538 characters: 546 full rows and one of 18.
     let most = "x".repeat(65_536);
@@ -460,7 +462,9 @@ fn clp_04_a_copy_over_64_kib_writes_nothing() {
             .starts_with(&format!("{}B ", "x".repeat(17)))
     );
     let mut written = Vec::new();
-    for (last, copied) in [(16, true), (17, false)] {
+    for (last, copied, by_key) in [(16, true, false), (17, false, false), (17, false, true)] {
+        // An earlier refusal's notice has gone before the next is awaited.
+        until(&terminal, "no notice", |screen| !screen.contains(TOO_LARGE));
         let back = "\x1b[<64;1;2M".repeat(600);
         terminal.send(back).unwrap();
         // Whatever the history holds above it, the line's first row shows.
@@ -476,7 +480,11 @@ fn clp_04_a_copy_over_64_kib_writes_nothing() {
         terminal.mouse(Mouse::Drag(left), 28, last).unwrap();
         terminal.mouse(Mouse::Release(left), 28, last).unwrap();
         selects_through(&terminal, last);
-        right_click(&mut terminal, 5, 5);
+        if by_key {
+            terminal.send(COPY_KEY).unwrap();
+        } else {
+            right_click(&mut terminal, 5, 5);
+        }
         if copied {
             written.push(most.as_str());
             shows(&mut terminal, SENT);
@@ -484,8 +492,10 @@ fn clp_04_a_copy_over_64_kib_writes_nothing() {
             shows(&mut terminal, TOO_LARGE);
         }
         stores_are(&terminal, &written);
+        selects(&terminal, false, &[]);
     }
-    assert!(!terminal.screen().contains("[<"), "{}", terminal.screen());
+    let screen = terminal.screen();
+    assert!(!screen.contains("[<") && !screen.contains('^'), "{screen}");
     finish(&package);
 }
 
@@ -494,4 +504,450 @@ fn clp_04_a_copy_over_64_kib_writes_nothing() {
 fn selects_through(terminal: &Terminal, last: usize) {
     let rows: Vec<_> = (1..28).map(|row| (row, 0, 119)).collect();
     selects(terminal, false, &[&rows[..], &[(28, 0, last)]].concat());
+}
+
+/// Clicks the left button `click` times at host cell (`row`, `column`), in
+/// one write.
+fn click(terminal: &mut Terminal, click: Click, row: usize, column: usize) {
+    let (left, none) = (MouseButton::Left, MouseModifiers::NONE);
+    terminal.click(left, click, none, row, column).unwrap();
+}
+
+/// A left press, or with `drag` its drag, at host cell (`row`, `column`),
+/// as the host reports it.
+fn report(drag: bool, row: usize, column: usize) -> String {
+    format!(
+        "\x1b[<{};{};{}M",
+        [0, 32][usize::from(drag)],
+        column + 1,
+        row + 1
+    )
+}
+
+/// The left button's release at host cell (`row`, `column`).
+fn release(row: usize, column: usize) -> String {
+    format!("\x1b[<0;{};{}m", column + 1, row + 1)
+}
+
+/// CLP-04 (Monitor, against a real daemon; #1506): a double click selects
+/// a word, a path with its punctuation, across a soft wrap; a triple click
+/// selects the logical line across its soft wraps, and its copy ends where
+/// the line does. A drag after a double click extends by words and after a
+/// triple click by lines. A fourth click is a single click again, and
+/// selects nothing. Each click is on another cell than the one before it,
+/// so no two writes ever count as one click, however fast they arrive.
+#[test]
+fn clp_04_a_double_click_selects_a_word_and_a_triple_click_a_line() {
+    let package = Package::new();
+    configure(&package);
+    let mut terminal = monitor(&package, false);
+    // A path of 125 characters, which wraps after its 120th, then two
+    // short lines.
+    let path = format!("~/{}/a-b_c.rs:12", "d".repeat(111));
+    let words = format!("\x1b[2J\x1b[H{path} end\r\nalpha beta gamma\r\nlast line\r\nREADY");
+    print(&package, &mut terminal, words.as_bytes(), "READY");
+    click(&mut terminal, Click::Double, 1, 50);
+    selects(&terminal, false, &[(1, 0, 119), (2, 0, 4)]);
+    right_click(&mut terminal, 9, 9);
+    stores_are(&terminal, &[&path]);
+    // From the wrapped row, the same word; then its whole line.
+    click(&mut terminal, Click::Double, 2, 2);
+    selects(&terminal, false, &[(1, 0, 119), (2, 0, 4)]);
+    click(&mut terminal, Click::Triple, 2, 3);
+    selects(&terminal, false, &[(1, 0, 119), (2, 0, 119)]);
+    right_click(&mut terminal, 9, 9);
+    let line = format!("{path} end");
+    stores_are(&terminal, &[&path, &line]);
+    // A double click on `beta`, its second press held and dragged onto
+    // `gamma`, then back onto `alpha`.
+    let clicks = |presses: usize, row, column| {
+        let click = report(false, row, column) + &release(row, column);
+        click.repeat(presses - 1) + &report(false, row, column)
+    };
+    terminal
+        .send(clicks(2, 3, 7) + &report(true, 3, 12))
+        .unwrap();
+    selects(&terminal, false, &[(3, 6, 15)]);
+    terminal.send(report(true, 3, 2) + &release(3, 2)).unwrap();
+    selects(&terminal, false, &[(3, 0, 9)]);
+    right_click(&mut terminal, 9, 9);
+    stores_are(&terminal, &[&path, &line, "alpha beta"]);
+    // A triple click on the second line, dragged onto the third.
+    terminal
+        .send(clicks(3, 3, 3) + &report(true, 4, 1))
+        .unwrap();
+    selects(&terminal, false, &[(3, 0, 119), (4, 0, 119)]);
+    terminal.send(release(4, 1)).unwrap();
+    right_click(&mut terminal, 9, 9);
+    let lines = "alpha beta gamma\nlast line";
+    stores_are(&terminal, &[&path, &line, "alpha beta", lines]);
+    // Four clicks in one write: the fourth is a single click, which ends
+    // the text selection the third made and selects nothing.
+    click(&mut terminal, Click::Double, 3, 7);
+    selects(&terminal, false, &[(3, 6, 9)]);
+    terminal.send(clicks(4, 3, 8) + &release(3, 8)).unwrap();
+    selects(&terminal, false, &[]);
+    right_click(&mut terminal, 9, 9);
+    click(&mut terminal, Click::Triple, 4, 0);
+    selects(&terminal, false, &[(4, 0, 119)]);
+    right_click(&mut terminal, 9, 9);
+    stores_are(&terminal, &[&path, &line, "alpha beta", lines, "last line"]);
+    assert!(!terminal.screen().contains("[<"), "{}", terminal.screen());
+    finish(&package);
+}
+
+/// Presses and releases the left button once at host cell (`row`,
+/// `column`).
+fn left_click(terminal: &mut Terminal, row: usize, column: usize) {
+    click(terminal, Click::Single, row, column);
+}
+
+/// A fresh screen: `one two`, `three four` and `marker`, which no screen
+/// before it showed.
+fn fresh(package: &Package, terminal: &mut Terminal, marker: &str) {
+    let screen = format!("\x1b[2J\x1b[Hone two\r\nthree four\r\n{marker}");
+    print(package, terminal, screen.as_bytes(), marker);
+}
+
+/// Drags over `four` on host row `row`, and waits until it is drawn
+/// selected. A click on another cell comes first, so the drag's press is
+/// never the second click of a double click, however soon it follows a
+/// press on the same cell.
+fn select_four(terminal: &mut Terminal, row: usize) {
+    left_click(terminal, row + 9, 40);
+    drag(terminal, MouseModifiers::NONE, ((row, 6), (row, 9)));
+    selects(terminal, false, &[(row, 6, 9)]);
+}
+
+/// Opens the command palette with its key, a command key, and closes it
+/// with Escape: neither reaches the session.
+fn palette(terminal: &mut Terminal) {
+    const PALETTE: &str = "Type a command";
+    terminal.send("\x10").unwrap();
+    until(terminal, "the command palette", |screen| {
+        screen.contains(PALETTE)
+    });
+    terminal.send("\x1b\x1b[I").unwrap();
+    until(terminal, "the command palette to close", |screen| {
+        !screen.contains(PALETTE)
+    });
+}
+
+/// CLP-04, TRM-04 and TRM-05 (Monitor, against a real daemon; #1506): the
+/// wheel, a command key and output that only scrolls keep a text selection
+/// on its lines, into history. A key that reaches the session, which still
+/// gets it, a rewritten selected cell, any left click, a resize, a switch
+/// of session and its lines leaving history each end it, and a right-click
+/// after any of them copies nothing.
+#[test]
+fn clp_04_a_text_selection_lasts_until_it_means_nothing() {
+    let package = Package::new();
+    configure_with(
+        &package,
+        "chrome = false\n",
+        "monitor.limits.history.max_rows = 200\n",
+    );
+    let mut terminal = monitor(&package, false);
+    let filler: String = (1..=40).map(|line| format!("fill {line}\r\n")).collect();
+    print(&package, &mut terminal, filler.as_bytes(), "fill 40");
+    fresh(&package, &mut terminal, "FIRST");
+    select_four(&mut terminal, 2);
+
+    // The wheel scrolls history a row and back: the same cells of the
+    // same line stay selected.
+    terminal.mouse(Mouse::WheelUp, 5, 5).unwrap();
+    selects(&terminal, false, &[(3, 6, 9)]);
+    terminal.mouse(Mouse::WheelDown, 5, 5).unwrap();
+    selects(&terminal, false, &[(2, 6, 9)]);
+    // A command key: the palette opens and Escape closes it.
+    palette(&mut terminal);
+    assert_eq!(selected(&terminal, false), [(2, 6), (2, 7), (2, 8), (2, 9)]);
+    // Output that scrolls one row moves it up with its line.
+    print(
+        &package,
+        &mut terminal,
+        b"\x1b[29;1H\r\nSCROLLED",
+        "SCROLLED",
+    );
+    selects(&terminal, false, &[(1, 6, 9)]);
+    right_click(&mut terminal, 9, 9);
+    stores_are(&terminal, &["four"]);
+    selects(&terminal, false, &[]);
+
+    // A key that reaches the session ends it, and the session gets the key.
+    select_four(&mut terminal, 1);
+    terminal.send("Q").unwrap();
+    selects(&terminal, false, &[]);
+    shows(&mut terminal, "SCROLLEDQ");
+    right_click(&mut terminal, 9, 9);
+    // The program rewrites a selected cell.
+    select_four(&mut terminal, 1);
+    print(
+        &package,
+        &mut terminal,
+        b"\x1b[1;8HO\x1b[29;20HREWRITTEN",
+        "REWRITTEN",
+    );
+    selects(&terminal, false, &[]);
+    assert!(terminal.row(1).starts_with("three fOur"));
+    right_click(&mut terminal, 9, 9);
+    // Any left click.
+    fresh(&package, &mut terminal, "SECOND");
+    select_four(&mut terminal, 2);
+    left_click(&mut terminal, 15, 15);
+    selects(&terminal, false, &[]);
+    right_click(&mut terminal, 9, 9);
+    // A resize.
+    select_four(&mut terminal, 2);
+    terminal.resize(ROWS + 1, COLS).unwrap();
+    selects(&terminal, false, &[]);
+    right_click(&mut terminal, 9, 9);
+    terminal.resize(ROWS, COLS).unwrap();
+
+    // Another session selected, and this one again.
+    fresh(&package, &mut terminal, "THIRD");
+    select_four(&mut terminal, 2);
+    let other = "printf '\\033]2;Other\\007'; until [ -e \"$HOME/finish\" ]; do sleep 0.05; done";
+    let args = ["exec", "--detached", "/bin/bash", "-c", other];
+    let output = scripted_to(&package, "c2", &args, Stdio::piped());
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    // The next session, or the previous one: whichever the other is.
+    let top = |terminal: &Terminal, title: &str| terminal.row(0).starts_with(title);
+    let mut keys = ["\x1b[1;3B", "\x1b[1;3A"].into_iter().cycle();
+    give_up::wait_for("the other session to be selected", || {
+        terminal.send(keys.next().unwrap()).unwrap();
+        // The palette opens only once the key before it has been acted on.
+        palette(&mut terminal);
+        top(&terminal, "Other").then_some(())
+    });
+    give_up::wait_for("this session to be selected again", || {
+        terminal.send(keys.next().unwrap()).unwrap();
+        palette(&mut terminal);
+        top(&terminal, "Text").then_some(())
+    });
+    shows(&mut terminal, "THIRD");
+    assert_eq!(selected(&terminal, false), []);
+    right_click(&mut terminal, 9, 9);
+
+    // Output scrolls its line into history, where it stays selected: the
+    // copy is whole.
+    fresh(&package, &mut terminal, "FOURTH");
+    select_four(&mut terminal, 2);
+    let lines = |count: usize, marker: &str| {
+        let lines: String = (1..=count).map(|line| format!("\r\nline {line}")).collect();
+        format!("\x1b[29;1H{lines}\r\n{marker}").into_bytes()
+    };
+    print(&package, &mut terminal, &lines(100, "HUNDRED"), "HUNDRED");
+    right_click(&mut terminal, 9, 9);
+    stores_are(&terminal, &["four", "four"]);
+    // The history keeps 200 rows: 300 more push its line out, and the
+    // text selection is gone with it.
+    fresh(&package, &mut terminal, "FIFTH");
+    select_four(&mut terminal, 2);
+    print(&package, &mut terminal, &lines(300, "GONE"), "GONE");
+    right_click(&mut terminal, 9, 9);
+    // One last copy comes after every right-click above: none of them
+    // wrote anything.
+    fresh(&package, &mut terminal, "LAST");
+    drag(&mut terminal, MouseModifiers::NONE, ((1, 0), (1, 2)));
+    selects(&terminal, false, &[(1, 0, 2)]);
+    right_click(&mut terminal, 9, 9);
+    stores_are(&terminal, &["four", "four", "one"]);
+    finish(&package);
+}
+
+/// The host row that shows `text` at its start, once one does.
+fn row_of(terminal: &Terminal, text: &str) -> usize {
+    give_up::wait_for(&format!("a row starting {text:?}"), || {
+        let screen = terminal.screen();
+        screen.lines().position(|row| row.starts_with(text))
+    })
+}
+
+/// CLP-04 and TRM-05 (Monitor, against a real daemon; #1506): a drag held
+/// past the top edge of the session scrolls history back, a row at a time
+/// with no further report, until its oldest row shows, and the one text
+/// selection then spans more than a screen; held past the bottom edge it
+/// scrolls forward to the live screen. On the alternate screen a drag held
+/// past the edge stays there: nothing scrolls.
+#[test]
+fn trm_05_a_drag_held_past_an_edge_scrolls_history() {
+    let package = Package::new();
+    configure_with(&package, "chrome = true\n", "");
+    let mut terminal = monitor(&package, false);
+    let numbered: Vec<String> = (1..=60).map(|line| format!("L{line:02}")).collect();
+    let printed = numbered.join("\r\n") + "\r\nEND";
+    print(&package, &mut terminal, printed.as_bytes(), "END");
+    let (end, last) = (row_of(&terminal, "█ END"), row_of(&terminal, "█ L60"));
+    assert_eq!(end, last + 1, "{}", terminal.screen());
+    let top = (0..last)
+        .rev()
+        .take_while(|row| terminal.row(*row).starts_with("█ L"))
+        .last()
+        .unwrap();
+    let shown = |row: usize| terminal.row(row);
+    let first: usize = shown(top)[5..7].parse().unwrap();
+    // Press on `L55`, three cells in, and hold the drag on the row above
+    // the session's first: past the top edge.
+    let pressed = last - 5;
+    assert!(shown(pressed).starts_with("█ L55"), "{}", terminal.screen());
+    let left = MouseButton::Left;
+    terminal.mouse(Mouse::Press(left), pressed, 4).unwrap();
+    terminal.mouse(Mouse::Drag(left), top - 1, 3).unwrap();
+    until(&terminal, "history's oldest row at the top", |screen| {
+        screen
+            .lines()
+            .nth(top)
+            .is_some_and(|row| row.starts_with("█ L01"))
+    });
+    terminal.mouse(Mouse::Release(left), top - 1, 3).unwrap();
+    right_click(&mut terminal, top + 2, 9);
+    let whole = format!("{}\nL55", numbered[..54].join("\n"));
+    stores_are(&terminal, &[&whole[1..]]);
+    assert!(
+        first > 29,
+        "more than a screen: the top row showed L{first}"
+    );
+    // Scrolled back still: press on `L03` and hold below the session's
+    // last row, until the live screen shows.
+    let pressed = top + 2;
+    assert!(
+        terminal.row(pressed).starts_with("█ L03"),
+        "{}",
+        terminal.screen()
+    );
+    terminal.mouse(Mouse::Press(left), pressed, 2).unwrap();
+    terminal.mouse(Mouse::Drag(left), end + 1, 4).unwrap();
+    until(&terminal, "the live screen", |screen| {
+        screen
+            .lines()
+            .nth(end)
+            .is_some_and(|row| row.starts_with("█ END"))
+    });
+    terminal.mouse(Mouse::Release(left), end + 1, 4).unwrap();
+    right_click(&mut terminal, top + 2, 9);
+    let down = format!("{}\nEND", numbered[2..].join("\n"));
+    stores_are(&terminal, &[&whole[1..], &down]);
+
+    // The alternate screen has no history: held past the top, the drag
+    // selects up to the first row and nothing scrolls.
+    let alternate = b"\x1b[?1049h\x1b[2J\x1b[HALT one\r\nALT two\r\nALTERNATE";
+    print(&package, &mut terminal, alternate, "ALTERNATE");
+    let one = row_of(&terminal, "█ ALT one");
+    assert_eq!(one, top);
+    terminal.mouse(Mouse::Press(left), one + 1, 5).unwrap();
+    terminal.mouse(Mouse::Drag(left), one - 1, 2).unwrap();
+    selects(&terminal, false, &[(one, 2, 117), (one + 1, 2, 5)]);
+    terminal.mouse(Mouse::Release(left), one - 1, 2).unwrap();
+    right_click(&mut terminal, one + 4, 9);
+    stores_are(&terminal, &[&whole[1..], &down, "ALT one\nALT "]);
+    assert!(terminal.row(one).starts_with("█ ALT one"));
+    finish(&package);
+}
+
+/// CLP-04 (Monitor, against a real daemon; #1506): read-only history, the
+/// retained history of a session that ended, selects as a live view does:
+/// a drag selects a run and a double click a word, on the highlight's
+/// fill, and a right-click copies it.
+#[test]
+fn clp_04_read_only_history_selects_as_a_live_view_does() {
+    let package = Package::new();
+    configure(&package);
+    let mut terminal = monitor(&package, true);
+    fresh(&package, &mut terminal, "ENDING");
+    finish(&package);
+    shows(&mut terminal, "read-only history");
+    // The tab takes the history's first row; `three four` is below it.
+    let row = row_of(&terminal, "three four");
+    drag(&mut terminal, MouseModifiers::NONE, ((row, 2), (row, 7)));
+    selects(&terminal, true, &[(row, 2, 7)]);
+    right_click(&mut terminal, row + 5, 9);
+    stores_are(&terminal, &["ree fo"]);
+    shows(&mut terminal, SENT);
+    selects(&terminal, true, &[]);
+    click(&mut terminal, Click::Double, row, 8);
+    selects(&terminal, true, &[(row, 6, 9)]);
+    right_click(&mut terminal, row + 5, 9);
+    stores_are(&terminal, &["ree fo", "four"]);
+    assert!(terminal.screen().contains("read-only history"));
+}
+
+/// Gives the small sessions drawer the keys, and waits until it has them.
+fn to_drawer(terminal: &mut Terminal) {
+    terminal.send("\x13").unwrap();
+    until(terminal, "the drawer to have the keys", |screen| {
+        screen.contains(DRAWER_KEYS)
+    });
+}
+
+/// What the band says while the small sessions drawer has the keys.
+const DRAWER_KEYS: &str = "Keys go to the sessions drawer";
+
+/// CLP-04 and DRW-04 (Monitor, against a real daemon; #1506): while the
+/// small sessions drawer has the keys, a click on the session without a
+/// drag only moves the keys to the session; a press there with a drag
+/// moves the keys and selects, in one gesture. Over a program that takes
+/// mouse reports the press moves the keys and nothing of its gesture
+/// reaches the program.
+#[test]
+fn drw_04_a_press_on_the_session_from_the_drawer_moves_the_keys_and_selects() {
+    let package = Package::new();
+    configure_with(&package, "chrome = true\nsessions_drawer = \"small\"\n", "");
+    let mut terminal = monitor(&package, true);
+    fresh(&package, &mut terminal, "DRAWER");
+    let row = give_up::wait_for("the session's first row", || {
+        let screen = terminal.screen();
+        screen.lines().position(|row| row.contains("one two"))
+    });
+    let left = terminal.row(row).find("one two").unwrap();
+    let left = terminal.row(row)[..left].chars().count();
+    let drawn = |terminal: &Terminal| selected_from(terminal, true, left);
+    to_drawer(&mut terminal);
+    // A click without a drag: the keys move, and nothing is selected.
+    left_click(&mut terminal, row, left + 5);
+    until(&terminal, "the session to have the keys", |screen| {
+        !screen.contains(DRAWER_KEYS)
+    });
+    assert_eq!(drawn(&terminal), []);
+    right_click(&mut terminal, row + 5, left + 9);
+    // A press and a drag: the keys move, and `two` is selected.
+    to_drawer(&mut terminal);
+    drag(
+        &mut terminal,
+        MouseModifiers::NONE,
+        ((row, left + 4), (row, left + 6)),
+    );
+    until(&terminal, "the session to have the keys", |screen| {
+        !screen.contains(DRAWER_KEYS)
+    });
+    let two = [4, 5, 6].map(|column| (row, left + column));
+    give_up::wait_for("`two` to be drawn selected", || {
+        (drawn(&terminal) == two).then_some(())
+    });
+    right_click(&mut terminal, row + 5, left + 9);
+    stores_are(&terminal, &["two"]);
+    // The keys are the session's: its terminal echoes the one typed.
+    terminal.send("Q").unwrap();
+    shows(&mut terminal, "DRAWERQ");
+
+    // A program that takes mouse reports gets nothing of a gesture that
+    // moved the keys, and every report of the next one.
+    let taking = b"\x1b[2J\x1b[Hone two\r\n\x1b[?1002h\x1b[?1006hTAKING\r\n";
+    print(&package, &mut terminal, taking, "TAKING");
+    to_drawer(&mut terminal);
+    drag(
+        &mut terminal,
+        MouseModifiers::NONE,
+        ((row, left + 4), (row, left + 6)),
+    );
+    until(&terminal, "the session to have the keys", |screen| {
+        !screen.contains(DRAWER_KEYS)
+    });
+    left_click(&mut terminal, row, left + 1);
+    shows(&mut terminal, "^[[<0;2;1M^[[<0;2;1m");
+    let echoed = terminal.screen().matches("^[[<").count();
+    assert_eq!(echoed, 2, "{}", terminal.screen());
+    assert_eq!(drawn(&terminal), []);
+    assert_eq!(stores(&terminal).len(), 1);
+    finish(&package);
 }

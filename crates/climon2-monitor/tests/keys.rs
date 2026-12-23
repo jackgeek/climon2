@@ -153,20 +153,19 @@ fn key_13_the_keyboard_documentation_lists_every_command() {
 
 /// KEY-11: a command has one default key at most; Next and Previous
 /// session alone have two, prefix `Down` and `Up` beside `Alt+Down` and
-/// `Alt+Up`. Toggle collapsed sessions drawer, Toggle chrome and Toggle
-/// bell have none, nor do Send prefix
-/// and Send next key to session, whose keys are the routing's.
+/// `Alt+Up`. Toggle collapsed sessions drawer, Toggle chrome, Toggle bell,
+/// Copy selection (#1507) and Toggle snapshot mode (#1508) have none, nor
+/// do Send prefix and Send next key to session, whose keys are the
+/// routing's.
 #[test]
 fn key_11_a_command_has_one_default_key() {
     let keymap = keymap();
     for each in Command::all() {
         let expected = match each.id() {
             "sessions.next" | "sessions.previous" => 2,
-            "sessions.collapse"
-            | "chrome.toggle"
-            | "bell.toggle"
-            | "session.send_prefix"
-            | "session.send_key" => 0,
+            "sessions.collapse" | "chrome.toggle" | "bell.toggle" | "selection.copy"
+            | "session.snapshot" => 0,
+            "session.send_prefix" | "session.send_key" => 0,
             _ => 1,
         };
         assert_eq!(keymap.keys(each).len(), expected, "{}", each.id());
@@ -226,6 +225,8 @@ fn the_default_keys_are_the_keyboard_designs() {
         ("sessions.previous", &["Alt+Up", "Up"]),
         ("attention.jump", &["Ctrl+F"]),
         ("clipboard.copy", &["Ctrl+Y"]),
+        ("selection.copy", &[]),
+        ("session.snapshot", &[]),
         ("session.take_control", &["T"]),
         ("session.delete", &["Ctrl+K"]),
         ("session.annotations", &["Ctrl+E"]),
@@ -496,6 +497,135 @@ fn key_05_with_no_session_a_session_command_is_unavailable() {
         monitor.available(command("palette"), &covered),
         Err(Unavailable::Covered)
     );
+}
+
+/// CLP-04 and KEY-11 (Library, #1507): Copy selection is `selection.copy`,
+/// a command its consumer carries out, beside Copy session clipboard, which
+/// keeps its ID, name and key. It has no default key and takes one from the
+/// saved key bindings. It is available only while its consumer says it
+/// holds a text selection, whichever session the consumer names, and
+/// otherwise unavailable with `No text selected`; under a modal element it
+/// is covered like any other command. The library lists it so.
+#[test]
+fn clp_04_copy_selection_is_available_only_with_a_text_selection() {
+    let copy = command("selection.copy");
+    assert_eq!(copy, Command::Consumer(ConsumerCommand::CopySelection));
+    assert_eq!(copy.name(), "Copy selection");
+    assert_eq!(copy.scope(), Scope::Everywhere);
+    let session_copy = command("clipboard.copy");
+    assert_eq!(session_copy, Command::Library(LibraryCommand::Copy));
+    assert_eq!(shown(&keymap(), "clipboard.copy"), ["Ctrl+Y"]);
+    let all: Vec<Command> = Command::all().collect();
+    let place = all.iter().position(|each| *each == copy).unwrap();
+    assert_eq!(all[place - 1], session_copy);
+
+    assert!(keymap().keys(copy).is_empty());
+    let bound = keymap_with("Ctrl+]", &[("selection.copy", &["Ctrl+T"])]);
+    assert_eq!(shown(&bound, "selection.copy"), ["Ctrl+T"]);
+    let ran = Resolved::Run(copy);
+    assert_eq!(bound.resolve(DIRECT, false, key("Ctrl+T")), ran);
+    assert_eq!(bound.resolve(PREFIXED, true, key("Ctrl+T")), ran);
+    assert_eq!(
+        keymap().resolve(DIRECT, false, key("Ctrl+T")),
+        Resolved::Send
+    );
+
+    let (_directory, root) = home();
+    uncertain(&root, &id(1), "top");
+    let one = SessionAt::local(id(1));
+    let mut monitor = started(&root);
+    listing(&mut monitor, &[&one]);
+    let nothing = Context::default();
+    let selected = Context {
+        text_selected: true,
+        ..Context::default()
+    };
+    let covered = Context {
+        modal: Some(Modal::Palette),
+        ..selected.clone()
+    };
+    let none = Err(Unavailable::NoTextSelected);
+    let reason = Unavailable::NoTextSelected.to_string();
+    assert_eq!(reason, "No text selected");
+    assert_eq!(monitor.available(copy, &nothing), none);
+    assert_eq!(monitor.available(copy, &selected), Ok(()));
+    assert_eq!(monitor.available(copy, &covered), Err(Unavailable::Covered));
+    for session in [None, Some(&one)] {
+        assert_eq!(monitor.available_on(copy, &nothing, session), none);
+        assert_eq!(monitor.available_on(copy, &selected, session), Ok(()));
+        for (context, expected) in [(&nothing, none), (&selected, Ok(()))] {
+            let listed = monitor.availability(context, session);
+            assert_eq!(listed[place], (copy, expected));
+        }
+    }
+}
+
+/// CLP-05 and KEY-11 (Library, #1508): Toggle snapshot mode is
+/// `session.snapshot`, a command its consumer carries out, after Copy
+/// selection. It has no default key and takes one from the saved key
+/// bindings. It is always available, and covered under a modal element
+/// like any other command. While its consumer says it is in Snapshot mode,
+/// Copy selection is available with no text selection, whichever session
+/// the consumer names, and no other command's availability changes. The
+/// library lists both so.
+#[test]
+fn clp_05_toggle_snapshot_mode_is_always_available_and_the_mode_offers_copy_selection() {
+    let toggle = command("session.snapshot");
+    assert_eq!(toggle, Command::Consumer(ConsumerCommand::Snapshot));
+    assert_eq!(toggle.name(), "Toggle snapshot mode");
+    assert_eq!(toggle.scope(), Scope::Everywhere);
+    let copy = command("selection.copy");
+    let all: Vec<Command> = Command::all().collect();
+    let place = all.iter().position(|each| *each == toggle).unwrap();
+    assert_eq!(all[place - 1], copy);
+
+    assert!(keymap().keys(toggle).is_empty());
+    let bound = keymap_with("Ctrl+]", &[("session.snapshot", &["Ctrl+T"])]);
+    assert_eq!(shown(&bound, "session.snapshot"), ["Ctrl+T"]);
+    let ran = Resolved::Run(toggle);
+    assert_eq!(bound.resolve(DIRECT, false, key("Ctrl+T")), ran);
+    assert_eq!(bound.resolve(PREFIXED, true, key("Ctrl+T")), ran);
+
+    let (_directory, root) = home();
+    uncertain(&root, &id(1), "top");
+    let one = SessionAt::local(id(1));
+    let mut monitor = started(&root);
+    listing(&mut monitor, &[&one]);
+    let nothing = Context::default();
+    let frozen = Context {
+        snapshot: true,
+        ..Context::default()
+    };
+    let covered = Context {
+        modal: Some(Modal::Palette),
+        ..frozen.clone()
+    };
+    let none = Err(Unavailable::NoTextSelected);
+    assert_eq!(monitor.available(toggle, &nothing), Ok(()));
+    assert_eq!(monitor.available(toggle, &frozen), Ok(()));
+    assert_eq!(
+        monitor.available(toggle, &covered),
+        Err(Unavailable::Covered)
+    );
+    assert_eq!(monitor.available(copy, &nothing), none);
+    assert_eq!(monitor.available(copy, &frozen), Ok(()));
+    assert_eq!(monitor.available(copy, &covered), Err(Unavailable::Covered));
+    for session in [None, Some(&one)] {
+        assert_eq!(monitor.available_on(toggle, &nothing, session), Ok(()));
+        assert_eq!(monitor.available_on(copy, &frozen, session), Ok(()));
+        let listed = monitor.availability(&frozen, session);
+        assert_eq!(listed[place], (toggle, Ok(())));
+        assert_eq!(listed[place - 1], (copy, Ok(())));
+        let listed = monitor.availability(&nothing, session);
+        assert_eq!(listed[place], (toggle, Ok(())));
+        assert_eq!(listed[place - 1], (copy, none));
+        // Snapshot mode changes no other command's availability.
+        for command in Command::all().filter(|each| *each != copy) {
+            let without = monitor.available_on(command, &nothing, session);
+            let within = monitor.available_on(command, &frozen, session);
+            assert_eq!(within, without, "{}", command.id());
+        }
+    }
 }
 
 /// Next and previous session select the neighbouring row in the rows'

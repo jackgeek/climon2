@@ -464,7 +464,7 @@ pub(crate) mod tests {
             "Set client.take_control_key instead"
         );
         screen.input(&UP);
-        assert_eq!(screen.highlighted(), Command::by_id("clipboard.copy"));
+        assert_eq!(screen.highlighted(), Command::by_id("session.snapshot"));
         screen.highlight = 0;
         highlight(&mut screen, "exit");
         let narrow = reason(&screen, 70, 20);

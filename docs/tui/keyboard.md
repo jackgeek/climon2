@@ -58,7 +58,8 @@ table in the same pull request.
 [#1498](https://github.com/jackgeek/climon2/issues/1498) moved the defaults to
 those of the planned table;
 [#1507](https://github.com/jackgeek/climon2/issues/1507) and
-[#1508](https://github.com/jackgeek/climon2/issues/1508) add the new commands.
+[#1508](https://github.com/jackgeek/climon2/issues/1508) added Copy selection
+and Toggle snapshot mode.
 [#1501](https://github.com/jackgeek/climon2/issues/1501) gave them the six
 groups, [#1479](https://github.com/jackgeek/climon2/issues/1479) added
 `sessions.collapse`, and
@@ -79,6 +80,8 @@ heading goes.
 | `sessions.previous` | Previous session | Sessions | `Alt+Up`, prefix `Up` |
 | `attention.jump` | Jump to session needing attention | Sessions | `Ctrl+F` |
 | `clipboard.copy` | Copy session clipboard | Session | `Ctrl+Y` |
+| `selection.copy` | Copy selection | Session | none |
+| `session.snapshot` | Toggle snapshot mode | Session | none |
 | `session.take_control` | Take control | Session | `T`, on the take control screen only |
 | `session.delete` | Delete session | Session | `Ctrl+K` |
 | `session.annotations` | Edit annotations | Session | `Ctrl+E` |
@@ -106,13 +109,13 @@ heading goes.
 
 This part, to the next heading, is what
 [#1455](https://github.com/jackgeek/climon2/issues/1455) specifies. The
-default keys and the groups are built
+default keys, the groups and the new commands are built
 ([#1498](https://github.com/jackgeek/climon2/issues/1498),
-[#1501](https://github.com/jackgeek/climon2/issues/1501)), and of the new
-commands `sessions.collapse`
-([#1479](https://github.com/jackgeek/climon2/issues/1479)) and the focus
-commands ([#1499](https://github.com/jackgeek/climon2/issues/1499)); the
-other new commands are not yet.
+[#1501](https://github.com/jackgeek/climon2/issues/1501),
+[#1479](https://github.com/jackgeek/climon2/issues/1479),
+[#1499](https://github.com/jackgeek/climon2/issues/1499),
+[#1507](https://github.com/jackgeek/climon2/issues/1507) and
+[#1508](https://github.com/jackgeek/climon2/issues/1508)).
 
 Each command has **one default key**, the same in both modes: Direct mode
 presses it alone where a free key exists, and Prefixed mode presses the

@@ -474,7 +474,7 @@ mod tests {
         let lines = drawn(&screen, 100, 60);
         let trimmed: Vec<String> = lines.iter().map(|line| line.trim().to_owned()).collect();
         let height = trimmed.iter().filter(|line| !line.is_empty()).count();
-        assert_eq!(height, 45);
+        assert_eq!(height, 47);
         let take = row_of(&trimmed, "Take control");
         assert!(take.contains(" T ") && take.contains("default"), "{take}");
         // Only take control's key comes from a setting.
@@ -657,7 +657,7 @@ mod tests {
 
     /// KEY-08 (pure supplement, #1497; chrome.md, "Scroll bars"): the
     /// list's scroll bar is down the padding inside the line's right side,
-    /// beside the list's 25 rows of its 38: 132 eighths of its 200. As the
+    /// beside the list's 25 rows of its 40: 125 eighths of its 200. As the
     /// highlight goes down the list the thumb goes down with it, its ends
     /// at eighths of a cell, to the track's end.
     #[test]
@@ -679,11 +679,11 @@ mod tests {
             bars.push(bar(&screen));
         }
         let full = |cells| "█".repeat(cells);
-        assert_eq!(bars[0], format!("{}▄~{:8}", full(16), ""));
-        // Five rows down of the 13 out of view: 26 eighths of the 68.
-        let part = format!("{:3}▆{}▂~{:5}", "", full(15), "");
+        assert_eq!(bars[0], format!("{}▃~{:9}", full(15), ""));
+        // Five rows down of the 15 out of view: 25 eighths of the 75.
+        let part = format!("{:3}▇{}▂~{:6}", "", full(14), "");
         assert!(bars.contains(&part), "{bars:#?}");
-        assert_eq!(bars.last(), Some(&format!("{:8}▄{}", "", full(16))));
+        assert_eq!(bars.last(), Some(&format!("{:9}▅{}", "", full(15))));
     }
 
     /// KEY-08 (pure supplement, #1501): the cursor is in the search while

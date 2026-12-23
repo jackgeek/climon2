@@ -9,6 +9,7 @@ impl Interface {
     /// to a session taking input, while a modal waits for the next byte.
     /// A resize the read caused goes after everything typed (#929).
     pub(super) fn input(&mut self, bytes: &[u8]) -> io::Result<Option<Ending>> {
+        self.read = self.clock.now();
         let routed = self.router.read(bytes);
         let ending = self.route(routed)?;
         if ending.is_none() && self.accepting().is_some() {
@@ -40,10 +41,12 @@ impl Interface {
 
     /// Pastes, mouse reports, host focus reports and the answers to the
     /// monitor's own queries bypass keys. A colour answer after the wait
-    /// for them is dropped, as any late answer is (#854).
+    /// for them is dropped, as any late answer is (#854). In Snapshot mode
+    /// a mouse report is the frozen picture's and goes no further (#1508).
     fn routed(&mut self, routed: Routed, typed: &mut Vec<u8>) -> io::Result<Option<Ending>> {
         let routed = self.unanswered(routed);
-        let Some(routed) = routed.and_then(|routed| self.device.reported(routed)) else {
+        let routed = routed.and_then(|routed| self.device.reported(routed));
+        let Some(routed) = routed.and_then(|routed| self.pictured(routed)) else {
             return Ok(None);
         };
         match routed {
@@ -106,6 +109,7 @@ impl Interface {
     /// ignores the rest of it, which it never saw begin. A prefix the paste
     /// discarded reaches its target as one literal prefix first.
     fn paste(&mut self, pasted: Pasted, typed: &mut Vec<u8>) -> io::Result<Option<Ending>> {
+        self.typing(true);
         let starts = pasted.begin != Begin::Continued;
         if self.device.covered() {
             let part = library::Paste {
@@ -143,7 +147,11 @@ impl Interface {
     /// not report the mouse, a wheel notch scrolls its history a row, or on
     /// its alternate screen is a cursor key with alternate scroll on (#112),
     /// and a press and its drag select text ([`super::selecting`], #1505).
+    /// Any left press, wherever it goes, first ends the text selection
+    /// (#1506). In Snapshot mode every report is the frozen picture's
+    /// instead, and none gets this far (#1508).
     fn mouse(&mut self, mouse: Mouse, typed: &mut Vec<u8>) -> io::Result<Option<Ending>> {
+        self.selecting.pressing(mouse);
         let taking = self.taking();
         let toasted = self.toasted(mouse);
         let session = self.device.screen.session_area();
@@ -185,12 +193,14 @@ impl Interface {
     }
 
     /// A mouse report the interface keeps: one the shown toast took is its
-    /// own, never selecting, acquiring or acknowledging; with no modal open,
+    /// own, never selecting, acquiring or acknowledging; the text selection
+    /// and the small sessions drawer keep theirs
+    /// ([`Interface::aside`]); with no modal open,
     /// one on the status drawer or bar is its own (CHR-06), and any other
     /// scrolls a selected read-only history (#116); otherwise it goes to the
     /// open modal.
     fn local(&mut self, mouse: Mouse, toasted: bool) -> io::Result<Option<Ending>> {
-        if toasted || self.drawer_mouse(mouse) {
+        if toasted || self.aside(mouse) {
             return Ok(None);
         }
         let status = self.device.screen.on_status(mouse.host_cell());
@@ -220,8 +230,12 @@ impl Interface {
     }
 
     fn keyed(&mut self, routed: Routed, typed: &mut Vec<u8>) -> io::Result<Option<Ending>> {
+        self.typing(snapshot::typed(&routed));
         match self.application(&routed) {
             Some(modes) => {
+                // A key that reaches the session ends the text selection,
+                // and still goes (#1506).
+                self.selecting.end();
                 routed.encode(&modes, typed);
                 Ok(None)
             }
@@ -247,12 +261,20 @@ impl Interface {
         }
     }
 
+    /// Runs `command` as its key asks, and draws at once the frame it
+    /// asked Snapshot mode to freeze, if it did (#1508).
+    fn commanded(&mut self, command: Command) -> io::Result<Option<Ending>> {
+        let ending = self.command(command);
+        self.freeze()?;
+        Ok(ending)
+    }
+
     /// Runs a command, or gives other input to the open modal element;
     /// keys nothing claims flash why they went nowhere, or, after the
     /// prefix, say so ([`super::dropped`]).
     pub(super) fn unencoded(&mut self, routed: Routed) -> io::Result<Option<Ending>> {
         match routed {
-            Routed::Command(command) => Ok(self.command(command)),
+            Routed::Command(command) => self.commanded(command),
             Routed::Unknown(_, key, named) => {
                 self.unbound(&key, named);
                 Ok(None)

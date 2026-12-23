@@ -103,8 +103,7 @@ screen, as [dropped keys](keys.md#dropped-keys) describes
 on a session not yet connected and on a host too small. The key is still
 thrown away.
 
-[Snapshot mode](text-selection.md#snapshot-mode) (agreed in #1455, not
-implemented) ends when the session it shows ends or loses its link, as it
+[Snapshot mode](text-selection.md#snapshot-mode) ends when the session it shows ends or loses its link, as it
 does on a switch of session or a resize.
 
 Use automatic exponential backoff for uncertain transport loss, recoverable

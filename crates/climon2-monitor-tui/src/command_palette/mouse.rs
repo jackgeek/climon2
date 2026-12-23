@@ -53,10 +53,11 @@ mod tests {
     #[test]
     fn key_07_a_click_on_an_entry_runs_it_and_elsewhere_does_nothing() {
         let mut palette = opened();
-        let take = Command::all().position(|each| each == TAKE).unwrap();
-        let row = FIRST + u16::try_from(take).unwrap();
-        assert!(entries(&palette).0[take].starts_with("Take control"));
-        assert_eq!(click(&mut palette, 20, row), None);
+        typed(&mut palette, "take control");
+        assert!(entries(&palette).0[0].starts_with("Take control"));
+        assert_eq!(click(&mut palette, 20, FIRST), None);
+        assert!(palette.is_open());
+        let mut palette = opened();
         assert_eq!(click(&mut palette, 20, 3), None, "the query line");
         assert_eq!(click(&mut palette, LEFT, 6), None, "the line");
         let release = Mouse {
