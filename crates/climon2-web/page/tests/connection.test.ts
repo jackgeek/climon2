@@ -49,7 +49,8 @@ afterEach(() => {
 
 test("a state message is told, a ping is answered and a pong is not", () => {
   const wire = begun();
-  for (const type of ["setup", "monitor", "sessions", "selection", "preferences"]) {
+  const told = ["setup", "monitor", "sessions", "selection", "preferences", "pairing", "notice"];
+  for (const type of told) {
     wire.hears(JSON.stringify({ type }));
     expect(wire.since()).toEqual([{ type }]);
   }

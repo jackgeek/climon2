@@ -11,9 +11,12 @@
 //!
 //! A refusal is one fixed status and one fixed line. It repeats nothing
 //! from the request, and is never stored.
+use crate::refused::Reason;
 
 /// A whole answer: its status line and headers, and the body that follows
-/// them, which is none for a `HEAD`.
+/// them, which is none for a `HEAD`. A body that was made for this one
+/// answer is no fixed text of this program: it is kept with the head
+/// ([`made`]).
 #[derive(Debug, Eq, PartialEq)]
 pub(crate) struct Answer {
     pub(crate) head: Vec<u8>,
@@ -108,6 +111,14 @@ pub(crate) fn object(json: &'static str) -> Answer {
     }
 }
 
+/// The answer to a pairing request whose JSON object `json` was made for
+/// it: as [`object`], with the body kept after the head.
+pub(crate) fn made(json: &str) -> Answer {
+    let mut head = head("200 OK", JSON, json.len(), NEVER_KEPT, &[]);
+    head.extend_from_slice(json.as_bytes());
+    Answer { head, body: b"" }
+}
+
 /// The answer that makes a connection the socket: the upgrade a browser
 /// asked for, with `accept` proving that this web monitor read its
 /// request. It has no body, so it states no content type, and the
@@ -132,6 +143,8 @@ pub(crate) fn switching(accept: &str) -> Answer {
 pub(crate) struct Refusal {
     status: &'static str,
     line: &'static str,
+    /// What it is counted as.
+    pub(crate) reason: Reason,
 }
 
 impl Refusal {
@@ -140,27 +153,32 @@ impl Refusal {
     pub(crate) const HEADERS: Self = Self {
         status: "431 Request Header Fields Too Large",
         line: "Request headers too large\n",
+        reason: Reason::Headers,
     };
     /// The request names an address that the web monitor does not serve.
     pub(crate) const ADDRESS: Self = Self {
         status: "421 Misdirected Request",
         line: "climon2: the web monitor is not served at this address. To serve it here, add \
                the address to the web.addresses setting.\n",
+        reason: Reason::Address,
     };
     /// The method and path are not on the closed list.
     pub(crate) const PATH: Self = Self {
         status: "404 Not Found",
         line: "Not found\n",
+        reason: Reason::Path,
     };
     /// The request does not come from the web monitor's own page.
     pub(crate) const ORIGIN: Self = Self {
         status: "403 Forbidden",
         line: "Forbidden\n",
+        reason: Reason::Origin,
     };
     /// The request has a body where none is read, or one over the cap.
     pub(crate) const BODY: Self = Self {
         status: "413 Content Too Large",
         line: "Request body too large or not allowed\n",
+        reason: Reason::Body,
     };
 
     /// The page that asks is of another build than this web monitor, or
@@ -168,6 +186,7 @@ impl Refusal {
     pub(crate) const BUILD: Self = Self {
         status: "409 Conflict",
         line: "This page is from another version of climon2. Reload it.\n",
+        reason: Reason::Build,
     };
     /// The request is not what its path expects: a `POST` whose body is
     /// not the object, or a request for the socket that is no WebSocket
@@ -175,6 +194,7 @@ impl Refusal {
     pub(crate) const OBJECT: Self = Self {
         status: "400 Bad Request",
         line: "Bad request\n",
+        reason: Reason::Request,
     };
 
     /// The refusal as an answer: `whole` with its line, or its status

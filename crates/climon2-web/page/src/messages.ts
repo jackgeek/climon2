@@ -59,6 +59,9 @@ export type Message =
   | Sessions
   | { type: "selection" }
   | Preferences
+  // What the page does with these two comes with the Settings panel (#1360).
+  | { type: "pairing" }
+  | { type: "notice" }
   | { type: "ping" }
   | { type: "pong" };
 

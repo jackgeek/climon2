@@ -104,8 +104,8 @@ impl Connection {
     fn decide(&mut self, kind: &str, message: &Value, site: &mut Site, now: Now) -> bool {
         match kind {
             "approve" => json::exactly(message, ["type", "name"])
-                .is_some_and(|[_, name]| site.approve(self.starter, name, now)),
-            "cancel" => json::exactly(message, ["type"]).is_some() && site.cancel(self.starter),
+                .is_some_and(|[_, name]| site.approve(&self.starter, name, now).is_some()),
+            "cancel" => json::exactly(message, ["type"]).is_some() && site.cancel(&self.starter),
             _ => false,
         }
     }
@@ -133,7 +133,7 @@ impl Connection {
     /// its code.
     fn pair(&mut self, message: &Value, site: &mut Site, now: Now) -> bool {
         let address = json::exactly(message, ["type", "address"]).map(|[_, address]| address);
-        let started = address.map(|address| site.start(self.starter, address, now));
+        let started = address.map(|address| site.start(self.starter.clone(), None, address, now));
         let Some(Ok(Some((code, begun)))) = started else {
             return false;
         };
@@ -152,7 +152,7 @@ impl Connection {
     /// Tells the command what `happened` to its pairing.
     fn tell(&mut self, happened: &Happened) {
         match happened {
-            Happened::Started(_) | Happened::WrongCode(_) => {}
+            Happened::Started { .. } | Happened::WrongCode(_) => {}
             Happened::Entered(browser) => self.say(&json!({
                 "type": "check",
                 "check_number": browser.key.check_number().digits(),
@@ -320,7 +320,7 @@ impl Control {
             return;
         }
         self.connections.push(Connection {
-            starter: Starter(self.next),
+            starter: Starter::Command(self.next),
             stream,
             stage: Stage::Opening,
             read: Vec::new(),
@@ -344,7 +344,7 @@ impl Control {
         self.connections.retain_mut(|connection| {
             let kept = !ready.next().unwrap_or(false) || connection.hear(site, build, now);
             if !kept {
-                site.cancel(connection.starter);
+                site.cancel(&connection.starter);
             }
             kept
         });
@@ -366,7 +366,7 @@ impl Control {
         self.connections.retain_mut(|connection| {
             let kept = connection.send();
             if !kept {
-                site.cancel(connection.starter);
+                site.cancel(&connection.starter);
             }
             kept
         });

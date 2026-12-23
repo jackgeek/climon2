@@ -72,7 +72,7 @@ pub(crate) fn fitted(text: &str) -> String {
     }
     let mut left = TEXT_MOST - '…'.len_utf8();
     let fits = |character: &char| {
-        let rest = left.checked_sub(json_bytes(character.encode_utf8(&mut [0; 4])));
+        let rest = left.checked_sub(json_bytes(character.encode_utf8(&mut [u8::default(); 4])));
         left = rest.unwrap_or_default();
         rest.is_some()
     };

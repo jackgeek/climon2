@@ -20,14 +20,10 @@ use crate::{
 };
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde_json::Value;
-use std::{fmt, time::Duration};
+use std::fmt;
 
 /// The bytes of a challenge's nonce.
 pub(crate) const NONCE_BYTES: usize = 32;
-
-/// How long a connection has to sign in, from the moment it was accepted
-/// (resolution #1134, item 25).
-pub(crate) const WITHIN: Duration = Duration::from_secs(10);
 
 /// What begins the signed bytes, so that a signature made to sign in can
 /// be taken for nothing else.
@@ -36,7 +32,7 @@ const LABEL: &[u8] = b"climon2 web sign-in\0";
 /// A signature that stands in where none could be read: `r` and `s` are
 /// both 1. The answer it stands in for is refused whatever the check says.
 const NO_SIGNATURE: [u8; SIGNATURE_BYTES] = {
-    let mut bytes = [0; SIGNATURE_BYTES];
+    let mut bytes = [u8::MIN; SIGNATURE_BYTES];
     bytes[SIGNATURE_BYTES / 2 - 1] = 1;
     bytes[SIGNATURE_BYTES - 1] = 1;
     bytes
