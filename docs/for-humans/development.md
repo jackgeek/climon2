@@ -270,7 +270,8 @@ It comes in two levels:
 
 `--mutate-all` mutates every shipped file whole, at either level.
 `cargo xtask mutate`, which the [quality runners](quality-runners.md) run,
-chooses as the ticket gate does, and does not measure load.
+chooses as the ticket gate does, and also chooses the functions that a file's
+changed tests name. It does not measure load.
 
 **Platform files.** A **platform file** holds code for one kind of operating
 system and is named by its suffix: `.unix.rs`, `.linux.rs`, `.macos.rs` or

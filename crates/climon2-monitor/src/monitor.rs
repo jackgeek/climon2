@@ -475,6 +475,12 @@ impl Monitor {
         answered.then(|| self.supervisor.given())
     }
 
+    /// The runtime directory this monitor uses: the one `runtime.directory`
+    /// names, else climon2's own for its home (#134).
+    pub fn runtime(&self) -> &std::path::Path {
+        self.supervisor.runtime()
+    }
+
     /// Every remembered relay, as the links dialog lists it (#512).
     pub fn relays(&self) -> Vec<RelayView> {
         self.remote.listed()

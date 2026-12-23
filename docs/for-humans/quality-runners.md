@@ -118,7 +118,10 @@ file kept the Linux gate busy for one to two hours.
   code names, methods included, under its old and its new version. A
   weakened or removed test therefore still has to kill the mutants of the
   functions it covered. If a changed test names no function of the file, the
-  whole file is mutated. The local ticket gate does not apply this rule.
+  whole file is mutated. Only tests in the shipped file itself select this
+  way: a changed test in another file, such as an integration test under
+  `crates/*/tests/`, selects nothing. The local ticket gate does not apply
+  this rule.
 - **Whole files.** A new file is mutated whole. So is a file in any of these
   cases:
   - its base version is not valid Rust;
