@@ -788,7 +788,9 @@ pub fn sized(package: &Package, title: &str, rows: u16, cols: u16) {
 /// readiness before each try. A client discards keys typed before it confirmed
 /// its restoration and nothing on the screen marks that, so only the session's
 /// answer to typed input proves the client takes input; `command` must be
-/// harmless to repeat, and `output` must differ from its echo.
+/// harmless to repeat, and `output` must differ from its echo and be new to the
+/// session: a client that attaches shows the session's earlier output while it
+/// still discards keys, so an answer an earlier client got proves nothing (#1875).
 pub fn type_until(terminal: &mut Terminal, command: &str, output: &str) {
     let what = format!("{output:?} in answer to {command:?}");
     climon2_test_term::give_up::retrying(&what, |again| {

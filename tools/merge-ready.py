@@ -8,7 +8,7 @@ import sys
 
 from affected import affected
 from ci_github import ApiError, fixture_api, gh_api
-from quality_paths import gates_for, needs_checks, required_gates
+from quality_paths import gates_for, needs_checks, needs_dependency_check, required_gates
 
 CONTEXT = "climon2/merge-ready"
 CHECK = {"context": CONTEXT, "integration_id": 15368}  # GitHub Actions on github.com
@@ -119,6 +119,8 @@ def verdict(api, args, pr):
     required = {"docs": ["Human-read document tree"]}
     if needs_checks(paths):
         required["check"] = []
+    if needs_dependency_check(paths):
+        required["dependencies"] = ["cargo-deny"]
     gates = gates_for(paths)
     if gates:
         required["quality"] = [

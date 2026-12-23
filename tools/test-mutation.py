@@ -11,16 +11,17 @@ package, so that its own tests can kill it before any other crate's run, then th
 order. A worker with no warm build keeps the suite's order, as a later run may need what an
 earlier one builds.
 
-The mutator gives each mutated file new worker overlays and removes them when the file's
-mutants finish. On Windows a worker's build does not go with them: it is kept under
-`target/mutation-kept/<worker>`, and Cargo runs there through a junction that points at the
-worker's current overlay. Cargo sees one path whatever overlay is behind it, so a worker
-copies the warm build once and builds only what a mutant changed, instead of copying and
-rebuilding for every file. Cargo takes a source as unchanged while it is no newer than what
-was built from it, and a file a mutant changed returns to its original with its original
-time. So when a worker's mutated file is another than its last one, it first has Cargo
-forget what it built of the last one's package. A kept build starts again when `Cargo.lock`
-or the toolchain file changes, which is what leaves old files behind.
+The mutator gives a worker a new overlay for each mutated file it moves to, and removes the
+old one, so elsewhere than on Windows each copies the warm build again. On Windows a
+worker's build does not go with them: it is kept under `target/mutation-kept/<worker>`, and
+Cargo runs there through a junction that points at the worker's current overlay. Cargo sees
+one path whatever overlay is behind it, so a worker copies the warm build once and builds
+only what a mutant changed, instead of copying and rebuilding for every file. Cargo takes a
+source as unchanged while it is no newer than what was built from it, and a file a mutant
+changed returns to its original with its original time. So when a worker's mutated file is
+another than its last one, it first has Cargo forget what it built of the last one's
+package. A kept build starts again when `Cargo.lock` or the toolchain file changes, which
+is what leaves old files behind.
 
 Where `CLIMON2_MUTATION_RUNS` gives the mutated file runs of its own, as a JSON object of
 workspace-relative paths, with `/` between their parts, to lists of `cargo test` argument
@@ -72,7 +73,23 @@ programs have timeouts of their own (below), an earlier stage has none: they bou
 When `CLIMON2_MUTATION_TIMINGS` names a file, each stage of a mutant appends a line to it
 for its build and one for its tests: the time, the worker, the mutated source, the stage,
 `build` or `test`, the seconds it took and its exit status, separated by tabs. It shows
-which stage killed each mutant and what it cost.
+which stage killed each mutant and what it cost. Each copy of the warm build notes a line
+too, on Linux and macOS with a failed copy's status, as the stage `warm build` and `copy`.
+`mutation-timings.py` summarizes the file.
+
+The mutator counts any run of this script that fails as a kill, whatever failed. So when
+`CLIMON2_MUTATION_RECORD` names a folder, each mutant's run writes a file of its own there,
+which `cargo xtask` holds the mutator's kills to (`xtask/src/mutation_record.rs`, #1886).
+Its first line is the mutated source and the mutant's line, and the last of the others
+says how the run ended: `killed` by a stage's build or tests, or `passed`; `failed`, with
+the reason, where anything else went wrong; or, where the mutator's own timeout killed the
+script, what it was doing. The first such failure also leaves a file named `failed`, and
+every later run ends at once as `skipped`: the gate has failed, and need not go on to say
+so.
+
+A copy of the warm build leaves out its `tmp`, `CARGO_TARGET_TMPDIR`, and has an empty one.
+Tests make their folders there, and the twins of a mutant's test programs run in the warm
+build while other workers copy it, where `cp` fails on a file that vanishes under it.
 
 Where `CLIMON2_TEST_JOBS` gives a number, every run of tests here goes through
 `parallel-tests.py`, which runs that many test programs at once and, in a stage, stops at
@@ -127,7 +144,9 @@ import subprocess
 import sys
 import tempfile
 import time
+import traceback
 from typing import NamedTuple, Optional
+import uuid
 
 MINIMUM_TIMEOUT = 2.0
 # The least timeout of one run of a named suite: some take a fraction of a second unloaded,
@@ -144,6 +163,12 @@ TARGET = "target/mutation-tests"
 KEPT = "target/mutation-kept"
 # The key of the suite's timeout in the stage timeouts file.
 SUITE = "suite"
+# What tests write in a build, `CARGO_TARGET_TMPDIR`: no copy of the build takes it.
+SCRATCH = "tmp"
+# The variable that names the folder of the mutants' run records.
+RECORD = "CLIMON2_MUTATION_RECORD"
+# What the timings file calls a copy of the warm build.
+WARM = "warm build"
 # A stage killed at its timeout exits as `timeout` does.
 TIMED_OUT = 124
 # A dying process can start another, so a sweep repeats until none is left.
@@ -171,12 +196,17 @@ class Build(NamedTuple):
 IN_PLACE = Build(None, Path(TARGET), True)
 
 
-def mutated_source(workspace):
-    if not (
+def is_overlay(workspace):
+    """Whether `workspace` is a mutator worker's overlay, so that a run there is a mutant's."""
+    return (
         workspace.name.startswith("worker-")
         and workspace.parent.name.startswith("run-")
         and workspace.parent.parent.name == "mutation-workers"
-    ):
+    )
+
+
+def mutated_source(workspace):
+    if not is_overlay(workspace):
         return None
     sources = []
     # The walk never enters a symlinked directory, so only private copies are found.
@@ -217,7 +247,8 @@ def long(path):
 
 
 def seeded(baseline, target):
-    """Gives `target` the warm build in `baseline`, and returns whether it has one."""
+    """Gives `target` the warm build in `baseline`, but none of its tests' folders, and
+    returns whether it has one."""
     if target.exists():
         return True
     if not baseline.is_dir():
@@ -226,14 +257,26 @@ def seeded(baseline, target):
     if sys.platform == "win32":
         # No cp. copy2 keeps the modification times Cargo's freshness checks read, and
         # extended-length paths pass the 260-character limit a worker's build reaches.
-        shutil.copytree(long(baseline), long(target), symlinks=True)
+        def copy_tree():
+            top = long(baseline)
+            shutil.copytree(
+                top, long(target), symlinks=True,
+                ignore=lambda folder, _: [SCRATCH] if folder == top else [],
+            )
+            (target / SCRATCH).mkdir()
+            return 0
+
+        timed_status(WARM, "copy", copy_tree)
         return True
     target.mkdir(parents=True)
     options = ["-cRp"] if sys.platform == "darwin" else ["-a", "--reflink=auto"]
-    subprocess.run(
-        ["cp", *options, str(baseline) + "/.", str(target)],
-        check=True,
-    )
+    (target / SCRATCH).mkdir()
+    parts = [str(path) for path in sorted(baseline.iterdir()) if path.name != SCRATCH]
+    if parts:
+        copy = ["cp", *options, *parts, str(target)]
+        code = timed_status(WARM, "copy", lambda: subprocess.run(copy).returncode)
+        if code:
+            raise subprocess.CalledProcessError(code, copy)
     return True
 
 
@@ -453,6 +496,67 @@ def limit(own, deadline):
     return min(limits, default=None)
 
 
+class Record:
+    """The file in the folder `CLIMON2_MUTATION_RECORD` names that says how this mutant's
+    run went; nothing where it names none, or before `open`, as in the mutator's baseline."""
+
+    def __init__(self):
+        self.folder = self.path = None
+
+    def open(self):
+        folder = os.environ.get(RECORD)
+        if folder is not None:
+            self.folder = Path(folder)
+            self.path = self.folder / f"{uuid.uuid4()}.run"
+
+    def note(self, line):
+        if self.path is not None:
+            with open(self.path, "a", encoding="utf-8") as file:
+                file.write(" ".join(line.split()) + "\n")
+
+    def has_failure(self):
+        """Whether some mutant's run has already failed outside its stages."""
+        return self.folder is not None and (self.folder / "failed").exists()
+
+    def fail(self, reason):
+        if self.path is not None:
+            self.note(f"failed {reason}")
+            (self.folder / "failed").touch()
+
+
+record = Record()
+
+
+def mutant_line(workspace, source):
+    """The first line of the mutated file `source` that is not the original's."""
+    original = workspace.parents[3] / source.relative_to(workspace)
+    pairs = zip(source.read_bytes().splitlines(), original.read_bytes().splitlines())
+    return next((at for at, (new, old) in enumerate(pairs, 1) if new != old), 0)
+
+
+def run_mutant():
+    """Runs a mutant's stages, and records whether one of them killed it. Its exit status
+    alone cannot say so: the mutator takes any failure of this script as a kill."""
+    record.open()
+    try:
+        workspace = Path.cwd()
+        source = mutated_source(workspace)
+        if record.path is not None:
+            named = source.relative_to(workspace).as_posix()
+            record.note(f"{named}:{mutant_line(workspace, source)}")
+        if record.has_failure():
+            record.note("skipped another mutant's run failed outside its stages")
+            return 1
+        record.note("preparing")
+        code = run()
+        if code == 0:
+            record.note("passed")
+        return code
+    except BaseException as error:
+        record.fail("".join(traceback.format_exception_only(error)))
+        raise
+
+
 def run():
     started = now()
     # The rustup proxy pins rustc for nested builds too; tests may substitute Cargo.
@@ -498,7 +602,10 @@ def unmutated(cargo, timeout_factor):
 def timed_status(stage, phase, work):
     """`work()`'s exit status, with its duration noted in the timings file, if one is named."""
     started = time.monotonic()
+    record.note(f"running {phase} {stage}")
     code = work()
+    if phase != "copy":
+        record.note(f"killed {phase} {stage} exit {code}" if code else "preparing")
     path = os.environ.get("CLIMON2_MUTATION_TIMINGS")
     if path is not None:
         workspace = Path.cwd()
@@ -540,6 +647,8 @@ def contain(command, timeout, build=IN_PLACE):
         os.environ, TMPDIR=str(scratch), TMP=str(scratch), TEMP=str(scratch),
         CLIMON2_TEST_TMP=str(scratch),
     )
+    # A test that runs this script is no mutant of the gate's.
+    environment.pop(RECORD, None)
     programs = program_timeouts(os.environ.get("CLIMON2_MUTATION_STAGE_TIMEOUTS"))
     if build.unchanged and programs is not None and programs.is_file():
         environment["CLIMON2_TEST_PROGRAM_TIMEOUTS"] = str(programs.resolve())
@@ -918,7 +1027,7 @@ def timed(command):
 def main(arguments):
     adopt_orphans()
     if not arguments:
-        return run()
+        return run_mutant() if is_overlay(Path.cwd()) else run()
     if arguments[0] == "sweep":
         return 1 if sweep(arguments[1:]) else 0
     root, cargo, timeout_factor, output, *sources = arguments

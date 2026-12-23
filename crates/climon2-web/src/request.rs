@@ -17,18 +17,18 @@
 //! 4. **The body** (413). A `POST` declares at most 16 KiB, and any other
 //!    request none. A request that declares its body in a way this web
 //!    monitor does not read is refused the same way.
+//! 5. **The build** (409), on a `POST` that is built. Its query must be
+//!    `build=` and this web monitor's own build, so a page of another
+//!    version learns that it is out of date.
 //!
 //! Every comparison is of the bytes as sent: no name is folded to one
 //! case, decoded, shortened or completed. The web monitor never learns an
 //! address from a request, and a refusal repeats nothing from one.
 //!
-//! 5. **The build** (409), on a `POST` that is built. Its query must be
-//!    `build=` and this web monitor's own build, so a page of another
-//!    version learns that it is out of date.
-//!
 //! A `POST` that passed all of these is answered once its body has
-//! arrived ([`crate::site`]). A request for the socket that passed the
-//! first four must be a WebSocket upgrade, or it gets the 400. An upgrade
+//! arrived (`Site::post` in `site.rs`). A request for the socket that
+//! passed the first four must be a WebSocket upgrade, or it gets the 400.
+//! An upgrade
 //! is always accepted: a page of another build learns that it is out of
 //! date from the socket's close code, which a page can read, where it
 //! could not read a status ([`crate::visitors`]). The passkey requests

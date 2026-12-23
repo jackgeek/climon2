@@ -38,43 +38,50 @@ pub(crate) enum Ending {
     Failed(String),
 }
 
-/// Why a pairing ended with nobody paired.
+/// Why a pairing ended with nobody paired: one of the five reasons below,
+/// each with its two wordings.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Why {
-    /// The code reached two minutes unused.
-    Expired,
-    /// The place that started it cancelled it, or went away.
-    Cancelled,
-    /// A newer pairing took its place.
-    Replaced,
-    /// Five wrong codes were entered.
-    WrongCodes,
-    /// A browser entered the code, and nobody approved it or cancelled
-    /// within five minutes.
-    Unanswered,
+pub(crate) struct Why {
+    word: &'static str,
+    said: &'static str,
 }
 
 impl Why {
+    /// The code reached two minutes unused.
+    pub(crate) const EXPIRED: Self = Self {
+        word: "expired",
+        said: "the code expired",
+    };
+    /// The place that started it cancelled it, or went away.
+    pub(crate) const CANCELLED: Self = Self {
+        word: "cancelled",
+        said: "it was cancelled",
+    };
+    /// A newer pairing took its place.
+    pub(crate) const REPLACED: Self = Self {
+        word: "replaced",
+        said: "a newer pairing took its place",
+    };
+    /// Five wrong codes were entered.
+    pub(crate) const WRONG_CODES: Self = Self {
+        word: "wrong_codes",
+        said: "five wrong codes were entered",
+    };
+    /// A browser entered the code, and nobody approved it or cancelled
+    /// within five minutes.
+    pub(crate) const UNANSWERED: Self = Self {
+        word: "unanswered",
+        said: "nobody approved the browser within five minutes",
+    };
+
     /// The word for it in an `ended` message and in a record.
     pub(crate) fn word(self) -> &'static str {
-        [
-            "expired",
-            "cancelled",
-            "replaced",
-            "wrong_codes",
-            "unanswered",
-        ][self as usize]
+        self.word
     }
 
     /// What a terminal line says of it.
     pub(crate) fn said(self) -> &'static str {
-        [
-            "the code expired",
-            "it was cancelled",
-            "a newer pairing took its place",
-            "five wrong codes were entered",
-            "nobody approved the browser within five minutes",
-        ][self as usize]
+        self.said
     }
 }
 
@@ -208,7 +215,7 @@ impl Pairing {
         address: &str,
         now: Duration,
     ) -> Duration {
-        self.end(Ending::Unpaired(Why::Replaced));
+        self.end(Ending::Unpaired(Why::REPLACED));
         self.unanswered = None;
         self.stage = Stage::Code {
             starter,
@@ -226,13 +233,13 @@ impl Pairing {
     pub(crate) fn turn(&mut self, now: Duration) {
         match &self.stage {
             Stage::Code { expires, .. } if now >= *expires => {
-                self.end(Ending::Unpaired(Why::Expired));
+                self.end(Ending::Unpaired(Why::EXPIRED));
             }
             Stage::Check {
                 expires, browser, ..
             } if now >= *expires => {
                 self.unanswered = Some(browser.key);
-                self.end(Ending::Unpaired(Why::Unanswered));
+                self.end(Ending::Unpaired(Why::UNANSWERED));
             }
             _ => {}
         }
@@ -301,7 +308,7 @@ impl Pairing {
             _ => false,
         };
         if spent {
-            self.end(Ending::Unpaired(Why::WrongCodes));
+            self.end(Ending::Unpaired(Why::WRONG_CODES));
         }
         Entry::Refused
     }
@@ -358,7 +365,7 @@ impl Pairing {
     pub(crate) fn cancel(&mut self, starter: Starter) -> bool {
         let own = self.starter() == Some(starter);
         if own {
-            self.end(Ending::Unpaired(Why::Cancelled));
+            self.end(Ending::Unpaired(Why::CANCELLED));
         }
         own
     }
@@ -534,7 +541,7 @@ pub(crate) mod tests {
         assert_eq!(pairing.enter("7KQ2MZ4X", stranger(), START), Entry::Refused);
         assert_eq!(
             pairing.events(),
-            [wrong(), ended(COMMAND, Ending::Unpaired(Why::WrongCodes))]
+            [wrong(), ended(COMMAND, Ending::Unpaired(Why::WRONG_CODES))]
         );
         assert_eq!(pairing.enter(CODE, phone(), START), Entry::Refused);
         assert_eq!(pairing.events(), []);
@@ -555,7 +562,7 @@ pub(crate) mod tests {
         pairing.turn(START + CODE_LASTS);
         assert_eq!(
             pairing.events(),
-            [ended(COMMAND, Ending::Unpaired(Why::Expired))]
+            [ended(COMMAND, Ending::Unpaired(Why::EXPIRED))]
         );
         assert_eq!(pairing.enter(CODE, phone(), START), Entry::Refused);
 
@@ -564,7 +571,7 @@ pub(crate) mod tests {
         assert_eq!(late, Entry::Refused);
         assert_eq!(
             pairing.events(),
-            [ended(COMMAND, Ending::Unpaired(Why::Expired))]
+            [ended(COMMAND, Ending::Unpaired(Why::EXPIRED))]
         );
         pairing.turn(START + 2 * CODE_LASTS);
         assert_eq!(pairing.events(), [], "once");
@@ -599,7 +606,7 @@ pub(crate) mod tests {
         pairing.turn(end);
         assert_eq!(
             pairing.events(),
-            [ended(COMMAND, Ending::Unpaired(Why::Unanswered))]
+            [ended(COMMAND, Ending::Unpaired(Why::UNANSWERED))]
         );
         assert_eq!(pairing.status(&phone().key), Status::Unanswered);
         assert_eq!(pairing.status(&stranger().key), Status::Ended);
@@ -635,7 +642,7 @@ pub(crate) mod tests {
             assert_eq!(
                 pairing.events(),
                 [
-                    ended(COMMAND, Ending::Unpaired(Why::Replaced)),
+                    ended(COMMAND, Ending::Unpaired(Why::REPLACED)),
                     event(OTHER, Happened::Started(HERE.to_owned())),
                 ]
             );
@@ -653,11 +660,11 @@ pub(crate) mod tests {
     #[test]
     fn each_ending_has_its_word() {
         let endings = [
-            Why::Expired,
-            Why::Cancelled,
-            Why::Replaced,
-            Why::WrongCodes,
-            Why::Unanswered,
+            Why::EXPIRED,
+            Why::CANCELLED,
+            Why::REPLACED,
+            Why::WRONG_CODES,
+            Why::UNANSWERED,
         ];
         assert_eq!(
             endings.map(Why::word),
@@ -709,7 +716,7 @@ pub(crate) mod tests {
             assert!(pairing.cancel(COMMAND));
             assert_eq!(
                 pairing.events(),
-                [ended(COMMAND, Ending::Unpaired(Why::Cancelled))]
+                [ended(COMMAND, Ending::Unpaired(Why::CANCELLED))]
             );
             assert!(!pairing.cancel(COMMAND), "once");
             assert_eq!(pairing.status(&phone().key), Status::Ended);

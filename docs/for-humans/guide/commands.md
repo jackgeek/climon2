@@ -571,9 +571,20 @@ code. After that the pairing ends by itself with nobody paired, and the
 command and the browser both say that the time ran out. Run `c2 web pair`
 again for a new code.
 
-A click works where the terminal reports clicks to programs, and only while
-the buttons are on screen: the keys always work. In a terminal too small to
-show both buttons whole, use the keys.
+Approve can be pressed, by a key or by a click, only while the terminal
+shows the address, the check number and both buttons whole. A terminal too
+small for that shows this in the dialog's place:
+
+```text
+The terminal is too small to approve here.
+Enlarge it to see the dialog.
+Escape or Ctrl+C cancels.
+```
+
+Only Escape and Ctrl+C do anything then. Enlarge the terminal and the
+dialog comes back, with Cancel chosen: any change of the terminal's size
+chooses Cancel again. A click works where the terminal reports clicks to
+programs; the keys always work.
 
 The command ends with 0 once the browser is paired, and prints the
 **browser ID**: eight characters that tell this browser from the others in

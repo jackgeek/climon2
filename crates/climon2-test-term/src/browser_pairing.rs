@@ -159,8 +159,8 @@ impl Browser {
         self.answered("/pair", &body)
     }
 
-    /// Asks after its pairing, and returns the result: `waiting`, `paired`
-    /// or `ended`.
+    /// Asks after its pairing, and returns the result: `waiting`, `paired`,
+    /// `unanswered` or `ended`.
     ///
     /// # Panics
     ///

@@ -318,16 +318,16 @@ pub(crate) mod tests {
             )
         );
         for (why, word, said) in [
-            (Why::Expired, "expired", "the code expired"),
-            (Why::Cancelled, "cancelled", "it was cancelled"),
-            (Why::Replaced, "replaced", "a newer pairing took its place"),
+            (Why::EXPIRED, "expired", "the code expired"),
+            (Why::CANCELLED, "cancelled", "it was cancelled"),
+            (Why::REPLACED, "replaced", "a newer pairing took its place"),
             (
-                Why::WrongCodes,
+                Why::WRONG_CODES,
                 "wrong_codes",
                 "five wrong codes were entered",
             ),
             (
-                Why::Unanswered,
+                Why::UNANSWERED,
                 "unanswered",
                 "nobody approved the browser within five minutes",
             ),

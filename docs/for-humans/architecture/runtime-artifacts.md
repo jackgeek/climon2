@@ -433,12 +433,14 @@ running on another machine, from that machine's own install.
 Dashed arrows above point from consumer to provider, not in the direction
 [bytes](../protocol/TERMS.md#byte) happen to flow.
 No native client library is assumed inside a browser. How a browser signs in
-and what it exchanges with the web monitor are agreed, and unimplemented, in
-the [web view protocol](../protocol/web-view/README.md);
+and what it exchanges with the web monitor are agreed in
+the [web view protocol](../protocol/web-view/README.md), and implemented
+there as far as pairing;
 same-[UID](../protocol/TERMS.md#uid)/private-directory local checks do not define
-them. Of the web monitor only its start and its page's files are built
-(#1325 and #1329, below): it shows no session yet, and each dashed arrow at
-`climon2-web` is still planned.
+them. Of the web monitor its start, its page's files, the checks on every
+request and pairing are built (#1325, #1329, #1331 and #1332, below): it
+shows no session yet, and each dashed arrow at `climon2-web` is still
+planned.
 
 **Current (#1325):** every version folder on macOS and x86-64 GNU/Linux ships
 the `climon2-web` executable. `c2 web` and `c2 w` reach it through the
@@ -458,13 +460,27 @@ Windows no version folder holds a `climon2-web.exe` yet
 **Current (#1329):** the `climon2-web` executable holds its page: the
 document, one script, one stylesheet, the terminal's font, two icons and the
 web app manifest, with a compressed copy of each text file. It answers a
-request for one of them from memory, and every other HTTP request with one
-fixed refusal. No file of the page is in the version folder or anywhere else
+request for one of them from memory. Every request passes the same checks
+first, and one that fails a check gets that check's fixed refusal (#1331). No file of the page is in the version folder or anywhere else
 on disk, and the executable has no way to read one from there. The page is
 built when the executable is: building `climon2-web` needs Bun, which the
 crate's build script fetches and checks against the hashes in `pins/bun.txt`
 ([development](../development.md#what-you-need)). Bun is not in any release
 and never runs on a user's machine. The page shows an empty terminal so far.
+
+**Current (#1332):** while it runs, the web monitor listens on a command
+socket too: a Unix domain socket, `web.sock`, in the private
+[runtime directory](../../../GLOSSARY.md#sessions) of its climon2 home.
+`web/state.json` names its path. Only the commands of `c2 web` connect to
+it, and each end checks that the other is a process of the same user
+before a byte is read. `c2 web pair` is the one command built: the same
+`climon2-web` executable, run with `pair`, which shows a
+[pairing code](../../../GLOSSARY.md#web-monitor) and asks its user to
+approve the browser that entered it. A browser enters the code with an HTTP
+request to the web monitor's own port. An approved browser's public key,
+name and address are kept in `web/browsers.json` in the home, readable by
+its owner alone and private to climon2 as the other files of the `web`
+folder are. The web monitor holds no private key of a browser.
 
 **Current (#499):** every version folder on macOS and x86-64 GNU/Linux ships
 the `climon2-relay` executable. `c2 relay` and `c2 r` reach it through the

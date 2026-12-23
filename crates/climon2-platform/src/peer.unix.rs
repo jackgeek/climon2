@@ -13,17 +13,19 @@ pub(super) fn accept(listener: &SocketListener) -> io::Result<SocketStream> {
     Ok(stream)
 }
 
+/// Refuses `stream` unless the user at its other end is this process's
+/// effective user. A test build whose test says so refuses every stream
+/// (`peer.hook.rs`).
 pub(super) fn authenticate(stream: &SocketStream) -> io::Result<()> {
+    #[cfg(feature = "test-hooks")]
+    super::hook::refusal()?;
     authenticate_uid(stream, effective_uid())
 }
 
 /// Refuses `stream` unless the user at its other end is `expected`.
 fn authenticate_uid(stream: &SocketStream, expected: u32) -> io::Result<()> {
     if super::os::uid(stream)? != expected {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "peer UID mismatch",
-        ));
+        return Err(super::mismatch());
     }
     Ok(())
 }

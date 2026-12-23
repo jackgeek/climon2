@@ -196,6 +196,10 @@ const FIXTURE_REPLAYS: &[(&str, &str)] = &[
         "crates/climon2-link/tests/content/mod.rs",
         "#518: the content fixtures themselves, which the replay above loads",
     ),
+    (
+        "crates/climon2-monitor-tui/src/router/tests/cases.rs",
+        "#1321: replays every routing case climon2-monitor's tests generate through the router",
+    ),
 ];
 
 #[test]

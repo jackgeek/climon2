@@ -31,6 +31,9 @@ p256 = { version = "0.14", default-features = false, features = ["ecdsa", "ecdh"
 # SHA-256: the check number and the browser ID (ADR 0024), at the version
 # the link code pins.
 sha2 = { version = "=0.11.3", default-features = false }
+# Reads a JSON object that came from outside member by member, to refuse
+# one that names a member twice (ADR 0024).
+serde.workspace = true
 # Writes and reads the state file and the file of paired browsers, and
 # reads and writes the JSON of the pairing requests and the command socket.
 serde_json.workspace = true

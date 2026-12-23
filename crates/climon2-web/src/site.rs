@@ -23,7 +23,6 @@ use crate::{
     supplied::Supplied,
     visitors::Desk,
 };
-use serde_json::Value;
 use std::{
     io,
     path::{Path, PathBuf},
@@ -62,9 +61,10 @@ pub(crate) struct Site {
 }
 
 /// The text of each member of the JSON object `body` holds, when it has
-/// exactly the members `names` and each is text. None for anything else.
+/// exactly the members `names`, each once, and each is text. None for
+/// anything else.
 fn members<const N: usize>(body: &[u8], names: [&str; N]) -> Option<[String; N]> {
-    let value: Value = serde_json::from_slice(body).ok()?;
+    let value = json::object(body)?;
     Some(json::exactly(&value, names)?.map(str::to_owned))
 }
 
@@ -118,7 +118,7 @@ impl Site {
         Self {
             pairing: Pairing::new(),
             folder: folder.to_owned(),
-            address: format!("http://localhost:{port}"),
+            address: answers::localhost(port),
             random,
         }
     }
@@ -292,7 +292,7 @@ pub(crate) mod tests {
         site.turn(at(end));
         assert_eq!(status(&mut site, BASE_POINT), "{\"result\":\"unanswered\"}");
         assert_eq!(status(&mut site, DOUBLED), "{\"result\":\"ended\"}");
-        let ended = Happened::Ended(Ending::Unpaired(Why::Unanswered));
+        let ended = Happened::Ended(Ending::Unpaired(Why::UNANSWERED));
         assert_eq!(site.events().pop().map(|event| event.happened), Some(ended));
         assert!(!site.approve(COMMAND, "Phone", at(end)));
         assert_eq!(browsers::read(folder.path()).unwrap(), []);
@@ -442,6 +442,11 @@ pub(crate) mod tests {
             "{\"code\":\"22222222\",\"key\":\"\",\"name\":\"n\"}".to_owned(),
             format!("{{\"code\":\"22222222\",\"key\":\"{key}\",\"name\":\"n\"}} x"),
             format!("{{\"code\":\"wrong\",\"key\":\"{off_curve}\",\"name\":\"n\"}}"),
+            // A member twice, whether it says the same both times or not.
+            format!("{{\"code\":\"22222222\",\"key\":\"{key}\",\"name\":\"n\",\"name\":\"n\"}}"),
+            format!(
+                "{{\"key\":\"{off_curve}\",\"code\":\"22222222\",\"key\":\"{key}\",\"name\":\"n\"}}"
+            ),
         ];
         for body in &pairs {
             assert_eq!(posted(&mut site, Post::Pair, HERE, body), bad(), "{body}");
@@ -455,6 +460,7 @@ pub(crate) mod tests {
             &format!("{{\"key\":\"{off_curve}\"}}"),
             &format!("{{\"key\":\"{key}\",\"code\":\"22222222\"}}"),
             &format!("{{\"code\":\"22222222\",\"key\":\"{key}\",\"name\":\"n\"}}"),
+            &format!("{{\"key\":\"{key}\",\"key\":\"{key}\"}}"),
         ] {
             assert_eq!(posted(&mut site, Post::Status, HERE, body), bad(), "{body}");
         }
@@ -635,7 +641,7 @@ pub(crate) mod tests {
         assert!(site.cancel(COMMAND));
         assert_eq!(
             site.events().last().unwrap().happened,
-            Happened::Ended(Ending::Unpaired(Why::Cancelled))
+            Happened::Ended(Ending::Unpaired(Why::CANCELLED))
         );
     }
 }

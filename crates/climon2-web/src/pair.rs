@@ -16,7 +16,7 @@
 //!   and shown in quotes.
 //! - The terminal is given back as it was however the command ends
 //!   ([`console`]).
-use crate::{Error, page, state};
+use crate::{Error, answers, control::LINE_MOST, page, state};
 use approval::{Frame, Size};
 use climon2_core::{exit, layout::HomeLayout};
 use climon2_platform::{connection, peer, runtime::SocketStream};
@@ -30,9 +30,7 @@ use std::{
 mod approval;
 mod console;
 mod dialogue;
-
-/// The most bytes of one message of the command socket.
-const LINE_MOST: usize = 65_536;
+mod keys;
 
 const NO_WEB_MONITOR: &str = "no web monitor is running; start one with c2 web";
 const NO_TERMINAL: &str =
@@ -51,7 +49,7 @@ pub(crate) fn pair(home: &Path) -> Result<u32, Error> {
     let (stream, port) = connected(&home.web())?;
     needs_terminal(io::stdin().is_terminal(), io::stdout().is_terminal())?;
     let mut console = console::Console::open(stream)?;
-    let dialogue = Dialogue::at(format!("http://localhost:{port}"), page::BUILD);
+    let dialogue = Dialogue::at(answers::localhost(port), page::BUILD);
     converse(dialogue, &mut console)
 }
 

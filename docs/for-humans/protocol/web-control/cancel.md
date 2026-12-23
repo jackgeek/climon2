@@ -16,13 +16,14 @@ Allowed once, after the `code` message of [pair](pair.md) and before `ended`.
 
 ## The web monitor answers
 
-The `ended` message of [pair](pair.md) with `result` `cancelled`, and ends the
-connection.
+The [web monitor](../../../../GLOSSARY.md#web-monitor) sends the `ended` message
+of [pair](pair.md) with `result` `cancelled`, and ends the connection.
 
 ## Rules
 
-- The code is worth nothing from then on, and a browser that waits for
-  approval is told that its pairing ended.
+- The [pairing code](../../../../GLOSSARY.md#web-monitor) is worth nothing
+  from then on, and a browser that waits for approval is told that its
+  pairing ended.
 - Closing the connection has the same effect. `cancel` only lets the command
   hear that it was done.
 

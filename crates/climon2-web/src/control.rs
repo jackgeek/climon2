@@ -72,9 +72,10 @@ struct Connection {
 }
 
 /// The message `line` holds: its `type` and the whole object. None for
-/// anything but an object whose `type` is text.
+/// anything but an object that names no member twice and whose `type` is
+/// text.
 fn message(line: &[u8]) -> Option<(String, Value)> {
-    let message: Value = serde_json::from_slice(line).ok()?;
+    let message = json::object(line)?;
     let [kind] = json::texts(&message, ["type"])?;
     Some((kind.to_owned(), message))
 }
@@ -586,7 +587,7 @@ mod tests {
         let mut command = desk.sent(&[HELLO, PAIR]);
         command.say("{\"type\":\"cancel\"}");
         let events = desk.turn();
-        let cancelled = Happened::Ended(Ending::Unpaired(Why::Cancelled));
+        let cancelled = Happened::Ended(Ending::Unpaired(Why::CANCELLED));
         assert_eq!(events.last().unwrap().happened, cancelled);
         assert_eq!(command.heard(), Some(hello()));
         assert_eq!(command.heard(), Some(code()));
@@ -608,7 +609,7 @@ mod tests {
             }
             drop(command);
             let events = desk.turn();
-            let cancelled = Happened::Ended(Ending::Unpaired(Why::Cancelled));
+            let cancelled = Happened::Ended(Ending::Unpaired(Why::CANCELLED));
             assert_eq!(events.last().unwrap().happened, cancelled, "{entered}");
             assert_eq!(desk.control.len(), 0);
             assert!(desk.enter("22222222").contains("refused"));
@@ -704,6 +705,15 @@ mod tests {
                 "{\"type\":\"pair\",\"name\":\"http://localhost:7280\"}",
             ],
             &[HELLO, "{\"type\":\"unpair\",\"browser\":\"9ce2277e\"}"],
+            // A member twice.
+            &[
+                HELLO,
+                "{\"type\":\"pair\",\"address\":\"http://localhost:7280\",\"address\":\"http://localhost:7280\"}",
+            ],
+            &[
+                HELLO,
+                "{\"type\":\"pair\",\"type\":\"pair\",\"address\":\"http://localhost:7280\"}",
+            ],
         ];
         for lines in cases {
             let mut desk = desk();
@@ -729,7 +739,7 @@ mod tests {
             let mut command = desk.sent(&[HELLO, PAIR]);
             command.say(line);
             let events = desk.turn();
-            let cancelled = Happened::Ended(Ending::Unpaired(Why::Cancelled));
+            let cancelled = Happened::Ended(Ending::Unpaired(Why::CANCELLED));
             assert_eq!(events.last().unwrap().happened, cancelled, "{line}");
             assert!(desk.enter("22222222").contains("refused"), "{line}");
         }
@@ -847,7 +857,7 @@ mod tests {
         desk.control.connections[0].unsent.push(b'\n');
         desk.control.send(&mut desk.site);
         assert_eq!(desk.control.len(), 0);
-        let cancelled = Happened::Ended(Ending::Unpaired(Why::Cancelled));
+        let cancelled = Happened::Ended(Ending::Unpaired(Why::CANCELLED));
         assert_eq!(desk.site.events().last().unwrap().happened, cancelled);
     }
 

@@ -176,8 +176,8 @@ impl Dialogue {
 
     /// The approval dialog as a terminal of `size` shows it now. Nothing
     /// while it is not open.
-    fn drawn(&self, size: Size) -> Vec<Step> {
-        match &self.stage {
+    fn drawn(&mut self, size: Size) -> Vec<Step> {
+        match &mut self.stage {
             Stage::Deciding(approval) => vec![Step::Draw(approval.frame(size))],
             _ => Vec::new(),
         }
@@ -553,6 +553,35 @@ pub(crate) mod tests {
         let drawn = dialogue.take(Input::Resized, narrow);
         assert_eq!(frame(&drawn), &approval("Safari").frame(narrow));
         assert!(!frame(&drawn).clickable);
+    }
+
+    /// Keys that come from a terminal that has changed its size, before
+    /// the dialog is drawn for the new size, approve nothing: the dialog is
+    /// drawn again, with Cancel chosen. Too small to show it, the terminal
+    /// is told so, and enlarged again it shows the dialog as it opened.
+    #[test]
+    fn keys_from_a_resized_terminal_approve_nothing() {
+        let small = Size { rows: 10, ..WIDE };
+        let mut dialogue = deciding();
+        dialogue.take(keys(b"\t"), WIDE);
+        let drawn = dialogue.take(keys(b"\r"), small);
+        assert!(!frame(&drawn).clickable);
+        assert_eq!(
+            shown(frame(&drawn))[0],
+            "The terminal is too small to approve here."
+        );
+        assert_eq!(drawn.len(), 1, "nothing is sent: {drawn:?}");
+        let drawn = dialogue.take(keys(b"\t\r"), WIDE);
+        assert_eq!(drawn.len(), 1, "nothing is sent: {drawn:?}");
+        assert_eq!(shown(frame(&drawn))[10], "  [  Approve  ]   [> Cancel <]");
+        let approved = dialogue.take(keys(b"\t\r"), WIDE);
+        assert_eq!(
+            approved,
+            [
+                Step::Close,
+                Step::Send(json!({ "type": "approve", "name": "Safari" }))
+            ]
+        );
     }
 
     /// A web monitor of another build is asked for nothing: the command

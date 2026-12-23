@@ -20,6 +20,8 @@ pub mod release;
 pub mod remote;
 /// HOS-01's check that the host was asked nothing, naming any sender (#814).
 pub mod requests;
+/// The links' clocks of a hub monitor that faces a link peer stand-in.
+pub mod still;
 
 use climon2_core::metadata::SessionMetadata;
 use climon2_platform::process;

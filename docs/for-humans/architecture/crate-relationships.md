@@ -83,7 +83,7 @@ flowchart TB
 | `climon2-monitor` | The [monitor library](../../../GLOSSARY.md#sessions): a whole monitor with no interface of its own, which tracks every live session and decides what each action does. One consumer thread steps it; the terminal interface is its one consumer today. |
 | `climon2-embed` | [Client embedding](../../../GLOSSARY.md#sessions): loading a release's client library and running one client instance for one session. The monitor uses it for local sessions, and the relay for each session stream. |
 | `climon2-relay` | The [relay](../../../GLOSSARY.md#monitor-links) that `c2 relay` runs on macOS, Linux and Windows (#548), with a terminal interface of its own. It binds its listener, mints link invitations, pairs with hub monitors, accepts their links and, while linked, advertises its home's sessions and runs a client for each session stream its hub monitor opens. It never depends on the monitor library. |
-| `climon2-web` | The [web monitor](../../../GLOSSARY.md#web-monitor) that `c2 web` runs on macOS and Linux. So far it checks `config.toml`, listens on the machine's loopback addresses, lets one run in a climon2 home at a time and serves its page, an empty terminal so far; every other request gets one fixed refusal, and it shows no session yet. The crate holds the page's sources, and its build script builds them with Bun and compiles the result in ([#1329](https://github.com/jackgeek/climon2/issues/1329)). It checks the monitor's part of `config.toml` through `climon2-config`. On Windows its executable only says that the web monitor is not available there yet ([#1433](https://github.com/jackgeek/climon2/issues/1433)). |
+| `climon2-web` | The [web monitor](../../../GLOSSARY.md#web-monitor) that `c2 web` runs on macOS and Linux. So far it checks `config.toml`, listens on the machine's loopback addresses, lets one run in a climon2 home at a time and serves its page, an empty terminal so far; it checks every request and refuses what fails a check, pairs a browser that `c2 web pair`, the same binary, approves ([#1332](https://github.com/jackgeek/climon2/issues/1332)), and shows no session yet. The crate holds the page's sources, and its build script builds them with Bun and compiles the result in ([#1329](https://github.com/jackgeek/climon2/issues/1329)). It checks the monitor's part of `config.toml` through `climon2-config`. On Windows its executable only says that the web monitor is not available there yet ([#1433](https://github.com/jackgeek/climon2/issues/1433)). |
 | `climon2-link` | The link code of [monitor links](../../../GLOSSARY.md#monitor-links): what a hub monitor and a relay say to each other over a plain byte stream. It performs no input or output and takes the time and its randomness from its caller. It holds the opening exchange, the pinned-key handshake, framing and pairing, which the monitor library and the relay run over their TCP connections. |
 
 ## Planned dependencies
@@ -165,6 +165,7 @@ flowchart TB
         install["climon2-install"]
         tui["climon2-monitor-tui"]
         monitor["climon2-monitor"]
+        vt["climon2-vt"]
         embed["climon2-embed"]
         relay["climon2-relay"]
         web["climon2-web"]
@@ -204,6 +205,8 @@ flowchart TB
     e2e -.->|"dev"| install
     e2e -.->|"dev"| link
     e2e -.->|"dev"| test_term
+    e2e -.->|"dev: the library's restoration on demand"| monitor
+    e2e -.->|"dev"| vt
     fixtures --> core
     fixtures --> platform
     fixtures -.->|"dev"| test_term
@@ -324,18 +327,23 @@ dependency of this crate as well as of the monitor's terminal interface.
 **Current (#1325):** `climon2-web` exists, with the `climon2-web` binary
 that `c2 web` starts. It consumes `climon2-core` for the command's arguments,
 the home's layout and the read of `config.toml`, `climon2-platform` for the
-home, its lock, private files, signals and the loopback listener, and
+home, its lock, private files, signals, the loopback listener and, for
+pairing (#1332), the command socket, its peer check, the terminal of
+`c2 web pair` and random bytes, and
 `climon2-config` for the check that the monitor's limits hold one session.
 The architecture guard allows it those three and the monitor library, and
 rejects any other workspace edge: to `climon2-vt` and to `climon2-relay`,
 in its tests too, and to any other program. No crate depends on it. Its
 third-party crates so far are `httparse`, which reads a request's first line
-and headers, and `serde_json`, both from the list of
+and headers, `serde` and `serde_json` for JSON, `tracing` for its log and,
+for pairing (#1332), `p256`, `sha2` and `base64`, all from the list of
 [ADR 0024](../../adr/0024-web-monitor-links-a-closed-list-of-crates.md); the
-guard rejects any crate outside that list, Ratatui among them. On Unix its
-tests consume `climon2-test-term` for the Web harness, and the harness
-consumes it only to unify `test-hooks` into the test build, where the
-feature marks the executable as a test build and gates no hook yet.
+guard rejects any crate outside that list, Ratatui among them. Its
+tests consume `climon2-test-term` for the give-up limit, the emulated
+terminal and, on Unix, the Web harness and the browser stand-in. The harness
+consumes it on Unix only to unify `test-hooks` into the test build, where
+the feature marks the executable as a test build and compiles in the clock
+a test moves and, through `climon2-platform`, the peer check's hook.
 
 **Current (#1329):** `climon2-web` holds the page: its sources are in the
 crate's `page` folder, and the crate's build script builds them and writes
@@ -365,7 +373,8 @@ interface and the CLI reach the link code only through them. The test-only
 [link peer stand-in](../../../GLOSSARY.md#testing), which speaks the link's
 bytes itself. It also consumes `climon2-embed` as a dev-dependency, for the
 monitor Open families the content capture asks for as a hub monitor does
-(#518).
+(#518), and to run an instance that yields and retakes a real session
+(#1309).
 
 **Current (#75):** the [client library](../../../GLOSSARY.md#sessions)'s `cdylib`,
 `libclimon2_client.dylib` on macOS and `libclimon2_client.so` on Linux, is an

@@ -381,8 +381,14 @@ Two builds of the same sources give the same files, byte for byte.
   presses nothing, where the terminal marks a paste (bracketed paste): its
   characters go into the name. A terminal that does not mark a paste
   gives it as keys. The buttons stay where they
-  are whatever the browser called itself, and the terminal reports clicks
-  only while they are on screen.
+  are whatever the browser called itself.
+- Approve can be pressed, by a key or by a click, only while the terminal
+  shows the address, the check number and both buttons whole, as the dialog
+  was last drawn. A terminal too small for that shows no part of the
+  dialog: it says that it is too small, reports no clicks, and only Escape
+  and Ctrl+C do anything there. Keys from a terminal that changed its size
+  count for nothing until the dialog is drawn for the new size, and it is
+  drawn then with Cancel chosen.
 - The command gives the terminal back as it was when it ends, a signal and
   a panic included. A process that is killed outright cannot.
 - `browsers.json` holds public keys only. A file that cannot be read as the
