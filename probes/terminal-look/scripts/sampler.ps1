@@ -72,6 +72,25 @@ function Mouse-Automatic {
   Set-Gesture 'after'
 }
 
+# Right-clicks in the magenta box of the paste step, with the step's text
+# already on the clipboard, and shows what the window looked like after.
+function Paste-Automatic([string]$step) {
+  $p = Picture "$step-before"
+  $found = & $ProbeExe find --png $p.png --rgb ff00ff | ConvertFrom-Json
+  if (-not $found) { Add-Record $log @{ sampled = $step; error = 'target box not found in the picture' }; return }
+  $r = $p.rect; $b = $found.bbox
+  $cx = [int]($r.Left + ($b[0] + $b[2]) / 2); $cy = [int]($r.Top + ($b[1] + $b[3]) / 2)
+  [Look]::SetForegroundWindow([IntPtr]$Window) | Out-Null
+  Set-Gesture $step; Start-Sleep -Milliseconds 300
+  [Look]::Move($cx, $cy); Start-Sleep -Milliseconds 80; [Look]::Down(1); Start-Sleep -Milliseconds 80; [Look]::Up(1)
+  Start-Sleep -Milliseconds 1500
+  Picture "$step-after" | Out-Null
+  Add-Record $log @{ sampled = $step; clicked_screen = @($cx, $cy); clipboard_after = "$(Clip)" }
+  # Close a menu or a question the host may have opened; the Escape is tagged so.
+  Set-Gesture "$step-escape"; [Look]::KeyDown($VK.Escape); [Look]::KeyUp($VK.Escape); Start-Sleep -Milliseconds 500
+  Set-Gesture 'after'
+}
+
 $handled = @{}
 for ($n = 0; $n -lt 3000; $n++) {
   if (Test-Path $probeOut) {
@@ -92,6 +111,8 @@ for ($n = 0; $n -lt 3000; $n++) {
         'glyphs' { $p = Picture $step; & $ProbeExe scan --png $p.png --expect (Join-Path $Dir 'glyphs.expect.json') --tag $step | Add-Content -Encoding utf8 $log; break }
         'title-*' { Title-Sample $step; break }
         'mouse' { Mouse-Automatic; break }
+        'paste-*-set' { Set-Clipboard -Value $rec.clipboard; Add-Record $log @{ sampled = $step; clipboard_set = "$(Clip)" }; break }
+        'paste-*' { Paste-Automatic $step; break }
         'mouse-copied' { Add-Record $log @{ sampled = $step; clipboard = (Clip) }; break }
         'clipboard-*-before' { Set-Clipboard -Value $sentinel; break }
         'clipboard-*' {

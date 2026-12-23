@@ -8,13 +8,14 @@ use crate::util::{emit, hex, now_ms, shown, Args};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 
-const STEPS: [&str; 7] = [
+const STEPS: [&str; 8] = [
     "env",
     "queries",
     "colours",
     "glyphs",
     "title",
     "mouse",
+    "paste",
     "clipboard",
 ];
 
@@ -53,6 +54,7 @@ pub fn run(a: &Args) {
             "glyphs" => glyphs(&mut run),
             "title" => title(&mut run),
             "mouse" => mouse(&mut run),
+            "paste" => paste(&mut run),
             "clipboard" => clipboard(&mut run),
             other => panic!("unknown step {other:?}; the steps are {STEPS:?}"),
         }
@@ -116,14 +118,9 @@ impl Run {
         let other: Vec<String> = tokens
             .iter()
             .filter(|t| replies::mouse(t).is_none())
-            .map(|t| match t {
-                Token::Other(b) => shown(b),
-                Token::Csi(p, f) => shown(&[b"\x1b[".as_slice(), p, &[*f]].concat()),
-                Token::Osc(b) => format!("OSC {}", shown(b)),
-                Token::Dcs(b) => format!("DCS {}", shown(b)),
-            })
+            .map(token_text)
             .collect();
-        json!({"t_ms": now_ms(), "gesture": gesture, "mouse": mice, "other": other})
+        json!({"t_ms": now_ms(), "gesture": gesture, "mouse": mice, "other": other, "order": ordered(bytes)})
     }
 
     fn write_expect(&self, name: &str, expect: &Value) {
@@ -131,6 +128,37 @@ impl Run {
             std::fs::write(dir.join(format!("{name}.expect.json")), expect.to_string()).unwrap();
         }
     }
+}
+
+fn token_text(t: &Token) -> String {
+    match t {
+        Token::Other(b) => shown(b),
+        Token::Csi(p, f) => shown(&[b"\x1b[".as_slice(), p, &[*f]].concat()),
+        Token::Osc(b) => format!("OSC {}", shown(b)),
+        Token::Dcs(b) => format!("DCS {}", shown(b)),
+    }
+}
+
+/// Everything in `bytes` in the order it arrived: each mouse report as
+/// `mouse <button> <press|release|motion>`, anything else as it was sent.
+/// `mouse` and `other` in a chunk lose the order between the two.
+pub fn ordered(bytes: &[u8]) -> Vec<String> {
+    replies::tokens(bytes)
+        .iter()
+        .map(|t| match replies::mouse(t) {
+            Some(m) => {
+                let what = if m["motion"] == true {
+                    "motion"
+                } else if m["release"] == true {
+                    "release"
+                } else {
+                    "press"
+                };
+                format!("mouse {} {what}", m["button"].as_str().unwrap_or("?"))
+            }
+            None => token_text(t),
+        })
+        .collect()
 }
 
 fn env() {
@@ -422,6 +450,60 @@ fn mouse(run: &mut Run) {
     emit(json!({"step": "mouse", "input": got}));
 }
 
+/// What a right-click paste would put on the clipboard: one short line,
+/// then three lines with Windows line ends.
+pub const PASTES: [(&str, &str); 2] = [
+    ("paste-one-line", "c2probe line 1"),
+    (
+        "paste-three-lines",
+        "c2probe line 1\r\nc2probe line 2\r\nc2probe line 3",
+    ),
+];
+
+/// The monitor's mouse modes with bracketed paste (2004) on, as the monitor
+/// has them. For each text the sampler puts it on the clipboard
+/// (`<name>-set`) and right-clicks in the box (`<name>`); every chunk's
+/// `order` shows whether the host pasted, how it framed the text, and where
+/// the paste fell between the button's press and release.
+fn paste(run: &mut Run) {
+    let mut out = String::from(
+        "\x1b[?1049h\x1b[?25l\x1b[0m\x1b[2J\x1b[?1000h\x1b[?1002h\x1b[?1006h\x1b[?2004h",
+    );
+    out.push_str("\x1b[1;3Hc2probe paste: SGR mouse reporting and bracketed paste are on");
+    let target = [0xff, 0x00, 0xff];
+    for row in 4..10 {
+        out.push_str(&format!("\x1b[{row};5H{}{:40}\x1b[0m", sgr_bg(target), ""));
+    }
+    run.term.write(out.as_bytes());
+    for (name, text) in PASTES {
+        run.pause(&format!("{name}-set"), json!({"clipboard": text}));
+        let got = if run.by_hand {
+            run.term.write(
+                b"\x1b[12;3H\x1b[2KRight-click inside the box, wait a second, then press Enter.",
+            );
+            let mut got = Vec::new();
+            let start = now_ms();
+            while now_ms() - start < run.wait as f64 {
+                let bytes = run.term.read(50);
+                if bytes.is_empty() {
+                    continue;
+                }
+                got.push(run.chunk(&bytes, name.to_string()));
+                // A pasted line end is not the person's Enter.
+                if bytes == b"\r" {
+                    break;
+                }
+            }
+            got
+        } else {
+            run.pause(name, json!({"target": hex(target), "clipboard": text}))
+        };
+        emit(json!({"step": name, "clipboard": text, "input": got}));
+    }
+    run.term
+        .write(b"\x1b[?2004l\x1b[?1006l\x1b[?1002l\x1b[?1000l\x1b[0m\x1b[?25h\x1b[?1049l");
+}
+
 /// `size` bytes of printable ASCII that say their own size.
 pub fn payload(size: usize) -> Vec<u8> {
     let head = format!("c2probe-{size}:");
@@ -463,6 +545,22 @@ fn clipboard(run: &mut Run) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keeps_the_order_of_a_paste_between_press_and_release() {
+        let got = ordered(b"\x1b[<2;5;5M\x1b[200~c2probe line 1\x1b[201~\x1b[<2;5;5m");
+        assert_eq!(
+            got,
+            vec![
+                "mouse right press",
+                "\\e[200~",
+                "c2probe line 1",
+                "\\e[201~",
+                "mouse right release"
+            ]
+        );
+        assert_eq!(ordered(b"\x1b[<32;5;5M"), vec!["mouse left motion"]);
+    }
 
     #[test]
     fn payload_has_its_size_and_says_it() {

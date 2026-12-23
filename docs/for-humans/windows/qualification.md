@@ -516,17 +516,17 @@ both with default settings. The limits that follow:
   Backgrounds, frames and block characters keep their colour.
 - **The title.** Windows Terminal shows `🔗 climon2` and the count in the
   tab and the window title. It keeps no title stack, so the monitor cannot
-  restore the earlier title itself. In the measured runs, started from
-  PowerShell, the earlier title was back after exit; what restored it is
-  not known, so neither outcome is promised. VS Code shows no title, and so
-  no count, unless `terminal.integrated.tabs.title` includes `${sequence}`.
+  restore the earlier title itself. Started from `cmd` or PowerShell, the
+  tab shows the shell's own title again as soon as the monitor exits. VS
+  Code shows no title, and so no count, unless
+  `terminal.integrated.tabs.title` includes `${sequence}`.
 - **The mouse.** Both hosts report Alt with a click or a drag. Neither
   reports Shift: Shift with the mouse makes the host's own selection, which
   Windows Terminal copies with Ctrl+C. A right-click reaches the monitor in
   both. **VS Code also pastes the clipboard into the terminal on a
   right-click**, as `terminal.integrated.rightClickBehavior` is `copyPaste`
-  by default on Windows, so the monitor receives the clipboard's text as
-  input straight after the click.
+  by default on Windows, so the monitor receives the clipboard's text
+  between the right button's press and its release, as a bracketed paste.
 - **Copying.** An OSC 52 copy of 64 KiB, the monitor's largest, reaches the
   clipboard whole in both hosts while the terminal has the focus.
 - **Half and eighth blocks.** Both hosts draw them without gaps at their

@@ -21,12 +21,11 @@ says how the probe is run.
 
 What the runs showed that the expectations did not say:
 
-1. **Windows Terminal showed the old title again after the probe exited.**
-   Neither pop restored a title, as expected, and the tab still read
-   `🔗 climon2` at the last step. Two seconds after the probe exited the tab
-   read `Administrator: Windows PowerShell`, its title before the run, in
-   both Windows Terminal runs. The PowerShell 7 that started the probe was
-   still running then. What put the title back is not isolated: see
+1. **Windows Terminal shows the shell's title again once the program
+   exits.** Neither pop restored a title, as expected, and the tab still
+   read `🔗 climon2` at the last step. But the tab did not keep it: started
+   from `cmd` and from PowerShell 7, the title was the shell's own within
+   a tenth of a second of the probe exiting. See
    [The title stack](#3-the-title-stack).
 2. **Synthetic input does not show everything a hand does.** In Windows
    Terminal the synthetic drags produced a press and a release and no motion
@@ -39,9 +38,11 @@ What the runs showed that the expectations did not say:
    bit clear. The synthetic Shift-click sent no report at all. The record
    cannot say whether Shift was down for those clicks, so the by-hand record
    is not counted, and "Shift never arrives" rests on the synthetic run.
-4. **VS Code's paste on a right-click arrived before the release report**:
-   the press report, then the clipboard's text as plain input, then the
-   release. This confirms the expectation, and adds the order.
+4. **VS Code's paste on a right-click arrives before the release report**,
+   and with bracketed paste on it is framed: the press report, then
+   `CSI 200 ~`, the clipboard's text and `CSI 201 ~`, then the release.
+   This confirms the expectation, and adds the order and the framing. See
+   [The mouse](#5-to-7-the-mouse).
 
 The probe program is `probes/terminal-look`, a crate outside the workspace
 that is never built by the workspace's jobs and never shipped. It builds on
@@ -58,10 +59,10 @@ clipboard, and clicks and drags in it. `probe scan` reads the pictures.
 | --- | --- | --- | --- |
 | 1. OSC 10, 11 and 4 are answered | Yes, through ConPTY | Yes, through ConPTY | Both: **yes**, all 18 replies |
 | 2. 24-bit colour is drawn exactly (the brightened highlight, `fill`, the gray line, the backdrop) | Yes | Backgrounds and block glyphs yes; **text** foregrounds no where contrast is under 4.5 | Both **as expected**: Windows Terminal all exact; VS Code all exact but the low-contrast text |
-| 3. A title stack for `CSI 22 ; 0 t` and `CSI 23 ; 0 t` | **No**: both are ignored | **No**: both are ignored | Windows Terminal: **no stack, but the old title was back after exit**. VS Code: **not measurable**, it shows no title |
+| 3. A title stack for `CSI 22 ; 0 t` and `CSI 23 ; 0 t` | **No**: both are ignored | **No**: both are ignored | Windows Terminal: **no stack, but the shell's title is back after exit**. VS Code: **not measurable**, it shows no title |
 | 4. `🔗` in an OSC 2 title is shown | Yes, in the tab and the window title | The title is **not shown** by default | Both **as expected**; the tab draws `🔗` |
 | 5. SGR mouse reports carry Alt and Shift | Alt yes; Shift never | Alt yes; Shift never | Both **as expected** (Shift: synthetic run only) |
-| 6. A right-click reaches the monitor while it takes the mouse | Yes, and the host does nothing else | Yes, **and VS Code also pastes the clipboard** | Both **as expected** |
+| 6. A right-click reaches the monitor while it takes the mouse | Yes, and the host does nothing else | Yes, **and VS Code also pastes the clipboard** | Both **as expected**; VS Code's paste is bracketed, between press and release |
 | 7. The host's own Shift-drag selection over a program that takes the mouse | Yes | Yes | Windows Terminal: **yes**, selected and copied, by hand. VS Code: **selected**; the copy is not measured |
 | 8. An OSC 52 copy of 64 KiB arrives whole | Yes, if the pane has the focus | Yes | Both: **yes**, and 100,000 bytes too |
 | 9. Half and eighth blocks tile in the default font | Yes: the host draws them itself | Yes, with the default GPU renderer | Both: **yes**, no gap of one pixel |
@@ -91,12 +92,16 @@ The runs:
 | `wt-20261223-130656` | Windows Terminal | Every step, synthetic input |
 | `wt-20261223-131205` | Windows Terminal | The mouse step, gestures made by a person (`-ByHand -Steps mouse`) |
 | `vscode-20261223-131829` | VS Code | Every step, synthetic input |
+| `vscode-20261223-133331` | VS Code | The paste step, synthetic input (`-Steps paste`) |
+| `wt-20261223-133429` | Windows Terminal | The paste step, synthetic input |
+| `wt-title-after-exit-20261223.txt` | Windows Terminal | The title step under `cmd` and under PowerShell 7, each in a new window, with the window's title read every 100 ms |
 
 They differ from the handoff in three ways, none of which changes a fact
 here as far as the records show: the Windows Terminal runs used a second tab
 of an existing window, not a new window; both hosts ran elevated; and VS
 Code's terminal panel was not maximised. The windows were 1916 by 2078
-pixels. In the two Windows Terminal folders, `title-after-exit.png` is
+pixels. In the Windows Terminal folders, the pictures that showed the shell's
+prompt (`title-1`, `title-5`, `title-6` and `title-after-exit`) are
 cropped to the tab strip, and the probe's empty `.done` marker files are
 left out.
 
@@ -202,13 +207,17 @@ again after the probe exits.
 - **Result, Windows Terminal:** no title stack. After the first pop the tab
   and the window title still read `🔗 climon2`, where a stack would give
   `c2probe title A`; after the second pop they still read `🔗 climon2`.
-  But the sample taken two seconds after the probe exited read
-  `Administrator: Windows PowerShell`, the title before the run, and so did
-  the same sample in the by-hand run. At that moment the probe had exited
-  and the PowerShell 7 that started it had not. So something other than the
-  pops put the title back once the probe was gone. The likely candidates
-  are the shell that ran the probe and the console itself; the runs do not
-  tell them apart, and the same check under `cmd` was not made.
+  But the title does not stay. In the full runs, the sample taken two
+  seconds after the probe exited read `Administrator: Windows PowerShell`,
+  the title before the run. A separate check ran the title step in a new
+  window under each shell and read the window's title every 100 ms
+  (`wt-title-after-exit-20261223.txt`): under `cmd` the title became `cmd`
+  and then `Administrator: cmd`, and under PowerShell 7 it became
+  `Administrator: pwsh`, each within a tenth of a second of the probe's
+  exit. So a monitor started from either shell does not leave
+  `🔗 climon2` behind. The check does not say whether the shell or the
+  console puts the title back, and a monitor started with no shell, as a
+  tab's own command line, was not measured.
 - **Result, VS Code:** not measurable with default settings, because
   nothing in the window shows the title (see fact 4). To measure it, the
   terminal tab's label would have to be set to `${sequence}`.
@@ -234,6 +243,11 @@ again after the probe exits.
   the terminal's tab read `probe` during the run and `pwsh` after it.
 
 ## 5 to 7. The mouse
+
+`probe paste` turns on the same mouse modes and bracketed paste (2004), as
+the monitor has them. For one line of text and then for three lines, the
+sampler puts the text on the clipboard and right-clicks in the box; the
+record keeps the order in which the reports and the text arrived.
 
 `probe mouse` turns on the monitor's mouse modes (1000, 1002, 1006), draws
 a magenta box, and records every report, tagged with the gesture being made.
@@ -276,10 +290,16 @@ gesture. With `-ByHand`, a person makes each gesture.
   synthetic Alt-drag sent its press (8), ten motion reports (40) and its
   release (8). The Shift-click sent no report.
 - **Result, VS Code, fact 6:** the right-click reported button 2, and
-  between its press and its release the probe received
-  `c2probe-clipboard-sentinel`, the clipboard's text, as plain input. The
-  probe does not turn on bracketed paste, so this run does not show how the
-  paste is framed for a program that does.
+  between its press and its release the probe received the clipboard's
+  text. Without bracketed paste (the mouse step) it came as plain input.
+  With bracketed paste on (the paste step) it came framed, in this order:
+  the press report, `CSI 200 ~`, the text, `CSI 201 ~`, then the release
+  report. The press, both markers and the text arrived in one read, and
+  the release in the next. Three lines came the same way in one frame,
+  with each CR LF on the clipboard sent as a single CR. VS Code asked
+  nothing before either paste, and the clipboard was unchanged after.
+- **Result, Windows Terminal, the paste step:** the press and the release
+  reports only. Nothing was pasted.
 - **Result, VS Code, fact 7:** the Shift-drag sent no report and selected
   the words (`mouse-shift-drag.png`). The synthetic Ctrl+C then changed
   nothing: the clipboard kept the sentinel, the selection stayed, and the
@@ -347,16 +367,14 @@ its bottom sits.
 
 Open after these runs:
 
-- **What puts Windows Terminal's title back after exit**, and whether it
-  does so when the monitor is started from `cmd` or from another shell.
+- **Whether the shell or the console puts Windows Terminal's title back**,
+  and what the tab shows after a monitor started with no shell exits.
 - **VS Code's title stack**, which cannot be seen while VS Code shows no
   title.
 - **Whether Ctrl+C copies a Shift-drag selection in VS Code.** The selection
   itself is measured.
 - **Shift and click by hand in Windows Terminal**: see
   [Surprises](#surprises).
-- **How VS Code frames its right-click paste** for a program that turns on
-  bracketed paste, as the probe does not.
 
 Not measured, and outside what the probe does:
 
@@ -372,18 +390,20 @@ Three results change what the specification promises on Windows, and each
 is the owner's to decide:
 
 1. **The title stack.** Windows Terminal keeps none, so the monitor's pop
-   restores nothing there. In these runs the old title came back anyway
-   once the probe had exited, by a cause not yet isolated. Until it is, the
-   Windows pages can promise neither that the title is restored nor that
-   it stays `🔗 climon2`; #1509 asserts only that the push and the pop are
-   written.
+   restores nothing there. Started from `cmd` or PowerShell, the tab shows
+   the shell's title again as soon as the monitor exits, so the stated
+   limit ("the host keeps `🔗 climon2`") does not show in those cases.
+   #1509 asserts only that the push and the pop are written.
 2. **VS Code does not show the title**, measured. With default settings the count is
    invisible there (user story 109). Either the Windows pages state it, or
    the guide tells VS Code users to set `terminal.integrated.tabs.title` to
    include `${sequence}`.
 3. **A right-click in VS Code also pastes**, measured. The monitor would copy the
    selection and, at once, receive a paste of the clipboard, which it
-   forwards to the session as typed input. That breaks "nothing is sent to
+   forwards to the session as typed input. Measured with bracketed paste
+   on, the paste is framed by `CSI 200 ~` and `CSI 201 ~` and falls
+   wholly between the right button's press and its release, so the
+   monitor can recognise it. That breaks "nothing is sent to
    the session" for the right-click copy (user story 96). Choices include
    ignoring a paste that arrives right after a right-click, not copying on a
    right-click in VS Code and leaving Copy selection, or stating the limit.
