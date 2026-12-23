@@ -1217,7 +1217,7 @@ const YIELDED: &str = "session yielded as its link ended";
 /// controller afterwards either way. What tells the two apart here is the
 /// relay's record of its Yield; that a Yield promotes nobody is the
 /// session daemon's rule, and that the relay leaves only once its Yield is
-/// answered is proven at the Relay layer (`streams/tests/parting.rs`).
+/// answered is proven at the Relay layer (`streams.rs`, `tests::parting`).
 #[test]
 fn loss_02_a_relay_yields_the_session_it_controls_before_it_leaves_it() {
     let clocks = Clocks::new();
