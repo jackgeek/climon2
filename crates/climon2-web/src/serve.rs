@@ -1127,6 +1127,23 @@ pub(crate) mod tests {
         });
     }
 
+    /// A command that has sent nothing has nothing to act on, as a
+    /// listener that nobody came to: both are waited on.
+    #[test]
+    fn a_command_that_sent_nothing_is_waited_on() {
+        use climon2_platform::runtime::SocketStream;
+        let listener = Loopback::V4.listen(0).unwrap().expect("IPv4 loopback");
+        let (listeners, mut place) = ([listener], Place::new());
+        let socket = place.folder.path().join("web.sock");
+        let mut hall = Hall::behind(place.doors(&listeners)).unwrap();
+        let _command = SocketStream::connect(socket).unwrap();
+        give_up::wait_for("the command to be admitted", || {
+            turn_of(&mut hall);
+            (hall.control.len() == 1).then_some(())
+        });
+        assert_eq!(ready(&hall).unwrap(), [false, false]);
+    }
+
     const START: Now = Now {
         monotonic: Duration::ZERO,
         wall: Duration::ZERO,

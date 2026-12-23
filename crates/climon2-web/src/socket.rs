@@ -125,7 +125,7 @@ impl Socket {
             .max_frame_size(Some(MESSAGE_MOST))
             .read_buffer_size(BUFFER_BYTES)
             // Each message is written as soon as the browser takes it.
-            .write_buffer_size(0)
+            .write_buffer_size(usize::MIN)
             .max_write_buffer_size(MESSAGE_MOST + BUFFER_BYTES);
         let context = WebSocketContext::from_partially_read(early, Role::Server, Some(config));
         Self {
@@ -517,6 +517,34 @@ pub(crate) mod tests {
             drop(stream);
             assert_eq!(heard(&mut socket, &monitor), Heard::Over);
         }
+    }
+
+    /// A socket that has read nothing yet says that it holds nothing more,
+    /// and one that just gave a message says that it may.
+    #[test]
+    fn a_socket_that_has_read_nothing_holds_nothing_more() {
+        let (_stream, monitor) = connected();
+        let mut socket = Socket::after(framed(vec![Message::text("early")]));
+        assert!(!socket.may_hold_more());
+        assert_eq!(socket.hear(&monitor), Heard::Said("early".to_owned()));
+        assert!(socket.may_hold_more());
+        assert_eq!(socket.hear(&monitor), Heard::Nothing);
+        assert!(!socket.may_hold_more());
+    }
+
+    /// One message and a read's worth more are the most kept for a browser
+    /// that takes nothing: the message that would make it more is not
+    /// kept, and the connection is over. How much the connection's own
+    /// buffers take differs between systems, and is far less than the 16
+    /// messages tried here.
+    #[test]
+    fn no_more_than_a_message_is_kept_for_a_browser_that_takes_nothing() {
+        let (_stream, monitor) = connected();
+        let mut socket = Socket::after(Vec::new());
+        let mut said = (0..16).map(|_| socket.say(&monitor, "a".repeat(MESSAGE_MOST)));
+        assert_eq!(said.next(), Some(true));
+        assert!(said.any(|kept| !kept), "every message was kept");
+        assert!(socket.unsent());
     }
 
     /// A socket that hears ends its side of no connection by being
