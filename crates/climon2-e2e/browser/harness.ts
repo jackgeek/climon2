@@ -37,6 +37,12 @@ export class Clocks {
 
 /** What a scenario gets. */
 interface Fixtures {
+  /**
+   * The public addresses the scenario's web monitor lists, as the
+   * `web.addresses` setting names them. None, unless a file's `test.use`
+   * says otherwise.
+   */
+  addresses: string[];
   web: WebMonitor;
   clocks: Clocks;
   /** What the scenario used that must be nowhere it may not be. */
@@ -50,8 +56,9 @@ interface Fixtures {
  */
 function scenarios(judge: (faults: string[]) => void) {
   return base.extend<Fixtures>({
-    web: async ({}, use) => {
-      const web = await WebMonitor.start();
+    addresses: [[], { option: true }],
+    web: async ({ addresses }, use) => {
+      const web = await WebMonitor.start(addresses);
       await use(web);
       await web.stop();
       await web.remove();

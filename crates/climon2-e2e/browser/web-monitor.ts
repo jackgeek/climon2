@@ -100,13 +100,20 @@ export class WebMonitor {
     private readonly process: ChildProcess,
     /** All it has printed so far, on stdout and stderr. */
     readonly printed: () => string,
-    private readonly port: number,
+    /** The port it listens on, on loopback. */
+    readonly port: number,
+    /** The public addresses it lists, each as `web.addresses` names it. */
+    private readonly addresses: readonly string[],
   ) {}
 
-  /** Starts `c2 web` on a free port, its clock stopped at its start. */
-  static async start(): Promise<WebMonitor> {
+  /**
+   * Starts `c2 web` on a free port, its clock stopped at its start. It
+   * lists the public addresses `addresses`, each written as the
+   * `web.addresses` setting has it: `https://` and a host name.
+   */
+  static async start(addresses: readonly string[] = []): Promise<WebMonitor> {
     for (let tries = 1; ; tries += 1) {
-      const started = await WebMonitor.tried(await freePort());
+      const started = await WebMonitor.tried(await freePort(), addresses);
       if (started instanceof WebMonitor) {
         return started;
       }
@@ -117,11 +124,15 @@ export class WebMonitor {
   }
 
   /** One start on `port`: the web monitor, or what it printed as it ended. */
-  private static async tried(port: number): Promise<WebMonitor | string> {
+  private static async tried(
+    port: number,
+    addresses: readonly string[],
+  ): Promise<WebMonitor | string> {
     const folder = await mkdtemp(join(tmpdir(), "page-"));
     const home = join(folder, "climon2");
     await mkdir(home);
-    await writeFile(join(home, "config.toml"), `web.port = ${port}\n`);
+    const listed = `web.addresses = ${JSON.stringify(addresses)}`;
+    await writeFile(join(home, "config.toml"), `web.port = ${port}\n${listed}\n`);
     await writeFile(clockFile(folder), "0");
     const child = spawn(c2(), ["web"], {
       cwd: folder,
@@ -134,7 +145,7 @@ export class WebMonitor {
         output += text;
       });
     }
-    const web = new WebMonitor(home, folder, child, () => output, port);
+    const web = new WebMonitor(home, folder, child, () => output, port, addresses);
     // The launcher and the CLI become the web monitor, so it serves once its
     // state file names the process started here.
     const serves = await waitFor("the web monitor to serve or to end", async () => {
@@ -156,9 +167,13 @@ export class WebMonitor {
     return `http://localhost:${this.port}/`;
   }
 
-  /** The names a browser has for it: each host with the port. */
+  /**
+   * The names a browser has for it: each loopback host with the port, and
+   * the host of each public address it lists.
+   */
   get hosts(): string[] {
-    return ["localhost", "127.0.0.1", "[::1]"].map((host) => `${host}:${this.port}`);
+    const local = ["localhost", "127.0.0.1", "[::1]"].map((host) => `${host}:${this.port}`);
+    return [...local, ...this.addresses.map((address) => new URL(address).host)];
   }
 
   /**
