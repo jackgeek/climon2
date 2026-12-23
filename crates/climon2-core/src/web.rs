@@ -1,18 +1,20 @@
 //! What `c2 web` is told (spec #1300; resolution #1142, items 1 and 6):
 //! nothing but flags, which runs the web monitor, or a verb: `pair` for the
-//! web monitor already running, `revoke` for the home's paired browsers
-//! and passkeys whether one runs or not. Pure data: nothing here opens a
-//! socket or reads a file.
+//! web monitor already running, and `list`, `edit` and `revoke` for the
+//! home's paired browsers and passkeys whether one runs or not. Pure data:
+//! nothing here opens a socket or reads a file.
 use crate::{
     cli::{
         Syntax, UsageError,
-        flags::{PAIR_ADDRESS, PORT, TRANSPORT, WEB_ADDRESS},
+        flags::{BROWSER_NAME, JSON, PAIR_ADDRESS, PORT, TRANSPORT, WEB_ADDRESS},
     },
     config::web::{self, Origin, Transport, WebConfig, WebSettings},
 };
 use std::ffi::{OsStr, OsString};
 
 const PAIR: &str = "pair";
+const LIST: &str = "list";
+const EDIT: &str = "edit";
 const REVOKE: &str = "revoke";
 
 /// The arguments of `c2 web`, and of the web monitor's executable the CLI
@@ -26,6 +28,16 @@ pub enum WebArgs {
     /// named, when one is. Whether the web monitor serves that address is
     /// for the command to find out.
     Pair(Option<Origin>),
+    /// `c2 web list [-j]`: list the home's paired browsers, then its
+    /// passkeys (resolution #1142, items 5, 11 and 13), as a table, or as
+    /// one line of JSON when `json` is set.
+    List { json: bool },
+    /// `c2 web edit -n <name> <browser>`: give the paired browser that
+    /// `browser` names, by its name or its browser ID, the new name
+    /// `name`, each as the user typed it (resolution #1142, items 2, 3
+    /// and 5). Turning a browser's notifications off comes with
+    /// [#1423](https://github.com/jackgeek/climon2/issues/1423).
+    Edit { browser: String, name: String },
     /// `c2 web revoke <browser-or-passkey>`: revoke the paired browser
     /// that the text names, by its name or its browser ID, or the passkey
     /// with that passkey ID, as the user typed it (resolution #1142,
@@ -142,13 +154,27 @@ fn once<T>(place: &mut Option<T>, value: Option<T>) -> Option<()> {
 }
 
 /// How each verb is written, in usage order.
-static VERBS: [Syntax; 2] = [
+static VERBS: [Syntax; 4] = [
     Syntax {
         name: PAIR,
         shortcut: "p",
         operands: "",
         summary: "Pair a browser with the running web monitor",
         flags: &[PAIR_ADDRESS],
+    },
+    Syntax {
+        name: LIST,
+        shortcut: "l",
+        operands: "",
+        summary: "List the paired browsers, then the passkeys",
+        flags: &[JSON],
+    },
+    Syntax {
+        name: EDIT,
+        shortcut: "e",
+        operands: "<browser>",
+        summary: "Rename a paired browser, named by its name or browser ID",
+        flags: &[BROWSER_NAME],
     },
     Syntax {
         name: REVOKE,
@@ -191,20 +217,60 @@ fn pair(rest: &[OsString]) -> Result<WebArgs, UsageError> {
     }
 }
 
+/// What follows the verb `list`: nothing, or `--json`. Anything else is a
+/// usage error.
+fn list(rest: &[OsString]) -> Result<WebArgs, UsageError> {
+    match rest {
+        [] => Ok(WebArgs::List { json: false }),
+        [flag] if flag == JSON.long => Ok(WebArgs::List { json: true }),
+        _ => Err(UsageError),
+    }
+}
+
+/// What follows the verb `edit`: `--name` with the new name, and the one
+/// browser, in either order. Anything else is a usage error: `edit`
+/// changes nothing without its option.
+fn edit(rest: &[OsString]) -> Result<WebArgs, UsageError> {
+    let (name, named) = match rest {
+        [flag, name, named] | [named, flag, name]
+            if flag == BROWSER_NAME.long && browser(named).is_some() =>
+        {
+            (name, named)
+        }
+        _ => return Err(UsageError),
+    };
+    let name = name.to_str().ok_or(UsageError)?.to_owned();
+    let browser = browser(named).ok_or(UsageError)?;
+    Ok(WebArgs::Edit { browser, name })
+}
+
+/// What follows the verb `revoke`: the one browser or passkey. Anything
+/// else is a usage error.
+fn revoke(rest: &[OsString]) -> Result<WebArgs, UsageError> {
+    match rest {
+        [named] => browser(named).map(WebArgs::Revoke).ok_or(UsageError),
+        _ => Err(UsageError),
+    }
+}
+
+/// What reads the words after each verb of [`VERBS`], in that order.
+const READERS: [fn(&[OsString]) -> Result<WebArgs, UsageError>; 4] = [pair, list, edit, revoke];
+
 impl WebArgs {
-    /// `pair` by its name or its shortcut, with the address it may name
-    /// after it, `revoke` by either with the one browser or passkey it
-    /// takes, or the flags of the web monitor itself, which may be none.
-    /// Anything else is a usage error.
+    /// A verb, by its name or its shortcut, with what it takes after it:
+    /// `pair` with the address it may name, `list` with `--json` or
+    /// nothing, `edit` with a new name and the one browser, and `revoke`
+    /// with the one browser or passkey. Without a verb, the flags of the
+    /// web monitor itself, which may be none. Anything else is a usage
+    /// error.
     pub fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Self, UsageError> {
         let arguments: Vec<_> = arguments.into_iter().collect();
-        match arguments.as_slice() {
-            [verb, rest @ ..] if names(&VERBS[0], verb) => pair(rest),
-            [verb, named] if names(&VERBS[1], verb) => {
-                browser(named).map(Self::Revoke).ok_or(UsageError)
-            }
-            flags => Replaced::parse(flags).map(Self::Run),
-        }
+        let verb = arguments.split_first().and_then(|(word, rest)| {
+            let verbs = VERBS.iter().zip(READERS);
+            let mut read = verbs.filter(|(syntax, _)| names(syntax, word));
+            read.next().map(|(_, reader)| reader(rest))
+        });
+        verb.unwrap_or_else(|| Replaced::parse(&arguments).map(Self::Run))
     }
 
     /// These arguments as [`WebArgs::parse`] reads them back.
@@ -217,6 +283,13 @@ impl WebArgs {
                 PAIR_ADDRESS.long.into(),
                 address.to_string().into(),
             ],
+            Self::List { json } => {
+                let json = json.then_some(JSON.long);
+                [LIST].into_iter().chain(json).map(OsString::from).collect()
+            }
+            Self::Edit { browser, name } => [EDIT, BROWSER_NAME.long, name, browser]
+                .map(OsString::from)
+                .to_vec(),
             Self::Revoke(browser) => vec![OsString::from(REVOKE), OsString::from(browser)],
         }
     }
