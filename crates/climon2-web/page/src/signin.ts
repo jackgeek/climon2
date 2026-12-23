@@ -3,7 +3,11 @@
 // signature of its credential, and the socket is a web view's from then on.
 // The web monitor says nothing when the answer is good. A browser that is
 // not paired, or is paired no longer, has its socket closed with one code,
-// and a page of another build with another, before any challenge.
+// and a page of another build with another, before any challenge. A
+// browser whose pairing was revoked while it was connected has its socket
+// closed with that same code. Either way the page then holds nothing but
+// the pairing page, and the key stays where the browser kept it: a refusal
+// never removes it.
 import { unbase64url } from "./bytes";
 import { VIOLATION, type Wire } from "./connection";
 import { type Credential, signIn } from "./credential";
@@ -89,8 +93,11 @@ export type Page = {
   connect(): Wire;
   /** The address the page was loaded from, as the browser states it. */
   address: string;
-  /** Shows the pairing page and nothing else. */
-  pair(): void;
+  /**
+   * Shows the pairing page and nothing else. `refused` says that the web
+   * monitor refused the key that the browser kept, and the page says so.
+   */
+  pair(refused: boolean): void;
   /** Shows the web view, which `wire` tells of the user's sessions. */
   view(wire: Wire): void;
   /** The web monitor is of the page's build. */
@@ -107,7 +114,7 @@ export function enter(page: Page, credential: Credential): void {
       page.match();
       page.view(wire);
     },
-    refused: () => page.pair(),
+    refused: () => page.pair(true),
     outOfDate: () => page.differ(),
   });
 }
@@ -121,6 +128,6 @@ export async function start(page: Page): Promise<void> {
   if (credential) {
     enter(page, credential);
   } else {
-    page.pair();
+    page.pair(false);
   }
 }

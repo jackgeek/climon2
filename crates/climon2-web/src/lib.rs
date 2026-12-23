@@ -46,6 +46,7 @@ mod push;
 mod records;
 mod refused;
 mod request;
+mod revoke;
 mod run;
 mod running;
 mod serve;

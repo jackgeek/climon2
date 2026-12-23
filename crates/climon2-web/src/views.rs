@@ -28,6 +28,10 @@
 //! ([`crate::pairing`]). Only a connection that signed in and said `hello`
 //! is read for a request, so one that is no paired browser starts
 //! nothing.
+//!
+//! A web view turns the notifications of its own paired browser on and
+//! off, and of no other: a request names no browser, and acts for the one
+//! whose connection it came on ([`crate::push::Subscribers`]).
 use crate::{
     asked::{Answer, Code, Refusal, Requests},
     board::Shown,
@@ -37,6 +41,7 @@ use crate::{
     hello::{self, Message, PreferenceSet},
     pairing::Starter,
     preferences::{Choice, Preferences},
+    push::Subscribers,
     setup::Setup,
     site::Site,
     socket::{Heard, Socket, close},
@@ -47,9 +52,12 @@ use climon2_platform::waiting::{Interest, Watch};
 use serde_json::Value;
 use std::{iter::repeat_n, net::TcpStream, sync::Arc, time::Duration};
 
+mod notifications;
 mod pairing;
+mod revoking;
 
 use pairing::{approves, starts};
+pub(crate) use revoking::Revoking;
 
 /// The most messages read from one web view, and the most written to it,
 /// before the others get their turn.
@@ -74,9 +82,14 @@ pub(crate) struct News<'a> {
     pub(crate) shown: &'a Arc<Shown>,
     pub(crate) setup: &'a Setup,
     pub(crate) preferences: &'a mut Preferences,
+    /// The paired browsers, of which a web view may revoke one.
+    pub(crate) revoking: &'a mut Revoking,
     /// The pairing under way, which a web view may start, approve and
     /// cancel for its own paired browser.
     pub(crate) site: &'a mut Site,
+    /// Who is subscribed to notifications, which a web view may change
+    /// for its own paired browser.
+    pub(crate) notifications: &'a mut Subscribers,
 }
 
 /// The paired browser of a web view.
@@ -196,32 +209,124 @@ impl Open {
     /// violation: then nothing is changed. Every request is answered
     /// through [`Requests::answers`], which holds what all requests share.
     fn takes(&mut self, message: Message, browser: &Member, news: &mut News<'_>) -> bool {
-        let told = &mut self.told;
+        let requested = self.requested(message, browser, news);
+        requested.map_or_else(|taken| taken, |other| self.heard(&other))
+    }
+
+    /// Takes `message` when it is a request, of whichever family: gives
+    /// whether it was taken, as an error, and otherwise the message back.
+    fn requested(
+        &mut self,
+        message: Message,
+        browser: &Member,
+        news: &mut News<'_>,
+    ) -> Result<Message, bool> {
+        let message = self.settles(message, news)?;
+        let message = self.pairs(message, browser, news)?;
+        let message = self.gives_key(message, news)?;
+        self.notifies(message, browser, news)
+    }
+
+    /// Takes `message` when it is no request: a `ping` is to be answered,
+    /// a `pong` says nothing more, and anything else is not allowed after
+    /// `hello`.
+    fn heard(&mut self, message: &Message) -> bool {
         match message {
-            Message::Ping {} => self.asked = true,
-            Message::Pong {} => {}
-            Message::Hello(_) => return false,
+            Message::Ping {} => {
+                self.asked = true;
+                true
+            }
+            Message::Pong {} => true,
+            _ => false,
+        }
+    }
+
+    /// Takes `message` when it changes what all web views share: a
+    /// preference, or who is paired. Gives whether it was taken, as an
+    /// error, and otherwise the message back.
+    fn settles(&mut self, message: Message, news: &mut News<'_>) -> Result<Message, bool> {
+        match message {
             Message::PreferenceSet(PreferenceSet { id, name, value }) => {
                 let chooses = || chooses(&name, value, news.preferences);
-                return self.requests.answers(id, chooses);
+                Err(self.requests.answers(id, chooses))
             }
+            Message::BrowserRevoke { id, browser } => {
+                let revokes = || Some(news.revoking.revokes(&browser));
+                Err(self.requests.answers(id, revokes))
+            }
+            other => Ok(other),
+        }
+    }
+
+    /// Takes `message` when it is a request of a pairing that the web
+    /// view's `browser` starts. Gives whether it was taken, as an error,
+    /// and otherwise the message back.
+    fn pairs(
+        &mut self,
+        message: Message,
+        browser: &Member,
+        news: &mut News<'_>,
+    ) -> Result<Message, bool> {
+        let told = &mut self.told;
+        match message {
             Message::PairingStart { id, address } => {
                 let starts = || starts(&address, browser, news, told);
-                return self.requests.answers(id, starts);
+                Err(self.requests.answers(id, starts))
             }
             Message::PairingApprove { id, name } => {
                 let approves = || Some(approves(&name, browser, news));
-                return self.requests.answers(id, approves);
+                Err(self.requests.answers(id, approves))
             }
             // With none of its own under way it is as the request wants.
-            Message::PairingCancel { id } => {
-                return self.requests.answers(id, || {
-                    news.site.cancel(&browser.place);
-                    Some(Ok(()))
-                });
-            }
+            Message::PairingCancel { id } => Err(self.requests.answers(id, || {
+                news.site.cancel(&browser.place);
+                Some(Ok(()))
+            })),
+            other => Ok(other),
         }
-        true
+    }
+
+    /// Takes `message` when it asks for the key that a browser subscribes
+    /// to notifications with. Gives whether it was taken, as an error, and
+    /// otherwise the message back.
+    fn gives_key(&mut self, message: Message, news: &mut News<'_>) -> Result<Message, bool> {
+        match message {
+            Message::NotificationsKey { id } => {
+                Err(self.requests.gives(id, || Some(notifications::key(news))))
+            }
+            other => Ok(other),
+        }
+    }
+
+    /// Takes `message` when it is a request that changes the notifications
+    /// of the web view's `browser`. Gives whether it was taken, as an
+    /// error, and otherwise the message back.
+    fn notifies(
+        &mut self,
+        message: Message,
+        browser: &Member,
+        news: &mut News<'_>,
+    ) -> Result<Message, bool> {
+        match message {
+            Message::NotificationsOn {
+                id,
+                endpoint,
+                key,
+                secret,
+            } => {
+                let turns_on = || notifications::turns_on(&endpoint, &key, &secret, browser, news);
+                Err(self.requests.answers(id, turns_on))
+            }
+            Message::NotificationsOff { id } => {
+                let turns_off = || Some(notifications::turns_off(browser, news));
+                Err(self.requests.answers(id, turns_off))
+            }
+            Message::NotificationsHideNames { id, hide } => {
+                let hides = || Some(notifications::hides(hide, browser, news));
+                Err(self.requests.answers(id, hides))
+            }
+            other => Ok(other),
+        }
     }
 
     /// The next message for the web view of `browser`. None when there is
@@ -235,7 +340,8 @@ impl Open {
         }
         let result = self.requests.result();
         result.or_else(|| {
-            let setup = || news.setup.message(&browser.paired);
+            let offered = news.notifications.is_offered();
+            let setup = || news.setup.message(&browser.paired, offered);
             let pairing = news.site.standing(&browser.place, news.now);
             let preferences = news.preferences.message();
             self.told.next(news.shown, preferences, &pairing, setup)
@@ -264,10 +370,10 @@ impl View {
         }
     }
 
-    /// A turn: lets a late one go, reads what it sent when it is `ready`,
-    /// and says what there is to say. False when its connection is over.
-    fn attended(&mut self, ready: bool, news: &mut News<'_>) -> bool {
-        !self.stage.late(news.now.monotonic) && self.is_there(ready, news) && self.speaks(news)
+    /// The first half of a turn: lets a late one go, and reads what it
+    /// sent when it is `ready`. False when its connection is over.
+    fn reached(&mut self, ready: bool, news: &mut News<'_>) -> bool {
+        !self.stage.late(news.now.monotonic) && self.is_there(ready, news)
     }
 
     /// Reads what it sent when it is `ready`. False when its connection is
@@ -307,10 +413,16 @@ impl View {
     fn hears(&mut self, heard: &Heard, news: &mut News<'_>) {
         self.stage.heard(news.now.monotonic);
         if !self.stage.allows(heard, &self.browser, news) {
-            // One whose close cannot be written is over at its next write.
-            self.socket.close(&self.stream, close::VIOLATION);
-            self.stage = Stage::Closing(news.now.monotonic + CLOSE_WITHIN);
+            self.closes(close::VIOLATION, news.now.monotonic);
         }
+    }
+
+    /// Closes its socket with `code` at `now`: from then on it is told
+    /// nothing, and what it sends is discarded.
+    fn closes(&mut self, code: u16, now: Duration) {
+        // One whose close cannot be written is over at its next write.
+        self.socket.close(&self.stream, code);
+        self.stage = Stage::Closing(now + CLOSE_WITHIN);
     }
 
     /// Writes what waits, then what there is to say, one message at a time
@@ -383,12 +495,20 @@ impl Views {
     /// Gives each web view its turn: one whose slot of `ready`, in the
     /// order of [`Self::watches`], says so is read, and each is told what
     /// is new in `news`. A preference that one changes is told to those
-    /// after it in the same turn, and to those before it in the next. Lets
-    /// go of those whose connections are over.
+    /// after it in the same turn, and to those before it in the next. A
+    /// browser that one revokes has its every web view closed before
+    /// that one is told that it was done. Lets go of those whose
+    /// connections are over.
     pub(crate) fn attend(&mut self, ready: &[bool], news: &mut News<'_>) {
         let mut ready = ready.iter().copied();
-        self.views
-            .retain_mut(|view| view.attended(ready.next().unwrap_or_default(), news));
+        let mut stay = Vec::with_capacity(self.views.len());
+        for index in 0..self.views.len() {
+            let reached = self.views[index].reached(ready.next().unwrap_or_default(), news);
+            self.revoked(news);
+            stay.push(reached && self.views[index].speaks(news));
+        }
+        let mut stay = stay.into_iter();
+        self.views.retain(|_| stay.next().unwrap_or_default());
     }
 
     /// How many web views are connected.
@@ -412,6 +532,7 @@ mod tests {
         board::tests::{row, shown},
         hello::tests::HELLO,
         preferences::tests::preferences_in,
+        push::tests::{Kept, offered},
         request::Addresses,
         signin::tests::{HERE, paired_at},
         site::tests::zeros,
@@ -437,11 +558,16 @@ mod tests {
         use super::{AT, FIRST, Frame, HERE, Hall, MILLI, SECOND, WALL, quiet, said, set, told};
         use crate::{
             asked::tests::CODES,
+            browsers,
             clock::Now,
             hello::tests::knows,
-            key::tests::{BASE_POINT, text as key_text},
+            key::tests::{BASE_POINT, DOUBLED, ID_OF_DOUBLED, text as key_text},
             library::tests::actions::{Asked, messages},
             pairing::Starter,
+            push::{
+                Subscribers,
+                tests::{KEY_FILE, SUBSCRIPTION, SUBSCRIPTIONS_FILE},
+            },
             request::{Addresses, Post, Posting},
             signin::tests::paired_at,
             site::Site,
@@ -499,6 +625,11 @@ mod tests {
             let most = padded(&request, MESSAGE_MOST);
             assert_eq!(most.len(), 65_536);
             hall.sent(browser.get_ref(), vec![Frame::text(most)], AT);
+            // The end of so long a message may arrive after that turn.
+            give_up::wait_for("the answer to arrive", || {
+                hall.turn(&[true], AT);
+                (!quiet(browser.get_ref())).then_some(())
+            });
             assert_eq!(told(&mut browser)["id"], 1);
             assert_eq!(told(&mut browser)["bell"], true);
             assert_eq!(hall.views.len(), 1);
@@ -591,9 +722,12 @@ mod tests {
             let sent = framed(vec![long, after.clone()]);
             let mut stream = browser.get_ref().try_clone().unwrap();
             let sending = std::thread::spawn(move || stream.write_all(&sent).unwrap());
-            give_up::wait_for("all of it to be taken", || {
+            // The connection can hold all of it unread, so a writer that is
+            // done says nothing of what was read: the close does. It is looked
+            // for only then, as `quiet` would make the writer's side not wait.
+            give_up::wait_for("all of it to be sent and the close to arrive", || {
                 hall.turn(&[true], AT + SECOND);
-                sending.is_finished().then_some(())
+                (sending.is_finished() && !quiet(browser.get_ref())).then_some(())
             });
             sending.join().unwrap();
             let Frame::Close(Some(frame)) = browser.read().unwrap() else {
@@ -713,8 +847,112 @@ mod tests {
                     before: a_browser_waits,
                     fails: Vec::new(),
                 },
+                Built {
+                    kind: "browser_revoke",
+                    request: |id| json!({ "type": "browser_revoke", "id": id, "browser": ID_OF_DOUBLED }),
+                    // Another browser is paired.
+                    before: |hall| {
+                        let laptop = crate::pairing::tests::browser(DOUBLED, "Laptop");
+                        browsers::add(hall.home.path(), &laptop, AT).unwrap();
+                    },
+                    fails: vec![
+                        ("gone", |hall| {
+                            browsers::remove(hall.home.path(), ID_OF_DOUBLED).unwrap();
+                        }),
+                        ("unavailable", |hall| {
+                            std::fs::write(hall.home.path().join("browsers.json"), "{").unwrap();
+                        }),
+                    ],
+                },
+                Built {
+                    kind: "notifications_key",
+                    request: |id| json!({ "type": "notifications_key", "id": id }),
+                    before: |_| {},
+                    // Not offered, and a key file that holds no key.
+                    fails: vec![
+                        ("unavailable", not_offered),
+                        ("unavailable", |hall| {
+                            std::fs::write(hall.home.path().join(KEY_FILE), "damaged").unwrap();
+                        }),
+                    ],
+                },
+                Built {
+                    kind: "notifications_on",
+                    request: |id| subscribe(id, SUBSCRIPTION[0]),
+                    before: |_| {},
+                    // Not offered, and a file that cannot be replaced.
+                    fails: vec![("unavailable", not_offered), ("unavailable", unwritable)],
+                },
+                Built {
+                    kind: "notifications_off",
+                    request: |id| json!({ "type": "notifications_off", "id": id }),
+                    before: subscribed,
+                    fails: vec![("unavailable", not_offered), ("unavailable", unwritable)],
+                },
+                Built {
+                    kind: "notifications_hide_names",
+                    request: |id| json!({ "type": "notifications_hide_names", "id": id, "hide": true }),
+                    before: subscribed,
+                    // Not offered, not on in this browser, and not written.
+                    fails: vec![
+                        ("unavailable", not_offered),
+                        ("unavailable", |hall| {
+                            let phone = paired_at(HERE, "Phone").browser;
+                            hall.notifications.turn_off(&phone).unwrap();
+                        }),
+                        ("unavailable", unwritable),
+                    ],
+                },
             ]
         }
+
+        /// The request `id` that turns notifications on, sent to `endpoint`.
+        fn subscribe(id: u64, endpoint: &str) -> Value {
+            let [_, key, secret] = SUBSCRIPTION;
+            json!({ "type": "notifications_on", "id": id, "endpoint": endpoint, "key": key,
+                "secret": secret })
+        }
+
+        /// Notifications are not offered.
+        fn not_offered(hall: &mut Hall) {
+            hall.notifications = Subscribers::none("They are not offered here.");
+        }
+
+        /// The paired browser of the one web view has notifications on.
+        fn subscribed(hall: &mut Hall) {
+            let phone = paired_at(HERE, "Phone").browser;
+            let [endpoint, key, secret] = SUBSCRIPTION;
+            let turned = hall.notifications.turn_on(&phone, endpoint, key, secret);
+            assert_eq!(turned, Some(Ok(())));
+        }
+
+        /// The file of subscriptions cannot be replaced: a folder that is
+        /// not empty is in its place.
+        fn unwritable(hall: &mut Hall) {
+            let file = hall.home.path().join(SUBSCRIPTIONS_FILE);
+            let _ = std::fs::remove_file(&file);
+            std::fs::create_dir(&file).unwrap();
+            std::fs::write(file.join("kept"), "x").unwrap();
+        }
+
+        /// A request that is refused for what it says: its type, itself with
+        /// the number `id`, and the code of its `result`.
+        type Said = (&'static str, fn(u64) -> Value, &'static str);
+
+        /// The requests that are refused for what they say, whatever the web
+        /// monitor holds: the type, the request with the number `id`, and
+        /// the code of its `result`.
+        fn refused_as_said() -> Vec<Said> {
+            vec![(
+                "notifications_on",
+                |id| subscribe(id, "http://push.example.net/push/one"),
+                "push_host",
+            )]
+        }
+
+        /// The one request whose `result` holds a field of its own when it
+        /// was done, and that field.
+        const GIVES: (&str, &str) = ("notifications_key", "key");
 
         /// The types in the first column of the table under `heading` of the
         /// protocol's document, which ends at the next heading.
@@ -761,6 +999,40 @@ mod tests {
         fn wmsg_03_every_request_has_exactly_one_result() {
             let codes = CODES.map(|(_, word)| word);
             let built = built();
+            // What `request`, sent to a web view of `hall`, got as its one
+            // `result`, which has the code `code` or no error.
+            let answered = |hall: &mut Hall,
+                            browser: &mut WebSocket<TcpStream>,
+                            request: Value,
+                            code: &str| {
+                let kind = request["type"].as_str().unwrap().to_owned();
+                let sent = vec![Frame::text(request.to_string())];
+                hall.sent(browser.get_ref(), sent, AT);
+                let mut told = all(hall, browser);
+                let results = told.remove("result").unwrap_or_default();
+                assert_eq!(results.len(), 1, "{kind} {code}: {results:?}");
+                let result = &results[0];
+                assert_eq!(result["id"], request["id"], "{kind} {code}");
+                let error = &result["error"];
+                let mut members = 3;
+                if code.is_empty() {
+                    assert_eq!(*error, Value::Null, "{kind}");
+                    // One request gives a field of its own, and no other
+                    // `result` holds anything but its type, number and error.
+                    if kind == GIVES.0 {
+                        assert!(result[GIVES.1].is_string(), "{kind}");
+                        members = 4;
+                    }
+                } else {
+                    assert_eq!(error["code"], *code, "{kind}");
+                    assert!(codes.contains(&code), "{kind} {code}");
+                    let text = &error["text"];
+                    assert!(text.is_null() || text.is_string(), "{kind} {code}");
+                    assert_eq!(error.as_object().unwrap().len(), 2, "{kind} {code}");
+                }
+                assert_eq!(result.as_object().unwrap().len(), members, "{kind} {code}");
+                assert_eq!(hall.views.len(), 1, "{kind} {code}");
+            };
             for Built {
                 kind,
                 request,
@@ -776,31 +1048,21 @@ mod tests {
                     fail(&mut hall);
                     let request = request(id);
                     assert_eq!(request["type"], *kind);
-                    let sent = vec![Frame::text(request.to_string())];
-                    hall.sent(browser.get_ref(), sent, AT);
-                    let mut told = all(&mut hall, &mut browser);
-                    let results = told.remove("result").unwrap_or_default();
-                    assert_eq!(results.len(), 1, "{kind} {code}: {results:?}");
-                    let result = &results[0];
-                    assert_eq!(result["id"], id, "{kind} {code}");
-                    let error = &result["error"];
-                    if code.is_empty() {
-                        assert_eq!(*error, Value::Null, "{kind}");
-                    } else {
-                        assert_eq!(error["code"], *code, "{kind}");
-                        assert!(codes.contains(code), "{kind} {code}");
-                        let text = &error["text"];
-                        assert!(text.is_null() || text.is_string(), "{kind} {code}");
-                        assert_eq!(error.as_object().unwrap().len(), 2, "{kind} {code}");
-                    }
-                    assert_eq!(result.as_object().unwrap().len(), 3, "{kind} {code}");
-                    assert_eq!(hall.views.len(), 1, "{kind} {code}");
+                    answered(&mut hall, &mut browser, request, code);
                 }
+            }
+            for (kind, request, code) in refused_as_said() {
+                assert!(built.iter().any(|built| built.kind == kind), "{kind}");
+                let request = request(7);
+                assert_eq!(request["type"], kind);
+                let mut hall = Hall::new();
+                let mut browser = hall.opened();
+                answered(&mut hall, &mut browser, request, code);
             }
 
             let kinds: Vec<_> = built.iter().map(|built| built.kind).collect();
             let requests = listed("\n### Requests\n");
-            assert_eq!(requests.len(), 30, "{requests:?}");
+            assert_eq!(requests.len(), 31, "{requests:?}");
             let read: Vec<_> = requests.into_iter().filter(|kind| knows(kind)).collect();
             assert_eq!(read, kinds, "each request that is read is sent here");
 
@@ -891,7 +1153,35 @@ mod tests {
         pub(super) setup: Setup,
         pub(super) preferences: Preferences,
         pub(super) site: Site,
-        pub(super) home: tempfile::TempDir,
+        pub(super) revoking: Revoking,
+        /// Who is subscribed to notifications, which are offered.
+        pub(super) notifications: Subscribers,
+        /// What carries the notifications, and keeps them.
+        pub(super) carried: Kept,
+        pub(super) home: Home,
+    }
+
+    /// The `web` folder of a test's own home, which only its user can
+    /// reach, as the web monitor's is.
+    pub(super) struct Home {
+        _parent: tempfile::TempDir,
+        web: std::path::PathBuf,
+    }
+
+    impl Home {
+        fn new() -> Self {
+            let parent = tempfile::tempdir().unwrap();
+            let web = parent.path().join("web");
+            climon2_platform::private::private_directory(&web).unwrap();
+            Self {
+                _parent: parent,
+                web,
+            }
+        }
+
+        pub(super) fn path(&self) -> &std::path::Path {
+            &self.web
+        }
     }
 
     /// The date of these tests' turns.
@@ -899,10 +1189,14 @@ mod tests {
 
     impl Hall {
         pub(super) fn new() -> Self {
-            let home = tempfile::tempdir().unwrap();
+            let home = Home::new();
+            let (notifications, carried) = offered(home.path());
             Self {
+                notifications,
+                carried,
                 preferences: preferences_in(home.path()),
                 site: Site::new(home.path(), Addresses::new(7280, &[]), zeros),
+                revoking: Revoking::of(home.path()),
                 home,
                 views: Views::default(),
                 shown: shown(0, &[]),
@@ -944,6 +1238,8 @@ mod tests {
                 setup: &self.setup,
                 preferences: &mut self.preferences,
                 site: &mut self.site,
+                revoking: &mut self.revoking,
+                notifications: &mut self.notifications,
             };
             self.views.attend(ready, &mut news);
             self.site.attended(self.views.places(), now);

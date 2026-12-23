@@ -80,6 +80,20 @@ impl Endpoint {
         &self.path
     }
 
+    /// The push host: the host name alone, which a record of a send names.
+    pub(crate) fn host(&self) -> &str {
+        let (host, _) = self
+            .authority
+            .split_once(':')
+            .unwrap_or((&self.authority, ""));
+        host
+    }
+
+    /// The whole address, as it was read.
+    pub(crate) fn text(&self) -> String {
+        format!("https://{}{}", self.authority, self.path)
+    }
+
     /// The push service's origin, which a token is made for.
     pub(crate) fn origin(&self) -> String {
         format!("https://{}", self.authority)

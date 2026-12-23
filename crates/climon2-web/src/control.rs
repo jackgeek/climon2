@@ -49,11 +49,14 @@ enum Stage {
     Opening,
     /// The opening is done and the builds agree: a command is in order.
     Open,
-    /// The opening is done and the builds differ: no command of this
-    /// ticket is in order.
+    /// The opening is done and the builds differ: only `reread` is in
+    /// order, which is the same in every version.
     Foreign,
     /// Its pairing is under way: `approve` and `cancel` are in order.
     Pairing,
+    /// It asked for the file of paired browsers to be read again, and is
+    /// answered once that is done: nothing more is in order.
+    Rereading,
     /// Its command is done: nothing more is in order.
     Done,
 }
@@ -107,7 +110,7 @@ impl Connection {
             (Stage::Opening, "hello") => self.hello(&message, build),
             (Stage::Open, "pair") => self.pair(&message, site, now),
             (Stage::Pairing, kind) => self.decide(kind, &message, site, now),
-            _ => false,
+            (_, kind) => self.reread(kind, &message),
         });
         taken.unwrap_or(false)
     }
@@ -160,6 +163,20 @@ impl Connection {
             "replaced": begun.replaced,
         }));
         true
+    }
+
+    /// A message of the type `kind` that is `reread`, and no other: the
+    /// file of paired browsers was changed. A command of
+    /// any build may say so once it has opened, and none before. The
+    /// command is answered by [`Control::reread`], once the file was read
+    /// again.
+    fn reread(&mut self, kind: &str, message: &Value) -> bool {
+        let opened = matches!(self.stage, Stage::Open | Stage::Foreign);
+        let asked = opened && kind == "reread" && json::exactly(message, ["type"]).is_some();
+        if asked {
+            self.stage = Stage::Rereading;
+        }
+        asked
     }
 
     /// Tells the command what `happened` to its pairing.
@@ -268,6 +285,10 @@ pub(crate) struct Control {
     connections: Vec<Connection>,
     /// The number the next connection gets.
     next: u64,
+    /// Whether a command asked for the file of paired browsers to be read
+    /// again and that is still to be done. It is done for a command that
+    /// has gone since, too: its file is changed all the same.
+    rereads: bool,
 }
 
 impl Control {
@@ -286,6 +307,7 @@ impl Control {
             connections: Vec::new(),
             // Any numbers do, as long as no two connections share one.
             next: u64::default(),
+            rereads: false,
         })
     }
 
@@ -354,8 +376,12 @@ impl Control {
     /// cancels that pairing.
     fn attend(&mut self, ready: &[bool], site: &mut Site, build: &str, now: Now) {
         let mut ready = ready.iter().copied();
+        let rereads = &mut self.rereads;
         self.connections.retain_mut(|connection| {
             let kept = !ready.next().unwrap_or(false) || connection.hear(site, build, now);
+            if connection.stage == Stage::Rereading {
+                *rereads = true;
+            }
             if !kept {
                 site.cancel(&connection.starter);
             }
@@ -383,6 +409,23 @@ impl Control {
             }
             kept
         });
+    }
+
+    /// When a command asked since this was last called for the file of
+    /// paired browsers to be read again: has `read_again` do that, once
+    /// however many asked, and then answers each of them `reread_done`,
+    /// which ends its command. So whatever `read_again` does is done
+    /// before any of them is answered, and it is done for a command that
+    /// did not wait for its answer too.
+    pub(crate) fn reread(&mut self, read_again: impl FnOnce()) {
+        if std::mem::take(&mut self.rereads) {
+            read_again();
+        }
+        let asking = |connection: &&mut Connection| connection.stage == Stage::Rereading;
+        for connection in self.connections.iter_mut().filter(asking) {
+            connection.stage = Stage::Done;
+            connection.say(&json!({ "type": "reread_done" }));
+        }
     }
 
     #[cfg(test)]
@@ -723,6 +766,83 @@ mod tests {
         command.say(PAIR);
         assert_eq!(desk.turn(), []);
         assert_eq!(command.heard(), None);
+    }
+
+    /// W12, C5: `reread` is in order after the opening, from a command of
+    /// this build and of any other. The command is answered `reread_done`
+    /// only once the file was read again, which is done once for all that
+    /// asked, and its connection ends then. With nobody asking, nothing
+    /// is read again.
+    #[test]
+    fn reread_is_answered_once_the_file_was_read_again_whatever_the_build() {
+        const REREAD: &str = "{\"type\":\"reread\"}";
+        let mut desk = desk();
+        let mut read_again = 0;
+        desk.control.reread(|| read_again += 1);
+        let mut same = desk.sent(&[HELLO]);
+        desk.control.reread(|| read_again += 1);
+        assert_eq!(read_again, 0, "nobody asked");
+        let foreign = "{\"type\":\"hello\",\"build\":\"fedcba9876543210\"}";
+        let mut other = desk.sent(&[foreign, REREAD]);
+        same.say(REREAD);
+        assert_eq!(desk.turn(), []);
+        for command in [&mut same, &mut other] {
+            assert_eq!(command.heard(), Some(hello()));
+            assert!(command.waits(), "not before the file was read again");
+        }
+        desk.control.reread(|| read_again += 1);
+        assert_eq!(read_again, 1, "once for both");
+        desk.turn();
+        for command in [&mut same, &mut other] {
+            assert_eq!(command.heard(), Some(json!({ "type": "reread_done" })));
+            assert_eq!(command.heard(), None, "its command is done");
+        }
+        assert_eq!(desk.control.len(), 0);
+        desk.control.reread(|| read_again += 1);
+        assert_eq!(read_again, 1, "each asks once");
+
+        // A command that asked and did not wait for its answer.
+        let mut left = desk.connect();
+        left.say(HELLO);
+        left.say(REREAD);
+        drop(left);
+        desk.turn();
+        desk.turn();
+        assert_eq!(desk.control.len(), 0);
+        desk.control.reread(|| read_again += 1);
+        assert_eq!(read_again, 2, "the file is read again all the same");
+        desk.control.reread(|| read_again += 1);
+        assert_eq!(read_again, 2);
+    }
+
+    /// A `reread` before the opening, one with a member it should not
+    /// have, and anything sent after one close the connection, which is
+    /// not answered. The first two have nothing read again.
+    #[test]
+    fn a_reread_that_is_not_in_order_closes_its_connection() {
+        let mut read_again = 0;
+        for lines in [
+            &["{\"type\":\"reread\"}"][..],
+            &[HELLO, "{\"type\":\"reread\",\"all\":true}"],
+            &[HELLO, "{\"type\":\"reread\",\"type\":\"reread\"}"],
+        ] {
+            let mut desk = desk();
+            let mut command = desk.sent(lines);
+            desk.control.reread(|| read_again += 1);
+            desk.turn();
+            let said = std::iter::from_fn(|| command.heard()).last();
+            assert_ne!(said, Some(json!({ "type": "reread_done" })), "{lines:?}");
+        }
+        assert_eq!(read_again, 0);
+        for after in ["{\"type\":\"reread\"}", PAIR, "{\"type\":\"cancel\"}"] {
+            let mut desk = desk();
+            let mut command = desk.sent(&[HELLO, "{\"type\":\"reread\"}"]);
+            command.say(after);
+            assert_eq!(desk.turn(), [], "{after}");
+            assert_eq!(command.heard(), Some(hello()));
+            assert_eq!(command.heard(), None, "{after}");
+            assert_eq!(desk.control.len(), 0);
+        }
     }
 
     /// A message that is unknown, has a member it should not have, lacks

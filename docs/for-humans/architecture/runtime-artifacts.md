@@ -500,6 +500,15 @@ that only its private key can make. The web monitor reads
 ends when the file no longer holds it. A connection that has not signed in
 within 10 seconds is ended.
 
+**Current (#1355):** `c2 web revoke <browser>` is the same executable run
+with `revoke`. It removes the browser from `web/browsers.json` itself, and
+then asks a running web monitor over the command socket to read the file
+again; the web monitor closes that browser's web views before it answers. A
+web view can ask for the same of any paired browser. Every change of the
+file, the web monitor's own included, is made while holding
+`web/browsers.lock`, an empty owner-only file, so that no two of them lose
+each other's change.
+
 **Current (#1337):** the web monitor runs a whole monitor of its own, beside
 any monitor in a terminal: it finds the sessions of its climon2 home, loads
 the client library of each session's release from the executable home it was

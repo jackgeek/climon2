@@ -10,14 +10,18 @@ device. See the [shared rules](README.md), the
 [technical terms](../TERMS.md).
 
 **Status: the payload, its encryption and the request are implemented
-([#1418](https://github.com/jackgeek/climon2/issues/1418)). No released
-web monitor sends one yet, and no browser can subscribe: `notifications_on`
-comes with [#1419](https://github.com/jackgeek/climon2/issues/1419).**
+([#1418](https://github.com/jackgeek/climon2/issues/1418)), and so are the
+test notification and the record of each send
+([#1419](https://github.com/jackgeek/climon2/issues/1419)). No released
+web monitor sends one yet: it has nothing that carries a request to a push
+service, so it [offers no notifications](notifications-key.md#where-notifications-are-offered).**
 
 ## The web monitor sends
 
 One payload for each subscribed browser when a session comes to need
-attention, and when a session reaches its final outcome. It is a
+attention, and when a session reaches its final outcome. One more goes to a
+browser that has just turned notifications on with
+[`notifications_on`](notifications-on.md): the test notification. It is a
 [JSON](../TERMS.md#json) object in the declarative format of Web Push,
 which a browser shows as it is, with exactly these fields:
 
@@ -32,6 +36,10 @@ which a browser shows as it is, with exactly these fields:
 | `body` | text | `Needs attention`, `Succeeded` or `Failed`. For a browser that hides session names: `A session needs attention`, `A session succeeded` or `A session failed`. |
 | `navigate` | text | The address a tap opens: the one the browser was paired at, then `/#notification=` and the number of `tag`. |
 | `tag` | text | A whole number from 0 to 9,007,199,254,740,991, in decimal. It stands for the session. A device that honours it replaces the session's older notification. |
+
+The test notification is about no session. Its `title` is `climon2` and its
+`body` is `Notifications are on`, for every browser, and its number stands
+for no session.
 
 ## Rules
 
@@ -57,15 +65,25 @@ which a browser shows as it is, with exactly these fields:
 - **`Authorization`** is `vapid t=<token>, k=<key>`
   ([RFC 8292](https://www.rfc-editor.org/rfc/rfc8292)). The key is the
   climon2 home's notification key, the same that
-  [`setup`](setup.md) gives a browser to subscribe with. The token's claims
+  [`notifications_key`](notifications-key.md) gives a browser to subscribe
+  with. The token's claims
   are `aud`, the origin of the subscription's address; `exp`, 12 hours
   after it was made; and `sub`,
   `https://github.com/jackgeek/climon2`.
 - **What it proves.** Nothing. A notification grants nothing, and a tap
   opens the web view, which signs in as always.
-- **Failure.** A request that cannot be sent, or that the push service
-  refuses, is recorded on the serving machine and not sent again. No web
-  view is told.
+- **Who is sent one.** Only a browser that is paired at that moment, at
+  the address it was paired at. A subscription whose browser is no longer
+  paired is sent nothing.
+- **Failure.** A request that cannot be made or sent, or that the push
+  service refuses, is not sent again. No web view is told.
+- **The record.** Each send is one record on the serving machine: the
+  [browser ID](../../../../GLOSSARY.md#web-monitor), the push host, the kind
+  (`attention`, `outcome` or `test`), the
+  session reference and the result
+  (`accepted`, `refused`, `unreachable` or `not made`). It holds nothing
+  else of the subscription or of the session. A notification that is
+  withheld is recorded only at the most detailed level.
 - Outside the encrypted part, the requests about two sessions differ in
   nothing but the moment a token ends.
 

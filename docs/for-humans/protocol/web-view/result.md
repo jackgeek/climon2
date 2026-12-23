@@ -10,8 +10,12 @@ the [technical terms](../TERMS.md).
 that is implemented. So far those are
 [`preference_set`](preference-set.md),
 [`pairing_start`](pairing-start.md),
-[`pairing_approve`](pairing-approve.md) and
-[`pairing_cancel`](pairing-cancel.md).**
+[`pairing_approve`](pairing-approve.md),
+[`pairing_cancel`](pairing-cancel.md),
+[`notifications_key`](notifications-key.md),
+[`notifications_on`](notifications-on.md),
+[`notifications_off`](notifications-off.md) and
+[`notifications_hide_names`](notifications-hide-names.md).**
 
 ## The web monitor sends
 
@@ -31,7 +35,9 @@ the request came on. It is one text message that holds a
 | `text` | text or null | The reason in words, when the monitor, a relay or the serving machine gave one. |
 
 The page of a request says which codes it can have, and names any field its
-`result` has besides these.
+`result` has besides these. So far one request has such a field:
+[`notifications_key`](notifications-key.md), whose `result` holds `key` when
+it was done. Every other `result` holds exactly `type`, `id` and `error`.
 
 ## Rules
 

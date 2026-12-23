@@ -11,6 +11,7 @@ use crate::{
     described,
     listen::{self, Bind},
     preferences::Preferences,
+    push::Subscribers,
     serve::Doors,
     settings,
     setup::Setup,
@@ -80,7 +81,7 @@ impl Serving {
 
     /// Where it is reached and where it keeps what it remembers, for the
     /// loop that serves.
-    pub(crate) fn doors(&mut self) -> Doors<'_> {
+    pub(crate) fn doors<'a>(&'a mut self, notifications: &'a mut Subscribers) -> Doors<'a> {
         Doors {
             listeners: &self.listeners,
             control: &mut self.control,
@@ -89,6 +90,7 @@ impl Serving {
             board: &self.board,
             setup: &self.setup,
             preferences: &mut self.preferences,
+            notifications,
         }
     }
 
@@ -288,13 +290,13 @@ pub(crate) mod tests {
         let flags = flags.iter().map(std::ffi::OsString::from);
         match WebArgs::parse(flags).unwrap() {
             WebArgs::Run(replaced) => replaced,
-            WebArgs::Pair(_) => panic!("flags, not a verb"),
+            WebArgs::Pair(_) | WebArgs::Revoke(_) => panic!("flags, not a verb"),
         }
     }
 
     /// Whether `serving` is served at `address`, as a browser names it.
-    fn serves(serving: &mut Serving, address: &str) -> bool {
-        Addresses::new(7280, serving.doors().addresses).serves(address)
+    fn serves(serving: &Serving, address: &str) -> bool {
+        Addresses::new(7280, &serving.served).serves(address)
     }
 
     /// A start of the home at `home` with no flag and no plugin installed.
@@ -483,12 +485,12 @@ pub(crate) mod tests {
                 replaced: &replaced,
                 plugins: &NoPlugins,
             };
-            let mut serving = super::start(home.path(), &bind, NOW, &given).unwrap();
+            let serving = super::start(home.path(), &bind, NOW, &given).unwrap();
             assert_eq!(asked.get(), 7399, "{config:?}");
             assert!(state(&home).contains("\"port\":7399,"), "{}", state(&home));
-            assert!(serves(&mut serving, "https://flag.example"));
-            assert!(serves(&mut serving, "https://other.example:8443"));
-            assert!(!serves(&mut serving, "https://file.example"));
+            assert!(serves(&serving, "https://flag.example"));
+            assert!(serves(&serving, "https://other.example:8443"));
+            assert!(!serves(&serving, "https://file.example"));
             assert_eq!(serving.config().web().port, 7399);
             drop(serving);
             assert_eq!(fs::read_to_string(&path).ok().as_deref(), config);
@@ -499,15 +501,15 @@ pub(crate) mod tests {
                 replaced: &address_only,
                 plugins: &NoPlugins,
             };
-            let mut next = super::start(home.path(), &bind, NOW, &given).unwrap();
+            let next = super::start(home.path(), &bind, NOW, &given).unwrap();
             let filed = config.map_or(7280, |_| 7301);
             assert_eq!(asked.get(), filed, "{config:?}");
-            assert!(serves(&mut next, "https://flag.example"));
+            assert!(serves(&next, "https://flag.example"));
             drop(next);
-            let mut plain = start(home.path(), &bind, NOW).unwrap();
+            let plain = start(home.path(), &bind, NOW).unwrap();
             assert_eq!(asked.get(), filed, "{config:?}");
-            assert!(!serves(&mut plain, "https://flag.example"));
-            assert_eq!(serves(&mut plain, "https://file.example"), config.is_some());
+            assert!(!serves(&plain, "https://flag.example"));
+            assert_eq!(serves(&plain, "https://file.example"), config.is_some());
             assert_eq!(fs::read_to_string(&path).ok().as_deref(), config);
         }
     }
@@ -540,13 +542,13 @@ pub(crate) mod tests {
                 replaced: &replaced,
                 plugins: &plugins,
             };
-            let mut serving = super::start(home.path(), &any_port, NOW, &given).unwrap();
+            let serving = super::start(home.path(), &any_port, NOW, &given).unwrap();
             assert_eq!(*plugins.started.borrow(), [7280], "{config:?}");
-            assert!(serves(&mut serving, "https://open.example"));
-            assert!(serves(&mut serving, "https://file.example"));
-            assert!(serves(&mut serving, "http://localhost:7280"));
-            assert!(!serves(&mut serving, "https://not an address"));
-            assert_eq!(serving.doors().addresses.len(), 2);
+            assert!(serves(&serving, "https://open.example"));
+            assert!(serves(&serving, "https://file.example"));
+            assert!(serves(&serving, "http://localhost:7280"));
+            assert!(!serves(&serving, "https://not an address"));
+            assert_eq!(serving.served.len(), 2);
             // The state file names both while the run lasts, listed first,
             // for `c2 web pair` to offer.
             let both = "{\"addresses\":[\"https://file.example\",\"https://open.example\"],";
@@ -576,10 +578,10 @@ pub(crate) mod tests {
                 replaced: &none,
                 plugins: &plugins,
             };
-            let mut next = super::start(home.path(), &any_port, NOW, &given).unwrap();
+            let next = super::start(home.path(), &any_port, NOW, &given).unwrap();
             assert_eq!(plugins.started.borrow().len(), 1, "started no second time");
-            assert!(!serves(&mut next, "https://open.example"));
-            assert!(serves(&mut next, "https://file.example"));
+            assert!(!serves(&next, "https://open.example"));
+            assert!(serves(&next, "https://file.example"));
             assert!(next.reported().is_empty());
             let described = next.described().join("\n");
             assert!(!described.contains("open.example"), "{described}");

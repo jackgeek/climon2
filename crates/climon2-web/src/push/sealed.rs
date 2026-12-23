@@ -53,6 +53,14 @@ impl Receiver {
         let key = PublicKey::from_sec1_bytes(&point).ok()?;
         Some(Self { key, point, auth })
     }
+
+    /// The two texts it was read from: the key and the secret.
+    pub(crate) fn texts(&self) -> (String, String) {
+        (
+            URL_SAFE_NO_PAD.encode(self.point),
+            URL_SAFE_NO_PAD.encode(self.auth),
+        )
+    }
 }
 
 /// The `N` bytes that `text` holds as base64url without padding.

@@ -178,6 +178,7 @@ fn wreq_18_only_xterm_js_and_its_fit_addon_are_in_the_bundle() {
             "src/pairing-page.ts",
             "src/pairing.ts",
             "src/rows.ts",
+            "src/secure.ts",
             "src/signin.ts",
             "src/store.ts",
             "src/versions.ts",

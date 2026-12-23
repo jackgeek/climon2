@@ -8,11 +8,12 @@ use crate::{
     control::Control,
     page,
     preferences::Preferences,
+    push::Subscribers,
     records::Records,
     request::Addresses,
     setup::Setup,
     site::Site,
-    views::{News, Views},
+    views::{News, Revoking, Views},
     visitors::{Desk, MOST, Visitors},
 };
 use climon2_core::config::web::Origin;
@@ -47,6 +48,9 @@ pub(crate) struct Doors<'a> {
     pub(crate) setup: &'a Setup,
     /// The web view preferences, which a web view may change.
     pub(crate) preferences: &'a mut Preferences,
+    /// Who is subscribed to notifications, which a web view may change
+    /// for its own paired browser.
+    pub(crate) notifications: &'a mut Subscribers,
 }
 
 /// What the turns of the loop act on.
@@ -60,6 +64,9 @@ struct Hall<'a> {
     board: &'a Board,
     setup: &'a Setup,
     preferences: &'a mut Preferences,
+    /// The paired browsers, for what revokes one.
+    revoking: Revoking,
+    notifications: &'a mut Subscribers,
 }
 
 impl<'a> Hall<'a> {
@@ -75,6 +82,8 @@ impl<'a> Hall<'a> {
             board: doors.board,
             setup: doors.setup,
             preferences: doors.preferences,
+            revoking: Revoking::of(doors.folder),
+            notifications: doors.notifications,
         })
     }
 }
@@ -143,7 +152,9 @@ fn port(listeners: &[TcpListener]) -> io::Result<u16> {
 /// is recorded and told to the command that started it. A pairing that a
 /// paired browser started is cancelled once that browser has had no web
 /// view connected for five minutes, judged after this turn's web views
-/// were attended to.
+/// were attended to. For a command that asked for it, the file
+/// of paired browsers is read again, and the web views of every pairing
+/// that is gone from it are closed before that command is answered.
 fn turn(hall: &mut Hall<'_>, ready: &[bool], now: Now, records: &mut Records) -> io::Result<()> {
     let (accepting, calling) = ready.split_at(hall.listeners.len());
     let (visiting, calling) = calling.split_at(hall.visitors.len());
@@ -156,6 +167,8 @@ fn turn(hall: &mut Hall<'_>, ready: &[bool], now: Now, records: &mut Records) ->
         setup: hall.setup,
         preferences: hall.preferences,
         site,
+        revoking: &mut hall.revoking,
+        notifications: hall.notifications,
     };
     hall.views.attend(viewing, &mut news);
     let signed = hall
@@ -171,6 +184,9 @@ fn turn(hall: &mut Hall<'_>, ready: &[bool], now: Now, records: &mut Records) ->
     for event in hall.control.turn(commanding, site, page::BUILD, now) {
         records.pairing(now, &event);
     }
+    let (views, revoking) = (&mut hall.views, &hall.revoking);
+    hall.control
+        .reread(|| views.keep(&revoking.paired(), now.monotonic, site));
     records.visitors(now, site.refused());
     Ok(())
 }
@@ -292,6 +308,7 @@ pub(crate) mod tests {
         board: Board,
         setup: Setup,
         preferences: Preferences,
+        notifications: Subscribers,
         /// The public addresses its web monitor lists: none, unless a
         /// test names some.
         addresses: Vec<Origin>,
@@ -304,6 +321,7 @@ pub(crate) mod tests {
             let config = climon2_core::config::web::WebConfig::parse(b"").unwrap();
             Self {
                 preferences: preferences_in(folder.path()),
+                notifications: Subscribers::none("not in this test"),
                 folder,
                 control,
                 board: Board::default(),
@@ -321,6 +339,7 @@ pub(crate) mod tests {
                 board: &self.board,
                 setup: &self.setup,
                 preferences: &mut self.preferences,
+                notifications: &mut self.notifications,
             }
         }
     }
@@ -924,6 +943,63 @@ pub(crate) mod tests {
         let nonce = challenge["nonce"].as_str().expect("a nonce");
         let nonce = URL_SAFE_NO_PAD.decode(nonce).unwrap();
         test(&mut hall, &stream, answer(&nonce, &here));
+    }
+
+    /// WREV-01 (P16, C5): a command that asks for the file of paired
+    /// browsers to be read again is answered `reread_done` once the web
+    /// views of every pairing that the file of this web monitor's own
+    /// folder no longer holds are closed with 4003. A web view whose
+    /// pairing is there is told nothing of it.
+    #[test]
+    fn wrev_01_a_reread_closes_the_web_views_of_a_gone_pairing_and_then_answers() {
+        use crate::{
+            browsers,
+            signin::tests::{HERE, paired_at},
+            socket::{Socket, tests::connected},
+            visitors::Signed,
+        };
+        use climon2_platform::runtime::SocketStream;
+        let listener = Loopback::V4.listen(0).unwrap().expect("IPv4 loopback");
+        let (listeners, mut place) = ([listener], Place::new());
+        let folder = place.folder.path().to_owned();
+        let (kept, gone) = (paired_at(HERE, "Kept"), paired_at("http://gone", "Gone"));
+        browsers::add(&folder, &kept.browser, START.wall).unwrap();
+        let mut hall = Hall::behind(place.doors(&listeners)).unwrap();
+        let mut browsers = Vec::new();
+        for browser in [kept, gone] {
+            let (end, stream) = connected();
+            let socket = Socket::after(Vec::new());
+            let since = START.monotonic;
+            let signed = Signed {
+                stream,
+                socket,
+                browser,
+                since,
+            };
+            hall.views.admit(vec![signed], since);
+            browsers.push(end);
+        }
+        let mut command = SocketStream::connect(folder.join("web.sock")).unwrap();
+        let hello = format!("{{\"type\":\"hello\",\"build\":\"{}\"}}", page::BUILD);
+        writeln!(command, "{hello}\n{{\"type\":\"reread\"}}").unwrap();
+        command.set_nonblocking(true).unwrap();
+        let mut answered = Vec::new();
+        give_up::wait_for("the command's answer", || {
+            turn_of(&mut hall);
+            let mut buffer = [u8::default(); 512];
+            while let Ok(read @ 1..) = command.read(&mut buffer) {
+                answered.extend_from_slice(&buffer[..read]);
+            }
+            answered
+                .ends_with(b"{\"type\":\"reread_done\"}\n")
+                .then_some(())
+        });
+        let mut closed = closing(close::NOT_PAIRED);
+        (&browsers[1]).read_exact(&mut closed).unwrap();
+        assert_eq!(closed, closing(4003));
+        browsers[0].set_nonblocking(true).unwrap();
+        assert_eq!(taken(&browsers[0]), b"", "its pairing is there");
+        assert_eq!(hall.views.len(), 2);
     }
 
     /// The pongs that answer pings of one byte each, `0..count`.

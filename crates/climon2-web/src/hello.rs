@@ -1,7 +1,8 @@
 //! What a web view that has signed in may send so far (web view protocol,
 //! Messages from the web view): `hello` once, and after it `ping`, `pong`,
-//! `preference_set`, `pairing_start`, `pairing_approve` and
-//! `pairing_cancel`. A message that is none of these, or that is not
+//! `preference_set`, `pairing_start`, `pairing_approve`,
+//! `pairing_cancel`, `browser_revoke`, `notifications_key`, `notifications_on`,
+//! `notifications_off` and `notifications_hide_names`. A message that is none of these, or that is not
 //! exactly what the protocol says of its fields, is a protocol violation.
 //!
 //! What a `hello` says is read and checked here and acted on by the
@@ -33,6 +34,34 @@ pub(crate) enum Message {
     /// A request to cancel the pairing this paired browser started.
     PairingCancel {
         id: u64,
+    },
+    /// A request to revoke the paired browser with the browser ID
+    /// `browser`, which may be the web view's own.
+    BrowserRevoke {
+        id: u64,
+        browser: String,
+    },
+    /// A request for the key this browser subscribes with.
+    NotificationsKey {
+        id: u64,
+    },
+    /// A request to turn this browser's notifications on: where they are
+    /// sent, and the keys they are sealed for.
+    NotificationsOn {
+        id: u64,
+        endpoint: String,
+        key: String,
+        secret: String,
+    },
+    /// A request to turn this browser's notifications off.
+    NotificationsOff {
+        id: u64,
+    },
+    /// A request to say fixed words, or session names again, in this
+    /// browser's notifications.
+    NotificationsHideNames {
+        id: u64,
+        hide: bool,
     },
 }
 
@@ -136,6 +165,11 @@ pub(crate) mod tests {
             "pairing_start",
             "pairing_approve",
             "pairing_cancel",
+            "browser_revoke",
+            "notifications_key",
+            "notifications_on",
+            "notifications_off",
+            "notifications_hide_names",
         ];
         for kind in read {
             assert!(knows(kind), "{kind}");
@@ -222,6 +256,32 @@ pub(crate) mod tests {
         }
     }
 
+    /// A request to revoke a browser has a number and a browser ID, each
+    /// once and nothing else.
+    #[test]
+    fn a_browser_revoke_is_read_as_the_protocol_says() {
+        let text = r#"{"type":"browser_revoke","id":7,"browser":"5f2c91ab"}"#;
+        let revoke = Message::BrowserRevoke {
+            id: 7,
+            browser: "5f2c91ab".to_owned(),
+        };
+        assert_eq!(read(text), Some(revoke));
+        for (part, wrong) in [
+            ("\"id\":7,", ""),
+            (",\"browser\":\"5f2c91ab\"", ""),
+            ("\"id\":7", "\"id\":-1"),
+            ("\"id\":7", "\"id\":7,\"id\":8"),
+            ("\"5f2c91ab\"", "null"),
+            ("\"5f2c91ab\"", "1"),
+            ("\"5f2c91ab\"", "\"5f2c91ab\",\"browser\":\"5f2c91ab\""),
+            ("\"5f2c91ab\"", "\"5f2c91ab\",\"all\":true"),
+        ] {
+            let changed = text.replacen(part, wrong, 1);
+            assert_ne!(changed, text);
+            assert_eq!(read(&changed), None, "{changed}");
+        }
+    }
+
     /// The three requests of a pairing have a number, the first the
     /// address and the second the name, each once and as text, and
     /// nothing else.
@@ -266,6 +326,60 @@ pub(crate) mod tests {
             (cancel, ",\"id\":18446744073709551615", ""),
             (cancel, "}", ",\"name\":\"\"}"),
             (cancel, "}", ",\"id\":1}"),
+        ] {
+            assert!(whole.contains(part), "{part}");
+            let changed = whole.replacen(part, wrong, 1);
+            assert_eq!(read(&changed), None, "{changed}");
+        }
+    }
+
+    /// The four requests of notifications have a number, the one that
+    /// turns them on the address and the two keys as text, and the one
+    /// that hides names its choice, each once and nothing else.
+    #[test]
+    fn the_requests_of_notifications_are_read_as_the_protocol_says() {
+        let key = r#"{"type":"notifications_key","id":1}"#;
+        let on = r#"{"type":"notifications_on","id":2,"endpoint":"https://a/b","key":"BA","secret":"cQ"}"#;
+        let off = r#"{"type":"notifications_off","id":3}"#;
+        let hide = r#"{"type":"notifications_hide_names","id":4,"hide":true}"#;
+        assert_eq!(read(key), Some(Message::NotificationsKey { id: 1 }));
+        let turned_on = Message::NotificationsOn {
+            id: 2,
+            endpoint: "https://a/b".to_owned(),
+            key: "BA".to_owned(),
+            secret: "cQ".to_owned(),
+        };
+        assert_eq!(read(on), Some(turned_on));
+        assert_eq!(read(off), Some(Message::NotificationsOff { id: 3 }));
+        let hidden = Message::NotificationsHideNames { id: 4, hide: true };
+        assert_eq!(read(hide), Some(hidden));
+        let shown = Message::NotificationsHideNames { id: 4, hide: false };
+        assert_eq!(read(&hide.replace("true", "false")), Some(shown));
+        for (whole, part, wrong) in [
+            (key, "\"id\":1", "\"id\":-1"),
+            (key, ",\"id\":1", ""),
+            (key, "}", ",\"browser\":\"5f2c91ab\"}"),
+            (key, "}", ",\"id\":2}"),
+            (on, "\"id\":2,", ""),
+            (on, "\"endpoint\":\"https://a/b\",", ""),
+            (on, "\"key\":\"BA\",", ""),
+            (on, ",\"secret\":\"cQ\"", ""),
+            (on, "\"https://a/b\"", "null"),
+            (on, "\"BA\"", "7"),
+            (on, "\"cQ\"", "[\"cQ\"]"),
+            (on, "}", ",\"hide\":true}"),
+            (on, "}", ",\"browser\":\"5f2c91ab\"}"),
+            (on, "}", ",\"key\":\"BA\"}"),
+            (off, ",\"id\":3", ""),
+            (off, "\"id\":3", "\"id\":3.5"),
+            (off, "}", ",\"browser\":\"5f2c91ab\"}"),
+            (hide, "\"id\":4,", ""),
+            (hide, ",\"hide\":true", ""),
+            (hide, "true", "\"true\""),
+            (hide, "true", "1"),
+            (hide, "true", "null"),
+            (hide, "}", ",\"browser\":\"5f2c91ab\"}"),
+            (hide, "}", ",\"hide\":false}"),
         ] {
             assert!(whole.contains(part), "{part}");
             let changed = whole.replacen(part, wrong, 1);
