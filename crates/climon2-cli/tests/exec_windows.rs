@@ -221,14 +221,16 @@ impl Home {
         fs::read_to_string(self.home().join("logs").join(id).join("daemon.log")).unwrap()
     }
 
-    /// Waits until `count` clients of session `id` have created their
+    /// How many library instances the clients of session `id` have
+    /// created so far, as their logs say.
+    fn client_instances(&self, id: &str) -> usize {
+        self.session_logs(id).matches(CLIENT_INSTANCE).count()
+    }
+
+    /// Waits until the clients of session `id` have created `count`
     /// library instances, as their logs say.
     fn wait_for_client_instances(&self, id: &str, count: usize) {
-        explained(
-            "the clients' library instances",
-            || (self.session_logs(id).matches(CLIENT_INSTANCE).count() >= count).then_some(()),
-            || self.session_logs(id),
-        );
+        self.wait_for_session_log(id, CLIENT_INSTANCE, count);
     }
 
     /// Waits until session `id` has admitted its client, as the client's
@@ -236,20 +238,22 @@ impl Home {
     /// Its command's exit then reaches that client, and no longer refuses
     /// it as a session already ending (#437).
     fn wait_for_client_attached(&self, id: &str) {
-        self.wait_for_session_log(id, CLIENT_ATTACHED);
+        self.wait_for_session_log(id, CLIENT_ATTACHED, 1);
     }
 
     /// Waits until session `id`'s client is its ready controller, as the
     /// client's log says. Keys typed before, while it restores the screen,
     /// are dropped, the escape prefix and `d` among them (#1854).
     fn wait_for_client_ready(&self, id: &str) {
-        self.wait_for_session_log(id, CLIENT_READY);
+        self.wait_for_session_log(id, CLIENT_READY, 1);
     }
 
-    fn wait_for_session_log(&self, id: &str, text: &str) {
+    /// Waits until the logs of session `id` hold `text` at least `count`
+    /// times.
+    fn wait_for_session_log(&self, id: &str, text: &str, count: usize) {
         explained(
             text,
-            || self.session_logs(id).contains(text).then_some(()),
+            || (self.session_logs(id).matches(text).count() >= count).then_some(()),
             || self.session_logs(id),
         );
     }
@@ -481,14 +485,17 @@ const HELD: &[&str] = &[
     "while (-not (Test-Path release)) { Start-Sleep -Milliseconds 50 }; exit -1073741510",
 ];
 
-/// [`HELD`], which first writes `mode con`'s report of its console's size
-/// to `seen.txt`.
+/// [`HELD`], which first writes its console's size to `seen.txt` as
+/// `<lines>x<columns>`. PowerShell reads the size as numbers, which
+/// `mode con`'s translated labels would hide on a system that is not in
+/// English (#459).
 const SIZED_HELD: &[&str] = &[
     "powershell",
     "-NoLogo",
     "-NoProfile",
     "-Command",
-    "mode con | Out-File -Encoding ascii seen.txt; \
+    "$size = $Host.UI.RawUI.WindowSize; \
+     ('{0}x{1}' -f $size.Height, $size.Width) | Out-File -Encoding ascii seen.txt; \
      while (-not (Test-Path release)) { Start-Sleep -Milliseconds 50 }; exit -1073741510",
 ];
 
@@ -1012,12 +1019,15 @@ fn hosted_cli(install: &Install, home: &Home, arguments: &[&str]) -> Terminal {
 fn ctrl_c_during_kill_interrupts_the_client_and_kill_exits_with_its_status() {
     let (install, home) = (Install::new(&[]), Home::new());
     let id = session_id(&home.exec(&install, HELD));
-    warm_the_client(&install, &home, &id);
+    // The session killed has never had a client (#459).
+    warm_the_client(&install);
+    let before = home.client_instances(&id);
     let mut killing = hosted_cli(&install, &home, &["kill", &id[..8]]);
     // The client submits the Kill as soon as its library instance exists,
     // and the session terminates: the kill then waits out the hang-up's
-    // five-second grace (#450).
-    home.wait_for_client_instances(&id, 2);
+    // five-second grace (#450). One instance more than before is kill's,
+    // whatever else has logged one.
+    home.wait_for_client_instances(&id, before + 1);
     home.wait_until_terminating(&install, &id);
     killing.press(Key::Char('c'), Modifiers::CTRL).unwrap();
     assert_eq!(killing.wait_exit().unwrap(), 130, "{}", killing.screen());
@@ -1048,15 +1058,21 @@ fn an_ordinary_exec_that_cannot_start_its_client_stops_its_daemon() {
     assert!(install.daemon_stopped());
 }
 
-/// Attaches to session `id` and detaches again, so that the install's client
-/// and its library have been launched once, and a later client's cold
-/// launch, slow under load, is not charged to kill's deadline (#450).
-fn warm_the_client(install: &Install, home: &Home, id: &str) {
-    let mut attaching = hosted_cli(install, home, &["attach", &id[..8]]);
-    home.wait_for_client_ready(id);
+/// Attaches to a session in a home of its own, detaches again and ends that
+/// session, so that the install's client and its library have been launched
+/// once, and a later client's cold launch, slow under load, is not charged
+/// to kill's deadline (#450). The session a test goes on to use is left
+/// with no client (#459).
+fn warm_the_client(install: &Install) {
+    let home = Home::new();
+    let id = session_id(&home.exec(install, HELD));
+    let mut attaching = hosted_cli(install, &home, &["attach", &id[..8]]);
+    home.wait_for_client_ready(&id);
     attaching.press(Key::Char(']'), Modifiers::CTRL).unwrap();
     attaching.type_text("d").unwrap();
     assert_eq!(attaching.wait_exit().unwrap(), 0, "{}", attaching.screen());
+    fs::write(home.work().join("release"), b"").unwrap();
+    home.wait_until_ended(install);
 }
 
 /// The session a test starts another inside.
@@ -1272,7 +1288,7 @@ fn a_resize_while_the_prompt_waits_is_the_size_the_session_starts_at() {
     terminal.press(Key::Enter, Modifiers::NONE).unwrap();
     let size = explained(
         "the command's size in seen.txt",
-        || mode_size(&fs::read_to_string(&seen).unwrap_or_default()),
+        || seen_size(&fs::read_to_string(&seen).unwrap_or_default()),
         || {
             let text = fs::read_to_string(&seen).unwrap_or_default();
             format!(
@@ -1323,25 +1339,22 @@ fn stalled(terminal: &mut Terminal, home: &Home, hold: &Path) -> String {
     )
 }
 
-/// `<lines>x<columns>` from `mode con`'s report, once both its lines are
-/// whole.
-fn mode_size(text: &str) -> Option<String> {
-    let value = |label: &str| {
-        text.split_inclusive('\n')
-            .find(|line| line.contains(label) && line.ends_with('\n'))
-            .and_then(|line| line.split_whitespace().last())
-    };
-    Some(format!("{}x{}", value("Lines:")?, value("Columns:")?))
+/// `<lines>x<columns>` as [`SIZED_HELD`] wrote it, once its line is whole.
+fn seen_size(text: &str) -> Option<String> {
+    let line = text.split_inclusive('\n').next()?;
+    line.ends_with('\n').then(|| line.trim().to_owned())
 }
 
-/// #437: `release_the_only_session` releases the command only once the
-/// client has attached. With the CLI held before its client
-/// (`CLIMON2_CLI_HOLD`), the session runs with no client and its logs show
-/// no attach; once the CLI goes on, the client attaches and the command's
-/// status reaches it. The session is kept (`--keep`), so a slow runner's
-/// hold outlasting the five-second attach deadline cannot end it (#1175).
+/// #437: what `CLIMON2_CLI_HOLD` gives the tests that use it. With the CLI
+/// held before its client, the session runs with no client and its logs
+/// show no attach; once the CLI goes on, the client attaches and the
+/// command's status reaches it. It does not show that
+/// `release_the_only_session` waits for the attach: a release that came
+/// too early would pass here whenever the client still won the race
+/// (#459). The session is kept (`--keep`), so a slow runner's hold
+/// outlasting the five-second attach deadline cannot end it (#1175).
 #[test]
-fn a_nested_session_is_released_only_once_its_client_has_attached() {
+fn a_held_cli_leaves_its_session_without_a_client_until_it_goes_on() {
     if climon2_test_term::rerun_outside() {
         return;
     }

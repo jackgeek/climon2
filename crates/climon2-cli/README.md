@@ -361,8 +361,8 @@ clock of their own past the product's:
 - `a_resize_while_the_prompt_waits_is_the_size_the_session_starts_at`
   (#437; uses `CLIMON2_CLI_HOLD`). `tests/exec_windows.rs` has a test of the
   same name, and also
-  `a_nested_session_is_released_only_once_its_client_has_attached` (uses
-  `CLIMON2_CLI_HOLD`) and
+  `a_held_cli_leaves_its_session_without_a_client_until_it_goes_on`, which
+  shows what `CLIMON2_CLI_HOLD` holds back, and
   `the_tests_start_exec_outside_the_session_they_run_in`, which runs again
   with `CLIMON2_SESSION_ID` and `CLIMON2_SESSION_DEPTH` set and shows the
   tests' builders clear them.
