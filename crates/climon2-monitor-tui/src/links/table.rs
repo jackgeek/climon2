@@ -1,6 +1,7 @@
 //! The links dialog's table (#863, links-dialog.md): its keys move the
-//! highlight by rows and by pages without wrapping, keeping it in view,
-//! Escape closes the dialog, and a click on a relay's row highlights it.
+//! highlight by rows and by pages without wrapping, keeping it in view, a
+//! wheel notch moves it a row, Escape closes the dialog, and a click on a
+//! relay's row highlights it.
 use super::*;
 
 /// How far each key on the table moves the highlight: by rows and by
@@ -28,14 +29,30 @@ impl LinksDialog {
         let by = rows.saturating_add(
             pages.saturating_mul(isize::from(i16::try_from(page).unwrap_or(i16::MAX))),
         );
+        self.step(by, relays);
+    }
+
+    /// Moves the highlight `by` rows, stopping at either end.
+    fn step(&mut self, by: isize, relays: &[RelayView]) {
         let to = self.index(relays).saturating_add_signed(by);
         self.highlight(relays, to.min(relays.len().saturating_sub(1)));
     }
 
-    /// A click on a relay's row highlights it; any other report does
-    /// nothing.
-    pub(super) fn click(&mut self, mouse: Mouse, relays: &[RelayView]) {
-        let Some((rows, first)) = self.table.get().filter(|_| self.form.is_none()) else {
+    /// On the table a click on a relay's row highlights it, and a wheel
+    /// notch anywhere over the dialog moves the highlight a row; any other
+    /// report, or one with a form open, does nothing.
+    pub(super) fn mouse(&mut self, mouse: Mouse, relays: &[RelayView]) {
+        if self.form.is_some() {
+            return;
+        }
+        match mouse.notch() {
+            Some(by) => self.step(by, relays),
+            None => self.click(mouse, relays),
+        }
+    }
+
+    fn click(&mut self, mouse: Mouse, relays: &[RelayView]) {
+        let Some((rows, first)) = self.table.get() else {
             return;
         };
         let (column, row) = mouse.host_cell();
@@ -93,8 +110,8 @@ mod tests {
     }
 
     /// LNK-06 (pure supplement): a click on a relay's row highlights it;
-    /// a click elsewhere, a release, the wheel, or a click with a form
-    /// open does nothing.
+    /// a click elsewhere, a release, or a click with a form open does
+    /// nothing.
     #[test]
     fn lnk_06_a_click_on_a_row_highlights_it() {
         let mut dialog = opened();
@@ -114,7 +131,6 @@ mod tests {
             click(0, 50, 10, false),
             click(0, 4, 8, false),
             click(0, 95, 8, false),
-            click(64, 50, 8, false),
             click(0, 50, 8, true),
         ] {
             assert_eq!(dialog.input(&nothing, &listed), None);
@@ -128,5 +144,46 @@ mod tests {
         rendered(&dialog, &listed, 100, 20);
         dialog.input(&click(0, 50, 7, false), &listed);
         assert_eq!(relay(&dialog), listed[2].relay, "a form is open");
+    }
+
+    /// LNK-06 (pure supplement, #1488): each wheel notch over the dialog
+    /// moves the highlight one relay, stopping at the ends and asking for
+    /// nothing, and the key bar follows it; with a form open or over the
+    /// Forget confirmation it does nothing, and with no relay there is
+    /// nothing to move.
+    #[test]
+    fn lnk_06_the_wheel_moves_the_highlight_only_on_the_table() {
+        let mut dialog = opened();
+        let listed = relays();
+        let wheel = |code: u16| {
+            Routed::Mouse(Mouse {
+                code,
+                column: 51,
+                row: 7,
+                released: false,
+            })
+        };
+        let (up, down) = (wheel(64), wheel(65));
+        let turned = |dialog: &mut LinksDialog, notch: &Routed| {
+            assert_eq!(dialog.input(notch, &listed), None);
+            dialog.relay(&listed).unwrap().relay
+        };
+        rendered(&dialog, &listed, 100, 20);
+        for (notch, wanted) in [(&up, 0), (&down, 1), (&down, 2), (&down, 2), (&up, 1)] {
+            assert_eq!(turned(&mut dialog, notch), listed[wanted].relay);
+        }
+        let (lines, _) = rendered(&dialog, &listed, 100, 20);
+        assert!(lines.join("\n").contains("R Reconnect"), "{lines:#?}");
+        dialog.edit(&listed[1]);
+        assert_eq!(turned(&mut dialog, &down), listed[1].relay, "a form");
+        dialog.input(&ESCAPE, &listed);
+        dialog.forget(&listed[1]);
+        assert_eq!(turned(&mut dialog, &down), listed[1].relay, "asking");
+        assert!(dialog.form.is_some());
+
+        let mut dialog = opened();
+        rendered(&dialog, &[], 100, 20);
+        assert_eq!(dialog.input(&down, &[]), None);
+        assert!(dialog.relay(&[]).is_none());
     }
 }

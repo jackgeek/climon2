@@ -9,14 +9,21 @@ use crate::dialog::{self, Look, cells};
 const WIDEST: u16 = 96;
 const ASKING: u16 = 60;
 
+/// What the drawn screen tells the frame: where it is, or the confirmation
+/// over it, which a click outside closes; and the capture prompt and any
+/// confirmation, which a toast keeps clear of (#859).
+#[derive(Debug, Default)]
+pub(crate) struct Drawn {
+    pub(crate) area: Option<Rect>,
+    pub(crate) clear: Vec<Rect>,
+}
+
 impl KeyBindings {
     /// Draws the screen as every dialog is drawn, in `under`, the host
     /// below the band, while it is open: at most 80% of the host's height.
-    /// Returns where it drew the capture prompt and any confirmation, which
-    /// a toast keeps clear of (#859).
-    pub(crate) fn render(&self, under: Rect, look: Look, buffer: &mut Buffer) -> Vec<Rect> {
+    pub(crate) fn render(&self, under: Rect, look: Look, buffer: &mut Buffer) -> Drawn {
         if !self.open {
-            return Vec::new();
+            return Drawn::default();
         }
         let width = dialog::across(under.width, WIDEST);
         let most = u32::from(under.bottom()) * 4 / 5;
@@ -47,10 +54,11 @@ impl KeyBindings {
         Paragraph::new(lines).render(content.text, buffer);
         let capturing = matches!(self.state, State::Capturing(_));
         let prompt = capturing.then(|| last_row(content.across));
-        prompt
-            .into_iter()
-            .chain(self.confirmation(under, look, buffer))
-            .collect()
+        let asked = self.confirmation(under, look, buffer);
+        Drawn {
+            area: asked.or(Some(boxed)),
+            clear: prompt.into_iter().chain(asked).collect(),
+        }
     }
 
     /// `Enhanced keys` or `Legacy keys`, and the prefix.
@@ -178,7 +186,7 @@ impl KeyBindings {
         ]);
         let height = cells(rows).saturating_add(dialog::frame_rows(true, look.lined));
         let boxed = dialog::centred(under, (width, height));
-        let content = look.draw(boxed, title, buffer);
+        let content = look.ask(boxed, title, buffer);
         let lines = vec![Line::from(question), Line::default(), buttons];
         // Wrap::default() does not trim a line's leading whitespace, and
         // none of these lines has any: trimming would change nothing.
@@ -462,18 +470,20 @@ mod tests {
         screen.input(&bytes(ENTER));
         let mut buffer = Buffer::empty(Rect::new(0, 0, 100, 40));
         let drawn = screen.render(Rect::new(0, 1, 100, 39), LINED, &mut buffer);
-        let [prompt] = drawn[..] else {
+        let [prompt] = drawn.clear[..] else {
             panic!("{drawn:?}")
         };
+        assert_eq!(drawn.area, Some(Rect::new(2, 4, 96, 32)), "the screen");
         let rows = within(&buffer, prompt);
         assert_eq!(rows.len(), 1, "{rows:#?}");
         assert!(rows[0].contains("Press a key for Jump"), "{rows:#?}");
         screen.input(&bytes(b"\x19"));
         let mut buffer = Buffer::empty(Rect::new(0, 0, 100, 40));
         let drawn = screen.render(Rect::new(0, 1, 100, 39), LINED, &mut buffer);
-        let [dialog] = drawn[..] else {
+        let [dialog] = drawn.clear[..] else {
             panic!("{drawn:?}")
         };
+        assert_eq!(drawn.area, Some(dialog));
         let rows = within(&buffer, dialog);
         assert!(rows[0].starts_with("╭─ Replace key "), "{rows:#?}");
         assert!(rows[rows.len() - 1].starts_with('╰'), "{rows:#?}");
@@ -491,7 +501,7 @@ mod tests {
         let area = Rect::new(0, 1, 8, 11);
         let mut buffer = Buffer::empty(Rect::new(0, 0, 8, 12));
         let drawn = screen.render(area, LINED, &mut buffer);
-        let [dialog] = drawn[..] else {
+        let [dialog] = drawn.clear[..] else {
             panic!("{drawn:?}")
         };
         assert_eq!(dialog.intersection(area), dialog);

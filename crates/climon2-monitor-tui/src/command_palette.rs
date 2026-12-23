@@ -15,11 +15,11 @@
 //! PageDown move the highlight without wrapping. Enter, or a click
 //! on an entry, runs it and closes the palette, unless it cannot run now:
 //! then nothing happens, as for a click outside. Escape closes. A command
-//! runs on what the palette was opened over (KEY-05).
+//! runs on what the palette was opened over (KEY-05). A wheel notch over it
+//! moves the highlight an entry, as Up and Down do.
 use crate::{
     dialog::{self, cells},
     highlight::lit,
-    mouse::{Gesture, Mouse},
     paint::HostCursor,
     router::{Begin, Key, Pasted, Routed},
     theme::Theme,
@@ -31,10 +31,12 @@ use climon2_monitor::{
 };
 use ratatui::{
     buffer::Buffer,
-    layout::{Position, Rect},
+    layout::Rect,
     style::{Modifier, Style},
 };
 use unicode_width::UnicodeWidthStr;
+
+mod mouse;
 
 /// The most entries in view at once.
 const ENTRIES: u16 = 12;
@@ -201,11 +203,12 @@ impl CommandPalette {
         })
     }
 
-    /// Where the open palette's query line is in `under`, which a toast
-    /// keeps clear of (#859).
-    pub(crate) fn query_line(&self, under: Under) -> Option<Rect> {
+    /// Where the open palette is in `under`, which a click outside closes,
+    /// and its query line, which a toast keeps clear of (#859).
+    pub(crate) fn places(&self, under: Under) -> Option<(Rect, Rect)> {
         let opened = self.opened.as_ref()?;
-        Some(layout(under, self.entries(opened).len()).query)
+        let layout = layout(under, self.entries(opened).len());
+        Some((layout.outer, layout.query))
     }
 
     /// Draws the open palette in `under`, the host below the band; returns
@@ -286,22 +289,6 @@ impl Opened {
         }
         let edit = self.query.paste_end();
         self.edited(edit)
-    }
-
-    /// A click on an entry runs it, as Enter does; any other report,
-    /// outside the box included, does nothing.
-    fn mouse(&mut self, mouse: Mouse, room: &Room<'_>) -> Outcome {
-        if mouse.gesture() != Gesture::Click {
-            return Outcome::Stay;
-        }
-        let (column, row) = mouse.host_cell();
-        let list = layout(room.under, room.entries.len()).list;
-        if !list.contains(Position::new(column, row)) {
-            return Outcome::Stay;
-        }
-        let first = self.first(room.entries.len(), list.height);
-        self.highlight = first + usize::from(row - list.y);
-        self.enter(room)
     }
 
     fn edit(&mut self, edit: fn(&mut Search) -> Edit) -> Outcome {
@@ -535,29 +522,29 @@ mod tests {
     use climon2_monitor::command::{ConsumerCommand, LibraryCommand};
     use ratatui::style::Color;
 
-    const TAKE: Command = Command::Library(LibraryCommand::TakeControl);
+    pub(super) const TAKE: Command = Command::Library(LibraryCommand::TakeControl);
     const EXIT: Command = Command::Consumer(ConsumerCommand::Exit);
-    const DIRECT: Command = Command::Consumer(ConsumerCommand::DirectMode);
+    pub(super) const DIRECT: Command = Command::Consumer(ConsumerCommand::DirectMode);
     const PREFIXED: Command = Command::Consumer(ConsumerCommand::PrefixedMode);
     /// An 80x21 host below a one-row band, with chrome on; the palette is
     /// 72 cells wide from column 4 and, on its full height, 16 rows from
     /// row 2.
-    const AREA: Under = (Rect::new(0, 1, 80, 20), true);
+    pub(super) const AREA: Under = (Rect::new(0, 1, 80, 20), true);
     /// The palette's left line, the text's first column and its cells, and
     /// the first entry's row.
-    const LEFT: u16 = 4;
+    pub(super) const LEFT: u16 = 4;
     const TEXT: u16 = 6;
     const INNER: usize = 68;
-    const FIRST: u16 = 5;
+    pub(super) const FIRST: u16 = 5;
 
-    fn opened() -> CommandPalette {
+    pub(super) fn opened() -> CommandPalette {
         let mut palette = CommandPalette::new(Command::all().collect(), 64);
         palette.open(Context::default());
         palette
     }
 
     /// Take control cannot run: the session is controlled here.
-    fn available(command: Command, _: &Context) -> Result<(), Unavailable> {
+    pub(super) fn available(command: Command, _: &Context) -> Result<(), Unavailable> {
         if command == TAKE {
             return Err(Unavailable::NoTakeControlScreen);
         }
@@ -582,20 +569,10 @@ mod tests {
         Key::Bytes(bytes.to_vec())
     }
 
-    fn typed(palette: &mut CommandPalette, text: &str) {
+    pub(super) fn typed(palette: &mut CommandPalette, text: &str) {
         for byte in text.bytes() {
             assert_eq!(key(palette, bytes(&[byte])), None);
         }
-    }
-
-    fn click(palette: &mut CommandPalette, column: u16, row: u16) -> Option<Run> {
-        let mouse = Mouse {
-            code: 0,
-            column: column + 1,
-            row: row + 1,
-            released: false,
-        };
-        palette.input(&Routed::Mouse(mouse), AREA, &available)
     }
 
     fn drawn(palette: &CommandPalette) -> (Buffer, Option<HostCursor>) {
@@ -626,7 +603,7 @@ mod tests {
     }
 
     /// The entries in view, trimmed, and the highlighted one's row.
-    fn entries(palette: &CommandPalette) -> (Vec<String>, Option<usize>) {
+    pub(super) fn entries(palette: &CommandPalette) -> (Vec<String>, Option<usize>) {
         let (buffer, _) = drawn(palette);
         let mut shown = Vec::new();
         let mut highlighted = None;
@@ -730,10 +707,12 @@ mod tests {
         assert_eq!(bare[4].trim(), "─".repeat(70));
         assert!(bare[5].starts_with("     Direct keys mode"), "{bare:#?}");
         assert_eq!(
-            palette.query_line((AREA.0, false)),
+            palette.places((AREA.0, false)).map(|(_, query)| query),
             Some(Rect::new(5, 3, 70, 1))
         );
-        assert_eq!(palette.query_line(AREA), Some(Rect::new(6, 3, 68, 1)));
+        let (outer, query) = palette.places(AREA).unwrap();
+        assert_eq!(query, Rect::new(6, 3, 68, 1));
+        assert_eq!(outer, Rect::new(4, 2, 72, 6), "the whole box");
     }
 
     /// KEY-07 and CHR-11 (pure supplement): on a host too short for its
@@ -960,35 +939,6 @@ mod tests {
         key(&mut palette, Key::Keypad(b'p'));
         palette.input(&Routed::Focus(true), AREA, &available);
         assert_eq!(at(&palette), (15, 0));
-    }
-
-    /// KEY-07 (pure supplement): a click on an entry runs it as Enter does;
-    /// on one that cannot run, on the query line, the border, outside the
-    /// box, or a release, it does nothing, and the palette stays open.
-    #[test]
-    fn key_07_a_click_on_an_entry_runs_it_and_elsewhere_does_nothing() {
-        let mut palette = opened();
-        let take = Command::all().position(|each| each == TAKE).unwrap();
-        let row = FIRST + u16::try_from(take).unwrap();
-        assert!(entries(&palette).0[take].starts_with("Take control"));
-        assert_eq!(click(&mut palette, 20, row), None);
-        assert_eq!(click(&mut palette, 2, 5), None, "outside");
-        assert_eq!(click(&mut palette, 20, 3), None, "the query line");
-        assert_eq!(click(&mut palette, LEFT, 6), None, "the line");
-        let release = Mouse {
-            code: 0,
-            column: 21,
-            row: 7,
-            released: true,
-        };
-        assert_eq!(
-            palette.input(&Routed::Mouse(release), AREA, &available),
-            None
-        );
-        assert!(palette.is_open());
-        let ran = click(&mut palette, 20, 6).map(|run| run.command);
-        assert_eq!(ran, Some(DIRECT));
-        assert!(!palette.is_open());
     }
 
     /// TST-07 (pure supplement): the palette names the bell's state in

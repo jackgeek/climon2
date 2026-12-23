@@ -223,7 +223,9 @@ table, forms and rules and changes how you reach and use them (see the
 - The escape prefix then `?` opens the key bindings screen in place of
   today's help, but not over the dialog. It lists these commands under
   `Links dialog`, and you can change their keys there.
-- A click on a relay's row highlights it. Other clicks do nothing.
+- A click on a relay's row highlights it. A click outside the dialog closes it,
+  or cancels the question about forgetting a relay. An open form stays open.
+  Other clicks do nothing.
 - While pairing runs, every key but exit is ignored.
 - Outside the dialog, the status drawer at the top shows where the selected
   session comes from: one mark for this machine and one for each relay, with

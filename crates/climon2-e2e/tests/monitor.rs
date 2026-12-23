@@ -3151,12 +3151,14 @@ const NARROW: (u16, u16) = (9, 40);
 /// without splitting a character (owner decision on #112). Tab and
 /// Shift+Tab change nothing; Down, PageDown, PageUp and Up move the
 /// highlight a row or a page, never wrapping, scrolling to keep it in view.
-/// The wheel scrolls the list a row a notch, as far as it goes, without
-/// moving the highlight; clicks on the heading, the search line or the
+/// Each wheel notch over the drawer, its search line included, moves the
+/// highlight a row, never wrapping or switching, and scrolls only to keep
+/// it in view (#1488); clicks on the heading, the search line or the
 /// rule under it, or with the right button, do nothing. A left click on a
 /// row selects and acquires it, closing the drawer; reopened, it highlights
-/// that row. Resized to 200x60, the open drawer lists every row whole, and
-/// a click outside it does nothing.
+/// that row. Resized to 200x60, the open drawer lists every row whole, the
+/// wheel outside it does nothing (#1488), and a click there closes it,
+/// switching nothing.
 #[test]
 fn drw_04_navigation_clicks_and_the_wheel_on_narrow_and_large_hosts() {
     let package = Package::new();
@@ -3201,12 +3203,20 @@ fn drw_04_navigation_clicks_and_the_wheel_on_narrow_and_large_hosts() {
         terminal.send(keys).unwrap();
         window(&terminal, first, highlighted);
     }
-    for _ in 0..4 {
-        terminal.mouse(Mouse::WheelDown, 4, 5).unwrap();
+    let turns = [
+        (Mouse::WheelDown, 4, 5, 1, FIRST + 4),
+        (Mouse::WheelUp, 4, 1, 1, FIRST + 3),
+        (Mouse::WheelUp, 2, 5, 0, FIRST),
+        (Mouse::WheelDown, 4, 9, 3, FIRST + 4),
+        (Mouse::WheelUp, 4, 9, 0, FIRST),
+    ];
+    for (notch, row, notches, first, highlighted) in turns {
+        for _ in 0..notches {
+            terminal.mouse(notch, row, 5).unwrap();
+        }
+        window(&terminal, first, &[highlighted]);
     }
-    window(&terminal, 3, &[]);
-    terminal.mouse(Mouse::WheelUp, 4, 5).unwrap();
-    window(&terminal, 2, &[]);
+    listed_as(&package, "]2;S8", &controlled_here);
     for (row, column) in [(1, 5), (2, 5), (3, 5)] {
         click(&mut terminal, row, column);
     }
@@ -3232,9 +3242,13 @@ fn drw_04_navigation_clicks_and_the_wheel_on_narrow_and_large_hosts() {
     whole.push((RUNNING, &full_wide));
     whole.push((RUNNING, long));
     drawer_shows(&terminal, ("", None), &whole, &[FIRST + 1]);
+    // Only the second notch, over the drawer, moves the highlight.
+    terminal.mouse(Mouse::WheelDown, 30, 10).unwrap();
+    terminal.mouse(Mouse::WheelDown, 30, 100).unwrap();
+    drawer_shows(&terminal, ("", None), &whole, &[FIRST + 2]);
     click(&mut terminal, 30, 10);
-    terminal.send("\x1b[A").unwrap();
-    drawer_shows(&terminal, ("", None), &whole, &[FIRST]);
+    drawer_closed(&terminal);
+    listed_as(&package, "]2;S6", &controlled_here);
     terminal.send("\x1dx").unwrap();
     support::assert_released(&package, &mut terminal, 0);
     finish_sessions(&package, "finish");
@@ -3368,7 +3382,8 @@ fn drw_07_enter_pins_the_highlighted_session_while_it_is_lost() {
 /// initial selection. Escape closes the large drawer after the search was
 /// edited and the highlight moved to Alpha, leaving Beta controlled and
 /// Alpha unacquired, and none of those keys reached a session; a click
-/// outside the drawer does nothing. With Ctrl+[ as the prefix a lone Escape
+/// outside the drawer closes it as Escape does, and Beta receives none of
+/// it. With Ctrl+[ as the prefix a lone Escape
 /// waits as the prefix: the key after it completes no action and reaches
 /// neither the search nor a session, so the drawer stays open with its
 /// highlight, nothing is acquired, and prefix+x still exits.
@@ -3394,9 +3409,6 @@ fn drw_03_escape_closes_and_an_escape_prefix_cannot() {
     terminal.send("\x1dgal").unwrap();
     searched(&terminal);
     click(&mut terminal, 29, 110);
-    terminal.send("\x1b[A").unwrap();
-    searched(&terminal);
-    terminal.send(ESCAPE).unwrap();
     drawer_closed(&terminal);
     terminal.send("y").unwrap();
     received_by(&package, "Beta", b"zy");
@@ -7430,7 +7442,8 @@ fn the_host_mirrors_the_application_mouse_tracking_level() {
 /// gesture that begins on the top row, off its label, hint and links slot,
 /// stays the monitor's over the application. When the large drawer opens in the middle of a drag, the rest
 /// of the drag is discarded through its release, even once the large drawer
-/// has closed, and clicks in the large drawer reach no application. In the
+/// has closed, and clicks in the large drawer reach no application, nor
+/// does one outside it, which closes it. In the
 /// single-byte encoding a click and its release arrive as button 0 and 3,
 /// and with reporting off nothing arrives.
 #[test]
@@ -7478,8 +7491,12 @@ fn mouse_events_reach_the_application_translated_and_keep_their_gesture() {
     received_by(&package, "Mouse", &expected);
     terminal.send("\x1dg").unwrap();
     shows_row(&mut terminal, "║Running Mouse");
-    terminal.send("\x1b[<0;10;3M\x1b[<0;10;3m").unwrap();
-    terminal.send(ESCAPE).unwrap();
+    terminal.send("\x1b[<0;40;3M\x1b[<0;40;3m").unwrap();
+    // Outside the list, a press closes it and is used up with the rest of
+    // its gesture.
+    terminal
+        .send("\x1b[<0;4;9M\x1b[<32;9;9M\x1b[<0;9;9m")
+        .unwrap();
     drawer_closed(&terminal);
     terminal.send("c").unwrap();
     expected.extend(b"c");
@@ -9396,6 +9413,76 @@ fn notifications_toast_once_per_episode_and_progress_never_does() {
     terminal.send("\x1dx").unwrap();
     assert_released(&package, &mut terminal, 0);
     assert_eq!(bells(&terminal), 2);
+    finish_sessions(&package, "finish");
+    package.assert_clean();
+}
+
+/// TST-08, CHR-11 and INP-05 (Monitor, #1485; hooked monitor only): a toast
+/// over a dialog keeps the host's own background and its border's own
+/// colour, while the cells round it are half way to black; a click on it
+/// dismisses it and leaves the dialog open. The interface's clock stands
+/// still while the toast is looked at, so it stays however long that takes.
+#[test]
+fn tst_08_a_toast_over_the_backdrop_is_not_darkened() {
+    const GRAY: &[(usize, [u8; 3])] = &[(256, [200, 200, 200]), (257, [100, 100, 100])];
+    if archive() {
+        return;
+    }
+    let package = Package::new();
+    without_first_run_toast(&package);
+    let config = fs::read_to_string(config_file(&package)).unwrap();
+    let still = format!("tui.animations = false\n{config}");
+    fs::write(config_file(&package), still).unwrap();
+    kept(&package, &watched("Alpha"), "finish");
+    let file = package.isolation.home().join("interface-clock");
+    let clock = StillClock::stopped(file.clone());
+    let hook = format!("CLIMON2_MONITOR_INTERFACE_CLOCK={}", quote(&file));
+    let command = titled(&format!("COLORTERM=truecolor {hook} c2 monitor"));
+    let options = climon2_test_term::Options {
+        colours: GRAY,
+        ..climon2_test_term::Options::default()
+    };
+    let bash = Path::new("/bin/bash");
+    let mut terminal = support::outer_with(&package, bash, &command, (ROWS, COLS), options);
+    let mut from = 0;
+    let live = controlled("Alpha", RUNNING);
+    moving(Some(&clock), &mut from, &terminal, |screen| {
+        screen.lines().next() == Some(live.as_str())
+    });
+    kept(&package, &watched("Beta"), "finish");
+    terminal.send("\x1dl").unwrap();
+    let dialog = |screen: &str| screen.contains("serves another machine");
+    moving(Some(&clock), &mut from, &terminal, dialog);
+    emit(&package, "Beta", b"\x1b]9;over\x07");
+    let wanted = attention_toast("Beta");
+    let border = wanted[0].clone();
+    moving(Some(&clock), &mut from, &terminal, |screen| {
+        screen.contains(&border) && screen.contains(wanted[2].as_str())
+    });
+    toast_shown_with(&terminal, &wanted, dialog);
+    let (last, left) = (
+        usize::from(ROWS) - 1,
+        usize::from(COLS) - wanted[0].chars().count(),
+    );
+    let half = Color::Rgb(50, 50, 50);
+    let background = |row: usize, column: usize| terminal.cells(row)[column].background;
+    for (row, column) in [(last - 3, left), (last, left - 1), (1, 0), (last, 0)] {
+        assert_eq!(background(row, column), half, "{row}, {column}");
+    }
+    for row in last - 2..=last {
+        for column in left..usize::from(COLS) {
+            assert_eq!(background(row, column), Color::Default, "{row}, {column}");
+        }
+    }
+    click_toast(&mut terminal, (ROWS, COLS));
+    moving(Some(&clock), &mut from, &terminal, |screen| {
+        !screen.contains(&border)
+    });
+    whole_frame_shows(&terminal, "the dialog still open", dialog);
+    click(&mut terminal, last, 0);
+    moving(Some(&clock), &mut from, &terminal, |screen| !dialog(screen));
+    terminal.send("\x1dx").unwrap();
+    support::assert_released(&package, &mut terminal, 0);
     finish_sessions(&package, "finish");
     package.assert_clean();
 }

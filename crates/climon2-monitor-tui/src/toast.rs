@@ -253,7 +253,9 @@ pub(crate) fn render(
     if look.filled {
         fill(rect, buffer);
     }
-    let border = Style::new().fg(colour);
+    // Nothing of the cells beneath shows through: not a darkened dialog's
+    // backdrop, a tint or reversed text (#1485).
+    let border = Style::reset().fg(colour);
     for index in look.border.clone() {
         let (x, y) = border_cell(rect, index);
         buffer.set_string(x, y, glyph(rect, x, y), border);
@@ -375,7 +377,7 @@ pub(crate) fn unwiden(rect: Rect, buffer: &mut Buffer) {
 fn fill(rect: Rect, buffer: &mut Buffer) {
     let blank = " ".repeat(usize::from(rect.width - 2));
     for y in rect.y + 1..rect.bottom() - 1 {
-        buffer.set_string(rect.x + 1, y, &blank, Style::new());
+        buffer.set_string(rect.x + 1, y, &blank, Style::reset());
     }
 }
 
@@ -769,6 +771,32 @@ mod tests {
         assert_eq!(found(screen(100)), (true, false), "its border is drawn");
         assert_eq!(found(screen(400)), (true, true), "it is shown");
         assert_eq!(found(screen(2900)), (false, false), "it is erased");
+    }
+
+    /// TST-08 (pure supplement, #1485): a toast's cells take nothing of
+    /// those beneath, such as a dialog's backdrop: only its own colour, on
+    /// the host's background; the cells round it keep theirs.
+    #[test]
+    fn tst_08_nothing_beneath_a_toast_shows_through() {
+        let shown = toast(Kind::Attention, "Long label");
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 20, 6));
+        let dark = Color::Rgb(50, 50, 50);
+        buffer.set_style(buffer.area, Style::new().bg(dark).reversed());
+        let showing = showing(&shown, 400, None, Timings::default());
+        let rect = Rect::new(12, 3, 8, 3);
+        let colours = Colours::new(None);
+        let said = lines(&shown, (None, None));
+        render(
+            (&showing, &said),
+            rect,
+            (Color::Yellow, &colours),
+            &mut buffer,
+        );
+        for at in buffer.area.positions() {
+            let cell = &buffer[at];
+            let (bg, plain) = [(dark, false), (Color::Reset, true)][usize::from(rect.contains(at))];
+            assert_eq!((cell.bg, cell.modifier.is_empty()), (bg, plain), "{at:?}");
+        }
     }
 
     /// TST-08 (pure supplement): with the RGB values of the colour and the

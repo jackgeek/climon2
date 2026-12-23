@@ -9,6 +9,7 @@
 //! no colour at all in monochrome, `tui.color = "never"` or `NO_COLOR` set
 //! and not empty, where bold and inverted still apply. Pure.
 use crate::{
+    backdrop::Backdrop,
     highlight::Highlight,
     palette::{Ground, Palette, Reply},
 };
@@ -378,6 +379,17 @@ impl Colours {
         gray.unwrap_or_else(|| self.theme.colour(BRIGHT_BLACK))
     }
 
+    /// What darkens the cells behind a dialog (chrome.md, "The backdrop"):
+    /// nothing in monochrome, or on a host that has not reported its
+    /// colours or takes no 24-bit colour.
+    pub(crate) fn backdrop(&self) -> Backdrop {
+        if self.settings.colour && self.settings.direct {
+            Backdrop::of(self.palette)
+        } else {
+            Backdrop::NONE
+        }
+    }
+
     /// Keeps the colour a host reply reported, whenever it arrives.
     pub(crate) fn reply(&mut self, reply: Reply) {
         self.palette.keep(reply);
@@ -607,6 +619,33 @@ pub(crate) mod tests {
         let none = Some(Color::Reset);
         let set = Settings::of(&tui, (Some(OsStr::new("1")), None));
         assert_eq!(drawn(set), (none, none, italic));
+    }
+
+    /// CHR-11 and CHR-10 (pure supplement; chrome.md, "The backdrop"):
+    /// cells darken only on a host that reported its colours and takes
+    /// 24-bit colour, and never in monochrome.
+    #[test]
+    fn chr_11_the_backdrop_needs_the_hosts_colours_and_24_bit_colour() {
+        let backdrop = |no_color: Option<&str>, colorterm: Option<&str>, replied: bool| {
+            let host = (no_color.map(OsStr::new), colorterm.map(OsStr::new));
+            let mut colours = Colours::with(Settings::of(&TuiSettings::default(), host));
+            for slot in [Slot::Foreground, Slot::Background] {
+                let rgb = [100; 3];
+                if replied {
+                    colours.reply(Reply { slot, rgb });
+                }
+            }
+            colours.backdrop()
+        };
+        assert_ne!(backdrop(None, Some("truecolor"), true), Backdrop::NONE);
+        for (no_color, colorterm, replied) in [
+            (None, Some("truecolor"), false),
+            (None, None, true),
+            (Some("1"), Some("truecolor"), true),
+        ] {
+            let made = backdrop(no_color, colorterm, replied);
+            assert_eq!(made, Backdrop::NONE, "{no_color:?} {colorterm:?}");
+        }
     }
 
     /// CHR-11 (pure supplement; chrome.md, "Dialogs"): a dialog's line is

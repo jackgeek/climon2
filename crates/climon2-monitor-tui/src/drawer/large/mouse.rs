@@ -1,11 +1,11 @@
 //! Mouse reports on the large sessions drawer (#858; sessions-drawer.md,
 //! "Mouse"): a click on a row switches to it, a click elsewhere does
-//! nothing, and the wheel scrolls the list. Pure.
-use super::*;
+//! nothing, and the wheel moves the highlight as Up and Down do. Pure.
+use super::{keys::Pressed, *};
 
 impl Large {
-    /// A click on a row switches to it, and the wheel over the drawer
-    /// scrolls the list a row; anything else does nothing.
+    /// A click on a row switches to it, and a wheel notch anywhere over
+    /// the drawer moves the highlight a row; anything else does nothing.
     pub(super) fn mouse(&mut self, mouse: Mouse, rows: &[View], place: Place) -> Said {
         let (column, line) = mouse.host_cell();
         let at = Position::new(column, line);
@@ -15,7 +15,10 @@ impl Large {
         if mouse.gesture() == Gesture::Click {
             return self.click(at, rows, place);
         }
-        notch(mouse.gesture()).map_or(Said::Nothing, |by| self.scroll(rows, place, by))
+        let notch = mouse.notch();
+        notch.map_or(Said::Nothing, |by| {
+            self.navigate(Pressed { rows, place }, by)
+        })
     }
 
     /// A click on a listed row switches to it.
@@ -32,25 +35,6 @@ impl Large {
         self.highlight = Some(row.id.clone());
         Said::Switch(row.id.clone())
     }
-
-    /// Scrolls the list a row `by`, as far as it goes, leaving the
-    /// highlight where it is.
-    fn scroll(&mut self, rows: &[View], place: Place, by: isize) -> Said {
-        let count = self.matching(rows).len();
-        let most = count.saturating_sub(self.visible(place));
-        self.top = self.first(count, place).saturating_add_signed(by).min(most);
-        Said::Nothing
-    }
-}
-
-/// The rows a wheel notch scrolls: up one, down one, or none for any
-/// other gesture.
-fn notch(gesture: Gesture) -> Option<isize> {
-    match gesture {
-        Gesture::WheelUp => Some(-1),
-        Gesture::WheelDown => Some(1),
-        _ => None,
-    }
 }
 
 #[cfg(test)]
@@ -59,11 +43,9 @@ mod tests {
     use super::*;
 
     /// DRW-04 (pure supplement, large layout): a click on a row switches
-    /// to it; a click on the search line or outside the drawer does
-    /// nothing; the wheel over it scrolls the list without moving the
-    /// highlight.
+    /// to it; a click on the search line or outside the drawer does nothing.
     #[test]
-    fn a_click_switches_and_the_wheel_scrolls() {
+    fn a_click_on_a_row_switches_to_it() {
         let rows = letters(6);
         let mut large = opened(&rows, Some(0));
         assert_eq!(large.input(&click(3, 2, 0), &rows, PLACE), Said::Nothing);
@@ -73,14 +55,34 @@ mod tests {
             large.input(&click(3, 5, 0), &rows, PLACE),
             Said::Switch(id(1))
         );
+    }
+
+    /// DRW-04 (pure supplement, #1488): each wheel notch anywhere over the
+    /// list moves the highlight one row among those that match, never
+    /// wrapping and never switching, and the list scrolls only to keep it
+    /// in view; outside the list it does nothing.
+    #[test]
+    fn the_wheel_moves_the_highlight_and_never_switches() {
+        let rows = letters(6);
+        let mut large = opened(&rows, Some(0));
+        let turned = |large: &mut Large, (column, line, code): (u16, u16, u16)| {
+            let said = large.input(&click(column, line, code), &rows, PLACE);
+            assert_eq!(said, Said::Nothing);
+            (large.highlighted(&rows).unwrap(), large.first(6, PLACE))
+        };
+        const UP: (u16, u16, u16) = (3, 5, 64);
+        const DOWN: (u16, u16, u16) = (3, 5, 65);
+        assert_eq!(turned(&mut large, UP), (id(0), 0), "no wrap");
+        assert_eq!(turned(&mut large, DOWN), (id(1), 0));
+        assert_eq!(turned(&mut large, (3, 2, 65)), (id(2), 0), "the search");
+        assert_eq!(turned(&mut large, DOWN), (id(3), 1), "kept in view");
+        assert_eq!(turned(&mut large, UP), (id(2), 1), "no more scrolling");
+        assert_eq!(turned(&mut large, (30, 5, 65)), (id(2), 1), "outside");
         for _ in 0..5 {
-            large.input(&click(3, 5, 65), &rows, PLACE);
+            turned(&mut large, DOWN);
         }
-        assert_eq!(large.first(6, PLACE), 3, "as far as it goes");
-        assert_eq!(large.highlighted(&rows), Some(id(1)));
-        large.input(&click(3, 5, 64), &rows, PLACE);
-        assert_eq!(large.first(6, PLACE), 2);
-        assert_eq!(large.input(&click(30, 5, 65), &rows, PLACE), Said::Nothing);
-        assert_eq!(large.first(6, PLACE), 2, "not outside it");
+        assert_eq!(turned(&mut large, DOWN), (id(5), 3), "no wrap");
+        typed(&mut large, "b", &rows);
+        assert_eq!(turned(&mut large, DOWN).0, id(1), "the one match");
     }
 }

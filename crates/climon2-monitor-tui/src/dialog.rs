@@ -6,7 +6,8 @@
 //! the tint. Each is centred on the host and never over the band, at most
 //! as wide as its cap, otherwise as the host less a cell on each side, and
 //! on a host too small even for that it fills the area under the band.
-//! Pure.
+//! Each darkens what lies behind it first ([`crate::backdrop`]). Pure.
+use crate::backdrop::Backdrop;
 use climon2_monitor::truncate;
 use ratatui::{
     buffer::Buffer,
@@ -91,6 +92,8 @@ pub(crate) struct Look {
     pub(crate) line: Color,
     /// The drawers' background, if it can be made.
     pub(crate) tint: Option<Color>,
+    /// What darkens the cells behind it.
+    pub(crate) backdrop: Backdrop,
 }
 
 impl Look {
@@ -98,9 +101,27 @@ impl Look {
         Style::new().fg(self.line)
     }
 
-    /// Draws an empty dialog in `area` over whatever `buffer` holds there,
-    /// titled `title` unless that is empty; returns where its content goes.
+    /// Draws an empty dialog in `area` over whatever `buffer` holds, which
+    /// it darkens, titled `title` unless that is empty; returns where its
+    /// content goes.
     pub(crate) fn draw(self, area: Rect, title: &str, buffer: &mut Buffer) -> Inside {
+        // On a host too small for a dialog there is nothing to be behind.
+        if !area.is_empty() {
+            self.backdrop.behind_dialog(buffer);
+        }
+        self.panel(area, title, buffer)
+    }
+
+    /// [`Look::draw`] for a confirmation, which darkens less.
+    pub(crate) fn ask(self, area: Rect, title: &str, buffer: &mut Buffer) -> Inside {
+        if !area.is_empty() {
+            self.backdrop.behind_confirmation(buffer);
+        }
+        self.panel(area, title, buffer)
+    }
+
+    /// The empty dialog alone.
+    fn panel(self, area: Rect, title: &str, buffer: &mut Buffer) -> Inside {
         Clear.render(area, buffer);
         if let Some(tint) = self.tint {
             buffer.set_style(area, Style::new().bg(tint));
@@ -152,7 +173,7 @@ impl Look {
         let width = cells(widest.max(title.width() + 2)).saturating_add(self.sides());
         let height = cells(lines.len()).saturating_add(frame_rows(true, self.lined));
         let area = centred(under, (width.min(across(under.width, width)), height));
-        let content = self.draw(area, title, buffer);
+        let content = self.ask(area, title, buffer);
         Paragraph::new(lines).render(content.text, buffer);
         area
     }
@@ -184,6 +205,7 @@ pub(crate) mod tests {
         lined: true,
         line: Color::DarkGray,
         tint: None,
+        backdrop: Backdrop::NONE,
     };
     pub(crate) const BARE: Look = Look {
         lined: false,
@@ -369,5 +391,38 @@ pub(crate) mod tests {
         (area.y..area.bottom())
             .map(|y| row(y).map(|cell| buffer[cell].symbol()).collect())
             .collect()
+    }
+
+    /// CHR-11 (pure supplement; chrome.md, "The backdrop"): a dialog darkens
+    /// all it lies over by half and a confirmation by 40%, never itself;
+    /// one with no room to be drawn darkens nothing.
+    #[test]
+    fn chr_11_a_dialog_darkens_what_it_lies_over_but_not_itself() {
+        let host = Rect::new(0, 0, 9, 5);
+        let look = Look {
+            backdrop: Backdrop::of(crate::backdrop::tests::host()),
+            ..LINED
+        };
+        let shown = |draw: &dyn Fn(&mut Buffer)| {
+            let mut buffer = Buffer::empty(host);
+            draw(&mut buffer);
+            [(0, 0), (8, 4), (0, 2), (4, 2)].map(|cell: (u16, u16)| buffer[cell].bg)
+        };
+        let area = Rect::new(2, 1, 5, 3);
+        let gray = |level| Color::Rgb(level, level, level);
+        let around = |dark| [dark, dark, dark, Color::Reset];
+        let drawn = shown(&|buffer| {
+            look.draw(area, "", buffer);
+        });
+        assert_eq!(drawn, around(gray(50)));
+        let asked = shown(&|buffer| {
+            look.confirm(("", vec![Line::from("x")]), host, buffer);
+        });
+        assert_eq!(asked, around(gray(60)));
+        let nowhere = shown(&|buffer| {
+            look.draw(Rect::ZERO, "", buffer);
+            look.ask(Rect::ZERO, "", buffer);
+        });
+        assert_eq!(nowhere, [Color::Reset; 4]);
     }
 }

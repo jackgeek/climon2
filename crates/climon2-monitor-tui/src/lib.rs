@@ -10,6 +10,7 @@
 
 mod annotations;
 mod attention;
+mod backdrop;
 mod bindings;
 mod clipboard;
 mod command_palette;
@@ -314,6 +315,19 @@ impl Device {
             Some([Modal::LinksDialog, Modal::Pairing][usize::from(self.links.pairing())])
         } else {
             self.drawer.is_large().then_some(Modal::SessionsList)
+        }
+    }
+
+    /// Whether a click on the backdrop closes the topmost dialog, or
+    /// cancels it if it is a confirmation (#1485): it does not close a
+    /// links form or a key being captured, and the annotations editor is
+    /// no dialog.
+    fn dismissible(&self) -> bool {
+        match self.context().modal {
+            Some(Modal::KeyBindings) => !self.bindings.capturing(),
+            Some(Modal::LinksDialog) => !self.links.typing(),
+            Some(Modal::Palette | Modal::SessionsList | Modal::Confirmation) => true,
+            Some(Modal::AnnotationsEditor | Modal::Pairing) | None => false,
         }
     }
 

@@ -9,6 +9,7 @@ use super::{
     rows::{Slot, ends},
 };
 use crate::{
+    backdrop::Backdrop,
     dialog,
     highlight::lit,
     paint::HostCursor,
@@ -64,6 +65,9 @@ impl Look<'_> {
             lined,
             line: self.line,
             tint: self.tint,
+            // The screen darkens what lies behind this one, which slides
+            // and is drawn on its own.
+            backdrop: Backdrop::NONE,
         }
     }
 }
