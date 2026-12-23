@@ -521,14 +521,13 @@ mod tests {
 
     /// C15: when it cannot be told whether a web monitor runs, nothing is
     /// stopped and the command fails, with the files gone.
-    #[cfg(unix)]
     #[test]
     fn a_web_monitor_lock_that_cannot_be_looked_at_is_not_read_as_nobody() {
         let folder = full();
-        // It is never opened through a link.
-        let elsewhere = folder.path().join("elsewhere");
-        fs::write(&elsewhere, "").unwrap();
-        std::os::unix::fs::symlink(&elsewhere, folder.path().join(LOCK)).unwrap();
+        // It is held, and its note is no text.
+        let lock = folder.path().join(LOCK);
+        let _held = home_lock::wait(&lock).unwrap();
+        fs::write(&lock, [0xff]).unwrap();
         let (ended, said) = run(folder.path(), &mut Stepping::by(SECOND), &mut never);
         assert_eq!((ended, said.as_str()), (Err(UNKNOWN.to_owned()), ""));
         assert_eq!(left(folder.path()), [] as [&str; 0]);

@@ -13,6 +13,7 @@ use climon2_core::config::web::Origin;
 use climon2_platform::{home_lock, private};
 use serde_json::{Value, json};
 use std::{
+    fmt::Display,
     fs,
     io::{self, Read, Write},
     path::{Path, PathBuf},
@@ -181,23 +182,24 @@ pub(crate) fn remove(
     lock: &Path,
     waits: &mut dyn FnMut() -> bool,
 ) -> io::Result<bool> {
-    let alone = loop {
-        match home_lock::take(lock) {
-            Ok(home_lock::Taken::Busy(_)) if waits() => {}
-            taken => break taken,
-        }
-    };
+    let alone = had(lock, waits);
     let gone = gone(fs::remove_file(file))?;
-    match alone {
-        Ok(home_lock::Taken::Held(_)) => Ok(gone),
-        Ok(home_lock::Taken::Busy(_)) => Err(unlocked(lock, &"another program holds it")),
-        Err(error) => Err(unlocked(lock, &error)),
-    }
+    alone.map(|_held| gone)
 }
 
-/// The failure of a removal that did not have the lock `lock`, for `why`.
-fn unlocked(lock: &Path, why: &dyn std::fmt::Display) -> io::Error {
-    io::Error::other(format!("{}: {why}", lock.display()))
+/// The lock `lock`, tried until it is had or `waits` says that it is
+/// over. A failure names it.
+fn had(lock: &Path, waits: &mut dyn FnMut() -> bool) -> io::Result<home_lock::Held> {
+    let unlocked = |why: &dyn Display| io::Error::other(format!("{}: {why}", lock.display()));
+    loop {
+        let taken = home_lock::take(lock).map_err(|error| unlocked(&error))?;
+        if let home_lock::Taken::Held(held) = taken {
+            return Ok(held);
+        }
+        if !waits() {
+            return Err(unlocked(&"another program holds it"));
+        }
+    }
 }
 
 /// The most bytes of a lock's note that are read: far more than one holds.
