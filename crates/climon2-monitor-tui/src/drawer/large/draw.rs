@@ -255,7 +255,7 @@ fn wrap(line: &str, width: usize) -> Vec<String> {
     let mut current = String::new();
     for character in line.chars() {
         let cells = unicode_width::UnicodeWidthChar::width(character).unwrap_or(0);
-        if current.width() + cells > width.max(1) {
+        if current.width() + cells > width {
             lines.push(std::mem::take(&mut current));
         }
         current.push(character);
