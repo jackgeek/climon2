@@ -23,8 +23,16 @@ impl ControlKey {
     pub fn from_name(name: &str) -> Option<Self> {
         match name.strip_prefix("Ctrl+")?.as_bytes() {
             b"Space" => Some(Self(0x00)),
-            [caret @ b'A'..=b'_'] => Some(Self(caret - 0x40)),
-            [digit @ b'5'..=b'7'] => Some(Self(digit - b'5' + 0x1D)),
+            [key] => Self::from_key(*key),
+            _ => None,
+        }
+    }
+
+    /// The control key that Ctrl and the key `key` send.
+    fn from_key(key: u8) -> Option<Self> {
+        match key {
+            b'A'..=b'_' => Some(Self(key - 0x40)),
+            b'5'..=b'7' => Some(Self(key - b'5' + 0x1D)),
             _ => None,
         }
     }
