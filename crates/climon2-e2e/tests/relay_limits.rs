@@ -1065,7 +1065,9 @@ fn period(answer: &client::Answer) -> u64 {
 /// by the period it held, which is granted. Its link is lost while it
 /// controls the session: the relay yields the session before it leaves it,
 /// so no control period starts in the gap, and on its next link the Retake
-/// by the period held at the loss is granted. A Retake by a period that is
+/// by the period held at the loss is granted, though a local monitor holds
+/// a passive connection to the session, which a Leave alone would have
+/// promoted. A Retake by a period that is
 /// no longer the latest, because the hub monitor itself took control
 /// since, is declined. A link lost while the hub monitor has yielded the
 /// session is owed no Yield.
@@ -1075,6 +1077,15 @@ fn a_retake_across_a_link_is_granted_only_while_no_period_started_since() {
     let (mut relay, _clock) = still_relay(&hub, &relay_limits(json!({})));
     let kept = support::remote::kept(&relay.package, "sleep 1000");
     let session = kept.parse::<climon2_core::SessionId>().unwrap().bytes();
+    // A local monitor shows Other, so its connection to the kept session
+    // is a passive one: a Leave alone promotes it, which starts a control
+    // period, and only a Yield before the Leave does not.
+    let other = watched(&relay.package, "Other");
+    let mut local = support::remote::local_monitor(&relay.package);
+    enter(&mut local, "Other");
+    support::remote::shows(&mut local, "SIZE 27 110");
+    controlled_is(&relay.package, &other, true);
+    controlled_is(&relay.package, &kept, false);
     pair(&hub, &mut relay);
     let ended =
         |count| support::pair::says(&relay.package, "relay-", "session stream ended", count);
@@ -1134,7 +1145,10 @@ fn a_retake_across_a_link_is_granted_only_while_no_period_started_since() {
     ended(3);
     assert_eq!(yields(), 1, "a yielded session is owed no Yield");
 
+    local.send("\x1dx").unwrap();
+    assert_eq!(local.wait_exit().unwrap(), 0, "{}", local.screen());
     kill_session(&relay.package, &kept);
+    finish(&relay.package);
     relay.stop();
     hub.assert_clean();
 }
