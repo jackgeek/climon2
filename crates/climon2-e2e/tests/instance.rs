@@ -1722,7 +1722,7 @@ fn installed_library_reports_worker_completion_apart_from_terminal_evidence() {
     package.assert_clean();
 }
 
-/// LIB-06 Fault (the `stall-cleanup` hook; LIB-06 Library needs a real
+/// LIB-06 Fault (the `stall-cleanup` hook; the scenario names no Library layer, which needs a real
 /// worker, and none starts without the hook, since Open, #93, runs an
 /// instance's connection on its owner thread inside `run`): a worker whose
 /// cleanup stalls is reported as incomplete, never complete: `run` returns `CM1_TIMEOUT` once `cleanup_ms` passes,

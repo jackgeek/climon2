@@ -340,7 +340,7 @@ sessions in `tests/kept.rs`.
 | LIB-05 Fault (`worker` hook): worker completion apart from terminal evidence | `installed_library_reports_worker_completion_apart_from_terminal_evidence` |
 | LIB-06 Fault (`stall-cleanup` hook): stalled worker cleanup incomplete, never complete or destroyed | `installed_library_reports_stalled_worker_cleanup_as_incomplete_and_never_destroys` |
 
-LIB-06 Library is not covered yet: without the fault hook this release starts
+LIB-06 names no Library layer: without the fault hook this release starts
 no worker that could stall. Even Open
 ([#93](https://github.com/jackgeek/climon2/issues/93)) runs its connection on
 the owner thread.

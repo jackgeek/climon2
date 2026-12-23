@@ -752,7 +752,7 @@ private target directory and checks.
 | #97 build strategy: the second-release fixture, this library's source built by the same Cargo run as release 0.0.97, passes the single-architecture release checks as 0.0.97's library (only the bootstrap exported; on Linux glibc only, no soname, RPATH or RUNPATH; no hook marker) and describes the wrong release as this version's | `release_checks_accept_the_second_release_fixture_as_its_own_release` (`xtask/src/library.rs`) |
 | Installed and packaged layouts carry the library | `fresh_install_publishes_complete_version_launcher_and_current` (`climon2-install`), `install_builds_production_artifacts_and_preserves_existing_versions` (`xtask/tests/install.rs`) |
 
-LIB-06 Library is not covered: without the fault hook this release starts
+LIB-06 names no Library layer: without the fault hook this release starts
 no worker that could stall, since an instance's connection runs on its owner
 thread inside `run`.
 
