@@ -359,10 +359,11 @@ jobs:
       - name: Test the harness's Windows host
         if: ${{ !cancelled() }}
         run: cargo test --locked -p climon2-test-term --no-fail-fast
-      # Also builds the daemon binary, which the CLI's exec tests start.
-      - name: Test the daemon binary's Windows answers
+      # The daemon's unit tests, and its binary's Windows answers. Also builds
+      # that binary, which the CLI's exec tests start.
+      - name: Test the daemon on Windows
         if: ${{ !cancelled() }}
-        run: cargo test --locked -p climon2-daemon --test windows --no-fail-fast
+        run: cargo test --locked -p climon2-daemon --lib --test windows --no-fail-fast
       # Also builds the client binary and its library, which the CLI's attach,
       # kill and smoke tests start.
       - name: Test the client library on Windows
