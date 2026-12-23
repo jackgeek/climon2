@@ -211,6 +211,7 @@ changed an earlier one, the scenario states the later rule.
 | C | [Define c2 web's commands, flags and config.toml settings](https://github.com/jackgeek/climon2/issues/1142) |
 | W | [Define the browser protocol document: message names, close codes and paths](https://github.com/jackgeek/climon2/issues/1143) |
 | CL | [Change a session's clipboard copy from sent by value to pulled on demand, and raise its limit to 1 MiB](https://github.com/jackgeek/climon2/issues/1263) |
+| TL | [Give the TUI the web view's look](https://github.com/jackgeek/climon2/issues/1455): its section "Web view parity", not numbered, and the owner's decisions where it and the web monitor disagreed, numbered 1 to 10 in a [first](https://github.com/jackgeek/climon2/issues/1455#issuecomment-7858282054) and a [second](https://github.com/jackgeek/climon2/issues/1455#issuecomment-7858476503) comment |
 | EV | This ticket's own decisions, listed in its resolution |
 | WN | [The amendment that brought Windows into the specification](https://github.com/jackgeek/climon2/issues/1300#issuecomment-7846537525), not numbered |
 
@@ -301,6 +302,7 @@ meet.
 | A32 | What a transport plugin does, shown by the [transport plugin scenarios](../transport-plugin/README.md). |
 | N25, K1 | What an iPhone alone does. Only the check by hand applies. |
 | M32 | The limit that a flood of traffic is outside the threat model. |
+| TL9 | The web view keeps its own rules for selecting text and for the wheel. WTERM-05, WTERM-07 and WTERM-08 show them. |
 | AN23, AN26 | The TUI's own change, and a rule replaced by WACC-03. |
 | AC46-57, AC60 | Statements in the user guide of what is not supported. Trying a screen reader is no longer a step of acceptance. |
 
