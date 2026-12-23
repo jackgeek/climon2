@@ -818,10 +818,14 @@ mod tests {
             std::fs::write(file.join("kept"), "x").unwrap();
         }
 
+        /// A request that is refused for what it says: its type, itself with
+        /// the number `id`, and the code of its `result`.
+        type Said = (&'static str, fn(u64) -> Value, &'static str);
+
         /// The requests that are refused for what they say, whatever the web
         /// monitor holds: the type, the request with the number `id`, and
         /// the code of its `result`.
-        fn refused_as_said() -> Vec<(&'static str, fn(u64) -> Value, &'static str)> {
+        fn refused_as_said() -> Vec<Said> {
             vec![(
                 "notifications_on",
                 |id| subscribe(id, "http://push.example.net/push/one"),

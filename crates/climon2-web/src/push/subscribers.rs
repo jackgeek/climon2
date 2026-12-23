@@ -69,6 +69,7 @@ impl Offered {
         self.held.clone_from(&changed);
         let all = changed;
         // The thread that sends ends only with the web monitor.
+        let test = test.map(Box::new);
         let _ = self.outbox.send(Told::Subscribed { all, test });
         Ok(())
     }
@@ -145,7 +146,7 @@ impl Subscribers {
     }
 
     fn open(&mut self) -> Result<&mut Offered, Refused> {
-        self.0.as_mut().map_err(|why| Refused::unavailable(why))
+        self.0.as_mut().map_err(Refused::unavailable)
     }
 
     /// The public half of the home's notification key, which a browser
@@ -283,7 +284,7 @@ mod tests {
             assert!(self.told.try_recv().is_err(), "told once");
             let sent = |one: &Subscription| one.endpoint.text();
             let all = all.iter().map(|one| (sent(one), one.hide_names));
-            (all.collect(), test.as_ref().map(sent))
+            (all.collect(), test.as_deref().map(sent))
         }
 
         fn untold(&self) -> bool {

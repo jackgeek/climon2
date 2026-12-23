@@ -39,7 +39,7 @@ pub(super) enum Told {
     /// notifications on, if that is what changed.
     Subscribed {
         all: Vec<Subscription>,
-        test: Option<Subscription>,
+        test: Option<Box<Subscription>>,
     },
 }
 
@@ -360,7 +360,7 @@ mod tests {
         let kept = Kept::answering(Some(201));
         let mut outbox = outbox(&web, &kept, randomness::fill);
         let all = outbox.subscriptions.clone();
-        let test = Some(all[1].clone());
+        let test = Some(Box::new(all[1].clone()));
         outbox.hears(Told::Subscribed { all, test });
         let posts = kept.posts();
         assert_eq!(posts.len(), 1);
@@ -517,7 +517,7 @@ mod tests {
         // The test notification is about no session.
         let (_folder, web) = home(&[entry(HERE)]);
         let (_, all, _) = subscribed(&web).unwrap();
-        let test = Some(all[0].clone());
+        let test = Some(Box::new(all[0].clone()));
         let told = vec![Told::Subscribed { all, test }];
         let log = recorded("info", Some(201), fill, told);
         assert_eq!(log.lines().count(), 1, "{log}");

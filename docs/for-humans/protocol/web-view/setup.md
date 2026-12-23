@@ -5,8 +5,9 @@ What does not change for a web view while it is connected. See the
 [technical terms](../TERMS.md).
 
 **Status: implemented
-([#1337](https://github.com/jackgeek/climon2/issues/1337)), except
-`notifications`, which is always null until notifications exist.**
+([#1337](https://github.com/jackgeek/climon2/issues/1337), and
+`notifications` with
+[#1419](https://github.com/jackgeek/climon2/issues/1419)).**
 
 ## The web monitor sends
 
@@ -23,7 +24,7 @@ holds a [JSON](../TERMS.md#json) object with exactly these fields:
 | `strip_items` | list or null | The setting `web.strip.items`, in the same way. |
 | `show_key_hints` | true or false | The setting `tui.show_key_hints`. |
 | `limits` | object | One field, `clipboard_bytes`: the most [bytes](../TERMS.md#byte) of a clipboard copy, from `monitor.limits.payload.clipboard_kib`. |
-| `notifications` | text or null | The web monitor's push key. Null when there are no notifications. |
+| `notifications` | true or false | Whether this web monitor [offers notifications](notifications-key.md#where-notifications-are-offered): whether a browser can turn them on. It is false in every released web monitor so far. It holds no key: [`notifications_key`](notifications-key.md) gives that. |
 
 ## Rules
 
@@ -37,5 +38,5 @@ holds a [JSON](../TERMS.md#json) object with exactly these fields:
 <- {"type":"setup","browser":"5f2c91ab","address":"http://localhost:7280",
     "wide_from_px":700,"header_items":null,
     "strip_items":[{"item":"status"}],"show_key_hints":true,
-    "limits":{"clipboard_bytes":1048576},"notifications":null}
+    "limits":{"clipboard_bytes":1048576},"notifications":false}
 ```

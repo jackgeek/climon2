@@ -70,6 +70,10 @@ Use the [overview](../README.md), the
 | [pairing-cancel.md](pairing-cancel.md) | `pairing_cancel`: a web view cancels its paired browser's pairing. |
 | [notice.md](notice.md) | `notice`: a brief message for one web view alone. |
 | [notification.md](notification.md) | The notification payload, and the request that hands it to a push service. |
+| [notifications-key.md](notifications-key.md) | `notifications_key`: a web view asks for the key its browser subscribes with. |
+| [notifications-on.md](notifications-on.md) | `notifications_on`: a web view turns its browser's notifications on. |
+| [notifications-off.md](notifications-off.md) | `notifications_off`: a web view turns its browser's notifications off. |
+| [notifications-hide-names.md](notifications-hide-names.md) | `notifications_hide_names`: a web view chooses fixed words for its browser's notifications. |
 
 ## Lifecycle
 
@@ -201,7 +205,7 @@ the web monitor keeps only the newest of each.
 
 | Type | Fields | Purpose |
 |---|---|---|
-| [`setup`](setup.md) | `browser` ([browser ID](../../../../GLOSSARY.md#web-monitor)), `address`, `wide_from_px`, `header_items`, `strip_items`, `show_key_hints`, `limits`, `notifications` | What does not change while connected. `limits` holds the clipboard limit. `notifications` is null when the serving machine's setting turns them off, otherwise the web monitor's push key. An items list is null for the defaults. |
+| [`setup`](setup.md) | `browser` ([browser ID](../../../../GLOSSARY.md#web-monitor)), `address`, `wide_from_px`, `header_items`, `strip_items`, `show_key_hints`, `limits`, `notifications` | What does not change while connected. `limits` holds the clipboard limit. `notifications` is true when a browser can turn notifications on here, and false otherwise; the key to subscribe with comes from [`notifications_key`](notifications-key.md). An items list is null for the defaults. |
 | [`monitor`](monitor.md) | `starting`, `discovery_error`, `attention` | The monitor as a whole. `starting` is null or `{total, ready}`. `attention` is how many connected sessions need attention, for the count in the page title. |
 | [`sessions`](sessions.md) | `rows`, `gone`, `complete` | Rows that are new or changed, and session references no longer listed. `complete` is false until the first full list has been sent. |
 | [`selection`](selection.md) | `session`, `view`, `control`, `message`, `older_omitted` | What this web view shows. See [Selection](#selection). |
