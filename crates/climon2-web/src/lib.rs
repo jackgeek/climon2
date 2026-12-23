@@ -32,6 +32,14 @@ mod code;
 mod control;
 mod described;
 mod edit;
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the next change sends a session's bytes through it"
+    )
+)]
+mod filter;
 mod heartbeat;
 mod hello;
 mod holder;
