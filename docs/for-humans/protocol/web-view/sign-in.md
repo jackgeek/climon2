@@ -9,7 +9,11 @@ number and the browser ID. With
 socket, with [challenge](challenge.md) and [sign_in](sign-in-message.md).
 With [#1336](https://github.com/jackgeek/climon2/issues/1336): the page's
 side of both, for a code that is typed or pasted. The page does not read a
-code from its address yet. Nothing about passkeys is implemented.**
+code from its address yet. With
+[#1361](https://github.com/jackgeek/climon2/issues/1361): the web monitor's
+side of [adding a passkey](#adding-a-passkey), and removing one
+([`passkey_revoke`](passkey-revoke.md)). The page's side of both, and
+pairing with a passkey, are not implemented.**
 How a browser proves its credential on every connection, and the two ways it
 gets one. See the [shared rules](README.md), the
 [glossary](../../../../GLOSSARY.md) and the [technical terms](../TERMS.md).
@@ -119,16 +123,34 @@ can share one, and a browser is recognised by its whole key only.
 A [passkey](../TERMS.md#passkey) lets a browser that lost its key pair again
 without a code. It is added from a paired web view, over the socket.
 
-1. `passkey_begin` has no fields. Its `result` holds `challenge` (32 random
-   bytes, good for one `passkey_add` on this connection within 2 minutes),
-   `user` (16 bytes, one value for each climon2 home) and `exclude`, the
-   credential IDs already added.
+1. [`passkey_begin`](passkey-begin.md) has no fields. Its `result` holds
+   `challenge` (32 random bytes, good for one `passkey_add` on this
+   connection within 2 minutes), `user` (16 bytes, one value for each
+   climon2 home) and `exclude`, the credential IDs already added.
 2. The page asks the browser for a discoverable ES256 credential with user
    verification required and no attestation. The relying party is the
    address's host name.
-3. `passkey_add` sends `name`, `credential`, `client_data` and `attestation`,
-   as the browser returned them. The web monitor checks them and stores only
-   the public part.
+3. [`passkey_add`](passkey-add.md) sends `name`, `credential`, `client_data`
+   and `attestation`, as the browser returned them. The web monitor checks
+   them and stores only the public part.
+
+The web monitor keeps a passkey only when its device says that it verified
+its user, and only for the challenge, the address and the relying party of
+the connection that adds it. [`passkey_add`](passkey-add.md) lists every
+check. At most 32 passkeys are kept: a 33rd is refused when it is begun.
+
+### The passkey ID
+
+```text
+SHA-256("climon2 web passkey ID" 00 ‖ public key)
+```
+
+The first 4 bytes, written as eight hexadecimal digits in lower case. The
+public key is the passkey's, as a 65-byte uncompressed point. It names a
+passkey in lists and records as the [browser ID](#the-browser-id) names a
+browser, and like it is no secret and proves nothing.
+[`passkey_revoke`](passkey-revoke.md) and `c2 web revoke` remove a passkey by
+it.
 
 ## Pairing with a passkey
 

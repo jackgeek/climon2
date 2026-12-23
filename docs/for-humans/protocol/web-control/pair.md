@@ -6,11 +6,13 @@ it. See the [shared rules](README.md), the
 What the new browser sends meanwhile is in
 [web-view](../web-view/README.md).
 
-**Status: implemented for `localhost`
+**Status: implemented
 ([#1332](https://github.com/jackgeek/climon2/issues/1332),
-[#1350](https://github.com/jackgeek/climon2/issues/1350)).
-[Public addresses](../../../../GLOSSARY.md#web-monitor), `link` and the
-result `full` are agreed and not implemented.**
+[#1350](https://github.com/jackgeek/climon2/issues/1350)), and for a listed
+[public address](../../../../GLOSSARY.md#web-monitor) with
+[#1351](https://github.com/jackgeek/climon2/issues/1351). `c2 web pair`
+itself still asks for `localhost` alone. `link` and the result `full` are
+agreed and not implemented.**
 
 ## The command sends
 
@@ -19,7 +21,7 @@ Allowed once, after [hello](hello.md), when the builds are the same.
 | Field | Type | Meaning |
 |---|---|---|
 | `type` | text | `pair` |
-| `address` | text | The address the pairing is for: `http://localhost:<port>`, with the web monitor's own port. |
+| `address` | text | The address the pairing is for: `http://localhost:<port>`, with the web monitor's own port, or a public address that the `web.addresses` setting lists, as that setting holds it, such as `https://buildbox.example.net`. |
 
 An `address` the web monitor is not served at closes the connection, and
 nothing is started.
@@ -52,7 +54,7 @@ code's own two minutes no longer count.
 | `type` | text | `check` |
 | `check_number` | text | The [check number](../../../../GLOSSARY.md#web-monitor) of the browser's key: six digits, without the space it is shown with. |
 | `suggested_name` | text | The name the browser gave itself, without control characters and at most 64 [bytes](../TERMS.md#byte). `Browser` when it gave none. |
-| `address` | text | The address the browser's request came to. |
+| `address` | text | The address the browser's request came to, which need not be the one the pairing was started for. The browser is paired at this address and can sign in at no other. |
 
 `suggested_name` and `address` come from the browser. The web monitor cleans
 them, and a command should still show them as data, never as part of its own

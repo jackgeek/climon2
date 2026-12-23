@@ -22,6 +22,11 @@ allow = [
     "Apache-2.0",
     "Apache-2.0 WITH LLVM-exception",
     "BSD-3-Clause",
+    # The TLS library of the transport stand-in, which is test code and never
+    # shipped (#1351), and of the web monitor's later push request (ADR 0024):
+    # rustls-webpki and untrusted are ISC, and aws-lc-rs and aws-lc-sys name
+    # it among theirs.
+    "ISC",
     "MIT",
     "Unicode-3.0",
     "Zlib",

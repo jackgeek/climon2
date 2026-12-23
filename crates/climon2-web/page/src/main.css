@@ -109,10 +109,11 @@ body {
   display: none;
 }
 
-/* The pairing page, and what a page that is out of date says: each is one
-   card in the middle of the page. */
+/* The pairing page, and what a page says that is out of date or has no
+   secure context: each is one card in the middle of the page. */
 #pairing,
-#out-of-date {
+#out-of-date,
+#not-secure {
   display: flex;
   flex: 1;
   align-items: center;
@@ -124,12 +125,14 @@ body {
 
 #pairing[hidden],
 #out-of-date[hidden],
+#not-secure[hidden],
 #pairing [hidden] {
   display: none;
 }
 
 #pairing .card,
-#out-of-date .card {
+#out-of-date .card,
+#not-secure .card {
   box-sizing: border-box;
   width: 100%;
   max-width: 26rem;
@@ -140,12 +143,14 @@ body {
 }
 
 #pairing h1,
-#out-of-date h1 {
+#out-of-date h1,
+#not-secure h1 {
   margin: 0 0 1rem;
   font-size: 1.25rem;
 }
 
 #pairing code,
+#not-secure code,
 #pairing-number,
 #pairing .box {
   font-family: "JetBrains Mono", monospace;

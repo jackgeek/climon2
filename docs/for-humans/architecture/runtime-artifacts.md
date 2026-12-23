@@ -509,6 +509,12 @@ file, the web monitor's own included, is made while holding
 `web/browsers.lock`, an empty owner-only file, so that no two of them lose
 each other's change.
 
+**Current (#1361):** the same command, given a passkey ID, removes that
+passkey from `web/passkeys.json`, and a web view can ask for the same. The
+web monitor keeps no copy of that file and reads it whenever it is asked
+about a passkey. Every change of it is made while holding
+`web/passkeys.lock`, an empty owner-only file of its own.
+
 **Current (#1337):** the web monitor runs a whole monitor of its own, beside
 any monitor in a terminal: it finds the sessions of its climon2 home, loads
 the client library of each session's release from the executable home it was

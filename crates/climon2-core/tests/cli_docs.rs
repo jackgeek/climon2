@@ -16,9 +16,11 @@ fn command_row(path: &str, syntax: &Syntax) -> String {
     format!("| `{path}` | {shortcut} | `{synopsis}` |")
 }
 
-/// The guide's row for one flag of a command or verb.
+/// The guide's row for one flag of a command or verb, a `|` in its value
+/// escaped for the table.
 fn flag_row(path: &str, flag: &flags::Flag) -> String {
-    format!("| `{path}` | `{}` | {} |", flag.both(), flag.description())
+    let both = flag.both().replace('|', "\\|");
+    format!("| `{path}` | `{both}` | {} |", flag.description())
 }
 
 fn expected_rows() -> Vec<String> {

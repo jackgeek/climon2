@@ -324,6 +324,29 @@ A sign-in key kept by a device or password manager and used through the
 browser's WebAuthn interface, after the device has checked its user, for
 example by fingerprint. It works only at the host name it was made for.
 
+## Passkey structures
+
+What a browser's WebAuthn interface returns when a device makes a
+[passkey](#passkey), as the Web Authentication standard of the W3C names
+them:
+
+- The **relying party** is the site a passkey is made for, named by its host
+  name alone, such as `localhost` or `buildbox.example.net`.
+- The **credential ID** is the bytes a device knows one passkey by. It is not
+  a secret.
+- The **client data** is a [JSON](#json) object the browser writes: what was
+  done, the challenge it was done for, and the address of the page.
+- The **authenticator data** is a fixed layout of bytes the device writes: a
+  hash of the relying party, a byte of flags, and for a new passkey its
+  credential ID and public key. Two of the flags say that the device's user
+  was present and that the device **verified its user**, for example by a
+  fingerprint or the device's PIN.
+- The **attestation object** wraps the authenticator data, with a statement
+  of which make of device wrote it, or none. It is written in **CBOR**, a
+  binary form of the kind of data JSON holds (RFC 8949).
+- A **COSE key** is a public key written as a CBOR map (RFC 9052). **ES256**
+  is its name for [ECDSA](#ecdsa) on the curve P-256 with SHA-256.
+
 ## Payload
 
 The content carried by a message or operation, distinct from its routing and

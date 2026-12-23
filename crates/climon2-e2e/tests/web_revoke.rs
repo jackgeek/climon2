@@ -184,7 +184,8 @@ fn wrev_01_a_revoked_browser_is_closed_at_once_and_signs_in_no_more() {
     assert_revoked(&revoke(&package, &again.browser_id()), "Again", &again);
     assert_eq!(keys(&package), [kept.key_text()]);
     let unknown = refusal(&revoke(&package, "Again"));
-    let nobody = "climon2: error: no paired browser has the name or the browser ID \"Again\"\n";
+    let nobody = "climon2: error: no paired browser has the name or the browser ID \"Again\", and \
+                  no passkey has that passkey ID\n";
     assert_eq!(unknown, nobody);
     let web = WebMonitor::start(&package.isolation, &c2(&package, &["web"]))
         .unwrap_or_else(|refused| panic!("c2 web did not start again: {refused:?}"));

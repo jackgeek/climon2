@@ -531,6 +531,31 @@ pub fn start_line(port: u16) -> String {
     )
 }
 
+/// The advice every start ends with (resolution #1014, item 31), as a line
+/// without its date and time.
+pub const ADVICE_LINE: &str = "c2 web: Stop the transport when you stop the web monitor, and \
+    take particular care on a machine other people can log in to.";
+
+/// The lines a web monitor on `port` prints of `localhost` when it starts,
+/// without their dates and times: the address, and what the web monitor
+/// cannot tell of it.
+pub fn localhost_lines(port: u16) -> [String; 2] {
+    [
+        format!("c2 web:   http://localhost:{port}"),
+        "c2 web:       The web monitor cannot tell what forwards to this port: whatever does \
+         is served as localhost, and only a paired browser gets in."
+            .to_owned(),
+    ]
+}
+
+/// Everything a web monitor on `port` with no public address prints once
+/// it listens, without the dates and times: [`start_line`], the lines of
+/// `localhost` and the advice.
+pub fn start_lines(port: u16) -> Vec<String> {
+    let [address, forwarded] = localhost_lines(port);
+    vec![start_line(port), address, forwarded, ADVICE_LINE.to_owned()]
+}
+
 /// Every TCP address the process `pid` listens on, as the operating system
 /// lists them, in order.
 ///

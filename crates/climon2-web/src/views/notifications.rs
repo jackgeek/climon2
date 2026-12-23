@@ -3,9 +3,10 @@
 //! its answer is what [`crate::push::Subscribers`] came to.
 use super::{Member, News};
 use crate::{
-    asked::{Answer, Code, Field, Refusal},
+    asked::{Answer, Code, Refusal},
     push::Refused,
 };
+use serde_json::Value;
 
 /// `refused` as the refusal of a `result`. A push host that is not sent
 /// to is named on the serving machine alone, so the web view is told no
@@ -23,10 +24,10 @@ fn refusal(refused: Refused) -> Refusal {
     }
 }
 
-/// The key a browser subscribes with, as the field `key` of a `result`.
-pub(super) fn key(news: &mut News<'_>) -> Result<Field, Refusal> {
+/// The key a browser subscribes with, as the one field of a `result`.
+pub(super) fn key(news: &mut News<'_>) -> Result<[Value; 1], Refusal> {
     let key = news.notifications.key().map_err(refusal)?;
-    Ok(("key", key))
+    Ok([Value::String(key)])
 }
 
 /// Turns the notifications of `browser` on, in the turn of `news`. None

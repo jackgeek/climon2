@@ -224,7 +224,7 @@ mod tests {
     /// A browser's end of a connection that the visitors accepted at [`AT`].
     fn visited() -> (TcpStream, Visitors) {
         let (browser, monitor) = connected();
-        let mut visitors = Visitors::of(7280);
+        let mut visitors = Visitors::of(Addresses::new(7280, &[]));
         visitors.admit(monitor, AT, &mut Door::default());
         (browser, visitors)
     }
@@ -571,7 +571,8 @@ mod tests {
             let over = |now: Duration| {
                 let mut door = Door::default();
                 let (_browser, mut visitor) = staged(stage());
-                let over = visitor.attended(false, now, 7280, &mut door) == Attended::Over;
+                let over = visitor.attended(false, now, &Addresses::new(7280, &[]), &mut door)
+                    == Attended::Over;
                 (over, door.refused)
             };
             assert_eq!(over(JUST_BEFORE), (false, vec![]), "{shown}");
@@ -605,7 +606,10 @@ mod tests {
         let (mut browser, mut visitor) = staged(upgrading());
         browser.write_all(b"not read yet").unwrap();
         let mut buffer = [0; 64];
-        assert_eq!(visitor.read(&mut buffer, 7280, &mut door), Step::Wait);
+        assert_eq!(
+            visitor.read(&mut buffer, &Addresses::new(7280, &[]), &mut door),
+            Step::Wait
+        );
         assert!(matches!(visitor.interest(), Interest::Write));
 
         let signing = Stage::Signing(Socket::after(Vec::new()), Challenge::new(NONCE, HERE));
@@ -636,7 +640,10 @@ mod tests {
         let reading = std::thread::spawn(move || rest(&stream));
         let mut door = Door::default();
         give_up::wait_for("the close to be written", || {
-            assert_eq!(visitor.attend(7280, &mut door), Attended::Stays);
+            assert_eq!(
+                visitor.attend(&Addresses::new(7280, &[]), &mut door),
+                Attended::Stays
+            );
             matches!(visitor.stage, Stage::Answered).then_some(())
         });
         // The message as a server frames it (RFC 6455, section 5.2: a

@@ -19,6 +19,7 @@ c2 monitor pair buildbox.lan:7222
 c2 monitor list
 c2 relay
 c2 web
+c2 web --port 7300 --address https://web.example.com
 c2 web pair
 c2 web revoke Phone
 c2 home
@@ -50,9 +51,9 @@ and `c2 home` and `c2 config` take verbs without one. Options come before what t
 | `monitor reconnect` | `r` | `<relay>` |
 | `monitor forget` | `f` | `<relay>` |
 | `relay` | `r` | `[-f] [-l <ip>:<port>]...` |
-| `web` | `w` | `[-f] [<verb>]` |
+| `web` | `w` | `[-f] [-p <port>] [-a <https origin>]... [-t <name>\|none] [<verb>]` |
 | `web pair` | `p` | `` |
-| `web revoke` | `r` | `<browser>` |
+| `web revoke` | `r` | `<browser-or-passkey>` |
 | `home` | `h` | `[<verb>]` |
 | `home release` | none | `[-f]` |
 | `config` | `c` | `[-d] [-c] [-j] [<path>]` |
@@ -93,6 +94,9 @@ given more than once, each time with its own value.
 | `relay` | `-f, --force` | Use the climon2 home even if another host owns it |
 | `relay` | `-l, --listen <ip>:<port>` | An address to listen on, such as 0.0.0.0:7222 or [::]:7222; by default the last ones used, at first 127.0.0.1:7222 (can be repeated) |
 | `web` | `-f, --force` | Use the climon2 home even if another host owns it |
+| `web` | `-p, --port <port>` | Serve on this port for this run, in place of the web.port setting |
+| `web` | `-a, --address <https origin>` | Serve at this public address for this run, in place of the web.addresses setting (can be repeated) |
+| `web` | `-t, --transport <name>\|none` | Start this transport plugin, or none, for this run, in place of the web.transport setting |
 | `home release` | `-f, --force` | Release it even while it holds sessions, this host's or another's |
 | `config` | `-d, --defaults` | Show every setting at its default, without reading config.toml |
 | `config` | `-c, --changed` | Show only the settings config.toml sets |
@@ -451,6 +455,9 @@ yet, so no browser shows a session.
 ```text
 $ c2 web
 2026-12-22 14:03:05 c2 web: listening on 127.0.0.1:7280 and [::1]:7280. Press Ctrl+C to stop.
+2026-12-22 14:03:05 c2 web:   http://localhost:7280
+2026-12-22 14:03:05 c2 web:       The web monitor cannot tell what forwards to this port: whatever does is served as localhost, and only a paired browser gets in.
+2026-12-22 14:03:05 c2 web: Stop the transport when you stop the web monitor, and take particular care on a machine other people can log in to.
 ^C2026-12-22 14:20:41 c2 web: stopped: Ctrl+C
 ```
 
@@ -458,8 +465,8 @@ It runs in the foreground, with or without a terminal, until you press
 Ctrl+C, and then exits with 130. A termination signal ends it with 143, and
 closing its terminal with 129. Nothing but this command starts a web monitor:
 `c2 web pair` talks to the one that is running and never starts one.
-Its only option is `--force` (see
-[One climon2 home, one computer](#one-climon2-home-one-computer)).
+`--force` is described under
+[One climon2 home, one computer](#one-climon2-home-one-computer).
 
 - **Where it listens.** On this computer's two **loopback addresses**,
   `127.0.0.1` and `::1`, and on no other address. Only programs on this
@@ -495,13 +502,16 @@ Its only option is `--force` (see
   name, its public key, the address it was paired at and when. The file
   holds no secret, because a browser's private key never leaves the
   browser. `browsers.lock`, an empty file beside it, is held for the moment
-  in which the list is changed. These files are climon2's own, and their form can change with any
+  in which the list is changed. Once a passkey is begun the folder holds
+  `passkeys.json` too, the public part of each passkey, and
+  `passkeys.lock`, which is held in the same way. These files are climon2's own, and their form can change with any
   version. Beside that folder, `web-preferences.toml` holds
   [the choices you made in web views](../behaviour/web-monitor/preferences.md),
   which every browser shares. You may edit it while `c2 web` does not run.
 - **Its log.** Each run has its own file, whose name starts with `web-`, in
   the folder `logs/general` of the climon2 home. It says when the web monitor
-  started, with which settings, and when and why it stopped. It also records
+  started, with which settings as they were for that run, and when and why it
+  stopped. It also records
   each pairing that was started, each wrong code, and how each pairing ended,
   naming a browser that was paired. It never holds a pairing code or a check
   number.
@@ -510,6 +520,59 @@ Its only option is `--force` (see
   running.
 
 On Windows the web monitor is not available yet, and `c2 web` fails there.
+
+### Addresses and transports
+
+A **transport** is whatever you use to reach the web monitor from another
+device, such as a tunnel or an SSH forward. A **public address** is an
+address other than `localhost` at which a transport makes the web monitor
+reachable. You list public addresses in
+[`web.addresses`](configuration.md#the-web-monitor-web).
+
+- **Who can read the traffic.** When it starts, the web monitor names each
+  address it is served at. Under each public address it says who can read
+  the traffic there. It knows nothing about an address you listed yourself,
+  so it tells you to treat it as one a third party can read and change, and
+  says that it cannot tell whether the address is open to anyone:
+
+  ```text
+  $ c2 web --address https://web.example.com
+  2026-12-22 14:03:05 c2 web: listening on 127.0.0.1:7280 and [::1]:7280. Press Ctrl+C to stop.
+  2026-12-22 14:03:05 c2 web:   http://localhost:7280
+  2026-12-22 14:03:05 c2 web:       The web monitor cannot tell what forwards to this port: whatever does is served as localhost, and only a paired browser gets in.
+  2026-12-22 14:03:05 c2 web:   https://web.example.com
+  2026-12-22 14:03:05 c2 web:       Treat this address as readable and changeable by a third party.
+  2026-12-22 14:03:05 c2 web:       The web monitor cannot tell whether this address is open to anyone; only a paired browser gets in.
+  2026-12-22 14:03:05 c2 web: Stop the transport when you stop the web monitor, and take particular care on a machine other people can log in to.
+  ```
+
+  The web monitor always starts, whatever a transport lets through. Whom to
+  trust with the traffic is your choice.
+- **What those lines do not cover.** The web monitor never finds out by
+  itself where it can be reached. It cannot tell whether an address you
+  listed is open to anyone. It serves `localhost` on any port a request
+  names, because an SSH forward may use another local port, so it cannot
+  tell whether some other program forwards to its port either. In every
+  case only a paired browser gets past the pairing page.
+- **Stop the transport too.** While the web monitor is stopped and its
+  address is still reachable, another program could answer there. So stop
+  the transport when you stop the web monitor, and take particular care on
+  a computer that other people can log in to.
+- **For one run.** `--port`, `--address` and `--transport` each take the
+  place of a setting, `web.port`, `web.addresses` and `web.transport`, for
+  that run only. Give `--address` once for each address; together they
+  replace the whole list. A value the setting would refuse is a usage
+  error. Nothing is written to `config.toml`, and the next run is as the
+  file has it.
+- **Transport plugins.** `web.transport` and `--transport` name a transport
+  plugin for the web monitor to start, or `none`. This version of climon2
+  has no transport plugins, so any name but `none` stops `c2 web` with 125:
+
+  ```text
+  climon2: error: no transport plugin named "tailscale" is installed (the web.transport setting, or --transport, names it; "none" starts no transport)
+  ```
+
+  Start your transport yourself and list its address.
 
 ### Pairing a browser
 
@@ -635,9 +698,10 @@ what that leaves open.
 
 ### Revoking a browser
 
-`c2 web revoke <browser>`, or `c2 w r <browser>`, ends one browser's
-pairing. Name the browser by its browser ID, or by the name you gave it when
-you approved it:
+`c2 web revoke <browser-or-passkey>`, or `c2 w r <browser-or-passkey>`,
+ends one browser's pairing, or [removes a passkey](#removing-a-passkey).
+Name the browser by its browser ID, or by the name you gave it when you
+approved it:
 
 ```console
 $ c2 web revoke Phone
@@ -660,7 +724,7 @@ name you gave, neither is revoked, and the command lists their browser IDs
 for you to choose from:
 
 ```text
-climon2: error: no paired browser has the name or the browser ID "Tablet"
+climon2: error: no paired browser has the name or the browser ID "Tablet", and no passkey has that passkey ID
 climon2: error: the name "Phone" is shared by the paired browsers with the browser IDs 5f2c91ab and c04d7e12; name one by its browser ID
 ```
 
@@ -676,6 +740,50 @@ The command exits with 125 then, as it does for every other failure. Run it
 again once the web monitor answers and it finishes the work. `c2 web revoke
 --all` is not built yet; until it is, stopping the web monitor closes every
 web view.
+
+### Removing a passkey
+
+The same command removes a passkey. Name it by its passkey ID, such as
+`1fe5bd18`, which the web monitor's log gives when the passkey is added:
+
+```console
+$ c2 web revoke 1fe5bd18
+Removed the passkey "Phone's key" (passkey ID 1fe5bd18).
+```
+
+Nothing is asked first, and the command works whether or not a web monitor
+runs. A passkey's name does not name it here. The passkey is gone for the
+web monitor from the moment the command has changed `passkeys.json`. No web
+view is closed and no browser's pairing ends: a browser that was paired
+stays paired until you revoke the browser.
+
+When the text is a passkey ID and also the name of a paired browser, the
+command revokes neither and says so:
+
+```text
+climon2: error: "1fe5bd18" is the passkey ID of the passkey "Phone's key", and names a paired browser as well (browser ID 5f2c91ab). Nothing was revoked. A browser is also named by its browser ID
+```
+
+Revoke the browser by its browser ID first, if that is what you want; the
+text then means the passkey.
+
+A browser ID always revokes its browser. A browser ID and a passkey ID have
+the same form, and when the text is both, the command revokes the browser
+and removes the passkey too, with a line for each:
+
+```console
+$ c2 web revoke 5a0f34de
+Revoked "Tablet" (browser ID 5a0f34de).
+Removed the passkey "Tablet's key" (passkey ID 5a0f34de).
+```
+
+Add the passkey again if you still want it. If one of the two cannot be
+removed, the other is removed all the same, and the command exits with 125
+and says what failed.
+
+A web monitor that does not answer within 5 seconds is left running here
+too, and the command exits with 125. The passkey is out of the file all the
+same.
 
 The browser keeps its own key after it is revoked. The key is worth nothing
 to this web monitor until the browser is paired again, and the

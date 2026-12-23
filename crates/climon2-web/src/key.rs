@@ -24,9 +24,20 @@ impl PublicKey {
     /// anything else, so one key has one text.
     pub(crate) fn read(text: &str) -> Option<Self> {
         let bytes = URL_SAFE_NO_PAD.decode(text).ok()?;
-        let bytes = <[u8; BYTES]>::try_from(bytes).ok()?;
+        Self::of(<[u8; BYTES]>::try_from(bytes).ok()?)
+    }
+
+    /// The key `bytes` are: an uncompressed point that is on the curve.
+    fn of(bytes: [u8; BYTES]) -> Option<Self> {
         let point = bytes[0] == UNCOMPRESSED && p256::PublicKey::from_sec1_bytes(&bytes).is_ok();
         point.then_some(Self(bytes))
+    }
+
+    /// The key whose point has the coordinates `x` and `y`, as a passkey
+    /// names its own. None when no point of the curve has them.
+    pub(crate) fn at(x: &[u8; 32], y: &[u8; 32]) -> Option<Self> {
+        let bytes = [&[UNCOMPRESSED][..], x, y].concat();
+        Self::of(bytes.try_into().expect("1 and 32 and 32 bytes"))
     }
 
     /// A key that stands in where none could be read, so that the same
@@ -80,7 +91,20 @@ impl PublicKey {
     /// The browser ID: the first 8 hexadecimal digits of a hash of the
     /// key, fixed for the life of the pairing.
     pub(crate) fn browser_id(&self) -> String {
-        let hash = self.hash("climon2 web browser ID");
+        self.id("climon2 web browser ID")
+    }
+
+    /// The ID of the passkey that has this key: the first 8 hexadecimal
+    /// digits of a hash of the key, of the form of a browser ID and under
+    /// a label of its own, so that it names a passkey where a browser ID
+    /// names a browser.
+    pub(crate) fn passkey_id(&self) -> String {
+        self.id("climon2 web passkey ID")
+    }
+
+    /// The first 8 hexadecimal digits of the key's hash under `label`.
+    fn id(&self, label: &str) -> String {
+        let hash = self.hash(label);
         hash[..4].iter().map(|byte| format!("{byte:02x}")).collect()
     }
 }
@@ -208,6 +232,29 @@ pub(crate) mod tests {
         );
     }
 
+    /// The passkey ID is the first 8 hexadecimal digits of the agreed
+    /// hash, which is not the browser ID's: computed with sha256sum for
+    /// each key.
+    #[test]
+    fn the_passkey_id_is_8_digits_of_the_agreed_hash() {
+        for (hex, id) in [(BASE_POINT, PASSKEY_OF_BASE), (DOUBLED, PASSKEY_OF_DOUBLED)] {
+            assert_eq!(key(hex).passkey_id(), id, "{hex}");
+        }
+    }
+
+    /// A key is the same from its two coordinates as from its text, and
+    /// coordinates of no point of the curve are no key.
+    #[test]
+    fn a_key_is_read_from_its_two_coordinates() {
+        let point = bytes(DOUBLED);
+        let x: [u8; 32] = point[1..33].try_into().unwrap();
+        let mut y: [u8; 32] = point[33..].try_into().unwrap();
+        assert_eq!(PublicKey::at(&x, &y), Some(key(DOUBLED)));
+        y[31] ^= 1;
+        assert_eq!(PublicKey::at(&x, &y), None);
+        assert_eq!(PublicKey::at(&y, &x), None);
+    }
+
     /// The public key of RFC 6979's worked example for P-256 (appendix
     /// A.2.5).
     pub(crate) const RFC_6979: &str = "04\
@@ -268,4 +315,26 @@ pub(crate) mod tests {
     pub(crate) const CHECK_OF_DOUBLED: &str = "274578";
     pub(crate) const ID_OF_BASE: &str = "9ce2277e";
     pub(crate) const ID_OF_DOUBLED: &str = "93f48a3c";
+    /// The passkey IDs of the same two keys.
+    pub(crate) const PASSKEY_OF_BASE: &str = "69061b90";
+    pub(crate) const PASSKEY_OF_DOUBLED: &str = "1fe5bd18";
+    /// Two keys of small private numbers, of which the first has as its
+    /// browser ID what the second has as its passkey ID: [`SAME_ID`].
+    pub(crate) const BROWSER_OF_SAME: &str = "04\
+        5d548b9dc709dc542028b2fa6061c6dc5a07501e214a59964a554b54cefeda9c\
+        257f17ff0dbc322c042b9fdcf1197c649a5463042e6e72fb9b7e63e0471e861a";
+    pub(crate) const PASSKEY_OF_SAME: &str = "04\
+        2fe37148aea6b13bf87381cf219bf4a16755ac881e907d13f224d4fb4594eebc\
+        ea197a4930121d2b2790f5dd3c6011d2316a93a23a711fa36336c5c7fc4c309c";
+    pub(crate) const SAME_ID: &str = "5a0f34de";
+
+    /// A browser ID and a passkey ID are of one form, so two keys can
+    /// have the same 8 digits as the one's browser ID and the other's
+    /// passkey ID.
+    #[test]
+    fn a_browser_id_can_be_another_keys_passkey_id() {
+        assert_eq!(key(BROWSER_OF_SAME).browser_id(), SAME_ID);
+        assert_eq!(key(PASSKEY_OF_SAME).passkey_id(), SAME_ID);
+        assert_ne!(key(BROWSER_OF_SAME).passkey_id(), SAME_ID);
+    }
 }

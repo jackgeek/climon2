@@ -30,7 +30,7 @@ use crate::{
     answers::{self, Answer},
     browsers::Paired,
     refused::Reason,
-    request::{Opening, Posting},
+    request::{Addresses, Opening, Posting},
     signin::Challenge,
     socket::Socket,
 };
@@ -187,12 +187,18 @@ impl Attended {
 impl Visitor {
     /// What a turn at `now` comes to for the visitor: over when its time
     /// is up, attended to when it is `ready`, and otherwise as it was.
-    fn attended(&mut self, ready: bool, now: Duration, port: u16, desk: &mut dyn Desk) -> Attended {
+    fn attended(
+        &mut self,
+        ready: bool,
+        now: Duration,
+        addresses: &Addresses,
+        desk: &mut dyn Desk,
+    ) -> Attended {
         if now.saturating_sub(self.since) >= WITHIN {
             self.cut(Reason::Deadline, desk);
             Attended::Over
         } else if ready {
-            self.attend(port, desk)
+            self.attend(addresses, desk)
         } else {
             Attended::Stays
         }
@@ -212,12 +218,12 @@ impl Visitor {
     /// whole, and writes what the visitor takes of the answer. Once its
     /// connection is a socket, its messages are read instead. `desk`
     /// answers a pairing request and judges an answer to a challenge.
-    fn attend(&mut self, port: u16, desk: &mut dyn Desk) -> Attended {
+    fn attend(&mut self, addresses: &Addresses, desk: &mut dyn Desk) -> Attended {
         if self.stage.socket() {
             return self.converse(desk);
         }
         let mut buffer = [u8::default(); READ_BYTES];
-        if turn(|| self.read(&mut buffer, port, desk)) && self.send() {
+        if turn(|| self.read(&mut buffer, addresses, desk)) && self.send() {
             self.upgraded(desk)
         } else {
             Attended::Over
@@ -227,25 +233,25 @@ impl Visitor {
     /// Reads once, without waiting, and takes what was read. Nothing is
     /// read while the answer that opens the socket is on its way: what
     /// the visitor sends then is the socket's to read.
-    fn read(&mut self, buffer: &mut [u8], port: u16, desk: &mut dyn Desk) -> Step {
+    fn read(&mut self, buffer: &mut [u8], addresses: &Addresses, desk: &mut dyn Desk) -> Step {
         if matches!(self.stage, Stage::Upgrading(..)) {
             return Step::Wait;
         }
         match self.stream.read(buffer) {
-            Ok(read) => self.take(&buffer[..read], port, desk),
+            Ok(read) => self.take(&buffer[..read], addresses, desk),
             Err(error) => failed(&error),
         }
     }
 
     /// Takes `bytes` the visitor sent: none when it ended its side.
-    fn take(&mut self, bytes: &[u8], port: u16, desk: &mut dyn Desk) -> Step {
+    fn take(&mut self, bytes: &[u8], addresses: &Addresses, desk: &mut dyn Desk) -> Step {
         if bytes.is_empty() {
             return self.end();
         }
         match &mut self.stage {
             Stage::Asking(asked) => {
                 asked.extend_from_slice(bytes);
-                let head = head(asked, port);
+                let head = head(asked, addresses);
                 return self.headed(head, desk);
             }
             Stage::Posting(_, body) => {
@@ -416,16 +422,17 @@ pub(crate) fn failed(error: &io::Error) -> Step {
 #[derive(Debug)]
 pub(crate) struct Visitors {
     visitors: VecDeque<Visitor>,
-    /// The web monitor's own port, which the redirect names.
-    port: u16,
+    /// The addresses the web monitor is served at, which every request is
+    /// held to.
+    addresses: Addresses,
 }
 
 impl Visitors {
-    /// No visitors yet, of the web monitor that listens on `port`.
-    pub(crate) fn of(port: u16) -> Self {
+    /// No visitors yet, of the web monitor that is served at `addresses`.
+    pub(crate) fn of(addresses: Addresses) -> Self {
         Self {
             visitors: VecDeque::new(),
-            port,
+            addresses,
         }
     }
 
@@ -479,11 +486,11 @@ impl Visitors {
         desk: &mut dyn Desk,
     ) -> Vec<Signed> {
         let mut ready = ready.iter().copied();
-        let port = self.port;
+        let addresses = &self.addresses;
         let mut signed = Vec::new();
         for mut visitor in mem::take(&mut self.visitors) {
             let ready = ready.next().unwrap_or(false);
-            match visitor.attended(ready, now, port, desk) {
+            match visitor.attended(ready, now, addresses, desk) {
                 Attended::Stays => self.visitors.push_back(visitor),
                 Attended::Over => {}
                 Attended::SignedIn(browser) => signed.extend(visitor.signed(browser)),
@@ -699,7 +706,7 @@ pub(crate) mod tests {
         SockRef::from(&stream)
             .set_send_buffer_size(READ_BYTES)
             .unwrap();
-        let mut visitors = Visitors::of(PORT);
+        let mut visitors = Visitors::of(Addresses::new(PORT, &[]));
         visitors.admit(stream, AT, &mut desk());
         (visitor, visitors)
     }
@@ -898,7 +905,7 @@ pub(crate) mod tests {
     fn at_most_64_visitors_are_held_and_the_newest_displaces_the_oldest() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
-        let mut visitors = Visitors::of(PORT);
+        let mut visitors = Visitors::of(Addresses::new(PORT, &[]));
         let mut desk = desk();
         let mut connect = |visitors: &mut Visitors| {
             let visitor = TcpStream::connect(address).unwrap();
@@ -963,7 +970,7 @@ pub(crate) mod tests {
     fn a_visitor_is_read_for_one_turns_worth_at_a_time() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let mut sender = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
-        let mut visitors = Visitors::of(PORT);
+        let mut visitors = Visitors::of(Addresses::new(PORT, &[]));
         visitors.admit(listener.accept().unwrap().0, AT, &mut desk());
         sender
             .write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")

@@ -146,6 +146,7 @@ flowchart TB
     subgraph development["Development and test-only crates"]
         test_term["climon2-test-term"]
         test_net["climon2-test-net"]
+        transport["climon2-transport-stand-in"]
         link_peers["climon2-link-peers"]
         e2e["climon2-e2e"]
         fixtures["climon2-fixtures"]
@@ -189,6 +190,8 @@ flowchart TB
     test_term --> test_net
     monitor -.->|"dev"| test_net
     tui -.->|"dev"| test_net
+    transport -.->|"dev"| test_term
+    e2e -.->|"dev"| transport
     link_peers --> core
     link_peers --> embed
     link_peers --> link
@@ -233,6 +236,7 @@ flowchart TB
 | --- | --- |
 | `climon2-test-term` | The real-terminal test harness. It runs shipped executables in isolated real terminals at the process boundary and proves which processes the test owns. It also holds the Web harness, which runs the web monitor in a test home with no terminal, lists what it listens on and sends it requests, and the blanket checks that end every scenario of the monitor links and of the web monitor. |
 | `climon2-test-net` | Network stand-ins for tests: a loopback address that refuses every dial, held so no other test's listener can take it. It depends on no workspace crate, so the monitor library's and its terminal interface's tests can use it, though `climon2-test-term` depends on them. |
+| `climon2-transport-stand-in` | The [transport stand-in](../../../GLOSSARY.md#testing): a local HTTPS front that gives a web monitor a public address, with a certificate that exists only in the test that opened it. It is the one crate that links a TLS library, and it depends on no workspace crate. |
 | `climon2-link-peers` | The [link peer stand-in](../../../GLOSSARY.md#testing), a stand-in hub monitor, a hostile relay and the [on-path proxy](../../../GLOSSARY.md#testing), which speak or carry the monitor link's bytes on loopback on every platform. |
 | `climon2-e2e` | Packaged acceptance: it builds and installs a release with the real installer, then drives it in a real terminal. |
 | `climon2-fixtures` | Stand-in executables for tests: a terminal program, a full-screen TUI, a CLI, a session daemon, the library host and the client library stand-in; it also tells tests where Cargo leaves the second-release fixture. |
@@ -249,6 +253,12 @@ native codes a hostile relay's clients answer with, `platform` for the
 operating system's generator, and `climon2-test-term` for the blanket checks.
 No shipped crate's library depends on it, and none reaches the link code
 through it: the CLI's tests use it, not the link code itself.
+
+`climon2-transport-stand-in` is a crate of its own so that only the suites
+that reach a web monitor through a transport build its TLS library. The web
+monitor serves plain HTTP on loopback and links no TLS
+([ADR 0017](../../adr/0017-web-monitor-serves-plain-http-on-loopback.md)),
+and no shipped crate may depend on the stand-in.
 
 The launcher has no workspace crate dependencies. Cycles through
 `climon2-test-term` are test-only: CLI, discovery, [client](../../../GLOSSARY.md#sessions)
