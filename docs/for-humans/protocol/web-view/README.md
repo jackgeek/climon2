@@ -173,7 +173,7 @@ the web monitor keeps only the newest of each.
 | Type | Fields | Purpose |
 |---|---|---|
 | [`setup`](setup.md) | `browser` ([browser ID](../../../../GLOSSARY.md#web-monitor)), `address`, `wide_from_px`, `header_items`, `strip_items`, `show_key_hints`, `limits`, `notifications` | What does not change while connected. `limits` holds the clipboard limit. `notifications` is null when the serving machine's setting turns them off, otherwise the web monitor's push key. An items list is null for the defaults. |
-| [`monitor`](monitor.md) | `starting`, `discovery_error`, `attention` | The monitor as a whole. `starting` is null or `{total, ready}`. `attention` is how many connected sessions need attention. The dot in the page title shows while it is not 0. |
+| [`monitor`](monitor.md) | `starting`, `discovery_error`, `attention` | The monitor as a whole. `starting` is null or `{total, ready}`. `attention` is how many connected sessions need attention, for the count in the page title. |
 | [`sessions`](sessions.md) | `rows`, `gone`, `complete` | Rows that are new or changed, and session references no longer listed. `complete` is false until the first full list has been sent. |
 | [`selection`](selection.md) | `session`, `view`, `control`, `message`, `older_omitted` | What this web view shows. See [Selection](#selection). |
 | `relays` | `rows`, `gone`, `complete`, `notice`, `pairing` | The links dialog and the links slot. `notice` is set while changes are not followed. `pairing` says whether a relay pairing is under way. |

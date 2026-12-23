@@ -12,7 +12,8 @@ Message names and close codes are those of the
 [web view protocol](https://github.com/jackgeek/climon2/pull/1282). A
 **restoration** is the full redraw that a `show` message opens. The
 **holding web view** is the one that presents a session's live terminal; any
-other with that session selected shows a **placeholder**.
+other with that session selected shows the **take control screen**, which has no
+session content and a Take control button.
 
 ## Messages and versions
 
@@ -39,21 +40,50 @@ other with that session selected shows a **placeholder**.
 | WTERM-07 | Scroll back while output arrives, by wheel and by one finger, in the normal and the alternate screen. Press `↓ Live`. Type. | The position stays on the same rows. The alternate screen never uncovers normal history. Typing returns to live and the key is sent. A history that was cut says so. | MB, BH | Page |
 | WTERM-08 | Open the copy panel on a session with history. Select, copy, strip decorations, mark a rectangle by mouse and by touch, and press Refresh. Ask for a second snapshot while one runs, and one when the web monitor has no room. | The panel holds the screen and history as plain text from the monitor library, opened at the end. A rectangle copies those cells with trailing spaces removed. Refresh takes a new snapshot. It is at most `show_bytes`, one at a time, and refused with a reason when there is no room. | W5, LK37, AC4-5, MB | Web, Page |
 | WTERM-09 | Make the space smaller than five columns or three rows, with the on-screen keyboard, a drawer and a small window. | The page says `Terminal too small`, keeps control and its commands, sends no input and no invalid size, and reports no viewing. | BH, AN11 | Page |
+| WTERM-10 | Run Toggle snapshot mode in both layouts, with the header shown and hidden, over a session that writes without end and over a program that takes the mouse. Raise attention and an ordinary toast, announce a pairing and lose the web view connection meanwhile. Select and copy, and run Copy selection with and without text selected. Then, each from a fresh start, type a key for the session, run another command, switch, resize, end the session, lose its link, lose the session to another web view, and run the toggle again. | The page stays as it was, sidebar, header and toasts included, while the session runs on, and the session is not viewed. The mouse selects text anywhere on it and never reaches the program. The control text reads `Snapshot`, and with the header hidden a notice says that the mode is on. Attention still arrives and the bell still rings, while ordinary toasts wait for the mode to end. An announcement and the lost-connection bar show at once. Copy selection copies the selected text, or the whole picture with none selected, each row of the session as one line, and the mode stays on. Outside the mode, with no text selected, that command is unavailable with `No text selected`. Each act of the last list ends the mode, and the key then reaches the session and the command runs. No session content in the picture outlives a revocation or the 10 minutes of WLOSS-05. | TL, L6, D18 | Page |
 
 ## Choosing, holding and controlling a session
 
+### The take control screen
+
+The screen has the TUI's words. It says
+`This session is being viewed elsewhere.` once another client or web view
+took the session from this one, and otherwise
+`This session is not controlled here.` The control text reads
+`Not controlling`.
+
+### Retained history
+
+The history of a finished, disconnected or link-lost session can be read and
+not typed into. A **banner** across the top of the history has the words of
+the TUI's read-only history tab, and the control text reads `Read-only`:
+
+| State | Banner |
+|---|---|
+| Succeeded | `Succeeded · read-only history` |
+| Failed | `Failed (exit 2) · read-only history`, with the status label's own exit code or signal |
+| Disconnected | `Disconnected · Reconnecting... · read-only history` |
+| A relay's link lost | `Link lost · Reconnecting... · read-only history` |
+| While that relay is dialled | `Dialling · Reconnecting... · read-only history` |
+| Recovery stopped | `<label> · Not reconnecting: <why> · read-only history`, with the status label and the reason |
+| Proven gone | `Session no longer exists` |
+
+A live session that is scrolled back keeps the control text `History`.
+
+### Scenarios
+
 | ID | Setup and action | Required observable result | Decisions | Layers |
 |---|---|---|---|---|
-| WSEL-01 | For each deliberate act in the decision's table, target a session that is detached, controlled by `c2 attach`, controlled by a TUI monitor, and held by another web view. | The session is taken at once, with no second step. From another client it is a Take control and starts a control period. Between web views it starts none, and the size becomes the new holder's. The loser shows the placeholder with no session content. | H1-4, H8, BH | Web, Page |
-| WSEL-02 | Focus a tab, unlock a phone, browse and highlight rows, close a panel, type at a placeholder, and have a deletion move the selection. | None of them takes a session, and no input goes to a session the user did not choose. | BH, L21 | Web, Page |
+| WSEL-01 | For each deliberate act in the decision's table, target a session that is detached, controlled by `c2 attach`, controlled by a TUI monitor, and held by another web view. | The session is taken at once, with no second step. From another client it is a Take control and starts a control period. Between web views it starts none, and the size becomes the new holder's. The loser shows the take control screen with no session content. | H1-4, H8, BH | Web, Page |
+| WSEL-02 | Focus a tab, unlock a phone, browse and highlight rows, close a panel, type at a take control screen, and have a deletion move the selection. | None of them takes a session, and no input goes to a session the user did not choose. | BH, L21 | Web, Page |
 | WSEL-03 | Reload the page, open a second tab, open the page in another paired browser, and open it when the remembered session has ended. | The page goes to the session that paired browser showed last, taking it from another web view and never from another client. With none it opens on the sessions list. Nothing of this is kept in the browser. | H5, BH | Web, Page |
 | WSEL-04 | Lose the holder's connection for 14.999 seconds and for 15, on the test's clock, with and without another web view that has the session selected. Switch away on purpose. | Within the grace nothing changes and the web monitor sends no input. At 15 seconds the session goes to the web view that held it most recently and still has it selected. With none, the web monitor yields. A deliberate switch yields at once. | H7, PS10-11, Y1-2, Y8 | Web |
-| WSEL-05 | Yield a session, then show it again by an automatic return: with nobody having controlled it, and after another client took and left it. Then choose it by hand. Use a daemon without the yield capability. | The automatic return retakes it only in the first case, and otherwise shows the placeholder. The choice by hand always takes it. With the older daemon control is kept, with no automatic retake. | H6, PS12, Y6-7, Y10, BH | Web |
+| WSEL-05 | Yield a session, then show it again by an automatic return: with nobody having controlled it, and after another client took and left it. Then choose it by hand. Use a daemon without the yield capability. | The automatic return retakes it only in the first case, and otherwise shows the take control screen. The choice by hand always takes it. With the older daemon control is kept, with no automatic retake. | H6, PS12, Y6-7, Y10, BH | Web |
 | WSEL-06 | Close every web view. Kill the web monitor outright while it holds a session, kept and ordinary. | The web monitor keeps its passive connections, holds no control and never exits for being idle. A yielded session runs on with no controller. A killed web monitor's sessions follow the monitor's existing rules. | PS6-8, PS14 | Web |
-| WSEL-07 | Cover the session with each panel, glance at the sidebar, hide the tab, scroll back, and put a toast over the cells. Raise attention each time. | Control is kept in every case. The session counts as viewed only when the holder is visible, focused, live, painted and uncovered. The program is told about focus in that case only. Attention is acknowledged only by the acts the decision lists, once viewed, and never from a placeholder. | H10, H12, B, BH | Web, Page |
-| WSEL-08 | Finish a session, and separately lose one, while three web views of different sizes have it selected. Scroll, copy and change the font in each. Reconnect the lost one. | All three read the retained history at once, each with its own position, and none resizes or acquires it. On reconnection the history goes everywhere. Only the earlier holder may resume, and the others show the placeholder until the user chooses. | BH | Web, Page |
-| WSEL-09 | Press Take control on a placeholder while another client also takes it. | The last takeover wins. The button acts once, and input typed meanwhile goes nowhere. | H9, BH | Web, Page |
-| WSEL-10 | Go through every state of the decision's table of monitor states, from starting to a page that cannot draw. | Each layout shows the agreed words and controls. A page that cannot draw says so and offers Reload without reloading itself, and neither the web monitor nor another web view is affected. The page offers no way to stop the web monitor. | BH, MB | Page |
+| WSEL-07 | Cover the session with each panel, glance at the sidebar, hide the tab, scroll back, and put a toast over the cells. Raise attention each time. | Control is kept in every case. The session counts as viewed only when the holder is visible, focused, live, painted and uncovered. The program is told about focus in that case only. Attention is acknowledged only by the acts the decision lists, once viewed, and never from the take control screen. | H10, H12, B, BH | Web, Page |
+| WSEL-08 | Finish a session, and separately lose one, while three web views of different sizes have it selected. Scroll, copy and change the font in each. Reconnect the lost one. | All three read the [retained history](#retained-history) at once, each with its own position, under the banner for its state and with the control text `Read-only`. None resizes or acquires it. On reconnection the history goes everywhere. Only the earlier holder may resume, and the others show the take control screen until the user chooses. | BH, TL6 | Web, Page |
+| WSEL-09 | Press Take control on the take control screen while another client also takes it. | The last takeover wins. The button acts once, and input typed meanwhile goes nowhere. | H9, BH | Web, Page |
+| WSEL-10 | Go through every state of the decision's table of monitor states, from starting to a page that cannot draw. | Each layout shows the agreed words and controls, those of the [take control screen](#the-take-control-screen) and of [retained history](#retained-history) included. A page that cannot draw says so and offers Reload without reloading itself, and neither the web monitor nor another web view is affected. The page offers no way to stop the web monitor. | BH, MB, TL6 | Page |
 | WSEL-11 | Delete a running, a finished and a disconnected session from a list with several web views open. Change the session's state while the dialog is open. Lose the connection after confirming. | Cancel comes first. The offer names the session and what will happen, and a changed offer is refused. Nothing is sent twice. Each web view whose selection vanished moves to a neighbour without taking it. | BH, W10 | Web, Page |
 
 ## Clipboard copies
@@ -82,15 +112,15 @@ monitor's and the page's.
 | ID | Setup and action | Required observable result | Decisions | Layers |
 |---|---|---|---|---|
 | WLOSS-01 | Stay connected with traffic, with none, and with pings answered by a page whose own timers do not run. Silence each side for 14.999 seconds and for 15. | The web monitor pings every 5 seconds. Each side gives the other up at 15 seconds of silence and not before. The page that answers pings is kept. The WebSocket's own pings are not used. | L11-13 | Contract, Web, Page |
-| WLOSS-02 | Cut the connection with a session shown and panels open. | The bar appears at once over the whole page with the agreed words and the last update's time. The session is unchanged in size, read-only, and can be scrolled and copied. Lists, header and toasts are marked stale. A session's own `Reconnecting...` is something else and looks different. | L1-5, LK1-3, LK5 | Page |
+| WLOSS-02 | Cut the connection with a session shown and panels open. | The bar appears at once over the whole page with the agreed words and the last update's time. The session is unchanged in size, read-only, and can be scrolled and copied. Lists, header and toasts are marked stale. The [banner](#retained-history) of a session that is itself reconnecting is something else and looks different. | L1-5, LK1-3, LK5, TL6 | Page |
 | WLOSS-03 | During the loss type, tap the key row, paste and press action buttons. Have input in flight when the connection drops. Then reconnect. | None of it ever reaches a session, and nothing in flight is sent again. The bar flashes, the action buttons are disabled, and scrolling, copying an open snapshot, font size and closing panels still work. | L8-9, LK4 | Web, Page, all |
-| WLOSS-04 | Write in the composer, then lose and regain the connection, also onto the placeholder. | The draft and the composer's history survive and can be edited meanwhile. Insert is disabled until the web view is connected and holds the session. | L10 | Page |
+| WLOSS-04 | Write in the composer, then lose and regain the connection, also onto the take control screen. | The draft and the composer's history survive and can be edited meanwhile. Insert is disabled until the web view is connected and holds the session. | L10 | Page |
 | WLOSS-05 | Keep the connection lost for 10 minutes less a second, then 10 minutes. Do it with a page whose clock jumps over the bound while it sleeps. | At the bound session content, the sessions list, toasts and titles are gone and only the state of the connection and the user's drafts remain. The sleeping page checks this before it shows anything. | L6, L10, L19 | Page |
 | WLOSS-06 | Refuse every attempt and record when each is made. Let one connection last 14.999 seconds and another 15. Leave one attempt with no answer. | The first attempt is immediate. Then the delay doubles from 1 to 30 seconds, each within 20%, without end. It starts again only after 15 seconds connected. An attempt with no answer is given up at 10 seconds and counts as a failure. | L14, L16, M26 | Contract, Page |
 | WLOSS-07 | While waiting, make the page visible, report the network back, and press Retry now. Do the first while the old socket still reads as open. | Each makes an attempt at once and starts the delays again, the open-looking socket included. | L15 | Page |
 | WLOSS-08 | Make a page visible with a live socket, with a dead one that reads as open, and after 15 seconds of silence. Have the dead one report its close late. | The live one answers one ping and stays. The dead one is given up after 3 seconds, and the silent one at once. A late event of an abandoned socket changes nothing. | L13, L19-20 | Page, all |
 | WLOSS-09 | Fail for 30 seconds with the network up, and with it down. | Only the first adds the sentence about tunnels and the Reload button. The page never reloads itself to recover. | L16-17 | Page |
-| WLOSS-10 | Reconnect after the holder's session was left alone, and after another web view or client took it. Keep a desktop tab hidden. | The first resumes at the bottom with no selection of text. The others show the placeholder. Returning to the front takes nothing. A hidden tab stays connected and keeps its session. | L7, L21-22 | Web, Page |
+| WLOSS-10 | Reconnect after the holder's session was left alone, and after another web view or client took it. Keep a desktop tab hidden. | The first resumes at the bottom with no selection of text. The others show the take control screen. Returning to the front takes nothing. A hidden tab stays connected and keeps its session. | L7, L21-22 | Web, Page |
 | WLOSS-11 | Upgrade the web monitor with a page showing a session, with one holding a draft, and with one whose annotations are unsaved. | The first reloads itself and resumes its session without taking it from anyone. Its one marker holds nothing but that it reloaded and the session's identifier, and is deleted when read. The others show `climon2 was upgraded. Reload to continue.` and keep the text. | L24-26 | Page |
 | WLOSS-12 | Navigate away and back with the browser's Back button. Look at what the browser kept. | The page closed its socket and emptied itself on leaving. The return loads it afresh, which counts as opening it. The browser's storage holds only the key, and nothing of any session. | L23, F2, F11 | Page, all |
 | WLOSS-13 | Withdraw a public address, stop the web monitor, and start it again. | The page says which happened, keeps retrying and returns by itself once it can. With the web monitor stopped a fresh load gets the browser's own error page. | L3, L27, L35 | Web, Page |
