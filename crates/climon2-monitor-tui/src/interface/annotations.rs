@@ -37,7 +37,7 @@ impl Interface {
 
     /// The open editor's session's annotations, and whether they can be
     /// saved now.
-    fn editing(&self) -> Option<(Annotations, bool)> {
+    pub(super) fn editing(&self) -> Option<(Annotations, bool)> {
         let id = self.device.editor.as_ref()?.id();
         Some((self.values(id), self.monitor.annotatable(id).is_ok()))
     }
@@ -67,8 +67,22 @@ impl Interface {
             let click = mouse.gesture() == mouse::Gesture::Click;
             return click.then(|| self.editor_click(*mouse, values, writable))?;
         }
-        let press = annotations::press(input)?;
+        self.editor_key(annotations::press(input)?, values, writable)
+    }
+
+    /// A key or paste for the open editor: past its last or first field on
+    /// to a drawer that shows, otherwise the editor's own.
+    fn editor_key(
+        &mut self,
+        press: annotations::Press<'_>,
+        values: &Annotations,
+        writable: bool,
+    ) -> Option<Step> {
+        let shows = self.drawer_shows();
         let editor = self.device.editor.as_mut()?;
+        if shows && editor.ends(press) {
+            return Some(editor.moves_on(Leave::Drawer, values, writable));
+        }
         Some(editor.key(press, values, writable))
     }
 
@@ -130,12 +144,22 @@ impl Interface {
         self.stepped(step.unwrap_or_default());
     }
 
+    /// A focus command has the keys go from the editor to `leave`.
+    pub(super) fn editor_left(&mut self, leave: Leave) {
+        let step = self.editing().and_then(|(values, writable)| {
+            let editor = self.device.editor.as_mut()?;
+            Some(editor.moves_on(leave, &values, writable))
+        });
+        self.stepped(step.unwrap_or_default());
+    }
+
     /// The keys have left the editor for `leave`.
     fn left_for(&mut self, leave: Leave) {
         match leave {
             Leave::Closed => self.close_editor(),
             Leave::Session => self.keys_to_session(),
             Leave::Row(id) => self.keys_to_row(id),
+            Leave::Drawer => self.keys_to_drawer(),
         }
     }
 
@@ -309,7 +333,7 @@ fn read_only(why: ReadOnly, edited: bool) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::tests::{Runtime, STILL, Stopping, started, started_on, started_with};
     use super::{HOST_TOO_SMALL, read_only, unsupported};
     use crate::router::Routed;
@@ -411,34 +435,6 @@ mod tests {
         assert_eq!(runs(interface), rename);
     }
 
-    /// KEY-04 (Monitor supplement, #1499): until #1500 moves the keys on
-    /// from the open editor, the focus commands use up their key there: the
-    /// editor keeps its focused field, and neither the drawer nor the
-    /// session gets the keys.
-    #[test]
-    fn key_04_the_open_editor_keeps_the_keys_from_the_focus_commands() {
-        let directory = tempfile::tempdir().unwrap();
-        let home = std::fs::canonicalize(directory.path()).unwrap();
-        let runtime = Runtime::prepared(&home);
-        let mut stopping = Stopping(started(&home), runtime);
-        let interface = &mut stopping.0;
-        let id = SessionAt::local("00000000-0000-4000-8000-000000000001".parse().unwrap());
-        let open = || Editor::open(id.clone(), Part::Colour, &Default::default());
-        for drawer_first in [false, true] {
-            if drawer_first {
-                interface.focus_area();
-            }
-            interface.device.editor = Some(open());
-            for command in [ConsumerCommand::FocusNext, ConsumerCommand::FocusPrevious] {
-                assert_eq!(interface.command(Command::Consumer(command)), None);
-                let focus = interface.device.editor.as_ref().map(Editor::focus);
-                assert_eq!(focus, Some(open().focus()));
-                assert_eq!(interface.device.drawer.is_focused(), drawer_first);
-            }
-            interface.device.editor = None;
-        }
-    }
-
     /// INP-01 (Monitor supplement, #1498): a key the links dialog shares is
     /// its own only while its table shows and the palette is not over it.
     #[test]
@@ -528,7 +524,9 @@ mod tests {
     /// An interface on a 100x30 host with the small drawer open and two
     /// sessions listed, whose daemons live but answer nothing: the ids of
     /// its rows, in order, the first selected.
-    fn listing(home: &std::path::Path) -> (super::Interface, [SessionAt; 2]) {
+    pub(in crate::interface) fn listing(
+        home: &std::path::Path,
+    ) -> (super::Interface, [SessionAt; 2]) {
         let sessions = home.join("sessions");
         std::fs::create_dir_all(&sessions).unwrap();
         // This process runs, and no daemon answers at the socket.
@@ -568,14 +566,14 @@ mod tests {
 
     /// Places the editor and draws a frame, the host having taken all that
     /// came before.
-    fn painted(interface: &mut super::Interface) {
+    pub(in crate::interface) fn painted(interface: &mut super::Interface) {
         interface.placed();
         interface.output = crate::host::Output::default();
         interface.show().unwrap();
     }
 
     /// The field with the keys, and whether the session is covered.
-    fn keys(interface: &super::Interface) -> (Option<Part>, bool) {
+    pub(in crate::interface) fn keys(interface: &super::Interface) -> (Option<Part>, bool) {
         let editor = interface.device.editor.as_ref().expect("open");
         let covered = super::Consumer::presence(&interface.device) == super::Presence::Covered;
         (editor.focused(), covered)
@@ -688,7 +686,7 @@ mod tests {
         assert_eq!(keys(interface), (None, false), "the jump leaves it");
         interface.input(b"\x1d\t").unwrap();
         assert!(interface.device.drawer.is_focused());
-        interface.input(b"\x1d\t").unwrap();
+        interface.input(b"\x1b\x1b[I").unwrap();
         assert!(!interface.device.drawer.is_focused());
         let key = Routed::Key(crate::router::Key::Bytes(b"\x12".to_vec()));
         assert_eq!(interface.local_command(&key), None);

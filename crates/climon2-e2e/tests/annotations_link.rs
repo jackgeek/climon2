@@ -407,7 +407,8 @@ fn stopped(relay: &RelayHome) {
 /// the answer the editor has the keys, and what is typed goes nowhere. The
 /// link is lost instead, so the save fails: the draft, the keys and an error
 /// stay. Not connected, a click on another session's drawer row and one in
-/// the session keep them too, switching nothing and saying why. The first
+/// the session keep them too, switching nothing and saying why; so do the
+/// focus commands, `Tab` and `Shift+Tab` (KEY-14, #1500). The first
 /// Escape then warns, and the second discards the draft.
 #[test]
 fn ann_04_a_field_that_cannot_be_saved_keeps_the_keys() {
@@ -453,6 +454,8 @@ fn ann_04_a_field_that_cannot_be_saved_keeps_the_keys() {
     click(&mut monitor, row, 3);
     editing(&monitor, "Not connected: changes not saved");
     click(&mut monitor, 4, columns + 10);
+    // Focus next and previous area, Shift+Tab and Tab.
+    monitor.send("\x1d\t\x1d\x1b[Z\x1b[Z\t").unwrap();
     monitor.send(ESCAPE).unwrap();
     editing(&monitor, "Not saved. Esc again discards it");
     monitor.send(ESCAPE).unwrap();

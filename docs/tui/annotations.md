@@ -15,7 +15,7 @@ editor [#1287](https://github.com/jackgeek/climon2/issues/1287)).
 
 Not built yet: the Revert cue, the colour preview outside the picker, limits without a message,
 another monitor's change replacing the draft, and the wheel over the note
-([#1496](https://github.com/jackgeek/climon2/issues/1496)); and `Tab` moving on from the editor to the drawer ([#1500](https://github.com/jackgeek/climon2/issues/1500)).
+([#1496](https://github.com/jackgeek/climon2/issues/1496)).
 [What happens today](../for-humans/behaviour/monitor/annotations.md#not-built-yet)
 is in the specification.
 

@@ -280,10 +280,9 @@ default key; the placeholder became the take control screen. It added DRW-12
 and DRW-13 (the collapsed drawer and the out-of-sight cue), KEY-14 and KEY-15
 (areas and the pending-prefix cue), CLP-04 and CLP-05 (text selection and
 Snapshot mode), INP-06 (dropped keys) and STA-10 (the machine chip cannot be
-imitated). It is built, except for what [#1496](https://github.com/jackgeek/climon2/issues/1496) and [#1500](https://github.com/jackgeek/climon2/issues/1500)
-bring: the annotations editor's Revert cue, colour preview and silent limits,
-and moving between areas inside the interface. The parts of ANN-01, ANN-03 to ANN-05, ANN-07, KEY-04 and
-KEY-14 that need them are not executed yet. Windows is proven by
+imitated). It is built, except for what [#1496](https://github.com/jackgeek/climon2/issues/1496) brings: the
+annotations editor's Revert cue, colour preview and silent limits. The parts
+of ANN-01, ANN-03 to ANN-05 and ANN-07 that need them are not executed yet. Windows is proven by
 [#1471](https://github.com/jackgeek/climon2/issues/1471) and [#1509](https://github.com/jackgeek/climon2/issues/1509).
 
 Measuring the drawer fades
@@ -463,8 +462,7 @@ preview ([not built yet](chrome.md#not-built-yet)).
 
 ## Sessions drawer (redesigned interface)
 
-Sources: [sessions drawer](sessions-drawer.md). Implemented, except for
-[what is not built yet](sessions-drawer.md#not-built-yet). These replace the [retired](#retired-and-amended-scenarios) SEL-01 to SEL-03.
+Sources: [sessions drawer](sessions-drawer.md). Implemented. These replace the [retired](#retired-and-amended-scenarios) SEL-01 to SEL-03.
 
 | ID | Setup and action | Required observable result | Layers |
 |---|---|---|---|

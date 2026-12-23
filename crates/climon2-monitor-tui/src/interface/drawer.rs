@@ -180,8 +180,8 @@ impl Interface {
     /// Does what the drawer asked: switch to a row, or acknowledge the
     /// selected session's attention when it already is; acknowledge as the
     /// focus comes back; save a new width and resize the session once;
-    /// open the drawer large; enter a large drawer's row; or open the
-    /// Delete confirmation on the highlighted row.
+    /// open the drawer large; enter a large drawer's row; open the Delete
+    /// confirmation on the highlighted row; or walk on to the editor.
     pub(super) fn drawer_asked(&mut self, asked: Asked) {
         match asked {
             Asked::Switch(id) => self.switched(id),
@@ -210,8 +210,8 @@ impl Interface {
         self.resize = true;
     }
 
-    /// The drawer asked for the large drawer, to enter a row, or the
-    /// delete confirmation.
+    /// The drawer asked for the large drawer, to enter a row, the delete
+    /// confirmation, or the stop after or before it.
     fn drawer_opened(&mut self, asked: Asked) {
         match asked {
             Asked::Large => self.session_list(),
@@ -223,7 +223,7 @@ impl Interface {
                 let target = self.device.drawer.highlighted(&rows);
                 self.confirm_delete(target);
             }
-            _ => {}
+            other => self.walk_on(&other),
         }
     }
 }

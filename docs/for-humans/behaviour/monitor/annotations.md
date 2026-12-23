@@ -26,9 +26,6 @@ names and colours show.
 
 ## Not built yet
 
-- **Moving on to the sessions drawer** ([#1500](https://github.com/jackgeek/climon2/issues/1500)). Today `Tab` and
-  `Shift+Tab` wrap among the three fields. Prefix `Tab` does nothing while the
-  editor holds the keys, and never gives them to it.
 - **What [#1496](https://github.com/jackgeek/climon2/issues/1496) changes.** Today there is no Revert cue and no colour
   preview outside the picker. A key past a limit shows
   `Names are at most 64 characters` or `Notes are at most 4096 bytes`. When
@@ -290,11 +287,12 @@ and wins there over Rename session.
 interface, as [areas and Tab](keys.md#areas-and-tab) says: Tab from the note,
 and Shift+Tab from the name, go on to the small sessions drawer's list, saving
 the field being left. With no small or collapsed drawer showing they wrap to
-the other end of the editor. A field that cannot be saved keeps the keys.
+the other end of the editor. A field that cannot be saved keeps the keys, also
+from the editor's other fields and from Enter.
 
 **Prefix Tab.** The focus commands, prefix `Tab` and prefix `Shift+Tab`, move
 a whole area at a time. Moving to the editor gives it the keys on the field it
-last had; moving on from it saves the focused field, and a field that cannot
+last had, for the [session it shows](#focus); moving on from it saves the focused field, and a field that cannot
 be saved keeps the keys.
 
 **The mouse.** A click on a field focuses it, saving the name or note being

@@ -185,11 +185,6 @@ annotations editor they move the keys on.
 `sessions.focus` keeps its three steps and is still the only key that closes
 the drawer. The keys specification has the full rules.
 
-Not built yet: jumping between areas inside the interface and plain `Tab`
-walking on from one area to the next ([#1500](https://github.com/jackgeek/climon2/issues/1500)). Today the focus commands
-move the keys between the session and the drawer, and do nothing while the
-annotations editor holds the keys; its `Tab` wraps among its own fields.
-
 ### Keys in one place
 
 These keys work only inside one element and are not commands. They are

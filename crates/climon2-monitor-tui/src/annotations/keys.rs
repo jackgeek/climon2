@@ -1,7 +1,7 @@
 //! The annotations editor's hold on the keys (#1495; annotations.md,
 //! "Focus"): how a click gives it them, and how they leave it, once every
 //! save is answered.
-use super::{Editor, Part, Step};
+use super::{Editor, Part, Press, Step};
 use climon2_monitor::{SessionAt, annotations::Annotations};
 
 /// Where the keys go when they leave the editor.
@@ -13,6 +13,8 @@ pub(crate) enum Leave {
     Session,
     /// To this session, which is switched to, the editor staying open.
     Row(SessionAt),
+    /// To the small sessions drawer beside it, the editor staying open.
+    Drawer,
 }
 
 impl Editor {
@@ -53,12 +55,34 @@ impl Editor {
         Some(leave)
     }
 
+    /// Whether the focused field's draft cannot be saved, and so keeps the
+    /// keys.
+    pub(super) fn stuck(&self, values: &Annotations, writable: bool) -> bool {
+        !writable && self.edited(values)
+    }
+
+    /// Whether `press` goes past the editor's own stops: `Tab` from its last
+    /// field, or `Shift+Tab` from its first.
+    pub(crate) fn ends(&self, press: Press<'_>) -> bool {
+        let ends = [(Press::Tab, Part::Note), (Press::BackTab, Part::Name)];
+        ends.contains(&(press, self.focus))
+    }
+
+    /// A key has the keys go to `leave` ([`Editor::release`]); once they are
+    /// to leave it does nothing, as any key.
+    pub(crate) fn moves_on(&mut self, leave: Leave, values: &Annotations, writable: bool) -> Step {
+        if self.leaving.is_some() {
+            return Step::default();
+        }
+        self.release(leave, values, writable)
+    }
+
     /// The keys are to go to `leave`: the focused field is saved, and they
     /// go once every save is answered. A draft that cannot be saved keeps
     /// them, and [`Editor::edited`] has the message row say why.
     pub(crate) fn release(&mut self, leave: Leave, values: &Annotations, writable: bool) -> Step {
         self.message = None;
-        if !writable && self.edited(values) {
+        if self.stuck(values, writable) {
             return Step::default();
         }
         let saves = Vec::from_iter(self.leave(values, writable));
@@ -71,7 +95,7 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::super::{
-        Fields, Press,
+        Fields,
         tests::{draft, id, key, rename, saves, typed, values},
     };
     use super::*;
@@ -179,6 +203,79 @@ mod tests {
         assert_eq!(editor.clicked(Part::Name, &stored, true), Step::default());
         let step = editor.saved(&renamed, Ok(()), &values("apix", None, "n"));
         assert_eq!(after(&editor, &step), (Some(Part::Name), None));
+    }
+
+    /// ANN-04 (pure supplement, #1500): `Tab` ends the editor's stops in the
+    /// note and `Shift+Tab` in the name, and no other key does.
+    #[test]
+    fn ann_04_tab_from_the_note_and_shift_tab_from_the_name_end_the_stops() {
+        let stored = values("api", None, "n");
+        let ends = |press| {
+            Part::ALL.map(|part| {
+                let editor = Editor::open(id(), part, &stored);
+                editor.ends(press)
+            })
+        };
+        assert_eq!(ends(Press::Tab), [false, false, true]);
+        assert_eq!(ends(Press::BackTab), [true, false, false]);
+        assert_eq!(ends(Press::Enter), [false; 3]);
+    }
+
+    /// ANN-04 and KEY-14 (pure supplement, #1500): a key that moves the keys
+    /// on to the drawer saves the field, and they go once that is answered;
+    /// pressed again meanwhile, or after Escape, it changes nothing. A
+    /// failure keeps them.
+    #[test]
+    fn ann_04_the_keys_go_on_to_the_drawer_once_the_field_is_saved() {
+        let stored = values("api", None, "n");
+        let renamed = rename(Some("apix"));
+        let now = values("apix", None, "n");
+        let edited = || {
+            let mut editor = Editor::open(id(), Part::Name, &stored);
+            typed(&mut editor, "x", &stored);
+            editor
+        };
+        let mut editor = edited();
+        let step = editor.moves_on(Leave::Drawer, &stored, true);
+        assert_eq!(step, saves(Some(renamed.clone())));
+        let again = editor.moves_on(Leave::Session, &stored, true);
+        assert_eq!(again, Step::default());
+        let step = editor.saved(&renamed, Ok(()), &now);
+        assert_eq!(after(&editor, &step), (None, Some(Leave::Drawer)));
+
+        let mut editor = edited();
+        key(&mut editor, Press::Escape, &stored);
+        editor.moves_on(Leave::Drawer, &stored, true);
+        let step = editor.saved(&renamed, Ok(()), &now);
+        assert_eq!(step.leave, Some(Leave::Closed), "as Escape asked");
+
+        let mut editor = edited();
+        editor.moves_on(Leave::Drawer, &stored, true);
+        let step = editor.saved(&renamed, Err("refused".to_owned()), &stored);
+        assert_eq!(after(&editor, &step), (Some(Part::Name), None));
+        assert_eq!(draft(&editor), "apix");
+    }
+
+    /// ANN-04 and ANN-08 (pure supplement, #1500): where nothing can be
+    /// saved, Enter, `Tab` and `Shift+Tab` leave a field without a draft,
+    /// and keep the keys on one with a draft, which stays.
+    #[test]
+    fn ann_08_tab_and_enter_keep_a_draft_that_cannot_be_saved() {
+        let stored = values("api", None, "n");
+        for (press, next) in [
+            (Press::Tab, Part::Colour),
+            (Press::Enter, Part::Colour),
+            (Press::BackTab, Part::Note),
+        ] {
+            let mut editor = Editor::open(id(), Part::Name, &stored);
+            editor.key(press, &stored, false);
+            assert_eq!(editor.focused(), Some(next), "{press:?}");
+            let mut editor = Editor::open(id(), Part::Name, &stored);
+            typed(&mut editor, "x", &stored);
+            assert_eq!(editor.key(press, &stored, false), Step::default());
+            assert_eq!(editor.focused(), Some(Part::Name), "{press:?}");
+            assert_eq!(draft(&editor), "apix");
+        }
     }
 
     /// ANN-03 and ANN-04 (pure supplement, #1495): the keys leave the

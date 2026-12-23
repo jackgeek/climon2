@@ -80,6 +80,8 @@ pub(crate) enum Asked {
     Large,
     /// Open the Delete confirmation for the highlighted row.
     Delete,
+    /// Give the keys to the next stop, or, if not forward, the one before.
+    Walk(bool),
 }
 
 /// Where the drawer is drawn: its area, and what sets it apart from the
@@ -393,8 +395,8 @@ impl SessionsDrawer {
             (true, false) => Stepped::Focused,
             (false, _) => Stepped::Opened,
         };
-        self.dragging = None;
         if stepped == Stepped::Closed {
+            self.dragging = None;
             self.open = false;
             self.focused = false;
         } else {
@@ -412,17 +414,17 @@ impl SessionsDrawer {
             restored: self.collapsed,
         };
         self.collapsed = false;
-        self.dragging = None;
         self.arrive(rows, selected);
         entered
     }
 
-    /// The open drawer has the focus, on the selected session's row or the
-    /// first.
-    fn arrive(&mut self, rows: &[View], selected: Option<&SessionAt>) {
+    /// The open drawer has the focus, on the row `id`, or the first; a drag
+    /// of its border ends.
+    pub(crate) fn arrive(&mut self, rows: &[View], id: Option<&SessionAt>) {
+        self.dragging = None;
         self.open = true;
         self.focused = true;
-        let row = rows.iter().find(|row| Some(&row.id) == selected);
+        let row = rows.iter().find(|row| Some(&row.id) == id);
         self.highlight = row.or(rows.first()).map(|row| row.id.clone());
     }
 
