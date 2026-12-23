@@ -120,14 +120,9 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   selected session (below), and a frame asks the host nothing: the monitor's
   only queries are its own start-up ones (#854, below). With nothing
   selected, the permanent top row reads `No session selected`; below it the centred empty state reads
-  `No sessions to show.` and, unless `tui.show_key_hints` is false, the key
-  hint `Press <prefix> then X to exit.`, the exit command's key spelled
-  as the [command registry](#command-registry) gives it; while
+  `No sessions to show.` and names no key (#2053); while
   the initial collection lasts, the startup progress takes the empty
-  state's place (below, #266). Hiding the
-  hint changes no binding. With it false, any problem with the key
-  introduction's saved choice takes the hint's place: a diagnostic, not a
-  hint. SIGWINCH repaints the whole frame at the new size over the old one,
+  state's place (below, #266). SIGWINCH repaints the whole frame at the new size over the old one,
   so no blank screen or cursor flashes between them.
 - The key introduction (`introduction.rs`) opens at startup only when
   `tui.show_key_hints` is true and **Don't show again** is not saved, and
@@ -379,7 +374,7 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
     highlighted row ([below](#delete-in-the-sessions-drawer-117)), the
     drawer staying open behind the confirmation. Ctrl+F closes it and
     jumps (#114). While rows exist and nothing is selected, the body
-    reads `No session selected.` above the key hint.
+    reads `No session selected.`
 - **Exit** is the coordinated shutdown [below](#exit-and-coordinated-shutdown-118).
 
 ## Selection, control and painting (#108)
@@ -577,9 +572,8 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   selected without a client whose client connected) shows only the take control screen,
   centred: `This session is being viewed elsewhere.` once another client
   revoked the monitor's control on this connection, otherwise
-  `This session is not controlled here.` (#400), and `Press <key> to
-  take control` while a take-control key is bound and
-  `tui.show_key_hints` is true; never its cached output. A row selected
+  `This session is not controlled here.` (#400); it names no key (#2053)
+  and never shows cached output. A row selected
   without a connected client shows `No terminal content is available.` and its condition
   (`Starting` or `Unavailable`), unless it has retained history (#116,
   below). A connected session the monitor is acquiring, or before its first
@@ -1308,7 +1302,6 @@ here as they implement them; `<…>` marks a value filled in at run time.
 | Top row, nothing selected | `No session selected` | `screen.rs` |
 | Body, no rows | `No sessions to show.` | `screen.rs` |
 | Body, rows but nothing selected | `No session selected.` | `screen.rs` |
-| Body, key hint | `Press <exit key> to exit.` (`Press Ctrl+5 then X to exit.` by default) | `screen.rs` |
 | Body, startup progress while the initial collection lasts (#266, owner wording 2026-11-16) | `Connecting to <N> sessions (<M> ready)`; for one, `Connecting to 1 session (<M> ready)` | `initial.rs` |
 | Body, incomplete discovery pass | `Discovery incomplete: the pass deadline passed`, `Discovery incomplete: cannot list sessions: <error>` | `lib.rs`, `screen.rs` |
 | Body, or the top row's error slot with a row selected: initial collection ended with sessions still starting (#266) | `Discovery incomplete: some sessions are still starting` | `screen.rs` |
@@ -1318,7 +1311,7 @@ here as they implement them; `<…>` marks a value filled in at run time.
 | Annotations editor messages (#861) | `Names are at most 64 characters`, `Notes are at most 4096 bytes`, `Changed on another monitor`, `Not saved. Esc again discards it`, `<Name, Colour or Note> not saved: <why>`, `Not connected: changes not saved` | `../climon2-monitor-tui/src/annotations/mod.rs` |
 | Annotations editor read-only reasons (#861) | `This session's daemon cannot store a name, colour or note.`, `The session has ended`, `Not connected` | `annotations.rs` |
 | Large sessions drawer annotations pane (#861) | `Unnamed`, `No note` | `../climon2-monitor-tui/src/drawer/large/draw.rs` |
-| Take control screen | `This session is being viewed elsewhere.` (taken over) or `This session is not controlled here.` (#400), then `Press <key> to take control` (`Press T to take control` by default) | `screen.rs` |
+| Take control screen | `This session is being viewed elsewhere.` (taken over) or `This session is not controlled here.` (#400) | `screen.rs` |
 | Selected without a connected client | `No terminal content is available.`, then the row status | `screen.rs` |
 | Large sessions drawer machine column, while the monitor remembers a relay (#502; #199, item 1) | Blank for a local session; otherwise the relay's name as the monitor remembers it, as a chip: reversed, a space each side, at most 16 cells (#1474) | `registry.rs`; `../climon2-monitor-tui/src/theme.rs` (`chip`) |
 | Row and top-row statuses (#107; `Awaiting resources` #120) | `Needs attention`, `Acknowledged`, `Running`, `Idle`, `Succeeded`, `Failed (exit <code>)`, `Failed (signal <number>)`, `Starting`, `Awaiting resources`, `Unavailable`, `Disconnected` | `registry.rs` |
@@ -2259,14 +2252,14 @@ library through its own interface.
 | Scenario | Named test |
 |---|---|
 | ENT-01 (Monitor): `c2 monitor` and `c2 m` open the same installed monitor; top row, empty state, exact host modes; prefix+x exits 0 with the host released, the prefix read alone | `installed_monitor_and_m_open_the_same_monitor` (e2e) |
-| INP-01 (Monitor): configured prefix hint and exit; null take-control key accepted; once read, Ctrl+C and the default prefix+x are not exits | `installed_monitor_hints_and_exits_with_the_configured_prefix` (e2e) |
+| INP-01 (Monitor): configured prefix exits; null take-control key accepted; once read, Ctrl+C and the default prefix+x are not exits | `installed_monitor_exits_with_the_configured_prefix` (e2e) |
 | INP-01 (Monitor): an escape prefix turned off and invalid keys refused before terminal changes | `installed_monitor_refuses_a_prefix_turned_off_and_invalid_keys` (e2e) |
-| INP-01 (Monitor: takeover, #187): the take control screen names the configured take-control key, which takes control back | `the_take_control_screen_names_the_configured_take_control_key` (e2e) |
+| INP-01 (Monitor: takeover, #187): on the take control screen the configured take-control key takes control back | `the_configured_take_control_key_takes_control_back` (e2e) |
 | INP-06, INP-01 (unknown suffix), TRM-04 (typing while too small), SET-01 (`key_dropped`'s default, animations off) (Monitor): a key, a paste and the take-control key where it cannot act flash `Terminal too small`, the take control screen's text and the read-only history tab for one beat, moving nothing and ringing no bell, and a key during it does not lengthen it; the prefix then an unbound key goes silently to a session that takes input, and is otherwise one notice without a flash, over the palette too | `inp_06_a_dropped_key_flashes_the_reason_on_screen_for_one_beat` (e2e) |
 | INP-06 (Monitor): a key before a session connects flashes `No terminal content is available.` alone | `inp_06_a_dropped_key_flashes_that_a_session_has_no_content_yet` (e2e) |
 | CFG-01 and SET-01 (Monitor): unreadable and malformed TOML, wrong type, repeated key, overflow, out-of-range and inconsistent settings and bad `tui` settings each refused with one diagnostic and 125 before terminal changes | `installed_monitor_refuses_every_invalid_configuration_before_the_terminal_changes` (e2e) |
 | CFG-01 (Monitor): limits one byte short of the monitor's parser and one 500x200 session's current model and recent page (total), of the model and page (client budget) or of its recent page (history total, then per-session history budget) each refused with one diagnostic naming that limit and 125 before terminal changes; at those limits the monitor opens and prefix+x exits 0 (#167) | `installed_monitor_refuses_limits_that_cannot_hold_the_largest_session_model` (e2e) |
-| CFG-01 (Monitor): `show_key_hints` false hides the empty state's hint, prefix+x still exits; unknown and unrelated settings ignored | `installed_monitor_without_key_hints_shows_none_and_still_exits` (e2e) |
+| CFG-01 (Monitor): `show_key_hints` false shows no key hint, prefix+x still exits; unknown and unrelated settings ignored | `installed_monitor_without_key_hints_shows_none_and_still_exits` (e2e) |
 | CFG-01 (Monitor): no live reload: after an edit, a repaint keeps the started settings and the edited prefix does not act | `editing_the_configuration_while_the_monitor_runs_changes_nothing` (e2e) |
 | CFG-01 (Monitor): every effective setting reported in the general log | `installed_monitor_logs_its_effective_configuration` (e2e) |
 | INP-03 (Monitor, empty monitor): pastes never exit, never complete a pending prefix and leave none pending | `pastes_never_exit_or_leave_a_pending_prefix` (e2e) |
@@ -2338,7 +2331,7 @@ library through its own interface.
 | Top-row key hints (#108): none with `tui.show_key_hints` false | `without_key_hints_the_top_row_shows_no_hint` (e2e) |
 | Spec #73 Enter, never exposing cached output; CTL-05 (revoked): a revoked session shows only the take control screen, never its cache; its screen changes while revoked, and Enter takes control again and paints only the new restoration | `a_revoked_session_shows_no_cached_output_until_enter_takes_control_again` (e2e) |
 | #94 rule for #108 and COM-06 (Monitor labels, #107): a finished session's view freezes at Command final, its top row showing `Failed (exit 3)` after its connection closes; Enter does not acquire a final row | `a_finished_session_keeps_its_last_screen_and_cannot_be_acquired` (e2e) |
-| CTL-02 (Monitor), CTL-03 (Monitor), CTL-05 (Monitor: background and revoked), DSC-05 (Monitor: revocation), INP-01 (Monitor: takeover and the take control screen) (#110), titles: switching keeps background control and input reaches only the selection; titles update in the background, under the large sessions drawer and after revocation; another client's takeover wins and the selection shows only the take control screen with its hint, no input or resize reaches any session, the take-control key does nothing in modals and the monitor never takes control back; the key acquires and is consumed, then is ordinary input; Ctrl+G and Ctrl+B act from the take control screen | `a_revoked_selection_shows_only_the_take_control_screen_until_the_take_control_key` (e2e) |
+| CTL-02 (Monitor), CTL-03 (Monitor), CTL-05 (Monitor: background and revoked), DSC-05 (Monitor: revocation), INP-01 (Monitor: takeover and the take control screen) (#110), titles: switching keeps background control and input reaches only the selection; titles update in the background, under the large sessions drawer and after revocation; another client's takeover wins and the selection shows only the take control screen, no input or resize reaches any session, the take-control key does nothing in modals and the monitor never takes control back; the key acquires and is consumed, then is ordinary input; Ctrl+G and Ctrl+B act from the take control screen | `a_revoked_selection_shows_only_the_take_control_screen_until_the_take_control_key` (e2e) |
 | CTL-03 (Monitor, status-value case, moved from #107 to #266): effective status keeps updating for a background controller, a selected row covered by the open large sessions drawer (and its top row once uncovered) and a row revoked by another client's takeover | `status_keeps_updating_for_background_covered_and_revoked_rows` (e2e) |
 | DSC-01 (Monitor, bounded collection; uncertainty explicit), owner decisions of 2026-11-16, spec #73 initial selection: progress while two first-pass clients start; at `deadlines.start_ms` collection ends selecting nothing, and `Discovery incomplete: some sessions are still starting` shows while one still starts, in the top row's error slot once a row is selected; the late row, once eligible, is selected and acquired once; an explicit read-only selection made meanwhile prevents it | `a_late_session_ends_collection_at_its_deadline_and_is_selected_once_eligible` (e2e, Fault peers) |
 | Spec #73 Enter on Starting and Unavailable rows without a connected client (derived scenarios), CTL-05 (Monitor: unavailable) (#110): selected without acquiring, with no terminal content and the condition, keys reach no session; once the client connects, the take control screen until the take-control key acquires | `enter_selects_starting_and_unavailable_rows_read_only_until_the_user_acquires` (e2e) |
@@ -2347,7 +2340,7 @@ library through its own interface.
 | CTL-05 (Monitor: restoring) (#110): while a restoration is applied but its Ready not yet accepted, keys and a host resize reach no session, the background controller included; once ready, the session is sized to the host and keys reach it | `keys_and_resizes_during_a_restoration_reach_no_session` (e2e) |
 | DSC-05 (Monitor, Fault: failed acquisition and loss) (#110): a timed-out Acquire keeps the selection, shows the failure, and input reaches no session; the resumed daemon still serves that Acquire, so the other controller loses control and gets it back | `a_failed_acquisition_keeps_the_selection_and_redirects_no_input` (e2e) |
 | DSC-05 (Monitor: completion) | `a_finished_session_keeps_its_last_screen_and_cannot_be_acquired` (e2e) |
-| CTL-02, INP-01 takeover, spec #73 placeholders (pure supplement, #110): only an uncontrolled connected row shows the take control screen and takes the key; without a view, the take control screen, the condition or nothing; the take control screen's hint only with a bound key and hints on | `only_an_uncontrolled_connected_row_shows_the_take_control_screen`, `a_selected_row_without_a_view_shows_the_take_control_screen_its_history_or_no_content` (`src/session.rs`), `the_take_control_screen_and_the_no_content_state_say_why_nothing_is_painted` (`../climon2-monitor-tui/src/screen/frame.rs`) |
+| CTL-02, INP-01 takeover, spec #73 placeholders (pure supplement, #110): only an uncontrolled connected row shows the take control screen and takes the key; without a view, the take control screen, the condition or nothing; the take control screen and the empty screen name no key, with hints on or off, in either key mode (#2053) | `only_an_uncontrolled_connected_row_shows_the_take_control_screen`, `a_selected_row_without_a_view_shows_the_take_control_screen_its_history_or_no_content` (`src/session.rs`), `the_take_control_screen_and_the_no_content_state_say_why_nothing_is_painted`, `the_empty_and_take_control_screens_name_no_key` (`../climon2-monitor-tui/src/screen/frame.rs`) |
 | CTL-02, SET-05 (Library, #1468): the take-control key acts only on the take control screen; elsewhere Take control is unavailable with `Only on the take control screen` | `an_elements_commands_need_it_open_and_take_control_its_screen` (`src/command.rs`) |
 | CLP-04, KEY-11 (Library, #1507): Copy selection is `selection.copy`, after Copy session clipboard, which keeps its ID, name and key; it has no default key and takes one from the saved key bindings; it is available only while its consumer says it holds a text selection, and otherwise unavailable with `No text selected`; under a modal element it is covered; a text selection changes no other command | `clp_04_copy_selection_needs_a_text_selection` (`src/command.rs`); `clp_04_copy_selection_is_available_only_with_a_text_selection`, `key_11_a_command_has_one_default_key` (`tests/keys.rs`) |
 | CLP-04 (Monitor supplement, #1507): the terminal interface offers Copy selection; with no text selection on the selected session its key writes nothing to the host and says nothing, and a text selection left on another session does not make it available | `clp_04_copy_selection_does_nothing_without_a_text_selection` (`../climon2-monitor-tui/src/interface/selecting.rs`) |

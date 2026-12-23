@@ -27,9 +27,6 @@ monitor sets [the host's title](#the-hosts-title).
   `palette.match`, `palette.keys`, `palette.unavailable` and everything under
   `bar` are checked but not acted on: those elements are drawn at their
   defaults.
-- **The hints** that [each state's table](#in-each-monitor-state) leaves out
-  still show on the empty screen and the take control screen
-  ([keys](keys.md#not-built-yet)).
 
 ## Terms
 

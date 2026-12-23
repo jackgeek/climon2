@@ -507,9 +507,8 @@ path.
 **Key hints.** When `tui.show_key_hints` (default true) is false, the
 [monitor](monitor.md) hides the key hints it adds on its own. It never hides a
 binding or text from an app. The hints are the command palette's key in the
-top row, the line under the empty screen and the take control screen that names
-a key, the key letters on the links dialog's buttons, and the notes at start-up
-that say how to open the palette and how to bring hidden drawers back.
+top row, the key letters on the links dialog's buttons, and the notes at
+start-up that say how to open the palette and how to bring hidden drawers back.
 `Ctrl+B` still opens the key bindings screen.
 
 **Bell.** There is no bell setting. Toasts ring your terminal's bell unless

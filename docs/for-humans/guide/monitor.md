@@ -17,8 +17,9 @@ full screen. While there are no sessions, it shows:
 
 ```text
                          No sessions to show.
-                     Press Ctrl+5 then X to exit.
 ```
+
+To exit, press `Ctrl+]`, let go, then press `X`. [Keys](#keys) lists the rest.
 
 Before it touches your terminal, it reads `config.toml` once: your
 `client.escape_prefix` and `client.take_control_key` settings (or their
@@ -122,12 +123,11 @@ your screen.
 Only one client controls a session at a time, and the last one to ask wins.
 If you attach to a session from another terminal while the monitor shows it,
 that terminal takes control. The band then says
-`Not controlling`, and in place of the session the monitor shows only the
-same [take control screen](commands.md#sessions) that `c2 attach` shows:
+`Not controlling`, and in place of the session the monitor shows only a
+**take control screen**:
 
 ```text
                  This session is being viewed elsewhere.
-                        Press T to take control
 ```
 
 The monitor can also show a connected session that it has not taken control
@@ -137,7 +137,6 @@ monitor does not control it:
 
 ```text
                   This session is not controlled here.
-                        Press T to take control
 ```
 
 For example, the monitor shows this take control screen for:
@@ -155,12 +154,11 @@ For example, the monitor shows this take control screen for:
 A new connection does not tell the monitor who controls the session, so
 another terminal may control it even though the take control screen does not say so.
 
-In both cases, the second line names your `client.take_control_key`, `T` by
-default. Pressing that key takes control, and the session's screen shows. It
-does so only on this screen: anywhere else the key goes to the session.
-Nothing else you type reaches the session until the monitor has control. With
-`tui.show_key_hints` false, only the first line shows. Switching to the session
-again in the sessions drawer also takes control.
+In both cases, press `T` to take control, and the session's screen shows. The
+screen itself does not name the key; `client.take_control_key` changes it. The
+key takes control only on this screen: anywhere else it goes to the session.
+Nothing else you type reaches the session until the monitor has control.
+Switching to the session again in the sessions drawer also takes control.
 
 The monitor takes control by itself in one case only: after a
 [link](links.md) to another machine comes back, for the session you were
