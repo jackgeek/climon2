@@ -195,12 +195,10 @@ impl Dialogue {
     /// What any other message leads to: once the opening is done, `ended`
     /// ends the pairing as it says. Nothing else is in order.
     fn over(&mut self, kind: &str, message: &Value) -> Option<Vec<Step>> {
-        let opening = match self.stage {
-            Stage::Opening(_) => true,
-            _ => false,
-        };
-        let ended = kind == "ended" && !opening;
-        ended.then(|| self.ended(message)).flatten()
+        if let Stage::Opening(_) = self.stage {
+            return None;
+        }
+        (kind == "ended").then(|| self.ended(message)).flatten()
     }
 
     /// The web monitor answered the opening. One of another build is not
