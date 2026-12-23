@@ -1,0 +1,123 @@
+//! #1338 (spec #1300): what every message of a web view is held to, at
+//! the Web layer: the packaged web monitor and browser stand-ins, with no
+//! browser. The scenario is WMSG-02 of the web monitor acceptance
+//! documents (`docs/for-humans/behaviour/web-monitor/`). Every
+//! expectation is written here from that row and the web view protocol's
+//! Framing and Requests sections.
+#![cfg(any(target_os = "macos", target_os = "linux"))]
+
+#[allow(dead_code)]
+mod support;
+
+use climon2_test_term::browser_signin::{Socket, VIOLATION};
+use nix::sys::signal::Signal;
+use serde_json::{Value, json};
+use support::{
+    Package,
+    web::{pair, stopped_clock},
+};
+
+/// The most bytes of one message.
+const MESSAGE_MOST: usize = 65_536;
+
+/// The request `id` to set the preference `bell`, as text.
+fn ask(id: &str) -> String {
+    format!(r#"{{"type":"preference_set","id":{id},"name":"bell","value":true}}"#)
+}
+
+/// `message`, a JSON object, with spaces before its end until it is
+/// `bytes` long. It says what it said.
+fn padded(message: &str, bytes: usize) -> String {
+    let body = message.strip_suffix('}').unwrap();
+    format!("{body}{}}}", " ".repeat(bytes - message.len()))
+}
+
+/// The next message of the type `kind` that `view` is told. The web
+/// monitor's clock stands still in this test, so no ping keeps a wait for
+/// one that never comes from being given up.
+fn next(view: &mut Socket, kind: &str) -> Value {
+    loop {
+        let message = view.message();
+        if message["type"] == kind {
+            return message;
+        }
+    }
+}
+
+/// WMSG-02 (B, M21, W4, L18): a message of 65,536 bytes is accepted. One
+/// byte over, an unknown type, an unknown and a missing field, a value
+/// out of range, invalid JSON and a request number that does not rise
+/// each close that socket with 4007, and nothing of the message takes
+/// effect: the preference it asks for is not set, no web view is told of
+/// one, and no file is written. A web view of another browser and one of
+/// the same browser stay and are told nothing. Every message that the web
+/// monitor sends is within the limit: the stand-in refuses a longer one.
+#[test]
+fn wmsg_02_a_violation_closes_its_socket_with_4007_and_takes_no_effect() {
+    let package = Package::new();
+    let (web, _clock) = stopped_clock(&package, "");
+    let (laptop, phone) = (
+        pair(&package, &web, "Laptop"),
+        pair(&package, &web, "Phone"),
+    );
+    let (mut other, mut same) = (laptop.view(), phone.view());
+    assert_eq!(next(&mut other, "preferences")["bell"], false);
+    assert_eq!(next(&mut same, "preferences")["bell"], false);
+    let file = package
+        .isolation
+        .climon2_home()
+        .join("web-preferences.toml");
+
+    let whole = ask("6");
+    let with = |part: &str, other: &str| {
+        assert!(whole.contains(part), "{part}");
+        whole.replacen(part, other, 1)
+    };
+    let violations = [
+        ("one byte over", padded(&whole, MESSAGE_MOST + 1)),
+        ("an unknown type", with("preference_set", "preference_put")),
+        ("an unknown field", with("}", r#","session":null}"#)),
+        ("a missing field", with(r#","value":true"#, "")),
+        ("a value out of range", with("true", r#""on""#)),
+        ("a number out of range", ask("-1")),
+        ("invalid JSON", with("}", "")),
+    ];
+    for (name, violation) in &violations {
+        let mut wrong = phone.view();
+        next(&mut wrong, "preferences");
+        wrong.say(violation);
+        assert_eq!(wrong.closed().close_code(), Some(VIOLATION), "{name}");
+        assert!(other.is_open_and_quiet(), "{name}");
+        assert!(same.is_open_and_quiet(), "{name}");
+        assert!(!file.exists(), "{name}");
+    }
+
+    // A request number that does not rise: a request that changes nothing
+    // has the number 5, and the next has 5 again or 4.
+    for again in ["5", "4"] {
+        let mut wrong = phone.view();
+        next(&mut wrong, "preferences");
+        wrong.say(&ask("5").replace("true", "false"));
+        let result = json!({ "type": "result", "id": 5, "error": null });
+        assert_eq!(next(&mut wrong, "result"), result);
+        wrong.say(&ask(again));
+        assert_eq!(wrong.closed().close_code(), Some(VIOLATION), "{again}");
+        assert!(other.is_open_and_quiet(), "{again}");
+        assert!(same.is_open_and_quiet(), "{again}");
+    }
+
+    // The same request at the limit is taken, and does what it says.
+    let most = padded(&whole, MESSAGE_MOST);
+    assert_eq!(most.len(), 65_536);
+    let mut right = phone.view();
+    next(&mut right, "preferences");
+    right.say(&most);
+    let result = json!({ "type": "result", "id": 6, "error": null });
+    assert_eq!(next(&mut right, "result"), result);
+    for view in [&mut right, &mut other, &mut same] {
+        assert_eq!(next(view, "preferences")["bell"], true);
+    }
+    assert!(file.exists());
+    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    package.assert_clean();
+}

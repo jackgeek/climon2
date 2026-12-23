@@ -1,0 +1,215 @@
+//! The requests of one web view (web view protocol, Requests and Errors):
+//! the rule every request follows, whatever it asks.
+//!
+//! A request carries a number that is above that of every request before
+//! it on its connection. It is answered by exactly one `result`, which
+//! says that it was done or names why not with one [`Code`] of a closed
+//! list. A request whose number does not rise, or that asks what the
+//! protocol does not allow, is a protocol violation: nothing of it is
+//! done and it has no `result`, because its connection is closed.
+//!
+//! Each request is taken by [`Requests::answers`], and no `result` is
+//! made anywhere else. What a request does is its own module's to say.
+use serde::Serialize;
+use serde_json::json;
+
+/// Why a request was not done: the protocol's Errors, and no other.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the requests still to come state the others")
+)]
+pub(crate) enum Code {
+    Gone,
+    Unavailable,
+    Invalid,
+    Conflict,
+    Busy,
+    NotSaved,
+    NoRoom,
+    Full,
+    PushHost,
+    NoCopy,
+    Ended,
+    Unreachable,
+    NotArrived,
+    TooLarge,
+    NotText,
+    Abandoned,
+}
+
+/// A request that was not done.
+#[derive(Debug, Eq, PartialEq, Serialize)]
+pub(crate) struct Refusal {
+    pub(crate) code: Code,
+    /// Why, in words, when the reason came from the monitor library, a
+    /// relay or the serving machine.
+    pub(crate) text: Option<String>,
+}
+
+/// What a request came to.
+pub(crate) type Answer = Result<(), Refusal>;
+
+/// The requests of one web view so far.
+#[derive(Debug, Default)]
+pub(crate) struct Requests {
+    /// The number of the last one.
+    last: Option<u64>,
+    /// The `result` of the last one while it is still to be said.
+    result: Option<String>,
+}
+
+impl Requests {
+    /// Takes the request with the number `id`: `act` does what it asks
+    /// and says what that came to, or nothing when the protocol does not
+    /// allow what it asks. The request then has its one `result` to
+    /// come. False for a protocol violation: `id` is not above the number
+    /// of the request before, in which case `act` is not called, or `act`
+    /// said nothing.
+    pub(crate) fn answers(&mut self, id: u64, act: impl FnOnce() -> Option<Answer>) -> bool {
+        let rises = self.last.is_none_or(|last| id > last);
+        let Some(answer) = rises.then(act).flatten() else {
+            return false;
+        };
+        self.last = Some(id);
+        self.result = Some(result(id, &answer));
+        true
+    }
+
+    /// Whether the last request's `result` is still to be said.
+    pub(crate) fn owes(&self) -> bool {
+        self.result.is_some()
+    }
+
+    /// The `result` that is still to be said, which is said from now on.
+    pub(crate) fn result(&mut self) -> Option<String> {
+        self.result.take()
+    }
+}
+
+/// The `result` of the request `id` that came to `answer`.
+fn result(id: u64, answer: &Answer) -> String {
+    json!({ "type": "result", "id": id, "error": answer.as_ref().err() }).to_string()
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    // Each expectation is written from the web view protocol's Requests
+    // and Errors sections and the acceptance documents' WMSG-02 and
+    // WMSG-03.
+    use super::*;
+    use serde_json::Value;
+
+    /// Every code, with its word in the protocol.
+    pub(crate) const CODES: [(Code, &str); 16] = [
+        (Code::Gone, "gone"),
+        (Code::Unavailable, "unavailable"),
+        (Code::Invalid, "invalid"),
+        (Code::Conflict, "conflict"),
+        (Code::Busy, "busy"),
+        (Code::NotSaved, "not_saved"),
+        (Code::NoRoom, "no_room"),
+        (Code::Full, "full"),
+        (Code::PushHost, "push_host"),
+        (Code::NoCopy, "no_copy"),
+        (Code::Ended, "ended"),
+        (Code::Unreachable, "unreachable"),
+        (Code::NotArrived, "not_arrived"),
+        (Code::TooLarge, "too_large"),
+        (Code::NotText, "not_text"),
+        (Code::Abandoned, "abandoned"),
+    ];
+
+    /// The `result` that `requests` has still to say.
+    fn said(requests: &mut Requests) -> Value {
+        serde_json::from_str(&requests.result().unwrap()).unwrap()
+    }
+
+    /// WMSG-03 (B): a request that was done has one `result` with its
+    /// number and no error, and it is said once.
+    #[test]
+    fn wmsg_03_a_request_has_exactly_one_result() {
+        let mut requests = Requests::default();
+        assert!(!requests.owes());
+        assert_eq!(requests.result(), None);
+        assert!(requests.answers(7, || Some(Ok(()))));
+        assert!(requests.owes());
+        let result = json!({ "type": "result", "id": 7, "error": null });
+        assert_eq!(said(&mut requests), result);
+        assert!(!requests.owes());
+        assert_eq!(requests.result(), None);
+    }
+
+    /// WMSG-03 (B): a request that was not done has one `result` with
+    /// its number and an error of the closed list, each code under the
+    /// protocol's word for it, with the reason in words or null.
+    #[test]
+    fn wmsg_03_a_refusal_names_a_code_of_the_closed_list() {
+        let mut requests = Requests::default();
+        for (id, (code, word)) in (0..).zip(CODES) {
+            let text = (id % 2 == 0).then(|| format!("why {id}"));
+            let refusal = Refusal {
+                code,
+                text: text.clone(),
+            };
+            assert!(requests.answers(id, || Some(Err(refusal))));
+            let error = json!({ "code": word, "text": text });
+            let result = json!({ "type": "result", "id": id, "error": error });
+            assert_eq!(said(&mut requests), result);
+        }
+    }
+
+    /// The codes are the protocol's own: the Errors table of its
+    /// document lists exactly these, in this order.
+    #[test]
+    fn the_codes_are_those_of_the_protocols_errors_table() {
+        let document = include_str!("../../../docs/for-humans/protocol/web-view/README.md");
+        let (_, errors) = document.split_once("\n## Errors\n").unwrap();
+        let (errors, _) = errors.split_once("\n## ").unwrap();
+        let rows = errors.lines().filter_map(|line| line.strip_prefix("| `"));
+        let listed: Vec<&str> = rows.map(|row| row.split_once('`').unwrap().0).collect();
+        assert_eq!(listed, CODES.map(|(_, word)| word));
+    }
+
+    /// WMSG-02 (B): the first request may have any number, and each one
+    /// after it a number above the last, by one or by more. One whose
+    /// number is the last one's or below it is a violation: what it asks
+    /// is not done, and it has no `result`.
+    #[test]
+    fn wmsg_02_a_request_number_that_does_not_rise_is_a_violation() {
+        for first in [0, 5, u64::MAX - 1] {
+            let mut requests = Requests::default();
+            assert!(requests.answers(first, || Some(Ok(()))), "{first}");
+            assert_eq!(said(&mut requests)["id"], first);
+            let mut done = 0;
+            for wrong in [first, first.saturating_sub(1), 0] {
+                assert!(!requests.answers(wrong, || {
+                    done += 1;
+                    Some(Ok(()))
+                }));
+                assert!(!requests.owes(), "{first} then {wrong}");
+            }
+            assert_eq!(done, 0, "nothing of it is done");
+            assert!(requests.answers(first + 1, || Some(Ok(()))));
+            assert_eq!(said(&mut requests)["id"], first + 1);
+        }
+        let mut requests = Requests::default();
+        assert!(requests.answers(3, || Some(Ok(()))));
+        assert!(requests.answers(1000, || Some(Ok(()))), "by more than one");
+        assert!(!requests.answers(999, || Some(Ok(()))));
+    }
+
+    /// WMSG-02 (B): a request that asks what the protocol does not allow
+    /// is a violation, has no `result` and does not count as the request
+    /// before the next.
+    #[test]
+    fn wmsg_02_a_request_that_asks_what_is_not_allowed_is_a_violation() {
+        let mut requests = Requests::default();
+        assert!(requests.answers(4, || Some(Ok(()))));
+        assert_eq!(said(&mut requests)["id"], 4);
+        assert!(!requests.answers(9, || None));
+        assert!(!requests.owes());
+        assert!(requests.answers(5, || Some(Ok(()))), "9 was no request");
+    }
+}

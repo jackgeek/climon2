@@ -23,6 +23,9 @@ pub(crate) enum Message {
 
 /// A request to change one web view preference. Whether there is one of
 /// that name that may have that value is [`crate::preferences`]'s to say.
+///
+/// Like every request it has `id`, its number, which
+/// [`crate::asked::Requests`] holds to the rule of all requests.
 #[derive(Debug, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct PreferenceSet {
@@ -94,6 +97,29 @@ pub(crate) mod tests {
 
     /// The `hello` of the protocol's example.
     pub(crate) const HELLO: &str = r#"{"type":"hello","opened":"user","session":null,"notification":null,"report":{"visible":true,"focused":true,"presence":"viewed","size":{"columns":120,"rows":40},"scrolled":false,"highlighted":null}}"#;
+
+    /// Whether `kind` is the type of a message that is read so far,
+    /// whatever fields it must have.
+    pub(crate) fn knows(kind: &str) -> bool {
+        let message = serde_json::json!({ "type": kind }).to_string();
+        let read = serde_json::from_str::<Message>(&message);
+        read.map_or_else(
+            |error| !error.to_string().starts_with("unknown variant"),
+            |_| true,
+        )
+    }
+
+    /// The types that are read so far are known, with or without fields
+    /// of their own, and no other is.
+    #[test]
+    fn the_types_that_are_read_are_known() {
+        for kind in ["hello", "ping", "pong", "preference_set"] {
+            assert!(knows(kind), "{kind}");
+        }
+        for kind in ["sign_in", "session_select", "report", "result", ""] {
+            assert!(!knows(kind), "{kind}");
+        }
+    }
 
     /// The protocol's own example of a `hello` is read as it says, and so
     /// is each other value its fields may have.
