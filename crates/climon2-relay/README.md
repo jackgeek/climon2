@@ -278,6 +278,9 @@ events, and boxes to pair, forget and stop (#510). All of it runs within
   is first sent a Yield, so the Leave promotes nobody
   (`streams/parting.rs`); it is shut down when that Yield is answered or
   refused, or `deadlines.operation_ms` later on the relay's clock. The
+  clients are asked to part before the link's socket is given its time to
+  send what waits (`links.rs`), so a Yield is never held up by a hub
+  monitor that reads nothing. The
   relay's Hello lists the capability (`links.rs`), and the relay carries
   Yield, Retake, their answers and Last screen begin only as records: it
   decides nothing about any of them.
@@ -318,7 +321,8 @@ events, and boxes to pair, forget and stop (#510). All of it runs within
 - **A stop's limit** (#1275, `stop.rs`). A relay that stops or restarts
   waits at most 30 seconds, for all its links together, for their library
   loads to return and their clients to leave; longer only if `relay.limits`
-  gives a client longer to end. It logs `relay waits for its links to end`,
+  gives a client longer to end, counting its wait for a Yield's answer
+  (`deadlines.operation_ms`), its Leave and its cleanup. It logs `relay waits for its links to end`,
   and, once it gives up, a warning with how many loads and clients had not
   ended. It joins none of their threads. A relay that gave up ends with
   `_exit` (`TerminateProcess` on Windows), as glibc's exit handlers wait for
