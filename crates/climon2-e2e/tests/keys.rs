@@ -555,7 +555,8 @@ fn key_08_the_screen_is_searched_and_its_buttons_act() {
 /// KEY-04, KEY-09, KEY-14, SET-03 and CHR-11 (Monitor, #1499): a saved
 /// entry that binds `Tab` is ignored with its reason while the entry beside
 /// it holds; the key bindings screen shows a focus command's key as fixed;
-/// the palette opens over that screen, but its key is captured while the
+/// the palette opens over that screen, with a search of its own that says
+/// when no command matches (#1489), but its key is captured while the
 /// screen captures, where `Tab` and `Shift+Tab` are refused with their
 /// reasons; and under each dialog prefix `Tab` and prefix `Shift+Tab` do
 /// nothing and reach no session. Alone, both reach it.
@@ -587,8 +588,14 @@ fn key_04_the_focus_commands_wait_under_a_dialog_and_tab_is_never_bound() {
     assert!(bell.contains("Ctrl+T") && bell.contains("saved"), "{bell}");
     terminal.send("\x10").unwrap();
     waits_for(&mut terminal, "[  Type a command");
-    closed(&mut terminal, "[  Type a command");
+    // The palette's search is its own (#1489): what is typed there matches
+    // no command, and the screen under it keeps its search and its rows.
+    terminal.send("zzz").unwrap();
+    waits_for(&mut terminal, "No command matches");
+    closed(&mut terminal, "No command matches");
     waits_for(&mut terminal, "[ toggle b");
+    let (kept, ..) = drawn(&terminal, "Toggle bell");
+    assert_eq!(kept, row, "the key bindings screen's rows stayed");
     terminal
         .send(format!("{}focus next", "\x7f".repeat(8)))
         .unwrap();
