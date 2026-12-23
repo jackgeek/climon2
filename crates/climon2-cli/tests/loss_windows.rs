@@ -445,13 +445,12 @@ fn loss_01_a_link_silent_one_way_is_lost_within_15_seconds_by_either_end() {
     });
 }
 
-/// Three sessions on the relay's machine that the hub monitor controls:
-/// Alpha with a local attachment that had control, Beta with a local
-/// monitor that had control, and Gamma, an ordinary session with no other
-/// client.
+/// Three sessions on the relay's machine: Alpha with a local attachment
+/// that had control, Beta, a kept session, and Gamma, an ordinary session
+/// with no other client. The hub monitor controls the one it shows, and
+/// has yielded the others (ADR 0019, #1312).
 struct Controlled {
     attach: Terminal,
-    local: Terminal,
     ids: Vec<String>,
 }
 
@@ -460,39 +459,33 @@ impl Controlled {
         let alpha = watched(relay, "Alpha");
         let beta = watched(relay, "Beta");
         let gamma = ordinary(relay, "Gamma");
-        // The local monitor first, since its first selection may acquire
-        // Alpha: the attachment then had control of Alpha last.
-        let mut local = local_monitor(relay);
-        lists(&mut local, &[&["Alpha"], &["Beta"], &["Gamma"], &[RELAYED]]);
-        chosen(&mut local, "Beta");
-        escape(&mut local);
-        shows(&mut local, "SIZE 27 110");
         let mut attach = attach(relay, &alpha);
         shows(&mut attach, "SIZE 24 80");
+        // Its restoration can show the size before it is over: the hub
+        // monitor takes Alpha over only once the attach shows live
+        // output, so the takeover never meets a restoring client.
+        past_restoration(relay, &mut attach, "Alpha", "LIVE-attach");
         Self {
             attach,
-            local,
             ids: vec![alpha, beta, gamma],
         }
     }
 
-    /// The hub monitor takes control of each, from whoever had it.
-    fn taken_by(&mut self, monitor: &mut Terminal) {
-        for title in ["Alpha", "Beta", "Gamma"] {
-            chosen(monitor, title);
-            shows(monitor, &hub_size());
-        }
+    /// The hub monitor takes control of Alpha from its local attachment.
+    fn alpha_taken_by(&mut self, monitor: &mut Terminal) {
+        chosen(monitor, "Alpha");
+        shows(monitor, &hub_size());
         shows(&mut self.attach, VIEWED_ELSEWHERE);
-        shows(&mut self.local, VIEWED_ELSEWHERE);
     }
 
-    /// Each has been left to its succession: control went back to the
-    /// local attachment and to the local monitor, which show the session at
-    /// their own sizes again, and every session runs on, Gamma with no
-    /// client at all.
+    /// Every session runs on, and Alpha's local attachment has control
+    /// again and shows the session at its own size.
     fn left(&mut self, relay: &RelayHome) {
         shows(&mut self.attach, "SIZE 24 80");
-        shows(&mut self.local, "SIZE 27 110");
+        self.all_run(relay);
+    }
+
+    fn all_run(&self, relay: &RelayHome) {
         let listed = listed(relay);
         for id in &self.ids {
             assert!(listed.contains(id), "{id} ended: {listed:?}");
@@ -511,12 +504,14 @@ fn running() -> [&'static [&'static str]; 4] {
     ]
 }
 
-/// LOSS-02 at the Pair and Fault layers (L1-3): however the link ends, here
-/// lost to silence and then closed by a stopping hub monitor, the relay
-/// leaves every session it holds for the hub monitor at once. No session
-/// ends: control passes to the local attachment, the local monitor's
-/// passive connection is promoted, and the ordinary session with nobody
-/// else runs on detached. Each stream ended with its link. The relay's 15
+/// LOSS-02 at the Pair and Fault layers (L1-3; ADR 0019, #1312): however
+/// the link ends, here lost to silence and then closed by a stopping hub
+/// monitor, the relay leaves every session it holds for the hub monitor at
+/// once, and no session ends. The hub monitor controls only the session it
+/// shows: Alpha when the link is lost, whose local attachment has control
+/// again afterwards, and Gamma, the ordinary session with nobody else,
+/// when the hub monitor stops, which runs on detached. Each stream ended
+/// with its link. The relay's 15
 /// seconds are held as [`notices_silence`] says; in a test build the hub
 /// monitor's clock stands still too, so it is the relay that ends the link.
 #[test]
@@ -531,7 +526,7 @@ fn loss_02_every_ending_leaves_each_session_to_its_succession() {
         readdress(&hub, &cutting.proxy.address().to_string());
         let mut monitor = hub.monitor_with(MODEL, &clocks.hub_hook());
         lists(&mut monitor, &running());
-        controlled.taken_by(&mut monitor);
+        controlled.alpha_taken_by(&mut monitor);
 
         // The proxy refuses the redial until the test has seen what
         // the relay did with its sessions while the link was down.
@@ -555,9 +550,14 @@ fn loss_02_every_ending_leaves_each_session_to_its_succession() {
         relay.wait_for(&format!(" Linked with {}", host_name()));
         monitor.send("\x1dg").unwrap();
         lists(&mut monitor, &running());
-        controlled.taken_by(&mut monitor);
+        chosen(&mut monitor, "Gamma");
+        shows(&mut monitor, &hub_size());
+        controlled_until(&relay, &controlled.ids[2], true);
         hub.leave(monitor);
-        controlled.left(&relay);
+        // Gamma, which only the hub monitor had open, has no controller
+        // any more and runs on with the others.
+        controlled_until(&relay, &controlled.ids[2], false);
+        controlled.all_run(&relay);
 
         drop(controlled);
         drop(cutting);
@@ -569,7 +569,8 @@ fn loss_02_every_ending_leaves_each_session_to_its_succession() {
 /// `TerminateProcess` leaves nothing. The ordinary session whose only
 /// participant it was ends, as it does when a monitor is killed; the
 /// kept session and the session with a local attachment are
-/// unaffected, the attachment taking its session back.
+/// unaffected, the attachment taking its session back. An ordinary session
+/// the hub monitor had yielded runs on (ADR 0019).
 #[test]
 fn loss_04_a_killed_relay_ends_only_the_ordinary_session_it_alone_held() {
     outside(|| {
@@ -587,14 +588,31 @@ fn loss_04_a_killed_relay_ends_only_the_ordinary_session_it_alone_held() {
         past_restoration(&relay, &mut attach, "Alpha", "LIVE-attach");
         let mut monitor = hub.monitor(MODEL);
         lists(&mut monitor, &running());
-        for title in ["Alpha", "Beta", "Gamma"] {
+        // The hub monitor controls only what it shows (ADR 0019, #1312),
+        // so the relay is killed twice: while it shows Alpha, having
+        // yielded Beta and Gamma, and then while it shows Gamma.
+        for title in ["Beta", "Gamma", "Alpha"] {
             chosen(&mut monitor, title);
             shows(&mut monitor, &hub_size());
         }
         shows(&mut attach, VIEWED_ELSEWHERE);
+        controlled_until(&relay, &gamma, false);
 
         relay.kill();
         shows(&mut attach, "SIZE 24 80");
+        let all = listed(&relay);
+        assert!(
+            all.contains(&alpha) && all.contains(&kept) && all.contains(&gamma),
+            "a yielded ordinary session runs on: {all:?}"
+        );
+
+        relay.start_again();
+        monitor.send("\x1dg").unwrap();
+        lists(&mut monitor, &running());
+        chosen(&mut monitor, "Gamma");
+        shows(&mut monitor, &hub_size());
+        controlled_until(&relay, &gamma, true);
+        relay.kill();
         let reached = climon2_test_term::give_up::poll_for(|| {
             (!listed(&relay).contains(&gamma)).then_some(())
         });

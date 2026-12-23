@@ -5,7 +5,8 @@
 //! monitor's requests go into it as they arrive, its events go out within
 //! the stream's credit, and its run report ends the stream. Close stream,
 //! a stream violation and the link's end each shut the instance down,
-//! which attempts a deliberate Leave.
+//! which attempts a deliberate Leave. At the link's end a client that
+//! controls its session yields it first (`parting.rs`; #1312).
 //!
 //! Everything here runs on the link connection's own thread, between two
 //! steps of the link code; each instance runs on its own owner thread, and
@@ -13,6 +14,7 @@
 //! (`loading.rs`).
 mod behind;
 mod loading;
+mod parting;
 pub(crate) mod turns;
 
 use crate::{
@@ -36,10 +38,10 @@ use climon2_embed::{
 use climon2_link::{
     Cause, EndReason, HubRecord, HubStream, MonitorInstance, OpenStream, Refused, RelayRecord,
     RelayStream, RequestRefused, StreamEnded, StreamOpened, StreamRefused,
-    client::{Arguments, Data, Error, Event},
+    client::{self, Answer, Arguments, Data, Error, Event},
 };
 use std::{
-    collections::{BTreeMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     num::NonZeroU32,
     path::PathBuf,
     sync::{
@@ -120,6 +122,10 @@ pub(crate) struct Streams<'a> {
     next: Option<u32>,
     /// The monitor instance the connection's Hello stated, once it has.
     monitor: Arc<OnceLock<MonitorInstance>>,
+    /// Whether the link has the `yield-v1` link capability in use: a
+    /// client that controls its session then yields it before it leaves
+    /// when the link ends (#1312).
+    yields: bool,
 }
 
 /// One stream's client instance, from its owner thread's start until that
@@ -151,8 +157,10 @@ struct Stream {
     /// Run returned, with what its report says of its workers.
     stopped: Option<Cleanup>,
     /// Whether the client controls its session: it was granted control
-    /// and has not had it revoked since.
+    /// and has neither had it revoked nor yielded it since.
     controls: bool,
+    /// What decides how the client parts when the link ends (#1312).
+    parting: parting::Parting,
     /// The first 8 digits of the monitor instance whose stream it is, as
     /// each of its records in the log names it (spec #705, G2).
     monitor: String,
@@ -175,7 +183,14 @@ impl<'a> Streams<'a> {
             loads: Loads::new(),
             next: None,
             monitor: Arc::default(),
+            yields: false,
         }
+    }
+
+    /// The link is established with the link capabilities `shared` in
+    /// use.
+    pub(crate) fn carrying(&mut self, shared: &BTreeSet<String>) {
+        self.yields = shared.contains(client::YIELD);
     }
 
     /// These streams, of the connection whose Hello states `monitor`.
@@ -321,6 +336,7 @@ impl<'a> Streams<'a> {
             terminal: None,
             stopped: None,
             controls: false,
+            parting: parting::Parting::default(),
             #[cfg(feature = "test-hooks")]
             said: None,
         })
@@ -416,7 +432,7 @@ impl<'a> Streams<'a> {
         request: &climon2_link::client::Request,
         outbox: &mut dyn Outbox,
     ) {
-        let Some(live) = self.live.get(&stream) else {
+        let Some(live) = self.live.get_mut(&stream) else {
             return;
         };
         let Some(client) = live.client else {
@@ -429,18 +445,19 @@ impl<'a> Streams<'a> {
         let submitted = records::submitted(request);
         // SAFETY: the native request points into `request` and `submitted`,
         // which outlive the call.
-        if let Err(refused) = unsafe { client.submit_native(submitted.request()) } {
-            let refused = RequestRefused {
-                request_id: request.id,
-                code: refused.code,
-                error: Error {
-                    origin: refused.error.origin,
-                    code: refused.error.code,
-                    message: refused.error.message,
-                },
-            };
-            send(outbox, stream, RelayStream::RequestRefused(refused));
-        }
+        let Err(refused) = (unsafe { client.submit_native(submitted.request()) }) else {
+            return live.parting.accepted(request);
+        };
+        let refused = RequestRefused {
+            request_id: request.id,
+            code: refused.code,
+            error: Error {
+                origin: refused.error.origin,
+                code: refused.error.code,
+                message: refused.error.message,
+            },
+        };
+        send(outbox, stream, RelayStream::RequestRefused(refused));
     }
 
     /// `stream` ends for `reason`: its client is asked to stop, now or as
@@ -453,13 +470,15 @@ impl<'a> Streams<'a> {
         }
     }
 
-    /// The link has ended: every stream's client is asked to stop at once,
-    /// and none starts any more.
+    /// The link has ended: every stream's client is asked to stop, and
+    /// none starts any more. A client that yields its session first
+    /// ([`Stream::part`]) is asked once its Yield is answered; every
+    /// other at once.
     pub(crate) fn close(&mut self) {
         self.loads.forget();
-        for live in self.live.values_mut() {
+        for (stream, live) in &mut self.live {
             live.reason.get_or_insert(EndReason::ClientEnded);
-            live.shut_down();
+            live.part(*stream, self.yields);
         }
     }
 
@@ -498,6 +517,7 @@ impl<'a> Streams<'a> {
             sent |= self.signalled(stream, signal, outbox);
         }
         let behind = behind::behind(self.embedding.limits.delivery_stall_ms);
+        let answer = Duration::from_millis(self.embedding.limits.operation_ms.into());
         let mut room = outbox.room();
         // A link with no room to begin with gives no stream a turn.
         let mut ran_out = room == 0;
@@ -505,6 +525,7 @@ impl<'a> Streams<'a> {
             let live = self.live.get_mut(&stream).expect("a live stream");
             sent |= live.serve(stream, outbox, now, &mut room);
             live.fall_behind(stream, now, behind);
+            live.parted(stream, now, answer);
             if room == 0 && !ran_out {
                 ran_out = true;
                 self.next = Some(turns::after(stream));
@@ -586,6 +607,40 @@ impl Stream {
         }
     }
 
+    /// The link has ended: the client yields its session if it owes that
+    /// ([`parting::Parting::owed`]) and leaves once the Yield is answered
+    /// ([`Stream::drain`]) or overdue ([`Stream::parted`]). Any other
+    /// client, and one whose Yield the library does not accept, is asked
+    /// to stop at once.
+    fn part(&mut self, stream: u32, carries: bool) {
+        let owed = self.parting.owed(carries, self.controls);
+        let (Some(client), Some(id)) = (self.client, owed) else {
+            return self.shut_down();
+        };
+        let request = client::Request {
+            id,
+            arguments: Arguments::Yield(self.generation),
+        };
+        let submitted = records::submitted(&request);
+        // SAFETY: the native request points at nothing.
+        if unsafe { client.submit_native(submitted.request()) }.is_err() {
+            return self.shut_down();
+        }
+        let monitor = &self.monitor;
+        tracing::info!(session = %self.id, monitor, stream, "session yielded as its link ended");
+        self.parting.asked(id);
+    }
+
+    /// Asks a client to stop whose Yield at the link's end has waited
+    /// `limit` for its answer by `now`.
+    fn parted(&mut self, stream: u32, now: Instant, limit: Duration) {
+        if self.parting.overdue(now, limit) {
+            let monitor = &self.monitor;
+            tracing::warn!(session = %self.id, monitor, stream, "yield unanswered; leaving the session");
+            self.shut_down();
+        }
+    }
+
     /// The owner thread has finished: it is joined, and a stream whose
     /// client never started is over.
     fn joined(&mut self) {
@@ -651,20 +706,26 @@ impl Stream {
     fn drain(&mut self, client: Local<Event>) {
         match client.drain(&self.id) {
             Drain::Events(events) => {
-                events.iter().for_each(|event| self.heard(event));
+                for event in &events {
+                    self.heard(event);
+                    if self.parting.heard(event) {
+                        client.shutdown();
+                    }
+                }
                 self.pending.extend(events);
             }
             Drain::Stop(stop) => self.stop(stop, client),
         }
     }
 
-    /// Control granted or revoked changes whether the client controls its
-    /// session.
-    /// Each is recorded by session ID (R7).
+    /// Control granted, revoked or yielded changes whether the client
+    /// controls its session: no revocation follows a Yield (ADR 0019).
+    /// Each change is recorded by session ID (R7).
     fn heard(&mut self, event: &Event) {
-        let controls = match event.data {
+        let controls = match &event.data {
             Data::Granted(_) => true,
             Data::Revoked(_) => false,
+            Data::Response(response) if yielded(&response.answer) && self.controls => false,
             _ => return,
         };
         let what = [
@@ -779,6 +840,11 @@ impl Stream {
     }
 }
 
+/// Whether `answer` says a Yield took effect.
+fn yielded(answer: &Answer) -> bool {
+    matches!(answer, Answer::Yielded(_))
+}
+
 /// Stream ended for a client that ended for `reason`, with its run report:
 /// its terminal evidence, or what proves nothing when there was none.
 fn ended(
@@ -871,6 +937,8 @@ pub(crate) mod tests {
         thread,
         time::{Duration, Instant},
     };
+
+    pub(crate) mod parting;
 
     mod several {
         //! The session streams of several linked monitors of one hub home (#708;
@@ -1670,7 +1738,7 @@ pub(crate) mod tests {
         HubRecord { stream, record }
     }
 
-    fn monitor_open() -> HubStream {
+    pub(crate) fn monitor_open() -> HubStream {
         HubStream::Request(Request {
             id: 1,
             arguments: Arguments::TakeControl(GENERATION),
@@ -1759,7 +1827,7 @@ pub(crate) mod tests {
     }
 
     /// The requests submitted to `fake`, in order.
-    fn submits(fake: &Fake) -> Vec<String> {
+    pub(crate) fn submits(fake: &Fake) -> Vec<String> {
         let calls = fake.calls();
         let submits = calls.into_iter().filter(|call| call.starts_with("submit"));
         submits.collect()
@@ -2596,7 +2664,7 @@ pub(crate) mod tests {
     }
 
     /// A record of `tag` in the hub monitor's generation, its data all zero.
-    fn plain(tag: u32) -> Record {
+    pub(crate) fn plain(tag: u32) -> Record {
         // SAFETY: an all-zero record is a valid plain value.
         let mut record: Record = unsafe { std::mem::zeroed() };
         record.tag = tag;

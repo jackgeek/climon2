@@ -172,9 +172,14 @@ terminal content, as does a session that ends without a confirmed result.
 It keeps its control in the background until another client takes it, and
 choosing the session again acquires it, as before.
 
-**Remote sessions** keep their control in the background too, until the
-monitor link carries the two requests
-([#1312](https://github.com/jackgeek/climon2/issues/1312)).
+**Remote sessions** are yielded as local ones are, and a remote session
+that ends while yielded shows its last screen in the same way
+([#1312](https://github.com/jackgeek/climon2/issues/1312)). Both need a
+monitor link that carries the two requests, which every link between a hub
+monitor and a relay of this release does
+([link capabilities](../../protocol/monitor-link/README.md#capabilities)).
+On a link that does not, a remote session keeps its control in the
+background, as with a session daemon without `yield-v1`.
 [Taking control as a client opens](#taking-control-as-a-client-opens)
 applies to them as to local sessions.
 
@@ -253,6 +258,16 @@ control passes by the existing succession: to a local attachment, else to
 a local monitor's passive connection, else the session runs detached. A
 relay that is killed outright leaves nothing, so an ordinary session whose
 only participant it was ends, as it does when a monitor is killed.
+
+Where the link carried Yield and Retake, the relay first yields each session
+it controls for the hub monitor, and then leaves it
+([#1312](https://github.com/jackgeek/climon2/issues/1312)). Control then
+goes back to the local attachment that had it last, if one remains. No local
+monitor's passive connection is promoted, so with no attachment the session
+runs with no controller and no new control period starts: a monitor that
+retakes it after the reconnect can be granted. The relay waits for a
+Yield's answer no longer than `deadlines.operation_ms` of `relay.limits`
+before it leaves anyway.
 
 On the hub monitor, every remote session of that relay becomes Disconnected
 and keeps its retained history read-only, under exactly `Reconnecting...`

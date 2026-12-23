@@ -29,18 +29,21 @@ use std::{
 /// library the project has seen took 24 seconds, the first on a Windows
 /// machine that checks new programs (#740).
 const LEAST: Duration = Duration::from_secs(30);
-/// What a client's end may take besides its Leave and its cleanup: a
-/// handshake under way, 2 seconds, and its link's own close before it,
-/// little more than 1.
+/// What a client's end may take besides its Yield, its Leave and its
+/// cleanup: a handshake under way, 2 seconds, and its link's own close
+/// before it, little more than 1.
 const BESIDES: Duration = Duration::from_secs(5);
 
 /// Whether this process gave up on something that still runs in it.
 static GAVE_UP: AtomicBool = AtomicBool::new(false);
 
 /// How long the relay waits: [`LEAST`], or as long as `limits` let a
-/// healthy client take to end, if that is longer.
+/// healthy client take to end, if that is longer. A client that controls
+/// its session may first wait `operation_ms` for the answer to the Yield
+/// it parts with (#1312), then leaves and cleans up.
 pub(crate) fn limit(limits: &native::Limits) -> Duration {
-    let ending = u64::from(limits.leave_ms) + u64::from(limits.cleanup_ms);
+    let ending =
+        u64::from(limits.operation_ms) + u64::from(limits.leave_ms) + u64::from(limits.cleanup_ms);
     LEAST.max(Duration::from_millis(ending) + BESIDES)
 }
 
@@ -161,9 +164,10 @@ mod tests {
 
     const SECOND: Duration = Duration::from_secs(1);
 
-    fn limits(leave_ms: u32, cleanup_ms: u32) -> native::Limits {
+    fn limits(operation_ms: u32, leave_ms: u32, cleanup_ms: u32) -> native::Limits {
         let defaults = climon2_core::config::RelayLimits::default().library();
         native::Limits {
+            operation_ms,
             leave_ms,
             cleanup_ms,
             ..defaults
@@ -171,20 +175,26 @@ mod tests {
     }
 
     /// The relay waits 30 seconds, and longer once its settings let a
-    /// client take longer to end.
+    /// client take longer to end: to have its Yield answered, to leave
+    /// and to clean up, each counted once.
     #[test]
     fn the_limit_outlasts_a_slow_load_and_every_healthy_client() {
         let defaults = climon2_core::config::RelayLimits::default().library();
         assert_eq!(limit(&defaults), 30 * SECOND);
-        assert_eq!(limit(&limits(15_000, 10_000)), 30 * SECOND);
-        assert_eq!(
-            limit(&limits(15_000, 10_001)),
-            Duration::from_millis(30_001)
-        );
-        let longest = limit(&limits(u32::MAX, u32::MAX));
+        assert_eq!(limit(&limits(5_000, 10_000, 10_000)), 30 * SECOND);
+        for ending in [
+            (5_001, 10_000, 10_000),
+            (0, 15_000, 10_001),
+            (0, 15_001, 10_000),
+        ] {
+            let (operation_ms, leave_ms, cleanup_ms) = ending;
+            let longer = limit(&limits(operation_ms, leave_ms, cleanup_ms));
+            assert_eq!(longer, Duration::from_millis(30_001), "{ending:?}");
+        }
+        let longest = limit(&limits(u32::MAX, u32::MAX, u32::MAX));
         assert_eq!(
             longest,
-            Duration::from_millis(2 * u64::from(u32::MAX)) + 5 * SECOND
+            Duration::from_millis(3 * u64::from(u32::MAX)) + 5 * SECOND
         );
     }
 

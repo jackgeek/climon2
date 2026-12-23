@@ -5,7 +5,6 @@
 //! user chooses it, and when the selection falls to it (owner decisions,
 //! 2026-12-22).
 use super::*;
-use crate::machine::Machine;
 
 impl Monitor {
     /// Enter acts on the row's condition when pressed (spec #73, "Enter"):
@@ -74,12 +73,12 @@ impl Monitor {
     }
 
     /// Takes `id` back by the control period it was last shown under, if
-    /// there is one ([`Terminal::back`]). A remote session is never
-    /// retaken: the monitor link carries no Retake until #1312.
+    /// there is one ([`Terminal::back`]). A remote session is retaken as
+    /// a local one where its client opened with `yield-v1`, which a hub
+    /// monitor asks for only on a link that carries Retake (#1312).
     pub(super) fn retake(&mut self, id: &SessionAt) {
         let connected = self.registry.kind(id) == Some(Kind::Connected);
-        let taken = connected && id.machine == Machine::Local;
-        let terminal = self.terminals.get_mut(id).filter(|_| taken);
+        let terminal = self.terminals.get_mut(id).filter(|_| connected);
         let request = terminal.and_then(Terminal::back);
         self.request(id, request);
     }
@@ -126,13 +125,12 @@ impl Monitor {
         self.gives_up(id, Terminal::hidden);
     }
 
-    /// Sends the Yield `id`'s terminal owes. A remote session is
-    /// never yielded, whatever its relay says its client selected: the
-    /// monitor link carries no Yield until #1312.
+    /// Sends the Yield `id`'s terminal owes. A remote session's owes one
+    /// as a local one's does, where its client opened with `yield-v1`: a
+    /// hub monitor asks for that only on a link that carries Yield, and
+    /// declines unsent a Yield no link carries (#1312).
     fn gives_up(&mut self, id: &SessionAt, owes: fn(&mut Terminal) -> Option<Request>) {
-        let terminal = self.terminals.get_mut(id);
-        let local = terminal.filter(|_| id.machine == Machine::Local);
-        let owed = local.and_then(owes);
+        let owed = self.terminals.get_mut(id).and_then(owes);
         self.request(id, owed);
     }
 
@@ -582,14 +580,40 @@ pub(super) mod tests {
         assert!(!again.contains(&(beta, Request::Acquire)), "{again:?}");
     }
 
-    /// Remote sessions stay as they are until the monitor link carries
-    /// Yield (#1312): one is never yielded, whatever its relay says its
-    /// client selected, and keeps its control in the background.
+    /// ADR 0019 (#1312): a remote session whose client opened with
+    /// `yield-v1` is yielded when it stops being shown, and when it is
+    /// promoted in the background, as a local one is.
     #[test]
-    fn a_remote_session_is_never_yielded() {
+    fn a_remote_session_that_opened_with_yield_is_yielded_as_a_local_one() {
         let (_home, mut monitor) = monitor();
         let remote = advertised(&mut monitor, 1);
         opens(&mut monitor, &remote);
+        let beta = discovered(&mut monitor, 2);
+        enters(&mut monitor, &remote);
+        granted(&mut monitor, &remote, 4);
+        asked(&mut monitor);
+        enters(&mut monitor, &beta);
+        let yielded = (remote.clone(), Request::Yield);
+        let acquired = (beta.clone(), Request::Acquire);
+        assert_eq!(asked(&mut monitor), [yielded.clone(), acquired]);
+        says(
+            &mut monitor,
+            &remote,
+            Presentation::Answered(Request::Yield, Ok(())),
+        );
+        assert_eq!(monitor.control(&remote), Control::NotControlling);
+        granted(&mut monitor, &remote, 5);
+        assert_eq!(asked(&mut monitor), [yielded], "promoted while not shown");
+    }
+
+    /// A remote session whose client opened without `yield-v1`, as on a
+    /// link that carries no Yield, is never yielded: it keeps its control
+    /// in the background.
+    #[test]
+    fn a_remote_session_that_opened_without_yield_is_never_yielded() {
+        let (_home, mut monitor) = monitor();
+        let remote = advertised(&mut monitor, 1);
+        monitor.report(&remote, ClientEvent::Opened { status: false }, AT, &Viewing);
         let beta = discovered(&mut monitor, 2);
         enters(&mut monitor, &remote);
         granted(&mut monitor, &remote, 4);

@@ -606,8 +606,8 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   Retake, a success with its own result tag, as a refusal, so nothing can
   take it for a grant.
 
-  With a daemon that lacks `yield-v1`, and for every remote session until
-  #1312, switching keeps control in the background as before: the client
+  With a daemon that lacks `yield-v1`, and for a remote session whose
+  link does not carry Yield (#1312), switching keeps control in the background as before: the client
   stays, its model stays live, it gets no input or resize, and Enter on it
   again acquires it, which the daemon answers without a new restoration.
   A session that ends while yielded shows its outcome and its last
@@ -1555,8 +1555,12 @@ client is the client-instance interface's other adapter.
   carries (`relayed/record.rs`), with the supervisor's own reader, and grants
   its length back as credit. Request refused answers its request as refused,
   for want of room when its code is `CM1_FULL` (#1266), and monitor Open's makes the client unavailable.
-  Yield and Retake are declined at `submit`, with nothing sent: the link
-  does not carry them until #1312 (ADR 0019).
+  Yield, Retake, their answers and a last screen cross a link with the
+  `yield-v1` link capability in use (#1312, ADR 0019): the Hello lists it
+  (`greeting.rs`), monitor Open then asks for the `yield-v1` family, and a
+  last screen is taken once, on a stream whose Open selected it
+  (`relayed/checked.rs`). On any other link Open does not ask, and both
+  requests are declined at `submit`, with nothing sent.
 - **Starts.** A start for a session that already has an instance waits until
   that instance is joined; one waiting out a retry's backoff starts at once.
   A stream the relay has not answered within `deadlines.start_ms` is closed
@@ -1739,7 +1743,8 @@ says what follows (`Holder::opened`), by its `Returning`:
   linked state, or at the next link if that is heard first. Its relay's next
   link, then a new client's Stream opened (`ClientEvent::Controlled`, drained
   first, `relayed.rs`; what it says no longer decides anything), settles it.
-  No Retake crosses a monitor link until #1312.
+  A holder that retakes asks for a remote session by its period as that
+  client opens, where the link carries Retake (#1312).
 
 `tests/streams.rs` proves LOSS-06 through the library, `src/monitor/heard.rs`
 each order of those ends and `src/monitor/choosing.rs` the rest; the Pair
@@ -2118,8 +2123,8 @@ which its terminal remembers in memory until a request for control goes. Like
 every such request it goes only once an unanswered Yield is answered
 (Switching above), because the session daemon declines a Retake while the
 monitor still counts as the controller. Declined, or with no period remembered, the holder shows
-the placeholder with no error. None is asked of a remote session (until
-#1312) or on a connection without `yield-v1`.
+the placeholder with no error. None is asked on a connection without `yield-v1`, which includes every
+remote session whose link does not carry Retake (#1312).
 
 ### Presence
 
