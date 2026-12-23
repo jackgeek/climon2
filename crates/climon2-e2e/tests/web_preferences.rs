@@ -22,7 +22,7 @@ use std::{
 };
 use support::{
     Package,
-    web::{pair, started},
+    web::{pair, stopped_clock},
 };
 
 /// The preferences file of the package's home.
@@ -33,7 +33,9 @@ fn file(package: &Package) -> PathBuf {
         .join("web-preferences.toml")
 }
 
-/// The next `preferences` message `view` is told.
+/// The next `preferences` message `view` is told. The web monitor's clock
+/// stands still in these tests, so no ping keeps a wait for one that never
+/// comes from being given up.
 fn preferences(view: &mut Socket) -> Value {
     loop {
         let message = view.message();
@@ -96,7 +98,7 @@ fn wpref_01_one_shared_set_is_applied_at_once_and_kept() {
         ("phone_zoom", json!(true)),
     ];
     let package = Package::new();
-    let web = started(&package, "");
+    let (web, _clock) = stopped_clock(&package, "");
     let (laptop, phone) = (
         pair(&package, &web, "Laptop"),
         pair(&package, &web, "Phone"),
@@ -125,7 +127,7 @@ fn wpref_01_one_shared_set_is_applied_at_once_and_kept() {
     }
     let (_, log) = left(web);
     assert!(!log.contains("web view preference"), "{log}");
-    let web = started(&package, "");
+    let (web, _clock) = stopped_clock(&package, "");
     let again = pair(&package, &web, "Again");
     assert_eq!(preferences(&mut again.view()), expected);
     web.stop(Signal::SIGTERM);
@@ -140,7 +142,7 @@ fn wpref_01_one_shared_set_is_applied_at_once_and_kept() {
 #[test]
 fn wpref_02_a_file_with_mistakes_is_used_as_far_as_it_goes() {
     let package = Package::new();
-    let web = started(&package, "");
+    let (web, _clock) = stopped_clock(&package, "");
     let defaults = preferences(&mut pair(&package, &web, "Phone").view());
     let (printed, log) = left(web);
     assert!(!printed.concat().contains("preferences"), "{printed:?}");
@@ -157,7 +159,7 @@ fn wpref_02_a_file_with_mistakes_is_used_as_far_as_it_goes() {
     ] {
         fs::write(file(&package), text).unwrap();
         fs::set_permissions(file(&package), PermissionsExt::from_mode(0o644)).unwrap();
-        let web = started(&package, "");
+        let (web, _clock) = stopped_clock(&package, "");
         let mut view = pair(&package, &web, "Phone").view();
         let mut expected = defaults.clone();
         expected["bell"] = json!(bell);
@@ -191,7 +193,7 @@ fn wpref_02_a_file_with_mistakes_is_used_as_far_as_it_goes() {
 #[test]
 fn wpref_03_a_choice_that_cannot_be_saved_holds_for_the_run() {
     let package = Package::new();
-    let web = started(&package, "");
+    let (web, _clock) = stopped_clock(&package, "");
     let browser = pair(&package, &web, "Phone");
     let (mut view, mut other) = (browser.view(), browser.view());
     preferences(&mut view);
