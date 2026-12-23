@@ -136,6 +136,12 @@ names them. The step `Install Linux packages` in
 To write a page test, import `test` from `crates/climon2-e2e/browser/harness.ts`:
 
 - `web` is the test's web monitor, and `web.address` the page's address.
+  A file whose tests need a web monitor that lists public addresses names
+  them with `test.use({ addresses: [...] })`, as the `web.addresses` setting
+  has them. `PlainTransport` from
+  `crates/climon2-e2e/browser/plain-transport.ts` then brings the browser to
+  one of them over plain HTTP, where a browser gives the page no secure
+  context: `tests/secure-context.spec.ts` shows how.
 - `clocks` holds the page's clock and the web monitor's. Both stand still
   from the start, and `clocks.advance` moves them together. A page test uses
   no other time, and [the quality gate](#the-quality-gate) checks that.
