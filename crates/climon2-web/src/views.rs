@@ -498,6 +498,11 @@ mod tests {
             let most = padded(&request, MESSAGE_MOST);
             assert_eq!(most.len(), 65_536);
             hall.sent(browser.get_ref(), vec![Frame::text(most)], AT);
+            // The end of so long a message may arrive after that turn.
+            give_up::wait_for("the answer to arrive", || {
+                hall.turn(&[true], AT);
+                (!quiet(browser.get_ref())).then_some(())
+            });
             assert_eq!(told(&mut browser)["id"], 1);
             assert_eq!(told(&mut browser)["bell"], true);
             assert_eq!(hall.views.len(), 1);
