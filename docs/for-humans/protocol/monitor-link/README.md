@@ -133,7 +133,9 @@ Records on a session stream:
    [order](close.md#rules) in which the relay decides.
 6. The relay advertises its sessions. The hub monitor opens session streams.
 7. Either end sends Close to end the link deliberately. A connection that
-   ends without Close is a lost link. Each connection ends by itself: the
+   ends without Close is a lost link; Close says
+   [what an end still reads](close.md#rules) when its connection fails.
+   Each connection ends by itself: the
    relay is linked while at least one connection of the hub home is up.
 
 The relay allows 30 seconds from accepting a connection to the end of a
