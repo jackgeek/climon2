@@ -509,6 +509,13 @@ file, the web monitor's own included, is made while holding
 `web/browsers.lock`, an empty owner-only file, so that no two of them lose
 each other's change.
 
+**Current (#1358):** `web/browsers.json` also holds when each browser was
+last used: the last moment that a web view of it was connected. The web
+monitor saves it when the browser connects, once an hour while it stays
+and when its last web view leaves. A pairing that was not used for the
+days of `web.pairing_days` is refused from then on, and the web monitor
+takes it from the file.
+
 **Current (#1361):** the same command, given a passkey ID, removes that
 passkey from `web/passkeys.json`, and a web view can ask for the same. The
 web monitor keeps no copy of that file and reads it whenever it is asked
