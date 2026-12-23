@@ -103,7 +103,10 @@ fn step(package: &Package, name: &str) {
     fs::write(package.isolation.home().join(format!("{name}.1")), b"").unwrap();
 }
 
-/// Kills the daemon of session `id`, so the monitor loses it.
+/// Kills the daemon of session `id`, so the monitor loses it. The caller
+/// first waits until the monitor lists it with a [`live`] status: a row is
+/// listed before the monitor connects to its session, and one never
+/// connected goes away with its daemon (#1975).
 fn lose(package: &Package, id: &str) {
     let path = package
         .isolation
@@ -205,10 +208,19 @@ fn nothing_dim(terminal: &Terminal) -> bool {
     (0..usize::from(ROWS)).all(|row| terminal.cells(row).iter().all(|cell| !cell.rendition.dim))
 }
 
-/// A live daemon status: what a session reporting `working` shows, or,
+/// A live daemon status, which only a session the monitor has connected to
+/// shows: what a session reporting `working` shows, or,
 /// once a heuristic of a release archive's daemon took over, another one.
 fn live(status: &str) -> bool {
     ["Running", "Idle", "Needs attention", "Acknowledged"].contains(&status)
+}
+
+/// Waits until the open large drawer shows that the monitor has connected
+/// to the session titled `title`.
+fn connected(terminal: &Terminal, title: &str) {
+    until(terminal, &format!("{title} connected"), |terminal| {
+        row_of(terminal, title).is_some_and(|(_, _, status)| live(&status))
+    });
 }
 
 /// Ends the monitor and every session, and checks the host was released.
@@ -263,9 +275,7 @@ fn sta_09_each_label_is_drawn_in_its_states_colour_and_style() {
     selected(&terminal, &["alive", "done", "failed", "lost"]);
     terminal.send("\x07").unwrap();
     for title in ["done", "failed", "lost"] {
-        until(&terminal, title, |terminal| {
-            row_of(terminal, title).is_some()
-        });
+        connected(&terminal, title);
         step(&package, title);
     }
     lose(&package, &lost);
@@ -339,8 +349,9 @@ fn sta_09_the_small_drawer_draws_only_each_label_in_its_states_style() {
     let lost = kept(&package, "lost", ":", ":");
     let small =
         |terminal: &Terminal| climon2_test_term::look::small_rows(&terminal.screen(), COLUMNS);
-    until(&terminal, "every row", |terminal| {
-        small(terminal).len() == 5
+    until(&terminal, "every row connected", |terminal| {
+        let rows = small(terminal);
+        rows.len() == 5 && rows.iter().all(|row| live(&row.status))
     });
     step(&package, "done");
     step(&package, "failed");
@@ -418,9 +429,7 @@ fn lost_label_drawn_with(tui: Value, colours: &'static [(usize, [u8; 3])], wante
             .then_some(())
     });
     terminal.send("\x07").unwrap();
-    until(&terminal, "lost", |terminal| {
-        row_of(terminal, "lost").is_some()
-    });
+    connected(&terminal, "lost");
     lose(&package, &lost);
     let alive = label_drawn(&terminal, "alive", live);
     until(&terminal, "lost disconnected", |terminal| {
