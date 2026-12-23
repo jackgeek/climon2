@@ -17,6 +17,8 @@ const SAID: Record<Said, string> = {
   ended: "The pairing ended, and this browser was not paired. Start a new pairing for a new code.",
   failed: "The web monitor did not answer. Try again.",
   unkept: "This browser did not keep its key, so it cannot stay paired.",
+  revoked:
+    "This browser is no longer paired with this web monitor. It was revoked, or went unused too long.",
 };
 
 /**

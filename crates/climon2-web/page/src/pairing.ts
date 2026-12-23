@@ -12,9 +12,10 @@ export const ASK_EVERY = 2_000;
 /**
  * Why the browser is not paired: the code was `refused`, the pairing went
  * `unanswered` for five minutes or `ended` otherwise, the web monitor
- * `failed` to answer, or the browser left its key `unkept`.
+ * `failed` to answer, the browser left its key `unkept`, or its pairing was
+ * `revoked` or ran out.
  */
-export type Said = "refused" | "unanswered" | "ended" | "failed" | "unkept";
+export type Said = "refused" | "unanswered" | "ended" | "failed" | "unkept" | "revoked";
 
 /** What the pairing page shows. */
 export type State =

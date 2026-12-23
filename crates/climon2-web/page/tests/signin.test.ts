@@ -160,7 +160,7 @@ function page(kept: () => Promise<Credential | undefined>) {
       return sockets[sockets.length - 1];
     },
     address: "http://localhost:7280",
-    pair: () => shown.push("pair"),
+    pair: (refused) => shown.push(refused ? "pair, refused" : "pair"),
     match: () => shown.push("match"),
     differ: () => shown.push("differ"),
     view: (wire) => shown.push(["view", wire]),
@@ -205,7 +205,22 @@ test("a browser that kept a key signs in with it at the page's address", async (
   wire.send("hello");
   expect(sockets[0].noted[1]).toBe("hello");
   sockets[0].closes(4003);
-  expect(shown.slice(2)).toEqual(["pair"]);
+  // The page says that the browser is paired no longer.
+  expect(shown.slice(2)).toEqual(["pair, refused"]);
+});
+
+test("a kept key that the web monitor refuses brings the pairing page, which says so", async () => {
+  let asked = 0;
+  const { page: opened, sockets, shown } = page(async () => {
+    asked += 1;
+    return known(BASE_POINT);
+  });
+  await start(opened);
+  sockets[0].closes(4003);
+  expect(shown).toEqual(["pair, refused"]);
+  // It does not try again by itself, and the key is left where it was kept.
+  expect(sockets.length).toBe(1);
+  expect(asked).toBe(1);
 });
 
 test("a page whose sign-in is closed for its build is out of date, and shows nothing", async () => {
