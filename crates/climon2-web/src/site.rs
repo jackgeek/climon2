@@ -93,7 +93,7 @@ impl Desk for Attending<'_> {
     /// The challenge's nonce is 32 bytes of the web monitor's randomness,
     /// new each time.
     fn challenge(&mut self, address: &str) -> io::Result<Challenge> {
-        let mut nonce = [0; NONCE_BYTES];
+        let mut nonce = [u8::default(); NONCE_BYTES];
         (self.site.random)(&mut nonce)?;
         Ok(Challenge::new(nonce, address))
     }
