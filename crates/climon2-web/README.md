@@ -342,7 +342,11 @@ What it promises:
   that its user was present, for a challenge that this connection was given
   no more than 2 minutes ago on the web monitor's clock, on a page of the
   address the connection's browser was paired at, for that address's host
-  name. A challenge is good for one `passkey_add`, whatever that comes to.
+  name. That address is `localhost` with the web monitor's port or a listed
+  public address, written exactly as a browser names its page there, and a
+  passkey made for any other, another listed address among them, is
+  refused. A challenge is good for one `passkey_add`, whatever that comes
+  to.
 - Only an ES256 key that is a point of P-256 is kept. Another algorithm, an
   attestation, an extension, a second credential and any byte after what the
   protocol names are refused, each with the same `invalid` and no reason.
@@ -1124,8 +1128,9 @@ in `pins/THIRD-PARTY-NOTICES.txt`.
   `crates/climon2-e2e/tests/web_preferences.rs` (WPREF-01 to WPREF-03),
   `crates/climon2-e2e/tests/web_visitors.rs` (WLIM-04 and WLOG-03),
   `crates/climon2-e2e/tests/web_passkeys.rs` (the passkey half of WLIM-03,
-  adding a passkey, and removing one from a web view and with
-  `c2 web revoke`, the web monitor running and stopped), whose passkeys the browser stand-in's own device
+  adding a passkey, at `localhost` and at a listed public address, and
+  removing one from a web view and with `c2 web revoke`, the web monitor
+  running and stopped), whose passkeys the browser stand-in's own device
   makes (`climon2-test-term`, `src/browser_passkey.rs`),
   `crates/climon2-e2e/tests/web_revoke.rs` (WREV-01, and the web monitor
   that does not answer `c2 web revoke`),
