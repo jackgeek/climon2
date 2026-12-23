@@ -21,6 +21,11 @@ pub(super) struct Parting {
     /// The latest Take control or Retake the library accepted, until it
     /// is answered: the client may come to control its session.
     taking: Option<u64>,
+    /// A Take control or a Retake was answered with a grant, and neither
+    /// a Yield's answer nor a revocation has come since: the client
+    /// controls its session, whether or not the grant's own record has
+    /// been delivered yet.
+    granted: bool,
     /// The relay's own Yield, until it is answered or given up.
     asked: Option<Asked>,
 }
@@ -49,24 +54,32 @@ impl Parting {
     /// Yield: the client then leaves.
     pub(super) fn heard(&mut self, event: &Event) -> bool {
         let Data::Response(response) = &event.data else {
+            self.granted &= !matches!(event.data, Data::Revoked(_));
             return false;
         };
         if let Answer::Opened(opened) = &response.answer {
             self.selected = opened.selected.iter().any(|token| token == client::YIELD);
         }
         self.taking.take_if(|id| *id == response.request_id);
+        match response.answer {
+            Answer::Acquired(_) | Answer::Retaken(_) => self.granted = true,
+            Answer::Yielded(_) => self.granted = false,
+            _ => {}
+        }
         let answered = |asked: &mut Asked| asked.id == response.request_id;
         self.asked.take_if(answered).is_some()
     }
 
     /// The ID of the Yield a client parts with when its link ends, if it
     /// yields first: on a link that `carries` the capability, when its
-    /// Open selected the family and it `controls` its session or awaits
-    /// the answer to a Take control or a Retake. The ID is the one after
+    /// Open selected the family and it `controls` its session, was
+    /// answered a grant it has not lost since, or awaits the answer to a
+    /// Take control or a Retake. The ID is the one after
     /// the greatest the library accepted, as request IDs only grow; none
     /// when there is no such ID.
     pub(super) fn owed(&self, carries: bool, controls: bool) -> Option<u64> {
-        let yields = carries && self.selected && (controls || self.taking.is_some());
+        let may = controls || self.granted || self.taking.is_some();
+        let yields = carries && self.selected && may;
         self.last.checked_add(1).filter(|_| yields)
     }
 
@@ -160,7 +173,7 @@ mod tests {
 
     /// A client whose Take control or Retake is not answered yet may come
     /// to control its session, so it yields too; once the latest of them
-    /// is answered, only control counts.
+    /// is answered without a grant, only control counts.
     #[test]
     fn a_client_awaiting_control_yields_too() {
         let retake = Arguments::Retake(Retake {
@@ -177,10 +190,30 @@ mod tests {
                 period: 4,
                 restoration_id: 5,
             };
-            parting.heard(&answer(9, Answer::Acquired(authority.clone())));
+            parting.heard(&answer(9, Answer::None));
             assert_eq!(parting.owed(true, false), Some(3), "another's answer");
-            parting.heard(&answer(2, Answer::Acquired(authority)));
+            parting.heard(&answer(2, Answer::RetakeDeclined));
             assert_eq!(parting.owed(true, false), None);
+            // Answered with a grant, the client controls its session
+            // before the grant's own record says so.
+            for granted in [Answer::Acquired, Answer::Retaken] {
+                parting.heard(&answer(2, granted(authority.clone())));
+                assert_eq!(parting.owed(true, false), Some(3));
+                assert_eq!(parting.owed(false, false), None);
+                parting.heard(&answer(8, Answer::Yielded(1)));
+                assert_eq!(parting.owed(true, false), None, "yielded since");
+            }
+            parting.heard(&answer(2, Answer::Acquired(authority)));
+            let revoked = Data::Revoked(client::Revoked {
+                period: 4,
+                restoration_id: 5,
+                reason: 1,
+            });
+            assert!(!parting.heard(&Event {
+                generation: 3,
+                data: revoked,
+            }));
+            assert_eq!(parting.owed(true, false), None, "revoked since");
         }
         let mut parting = selected();
         parting.accepted(&request(2, Arguments::TakeControl(3)));
