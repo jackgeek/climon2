@@ -313,6 +313,9 @@ fn word(state: SessionState) -> &'static str {
 }
 
 #[cfg(test)]
+pub(crate) mod actions;
+
+#[cfg(test)]
 mod tests {
     // Each expectation is written from the web view protocol's page for
     // `sessions` and the table of session states.

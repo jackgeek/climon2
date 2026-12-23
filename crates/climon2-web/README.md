@@ -135,7 +135,7 @@ view protocol says. The parts:
 | File | What it holds |
 |---|---|
 | `src/request/opening.rs` | Whether a request for `/socket` is a WebSocket upgrade. |
-| `src/socket.rs` | One WebSocket, through `tungstenite`: messages of 65,536 bytes at most, never waiting on a read or a write. |
+| `src/socket.rs` | One WebSocket, through `tungstenite`: messages of 65,536 bytes at most in each direction, never waiting on a read or a write. A longer one from a browser is known at its start and never held. |
 | `src/signin.rs` | A challenge and the judging of its answer, with no I/O: the bytes that are signed, and the one pass that every answer gets. |
 | `src/visitors/signing.rs` | A visitor that opened the socket: its challenge, its 10 seconds, and the close for every answer that signs nobody in. |
 | `src/views.rs` | The connections that signed in: see [Web views](#web-views). |
@@ -188,6 +188,7 @@ The parts:
 | `src/telling.rs` | What one web view has been told, and so which message it gets next. |
 | `src/setup.rs` | The `setup` message, from the configuration. |
 | `src/hello.rs` | The messages a web view may send so far, and the check of every field. |
+| `src/asked.rs` | The rule of every request: a number that rises, exactly one `result`, and the closed list of its errors. |
 | `src/heartbeat.rs` | When a `ping` is due and when a connection is silent for too long. |
 | `src/preferences.rs` | The web view preferences: read at the start, sent to every web view, and saved one at a time. See [Preferences](#preferences). |
 | `src/views.rs` | The connections themselves: their 10 seconds for `hello`, reading, writing and closing. |
@@ -563,7 +564,8 @@ in `pins/THIRD-PARTY-NOTICES.txt`.
   `c2 web pair` starts, and the parts of WCMD-03 at `localhost`), which runs
   the command in a terminal, `crates/climon2-e2e/tests/web_signin.rs`
   (WSIGN-01, and the 10 seconds a connection has to sign in), and
-  `crates/climon2-e2e/tests/web_views.rs` (WMSG-01, WMSG-06 and WLOSS-01), and
+  `crates/climon2-e2e/tests/web_views.rs` (WMSG-01, WMSG-06 and WLOSS-01),
+  `crates/climon2-e2e/tests/web_messages.rs` (WMSG-02), and
   `crates/climon2-e2e/tests/web_preferences.rs` (WPREF-01 to WPREF-03).
   A page test, `crates/climon2-e2e/browser/tests/sessions.spec.ts`, holds in
   three browsers that a session's text is listed as text.
@@ -642,6 +644,9 @@ scenario say `supplement` there instead of a layer.
 | #1337: starting the web monitor, and a web view that connects, take control of no session: the terminal in control of the only one still is | `starting_the_web_monitor_takes_control_from_no_terminal` (`climon2-e2e/tests/web_views.rs`) |
 | WMSG-01 Web, the silence and the close, on the test's clock: a signed-in connection with no `hello` is there at 9,999 ms and ended at 10,000; after signing in, another first message and a second `hello` each close with 4007. A `hello` instead of `sign_in` gets 4003, as WSIGN-01 has it | `wmsg_01_a_silence_before_hello_ends_at_10_seconds_and_a_message_out_of_turn_closes` (`climon2-e2e/tests/web_views.rs`) |
 | WMSG-06 Web: a browser that offers compression gets a socket with no extension | `wmsg_06_no_compression_is_negotiated` (`climon2-e2e/tests/web_views.rs`) |
+| WMSG-02 Contract, the web monitor's side: a message of 65,536 bytes is taken and one byte over is not, in either direction; that, an unknown type, an unknown, a missing and a repeated field, a value out of range, invalid JSON and a request number that does not rise each close with 4007, change nothing and leave the other web view answered as before. The page's own check of what it is sent is not built yet | `wmsg_02_a_message_over_65_536_bytes_is_too_long_and_nothing_after_it_is_read`, `wmsg_02_no_message_over_65_536_bytes_is_sent` (`src/socket.rs`), `wmsg_02_a_request_number_that_does_not_rise_is_a_violation`, `wmsg_02_a_request_that_asks_what_is_not_allowed_is_a_violation` (`src/asked.rs`), `wmsg_02_a_message_at_the_limit_is_accepted`, `wmsg_02_each_violation_closes_with_4007_takes_no_effect_and_leaves_others_alone`, `wmsg_02_a_browser_that_stays_after_a_message_too_long_is_let_go_at_10_seconds` (`src/views/tests/wmsg.rs`), `a_browser_that_sends_a_message_too_long_before_signing_in_holds_no_place` (`src/visitors/signing.rs`) |
+| WMSG-02 Web, the web monitor's side: the same request at 65,536 bytes is done; each violation closes its socket with 4007, sets nothing, writes no file and leaves a web view of the same browser and one of another untold and open. Every message the stand-in is sent is within the limit | `wmsg_02_a_violation_closes_its_socket_with_4007_and_takes_no_effect` (`climon2-e2e/tests/web_messages.rs`) |
+| WMSG-03 Contract: each action of the monitor library has exactly one message, but scrolling and a change of size, and a notice, which only the web monitor asks for; the test does not build for an action with none and holds the list of messages still to come. Every request that is read gets exactly one `result`, with an error that is null or of the closed list, and a report gets none. Its Web layer comes with the requests | `wmsg_03_every_action_of_the_monitor_library_has_exactly_one_message` (`src/library/actions.rs`), `wmsg_03_every_message_of_an_action_is_read_or_still_to_come`, `wmsg_03_every_request_has_exactly_one_result` (`src/views/tests/wmsg.rs`), `wmsg_03_a_request_has_exactly_one_result`, `wmsg_03_a_refusal_names_a_code_of_the_closed_list`, `the_codes_are_those_of_the_protocols_errors_table` (`src/asked.rs`) |
 | WLOSS-01 Contract: a ping is due at 5 seconds and not a millisecond before; 14.999 seconds of silence keep a connection and 15 end it, on each side | `wloss_01_a_ping_is_due_every_5_seconds`, `wloss_01_a_connection_is_lost_at_15_seconds_of_silence` (`src/heartbeat.rs`), `wloss_01_a_web_view_is_pinged_every_5_seconds_and_stays_while_it_answers`, `wloss_01_a_web_view_is_given_up_at_15_seconds_of_silence` (`src/views.rs`); the page's side: `page/tests/connection.test.ts` |
 | WLOSS-01 Web, on the test's clock: `ping` messages every 5 seconds and none of the WebSocket's own; a web view that answers stays; one silent for 14.999 seconds is there and one silent for 15 is not. Its Page layer comes with the page's sign-in | `wloss_01_a_silent_web_view_is_given_up_at_15_seconds_and_not_before` (`climon2-e2e/tests/web_views.rs`) |
 | WPREF-01 Web: each change reaches a web view of another browser at once; every browser gets the same set when it connects again, and so does one paired later; the set is there after a restart, in a file only the user can read. Its Page layer comes with Settings (#1346) | `wpref_01_one_shared_set_is_applied_at_once_and_kept` (`climon2-e2e/tests/web_preferences.rs`) |

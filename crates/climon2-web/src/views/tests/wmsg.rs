@@ -1,20 +1,18 @@
 //! WMSG-02 and WMSG-03 of the web monitor acceptance documents, at
 //! Contract: what every message of a web view is held to, whatever it
-//! says, and that each action of the monitor library has its one message.
+//! says, and that the message of each action of the monitor library is
+//! read or still to come.
 //! Each expectation is written from those rows and from the web view
 //! protocol's Framing, Requests and Errors sections.
 use super::{AT, FIRST, Frame, Hall, MILLI, SECOND, quiet, said, set, told};
 use crate::{
     asked::tests::CODES,
     hello::tests::knows,
+    library::actions::{Asked, messages},
     socket::{
         MESSAGE_MOST,
         tests::{closing, framed},
     },
-};
-use climon2_monitor::{
-    Action, Change, Choice, Drive, Linking, Look, Paste, Pin, PublicKey, SessionAt, Toasting,
-    annotations, toast::Kind,
 };
 use climon2_test_term::give_up;
 use serde_json::{Value, json};
@@ -291,100 +289,6 @@ fn wmsg_03_every_request_has_exactly_one_result() {
     assert_eq!(all(&mut hall, &mut browser), BTreeMap::new());
 }
 
-/// How a web view asks for an action of the monitor library.
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-enum Asked {
-    /// With a request of this type.
-    Request(&'static str),
-    /// With a report of this type.
-    Report(&'static str),
-    /// With the session's own bytes, in a binary message.
-    Bytes,
-    /// Not at all. Only the web monitor asks it, on its own account.
-    Never,
-}
-
-/// How a web view asks for `action`. The match names every member of the
-/// library's closed set and has no wildcard, so this test does not build
-/// for an action that is given no message here. Whoever adds a member
-/// adds it to [`actions`] too.
-fn asked(action: &Action) -> Asked {
-    match action {
-        Action::Choose(Choice::Select(_)) => Asked::Request("session_select"),
-        Action::Choose(Choice::Jump) => Asked::Request("attention_jump"),
-        Action::Choose(Choice::Delete(_)) => Asked::Request("session_delete"),
-        Action::Choose(Choice::Copy) => Asked::Request("clipboard_pull"),
-        Action::Drive(Drive::TakeControl) => Asked::Request("session_take_control"),
-        Action::Drive(Drive::Input(_)) => Asked::Bytes,
-        Action::Drive(Drive::Paste(_)) => Asked::Request("paste"),
-        // The protocol's two exceptions: a change of size and scrolling
-        // are part of a report.
-        Action::Drive(Drive::Resize) | Action::Look(Look::Scroll(_)) => Asked::Report("report"),
-        Action::Look(Look::Toast(Toasting::Dismiss)) => Asked::Report("toast_dismissed"),
-        Action::Look(Look::Toast(Toasting::Requeue)) => Asked::Report("toast_blocked"),
-        Action::Look(Look::Toast(Toasting::Notice(..))) => Asked::Never,
-        Action::Look(Look::Acknowledge) => Asked::Request("session_acknowledge"),
-        Action::Link(Linking::Pair { .. }) => Asked::Request("relay_pair"),
-        Action::Link(Linking::Relay(_, Change::Edit { .. })) => Asked::Request("relay_edit"),
-        Action::Link(Linking::Relay(_, Change::Disconnect)) => Asked::Request("relay_disconnect"),
-        Action::Link(Linking::Relay(_, Change::Reconnect)) => Asked::Request("relay_reconnect"),
-        Action::Link(Linking::Relay(_, Change::Forget)) => Asked::Request("relay_forget"),
-        Action::Annotate(..) => Asked::Request("annotations_set"),
-    }
-}
-
-/// One action of each member of the library's closed set.
-fn actions() -> Vec<Action> {
-    let session = || SessionAt::local("0d5c0000-0000-4000-8000-000000000000".parse().unwrap());
-    let relay = || PublicKey::from_bytes([7; 32]);
-    let paste = Paste {
-        starts: true,
-        bytes: Vec::new(),
-        ends: true,
-    };
-    let edit = Change::Edit {
-        name: None,
-        address: None,
-    };
-    let pair = Linking::Pair {
-        address: "relay.example.net".to_owned(),
-        pin: Pin::parse("1234-5678").unwrap(),
-    };
-    let toasts = [
-        Toasting::Dismiss,
-        Toasting::Notice(Kind::Notice, String::new()),
-        Toasting::Requeue,
-    ];
-    let changes = [edit, Change::Disconnect, Change::Reconnect, Change::Forget];
-    let chosen = [
-        Choice::Select(session()),
-        Choice::Jump,
-        Choice::Delete(session()),
-        Choice::Copy,
-    ];
-    let driven = [
-        Drive::TakeControl,
-        Drive::Input(Vec::new()),
-        Drive::Paste(paste),
-        Drive::Resize,
-    ];
-    let unset = annotations::Change::new(Some(None), None, None).unwrap();
-    let mut actions: Vec<Action> = chosen.into_iter().map(Action::Choose).collect();
-    actions.extend(driven.into_iter().map(Action::Drive));
-    actions.push(Action::Look(Look::Scroll(1)));
-    actions.extend(
-        toasts
-            .into_iter()
-            .map(|toast| Action::Look(Look::Toast(toast))),
-    );
-    actions.push(Action::Look(Look::Acknowledge));
-    actions.push(Action::Link(pair));
-    let relayed = changes.into_iter();
-    actions.extend(relayed.map(|change| Action::Link(Linking::Relay(relay(), change))));
-    actions.push(Action::Annotate(session(), unset));
-    actions
-}
-
 /// The messages that carry an action and are still to come: the web
 /// monitor reads none of them yet. A ticket that builds one takes it off
 /// this list, and may add none: the list only gets shorter, and is gone
@@ -420,34 +324,17 @@ fn takes_bytes() -> bool {
     hall.views.len() == 1
 }
 
-/// WMSG-03 (B, LB, W10): every action of the monitor library has exactly
-/// one message of the protocol, and no two share one, except scrolling
-/// and a change of size, which are part of `report`. Each message is
-/// either read by the web monitor or on the list of those still to
-/// come, and never both, so that the list is shortened as they are
-/// built.
+/// WMSG-03 (B, LB, W10): each message that carries an action of the
+/// monitor library is a request or a report of the protocol, as the
+/// library's own list says, and is either read by the web monitor or on
+/// the list of those still to come, and never both, so that the list is
+/// shortened as they are built.
 #[test]
-fn wmsg_03_every_action_of_the_monitor_library_has_exactly_one_message() {
-    let mut carried = BTreeMap::<Asked, Vec<Action>>::new();
-    for action in actions() {
-        carried.entry(asked(&action)).or_default().push(action);
-    }
-    assert_eq!(carried.values().map(Vec::len).sum::<usize>(), 19);
-    let scrolling = vec![Action::Drive(Drive::Resize), Action::Look(Look::Scroll(1))];
-    let notice = Toasting::Notice(Kind::Notice, String::new());
-    let never = vec![Action::Look(Look::Toast(notice))];
-    for (asked, actions) in &carried {
-        match asked {
-            Asked::Report("report") => assert_eq!(*actions, scrolling),
-            Asked::Never => assert_eq!(*actions, never),
-            _ => assert_eq!(actions.len(), 1, "{asked:?}: {actions:?}"),
-        }
-    }
-
+fn wmsg_03_every_message_of_an_action_is_read_or_still_to_come() {
     let requests = listed("\n### Requests\n");
     let reports = listed("\n### Reports\n");
     let mut to_come = Vec::new();
-    for asked in carried.into_keys() {
+    for asked in messages() {
         let read = match asked {
             Asked::Request(kind) => {
                 assert!(requests.contains(&kind), "{kind} is no request");
