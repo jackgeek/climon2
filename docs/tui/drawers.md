@@ -273,8 +273,11 @@ of them needs attention.
 
 With focus in the small drawer, `+` and `-` widen or narrow it by one cell.
 Dragging its right border also changes it: the drawer follows the mouse, and
-the session is resized once, when the drag ends. The width stays within the
-[limits](#widths).
+the session is resized once, when the drag ends. Neither widens it past the
+point where the session beside it keeps 60 cells, so neither can make it show
+collapsed (owner decision of 2026-12-23 on
+[#1481](https://github.com/jackgeek/climon2/issues/1481)). The
+[other limits](#widths) apply too.
 
 The chosen width is saved in cells in `<climon2 home>/monitor-preferences.toml` (see
 [the files the monitor saves](../for-humans/behaviour/monitor/saved-files.md)),

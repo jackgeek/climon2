@@ -363,52 +363,93 @@ fn drw_09_a_narrow_host_shows_the_drawer_collapsed_and_a_wider_one_restores_it()
 }
 
 /// DRW-09 (Monitor, #1480): `small.min_width` floors a percentage, and
-/// neither a width in cells nor one the user sets; a drag that leaves the
-/// session under 60 columns shows the drawer collapsed at the release, its
-/// width saved, and a wider host shows it small at that width.
+/// neither a width in cells nor one the user sets.
 #[test]
-fn drw_09_min_width_floors_a_percentage_and_a_wide_drag_shows_collapsed() {
+fn drw_09_min_width_floors_only_a_percentage() {
     let package = Package::new();
-    let small = "sessions_drawer = \"small\"\n";
-    let set = |width: &str| {
-        configure(&package, small);
-        let path = package.isolation.climon2_home().join("config.toml");
-        let config = fs::read_to_string(&path).unwrap();
-        let widths = format!("[tui.chrome_dimensions.session_drawer]\nsmall = {{ {width} }}\n");
-        fs::write(&path, config + &widths).unwrap();
-    };
-    set("width = 12");
+    configure_small(&package, "", "width = 12");
     session(&package, "Alpha", "working", &[]);
     let terminal = monitor(&package, ROWS, &[], &[]);
     sized(&package, &terminal, "Alpha", FULL - 12);
     exited(terminal);
-    set("width = \"10%\", min_width = 20");
+    configure_small(&package, "", "width = \"10%\", min_width = 20");
     let mut terminal = monitor(&package, ROWS, &[], &[]);
     sized(&package, &terminal, "Alpha", FULL - 20);
     terminal.send("\x13-").unwrap();
     sized(&package, &terminal, "Alpha", FULL - 19);
     assert!(preferences(&package).contains(&"small_width = 19".to_owned()));
-    let start = sizes(&package, "Alpha").len();
-    let left = MouseButton::Left;
-    terminal.mouse(Mouse::Press(left), 10, 18).unwrap();
-    terminal.mouse(Mouse::Drag(left), 10, 60).unwrap();
-    until(&terminal, "the drawer following the mouse", || {
-        // The selected row's frame ends at the mouse.
-        let row = terminal.cells(3);
-        row[59].text == "◀" && row[60].text == "█"
-    });
-    terminal.mouse(Mouse::Release(left), 10, 60).unwrap();
-    sized(&package, &terminal, "Alpha", FULL - COLLAPSED);
-    until(&terminal, "collapsed after the drag", || {
-        narrowed(&terminal)
-    });
-    assert_eq!(widths(&package, "Alpha", start), ["111"], "at the release");
-    assert!(preferences(&package).contains(&"small_width = 61".to_owned()));
-    assert!(!collapse_saved(&package, true));
-    terminal.resize(ROWS, COLS + 1).unwrap();
-    sized(&package, &terminal, "Alpha", FULL + 1 - 61);
     exited(terminal);
     finished(&package);
+}
+
+/// Preferences that open the small drawer, and `more`, with its setting
+/// `small`.
+fn configure_small(package: &Package, more: &str, small: &str) {
+    configure(package, &format!("sessions_drawer = \"small\"\n{more}"));
+    let path = package.isolation.climon2_home().join("config.toml");
+    let config = fs::read_to_string(&path).unwrap();
+    let widths = format!("[tui.chrome_dimensions.session_drawer]\nsmall = {{ {small} }}\n");
+    fs::write(&path, config + &widths).unwrap();
+}
+
+/// DRW-09 (Monitor, #1481; owner decision of 2026-12-23), with chrome on and
+/// off: `+` widens the drawer until the session beside it has 60 columns,
+/// its frame included, and then neither resizes it nor saves a width; a drag
+/// stops there too, on screen and at the release. A host a column narrower
+/// shows the drawer collapsed, the saved width as it was, and a saved width
+/// too wide for the host is not rewritten.
+#[test]
+fn drw_09_plus_and_a_drag_stop_where_the_session_keeps_60_columns() {
+    const WIDEST: u16 = COLS - 60;
+    for (chrome, inside) in [("", FULL), ("chrome = false\n", COLS)] {
+        let package = Package::new();
+        configure_small(&package, chrome, &format!("width = {}", WIDEST - 1));
+        session(&package, "Alpha", "working", &[]);
+        let mut terminal = monitor(&package, ROWS, &[], &[]);
+        sized(&package, &terminal, "Alpha", inside - WIDEST + 1);
+        let start = sizes(&package, "Alpha").len();
+        let kept = |cells: u16| preferences(&package).contains(&format!("small_width = {cells}"));
+        terminal.send("\x13+").unwrap();
+        sized(&package, &terminal, "Alpha", inside - WIDEST);
+        assert!(kept(WIDEST));
+        // The `-` after two more `+` leaves one cell less than the limit.
+        terminal.send("++-").unwrap();
+        sized(&package, &terminal, "Alpha", inside - WIDEST + 1);
+        assert!(kept(WIDEST - 1));
+
+        let left = MouseButton::Left;
+        let border = usize::from(WIDEST) - 2;
+        terminal.mouse(Mouse::Press(left), 10, border).unwrap();
+        terminal.mouse(Mouse::Drag(left), 10, 90).unwrap();
+        until(&terminal, "the drawer stopped at its limit", || {
+            let rule: Vec<_> = terminal
+                .cells(5)
+                .iter()
+                .map(|cell| cell.text.clone())
+                .collect();
+            let ends = rule[..usize::from(WIDEST)]
+                .iter()
+                .rposition(|cell| cell == "▀");
+            // With chrome off the last column is the drawer's edge.
+            ends == Some(usize::from(WIDEST) - 1 - usize::from(inside == COLS))
+        });
+        terminal.mouse(Mouse::Release(left), 10, 90).unwrap();
+        sized(&package, &terminal, "Alpha", inside - WIDEST);
+        assert!(kept(WIDEST));
+        let widths = widths(&package, "Alpha", start);
+        let [limit, less] = [inside - WIDEST, inside - WIDEST + 1].map(|cols| cols.to_string());
+        assert_eq!(widths, [&*limit, &*less, &*limit], "once per change");
+
+        let saved = preferences(&package);
+        terminal.resize(ROWS, COLS - 1).unwrap();
+        sized(&package, &terminal, "Alpha", inside - 1 - COLLAPSED);
+        until(&terminal, "collapsed a column narrower", || {
+            narrowed(&terminal)
+        });
+        assert_eq!(preferences(&package), saved);
+        exited(terminal);
+        finished(&package);
+    }
 }
 
 /// DRW-02, DRW-09 and DRW-13 (Monitor, #1480, #1481): the last of four

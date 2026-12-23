@@ -705,9 +705,9 @@ a small or a large size. A width is a whole number of cells from 8 to 65535,
 or exactly `"N%"` of the terminal's width, N a whole number from 1 to 100 with
 no spaces, decimals or leading zeros. The result stays between 8 cells and the
 terminal's width minus 10, and the large drawer is never narrower than the
-small one. You can change the small width in the monitor; your choice is
-remembered and replaces the setting until you remove it from the preferences
-file.
+small one. You can change the small width in the monitor, up to where the
+session beside it still has 60 columns; your choice is remembered and replaces
+the setting until you remove it from the preferences file.
 
 `small.min_width`, a whole number of cells from 8 to 65535, is the least a
 percentage gives the small drawer. It never raises a width in cells, whether

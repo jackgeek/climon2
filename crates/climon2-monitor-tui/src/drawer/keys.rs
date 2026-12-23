@@ -54,15 +54,16 @@ impl SessionsDrawer {
         Asked::Switch(id)
     }
 
-    /// Widens the drawer `by` cells within its limits on a host `cols`
-    /// wide; at a limit nothing changes, nor while it shows collapsed.
+    /// Widens the drawer `by` cells on a host `cols` wide, as far as a
+    /// [`chosen`] width goes; there nothing changes, nor while it shows
+    /// collapsed.
     fn widen(&mut self, Pressed { place, cols, .. }: Pressed, by: i32) -> Asked {
         if place.shape() == Shape::Blocks {
             return Asked::Nothing;
         }
         let cells = self.small.cells(cols);
         let wanted = u16::try_from(i32::from(cells) + by).unwrap_or_default();
-        self.resized(clamped(Width::Cells(wanted), cols), cells)
+        self.resized(chosen(wanted, cols), cells)
     }
 
     /// Moves the highlight without wrapping and keeps it in view; with
@@ -203,8 +204,8 @@ mod tests {
     /// DRW-09 (pure supplement; drawers.md, "Widths"): a width is cells or
     /// a percentage of the host rounded down, at least 8 and at most the
     /// host less 10, none when the host leaves no room; `+` and `-` change
-    /// it a cell at a time within those limits, and only a change asks for
-    /// it to be saved.
+    /// it a cell at a time, `+` only while the session keeps 60 columns, and
+    /// only a change asks for it to be saved.
     #[test]
     fn the_width_stays_within_its_limits() {
         assert_eq!(clamped(Width::Percent(20), 120), 24);
@@ -227,9 +228,11 @@ mod tests {
         assert_eq!(drawer.cells(120), 9);
         assert_eq!(drawer.key(&bytes(b"+"), &rows, PLACE, 19), Asked::Nothing);
         assert_eq!(drawer.key(&bytes(b"+"), &rows, PLACE, 17), Asked::Nothing);
-        let mut wide = SessionsDrawer::new(true, Width::Cells(110));
+        let mut wide = SessionsDrawer::new(true, Width::Cells(59));
         wide.step(&rows, None);
+        assert_eq!(wide.key(&bytes(b"+"), &rows, PLACE, 120), Asked::Width(60));
         assert_eq!(wide.key(&bytes(b"+"), &rows, PLACE, 120), Asked::Nothing);
-        assert_eq!(wide.key(&bytes(b"-"), &rows, PLACE, 120), Asked::Width(109));
+        assert_eq!(wide.cells(120), 60);
+        assert_eq!(wide.key(&bytes(b"-"), &rows, PLACE, 120), Asked::Width(59));
     }
 }

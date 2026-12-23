@@ -305,8 +305,21 @@ The small drawer's width is `tui.chrome_dimensions.session_drawer.small.width`,
 `"15%"` of the host by default. `small.min_width`, 30 cells by default, is
 the least a percentage width gives; it never raises a width set in cells. A
 width the user sets with `+`, `-` or a drag is saved in cells as
-`small_width`, and may be under `min_width`. Every width stays at least 8
-cells and at most the host's width less 10.
+`small_width`, and may be under `min_width`.
+
+Which limit applies depends on where the width comes from:
+
+- **Every width** is at least 8 cells.
+- **`+` and a drag** widen the drawer only while the session beside it keeps
+  60 columns, counted as for a narrow host below, so neither can make the
+  drawer show collapsed (owner decision of 2026-12-23 on
+  [#1481](https://github.com/jackgeek/climon2/issues/1481)). At that limit `+`
+  changes and saves nothing, and a drag stops there, on screen and in the
+  width it saves.
+- **A width from `config.toml` or saved earlier** is never rewritten to fit.
+  It counts as at most the host's width less 10, and while it leaves the
+  session under 60 columns the drawer shows collapsed. The sessions list is at
+  most the host's width less 10 too.
 
 The host's size picks only how the drawer is shown. The saved state and width
 never change, and when the shown form changes, the session is resized once.
@@ -314,8 +327,9 @@ never change, and when the shown form changes, the session is resized once.
 - **Narrow.** While the session would get under 60 cells beside a small
   drawer, the drawer shows collapsed. The 60 count the session frame and its
   padding, so the default 30-cell drawer shows collapsed under 90 columns,
-  with chrome on or off. A width set wider than the host has room for shows
-  collapsed too, until the host is wider or `small_width` is removed. The band shows `c2` above it instead of
+  with chrome on or off. A width from `config.toml`, or saved on a wider
+  host, that leaves the session under 60 shows collapsed too, until the host is
+  wider or the width is changed there. The band shows `c2` above it instead of
   `≫`, and `+` and `-` do nothing. A host under 15 columns shows no collapsed
   drawer.
 - **Short.** On a host under 14 rows, each row is one line, the name or title
@@ -377,7 +391,7 @@ while the drawer has focus:
 | Typed or pasted characters | Ignored, never sent to the session | Edit the search |
 | Backspace, Left / Right | Ignored | Edit the search |
 | `/` | Opens the drawer large with the search focused | Edits the search |
-| `+` / `-` | Widen or narrow the small drawer by one cell; nothing while it shows collapsed | Edit the search |
+| `+` / `-` | Widen or narrow the small drawer by one cell, within [its limits](#small-hosts); nothing while it shows collapsed | Edit the search |
 | Tab / Shift+Tab | While the annotations editor is open, move the focus to its Name field, or with Shift+Tab its Note field; otherwise nothing | Nothing |
 | Delete | Opens the [Delete confirmation](#delete) for the highlighted row | The same |
 | Enter | Switches to the highlighted row; focus returns to the session; the drawer stays open | Switches to the highlighted row; the drawer returns to the state it came from |
@@ -417,8 +431,8 @@ stays. Prefix `X` still exits and `Ctrl+F` still jumps (see
   `≫` runs Toggle collapsed sessions drawer.
 - A click outside the sessions list closes it, as Escape does, and does
   nothing else.
-- Dragging the small drawer's right border changes its width; the session is
-  resized once, when the drag ends.
+- Dragging the small drawer's right border changes its width, within
+  [its limits](#small-hosts); the session is resized once, when the drag ends.
 
 In [Snapshot mode](text-selection.md#snapshot-mode) every press selects text,
 so a click on a row selects instead of switching.

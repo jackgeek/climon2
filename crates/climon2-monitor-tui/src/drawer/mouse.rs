@@ -20,6 +20,7 @@ impl SessionsDrawer {
     }
 
     /// A report within a drag of the border: the drawer follows the mouse,
+    /// as far as a [`chosen`] width goes,
     /// and the release ends the drag with the width it came to. A host that
     /// narrowed until the drawer shows collapsed ends it with no change.
     fn drag(&mut self, mouse: Mouse, place: Place, cols: u16) -> Asked {
@@ -27,7 +28,7 @@ impl SessionsDrawer {
             self.dragging = None;
             return Asked::Nothing;
         }
-        let wanted = clamped(Width::Cells(mouse.column), cols);
+        let wanted = chosen(mouse.column, cols);
         if !mouse.released {
             self.dragging = Some(wanted);
             return Asked::Nothing;
@@ -168,7 +169,8 @@ mod tests {
         assert_eq!(drawer.shown(120), 8);
         let mut mouse = |mouse| drawer.mouse(mouse, &rows, PLACE, 120);
         assert_eq!(mouse(report(32, 119, 4, false)), Asked::Nothing);
-        assert_eq!(drawer.shown(120), 110);
+        assert_eq!(drawer.shown(120), 60, "the session keeps 60 columns");
+        assert_eq!(drawer.shown(110), 50, "on a host that narrowed too");
         let mut mouse = |mouse| drawer.mouse(mouse, &rows, PLACE, 120);
         assert_eq!(mouse(report(0, 24, 4, true)), Asked::Width(25));
         assert_eq!((drawer.shown(120), drawer.cells(120)), (25, 25));

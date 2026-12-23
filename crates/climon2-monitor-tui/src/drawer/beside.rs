@@ -38,6 +38,13 @@ impl Small {
     }
 }
 
+/// `cells`, as `+`, `-` or a drag asks for on a host `cols` wide: within the
+/// drawer's limits, and never so wide that the drawer would show collapsed
+/// (owner decision of 2026-12-23 on #1481).
+pub(super) fn chosen(cells: u16, cols: u16) -> u16 {
+    limited(cells, cols).min(cols.saturating_sub(ROOM))
+}
+
 /// The drawer beside the session, as the user left it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct Beside {
@@ -150,6 +157,24 @@ mod tests {
         }
         let cells = |cols| small(Width::Percent(15)).cells(cols);
         assert_eq!([0, 14, 15, 89, 90].map(cells), [0, 0, 5, 5, 30]);
+    }
+
+    /// DRW-09 (pure supplement, #1481): a width the user sets leaves the
+    /// session 60 columns, so on no host does it show the drawer collapsed;
+    /// one from the settings or the saved file may.
+    #[test]
+    fn drw_09_a_width_the_user_sets_never_collapses_the_drawer() {
+        assert_eq!(
+            [39, 40, 41, 65535].map(|cells| chosen(cells, 100)),
+            [39, 40, 40, 40]
+        );
+        assert_eq!((chosen(7, 100), chosen(9, 68), chosen(9, 59)), (8, 8, 0));
+        for cols in 68..300 {
+            let widest = small(Width::Cells(chosen(u16::MAX, cols)));
+            assert!(!widest.collapses(cols), "{cols}");
+            let wider = small(Width::Cells(widest.cells(cols) + 1));
+            assert!(wider.collapses(cols), "{cols}");
+        }
     }
 
     /// DRW-09 (pure supplement, #1481): a host under 14 rows shows the small

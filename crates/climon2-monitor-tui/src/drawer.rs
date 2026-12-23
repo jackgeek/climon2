@@ -28,8 +28,8 @@ mod mouse;
 mod out_of_sight;
 mod rows;
 
-use beside::Small;
 pub(crate) use beside::{Beside, Shape};
+use beside::{Small, chosen};
 pub(crate) use draw::{Look, empty};
 use draw::{coloured, frame};
 pub(crate) use keys::keyed;
@@ -344,7 +344,7 @@ impl SessionsDrawer {
         }
         self.dragging
             .filter(|_| self.narrows() && !self.beside().collapses(cols))
-            .map_or(cells, |width| clamped(Width::Cells(width), cols))
+            .map_or(cells, |width| chosen(width, cols))
     }
 
     /// The drawer the session gives columns to, while it does.

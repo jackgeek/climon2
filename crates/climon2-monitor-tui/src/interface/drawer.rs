@@ -173,8 +173,7 @@ impl Interface {
     }
 
     /// The drawer is `cells` wide: saved, and the session resized after
-    /// the read's keys. A width that leaves the session too few columns
-    /// shows the drawer collapsed.
+    /// the read's keys.
     fn rewidened(&mut self, cells: u16) {
         let choice = preferences::Choice::SmallWidth(cells);
         self.choose(choice);
@@ -532,30 +531,61 @@ mod tests {
         assert_eq!(saved(interface), before);
     }
 
-    /// DRW-09 (Monitor supplement, #1480): a width that leaves the session
-    /// under 60 columns is saved, and shows the drawer collapsed until the
-    /// host is wider, the session resized once.
+    /// DRW-09 (Monitor supplement, #1481; owner decision of 2026-12-23) on a
+    /// 100-column host, with chrome on and off: `+` and a drag widen the
+    /// drawer until the session beside it has 60 columns, frame included,
+    /// and no further: there `+` saves and resizes nothing, and a drag stops
+    /// on screen and in what is saved. A host one column narrower shows the
+    /// drawer collapsed and saves nothing, and a width set wider than the
+    /// host has room for stays as set.
     #[test]
-    fn drw_09_a_width_too_great_for_the_host_shows_the_drawer_collapsed() {
-        let directory = tempfile::tempdir().unwrap();
-        let home = std::fs::canonicalize(directory.path()).unwrap();
-        let runtime = Runtime::prepared(&home);
-        let config = b"[tui]\nanimations = false\n\
-            [tui.chrome_dimensions.session_drawer]\nsmall = { width = \"10%\", min_width = 39 }\n";
-        let mut stopping = Stopping(hosted(&home, config), runtime);
-        let interface = &mut stopping.0;
-        interface.input(b"\x13").unwrap();
-        assert_eq!(state(interface).0, Some(57), "the floor set");
-        interface.input(b"+").unwrap();
-        assert_eq!(state(interface).0, Some(56));
-        interface.resize = false;
-        interface.drawer_key(&Routed::Key(crate::router::Key::Bytes(b"+".to_vec())));
-        assert!(interface.resize, "once, after the read");
-        assert_eq!(state(interface).0, Some(91));
-        assert_eq!(saved(interface).small_width, Some(41));
-        assert!(!saved(interface).sessions_drawer_collapsed);
-        narrowed(interface, 101);
-        assert_eq!(state(interface).0, Some(56));
+    fn drw_09_plus_and_a_drag_leave_the_session_60_columns() {
+        for (chrome, frame) in [(true, 4), (false, 0)] {
+            let directory = tempfile::tempdir().unwrap();
+            let home = std::fs::canonicalize(directory.path()).unwrap();
+            let runtime = Runtime::prepared(&home);
+            let choices = format!("version = 1\nchrome = {chrome}\n");
+            std::fs::write(home.join("monitor-preferences.toml"), choices).unwrap();
+            let config = b"[tui]\nanimations = false\n\
+                [tui.chrome_dimensions.session_drawer]\nsmall = { width = \"10%\", min_width = 39 }\n";
+            let mut stopping = Stopping(hosted(&home, config), runtime);
+            let interface = &mut stopping.0;
+            let cols = |interface: &Interface| state(interface).0.unwrap() + frame;
+            interface.input(b"\x13").unwrap();
+            assert_eq!(cols(interface), 61, "the floor set");
+            interface.input(b"+").unwrap();
+            assert_eq!(
+                (cols(interface), saved(interface).small_width),
+                (60, Some(40))
+            );
+            interface.resize = false;
+            interface.drawer_key(&Routed::Key(crate::router::Key::Bytes(b"+".to_vec())));
+            assert!(!interface.resize, "at the limit");
+            assert_eq!(
+                (cols(interface), saved(interface).small_width),
+                (60, Some(40))
+            );
+
+            interface.input(b"-").unwrap();
+            interface.input(&report(0, 38, 6, 'M')).unwrap();
+            for column in [39, 40, 90] {
+                interface.input(&report(32, column, 6, 'M')).unwrap();
+                let width = interface.drawer_place().unwrap().area.width;
+                assert_eq!(width, 40, "dragged to {column}");
+            }
+            interface.input(&report(0, 90, 6, 'm')).unwrap();
+            assert_eq!(
+                (cols(interface), saved(interface).small_width),
+                (60, Some(40))
+            );
+
+            narrowed(interface, 99);
+            assert_eq!(cols(interface), 94, "collapsed");
+            assert_eq!(saved(interface).small_width, Some(40));
+            assert!(!saved(interface).sessions_drawer_collapsed);
+            narrowed(interface, 100);
+            assert_eq!(cols(interface), 60);
+        }
     }
 
     /// Draws a frame: the host has taken all that came before it.
