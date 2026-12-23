@@ -83,6 +83,8 @@ fn adv_05_remote_sessions_are_listed_beside_local_ones_by_machine() {
 /// now, discards what the relay advertised before and takes its fresh
 /// snapshot, and a remote session keeps its identity across it (ADV-05).
 /// A relay disconnected in the store meanwhile is not dialled again.
+/// The links' clock stands still, so no redial comes due before the monitor
+/// looks at the store: each look alone decides what is dialled.
 #[test]
 fn adv_04_a_reconnect_discards_what_the_relay_held_and_follows_its_address() {
     let (_directory, root) = home();
@@ -90,7 +92,8 @@ fn adv_04_a_reconnect_discards_what_the_relay_held_and_follows_its_address() {
     let (mut stored, own) = record(&relay, "buildbox");
     remember(&root, std::slice::from_ref(&stored));
     let served = relay.serve(own.public());
-    let mut monitor = started(&root);
+    let clock = Manual::new();
+    let mut monitor = started_on(&root, CONFIG, Arc::new(clock.clone()));
     served.say(session(1, "vim"));
     served.say(session(2, "top"));
     served.say(session(3, "htop"));
@@ -126,8 +129,9 @@ fn adv_04_a_reconnect_discards_what_the_relay_held_and_follows_its_address() {
     again.drop_link_if_up();
     let key = relay.identity.public();
     until_link_state(&mut monitor, &key, LinkState::Over("disconnected"));
-    assert!(!moved.dialled_yet());
+    clock.advance(Duration::from_secs(3_600));
     leave(&mut monitor);
+    assert!(!moved.dialled_yet());
 }
 
 /// REV-02 through the library: a relay that comes back sharing no link

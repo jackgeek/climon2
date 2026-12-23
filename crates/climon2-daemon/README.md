@@ -126,11 +126,29 @@ call graph. A textual ownership assertion would not prove it, so no vacuous
 architecture test is claimed.
 
 The daemon owns the session's virtual terminal (`climon2-vt`, ADR 0007). Every
-loop iteration reads at most 32 KiB from the PTY and feeds it to the VT, whether
-or not any client is attached; a slow or absent client never stops the command's
-output. Between iterations the loop waits up to 2 ms for PTY readability (the
-platform waiting seam, no read). The VT's terminal replies go to the PTY; its
-filtered live output goes to the controller only.
+loop iteration reads at most 32 KiB from the PTY and feeds it to the VT,
+whether or not any client is attached; a slow or absent client never stops the
+command's output. Between iterations the loop sleeps until its next turn has
+work (#1461): it waits, through the platform waiting seam and without reading,
+on the PTY, the listener, each connection (frames while it receives, room while
+output is queued) and the self-pipe that SIGTERM and SIGCHLD write. While work
+is under way that it looks at every turn (the command's end, a synchronized
+update, a restoration, input owed to the PTY, queued output, a connection
+without its hello or closing, and a clipboard copy still on its way) the wait
+lasts at most 2 ms; otherwise it lasts until the next deadline: the next job
+look, the status detector's next sample or user-window end, or the end of the
+initial attach window. The loop empties the self-pipe before a turn looks for
+signals, so a signal that comes after that look, even just before the wait
+begins, ends the wait. A session whose command prints nothing so wakes its
+daemon about twice a second, not 500 times. On Linux a running command whose
+terminal every process closed would end each wait at once; the platform then
+holds the command's side open until the command ends, so its daemon sleeps too,
+and what is printed once the terminal is opened again still arrives (#1909).
+On Windows the platform's output thread and a thread that waits for the
+command's end raise a socket that the same wait watches, so the loop sleeps
+there too, and a command that left its console and goes on ends no wait
+(#1926, #1921). The VT's terminal replies go to the
+PTY; its filtered live output goes to the controller only.
 
 Authenticated connections use core's typed protocol messages and connection
 states. Incremental nonblocking decoding enforces an absolute two-second hello
@@ -524,14 +542,16 @@ attachment get its release then Control revoked (`session_ending`), and each sta
 Kill its `termination` answer; a failed cleanup never confirms a kill. If the loop
 itself fails, the same hang-up, grace and kill run without serving connections.
 
-Processes that started their own session are left alone. The PTY slave's
-device is captured at spawn; candidates come only from that terminal's and the
+Processes that started their own session are left alone. The PTY slave's device
+is captured at spawn; candidates come only from that terminal's and the
 session's recorded job groups' kernel process lists (see platform
 `TerminalSession`). Because macOS detaches the terminal when the command exits,
-the loop records job groups at most every 100 ms while the command runs, and
-hangup records them once more before closing the master. A job started and
-orphaned within that interval before a natural exit can be missed. HUP/INT/PIPE
-are ignored by the daemon. Natural exit also removes surviving session members
+the loop records job groups while the command runs: every 100 ms while the
+terminal carried input or output within the last second, and every second once
+it has been quiet (#1461), each counted from when the last look ended. Hangup
+records them once more before closing the master. A job started and orphaned
+within that interval before a natural exit can be missed. HUP/INT/PIPE are
+ignored by the daemon. Natural exit also removes surviving session members
 after drain. Cleanup always attempts metadata before the session socket;
 runtime directories and logs remain.
 
@@ -620,6 +640,9 @@ tests that prove it in `tests/revision1/` (`startup.rs`, `ending.rs`,
 | Startup failures and invalid invocations | none needed: they speak no post-hello protocol (above) |
 | The initial-attachment deadline | `an_unattached_session_ends_after_the_initial_deadline` (no post-hello protocol), `watching_does_not_stop_the_initial_attach_rule`; its test hook: `the_attach_hook_replaces_the_five_seconds_of_the_initial_deadline` |
 | HUP, INT and PIPE ignored by the daemon | `the_daemon_ignores_hup_int_and_pipe_and_its_controller_goes_on` |
+| A quiet session's daemon sleeps between turns ([#1461](https://github.com/jackgeek/climon2/issues/1461)): watched by a monitor over a minute of 250 ms clock steps, each step costs exactly one turn, which ends in a sleep with nothing under way | `a_quiet_sessions_daemon_takes_one_turn_per_clock_step_and_none_between`; what comes between a turn's look and its wait still ends the wait: `sigterm_…`, `the_commands_end_…`, `a_client_…` and `a_clock_step_just_before_an_idle_wait_…` in `tests/revision1/idle.rs`; the unit tests `the_next_due_work_is_the_next_sample_or_the_user_windows_end` in `src/status.rs` and the job-look pacing tests in `src/pty.rs` |
+| A command that closed its terminal and goes on leaves its daemon asleep ([#1909](https://github.com/jackgeek/climon2/issues/1909)): one turn per clock step, its end noticed at once with its status, and its output once it opens the terminal again | `a_command_that_closed_its_terminal_leaves_its_daemon_asleep_until_something_happens`, `a_command_that_opens_its_closed_terminal_again_is_heard` |
+| On Windows a quiet session's daemon sleeps between turns ([#1926](https://github.com/jackgeek/climon2/issues/1926)), and so does that of a command that left its console and goes on ([#1921](https://github.com/jackgeek/climon2/issues/1921)): over a minute of 250 ms clock steps each costs one turn, and the command's end is noticed at once | `climon2-cli`'s `tests/idle_windows.rs`; what comes between a look and the wait still ends the wait: `climon2-platform`'s `the_leaders_end_just_before_a_wait_ends_it` (`tests/pty_windows.rs`) and `output_queued_just_before_the_wait_sleeps_ends_it` (`src/pty.output.windows.rs`) |
 | Concurrent probes, the absolute two-second hello deadline and a second attach | `probes_and_an_unfinished_hello_never_hold_a_revision1_controller` |
 | Exact exit and signal delivery | `command_final_reports_each_exit_and_signal_once` |
 | An early exit, delivered after restoration, the held result's Command final as the later attachment's Ready ends the session | `an_early_exit_reaches_a_later_attachment_through_its_restoration` |
@@ -644,6 +667,7 @@ tests that prove it in `tests/revision1/` (`startup.rs`, `ending.rs`,
 | Retention with an unfinished restoration, and eviction | `retention_with_an_unconfirmed_restoration_keeps_only_the_newest_rows`, `identical_rows_evict_and_cleared_history_has_no_stale_notice` |
 | Derived presentation of an oversized host | `a_ready_controllers_resize_reports_the_actual_geometry_after_its_acceptance`, `monitor_mode_restorations_are_canonical_at_the_effective_geometry_whatever_the_host` |
 | A waiting alternate screen restored before input | `a_waiting_alternate_screen_is_restored_before_input_is_admitted` |
+| Output after an attach scrolling only the rows the program chose, the last row kept still (#1892) | `output_after_an_attach_scrolls_the_rows_the_program_chose` |
 | Detach (Leave) and reattachment | `leave_releases_then_reports_and_a_reattachment_resumes` |
 | Takeover with release, taking control back | `takeover_releases_the_alternate_screen_and_the_exit_leaves_it` |
 | Controller-driven size, input outside the control period | `the_controller_drives_the_size_and_a_hand_back_restores_the_remaining_size`, `stale_and_superseded_authority_is_rejected_and_never_re_enables_input` |
@@ -808,7 +832,16 @@ value ends, the daemon writes the value to `PATH.ack`, so a test knows that
 turn's records are queued. While `PATH.hold` exists the daemon does not
 start its next turn and writes `PATH.held`; whatever it receives meanwhile is
 served in the turn that follows, at the clock set before `PATH.hold` is
-removed. A failure to write these files is a session I/O failure.
+removed. Just before `PATH.ack` the daemon writes `PATH.turns`: the turns
+it has started and the sleeps it took with nothing under way, separated by a
+space. The daemon listens at `PATH.wake`; a test that connects to it whenever
+it changes PATH or creates `PATH.hold` makes the daemon sleep, once idle, until
+the next connection, as time moves only when the test sets it. Until its first
+connection, or when it cannot listen there, the daemon reads PATH every 2 ms,
+for tests that set the clock without waking it. The job looks run on the
+timers clock (`CLIMON2_DAEMON_TIMERS_CLOCK`): one standing still gives an idle
+daemon no deadline, so a test that moves it to a job look wakes the daemon too.
+A failure to write these files is a session I/O failure.
 `CLIMON2_DAEMON_FIRST_EPISODE=N` starts attention
 episodes at counter N, to reach exhaustion.
 `CLIMON2_DAEMON_FAULT=end-hangup` makes the end of every hang-up fail, as one
@@ -829,7 +862,13 @@ once the hold is removed). `CLIMON2_DAEMON_TICK_HOLD=<path>` makes every tick
 of the session loop last an hour while `<path>` exists, so only output from the
 command, or its end, is sure to start the next turn (a signal that comes just
 before the wait does not): the saturation test's 8 MiB then
-arrive only if the loop reads again as soon as output is waiting.
+arrive only if the loop reads again as soon as output is waiting. With either
+hold hook set the loop waits only on the command's output, up to 2 ms a time
+(or the hour), so it sees the hook's file change, and it is not the wait a
+shipped daemon takes. Once SIGTERM has closed the terminal, ticks are no longer
+held. On a timers clock standing still any wait is cut to 20 ms, so the log
+names the length the loop asked for, whenever it changes (`looks again after 2
+ms`): the SIGTERM tests read it to see that the hold has ended.
 `CLIMON2_DAEMON_ISSUED=<period>,<restoration>` starts the session as if
 these were the control period and restoration ID issued last, so a test
 reaches their exhaustion.

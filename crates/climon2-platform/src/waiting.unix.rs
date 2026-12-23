@@ -1,7 +1,7 @@
 //! Waiting on Unix: one `poll` over every slot, which watches any
 //! descriptor.
 use super::Interest;
-use crate::runtime::SocketStream;
+use crate::runtime::{SocketListener, SocketStream};
 use std::{
     io,
     marker::PhantomData,
@@ -32,6 +32,10 @@ pub struct Watched<'a> {
 impl<'a> Watched<'a> {
     pub fn stream(stream: &'a SocketStream) -> Self {
         Self::descriptor(stream.as_fd())
+    }
+
+    pub fn listener(listener: &'a SocketListener) -> Self {
+        Self::descriptor(listener.as_fd())
     }
 
     fn descriptor(fd: BorrowedFd<'a>) -> Self {

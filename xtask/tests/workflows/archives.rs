@@ -35,9 +35,16 @@ fn the_archive_scope_asks_the_packaging_list_unless_a_tag_or_release_runs_them()
     ] {
         assert!(scope.contains(&line), "{line}: {scope:#?}");
     }
-    assert!(
-        !scope.iter().any(|line| line.starts_with("    if:")),
-        "the scope runs on every run that runs checks: {scope:#?}"
+    // The scope runs on every run that runs the Linux jobs: all but a
+    // feature branch's push, which has no archive job (#1940).
+    let conditions: Vec<_> = scope
+        .iter()
+        .filter(|line| line.starts_with("    if:"))
+        .collect();
+    assert_eq!(
+        conditions,
+        [&"    if: needs.platforms.outputs.linux != 'off'"],
+        "{scope:#?}"
     );
 }
 

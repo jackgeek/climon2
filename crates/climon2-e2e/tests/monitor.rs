@@ -5538,6 +5538,62 @@ fn keys_and_resizes_during_a_restoration_reach_no_session() {
     package.assert_clean();
 }
 
+/// CTL-05 and INP-04 (Monitor, #1919): keys typed after a host resize and
+/// before its restoration takes input reach the session in order, each
+/// once, and a prefix pressed before a resize still waits for its key after
+/// it. The interface's clock stands still
+/// (`CLIMON2_MONITOR_INTERFACE_CLOCK`), so once the session has its new
+/// size no frame shows the new restoration, and it takes no input, until a
+/// key is read: the first key always comes too early. Release archives lack
+/// the hook, so it returns early in archive mode.
+#[test]
+fn keys_and_a_prefix_typed_around_a_host_resize_reach_the_session() {
+    if archive() {
+        return;
+    }
+    let package = Package::new();
+    without_first_run_toast(&package);
+    kept(&package, &watched("Alpha"), "finish");
+    let file = package.isolation.home().join("interface-clock");
+    let clock = StillClock::stopped(file.clone());
+    let hook = format!("CLIMON2_MONITOR_INTERFACE_CLOCK={}", quote(&file));
+    let mut terminal = outer(&package, &format!("{hook} c2 monitor"));
+    let mut from = 0;
+    let mut ready = |terminal: &mut Terminal, cols: u16, size: &str| {
+        let top = session_top_row(
+            usize::from(cols),
+            "Alpha",
+            &[RUNNING, CONTROLLING, SESSIONS_HINT],
+        );
+        let line = format!("SIZE {size}");
+        moving(Some(&clock), &mut from, terminal, |screen| {
+            let mut rows = screen.lines();
+            rows.next() == Some(top.as_str())
+                && rows.nth(1).is_some_and(|row| row.starts_with(&line))
+        });
+        ready_on(terminal, cols, ("Alpha", RUNNING), size);
+    };
+    ready(&mut terminal, COLS, "29 120");
+
+    terminal.resize(40, 100).unwrap();
+    sized_to(&package, "Alpha", &["24 80", "29 120", "39 100"]);
+    terminal.send("k").unwrap();
+    terminal.send("l").unwrap();
+    ready(&mut terminal, 100, "39 100");
+    // Its prefix waits, read with a key the session has received.
+    terminal.send("m\x1d").unwrap();
+    received_by(&package, "Alpha", b"klm");
+    terminal.resize(30, 100).unwrap();
+    ready(&mut terminal, 100, "29 100");
+    terminal.send("\x1d").unwrap();
+    received_by(&package, "Alpha", b"klm\x1d");
+
+    terminal.send("\x1dx").unwrap();
+    support::assert_released(&package, &mut terminal, 0);
+    finish_sessions(&package, "finish");
+    package.assert_clean();
+}
+
 /// Bash that titles its session `name`, then runs each of `steps` once
 /// `$HOME/<name>.<n>` exists, `n` counting from 1, or skips straight
 /// through them once `$HOME/finish` exists.
@@ -7994,10 +8050,11 @@ fn frames_painted(terminal: &Terminal) -> usize {
 /// exits while it ticks.
 ///
 /// In a test build the interface's clock stands still from its start
-/// (`CLIMON2_MONITOR_INTERFACE_CLOCK`), and the scenario moves it through
-/// two seconds a tenth at a time, each time waiting for the interface's
-/// word that it took a step at that reading without a frame being due: a
-/// frame comes due at each fifth of a second, and only then. A release
+/// (`CLIMON2_MONITOR_INTERFACE_CLOCK`), and the scenario moves it on a tenth
+/// of a second at a time until ten frames are painted, each time waiting for
+/// the interface's word that it took a step at that reading without a frame
+/// being due: a frame comes due at each fifth of a second, and only then,
+/// and is painted if the session has printed since (#1922). A release
 /// archive has no hook: there the scenario holds only that the drawer
 /// opens, closes and exit responds while the session ticks, and the
 /// real-time cadence belongs to the release-timing suite (#1820).
@@ -8030,22 +8087,27 @@ fn rendering_keeps_to_its_frame_rate_while_input_the_large_drawer_and_exit_respo
     whole_frame_shows(&terminal, "the first ticks", ticks);
     if let Some(clock) = &clock {
         let before = frames_painted(&terminal);
-        for at in (from + 100..=from + 2_000).step_by(100) {
-            clock.set(at);
-            let line = format!("test hook: frame kept at {at} ms on a clock standing still");
+        // A frame that comes due while the session has printed nothing new
+        // paints nothing, so how far the clock moves until ten are painted
+        // depends on the session; how many may be painted by then does not:
+        // one for each fifth of a second, and one already due.
+        let start = from;
+        give_up::wait_for("ten frames", || {
+            from += 100;
+            clock.set(from);
+            let line = format!("test hook: frame kept at {from} ms on a clock standing still");
             give_up::wait_for(&line, || {
                 monitor_log(&package).contains(&line).then_some(())
             });
-        }
-        // The ten frames due at each fifth of a second were painted before
-        // the interface took a later step at that reading; the host reads
-        // them as they come.
-        give_up::wait_for("ten frames", || {
-            (frames_painted(&terminal) - before >= 10).then_some(())
+            let painted = frames_painted(&terminal) - before;
+            let most = (from - start) / 200 + 1;
+            assert!(
+                painted as u64 <= most,
+                "{painted} frames in {} ms",
+                from - start
+            );
+            (painted >= 10).then_some(())
         });
-        let painted = frames_painted(&terminal) - before;
-        assert!(painted <= 11, "{painted} frames in 2 s");
-        from += 2_000;
     }
     // Against an archive, only when the release-timing suite runs it: the
     // suite holds the scenario 2 s and holds that the count took under
@@ -10302,16 +10364,20 @@ fn a_session_ending_while_asked_is_only_removed_after_its_cleanup() {
 /// #118): the dropped row's client is still waiting for its Open when
 /// prefix+x asks it to leave, and the held daemon never answers, so its
 /// cleanup is unconfirmed at the shutdown deadline and the monitor
-/// fail-stops with the climon2 error code, naming that session.
+/// fail-stops with the climon2 error code, naming that session. With test
+/// hooks the deadline runs on a clock the test moves (#1935): it stands
+/// still until only the held client is waited for, and again a millisecond
+/// past the deadline, inside the grace the client supervisor has to report
+/// in, so the diagnostic is the supervisor's however slow the machine is.
 #[test]
 fn a_dialog_whose_row_is_dropped_closes_without_retargeting() {
     const HELD: &str = "0d5c0000-0000-4000-8000-0000000000e6";
     const STAY: &str = "0d5c0000-0000-4000-8000-0000000000e7";
     let package = Package::new();
     without_first_run_toast(&package);
-    // The held client's start outlasts the test and its shutdown. The
-    // shutdown deadline leaves a loaded host time to finish everything
-    // else, so only the held client is unconfirmed.
+    // The held client's start outlasts the test and its shutdown. In a
+    // release archive, whose clock is real, the shutdown deadline leaves a
+    // loaded host time to finish everything else.
     limits_config(
         &package,
         serde_json::json!({"deadlines": {"start_ms": 120_000, "shutdown_ms": 10_000}}),
@@ -10331,7 +10397,10 @@ fn a_dialog_whose_row_is_dropped_closes_without_retargeting() {
         Turns::answer(vec![titled_turn("Stay", Vec::new())]),
         &ear,
     );
-    let mut terminal = outer(&package, "c2 monitor");
+    let file = package.isolation.home().join("shutdown-clock");
+    let clock = (!archive()).then(|| StillClock::stopped(file.clone()));
+    let hook = format!("CLIMON2_MONITOR_SHUTDOWN_CLOCK={}", quote(&file));
+    let mut terminal = outer(&package, &format!("{hook} c2 monitor"));
     listed_on_reopening(&mut terminal, "Unavailable", "Stay");
     let label = format!("fake {HELD}");
     highlight_on(&mut terminal, &label);
@@ -10356,6 +10425,12 @@ fn a_dialog_whose_row_is_dropped_closes_without_retargeting() {
     searching(&terminal, "st");
     listed_with(&terminal, "Unavailable", "Stay");
     terminal.send("\x1dx").unwrap();
+    if let Some(clock) = clock {
+        terminal
+            .wait_for_text("Exiting: waiting for 1 session")
+            .unwrap();
+        clock.set(10_001);
+    }
     assert_diagnosed_after_release(
         &mut terminal,
         &format!(
@@ -10592,7 +10667,10 @@ fn unconfirmed_worker_cleanup_fail_stops_without_claiming_it() {
 /// that never ends (`CLIMON2_MONITOR_FAULT=discovery`) is never joined or
 /// claimed: at the half-second shutdown deadline the monitor restores and
 /// clears the host and fail-stops with the climon2 error code and one
-/// diagnostic naming the unfinished pass.
+/// diagnostic naming the unfinished pass. The deadline runs on a clock the
+/// test moves (#1935): a millisecond past the tick the pass is waited for,
+/// inside the grace the client supervisor has to report in, so the pass
+/// alone is named however slow the machine is.
 #[test]
 fn debug_hook_stalled_discovery_fail_stops_at_the_deadline() {
     if archive() {
@@ -10601,9 +10679,18 @@ fn debug_hook_stalled_discovery_fail_stops_at_the_deadline() {
     let package = Package::new();
     without_first_run_toast(&package);
     limits_config(&package, json!({"deadlines": {"shutdown_ms": 500}}));
-    let mut terminal = outer(&package, "CLIMON2_MONITOR_FAULT=discovery c2 monitor");
+    let clock = StillClock::stopped(package.isolation.home().join("shutdown-clock"));
+    let hooks = format!(
+        "CLIMON2_MONITOR_FAULT=discovery CLIMON2_MONITOR_SHUTDOWN_CLOCK={}",
+        quote(clock.file())
+    );
+    let mut terminal = outer(&package, &format!("{hooks} c2 monitor"));
     terminal.wait_for_text("Connecting to 0 sessions").unwrap();
     terminal.send("\x1dx").unwrap();
+    terminal
+        .wait_for_text("Exiting: waiting for 0 sessions")
+        .unwrap();
+    clock.set(521);
     assert_diagnosed_after_release(
         &mut terminal,
         "climon2: error: monitor shutdown unconfirmed: discovery pass unfinished (logs: ",

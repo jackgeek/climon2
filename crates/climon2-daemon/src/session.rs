@@ -31,6 +31,7 @@ use climon2_platform::{
     peer,
     runtime::{SocketFreshness, SocketListener, SocketStream},
     terminal::Signals,
+    waiting::{Interest, Watch},
 };
 use climon2_vt::{Geometry, Signal, Vt, VtConfig};
 use command::{Command, Read, classify};
@@ -198,20 +199,30 @@ fn copy_bytes(options: &Options) -> usize {
     usize::try_from(options.clipboard.bytes()).expect("at most 64 MiB")
 }
 
-/// How long the loop waits before its next turn starts anyway: for output
-/// while the terminal is open, and on the daemon's clock once it is closed.
+/// How long the loop waits before its next turn starts anyway while work is
+/// under way that nothing it waits on announces.
 const TICK: Duration = Duration::from_millis(2);
 
-/// How long the loop waits for output, while the terminal is open, before
-/// its next turn starts anyway: a [`TICK`], or an hour while the test hook
-/// holds ticks. A closed terminal waits a [`TICK`] all the same, so a
-/// hang-up reaches its grace with ticks held (#1837).
+/// How long a polled loop ([`crate::startup::polled`]) waits for output,
+/// while the terminal is open, before its next turn starts anyway: a
+/// [`TICK`], or an hour while the test hook holds ticks. A closed terminal
+/// waits a [`TICK`] all the same, so a hang-up reaches its grace with ticks
+/// held (#1837).
+#[cfg(feature = "test-hooks")]
 fn open_tick() -> Duration {
-    #[cfg(feature = "test-hooks")]
     if crate::startup::ticks_held() {
         return Duration::from_secs(3_600);
     }
     TICK
+}
+
+/// How far from `now` the turn clock's earliest deadline in `due` is:
+/// nothing once it passed, and for ever when there is none.
+fn earliest(due: [Option<Duration>; 2], now: Duration) -> Duration {
+    due.into_iter()
+        .flatten()
+        .min()
+        .map_or(Duration::MAX, |due| due.saturating_sub(now))
 }
 
 /// What a status sample reads: the active viewport's characters and size,
@@ -303,10 +314,81 @@ fn end_pty(pty: &mut Pty, result: io::Result<()>) -> io::Result<()> {
 
 impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
     fn run(&mut self) -> io::Result<()> {
-        while !self.tick(crate::timers::now())? {
-            self.pty.wait_readable(open_tick(), TICK);
+        loop {
+            let now = crate::timers::now();
+            if self.tick(now)? {
+                return Ok(());
+            }
+            self.wait(now);
         }
-        Ok(())
+    }
+
+    /// Sleeps until the next turn has work (#1461): the command has output,
+    /// a client connects, a connection has a frame or room for queued
+    /// output, a termination signal or the command's exit was heard since
+    /// the turn began, or the session's next deadline came. A session whose
+    /// command prints nothing so sleeps until its next job look or status
+    /// sample, not a tick at a time.
+    fn wait(&mut self, now: Instant) {
+        #[cfg(feature = "test-hooks")]
+        if crate::startup::polled() {
+            return self.pty.wait_readable(open_tick(), TICK);
+        }
+        let rest = self.rest(now);
+        let mut watches = vec![
+            Watch::new(self.listener, Interest::Read),
+            self.signals.watch(),
+        ];
+        watches.extend(self.clock.wake());
+        watches.extend(self.connections.values().filter_map(Connection::watch));
+        self.pty.wait(watches, rest);
+    }
+
+    /// How long the loop may sleep after the turn at `now`: a tick while
+    /// work is under way, otherwise until the earliest deadline of a
+    /// session at rest, never less than a tick: the status detector's next
+    /// work, the end of the wait for a first client, and the next job look.
+    fn rest(&mut self, now: Instant) -> Duration {
+        if self.busy(now) {
+            return TICK;
+        }
+        let first_client = self.unattached().then_some(self.initial_deadline);
+        let due = [self.status.next_due(), first_client];
+        let rest = self.clock.rest(earliest(due, self.moment.monotonic));
+        let look = crate::timers::left(self.pty.next_look());
+        rest.min(look).max(TICK)
+    }
+
+    /// Work the loop looks at every tick: the command's end and the
+    /// session's, a synchronized update, what is on its way to the command
+    /// or a connection, and a wait for a first client on a clock of its
+    /// own.
+    fn busy(&self, now: Instant) -> bool {
+        self.ending()
+            || self.vt.sync_pending(now)
+            || self.delivering()
+            || (self.unattached() && crate::limits::attach_watched())
+    }
+
+    /// The command is no longer running, or the session is finishing.
+    fn ending(&self) -> bool {
+        !self.running() || self.finish_deadline.is_some()
+    }
+
+    /// Input on its way to the command; a restoration, a resize or a
+    /// clipboard copy on its way to a connection; or a connection with
+    /// output queued, still without its hello, or closing.
+    fn delivering(&self) -> bool {
+        !self.pty_writes.idle()
+            || !self.pending_restorations.is_empty()
+            || self.deliveries.values().any(Delivery::timed)
+            || self.opened.values().any(wire::Opened::pulling)
+            || self.connections.values().any(Connection::timed)
+    }
+
+    /// Whether the session still waits for its first client.
+    fn unattached(&self) -> bool {
+        self.control.snapshot().lifecycle == Lifecycle::Starting
     }
 
     /// One turn: the status clock is read once at its start, so the turn's
@@ -319,8 +401,11 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
     }
 
     /// Waits while a test-hooks turn barrier holds the daemon, then reads
-    /// the status clock for the whole turn.
+    /// the status clock for the whole turn. The signals' wakes are taken
+    /// before the turn looks at what they announce, so one heard after its
+    /// look ends the wait that follows, whenever that begins (#1461).
     fn start_turn(&mut self) -> io::Result<()> {
+        self.signals.take_wakes();
         self.clock.turn_starting()?;
         self.moment = self.clock.now();
         Ok(())
@@ -535,8 +620,7 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
     /// A running command's session that still waits for its first client
     /// ends once that wait is over, on its clock (`limits`).
     fn initial_deadline(&mut self) -> io::Result<()> {
-        let starting = self.control.snapshot().lifecycle == Lifecycle::Starting;
-        if self.running() && starting && self.first_client_overdue() {
+        if self.running() && self.unattached() && self.first_client_overdue() {
             return self.react(|control| control.initial_deadline());
         }
         Ok(())
@@ -1199,7 +1283,7 @@ fn holds_exit(lifecycle: Lifecycle, overdue: impl FnOnce() -> bool) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{finished_at, flush_deadline, holds_exit};
+    use super::{earliest, finished_at, flush_deadline, holds_exit};
     use crate::control::Control;
     use climon2_core::{lifetime::Lifetime, protocol::TerminalSize};
     use std::time::Duration;
@@ -1226,6 +1310,18 @@ mod tests {
         };
         assert!(!holds_exit(unattached(Lifetime::Kept), overdue), "kept");
         assert!(!asked.get(), "a kept session's deadline was read");
+    }
+
+    /// A session at rest sleeps until its earliest deadline, not at all past
+    /// one, and without a limit when it has none.
+    #[test]
+    fn a_resting_session_sleeps_until_its_earliest_deadline() {
+        let seconds = Duration::from_secs;
+        assert_eq!(earliest([None, None], seconds(5)), Duration::MAX);
+        assert_eq!(earliest([Some(seconds(7)), None], seconds(5)), seconds(2));
+        let both = [Some(seconds(9)), Some(seconds(6))];
+        assert_eq!(earliest(both, seconds(5)), seconds(1));
+        assert_eq!(earliest(both, seconds(8)), Duration::ZERO, "past");
     }
 
     #[test]

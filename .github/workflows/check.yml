@@ -25,7 +25,9 @@ name: Checks
 # every change. tools/agents/ci-failure.sh mirrors this filter.
 on:
   push:
-    branches: [main]
+    # A feature branch's push runs only the macOS jobs its pull requests left
+    # out (#1940); see the platforms job.
+    branches: [main, "feature/**"]
     paths:
       - "**"
       - "!**/*.md"
@@ -75,6 +77,16 @@ permissions:
 #   Scenarios / <runner>                when the change affects the system:
 #                                       the platform scenarios on that archive
 #
+# Each macOS job asks for the hosted machine of the run's attempt (#1914;
+# docs/for-humans/quality-runners.md, "When GitHub has no macOS runner"):
+# macos-15 first, and after a rerun of the failed jobs macos-15-intel, then
+# macos-26, and round again. GitHub ends a job it has no runner for, and
+# a job cannot change machine while it waits. The platforms job lists the
+# machines, for a pull request and a push to main only: a tag and a release
+# stay on macos-15. A job's name, or its summary, says where it ran. No job
+# here ever names a machine of the owner's. Selecting bash 5 has a time
+# limit: a hosted Intel Mac builds it when the cache has none (#1914).
+#
 # tools/affected.py decides whether a pull request's change affects a system.
 # A push to main, a tag and a release run every job of both systems and the
 # full test suites as well: the macOS leg of the test job, the Windows test
@@ -84,8 +96,14 @@ permissions:
 # archive job, the installer's tests on the exact zip, runs when the change
 # affects Windows and the Archive scope says the archive jobs run.
 #
-# A pull request into a feature branch, feature/*, runs the platform tier of
-# each system its change affects and no job of any other (#1612 point 11). A
+# A pull request into a feature branch, feature/*, runs Windows's platform
+# tier when its change affects Windows, no job of Windows otherwise, and no
+# macOS job (#1612 point 11; owner decision, 2026-12-22, #1940): it merges
+# without waiting for GitHub's macOS machines. The push that merges it runs
+# macOS's platform tier, when what it changed affects macOS, and no Linux or
+# Windows job: the pull request ran those. No newer push cancels such a run
+# (the concurrency group below), so each merge's result is kept;
+# tools/agents/feature-macos.sh reports a failed one to the coordinator. A
 # pull request into the monitor links feature branch or one of its ticket
 # branches runs no macOS job, and Windows's platform tier when its head is a
 # Stack W ticket branch or when it changes what affects Windows. A pull
@@ -107,7 +125,9 @@ permissions:
 # platforms job skips, and every other job needs it.
 #
 # A newer push to the same pull request supersedes its in-progress checks.
-# Main pushes and release calls get a group of their own and are never cancelled.
+# A push to main or to a feature branch and a release's call get a group of
+# their own and are never cancelled: a feature branch's push must not lose
+# the macOS result of the merge before it (#1940).
 concurrency:
   group: ${{ github.event_name == 'pull_request' && format('checks-pr-{0}', github.event.pull_request.number) || format('checks-run-{0}', github.run_id) }}
   cancel-in-progress: true
@@ -122,8 +142,12 @@ jobs:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-24.04
     outputs:
+      linux: ${{ steps.decide.outputs.linux }}
       macos: ${{ steps.decide.outputs.macos }}
       windows: ${{ steps.decide.outputs.windows }}
+      # The machine each attempt's macOS jobs ask for, indexed by attempt. This
+      # job is not run again when failed jobs are rerun, so it lists them all.
+      macos_runners: ${{ steps.decide.outputs.macos_runners }}
     steps:
       # The full history lets tools/affected.py diff against the base.
       - uses: actions/checkout@v4
@@ -135,15 +159,19 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
           HEAD_REF: ${{ github.head_ref }}
           BASE: ${{ github.event.pull_request.base.sha }}
+          REF: ${{ github.ref }}
+          BEFORE: ${{ github.event.before }}
+          RELEASE: ${{ inputs.mutate_all || false }}
         run: bash tools/check-platforms.sh | tee -a "$GITHUB_OUTPUT"
   macos:
     name: ${{ matrix.runner }} / bash 5
     needs: platforms
+    if: needs.platforms.outputs.linux != 'off'
     strategy:
       fail-fast: false
       matrix:
         runner: >-
-          ${{ fromJSON(needs.platforms.outputs.macos == 'full' && '["macos-15", "ubuntu-24.04"]' || '["ubuntu-24.04"]') }}
+          ${{ fromJSON(needs.platforms.outputs.macos == 'full' && format('["{0}", "ubuntu-24.04"]', fromJSON(needs.platforms.outputs.macos_runners || '[]')[github.run_attempt] || 'macos-15') || '["ubuntu-24.04"]') }}
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
@@ -152,10 +180,7 @@ jobs:
       - name: Require the advertised architecture
         env:
           RUNNER_LABEL: ${{ matrix.runner }}
-        run: |
-          expected=arm64
-          if [[ "$RUNNER_LABEL" != macos-15 ]]; then expected=x86_64; fi
-          test "$(uname -m)" = "$expected"
+        run: bash tools/runner-machine.sh
       - name: Install pinned Rust toolchain
         run: rustup show active-toolchain
       - uses: Swatinem/rust-cache@v2
@@ -176,6 +201,7 @@ jobs:
         if: runner.os == 'macOS'
         uses: ./.github/actions/shellcheck
       - uses: ./.github/actions/controlled-bash
+        timeout-minutes: 15
       - name: Check native interface specification declarations and examples
         run: python3 docs/for-humans/protocol/monitor-client/check.py
       # SEC-08: the independent reference reproduces the published Noise
@@ -206,6 +232,7 @@ jobs:
   neutral:
     name: Platform-neutral / ${{ matrix.os }}
     needs: platforms
+    if: needs.platforms.outputs.linux != 'off'
     strategy:
       fail-fast: false
       matrix:
@@ -233,6 +260,7 @@ jobs:
   archive-scope:
     name: Archive scope
     needs: platforms
+    if: needs.platforms.outputs.linux != 'off'
     runs-on: ubuntu-24.04
     outputs:
       test: ${{ steps.scope.outputs.test }}
@@ -331,10 +359,11 @@ jobs:
       - name: Test the harness's Windows host
         if: ${{ !cancelled() }}
         run: cargo test --locked -p climon2-test-term --no-fail-fast
-      # Also builds the daemon binary, which the CLI's exec tests start.
-      - name: Test the daemon binary's Windows answers
+      # The daemon's unit tests, and its binary's Windows answers. Also builds
+      # that binary, which the CLI's exec tests start.
+      - name: Test the daemon on Windows
         if: ${{ !cancelled() }}
-        run: cargo test --locked -p climon2-daemon --test windows --no-fail-fast
+        run: cargo test --locked -p climon2-daemon --lib --test windows --no-fail-fast
       # Also builds the client binary and its library, which the CLI's attach,
       # kill and smoke tests start.
       - name: Test the client library on Windows
@@ -550,6 +579,7 @@ jobs:
       - name: Install universal payload targets for install tests
         run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
       - uses: ./.github/actions/controlled-bash
+        timeout-minutes: 15
       - name: Select the changed-source mutation base (fixture history is checked independently)
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
@@ -585,6 +615,7 @@ jobs:
   linux-dist:
     name: Release artifact / linux-x86_64-gnu
     needs: platforms
+    if: needs.platforms.outputs.linux != 'off'
     runs-on: ubuntu-24.04
     env: &linux-artifact
       PLATFORM: linux-x86_64-gnu
@@ -600,13 +631,12 @@ jobs:
         if: runner.os == 'Linux'
         timeout-minutes: 5
         run: bash tools/apt-install.sh clang libclang-dev
-      - name: Require native architecture and install target slices
+      - name: Require the advertised architecture and install target slices
         run: |
+          bash tools/runner-machine.sh
           if [[ "$RUNNER_OS" == Linux ]]; then
-            test "$(uname -m)" = x86_64
             rustup target add x86_64-unknown-linux-gnu
           else
-            test "$(uname -m)" = arm64
             rustup target add aarch64-apple-darwin x86_64-apple-darwin
           fi
       - name: Build and verify the release artifact
@@ -630,21 +660,22 @@ jobs:
     name: Release artifact / macos-universal
     needs: platforms
     if: needs.platforms.outputs.macos != 'off'
-    runs-on: macos-15
+    runs-on: ${{ fromJSON(needs.platforms.outputs.macos_runners || '[]')[github.run_attempt] || 'macos-15' }}
     env: &macos-artifact
       PLATFORM: macos-universal
-      RUNNER_LABEL: macos-15
+      RUNNER_LABEL: ${{ fromJSON(needs.platforms.outputs.macos_runners || '[]')[github.run_attempt] || 'macos-15' }}
     steps: *unix-dist
   # macOS's smoke test, always, and its platform scenarios when the change
   # affects macOS, each on the exact archive the job above built (#1588,
   # #1662). The scenarios job shares these steps and names its own test.
   macos-smoke:
-    name: Smoke / macos-15
+    name: Smoke / ${{ fromJSON(needs.platforms.outputs.macos_runners || '[]')[github.run_attempt] || 'macos-15' }}
     needs: [platforms, macos-dist]
     if: needs.platforms.outputs.macos != 'off'
-    runs-on: macos-15
+    runs-on: ${{ fromJSON(needs.platforms.outputs.macos_runners || '[]')[github.run_attempt] || 'macos-15' }}
     env:
       PLATFORM: macos-universal
+      RUNNER_LABEL: ${{ fromJSON(needs.platforms.outputs.macos_runners || '[]')[github.run_attempt] || 'macos-15' }}
       TESTS: smoke_macos
     steps: &macos-on-archive
       - uses: actions/checkout@v4
@@ -652,14 +683,15 @@ jobs:
       # restore cleans target/, which would delete target/dist.
       - uses: Swatinem/rust-cache@v2
         with:
-          key: ${{ env.TESTS }}-macos-15
+          key: ${{ env.TESTS }}-${{ env.RUNNER_LABEL }}
       - uses: actions/download-artifact@v4
         with:
           name: release-dist-${{ env.PLATFORM }}
           path: target/dist
-      - name: Require native architecture
-        run: test "$(uname -m)" = arm64
+      - name: Require the advertised architecture
+        run: bash tools/runner-machine.sh
       - uses: ./.github/actions/controlled-bash
+        timeout-minutes: 15
       - name: Verify the exact downloaded artifact
         run: |
           cd target/dist
@@ -682,12 +714,13 @@ jobs:
           path: ${{ runner.temp }}/test-evidence
           if-no-files-found: ignore
   macos-scenarios:
-    name: Scenarios / macos-15
+    name: Scenarios / ${{ fromJSON(needs.platforms.outputs.macos_runners || '[]')[github.run_attempt] || 'macos-15' }}
     needs: [platforms, macos-dist]
     if: needs.platforms.outputs.macos == 'platform' || needs.platforms.outputs.macos == 'full'
-    runs-on: macos-15
+    runs-on: ${{ fromJSON(needs.platforms.outputs.macos_runners || '[]')[github.run_attempt] || 'macos-15' }}
     env:
       PLATFORM: macos-universal
+      RUNNER_LABEL: ${{ fromJSON(needs.platforms.outputs.macos_runners || '[]')[github.run_attempt] || 'macos-15' }}
       TESTS: scenarios_macos
     steps: *macos-on-archive
   # The climon2-platform package with no list of test files, and the
@@ -696,19 +729,21 @@ jobs:
   # package's tests alone. Clippy lints the macOS-only code no Linux run
   # compiles.
   macos-platform:
-    name: Platform / macos-15
+    name: Platform / ${{ fromJSON(needs.platforms.outputs.macos_runners || '[]')[github.run_attempt] || 'macos-15' }}
     needs: platforms
     if: needs.platforms.outputs.macos == 'platform' || needs.platforms.outputs.macos == 'full'
-    runs-on: macos-15
+    runs-on: ${{ fromJSON(needs.platforms.outputs.macos_runners || '[]')[github.run_attempt] || 'macos-15' }}
+    env:
+      RUNNER_LABEL: ${{ fromJSON(needs.platforms.outputs.macos_runners || '[]')[github.run_attempt] || 'macos-15' }}
     steps:
       - uses: actions/checkout@v4
       - name: Install pinned Rust toolchain
         run: rustup show active-toolchain
       - uses: Swatinem/rust-cache@v2
         with:
-          key: platform-macos-15
-      - name: Require native architecture
-        run: test "$(uname -m)" = arm64
+          key: platform-${{ env.RUNNER_LABEL }}
+      - name: Require the advertised architecture
+        run: bash tools/runner-machine.sh
       - name: Lint the platform package, the launcher and the installer on macOS
         run: cargo clippy --locked -p climon2-platform -p climon2-launcher -p climon2-install --all-targets -- -D warnings
       - name: Test the platform package, the launcher and the installer
@@ -720,7 +755,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: test-evidence-platform-macos-15
+          name: test-evidence-platform-${{ env.RUNNER_LABEL }}
           path: ${{ runner.temp }}/test-evidence
           if-no-files-found: ignore
   # The Windows release zip (docs/for-humans/windows/distribution.md), Windows's
@@ -915,7 +950,7 @@ jobs:
       - name: Test the suites with a branch only a test build takes
         env:
           CLIMON2_TEST_EVIDENCE: ${{ runner.temp }}/test-evidence
-        run: cargo test --locked -p climon2-cli --test authority_windows --test content_windows --test dialog_windows --test gaps_windows --test hostile_windows --test limits_windows --test loss_windows --test monitor_links_windows --test packaged_windows --test records_windows --test relay_windows --test remote_windows --test revisions_windows --test sessions_windows --test shared_home_windows --test streams_windows --no-fail-fast
+        run: cargo test --locked -p climon2-cli --test authority_windows --test content_windows --test dialog_windows --test gaps_windows --test hostile_windows --test idle_windows --test limits_windows --test loss_windows --test monitor_links_windows --test packaged_windows --test records_windows --test relay_windows --test remote_windows --test revisions_windows --test sessions_windows --test shared_home_windows --test streams_windows --no-fail-fast
       - *test-evidence
       - *collect-crash-evidence
       - *crash-evidence
@@ -1036,15 +1071,13 @@ jobs:
           name: release-dist-${{ env.PLATFORM }}
           path: target/dist
       - name: Require the advertised architecture
-        run: |
-          expected=arm64
-          if [[ "$RUNNER_LABEL" != macos-15 ]]; then expected=x86_64; fi
-          test "$(uname -m)" = "$expected"
+        run: bash tools/runner-machine.sh
       - name: Install Linux packages
         if: runner.os == 'Linux'
         timeout-minutes: 5
         run: bash tools/apt-install.sh clang libclang-dev vim less
       - uses: ./.github/actions/controlled-bash
+        timeout-minutes: 15
       - name: Verify the exact downloaded artifact
         run: |
           cd target/dist
@@ -1108,9 +1141,9 @@ jobs:
   # 2026-12-21). A pull request runs the smoke test and the platform
   # scenarios instead.
   macos-archive:
-    name: Final archive / macos-15 / bash 5
+    name: Final archive / ${{ fromJSON(needs.platforms.outputs.macos_runners || '[]')[github.run_attempt] || 'macos-15' }} / bash 5
     needs: [platforms, archive-scope, macos-dist]
     if: needs.archive-scope.outputs.test == 'true' && needs.platforms.outputs.macos == 'full'
-    runs-on: macos-15
+    runs-on: ${{ fromJSON(needs.platforms.outputs.macos_runners || '[]')[github.run_attempt] || 'macos-15' }}
     env: *macos-artifact
     steps: *unix-archive

@@ -163,10 +163,7 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
     /// Queues what each pull in flight has room for: its next bytes, then
     /// the end record that closes it.
     pub(in crate::session) fn deliver_copies(&mut self) {
-        let pulling = self
-            .opened
-            .iter()
-            .filter(|(_, opened)| opened.pull.is_some());
+        let pulling = self.opened.iter().filter(|(_, opened)| opened.pulling());
         let pulling: Vec<u64> = pulling.map(|(id, _)| *id).collect();
         for id in pulling {
             self.deliver_copy(id);

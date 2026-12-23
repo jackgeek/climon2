@@ -291,6 +291,13 @@ impl Signals {
     pub(super) fn termination_signal(&self) -> Option<u32> {
         NonZeroU32::new(TERMINATION.load(Ordering::SeqCst)).map(NonZeroU32::get)
     }
+
+    /// The daemon hears nothing, so nothing wakes it.
+    pub(super) fn watch(&self) -> crate::waiting::Watch<'_> {
+        crate::waiting::Watch::idle()
+    }
+
+    pub(super) fn take_wakes(&self) {}
 }
 
 /// The status [`end_on_interrupt`] ends the process with; zero until it is

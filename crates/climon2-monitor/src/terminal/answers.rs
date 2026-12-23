@@ -6,13 +6,15 @@ use super::{Acquiring, Declined, Readiness, Request, Terminal};
 /// it was cut short (owner decision on #111).
 fn refusal(request: &Request, Declined { why: error, .. }: Declined) -> String {
     match request {
-        Request::Input(_, unsent) => format!(
-            "Input not sent ({} bytes; earlier input was accepted): {error}",
-            unsent.len()
-        ),
+        Request::Input(_, unsent) | Request::Pointer(_, unsent) => not_sent(unsent.len(), &error),
         Request::Paste(..) => PASTE_TRUNCATED.to_owned(),
         _ => error,
     }
+}
+
+/// What the error slot says of `bytes` of input not sent.
+pub(super) fn not_sent(bytes: usize, why: &str) -> String {
+    format!("Input not sent ({bytes} bytes; earlier input was accepted): {why}")
 }
 
 /// Whether `request`, refused as `declined` says, goes again once an
@@ -43,6 +45,7 @@ impl Terminal {
         self.full = answer.as_ref().is_err_and(|declined| declined.full);
         let current = self.current(&request);
         self.settled(&request);
+        self.superseded(&request, &answer);
         match answer {
             Ok(()) => self.accepted(&request),
             Err(declined) if current && !waits(&request, &declined) => {
@@ -81,6 +84,7 @@ impl Terminal {
             Request::Ready(authority)
             | Request::Resize(authority, _)
             | Request::Input(authority, _)
+            | Request::Pointer(authority, _)
             | Request::Paste(authority, _)
             | Request::Focus(authority, _)
             | Request::Viewing(authority, _)
@@ -134,6 +138,7 @@ impl Terminal {
             && held.authority == *authority
         {
             held.readied(Readiness::Submitted, Readiness::Accepted);
+            held.reach();
         }
     }
 }
