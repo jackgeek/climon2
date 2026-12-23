@@ -101,6 +101,12 @@ impl From<UnixStream> for SocketStream {
     }
 }
 
+impl AsFd for super::SocketListener {
+    fn as_fd(&self) -> BorrowedFd<'_> {
+        self.0.as_fd()
+    }
+}
+
 impl AsFd for SocketStream {
     fn as_fd(&self) -> BorrowedFd<'_> {
         self.0.as_fd()

@@ -127,6 +127,21 @@ impl Signals {
     pub fn termination_signal(&self) -> Option<u32> {
         self.0.termination_signal()
     }
+
+    /// Ready once, in the daemon on Unix, a termination or a child's exit
+    /// or stop was heard since the last [`Self::take_wakes`], even one heard
+    /// before the wait began, so a wait that watches it never sleeps through
+    /// either (#1461). An idle slot in a client and on Windows.
+    pub fn watch(&self) -> Watch<'_> {
+        self.0.watch()
+    }
+
+    /// Forgets the wakes heard so far; what each signal said stays. Call it
+    /// before looking at what a signal may have changed: one heard after it
+    /// wakes the next wait.
+    pub fn take_wakes(&self) {
+        self.0.take_wakes();
+    }
 }
 
 /// From now on, an interrupt ends this process with `status`, as a waiting

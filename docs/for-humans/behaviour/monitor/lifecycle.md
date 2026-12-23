@@ -136,13 +136,13 @@ their records come back in the session daemon's order:
 
 | Race | What it comes to |
 |---|---|
-| The session is left and chosen again before the Yield is answered. | The Take control follows the Yield. A grant that arrives before the Yield's answer is one the Yield ends, so the monitor does not hold it. |
+| The session is left and chosen again before the Yield is answered. | The session shows as Acquiring at once. The Take control goes only once the Yield is answered, because until the Yield takes effect the session daemon counts the monitor as the controller, and a controller's Take control brings no restoration. A grant that arrives before the Yield's answer is one the Yield ends, so the monitor does not hold it. Leaving the session again, or the end of its command or connection, calls the Take control off. |
 | Another client takes control after the Yield. | When the monitor next shows the session it takes control from that client. |
 | Control is granted for a session not shown. | It is yielded at once: a promotion, and a grant that answers the user's own choice of that session but arrives after they chose another. |
 | The connection or the session daemon ends in between. | The Yield ends with the connection. A session not shown stays as it is on its next connection, and choosing it takes control of it. |
 | The session's command ends while it is yielded. | Its row shows the outcome, and the session shows its last screen (below). |
-| The Yield finds no room among the requests awaiting answers. | It goes once an answer frees room. Until it is answered the monitor holds no grant for the session. |
-| The Yield is refused for another reason. | The monitor logs it and holds nothing. The session daemon may still count the monitor as the controller until another client takes control. |
+| The Yield finds no room among the requests awaiting answers. | It goes once an answer frees room. Until it is answered the monitor holds no grant for the session, and a Take control for it waits. |
+| The Yield is refused for another reason. | The monitor logs it and holds nothing. The session daemon may still count the monitor as the controller until another client takes control. If the session was chosen again meanwhile, it shows the refusal and the placeholder. Whenever control of it is asked for next, a new Yield goes first. |
 
 **Consequences.** A yielded session runs on with no controller. An
 [ordinary session](../../../../GLOSSARY.md#sessions) whose only monitor

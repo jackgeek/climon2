@@ -75,8 +75,9 @@ session that must stay Idle reports `clear` instead, and a scenario with
 several sessions starts the monitor empty, so the first session to appear
 is the initial selection whatever the statuses. Only the restoration
 scenario (`keys_and_resizes_during_a_restoration_reach_no_session`), which
-holds the daemon with its `CLIMON2_DAEMON_HOLD` test hook, also returns
-early in archive mode.
+holds the daemon with its `CLIMON2_DAEMON_HOLD` test hook, and the resize
+scenario (`keys_and_a_prefix_typed_around_a_host_resize_reach_the_session`),
+which holds the interface's clock, also return early in archive mode.
 
 From release two, set `CLIMON2_E2E_PREVIOUS_ARCHIVE` to the actual published
 previous release archive for that platform as well. The compatibility gate starts its real
@@ -483,6 +484,7 @@ control was given up or kept.
 | CTL-02 Monitor: a confirmed Delete of the session shown lets the selection fall to another session, which the monitor takes control of: one it yielded, and one another client controls, which then shows that the session is viewed elsewhere | `ctl_02_a_selection_that_falls_to_a_session_takes_control_of_it` |
 | CTL-09 Monitor: two monitors show one session; the one whose user chose it last controls it, the other shows the placeholder and takes nothing back whatever is printed or typed, and its take-control key takes it again | `ctl_09_two_monitors_showing_one_session_settle` |
 | CTL-09 Monitor and Fault, a switch away and back before the Yield is answered (the session daemon stopped meanwhile): the monitor shows none of the session's content and delivers no key until the daemon serves the Yield and then the Take control | `ctl_09_a_switch_away_and_back_before_the_yield_is_answered_takes_control` |
+| CTL-09 Monitor and Fault, a switch away and back while the client has no room for the Yield (the session daemon stopped, keys typed until one is refused): the session shows as Acquiring, and once the daemon runs the Yield goes, then the Take control, and keys reach the session | `ctl_09_a_switch_away_and_back_with_no_room_for_the_yield_takes_control` |
 | CTL-09 Monitor (#1913): a session that ends while yielded shows its outcome and its last screen, with what it printed after the yield; one the monitor never controlled shows its outcome and no terminal content | `ctl_09_a_session_that_ends_while_yielded_shows_its_outcome_and_last_screen` |
 | CTL-10 Monitor and Fault, session daemons that withhold `yield-v1` by their test hook (test build only): switching keeps control in the background, a promotion stays controlled in the background, and choosing either again shows it | `ctl_10_a_daemon_without_the_family_keeps_control_in_the_background` |
 
@@ -559,6 +561,7 @@ records every clipboard store it is asked for.
 | Behaviour | Test |
 |---|---|
 | Story 61 Contract, with a real session daemon: copies made from restorations the monitor library gives before, while and after a session writes, each fed the presentation after it, paint what the library's own model paints after every step: Displays cut inside sequences and characters, a resize between that supersedes the copies, and the view frozen at the command's end | `copies_fed_restorations_and_then_the_presentation_paint_what_the_model_paints` |
+| CTL-05 Contract, with a real session daemon (#1919): a key typed before the monitor hears of a resize's restoration, one typed while it is on its way and one typed once it takes input reach the session in order, each once | `keys_typed_around_a_resize_reach_the_session_in_order_and_once` |
 
 ### Monitor (#74, spec #73)
 

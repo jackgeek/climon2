@@ -9,10 +9,19 @@ name: Release timing
 # xtask/src/release_timing/bounds.rs (docs/for-humans/quality-runners.md,
 # "Release timing").
 #
-# It runs on every push to main and on every release (release.yml calls it
-# with the release's own archives), never on pull requests: as with the
-# Quality gates, a fork's pull request could rewrite the workflow that guards
-# the machines, and only people with write access can push.
+# It runs once a day on main, by hand, and on every release (release.yml
+# calls it with the release's own archives), and no longer on every push to
+# main (owner decision, 2026-12-22, #1940): each run takes every own machine
+# in turn, and main changes many times a day. The daily run does nothing on a
+# day main's head was already timed (tools/release-timing-due.py).
+#
+# It never runs on pull requests: as with the Quality gates, a fork's pull
+# request could rewrite the workflow that guards the machines. None of its
+# three starts is open to a fork. GitHub runs a schedule only from the
+# default branch of the repository that holds it, so a fork's schedule runs
+# in the fork, which has none of these machines and no CLIMON2_OWN_RUNNERS;
+# only people with write access can start a run by hand or push a release's
+# tag.
 #
 # Each system's job runs only while its platform is listed in the repository
 # variable CLIMON2_OWN_RUNNERS, and only while no Quality gate loads its
@@ -30,8 +39,9 @@ name: Release timing
 # takes the Windows runner and the Linux gate's group. The macOS job takes
 # the MacBook's runner and its gate's group.
 on:
-  push:
-    branches: [main]
+  schedule:
+    - cron: "23 4 * * *"
+  workflow_dispatch:
   workflow_call:
     inputs:
       candidate_built:
@@ -46,10 +56,37 @@ env:
   CARGO_TARGET_DIR: target/release-timing
 
 jobs:
+  # Whether the daily run has anything to time: not when a daily or manual
+  # run already timed this commit. Only the schedule asks. A failed look-up
+  # leaves the answer empty, and any doubt runs the suite.
+  due:
+    name: Find whether main changed since it was timed
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    continue-on-error: true
+    # actions: read lists this workflow's earlier runs, as quality.yml's
+    # prior job does.
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      due: ${{ steps.due.outputs.due }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: due
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/release-timing-due.py --repo "$GITHUB_REPOSITORY" --commit "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID" | tee -a "$GITHUB_OUTPUT"
+
   # The archives, on hosted runners: a release brings its own.
   dist:
     name: Release artifact / ${{ matrix.platform }}
-    if: ${{ !inputs.candidate_built }}
+    needs: due
+    if: >-
+      !cancelled()
+      && !inputs.candidate_built
+      && needs.due.outputs.due != 'false'
     strategy:
       fail-fast: false
       matrix:
@@ -102,7 +139,7 @@ jobs:
     needs: dist
     if: >-
       !cancelled()
-      && (needs.dist.result == 'success' || needs.dist.result == 'skipped')
+      && (needs.dist.result == 'success' || (inputs.candidate_built && needs.dist.result == 'skipped'))
       && contains(vars.CLIMON2_OWN_RUNNERS, 'linux')
     runs-on: [self-hosted, Linux, X64, climon2-quality]
     # The Linux runner keeps the Linux gate out; the group keeps the
@@ -160,7 +197,7 @@ jobs:
     needs: [dist, linux]
     if: >-
       !cancelled()
-      && (needs.dist.result == 'success' || needs.dist.result == 'skipped')
+      && (needs.dist.result == 'success' || (inputs.candidate_built && needs.dist.result == 'skipped'))
       && contains(vars.CLIMON2_OWN_RUNNERS, 'windows')
     runs-on: [self-hosted, Windows, X64, climon2-quality]
     # The Windows runner keeps the Windows gate out; the group keeps the
@@ -216,7 +253,7 @@ jobs:
     needs: dist
     if: >-
       !cancelled()
-      && (needs.dist.result == 'success' || needs.dist.result == 'skipped')
+      && (needs.dist.result == 'success' || (inputs.candidate_built && needs.dist.result == 'skipped'))
       && contains(vars.CLIMON2_OWN_RUNNERS, 'macos')
     runs-on: [self-hosted, macOS, X64, climon2-quality]
     # The MacBook runs only the macOS gate; its runner and its group keep

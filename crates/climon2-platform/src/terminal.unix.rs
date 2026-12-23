@@ -16,7 +16,10 @@ use std::{
     fs::File,
     io::{self, Read, Write},
     mem::MaybeUninit,
-    os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd},
+    os::{
+        fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd},
+        unix::net::UnixStream,
+    },
     sync::{
         Arc, Mutex, Once,
         atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -136,6 +139,9 @@ pub(super) struct Signals {
     resize: Arc<AtomicBool>,
     termination: Arc<AtomicUsize>,
     registrations: Vec<SigId>,
+    /// The daemon's self-pipe: readable once a signal its session loop
+    /// waits for arrived.
+    wakes: Option<UnixStream>,
 }
 
 impl Signals {
@@ -157,7 +163,41 @@ impl Signals {
                 .push(unsafe { signal_hook::low_level::register(signal, || {})? });
         }
         signals.register_termination(SIGTERM)?;
+        signals.register_wakes(&[SIGTERM, SIGCHLD])?;
         Ok(signals)
+    }
+
+    /// Each of `wakes` makes the self-pipe readable. A signal's actions run
+    /// in the order they were registered, so a termination is registered
+    /// before its wake: a loop the wake starts finds the termination.
+    fn register_wakes(&mut self, wakes: &[i32]) -> io::Result<()> {
+        let (read, write) = UnixStream::pair()?;
+        read.set_nonblocking(true)?;
+        self.wakes = Some(read);
+        wakes
+            .iter()
+            .try_for_each(|&signal| self.register_wake(signal, &write))
+    }
+
+    fn register_wake(&mut self, signal: i32, write: &UnixStream) -> io::Result<()> {
+        let write = write.try_clone()?;
+        self.registrations
+            .push(signal_hook::low_level::pipe::register(signal, write)?);
+        Ok(())
+    }
+
+    pub(super) fn watch(&self) -> Watch<'_> {
+        self.wakes.as_ref().map_or_else(Watch::idle, |wakes| {
+            Watch::new(wakes.as_fd(), Interest::Read)
+        })
+    }
+
+    pub(super) fn take_wakes(&self) {
+        let Some(mut wakes) = self.wakes.as_ref() else {
+            return;
+        };
+        // Ends once the pipe is empty, with the error that says so.
+        let _ = io::copy(&mut wakes, &mut io::sink());
     }
 
     fn empty() -> Self {
@@ -165,6 +205,7 @@ impl Signals {
             resize: Arc::default(),
             termination: Arc::default(),
             registrations: Vec::new(),
+            wakes: None,
         }
     }
 

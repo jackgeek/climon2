@@ -5,6 +5,7 @@ use climon2_core::{
     wire::{self, ControlRecord, Counter, FatalCode, FrameLimit, Request},
 };
 use climon2_platform::runtime::SocketStream;
+use climon2_platform::waiting::{Interest, Watch};
 use std::{
     collections::VecDeque,
     io::{self, Read, Write},
@@ -235,6 +236,24 @@ impl Connection {
     /// False once the connection failed or is closing.
     pub fn receiving(&self) -> bool {
         !self.close_when_empty
+    }
+
+    /// Work the session loop looks at every tick: output queued, a hello
+    /// still due, or a close it has yet to make.
+    pub fn timed(&self) -> bool {
+        !self.available() || !self.receiving() || self.protocol == Protocol::AwaitingHello
+    }
+
+    /// What the session loop's wait watches the connection for: frames
+    /// while it receives, and room while output is queued.
+    pub fn watch(&self) -> Option<Watch<'_>> {
+        let interest = match (self.receiving(), self.available()) {
+            (true, true) => Interest::Read,
+            (true, false) => Interest::ReadWrite,
+            (false, false) => Interest::Write,
+            (false, true) => return None,
+        };
+        Some(Watch::new(&self.stream, interest))
     }
 
     /// `None` once nothing is readable; `Some(None)` after part of a frame.
@@ -482,5 +501,39 @@ mod tests {
         let oversized = wire::Frame::new(0x41, vec![b' '; 1_048_576]);
         assert!(connection.queue_wire(&oversized).is_err());
         assert_eq!(connection.queued_bytes(), 4 + 1_048_576 + SLOT);
+    }
+
+    /// Whether the session loop's wait would end at once for `connection`,
+    /// and whether it saw input; `None` when it is not watched.
+    fn woken(connection: &Connection) -> Option<(bool, bool)> {
+        use climon2_platform::waiting;
+        let mut watches = [connection.watch()?];
+        let ready = waiting::wait(&mut watches, Duration::ZERO).unwrap() == 1;
+        Some((ready, watches[0].readable()))
+    }
+
+    /// #1461: the session loop looks every tick at a connection still
+    /// without its hello, with output queued, or closing; otherwise it
+    /// sleeps until its frames arrive. A connection that receives is watched for
+    /// frames, and also for room while output is queued; one closing is
+    /// watched only for room, and not at all once its output is written.
+    #[test]
+    fn the_loop_watches_a_connection_for_frames_and_room_and_times_its_hello_and_output() {
+        use std::io::Write;
+        let (mut connection, mut peer) = connection();
+        assert!(connection.timed());
+        assert_eq!(woken(&connection), Some((false, false)));
+        connection.protocol = Protocol::Revision1(None);
+        assert!(!connection.timed());
+        connection.queue_bytes(vec![1]).unwrap();
+        assert!(connection.timed());
+        assert_eq!(woken(&connection), Some((true, false)));
+        peer.write_all(b"x").unwrap();
+        assert_eq!(woken(&connection), Some((true, true)));
+        connection.close_after_flush();
+        assert_eq!(woken(&connection), Some((true, false)));
+        connection.flush().unwrap();
+        assert!(connection.timed());
+        assert_eq!(woken(&connection), None);
     }
 }

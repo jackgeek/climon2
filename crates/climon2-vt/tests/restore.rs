@@ -4,7 +4,8 @@ use alacritty_terminal::grid::Dimensions;
 use climon2_vt::{Geometry, Presentation};
 use support::*;
 
-const PROLOGUE: &str = "\x1b[?2026l\x1b[r\x1b[?6l\x1b[4l\x1b[20l\x1b[?7h\x1b[0m";
+const PROLOGUE: &str =
+    "\x1b[?2026l\x1b[r\x1b[?6l\x1b[4l\x1b[20l\x1b[?7h\x1b[0m\x0f\x1b(B\x1b)B\x1b[?5W";
 const NOTICE: &str = "\x1b[0m[climon2: older session scrollback was discarded]\r\n";
 const NOTICE_TEXT: &str = "[climon2: older session scrollback was discarded]";
 const MODES: &str = "\x1b[?1l\x1b>\x1b[?2004l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1005l\x1b[?1004l\x1b[?1007l\x1b[?25h\x1b[0 q";
@@ -39,6 +40,7 @@ fn a_normal_only_restoration_is_lead_history_scroll_off_screen_then_suffix() {
         "\x1b[1;1H\x1b[0mc\x1b[0m\x1b[2;1H\x1b[0md\x1b[0m\x1b[3;1H\x1b[0me\x1b[0m",
         "\x1b[1;1H\x1b[0m\x1b7\x1b[3;2H\x1b[0m",
         MODES,
+        "\x1b[3;1H\x1b[0me",
         DIRECT_MODES,
         "\x1b[3;2H\x1b[0m",
         "\x1b]2;c2 exec app\x1b\\",
@@ -611,6 +613,7 @@ fn a_canonical_restoration_is_the_session_at_its_geometry_for_a_fresh_terminal()
         "\x1b[1;1H\x1b[0mb\x1b[0m\x1b[2;1H\x1b[0mc\x1b[0m\x1b[3;1H\x1b[0md\x1b[0m\x1b[4;1H\x1b[0me\x1b[0m",
         "\x1b[1;1H\x1b[0m\x1b7\x1b[4;2H\x1b[0m",
         MODES,
+        "\x1b[4;1H\x1b[0me",
         DIRECT_MODES,
         "\x1b[4;2H\x1b[0m",
         "\x1b]2;c2 exec app\x1b\\",

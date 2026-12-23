@@ -394,9 +394,9 @@ impl Monitor {
     fn drive(&mut self, drive: Drive, consumer: &dyn Consumer) {
         match drive {
             Drive::TakeControl => self.take_control(consumer),
-            Drive::Input(bytes) => self.submit(bytes, consumer),
-            Drive::Paste(part) => self.paste(part, consumer),
             Drive::Resize => self.resize(consumer),
+            Drive::Paste(part) => self.paste(part, consumer),
+            typed => self.give(typed, consumer),
         }
     }
 
@@ -545,7 +545,8 @@ impl Monitor {
     }
 
     /// What each terminal owes its application before the frame: the end
-    /// marker of a paste cut short ([`Terminal::paste_end`]), then
+    /// marker of a paste cut short ([`Terminal::paste_end`]), the keys kept
+    /// for a resize's restoration ([`Terminal::kept_input`]), then
     /// application focus (spec #73, "Application focus"). The selected
     /// session is focused while it has the user's focus in its consumer
     /// (`Presence::attended`) and its consumer's window has focus; every
@@ -557,8 +558,12 @@ impl Monitor {
         let focused = holder.and_then(|holder| holder.focused(consumer));
         for (id, terminal) in &mut self.terminals {
             let desired = focused == Some(id);
-            let owed = terminal.paste_end();
-            for request in owed.into_iter().chain(terminal.focus(desired)) {
+            let owed = [
+                terminal.paste_end(),
+                terminal.kept_input(),
+                terminal.focus(desired),
+            ];
+            for request in owed.into_iter().flatten() {
                 self.supervisor.request(id, request);
             }
         }
