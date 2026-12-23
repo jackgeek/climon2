@@ -14,8 +14,8 @@
 //!
 //! Where notifications are not offered nothing is read, made, written or
 //! sent, and every request is refused with the reason: the setting
-//! `web.notifications.enabled` is off, the file of subscriptions is
-//! damaged, or this build has nothing that reaches a push service.
+//! `web.notifications.enabled` is off, or the file of subscriptions or of
+//! paired browsers is damaged.
 use super::{
     hosts::{self, Hosts},
     outbox::Told,
@@ -30,8 +30,6 @@ use std::sync::mpsc::Sender;
 
 /// Why nothing is offered with the setting off.
 pub(crate) const TURNED_OFF: &str = "Notifications are turned off on the serving machine.";
-/// Why nothing is offered by a build that reaches no push service.
-pub(crate) const NO_CARRIER: &str = "This version of climon2 cannot send notifications yet.";
 /// Why a browser without a subscription cannot choose what its
 /// notifications say.
 pub(crate) const NOT_ON: &str = "Notifications are not on in this browser.";
@@ -699,10 +697,6 @@ mod tests {
         assert_eq!(
             TURNED_OFF,
             "Notifications are turned off on the serving machine."
-        );
-        assert_eq!(
-            NO_CARRIER,
-            "This version of climon2 cannot send notifications yet."
         );
     }
 }

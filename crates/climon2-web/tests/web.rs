@@ -710,7 +710,7 @@ fn a_run_records_its_start_and_its_stop_and_dates_its_lines_in_local_time() {
         let (hours, minutes) = (seconds / 3600, seconds / 60 % 60);
         format!("{hours:02}:{minutes:02}:{:02}", seconds % 60)
     };
-    let start = [local(0), local(0), local(0), local(0)];
+    let start = [local(0), local(0), local(0), local(0), local(0)];
     assert_eq!(times, [&start[..], &[local(90)]].concat(), "{printed}");
     home.assert_clean();
 }
@@ -731,8 +731,10 @@ fn a_log_that_cannot_be_opened_leaves_it_serving() {
     let stopped = web.stop(Signal::SIGTERM);
     assert_eq!(stopped.status.code(), Some(143));
     let lines = web::lines(&stopped.stdout);
-    assert_eq!(lines.len(), 6, "{lines:?}");
-    assert_eq!(lines[..4], web::start_lines(web_port));
+    assert_eq!(lines.len(), 7, "{lines:?}");
+    let start = web::start_lines(web_port);
+    assert_eq!(lines[..4], start[..4]);
+    assert_eq!(lines[5], start[4]);
     let said = &lines[4];
     assert!(said.starts_with("c2 web: this run has no log ("), "{said}");
     assert!(

@@ -1,8 +1,8 @@
 //! #1418 (spec #1300): what the web monitor's executable does about
 //! notifications when it starts in a home that holds a subscription. The
 //! scenario with real sessions is WPUSH-02 (`climon2-e2e`,
-//! `tests/web_notifications.rs`); these tests hold which build can reach
-//! a push service at all.
+//! `tests/web_notifications.rs`); these tests hold what a test build can
+//! reach: the push service stand-in it is told of, and nothing else.
 #![cfg(unix)]
 
 mod installed;
@@ -77,10 +77,7 @@ fn log_of_a_start_with(stand_in: Option<&str>, settings: &str) -> String {
     // once the web monitor serves.
     if settings.is_empty() {
         give_up::wait_for("the log to say what became of notifications", || {
-            let log = web.log();
-            let said =
-                log.contains("notifications offered") || log.contains("notifications not sent");
-            said.then_some(())
+            web.log().contains("notifications offered").then_some(())
         });
     }
     let file = web.log_file();
@@ -90,31 +87,28 @@ fn log_of_a_start_with(stand_in: Option<&str>, settings: &str) -> String {
     log
 }
 
-const NOT_SENT: &str = "notifications not sent: this build cannot reach a push service yet";
-
-/// A test build that is told of the push service stand-in sends through
-/// it, and its log says so. Told of nothing, it sends nothing and says
-/// that, once: it has no other way to a push service.
+/// A test build offers notifications as a shipped one does, and its log
+/// says what carries them: the push service stand-in it is told of, or,
+/// told of none or of an address that is not loopback, nothing. It has no
+/// other way to a push service.
 #[test]
 fn a_test_build_sends_through_the_stand_in_it_is_told_of_and_nothing_else() {
     let log = log_of_a_start(Some("127.0.0.1:9"));
     assert!(log.contains("notifications offered"), "{log}");
-    assert!(log.contains("the push service stand-in"), "{log}");
-    assert!(!log.contains(NOT_SENT), "{log}");
-
-    let log = log_of_a_start(None);
-    assert_eq!(log.matches(NOT_SENT).count(), 1, "{log}");
-    assert!(!log.contains("notifications offered"), "{log}");
-}
-
-/// The stand-in is at a loopback address or nowhere: a test build that is
-/// told any other address sends nothing.
-#[test]
-fn an_address_that_is_not_loopback_is_no_stand_in() {
-    for address in ["192.0.2.7:443", "push.example.net:443", "0.0.0.0:80"] {
-        let log = log_of_a_start(Some(address));
-        assert_eq!(log.matches(NOT_SENT).count(), 1, "{address}: {log}");
-        assert!(!log.contains("notifications offered"), "{address}: {log}");
+    assert!(
+        log.contains("through=\"the push service stand-in\""),
+        "{log}"
+    );
+    let nowhere = "through=\"nothing: no push service stand-in is named\"";
+    for address in [
+        None,
+        Some("192.0.2.7:443"),
+        Some("push.example.net:443"),
+        Some("0.0.0.0:80"),
+    ] {
+        let log = log_of_a_start(address);
+        assert!(log.contains("notifications offered"), "{address:?}: {log}");
+        assert!(log.contains(nowhere), "{address:?}: {log}");
     }
 }
 
@@ -127,5 +121,4 @@ fn with_the_setting_off_nothing_is_said_or_sent() {
     let log = log_of_a_start_with(Some("127.0.0.1:9"), off);
     assert!(log.contains("web monitor stopped"), "{log}");
     assert!(!log.contains("notifications offered"), "{log}");
-    assert!(!log.contains(NOT_SENT), "{log}");
 }

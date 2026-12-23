@@ -21,15 +21,16 @@
 //! subscribed. Neither waits for a push service: requests are made, sent
 //! and recorded on a thread of their own (`outbox`).
 //!
-//! **What is not here yet.** A shipped web monitor has nothing that
-//! carries a request to a push service: that needs TLS, which comes with
-//! a later change. Until then it offers no notifications: no browser can
-//! turn them on, no key is made and nothing is sent. It never sends one
-//! without TLS. A test build offers them when a test names the push
-//! service stand-in, and sends to that alone (`stand_in`). Which hosts
-//! are push services, when a notification is withheld, limits, retries
-//! and what follows a pairing's end come with their own tickets.
+//! A request leaves the machine by HTTPS alone, to a known push host or
+//! one the user listed ([`hosts`], `https`). A test build reaches only the
+//! push service stand-in that a test names, and no real push service
+//! (`stand_in`).
+//!
+//! **What is not here yet.** When a notification is withheld because
+//! somebody is looking, limits, retries and what follows a pairing's end
+//! come with their own tickets.
 mod hosts;
+mod https;
 mod news;
 mod outbox;
 mod post;
@@ -99,27 +100,16 @@ fn none(why: impl ToString) -> (Notifier, Subscribers) {
     (Notifier::silent(), Subscribers::none(why))
 }
 
-/// Notifications that are not offered because this build has nothing that
-/// carries them, which the log says when one of `browsers` had subscribed.
-fn unreachable_for(browsers: usize) -> (Notifier, Subscribers) {
-    if browsers > 0 {
-        tracing::warn!(
-            browsers,
-            "notifications not sent: this build cannot reach a push service yet"
-        );
-    }
-    none(subscribers::NO_CARRIER)
-}
-
 /// What carries a request to a push service in this build, and what it
-/// is called in the log. A shipped web monitor has none yet. A test build
-/// has the push service stand-in, when the test names one.
-fn carrier() -> Option<(Box<dyn Carrier>, &'static str)> {
+/// is called in the log. A shipped web monitor's speaks HTTPS to the push
+/// host a subscription names. A test build's speaks HTTPS to the push
+/// service stand-in that a test names, and to nothing else.
+fn carrier() -> (Box<dyn Carrier>, &'static str) {
     #[cfg(feature = "test-hooks")]
-    if let Some(stand_in) = stand_in::StandIn::named() {
-        return Some((Box::new(stand_in), "the push service stand-in"));
-    }
-    None
+    let (https, through) = stand_in::carrier();
+    #[cfg(not(feature = "test-hooks"))]
+    let (https, through) = (https::Https::shipped(), "https");
+    (Box::new(https), through)
 }
 
 /// The key files of the home whose `web` folder is `folder`, its
@@ -168,12 +158,11 @@ fn opening(hosts: &Hosts, counting: &[Subscription]) -> Vec<String> {
 /// Starts what sends the notifications of the home whose `web` folder is
 /// `folder` through `carrier`, and gives what the monitor library's
 /// thread tells it by and what the web monitor's loop subscribes
-/// browsers by. With no carrier nothing is offered, started or sent, and
-/// the log says so once when a browser had subscribed. The same when the
-/// home's files cannot be read as they are.
+/// browsers by. When the home's files cannot be read as they are, nothing
+/// is offered, started or sent, and the log says why.
 fn started(
     folder: &Path,
-    carrier: Option<(Box<dyn Carrier>, &'static str)>,
+    (carrier, through): (Box<dyn Carrier>, &'static str),
     random: Random,
     wall: fn() -> Duration,
     hosts: Hosts,
@@ -184,9 +173,6 @@ fn started(
             tracing::warn!(%error, "notifications not offered");
             return Ok(none(error));
         }
-    };
-    let Some((carrier, through)) = carrier else {
-        return Ok(unreachable_for(counting.len()));
     };
     tracing::info!(browsers = counting.len(), through, "notifications offered");
     let outbox = Outbox {
@@ -259,8 +245,8 @@ pub(crate) mod tests {
             Self { posts, status }
         }
 
-        pub(crate) fn carrier(&self) -> Option<(Box<dyn Carrier>, &'static str)> {
-            Some((Box::new(self.clone()), "a test"))
+        pub(crate) fn carrier(&self) -> (Box<dyn Carrier>, &'static str) {
+            (Box::new(self.clone()), "a test")
         }
 
         pub(crate) fn posts(&self) -> Vec<Post> {
@@ -502,18 +488,17 @@ pub(crate) mod tests {
         assert_eq!(kept.awaited(1).len(), 1);
     }
 
-    /// N29, N33: where notifications are not offered nobody is told
-    /// anything, no browser can turn them on and the home gets no key:
-    /// in a build that has no carrier, and when the home's files are
-    /// damaged. Each refusal says why.
+    /// N29: when the home's files are damaged nobody is told anything, no
+    /// browser can turn notifications on and the home gets no key. Each
+    /// refusal says why, and the files are left as they are.
     #[test]
-    fn wpush_01_nothing_is_offered_made_or_sent_without_a_carrier_or_with_damaged_files() {
+    fn wpush_01_nothing_is_offered_made_or_sent_with_damaged_files() {
         let unasked = || -> Vec<Sighting> { panic!("nobody is told") };
         let kept = Kept::answering(Some(201));
         let browser = paired(HERE).browser;
-        let refused = |web: &Path, carrier, why: &str| {
+        let refused = |web: &Path, why: &str| {
             let (mut notifier, mut subscribers) =
-                started(web, carrier, randomness::fill, wall, hosts()).unwrap();
+                started(web, kept.carrier(), randomness::fill, wall, hosts()).unwrap();
             notifier.saw(unasked);
             assert!(!subscribers.is_offered());
             let unavailable = Refused::Unavailable(why.to_owned());
@@ -522,48 +507,26 @@ pub(crate) mod tests {
             let turned = subscribers.turn_on(&browser, endpoint, public, secret);
             assert!(matches!(turned, Some(Err(Refused::Unavailable(_)))));
             assert!(!web.join(token::FILE).exists());
+            assert!(subscribers.lines().is_empty(), "nothing is said either");
         };
-        let no_carrier = "This version of climon2 cannot send notifications yet.";
-        let (_folder, web) = home(&[]);
-        refused(&web, None, no_carrier);
-        assert!(!web.join(subscriptions::FILE).exists());
         let (_folder, web) = home(&[entry(HERE)]);
-        refused(&web, None, no_carrier);
         std::fs::write(web.join(subscriptions::FILE), "{").unwrap();
         let damaged = "subscriptions.json is damaged: no notification is sent";
-        refused(&web, kept.carrier(), damaged);
+        refused(&web, damaged);
         assert_eq!(std::fs::read(web.join(subscriptions::FILE)).unwrap(), b"{");
         std::fs::write(web.join("browsers.json"), "{").unwrap();
         std::fs::write(web.join(subscriptions::FILE), file(&[entry(HERE)])).unwrap();
         let damaged = "browsers.json is damaged: no browser was added or removed";
-        refused(&web, kept.carrier(), damaged);
+        refused(&web, damaged);
         Notifier::silent().saw(unasked);
         assert!(kept.posts().is_empty());
     }
 
-    /// A build with no carrier says once, when it starts, that a browser
-    /// which subscribed is sent nothing, and says nothing when none did.
+    /// The start is one record: how many paired browsers are subscribed,
+    /// and what carries their notifications.
     #[test]
-    fn a_build_without_a_carrier_says_that_subscribed_browsers_are_sent_nothing() {
+    fn the_start_records_how_many_paired_browsers_are_subscribed() {
         use crate::log::tests::{Held, logged};
-        let said = |entries: &[Value]| {
-            let (_folder, web) = home(entries);
-            let held = Held::with_room(usize::MAX);
-            logged(&held, |_| {
-                started(&web, None, randomness::fill, wall, hosts()).map(|_| ())
-            })
-            .unwrap();
-            held.text()
-        };
-        assert_eq!(said(&[]), "");
-        assert_eq!(said(&[entry("http://localhost:1")]), "", "not paired");
-        let log = said(&[entry(HERE)]);
-        assert_eq!(log.lines().count(), 1, "{log}");
-        assert!(log.contains(" WARN "), "{log}");
-        let record =
-            "notifications not sent: this build cannot reach a push service yet browsers=1";
-        assert!(log.trim_end().ends_with(record), "{log}");
-        // With a carrier the start says how many browsers are subscribed.
         let (_folder, web) = home(&[entry(HERE), entry("http://localhost:1")]);
         let held = Held::with_room(usize::MAX);
         let kept = Kept::answering(Some(201));
@@ -655,9 +618,6 @@ pub(crate) mod tests {
         let line = "notifications: browsers that have them on: 0. They go only to the push \
                     services of Apple, Google, Microsoft and Mozilla.";
         assert_eq!(subscribers.lines(), [line]);
-        // Where nothing is offered, nothing is said.
-        let (_, mut subscribers) = started(&web, None, randomness::fill, wall, hosts()).unwrap();
-        assert!(subscribers.lines().is_empty());
     }
 
     /// C19: with the setting off nothing is read, so not even a damaged
@@ -682,20 +642,10 @@ pub(crate) mod tests {
         assert_eq!(subscribers.turn_off(&browser), Err(unavailable()));
         assert_eq!(subscribers.hide_names(&browser, true), Err(unavailable()));
         assert!(!missing.exists(), "not even the folder is opened");
-        // Allowed, the home is read: this build names no carrier here.
+        assert!(subscribers.lines().is_empty(), "and nothing is said");
+        // Allowed, the home is read and notifications are offered.
         let (_folder, web) = home(&[]);
-        let (mut notifier, _) = start(&web, true, hosts()).unwrap();
-        if std::env::var_os("CLIMON2_WEB_PUSH_STAND_IN").is_none() {
-            notifier.saw(|| panic!("nobody is told"));
-        }
-    }
-
-    /// A build without `test-hooks` has no carrier at all, and a test
-    /// build has none unless a test names the stand-in.
-    #[test]
-    fn no_carrier_unless_a_test_names_the_stand_in() {
-        if std::env::var_os("CLIMON2_WEB_PUSH_STAND_IN").is_none() {
-            assert!(carrier().is_none());
-        }
+        let (_, subscribers) = start(&web, true, hosts()).unwrap();
+        assert!(subscribers.is_offered());
     }
 }

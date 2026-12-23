@@ -125,6 +125,9 @@ impl Begun<'_> {
         let serving = start::start(home, &listen, self.started.wall, &given)?;
         records.started(self.started, &serving)?;
         served(serving, monitor(home, executables), |doors| {
+            // What the start says of notifications is said before the
+            // first turn, so that a stop cannot come before it.
+            records.notifications(self.started, &doors.notifications.lines());
             let stopped = || self.signals.termination_signal();
             serve::until_stopped(doors, clock, records, stopped)
         })

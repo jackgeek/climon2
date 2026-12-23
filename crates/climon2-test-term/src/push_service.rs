@@ -11,9 +11,14 @@
 //! uses; its own tests hold what it makes with them to the RFCs' worked
 //! examples.
 //!
-//! It listens on a loopback address and speaks plain HTTP: a test build
-//! of the web monitor is told its address (`CLIMON2_WEB_PUSH_STAND_IN`),
-//! and sends there whatever push service a subscription names.
+//! It listens on a loopback address and speaks HTTPS, as a push service
+//! does, with a certificate of its own that is made new each time it
+//! starts. A test build of the web monitor is told its address
+//! ([`VARIABLE`]) and the file of its certificate ([`CERTIFICATE`]), and
+//! sends there whatever push service a subscription names. Its
+//! certificate is for the names in [`NAMES`] and no other, so a request
+//! for any other host fails as it would at a real push service. A shipped
+//! web monitor does not take its certificate at all.
 use crate::give_up;
 use aes_gcm::{Aes128Gcm, KeyInit as _, aead::AeadInOut as _};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -23,13 +28,20 @@ use p256::{
     ecdsa::{Signature, VerifyingKey, signature::Verifier as _},
     elliptic_curve::{Generate as _, sec1::ToSec1Point as _},
 };
+use rustls::{
+    ServerConfig, ServerConnection,
+    crypto::aws_lc_rs,
+    pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer},
+};
 use sha2_current::Sha256;
 use std::{
-    io::{self, Read as _, Write as _},
+    ffi::OsString,
+    io::{self, Read, Write as _},
     net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream},
+    path::Path,
     sync::{
         Arc, Mutex, PoisonError,
-        atomic::{AtomicBool, AtomicU16, Ordering},
+        atomic::{AtomicBool, Ordering},
     },
     thread,
 };
@@ -37,6 +49,21 @@ use std::{
 /// The variable that tells a test build of the web monitor where the
 /// stand-in listens.
 pub const VARIABLE: &str = "CLIMON2_WEB_PUSH_STAND_IN";
+/// The variable that tells a test build of the web monitor which file
+/// holds the stand-in's certificate, in DER.
+pub const CERTIFICATE: &str = "CLIMON2_WEB_PUSH_STAND_IN_CERTIFICATE";
+/// The host names the stand-in's certificate is for: the host of
+/// [`ORIGIN`], every host under `example.org`, and the known push hosts
+/// of ADR 0020. A `*` stands for one label.
+pub const NAMES: [&str; 7] = [
+    "push.example.net",
+    "*.example.org",
+    "*.push.apple.com",
+    "fcm.googleapis.com",
+    "jmt17.google.com",
+    "*.notify.windows.com",
+    "*.push.services.mozilla.com",
+];
 /// The origin of the push service that the stand-in's subscriptions name.
 /// Nothing answers at it: the name is reserved for examples.
 pub const ORIGIN: &str = "https://push.example.net";
@@ -254,13 +281,62 @@ fn getrandom(bytes: &mut [u8]) {
     climon2_platform::randomness::fill(bytes).expect("random bytes");
 }
 
+/// What the stand-in answers with: a status, and header lines of its
+/// own, each ended with a line break.
+type Answer = (u16, String);
+
 /// The stand-in while it listens.
 pub struct PushService {
     address: SocketAddr,
     received: Arc<Mutex<Vec<Received>>>,
     stopped: Arc<AtomicBool>,
-    /// The status it answers with.
-    status: Arc<AtomicU16>,
+    answer: Arc<Mutex<Answer>>,
+    /// Its certificate, in DER.
+    certificate: Vec<u8>,
+    /// The file that holds the certificate while the stand-in lives.
+    file: tempfile::NamedTempFile,
+}
+
+/// A TLS server that shows `certificate`, whose key is `key`.
+fn server(certificate: &rcgen::CertifiedKey) -> Arc<ServerConfig> {
+    let key = PrivatePkcs8KeyDer::from(certificate.key_pair.serialize_der());
+    let builder = ServerConfig::builder_with_provider(Arc::new(aws_lc_rs::default_provider()))
+        .with_safe_default_protocol_versions()
+        .expect("TLS 1.3");
+    let config = builder
+        .with_no_client_auth()
+        .with_single_cert(
+            vec![certificate.cert.der().clone()],
+            PrivateKeyDer::Pkcs8(key),
+        )
+        .expect("the stand-in's own certificate");
+    Arc::new(config)
+}
+
+/// One connection: the TLS handshake, one request, which is kept in
+/// `kept`, and the answer `answer` holds then.
+fn serve(
+    mut stream: TcpStream,
+    config: &Arc<ServerConfig>,
+    kept: &Mutex<Vec<Received>>,
+    answer: &Mutex<Answer>,
+) -> io::Result<()> {
+    let mut tls = ServerConnection::new(Arc::clone(config)).map_err(io::Error::other)?;
+    let mut secure = rustls::Stream::new(&mut tls, &mut stream);
+    let request = request(&mut secure)?;
+    kept.lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .push(request);
+    let (status, headers) = answer
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    let answer = format!(
+        "HTTP/1.1 {status} Answered\r\n{headers}Content-Length: 0\r\nConnection: close\r\n\r\n"
+    );
+    secure.write_all(answer.as_bytes())?;
+    secure.conn.send_close_notify();
+    secure.flush()
 }
 
 impl PushService {
@@ -270,50 +346,83 @@ impl PushService {
     ///
     /// # Panics
     ///
-    /// When it cannot listen.
+    /// When it cannot listen, make its certificate or write it to a file.
     #[must_use]
     pub fn start() -> Self {
+        let names = NAMES.map(str::to_owned).to_vec();
+        let made = rcgen::generate_simple_self_signed(names).expect("a certificate");
+        let certificate = made.cert.der().to_vec();
+        let mut file = tempfile::NamedTempFile::new().expect("a file for the certificate");
+        file.write_all(&certificate).expect("write the certificate");
+        let config = server(&made);
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("a loopback port");
         let address = listener.local_addr().expect("its address");
         let received = Arc::new(Mutex::new(Vec::new()));
         let stopped = Arc::new(AtomicBool::new(false));
         let (kept, stop) = (Arc::clone(&received), Arc::clone(&stopped));
-        let status = Arc::new(AtomicU16::new(201));
-        let answered = Arc::clone(&status);
+        let answer = Arc::new(Mutex::new((201, String::new())));
+        let answered = Arc::clone(&answer);
         thread::spawn(move || {
             for stream in listener.incoming() {
                 if stop.load(Ordering::Acquire) {
                     return;
                 }
-                let Ok(mut stream) = stream else { continue };
-                if let Ok(request) = request(&mut stream) {
-                    kept.lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .push(request);
-                    let status = answered.load(Ordering::Acquire);
-                    let answer = format!("HTTP/1.1 {status} Answered\r\nContent-Length: 0\r\n\r\n");
-                    let _ = stream.write_all(answer.as_bytes());
-                }
+                let Ok(stream) = stream else { continue };
+                // What is no TLS, or no request, is not kept or answered.
+                let _ = serve(stream, &config, &kept, &answered);
             }
         });
         Self {
             address,
             received,
             stopped,
-            status,
+            answer,
+            certificate,
+            file,
         }
     }
 
     /// Has it answer every request from now on with `status`, such as 410
     /// for a subscription that is gone. It still keeps what it receives.
     pub fn answer_with(&self, status: u16) {
-        self.status.store(status, Ordering::Release);
+        self.answer_as(status, "");
+    }
+
+    /// As [`Self::answer_with`], with `headers` in the answer: header
+    /// lines, each ended with a line break, such as
+    /// `"Location: https://push.example.net/elsewhere\r\n"`.
+    pub fn answer_as(&self, status: u16, headers: &str) {
+        let mut answer = self.answer.lock().unwrap_or_else(PoisonError::into_inner);
+        *answer = (status, headers.to_owned());
     }
 
     /// Where it listens: what [`VARIABLE`] is set to.
     #[must_use]
     pub fn address(&self) -> SocketAddr {
         self.address
+    }
+
+    /// Its certificate, in DER.
+    #[must_use]
+    pub fn certificate(&self) -> &[u8] {
+        &self.certificate
+    }
+
+    /// The file that holds its certificate, in DER, for as long as the
+    /// stand-in lives: what [`CERTIFICATE`] is set to.
+    #[must_use]
+    pub fn certificate_file(&self) -> &Path {
+        self.file.path()
+    }
+
+    /// The variables that tell a test build of the web monitor of this
+    /// stand-in, each with its value.
+    #[must_use]
+    pub fn variables(&self) -> [(&'static str, OsString); 2] {
+        [
+            (VARIABLE, self.address.to_string().into()),
+            (CERTIFICATE, self.file.path().into()),
+        ]
     }
 
     /// Every request that came so far, in the order they came.
@@ -346,7 +455,7 @@ impl Drop for PushService {
 
 /// Reads one request from `stream`: its head, by `httparse`, and as many
 /// bytes of body as its `Content-Length` says.
-fn request(stream: &mut TcpStream) -> io::Result<Received> {
+fn request(stream: &mut impl Read) -> io::Result<Received> {
     let mut read = Vec::new();
     let mut buffer = [0; 4096];
     loop {
@@ -477,33 +586,72 @@ mod tests {
         assert!(with(format!("Bearer {token}")).vapid().is_err());
     }
 
-    /// A request that comes over loopback is kept whole, and answered as
-    /// a push service that took it.
+    /// A TLS client that takes `certificate` alone, connected to
+    /// `service` under the host name `name`.
+    fn connected(
+        service: &PushService,
+        certificate: &[u8],
+        name: &str,
+    ) -> rustls::StreamOwned<rustls::ClientConnection, TcpStream> {
+        let mut roots = rustls::RootCertStore::empty();
+        roots.add(certificate.to_vec().into()).unwrap();
+        let config =
+            rustls::ClientConfig::builder_with_provider(Arc::new(aws_lc_rs::default_provider()))
+                .with_safe_default_protocol_versions()
+                .unwrap()
+                .with_root_certificates(roots)
+                .with_no_client_auth();
+        let name = rustls::pki_types::ServerName::try_from(name.to_owned()).unwrap();
+        let client = rustls::ClientConnection::new(Arc::new(config), name).unwrap();
+        let stream = TcpStream::connect(service.address()).unwrap();
+        rustls::StreamOwned::new(client, stream)
+    }
+
+    /// What `service` answers to `request`, sent over TLS under the host
+    /// name `name` by a client that takes the stand-in's own certificate.
+    fn asked(service: &PushService, name: &str, request: &[u8]) -> String {
+        let mut stream = connected(service, service.certificate(), name);
+        stream.write_all(request).unwrap();
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).unwrap();
+        answer
+    }
+
+    /// A request that comes over TLS is kept whole, and answered as a
+    /// push service that took it.
     #[test]
     fn a_request_is_kept_whole_and_answered_201() {
         let service = PushService::start();
-        let mut stream = TcpStream::connect(service.address()).unwrap();
-        stream
-            .write_all(b"POST /send/a HTTP/1.1\r\nHost: push.example.net\r\nTTL: 3600\r\nContent-Length: 3\r\n\r\n\x00\x01")
-            .unwrap();
-        stream.write_all(b"\x02").unwrap();
-        let mut answer = String::new();
-        stream.read_to_string(&mut answer).unwrap();
+        let answer = asked(
+            &service,
+            "push.example.net",
+            b"POST /send/a HTTP/1.1\r\nHost: push.example.net\r\nTTL: 3600\r\nContent-Length: 3\r\n\r\n\x00\x01\x02",
+        );
         assert!(answer.starts_with("HTTP/1.1 201 "), "{answer}");
         // Told to answer otherwise, it does from the next request on, and
         // still keeps what it receives.
+        service.answer_as(307, "Location: https://push.example.net/elsewhere\r\n");
+        let moved = asked(
+            &service,
+            "web.push.apple.com",
+            b"POST /send/b HTTP/1.1\r\nContent-Length: 0\r\n\r\n",
+        );
+        assert!(moved.starts_with("HTTP/1.1 307 "), "{moved}");
+        assert!(
+            moved.contains("\r\nLocation: https://push.example.net/elsewhere\r\n"),
+            "{moved}"
+        );
         service.answer_with(410);
-        let mut stream = TcpStream::connect(service.address()).unwrap();
-        stream
-            .write_all(b"POST /send/b HTTP/1.1\r\nContent-Length: 0\r\n\r\n")
-            .unwrap();
-        let mut refused = String::new();
-        stream.read_to_string(&mut refused).unwrap();
+        let refused = asked(
+            &service,
+            "fcm.googleapis.com",
+            b"POST /send/c HTTP/1.1\r\nContent-Length: 0\r\n\r\n",
+        );
         assert!(refused.starts_with("HTTP/1.1 410 "), "{refused}");
-        assert_eq!(service.awaited(2)[1].path, "/send/b");
-        service.answer_with(201);
-        let received = service.awaited(2);
-        assert_eq!(received.len(), 2);
+        assert!(!refused.contains("Location"), "{refused}");
+        let received = service.awaited(3);
+        assert_eq!(received.len(), 3);
+        assert_eq!(received[1].path, "/send/b");
         assert_eq!(
             (received[0].method.as_str(), received[0].path.as_str()),
             ("POST", "/send/a")
@@ -515,5 +663,36 @@ mod tests {
             ["content-length", "host", "ttl"]
         );
         assert_eq!(received[0].body, [0, 1, 2]);
+    }
+
+    /// The stand-in speaks TLS alone, and its certificate is for the
+    /// names of [`NAMES`] alone: what comes as plain HTTP, under another
+    /// name, or from a client that takes another certificate, is neither
+    /// kept nor answered.
+    #[test]
+    fn what_is_no_tls_for_one_of_its_names_is_neither_kept_nor_answered() {
+        let service = PushService::start();
+        let request = b"POST /send/a HTTP/1.1\r\nContent-Length: 0\r\n\r\n";
+        let mut plain = TcpStream::connect(service.address()).unwrap();
+        plain.write_all(request).unwrap();
+        let mut answer = Vec::new();
+        let _ = plain.read_to_end(&mut answer);
+        assert!(!answer.starts_with(b"HTTP/"), "{answer:?}");
+
+        let mut other = connected(&service, service.certificate(), "push.example.com");
+        assert!(other.write_all(request).is_err());
+        let another = PushService::start();
+        let mut wrong = connected(&service, another.certificate(), "push.example.net");
+        assert!(wrong.write_all(request).is_err());
+
+        assert!(asked(&service, "listed.example.org", request).starts_with("HTTP/1.1 201 "));
+        assert_eq!(service.awaited(1).len(), 1);
+        let file = std::fs::read(service.certificate_file()).unwrap();
+        assert_eq!(file, service.certificate());
+        let [address, certificate] = service.variables();
+        assert_eq!(address.0, "CLIMON2_WEB_PUSH_STAND_IN");
+        assert_eq!(address.1, OsString::from(service.address().to_string()));
+        assert_eq!(certificate.0, "CLIMON2_WEB_PUSH_STAND_IN_CERTIFICATE");
+        assert_eq!(certificate.1, service.certificate_file().as_os_str());
     }
 }

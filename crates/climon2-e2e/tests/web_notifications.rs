@@ -17,13 +17,14 @@ use climon2_test_term::{
     browser_pairing::Browser,
     browser_signin::{HELLO, Heard, Socket, VIOLATION},
     give_up,
-    push_service::{ORIGIN, PushService, Received, Subscription, VARIABLE},
+    push_service::{ORIGIN, PushService, Received, Subscription},
     web::{WebClock, WebMonitor},
 };
 use climon2_transport_stand_in::{Headers, Transport};
 use nix::sys::signal::Signal;
 use serde_json::{Value, json};
 use std::{
+    ffi::OsString,
     fs::{self, OpenOptions},
     io::Write as _,
     os::unix::fs::{OpenOptionsExt, PermissionsExt},
@@ -116,7 +117,9 @@ fn started_again(package: &Package, service: &PushService) -> WebMonitor {
     let clock = WebClock::stopped(package.isolation.home().join("web-clock-again"));
     let mut command = c2(package, &["web"]);
     command.env("CLIMON2_WEB_CLOCK", clock.file());
-    command.env(VARIABLE, service.address().to_string());
+    for (variable, value) in service.variables() {
+        command.env(variable, value);
+    }
     WebMonitor::start(&package.isolation, &command)
         .unwrap_or_else(|refused| panic!("c2 web did not start again: {refused:?}"))
 }
@@ -180,9 +183,10 @@ fn mode(path: &Path) -> u32 {
 /// service is asked to hold each for an hour. The home's key is made by
 /// the first notification, owner-only.
 ///
-/// A release archive has no way to be told of the stand-in, which only a
-/// test build is (`CLIMON2_WEB_PUSH_STAND_IN`), and sends nothing yet: the
-/// scenario does not run against one.
+/// A release archive sends to real push services alone and has no way
+/// to be told of the stand-in, which only a test build is
+/// (`CLIMON2_WEB_PUSH_STAND_IN`), and no test contacts a real push
+/// service: the scenario does not run against one.
 #[test]
 fn wpush_02_each_notification_is_sealed_for_its_browser_and_all_are_one_size() {
     if archive() {
@@ -365,15 +369,22 @@ fn wpush_02_each_notification_is_sealed_for_its_browser_and_all_are_one_size() {
 }
 
 /// `c2 web` in the package's home on a free port, on a clock that stands
-/// still, told of the push service stand-in at `stand_in`, with `rest` as
-/// the rest of its `config.toml`.
-fn told_of(package: &Package, stand_in: &str, rest: &str) -> WebMonitor {
+/// still, told of the push service stand-in by `variables`, with `rest`
+/// as the rest of its `config.toml`.
+fn told(package: &Package, variables: [(&str, OsString); 2], rest: &str) -> WebMonitor {
     let clock = WebClock::stopped(package.isolation.home().join("web-clock-told"));
     let mut command = c2(package, &["web"]);
     command.env("CLIMON2_WEB_CLOCK", clock.file());
-    command.env(VARIABLE, stand_in);
+    for (variable, value) in variables {
+        command.env(variable, value);
+    }
     WebMonitor::start_on_free_port(&package.isolation, &command, |port| config(port, rest))
         .unwrap_or_else(|refused| panic!("c2 web did not start: {refused:?}"))
+}
+
+/// As [`told`], of the stand-in `service`.
+fn told_of(package: &Package, service: &PushService, rest: &str) -> WebMonitor {
+    told(package, service.variables(), rest)
 }
 
 /// A web view of `browser` that said `hello`, and its `setup`.
@@ -487,9 +498,10 @@ fn said(request: &Received, to: &Subscription) -> (String, String) {
 /// offers nothing, every request is refused, and an event sends nothing,
 /// though the subscription is still in its file.
 ///
-/// A release archive has no way to be told of the stand-in, which only a
-/// test build is (`CLIMON2_WEB_PUSH_STAND_IN`), and offers no
-/// notifications yet: the scenario does not run against one.
+/// A release archive sends to real push services alone and has no way
+/// to be told of the stand-in, which only a test build is
+/// (`CLIMON2_WEB_PUSH_STAND_IN`), and no test contacts a real push
+/// service: the scenario does not run against one.
 #[test]
 fn wpush_01_nothing_leaves_the_machine_until_a_browser_turns_notifications_on_itself() {
     if archive() {
@@ -502,7 +514,7 @@ fn wpush_01_nothing_leaves_the_machine_until_a_browser_turns_notifications_on_it
     steered(&hub, "one", "Build-quokka-41", &[]);
     steered(&hub, "two", "Deploy-walrus-33", &[]);
     let service = PushService::start();
-    let web = told_of(&hub, &service.address().to_string(), LISTED);
+    let web = told_of(&hub, &service, LISTED);
     let phone = pair(&hub, &web, "phone");
     let tablet = pair(&hub, &web, "tablet");
     let (mut phone_view, setup) = view_of(&phone);
@@ -575,11 +587,7 @@ fn wpush_01_nothing_leaves_the_machine_until_a_browser_turns_notifications_on_it
     web.stop(Signal::SIGTERM);
 
     // The serving machine's setting is off.
-    let web = told_of(
-        &hub,
-        &service.address().to_string(),
-        "web.notifications.enabled = false",
-    );
+    let web = told_of(&hub, &service, "web.notifications.enabled = false");
     let phone = pair(&hub, &web, "phone");
     let (mut view, setup) = view_of(&phone);
     assert_eq!(setup["notifications"], false, "not offered");
@@ -628,8 +636,10 @@ fn sends(web: &WebMonitor, count: usize) -> Vec<String> {
 /// is withheld, because its browser is no longer in the file of paired
 /// browsers, is recorded at the most detailed level alone.
 ///
-/// A release archive has no way to be told of the stand-in and sends
-/// nothing yet: the scenario does not run against one.
+/// A release archive sends to real push services alone and has no way
+/// to be told of the stand-in, which only a test build is
+/// (`CLIMON2_WEB_PUSH_STAND_IN`), and no test contacts a real push
+/// service: the scenario does not run against one.
 #[test]
 fn wlog_07_each_send_is_one_record_and_a_withheld_one_only_at_the_most_detailed_level() {
     if archive() {
@@ -641,7 +651,7 @@ fn wlog_07_each_send_is_one_record_and_a_withheld_one_only_at_the_most_detailed_
     steered(&hub, "one", "Build-quokka-41", &[]);
     steered(&hub, "two", "Deploy-walrus-33", &[]);
     let service = PushService::start();
-    let web = told_of(&hub, &service.address().to_string(), LISTED);
+    let web = told_of(&hub, &service, LISTED);
     let phone = pair(&hub, &web, "phone");
     let tablet = pair(&hub, &web, "tablet");
     let (at_phone, at_tablet) = (Subscription::new("phone"), Subscription::new("tablet"));
@@ -735,9 +745,13 @@ fn wlog_07_each_send_is_one_record_and_a_withheld_one_only_at_the_most_detailed_
     web.stop(Signal::SIGTERM);
 
     // Nothing answers at the stand-in's address any more.
-    let address = service.address().to_string();
+    let variables = service.variables();
+    let certificate = fs::read(service.certificate_file()).unwrap();
+    let kept = hub.isolation.home().join("stand-in-certificate.der");
+    fs::write(&kept, certificate).unwrap();
     drop(service);
-    let web = told_of(&hub, &address, LISTED);
+    let variables = [variables[0].clone(), (variables[1].0, kept.into())];
+    let web = told(&hub, variables, LISTED);
     // The session still needs attention, which this web monitor tells
     // of when it first sees it.
     let records = sends(&web, 1);
@@ -771,9 +785,10 @@ fn wlog_07_each_send_is_one_record_and_a_withheld_one_only_at_the_most_detailed_
 /// public address as `web.addresses` lists it, over HTTPS, for the one
 /// that was paired there.
 ///
-/// A release archive has no way to be told of the stand-in, which only a
-/// test build is (`CLIMON2_WEB_PUSH_STAND_IN`): the scenario does not run
-/// against one.
+/// A release archive sends to real push services alone and has no way
+/// to be told of the stand-in, which only a test build is
+/// (`CLIMON2_WEB_PUSH_STAND_IN`), and no test contacts a real push
+/// service: the scenario does not run against one.
 #[test]
 fn a_notification_opens_the_address_its_browser_was_paired_at() {
     if archive() {
@@ -856,14 +871,15 @@ fn not_known(name: &str, id: &str, host: &str) -> String {
 /// the web view learns only that it did not work, and the serving
 /// machine's terminal names the host and the setting that would allow
 /// it. At each known push host and at a host the setting lists, the
-/// subscription is taken and its test notification is sent. With the
-/// listed host removed from the setting later, its subscription is kept,
-/// named as not working and sent nothing.
+/// subscription is taken and its test notification is sent. An answer
+/// that redirects is not followed. With the listed host removed from the
+/// setting later, its subscription is kept, named as not working and
+/// sent nothing.
 ///
-/// Every request goes to the stand-in, whatever host it names: a test
-/// build has no other way out of the machine. A release archive has no
-/// way to be told of the stand-in, so the scenario does not run against
-/// one.
+/// A release archive sends to real push services alone and has no way
+/// to be told of the stand-in, which only a test build is
+/// (`CLIMON2_WEB_PUSH_STAND_IN`), and no test contacts a real push
+/// service: the scenario does not run against one.
 #[test]
 fn wpush_03_only_a_known_or_listed_push_host_is_ever_sent_to() {
     if archive() {
@@ -875,7 +891,7 @@ fn wpush_03_only_a_known_or_listed_push_host_is_ever_sent_to() {
     let service = PushService::start();
     let both =
         "web.notifications.extra_push_hosts = [\"push.example.net\", \"listed.example.org\"]";
-    let web = told_of(&hub, &service.address().to_string(), both);
+    let web = told_of(&hub, &service, both);
     let port = web.port();
     let phone = pair(&hub, &web, "phone");
     let (mut view, setup) = view_of(&phone);
@@ -942,6 +958,29 @@ fn wpush_03_only_a_known_or_listed_push_host_is_ever_sent_to() {
     let kept = subscriptions(&hub).expect("the subscription");
     assert_eq!(kept.as_array().map(Vec::len), Some(1));
     assert_eq!(kept[0]["endpoint"], at.endpoint_at("listed.example.org"));
+
+    // The push service answers with a redirect: it is not followed. The
+    // one request is recorded as refused, and nothing goes to the address
+    // the answer names, though the stand-in would take it.
+    service.answer_as(307, "Location: https://push.example.net/elsewhere\r\n");
+    steer(&hub, "one", "blocked");
+    let session = seen(&mut view, "Build-quokka-41", "needs_attention");
+    let refused_send = format!(
+        "notification not sent browser=\"{}\" host=\"listed.example.org\" kind=\"attention\" \
+         session=\"{session}\" result=\"refused\"",
+        phone.browser_id()
+    );
+    give_up::wait_for("the record of the send that was redirected", || {
+        web.log().contains(&refused_send).then_some(())
+    });
+    let received = service.received();
+    assert_eq!(
+        received.len(),
+        taken.len() + 1,
+        "one request, and no second"
+    );
+    assert!(received.iter().all(|request| request.path == path));
+    service.answer_with(201);
     web.check_contacts();
 
     // The terminal named each refused host with the setting, and at the
@@ -970,9 +1009,8 @@ fn wpush_03_only_a_known_or_listed_push_host_is_ever_sent_to() {
     assert!(lines.iter().all(|line| !line.contains(&path)), "{lines:?}");
 
     // The host is removed from the setting: the subscription is kept,
-    // named as not working, and sent nothing, though its session needs
-    // attention.
-    steer(&hub, "one", "blocked");
+    // named as not working, and sent nothing, though its session still
+    // needs attention, which a web monitor tells of when it first sees it.
     let config_file = hub.isolation.climon2_home().join("config.toml");
     fs::write(config_file, config(port, LISTED)).unwrap();
     let web = started_again(&hub, &service);
@@ -997,7 +1035,7 @@ fn wpush_03_only_a_known_or_listed_push_host_is_ever_sent_to() {
     assert!(!log.contains("notification sent"), "{log}");
     assert_eq!(
         service.received().len(),
-        taken.len(),
+        taken.len() + 1,
         "nothing more is sent"
     );
     assert_eq!(subscriptions(&hub), Some(kept), "it is kept");

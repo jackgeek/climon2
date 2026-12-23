@@ -8,11 +8,8 @@
 //! `Topic` header.
 //!
 //! A [`Carrier`] takes a request to the push service and brings back the
-//! status of the answer. The carrier of a shipped web monitor speaks TLS;
-//! it comes with a later change, and until then a shipped web monitor has
-//! none and sends nothing. No carrier speaks plain HTTP to a push
-//! service, and a shipped web monitor holds no code that writes a request
-//! as plain HTTP: that is the test build's alone (`stand_in`).
+//! status of the answer. The one carrier speaks HTTPS (`https`): nothing
+//! in the web monitor writes a request as plain HTTP.
 use std::io;
 
 /// How many seconds a push service may hold a notification that it cannot
@@ -71,15 +68,6 @@ impl Endpoint {
         path.bytes().all(|byte| byte.is_ascii_graphic())
     }
 
-    /// The path and the query a request names.
-    #[cfg_attr(
-        not(feature = "test-hooks"),
-        expect(dead_code, reason = "the carrier that speaks TLS sends it")
-    )]
-    pub(crate) fn path(&self) -> &str {
-        &self.path
-    }
-
     /// The push host: the host name alone, which a record of a send names.
     pub(crate) fn host(&self) -> &str {
         let (host, _) = self
@@ -111,18 +99,13 @@ pub(crate) struct Post {
 }
 
 impl Post {
-    /// The headers of the request, in the order they are sent.
-    #[cfg_attr(
-        not(feature = "test-hooks"),
-        expect(dead_code, reason = "the carrier that speaks TLS sends them")
-    )]
+    /// The headers the request says, beside the two that follow from
+    /// its address and its body: `Host` and `Content-Length`.
     pub(crate) fn headers(&self) -> Vec<(&'static str, String)> {
         vec![
-            ("Host", self.endpoint.authority.clone()),
             ("Authorization", self.authorization.clone()),
             ("Content-Encoding", "aes128gcm".to_owned()),
             ("Content-Type", "application/octet-stream".to_owned()),
-            ("Content-Length", self.body.len().to_string()),
             ("TTL", HOLD_SECONDS.to_string()),
             ("Urgency", "high".to_owned()),
             ("Connection", "close".to_owned()),
@@ -158,11 +141,9 @@ pub(crate) mod tests {
     fn wpush_02_a_request_asks_for_an_hour_and_carries_no_topic() {
         let headers = post().headers();
         let expected = [
-            ("Host", "push.example.net"),
             ("Authorization", "vapid t=token, k=key"),
             ("Content-Encoding", "aes128gcm"),
             ("Content-Type", "application/octet-stream"),
-            ("Content-Length", "5"),
             ("TTL", "3600"),
             ("Urgency", "high"),
             ("Connection", "close"),
@@ -173,10 +154,6 @@ pub(crate) mod tests {
             .collect();
         assert_eq!(headers, expected);
         assert_eq!(HOLD_SECONDS, 3600);
-        assert_eq!(
-            post().endpoint.path(),
-            "/push/JzLQ3raZJfFBR0aqvOMsLrt54w4rJUsV"
-        );
     }
 
     #[test]
