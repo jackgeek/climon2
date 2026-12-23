@@ -33,6 +33,16 @@ allow = [
 ]
 confidence-threshold = 0.9
 
+# AWAITS THE OWNER'S ANSWER (#1418): do not land this entry before it.
+# Mozilla's list of certificate authorities, which the web monitor checks a
+# push service's certificate against (ADR 0024), comes under a licence for
+# data, CDLA-Permissive-2.0. It is allowed for that one crate and for no
+# other. It asks that the text of the agreement be made available with the
+# data when the data is shared.
+[[licenses.exceptions]]
+allow = ["CDLA-Permissive-2.0"]
+crate = "webpki-roots"
+
 [licenses.private]
 # The workspace's own crates are publish = false and carry the repository's
 # LICENSE, not a licence field.
