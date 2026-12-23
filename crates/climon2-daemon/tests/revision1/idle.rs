@@ -15,14 +15,21 @@ use super::{
 use crate::Session;
 use climon2_core::wire::StatusState;
 use climon2_test_term::hook_clock::StillClock;
+use std::process::Command;
 
 /// A kept session of `mode` on both clocks standing still, whose daemon
 /// was woken once and so sleeps from then on until something happens; and
 /// its timers clock.
 fn resting(mode: &str) -> (Session, StillClock) {
+    resting_with(mode, |_| ())
+}
+
+/// [`resting`], its daemon's command configured by `configure` too.
+fn resting_with(mode: &str, configure: impl FnOnce(&mut Command)) -> (Session, StillClock) {
     let (session, timers) = crate::timed_with(mode, |command, home| {
         stand_status_clock(command, home);
         crate::keep(command);
+        configure(command);
     });
     advance(&session, 1);
     (session, timers)
@@ -105,6 +112,23 @@ fn a_command_that_opens_its_closed_terminal_again_is_heard() {
     end_by_kill(session);
 }
 
+/// #1461: input the terminal did not take whole is written on, a tick at a
+/// time, by a daemon that nothing else wakes: the clocks stand still, and
+/// the command prints nothing for what it reads. The `pty-write-partial`
+/// hook has each write take one byte.
+#[test]
+fn input_still_on_its_way_to_the_command_is_written_while_nothing_else_happens() {
+    let (mut session, _timers) = resting_with("paste-record", |command| {
+        command.env("CLIMON2_DAEMON_FAULT", "pty-write-partial");
+    });
+    let size = geometry(91, 37);
+    let mut attached = Attached::open(&session, size, &[], size);
+    attached.confirm_ready();
+    attached.typed(b"one byte at a time END");
+    attached.ended(&exited(0));
+    session.finish();
+}
+
 /// What comes after a turn looked for work and before its wait begins, the
 /// one moment at which it interrupts no wait (#1872), still ends that wait.
 /// Each daemon here sleeps without a limit: nothing but what the test did
@@ -112,12 +136,16 @@ fn a_command_that_opens_its_closed_terminal_again_is_heard() {
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 mod just_before_the_wait {
     use super::{
-        super::{T0, await_clock, clock_file, exited_unreaped, fixture_pid, move_clock},
-        Session, end_by_kill, resting,
+        super::{
+            T0, await_clock, clipboard, clock_file, exited_unreaped, fixture_pid, message, monitor,
+            move_clock,
+        },
+        Session, end_by_kill, resting, resting_with,
     };
     use climon2_core::protocol::{HANGUP_GRACE, PTY_DRAIN_CAP};
     use climon2_test_term::{give_up, ptrace::Tracer};
     use std::{
+        io::{ErrorKind, Read},
         os::unix::{ffi::OsStrExt, net::UnixStream},
         path::PathBuf,
         time::Duration,
@@ -132,12 +160,22 @@ mod just_before_the_wait {
     /// that reads it, once it opened the file that says the turn ended, the
     /// last thing before its wait; does `act` there, and lets the daemon go.
     fn just_before_a_wait(session: &Session, act: impl FnOnce()) {
+        let tracer = Tracer::seize(session.pid);
+        until_turn_ended(session, &tracer, || ());
+        act();
+        tracer.detach();
+    }
+
+    /// Moves the clock of the daemon `tracer` holds to 2 ms, and lets it run
+    /// until it opened the file that says the turn that read it ended.
+    /// `each` is done before every system call it makes on the way.
+    fn until_turn_ended(session: &Session, tracer: &Tracer, mut each: impl FnMut()) {
         let ended = clock_file(session).with_extension("ack");
         let ended = ended.as_os_str().as_bytes();
-        let tracer = Tracer::seize(session.pid);
         move_clock(session, 2);
         loop {
             let call = tracer.next_entry();
+            each();
             if call.number == libc::SYS_openat as u64
                 && tracer.memory(call.arguments[1], ended.len() as u64) == ended
             {
@@ -145,8 +183,6 @@ mod just_before_the_wait {
             }
         }
         tracer.finish_syscall();
-        act();
-        tracer.detach();
     }
 
     fn millis(duration: Duration) -> u64 {
@@ -209,6 +245,42 @@ mod just_before_the_wait {
         give_up::limit_reads(&client);
         crate::receive_hello(&mut client);
         drop(client);
+        end_by_kill(session);
+    }
+
+    /// #1461: the rest of a clipboard copy follows when its reader took all
+    /// that was queued of it: the daemon then has nothing to write and hears
+    /// of nothing. The reader empties the connection before each of the
+    /// daemon's system calls, so the turn that starts the pull writes the
+    /// 1 MiB it queues whole.
+    #[test]
+    fn a_copy_whose_reader_took_all_that_was_queued_goes_on() {
+        const SIZE: u64 = 1_200_000;
+        let (session, _timers) = resting_with("script", |command| {
+            command.args(["--clipboard-kib", "2048"]);
+        });
+        let (mut passive, _) = monitor(&session, &["clipboard-v1"]);
+        clipboard::followed(&session, &format!("copy {SIZE}"));
+        assert_eq!(message(&mut passive), clipboard::copied(1, SIZE));
+
+        let tracer = Tracer::seize(session.pid);
+        clipboard::pull(&mut passive, 2);
+        let mut taken = Vec::new();
+        passive.set_nonblocking(true).unwrap();
+        until_turn_ended(&session, &tracer, || {
+            let emptied = passive.read_to_end(&mut taken).unwrap_err();
+            assert_eq!(emptied.kind(), ErrorKind::WouldBlock);
+        });
+        passive.set_nonblocking(false).unwrap();
+        tracer.detach();
+        let queued = 1024 * 1024..usize::try_from(SIZE).unwrap();
+        assert!(queued.contains(&taken.len()), "{} bytes", taken.len());
+
+        let mut stream = taken.as_slice().chain(&passive);
+        let copy = clipboard::pulled_bytes(&mut stream, 2, clipboard::held(1, SIZE));
+        let whole = copy == crate::patterned(SIZE.try_into().unwrap());
+        assert!(whole, "the pulled bytes differ from the copy");
+        drop(passive);
         end_by_kill(session);
     }
 
