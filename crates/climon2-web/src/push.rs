@@ -247,8 +247,13 @@ fn started(
     })
 }
 
-/// Starts the notifications of the home whose `web` folder is `folder`.
-pub(crate) fn start(folder: &Path) -> io::Result<Notifier> {
+/// Starts the notifications of the home whose `web` folder is `folder`,
+/// when the setting `web.notifications.enabled` `allowed` them. When it
+/// did not, nothing is read, made or sent.
+pub(crate) fn start(folder: &Path, allowed: bool) -> io::Result<Notifier> {
+    if !allowed {
+        return Ok(Notifier::silent());
+    }
     started(folder, carrier(), randomness::fill, clock::wall)
 }
 
@@ -541,6 +546,20 @@ mod tests {
             Ok(())
         };
         assert_eq!(outbox.tag("b").unwrap(), 9_007_199_254_740_991);
+    }
+
+    /// C19: with the setting off nothing is read, so not even a damaged
+    /// file is told of, and nobody is told anything.
+    #[test]
+    fn wpush_01_with_the_setting_off_nothing_is_read_or_sent() {
+        let folder = tempfile::tempdir().unwrap();
+        let missing = folder.path().join("web");
+        let mut notifier = start(&missing, false).unwrap();
+        notifier.saw(|| panic!("nobody is told"));
+        assert!(!missing.exists(), "not even the folder is opened");
+        // Allowed, the home is read: it holds no subscription.
+        let (_folder, web) = home(&[]);
+        start(&web, true).unwrap().saw(|| panic!("nobody is told"));
     }
 
     /// A build without `test-hooks` has no carrier at all, and a test

@@ -8,7 +8,7 @@
 mod installed;
 
 use climon2_test_term::{
-    Isolation,
+    Isolation, give_up,
     push_service::{Subscription, VARIABLE},
     web::WebMonitor,
 };
@@ -33,6 +33,13 @@ fn owner_only(path: &Path, text: &str) {
 /// monitor that ran in it with `stand_in` as the stand-in's address, if
 /// any.
 fn log_of_a_start(stand_in: Option<&str>) -> String {
+    log_of_a_start_with(stand_in, "")
+}
+
+/// As [`log_of_a_start`], with `settings` after `[web]` in `config.toml`.
+/// The log is read once it says what became of notifications, or, with
+/// `settings`, once the web monitor has stopped.
+fn log_of_a_start_with(stand_in: Option<&str>, settings: &str) -> String {
     let home = Isolation::new();
     let web = home.climon2_home().join("web");
     DirBuilder::new()
@@ -63,11 +70,21 @@ fn log_of_a_start(stand_in: Option<&str>) -> String {
     if let Some(address) = stand_in {
         command.env(VARIABLE, address);
     }
-    let port = |port: u16| format!("[web]\nport = {port}\n");
+    let port = |port: u16| format!("[web]\nport = {port}\n{settings}");
     let web = WebMonitor::start_on_free_port(&home, &command, port)
         .unwrap_or_else(|refused| panic!("the web monitor did not start: {refused:?}"));
-    let log = web.log();
+    // The monitor library's thread, and with it the notifications, starts
+    // once the web monitor serves.
+    if settings.is_empty() {
+        give_up::wait_for("the log to say what became of notifications", || {
+            let log = web.log();
+            let said = log.contains("notifications on") || log.contains("notifications not sent");
+            said.then_some(())
+        });
+    }
+    let file = web.log_file();
     web.stop(Signal::SIGTERM);
+    let log = fs::read_to_string(file).unwrap();
     assert!(!fs::exists(home.climon2_home().join("web/notification.key")).unwrap());
     log
 }
@@ -98,4 +115,16 @@ fn an_address_that_is_not_loopback_is_no_stand_in() {
         assert_eq!(log.matches(NOT_SENT).count(), 1, "{address}: {log}");
         assert!(!log.contains("notifications on"), "{address}: {log}");
     }
+}
+
+/// C19: with `web.notifications.enabled` off the web monitor does not
+/// look at the subscriptions: its log says nothing of notifications,
+/// whatever it is told of a stand-in.
+#[test]
+fn with_the_setting_off_nothing_is_said_or_sent() {
+    let off = "[web.notifications]\nenabled = false\n";
+    let log = log_of_a_start_with(Some("127.0.0.1:9"), off);
+    assert!(log.contains("web monitor stopped"), "{log}");
+    assert!(!log.contains("notifications on"), "{log}");
+    assert!(!log.contains(NOT_SENT), "{log}");
 }

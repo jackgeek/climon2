@@ -130,7 +130,8 @@ fn monitor(
         let limits = &config.monitor().settings().limits;
         descriptor_limit::raise(library::descriptors(limits, CONNECTIONS));
         let home = home.map_err(io::Error::other)?;
-        let notifier = push::start(&home.web())?;
+        let allowed = config.web().notifications.enabled;
+        let notifier = push::start(&home.web(), allowed)?;
         Library::start(home, executables, config, serving.board().clone(), notifier)
     }
 }
