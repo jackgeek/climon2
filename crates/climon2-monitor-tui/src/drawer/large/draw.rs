@@ -14,9 +14,10 @@ use super::{
 use crate::{
     dialog,
     drawer::{Edge, Look, Place, coloured, frame},
+    field,
     highlight::{Highlight, lit},
     paint::HostCursor,
-    screen,
+    query, screen,
     theme::{self, Theme},
 };
 use climon2_monitor::{View, truncate};
@@ -27,6 +28,11 @@ use ratatui::{
     widgets::{Clear, Widget},
 };
 use unicode_width::UnicodeWidthStr;
+
+/// What the empty search shows after its cursor.
+const PLACEHOLDER: &str = "Search sessions";
+/// What the list says when the search matches no session.
+const NO_SESSION: &str = "No session matches";
 
 impl Large {
     /// Draws the drawer in `place`; returns the search's cursor, unless
@@ -57,7 +63,7 @@ impl Large {
         }
         let bottom = self.bottom(look.strip);
         text_at(buffer, inside(parts.bottom), &bottom, Style::new());
-        self.search_line(parts.search, buffer)
+        query::draw(&self.search, PLACEHOLDER, inside(parts.search), buffer)
     }
 
     /// What the last line says: why the latest search edit was refused,
@@ -71,10 +77,13 @@ impl Large {
 
     /// The matching rows in view, in columns as wide as every row needs,
     /// whether the search matches it or not, so that they stay put while the
-    /// search is typed.
+    /// search is typed; with none, why.
     fn list(&self, look: &Look<'_>, list: Rect, place: Place, buffer: &mut Buffer) {
         let columns = Columns::of(look.rows, list);
         let matching = self.matching(look.rows);
+        if matching.is_empty() {
+            return none(look.rows, inside(list), buffer);
+        }
         let first = self.first(matching.len(), place);
         for (line, row) in list.rows().zip(matching.into_iter().skip(first)) {
             self.row(look, row, (line, columns), buffer);
@@ -113,26 +122,15 @@ impl Large {
             }
         });
     }
+}
 
-    /// The search text after the marker's column, scrolled to keep its
-    /// cursor in view; returns the cursor, unless the line has no room.
-    fn search_line(&self, area: Rect, buffer: &mut Buffer) -> Option<HostCursor> {
-        let area = Rect {
-            x: area.x + 1,
-            width: area.width.saturating_sub(1),
-            ..area
-        };
-        if area.is_empty() {
-            return None;
-        }
-        let (shown, cursor) = self.search.shown(usize::from(area.width));
-        buffer.set_stringn(area.x, area.y, shown, usize::from(area.width), Style::new());
-        Some(HostCursor {
-            column: area.x + cursor as u16,
-            row: area.y,
-            style: 0,
-        })
+/// Says on the first line of `area` why the list shows none of `rows`:
+/// there is no session, or the search matches none.
+fn none(rows: &[View], area: Rect, buffer: &mut Buffer) {
+    if rows.is_empty() {
+        return text_at(buffer, area, screen::EMPTY, Style::new());
     }
+    field::said(NO_SESSION, area, buffer);
 }
 
 /// The selected session's `▶` in the list's first column, never reversed,
@@ -580,8 +578,8 @@ mod tests {
     }
 
     /// DRW-03 (pure supplement, large layout): a search longer than its
-    /// line scrolls to keep its cursor in the line's last cell inside the
-    /// border, which it leaves whole.
+    /// field scrolls to keep its cursor in the field's last cell inside the
+    /// brackets.
     #[test]
     fn a_long_search_scrolls_inside_the_border() {
         let rows = rows(&[("Running", None, "Alpha")]);
@@ -592,8 +590,8 @@ mod tests {
             edge: crate::drawer::Edge::Dialog { lined: true },
         };
         let (shown, cursor) = shown(&large, &rows, place);
-        assert_eq!(shown[1], "│ klmnopqrstuvwxyz │");
+        assert_eq!(shown[1], "│ [ pqrstuvwxyz  ] │");
         let cursor = cursor.map(|cursor| (cursor.column, cursor.row));
-        assert_eq!(cursor, Some((18, 2)));
+        assert_eq!(cursor, Some((15, 2)));
     }
 }

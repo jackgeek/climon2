@@ -286,6 +286,58 @@ fn drw_01_the_marks_collapse_and_restore_the_drawer_and_a_restart_keeps_it() {
     finished(&package);
 }
 
+/// DRW-02 (Monitor, #1489): with no sessions the small drawer is blank, and
+/// so is the collapsed one; the sessions list shows its search's
+/// placeholder and says there are none. With a session, a search that
+/// matches none says so, and once it is deleted the placeholder and the row
+/// are back.
+#[test]
+fn drw_02_empty_drawers_and_lists_say_what_they_are() {
+    let package = Package::new();
+    let nothing = "No sessions to show.";
+    let empty = |terminal: &Terminal, said: Option<&str>, search: &str| {
+        until(terminal, &format!("{said:?} for {search:?}"), || {
+            let large = climon2_test_term::drawer::large(&terminal.screen());
+            large.is_some_and(|large| {
+                let rows = usize::from(said.is_none());
+                (large.empty.as_deref(), &*large.search, large.rows.len()) == (said, search, rows)
+            })
+        });
+    };
+    for (preferences, width, heading) in [
+        ("sessions_drawer = \"small\"\n", SMALL, "≪"),
+        (COLLAPSED_SMALL, COLLAPSED, "≫"),
+    ] {
+        configure(&package, preferences);
+        let mut terminal = monitor(&package, ROWS, &[], &[]);
+        until(&terminal, "a blank drawer", || {
+            let screen = terminal.screen();
+            let beside = |line: &str| line.chars().take(width.into()).collect::<String>();
+            let mut lines = screen.lines().map(beside);
+            let headed = lines.next().is_some_and(|line| line.contains(heading));
+            // The rule under the heading, then nothing.
+            let ruled = lines.next().is_some_and(|line| !line.trim().is_empty());
+            headed && ruled && screen.contains(nothing) && lines.all(|line| line.trim().is_empty())
+        });
+        terminal.send("\x07").unwrap();
+        empty(&terminal, Some(nothing), "");
+        assert!(terminal.screen().contains("[  Search sessions "));
+        exited(terminal);
+    }
+
+    session(&package, "Alpha", "working", &[]);
+    let mut terminal = monitor(&package, ROWS, &[], &[]);
+    sized(&package, &terminal, "Alpha", FULL - COLLAPSED);
+    terminal.send("\x07").unwrap();
+    empty(&terminal, None, "");
+    terminal.send("zzz").unwrap();
+    empty(&terminal, Some("No session matches"), "zzz");
+    terminal.send("\x7f\x7f\x7f").unwrap();
+    empty(&terminal, None, "");
+    exited(terminal);
+    finished(&package);
+}
+
 /// How the five cells of `block`'s line are drawn: their background, and
 /// the letter's colour.
 fn drawn(terminal: &Terminal, block: &Block) -> ([Color; 5], Color) {

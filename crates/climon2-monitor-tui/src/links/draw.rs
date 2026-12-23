@@ -15,6 +15,7 @@ use super::{
     forms::{Editing, Forgetting, Form, Naming, Pairing},
 };
 use crate::{
+    annotations::wrap,
     buttons::{Button, Foot},
     dialog::{self, Inside, cells},
     highlight::lit,
@@ -51,7 +52,7 @@ const NAME: usize = 20;
 /// The cells between two columns.
 const GAP: usize = 2;
 /// The cells of a form's label column: `Address` and a space.
-const LABEL: usize = 8;
+const LABEL: u16 = 8;
 
 /// What the dialog is drawn with.
 #[derive(Clone, Copy)]
@@ -85,10 +86,11 @@ enum Part<'a> {
         highlighted: bool,
         state: Option<Style>,
     },
-    /// A form's field: its label, what it shows and whether it has the
-    /// focus.
+    /// A form's field: its label, its placeholder if it has one, what it
+    /// shows and whether it has the focus.
     Field {
         label: &'static str,
+        placeholder: Option<&'static str>,
         field: Field,
         focused: bool,
     },
@@ -187,13 +189,7 @@ impl LinksDialog {
         let mut parts = Vec::new();
         let mut listed = None;
         if look.relays.is_empty() {
-            let pair = self.key_of(ConsumerCommand::Pair).unwrap_or("P");
-            parts.extend(
-                empty(pair)
-                    .iter()
-                    .take(visible)
-                    .map(|line| Part::Text(clipped(line, room))),
-            );
+            parts.extend(empty(room).into_iter().take(visible));
         } else {
             let widths = widths(room);
             let heading = Line::from(row(&HEADINGS.map(str::to_owned), widths));
@@ -297,9 +293,14 @@ fn draw_part(
     match part {
         Part::Field {
             label,
+            placeholder,
             field,
             focused,
-        } => return draw_field((label, &field), row, buffer).filter(|_| focused),
+        } => {
+            let style = crate::field::bracket(theme, focused);
+            let field = (label, placeholder, &field);
+            return draw_field(field, (row, style), buffer).filter(|_| focused);
+        }
         Part::Row {
             line,
             highlighted,
@@ -340,25 +341,34 @@ fn draw_row((line, state): (&Line<'static>, Option<Style>), row: Rect, buffer: &
     crate::theme::restyle(buffer, area, style);
 }
 
-/// Draws a field's label in its column, then what it shows; returns where
-/// its cursor is, kept on the row.
+/// Draws a field's label in its column, then the field, its brackets in
+/// `style`, and while it is empty its placeholder; returns where its cursor
+/// is, kept on a row with no room for the field.
 fn draw_field(
-    (label, field): (&str, &Field),
-    row: Rect,
+    (label, placeholder, field): (&str, Option<&str>, &Field),
+    (row, style): (Rect, Style),
     buffer: &mut Buffer,
 ) -> Option<HostCursor> {
-    if row.width == 0 {
-        return None;
-    }
-    let width = usize::from(row.width);
-    let line = format!("{label:LABEL$}{}", field.shown());
-    buffer.set_stringn(row.x, row.y, truncate(&line, width), width, Style::new());
-    let column = (LABEL + field.cursor()).min(width - 1);
-    Some(HostCursor {
-        column: row.x + cells(column),
+    let last = row.width.checked_sub(1)?;
+    let line = clipped(label, row.width.into());
+    buffer.set_line(row.x, row.y, &line, row.width);
+    let label = LABEL.min(last);
+    let area = Rect {
+        x: row.x + label,
+        width: row.width - label,
+        ..row
+    };
+    let room = crate::field::room(area);
+    let shown = field.shown();
+    let shown = truncate(&shown, room);
+    let before = field.cursor().min(room.saturating_sub(1));
+    let placeholder = placeholder.filter(|_| field.text().is_empty());
+    let cursor = crate::field::draw((&shown, before), placeholder, (area, style), buffer);
+    cursor.or(Some(HostCursor {
+        column: row.x + last,
         row: row.y,
         style: 0,
-    })
+    }))
 }
 
 /// The relays a table lists: how many rows, and the first's index.
@@ -424,14 +434,16 @@ fn rows(across: Rect, count: usize, headed: bool) -> Rect {
     rows.intersection(across)
 }
 
-/// With no relays (#474, item 5), `pair` being Pair relay's key.
-fn empty(pair: &str) -> [String; 4] {
-    [
-        "No relays are remembered.".to_owned(),
-        "A relay serves another machine's sessions to this monitor.".to_owned(),
-        "To pair with one, run c2 relay on that machine and press p there".to_owned(),
-        format!("for a PIN, then press {pair} here and type the relay's address and PIN."),
-    ]
+/// With no relays, what the table's place says (links-dialog.md, "The
+/// look").
+const NO_RELAYS: &str = "A relay is a program on another machine that offers that machine's \
+     sessions to this monitor. Run c2 relay on the other machine and press p there to get a PIN.";
+
+/// [`NO_RELAYS`] wrapped to `room` cells.
+fn empty(room: usize) -> Parts {
+    let rows = wrap::rows(NO_RELAYS, room).into_iter();
+    rows.map(|row| Part::Text(clipped(NO_RELAYS[row].trim_end(), room)))
+        .collect()
 }
 
 /// The columns' widths in `room` cells: NAME half the rest, up to 20,
@@ -508,9 +520,19 @@ fn detail(relay: &RelayView, room: usize) -> Parts {
 /// A form's lines and fields.
 type Parts = Vec<Part<'static>>;
 
-fn field(label: &'static str, field: &Field, focused: bool) -> Part<'static> {
+/// What an empty address and an empty PIN show after the cursor (chrome.md,
+/// "Placeholders"); a name's field has no placeholder.
+const ADDRESS: Option<&str> = Some("host:port");
+const PIN: Option<&str> = Some("8 digits");
+
+fn field(
+    (label, placeholder): (&'static str, Option<&'static str>),
+    field: &Field,
+    focused: bool,
+) -> Part<'static> {
     Part::Field {
         label,
+        placeholder,
         field: field.clone(),
         focused,
     }
@@ -533,11 +555,11 @@ impl Pairing {
                 "Pair again with {name} at {}",
                 self.address.text()
             ))],
-            None => vec![field("Address", &self.address, at == Some(0))],
+            None => vec![field(("Address", ADDRESS), &self.address, at == Some(0))],
         };
         // The PIN is the last field, or the only one.
         let last = usize::from(self.again.is_none());
-        parts.push(field("PIN", &self.pin, at == Some(last)));
+        parts.push(field(("PIN", PIN), &self.pin, at == Some(last)));
         let pairing = format!("Pairing with the relay at {}...", self.address.text());
         let said = self.error.clone().or(self.pairing.then_some(pairing));
         parts.extend(said.map(text));
@@ -552,7 +574,7 @@ impl Naming {
             text(format!("Paired. Suggested name: {}.", paired.suggested)),
             text(format!("Its key fingerprint is {}:", paired.fingerprint)),
             text("compare it with the relay's screen."),
-            field("Name", &self.name, self.foot.field().is_some()),
+            field(("Name", None), &self.name, self.foot.field().is_some()),
         ];
         parts.extend(self.error.clone().map(text));
         parts
@@ -562,8 +584,12 @@ impl Naming {
 impl Editing {
     fn parts(&self) -> Parts {
         let mut parts = vec![
-            field("Name", &self.name, self.foot.field() == Some(0)),
-            field("Address", &self.address, self.foot.field() == Some(1)),
+            field(("Name", None), &self.name, self.foot.field() == Some(0)),
+            field(
+                ("Address", ADDRESS),
+                &self.address,
+                self.foot.field() == Some(1),
+            ),
         ];
         parts.extend(self.error.clone().map(text));
         parts
@@ -628,7 +654,7 @@ mod tests {
         mouse::Mouse,
         router::{Key, Routed},
     };
-    use ratatui::style::Color;
+    use ratatui::style::{Color, Modifier};
     use unicode_width::UnicodeWidthStr;
 
     /// LNK-02 (pure supplement): a dialog too short for any relay's row
@@ -663,6 +689,77 @@ mod tests {
         assert_eq!(colours, [Color::Gray; 10]);
     }
 
+    /// LNK-04 (pure supplement, #1489): in the Pair and Edit forms an empty
+    /// address and an empty PIN show their placeholders, with key hints off
+    /// too, gone at the first character; a name's field has none. The
+    /// brackets of the focused field alone are bold, and a text too long is
+    /// cut inside them with the cursor.
+    #[test]
+    fn lnk_04_an_empty_field_shows_its_placeholder() {
+        let listed = relays();
+        let mut dialog = LinksDialog::new(prefix(), &keymap(), false);
+        dialog.open();
+        // The fields' lines in the form `heading`, the italic text, the
+        // bold brackets' rows and the cursor.
+        let shown = |dialog: &LinksDialog, heading: &str| {
+            let (buffer, told) = painted(dialog, &listed, 60, 30);
+            let (lines, _) = drawn(&buffer);
+            let cells = buffer.content.iter();
+            let italic = cells.filter(|cell| cell.modifier == Modifier::ITALIC);
+            let italic: String = italic.map(|cell| cell.symbol()).collect();
+            let opened = |y: &u16| buffer[(11, *y)].symbol() == "[";
+            let bold = |y: &u16| buffer[(11, *y)].modifier == Modifier::BOLD;
+            let rows = (0..30).filter(opened);
+            let focus: Vec<_> = rows.map(|y| bold(&y)).collect();
+            let fields = in_form(&lines, heading)[..2].to_vec();
+            (fields, italic, focus, told.cursor.map(|at| at.column))
+        };
+        let field = |label: &str, text: &str| format!("{label:8}[ {text:42} ]");
+        let (address, pin) = (field("Address", " host:port"), field("PIN", " 8 digits"));
+        dialog.pair(None);
+        let new = "Pair with a relay";
+        assert_eq!(
+            shown(&dialog, new),
+            (
+                vec![address.clone(), pin.clone()],
+                "host:port8 digits".into(),
+                vec![true, false],
+                Some(13)
+            )
+        );
+        let long = "x".repeat(50);
+        inputs(&mut dialog, &super::super::tests::typed(&long), &listed);
+        let cut = field("Address", &format!("{}…", "x".repeat(41)));
+        assert_eq!(
+            shown(&dialog, new),
+            (
+                vec![cut, pin],
+                "8 digits".into(),
+                vec![true, false],
+                Some(54)
+            )
+        );
+        inputs(&mut dialog, &[tab(), key(b"1")], &listed);
+        let (fields, italic, focus, at) = shown(&dialog, new);
+        assert_eq!(fields[1], field("PIN", "•"));
+        assert_eq!(
+            (italic.as_str(), focus, at),
+            ("", vec![false, true], Some(14))
+        );
+
+        dialog.edit(&listed[1]);
+        let gone = vec![key(b"\x7f"); 20];
+        let keys = [&gone[..], &[tab()], &gone].concat();
+        inputs(&mut dialog, &keys, &listed);
+        let (fields, italic, _, _) = shown(&dialog, "Edit the relay");
+        assert_eq!(fields, [field("Name", ""), address]);
+        assert_eq!(italic, "host:port");
+    }
+
+    fn tab() -> Routed {
+        key(b"\t")
+    }
+
     /// LNK-04 (pure supplement): a form's field in a dialog with one cell
     /// of room still takes the terminal's cursor there, and one with none
     /// draws without it.
@@ -693,8 +790,8 @@ mod tests {
         };
         let whole = [
             "Pair with a relay",
-            "Address",
-            "PIN",
+            "Address [  host:port                                 ]",
+            "PIN     [  8 digits                                  ]",
             "",
             "[ Cancel ] [ Pair ]",
         ];
@@ -713,12 +810,11 @@ mod tests {
             dialog.input(&Routed::Mouse(mouse), &[]);
             dialog.form.is_some()
         };
-        let tab = Routed::Key(Key::Bytes(b"\t".to_vec()));
         for lines in [&whole[..2], &whole[1..3], &whole[3..]] {
             assert_eq!(shown(&dialog, rows), lines);
             rendered(&dialog, &[], 60, 30);
             assert_eq!(click(&mut dialog), lines != &whole[3..], "{lines:?}");
-            dialog.input(&tab, &[]);
+            dialog.input(&tab(), &[]);
         }
     }
 }

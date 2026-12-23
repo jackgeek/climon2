@@ -409,9 +409,9 @@ mod tests {
         assert_eq!(shown(&dialog, 4), ["NAM", "yak"]);
         let none = opened();
         let none = |rows| trimmed(starts(&none, &[], rows));
-        assert_eq!(none(12), ["No", "A r", "To", "for", rule, "[ P"]);
-        assert_eq!(none(6), ["No", "A r", rule, "[ P"]);
-        assert_eq!(none(4), ["No", "[ P"]);
+        assert_eq!(none(12), ["A r", "mon", rule, "[ P"]);
+        assert_eq!(none(6), ["A r", "mon", rule, "[ P"]);
+        assert_eq!(none(4), ["A r", "[ P"]);
 
         // With chrome off the heading takes a row and there is no line.
         let mut buffer = ratatui::buffer::Buffer::empty(Rect::new(0, 0, 100, 5));

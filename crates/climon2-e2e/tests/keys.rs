@@ -279,7 +279,7 @@ fn entry(name: &str, keys: &str) -> String {
 /// field `[  Type a command ]` over a rule, then every command in table
 /// order with its keys. A typed query lists the names it
 /// matches; Enter on Take control, which cannot run while the monitor
-/// controls the session, does nothing. A pasted query is one line; Enter
+/// controls the session, does nothing, and a query matching none says so. A pasted query is one line; Enter
 /// runs the highlighted entry as its key does, here switching the mode.
 /// With an empty query the commands run come first, the most recent
 /// first. A click outside closes it and does nothing else, one on an entry
@@ -301,6 +301,11 @@ fn key_07_the_palette_finds_and_runs_commands() {
     let take = entry("Take control", "Only on the take control screen");
     palette_shows(&mut terminal, "take", &[&take]);
     terminal.send("\r\x7f\x7f\x7f\x7f").unwrap();
+    palette_shows(&mut terminal, "", &[&palette]);
+    // No command matches: the list says so, and Enter runs nothing.
+    terminal.send("zzz").unwrap();
+    palette_shows(&mut terminal, "zzz", &["No command matches"]);
+    terminal.send("\r\x7f\x7f\x7f").unwrap();
     palette_shows(&mut terminal, "", &[&palette]);
     terminal.send("\x1b[200~keys\r\nmode\x1b[201~").unwrap();
     palette_shows(&mut terminal, "keys mode", &[&direct, &prefixed]);

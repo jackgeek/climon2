@@ -50,7 +50,8 @@ fn beside(line: &[char], left: usize, right: usize) -> Option<String> {
 }
 
 /// The open command palette (keys.md, "Command palette"; #1484): it has no
-/// title, so it is found by the rule under its `[ … ]` field.
+/// title, so it is found by the rule under its `[ … ]` field; the sessions
+/// list's search is such a field too, below its title.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Palette {
     /// The text in the field, empty while the placeholder shows.
@@ -68,6 +69,10 @@ pub fn palette(screen: &str) -> Option<Palette> {
 /// The palette whose rule is on line `row`.
 fn listed(lines: &[Vec<char>], row: usize) -> Option<Palette> {
     let (left, last) = field(&lines[row - 1], &lines[row])?;
+    let above = row.checked_sub(2).map_or(&[][..], |above| &lines[above]);
+    if !untitled(above, &lines[row], left) {
+        return None;
+    }
     let text = |line: &[char]| {
         let cells = line.get(left..=last).unwrap_or_default();
         cells.iter().collect::<String>()
@@ -82,6 +87,17 @@ fn listed(lines: &[Vec<char>], row: usize) -> Option<Palette> {
         query: [query.trim_end(), ""][usize::from(empty)].to_owned(),
         entries: entries.collect(),
     })
+}
+
+/// Whether `above`, the line above a field whose bracket is in the column
+/// `left`, has no title: the dialog's top line, whole, where its `rule`
+/// joins a line; else anything but the sessions list's heading.
+fn untitled(above: &[char], rule: &[char], left: usize) -> bool {
+    let above = above.get(left..).unwrap_or_default();
+    match left.checked_sub(2).map(|side| rule[side]) {
+        Some('├') => above.first() == Some(&'─'),
+        _ => !above.iter().collect::<String>().starts_with("sessions"),
+    }
 }
 
 /// The columns of the brackets of the field in `line`, where `rule`, the
@@ -111,6 +127,23 @@ fn closes(rule: &[char]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{LINKED_BUTTONS, LINKS, boxed, palette, waiting_buttons};
+
+    /// The sessions list's search is no palette, with chrome on or off, nor
+    /// is one whose title a repaint has cleared before it (#1489).
+    #[test]
+    fn the_sessions_lists_search_is_no_palette() {
+        let lined = "╭─ sessions ─╮\n│ [ a      ] │\n├────────────┤\n";
+        assert_eq!(palette(lined), None);
+        assert_eq!(
+            palette(&lined.replace("─ sessions ─", "            ")),
+            None
+        );
+        assert!(palette(&lined.replace(" sessions ", "──────────")).is_some());
+        let bare = " sessions   \n [ a      ] \n ────────── \n";
+        assert_eq!(palette(bare), None);
+        let over = palette(&bare.replace("sessions", "a shell "));
+        assert_eq!(over.expect("over a session's text").query, "a");
+    }
 
     /// The dialog's inside is 88 cells: a waiting relay's whole row fits
     /// them with its keys, or is expected without (#1487).
@@ -163,5 +196,6 @@ x╰──────────────────────╯\n";
         assert_eq!(palette("│ [ Cancel ] │\n╰────────────╯\n[ x\n"), None);
         assert_eq!(palette("[ x y\n─────\n"), None, "no bracket");
         assert_eq!(palette("[ x ]  \n───────\n"), None, "a longer rule");
+        assert!(palette("[ x ]\n─────\n").is_some(), "on the first line");
     }
 }

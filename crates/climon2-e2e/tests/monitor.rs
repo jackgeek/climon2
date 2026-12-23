@@ -3617,9 +3617,10 @@ fn top_row_is(terminal: &mut Terminal, expected: &str) {
 
 /// Waits until the host's cursor is before the character `column`, from
 /// 1, of the open large drawer's search, on the default host with chrome
-/// off: 80% wide and centred, the drawer's text starts at column 13.
+/// off: 80% wide and centred, the drawer's text starts at column 13, and
+/// the search after its bracket at 15.
 fn search_at(terminal: &Terminal, column: usize) {
-    cursor_at(terminal, 2, column + 12);
+    cursor_at(terminal, 2, column + 14);
 }
 
 /// Waits until the host shows its cursor at `row` and `column`: a frame's
@@ -9453,7 +9454,7 @@ fn tst_08_a_toast_over_the_backdrop_is_not_darkened() {
     });
     kept(&package, &watched("Beta"), "finish");
     terminal.send("\x0c").unwrap();
-    let dialog = |screen: &str| screen.contains("serves another machine");
+    let dialog = |screen: &str| screen.contains("A relay is a program on another");
     moving(Some(&clock), &mut from, &terminal, dialog);
     emit(&package, "Beta", b"\x1b]9;over\x07");
     let wanted = attention_toast("Beta");

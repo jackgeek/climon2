@@ -530,7 +530,7 @@ mod tests {
     /// rows; the detail strip after a rule joined to the line; after
     /// another a button for each relay command that applies, with its key,
     /// and Close; the highlighted row reversed across the box. With no relays,
-    /// how to get a PIN; closed, nothing.
+    /// what a relay is and how to get a PIN; closed, nothing.
     #[test]
     fn lnk_02_the_table_the_detail_strip_and_the_buttons() {
         let mut dialog = opened();
@@ -600,10 +600,8 @@ mod tests {
         assert_eq!(
             inside(&lines),
             [
-                "No relays are remembered.",
-                "A relay serves another machine's sessions to this monitor.",
-                "To pair with one, run c2 relay on that machine and press p there",
-                "for a PIN, then press P here and type the relay's address and PIN.",
+                "A relay is a program on another machine that offers that machine's sessions to this",
+                "monitor. Run c2 relay on the other machine and press p there to get a PIN.",
                 &separator(90),
                 "[ P Pair ] [ Esc Close ]",
             ]

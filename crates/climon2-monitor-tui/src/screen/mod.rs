@@ -58,7 +58,7 @@ const FRAME_HOST_ROWS: u16 = 8;
 /// entered the host.
 const OWN_TRACKING: u16 = 1002;
 const NO_SELECTION: &str = "No session selected";
-const EMPTY: &str = "No sessions to show.";
+pub(crate) const EMPTY: &str = "No sessions to show.";
 /// The body once rows exist, while nothing is selected (#107).
 const UNSELECTED: &str = "No session selected.";
 /// The list is incomplete: initial collection ended with sessions still

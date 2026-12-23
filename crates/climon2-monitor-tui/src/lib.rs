@@ -20,6 +20,7 @@ mod delete;
 mod dialog;
 mod drawer;
 mod failstop;
+mod field;
 mod frames;
 #[cfg(test)]
 #[path = "../tests/support/give_up.rs"]

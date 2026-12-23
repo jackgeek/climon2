@@ -277,6 +277,12 @@ mod tests {
         edge: crate::drawer::Edge::Dialog { lined: true },
     };
 
+    /// A bordered drawer 40 wide with no annotations pane.
+    const WIDE: Place = Place {
+        area: Rect::new(0, 0, 40, 9),
+        edge: crate::drawer::Edge::Dialog { lined: true },
+    };
+
     pub(super) fn opened(rows: &[View], selected: Option<usize>) -> Large {
         let selected = selected.map(id);
         let mut large = Large::new((4096, false), rows, selected.as_ref());
@@ -478,7 +484,7 @@ mod tests {
             lines(&buffer),
             [
                 format!("╭─ sessions {}╮", "─".repeat(13)),
-                format!("│ l{:22}│", ""),
+                format!("│ [ l{:17} ] │", ""),
                 rule.clone(),
                 "│▶Alpha         Running  │".to_owned(),
                 "│ l日本語ラベ…  Idle     │".to_owned(),
@@ -490,7 +496,7 @@ mod tests {
         assert_eq!(
             cursor,
             Some(HostCursor {
-                column: 3,
+                column: 5,
                 row: 1,
                 style: 0
             })
@@ -512,7 +518,7 @@ mod tests {
         assert!(shown[3].contains(" a"), "{shown:?}");
         assert!(shown[5].contains(" c"), "{shown:?}");
         assert!(
-            shown.iter().all(|line| !line.contains("Search")),
+            shown.iter().all(|line| !line.contains("Search is")),
             "{shown:?}"
         );
     }
@@ -588,6 +594,48 @@ mod tests {
         assert!(after[5].contains("xe"), "{after:?}");
     }
 
+    /// DRW-02 (pure supplement, the sessions list, #1489): the empty search
+    /// shows its placeholder, gone at the first character and back once
+    /// that is deleted; a list with no session says so, and one whose
+    /// search matches none says that, in italic, on its first line.
+    #[test]
+    fn drw_02_an_empty_search_and_an_empty_list_say_what_they_are() {
+        let shown = |large: &Large, rows: &[View]| {
+            let (buffer, cursor) = drawn(large, rows, WIDE, (None, None));
+            let lines = lines(&buffer);
+            let italic = |y: u16| {
+                let cells = (0..40).map(|x| &buffer[(x, y)]);
+                let cells = cells.filter(|cell| cell.modifier == Modifier::ITALIC);
+                cells.map(|cell| cell.symbol()).collect::<String>()
+            };
+            let at = |y: usize| lines[y].trim_matches(['│', ' ']).to_owned();
+            assert_eq!(cursor.map(|cursor| cursor.row), Some(1));
+            ([at(1), at(3), at(4)], italic(1), italic(3))
+        };
+        let search = |text: &str| format!("[ {text:32} ]");
+        let empty = search(" Search sessions");
+        let rows = letters(1);
+        let mut large = Large::new((4096, false), &rows, None);
+        let title = format!("a{}Running", " ".repeat(27));
+        let listed = shown(&large, &rows);
+        assert_eq!(listed.0, [empty.clone(), title, String::new()]);
+        assert_eq!((listed.1, listed.2), ("Search sessions".into(), "".into()));
+        typed(&mut large, "z", &rows);
+        let none = "No session matches";
+        let unmatched = [search("z"), none.to_owned(), String::new()];
+        assert_eq!(shown(&large, &rows), (unmatched, "".into(), none.into()));
+        large.input(&bytes(b"\x7f"), &rows, WIDE);
+        assert_eq!(shown(&large, &rows).0[0], empty);
+        let nothing = "No sessions to show.".to_owned();
+        assert_eq!(
+            shown(&large, &[]).0,
+            [empty, nothing.clone(), String::new()]
+        );
+        typed(&mut large, "z", &[]);
+        let (said, _, italic) = shown(&large, &[]);
+        assert_eq!((&said[1], italic), (&nothing, String::new()));
+    }
+
     /// DRW-02 (pure supplement, large layout): with one row inside its
     /// border there is room for the search alone, and no line under it
     /// breaks the border below.
@@ -604,14 +652,14 @@ mod tests {
             lines(&buffer),
             [
                 format!("╭─ sessions {}╮", "─".repeat(7)),
-                format!("│{:18}│", ""),
+                "│ [  Search ses… ] │".to_owned(),
                 format!("╰{}╯", "─".repeat(18)),
             ]
         );
         assert_eq!(
             cursor,
             Some(HostCursor {
-                column: 2,
+                column: 4,
                 row: 1,
                 style: 0
             })
@@ -635,7 +683,7 @@ mod tests {
             lines(&buffer),
             [
                 format!("{:61}", " sessions"),
-                format!("{:61}", ""),
+                format!(" [ {:55} ] ", " Search sessions"),
                 rule.clone(),
                 format!("{:51} Running  ", " Alpha"),
                 format!("{:51} Idle     ", "▶Beta"),

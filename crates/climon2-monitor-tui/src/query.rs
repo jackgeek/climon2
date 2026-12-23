@@ -1,19 +1,20 @@
 //! The search field at the top of the command palette and of the key
-//! bindings screen (keys.md, "Command palette" and "Key bindings screen";
-//! chrome.md, "Placeholders"): typing, Backspace, Left, Right, Home and End
-//! edit it, and a paste goes in as one line, as in the session search. It is
-//! drawn between `[ ` and ` ]`, a placeholder showing while it is empty.
-//! The letters a query matched are marked here too.
+//! bindings screen (keys.md, "Command palette" and "Key bindings screen"):
+//! typing, Backspace, Left, Right, Home and End edit it, and a paste goes in
+//! as one line, as in the session search. It is drawn as a [field], and so is
+//! the session search. The letters a query matched are marked here too, and
+//! a list with none says so.
 use crate::{
     dialog::cells,
+    field,
     paint::HostCursor,
     router::{Begin, Key, Pasted, Routed},
 };
-use climon2_monitor::{
-    search::{Edit, Search},
-    truncate,
-};
+use climon2_monitor::search::{Edit, Search};
 use ratatui::{buffer::Buffer, layout::Rect, style::Style};
+
+/// What a list of commands says when the query matches none.
+pub(crate) const NO_COMMAND: &str = "No command matches";
 
 /// What an editing key does to the query.
 type Editing = fn(&mut Search) -> Edit;
@@ -75,38 +76,18 @@ fn paste(query: &mut Search, pasted: &Pasted) -> Edit {
     }
 }
 
-/// The query between `[ ` and ` ]`, scrolled to keep its cursor in view,
-/// or, while it is empty, `placeholder` in italic after the cursor's cell;
-/// returns the cursor, unless the line has no room.
+/// The query between its brackets, scrolled to keep its cursor in view, or
+/// while it is empty `placeholder`; returns the cursor, unless the line has
+/// no room.
 pub(crate) fn draw(
     query: &Search,
     placeholder: &str,
     area: Rect,
     buffer: &mut Buffer,
 ) -> Option<HostCursor> {
-    let field = Rect {
-        x: area.x + 2,
-        width: area.width.saturating_sub(4),
-        ..area
-    };
-    if field.is_empty() {
-        return None;
-    }
-    let bracket = Style::new().bold();
-    buffer.set_string(area.x, area.y, "[", bracket);
-    buffer.set_string(area.right() - 1, area.y, "]", bracket);
-    let room = usize::from(field.width);
-    let (shown, cursor) = query.shown(room);
-    buffer.set_stringn(field.x, field.y, shown, room, Style::new());
-    if query.text().is_empty() {
-        let shown = truncate(placeholder, room - 1);
-        buffer.set_string(field.x + 1, field.y, shown, Style::new().italic());
-    }
-    Some(HostCursor {
-        column: field.x + cells(cursor),
-        row: field.y,
-        style: 0,
-    })
+    let placeholder = query.text().is_empty().then_some(placeholder);
+    let place = (area, Style::new().bold());
+    field::draw(query.shown(field::room(area)), placeholder, place, buffer)
 }
 
 /// Draws in `style` the `letters` a query matched, by their index in the

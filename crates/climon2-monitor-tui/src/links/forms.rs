@@ -362,6 +362,12 @@ mod tests {
     use super::super::tests::*;
     use crate::paint::HostCursor;
 
+    /// The line of the field `label` holding `text`, on a host of 100
+    /// columns.
+    fn field(label: &str, text: &str) -> String {
+        format!("{label:8}[ {text:76} ]")
+    }
+
     /// The terminal's cursor just after `text`, drawn in `lines`.
     fn cursor_after(lines: &[String], text: &str) -> HostCursor {
         use unicode_width::UnicodeWidthStr;
@@ -463,7 +469,7 @@ mod tests {
             ),
             "{form:?}"
         );
-        assert!(form.contains(&"PIN     •••••••••".to_owned()), "{form:?}");
+        assert!(form.contains(&field("PIN", "•••••••••")), "{form:?}");
         assert!(!lines.concat().contains("1234"), "the PIN is never drawn");
         dialog.input(&ESCAPE, &listed);
         assert_eq!(dialog.form, None);
@@ -486,14 +492,14 @@ mod tests {
         for line in [
             "Paired. Suggested name: buildbox.".to_owned(),
             format!("Its key fingerprint is {print}:"),
-            "Name    buildbox".to_owned(),
+            field("Name", "buildbox"),
             "[ Keep name ]".to_owned(),
         ] {
             assert!(form.contains(&line), "{line:?} in {form:?}");
         }
         assert_eq!(
             painted(&dialog, &listed, 100, 30).1.cursor,
-            Some(cursor_after(&lines, "Name    buildbox")),
+            Some(cursor_after(&lines, "Name    [ buildbox")),
             "the name has the focus"
         );
         assert_eq!(
@@ -589,12 +595,12 @@ mod tests {
         let (lines, _) = rendered(&dialog, &listed, 100, 30);
         let form = in_form(&lines, "Edit the relay");
         for line in [
-            "Name    yak2!",
-            "Address 10.0.0.2:7223",
-            "another relay is already named yak2!",
-            "[ Cancel ] [ Save ]",
+            field("Name", "yak2!"),
+            field("Address", "10.0.0.2:7223"),
+            "another relay is already named yak2!".to_owned(),
+            "[ Cancel ] [ Save ]".to_owned(),
         ] {
-            assert!(form.contains(&line.to_owned()), "{line:?} in {form:?}");
+            assert!(form.contains(&line), "{line:?} in {form:?}");
         }
         dialog.heard(&LinkNews::Changed);
         assert_eq!(dialog.form, None);

@@ -19,6 +19,7 @@
 //! moves the highlight an entry, as Up and Down do.
 use crate::{
     dialog::{self, cells},
+    field,
     highlight::lit,
     paint::HostCursor,
     press::{Press, press},
@@ -216,6 +217,9 @@ impl CommandPalette {
         if let Some(row) = layout.rule {
             dialog.rule(layout.outer, row, buffer);
         }
+        if entries.is_empty() {
+            field::said(query::NO_COMMAND, layout.list, buffer);
+        }
         let first = opened.first(entries.len(), layout.list.height);
         let shown = entries.iter().enumerate().skip(first);
         for (row, (index, entry)) in layout.list.rows().zip(shown) {
@@ -334,7 +338,8 @@ struct Layout {
 }
 
 /// The palette in `under` with `count` entries: as high as the query's
-/// field, its rule and up to [`ENTRIES`] entries, its top where the height
+/// field, its rule and up to [`ENTRIES`] entries, or with none the line
+/// that says so, its top where the height
 /// that shows them all is centred, as far as there is room.
 fn layout((under, lined): Under, count: usize) -> Layout {
     let tall = |entries: u16| entries + FIELD + dialog::frame_rows(false, lined);
@@ -344,7 +349,7 @@ fn layout((under, lined): Under, count: usize) -> Layout {
     );
     let full = dialog::centred(under, full);
     let outer = Rect {
-        height: tall(cells(count).min(ENTRIES)).min(full.height),
+        height: tall(cells(count).clamp(1, ENTRIES)).min(full.height),
         ..full
     };
     let inner = dialog::inside(outer, false, lined).text;
@@ -792,7 +797,11 @@ mod tests {
         ] {
             key(&mut palette, edit);
         }
-        assert_eq!(entries(&palette).0, Vec::<String>::new());
+        assert_eq!(entries(&palette).0, ["No command matches"]);
+        assert_eq!(entries(&palette).1, None);
+        let (buffer, _) = drawn(&palette);
+        let italic = |x| buffer[(x, FIRST)].modifier == Modifier::ITALIC;
+        assert!(italic(TEXT) && italic(TEXT + 17) && !italic(TEXT + 18));
         assert_eq!(key(&mut palette, bytes(b"\r")), None, "no entry");
         let mut palette = opened();
         let paste = |bytes: &[u8], begin, ends| Pasted {

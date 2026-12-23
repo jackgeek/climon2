@@ -9,6 +9,7 @@ use super::{
     wrap,
 };
 use crate::{
+    field::{BRACKET, bracket, bracketed},
     paint::{ANSI, HostCursor},
     theme::Theme,
 };
@@ -28,8 +29,6 @@ const BRIGHT_BLACK: Color = Color::DarkGray;
 /// The heading, and its cells with the space before the label.
 const HEADING: &str = "Annotations";
 const LABEL_AT: u16 = 13;
-/// A field's bracket and the space inside it.
-const BRACKET: u16 = 2;
 
 /// What the editor draws with besides itself.
 pub(crate) struct Look<'a> {
@@ -42,14 +41,6 @@ pub(crate) struct Look<'a> {
     pub(crate) theme: Theme,
     /// The drawers' tint without the session frame, if it can be made.
     pub(crate) tint: Option<Color>,
-}
-
-impl Look<'_> {
-    /// A field's brackets: bold while it is `focused`, otherwise bright
-    /// black.
-    fn bracket(&self, focused: bool) -> Style {
-        [self.theme.text(BRIGHT_BLACK), bold(true)][usize::from(focused)]
-    }
 }
 
 /// Bold when `on`.
@@ -76,21 +67,6 @@ pub(crate) fn named(colour: Option<Colour>) -> String {
 fn line(text: &str, area: Rect, style: Style, buffer: &mut Buffer) {
     let cells = usize::from(area.width);
     buffer.set_stringn(area.x, area.y, truncate(text, cells), cells, style);
-}
-
-/// Draws the brackets of a field in `area`, on each of its rows, and
-/// returns the cells inside them.
-fn bracketed(area: Rect, style: Style, buffer: &mut Buffer) -> Rect {
-    for y in area.rows().map(|row| row.y) {
-        let close = area.right().saturating_sub(BRACKET).max(area.x);
-        buffer.set_stringn(area.x, y, "[ ", usize::from(area.width), style);
-        buffer.set_string(close, y, " ]", style);
-    }
-    Rect {
-        x: area.x + BRACKET,
-        width: area.width.saturating_sub(2 * BRACKET),
-        ..area
-    }
 }
 
 /// `area` from `cells` in.
@@ -143,8 +119,8 @@ impl Editor {
     /// focus.
     fn name(&self, look: &Look<'_>, layout: &Layout, buffer: &mut Buffer) -> Option<HostCursor> {
         let area = layout.field(Part::Name)?;
-        let bracket = look.bracket(self.focus == Part::Name);
-        let inside = bracketed(area, bracket, buffer);
+        let style = bracket(look.theme, self.focus == Part::Name);
+        let inside = bracketed(area, style, buffer);
         match &self.draft {
             Draft::Name(name) => Some(cursor(shown(name, inside.width), inside, buffer)),
             _ => {
@@ -198,7 +174,7 @@ impl Editor {
     /// full row's last cell is in the space before the bracket.
     fn note(&self, look: &Look<'_>, layout: &Layout, buffer: &mut Buffer) -> Option<HostCursor> {
         let area = layout.field(Part::Note)?;
-        let inside = bracketed(area, look.bracket(self.focus == Part::Note), buffer);
+        let inside = bracketed(area, bracket(look.theme, self.focus == Part::Note), buffer);
         let width = usize::from(inside.width);
         self.note_rows.set(usize::from(inside.height));
         self.note_width.set(width);

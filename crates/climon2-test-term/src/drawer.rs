@@ -11,9 +11,11 @@ use crate::Terminal;
 /// The open large drawer, as one whole frame shows it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Large {
-    /// The search text.
+    /// The search text, empty while its placeholder shows.
     pub search: String,
     pub rows: Vec<Row>,
+    /// What the list says while it has no row.
+    pub empty: Option<String>,
     /// The annotations pane's lines as drawn, while there is one.
     pub pane: Option<Vec<String>>,
     /// The last line, while it holds a strip or a refusal.
@@ -57,6 +59,19 @@ impl Row {
     }
 }
 
+/// What the empty search shows, after the cursor's cell.
+const PLACEHOLDER: &str = " Search sessions";
+/// What the list says with no session, and with none the search matches.
+const EMPTY: [&str; 2] = ["No sessions to show.", "No session matches"];
+
+/// The text typed in the search that `line` shows between its brackets;
+/// none where it shows no whole field.
+fn typed(line: &str) -> Option<String> {
+    let inside = line.trim().strip_prefix("[ ")?.strip_suffix(" ]")?;
+    let typed = [inside.trim_end(), ""][usize::from(inside.trim_end() == PLACEHOLDER)];
+    Some(typed.to_owned())
+}
+
 impl Large {
     /// The rows' texts, each as drawn: its label, then its status.
     pub fn texts(&self) -> Vec<String> {
@@ -82,11 +97,19 @@ pub fn large(screen: &str) -> Option<Large> {
     let pane = under..rule_after(under);
     // The strip is one line, and the pane never so short.
     let pane = [under..under, pane.clone()][usize::from(pane.len() > 1)].clone();
+    let search = typed(&said(drawn.separator - 1))?;
+    let first = said(rows.start);
+    let empty = EMPTY
+        .contains(&first.trim())
+        .then(|| first.trim().to_owned());
+    let listed = empty.is_none();
     whole.then(|| Large {
-        search: said(drawn.separator - 1),
+        search,
         rows: rows
+            .filter(|_| listed)
             .filter_map(|row| Row::read(row, marked(row), &said(row)))
             .collect(),
+        empty,
         strip: (pane.end..end)
             .filter(|row| !ruled(row))
             .map(said)
@@ -302,7 +325,7 @@ mod tests {
         let whole = "\
  c2                            \n\
 ▄▄▄╭─ sessions ────────────╮▄▄▄\n\
-█  │ api                   │  █\n\
+█  │ [ api               ] │  █\n\
 █  ├───────────────────────┤  █\n\
 █  │▶api  a b  pi   Failed │  █\n\
 █  │                On hold│  █\n\
@@ -325,7 +348,38 @@ mod tests {
         assert_eq!(large(&moving), None, "left of its place");
         assert!(any(&moving));
         assert_eq!(large(&whole.replace('╰', " ")), None);
+        assert_eq!(large(&whole.replace(" ] ", "   ")), None, "half a field");
+        assert_eq!(found.empty, None);
         assert_eq!(large(&whole.replace("Failed │", "Failed  ")), None);
+    }
+
+    /// The search is empty while its placeholder shows, which starts after
+    /// the cursor's cell, and what an empty list says is no row (#1489).
+    #[test]
+    fn a_placeholder_is_no_search_and_an_empty_list_has_no_row() {
+        let screen = |search: &str, said: &str| {
+            let (rule, edge) = ("─".repeat(25), "─".repeat(13));
+            format!(
+                "╭─ sessions {edge}─╮\n│ [ {search:19} ] │\n├{rule}┤\n\
+                 │ {said:24}│\n╰{rule}╯\n"
+            )
+        };
+        for (shown, search) in [
+            (" Search sessions", ""),
+            ("Search sessions", "Search sessions"),
+            ("", ""),
+        ] {
+            for said in super::EMPTY {
+                let found = large(&screen(shown, said)).expect("drawn whole");
+                assert_eq!(found.search, search);
+                assert_eq!((found.rows, found.empty.as_deref()), (vec![], Some(said)));
+            }
+        }
+        let found = large(&screen("a", "api  Idle")).expect("drawn whole");
+        assert_eq!(
+            (found.rows, found.empty),
+            (vec![row(3, false, "api", "Idle")], None)
+        );
     }
 
     /// The lines after the list's rule are the annotations pane's, blank
@@ -336,7 +390,7 @@ mod tests {
         let whole = format!(
             "\
 ╭─ sessions ────╮\n\
-│               │\n\
+│ [ api       ] │\n\
 ├───────────────┤\n\
 │▶api      Idle │\n\
 ├───────────────┤\n\
@@ -361,7 +415,7 @@ mod tests {
         let mut screen = "\
  c2           \n\
 x sessions   x\n\
-x api        x\n\
+x [ api    ] x\n\
 x ────────── x\n\
 x▶api   Idle x\n"
             .to_owned();

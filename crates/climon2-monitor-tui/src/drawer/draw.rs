@@ -351,6 +351,37 @@ mod tests {
         }
     }
 
+    /// DRW-02 (pure supplement, #1489): with no sessions the drawer, small
+    /// or collapsed, is blank under its rule, with the keys too.
+    #[test]
+    fn drw_02_with_no_sessions_the_drawer_is_blank() {
+        for shape in [Shape::Lines, Shape::Blocks] {
+            let look = Look {
+                rows: &[],
+                theme: bright(),
+                tint: None,
+                line: Color::DarkGray,
+                selected: None,
+                keys: true,
+                strip: None,
+                unsupported: false,
+            };
+            let place = Place {
+                area: Rect::new(0, 0, 5, 6),
+                edge: Edge::Ruled {
+                    framed: true,
+                    shape,
+                },
+            };
+            let mut buffer = Buffer::empty(place.area);
+            SessionsDrawer::new(true, Width::Cells(20)).render(&look, place, &mut buffer);
+            let rule = Buffer::with_lines(["─────", "", "", "", "", ""]);
+            for (cell, wanted) in buffer.content.iter().zip(&rule.content) {
+                assert_eq!((cell.symbol(), cell.bg), (wanted.symbol(), Color::Reset));
+            }
+        }
+    }
+
     /// STA-10 and DRW-02 (pure supplement, #1474, #1477): on a brightened
     /// row a remote session's machine is plain bright black text on the
     /// row's own background, so it is no run apart there either.
