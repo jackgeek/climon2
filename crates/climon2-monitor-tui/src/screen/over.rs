@@ -34,6 +34,7 @@ impl Screen {
         let dialog = crate::dialog::Look {
             lined,
             line: scene.colours.dialog_line(),
+            title: crate::dialog::TITLE,
             tint: scene.tint,
             backdrop: scene.colours.backdrop(),
             track: scene.colours.track(),

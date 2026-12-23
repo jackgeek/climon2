@@ -23,10 +23,10 @@ monitor sets [the host's title](#the-hosts-title).
   annotations editor, the frames and the label keep the stored colour.
 - **A click outside the annotations editor** giving the keys back
   ([#1495](https://github.com/jackgeek/climon2/issues/1495)): today the editor is modal until it closes.
-- **Some theme settings.** `tui.theme.drawer.title`, `drawer.separator`,
-  `palette.match`, `palette.keys`, `palette.unavailable` and everything under
-  `bar` are checked but not acted on: those elements are drawn at their
-  defaults.
+- **Two theme settings.** `tui.theme.bar.mode` and `tui.theme.bar.error` are
+  checked but not acted on: the header draws the key mode and errors in the
+  default foreground, not in the cyan and red those settings default to
+  ([#2054](https://github.com/jackgeek/climon2/issues/2054)).
 - **The hints** that [each state's table](#in-each-monitor-state) leaves out
   still show on the empty screen and the take control screen
   ([keys](keys.md#not-built-yet)).
@@ -126,6 +126,18 @@ are black, but its label and name are bright black, so that they can be read.
   filled, brightened or darkened. Bold and inverted still apply, so of the
   status labels only `Needs attention` stands out, and the
   [machine chip](#the-machine-chip) and the highlight stay reversed.
+
+**Single elements.** `tui.theme.drawer.title` styles the title of the sessions
+list, the large sessions drawer; every other dialog's title stays bold in the
+default foreground. `drawer.separator` styles the small drawer's `─` rules. The
+selected row's frame and the
+[out-of-sight cue](sessions-drawer.md#the-out-of-sight-cue) lie over those rules in their
+own style. `palette.match`, `palette.keys` and `palette.unavailable` style the
+[command palette](keys.md#command-palette), and `palette.match` the
+[key bindings screen's](keys.md#key-bindings-screen) search too. On a reversed
+highlight an inverted one is drawn the other way about, as the machine chip
+is. `bar.control` styles the header's control slot; on a status bar in reverse
+video its cells take that style alone, as a status label's do.
 
 **Fill and brighten.** Every themed element of the
 `{ color, bold, inverted, italic }` shape also takes two boolean keys,

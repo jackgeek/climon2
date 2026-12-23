@@ -125,7 +125,10 @@ impl Status<'_> {
                 StatusItemKind::Status,
                 Some(self.status(theme, Width::Natural)),
             ),
-            (StatusItemKind::Control, Some(self.control(Width::Natural))),
+            (
+                StatusItemKind::Control,
+                Some(self.control(Width::Natural, theme)),
+            ),
             (StatusItemKind::KeyMode, Some(self.mode(Width::Natural))),
             (
                 StatusItemKind::Error,
@@ -164,7 +167,7 @@ impl Status<'_> {
     fn slots(&self, theme: Theme) -> Vec<Item> {
         let mut slots = vec![
             self.status_slot(theme),
-            self.control(Width::Cells(CONTROL_SLOT)),
+            self.control(Width::Cells(CONTROL_SLOT), theme),
             self.mode_slot(),
             Item::new(self.error.unwrap_or_default(), Width::Rest),
         ];
@@ -172,9 +175,10 @@ impl Status<'_> {
         slots
     }
 
-    /// The control slot, `width` wide.
-    fn control(&self, width: Width) -> Item {
+    /// The control slot, `width` wide, as `tui.theme.bar.control` says.
+    fn control(&self, width: Width, theme: Theme) -> Item {
         Item {
+            style: theme.control(),
             control: true,
             ..Item::new(self.control, width)
         }
@@ -296,6 +300,7 @@ fn reserved(width: SetWidth, row: u16) -> u16 {
 pub(super) mod tests {
     use super::links_slot::tests::{on, relay};
     use super::*;
+    use crate::theme::tests::{Host, themed};
 
     /// The links slot of a monitor with one relay, `yak`, whose session is
     /// selected: `○● yak`.
@@ -574,5 +579,52 @@ pub(super) mod tests {
             let drawn = bar(&status, width).contains("Snapshot");
             assert_eq!(drawn, whole, "{items:?} {width}");
         }
+    }
+
+    /// CHR-02, CHR-08, CHR-10 and SET-01 (pure supplement, #2054):
+    /// `bar.control` styles the control slot's word alone, whatever it
+    /// says, on the band, on a tinted bar and with the items listed. On a
+    /// bar in reverse video the word takes its style alone, as the status
+    /// label does; in monochrome a colour alone leaves it reversed.
+    #[test]
+    fn chr_02_the_control_setting_styles_the_control_slot() {
+        let listed = [entry(StatusItemKind::Control, Some(SetWidth::Cells(18)))];
+        let tint = Color::Rgb(16, 16, 16);
+        let area = Rect::new(0, 0, 80, 1);
+        let drawn = |style: &str, host, (tint, items), control| {
+            let config = format!("[tui.theme.bar]\ncontrol = {style}\n");
+            let status = Status {
+                control,
+                items,
+                error: Some("refused"),
+                ..running()
+            };
+            let mut buffer = Buffer::empty(area);
+            status.bar(&mut buffer, area, (themed(&config, host), tint));
+            buffer
+        };
+        let shown = |buffer: &Buffer, fg, bg, modifier| -> String {
+            let cells = buffer.content.iter();
+            let cells =
+                cells.filter(|cell| (cell.fg, cell.bg, cell.modifier) == (fg, bg, modifier));
+            cells.map(|cell| cell.symbol()).collect()
+        };
+        let set = "{ color = \"magenta\", bold = true }";
+        for control in ["Controlling", "Not controlling", "Read-only"] {
+            for items in [None, Some(&listed[..])] {
+                for (tint, bg) in [(Some(tint), tint), (None, Color::Reset)] {
+                    let buffer = drawn(set, Host::Bright, (tint, items), control);
+                    let word = shown(&buffer, Color::Magenta, bg, Modifier::BOLD);
+                    assert_eq!(word, control, "{tint:?}");
+                }
+            }
+        }
+        let reversed = Modifier::REVERSED;
+        let mono = |style| {
+            let buffer = drawn(style, Host::Monochrome, (None, None), "Controlling");
+            shown(&buffer, Color::Reset, Color::Reset, reversed)
+        };
+        assert!(mono("{ color = \"magenta\" }").contains("Controlling"));
+        assert!(!mono("{ italic = true }").contains("Controlling"));
     }
 }

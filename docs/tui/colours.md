@@ -257,8 +257,8 @@ from the theme's own colours.
 [tui.theme.drawer]
 highlight  = { brighten = true, inverted = true } # the browsing cursor
 selected   = { color = "bright-black", bold = true } # frame colour when the session has none; bold title
-title      = { bold = true }                    # border titles; their colour follows the border
-separator  = { color = "bright-black" }
+title      = { bold = true }                    # the sessions list's title
+separator  = { color = "bright-black" }         # the small drawer's rules
 background = "auto"                             # chrome off only: the tint, or a colour
 
 [tui.theme.palette]
@@ -272,13 +272,19 @@ inverted = true
 
 [tui.theme.bar]                                 # the header, on the band or the status bar
 control = { color = "default" }
-mode    = { color = "cyan" }
-error   = { color = "red" }
+mode    = { color = "cyan" }                    # not acted on yet (#2054)
+error   = { color = "red" }                     # not acted on yet (#2054)
 ```
 
 Before the 2026-12-18 amendment `drawer.highlight` and `palette.highlight`
 were `{ inverted = true }`, and `drawer.selected` was magenta, the colour of
 the `▌` marker the selected row's frame replaced.
+
+Where the `color` of `palette.match`, `palette.keys`, `palette.unavailable` or
+`bar.control` is `default`, the text keeps its row's colour. An inverted
+`palette` element on a reversed highlight is drawn the other way about, so it
+still stands apart. The rules inside dialogs are part of the dialog's line, so
+`drawer.separator` does not style them.
 
 Toast borders are under `theme.toast` ([toasts](toasts.md#border-colour)).
 The session frame and the selected row's frame have no colour setting of

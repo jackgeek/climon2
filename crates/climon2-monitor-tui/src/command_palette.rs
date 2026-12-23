@@ -26,18 +26,14 @@ use crate::{
     query,
     router::{Key, Routed},
     scroll_bar::Scrolled,
-    theme::Theme,
+    theme::{self, Theme},
 };
 use climon2_monitor::{
     command::{Command, Context, Ranked, Unavailable, ranked},
     search::{Edit, Search},
     truncate,
 };
-use ratatui::{
-    buffer::Buffer,
-    layout::Rect,
-    style::{Modifier, Style},
-};
+use ratatui::{buffer::Buffer, layout::Rect, style::Style};
 use unicode_width::UnicodeWidthStr;
 
 mod mouse;
@@ -414,9 +410,10 @@ struct Drawn<'a> {
 
 impl Drawn<'_> {
     /// The entry on the one-row `row`: its name, the matched letters in
-    /// `palette.match`, and its keys or why it cannot run right-aligned in
-    /// the room the name leaves, cut with `…`;
-    /// highlighted or not, italic when it cannot run.
+    /// `palette.match`, and its keys in `palette.keys`, or why it cannot
+    /// run, right-aligned in the room the name leaves, cut with `…`;
+    /// highlighted or not, all of it in `palette.unavailable` when it cannot
+    /// run.
     fn render(&self, look: &Look<'_>, row: Rect, buffer: &mut Buffer) {
         let highlight = self.highlighted.then(|| look.theme.palette_highlight());
         lit(highlight, row, buffer, |buffer| {
@@ -426,24 +423,30 @@ impl Drawn<'_> {
 
     /// The entry's text on `row`.
     fn text(&self, look: &Look<'_>, row: Rect, buffer: &mut Buffer) {
-        let style = self.style();
-        buffer.set_style(row, style);
+        let can_run = self.unavailable.is_none();
+        if !can_run {
+            theme::lay(buffer, row, look.theme.palette_unavailable());
+        }
         let cells = usize::from(row.width);
         let name = named(self.entry.command, look.bell);
         let name = truncate(&name, cells);
-        buffer.set_stringn(row.x, row.y, &name, cells, style);
+        buffer.set_stringn(row.x, row.y, &name, cells, Style::new());
         let room = cells.saturating_sub(name.width() + 1);
         let right = self.right(look);
         let right = truncate(&right, room);
-        let at = row.right() - u16::try_from(right.width()).unwrap_or(row.width);
-        buffer.set_stringn(at, row.y, &right, room, style);
-        let matched = style.patch(look.theme.palette_match());
+        let width = u16::try_from(right.width()).unwrap_or(row.width);
+        let at = row.right() - width;
+        buffer.set_stringn(at, row.y, &right, room, Style::new());
+        if can_run {
+            let keys = Rect {
+                x: at,
+                width,
+                ..row
+            };
+            theme::lay(buffer, keys, look.theme.palette_keys());
+        }
+        let matched = look.theme.palette_match();
         query::mark(&self.entry.letters, name.width(), row, matched, buffer);
-    }
-
-    fn style(&self) -> Style {
-        let italic = [Modifier::empty(), Modifier::ITALIC][usize::from(self.unavailable.is_some())];
-        Style::new().add_modifier(italic)
     }
 
     /// Its keys, saying so if nothing can change them, or why it cannot
@@ -465,9 +468,10 @@ mod tests {
     use crate::{
         dialog::tests::{BARE, LINED},
         router::{Begin, Pasted},
+        theme::tests::{BRIGHT, Host, themed},
     };
     use climon2_monitor::command::{ConsumerCommand, LibraryCommand};
-    use ratatui::style::Color;
+    use ratatui::style::{Color, Modifier};
 
     pub(super) const TAKE: Command = Command::Library(LibraryCommand::TakeControl);
     const EXIT: Command = Command::Consumer(ConsumerCommand::Exit);
@@ -1075,5 +1079,68 @@ mod tests {
         assert_eq!(named(bell, false), "Toggle bell (off)");
         let exit = Command::Consumer(ConsumerCommand::Exit);
         assert_eq!(named(exit, false), exit.name());
+    }
+
+    /// KEY-07 and SET-01 (pure supplement, #2054): `palette.match` styles
+    /// the matched letters alone, on an unavailable command too,
+    /// `palette.keys` an entry's keys alone, and `palette.unavailable` the
+    /// whole entry of a command that cannot run, its reason included. On a
+    /// highlighted row each keeps its colour, and an inverted one is the
+    /// other way about where that row is reversed.
+    #[test]
+    fn key_07_the_settings_style_the_letters_the_keys_and_what_cannot_run() {
+        let config = "[tui.theme.palette]\n\
+             match = { color = \"cyan\", bold = false, inverted = true }\n\
+             keys = { color = \"magenta\", inverted = true }\n\
+             unavailable = { color = \"red\", italic = false }\n";
+        let mut palette = CommandPalette::new(vec![EXIT, TAKE], 64);
+        palette.open(Context::default());
+        typed(&mut palette, "t");
+        let lines = lines_of(&palette);
+        // Each entry's row, in the order the search lists them.
+        let at = |name: &str| lines.iter().position(|line| line.contains(name)).unwrap() as u16;
+        let (exit, take) = (at("Exit the monitor"), at("Take control"));
+        for (host, reverses) in [(Host::Silent, true), (Host::Bright, false)] {
+            for _ in 0..2 {
+                key(&mut palette, Key::Cursor(b'B'));
+                let first = entries(&palette).1 == Some(0);
+                let (buffer, _) = drawn_in(&palette, themed(config, host));
+                let shown = |x: u16, y: u16| {
+                    let cell = &buffer[(x, y)];
+                    let reversed = cell.modifier.contains(Modifier::REVERSED);
+                    let rest = cell.modifier - Modifier::REVERSED;
+                    assert_eq!(rest, Modifier::empty(), "{x},{y}");
+                    (cell.fg, reversed)
+                };
+                for y in [exit, take] {
+                    let row = reverses && first == (y == FIRST);
+                    let entry = [Color::Reset, Color::Red][usize::from(y == take)];
+                    // The t of "the", and "Take control"'s first.
+                    let letter = TEXT + [5, 0][usize::from(y == take)];
+                    let brightened = !reverses && first == (y == FIRST);
+                    let behind = [Color::Reset, BRIGHT][usize::from(brightened)];
+                    assert_eq!(buffer[(TEXT + 1, y)].bg, behind);
+                    assert_eq!(shown(TEXT + 1, y), (entry, row), "{host:?} {y}");
+                    // An inverted letter's fill is its colour, brightened
+                    // with its row where the host said what it is.
+                    assert_eq!(shown(letter, y), (Color::Cyan, !row), "{host:?} {y}");
+                    let right = [(Color::Magenta, !row), (entry, row)];
+                    let right = right[usize::from(y == take)];
+                    let end = TEXT + INNER as u16 - 1;
+                    assert_eq!(shown(end, y), right, "{host:?} {y}");
+                    // Between the name and its keys or reason.
+                    assert_eq!(shown(TEXT + 20, y), (entry, row), "{host:?} {y}");
+                }
+                let keys = magenta(&buffer, exit);
+                assert_eq!(keys, "Ctrl+5 then X");
+            }
+        }
+    }
+
+    /// The cells of host row `y` drawn in magenta, as text.
+    fn magenta(buffer: &Buffer, y: u16) -> String {
+        let cells = (0..80).map(|x| &buffer[(x, y)]);
+        let cells = cells.filter(|cell| cell.fg == Color::Magenta);
+        cells.map(|cell| cell.symbol()).collect()
     }
 }
