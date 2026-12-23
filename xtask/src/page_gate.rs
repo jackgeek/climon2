@@ -15,10 +15,11 @@
 //! milliseconds, so there is no choice of functions to get wrong, and a test
 //! that grows weaker is caught as well as a function that changes.
 //!
-//! The gate also holds the page's tests to no real timers ([`timing`]), and
-//! checks the types of all the web monitor's TypeScript ([`types`]).
+//! The gate also checks the types of all the web monitor's TypeScript
+//! ([`types`]), and holds it to ESLint's rules: no comment turns that check
+//! off, and no test uses a real timer ([`lint`]).
 mod faults;
-mod timing;
+mod lint;
 mod types;
 
 #[allow(dead_code, reason = "the page's build uses the rest")]
@@ -79,7 +80,7 @@ pub(crate) fn check(
     workers: &str,
 ) -> io::Result<()> {
     let gate = Gate::prepare(root, crapper, limit, workers)?;
-    timing::check(root, |folder| gate.eslint(folder))?;
+    lint::check(root, |folder| gate.eslint(folder))?;
     let proof = gate.typed(root, &root.join(types::FIXTURE), "proof")?;
     let tree = gate.typed(root, root, "tree")?;
     types::check(root, &proof, &tree, |folder| gate.typescript(folder))?;
