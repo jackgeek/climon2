@@ -51,7 +51,9 @@ impl<'a> Lines<'a> {
 
     /// How many history rows come before the screen's.
     fn kept(&self) -> usize {
-        self.history.map_or(0, |history| history.len())
+        self.history
+            .map(|history| history.len())
+            .unwrap_or_default()
     }
 
     fn line(&self, line: usize) -> Option<vt::Row<'a>> {

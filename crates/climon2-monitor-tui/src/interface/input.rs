@@ -166,7 +166,7 @@ impl Interface {
             Some(Wheel::History(rows)) => self.ask(library::Action::Look(Look::Scroll(rows))),
             Some(Wheel::Key(key)) => Key::Cursor(key).encode(&taking.modes, typed),
             Some(Wheel::Nothing) => {}
-            None => self.pointed((mouse, cell), (&taking, within), typed),
+            None => self.pointed((mouse, cell), (&taking.modes, within), typed),
         }
         Ok(None)
     }

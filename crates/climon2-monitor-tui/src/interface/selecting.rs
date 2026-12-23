@@ -6,21 +6,22 @@ use super::*;
 use selection::Copy;
 
 impl Interface {
-    /// A report in the area of the session `taking` input that is no wheel
-    /// notch: the text selection's when it owns it, `within` a gesture or
-    /// not, and otherwise the session's program's, as its modes ask.
+    /// A report in the area of the session taking input, in `modes`, that
+    /// is no wheel notch: the text selection's when it owns it, `within` a
+    /// gesture or not, and otherwise the session's program's, as its modes
+    /// ask.
     pub(super) fn pointed(
         &mut self,
         (mouse, cell): (Mouse, mouse::Cell),
-        (taking, within): (&library::Taking, bool),
+        (modes, within): (&Modes, bool),
         typed: &mut Vec<u8>,
     ) {
-        let off = taking.modes.mouse_reporting == MouseReporting::Off;
+        let off = modes.mouse_reporting == MouseReporting::Off;
         if self.selecting.owns(mouse, within, off) {
             let copy = self.stroke(mouse, cell);
             self.finish(copy);
         } else {
-            mouse::encode(mouse, cell, &taking.modes, typed);
+            mouse::encode(mouse, cell, modes, typed);
         }
     }
 
@@ -53,9 +54,48 @@ impl Interface {
 #[cfg(test)]
 mod tests {
     use super::super::tests::{Runtime, STILL, Still, Stopping, started_with};
-    use super::Copy;
+    use super::{Copy, Mouse};
+    use crate::mouse::Cell;
     use climon2_monitor::Clock;
     use std::time::Duration;
+
+    /// INP-05 (Monitor supplement, #1505): a press in the session's area
+    /// goes to a program that takes mouse reports, at its cell and with
+    /// what was held, and to none that does not; what follows the press goes
+    /// the same way.
+    #[test]
+    fn inp_05_a_press_reaches_only_a_program_that_takes_mouse_reports() {
+        let directory = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(directory.path()).unwrap();
+        let runtime = Runtime::prepared(&home);
+        let mut stopping = Stopping(started_with(&home, STILL), runtime);
+        let interface = &mut stopping.0;
+        let modes = |bytes: &[u8]| crate::selection::tests::model(9, 2, bytes).view().modes();
+        let (taking, plain) = (modes(b"\x1b[?1002h\x1b[?1006h"), modes(b""));
+        let cell = Cell { column: 3, row: 2 };
+        let report = |code, released| Mouse {
+            code,
+            column: 9,
+            row: 9,
+            released,
+        };
+        let mut sent = |code, released, modes| {
+            let mut typed = Vec::new();
+            interface.pointed((report(code, released), cell), (modes, true), &mut typed);
+            String::from_utf8(typed).unwrap()
+        };
+        for held in [0, 12] {
+            let said = |code: u16, last: char| format!("\x1b[<{code};3;2{last}");
+            assert_eq!(sent(held, false, &taking), said(held, 'M'));
+            assert_eq!(sent(held + 32, false, &taking), said(held + 32, 'M'));
+            assert_eq!(sent(held, true, &taking), said(held, 'm'));
+            assert_eq!(sent(held + 2, false, &taking), said(held + 2, 'M'));
+            assert_eq!(sent(held, false, &plain), "");
+            assert_eq!(sent(held + 32, false, &plain), "");
+            assert_eq!(sent(held, true, &plain), "");
+            assert_eq!(sent(held + 2, false, &plain), "");
+        }
+    }
 
     /// CLP-04 (Monitor supplement, #1505): a copy is one OSC 52 write of
     /// its text, ended by BEL, after what the host already waits for, and
