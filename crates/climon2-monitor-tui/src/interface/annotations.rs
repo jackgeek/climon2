@@ -253,11 +253,13 @@ fn read_only(why: library::annotations::ReadOnly, edited: bool) -> String {
 mod tests {
     use super::super::tests::{Runtime, Stopping, started, started_with};
     use super::read_only;
+    use crate::router::Routed;
     use crate::{
         annotations::{Editor, Part},
         host::Event,
     };
     use climon2_core::protocol::TerminalSize;
+    use climon2_monitor::command::{Command, ConsumerCommand};
     use climon2_monitor::{SessionAt, SessionState, View, annotations::ReadOnly};
 
     /// ANN-08 (pure supplement): a lost connection with a draft says it
@@ -320,17 +322,41 @@ mod tests {
         let runtime = Runtime::prepared(&home);
         let mut stopping = Stopping(started(&home), runtime);
         let interface = &mut stopping.0;
-        let ctrl_r = crate::router::Routed::Key(crate::router::Key::Bytes(b"\x12".to_vec()));
-        assert_eq!(interface.local_command(&ctrl_r), None);
+        let key = crate::router::Key::Bytes(b"\x12".to_vec());
+        let runs = |interface: &super::Interface| {
+            let shared = Routed::Shared(Command::Consumer(ConsumerCommand::Rename), key.clone());
+            interface.claimed(shared)
+        };
+        let rename = Routed::Command(Command::Consumer(ConsumerCommand::Rename));
+        assert_eq!(runs(interface), rename);
         let id = SessionAt::local("00000000-0000-4000-8000-000000000001".parse().unwrap());
         let open = Editor::open(id, Part::Name, &Default::default());
         interface.device.editor = Some(open);
-        let revert = Some(super::Command::Consumer(
-            super::ConsumerCommand::RevertField,
-        ));
-        assert_eq!(interface.local_command(&ctrl_r), revert);
+        let revert = Routed::Command(Command::Consumer(ConsumerCommand::RevertField));
+        assert_eq!(runs(interface), revert);
+        let sent = interface.claimed(Routed::Sent(key.clone()));
+        assert_eq!(sent, Routed::Key(key.clone()));
         interface.device.palette.open(Default::default());
-        assert_eq!(interface.local_command(&ctrl_r), None);
+        assert_eq!(runs(interface), rename);
+    }
+
+    /// INP-01 (Monitor supplement, #1498): a key the links dialog shares is
+    /// its own only while its table shows and the palette is not over it.
+    #[test]
+    fn inp_01_a_shared_key_is_the_links_dialogs_only_on_its_table() {
+        let directory = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(directory.path()).unwrap();
+        let runtime = Runtime::prepared(&home);
+        let mut stopping = Stopping(started(&home), runtime);
+        let interface = &mut stopping.0;
+        let key = Routed::Key(crate::router::Key::Bytes(b"p".to_vec()));
+        assert_eq!(interface.local_command(&key), None);
+        interface.input(b"\x0c").unwrap();
+        let pair = Some(Command::Consumer(ConsumerCommand::Pair));
+        assert_eq!(interface.local_command(&key), pair);
+        interface.input(b"\x10").unwrap();
+        assert_eq!(interface.local_command(&key), None);
+        interface.collected();
     }
 
     /// ANN-01 and DRW-11 (Monitor supplement, #1493): a small drawer that

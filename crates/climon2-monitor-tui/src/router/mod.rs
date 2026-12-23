@@ -78,6 +78,17 @@ pub(crate) enum Routed {
     Captured(Key, Option<climon2_monitor::command::Key>),
 }
 
+impl Routed {
+    /// A key for the session as one the user sent on to it; anything else
+    /// as it is.
+    fn sent_on(self) -> Self {
+        match self {
+            Self::Key(key) => Self::Sent(key),
+            routed => routed,
+        }
+    }
+}
+
 /// Part of a bracketed paste: data, never keys.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct Pasted {
@@ -329,14 +340,27 @@ impl Router {
         // A key Send next key awaits leaves a pending prefix pending, and
         // goes as it is.
         let completed = pending && !self.routing.pending();
-        let shared = decoded.is_some_and(|key| self.routing.is_local(key));
-        let routed = self.routed(resolved, completed, (key.clone(), decoded));
-        match routed {
-            Some(Routed::Command(command)) if shared && !completed => {
-                Some(Routed::Shared(command, key))
-            }
-            Some(Routed::Key(key)) if completed || awaited => Some(Routed::Sent(key)),
-            routed => routed,
+        let routed = self.routed(resolved, completed, (key, decoded))?;
+        Some(if completed || awaited {
+            routed.sent_on()
+        } else {
+            routed
+        })
+    }
+
+    /// `command` as `key`, named `decoded`, runs it: a key pressed alone may
+    /// also be an element's own.
+    fn run(
+        &self,
+        command: Command,
+        completed: bool,
+        (key, decoded): (Key, Option<climon2_monitor::command::Key>),
+    ) -> Routed {
+        let local = decoded.is_some_and(|key| self.routing.is_local(key));
+        if local && !completed {
+            Routed::Shared(command, key)
+        } else {
+            Routed::Command(command)
         }
     }
 
@@ -350,7 +374,7 @@ impl Router {
     ) -> Option<Routed> {
         match resolved {
             Resolved::Await => None,
-            Resolved::Run(command) => Some(Routed::Command(command)),
+            Resolved::Run(command) => Some(self.run(command, completed, (key, decoded))),
             Resolved::SendPrefixed => Some(Routed::Unknown(self.prefix, key, decoded)),
             Resolved::Send => Some(Routed::Key(self.literal(completed, key))),
         }

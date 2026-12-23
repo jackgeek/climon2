@@ -225,8 +225,23 @@ impl Interface {
             }
             None => {
                 self.submit(typed);
+                let routed = self.claimed(routed);
                 self.unencoded(routed)
             }
+        }
+    }
+
+    /// `routed` where no session takes it: a key shared with an element is
+    /// the command of the one that holds the keys, else its own, and a key
+    /// sent on is a key as any other.
+    pub(super) fn claimed(&self, routed: Routed) -> Routed {
+        match routed {
+            Routed::Shared(command, key) => {
+                let local = self.local_command(&Routed::Key(key));
+                Routed::Command(local.unwrap_or(command))
+            }
+            Routed::Sent(key) => Routed::Key(key),
+            routed => routed,
         }
     }
 
@@ -236,16 +251,11 @@ impl Interface {
     pub(super) fn unencoded(&mut self, routed: Routed) -> io::Result<Option<Ending>> {
         match routed {
             Routed::Command(command) => Ok(self.command(command)),
-            Routed::Shared(command, key) => {
-                let local = self.local_command(&Routed::Key(key));
-                Ok(self.command(local.unwrap_or(command)))
-            }
             Routed::Unknown(_, key, named) => {
                 self.unbound(&key, named);
                 Ok(None)
             }
             Routed::Rest(_) => Ok(None),
-            Routed::Sent(key) => self.modal(&Routed::Key(key)),
             input => self.modal(&input),
         }
     }
