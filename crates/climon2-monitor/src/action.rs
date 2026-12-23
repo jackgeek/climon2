@@ -3,7 +3,7 @@
 //! keeps the rules that belong to no device. The set has no wildcard
 //! member and is not `non_exhaustive`, so a consumer that matches on it
 //! fails its build when a member is added.
-use crate::{HolderId, annotations::Change as Annotation, machine::SessionAt, toast::Kind};
+use crate::{annotations::Change as Annotation, machine::SessionAt, toast::Kind};
 use climon2_link::{Pin, PublicKey};
 
 /// One action, by what it acts on: which row is chosen, what drives the
@@ -33,15 +33,15 @@ pub enum Toasting {
     /// the first-run toast or `Bell on`. One the same as a toast queued or
     /// shown is dropped. It is for the view that asks alone.
     Notice(Kind, String),
-    /// An announcement saying the text, as who was paired or revoked, for
-    /// these views (#1137): it interrupts any other toast, which shows
-    /// again in full later without a second bell, and it is over only once
-    /// each of the views still there has shown it.
-    Announce(Vec<HolderId>, String),
     /// A layout change left the shown toast no room or no clear spot: it
     /// is erased, and shows again in full later without a second bell. With
     /// several views it goes once none of them has room.
     Requeue,
+    /// An announcement saying the text, as who was paired or revoked, for
+    /// these views (#1137): it interrupts any other toast, which shows
+    /// again in full later without a second bell, and it is over only once
+    /// each of the views still there has shown it.
+    Announce(Vec<crate::HolderId>, String),
 }
 
 /// Which row is chosen, or removed.

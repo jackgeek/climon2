@@ -7,6 +7,8 @@
 //! no session, join the same queue. The queue holds three toasts, the one
 //! shown among them (owner decision on #115, 2026-11-16), then one more
 //! toast stands for everything after them.
+//! A consumer with several views has the one queue for all of them, each
+//! toast for the views it is meant for (`views`, #1319).
 //! One toast shows at a time: drawn, its label held, faded, and erased, at
 //! the timings its consumer gives. The hold, and the bell of a toast that
 //! rings, start once the frame showing its full title has been written to
@@ -15,9 +17,6 @@
 //! (ADR 0011): the queue asks, and never places one. A consumer whose
 //! layout no longer has room for the shown toast hands it back
 //! ([`Toasts::requeue`]), to show again later without a second bell.
-//! A consumer with several views has the one queue for all of them, each
-//! toast for the views it is meant for (`views`, #1319).
-use crate::HolderId;
 use crate::machine::SessionAt;
 use crate::registry::News;
 use std::{
@@ -29,6 +28,7 @@ mod shown;
 mod timing;
 mod views;
 
+use crate::HolderId;
 use shown::{Queued, Shown};
 pub use timing::{Schedule, Text, Timings, schedule, text};
 use views::Views;
