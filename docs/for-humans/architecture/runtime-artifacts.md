@@ -435,10 +435,11 @@ Dashed arrows above point from consumer to provider, not in the direction
 No native client library is assumed inside a browser. How a browser signs in
 and what it exchanges with the web monitor are agreed in
 the [web view protocol](../protocol/web-view/README.md), and implemented
-there as far as pairing;
+there as far as signing in;
 same-[UID](../protocol/TERMS.md#uid)/private-directory local checks do not define
 them. Of the web monitor its start, its page's files, the checks on every
-request and pairing are built (#1325, #1329, #1331 and #1332, below): it
+request, pairing and signing in are built (#1325, #1329, #1331, #1332 and
+#1333, below): it
 shows no session yet, and each dashed arrow at `climon2-web` is still
 planned.
 
@@ -481,6 +482,16 @@ request to the web monitor's own port. An approved browser's public key,
 name and address are kept in `web/browsers.json` in the home, readable by
 its owner alone and private to climon2 as the other files of the `web`
 folder are. The web monitor holds no private key of a browser.
+
+**Current (#1333):** a paired browser signs in on a
+[WebSocket](../protocol/TERMS.md#websocket) at `/socket`, on the web
+monitor's own port: the web monitor sends a challenge that is new for each
+connection, and the browser answers with its public key and a signature
+that only its private key can make. The web monitor reads
+`web/browsers.json` for each answer, so a pairing lasts across a restart and
+ends when the file no longer holds it. A connection that has not signed in
+within 10 seconds is ended. Nothing is sent to a browser that signed in
+yet.
 
 **Current (#499):** every version folder on macOS and x86-64 GNU/Linux ships
 the `climon2-relay` executable. `c2 relay` and `c2 r` reach it through the

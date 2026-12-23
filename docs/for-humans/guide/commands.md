@@ -441,8 +441,9 @@ support an action fail with 125 and are left alone. `list` needs no client.
 `c2 web`, or `c2 w`, runs the
 [web monitor](../../../GLOSSARY.md#web-monitor): the program that will show
 your sessions in your own browsers. It is still being built. Today it starts,
-listens, serves its page, [pairs a browser](#pairing-a-browser) and stops. A
-paired browser cannot sign in yet, so no browser shows a session.
+listens, serves its page, [pairs a browser](#pairing-a-browser), lets a
+paired browser sign in and stops. A browser that signed in is sent nothing
+yet, so no browser shows a session.
 
 ```text
 $ c2 web

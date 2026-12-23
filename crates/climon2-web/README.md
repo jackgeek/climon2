@@ -404,9 +404,10 @@ Two builds of the same sources give the same files, byte for byte.
 - The cap of 32 paired browsers comes with
   [#1362](https://github.com/jackgeek/climon2/issues/1362), and a limit on
   how often codes may be tried across pairings with
-  [#1350](https://github.com/jackgeek/climon2/issues/1350). Until a browser
-  can sign in ([#1333](https://github.com/jackgeek/climon2/issues/1333)), a
-  pairing opens nothing.
+  [#1350](https://github.com/jackgeek/climon2/issues/1350). A paired
+  browser can sign in
+  ([#1333](https://github.com/jackgeek/climon2/issues/1333)) and is sent
+  nothing yet, so a pairing still opens no session.
 - Any program on the machine can connect to a loopback port, whichever user
   runs it. Nothing here tells one from another yet.
 - Whether a program that listens on every address at once also holds the
