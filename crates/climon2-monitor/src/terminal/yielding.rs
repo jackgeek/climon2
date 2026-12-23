@@ -1,9 +1,11 @@
 //! Control follows showing (ADR 0019; #1310): what a session terminal
 //! remembers of the Yield it owes for a session it stopped showing. Pure,
 //! and kept in memory only. A monitor yields a session it stops showing,
-//! and takes control of it afresh whenever it comes to show it again
-//! (owner decisions, 2026-12-22), so nothing of the control it yielded is
-//! remembered. Nothing here applies to a connection that did not select
+//! and the terminal interface takes control of it afresh whenever it comes
+//! to show it again (owner decisions, 2026-12-22). A consumer whose user did
+//! not choose the session retakes it instead, by the control period held
+//! when it was last shown (#1137, #1314), which is all that is remembered.
+//! Nothing here applies to a connection that did not select
 //! `yield-v1`: it keeps its control in the background, as before.
 use super::{Acquiring, Declined, Request, Terminal};
 
@@ -27,6 +29,11 @@ pub(super) struct Yielding {
     /// session daemon counts it as an attachment, controlling or not.
     attached: bool,
     leaving: Leaving,
+    /// The control period held as the session stopped being shown, or as
+    /// its connection was lost, until it is used or control is asked for
+    /// afresh. The session daemon judges a Retake by its period alone, so
+    /// it outlives the connection.
+    returning: Option<u64>,
 }
 
 impl Yielding {
@@ -37,7 +44,15 @@ impl Yielding {
 
     /// The connection ended, and its attachment and any Yield with it.
     pub(super) fn ended(&mut self) {
-        *self = Self::default();
+        *self = Self {
+            returning: self.returning,
+            ..Self::default()
+        };
+    }
+
+    /// Control is asked for afresh: there is nothing to take back.
+    pub(super) fn asked(&mut self) {
+        self.returning = None;
     }
 
     /// A grant arrived: whether it is held. One that comes before a Yield's
@@ -121,6 +136,37 @@ impl Terminal {
             Request::Yield
         })
     }
+
+    /// The session stops being shown: [`Terminal::leave`], and the control
+    /// period it was shown under is remembered for [`Terminal::back`].
+    /// Control that was never held while it was shown, as a promotion
+    /// gives, is not.
+    pub(crate) fn hidden(&mut self) -> Option<Request> {
+        self.remember();
+        self.leave()
+    }
+
+    /// The session was shown until now: the control period held, if one
+    /// is, is remembered for [`Terminal::back`].
+    pub(crate) fn remember(&mut self) {
+        let period = self.held.map(|held| held.authority.period);
+        self.yielding.returning = period.or(self.yielding.returning);
+    }
+
+    /// The session is shown again without its user choosing it: the Retake
+    /// of the control period remembered, once, awaited as an Acquire is.
+    /// None while control is held or awaited, with nothing remembered, or
+    /// on a connection without `yield-v1`.
+    pub(crate) fn back(&mut self) -> Option<Request> {
+        let without = self.control() == super::Control::NotControlling;
+        let period = self
+            .yielding
+            .returning
+            .take_if(|_| without && self.yielding.offered)?;
+        self.acquiring = Acquiring::Awaited;
+        self.error = None;
+        Some(Request::Retake(period))
+    }
 }
 
 #[cfg(test)]
@@ -195,6 +241,50 @@ mod tests {
         control(&mut terminal, period);
         assert_eq!(terminal.leave(), Some(Request::Yield));
         terminal
+    }
+
+    /// #1314 (pure supplement): the period a session was last shown under
+    /// is asked for once, also after its connection ended and another
+    /// opened. None is while control is held or awaited, on a connection
+    /// without the family, or once control was asked for afresh, and a
+    /// failed Retake's error does not outlive the next.
+    #[test]
+    fn a_session_shown_again_is_retaken_once_by_the_period_it_was_shown_under() {
+        let mut terminal = yielding();
+        assert_eq!(terminal.back(), None, "never held");
+        terminal.acquire();
+        control(&mut terminal, 4);
+        assert_eq!(terminal.back(), None, "nothing is remembered yet");
+        assert_eq!(terminal.hidden(), Some(Request::Yield));
+        assert_eq!(terminal.hidden(), None, "a Yield is under way");
+        answered(&mut terminal, Request::Yield, Ok(()));
+        assert_eq!(terminal.back(), Some(Request::Retake(4)));
+        assert_eq!(terminal.control(), Control::Acquiring);
+        assert_eq!(terminal.back(), None, "once");
+
+        control(&mut terminal, 9);
+        answered(&mut terminal, Request::Retake(4), Ok(()));
+        terminal.remember();
+        assert_eq!(terminal.back(), None, "it is held");
+        says(&mut terminal, Presentation::Ended);
+        assert_eq!(terminal.back(), None, "the family is not selected");
+        says(&mut terminal, Presentation::Yielding);
+        terminal.error = Some("refused".to_owned());
+        assert_eq!(terminal.back(), Some(Request::Retake(9)));
+        assert_eq!(terminal.error, None);
+
+        let mut terminal = yielding();
+        terminal.acquire();
+        control(&mut terminal, 4);
+        terminal.hidden();
+        answered(&mut terminal, Request::Yield, Ok(()));
+        terminal.acquire();
+        let failed = Declined {
+            why: "no".to_owned(),
+            full: false,
+        };
+        answered(&mut terminal, Request::Acquire, Err(failed));
+        assert_eq!(terminal.back(), None, "asked for afresh since");
     }
 
     /// CTL-02 (pure supplement): a session no longer shown is yielded once,

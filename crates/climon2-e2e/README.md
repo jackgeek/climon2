@@ -560,6 +560,13 @@ records every clipboard store it is asked for.
 |---|---|
 | Story 61 Contract, with a real session daemon: copies made from restorations the monitor library gives before, while and after a session writes, each fed the presentation after it, paint what the library's own model paints after every step: Displays cut inside sequences and characters, a resize between that supersedes the copies, and the view frozen at the command's end | `copies_fed_restorations_and_then_the_presentation_paint_what_the_model_paints` |
 
+### Several shown sessions at once (`tests/holders_library.rs`, #1314)
+
+| Behaviour | Test |
+|---|---|
+| Contract, with real session daemons: two holders on two sessions, each session with its own view's size and keys; a session another holder shows is refused to a choice and to an automatic return, and neither holder changes | `two_holders_show_two_sessions_and_neither_takes_the_others` |
+| ADR 0019, #1137 Contract, with real session daemons: an automatic return takes back a session nobody controlled since, and leaves one another client controlled free, with the placeholder, until an explicit choice | `an_automatic_return_takes_back_only_what_nobody_controlled_since` |
+
 ### Monitor (#74, spec #73)
 
 `tests/monitor.rs` drives the installed `c2 monitor`/`m` on macOS and Linux, from outer shells that title the host and record

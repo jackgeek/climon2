@@ -369,7 +369,9 @@ impl Device {
             | library::Event::Clipboard(_)
             | library::Event::Annotations(..)
             | library::Event::Presentation(..)
-            | library::Event::Superseded(_) => {}
+            | library::Event::Superseded(_)
+            // Only a consumer with several holders hears this (#1314).
+            | library::Event::Refused { .. } => {}
         }
     }
 }
@@ -460,6 +462,9 @@ const _: fn(&library::Action) = |action| match action {
     | library::Action::Link(library::Linking::Relay(_, library::Change::Reconnect))
     // Forget in the links dialog's confirmation.
     | library::Action::Link(library::Linking::Relay(_, library::Change::Forget))
+    // Never asked for: this interface takes control of every session it
+    // comes to show (ADR 0019).
+    | library::Action::Choose(Choice::Return(_))
     // A field the annotations editor saves (#861).
     | library::Action::Annotate(..) => {}
 };

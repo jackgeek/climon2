@@ -20,7 +20,7 @@ use climon2_link::PublicKey;
 use std::collections::BTreeSet;
 
 /// The session that may be taken back, if one may.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Reacquire {
     held: Option<Held>,
     /// Sessions whose client went with a link that has ended, the
@@ -28,6 +28,7 @@ pub(crate) struct Reacquire {
     unheard: BTreeSet<SessionAt>,
 }
 
+#[derive(Clone)]
 struct Held {
     id: SessionAt,
     /// The relay of a remote session; none for a local one.

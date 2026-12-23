@@ -42,6 +42,13 @@ pub enum Choice {
     /// Enter on a row (spec #73, "Enter"): selects it, and takes control
     /// of a connected one.
     Select(SessionAt),
+    /// The session is shown again without its user choosing it, as after a
+    /// view's connection came back (ADR 0019): it is selected, and taken
+    /// back only if this monitor held it while it was shown and nobody has
+    /// controlled it since. Otherwise it shows the placeholder. The
+    /// terminal interface never asks for this: it takes control of every
+    /// session it comes to show.
+    Return(SessionAt),
     /// The attention jump (spec #73, "Attention jump target").
     Jump,
     /// A confirmed Delete (#117): kills the session first while its row

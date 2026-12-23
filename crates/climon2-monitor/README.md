@@ -37,7 +37,7 @@ the configuration snapshot, the monitor's own session and where its threads
 log. `step` takes a `Clock` and returns the `Event`s since the last step:
 host attention, a toast's bell, a selection, a removed row. `act` takes one
 `Action` and the time. The actions are one closed set, grouped by what they
-act on: `Choice` (select, the attention jump, Delete), `Drive` (take control,
+act on: `Choice` (select, an automatic return, the attention jump, Delete), `Drive` (take control,
 input, a paste, a resize) and `Look` (scroll, dismiss the toast,
 acknowledge). A `Consumer` reports only what the library cannot know: its
 presence for the selected session (Presence below: covered by a modal of its
@@ -46,7 +46,8 @@ cover the canvas. The selection and what is under way for it (a paste, a
 deferred acknowledgement, the session taken back after a reconnect) are kept
 in one record of the view that shows it, its holder, looked up by the
 holder's identity (`monitor/holder.rs`, #1313); the terminal interface is one
-holder. The record asks the consumer for its reports each time they matter
+holder, `HolderId::SOLE`, which every monitor starts with. A consumer with
+several views has a holder for each (Several holders below). The record asks the consumer for its reports each time they matter
 and keeps none. The consumer reads rows, toasts, the selected `Session` and
 its read-only views straight from the monitor. The library never reads or
 writes the process's terminal; its tests in `tests/monitor.rs` drive a whole
@@ -586,11 +587,12 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   its row, the switch keys, the attention jump, a selection that falls
   to it because the row selected went away (`Monitor::fall`), initial
   selection, and the reconnect below. A monitor that loses control to
-  another client takes nothing back by itself. The monitor sends no
-  Retake and remembers no control period. `Request::Retake` stays in the
-  library for a consumer, and `src/supervisor/client.rs` still reads the
-  library's declined Retake, a success with its own result tag, as a
-  refusal, so nothing can take it for a grant.
+  another client takes nothing back by itself. The terminal interface
+  sends no Retake. That is its choice: a consumer whose user did not
+  choose the session asks for an automatic return instead (Several holders
+  below), and `src/supervisor/client.rs` reads the library's declined
+  Retake, a success with its own result tag, as a refusal, so nothing can
+  take it for a grant.
 
   With a daemon that lacks `yield-v1`, and for every remote session until
   #1312, switching keeps control in the background as before: the client
@@ -2033,6 +2035,46 @@ records which of them move work across the seam, and
 [Integrating a new design](../../docs/tui/monitor-ui.md#integrating-a-new-design)
 gives the terminal interface's side.
 
+### Several holders
+
+Status: built (#1314), but for two holders of one session (#1368, #1369).
+
+A consumer with several views calls `Monitor::join` for each, and
+`Monitor::part` when one is gone: it lets go of its session at once. A
+consumer with no use for `HolderId::SOLE`, for which alone initial selection
+is made, parts it. Every action, and every question about "the selected
+session", is asked for one holder (`act_for`, `selected_for`,
+`authority_for`, `session_for`, `history_for`, `taking_for`,
+`command_for`); the shorter names ask for `SOLE`. `Consumer::view` gives the
+view that answers for a holder, so presence, focus, size and the highlighted
+row never cross from one session to another. Discovery, toasts and memory
+are the monitor's, once: a session any holder shows is relieved of memory as
+the selected one is.
+
+A session is shown by one holder at most. `Monitor::show`
+(`src/monitor/showing.rs`) decides it for every way of selecting: a choice,
+an automatic return, a selection that falls after a Delete, and initial
+selection. One that another holder shows is refused with
+`Event::Refused`: nothing changes for either holder and the session is sent
+nothing. A selection that fell to it is left with none. `Monitor::let_go`,
+beside it, is the one place a holder stops showing a session. #1368 and
+#1369 replace the refusal with what #239 and #1137 decided.
+
+How a holder takes control (ADR 0019) is the consumer's to choose:
+
+| The holder comes to show a session | `Returning::TakeControl` (the terminal interface) | `Returning::Retake` |
+|---|---|---|
+| Its user chose it (`Choice::Select`, `Choice::Jump`) | Take control | Take control |
+| An automatic return (`Choice::Return`) | Retake | Retake |
+| Its connection is back, and the monitor controlled it when that was lost | Take control | Retake |
+| The row it had selected went away | Take control | Nothing: selected only (#1137) |
+
+A Retake names the control period under which the session was last shown,
+which its terminal remembers in memory, once, until it is used or control is
+asked for afresh. Declined, or with no period remembered, the holder shows
+the placeholder with no error. None is asked of a remote session (until
+#1312) or on a connection without `yield-v1`.
+
 ### Presence
 
 Status: built (#847).
@@ -2328,6 +2370,7 @@ library through its own interface.
 | CTL-10 (Monitor, Fault; test build only; CTL-04 as it stood before ADR 0019, #110): with a session daemon that withholds `yield-v1`, promotion keeps a background model live without selection, resize or input; Enter then shows it at once and only then resizes | `promotion_keeps_a_background_model_without_selection_resize_or_input` (e2e) |
 | CTL-02, CTL-04, CTL-08, CTL-09 and CTL-10 (Monitor; ADR 0019, #1310): yielding on a switch, taking control of a session chosen again or that the selection falls to, also from another client, two monitors on one session that settle, a promotion yielded at once, a session left with no attachment, a switch away and back before the Yield is answered, a session that ends while yielded and shows its last screen (#1913), and a daemon without `yield-v1` | `climon2-e2e/tests/yielding_monitor.rs`, listed in the [e2e README](../climon2-e2e/README.md) |
 | CTL-02 and CTL-04 (Contract; #1310), the stepped monitor told each report in a chosen order: a switch yields the session left and acquires the one chosen, whether or not it was yielded; a selection that falls to a session acquires it; the selected session controlled when its connection ended is acquired again on the next, and not one another client had taken; a grant for a session not shown is yielded at once; a selection that falls away yields, and a remote session is never yielded | `ctl_02_switching_away_yields_and_choosing_again_takes_control_afresh`, `a_selection_that_falls_to_a_session_takes_control_of_it`, `a_selected_session_controlled_when_its_connection_ended_is_taken_again`, `ctl_04_a_promotion_for_a_session_not_shown_is_yielded_at_once`, `a_selection_that_falls_away_yields_the_session_it_leaves`, `a_remote_session_is_never_yielded` (`src/monitor/choosing.rs`) |
+| Several holders (Contract; #1314), the stepped monitor told each report in a chosen order: each holder's control, size, focus, viewing, input, paste and acknowledgement reach its own session only; an explicit choice against an automatic return; the refusal of a session another holder shows, by a choice, the jump, a return, a fall and initial selection; memory relief; the holder a monitor starts with is never refused. With real session daemons: `climon2-e2e/tests/holders_library.rs` | `src/monitor/showing.rs`, `src/monitor/holder.rs` |
 | CTL-02, CTL-04, CTL-09 and CTL-10 (pure supplement; #1310), one terminal: nothing is held from the moment a session is left; a grant before a Yield's answer is not held; control granted while not shown, or taken by another client, is yielded; a Yield waits for room and is otherwise given up; the end of a connection ends its Yield; a session that ended is not yielded, and one that ends while yielded has no view unless its last screen came; without the family nothing changes | `src/terminal/yielding.rs` |
 | CTL-09 (pure supplement; #1913), one terminal: a last screen is shown once the end is known and brings no control or Ready; none, or one not complete, shows no content; it is taken only without control and before the end; one cut short or over the model's limit is dropped; it supersedes a consumer's copy | `src/terminal/last.rs` |
 | CTL-09 (pure supplement; #1310): the library's declined Retake, a success with its own result tag, is read as a refusal and never as accepted; an Open that selected `yield-v1` says so before it says it opened | `answers_say_how_they_ended_and_carry_a_kills_command_result`, `opening_says_whether_focus_and_status_were_selected` (`src/supervisor/client.rs`) |

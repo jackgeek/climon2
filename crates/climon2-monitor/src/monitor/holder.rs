@@ -1,5 +1,5 @@
-//! Who shows a session, and what goes with showing it (#1313): one record
-//! for each holder, looked up by the holder's identity. A holder is one
+//! Who shows a session, and what goes with showing it (#1313, #1314): one
+//! record for each holder, looked up by the holder's identity. A holder is one
 //! view of the consumer's in which a session is shown, such as the terminal
 //! interface's canvas. Its record keeps the session it selected and what is
 //! under way for it: a paste, a deferred acknowledgement and the session to
@@ -10,6 +10,7 @@
 //! Pure: a record asks nothing of a session. The monitor does, by what the
 //! record tells it.
 use super::{Target, control};
+use crate::consumer::view;
 use crate::{
     action::Paste as Part,
     attention::{self, Deferred, Next},
@@ -22,36 +23,207 @@ use climon2_core::protocol::TerminalSize;
 use climon2_link::PublicKey;
 use std::collections::BTreeMap;
 
-/// Which holder.
+/// Which holder: one view of the consumer's that shows a session.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub(crate) struct HolderId(u64);
+pub struct HolderId(u64);
 
 impl HolderId {
     /// The one holder of a consumer that shows one session at a time, as
-    /// the terminal interface does.
-    pub(crate) const SOLE: Self = Self(0);
+    /// the terminal interface does. The monitor starts with it, and
+    /// initial selection is made for it.
+    pub const SOLE: Self = Self(0);
 }
 
-/// Every holder's record, by its identity.
-#[derive(Default)]
-pub(crate) struct Holders(BTreeMap<HolderId, Holder>);
+/// What a holder does about control of a session it comes to show without
+/// its user choosing it: one its selection falls to, and the selected one
+/// it controlled when its connection was lost, once that is back.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Returning {
+    /// Takes control, whoever has it: the terminal interface's rule (owner
+    /// decision, 2026-12-22).
+    TakeControl,
+    /// Takes nothing from anyone: a session whose connection was lost is
+    /// retaken by its control period, only if nobody has controlled it
+    /// since, and one the selection falls to is only selected (#1137).
+    Retake,
+}
+
+/// Every holder's record, by its identity, from when it joins until it
+/// parts. A holder with no record shows nothing. A session is shown by one
+/// holder at most, which [`Monitor::show`](super::Monitor::show) decides.
+pub(crate) struct Holders {
+    records: BTreeMap<HolderId, Holder>,
+    /// The identity the next holder to join gets: none is used twice.
+    next: u64,
+    /// A holder that never selects anything and hears every ending: what it
+    /// heard, one that joins later is to know (#737).
+    joining: Holder,
+}
 
 impl Holders {
-    /// `id`'s record, if it has one yet: a holder without one shows
-    /// nothing.
-    pub(crate) fn get(&self, id: HolderId) -> Option<&Holder> {
-        self.0.get(&id)
+    /// The one holder every monitor starts with.
+    pub(crate) fn new() -> Self {
+        let sole = Holder::new(Returning::TakeControl, Reacquire::default());
+        Self {
+            records: BTreeMap::from([(HolderId::SOLE, sole)]),
+            next: 1,
+            joining: Holder::new(Returning::TakeControl, Reacquire::default()),
+        }
     }
 
-    /// `id`'s record to change, made the first time it is needed.
-    pub(crate) fn at(&mut self, id: HolderId) -> &mut Holder {
-        self.0.entry(id).or_default()
+    /// Another holder, which selected nothing yet.
+    pub(crate) fn join(&mut self, returning: Returning) -> HolderId {
+        let id = HolderId(self.next);
+        self.next += 1;
+        let holder = Holder::new(returning, self.joining.reacquire.clone());
+        self.records.insert(id, holder);
+        id
+    }
+
+    /// `id` is a holder no more.
+    pub(crate) fn part(&mut self, id: HolderId) {
+        self.records.remove(&id);
+    }
+
+    pub(crate) fn ids(&self) -> Vec<HolderId> {
+        self.records.keys().copied().collect()
+    }
+
+    pub(crate) fn get(&self, id: HolderId) -> Option<&Holder> {
+        self.records.get(&id)
+    }
+
+    pub(crate) fn get_mut(&mut self, id: HolderId) -> Option<&mut Holder> {
+        self.records.get_mut(&id)
+    }
+
+    pub(crate) fn returning(&self, id: HolderId) -> Option<Returning> {
+        self.get(id).map(|holder| holder.returning)
+    }
+
+    /// Who shows `id`, if anyone does.
+    pub(crate) fn showing(&self, id: &SessionAt) -> Option<HolderId> {
+        let mut records = self.records.iter();
+        let (holder, _) = records.find(|(_, holder)| holder.selects(id))?;
+        Some(*holder)
+    }
+
+    /// Every session a holder selected.
+    pub(crate) fn selections(&self) -> impl Iterator<Item = &SessionAt> {
+        self.records.values().filter_map(Holder::selected)
+    }
+}
+
+/// What every holder's view reports, each of its own session only.
+impl Holders {
+    /// What `answer` makes of each holder and its view.
+    fn each<'a, T>(
+        &'a self,
+        consumer: &'a dyn Consumer,
+        answer: impl Fn(&'a Holder, &'a dyn Consumer) -> T,
+    ) -> impl Iterator<Item = T> {
+        let records = self.records.iter();
+        records.map(move |(id, holder)| answer(holder, view(consumer, *id)))
+    }
+
+    /// Whether the view of `id`'s holder shows its canvas
+    /// ([`Holder::shown`]).
+    pub(crate) fn shows(&self, id: &SessionAt, consumer: &dyn Consumer) -> bool {
+        self.each(consumer, Holder::shown).any(|at| at == Some(id))
+    }
+
+    /// Whether `id` has the user's focus in its holder's view
+    /// ([`Holder::focused`]).
+    pub(crate) fn focuses(&self, id: &SessionAt, consumer: &dyn Consumer) -> bool {
+        self.each(consumer, Holder::focused)
+            .any(|at| at == Some(id))
+    }
+
+    /// Each session selected whose holder's view has room for it, and the
+    /// size that is ([`Holder::sized`]).
+    pub(crate) fn sizes(&self, consumer: &dyn Consumer) -> Vec<(SessionAt, TerminalSize)> {
+        let sized = self.each(consumer, Holder::sized).flatten();
+        sized.map(|(id, size)| (id.clone(), size)).collect()
+    }
+
+    /// Whether the user's focus is elsewhere than on `id`'s canvas in its
+    /// holder's view (`Presence::attended`). For a session nobody shows,
+    /// whether it is in any view elsewhere than on the canvas.
+    pub(crate) fn overlooks(&self, id: &SessionAt, consumer: &dyn Consumer) -> bool {
+        let holder = self.showing(id);
+        self.ids()
+            .into_iter()
+            .filter(|each| holder.is_none_or(|holder| holder == *each))
+            .any(|each| !view(consumer, each).presence().attended())
+    }
+}
+
+/// One holder's paste ([`Holder::paste`], [`Holder::pasted`],
+/// [`Holder::cut`]).
+impl Holders {
+    pub(crate) fn paste(&mut self, id: HolderId, target: Option<(Target, bool)>) {
+        if let Some(holder) = self.get_mut(id) {
+            holder.paste(target);
+        }
+    }
+
+    pub(crate) fn pasted(&mut self, id: HolderId, part: Part) -> Option<(Target, Paste)> {
+        self.get_mut(id)?.pasted(part)
+    }
+
+    pub(crate) fn cut(&mut self, id: HolderId, current: Option<&Target>) -> Option<Target> {
+        self.get_mut(id)?.cut(current)
+    }
+}
+
+/// The ends and returns of links and clients, which every holder hears.
+impl Holders {
+    /// Every holder, and the one that stands for those yet to join.
+    fn hearing(&mut self) -> impl Iterator<Item = &mut Holder> {
+        let joining = std::iter::once(&mut self.joining);
+        self.records.values_mut().chain(joining)
+    }
+
+    /// A link ended, and the clients of `open` went with it.
+    pub(crate) fn unlinked(&mut self, open: &[SessionAt]) {
+        for holder in self.hearing() {
+            holder.unlinked(open.to_vec());
+        }
+    }
+
+    /// `relay` has linked again.
+    pub(crate) fn relinked(&mut self, relay: PublicKey) {
+        for holder in self.hearing() {
+            holder.relinked(relay);
+        }
+    }
+
+    /// The client of `id` ended, while the monitor `controlled` it or not.
+    pub(crate) fn lost(&mut self, id: &SessionAt, controlled: bool) {
+        for holder in self.hearing() {
+            holder.lost(id, controlled);
+        }
+    }
+
+    /// The relay of `id` started its new client.
+    pub(crate) fn found(&mut self, id: &SessionAt) {
+        for holder in self.hearing() {
+            holder.found(id);
+        }
+    }
+
+    /// `id`'s new client is open: how its holder takes it back now, once,
+    /// if it does.
+    pub(crate) fn opened(&mut self, id: &SessionAt) -> Option<Returning> {
+        let mut records = self.records.values_mut();
+        let holder = records.find_map(|holder| holder.opened(id).then_some(&*holder))?;
+        Some(holder.returning)
     }
 }
 
 /// One holder's record.
-#[derive(Default)]
 pub(crate) struct Holder {
+    returning: Returning,
     /// The session it selected: none until initial selection or its user
     /// selects one, and no arrival ever moves it.
     selected: Option<SessionAt>,
@@ -74,6 +246,16 @@ struct Pasting {
 
 /// What it selected, and how the consumer shows that now.
 impl Holder {
+    fn new(returning: Returning, reacquire: Reacquire) -> Self {
+        Self {
+            returning,
+            selected: None,
+            reacquire,
+            pasting: None,
+            acknowledging: None,
+        }
+    }
+
     pub(crate) fn selected(&self) -> Option<&SessionAt> {
         self.selected.as_ref()
     }
@@ -294,9 +476,20 @@ mod tests {
         }
     }
 
+    impl Holders {
+        fn at(&mut self, id: HolderId) -> &mut Holder {
+            self.get_mut(id).unwrap()
+        }
+    }
+
+    fn blank() -> Holder {
+        Holder::new(Returning::TakeControl, Reacquire::default())
+    }
+
     /// Two holders, the sole one showing session 1 and the other 2.
     fn two() -> Holders {
-        let mut holders = Holders::default();
+        let mut holders = Holders::new();
+        assert_eq!(holders.join(Returning::Retake), OTHER);
         holders.at(HolderId::SOLE).select(Some(at(1)));
         holders.at(OTHER).select(Some(at(2)));
         holders
@@ -311,13 +504,23 @@ mod tests {
     }
 
     /// A record is found by its holder's identity and stays that holder's:
-    /// a holder with none shows nothing, and one's selection leaves the
-    /// other's as it was.
+    /// one's selection leaves the other's as it was, one that parted has
+    /// none, and no identity is used twice.
     #[test]
     fn a_record_is_its_holders_own() {
-        assert!(Holders::default().get(HolderId::SOLE).is_none());
         let mut holders = two();
-        assert!(holders.get(HolderId(2)).is_none());
+        assert_eq!(holders.ids(), [HolderId::SOLE, OTHER]);
+        let returning = |holders: &Holders, id| holders.returning(id);
+        assert_eq!(
+            returning(&holders, HolderId::SOLE),
+            Some(Returning::TakeControl)
+        );
+        assert_eq!(returning(&holders, OTHER), Some(Returning::Retake));
+        assert_eq!(holders.showing(&at(1)), Some(HolderId::SOLE));
+        assert_eq!(holders.showing(&at(2)), Some(OTHER));
+        assert_eq!(holders.showing(&at(3)), None);
+        let selections: Vec<_> = holders.selections().cloned().collect();
+        assert_eq!(selections, [at(1), at(2)]);
         let selected = |holders: &Holders, id| holders.get(id).unwrap().selected().cloned();
         assert_eq!(selected(&holders, HolderId::SOLE), Some(at(1)));
         assert_eq!(selected(&holders, OTHER), Some(at(2)));
@@ -327,13 +530,141 @@ mod tests {
         let sole = holders.at(HolderId::SOLE);
         assert!(sole.selects(&at(1)));
         assert!(!sole.selects(&at(2)));
+
+        holders.part(OTHER);
+        assert_eq!(holders.ids(), [HolderId::SOLE]);
+        assert!(holders.get(OTHER).is_none());
+        assert_eq!(holders.returning(OTHER), None);
+        assert_ne!(holders.join(Returning::Retake), OTHER);
+    }
+
+    /// A consumer with a view for each holder: the sole one's is viewed,
+    /// the other's as given.
+    struct Views(Showing);
+
+    impl Consumer for Views {
+        fn view(&self, holder: HolderId) -> Option<&dyn Consumer> {
+            (holder == OTHER).then_some(&self.0)
+        }
+
+        fn presence(&self) -> Presence {
+            Presence::Viewed
+        }
+
+        fn highlighted(&self, _: &[View]) -> Option<Option<SessionAt>> {
+            None
+        }
+
+        fn focused(&self) -> bool {
+            true
+        }
+
+        fn size(&self) -> Option<TerminalSize> {
+            ROOM
+        }
+
+        fn fits(&self, _: &Toast) -> bool {
+            true
+        }
+
+        fn obscures(&self, _: &Toast, _: Option<(u16, u16)>) -> bool {
+            false
+        }
+    }
+
+    /// Each session hears of its own holder's view only: whether it shows,
+    /// has the focus and at what size, and whether the user looks away. A
+    /// session nobody shows follows every view.
+    #[test]
+    fn a_session_follows_its_own_holders_view() {
+        let holders = two();
+        let small = TerminalSize { cols: 40, rows: 10 };
+        let glanced = Views(Showing {
+            presence: Presence::Glanced,
+            focused: true,
+            size: Some(small),
+        });
+        for (id, focused) in [(at(1), true), (at(2), false), (at(3), false)] {
+            assert_eq!(holders.shows(&id, &glanced), id != at(3), "{id:?}");
+            assert_eq!(holders.focuses(&id, &glanced), focused, "{id:?}");
+            assert_eq!(holders.overlooks(&id, &glanced), !focused, "{id:?}");
+        }
+        let sizes = vec![(at(1), ROOM.unwrap()), (at(2), small)];
+        assert_eq!(holders.sizes(&glanced), sizes);
+
+        let covered = Views(Showing {
+            presence: Presence::Covered,
+            focused: true,
+            size: None,
+        });
+        assert!(holders.shows(&at(1), &covered));
+        assert!(!holders.shows(&at(2), &covered));
+        assert_eq!(holders.sizes(&covered), [(at(1), ROOM.unwrap())]);
+
+        for id in [at(1), at(2), at(3)] {
+            assert!(!holders.overlooks(&id, &Views(VIEWED)), "{id:?}");
+        }
+    }
+
+    /// LOSS-06: the end and return of a link reach every holder, and the
+    /// one whose session came back says how it takes it.
+    #[test]
+    fn every_holder_hears_a_link_end_and_return() {
+        let (first, second) = (
+            SessionAt::remote(RELAY, id(1)),
+            SessionAt::remote(RELAY, id(2)),
+        );
+        let mut holders = two();
+        holders.at(HolderId::SOLE).select(Some(first.clone()));
+        holders.at(OTHER).select(Some(second.clone()));
+        holders.unlinked(&[first.clone(), second.clone()]);
+        holders.relinked(RELAY);
+        for id in [&first, &second] {
+            holders.lost(id, true);
+            holders.found(id);
+        }
+        assert_eq!(holders.opened(&second), Some(Returning::Retake));
+        assert_eq!(holders.opened(&second), None, "once");
+        assert_eq!(holders.opened(&first), Some(Returning::TakeControl));
+    }
+
+    /// LOSS-06 (#737): a holder that joins after a link ended, and selects
+    /// a session that went with it, takes it back no more than one that
+    /// was there and selected it only since.
+    #[test]
+    fn a_holder_that_joins_after_a_link_ended_knows_it() {
+        let remote = SessionAt::remote(RELAY, id(1));
+        // What was heard of the old client before the holder joined.
+        for (heard, taken) in [("nothing", None), ("its end", Some(Returning::Retake))] {
+            let mut holders = Holders::new();
+            holders.unlinked(std::slice::from_ref(&remote));
+            if heard == "its end" {
+                holders.lost(&remote, true);
+            }
+            let joined = holders.join(Returning::Retake);
+            holders.at(joined).select(Some(remote.clone()));
+            // The old client's end, or that of the one after it.
+            holders.lost(&remote, true);
+            holders.relinked(RELAY);
+            holders.found(&remote);
+            assert_eq!(holders.opened(&remote), taken, "{heard}");
+        }
+        let mut holders = Holders::new();
+        holders.unlinked(std::slice::from_ref(&remote));
+        holders.found(&remote);
+        let joined = holders.join(Returning::Retake);
+        holders.at(joined).select(Some(remote.clone()));
+        holders.lost(&remote, true);
+        holders.relinked(RELAY);
+        holders.found(&remote);
+        assert_eq!(holders.opened(&remote), Some(Returning::Retake));
     }
 
     /// A change of the selection names the session no longer shown, once;
     /// choosing the same one again leaves none.
     #[test]
     fn selecting_names_the_session_left() {
-        let mut holder = Holder::default();
+        let mut holder = blank();
         assert_eq!(holder.select(Some(at(1))), None);
         assert_eq!(holder.select(Some(at(1))), None);
         assert_eq!(holder.select(Some(at(2))), Some(at(1)));
@@ -349,7 +680,7 @@ mod tests {
     #[test]
     fn what_is_shown_follows_the_consumers_reports() {
         use Presence::{Covered, Glanced, Viewed};
-        let mut holder = Holder::default();
+        let mut holder = blank();
         assert_eq!(holder.painted(&VIEWED), None);
         assert_eq!(holder.shown(&VIEWED), None);
         assert_eq!(holder.focused(&VIEWED), None);
@@ -383,11 +714,12 @@ mod tests {
     fn a_paste_goes_to_the_target_it_began_for_until_it_ends() {
         let mut holders = two();
         let target = (at(1), authority(4));
-        holders
-            .at(HolderId::SOLE)
-            .paste(Some((target.clone(), true)));
-        assert_eq!(holders.at(OTHER).pasted(part(true, b"a", false)), None);
-        assert_eq!(holders.at(OTHER).cut(None), None);
+        holders.paste(HolderId::SOLE, Some((target.clone(), true)));
+        assert_eq!(holders.pasted(OTHER, part(true, b"a", false)), None);
+        assert_eq!(holders.cut(OTHER, None), None);
+        holders.paste(OTHER, Some(((at(2), authority(7)), false)));
+        let other = holders.pasted(OTHER, part(true, b"z", true)).unwrap();
+        assert_eq!(other.0, (at(2), authority(7)));
         let holder = holders.at(HolderId::SOLE);
         for (starts, bytes, ends) in [(true, b"a", false), (false, b"b", true)] {
             let paste = Paste {
@@ -418,7 +750,7 @@ mod tests {
         ];
         for current in changed {
             for bracketed in [true, false] {
-                let mut holder = Holder::default();
+                let mut holder = blank();
                 holder.paste(Some((target.clone(), bracketed)));
                 assert_eq!(holder.cut(Some(&target)), None, "unchanged");
                 let sent = holder.pasted(part(true, b"a", false)).unwrap();
@@ -473,7 +805,7 @@ mod tests {
             ..VIEWED
         };
         let deferred = || {
-            let mut holder = Holder::default();
+            let mut holder = blank();
             holder.select(Some(at(1)));
             holder.defer();
             holder
@@ -486,7 +818,7 @@ mod tests {
         assert_eq!(hidden.acknowledge(Some(&terminal), true, &covered), None);
         let mut uncontrolled = deferred();
         assert_eq!(uncontrolled.acknowledge(None, true, &VIEWED), None);
-        let mut none = Holder::default();
+        let mut none = blank();
         none.defer();
         none.select(Some(at(1)));
         for mut holder in [moved, hidden, uncontrolled, none] {
@@ -525,7 +857,7 @@ mod tests {
     fn a_remote_session_is_taken_back_once_its_relay_links_again() {
         let remote = SessionAt::remote(RELAY, id(1));
         let returns = |unlinked: bool, relinked: bool, found: bool| {
-            let mut holder = Holder::default();
+            let mut holder = blank();
             holder.select(Some(remote.clone()));
             if unlinked {
                 holder.unlinked(vec![remote.clone()]);

@@ -8,19 +8,20 @@ impl Monitor {
     /// not, the paste is [cut](Monitor::cut) (spec #73, "Paste rules",
     /// "Target changes"). A consumer's modal owns a paste it covers: one
     /// covered part-way is cut.
-    pub(super) fn paste(&mut self, part: Part, consumer: &dyn Consumer) {
+    pub(super) fn paste(&mut self, holder: HolderId, part: Part, consumer: &dyn Consumer) {
+        let consumer = consumer::view(consumer, holder);
         if !consumer.presence().painted() {
-            return self.cut(None);
+            return self.cut(holder, None);
         }
-        let taking = self.taking(consumer);
+        let taking = self.taking_for(holder, consumer);
         if part.starts {
             let began = taking.as_ref();
             let began = began.map(|taking| (taking.target.clone(), taking.modes.bracketed_paste));
-            self.holder_mut().paste(began);
+            self.holders.paste(holder, began);
         }
         let current = taking.map(|taking| taking.target);
-        self.cut(current.as_ref());
-        if let Some(((id, authority), paste)) = self.holder_mut().pasted(part) {
+        self.cut(holder, current.as_ref());
+        if let Some(((id, authority), paste)) = self.holders.pasted(holder, part) {
             self.terminal(&id).return_live();
             self.request(&id, Some(Request::Paste(authority, paste)));
         }
@@ -31,8 +32,8 @@ impl Monitor {
     /// end, never sent elsewhere, even if the target takes input again. An
     /// application that had bracketed paste on is owed the end marker
     /// (owner decision on #111), which its terminal pays.
-    pub(super) fn cut(&mut self, current: Option<&Target>) {
-        if let Some((id, authority)) = self.holder_mut().cut(current) {
+    pub(super) fn cut(&mut self, holder: HolderId, current: Option<&Target>) {
+        if let Some((id, authority)) = self.holders.cut(holder, current) {
             self.terminal(&id).cut_paste(authority);
         }
     }
@@ -43,7 +44,13 @@ impl Monitor {
     /// is open over the selected session, its consumer has room for it,
     /// and its control period's restoration is applied, ready and painted.
     pub fn taking(&self, consumer: &dyn Consumer) -> Option<Taking> {
-        let (id, terminal, authority) = self.target(consumer)?;
+        self.taking_for(HolderId::SOLE, consumer)
+    }
+
+    /// [`Monitor::taking`] for `holder`: the session it selected, while its
+    /// view shows it.
+    pub fn taking_for(&self, holder: HolderId, consumer: &dyn Consumer) -> Option<Taking> {
+        let (id, terminal, authority) = self.target(holder, consumer)?;
         let geometry = terminal.geometry();
         terminal
             .view()
@@ -57,28 +64,30 @@ impl Monitor {
             })
     }
 
-    /// The [`Monitor::shown`] session, its terminal and the authority it
+    /// The session `holder` shows ([`Holder::shown`]), its terminal and the authority it
     /// takes input with, while it may take input. `Terminal::input` alone
     /// learns of a modal or a small consumer only at the next frame; within
     /// one read of its device, input after a modal opened must already
     /// reach the modal.
     pub(super) fn target(
         &self,
+        holder: HolderId,
         consumer: &dyn Consumer,
     ) -> Option<(&SessionAt, &Terminal, Authority)> {
-        let id = self.shown(consumer)?;
+        let view = consumer::view(consumer, holder);
+        let id = self.holders.get(holder)?.shown(view)?;
         let terminal = self.terminals.get(id)?;
         terminal.input().map(|authority| (id, terminal, authority))
     }
 
     /// Submits application `bytes` to the target taking input now, under
     /// its current authority; without one they are discarded.
-    pub(super) fn submit(&mut self, bytes: Vec<u8>, consumer: &dyn Consumer) {
+    pub(super) fn submit(&mut self, holder: HolderId, bytes: Vec<u8>, consumer: &dyn Consumer) {
         if bytes.is_empty() {
             return;
         }
         let target = self
-            .target(consumer)
+            .target(holder, consumer)
             .map(|(id, _, authority)| (id.clone(), authority));
         if let Some((id, authority)) = target {
             self.terminal(&id).return_live();

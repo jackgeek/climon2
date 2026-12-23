@@ -7,25 +7,32 @@ impl Monitor {
     /// superseded, as a resize can bring, is deferred again while its
     /// session stays selected. Reselecting a session is an explicit action
     /// that defers one anyway.
-    pub(super) fn reacknowledge(&mut self) {
-        let id = self.holders.get(HolderId::SOLE).and_then(Holder::selected);
-        let owed = id.and_then(|id| self.terminals.get_mut(id));
+    pub(super) fn reacknowledge(&mut self, holder: HolderId) {
+        let id = self.selected_for(holder).cloned();
+        let owed = id.as_ref().and_then(|id| self.terminals.get_mut(id));
         if owed.is_some_and(Terminal::take_unacknowledged) {
-            self.defer_acknowledgement();
+            self.defer_acknowledgement(holder);
         }
     }
 
-    /// The selected session while the monitor views it: its target takes
+    /// The session `holder` selected while the monitor views it: its target takes
     /// input (controlling, ready, painted uncovered with room, not ended),
     /// its view is live, it has the user's focus in its consumer
     /// (`Presence::attended`), whose window has focus (assumed until it
     /// reports otherwise), and no toast covers its canvas.
-    pub(super) fn viewed(&self, consumer: &dyn Consumer) -> Option<&SessionAt> {
-        let (id, terminal, _) = self.target(consumer)?;
+    pub(super) fn viewed(&self, holder: HolderId, consumer: &dyn Consumer) -> Option<&SessionAt> {
+        let consumer = consumer::view(consumer, holder);
+        let (id, terminal, _) = self.target(holder, consumer)?;
         let live = terminal.view().is_some_and(|view| view.scrolled() == 0);
         let covered = self.obscured(id, consumer);
-        let focused = self.holder()?.focused(consumer) == Some(id);
+        let focused = self.holders.get(holder)?.focused(consumer) == Some(id);
         (live && focused && !covered).then_some(id)
+    }
+
+    /// Whether the monitor views `id`, in its holder's view.
+    pub(super) fn views(&self, id: &SessionAt, consumer: &dyn Consumer) -> bool {
+        let holder = self.holders.showing(id);
+        holder.is_some_and(|holder| self.viewed(holder, consumer) == Some(id))
     }
 
     /// Whether the shown toast covers `id`'s canvas, as its consumer
@@ -49,8 +56,11 @@ impl Monitor {
     /// Advances a deferred acknowledgement against the selected target as
     /// this frame left it: submitted once `viewing`, kept while not, dropped
     /// once the target context changed.
-    pub(super) fn acknowledge(&mut self, viewing: bool, consumer: &dyn Consumer) {
-        let holder = self.holders.at(HolderId::SOLE);
+    pub(super) fn acknowledge(&mut self, holder: HolderId, viewing: bool, consumer: &dyn Consumer) {
+        let consumer = consumer::view(consumer, holder);
+        let Some(holder) = self.holders.get_mut(holder) else {
+            return;
+        };
         let terminal = holder.selected().and_then(|id| self.terminals.get(id));
         if let Some((id, authority)) = holder.acknowledge(terminal, viewing, consumer) {
             self.supervisor
@@ -60,8 +70,10 @@ impl Monitor {
 
     /// An explicit action on the selected session acknowledges its pending
     /// attention once it is viewed (#114).
-    pub(super) fn defer_acknowledgement(&mut self) {
-        self.holder_mut().defer();
+    pub(super) fn defer_acknowledgement(&mut self, holder: HolderId) {
+        if let Some(holder) = self.holders.get_mut(holder) {
+            holder.defer();
+        }
     }
 
     /// The attention jump (spec #73, "Attention jump target"; #114): the
@@ -71,20 +83,23 @@ impl Monitor {
     /// is acquiring it (a fresh Take control, whoever controls it, as any
     /// choice of its user is; ADR 0019), shows its
     /// live view and acknowledges its attention once viewed. With none, the selection stays and `No sessions need
-    /// attention` shows for a while.
-    pub(super) fn jump(&mut self, now: Instant, consumer: &dyn Consumer) {
+    /// attention` shows for a while. A session another holder shows is
+    /// refused, and nothing of that happens.
+    pub(super) fn jump(&mut self, holder: HolderId, now: Instant, consumer: &dyn Consumer) {
         let Some(id) = self.registry.attention() else {
             self.notice.show(now);
             return;
         };
+        if !self.choose(holder, &id) {
+            return;
+        }
         self.notice.clear();
-        self.dismiss_toast(&id, now, consumer);
-        self.choose(id.clone());
+        self.dismiss_toast(&id, now, consumer::view(consumer, holder));
         if self.control(&id) == Control::NotControlling {
             self.acquire(&id, consumer);
         }
         self.resize(consumer);
         self.terminal(&id).return_live();
-        self.defer_acknowledgement();
+        self.defer_acknowledgement(holder);
     }
 }

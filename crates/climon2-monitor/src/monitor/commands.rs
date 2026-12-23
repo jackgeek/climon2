@@ -1,7 +1,7 @@
 //! The registry's commands against the monitor's state (#851): which
 //! session a command acts on, whether it can run now, and the action a
 //! library command is.
-use super::Monitor;
+use super::{HolderId, Monitor};
 use crate::{
     action::{Action, Choice, Drive},
     command::{self, Command, Context, LibraryCommand, Situation, Unavailable},
@@ -72,10 +72,23 @@ impl Monitor {
     /// The action `command` is now, while it is available: none when it
     /// would change nothing, as the next session past the last row.
     pub fn command(&self, command: LibraryCommand, context: &Context) -> Option<Action> {
-        self.available(Command::Library(command), context).ok()?;
+        self.command_for(HolderId::SOLE, command, context)
+    }
+
+    /// [`Monitor::command`] for `holder`, whose selected session it is
+    /// about.
+    pub fn command_for(
+        &self,
+        holder: HolderId,
+        command: LibraryCommand,
+        context: &Context,
+    ) -> Option<Action> {
+        let selected = self.selected_for(holder);
+        self.situated(Command::Library(command), context, selected)
+            .ok()?;
         match command {
-            LibraryCommand::NextSession => self.neighbour(1),
-            LibraryCommand::PreviousSession => self.neighbour(-1),
+            LibraryCommand::NextSession => self.neighbour(holder, 1),
+            LibraryCommand::PreviousSession => self.neighbour(holder, -1),
             other => fixed(other),
         }
     }
@@ -83,10 +96,10 @@ impl Monitor {
     /// Selecting the row `step` rows from the selected one in the rows'
     /// order, or the first or last row with none selected; nothing past
     /// either end.
-    fn neighbour(&self, step: isize) -> Option<Action> {
+    fn neighbour(&self, holder: HolderId, step: isize) -> Option<Action> {
         let rows = self.rows();
         let at = self
-            .selected()
+            .selected_for(holder)
             .and_then(|id| rows.iter().position(|row| &row.id == id));
         let row = rows.get(stepped(at, step, rows.len())?)?;
         Some(Action::Choose(Choice::Select(row.id.clone())))

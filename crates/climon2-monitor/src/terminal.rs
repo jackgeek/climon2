@@ -183,6 +183,7 @@ impl Terminal {
 
     /// Explicit selection asks for control.
     pub(crate) fn acquire(&mut self) -> Request {
+        self.yielding.asked();
         self.acquiring = Acquiring::Awaited;
         self.error = None;
         Request::Acquire

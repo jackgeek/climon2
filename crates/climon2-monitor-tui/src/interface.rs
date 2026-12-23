@@ -897,6 +897,19 @@ mod tests {
         assert_eq!(super::selected_colour(&rows, None), None);
     }
 
+    /// #1314: this interface is one holder, the one its monitor starts
+    /// with, so no session it comes to show is ever refused it: only another
+    /// holder's session is.
+    #[test]
+    fn the_interface_is_one_holder() {
+        let directory = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(directory.path()).unwrap();
+        let runtime = Runtime::prepared(&home);
+        let stopping = Stopping(started(&home), runtime);
+        let holders = stopping.0.monitor.holders();
+        assert_eq!(holders, [climon2_monitor::HolderId::SOLE]);
+    }
+
     /// #419 (Monitor supplement): while the host has yet to take what it
     /// was handed, a due frame is not drawn; once the host has taken it,
     /// handing on draws the scene as it is then and hands that frame to the

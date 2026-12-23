@@ -12,7 +12,7 @@ use crate::{
     attention::{HostReport, Notice},
     cadence,
     clipboard::Clipboard,
-    consumer::Consumer,
+    consumer::{self, Consumer},
     delete,
     discovery::{Discovery, Found},
     initial::Initial,
@@ -148,6 +148,11 @@ pub enum Event {
     /// An action selected a session: a consumer closes what it had open
     /// over the selection.
     Selected,
+    /// `holder` was refused `id`: another holder shows that session. It
+    /// changed nothing for either of them, and the session was sent
+    /// nothing. A selection that fell to `id` because its row went away is
+    /// left with none. A consumer with one holder never hears this.
+    Refused { holder: HolderId, id: SessionAt },
     /// A confirmed Delete removed this row: the rows before and after it
     /// went, for a consumer to move its own highlight.
     Removed {
@@ -216,9 +221,11 @@ mod input;
 mod leaving;
 mod linking;
 mod presenting;
+mod showing;
 mod snapshotting;
 
-use holder::{Holder, HolderId, Holders};
+use holder::Holders;
+pub use holder::{HolderId, Returning};
 
 /// The monitor: the rows it tracks, each session's terminal, the selection
 /// and the toasts.
@@ -228,8 +235,8 @@ pub struct Monitor {
     /// The links to the relays this hub monitor remembers (#502).
     remote: Remote,
     supervisor: Supervisor,
-    /// Who shows which session, and what is under way for each of them:
-    /// its consumer is one holder ([`HolderId::SOLE`]).
+    /// Who shows which session, and what is under way for each of them. A
+    /// consumer with one view is one holder ([`HolderId::SOLE`]).
     holders: Holders,
     /// Initial selection, until a selection exists.
     initial: Initial,
@@ -323,7 +330,7 @@ impl Monitor {
             discovery,
             remote,
             supervisor,
-            holders: Holders::default(),
+            holders: Holders::new(),
             initial: Initial::new(start),
             terminals: BTreeMap::new(),
             model: Limits {
@@ -353,18 +360,31 @@ impl Monitor {
     pub fn step(&mut self, clock: &dyn Clock, consumer: &dyn Consumer) -> Vec<Event> {
         self.collect(clock, consumer);
         self.relieve();
-        let current = self.taking(consumer).map(|taking| taking.target);
-        self.cut(current.as_ref());
+        for holder in self.holders.ids() {
+            let taking = self.taking_for(holder, consumer);
+            self.cut(holder, taking.map(|taking| taking.target).as_ref());
+        }
         self.events()
     }
 
     /// Does what its consumer asks at `now`, and returns the events that
     /// brought.
     pub fn act(&mut self, action: Action, now: Instant, consumer: &dyn Consumer) -> Vec<Event> {
+        self.act_for(HolderId::SOLE, action, now, consumer)
+    }
+
+    /// [`Monitor::act`] for `holder`, whose session the action is about.
+    pub fn act_for(
+        &mut self,
+        holder: HolderId,
+        action: Action,
+        now: Instant,
+        consumer: &dyn Consumer,
+    ) -> Vec<Event> {
         match action {
-            Action::Choose(choice) => self.choose_row(choice, now, consumer),
-            Action::Drive(drive) => self.drive(drive, consumer),
-            Action::Look(look) => self.look(look, now),
+            Action::Choose(choice) => self.choose_row(holder, choice, now, consumer),
+            Action::Drive(drive) => self.drive(holder, drive, consumer),
+            Action::Look(look) => self.look(holder, look, now),
             changing => self.alter(changing),
         }
         self.events()
@@ -380,33 +400,54 @@ impl Monitor {
     }
 
     /// Selects a row, jumps to attention, or deletes a row.
-    fn choose_row(&mut self, choice: Choice, now: Instant, consumer: &dyn Consumer) {
+    fn choose_row(
+        &mut self,
+        holder: HolderId,
+        choice: Choice,
+        now: Instant,
+        consumer: &dyn Consumer,
+    ) {
         match choice {
-            Choice::Select(id) => self.enter(id, now, consumer),
-            Choice::Jump => self.jump(now, consumer),
+            Choice::Select(id) => self.enter(holder, id, now, consumer),
+            Choice::Return(id) => self.come_back(holder, &id, consumer),
+            Choice::Jump => self.jump(holder, now, consumer),
+            staying => self.choose_no_other(holder, staying, now, consumer),
+        }
+    }
+
+    /// The choices that select no session.
+    fn choose_no_other(
+        &mut self,
+        holder: HolderId,
+        choice: Choice,
+        now: Instant,
+        consumer: &dyn Consumer,
+    ) {
+        match choice {
             Choice::Delete(id) => self.delete(&id),
-            Choice::Copy => self.copy(now, consumer),
+            Choice::Copy => self.copy(holder, now, consumer),
+            Choice::Select(_) | Choice::Return(_) | Choice::Jump => {}
         }
     }
 
     /// Takes control of the selected session, sends its application input
     /// or a paste, or keeps its size.
-    fn drive(&mut self, drive: Drive, consumer: &dyn Consumer) {
+    fn drive(&mut self, holder: HolderId, drive: Drive, consumer: &dyn Consumer) {
         match drive {
-            Drive::TakeControl => self.take_control(consumer),
-            Drive::Input(bytes) => self.submit(bytes, consumer),
-            Drive::Paste(part) => self.paste(part, consumer),
+            Drive::TakeControl => self.take_control(holder, consumer),
+            Drive::Input(bytes) => self.submit(holder, bytes, consumer),
+            Drive::Paste(part) => self.paste(holder, part, consumer),
             Drive::Resize => self.resize(consumer),
         }
     }
 
     /// Scrolls the selected session's history, asks the toast queue at
     /// `now`, or defers the selected session's acknowledgement.
-    fn look(&mut self, look: Look, now: Instant) {
+    fn look(&mut self, holder: HolderId, look: Look, now: Instant) {
         match look {
-            Look::Scroll(rows) => self.scroll(rows),
+            Look::Scroll(rows) => self.scroll(holder, rows),
             Look::Toast(toasting) => self.toast(toasting, now),
-            Look::Acknowledge => self.defer_acknowledgement(),
+            Look::Acknowledge => self.defer_acknowledgement(holder),
         }
     }
 
@@ -469,9 +510,8 @@ impl Monitor {
     /// consumer's modal is open, every pending attention episode that was
     /// never toasted is eligible (spec #73, "Toast eligibility").
     pub fn frame(&mut self, now: Instant, consumer: &dyn Consumer) {
-        if let Some(id) = self.selected().cloned() {
-            self.inspected.insert(id, now);
-        }
+        let shown = self.holders.selections().cloned();
+        self.inspected.extend(shown.map(|id| (id, now)));
         self.menus(consumer);
         self.toasts.advance(now, |toast| consumer.fits(toast));
         self.mark_shown(consumer);
@@ -491,10 +531,11 @@ impl Monitor {
     /// the canvas (`Presence::attended`), every pending attention episode
     /// that was never toasted is eligible (spec #73, "Toast eligibility"):
     /// one first seen while viewed toasts as a menu opens, and the toasts'
-    /// ledger keeps any from toasting twice.
+    /// ledger keeps any from toasting twice. A session a holder shows
+    /// follows that holder's view, and any other follows every view.
     fn menus(&mut self, consumer: &dyn Consumer) {
-        if !consumer.presence().attended() {
-            for (id, news) in self.registry.pending() {
+        for (id, news) in self.registry.pending() {
+            if self.holders.overlooks(&id, consumer) {
                 self.announce(&id, news, false);
             }
         }
@@ -527,21 +568,33 @@ impl Monitor {
     /// coalesced, so it can lag the frame: owner decision on #114), and the
     /// host hears whether any connected session needs attention.
     pub fn painted(&mut self, consumer: &dyn Consumer) -> Vec<Event> {
-        self.reacknowledge();
-        let viewed = self.viewed(consumer).cloned();
-        for (id, terminal) in &mut self.terminals {
-            if let Some(request) = terminal.viewing(viewed.as_ref() == Some(id)) {
-                self.supervisor.request(id, request);
-            }
+        let holders = self.holders.ids();
+        for holder in &holders {
+            self.reacknowledge(*holder);
         }
-        let reported = viewed.and_then(|id| self.terminals.get(&id));
-        let viewing = reported.is_some_and(Terminal::viewing_reported);
-        self.acknowledge(viewing, consumer);
+        let views = holders.iter().map(|holder| self.viewed(*holder, consumer));
+        let viewed: Vec<Option<SessionAt>> = views.map(Option::<&_>::cloned).collect();
+        self.report_viewing(&viewed);
+        for (holder, viewed) in holders.into_iter().zip(viewed) {
+            let reported = viewed.and_then(|id| self.terminals.get(&id));
+            let viewing = reported.is_some_and(Terminal::viewing_reported);
+            self.acknowledge(holder, viewing, consumer);
+        }
         let pending = self.registry.attention().is_some();
         if let Some(pending) = self.host_report.report(pending) {
             self.events.push(Event::Attention(pending));
         }
         self.events()
+    }
+
+    /// Tells each session's client whether it is among the ones `viewed`.
+    fn report_viewing(&mut self, viewed: &[Option<SessionAt>]) {
+        for (id, terminal) in &mut self.terminals {
+            let views = viewed.iter().flatten().any(|viewed| viewed == id);
+            if let Some(request) = terminal.viewing(views) {
+                self.supervisor.request(id, request);
+            }
+        }
     }
 
     /// What each terminal owes its application before the frame: the end
@@ -553,10 +606,8 @@ impl Monitor {
     /// `focus-v1` is told of each change once, a newly ready one of the
     /// current desire.
     fn synchronise(&mut self, consumer: &dyn Consumer) {
-        let holder = self.holders.get(HolderId::SOLE);
-        let focused = holder.and_then(|holder| holder.focused(consumer));
         for (id, terminal) in &mut self.terminals {
-            let desired = focused == Some(id);
+            let desired = self.holders.focuses(id, consumer);
             let owed = terminal.paste_end();
             for request in owed.into_iter().chain(terminal.focus(desired)) {
                 self.supervisor.request(id, request);
@@ -564,28 +615,11 @@ impl Monitor {
         }
     }
 
-    /// Only the [`Monitor::shown`] terminal is shown.
+    /// Only a terminal whose holder's view shows its canvas is shown.
     fn mark_shown(&mut self, consumer: &dyn Consumer) {
-        let shown = self.shown(consumer).cloned();
         for (id, terminal) in &mut self.terminals {
-            terminal.painted(shown.as_ref() == Some(id));
+            terminal.painted(self.holders.shows(id, consumer));
         }
-    }
-
-    /// The selected session while its consumer shows its canvas
-    /// ([`Holder::shown`]).
-    fn shown(&self, consumer: &dyn Consumer) -> Option<&SessionAt> {
-        self.holder().and_then(|holder| holder.shown(consumer))
-    }
-
-    /// The record of its consumer's one holder, once it has one.
-    fn holder(&self) -> Option<&Holder> {
-        self.holders.get(HolderId::SOLE)
-    }
-
-    /// The record of its consumer's one holder, to change.
-    fn holder_mut(&mut self) -> &mut Holder {
-        self.holders.at(HolderId::SOLE)
     }
 
     /// `id`'s terminal, created the first time it is needed.
@@ -600,21 +634,18 @@ impl Monitor {
         }
     }
 
-    /// Resize goes only to the selected controller, and only while its
-    /// consumer has room for a session.
+    /// Resize goes only to a selected controller, at the size its own
+    /// holder's view can show it, and only while that has room for one.
     fn resize(&mut self, consumer: &dyn Consumer) {
-        let holder = self.holder();
-        let Some((id, desire)) = holder.and_then(|holder| holder.sized(consumer)) else {
-            return;
-        };
-        let id = id.clone();
-        let request = self.terminal(&id).resize(desire);
-        self.request(&id, request);
+        for (id, desire) in self.holders.sizes(consumer) {
+            let request = self.terminal(&id).resize(desire);
+            self.request(&id, request);
+        }
     }
 
-    /// Scrolls the selected session's history by `rows`.
-    fn scroll(&mut self, rows: isize) {
-        if let Some(id) = self.selected().cloned() {
+    /// Scrolls the history of the session `holder` selected by `rows`.
+    fn scroll(&mut self, holder: HolderId, rows: isize) {
+        if let Some(id) = self.selected_for(holder).cloned() {
             self.terminal(&id).scroll(rows);
         }
     }
@@ -642,7 +673,7 @@ impl Monitor {
         }
         self.presented(id);
         self.request(id, ready);
-        if self.selected() != Some(id) {
+        if self.holders.showing(id).is_none() {
             self.leave(id);
         }
         self.resize(consumer);
@@ -685,8 +716,8 @@ impl Monitor {
 
     /// Every terminal's cache as the pressure policy sees it.
     fn caches(&self) -> Vec<pressure::Cache<SessionAt>> {
-        let selected = self.selected();
         let cache = |id: &SessionAt| {
+            let selected = self.holders.showing(id).map(|_| id);
             let inspected = self.inspected.get(id).copied();
             cache(id, self.registry.kind(id), selected, inspected)
         };
@@ -705,13 +736,23 @@ impl Monitor {
 
     /// The selected session.
     pub fn selected(&self) -> Option<&SessionAt> {
-        self.holder().and_then(Holder::selected)
+        self.selected_for(HolderId::SOLE)
+    }
+
+    /// The session `holder` selected.
+    pub fn selected_for(&self, holder: HolderId) -> Option<&SessionAt> {
+        self.holders.get(holder)?.selected()
     }
 
     /// The authority the selected session's control period and restoration
     /// hold, if any: a change is a target change.
     pub fn authority(&self) -> Option<Authority> {
-        self.selected()
+        self.authority_for(HolderId::SOLE)
+    }
+
+    /// [`Monitor::authority`] of the session `holder` selected.
+    pub fn authority_for(&self, holder: HolderId) -> Option<Authority> {
+        self.selected_for(holder)
             .and_then(|id| self.terminals.get(id))
             .and_then(Terminal::authority)
     }
@@ -719,8 +760,13 @@ impl Monitor {
     /// The selected session as `rows` list it now, with what its canvas
     /// shows.
     pub fn session<'a>(&'a self, rows: &'a [View]) -> Option<Session<'a>> {
+        self.session_for(HolderId::SOLE, rows)
+    }
+
+    /// [`Monitor::session`] of the session `holder` selected.
+    pub fn session_for<'a>(&'a self, holder: HolderId, rows: &'a [View]) -> Option<Session<'a>> {
         let row = self
-            .selected()
+            .selected_for(holder)
             .and_then(|id| rows.iter().find(|row| &row.id == id))?;
         let shown = shown(&self.registry, &row.id)?;
         Some(selected(row, shown, self.terminals.get(&row.id)))
@@ -729,7 +775,14 @@ impl Monitor {
     /// The selected session's read-only history, while its consumer paints
     /// it (`Presence::painted`, #116).
     pub fn history(&self, consumer: &dyn Consumer) -> Option<vt::View<'_>> {
-        let id = self.holder()?.painted(consumer)?;
+        self.history_for(HolderId::SOLE, consumer)
+    }
+
+    /// [`Monitor::history`] of the session `holder` selected, while its
+    /// view paints it.
+    pub fn history_for(&self, holder: HolderId, consumer: &dyn Consumer) -> Option<vt::View<'_>> {
+        let view = consumer::view(consumer, holder);
+        let id = self.holders.get(holder)?.painted(view)?;
         let shown = shown(&self.registry, id)?;
         retained(shown.kind, shown.finished, self.terminals.get(id))
     }
