@@ -67,7 +67,10 @@ has; macOS has one, Apple's vim and `less` in a session, and Windows's are the
 console, shell, relay and hub monitor scenarios in its two scenario files
 ([Windows quality](windows/quality.md)). `tools/affected.py` decides when a
 change affects macOS or Windows ([Quality runners](quality-runners.md)). A
-push to `main`, a tag and a release also run the full test suite on both
+pull request that changes a test file only one of them compiles, such as
+`exec_windows.rs`, also runs that system's full test suite
+([One system's test files](quality-runners.md#one-systems-test-files)). A
+push to `main`, a tag and a release run the full test suite on both
 systems, and the end-to-end tests against their final archives, so a
 difference that shows only on one of them is found on `main`.
 

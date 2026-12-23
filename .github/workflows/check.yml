@@ -92,7 +92,9 @@ permissions:
 # full test suites as well: the macOS leg of the test job, the Windows test
 # job, the Windows test hooks job beside it (#1827) and the final archives'
 # end-to-end runs (owner decisions on #1662 and #1663, 2026-12-21), so a
-# difference that shows only on one system is caught on main. The Windows
+# difference that shows only on one system is caught on main. So does a pull
+# request, for one system, when it changes a test file only that system
+# compiles and none of the four jobs runs (#2009). The Windows
 # archive job, the installer's tests on the exact zip, runs when the change
 # affects Windows and the Archive scope says the archive jobs run.
 #
@@ -211,7 +213,8 @@ jobs:
         if: runner.os == 'Linux'
         run: python3 -I crates/climon2-link/tests/vectors/handshake_reference.py
       # The whole workspace's tests on both legs: on macOS, the full suite a
-      # push to main, a tag or a release runs (#1662).
+      # push to main, a tag or a release runs (#1662), and a pull request that
+      # changes a test file only macOS compiles (#2009).
       - name: Run formatting, lint and real-terminal tests
         env:
           CLIMON2_TEST_EVIDENCE: ${{ runner.temp }}/test-evidence
@@ -286,8 +289,9 @@ jobs:
         if: steps.scope.outputs.test == 'false'
         run: echo "No packaging path changed, and this is no tag or release."
   # The full Windows tests: only where Windows runs its full suite, a push to
-  # main, a tag or a release (owner decision on #1663, 2026-12-21). A pull
-  # request runs the Smoke, Platform and Scenarios jobs instead. The smoke
+  # main, a tag or a release (owner decision on #1663, 2026-12-21), or a pull
+  # request that changes a test file only Windows compiles (#2009). Any other
+  # pull request runs the Smoke, Platform and Scenarios jobs instead. The smoke
   # test runs against the zip the Dist job built, so this job waits for it
   # (docs/for-humans/windows/quality.md, "Pull request jobs").
   windows-test:
@@ -786,10 +790,13 @@ jobs:
       - name: Test the PE checks and the dist code
         run: |
           cargo test --locked -p xtask --bin xtask --no-fail-fast -- pe:: dist::
-      # Runs even after the step above failed, so one run shows every failure (#1103).
-      - name: Test the Windows dist and install and this job
+      # Runs even after the step above failed, so one run shows every failure
+      # (#1103). The mutation runner's Windows tests are here (#2043) because
+      # this job already builds xtask's tests and runs on every pull request
+      # into main, so a change to tools/test-mutation.py runs them too.
+      - name: Test the Windows dist and install, this job and the mutation runner
         if: ${{ !cancelled() }}
-        run: cargo test --locked -p xtask --test dist --test install --test workflows --no-fail-fast
+        run: cargo test --locked -p xtask --test dist --test install --test workflows --test mutation_runner_windows --no-fail-fast
       - name: Build and verify the Windows release zip
         run: cargo xtask dist
       - uses: actions/upload-artifact@v4
@@ -1138,8 +1145,9 @@ jobs:
         run: cargo test -p climon2-e2e --locked --no-fail-fast
   # The full end-to-end run on the macOS archive: only where macOS runs its
   # full suite, a push to main, a tag or a release (owner decision on #1662,
-  # 2026-12-21). A pull request runs the smoke test and the platform
-  # scenarios instead.
+  # 2026-12-21), or a pull request that changes a test file only macOS
+  # compiles (#2009). Any other pull request runs the smoke test and the
+  # platform scenarios instead.
   macos-archive:
     name: Final archive / ${{ fromJSON(needs.platforms.outputs.macos_runners || '[]')[github.run_attempt] || 'macos-15' }} / bash 5
     needs: [platforms, archive-scope, macos-dist]

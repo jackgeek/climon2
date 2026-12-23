@@ -6,7 +6,9 @@
 //! tag, a release) is `full` on both: every job, the full test suite among
 //! them. A pull request is `platform` on a system its change affects, as
 //! `tools/affected.py` decides against its base, and `smoke` (Release
-//! artifact and Smoke alone) on the other. A pull request into a feature
+//! artifact and Smoke alone) on the other; it is `full` on a system when it
+//! changes a test file only that system compiles and the platform tier does
+//! not run (#2009). A pull request into a feature
 //! branch, `feature/*`, is `platform` on Windows when its change affects
 //! Windows and `off` otherwise (#1612 point 11), and `off` on macOS whatever
 //! it changes: it does not wait for GitHub's macOS machines (owner decision,
@@ -44,20 +46,25 @@ struct Run {
 }
 
 /// What the stand-in `tools/affected.py` answers: whether the change affects
-/// macOS and Windows.
+/// macOS and Windows, and whether it needs their full tests.
 #[derive(Clone, Copy)]
 struct Affects {
     macos: bool,
     windows: bool,
+    macos_full: bool,
+    windows_full: bool,
 }
 
 const NEITHER: Affects = Affects {
     macos: false,
     windows: false,
+    macos_full: false,
+    windows_full: false,
 };
 const BOTH: Affects = Affects {
     macos: true,
     windows: true,
+    ..NEITHER
 };
 
 /// Runs the script for a pull request from `head` into `base_ref` (both empty
@@ -87,10 +94,12 @@ fn script_of(
     let calls = fake.path().join("calls");
     let python = fake.path().join("python3");
     let body = format!(
-        "#!/bin/sh\necho \"$*\" >> '{}'\necho macos={}\necho windows={}\nexit {status}\n",
+        "#!/bin/sh\necho \"$*\" >> '{}'\necho macos={}\necho windows={}\necho macos_full={}\necho windows_full={}\nexit {status}\n",
         calls.display(),
         answer.macos,
         answer.windows,
+        answer.macos_full,
+        answer.windows_full,
     );
     fs::write(&python, body).unwrap();
     fs::set_permissions(&python, fs::Permissions::from_mode(0o755)).unwrap();
@@ -190,7 +199,16 @@ fn a_pull_request_runs_a_systems_platform_tier_only_when_it_affects_that_system(
         ("x/feature/1", "fix/other"),
     ] {
         for (macos, windows) in [(false, false), (true, false), (false, true), (true, true)] {
-            let run = platforms("pull_request", base_ref, head, Affects { macos, windows });
+            let run = platforms(
+                "pull_request",
+                base_ref,
+                head,
+                Affects {
+                    macos,
+                    windows,
+                    ..NEITHER
+                },
+            );
             let tier = |affected| if affected { "platform" } else { "smoke" };
             assert_eq!(
                 decided(&run),
@@ -199,6 +217,70 @@ fn a_pull_request_runs_a_systems_platform_tier_only_when_it_affects_that_system(
             );
             asked_once(&run);
         }
+    }
+}
+
+/// #2009: a pull request that changes a test file only one system compiles,
+/// and no job of the platform tier runs, has that system's full tier. The
+/// other system keeps the tier its own answer gives it.
+#[test]
+fn a_pull_request_runs_a_systems_full_tier_when_it_needs_its_full_tests() {
+    for (base_ref, head) in [
+        ("main", "fix/other"),
+        ("main", "feature/web-monitor"),
+        ("bundle/platform-timing-1", "platform/1663-windows-switch"),
+    ] {
+        for affects in [false, true] {
+            let windows = Affects {
+                windows: affects,
+                windows_full: true,
+                ..NEITHER
+            };
+            let run = platforms("pull_request", base_ref, head, windows);
+            assert_eq!(decided(&run), ("smoke", "full"), "{base_ref} {affects}");
+            asked_once(&run);
+            let macos = Affects {
+                macos: affects,
+                macos_full: true,
+                ..NEITHER
+            };
+            let run = platforms("pull_request", base_ref, head, macos);
+            assert_eq!(decided(&run), ("full", "smoke"), "{base_ref} {affects}");
+        }
+    }
+}
+
+/// #2009: a feature's pull requests and pushes keep their own rules. What
+/// needs a system's full tests changes none of their tiers.
+#[test]
+fn a_features_runs_are_the_same_whatever_needs_full_tests() {
+    for (macos, windows) in [(false, false), (true, false), (false, true), (true, true)] {
+        let without = Affects {
+            macos,
+            windows,
+            ..NEITHER
+        };
+        let with = Affects {
+            macos_full: true,
+            windows_full: true,
+            ..without
+        };
+        for (base_ref, head) in [
+            ("feature/web-monitor", "web-monitor/1301-x"),
+            ("feature/tui-look", "tui-look/1461-dialogs"),
+            ("tui-look/1460-x", "tui-look/1461-dialogs"),
+            ("feature/monitor-links", "monitor-links/503-x"),
+            ("feature/monitor-links", "monitor-links/win-544-windows-ci"),
+            ("monitor-links/502-x", "monitor-links/503-x"),
+            ("feature/monitor-ui-redo", "monitor-ui-redo/850-x"),
+            ("monitor-ui-redo/849-x", "monitor-ui-redo/850-x"),
+        ] {
+            let expected = platforms("pull_request", base_ref, head, without);
+            let run = platforms("pull_request", base_ref, head, with);
+            assert_eq!(decided(&run), decided(&expected), "{base_ref} {head}");
+        }
+        let push = |answer| pushed("refs/heads/feature/web-monitor", Some(BASE), answer);
+        assert_eq!(decided(&push(with)), decided(&push(without)));
     }
 }
 
@@ -217,7 +299,16 @@ fn a_feature_pull_request_runs_windows_when_affected_and_never_macos() {
         ("feature/anything", "fix/other"),
     ] {
         for (macos, windows) in [(false, false), (true, false), (false, true), (true, true)] {
-            let run = platforms("pull_request", base_ref, head, Affects { macos, windows });
+            let run = platforms(
+                "pull_request",
+                base_ref,
+                head,
+                Affects {
+                    macos,
+                    windows,
+                    ..NEITHER
+                },
+            );
             let tier = |affected| if affected { "platform" } else { "off" };
             assert_eq!(
                 decided(&run),
@@ -258,6 +349,7 @@ fn a_push_to_a_feature_branch_runs_macos_alone_for_what_it_changed() {
                 Affects {
                     macos: true,
                     windows: false,
+                    ..NEITHER
                 },
                 "platform",
             ),
@@ -265,6 +357,7 @@ fn a_push_to_a_feature_branch_runs_macos_alone_for_what_it_changed() {
                 Affects {
                     macos: false,
                     windows: true,
+                    ..NEITHER
                 },
                 "off",
             ),
@@ -354,6 +447,7 @@ fn another_feature_pull_request_runs_windows_only_when_its_change_affects_window
                 let affects = Affects {
                     macos: true,
                     windows,
+                    ..NEITHER
                 };
                 let run = platforms("pull_request", base_ref, head, affects);
                 assert_eq!(

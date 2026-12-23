@@ -31,8 +31,9 @@ fn jobs(names: &[&str]) -> Value {
         .iter()
         .map(|name| {
             // A job's labels are the machine it asked for: a macOS job's name
-            // ends with it, and the macOS archive's job names none.
-            let machine = name.rsplit(" / ").next().unwrap();
+            // has it, and the macOS archive's job names none.
+            let name_of = name.trim_end_matches(" / bash 5");
+            let machine = name_of.rsplit(" / ").next().unwrap();
             let machine = if machine == "macos-universal" {
                 "macos-15"
             } else {
@@ -173,7 +174,7 @@ const WINDOWS_AFFECTED: [&str; 3] = [
 
 /// #1662: a pull request runs macOS's Release artifact and Smoke jobs
 /// always, and they are required always; the full macOS tests and the
-/// macOS final archive run only on main and are never required.
+/// macOS final archive are not required of a change that needs none.
 #[test]
 fn every_pull_request_requires_the_macos_release_artifact_and_smoke_test() {
     let path = "docs/for-humans/guide/commands.md";
@@ -237,8 +238,8 @@ fn a_change_that_affects_macos_requires_its_platform_and_scenarios_jobs() {
 
 /// #1663: a pull request runs Windows's dist and Smoke jobs always, and they
 /// are required always; the full Windows tests and the test hooks job beside
-/// them (#1827) run only on main and are never required, nor are the retired Windows scope and the neutral job's Windows
-/// leg.
+/// them (#1827) are not required of a change that needs none, nor are the
+/// retired Windows scope and the neutral job's Windows leg ever.
 #[test]
 fn every_pull_request_requires_the_windows_dist_and_smoke_test() {
     let path = "docs/for-humans/guide/commands.md";
@@ -313,6 +314,64 @@ fn a_change_that_affects_windows_requires_its_platform_scenarios_and_archive_job
         "macOS-only CRAP and mutation / own hardware",
     ]);
     assert_eq!(publish(data)["state"], "success");
+}
+
+/// Asserts that `data` passes and that each of `names` is required in it.
+fn requires_each(data: &Value, names: &[&str]) {
+    assert_eq!(publish(data.clone())["state"], "success");
+    for name in names {
+        let missing = publish(without(data.clone(), name));
+        assert_eq!(missing["state"], "failure", "{name}");
+        let skipped = publish(concluded(data.clone(), name, "skipped"));
+        assert_eq!(skipped["state"], "failure", "{name}");
+    }
+}
+
+/// #2009: a pull request that changes a test file only one system compiles
+/// requires the jobs of that system's full tier, the one that runs the file
+/// among them, and none of the other system's; a platform-neutral test file
+/// requires neither's.
+#[test]
+fn a_one_system_test_file_requires_that_systems_full_tests() {
+    // The jobs that ran for `path`, and the Quality gate its change needs.
+    let ran = |path: &str, names: &[&str]| {
+        let mut data = with(checked(path), names);
+        data[runs_path()]["workflow_runs"]
+            .as_array_mut()
+            .unwrap()
+            .push(run("quality", 3));
+        data[jobs_path(3)] = jobs(&[
+            "Select the gates and the changed-source mutation base",
+            "Linux CRAP and mutation / own hardware",
+        ]);
+        data
+    };
+    let windows = [
+        "Windows test / windows-2025",
+        "Windows test hooks / windows-2025",
+        "Platform / windows-2025",
+        "Scenarios / windows-2025",
+        "Windows archive / windows-2025",
+    ];
+    let path = "crates/climon2-cli/tests/exec_windows.rs";
+    requires_each(&ran(path, &windows), &windows);
+    for machine in ["macos-15", "macos-26"] {
+        let macos = [
+            format!("{machine} / bash 5"),
+            format!("Platform / {machine}"),
+            format!("Scenarios / {machine}"),
+            format!("Final archive / {machine} / bash 5"),
+        ];
+        let macos = macos.each_ref().map(String::as_str);
+        let path = "crates/climon2-e2e/tests/keys_macos.rs";
+        requires_each(&ran(path, &macos), &macos);
+    }
+    for path in [
+        "crates/climon2-cli/tests/exec.rs",
+        "crates/climon2-cli/tests/config.rs",
+    ] {
+        requires_each(&ran(path, &[]), &["ubuntu-24.04 / bash 5"]);
+    }
 }
 
 /// #1794, #1663: a Windows change whose Archive scope opted out needs no

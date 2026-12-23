@@ -76,8 +76,8 @@ builds the release archive and runs the smoke test against it, and, when its
 change affects macOS, the `climon2-platform` package's tests, the launcher's
 and the installer's, and macOS's one **platform scenario**, a whole-product
 scenario only macOS has: Apple's vim and `less` in a session, against the
-archive (`climon2-e2e/tests/scenarios_macos.rs`). A push to `main`, a tag and
-a release run the full tests and the final archive's end-to-end tests on
+archive (`climon2-e2e/tests/scenarios_macos.rs`). A push to `main`, a tag, a
+release and a pull request that changes a test file only macOS compiles run the full tests and the final archive's end-to-end tests on
 macOS too ([Quality runners](quality-runners.md#which-macos-and-windows-jobs-a-run-has)).
 The checks workflow runs nothing on macOS x86_64
 ([#1133](https://github.com/jackgeek/climon2/issues/1133)).

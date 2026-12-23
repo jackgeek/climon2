@@ -232,7 +232,7 @@ and more:
 | --- | --- | --- |
 | `smoke` | Release artifact (on Windows the Dist job: the archive, and on macOS the published native header checked against it), and Smoke (the [smoke test](../../GLOSSARY.md) against that archive) | A pull request into `main` whose change does not affect the system |
 | `platform` | Also Platform (lint and tests of the `climon2-platform` package, the launcher and the installer) and Scenarios (the system's platform scenarios against that archive: on macOS Apple's vim and `less` in a session, on Windows the console, shell, relay and hub monitor scenarios only Windows has); on Windows also the installer's archive tests when packaging changed | A pull request whose change affects the system, as `tools/affected.py` decides |
-| `full` | Also the full test suite on the system, on Windows with the [Test hooks job](windows/quality.md#pull-request-jobs) beside it, and the end-to-end tests against its final archive when packaging changed | A push to `main`, a tag and a release |
+| `full` | Also the full test suite on the system, on Windows with the [Test hooks job](windows/quality.md#pull-request-jobs) beside it, and the end-to-end tests against its final archive when packaging changed | A push to `main`, a tag and a release; and a pull request into `main` that changes a test file only this system compiles, when no `platform` job runs it ([One system's test files](#one-systems-test-files)) |
 | `off` | Nothing on the system | On macOS, every pull request into a feature branch, and a push to a feature branch that does not affect macOS; on Windows, a pull request into a feature branch whose change does not affect Windows, and every push to a feature branch; and the cases in the feature sections below |
 
 `tools/check-platforms.sh` names each system's tier, and every macOS and
@@ -241,7 +241,8 @@ GitHub's machines after a rerun
 ([When GitHub has no macOS runner](#when-github-has-no-macos-runner)). `merge-ready` requires each system's Release
 artifact (Windows dist) and Smoke of every pull request into `main`, and
 Platform and Scenarios (and on Windows its archive job, when packaging
-changed) of one whose change affects that system.
+changed) of one whose change affects that system, and the full tests' jobs too
+of one with the `full` tier.
 
 The full run on `main` keeps the standing guard the pull requests lost: a
 difference in shared code that shows only on macOS or Windows fails on
@@ -250,6 +251,32 @@ decisions on [#1662](https://github.com/jackgeek/climon2/issues/1662) and
 [#1663](https://github.com/jackgeek/climon2/issues/1663), 2026-12-21). The
 repository variables `CLIMON2_MACOS_TESTS` and `CLIMON2_WINDOWS_TESTS`, which
 once turned each system's tests on and off, are retired.
+
+### One system's test files
+
+Some test files are compiled for one system only, such as
+`crates/climon2-cli/tests/exec_windows.rs`. Most of them run in the full tests
+alone, so a pull request that changes one has that system's `full` tier
+([#2009](https://github.com/jackgeek/climon2/issues/2009)). Without it, the
+changed test would first run on `main`, after the merge.
+
+`tools/affected.py` recognises such a file by its path: `windows` or `macos` is
+a word of its name, or of a folder's name below `tests/`
+(`exec_windows.rs`, `shared_home_windows/faults.rs`), or its suffix
+(`running.windows.tests.rs`). It also lists the helpers that only one system's
+test files include. A new test file follows this naming.
+`cargo test -p xtask --test one_system_tests` reads what every test file is
+compiled for and which tests each job runs, and fails when a file breaks the
+naming or no job runs it.
+
+These cases do not ask for the full tests:
+
+- a test file the system's Platform, Smoke or Scenarios job already runs;
+- a test file Linux compiles too, a Unix one included: the pull request's Linux
+  job runs it;
+- a pull request into a feature branch, which keeps
+  [its own rule](#feature-branches). The pull request that merges the feature
+  branch into `main` has the full tier for every such file the feature changed.
 
 ## When GitHub has no macOS runner
 

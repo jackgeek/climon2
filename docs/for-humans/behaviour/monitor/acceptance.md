@@ -135,7 +135,9 @@ MSVC on `windows-2025` becomes a fourth qualified platform. Every monitor,
 client-library and detached `exec` scenario runs in the Windows Test job, and
 the programs inside its sessions run under `pwsh`. Since the Windows switch
 ([#1663](https://github.com/jackgeek/climon2/issues/1663)) that job runs on a
-push to `main`, a tag and a release, and in release qualification; a pull
+push to `main`, a tag and a release, in release qualification, and on a pull
+request that changes a test file only Windows compiles
+([#2009](https://github.com/jackgeek/climon2/issues/2009)); any other pull
 request runs Windows's smoke test and, when its change affects Windows,
 Windows's platform scenarios instead, the whole-product scenarios only Windows
 has (`climon2-cli/tests/scenarios_windows.rs` and
