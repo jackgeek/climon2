@@ -20,6 +20,9 @@ pub(crate) struct Initial {
     /// from when the monitor started it.
     start: Duration,
     phase: Phase,
+    /// Whether a row is ever chosen: not for a consumer that selects
+    /// everything itself.
+    chooses: bool,
     /// The first pass's clients that were still starting when collection
     /// ended at their deadlines.
     late: Vec<SessionAt>,
@@ -45,6 +48,13 @@ pub(crate) struct Progress {
     ready: usize,
 }
 
+impl Progress {
+    /// How many sessions the monitor connects to, and how many are ready.
+    pub(crate) fn counts(&self) -> (usize, usize) {
+        (self.sessions, self.ready)
+    }
+}
+
 impl fmt::Display for Progress {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Self { sessions, ready } = self;
@@ -61,8 +71,15 @@ impl Initial {
                 passed: false,
                 deadlines: BTreeMap::new(),
             },
+            chooses: true,
             late: Vec::new(),
         }
+    }
+
+    /// No row is chosen, now or later. Collection goes on, for its
+    /// progress.
+    pub(crate) fn selects_nothing(&mut self) {
+        self.chooses = false;
     }
 
     /// The monitor started `id`'s client at `now`: collection waits for it
@@ -91,7 +108,7 @@ impl Initial {
     /// once collection has ended, then never again.
     pub(crate) fn choose(&mut self, registry: &Registry, now: Instant) -> Option<SessionAt> {
         self.collect(registry, now);
-        let waiting = matches!(self.phase, Phase::Waiting);
+        let waiting = self.chooses && matches!(self.phase, Phase::Waiting);
         let chosen = waiting.then(|| registry.eligible()).flatten()?;
         self.selected();
         Some(chosen)
@@ -310,6 +327,31 @@ mod tests {
             assert_eq!(progress(&initial, &registry), None);
             assert_eq!(initial.choose(&registry, t0), None);
         }
+    }
+
+    /// #1337: for a consumer that selects everything itself nothing is
+    /// chosen, during collection or after it, whatever becomes eligible.
+    /// The progress is counted as ever, and ends with collection.
+    #[test]
+    fn a_consumer_that_selects_everything_itself_has_nothing_chosen() {
+        let (mut registry, mut initial) = (Registry::new(None), Initial::new(START));
+        let t0 = climon2_platform::clock::epoch();
+        initial.selects_nothing();
+        let ready = found(&mut registry, &mut initial, 1, t0);
+        let slow = found(&mut registry, &mut initial, 2, t0);
+        reports(&mut registry, &ready, State::NeedsAttention, 1);
+        initial.passed();
+        assert_eq!(initial.choose(&registry, t0), None);
+        let counts = initial
+            .progress(&registry)
+            .map(|progress| progress.counts());
+        assert_eq!(counts, Some((2, 1)));
+        reports(&mut registry, &slow, State::Idle, 1);
+        assert_eq!(initial.choose(&registry, t0), None);
+        assert_eq!(progress(&initial, &registry), None);
+        let later = found(&mut registry, &mut initial, 3, t0);
+        reports(&mut registry, &later, State::NeedsAttention, 9);
+        assert_eq!(initial.choose(&registry, t0), None);
     }
 
     /// DSC-01 (bounded collection; uncertainty explicit), with the

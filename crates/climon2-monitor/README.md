@@ -547,6 +547,15 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   Any selection, automatic or explicit (Enter on any row, even read-only),
   ends initial selection: nothing is ever chosen automatically again, and
   the choice stays pinned while it starts.
+- **A consumer that selects for itself** (#1337). After
+  `Monitor::selects_nothing` nothing is ever chosen automatically, so the
+  monitor takes control of no session its consumer did not ask for. The web
+  monitor uses it: each of its web views will select for itself. Collection
+  goes on for its progress, which `Monitor::starting` gives as two counts.
+  `Monitor::detail(id)` (`registry/detail.rs`) gives what such a consumer
+  sends of a row beside its `View`: the title and the command apart, both
+  literal, whether the session needs attention, and the group and the time
+  the row is ordered by.
 - **Uncertainty.** When collection ends with a client still starting,
   `Discovery incomplete: some sessions are still starting` shows for as
   long as one of them still is: in the body, below any incomplete discovery
@@ -2348,6 +2357,7 @@ library through its own interface.
 | SET-07 (Monitor, Fault, #859): a save that cannot create its temporary file or replace the preference file is a notice toast and logged, keeps the choice for the run only and leaves nothing behind; a later successful save replaces a broken file and keeps it as a backup | `a_failing_save_is_a_notice_toast_and_saves_nothing` (e2e) |
 | SET-06 (Library, Fault, #974): what cannot be kept as a backup is not replaced, and a replacement that fails leaves no backup | `set06_a_file_that_cannot_be_kept_is_not_replaced`, `set06_a_failed_replacement_leaves_no_backup` (`src/saved.rs`) |
 | SET-07 (Library, #974): a write raises a lower version and never lowers a higher one; a change that cannot be made writes nothing | `set07_a_write_never_lowers_the_version`, `set07_a_change_that_cannot_be_made_leaves_the_file` (`src/saved.rs`) |
+| SET-06, SET-07 (Library, #974, #1345): of the fields a file holds the first wrong one is its problem, and one it does not know is none; one field is changed or added and every other byte stays. The TUI's preferences and the web monitor's both read and write through these | `set06_the_first_wrong_field_is_the_problem`, `set07_a_field_is_changed_where_it_stands` (`src/saved.rs`) |
 | SET-06 (Monitor supplement, #974): a file that counts as missing is kept as a new backup before a save replaces it; an older file takes newer fields' defaults; unknown and retired fields give no notice | `set06_a_file_that_counts_as_missing_is_kept_as_a_backup`, `set06_an_older_file_takes_the_defaults_of_newer_fields`, `set06_an_unknown_or_retired_field_is_ignored` (`../climon2-monitor-tui/src/preferences.rs`) |
 | SET-06, SET-08 (Library, Monitor supplement, #1259): a file that cannot be read gives the defaults with a notice and is never replaced by that run, even once it can be read again, while each choice holds for the run; one that only a save cannot read fails that save; the first-run toast having shown gives no further notice | `set06_a_file_that_cannot_be_read_is_never_replaced`, `set06_a_file_a_save_cannot_read_is_not_replaced`, `set06_a_folder_in_place_of_the_file_is_left_alone` (`../climon2-monitor-tui/src/preferences.rs`); `set06_a_run_that_cannot_read_its_files_says_so_and_saves_nothing` (`../climon2-monitor-tui/src/interface/notices.rs`); `set08_a_file_that_cannot_be_read_is_never_replaced`, `set08_a_file_a_save_cannot_read_is_not_replaced` (`tests/bindings.rs`) |
 | SET-06 (Library, Windows, #1259): a start and a save wait out a program that holds a saved file, a start for one second in all and a save for one, and then leave the file as it was | `tests/saved_windows.rs` |

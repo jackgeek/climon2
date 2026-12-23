@@ -24,6 +24,27 @@ body {
   background: #14161b;
 }
 
+body {
+  display: flex;
+  flex-direction: column;
+}
+
+#sessions {
+  box-sizing: border-box;
+  max-height: 50%;
+  margin: 0;
+  padding: 0.5rem;
+  overflow: auto;
+  color: #d8dbe2;
+  font-family: "JetBrains Mono", monospace;
+  list-style: none;
+}
+
+#sessions[hidden] {
+  display: none;
+}
+
 #terminal {
-  height: 100%;
+  flex: 1;
+  min-height: 0;
 }

@@ -44,12 +44,12 @@ flowchart TB
         monitor -->|"monitor pair: pairing and the first monitor link over TCP/IP"| relay
         monitor -->|"hub monitor: monitor links carrying advertisement over TCP/IP"| relay
         monitor -->|"hub monitor: session streams over monitor links, one per remote session's client"| relay
-        web -.->|"hub monitor: monitor link over TCP/IP; planned"| relay
+        web -->|"hub monitor: monitor links carrying advertisement over TCP/IP"| relay
         cli -->|"web / w: execs own version"| web
         cli -->|"relay / r: execs own version"| relay
         relay -->|"upgrade restart: execs the launcher, handing over its listener and lock"| launcher
-        web -.->|"hello probes for discovery; planned"| daemon
-        web -.->|"loads session-version library, as the monitor does; planned"| library
+        web -->|"hello probes for discovery"| daemon
+        web -->|"loads session-version library, as the monitor does"| library
         relay -->|"hello probes for discovery on its own machine, only while linked"| daemon
         relay -->|"loads session-version library through the shared loader, on its own machine; one owner thread per session stream's client"| library
         browser -.->|"web view over WebSocket; planned"| web
@@ -435,12 +435,12 @@ Dashed arrows above point from consumer to provider, not in the direction
 No native client library is assumed inside a browser. How a browser signs in
 and what it exchanges with the web monitor are agreed in
 the [web view protocol](../protocol/web-view/README.md), and implemented
-there as far as signing in;
+there as far as the list of sessions;
 same-[UID](../protocol/TERMS.md#uid)/private-directory local checks do not define
 them. Of the web monitor its start, its page's files, the checks on every
-request, pairing and signing in are built (#1325, #1329, #1331, #1332 and
-#1333, below): it
-shows no session yet, and each dashed arrow at `climon2-web` is still
+request, pairing, signing in and the list of sessions are built (#1325,
+#1329, #1331, #1332, #1333 and #1337, below). It shows no session yet, and
+the page does not sign in yet, so the dashed arrow from the browser is still
 planned.
 
 **Current (#1325):** every version folder on macOS and x86-64 GNU/Linux ships
@@ -490,8 +490,22 @@ connection, and the browser answers with its public key and a signature
 that only its private key can make. The web monitor reads
 `web/browsers.json` for each answer, so a pairing lasts across a restart and
 ends when the file no longer holds it. A connection that has not signed in
-within 10 seconds is ended. Nothing is sent to a browser that signed in
-yet.
+within 10 seconds is ended.
+
+**Current (#1337):** the web monitor runs a whole monitor of its own, beside
+any monitor in a terminal: it finds the sessions of its climon2 home, loads
+the client library of each session's release from the executable home it was
+started from, and dials the relays the home remembers. It therefore starts
+only from a version folder. It takes control of no session. A web view that
+signed in and said `hello` is told the monitor's rows and then what changes,
+and each side gives the other up after 15 seconds of silence.
+
+**Current (#1345):** the web monitor keeps the
+[web view preferences](../behaviour/web-monitor/preferences.md), one set for
+every web view, in `web-preferences.toml` at the root of the climon2 home. It
+reads the file when it starts and replaces it when a web view changes a
+choice, by the rules of the TUI monitor's saved files. A web view can change
+only the listed preferences, each to a value it may have.
 
 **Current (#499):** every version folder on macOS and x86-64 GNU/Linux ships
 the `climon2-relay` executable. `c2 relay` and `c2 r` reach it through the

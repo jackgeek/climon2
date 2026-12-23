@@ -534,6 +534,13 @@ impl Terminal {
         self.screen.0.lock().expect("screen lock").title.clone()
     }
 
+    /// Its rows and columns.
+    pub fn size(&self) -> (u16, u16) {
+        let screen = self.screen.0.lock().expect("screen lock");
+        let (rows, columns) = (screen.term.screen_lines(), screen.term.columns());
+        (rows as u16, columns as u16)
+    }
+
     pub fn modes(&self) -> Modes {
         Modes::of(*self.screen.0.lock().expect("screen lock").term.mode())
     }

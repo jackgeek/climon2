@@ -16,9 +16,9 @@ mod support;
 
 use climon2_test_term::{
     Terminal,
-    browser_pairing::Browser,
+    browser_pairing::{Browser, dialog_reads_keys},
     give_up,
-    web::{Answer, WebClock, WebMonitor},
+    web::{Answer, WebMonitor},
 };
 use nix::sys::signal::Signal;
 use serde_json::{Value, json};
@@ -26,7 +26,7 @@ use std::{fs, path::Path};
 use support::{
     Package,
     library::archive,
-    web::{c2, config, paired, shown_code, started, terminal},
+    web::{c2, paired, shown_code, started, stopped_clock, terminal},
 };
 
 /// What the command says when its pairing ended with nobody paired, for
@@ -99,6 +99,7 @@ fn ends_unpaired(command: &mut Terminal, why: &str) {
 /// gave itself: Tab chooses Approve and Enter presses it.
 fn approve(command: &mut Terminal, browser: &Browser, name: &str) {
     command.wait_for_text("[> Cancel <]").unwrap();
+    dialog_reads_keys(command);
     command.send("\t").unwrap();
     command.wait_for_text("[> Approve <]").unwrap();
     command.send("\r").unwrap();
@@ -111,19 +112,9 @@ fn approve(command: &mut Terminal, browser: &Browser, name: &str) {
 /// the start.
 fn cancel(command: &mut Terminal) {
     command.wait_for_text("[> Cancel <]").unwrap();
+    dialog_reads_keys(command);
     command.send("\r").unwrap();
     ends_unpaired(command, CANCELLED);
-}
-
-/// A web monitor of the package whose clock the test moves, standing at
-/// its start.
-fn clocked(package: &Package, folder: &Path) -> (WebMonitor, WebClock) {
-    let clock = WebClock::stopped(folder.join("web-clock"));
-    let mut start = c2(package, &["web"]);
-    start.env("CLIMON2_WEB_CLOCK", clock.file());
-    let web = WebMonitor::start_on_free_port(&package.isolation, &start, |port| config(port, ""))
-        .unwrap_or_else(|refused| panic!("c2 web did not start: {refused:?}"));
-    (web, clock)
 }
 
 /// Whether any file under `folder` holds `text`.
@@ -310,8 +301,7 @@ fn wsign_06_a_code_dies_at_two_minutes_and_not_a_millisecond_before() {
         return;
     }
     let package = Package::new();
-    let folder = tempfile::tempdir().unwrap();
-    let (mut web, clock) = clocked(&package, folder.path());
+    let (mut web, clock) = stopped_clock(&package, "");
     let browser = Browser::open(web.addresses()[0]);
     let refused = refusal(&browser);
 
@@ -408,8 +398,7 @@ fn wsign_07_the_request_sent_again_gets_the_same_answer_and_nothing_is_held_open
         return;
     }
     let package = Package::new();
-    let folder = tempfile::tempdir().unwrap();
-    let (mut web, clock) = clocked(&package, folder.path());
+    let (mut web, clock) = stopped_clock(&package, "");
     let browser = Browser::open(web.addresses()[0]);
     let refused = refusal(&browser);
 

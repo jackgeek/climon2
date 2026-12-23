@@ -55,18 +55,27 @@ impl Dialog {
     /// What the user typed or clicked, if anything is there to read. A
     /// terminal that is gone has left.
     fn read(&mut self) -> Option<Input> {
-        let mut buffer = [0; READ_BYTES];
+        let mut buffer = [u8::default(); READ_BYTES];
         let read = self.input.read(&mut buffer);
-        if read.as_ref().is_err_and(later) {
-            return None;
-        }
-        let read = read.unwrap_or(0);
-        Some(if read == 0 {
-            Input::Left
-        } else {
-            Input::Keys(buffer[..read].to_vec())
-        })
+        typed(read, &buffer)
     }
+}
+
+/// The bytes that a read into `buffer` gave, when it gave any. None when
+/// it gave nothing, which is its end, and when it failed.
+fn given(read: io::Result<usize>, buffer: &[u8]) -> Option<&[u8]> {
+    let bytes = &buffer[..read.ok()?];
+    (!bytes.is_empty()).then_some(bytes)
+}
+
+/// What a read of the terminal into `buffer` says the user did, if
+/// anything was there to read. A terminal that is gone has left.
+fn typed(read: io::Result<usize>, buffer: &[u8]) -> Option<Input> {
+    if read.as_ref().is_err_and(later) {
+        return None;
+    }
+    let keys = given(read, buffer);
+    Some(keys.map_or(Input::Left, |keys| Input::Keys(keys.to_vec())))
 }
 
 /// The terminal and the connection of one command.
@@ -144,10 +153,10 @@ impl Console {
     /// Reads what the web monitor sent, which it is known to have sent
     /// something. Its connection ended or failed is the web monitor lost.
     fn hear(&mut self) {
-        let mut buffer = [0; READ_BYTES];
-        match (&self.stream).read(&mut buffer) {
-            Ok(read) if read > 0 => self.queued.extend(self.lines.take(&buffer[..read])),
-            _ => self.queued.push_back(Input::Lost),
+        let mut buffer = [u8::default(); READ_BYTES];
+        match given((&self.stream).read(&mut buffer), &buffer) {
+            Some(told) => self.queued.extend(self.lines.take(told)),
+            None => self.queued.push_back(Input::Lost),
         }
     }
 
@@ -190,8 +199,8 @@ impl Console {
         let Some(dialog) = &mut self.dialog else {
             return;
         };
-        let mut buffer = [0; READ_BYTES];
-        while dialog.input.read(&mut buffer).is_ok_and(|read| read > 0) {}
+        let mut buffer = [u8::default(); READ_BYTES];
+        while given(dialog.input.read(&mut buffer), &buffer).is_some() {}
     }
 
     /// Turns the reports of clicks on or off, when they are not already
@@ -285,6 +294,7 @@ mod tests {
     #[test]
     fn only_nothing_to_read_yet_is_tried_again_later() {
         assert!(later(&io::Error::from(io::ErrorKind::WouldBlock)));
+        assert_eq!(typed(Err(io::ErrorKind::WouldBlock.into()), b"ab"), None);
         for kind in [io::ErrorKind::Interrupted, io::ErrorKind::BrokenPipe] {
             assert!(!later(&io::Error::from(kind)), "{kind:?}");
         }
@@ -292,5 +302,22 @@ mod tests {
         assert!(waited(Err(io::Error::from(io::ErrorKind::Interrupted))).is_ok());
         let failed = waited(Err(io::Error::from(io::ErrorKind::BrokenPipe)));
         assert_eq!(failed.unwrap_err().kind(), io::ErrorKind::BrokenPipe);
+    }
+
+    /// A read gives the bytes it read and no more of its buffer, one
+    /// byte too. One that read nothing or failed gives none: for the
+    /// terminal that is the user gone.
+    #[test]
+    fn a_read_gives_what_it_read_and_one_that_read_nothing_gives_none() {
+        assert_eq!(given(Ok(1), b"ab"), Some(&b"a"[..]));
+        assert_eq!(given(Ok(2), b"ab"), Some(&b"ab"[..]));
+        assert_eq!(given(Ok(0), b"ab"), None);
+        assert_eq!(given(Err(io::ErrorKind::BrokenPipe.into()), b"ab"), None);
+        assert_eq!(given(Err(io::ErrorKind::WouldBlock.into()), b"ab"), None);
+
+        assert_eq!(typed(Ok(1), b"ab"), Some(Input::Keys(b"a".to_vec())));
+        assert_eq!(typed(Ok(0), b"ab"), Some(Input::Left));
+        let gone = Err(io::ErrorKind::BrokenPipe.into());
+        assert_eq!(typed(gone, b"ab"), Some(Input::Left));
     }
 }

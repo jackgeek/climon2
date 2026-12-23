@@ -11,6 +11,8 @@ use std::{
 
 /// The monitor's preferences file's name in a climon2 home (#849).
 pub const MONITOR_PREFERENCES: &str = "monitor-preferences.toml";
+/// The web view preferences' file name in the climon2 home.
+pub const WEB_PREFERENCES: &str = "web-preferences.toml";
 
 /// The saved key bindings file's name in a climon2 home (#853).
 pub const KEYBINDINGS: &str = "keybindings.toml";
@@ -54,6 +56,11 @@ impl HomeLayout {
     /// The monitor's preferences, kept apart from the configuration.
     pub fn monitor_preferences(&self) -> PathBuf {
         self.0.join(MONITOR_PREFERENCES)
+    }
+
+    /// The web view preferences, which every web view shares.
+    pub fn web_preferences(&self) -> PathBuf {
+        self.0.join(WEB_PREFERENCES)
     }
 
     /// The key bindings the monitor's key bindings screen saves.

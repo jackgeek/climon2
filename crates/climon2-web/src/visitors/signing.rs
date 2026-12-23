@@ -21,10 +21,12 @@ pub(crate) struct Signed {
     pub(crate) socket: Socket,
     /// The paired browser it signed in as, with the address it signed in
     /// at.
-    #[cfg_attr(not(test), expect(dead_code, reason = "#1337 reads it"))]
     pub(crate) browser: Paired,
     /// When its connection was accepted, on the monotonic clock.
-    #[cfg_attr(not(test), expect(dead_code, reason = "#1337 reads it"))]
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the browsers message of #1360 states it")
+    )]
     pub(crate) since: Duration,
 }
 

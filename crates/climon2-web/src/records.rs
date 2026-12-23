@@ -6,7 +6,7 @@
 //! through [`crate::supplied`] first.
 use crate::{
     clock::Now,
-    control,
+    control, heartbeat,
     log::Log,
     pairing::{self, Ending, Event, Happened},
     request,
@@ -14,7 +14,7 @@ use crate::{
     settings,
     start::Serving,
     terminal::Lines,
-    visitors,
+    views, visitors,
 };
 use std::io;
 
@@ -52,12 +52,26 @@ impl Records {
             pairing_approval_ms_most = pairing::APPROVAL_WITHIN.as_millis(),
             commands_most = control::MOST,
             command_message_bytes_most = control::LINE_MOST,
+            hello_ms_most = views::HELLO_WITHIN.as_millis(),
+            ping_ms = heartbeat::EVERY.as_millis(),
+            silence_ms_most = heartbeat::SILENCE.as_millis(),
             "web monitor started"
         );
         let line = format!("listening on {listening}. Press Ctrl+C to stop.");
         self.say(now, &line);
+        if let Some(problem) = serving.preferences().problem() {
+            self.preferences_problem(now, problem);
+        }
         self.tell_trouble(now);
         Ok(())
+    }
+
+    /// The web view preferences file has `problem`, its first, which names
+    /// a field or a kind of mistake and nothing the file holds (F18).
+    fn preferences_problem(&mut self, now: Now, problem: &str) {
+        tracing::warn!(problem, "web view preferences not used as they are");
+        let line = format!("web view preferences: {problem}; using defaults");
+        self.say(now, &line);
     }
 
     /// A turn of the web monitor's loop begins at `now`: records and tells
@@ -128,6 +142,13 @@ impl Records {
     fn say(&mut self, now: Now, line: &str) {
         self.terminal.say(now.wall, line);
     }
+}
+
+/// The choice of a web view for the preference `field` could not be saved
+/// (F19). The web view says so to its user, and the terminal does not. The
+/// record does not hold the choice.
+pub(crate) fn preference_not_saved(field: &str, error: &io::Error) {
+    tracing::warn!(field, %error, "web view preference not saved");
 }
 
 /// Where a pairing is started with `c2 web pair`.
@@ -217,6 +238,9 @@ pub(crate) mod tests {
         assert_eq!(settings["web.pairing_days"], json!(7));
         assert_eq!(settings["web.port"], json!(7280));
         assert_eq!(field(&log, "visitors_most"), "64");
+        assert_eq!(field(&log, "hello_ms_most"), "10000");
+        assert_eq!(field(&log, "ping_ms"), "5000");
+        assert_eq!(field(&log, "silence_ms_most").trim_end(), "15000");
         assert_eq!(field(&log, "request_head_bytes_most"), "32768");
         assert_eq!(field(&log, "request_headers_most"), "64");
         assert_eq!(field(&log, "request_body_bytes_most"), "16384");
@@ -231,6 +255,49 @@ pub(crate) mod tests {
                 "2026-12-23 00:05:09 c2 web: listening on {listening}. Press Ctrl+C to stop.\n"
             )
         );
+    }
+
+    /// WPREF-02 (F18, D9): a preferences file with problems leaves one more
+    /// record and one more line. Both name its first problem and hold
+    /// nothing of the file.
+    #[test]
+    fn wpref_02_a_wrong_preferences_file_is_one_record_and_one_line() {
+        let home = start::tests::home();
+        let text = "version = 1\nsidebar = \"secret\"\nbell = \"secret\"\n";
+        fs::write(home.path().join("web-preferences.toml"), text).unwrap();
+        let serving = start::start(home.path(), &any_port, Duration::ZERO).unwrap();
+        let (log, printed) = recorded(usize::MAX, |records| {
+            records.started(after(0), &serving).unwrap();
+        });
+        let [_, record] = log.lines().collect::<Vec<_>>()[..] else {
+            panic!("{log}");
+        };
+        let must = "must be \"expanded\" or \"collapsed\" or \"closed\"";
+        assert!(record.contains(" WARN "), "{record}");
+        assert!(record.contains("web view preferences not used as they are"));
+        assert!(record.contains(&format!("sidebar {}", must.replace('"', "\\\""))));
+        let [_, line] = printed.lines().collect::<Vec<_>>()[..] else {
+            panic!("{printed}");
+        };
+        let expected = format!("web view preferences: sidebar {must}; using defaults");
+        assert_eq!(line, format!("2026-12-23 00:05:09 c2 web: {expected}"));
+        assert!(!log.contains("secret") && !printed.contains("secret"));
+    }
+
+    /// WPREF-03 (F19): a choice that cannot be saved is one record, with
+    /// the field and why.
+    #[test]
+    fn wpref_03_a_choice_not_saved_is_one_record() {
+        let (log, printed) = recorded(usize::MAX, |_| {
+            preference_not_saved("bell", &io::Error::other("no room"));
+        });
+        assert_eq!(log.lines().count(), 1, "{log}");
+        assert!(log.contains(" WARN "), "{log}");
+        assert!(
+            log.ends_with("web view preference not saved field=\"bell\" error=no room\n"),
+            "{log}"
+        );
+        assert_eq!(printed, "");
     }
 
     /// D2, D14: a stop leaves one record and one line, which say what

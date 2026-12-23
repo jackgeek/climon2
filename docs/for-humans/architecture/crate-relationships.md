@@ -61,6 +61,7 @@ flowchart TB
     tui --> platform
     web --> config
     web --> core
+    web --> monitor
     web --> platform
     platform --> core
     config --> core
@@ -83,31 +84,27 @@ flowchart TB
 | `climon2-monitor` | The [monitor library](../../../GLOSSARY.md#sessions): a whole monitor with no interface of its own, which tracks every live session and decides what each action does. One consumer thread steps it; the terminal interface is its one consumer today. |
 | `climon2-embed` | [Client embedding](../../../GLOSSARY.md#sessions): loading a release's client library and running one client instance for one session. The monitor uses it for local sessions, and the relay for each session stream. |
 | `climon2-relay` | The [relay](../../../GLOSSARY.md#monitor-links) that `c2 relay` runs on macOS, Linux and Windows (#548), with a terminal interface of its own. It binds its listener, mints link invitations, pairs with hub monitors, accepts their links and, while linked, advertises its home's sessions and runs a client for each session stream its hub monitor opens. It never depends on the monitor library. |
-| `climon2-web` | The [web monitor](../../../GLOSSARY.md#web-monitor) that `c2 web` runs on macOS and Linux. So far it checks `config.toml`, listens on the machine's loopback addresses, lets one run in a climon2 home at a time and serves its page, an empty terminal so far; it checks every request and refuses what fails a check, pairs a browser that `c2 web pair`, the same binary, approves ([#1332](https://github.com/jackgeek/climon2/issues/1332)), lets a paired browser sign in on its WebSocket ([#1333](https://github.com/jackgeek/climon2/issues/1333)), and shows no session yet. The crate holds the page's sources, and its build script builds them with Bun and compiles the result in ([#1329](https://github.com/jackgeek/climon2/issues/1329)). It checks the monitor's part of `config.toml` through `climon2-config`. On Windows its executable only says that the web monitor is not available there yet ([#1433](https://github.com/jackgeek/climon2/issues/1433)). |
+| `climon2-web` | The [web monitor](../../../GLOSSARY.md#web-monitor) that `c2 web` runs on macOS and Linux. So far it checks `config.toml`, listens on the machine's loopback addresses, lets one run in a climon2 home at a time and serves its page, an empty terminal so far; it checks every request and refuses what fails a check, pairs a browser that `c2 web pair`, the same binary, approves ([#1332](https://github.com/jackgeek/climon2/issues/1332)), lets a paired browser sign in on its WebSocket ([#1333](https://github.com/jackgeek/climon2/issues/1333)), tells it what the monitor library lists ([#1337](https://github.com/jackgeek/climon2/issues/1337)), and shows no session yet. The crate holds the page's sources, and its build script builds them with Bun and compiles the result in ([#1329](https://github.com/jackgeek/climon2/issues/1329)). It checks the monitor's part of `config.toml` through `climon2-config`. On Windows its executable only says that the web monitor is not available there yet ([#1433](https://github.com/jackgeek/climon2/issues/1433)). |
 | `climon2-link` | The link code of [monitor links](../../../GLOSSARY.md#monitor-links): what a hub monitor and a relay say to each other over a plain byte stream. It performs no input or output and takes the time and its randomness from its caller. It holds the opening exchange, the pinned-key handshake, framing and pairing, which the monitor library and the relay run over their TCP connections. |
 
 ## Planned dependencies
 
 Only the dependencies that [ADR 0011](../../adr/0011-monitor-library-and-client-embedding.md)
-plans between crates that exist today. Neither edge exists yet, so both
-arrows are dashed. Every crate here is described under the first diagram,
+plans between crates that exist today. The edge does not exist yet, so its
+arrow is dashed. Every crate here is described under the first diagram,
 which also holds the edges that exist.
 
 ```mermaid
 flowchart TB
-    web["climon2-web (exists)"]
-    monitor["climon2-monitor (exists)"]
     link["climon2-link (exists)"]
     core["climon2-core (exists)"]
 
-    web -.-> monitor
     link -.-> core
 ```
 
 | Crate | Purpose |
 | --- | --- |
-| `climon2-web` | Exists today. It will be a consumer of the monitor library, as the monitor's terminal interface is: it will serve the web view to browsers over HTTP and WebSocket and invoke the same actions. It holds the page itself, written in TypeScript and compiled into the executable. |
-| `climon2-monitor`, `climon2-link`, `climon2-core` | Exist today; described under the first diagram. |
+| `climon2-link`, `climon2-core` | Exist today; described under the first diagram. |
 
 The plan keeps Ratatui in `climon2-monitor-tui` and `climon2-relay` only, and
 keeps `climon2-vt` to the session daemon and the monitor library, which
@@ -345,6 +342,10 @@ terminal and, on Unix, the Web harness and the browser stand-in. The harness
 consumes it on Unix only to unify `test-hooks` into the test build, where
 the feature marks the executable as a test build and compiles in the clock
 a test moves and, through `climon2-platform`, the peer check's hook.
+
+**Current (#1337):** `climon2-web` consumes `climon2-monitor`, as the
+monitor's terminal interface does: one thread of its own owns the monitor
+library, and one module of the crate names it.
 
 **Current (#1329):** `climon2-web` holds the page: its sources are in the
 crate's `page` folder, and the crate's build script builds them and writes

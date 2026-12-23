@@ -492,7 +492,9 @@ Its only option is `--force` (see
   name, its public key, the address it was paired at and when. The file
   holds no secret, because a browser's private key never leaves the
   browser. These files are climon2's own, and their form can change with any
-  version.
+  version. Beside that folder, `web-preferences.toml` holds
+  [the choices you made in web views](../behaviour/web-monitor/preferences.md),
+  which every browser shares. You may edit it while `c2 web` does not run.
 - **Its log.** Each run has its own file, whose name starts with `web-`, in
   the folder `logs/general` of the climon2 home. It says when the web monitor
   started, with which settings, and when and why it stopped. It also records

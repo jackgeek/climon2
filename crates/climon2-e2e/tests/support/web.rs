@@ -3,7 +3,11 @@
 //! browser. The harness itself is `climon2_test_term::web`; this adds the
 //! package: every start here goes through the installed launcher.
 use super::{Package, found};
-use climon2_test_term::{Terminal, browser_pairing::Browser, web::WebMonitor};
+use climon2_test_term::{
+    Terminal,
+    browser_pairing::{Browser, dialog_reads_keys},
+    web::{WebClock, WebMonitor},
+};
 use portable_pty::CommandBuilder;
 use serde_json::Value;
 use std::{fs, process::Output};
@@ -31,6 +35,24 @@ pub fn started(package: &Package, rest: &str) -> WebMonitor {
     let command = c2(package, &["web"]);
     WebMonitor::start_on_free_port(&package.isolation, &command, |port| config(port, rest))
         .unwrap_or_else(|refused| panic!("c2 web did not start with {rest:?}: {refused:?}"))
+}
+
+/// As [`started`], with the web monitor's clock standing still at its start
+/// until the test moves it: nothing it bounds in time runs out because a
+/// machine is slow. A release archive has no such clock and keeps the
+/// system's.
+///
+/// # Panics
+///
+/// When it does not start.
+pub fn stopped_clock(package: &Package, rest: &str) -> (WebMonitor, WebClock) {
+    let clock = WebClock::stopped(package.isolation.home().join("web-clock"));
+    let mut command = c2(package, &["web"]);
+    command.env("CLIMON2_WEB_CLOCK", clock.file());
+    let web =
+        WebMonitor::start_on_free_port(&package.isolation, &command, |port| config(port, rest))
+            .unwrap_or_else(|refused| panic!("c2 web did not start with {rest:?}: {refused:?}"));
+    (web, clock)
 }
 
 /// What `c2 <args>` left when the home's `config.toml` is `config` and the
@@ -103,7 +125,12 @@ pub fn pair(package: &Package, web: &WebMonitor, name: &str) -> Browser {
     let code = shown_code(&mut command);
     assert_eq!(browser.enter(&code, name)["result"], "waiting");
     command.wait_for_text("[> Cancel <]").expect("the dialog");
-    command.send("\t\r").expect("approve");
+    dialog_reads_keys(&mut command);
+    command.send("\t").expect("choose Approve");
+    command
+        .wait_for_text("[> Approve <]")
+        .expect("Approve chosen");
+    command.send("\r").expect("approve");
     let paired = format!("Paired \"{name}\" (browser ID {}).", browser.browser_id());
     command.wait_for_text(&paired).expect("paired");
     assert_eq!(command.wait_exit().expect("the command ends"), 0);
