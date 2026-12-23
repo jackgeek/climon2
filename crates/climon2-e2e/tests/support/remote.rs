@@ -9,7 +9,7 @@ use super::{
 };
 use climon2_test_term::Terminal;
 use serde_json::Value;
-use std::fs;
+use std::{fs, path::Path};
 
 /// The kept session every relay home starts with.
 pub const RELAYED: &str = "/bin/bash -c until";
@@ -89,9 +89,22 @@ pub fn listed(package: &Package) -> Vec<String> {
 /// its daemon reading a turn clock nothing advances ([`T0`]): its status
 /// never times out, and it never loses a reader for taking no progress.
 pub fn kept(package: &Package, script: &str) -> String {
+    kept_with(package, script, &[])
+}
+
+/// As [`watched`], by a session daemon that does not offer the capability
+/// family `family` (its test hook; a test build only): a daemon from
+/// before that family.
+pub fn watched_without(package: &Package, title: &str, family: &Path) -> String {
+    let withheld = [("CLIMON2_DAEMON_WITHHOLD", family)];
+    kept_with(package, &watching(title), &withheld)
+}
+
+/// [`kept`], its daemon given `more` test hooks too.
+fn kept_with(package: &Package, script: &str, more: &[(&str, &Path)]) -> String {
     let clock = package.isolation.home().join("clock");
     fs::write(&clock, T0.to_string()).unwrap();
-    let mut hooks = Vec::new();
+    let mut hooks = more.to_vec();
     if !archive() {
         hooks.push(("CLIMON2_DAEMON_CLOCK", clock.as_path()));
     }

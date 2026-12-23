@@ -356,9 +356,11 @@ must not re-add it in the same run. Do not delete diagnostics/installations or
 persist dismissal across starts.
 
 Removing the selected row selects the row at its old index, or the previous row
-if last; none remaining shows the empty state. This fallback changes highlight/
-selection only, never acquires control or routes input. Explicit Enter is needed
-to acquire another session. Removing another row preserves selected identity.
+if last; none remaining shows the empty state. This fallback takes control of
+the session it selects, as Enter on its row does, and routes no input by itself
+(owner decision, 2026-12-22,
+[control follows showing](lifecycle.md#control-follows-showing)). Removing
+another row preserves selected identity.
 
 ## Toasts and bell
 
@@ -490,7 +492,7 @@ configuration validation/snapshot, and transition-only OSC reports/cleanup.
 Include default-Cancel immutable-GUID Delete, completion/reordering races,
 duplicate suppression, rejection/lost response without Kill replay, definitive
 termination and local cleanup/join before dismissal, no same-run rediscovery,
-non-acquiring fallback, and prohibited connected revoked-cache inspection.
+a fallback that takes control, and prohibited connected revoked-cache inspection.
 Include startup help with hints enabled/disabled and suppression saved/unsaved,
 the four actual-prefix bindings, reversible suppression across restarts and
 releases, explicit save errors, and prefix+? despite either suppression.

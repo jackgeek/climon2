@@ -87,3 +87,8 @@ whatever host size it reports: its restorations are canonical, as
 describes, and its live output is the filtered output of Direct presentation
 at the session geometry. No Display reaches it at a new effective geometry
 before the Restoration begin at that geometry.
+
+A Display also carries the bytes of a
+[last screen](event-restoration-begin.md#last-screen), under the authority
+IDs of the Restoration begin that began it. Those reach a connection that
+holds no control.

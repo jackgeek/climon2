@@ -643,6 +643,15 @@ delivered with reason `CM1_RETAKE_CONTROL`, and its success is
 is `CM1_RETAKE_DECLINED` with no result member. Any other result fails the
 connection with transport `invalid_record`.
 
+A Restoration begin that says `last_screen` (#1913) is delivered as
+`CM1_LAST_SCREEN_BEGIN`, with the layout of `CM1_RESTORATION_BEGIN`, and its
+Display and completion as usual. The library takes it once, only for a role
+whose Open selected `yield-v1` and that holds no control, and the role
+holds none through it or after it. A last screen out of place, a Display
+under its IDs once it is complete, and a grant before it is complete each
+fail the connection with transport `invalid_record`
+(`src/library/stream/yielding.rs`).
+
 ### Annotations (#850)
 
 `CM1_SET_ANNOTATIONS` is checked at `submit`

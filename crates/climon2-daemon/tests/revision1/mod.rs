@@ -8,6 +8,7 @@ mod ending;
 mod idle;
 mod interactive;
 mod kept;
+mod last_screen;
 mod limits;
 mod notifications;
 mod passive;

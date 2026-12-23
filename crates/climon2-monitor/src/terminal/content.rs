@@ -1,7 +1,7 @@
 //! What a session terminal's model holds: its views, its history and the
 //! memory they take.
-use super::Terminal;
-use climon2_vt::{Geometry, Model, view::View};
+use super::{Control, Terminal};
+use climon2_vt::{Geometry, Model, Rejected, view::View};
 
 impl Terminal {
     /// Scrolls the model's normal-screen view `rows` back into its history,
@@ -52,10 +52,41 @@ impl Terminal {
         })
     }
 
+    /// Whether the monitor holds control on this connection that it would
+    /// take back on the next one: control held or being restored, unless
+    /// the monitor dropped this connection's client itself, for an update
+    /// the model refused (#119).
+    pub(crate) fn takes_back(&self) -> bool {
+        !self.dropped && matches!(self.control(), Control::Restoring | Control::Controlling)
+    }
+
     /// Gives up the model's oldest history chunk, never the one holding its
     /// newest page: false once nothing more can go (#119).
     pub(crate) fn shorten(&mut self) -> bool {
         self.model.as_mut().is_some_and(Model::shorten_history)
+    }
+
+    /// An update the model refused is shown as the error, and the
+    /// session's client is to be dropped for it.
+    pub(super) fn rejected(&mut self, fed: Result<(), Rejected>) {
+        if let Err(rejected) = fed {
+            let why = format!(
+                "terminal model over its limit: {} bytes needed, {} allowed",
+                rejected.needed, rejected.limit
+            );
+            if !self.dropped {
+                self.rejection = Some(why.clone());
+            }
+            self.dropped = true;
+            self.error = Some(why);
+        }
+    }
+
+    /// Why the model refused an update since the last call, if it did: the
+    /// monitor drops the session's client, which is retried passively, and
+    /// keeps the model's last safe content read-only (#119).
+    pub(crate) fn take_rejection(&mut self) -> Option<String> {
+        self.rejection.take()
     }
 
     /// The retained cache, for read-only inspection once the session is no
@@ -129,6 +160,7 @@ mod tests {
         let marks = "\u{301}".repeat(10_000);
         terminal.present(&mut parser, Presentation::Display(marks.into()));
         let why = terminal.take_rejection().expect("the client is dropped");
+        assert!(!terminal.takes_back(), "a dropped client is not taken back");
         assert!(why.starts_with("terminal model over its limit: "), "{why}");
         assert_eq!(terminal.error(), Some(why.as_str()));
         assert_eq!(terminal.take_rejection(), None);

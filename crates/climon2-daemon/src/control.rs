@@ -175,6 +175,8 @@ pub struct Control {
     grants: Grants,
     registrations: Registrations,
     lifetime: Lifetime,
+    /// Who yielded control of the session last (#1913).
+    yielder: yielding::Yielder,
 }
 
 impl Control {
@@ -193,6 +195,7 @@ impl Control {
             },
             registrations: Registrations::default(),
             lifetime,
+            yielder: yielding::Yielder::default(),
         }
     }
 
@@ -338,10 +341,29 @@ impl Control {
         if self.terminating() {
             return (Err(OperationalCode::SessionTerminating), Vec::new());
         }
+        let controlling = self.controlling(conn).ok();
         let yielded = self.open(|open, grants, registrations| {
             yielding::yield_control(open, conn, grants, registrations)
         });
+        if yielded.is_some() {
+            let period = controlling.map(|controlling| controlling.authority.period);
+            self.yielder.yielded(conn, period);
+        }
         (Ok(yielded.is_some()), yielded.unwrap_or_default())
+    }
+
+    /// The session is ending: the connection its last screen goes to, and
+    /// the authority that screen is sent under, once (#1913). Only the
+    /// connection that yielded control last receives it, and only while
+    /// nobody has controlled the session since and it is still connected
+    /// as a passive monitor connection. The authority is a new restoration
+    /// of the period it yielded. It admits nothing: the connection stays
+    /// passive, with no control, no attachment and no input. `settled`
+    /// says that no synchronized update is pending: a screen in the
+    /// middle of one is never sent.
+    pub fn last_screen(&mut self, settled: bool) -> Option<(ConnectionId, Authority)> {
+        let (issued, registrations) = (&mut self.grants.issued, &self.registrations);
+        self.yielder.last_screen(issued, registrations, settled)
     }
 
     /// Retake: the passive monitor connection `conn` takes back the control

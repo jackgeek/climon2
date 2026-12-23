@@ -68,8 +68,10 @@ selected connected session the monitor does not control shows only the
 one is bound and key hints are on), never its cache; that key, unprefixed,
 acquires it and is consumed, even on a host too small to show it (owner
 decision on #110), does nothing in a modal and is ordinary input for a
-ready controller. Switching keeps background control, and the monitor
-never takes control back by itself. Each
+ready controller. Switching away yields the session left where its
+session daemon offers `yield-v1`, and otherwise keeps background control
+([Retained control](README.md#retained-control)); the monitor
+never takes control back by itself from another client. Each
 [session](../../../GLOSSARY.md#sessions) has one allocation-bounded model, kept for
 the monitor's run: each [restoration](../../../GLOSSARY.md#restoration-and-presentation)
 is staged and replaces the model whole once complete, and only then is
