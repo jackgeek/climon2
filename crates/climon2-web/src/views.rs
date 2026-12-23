@@ -119,10 +119,10 @@ mod tests {
     /// written.
     #[test]
     fn a_web_views_connection_is_kept_and_what_it_sends_is_read() {
-        let (mut browser, signed) = signed();
+        let (mut browser, view) = signed();
         let mut views = Views::default();
         assert_eq!(views.len(), 0);
-        views.admit(vec![signed]);
+        views.admit(vec![view]);
         assert_eq!(views.len(), 1);
         let sent = framed(vec![
             Message::text("{\"type\":\"hello\"}"),
@@ -139,6 +139,11 @@ mod tests {
         let mut pong = [0; 8];
         browser.read_exact(&mut pong).unwrap();
         assert_eq!(pong, *b"\x8a\x06there?");
+        // One that does not take what is written to it is watched for
+        // room as well.
+        let (_slow, mut slow_view) = signed();
+        assert!(slow_view.socket.say(&slow_view.stream, "a".repeat(65_536)));
+        assert!(matches!(interest(&slow_view), Interest::ReadWrite));
         // A web view that is not ready is not read.
         views.attend(&[false]);
         assert_eq!(views.len(), 1);

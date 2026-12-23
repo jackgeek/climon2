@@ -550,7 +550,8 @@ mod tests {
     }
 
     /// A socket whose visitor is gone is over at whatever is written next:
-    /// its close, or what is left of one.
+    /// its close, what is left of one, its challenge, or what is left of
+    /// that. Nothing it might have sent is judged.
     #[test]
     fn a_socket_whose_visitor_is_gone_is_over() {
         let (stream, mut visitor) = staged(Stage::Answered);
@@ -563,6 +564,18 @@ mod tests {
         visitor.stage = Stage::Closing(Socket::after(Vec::new()));
         let _ = visitor.stream.shutdown(Shutdown::Both);
         assert_eq!(visitor.converse_closing(), Attended::Over);
+        let mut door = Door::default();
+        let opened = visitor.opened(&opening(), Vec::new(), &mut door);
+        assert_eq!(opened, Attended::Over, "its challenge");
+        let mut socket = Socket::after(Vec::new());
+        assert!(!socket.say(&visitor.stream, "a".repeat(65_536)));
+        visitor.stage = Stage::Signing(socket, Challenge::new(NONCE, HERE));
+        assert_eq!(
+            visitor.converse(&mut door),
+            Attended::Over,
+            "the rest of it"
+        );
+        assert_eq!(door.judged, Vec::<String>::new());
         assert_eq!(visitor.converse_closing(), Attended::Stays, "no socket");
         assert_eq!(visitor.answered(None), Attended::Over, "no socket");
         assert!(visitor.signed(paired_at(HERE, "Mine")).is_none());

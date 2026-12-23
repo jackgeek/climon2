@@ -43,6 +43,14 @@ pub(crate) mod close {
 /// [`UPGRADE_HEADERS`] have the values `values`, in that order. None when
 /// it is no WebSocket upgrade.
 pub(crate) fn accept(minor: u8, values: [&[u8]; 4]) -> Option<String> {
+    let response = create_response(&upgrade(minor, values)?).ok()?;
+    let accept = response.headers().get("Sec-WebSocket-Accept")?;
+    Some(accept.to_str().ok()?.to_owned())
+}
+
+/// The request [`accept`] describes, as `tungstenite` judges one. None
+/// when a value cannot be a header's.
+fn upgrade(minor: u8, values: [&[u8]; 4]) -> Option<Request<()>> {
     let version = if minor == 0 {
         Version::HTTP_10
     } else {
@@ -52,9 +60,7 @@ pub(crate) fn accept(minor: u8, values: [&[u8]; 4]) -> Option<String> {
     for (name, value) in UPGRADE_HEADERS.into_iter().zip(values) {
         request = request.header(name, value);
     }
-    let response = create_response(&request.body(()).ok()?).ok()?;
-    let accept = response.headers().get("Sec-WebSocket-Accept")?;
-    Some(accept.to_str().ok()?.to_owned())
+    request.body(()).ok()
 }
 
 /// What one read of a socket came to.
@@ -149,11 +155,21 @@ impl Socket {
     /// Reads once, without waiting.
     pub(crate) fn hear(&mut self, mut stream: &TcpStream) -> Heard {
         match self.context.read(&mut stream) {
-            Ok(Message::Text(text)) => Heard::Said(text.as_str().to_owned()),
-            Ok(Message::Binary(_)) => Heard::Said(String::new()),
-            Ok(Message::Ping(_) | Message::Pong(_) | Message::Frame(_)) => Heard::Quiet,
+            Ok(message) => Heard::of(message),
             Err(Error::Io(error)) if error.kind() == io::ErrorKind::WouldBlock => Heard::Nothing,
-            Ok(Message::Close(_)) | Err(_) => Heard::Over,
+            Err(_) => Heard::Over,
+        }
+    }
+}
+
+impl Heard {
+    /// What the frame or message `message` is to a socket's reader.
+    fn of(message: Message) -> Self {
+        match message {
+            Message::Text(text) => Self::Said(text.as_str().to_owned()),
+            Message::Binary(_) => Self::Said(String::new()),
+            Message::Ping(_) | Message::Pong(_) | Message::Frame(_) => Self::Quiet,
+            Message::Close(_) => Self::Over,
         }
     }
 }

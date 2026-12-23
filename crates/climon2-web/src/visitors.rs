@@ -237,6 +237,15 @@ impl Visitor {
 
     /// Acts on what the bytes read so far are of the request's `head`.
     fn headed(&mut self, head: Head, desk: &mut dyn Desk) -> Step {
+        if matches!(head, Head::Malformed) {
+            return Step::Over;
+        }
+        self.begin(head, desk);
+        Step::More
+    }
+
+    /// Begins what the request's `head` asks for, once it is whole.
+    fn begin(&mut self, head: Head, desk: &mut dyn Desk) {
         match head {
             Head::Complete(answer) => self.answer(answer),
             Head::Post(posting, body) => {
@@ -247,10 +256,8 @@ impl Visitor {
                 let sending = Sending::of(answers::switching(&opening.accept));
                 self.stage = Stage::Upgrading(sending, opening, early);
             }
-            Head::Partial => {}
-            Head::Malformed => return Step::Over,
+            Head::Partial | Head::Malformed => {}
         }
-        Step::More
     }
 
     /// Answers a pairing request once the body it declared has arrived.

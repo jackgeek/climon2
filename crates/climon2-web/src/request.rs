@@ -122,13 +122,10 @@ pub(crate) fn asked(
     build: &str,
 ) -> Asked {
     let whole = request.method != "HEAD";
-    Asked::Answer(match request.checked(files, build) {
-        Ok(Served::File(file)) => file.answer(request.accepts(), whole),
-        Ok(Served::Redirect) => answers::redirect(port, whole),
-        Ok(Served::Post(posting)) => return Asked::Post(posting),
-        Ok(Served::Socket(opening)) => return Asked::Socket(opening),
-        Err(refusal) => refusal.answer(whole),
-    })
+    match request.checked(files, build) {
+        Ok(served) => served.asked(request, port, whole),
+        Err(refusal) => Asked::Answer(refusal.answer(whole)),
+    }
 }
 
 /// What a request that passed every check is answered with.
@@ -141,6 +138,20 @@ enum Served {
     Post(Posting),
     /// The socket.
     Socket(Opening),
+}
+
+impl Served {
+    /// What `request`, which passed every check, comes to at the web
+    /// monitor on `port`: an answer, `whole` or its headers alone, or
+    /// what a visitor does next.
+    fn asked(self, request: &Request<'_>, port: u16, whole: bool) -> Asked {
+        match self {
+            Self::File(file) => Asked::Answer(file.answer(request.accepts(), whole)),
+            Self::Redirect => Asked::Answer(answers::redirect(port, whole)),
+            Self::Post(posting) => Asked::Post(posting),
+            Self::Socket(opening) => Asked::Socket(opening),
+        }
+    }
 }
 
 /// An entry of the closed list.
