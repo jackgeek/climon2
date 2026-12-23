@@ -122,15 +122,6 @@ impl Picture {
         }
     }
 
-    /// Host cell `(column, row)` on the picture, on its last row when the
-    /// cell is below it, if the picture has any row. A column past a row's
-    /// end counts as its last where the cells are [spanned](Self::span).
-    fn at(&self, (column, row): (u16, u16)) -> Option<At> {
-        let last = self.rows.len().checked_sub(1)?;
-        let row = usize::from(row).min(last);
-        Some((u16::try_from(row).ok()?, column))
-    }
-
     /// The cells `marked` selects on `row`: the row, with its first and
     /// last selected column, a wide character whole by either of its
     /// columns.
@@ -147,7 +138,8 @@ impl Picture {
     }
 
     /// The cells `marked` selects: each row with its first and last
-    /// selected column, top first.
+    /// selected column, top first. A row or a column past the picture's
+    /// last selects nothing more than the last does.
     fn spans(&self, marked: &Marked) -> Vec<Stretch> {
         let rows = marked.rows();
         rows.filter_map(|row| self.span(marked, row)).collect()
@@ -155,9 +147,8 @@ impl Picture {
 
     /// The whole picture, as a run from its first cell to its last.
     fn whole(&self) -> Marked {
-        let end = (u16::MAX, u16::MAX);
         Marked {
-            head: self.at(end).unwrap_or_default(),
+            head: (u16::MAX, u16::MAX),
             ..Marked::default()
         }
     }
@@ -179,12 +170,12 @@ impl Picture {
     /// press returns a [copy](Self::copy). The wheel and anything else do
     /// nothing.
     pub(crate) fn report(&mut self, mouse: Mouse) -> Option<Copy> {
-        let at = self.at(mouse.host_cell())?;
+        let (column, row) = mouse.host_cell();
         let stroke = mouse.stroke();
         if stroke == Stroke::Copy {
             return self.copy();
         }
-        self.stroke(stroke, at);
+        self.stroke(stroke, (row, column));
         None
     }
 
