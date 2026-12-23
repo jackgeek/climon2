@@ -109,7 +109,9 @@ The messages of a pairing:
   [climon2 error code](../../../../GLOSSARY.md#installation). Windows
   reports no peer for the socket, so nothing is ever stopped there.
 - After `reread_done`, and after it stopped the process, `revoke --all`
-  removes again whatever was written to its files in between. When
+  removes again whatever was written to its files in between, under the
+  locks that whoever changes them holds. The first removal waits for no
+  lock, so a web monitor that hangs holding one keeps no file. When
   something was, and the web monitor runs, it sends `reread` once more on a
   new connection, within the same 5 seconds.
 - A connection that closes during a pairing cancels it, so ending
