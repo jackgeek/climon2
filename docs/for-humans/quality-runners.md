@@ -377,6 +377,8 @@ every job there, which took ten minutes in one job and hung in another. So on
 a hosted Intel Mac the `controlled-bash` action builds the GNU bash that
 `pins/bash.txt` names, from the official source archive checked against the
 pinned SHA-256, and keeps the program in the Actions cache for later jobs.
+When `ftp.gnu.org` does not answer, it fetches the same archive from a GNU
+mirror; the pinned hash decides whether the file is used.
 The step has a 15-minute limit in `check.yml`. A machine with bash 5 already
 installed, as the owner's MacBook has, uses that and builds nothing.
 
