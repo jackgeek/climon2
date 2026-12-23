@@ -165,8 +165,7 @@ redesigned interface's scenarios were written
 The same change amended INP-01, INP-05, CTL-02, NOT-02, NOT-03, CFG-01 and
 CLP-01 to CLP-03 to state the redesigned interface: the command registry's
 keys, the take-control key `t`, toast placement, the `tui` settings and
-`Ctrl+Y` for the copy. Today's monitor meets their earlier wording, in this
-file's history, until the redesign ships.
+`Ctrl+Y` for the copy.
 
 Specifying the links dialog
 ([#838](https://github.com/jackgeek/climon2/issues/838)) amended KEY-04, so
@@ -281,8 +280,12 @@ default key; the placeholder became the take control screen. It added DRW-12
 and DRW-13 (the collapsed drawer and the out-of-sight cue), KEY-14 and KEY-15
 (areas and the pending-prefix cue), CLP-04 and CLP-05 (text selection and
 Snapshot mode), INP-06 (dropped keys) and STA-10 (the machine chip cannot be
-imitated). Today's monitor meets the earlier wording, in this file's history,
-until the work ships.
+imitated). It is built, except for what [#1495](https://github.com/jackgeek/climon2/issues/1495), [#1496](https://github.com/jackgeek/climon2/issues/1496) and [#1500](https://github.com/jackgeek/climon2/issues/1500)
+bring: the annotations editor holding the keys only while focused, its Revert
+cue, colour preview and silent limits, and moving between areas inside the
+interface. The parts of ANN-01, ANN-03 to ANN-05, ANN-07, ANN-08, KEY-04 and
+KEY-14 that need them are not executed yet. Windows is proven by
+[#1471](https://github.com/jackgeek/climon2/issues/1471) and [#1509](https://github.com/jackgeek/climon2/issues/1509).
 
 Measuring the drawer fades
 ([#946](https://github.com/jackgeek/climon2/issues/946)) gave CHR-12 the
@@ -434,7 +437,8 @@ and [host reports/bell](../../protocol/README.md#monitor-to-host-status-and-bell
 
 Sources: [chrome](chrome.md), including its
 [colour](chrome.md#colour), [status bar items](chrome.md#choosing-the-items), [what covers what](chrome.md#what-covers-what)
-and [animation](chrome.md#animation) rules. Agreed, not implemented.
+and [animation](chrome.md#animation) rules. Implemented, except for the colour
+preview ([not built yet](chrome.md#not-built-yet)).
 
 | ID | Setup and action | Required observable result | Layers |
 |---|---|---|---|
@@ -457,8 +461,8 @@ and [animation](chrome.md#animation) rules. Agreed, not implemented.
 
 ## Sessions drawer (redesigned interface)
 
-Sources: [sessions drawer](sessions-drawer.md). Agreed, not implemented. These
-replace the [retired](#retired-and-amended-scenarios) SEL-01 to SEL-03.
+Sources: [sessions drawer](sessions-drawer.md). Implemented, except for
+[what is not built yet](sessions-drawer.md#not-built-yet). These replace the [retired](#retired-and-amended-scenarios) SEL-01 to SEL-03.
 
 | ID | Setup and action | Required observable result | Layers |
 |---|---|---|---|
@@ -478,7 +482,8 @@ replace the [retired](#retired-and-amended-scenarios) SEL-01 to SEL-03.
 
 ## Keys and commands (redesigned interface)
 
-Sources: [keys](keys.md). Agreed, not implemented. These replace the
+Sources: [keys](keys.md). Implemented, except for
+[what is not built yet](keys.md#not-built-yet). These replace the
 [retired](#retired-and-amended-scenarios) HLP-01 and HLP-02.
 
 | ID | Setup and action | Required observable result | Layers |
@@ -501,7 +506,7 @@ Sources: [keys](keys.md). Agreed, not implemented. These replace the
 
 ## Toasts (redesigned interface)
 
-Sources: [toasts](toasts.md). Agreed; implemented apart from the link toasts.
+Sources: [toasts](toasts.md). Implemented.
 NOT-02 and CFG-01 are [amended](#retired-and-amended-scenarios) to match.
 
 | ID | Setup and action | Required observable result | Layers |
@@ -518,7 +523,8 @@ NOT-02 and CFG-01 are [amended](#retired-and-amended-scenarios) to match.
 ## Annotations editor (redesigned interface)
 
 Sources: [annotations editor](annotations.md), as amended by the
-[owner decision on #861](https://github.com/jackgeek/climon2/issues/861#issuecomment-7622684574). Agreed, not implemented.
+[owner decision on #861](https://github.com/jackgeek/climon2/issues/861#issuecomment-7622684574). Implemented,
+except for [what is not built yet](annotations.md#not-built-yet).
 
 | ID | Setup and action | Required observable result | Layers |
 |---|---|---|---|
@@ -538,8 +544,7 @@ Sources: [annotations editor](annotations.md), as amended by the
 
 Sources: [links dialog](links-dialog.md), the [links slot](chrome.md#the-links-slot),
 the [link toasts](toasts.md#link-toasts) and the
-[sessions drawer's labels](sessions-drawer.md#what-a-row-shows). Agreed, not
-implemented. KEY-04 and CHR-06 are
+[sessions drawer's labels](sessions-drawer.md#what-a-row-shows). Implemented. KEY-04 and CHR-06 are
 [amended](#retired-and-amended-scenarios) to match.
 
 | ID | Setup and action | Required observable result | Layers |
@@ -558,7 +563,7 @@ implemented. KEY-04 and CHR-06 are
 ## Settings and saved files (redesigned interface)
 
 Sources: [configuration guide](../../guide/configuration.md#the-terminal-interface-tui),
-[files the monitor saves](saved-files.md). Agreed, not implemented. CFG-01
+[files the monitor saves](saved-files.md). Implemented. CFG-01
 is [amended](#retired-and-amended-scenarios) to cover the `tui` section and
 `tui.show_key_hints`.
 

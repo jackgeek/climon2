@@ -1,9 +1,9 @@
 # Monitor chrome: the band, frames, dialogs and hiding drawers
 
-**Agreed specification, not implemented**, from
+**Agreed specification, implemented** except for [what is not built yet](#not-built-yet), from
 [Specify chrome, the status drawer and hiding drawers](https://github.com/jackgeek/climon2/issues/609),
-part of the redesigned monitor interface whose design record is
-[`docs/tui/`](../../../tui/README.md). It replaces today's permanent top row.
+part of the monitor interface whose design record is
+[`docs/tui/`](../../../tui/README.md). It replaced the earlier permanent top row.
 The [owner decision on #861](https://github.com/jackgeek/climon2/issues/861#issuecomment-7622684574) amended it: there is no
 drawer at the bottom. The owner's decision of 2026-12-17 on
 [#1211](https://github.com/jackgeek/climon2/issues/1211) reopened
@@ -16,6 +16,20 @@ the three-row status drawer became the one-row [band](#the-band), the
 session gained a [frame](#the-session-frame), dialogs share
 [one look](#dialogs), a remote machine is a [chip](#the-machine-chip), and the
 monitor sets [the host's title](#the-hosts-title).
+
+## Not built yet
+
+- **The colour preview** ([#1496](https://github.com/jackgeek/climon2/issues/1496)): while a colour is picked in the
+  annotations editor, the frames and the label keep the stored colour.
+- **A click outside the annotations editor** giving the keys back
+  ([#1495](https://github.com/jackgeek/climon2/issues/1495)): today the editor is modal until it closes.
+- **Some theme settings.** `tui.theme.drawer.title`, `drawer.separator`,
+  `palette.match`, `palette.keys`, `palette.unavailable` and everything under
+  `bar` are checked but not acted on: those elements are drawn at their
+  defaults.
+- **The hints** that [each state's table](#in-each-monitor-state) leaves out
+  still show on the empty screen and the take control screen
+  ([keys](keys.md#not-built-yet)).
 
 ## Terms
 
@@ -134,8 +148,7 @@ host without the fill shows the highlight reversed, as before. Under the
 brightened highlight a `Needs attention` label, and a label with `fill`,
 brighten with the row. The focused [button](#dialogs) and a
 [text selection](text-selection.md#text-selection) take the same fill. A
-settings file without the new keys keeps working. The 22% and 30% may be
-tuned when the monitor is built.
+settings file without the new keys keeps working.
 
 ## What covers what
 
@@ -374,7 +387,6 @@ The [read-only history](#read-only-history) tab sits in the frame's top edge.
 
 ## The machine chip
 
-**Implemented** ([#1474](https://github.com/jackgeek/climon2/issues/1474)).
 A remote session's machine, the name this climon2 home remembers its relay
 by, is drawn as a **chip**: reversed in the default colours, padded one space
 each side (` laptop `). A chip is at most 16 cells wide, padding included; a
@@ -601,7 +613,6 @@ instead.
 
 ## The host's title
 
-**Implemented** ([#1504](https://github.com/jackgeek/climon2/issues/1504)).
 The monitor sets the host's window title to `🔗 climon2 (n)` while n sessions
 need attention, and to `🔗 climon2` while none do. n counts
 [host attention](../../../../GLOSSARY.md#status-and-attention) as the

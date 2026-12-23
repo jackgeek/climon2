@@ -1,20 +1,18 @@
 # Monitor links dialog
 
-**Agreed specification**, from
+**Agreed specification, implemented**, from
 [Specify the links dialog and pairing in the redesigned TUI](https://github.com/jackgeek/climon2/issues/838),
-part of the redesigned monitor interface whose design record is
+part of the monitor interface whose design record is
 [`docs/tui/`](../../../tui/README.md). The dialog's table, states, forms,
 forgetting, store notice and sharing between monitors came first
 ([#512](https://github.com/jackgeek/climon2/issues/512),
 [#709](https://github.com/jackgeek/climon2/issues/709)); the relay commands,
-the mouse rules and the link toasts are implemented on the redesign
-branch ([#863](https://github.com/jackgeek/climon2/issues/863)), and the
-links slot with the status drawer
+the mouse rules and the link toasts followed ([#863](https://github.com/jackgeek/climon2/issues/863)), and the
+links slot
 ([#855](https://github.com/jackgeek/climon2/issues/855)).
 [Give the TUI the web view's look](https://github.com/jackgeek/climon2/issues/1455)
-amends the look, the buttons, the empty dialog, the mouse and the wheel, and
-lets the palette's relay commands open the dialog; those amendments are agreed,
-not implemented. The
+amended the look, the buttons, the empty dialog, the mouse and the wheel, and
+let the palette's relay commands open the dialog. The
 [selector page](selector.md#links-dialog) describes how the monitor before
 the redesign draws it. [Chrome](chrome.md)
 defines chrome on and off, the [dialogs](chrome.md#dialogs) this one is

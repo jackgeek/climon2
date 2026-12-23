@@ -1,21 +1,14 @@
 # Monitor selector and attention presentation
 
-> The redesigned interface replaces the selector with the
-> [sessions drawer](sessions-drawer.md), an agreed specification not yet
-> implemented, and its key introduction with the
-> [key bindings screen and command palette](keys.md), and its toast
-> placement and bell setting with [toasts](toasts.md). This page stays the
-> specification of what ships until then.
->
-> The [read-only history tab](chrome.md#read-only-history), whose words are in
-> [lifecycle](lifecycle.md#history-and-passive-recovery), has replaced this
-> page's history overlay
-> ([#1483](https://github.com/jackgeek/climon2/issues/1483)).
-> Today's monitor also shows a remote session's machine in toasts, copy
-> toasts included, as a
-> [machine chip](chrome.md#the-machine-chip) before the label, in place of
-> the machine's name in the text
-> ([#1474](https://github.com/jackgeek/climon2/issues/1474)).
+> **Replaced.** The [sessions drawer](sessions-drawer.md) replaced the
+> selector, the [key bindings screen and command palette](keys.md) its key
+> introduction and help, [toasts](toasts.md) its toast placement and bell
+> setting, the [links dialog](links-dialog.md) page its links dialog, and the
+> [read-only history tab](chrome.md#read-only-history) its history overlay.
+> Where this page and one of those differ, that page holds. This page stays for
+> the rules they take from it by link, such as its search, its row order and
+> its Delete confirmation, and as the record of the earlier interface: read its
+> "today" as the monitor before the change.
 
 **Agreed specification from [Shape the overlaid session selector](https://github.com/jackgeek/climon2/issues/60).**
 The [monitor](../../../../GLOSSARY.md#sessions) grew from the empty walking skeleton of

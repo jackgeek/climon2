@@ -2013,7 +2013,7 @@ PAIR-04 and PAIR-09, REV-05 and LOSS-08 are in
 `climon2-e2e/tests/links_dialog.rs`, HOS-01's dialog part in
 `climon2-e2e/tests/hostile.rs`.
 
-## Seams for the redesigned TUI (#618): decided, not yet built
+## Seams for the redesigned TUI (#618)
 
 The redesigned terminal interface ([`docs/tui/`](../../docs/tui/README.md))
 needs more from this library than the interface above offers. The owner

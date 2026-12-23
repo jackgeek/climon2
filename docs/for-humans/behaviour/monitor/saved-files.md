@@ -1,8 +1,8 @@
 # Files the monitor saves
 
-**Agreed specification, partly implemented**, from
+**Agreed specification, implemented**, from
 [Specify the tui settings and the preference and key binding files](https://github.com/jackgeek/climon2/issues/614),
-part of the redesigned monitor interface whose design record is
+part of the monitor interface whose design record is
 [`docs/tui/`](../../../tui/README.md). The settings themselves, including how
 keys are written, are in the
 [configuration guide](../../guide/configuration.md#the-terminal-interface-tui).
@@ -226,9 +226,9 @@ place that writes it, says `Could not save key bindings: <reason>`, and no
 toast is shown. Either way the new choice still holds for the rest of the
 run.
 
-## Today's monitor
+## Where problems show
 
-Today's monitor reads and writes both files as this page says. The preferences
+The preferences
 file's problems and failed writes are notice toasts. The saved key bindings
 file's problem is a notice toast at start-up and also shows on the key bindings
 screen, where a failed write of that file shows too.

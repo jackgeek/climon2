@@ -573,15 +573,10 @@ revised status-based row ordering and initial selection.
 
 ### How the labels are drawn
 
-**Agreed for the redesigned monitor interface**
+**Agreed and implemented**
 ([#619](https://github.com/jackgeek/climon2/issues/619)), and amended by
 [Give the TUI the web view's look](https://github.com/jackgeek/climon2/issues/1455).
-The labels were built for the selector's list, the top row, the Delete
-confirmation and the links dialog
-([#848](https://github.com/jackgeek/climon2/issues/848)) with the earlier
-defaults in [the changed defaults](#the-changed-defaults), while the drawers
-and the settings are not built yet. The selector's list and the top row,
-which the drawers replace, keep each label's text without padding.
+[The changed defaults](#the-changed-defaults) lists the earlier ones.
 
 Each label has a colour from the terminal's own palette, and may be bold,
 **inverted** (drawn in reverse video, the colour behind the text) or

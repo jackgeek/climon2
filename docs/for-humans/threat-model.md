@@ -1,7 +1,8 @@
 # Threat model
 
-**Agreed specification, not implemented**, from
-[Define the web monitor threat model and security goals](https://github.com/jackgeek/climon2/issues/234),
+**Agreed specification, not implemented** except for
+[what a monitor writes to its host](#what-a-monitor-writes-to-its-hosts-title-and-clipboard),
+from [Define the web monitor threat model and security goals](https://github.com/jackgeek/climon2/issues/234),
 part of
 [Chart the web monitor specification](https://github.com/jackgeek/climon2/issues/229),
 amended for notifications by

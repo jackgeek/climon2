@@ -94,13 +94,13 @@ below and a specification disagree, the specification holds.
 | Names, colours and notes | none: new | [Annotations](../for-humans/behaviour/monitor/annotations.md) |
 | Host queries and the kitty keyboard flag | term-12, key-15 | [Terminal queries](terminal-queries.md) and [keyboard](keyboard.md) |
 | Settings and the preference file | cfg | [`config.toml`'s `tui` section and `monitor-preferences.toml`](../for-humans/guide/configuration.md) (#849) |
-| The banners over retained history | view-13, notice-02 to notice-04 | [Lifecycle](../for-humans/behaviour/monitor/lifecycle.md#history-and-passive-recovery) and [chrome](../for-humans/behaviour/monitor/chrome.md#read-only-history): a read-only history tab in the session frame's top edge (#1455, agreed) |
+| The banners over retained history | view-13, notice-02 to notice-04 | [Lifecycle](../for-humans/behaviour/monitor/lifecycle.md#history-and-passive-recovery) and [chrome](../for-humans/behaviour/monitor/chrome.md#read-only-history): a read-only history tab in the session frame's top edge (#1483) |
 | The host's title, which the old interface never changed | term-05 | [Chrome](../for-humans/behaviour/monitor/chrome.md#the-hosts-title): the monitor's own title, counting the sessions that need attention (#1504) |
 
 The scenarios are in the [acceptance matrix](../for-humans/behaviour/monitor/acceptance.md).
 
-[#1455](https://github.com/jackgeek/climon2/issues/1455), agreed and not
-implemented, gives the redesign the web view's look. It overturns parts of
+[#1455](https://github.com/jackgeek/climon2/issues/1455)
+gave the redesign the web view's look. It overturned parts of
 the design files in this folder: the sessions drawer's rows (three lines, the
 selected row framed in half blocks in place of the `▌` marker), the
 annotations editor (under the session's frame, resizing the session, no
@@ -553,21 +553,21 @@ flowchart TD
 
 ### Seams decided for the redesign
 
-The owner decided on 2026-12-10 ([#618](https://github.com/jackgeek/climon2/issues/618)) what the library adds for the redesign and what the TUI keeps. Only presence is built (#847); the rest is not. The library's contract is in [its README](../../crates/climon2-monitor/README.md#seams-for-the-redesigned-tui-618-decided-not-yet-built), and the moves across the seam are in [ADR 0011's amendment](../adr/0011-monitor-library-and-client-embedding.md#amended-2026-12-10). Presence has replaced `covered()`; once built, the rest replace the library's key-naming hints and its read of `monitor.bell`, as described above. The TUI's side:
+The owner decided on 2026-12-10 ([#618](https://github.com/jackgeek/climon2/issues/618)) what the library adds for the redesign and what the TUI keeps. They are built. The library's contract is in [its README](../../crates/climon2-monitor/README.md#seams-for-the-redesigned-tui-618), and the moves across the seam are in [ADR 0011's amendment](../adr/0011-monitor-library-and-client-embedding.md#amended-2026-12-10). Presence replaced `covered()`, and the rest replaced the library's key-naming hints and its read of `monitor.bell`, described above. The TUI's side:
 
-**Presence.** The TUI reports one of `Covered`, `Glanced` or `Viewed` from `Consumer::presence()`, which replaced `covered()`. Today's interface (`tui/lib.rs`, `impl Consumer for Device`) reports:
+**Presence.** The TUI reports one of `Covered`, `Glanced` or `Viewed` from `Consumer::presence()`, which replaced `covered()`. The interface before the redesign reported:
 
-| What is on screen today | Presence |
+| What was on screen | Presence |
 |---|---|
 | The selector, the links dialog or the key introduction (help) is open, the Delete confirmation included, since it opens over the selector | `Covered` |
 | Anything else | `Viewed` |
 
-No surface of today's interface reports `Glanced`. The redesign reports:
+No surface of that interface reported `Glanced`. The redesign reports:
 
 | What is on screen | Presence |
 |---|---|
 | The small sessions drawer has focus | `Glanced` |
-| The large sessions drawer, the command palette, the annotations editor ([#861](https://github.com/jackgeek/climon2/issues/861#issuecomment-7622684574); [#1455](https://github.com/jackgeek/climon2/issues/1455) agreed: only while it holds the keys), the key bindings screen, or a confirmation is open | `Covered` |
+| The large sessions drawer, the command palette, the annotations editor ([#861](https://github.com/jackgeek/climon2/issues/861#issuecomment-7622684574); [#1455](https://github.com/jackgeek/climon2/issues/1455) agreed, not built until #1495: only while it holds the keys), the key bindings screen, or a confirmation is open | `Covered` |
 | Anything else, including chrome off and every drawer hidden | `Viewed` |
 
 A change of presence still calls `router.retarget()`.

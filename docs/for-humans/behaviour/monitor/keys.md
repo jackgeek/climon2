@@ -1,8 +1,8 @@
 # Monitor commands, key modes, the palette and key bindings
 
-**Agreed specification, not implemented**, from
+**Agreed specification, implemented** except for [what is not built yet](#not-built-yet), from
 [Specify commands, key modes, the palette and the key bindings screen](https://github.com/jackgeek/climon2/issues/611),
-part of the redesigned monitor interface whose design record is
+part of the monitor interface whose design record is
 [`docs/tui/`](../../../tui/README.md); the full command table, default keys
 and binding vocabulary are in its [keyboard design](../../../tui/keyboard.md).
 It replaces the [selector's key introduction](selector.md#key-introduction-and-help)
@@ -15,6 +15,21 @@ renamed the annotations drawer the [annotations editor](annotations.md).
 amended it: one default key a command, areas and prefix `Tab`, a search on
 the key bindings screen, relay commands that open the links dialog from the
 palette, and a cue for keys that go nowhere.
+
+## Not built yet
+
+- **Moving between areas inside the interface** ([#1500](https://github.com/jackgeek/climon2/issues/1500)). Today prefix `Tab`
+  and prefix `Shift+Tab` move the keys from the session into the small drawer,
+  and from the drawer back to the session. From an open annotations editor they
+  do nothing. Plain `Tab` does nothing in the drawer, and in the editor it
+  wraps among the editor's own three fields.
+- **The annotations editor without the keys** ([#1495](https://github.com/jackgeek/climon2/issues/1495)). Today the editor is
+  modal from opening to closing.
+- **The `Ctrl+R: Revert field` cue** ([#1496](https://github.com/jackgeek/climon2/issues/1496)). Today `Ctrl+R` reverts the
+  field, with no cue on screen.
+- **Two key hints still show** that [key hints](#key-hints-and-the-first-run-toast)
+  says go: the take control screen's `Press T to take control` and the empty
+  screen's `Press Ctrl+5 then X to exit.`
 
 ## Terms
 
@@ -123,7 +138,7 @@ same binding; an upper-case J after the prefix is `Shift+J`, a different
 binding. The monitor always shows a letter in upper case and modifiers in the
 order Ctrl, Alt, Shift. The spellings are in the
 [configuration guide](../../guide/configuration.md#the-terminal-interface-tui).
-These rules from today's monitor are kept unchanged:
+These rules are older than the key modes, and unchanged:
 
 - A lone prefix waits for the next key, with no timer, however the host splits
   reads. From the prefix's press until the next key is taken, or until a

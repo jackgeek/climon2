@@ -306,20 +306,18 @@ look clears it. It is no link state
 
 ## Sessions drawer and links dialog
 
-These rows state the redesigned monitor interface: the
+These rows state the monitor interface: the
 [sessions drawer](../monitor/sessions-drawer.md) in place of the selector,
 the links slot, and the
 [links dialog](../monitor/links-dialog.md) restyled with relay commands
-([#838](https://github.com/jackgeek/climon2/issues/838)). Today's monitor meets their earlier wording, in this file's history,
-until the redesign ships. PAIR-01, PAIR-04, PAIR-09, STO-08 and HOS-01 were
+([#838](https://github.com/jackgeek/climon2/issues/838)). PAIR-01, PAIR-04, PAIR-09, STO-08 and HOS-01 were
 reworded with them.
-[#1455](https://github.com/jackgeek/climon2/issues/1455) rewords SEL-07, and
+[#1455](https://github.com/jackgeek/climon2/issues/1455) reworded SEL-07, and
 LOSS-05 in [Link loss and recovery](#link-loss-and-recovery), for the read-only
 history tab that replaces the `Reconnecting...` overlay; SEL-04 for the
 machine chip, the label without a machine and the new row layouts; SEL-06,
 SEL-09 and HOS-01 for the band that replaces the status drawer; and STR-06 for
-the take control screen. Today's monitor meets their earlier wording until it
-ships.
+the take control screen.
 
 | ID | Setup and action | Required observable result | Decisions | Layers |
 |---|---|---|---|---|

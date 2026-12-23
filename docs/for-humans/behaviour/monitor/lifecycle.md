@@ -88,9 +88,8 @@ A connected session controlled elsewhere shows the normal
 [take control screen](../../../../GLOSSARY.md#attachment-and-control), not its
 revoked cached terminal. There is no separate revoked-cache inspection route.
 This removes the earlier planned requirement for such a route. No prefix+h,
-prefix+r or additional history/retry binding is added. Agreed in #1455, not
-implemented: wherever the take control screen is not shown, Take control is
-unavailable with the reason `Only on the take control screen`.
+prefix+r or additional history/retry binding is added. Wherever the
+take control screen is not shown, Take control is unavailable with the reason `Only on the take control screen`.
 
 Selector Enter retains its agreed behavior: acquire a connected nonfinal session,
 or explicitly open disconnected/final retained history read-only. Read-only
