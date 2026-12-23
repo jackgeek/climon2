@@ -29,6 +29,7 @@ const PACKAGES: &[&str] = &[
     "climon2-link-peers",
     "climon2-test-term",
     "climon2-test-net",
+    "climon2-transport-stand-in",
     "climon2-fixtures",
     "climon2-e2e",
     "climon2-second-release",
@@ -103,6 +104,7 @@ fn is_test_only(name: &str) -> bool {
         name,
         "climon2-test-term"
             | "climon2-test-net"
+            | "climon2-transport-stand-in"
             | "climon2-link-peers"
             | "climon2-fixtures"
             | "climon2-e2e"
@@ -424,6 +426,10 @@ fn dependency_guard_rejects_forbidden_edges() {
         // #550: the relay's Windows tests reach the link code only through
         // the link peers.
         ("climon2-cli", "climon2-link", Some("dev"), Some(".")),
+        // ADR 0017: the web monitor speaks no TLS, so no shipped crate
+        // links the transport stand-in, which does (#1351).
+        ("climon2-web", "climon2-transport-stand-in", None, Some(".")),
+        ("climon2-cli", "climon2-transport-stand-in", None, Some(".")),
     ] {
         package.name = from.to_owned();
         package.dependencies = vec![Dependency {
@@ -463,6 +469,8 @@ fn dependency_guard_accepts_shared_and_test_only_edges() {
         ("climon2-monitor", "climon2-discovery", None),
         ("climon2-test-term", "climon2-monitor-tui", None),
         ("climon2-test-term", "climon2-web", None),
+        ("climon2-web", "climon2-transport-stand-in", Some("dev")),
+        ("climon2-transport-stand-in", "climon2-test-term", Some("dev")),
         ("climon2-monitor-tui", "climon2-monitor", None),
         ("climon2-monitor-tui", "climon2-core", None),
         ("climon2-monitor-tui", "climon2-platform", None),
