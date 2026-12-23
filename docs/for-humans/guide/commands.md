@@ -21,6 +21,7 @@ c2 relay
 c2 web
 c2 web --port 7300 --address https://web.example.com
 c2 web pair
+c2 web pair --address https://web.example.com
 c2 web revoke Phone
 c2 home
 c2 home release
@@ -52,7 +53,7 @@ and `c2 home` and `c2 config` take verbs without one. Options come before what t
 | `monitor forget` | `f` | `<relay>` |
 | `relay` | `r` | `[-f] [-l <ip>:<port>]...` |
 | `web` | `w` | `[-f] [-p <port>] [-a <https origin>]... [-t <name>\|none] [<verb>]` |
-| `web pair` | `p` | `` |
+| `web pair` | `p` | `[-a <https origin>]` |
 | `web revoke` | `r` | `<browser>` |
 | `home` | `h` | `[<verb>]` |
 | `home release` | none | `[-f]` |
@@ -97,6 +98,7 @@ given more than once, each time with its own value.
 | `web` | `-p, --port <port>` | Serve on this port for this run, in place of the web.port setting |
 | `web` | `-a, --address <https origin>` | Serve at this public address for this run, in place of the web.addresses setting (can be repeated) |
 | `web` | `-t, --transport <name>\|none` | Start this transport plugin, or none, for this run, in place of the web.transport setting |
+| `web pair` | `-a, --address <https origin>` | Pair at this public address of the web monitor, without asking which |
 | `home release` | `-f, --force` | Release it even while it holds sessions, this host's or another's |
 | `config` | `-d, --defaults` | Show every setting at its default, without reading config.toml |
 | `config` | `-c, --changed` | Show only the settings config.toml sets |
@@ -496,8 +498,9 @@ closing its terminal with 129. Nothing but this command starts a web monitor:
   [`c2 config`](#a-file-with-mistakes) shows for it.
 - **What it keeps.** A folder named `web` in the climon2 home, which only
   your user can read. It holds a lock file and, while a web monitor runs,
-  `state.json`: the web monitor's process ID, its port, when it started,
-  its version and where `c2 web pair` reaches it. Once a browser is paired
+  `state.json`: the web monitor's process ID, its port, the public
+  addresses it serves, when it started, its version and where
+  `c2 web pair` reaches it. Once a browser is paired
   it also holds `browsers.json`, the list of paired browsers: each one's
   name, its public key, the address it was paired at and when. The file
   holds no secret, because a browser's private key never leaves the
@@ -589,6 +592,67 @@ The code is good for 2 minutes and for one browser. Ctrl+C cancels.
 Waiting for the browser...
 ```
 
+That is a pairing at `localhost`, which is where the command pairs when the
+web monitor has no [public address](#addresses-and-transports).
+With one public address it pairs there, and with several it lists them and
+asks which:
+
+```text
+$ c2 web pair
+The web monitor has 2 public addresses:
+  1  https://web.example.com
+  2  https://tunnel.example.net
+Pair at which one? Type its number, 1 to 2, and press Enter: 
+```
+
+Type the number and press Enter. Anything else is asked again, and a line
+typed before the question appeared does not count. `--address`, or `-a`,
+names the address and skips the question:
+
+```text
+$ c2 web pair --address https://tunnel.example.net
+```
+
+An address that the running web monitor does not serve ends the command
+with 125 and the addresses it does serve. Ctrl+C at the question ends the
+command with 130, and nothing was started.
+
+For a public address the command draws a **QR code** above the waiting
+line, with the pairing code beside it:
+
+```text
+To pair a phone or a tablet, scan the QR code with it.
+Or open https://web.example.com in the browser to pair, and enter the code there.
+The code is good for 2 minutes and for one browser. Ctrl+C cancels.
+```
+
+The QR code holds the address with the pairing code after a `#`. A phone
+that scans it opens climon2's page at that address, and the page takes the
+code out of the address at once and enters it for you. The code is then in
+no history entry of the browser and in no request's address. Everything
+after that is the same as for a typed code: you still compare the check
+number and press Approve.
+
+The QR code is drawn in black on white whatever the terminal's colours are.
+It is drawn only when the terminal can show all of it at once, with the
+two lines below it. One for a short address needs 62 columns and 21 rows,
+and a longer address needs more. In a smaller terminal the command shows
+the typed code alone and a line that says what the QR code would need:
+
+```text
+This terminal is too small to show the QR code, which needs 62 columns and 21 rows.
+```
+
+Enlarge the terminal and run `c2 web pair` again for a QR code: one that is
+shown is not drawn again when the terminal changes its size. `c2 web`
+itself never draws a QR code. A pairing at `localhost` has none either,
+because a QR code is for another device, which cannot reach `localhost`.
+
+Scanning the QR code is the safer way to enter a code on another device,
+because the address comes from the web monitor and not from typing. The
+pairing code works at every address the web monitor serves, so a browser
+can also type it at `localhost`.
+
 When a browser has entered the code, the command shows this in place of
 everything else on the terminal:
 
@@ -676,18 +740,21 @@ programs; the keys always work.
 
 The command ends with 0 once the browser is paired, and prints the
 **browser ID**: eight characters that tell this browser from the others in
-the web monitor's log. Every other ending pairs nobody, says why and exits
-with 125. That includes the two things the command needs:
+the web monitor's log. Ctrl+C ends it with 130 at any moment and leaves no
+code behind: the web monitor cancels the pairing, so the code that the
+terminal still shows works no longer, and the terminal is as it was. Every
+other ending pairs nobody, says why and exits with 125. That includes the
+two things the command needs:
 
 ```text
 climon2: error: no web monitor is running; start one with c2 web
 climon2: error: c2 web pair needs a terminal: it shows a pairing code, and a check number to compare
 ```
 
-What the browser shows while this happens is the browser's side of the
-[web view protocol](../protocol/web-view/README.md). The page that asks for
-the code is not built yet, so today only a program that speaks that protocol
-can be paired.
+What the browser does while this happens is the browser's side of the
+[web view protocol](../protocol/web-view/README.md): climon2's page asks for
+the code, or takes it from the link of a QR code, and shows the check
+number while it waits.
 
 The check number proves that the browser you approve is the one that
 entered the code. It cannot prove that the browser is showing climon2's own

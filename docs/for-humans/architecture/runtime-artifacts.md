@@ -459,8 +459,8 @@ starts it. It needs no terminal and runs in the foreground until a signal
 stops it. At its start it checks every table of `config.toml`, takes the web
 monitor lock of its climon2 home (`web/web.lock`) and listens on TCP at
 `127.0.0.1` and `::1`, on the port `web.port` sets and on no other address. While it
-runs, `web/state.json` in the home holds its process ID, its port, when it
-started and its version. The `web` folder and both files are readable by
+runs, `web/state.json` in the home holds its process ID, its port, the
+public addresses it serves, when it started and its version. The `web` folder and both files are readable by
 their owner alone, and they are private to climon2: their form can change
 with any version. On
 Windows no version folder holds a `climon2-web.exe` yet

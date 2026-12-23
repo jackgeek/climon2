@@ -10,7 +10,8 @@ same [climon2 home](../../../../GLOSSARY.md#sessions).
 Linux: the socket, the opening, and `pair`, `approve` and `cancel` for a
 pairing at `localhost` or, with
 [#1351](https://github.com/jackgeek/climon2/issues/1351), at a listed public
-address, and `reread`
+address, whose QR code `c2 web pair` draws
+([#1354](https://github.com/jackgeek/climon2/issues/1354)), and `reread`
 ([#1355](https://github.com/jackgeek/climon2/issues/1355)), which
 `c2 web revoke <browser>` sends. Nothing more of this page is implemented.**
 The commands themselves are decided on
@@ -42,7 +43,8 @@ A page for each message is written with the code that sends it.
 - The web monitor listens on a Unix domain socket in the private
   [runtime directory](../../../../GLOSSARY.md#sessions). Its state file,
   `web/state.json` in the climon2 home, names the path in its `socket`
-  member. The socket is there while the web monitor runs and is removed when
+  member, and in `addresses` the public addresses the web monitor serves
+  for this run. The socket is there while the web monitor runs and is removed when
   it stops.
 - Only the OS user can open it. On macOS and Linux the web monitor also checks
   that the peer has its own [UID](../TERMS.md#uid), as a session daemon does.
