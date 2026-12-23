@@ -11,7 +11,7 @@ watching for you.
 Each command runs in a climon2 **session**. The **monitor** is one terminal
 that tracks every session:
 
-- **Switch between sessions from one place.** Open the session list, type a
+- **Switch between sessions from one place.** Open the sessions list, type a
   few letters to find a session, and press Enter. You are now typing into it,
   as if it were a normal terminal.
 - **Find out when a session needs you.** climon2 watches each session's
@@ -53,21 +53,28 @@ c2 monitor
 ## Monitor keys
 
 A monitor command has a key of its own, or one that follows the **escape
-prefix**, Ctrl+]: press Ctrl+], let go, then press the key.
+prefix**, Ctrl+]: press Ctrl+] (or Ctrl+5, the same key to a terminal), let go,
+then press the key.
 
 | Keys | Action |
 | --- | --- |
-| Ctrl+G | Open the session list |
+| Ctrl+P | Open the command palette, which lists every command |
+| Ctrl+S | Show the sessions beside the session, in the sessions drawer |
+| Ctrl+G | Open the sessions list, with a search |
 | Ctrl+F | Jump to the session that needs attention |
 | Ctrl+L | Open the links dialog |
 | Ctrl+Y | Send the session's last copy to your clipboard |
+| Ctrl+E | Name the session, colour it or give it a note |
 | Ctrl+B | Show and change the keys |
-| Ctrl+] then `x` | Exit the monitor; sessions keep running |
+| Ctrl+] then X | Exit the monitor; sessions keep running |
 
-In the session list, type to search (by status, machine and title), use the arrow keys to move, Enter to
+In the sessions list, type to search (by status, machine, name and title), use the arrow keys to move, Enter to
 switch, Esc to cancel, and Del to end a session. Everything else you type goes
 to the session you are viewing. To send that session one of the keys above,
 press Ctrl+] first.
+
+To copy text, select it with the mouse and right-click. The
+[monitor guide](docs/for-humans/guide/monitor.md) has the rest.
 
 ## Sessions on other machines
 
@@ -85,12 +92,12 @@ choose addresses the other machine can reach with `c2 relay --listen
 <ip>:<port>`, once per address, such as `c2 r -l 0.0.0.0:7222 -l [::]:7222`
 for IPv4 and IPv6. Later relays listen there again until you choose
 otherwise. On Windows the relay warns you when a firewall may block an
-address. Each remote session shows in the session list with its machine's
+address. Each remote session shows in the sessions list with its machine's
 name in its own column, and you control it as you do a local one. A copy a
-remote session makes is offered through Ctrl+] then `c`, and its toast names
+remote session makes is offered through Ctrl+Y, and its toast names
 the machine.
 
-Ctrl+] then `l` opens the **links dialog**, where you pair, disconnect,
+Ctrl+L opens the **links dialog**, where you pair, disconnect,
 reconnect, rename and forget relays; the `c2 monitor` verbs `pair`, `list`,
 `edit`, `disconnect`, `reconnect` and `forget` (`p`, `l`, `e`, `d`, `r`, `f`)
 do the same from a shell. A session whose link is lost shows why in place of

@@ -454,7 +454,8 @@ of those or one of the keys under **The take-control key** below. Both keys
 always exist: leave one out to get its default. `take_control_key` cannot be `Ctrl+[` (that is
 Escape), and the two bindings cannot be the same key. Think twice before
 making `Ctrl+[` the escape prefix: Ctrl+[ is Escape, so it delays bare Escape,
-and in the monitor legacy Alt+s/x/j/? may trigger the shortcuts.
+and in the monitor an Alt key that your terminal sends as Escape and a letter
+can run the prefix command on that letter, such as Alt+X for Exit.
 
 **Clipboard.** When a program in a session copies text with OSC 52, the
 session keeps the copy, the [monitor](monitor.md#copies) announces it, and
@@ -505,17 +506,16 @@ path.
 
 **Key hints.** When `tui.show_key_hints` (default true) is false, the
 [monitor](monitor.md) hides the key hints it adds on its own. It never hides a
-binding or text from an app. Hints appear in the empty screen, the top row,
-the placeholder, the session list footer and toasts. False also stops the key
-introduction from opening at start-up. `Ctrl+B` still opens the key bindings
-screen. Your **Don't show again** choice is stored apart from this setting, in
-the [preferences file](../behaviour/monitor/saved-files.md), and never
-changes it.
+binding or text from an app. The hints are the command palette's key in the
+top row, the line under the empty screen and the take control screen that names
+a key, the key letters on the links dialog's buttons, and the notes at start-up
+that say how to open the palette and how to bring hidden drawers back.
+`Ctrl+B` still opens the key bindings screen.
 
 **Bell.** There is no bell setting. Toasts ring your terminal's bell unless
 `bell = false` is saved in the
-[preferences file](../behaviour/monitor/saved-files.md); the redesigned
-interface's "Toggle bell" command will save it for you. The old
+[preferences file](../behaviour/monitor/saved-files.md), which the monitor's
+"Toggle bell" command does for you. The old
 `monitor.bell` setting is [no longer used](#settings-no-longer-used) and is
 ignored.
 
@@ -673,12 +673,10 @@ ever change it.
 
 The `tui` section holds the settings of the monitor's terminal interface,
 specified in
-[Specify the tui settings and the preference and key binding files](https://github.com/jackgeek/climon2/issues/614).
-Most belong to the redesigned interface, whose design is in
-[`docs/tui/`](../../tui/README.md) and which is being built now: the monitor
-and `exec` already check every setting below, but today's monitor acts only
-on `show_key_hints`. The relay's interface will share them. Their defaults
-are under [Every setting](#every-setting).
+[Specify the tui settings and the preference and key binding files](https://github.com/jackgeek/climon2/issues/614);
+the interface's design is in [`docs/tui/`](../../tui/README.md). The relay's
+interface will share them. Their defaults are under
+[Every setting](#every-setting).
 
 **Who reads it.** The monitor checks `client`, `runtime`, `monitor` and `tui`.
 `exec` checks the whole file, `tui` included, so a mistake shows up at the
@@ -691,17 +689,14 @@ error exits 125 before anything starts.
 `tui.show_key_hints`, and `monitor.bell` gave way to the monitor's "Toggle
 bell" command, which turns the bell on or off and remembers your choice. Both
 old settings are [no longer used](#settings-no-longer-used). There is no chrome
-setting: the "Toggle chrome" command switches between a framed box for the
-session's status at the top of the screen and a single status row with
-borderless drawers, and remembers your choice. What the monitor remembers is
+setting: the "Toggle chrome" command switches between a frame round the session
+and no frame, with the top row and the drawers on a tinted background, and
+remembers your choice. What the monitor remembers is
 in [the files the monitor saves](../behaviour/monitor/saved-files.md).
 
-**Key hints.** `tui.show_key_hints` (default true) shows how to open the
-command palette in the status drawer, and the one-off first-run toast. False
-hides both and never hides a binding.
-
-**Session drawer widths.** The session list opens as a drawer on the left, in
-a small or a large size. A width is a whole number of cells from 8 to 65535,
+**Session drawer widths.** The [sessions drawer](monitor.md#the-sessions-drawer)
+is `small`, and the sessions list, the box with a search, is `large`; the list
+is never wider than 110 cells. A width is a whole number of cells from 8 to 65535,
 or exactly `"N%"` of the terminal's width, N a whole number from 1 to 100 with
 no spaces, decimals or leading zeros. The result stays between 8 cells and the
 terminal's width minus 10, and the large drawer is never narrower than the
@@ -712,7 +707,8 @@ the setting until you remove it from the preferences file.
 `small.min_width`, a whole number of cells from 8 to 65535, is the least a
 percentage gives the small drawer. It never raises a width in cells, whether
 set here or chosen in the monitor. While the small drawer would leave the
-session fewer than 60 columns, the drawer shrinks to one letter for each
+session fewer than 60 columns, the drawer
+[shows collapsed](monitor.md#collapsing-the-drawer), one letter for each
 session; it comes back when the terminal is wide enough.
 
 **Animations.** `animations` (true or false) turns every animation on or off.
@@ -745,9 +741,10 @@ ANSI names follow your terminal's theme; the others do not.
 
 **Theme.** Each status under `theme.status`, and every other element under
 `theme`, takes `color` and the true-or-false styles `bold`, `inverted`,
-`italic`, `fill` and `brighten`: the session list's highlighted row, selected
-session, titles and separators (`drawer`), the command palette (`palette`) and
-the status bar's slots (`bar`). A missing field takes the default above. `fill`
+`italic`, `fill` and `brighten`: the drawer and its lists (`drawer`), the
+chip that names a remote session's machine (`machine`), the command palette
+(`palette`) and the top row's slots (`bar`). A missing field takes the default
+above. `fill`
 draws the text on its colour mixed 30% into your terminal's background, a quiet
 fill, but only where the terminal answered the colour queries and takes 24-bit
 colour (`COLORTERM` is `truecolor` or `24bit`); `inverted` wins over it.
@@ -755,12 +752,21 @@ colour (`COLORTERM` is `truecolor` or `24bit`); `inverted` wins over it.
 text colour, every character keeping its own colour, under the same conditions;
 `inverted` is ignored while it is drawn, and used where it cannot be. Both
 `highlight` settings have both on, so a terminal that cannot draw the one shows
-the other. For a reversed highlight everywhere, set `brighten = false`. The
-status labels and the two `highlight` settings draw these styles so far;
-`drawer.highlight` styles the links dialog's highlighted relay too, and
-`palette.highlight` the key bindings screen's highlighted command. A toast
-border under `theme.toast` reads only `color`. Borders follow the session's own
-colour and have no setting. `drawer.background` colours the drawers with chrome
+the other. For a reversed highlight everywhere, set `brighten = false`.
+`drawer.highlight` styles the links dialog's highlighted relay, the focused
+button and selected text too, and `palette.highlight` the key bindings
+screen's highlighted command. `drawer.selected` gives the frame's colour for a
+session without one, and only its `bold` and `italic` style the selected row's
+title. A toast border under `theme.toast` reads only `color`. The frame of a
+session with a colour follows that colour, and the line round a box such as the
+palette is gray; neither has a setting.
+
+The monitor checks these settings but does not act on them yet, and draws those
+elements at their defaults: `drawer.title`, `drawer.separator`,
+`palette.match`, `palette.keys`, `palette.unavailable`, and everything under
+`bar`.
+
+ `drawer.background` colours the drawers with chrome
 off: `"auto"` blends your terminal's own background slightly toward its text
 colour, `"default"` draws no tint, and any colour paints it.
 
@@ -817,7 +823,7 @@ with the prefix `Ctrl+P`, the palette has no key until you give it one. A key
 you give a command is taken from any other command that had it, which may
 leave that command with no key; you can still run it from the palette.
 
-**The take-control key.** `client.take_control_key` defaults to `t`, in
+**The take-control key.** `client.take_control_key` defaults to `T`, in
 the monitor and in `c2 attach`, which takes control only while the session is
 shown as controlled elsewhere or not controlled here. It is one printable
 character other than a space, `Shift` and a letter, or one of the `Ctrl`
@@ -853,11 +859,10 @@ and `Shift+Tab moves between areas`.
 
 ### The status bar items
 
-The status drawer, the framed box at the top of the screen, shows the
-session's label and the command-palette hint in its top border and a row of
-slots inside: status, control, key mode, error and links. With chrome off a
-single status bar row shows the same. `tui.status_bar.items` chooses what
-both show, in what order and how wide:
+The top row of the monitor shows the session's label, a row of slots (status,
+control, key mode, error and links) and the command-palette hint, to the right
+of the sessions drawer's heading. `tui.status_bar.items` chooses what it shows,
+in what order and how wide, whether chrome is on or off:
 
 ```toml
 [[tui.status_bar.items]]
@@ -876,11 +881,9 @@ item = "palette_hint"
 ```
 
 Each entry names one `item`: `status`, `control`, `key_mode`, `error`,
-`links` (which machine [the session comes from](links.md#in-the-redesigned-monitor)),
+`links` (which machine [the session comes from](links.md#what-the-monitor-shows)),
 `label` (the session's name and title) or `palette_hint`. The list
-order is the order on screen, and an item you leave out is hidden. In the
-status drawer the label and the hint stay in the top border; the other items
-fill the row inside.
+order is the order on screen, and an item you leave out is hidden.
 
 `width` is optional: a whole number of cells from 1 to 65535, or `"N%"` of
 the row, N a whole number from 1 to 100. An item with a width always takes
@@ -888,9 +891,9 @@ exactly that space, padded or cut with `…`; without one it takes the width of
 what it shows. When the row is too narrow, items are dropped from the end of
 the list first. `links` without a width first loses the name after its marks.
 
-A long label, such as a remote session's name and title with its machine, can
-push the items after it off the bar. Give `label` a width to keep them on it:
-a longer label is cut with `…`. This list keeps the bar's usual order and
+A long label, a session's name and a long title, can push the items after it
+off the row. Give `label` a width to keep them on it:
+a longer label is cut with `…`. This list keeps the usual order and
 gives the label at most 40% of the row:
 
 ```toml
@@ -917,7 +920,7 @@ item = "links"
 item = "palette_hint"
 ```
 
-Without the setting, the drawer and the bar look as the
+Without the setting, the row looks as the
 [chrome specification](../behaviour/monitor/chrome.md#choosing-the-items)
 describes. The setting is read only at start-up, and the web monitor will not
 read it. Its errors, with entries counted from 1, follow the other `tui`
