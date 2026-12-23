@@ -204,8 +204,8 @@ impl Refusal {
     }
 }
 
-/// The address of the web monitor that listens on `port`: `localhost` on
-/// that port, the one address it is served at so far.
+/// The local address of the web monitor that listens on `port`:
+/// `localhost` on that port, as a browser names it.
 pub(crate) fn localhost(port: u16) -> String {
     format!("http://localhost:{port}")
 }

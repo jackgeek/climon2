@@ -1,21 +1,26 @@
 //! What `c2 web` is told (spec #1300; resolution #1142, items 1 and 6):
-//! nothing, which runs the web monitor, or a verb: `pair` for the web
-//! monitor already running, `revoke` for the home's paired browsers and
-//! passkeys whether one runs or not. Pure data: nothing here opens a socket or reads a file.
-use crate::cli::{Syntax, UsageError};
-use std::ffi::OsString;
+//! nothing but flags, which runs the web monitor, or a verb: `pair` for the
+//! web monitor already running, `revoke` for the home's paired browsers
+//! and passkeys whether one runs or not. Pure data: nothing here opens a
+//! socket or reads a file.
+use crate::{
+    cli::{
+        Syntax, UsageError,
+        flags::{PORT, TRANSPORT, WEB_ADDRESS},
+    },
+    config::web::{self, Origin, Transport, WebConfig, WebSettings},
+};
+use std::ffi::{OsStr, OsString};
 
 const PAIR: &str = "pair";
 const REVOKE: &str = "revoke";
 
 /// The arguments of `c2 web`, and of the web monitor's executable the CLI
-/// hands them to. The flags that replace a setting for one run, and the
-/// other verbs, arrive with their own tickets.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+/// hands them to. The other verbs arrive with their own tickets.
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum WebArgs {
-    /// Bare `c2 web`: the web monitor itself.
-    #[default]
-    Run,
+    /// `c2 web` and its flags: the web monitor itself.
+    Run(Replaced),
     /// `c2 web pair`: pair a browser with the web monitor that runs
     /// (resolution #1142, items 8 to 10). It takes nothing yet: the choice
     /// of a public address comes with those addresses.
@@ -27,6 +32,112 @@ pub enum WebArgs {
     /// Revoking everything comes with
     /// [#1357](https://github.com/jackgeek/climon2/issues/1357).
     Revoke(String),
+}
+
+impl Default for WebArgs {
+    /// Bare `c2 web`.
+    fn default() -> Self {
+        Self::Run(Replaced::default())
+    }
+}
+
+/// What the flags of `c2 web` put in place of a setting, for that run
+/// only (resolution #1142, item 6). Nothing here is ever written to
+/// `config.toml`.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Replaced {
+    /// `--port`: in place of `web.port`.
+    pub port: Option<u16>,
+    /// Each `--address`, in order, none twice, in place of all of
+    /// `web.addresses`; empty when none was given.
+    pub addresses: Vec<Origin>,
+    /// `--transport`: in place of `web.transport`.
+    pub transport: Option<Transport>,
+}
+
+impl Replaced {
+    /// Flags in their long form, each with its value: `--port` and
+    /// `--transport` at most once, `--address` for each address. A value
+    /// its setting would refuse is a usage error, and so is anything else.
+    fn parse(arguments: &[OsString]) -> Result<Self, UsageError> {
+        let mut replaced = Self::default();
+        for pair in arguments.chunks(2) {
+            let [flag, value] = pair else {
+                return Err(UsageError);
+            };
+            let value = value.to_str().ok_or(UsageError)?;
+            replaced.take(flag, value).ok_or(UsageError)?;
+        }
+        Ok(replaced)
+    }
+
+    /// Takes the `value` of `flag`. None when the flag is not one of the
+    /// three, is given a second time, or has a value its setting refuses.
+    fn take(&mut self, flag: &OsStr, value: &str) -> Option<()> {
+        if flag == PORT.long {
+            once(&mut self.port, web::port(value))
+        } else if flag == TRANSPORT.long {
+            once(&mut self.transport, Transport::parse(value))
+        } else if flag == WEB_ADDRESS.long {
+            self.address(Origin::parse(value)?)
+        } else {
+            None
+        }
+    }
+
+    /// Takes one more address. None for one given already, and for one
+    /// more than `web.addresses` may list.
+    fn address(&mut self, address: Origin) -> Option<()> {
+        let room = self.addresses.len() < usize::from(web::MOST_ADDRESSES);
+        if !room || self.addresses.contains(&address) {
+            return None;
+        }
+        self.addresses.push(address);
+        Some(())
+    }
+
+    /// These flags as [`WebArgs::parse`] reads them back.
+    fn arguments(&self) -> Vec<OsString> {
+        let port = self.port.map(|port| (PORT, port.to_string()));
+        let addresses = self.addresses.iter();
+        let addresses = addresses.map(|address| (WEB_ADDRESS, address.to_string()));
+        let transport = self.transport.as_ref();
+        let transport = transport.map(|transport| (TRANSPORT, transport.name().to_owned()));
+        let given = port.into_iter().chain(addresses).chain(transport);
+        given
+            .flat_map(|(flag, value)| [flag.long.into(), value.into()])
+            .collect()
+    }
+
+    /// `settings` as they are for this run: each flag given is in place of
+    /// its setting, and every other setting is as it was.
+    pub fn over(&self, settings: &WebSettings) -> WebSettings {
+        let mut settings = settings.clone();
+        settings.port = self.port.unwrap_or(settings.port);
+        if !self.addresses.is_empty() {
+            settings.addresses.clone_from(&self.addresses);
+        }
+        if let Some(transport) = &self.transport {
+            settings.transport = transport.clone();
+        }
+        settings
+    }
+
+    /// `config` as it is for this run (see [`Self::over`]).
+    pub fn applied(&self, config: WebConfig) -> WebConfig {
+        let web = self.over(config.web());
+        config.with_web(web)
+    }
+}
+
+/// Puts `value` in `place`. None when there is no value, or the place
+/// holds one already.
+fn once<T>(place: &mut Option<T>, value: Option<T>) -> Option<()> {
+    if place.is_some() {
+        return None;
+    }
+    *place = Some(value?);
+    Some(())
 }
 
 /// How each verb is written, in usage order.
@@ -67,25 +178,24 @@ pub fn verbs() -> Vec<&'static Syntax> {
 }
 
 impl WebArgs {
-    /// Nothing, `pair` by its name or its shortcut alone, or `revoke` by
-    /// either with the one browser or passkey it takes. Anything else is a
-    /// usage error.
+    /// `pair` by its name or its shortcut alone, `revoke` by either with the
+    /// one browser or passkey it takes, or the flags of the web monitor
+    /// itself, which may be none. Anything else is a usage error.
     pub fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Self, UsageError> {
         let arguments: Vec<_> = arguments.into_iter().collect();
         match arguments.as_slice() {
-            [] => Ok(Self::Run),
             [verb] if names(&VERBS[0], verb) => Ok(Self::Pair),
             [verb, named] if names(&VERBS[1], verb) => {
                 browser(named).map(Self::Revoke).ok_or(UsageError)
             }
-            _ => Err(UsageError),
+            flags => Replaced::parse(flags).map(Self::Run),
         }
     }
 
     /// These arguments as [`WebArgs::parse`] reads them back.
     pub fn arguments(&self) -> Vec<OsString> {
         match self {
-            Self::Run => Vec::new(),
+            Self::Run(replaced) => replaced.arguments(),
             Self::Pair => vec![OsString::from(PAIR)],
             Self::Revoke(browser) => vec![OsString::from(REVOKE), OsString::from(browser)],
         }

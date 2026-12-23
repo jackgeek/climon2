@@ -547,6 +547,7 @@ mod tests {
         passkeys::tests::counted,
         preferences::tests::preferences_in,
         push::tests::{Kept, offered},
+        request::Addresses,
         signin::tests::{HERE, paired_at},
         site::tests::zeros,
         socket::{
@@ -584,7 +585,7 @@ mod tests {
                 Subscribers,
                 tests::{KEY_FILE, SUBSCRIPTION, SUBSCRIPTIONS_FILE},
             },
-            request::{Post, Posting},
+            request::{Addresses, Post, Posting},
             signin::tests::paired_at,
             site::Site,
             socket::{
@@ -642,6 +643,11 @@ mod tests {
             let most = padded(&request, MESSAGE_MOST);
             assert_eq!(most.len(), 65_536);
             hall.sent(browser.get_ref(), vec![Frame::text(most)], AT);
+            // The end of so long a message may arrive after that turn.
+            give_up::wait_for("the answer to arrive", || {
+                hall.turn(&[true], AT);
+                (!quiet(browser.get_ref())).then_some(())
+            });
             assert_eq!(told(&mut browser)["id"], 1);
             assert_eq!(told(&mut browser)["bell"], true);
             assert_eq!(hall.views.len(), 1);
@@ -734,9 +740,12 @@ mod tests {
             let sent = framed(vec![long, after.clone()]);
             let mut stream = browser.get_ref().try_clone().unwrap();
             let sending = std::thread::spawn(move || stream.write_all(&sent).unwrap());
-            give_up::wait_for("all of it to be taken", || {
+            // The connection can hold all of it unread, so a writer that is
+            // done says nothing of what was read: the close does. It is looked
+            // for only then, as `quiet` would make the writer's side not wait.
+            give_up::wait_for("all of it to be sent and the close to arrive", || {
                 hall.turn(&[true], AT + SECOND);
-                sending.is_finished().then_some(())
+                (sending.is_finished() && !quiet(browser.get_ref())).then_some(())
             });
             sending.join().unwrap();
             let Frame::Close(Some(frame)) = browser.read().unwrap() else {
@@ -834,7 +843,7 @@ mod tests {
                     // The system gives no randomness for a code.
                     fails: vec![("unavailable", |hall| {
                         let dry = |_: &mut [u8]| Err(std::io::Error::other("dry"));
-                        hall.site = Site::new(hall.home.path(), 7280, dry);
+                        hall.site = Site::new(hall.home.path(), Addresses::new(7280, &[]), dry);
                     })],
                 },
                 Built {
@@ -1289,7 +1298,7 @@ mod tests {
                 notifications,
                 carried,
                 preferences: preferences_in(home.path()),
-                site: Site::new(home.path(), 7280, zeros),
+                site: Site::new(home.path(), Addresses::new(7280, &[]), zeros),
                 passkeys: Passkeys::of(home.path(), counted),
                 revoking: Revoking::of(home.path()),
                 home,

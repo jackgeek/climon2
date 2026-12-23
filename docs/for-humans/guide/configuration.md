@@ -689,7 +689,9 @@ once, when it starts. Besides it, the web monitor uses `client.escape_prefix`,
   `"https://Web.Example.com:443"` is `"https://web.example.com"`. An address
   given as numbers, such as `"https://192.0.2.1"`, is refused.
 - `web.transport` is `"none"` or a transport plugin's name: 1 to 32 of `a-z`,
-  `0-9` and `-`, starting with a letter.
+  `0-9` and `-`, starting with a letter. This version has no transport
+  plugins, so [`c2 web`](commands.md#the-web-monitor) stops when the setting
+  names one.
 - `web.notifications.extra_push_hosts` lists host names exactly, with no
   wildcard, scheme or port, such as `"push.example.com"`.
 - `web.header.items` and `web.strip.items` take the seven items of
@@ -701,6 +703,10 @@ A list that names one entry twice is refused, naming the second, such as
 `web.addresses[2]: "https://a.example" is listed twice`. `c2 config set`
 writes every `web` setting, the two item lists as one inline array, such as
 `[{ item = "status" }, { item = "label", width = 240 }]`.
+
+`c2 web` takes `--port`, `--address` and `--transport`, which each take the
+place of `web.port`, `web.addresses` and `web.transport` for one run. They
+never change the file.
 
 ## Who reads what
 

@@ -72,12 +72,12 @@ fn it_serves_on_loopback_until_a_signal_stops_it() {
             }
         }
         let state_file = web.state_file().to_owned();
-        let start_line = web::start_line(web.port());
+        let start_lines = web::start_lines(web.port());
         let stopped = web.stop(signal);
         assert_eq!(stopped.status.code(), Some(status), "{signal}");
         assert_eq!(
             web::lines(&stopped.stdout),
-            [start_line, format!("c2 web: stopped: {cause}")],
+            [start_lines, vec![format!("c2 web: stopped: {cause}")]].concat(),
             "{signal}"
         );
         assert_eq!(text(&stopped.stderr), "", "{signal}");
@@ -92,7 +92,12 @@ fn it_serves_on_loopback_until_a_signal_stops_it() {
 fn an_argument_is_a_usage_error_that_touches_no_home() {
     let home = Isolation::new();
     for args in [
-        &["--port", "1"][..],
+        &["-p", "1"][..],
+        &["--port", "0"],
+        &["--port"],
+        &["--address", "http://web.example.com"],
+        &["--transport", "None"],
+        &["--transport", "none", "pair"],
         &["status"],
         &["--force"],
         &["pair", "now"],
@@ -103,7 +108,10 @@ fn an_argument_is_a_usage_error_that_touches_no_home() {
         let said = text(&refused.stderr);
         assert!(said.starts_with("climon2: error: "), "{said}");
         assert!(
-            said.ends_with("\nusage: c2 web [-f] [<verb>]\nRun 'c2 web --help' for more.\n"),
+            said.ends_with(
+                "\nusage: c2 web [-f] [-p <port>] [-a <https origin>]... [-t <name>|none] \
+                 [<verb>]\nRun 'c2 web --help' for more.\n"
+            ),
             "{said}"
         );
     }
@@ -652,7 +660,7 @@ fn a_still_running_record_comes_every_24_hours_on_the_tests_clock() {
 }
 
 /// D2, D14: the log of a run has one start record, with the settings of
-/// `config.toml` and the release's limits, and one stop record. The two
+/// `config.toml` and the release's limits, and one stop record. The
 /// lines on the terminal are dated in local time, here five and a half hours
 /// ahead of UTC, by the clock that dates the state file.
 #[test]
@@ -702,7 +710,8 @@ fn a_run_records_its_start_and_its_stop_and_dates_its_lines_in_local_time() {
         let (hours, minutes) = (seconds / 3600, seconds / 60 % 60);
         format!("{hours:02}:{minutes:02}:{:02}", seconds % 60)
     };
-    assert_eq!(times, [local(0), local(90)], "{printed}");
+    let start = [local(0), local(0), local(0), local(0)];
+    assert_eq!(times, [&start[..], &[local(90)]].concat(), "{printed}");
     home.assert_clean();
 }
 
@@ -718,11 +727,13 @@ fn a_log_that_cannot_be_opened_leaves_it_serving() {
         b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n",
     );
     assert!(Answer::parse(&answer).is_some(), "{answer:?}");
+    let web_port = web.port();
     let stopped = web.stop(Signal::SIGTERM);
     assert_eq!(stopped.status.code(), Some(143));
     let lines = web::lines(&stopped.stdout);
-    assert_eq!(lines.len(), 3, "{lines:?}");
-    let said = &lines[1];
+    assert_eq!(lines.len(), 6, "{lines:?}");
+    assert_eq!(lines[..4], web::start_lines(web_port));
+    let said = &lines[4];
     assert!(said.starts_with("c2 web: this run has no log ("), "{said}");
     assert!(
         said.ends_with("). The web monitor keeps serving."),

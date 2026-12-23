@@ -434,7 +434,7 @@ mod tests {
         browsers,
         key::tests::{BASE_POINT, CHECK_OF_BASE, ID_OF_BASE, text as key_text},
         pairing::{CODE_LASTS, Why},
-        request::{Post, Posting},
+        request::{Addresses, Post, Posting},
         site::tests::{AT, zeros},
     };
     use climon2_test_term::give_up;
@@ -457,7 +457,7 @@ mod tests {
     fn desk() -> Desk {
         let folder = tempfile::tempdir().unwrap();
         let control = Control::listen(&folder.path().join("web.sock")).unwrap();
-        let site = Site::new(folder.path(), 7280, zeros);
+        let site = Site::new(folder.path(), Addresses::new(7280, &[]), zeros);
         Desk {
             folder,
             control,

@@ -73,6 +73,52 @@ fn web_and_w_run_the_web_monitor_of_the_clis_own_version() {
     }
 }
 
+/// C6: the flags that replace a setting for one run are handed to the web
+/// monitor in their long forms, whichever form was written, after
+/// `--force`, which is the CLI's own.
+#[test]
+fn the_flags_of_web_are_handed_to_the_web_monitor_in_their_long_forms() {
+    let root = tempfile::tempdir().unwrap();
+    let root_path = root.path().canonicalize().unwrap();
+    let cli = executable_home(&root_path);
+    let record = root_path.join("started");
+    recording_web_monitor(&cli, &record);
+    let web = cli.with_file_name("climon2-web");
+    let long = [
+        "--port",
+        "7399",
+        "--address",
+        "https://web.example.com",
+        "--address",
+        "https://tunnel.example.net:8443",
+        "--transport",
+        "none",
+    ];
+    let short = [
+        "-a",
+        "https://web.example.com",
+        "-t",
+        "none",
+        "-a",
+        "https://tunnel.example.net:8443",
+        "-p",
+        "7399",
+    ];
+    for args in [
+        [&["web"][..], &long].concat(),
+        [&["w"][..], &short].concat(),
+        [&["web", "-f"][..], &short].concat(),
+    ] {
+        let _ = fs::remove_file(&record);
+        let output = run(&cli, &root_path.join("home"), &args);
+        assert_eq!(output.status.code(), Some(7), "{args:?}: {output:?}");
+        let started = fs::read_to_string(&record).unwrap();
+        let handed = [&[web.to_str().unwrap()][..], &long].concat();
+        assert_eq!(started.lines().collect::<Vec<_>>(), handed, "{args:?}");
+    }
+    assert!(!root_path.join("home/config.toml").exists());
+}
+
 #[test]
 fn a_version_without_a_web_monitor_fails_naming_the_version() {
     let root = tempfile::tempdir().unwrap();
@@ -99,13 +145,24 @@ fn a_web_usage_error_starts_nothing_and_touches_no_home() {
     let record = root_path.join("started");
     recording_web_monitor(&cli, &record);
     let home = root_path.join("home");
-    for args in [&["web", "extra"][..], &["w", "-z"], &["web", "-f", "-f"]] {
+    for args in [
+        &["web", "extra"][..],
+        &["w", "-z"],
+        &["web", "-f", "-f"],
+        &["web", "-p", "0"],
+        &["web", "-a", "http://web.example.com"],
+        &["web", "-t", "None"],
+        &["web", "-p"],
+    ] {
         let output = run(&cli, &home, args);
         assert_eq!(output.status.code(), Some(2), "{args:?}");
         let stderr = String::from_utf8(output.stderr).unwrap();
         assert!(stderr.starts_with("climon2: error: "), "{stderr}");
         assert!(
-            stderr.ends_with("\nusage: c2 web [-f] [<verb>]\nRun 'c2 web --help' for more.\n"),
+            stderr.ends_with(
+                "\nusage: c2 web [-f] [-p <port>] [-a <https origin>]... [-t <name>|none] \
+                 [<verb>]\nRun 'c2 web --help' for more.\n"
+            ),
             "{stderr}"
         );
     }

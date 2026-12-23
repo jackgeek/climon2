@@ -13,6 +13,11 @@
 //! state where the loop reads it (`board.rs`). The page itself still shows
 //! an empty terminal: it signs in with a later ticket.
 //!
+//! When it starts it says who can read the traffic of each address it is
+//! served at (`described.rs`). A transport plugin's address would reach
+//! it through one seam (`transport.rs`), which no shipped build drives
+//! yet.
+//!
 //! The web monitor runs on macOS and Linux. On Windows its executable only
 //! says that it is not available there yet
 //! (`climon2_platform::loopback::served`), until
@@ -25,6 +30,7 @@ mod browsers;
 mod clock;
 mod code;
 mod control;
+mod described;
 mod heartbeat;
 mod hello;
 mod json;
@@ -56,6 +62,7 @@ mod state;
 mod supplied;
 mod telling;
 mod terminal;
+mod transport;
 mod views;
 mod visitors;
 

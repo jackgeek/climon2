@@ -65,7 +65,7 @@ mod tests {
         hello::tests::HELLO,
         key::tests::{BASE_POINT, CHECK_OF_BASE, DOUBLED, text as key_text},
         pairing::{Starter, tests::browser as named},
-        request::{Post, Posting},
+        request::{Addresses, Post, Posting},
         signin::tests::{HERE, paired_at},
         site::Site,
         socket::tests::{closing, framed, rest},
@@ -607,7 +607,7 @@ mod tests {
         assert!(quiet(view.get_ref()), "the pairing is as it was");
 
         let mut hall = Hall::new();
-        hall.site = Site::new(hall.home.path(), 7280, |_| {
+        hall.site = Site::new(hall.home.path(), Addresses::new(7280, &[]), |_| {
             Err(std::io::Error::other("dry"))
         });
         let mut view = hall.opened();

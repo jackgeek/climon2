@@ -11,11 +11,13 @@ use crate::{
     preferences::Preferences,
     push::Subscribers,
     records::Records,
+    request::Addresses,
     setup::Setup,
     site::Site,
     views::{News, Revoking, Views},
     visitors::{Desk, MOST, Visitors},
 };
+use climon2_core::config::web::Origin;
 use climon2_platform::{
     randomness,
     waiting::{self, Interest, Watch},
@@ -39,6 +41,8 @@ pub(crate) struct Doors<'a> {
     pub(crate) control: &'a mut Control,
     /// The home's `web` folder.
     pub(crate) folder: &'a Path,
+    /// The public addresses its settings list.
+    pub(crate) addresses: &'a [Origin],
     /// Where the newest state of the monitor is put.
     pub(crate) board: &'a Board,
     /// What each web view is told of the configuration.
@@ -71,13 +75,13 @@ struct Hall<'a> {
 impl<'a> Hall<'a> {
     /// The hall behind `doors`, with nobody in it yet.
     fn behind(doors: Doors<'a>) -> io::Result<Self> {
-        let port = port(doors.listeners)?;
+        let addresses = Addresses::new(port(doors.listeners)?, doors.addresses);
         Ok(Self {
             listeners: doors.listeners,
             control: doors.control,
-            visitors: Visitors::of(port),
+            visitors: Visitors::of(addresses.clone()),
             views: Views::default(),
-            site: Site::new(doors.folder, port, randomness::fill),
+            site: Site::new(doors.folder, addresses, randomness::fill),
             passkeys: Passkeys::of(doors.folder, randomness::fill),
             board: doors.board,
             setup: doors.setup,
@@ -310,6 +314,9 @@ pub(crate) mod tests {
         setup: Setup,
         preferences: Preferences,
         notifications: Subscribers,
+        /// The public addresses its web monitor lists: none, unless a
+        /// test names some.
+        addresses: Vec<Origin>,
     }
 
     impl Place {
@@ -324,6 +331,7 @@ pub(crate) mod tests {
                 control,
                 board: Board::default(),
                 setup: Setup::of(&config),
+                addresses: Vec::new(),
             }
         }
 
@@ -332,6 +340,7 @@ pub(crate) mod tests {
                 listeners,
                 control: &mut self.control,
                 folder: self.folder.path(),
+                addresses: &self.addresses,
                 board: &self.board,
                 setup: &self.setup,
                 preferences: &mut self.preferences,
@@ -343,10 +352,17 @@ pub(crate) mod tests {
     /// Serves on a loopback listener until `visit` returns, then stops
     /// with signal 15 and gives what `visit` returned.
     fn served<T>(visit: impl FnOnce(SocketAddr) -> T) -> T {
+        served_at(Vec::new(), visit)
+    }
+
+    /// As [`served`], by a web monitor that lists the public addresses
+    /// `listed`.
+    fn served_at<T>(listed: Vec<Origin>, visit: impl FnOnce(SocketAddr) -> T) -> T {
         let listener = Loopback::V4.listen(0).unwrap().expect("IPv4 loopback");
         let address = listener.local_addr().unwrap();
         let stop = AtomicU32::new(0);
         let (listeners, mut place) = ([listener], Place::new());
+        place.addresses = listed;
         thread::scope(|scope| {
             let serving = scope.spawn(|| {
                 until_stopped(
@@ -517,6 +533,29 @@ pub(crate) mod tests {
                     stream.write_all(&[*byte]).unwrap();
                 }
                 assert_eq!(&answer(&stream), expected, "{}", request.escape_ascii());
+            }
+        });
+    }
+
+    /// R4 and R5 over a real connection: the web monitor is served at the
+    /// public addresses its settings list and at `localhost`, and at no
+    /// other name.
+    #[test]
+    fn the_listed_public_addresses_are_served() {
+        let listed = Origin::parse("https://web.example.com").unwrap();
+        served_at(vec![listed], |address| {
+            let asked = |host: &str| {
+                let mut stream = visitor(address);
+                let request = format!("GET /nothing HTTP/1.1\r\nHost: {host}\r\n\r\n");
+                stream.write_all(request.as_bytes()).unwrap();
+                answer(&stream)
+            };
+            for host in ["web.example.com", "localhost"] {
+                assert_eq!(asked(host), not_found(), "{host}");
+            }
+            for host in ["web.example.com:8443", "unlisted.example.org"] {
+                let refused = sent(Refusal::ADDRESS.answer(true));
+                assert_eq!(asked(host), refused, "{host}");
             }
         });
     }
@@ -693,7 +732,7 @@ pub(crate) mod tests {
             (client, listener.accept().unwrap().0)
         };
         let (_clients, mut waiting): (Vec<_>, Vec<_>) = (0..70).map(|_| connected()).unzip();
-        let mut visitors = Visitors::of(7280);
+        let mut visitors = Visitors::of(Addresses::new(7280, &[]));
         let mut desk = crate::visitors::tests::desk();
         admit(|| waiting.pop(), START, &mut visitors, &mut desk);
         assert_eq!((waiting.len(), visitors.len()), (6, 64));

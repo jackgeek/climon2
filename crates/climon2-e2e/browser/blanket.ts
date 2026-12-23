@@ -159,7 +159,8 @@ async function storedIn(page: Page): Promise<string[]> {
       }
       database.close();
     }
-    for (const name of await caches.keys()) {
+    // A page that the browser gives no secure context has no caches.
+    for (const name of "caches" in globalThis ? await caches.keys() : []) {
       found.push(name);
       const cache = await caches.open(name);
       for (const request of await cache.keys()) {
