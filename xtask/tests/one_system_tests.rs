@@ -28,14 +28,6 @@ use std::{
     process::{Command, Stdio},
 };
 
-/// One-system test files that no job of `check.yml` runs in any tier, each with
-/// the reason it is allowed.
-const RUN_BY_NO_JOB: [&str; 1] = [
-    // The mutation runner's Windows tests: no job runs `xtask`'s tests on
-    // Windows but the dist, install and workflow ones.
-    "xtask/tests/mutation_runner_windows.rs",
-];
-
 /// The tier a pull request that changes `paths` into `main` has on `system`.
 fn tier(paths: &[&str], system: &str) -> &'static str {
     let mut child = Command::new("python3")
@@ -123,7 +115,7 @@ fn a_change_to_a_one_system_test_file_runs_every_test_program_that_includes_it()
             missed.insert(path);
         }
     }
-    assert_eq!(missed, RUN_BY_NO_JOB.map(str::to_owned).into());
+    assert!(missed.is_empty(), "{missed:#?}");
     // The scan reads both systems' files, so an empty answer is no pass.
     assert!(seen["windows"] > 30 && seen["macos"] > 5, "{seen:?}");
 }
@@ -145,6 +137,20 @@ fn a_test_file_several_systems_compile_needs_no_systems_full_tests() {
                 .collect();
             panic!("the name says only {system} compiles these, and more do: {wrong:?}");
         }
+    }
+}
+
+/// #2043: every pull request into `main` runs the mutation runner's Windows
+/// tests, so one that changes `tools/test-mutation.py` does.
+#[test]
+fn every_tier_runs_the_mutation_runners_windows_tests() {
+    let jobs = check_yml();
+    for tier in ["smoke", "platform", "full"] {
+        assert_eq!(
+            jobs.running("windows", tier, "xtask", "mutation_runner_windows"),
+            ["windows-dist"],
+            "{tier}"
+        );
     }
 }
 

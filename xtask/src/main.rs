@@ -367,6 +367,8 @@ const WINDOWS_TESTS: &[&[&str]] = &[
         "install",
         "--test",
         "workflows",
+        "--test",
+        "mutation_runner_windows",
         "--no-fail-fast",
     ],
     &[

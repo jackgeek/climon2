@@ -790,10 +790,13 @@ jobs:
       - name: Test the PE checks and the dist code
         run: |
           cargo test --locked -p xtask --bin xtask --no-fail-fast -- pe:: dist::
-      # Runs even after the step above failed, so one run shows every failure (#1103).
-      - name: Test the Windows dist and install and this job
+      # Runs even after the step above failed, so one run shows every failure
+      # (#1103). The mutation runner's Windows tests are here (#2043) because
+      # this job already builds xtask's tests and runs on every pull request
+      # into main, so a change to tools/test-mutation.py runs them too.
+      - name: Test the Windows dist and install, this job and the mutation runner
         if: ${{ !cancelled() }}
-        run: cargo test --locked -p xtask --test dist --test install --test workflows --no-fail-fast
+        run: cargo test --locked -p xtask --test dist --test install --test workflows --test mutation_runner_windows --no-fail-fast
       - name: Build and verify the Windows release zip
         run: cargo xtask dist
       - uses: actions/upload-artifact@v4

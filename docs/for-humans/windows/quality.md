@@ -100,7 +100,7 @@ as `exec_windows.rs`:
 
 | Job | When | What it does |
 | --- | --- | --- |
-| Dist | Always | Builds the release zip with `cargo xtask dist`, after testing that command's own checks and `cargo xtask install` |
+| Dist | Always | Builds the release zip with `cargo xtask dist`, after testing that command's own checks and `cargo xtask install`; also the mutation runner's Windows tests, `xtask/tests/mutation_runner_windows.rs` ([#2043](https://github.com/jackgeek/climon2/issues/2043)) |
 | Smoke | Always | The smoke test, `smoke_windows.rs`, against that exact zip |
 | Platform | When affected | The whole `climon2-platform` package, the launcher's and the installer's tests, and clippy over those three packages |
 | Scenarios | When affected | The platform scenarios, `scenarios_windows.rs` and `scenarios_windows_relays.rs`, against that exact zip |
