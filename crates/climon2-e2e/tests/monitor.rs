@@ -605,8 +605,8 @@ fn installed_monitor_refuses_limits_that_cannot_hold_the_largest_session_model()
     package.assert_clean();
 }
 
-/// CFG-01 (Monitor): `tui.show_key_hints = false` removes the empty state's
-/// hint but no binding, so prefix+x still exits 0. Unknown and unrelated
+/// CFG-01 (Monitor): `tui.show_key_hints = false` shows no key
+/// hint and removes no binding, so prefix+x still exits 0. Unknown and unrelated
 /// settings, an invalid `scrollback` and the removed `monitor.bell` and
 /// `monitor.show_key_hints` among them, are ignored.
 #[test]
@@ -779,9 +779,8 @@ fn drawer_monitor(rows: u16, cols: u16, lines: &[&str]) -> String {
 /// [`expected_screen`] with chrome on, as a monitor with no saved
 /// preferences opens: the band, with the palette's hint, above the
 /// framed empty state.
-fn drawer_screen(rows: u16, cols: u16, prefix: &str) -> String {
-    let exit = format!("Press {} then X to exit.", shown(prefix));
-    framed_below(rows, cols, Some(SESSIONS_HINT), &[EMPTY, &exit])
+fn drawer_screen(rows: u16, cols: u16) -> String {
+    framed_below(rows, cols, Some(SESSIONS_HINT), &[EMPTY])
 }
 
 /// A host `rows` by `cols` with chrome on and no session selected (#1475):
@@ -823,23 +822,9 @@ fn centred_below(top: &str, rows: u16, cols: u16, lines: &[&str]) -> String {
         .join("\n")
 }
 
-/// How the monitor shows `prefix` in its hints (KEY-12): `Ctrl+]` as
-/// `Ctrl+5`, any other as it is written.
-fn shown(prefix: &str) -> &str {
-    match prefix {
-        "Ctrl+]" => "Ctrl+5",
-        other => other,
-    }
-}
-
-/// The empty monitor with its key hint naming the exit command's key after
-/// `prefix`.
-fn expected_screen(rows: u16, cols: u16, prefix: &str) -> String {
-    empty_monitor(
-        rows,
-        cols,
-        &[EMPTY, &format!("Press {} then X to exit.", shown(prefix))],
-    )
+/// The empty monitor with no session and nothing else to say.
+fn expected_screen(rows: u16, cols: u16) -> String {
+    empty_monitor(rows, cols, &[EMPTY])
 }
 
 /// The monitor owns the host: its own alternate screen showing the top row and
@@ -962,8 +947,7 @@ fn monitor_process(package: &Package) -> (i32, String) {
 
 /// ENT-01 (Monitor layer): from an installed release, `c2 monitor` and
 /// `c2 m` open the same monitor through the launcher, the CLI and the version's installed `climon2-monitor`: one
-/// permanent top row above the explicit empty state, whose hint names the
-/// default prefix. Prefix+x exits 0 and releases the host even split across
+/// permanent top row above the explicit empty state. Prefix+x exits 0 and releases the host even split across
 /// reads: the monitor has read the prefix alone before x is typed.
 #[test]
 fn installed_monitor_and_m_open_the_same_monitor() {
@@ -975,7 +959,7 @@ fn installed_monitor_and_m_open_the_same_monitor() {
         .unwrap()
         .join(VERSION)
         .join("climon2-monitor");
-    let expected = expected_screen(ROWS, COLS, "Ctrl+]");
+    let expected = expected_screen(ROWS, COLS);
     for command in ["c2 monitor", "c2 m"] {
         let mut terminal = outer(&package, command);
         opened(&mut terminal);
@@ -990,17 +974,17 @@ fn installed_monitor_and_m_open_the_same_monitor() {
 }
 
 /// INP-01 (Monitor layer): the monitor reuses the configured client escape
-/// prefix: the empty state's hint names it and prefix+x exits 0. Ctrl+C, the default prefix and its x are not
+/// prefix: prefix+x exits 0. Ctrl+C, the default prefix and its x are not
 /// exits: a monitor that has read them still runs, and leaves on SIGTERM with
 /// that signal's status, not prefix+x's.
 #[test]
-fn installed_monitor_hints_and_exits_with_the_configured_prefix() {
+fn installed_monitor_exits_with_the_configured_prefix() {
     let package = Package::new();
     without_first_run_toast(&package);
     fs::write(config_file(&package), "client.escape_prefix = \"Ctrl+B\"").unwrap();
     let mut ignoring = outer(&package, "c2 monitor");
     opened(&mut ignoring);
-    assert_eq!(ignoring.screen(), expected_screen(ROWS, COLS, "Ctrl+B"));
+    assert_eq!(ignoring.screen(), expected_screen(ROWS, COLS));
     let monitor = monitor_process(&package).0;
     read_alone(&mut ignoring, monitor, b"\x03\x1dx");
     kill(Pid::from_raw(monitor), Signal::SIGTERM)
@@ -1100,7 +1084,7 @@ fn resizing_the_host_redraws_the_monitor_at_the_new_size() {
     opened(&mut terminal);
     for (rows, cols) in [(12, 50), (40, 160)] {
         terminal.resize(rows, cols).unwrap();
-        let expected = expected_screen(rows, cols, "Ctrl+]");
+        let expected = expected_screen(rows, cols);
         shows(&mut terminal, &expected);
         assert!(!terminal.modes().cursor_visible);
     }
@@ -1331,7 +1315,7 @@ fn no_first_run_toast_once_shown_or_without_hints_and_a_later_file_is_kept() {
     let later = "version = 2\nfirst_run_hint_shown = true\n\n[tips]\nseen = [\"x\"]\n";
     fs::write(preferences_file(&package), later).unwrap();
     let mut suppressed = outer_rows(&package, CHROME_ROWS, "c2 monitor");
-    let empty = drawer_screen(CHROME_ROWS, COLS, "Ctrl+]");
+    let empty = drawer_screen(CHROME_ROWS, COLS);
     opened_on(&mut suppressed, &empty);
     suppressed.send(b"\x02").unwrap();
     suppressed.wait_for_text(" key bindings ").unwrap();
@@ -4627,10 +4611,9 @@ fn a_stuck_session_cannot_hold_exit_beyond_the_operation_deadline() {
 /// The take control screen (#110), as the client executable words
 /// it, once another client took control; while no other client is known to
 /// have taken it, it says only that the monitor does not control it
-/// (#400); and its takeover hint with the default take-control key.
+/// (#400).
 const VIEWED_ELSEWHERE: &str = "This session is being viewed elsewhere.";
 const NOT_CONTROLLED_HERE: &str = "This session is not controlled here.";
-const TAKEOVER_HINT: &str = "Press T to take control";
 const NO_CONTENT: &str = "No terminal content is available.";
 const NOT_CONTROLLING: &str = "Not controlling";
 
@@ -4817,14 +4800,14 @@ fn not_controlled_screen(label: &str, status: &str) -> String {
 }
 
 /// The whole host showing `label`'s session not controlled: its top row,
-/// and only the take control screen that `says` with its takeover hint.
+/// and only the take control screen that `says` why.
 fn uncontrolled_screen(label: &str, status: &str, says: &str) -> String {
     let top = session_top_row(
         usize::from(COLS),
         label,
         &[status, NOT_CONTROLLING, SESSIONS_HINT],
     );
-    centred_below(&top, ROWS, COLS, &[says, TAKEOVER_HINT])
+    centred_below(&top, ROWS, COLS, &[says])
 }
 
 /// CTL-02 (Monitor), CTL-03 (Monitor), CTL-05 (Monitor: background and
@@ -4835,7 +4818,7 @@ fn uncontrolled_screen(label: &str, status: &str, says: &str) -> String {
 /// typed keys reach only the selected session. Alpha's title updates in the
 /// background, under the large drawer, and switching back shows Alpha at once. When another client attaches,
 /// the last acquisition wins: the selection stays on Alpha, which shows
-/// only the take control screen with its takeover hint, never its cached output;
+/// only the take control screen, never its cached output;
 /// typed keys and a host resize reach no session, the take-control key does
 /// nothing in the large drawer or the key introduction, Alpha's title still
 /// updates, and the monitor never takes control back by itself. The
@@ -4893,7 +4876,7 @@ fn a_revoked_selection_shows_only_the_take_control_screen_until_the_take_control
     );
     shows(
         &mut terminal,
-        &centred_below(&wide, 40, 100, &[VIEWED_ELSEWHERE, TAKEOVER_HINT]),
+        &centred_below(&wide, 40, 100, &[VIEWED_ELSEWHERE]),
     );
     terminal.resize(ROWS, COLS).unwrap();
     shows(
@@ -4974,9 +4957,9 @@ fn with_take_control_key(package: &Package, key: Value) {
 
 /// Starts the monitor and Alpha, its initial selection, then attaches
 /// another client to Alpha, which takes it over: the monitor shows the
-/// take control screen, which says `lines`. Returns the monitor's host and the
+/// take control screen. Returns the monitor's host and the
 /// attached client.
-fn taken_over(package: &Package, lines: &[&str]) -> (Terminal, Terminal) {
+fn taken_over(package: &Package) -> (Terminal, Terminal) {
     let mut terminal = outer(package, "c2 monitor");
     opened(&mut terminal);
     let alpha = kept(package, &watched("Alpha"), "finish");
@@ -4988,7 +4971,10 @@ fn taken_over(package: &Package, lines: &[&str]) -> (Terminal, Terminal) {
         "Alpha",
         &[RUNNING, NOT_CONTROLLING, SESSIONS_HINT],
     );
-    shows(&mut terminal, &centred_below(&top, ROWS, COLS, lines));
+    shows(
+        &mut terminal,
+        &centred_below(&top, ROWS, COLS, &[VIEWED_ELSEWHERE]),
+    );
     (terminal, other)
 }
 
@@ -5003,18 +4989,15 @@ fn leave_taken_over(package: &Package, mut terminal: Terminal, mut other: Termin
     package.assert_clean();
 }
 
-/// #187, INP-01 (Monitor: takeover): the take control screen spells the configured
-/// take-control key, here Ctrl+B. T, the default, is then an ordinary
+/// #187, INP-01 (Monitor: takeover): on the take control screen the configured
+/// take-control key, here Ctrl+B, acts. T, the default, is then an ordinary
 /// key, which reaches no session while the monitor does not control it;
 /// Ctrl+B takes control back and the session's content returns.
 #[test]
-fn the_take_control_screen_names_the_configured_take_control_key() {
+fn the_configured_take_control_key_takes_control_back() {
     let package = Package::new();
     with_take_control_key(&package, json!("Ctrl+B"));
-    let (mut terminal, mut other) = taken_over(
-        &package,
-        &[VIEWED_ELSEWHERE, "Press Ctrl+B to take control"],
-    );
+    let (mut terminal, mut other) = taken_over(&package);
     terminal.send("t").unwrap();
     terminal.send("\x02").unwrap();
     other.wait_for_text(VIEWED_ELSEWHERE).unwrap();
@@ -5134,15 +5117,14 @@ fn a_late_session_ends_collection_at_its_deadline_and_is_selected_once_eligible(
             FakeDaemon::start(&package, slow_id, "2026-01-01T00:00:01.000Z", slow, &ear),
         ];
         let mut terminal = outer_sized(&package, "c2 monitor", WIDE);
-        let hint = "Press Ctrl+5 then X to exit.";
         shows(
             &mut terminal,
-            &empty_monitor(ROWS, WIDE, &["Connecting to 2 sessions (0 ready)", hint]),
+            &empty_monitor(ROWS, WIDE, &["Connecting to 2 sessions (0 ready)"]),
         );
         let late = "Discovery incomplete: some sessions are still starting";
         shows(
             &mut terminal,
-            &empty_monitor(ROWS, WIDE, &["No session selected.", hint, late]),
+            &empty_monitor(ROWS, WIDE, &["No session selected.", late]),
         );
         // Held's start began while the clients' clock stood at its origin:
         // moved past its start deadline, Held's client fails (#1608).
@@ -6100,14 +6082,7 @@ fn rows_order_by_status_group_daemon_change_time_and_full_session_id() {
     let mut terminal = outer(&package, "c2 monitor");
     // Collection waits for the delayed client's Initial metadata, showing
     // its progress: every client was started for the first pass.
-    let collecting = empty_monitor(
-        ROWS,
-        COLS,
-        &[
-            "Connecting to 9 sessions (8 ready)",
-            "Press Ctrl+5 then X to exit.",
-        ],
-    );
+    let collecting = empty_monitor(ROWS, COLS, &["Connecting to 9 sessions (8 ready)"]);
     shows(&mut terminal, &collecting);
     terminal.send("\x07").unwrap();
     let mut rows = vec![
@@ -8361,10 +8336,8 @@ fn inp_06_a_dropped_key_flashes_the_reason_on_screen_for_one_beat() {
     });
     let screen = terminal.screen();
     let on = |said: &str| screen.lines().position(|line| line.contains(said)).unwrap();
-    for said in [VIEWED_ELSEWHERE, TAKEOVER_HINT] {
-        let at = (on(said), said, false);
-        flashes((&package, &mut terminal), (&clock, &mut from), b"u", at);
-    }
+    let at = (on(VIEWED_ELSEWHERE), VIEWED_ELSEWHERE, false);
+    flashes((&package, &mut terminal), (&clock, &mut from), b"u", at);
     let notices = |screen: &str, key: &str| {
         let notice = format!("No command on Ctrl+5 then {key}");
         screen.matches(&notice).count()
@@ -8735,10 +8708,7 @@ fn ctrl_f_jumps_to_the_newest_connected_attention_and_acknowledges_it_once_ready
     let mut terminal = outer(&package, "c2 monitor");
     opened(&mut terminal);
     terminal.send("\x06").unwrap();
-    shows(
-        &mut terminal,
-        &empty_monitor(ROWS, COLS, &[NO_ATTENTION, "Press Ctrl+5 then X to exit."]),
-    );
+    shows(&mut terminal, &empty_monitor(ROWS, COLS, &[NO_ATTENTION]));
     frame_contains(&terminal, EMPTY);
 
     let alpha = kept(&package, &watched("Alpha"), "finish");
@@ -10067,7 +10037,7 @@ fn a_resource_blocked_session_awaits_resources_until_capacity_is_freed() {
     );
     shows(
         &mut terminal,
-        &centred_below(&top, ROWS, WIDE, &[NOT_CONTROLLED_HERE, TAKEOVER_HINT]),
+        &centred_below(&top, ROWS, WIDE, &[NOT_CONTROLLED_HERE]),
     );
     const ACQUIRE: u8 = 0x33;
     assert!(!requests_by_turn(&ear, gamma).concat().contains(&ACQUIRE));
@@ -10205,7 +10175,7 @@ fn the_operating_system_descriptor_limit_bounds_admission_until_it_rises() {
     );
     shows(
         &mut terminal,
-        &centred_below(&top, ROWS, WIDE, &[NOT_CONTROLLED_HERE, TAKEOVER_HINT]),
+        &centred_below(&top, ROWS, WIDE, &[NOT_CONTROLLED_HERE]),
     );
     terminal.send("\x1dx").unwrap();
     support::assert_released(&package, &mut terminal, 0);
@@ -10394,10 +10364,7 @@ fn delete_terminates_or_removes_only_the_confirmed_session() {
         !screen.contains("Alpha") && support::drawer::large(screen).is_some()
     });
     terminal.send(ESCAPE).unwrap();
-    shows(
-        &mut terminal,
-        &empty_monitor(ROWS, COLS, &[EMPTY, "Press Ctrl+5 then X to exit."]),
-    );
+    shows(&mut terminal, &empty_monitor(ROWS, COLS, &[EMPTY]));
     assert!(sessions.join(format!("{alpha}.pty")).exists());
     for later in ["Charlie", "Delta"] {
         kept(&package, &watched(later), "finish");

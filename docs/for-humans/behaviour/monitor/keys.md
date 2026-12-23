@@ -27,9 +27,6 @@ palette, and a cue for keys that go nowhere.
   modal from opening to closing.
 - **The `Ctrl+R: Revert field` cue** ([#1496](https://github.com/jackgeek/climon2/issues/1496)). Today `Ctrl+R` reverts the
   field, with no cue on screen.
-- **Two key hints still show** that [key hints](#key-hints-and-the-first-run-toast)
-  says go: the take control screen's `Press T to take control` and the empty
-  screen's `Press Ctrl+5 then X to exit.`
 
 ## Terms
 

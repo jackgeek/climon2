@@ -75,7 +75,7 @@ impl Screen {
                 cursor
             }
             None => {
-                self.body(scene, buffer, below);
+                Self::body(scene, buffer, below);
                 None
             }
         };
@@ -194,12 +194,10 @@ impl Screen {
     /// The body with nothing selected, centred: its [`state`], then any
     /// [`incomplete`] discovery under it, so a list is never presented as
     /// complete. A problem with the saved choices is a notice toast (#859).
-    fn body(&self, scene: &Scene<'_>, buffer: &mut Buffer, below: Rect) {
-        let note = self.hint.as_deref();
+    fn body(scene: &Scene<'_>, buffer: &mut Buffer, below: Rect) {
         let incomplete = incomplete(scene.incomplete, scene.late);
         let state = state(scene.notice, scene.progress.as_deref(), scene.rows);
         let lines: Vec<_> = std::iter::once(state)
-            .chain(note)
             .chain(incomplete.iter().map(String::as_str))
             .map(Line::from)
             .collect();
@@ -221,22 +219,19 @@ impl Screen {
             Canvas::Retained(view, _) => {
                 painted(view, (buffer, (below.x, below.y)), underlines);
             }
-            text => centred(self.text(text, flash), buffer, below),
+            text => centred(Self::text(text, flash), buffer, below),
         }
         None
     }
 
-    /// The lines a canvas with no view says, centred: the take control screen with
-    /// any takeover hint, or no content, the condition and any overlay. A
+    /// The lines a canvas with no view says, centred: why the take control screen
+    /// shows, or no content, the condition and any overlay. A
     /// dropped key's `flash` reverses the whole take control screen, and of
     /// a session with no content only that it has none (#1503).
-    fn text<'a>(&'a self, canvas: &Canvas<'a>, flash: bool) -> Vec<Line<'a>> {
+    fn text<'a>(canvas: &Canvas<'a>, flash: bool) -> Vec<Line<'a>> {
         let why = [Style::new(), Style::new().reversed()][usize::from(flash)];
         match canvas {
-            Canvas::TakeControlScreen(screen) => std::iter::once(says(*screen))
-                .chain(self.takeover.as_deref())
-                .map(|line| Span::styled(line, why).into())
-                .collect(),
+            Canvas::TakeControlScreen(screen) => vec![Span::styled(says(*screen), why).into()],
             Canvas::NoContent(condition, recovery) => {
                 [Span::styled(NO_CONTENT, why).into(), Line::from(*condition)]
                     .into_iter()
@@ -408,12 +403,11 @@ pub(super) mod tests {
         assert_eq!(mode_name(KeyMode::Prefixed), "Prefixed");
     }
 
-    /// The canvas a `takeover` screen 50 by 6 paints, as text below its top
-    /// row: an odd spare row or column falls before the text.
-    fn shown(takeover: &str, hints: bool, canvas: &Canvas<'_>) -> Vec<String> {
+    /// The canvas a screen 50 by 6 paints, as text below its top row: an
+    /// odd spare row or column falls before the text.
+    fn shown(canvas: &Canvas<'_>) -> Vec<String> {
         let size = TerminalSize { cols: 50, rows: 6 };
-        let screen = Screen::new(size, &keymap(takeover), hints);
-        let mut screen = screen;
+        let mut screen = Screen::new(size, &keymap("t"), true);
         let mut buffer = Buffer::empty(Rect::new(0, 0, 50, 6));
         let below = Rect::new(0, 1, 50, 5);
         let canvas_of = (&mut buffer, &mut Underlines::new());
@@ -432,8 +426,7 @@ pub(super) mod tests {
     /// CTL-02 and INP-01 (pure supplement, #110): the take control screen
     /// says the session is viewed elsewhere once another client took
     /// control, and otherwise only that it is not controlled here
-    /// (#400), centred, with the take-control key's hint only while one is
-    /// bound and key hints are on; a row selected without a connected
+    /// (#400), centred alone; a row selected without a connected
     /// client says it has no terminal content and its condition; a blank
     /// canvas shows nothing.
     #[test]
@@ -450,19 +443,10 @@ pub(super) mod tests {
         ];
         for (screen, line) in says {
             let canvas = Canvas::TakeControlScreen(screen);
-            assert_eq!(
-                shown("Ctrl+T", true, &canvas),
-                ["", "", line, "           Press Ctrl+T to take control", ""]
-            );
-            assert_eq!(
-                shown("t", true, &canvas),
-                ["", "", line, "              Press T to take control", ""]
-            );
-            let alone = ["", "", line, "", ""];
-            assert_eq!(shown("Ctrl+T", false, &canvas), alone);
+            assert_eq!(shown(&canvas), ["", "", line, "", ""]);
         }
         assert_eq!(
-            shown("Ctrl+T", true, &Canvas::NoContent("Starting", None)),
+            shown(&Canvas::NoContent("Starting", None)),
             [
                 "",
                 "",
@@ -471,10 +455,59 @@ pub(super) mod tests {
                 "",
             ]
         );
-        assert_eq!(
-            shown("Ctrl+T", true, &Canvas::Nothing),
-            ["", "", "", "", ""]
-        );
+        assert_eq!(shown(&Canvas::Nothing), ["", "", "", "", ""]);
+    }
+
+    /// CHR-01 and CFG-01 (pure supplement, #2053; keys.md, "Key hints and
+    /// the first-run toast"): in either key mode, with key hints on or off,
+    /// the empty screen says only that there are no sessions, with any
+    /// incomplete discovery under it, and the take control screen only why
+    /// the session is not shown: neither names a key.
+    #[test]
+    fn the_empty_and_take_control_screens_name_no_key() {
+        let under = |hints, mode, taken: bool, late| {
+            let size = TerminalSize { cols: 60, rows: 6 };
+            let mut screen = Screen::new(size, &keymap("t"), hints);
+            let id = id();
+            let session = Session {
+                id: &id,
+                label: "Paint",
+                annotations: &EMPTY,
+                status: "Idle",
+                state: SessionState::Idle,
+                control: "Not controlling",
+                error: None,
+                canvas: Canvas::TakeControlScreen(TakeControlScreen::TakenOver),
+            };
+            let closed = crate::drawer::SessionsDrawer::new(false, Width::Percent(20));
+            let frame = staged(
+                &mut screen,
+                (session, &closed, &[]),
+                (instant(), false),
+                (&crate::theme::Colours::new(None), None),
+                (&Toasts::default(), None),
+                Also::default(),
+                |screen, mut scene| {
+                    scene.session = scene.session.filter(|_| taken);
+                    (scene.mode, scene.late) = (mode, late);
+                    screen.frame(&scene)
+                },
+            );
+            below(&frame.buffer)
+        };
+        let empty = "                    No sessions to show.";
+        let incomplete = "   Discovery incomplete: some sessions are still starting";
+        let taken = "           This session is being viewed elsewhere.";
+        for hints in [true, false] {
+            for mode in [KeyMode::Direct, KeyMode::Prefixed] {
+                assert_eq!(under(hints, mode, false, false), ["", "", empty, "", ""]);
+                assert_eq!(
+                    under(hints, mode, false, true),
+                    ["", "", empty, incomplete, ""]
+                );
+                assert_eq!(under(hints, mode, true, false), ["", "", taken, "", ""]);
+            }
+        }
     }
 
     /// REC-02 (pure supplement; owner decisions on #116): a lost session's
@@ -489,10 +522,10 @@ pub(super) mod tests {
         let retrying = Recovery::Retrying("transport io_error: reset".into());
         let rejected = Recovery::Rejected("unsupported_capability".into());
         assert_eq!(
-            shown("t", true, &Canvas::Retained(model.view(), Some(&retrying))),
+            shown(&Canvas::Retained(model.view(), Some(&retrying))),
             ["two", "three", "four", "five", "six"]
         );
-        let none = |recovery| shown("t", true, &Canvas::NoContent("Disconnected", recovery));
+        let none = |recovery| shown(&Canvas::NoContent("Disconnected", recovery));
         let centred =
             |text: &str| format!("{:>width$}", text, width = (50 + text.len()).div_ceil(2));
         let content = |overlay: &str| {
@@ -941,7 +974,7 @@ pub(super) mod tests {
                 [(); 2].map(|()| Canvas::TakeControlScreen(TakeControlScreen::NotControlled))
             ),
             (
-                "This session is not controlled here.Press T to take control".to_owned(),
+                "This session is not controlled here.".to_owned(),
                 vec![(plain, reversed)]
             )
         );

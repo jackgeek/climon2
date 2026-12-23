@@ -8,7 +8,7 @@ use crate::{
 use climon2_core::config::tui::{ToastColors, ToastSettings};
 use climon2_core::protocol::TerminalSize;
 use climon2_monitor::SessionAt;
-use climon2_monitor::command::{Command, ConsumerCommand, KeyMode, Keymap, LibraryCommand};
+use climon2_monitor::command::{Command, ConsumerCommand, KeyMode, Keymap};
 use climon2_monitor::view::{self as vt, Content, CursorShape, Modes, MouseReporting, Underline};
 pub(crate) use climon2_monitor::{Canvas, Session, TakeControlScreen};
 use climon2_monitor::{GONE, Recovery, View, toast::Toasts, truncate};
@@ -227,14 +227,9 @@ impl Scene<'_> {
 pub(crate) struct Screen {
     /// Whether key hints are on.
     hints: bool,
-    /// The empty state's key hint, unless key hints are off.
-    hint: Option<String>,
     /// The command palette's hint, in Direct and in Prefixed mode, unless
     /// key hints are off.
     palette_hint: Option<[String; 2]>,
-    /// The take control screen's takeover hint, while a take-control key is bound
-    /// and key hints are on.
-    takeover: Option<String>,
     size: TerminalSize,
     chrome: Chrome,
     /// The drawer beside the session while it is open (#857): the session
@@ -310,16 +305,13 @@ struct Coherent {
 }
 
 impl Screen {
-    /// The empty state names the exit command's key in its key hint, the
-    /// status drawer the command palette's, spelled for the key mode, and
-    /// the take control screen the take-control key, as `keymap` gives them, unless
-    /// `hints` is off or the command has no key.
+    /// The status drawer names the command palette's key in its hint,
+    /// spelled for the key mode as `keymap` gives it, unless `hints` is off
+    /// or the command has no key.
     pub(crate) fn new(size: TerminalSize, keymap: &Keymap, hints: bool) -> Self {
         let mut screen = Self {
             hints,
-            hint: None,
             palette_hint: None,
-            takeover: None,
             size,
             // The saved preferences give it at once ([`Screen::chrome`]).
             chrome: Chrome::default(),
@@ -388,25 +380,17 @@ impl Screen {
         std::mem::take(&mut self.unplaced)
     }
 
-    /// The hints name the keys `keymap` gives, from now on (#853).
+    /// The palette's hint names the key `keymap` gives, from now on (#853).
     pub(crate) fn rehint(&mut self, keymap: &Keymap) {
         let hints = self.hints;
         let first = |command, mode| keymap.spelled(command, mode).into_iter().next();
-        let exit = Command::Consumer(ConsumerCommand::Exit);
         let palette = Command::Consumer(ConsumerCommand::Palette);
-        let take = Command::Library(LibraryCommand::TakeControl);
         let top = [KeyMode::Direct, KeyMode::Prefixed]
             .map(|mode| first(palette, mode).map(|key| format!("{key}: Commands")));
         self.palette_hint = match top {
             [Some(direct), Some(prefixed)] if hints => Some([direct, prefixed]),
             _ => None,
         };
-        self.hint = first(exit, KeyMode::Direct)
-            .filter(|_| hints)
-            .map(|key| format!("Press {key} to exit."));
-        self.takeover = first(take, KeyMode::Direct)
-            .filter(|_| hints)
-            .map(|key| format!("Press {key} to take control"));
     }
 
     /// The next frame is painted whole, as if the host showed nothing: its
