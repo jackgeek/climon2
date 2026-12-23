@@ -120,24 +120,24 @@ fn str_07_a_remote_copy_is_announced_and_pulled_only_on_the_copy_key() {
     controlling(&mut monitor, "Alpha");
 
     print(&relay.package, "Alpha", &osc52(b"Hello"));
-    shows(&mut monitor, "Alpha on yak: copied 5 B");
+    shows(&mut monitor, "yak  Alpha: copied 5 B");
     assert_eq!(stores(&monitor), Vec::<String>::new(), "nothing unasked");
     assert!(!monitor.screen().contains("Hello"), "{}", monitor.screen());
     monitor.send("\x19").unwrap();
     stores_are(&monitor, &[stored("Hello")]);
     shows(&mut monitor, "Sent to your terminal's clipboard");
-    gone(&mut monitor, "Alpha on yak: copied 5 B");
+    gone(&mut monitor, "yak  Alpha: copied 5 B");
 
     let largest = "x".repeat(65_536);
     print(&relay.package, "Alpha", &osc52(largest.as_bytes()));
-    shows(&mut monitor, "Alpha on yak: copied 64 KiB");
+    shows(&mut monitor, "yak  Alpha: copied 64 KiB");
     monitor.send("\x19").unwrap();
     stores_are(&monitor, &[stored("Hello"), stored(&largest)]);
-    gone(&mut monitor, "Alpha on yak: copied 64 KiB");
+    gone(&mut monitor, "yak  Alpha: copied 64 KiB");
     print(&relay.package, "Alpha", &osc52(&[b'y'; 65_537]));
     // The toast clips its long first line, so the text it shows is its
     // start.
-    shows(&mut monitor, "Alpha on yak: copy too large for");
+    shows(&mut monitor, "yak  Alpha: copy too large for");
     monitor.send("\x19").unwrap();
     shows(&mut monitor, "Copy too large for this monitor");
     assert_eq!(stores(&monitor).len(), 2, "nothing more is written");
@@ -179,14 +179,14 @@ fn str_07_a_copy_made_during_a_link_gap_is_announced_when_the_link_returns() {
         &[&["Running", "yak", "Alpha"], &["yak", RELAYED]],
     );
     monitor.send("\x1b\x1b[I").unwrap();
-    shows(&mut monitor, "Alpha on yak: copied 6 B");
+    shows(&mut monitor, "yak  Alpha: copied 6 B");
     assert_eq!(stores(&monitor), Vec::<String>::new(), "nothing unasked");
     monitor.send("\x19").unwrap();
     stores_are(&monitor, &[stored("During")]);
-    gone(&mut monitor, "Alpha on yak: copied 6 B");
+    gone(&mut monitor, "yak  Alpha: copied 6 B");
 
     print(&relay.package, "Alpha", &osc52(b"After"));
-    shows(&mut monitor, "Alpha on yak: copied 5 B");
+    shows(&mut monitor, "yak  Alpha: copied 5 B");
     monitor.send("\x19").unwrap();
     stores_are(&monitor, &[stored("During"), stored("After")]);
 

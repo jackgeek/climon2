@@ -305,6 +305,7 @@ fn a_path_narrows_the_view_to_its_table_or_setting() {
     assert_eq!(
         headers,
         [
+            "[tui.theme]",
             "[tui.theme.status]",
             "[tui.theme.toast]",
             "[tui.theme.drawer]",

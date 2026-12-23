@@ -718,6 +718,19 @@ pub(super) mod tests {
         );
         assert_eq!(cell(22, 1), (Color::Green, plain), "the status");
         assert_eq!(cell(0, 4), (Color::DarkGray, plain), "a rule");
+        // STA-10 (#1474): the machine is plain bright black text, never a
+        // chip, and on a row highlighted by reversing it the whole of the
+        // row's text has the row's own style.
+        let machine = |buffer: &Buffer| {
+            let cells = (23..29).map(|x| &buffer[(x, 3)]);
+            let cells = cells.map(|cell| (cell.fg, cell.modifier.contains(Modifier::REVERSED)));
+            cells.collect::<Vec<_>>()
+        };
+        assert_eq!(machine(&buffer), [(Color::DarkGray, false); 6]);
+        let mut highlighting = SessionsDrawer::new(true, Width::Cells(30));
+        highlighting.step(&rows, Some(&rows[0].id));
+        let highlighted = drawn(&highlighting, &rows, tall(30, 6), (None, None));
+        assert_eq!(machine(&highlighted), [(Color::Reset, true); 6]);
     }
 
     /// DRW-02 (pure supplement, #1476): on a drawer with too little room the

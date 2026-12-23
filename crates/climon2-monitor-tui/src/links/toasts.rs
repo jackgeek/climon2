@@ -4,7 +4,7 @@
 //! starting each raise a notice. A failed redial, a link coming back, a
 //! pairing, a disconnect and a forget raise none. Pure: it compares what
 //! the monitor library lists now with what it listed before.
-use climon2_monitor::{PublicKey, RelayView};
+use climon2_monitor::{PublicKey, RelayView, Toasting, toast::Kind};
 
 const LINKED: &str = "Linked";
 const PAIR_AGAIN: &str = "Pair again";
@@ -21,14 +21,18 @@ pub(crate) struct Watch {
 
 impl Watch {
     /// The toasts `relays` and the store `notice` raise, against what was
-    /// heard before; then remembers them.
-    pub(crate) fn heard(&mut self, relays: &[RelayView], notice: Option<&str>) -> Vec<String> {
-        let mut toasts: Vec<String> = relays
+    /// heard before; then remembers them. A relay's toast is about that
+    /// relay, by the name this home remembers it by, apart from its text,
+    /// so that it is shown as a chip (#1474); the store notice is about
+    /// none.
+    pub(crate) fn heard(&mut self, relays: &[RelayView], notice: Option<&str>) -> Vec<Toasting> {
+        let mut toasts: Vec<Toasting> = relays
             .iter()
             .filter(|relay| self.went_down(relay))
-            .map(|relay| format!("{}: {}", relay.name, relay.state))
+            .map(|relay| Toasting::Link(relay.name.clone(), relay.state.to_owned()))
             .collect();
-        toasts.extend(notice.filter(|_| !self.notice).map(str::to_owned));
+        let started = notice.filter(|_| !self.notice);
+        toasts.extend(started.map(|notice| Toasting::Notice(Kind::Notice, notice.to_owned())));
         self.states = relays
             .iter()
             .map(|relay| (relay.relay, relay.state))
@@ -61,6 +65,11 @@ mod tests {
         relay
     }
 
+    /// The toast about the relay `name` saying `text`.
+    fn about(name: &str, text: &str) -> Toasting {
+        Toasting::Link(name.to_owned(), text.to_owned())
+    }
+
     /// LNK-08 (pure supplement): a linked relay going down for each reason
     /// says its name and label; one marked `Pair again` says so; the store
     /// notice says itself when it starts. A disconnect, a forget, a link
@@ -75,7 +84,7 @@ mod tests {
             let mut watch = Watch::default();
             watch.heard(&linked, None);
             let down = [in_state(1, "buildbox", state), linked[1].clone()];
-            assert_eq!(watch.heard(&down, None), [format!("buildbox: {state}")]);
+            assert_eq!(watch.heard(&down, None), [about("buildbox", state)]);
             assert!(watch.heard(&down, None).is_empty(), "a failed redial");
             assert!(watch.heard(&linked, None).is_empty(), "the link back");
         }
@@ -88,12 +97,13 @@ mod tests {
         let lost = in_state(2, "yak", "Link lost");
         watch.heard(&[lost], None);
         let marked = [in_state(2, "yak", PAIR_AGAIN)];
-        assert_eq!(watch.heard(&marked, None), ["yak: Pair again"]);
+        assert_eq!(watch.heard(&marked, None), [about("yak", "Pair again")]);
         assert!(watch.heard(&marked, None).is_empty());
         let notice = "relay changes not followed: damaged pairing file relays.json";
-        assert_eq!(watch.heard(&marked, Some(notice)), [notice]);
+        let noticed = [Toasting::Notice(Kind::Notice, notice.to_owned())];
+        assert_eq!(watch.heard(&marked, Some(notice)), noticed);
         assert!(watch.heard(&marked, Some(notice)).is_empty(), "it holds");
         watch.heard(&marked, None);
-        assert_eq!(watch.heard(&marked, Some(notice)), [notice], "again");
+        assert_eq!(watch.heard(&marked, Some(notice)), noticed, "again");
     }
 }

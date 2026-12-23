@@ -31,6 +31,9 @@ pub enum Toasting {
     /// the first-run toast or `Bell on`. One the same as a toast queued or
     /// shown is dropped.
     Notice(Kind, String),
+    /// A notice about the relay named first, saying the text: a link toast
+    /// (#1474). Its consumer shows the relay apart from the text.
+    Link(String, String),
     /// A layout change left the shown toast no room or no clear spot: it
     /// is erased, and shows again in full later without a second bell.
     Requeue,

@@ -238,10 +238,7 @@ fn dlg_01_the_dialog_lists_every_relay_in_its_state() {
     let addresses: Vec<_> = (0..5).map(address).collect();
 
     let mut monitor = framed_monitor_on(&hub, DIALOG_COLS, &still.monitor());
-    lists(
-        &mut monitor,
-        &[&["local", LOCAL_COMMAND], &["yak", RELAYED]],
-    );
+    lists(&mut monitor, &[&[LOCAL_COMMAND], &["yak", RELAYED]]);
     let today = |screen: &str| {
         dialog(screen).is_some_and(|lines| {
             lines
@@ -331,7 +328,7 @@ fn dlg_01_the_dialog_lists_every_relay_in_its_state() {
     yak.kill();
     // LNK-08: the link's loss raises a notice toast naming the relay and
     // the label its rows now show.
-    let toasted = |screen: &str| screen.contains("yak: Link lost");
+    let toasted = |screen: &str| screen.contains(" yak  Link lost");
     if monitor.wait_for_screen(toasted).is_err() {
         panic!("no toast:\n{}", monitor.screen());
     }

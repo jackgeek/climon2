@@ -11,7 +11,7 @@ use super::{
 use crate::{
     backdrop::Backdrop,
     dialog,
-    highlight::lit,
+    highlight::{Highlight, lit},
     paint::HostCursor,
     theme::{self, Theme},
 };
@@ -113,8 +113,9 @@ impl SessionsDrawer {
         let highlighted = look.keys && self.highlight.as_ref() == Some(&row.id);
         let highlight = highlighted.then(|| look.theme.drawer_highlight());
         let selected = look.selected == Some(&row.id);
+        let reversed = highlight.is_some_and(Highlight::reverses);
         lit(highlight, slot.inside(), buffer, |buffer| {
-            texts(look.theme, row, (slot, selected), buffer);
+            texts((look.theme, reversed), row, (slot, selected), buffer);
             if let Some(rule) = slot.rule() {
                 ruled(look.theme, rule, buffer);
             }
@@ -126,13 +127,19 @@ impl SessionsDrawer {
 }
 
 /// The first and third lines of a row in `slot`, as far as the list shows
-/// them, clear of its frame while `selected`.
-fn texts(theme: Theme, row: &View, (slot, selected): (Slot, bool), buffer: &mut Buffer) {
+/// them, clear of its frame while `selected`, on a highlighted row drawn
+/// `reversed` or not.
+fn texts(
+    (theme, reversed): (Theme, bool),
+    row: &View,
+    (slot, selected): (Slot, bool),
+    buffer: &mut Buffer,
+) {
     if let Some(line) = slot.text(0, selected) {
         first(theme, row, line, buffer);
     }
     if let Some(line) = slot.text(2, selected) {
-        third(theme, row, (line, selected), buffer);
+        third((theme, reversed), row, (line, selected), buffer);
     }
 }
 
@@ -153,9 +160,16 @@ fn first(theme: Theme, row: &View, line: Rect, buffer: &mut Buffer) {
 
 /// A row's third line: a named session's title at the left, in the style of
 /// `tui.theme.drawer.selected` while `selected`, and a remote session's
-/// machine at the right in bright black. The machine is cut first, to no
-/// less than [`LEAST_MACHINE`] cells, then the title.
-fn third(theme: Theme, row: &View, (line, selected): (Rect, bool), buffer: &mut Buffer) {
+/// machine at the right as plain bright black text, never a chip
+/// (chrome.md, "The machine chip"), and on a row drawn `reversed` in the
+/// row's own style, so that it is no run apart there either. The machine is
+/// cut first, to no less than [`LEAST_MACHINE`] cells, then the title.
+fn third(
+    (theme, reversed): (Theme, bool),
+    row: &View,
+    (line, selected): (Rect, bool),
+    buffer: &mut Buffer,
+) {
     let named = row.annotations.name.is_some();
     let title = ["", row.label.as_str()][usize::from(named)];
     let machine = row.machine.as_deref().filter(|name| *name != LOCAL);
@@ -165,8 +179,8 @@ fn third(theme: Theme, row: &View, (line, selected): (Rect, bool), buffer: &mut 
     let (left, right) = ends(line, machine.width());
     let style = [Style::new(), theme.selected_title()][usize::from(selected)];
     put(buffer, left, title, style);
-    let style = Style::new().fg(theme.colour(BRIGHT_BLACK));
-    put(buffer, right, &machine, style);
+    let quiet = [theme.machine_text(), Style::new()][usize::from(reversed)];
+    put(buffer, right, &machine, quiet);
 }
 
 /// `text` on the one-row `area`, cut with `…` where it does not fit.

@@ -11,11 +11,11 @@
 > [lifecycle](lifecycle.md#history-and-passive-recovery), has replaced this
 > page's history overlay
 > ([#1483](https://github.com/jackgeek/climon2/issues/1483)).
-> [#1455](https://github.com/jackgeek/climon2/issues/1455), agreed and not
-> implemented, also shows a remote
-> session's machine in toasts, copy toasts included, as a
+> Today's monitor also shows a remote session's machine in toasts, copy
+> toasts included, as a
 > [machine chip](chrome.md#the-machine-chip) before the label, in place of
-> the machine's name in the text.
+> the machine's name in the text
+> ([#1474](https://github.com/jackgeek/climon2/issues/1474)).
 
 **Agreed specification from [Shape the overlaid session selector](https://github.com/jackgeek/climon2/issues/60).**
 The [monitor](../../../../GLOSSARY.md#sessions) grew from the empty walking skeleton of
@@ -178,9 +178,10 @@ A [hub monitor](../../../../GLOSSARY.md#monitor-links) lists its
 [local sessions](../../../../GLOSSARY.md#monitor-links) in this one list, in
 the same order. While the monitor remembers at least one
 [relay](../../../../GLOSSARY.md#monitor-links), a third column sits between
-status and title: `local` for this machine's sessions, otherwise the name the
-monitor knows the relay by. It is as wide as the widest name and shown
-literally. A monitor that remembers no relay has no machine column. A remote
+status and title: blank for this machine's sessions, otherwise the name the
+monitor knows the relay by, as a
+[machine chip](chrome.md#the-machine-chip). It is as wide as the widest chip,
+at most 16 cells, and the name is shown literally. A monitor that remembers no relay has no machine column. A remote
 session's client runs over a session stream of its relay's link
 ([#503](https://github.com/jackgeek/climon2/issues/503)), so its row shows the
 status that stream reports, Enter selects and acquires it, and Delete offers
@@ -425,8 +426,9 @@ text. The monitor holds no copy.
   has its own toast.
 - **What it says.** `<label>: copied <size>`. Sizes are in bytes below
   1,024 (`512 B`) and otherwise in KiB, at every size and never in MiB, to
-  one decimal place (`1.2 KiB`, `1024 KiB`). A remote session's label is
-  followed by ` on ` and its machine's name.
+  one decimal place (`1.2 KiB`, `1024 KiB`). A remote session's toast
+  starts with its machine's [chip](chrome.md#the-machine-chip); the text
+  holds no machine.
 - **Too large for the session.** A write larger than the session's limit
   toasts `<label>: copy too large to offer (over <limit>)` with the
   session's own limit, and the row `the previous copy is still available`

@@ -27,6 +27,9 @@ use ratatui::{
 use std::{ops::Range, time::Duration};
 use unicode_width::UnicodeWidthStr;
 
+mod chip;
+use chip::chip_style;
+
 /// A toast is at most this percentage of the viewport's width.
 const WIDTH_PERCENT: u16 = 40;
 /// The border and one blank cell on each side of the text.
@@ -64,29 +67,28 @@ impl Taken {
     }
 }
 
-/// What a toast says: its line, and the line under it a copy too large to
-/// offer has (toasts.md, "What a toast says").
+/// What a toast says: the machine it names, drawn as a chip before its
+/// line (#1474), its line, and the line under it a copy too large to offer
+/// has (toasts.md, "What a toast says").
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct Lines {
+    /// The relay's name, apart from the text: no text can take its place.
+    pub(crate) machine: Option<String>,
     pub(crate) first: String,
     pub(crate) second: Option<String>,
 }
 
-/// What `toast` says: an attention or final outcome toast names its
-/// session `name • label` while it has a `name` (#861), after its
-/// `machine`, while that is remote, and `: `; every other toast says its
-/// own text.
+/// What `toast` says: a toast about a session names it `name • label`
+/// while it has a `name` (#861); a remote session's toast and a link toast
+/// name their machine, the toast's own or else its row's `machine`, apart
+/// from that text; every other toast says its own text.
 pub(crate) fn lines(toast: &Toast, (machine, name): (Option<&str>, Option<&str>)) -> Lines {
-    let news = matches!(toast.kind, Kind::Attention | Kind::Failed | Kind::Succeeded);
-    let label = match name.filter(|_| news) {
+    let first = match name {
         Some(name) => format!("{name} \u{2022} {}", toast.label),
         None => toast.label.clone(),
     };
-    let first = match machine.filter(|_| news) {
-        Some(machine) => format!("{machine}: {label}"),
-        None => label,
-    };
     Lines {
+        machine: toast.machine.as_deref().or(machine).map(str::to_owned),
         first,
         second: toast.detail.clone(),
     }
@@ -155,8 +157,9 @@ fn clear_row(
 /// The width and height of a toast saying `lines` in `viewport`: the
 /// widest line and its padding, at most 40% of the viewport wide.
 fn size(lines: &Lines, viewport: Rect) -> (u16, u16) {
-    let widest = std::iter::once(&lines.first).chain(&lines.second);
-    let widest = widest.map(|line| line.width()).max().unwrap_or_default();
+    let first = lines.chip(usize::MAX).1 + lines.first.width();
+    let second = lines.second.as_ref().map(|line| line.width());
+    let widest = first.max(second.unwrap_or_default());
     let widest = u16::try_from(widest).unwrap_or(u16::MAX);
     let width = widest
         .saturating_add(PADDING)
@@ -261,7 +264,8 @@ pub(crate) fn render(
         buffer.set_string(x, y, glyph(rect, x, y), border);
     }
     if let Some(text) = text {
-        write(lines, rect, Style::new().fg(text), buffer);
+        let chip = chip_style(look.text, text, colours.theme());
+        write(lines, rect, (Style::new().fg(text), chip), buffer);
     }
 }
 
@@ -382,17 +386,25 @@ fn fill(rect: Rect, buffer: &mut Buffer) {
 }
 
 /// Writes `lines` inside `rect`'s border, in `style`, each after one blank
-/// cell and truncated with `…` before the last.
-fn write(lines: &Lines, rect: Rect, style: Style, buffer: &mut Buffer) {
-    let lines = std::iter::once(&lines.first).chain(&lines.second);
+/// cell and truncated with `…` before the last; the first after its
+/// machine's chip, in `chip`'s style, and a space.
+fn write(lines: &Lines, rect: Rect, (style, chip): (Style, Style), buffer: &mut Buffer) {
     let room = usize::from(rect.width - PADDING);
-    for (y, line) in (rect.y + 1..).zip(lines) {
-        buffer.set_stringn(rect.x + 2, y, truncate(line, room), room, style);
+    let (x, y) = (rect.x + 2, rect.y + 1);
+    let (machine, taken) = lines.chip(room);
+    if let Some(machine) = machine {
+        buffer.set_stringn(x, y, machine, room, chip);
+    }
+    let after = taken.min(room);
+    let first = truncate(&lines.first, room - after);
+    buffer.set_string(x + after as u16, y, first, style);
+    if let Some(second) = &lines.second {
+        buffer.set_stringn(x, y + 1, truncate(second, room), room, style);
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::palette::{Reply, Slot};
     use climon2_monitor::SessionAt;
@@ -407,10 +419,11 @@ mod tests {
         SessionAt::local(id.parse().unwrap())
     }
 
-    fn toast(kind: Kind, label: &str) -> Toast {
+    pub(super) fn toast(kind: Kind, label: &str) -> Toast {
         Toast {
             kind,
             session: None,
+            machine: None,
             label: label.to_owned(),
             detail: None,
         }
@@ -418,6 +431,7 @@ mod tests {
 
     fn said(first: &str) -> Lines {
         Lines {
+            machine: None,
             first: first.to_owned(),
             second: None,
         }
@@ -425,7 +439,7 @@ mod tests {
 
     /// `toast` shown `elapsed` after it began, titled as soon as it was
     /// drawn unless `dismissed` first, at `timings`.
-    fn showing(
+    pub(super) fn showing(
         toast: &Toast,
         elapsed: u64,
         dismissed: Option<u64>,
@@ -614,31 +628,44 @@ mod tests {
         assert_eq!(kept(&[Rect::new(0, 9, 5, 1)], ALL[8]), Some(8));
     }
 
-    /// TST-05 (pure supplement): a session's toast says its label, after
-    /// its name and ` • ` while named (#861), and after its machine and
-    /// `: ` while remote; a copy or notice says its own
-    /// text whatever its session, with any second line.
+    /// TST-05 and CLP-01 (pure supplement, #1474): a toast about a session
+    /// says its label after its name and ` • ` while named (#861), a copy
+    /// with its second line too; its machine is kept apart from that text,
+    /// the toast's own before its row's, and no text holds it.
     #[test]
-    fn tst_05_a_remote_sessions_toast_names_its_machine() {
-        let mut news = toast(Kind::Failed, "web • npm run dev");
+    fn tst_05_a_toast_names_its_machine_apart_from_its_text() {
+        let mut news = toast(Kind::Failed, "npm run dev");
         news.session = Some(id(1));
+        let said = |toast: &Toast, machine, name| {
+            let lines = lines(toast, (machine, name));
+            (lines.machine, lines.first)
+        };
+        let chip = |machine: &str| Some(machine.to_owned());
         assert_eq!(
-            lines(&news, (Some("laptop"), None)).first,
-            "laptop: web • npm run dev"
+            said(&news, Some("laptop"), None),
+            (chip("laptop"), "npm run dev".to_owned())
         );
-        assert_eq!(lines(&news, (None, None)).first, "web • npm run dev");
+        assert_eq!(said(&news, None, None), (None, "npm run dev".to_owned()));
         assert_eq!(
-            lines(&news, (Some("laptop"), Some("api"))).first,
-            "laptop: api • web • npm run dev"
+            said(&news, Some("laptop"), Some("web")),
+            (chip("laptop"), "web • npm run dev".to_owned())
         );
-        let mut copy = toast(Kind::Copy, "a on yak: copy too large");
+        let mut copy = toast(Kind::Copy, "a: copy too large");
+        copy.machine = chip("yak");
         copy.detail = Some("the previous copy is still available".to_owned());
         assert_eq!(
-            lines(&copy, (Some("yak"), Some("api"))),
+            lines(&copy, (Some("its-row"), Some("api"))),
             Lines {
-                first: "a on yak: copy too large".to_owned(),
+                machine: chip("yak"),
+                first: "api • a: copy too large".to_owned(),
                 second: Some("the previous copy is still available".to_owned()),
             }
+        );
+        let mut link = toast(Kind::Notice, "Link lost");
+        link.machine = chip("buildbox");
+        assert_eq!(
+            said(&link, None, None),
+            (chip("buildbox"), "Link lost".to_owned())
         );
     }
 

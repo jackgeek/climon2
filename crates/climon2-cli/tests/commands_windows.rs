@@ -20,7 +20,7 @@ use std::{fs, net::TcpListener, process::Output};
 use support::{
     drawer,
     hub::{Hub, LINKS, escape, in_box, lists, strip_says, table_row},
-    pair::{RELAYED, RelayHome, fingerprint, host_name, links_file, outside, says, times},
+    pair::{RELAYED, RelayHome, chip, fingerprint, host_name, links_file, outside, says, times},
     processes,
 };
 
@@ -155,7 +155,7 @@ fn cmd_03_each_command_changes_the_store_and_the_running_monitor_acts() {
         pair(&hub, &mut relay);
         let host = host_name();
         let mut monitor = hub.framed(MODEL);
-        lists(&mut monitor, &[&[&host, RELAYED]]);
+        lists(&mut monitor, &[&[&chip(&host), RELAYED]]);
         relay.wait_for(LINKED);
         // The pairing command's first link, then the monitor's.
         says(&relay.home, "relay", "linked to ", 2);
@@ -180,7 +180,7 @@ fn cmd_03_each_command_changes_the_store_and_the_running_monitor_acts() {
 
         let mut other = RelayHome::start(MODEL).unwrap();
         pair(&hub, &mut other);
-        lists(&mut monitor, &[&["yak", RELAYED], &[&host, RELAYED]]);
+        lists(&mut monitor, &[&["yak", RELAYED], &[&chip(&host), RELAYED]]);
         refused(
             &hub.c2(&["m", "e", "yak", "--name", &host], ""),
             &format!("climon2: error: another relay is already named {host}\n"),
@@ -206,7 +206,7 @@ fn sto_06_a_relay_paired_while_a_monitor_runs_is_dialled() {
         let hub = hub().unwrap();
         let mut monitor = hub.framed(MODEL);
         pair(&hub, &mut relay);
-        lists(&mut monitor, &[&[&host_name(), RELAYED]]);
+        lists(&mut monitor, &[&[&chip(&host_name()), RELAYED]]);
         relay.wait_for(LINKED);
         // The pairing command's first link, then the monitor's.
         says(&relay.home, "relay", "linked to ", 2);
@@ -233,7 +233,7 @@ fn sto_06_every_running_monitor_acts_on_each_command() {
         let mut monitors = [hub.framed(MODEL), hub.framed(MODEL)];
         pair(&hub, &mut relay);
         for monitor in &mut monitors {
-            lists(monitor, &[&["local"], &[&host, RELAYED]]);
+            lists(monitor, &[&["local"], &[&chip(&host), RELAYED]]);
             strip_says(monitor, &format!("● {host}"));
         }
         relay.wait_for(LINKED);
@@ -245,7 +245,10 @@ fn sto_06_every_running_monitor_acts_on_each_command() {
         says(&relay.home, "relay", "disconnected by its user", 3);
         relay.wait_for(" Listening");
         for monitor in &mut monitors {
-            lists(monitor, &[&["local"], &["Disconnected", &host, RELAYED]]);
+            lists(
+                monitor,
+                &[&["local"], &["Disconnected", &chip(&host), RELAYED]],
+            );
         }
 
         silent(&hub.c2(&["m", "r", &host], ""));
@@ -351,7 +354,7 @@ fn sto_05_every_monitor_has_the_full_dialog_and_follows_each_change() {
         assert_eq!((kept(".json"), kept(".lock")), (2, 2), "one each");
         for monitor in [&mut first, &mut second] {
             close(monitor, LINKS);
-            lists(monitor, &[&["local"], &[&host, RELAYED]]);
+            lists(monitor, &[&["local"], &[&chip(&host), RELAYED]]);
             strip_says(monitor, &format!("● {host}"));
             assert!(!monitor.screen().contains(ELSEWHERE));
             open(monitor);

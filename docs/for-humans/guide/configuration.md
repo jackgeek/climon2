@@ -325,6 +325,10 @@ Linux and macOS print; Windows prints one of its own.
 # item = "label"
 # width = "50%"
 
+[tui.theme]
+# How the chip that names a remote session's machine is drawn.
+# machine = { color = "default", inverted = true }
+
 [tui.theme.status]
 # A style is { color, bold, inverted, italic, fill, brighten }. A member left out keeps its default.
 # How a session that needs attention is drawn.

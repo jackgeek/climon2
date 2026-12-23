@@ -36,7 +36,8 @@ const RELAYED: &str = "/bin/bash -c until";
 /// running inside a session of its own, advertise every live session in
 /// their homes but that one. The hub monitor lists them in one list beside
 /// its local session, with a machine column between status and title:
-/// `local`, or the name it knows each relay by, and each remote session's
+/// blank, or the name it knows each relay by as a chip (#1474), and each
+/// remote session's
 /// status as its own session stream reports it (#503). A session started
 /// on a relay's machine after the link appears, and one ended there stays
 /// with its outcome, as a local session that was connected does.
@@ -56,7 +57,7 @@ fn adv_01_two_relays_sessions_join_the_hub_monitors_list_by_machine() {
     lists(
         &mut monitor,
         &[
-            &["local", UNTIMED[0].command],
+            &[UNTIMED[0].command],
             &["Idle", "zebra", RELAYED],
             &["Idle", "yak", RELAYED],
         ],
@@ -67,7 +68,7 @@ fn adv_01_two_relays_sessions_join_the_hub_monitors_list_by_machine() {
     lists(
         &mut monitor,
         &[
-            &["local", UNTIMED[0].command],
+            &[UNTIMED[0].command],
             &["zebra", RELAYED],
             &["yak", RELAYED],
             &["yak", UNTIMED[1].command],
@@ -77,7 +78,7 @@ fn adv_01_two_relays_sessions_join_the_hub_monitors_list_by_machine() {
     lists(
         &mut monitor,
         &[
-            &["local", UNTIMED[0].command],
+            &[UNTIMED[0].command],
             &["zebra", RELAYED],
             &["yak", RELAYED],
             &["Failed", "yak", UNTIMED[1].command],
@@ -247,7 +248,7 @@ fn adv_05_one_session_id_locally_and_on_two_relays_is_three_rows() {
     lists(
         &mut monitor,
         &[
-            &["local", UNTIMED[0].command],
+            &[UNTIMED[0].command],
             &["alpha", "alpha-copy"],
             &["beta", "beta-copy"],
         ],

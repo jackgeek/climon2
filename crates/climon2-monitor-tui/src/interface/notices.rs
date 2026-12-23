@@ -123,7 +123,7 @@ impl Interface {
         let toasts = self.watch.heard(&relays, notice.as_deref());
         toasts
             .into_iter()
-            .for_each(|toast| self.notice(Kind::Notice, toast));
+            .for_each(|toast| self.ask(library::Action::Look(library::Look::Toast(toast))));
     }
 
     /// While the drawers are hidden, a notice the error slot would show,
