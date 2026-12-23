@@ -35,8 +35,8 @@ use support::{
     library::archive,
     scripted,
     web::{
-        listing, next, pair, paired, quiet, shown_code, stopped_clock, terminal, unhurried,
-        unhurried_command,
+        listing, next, pair, paired, pairings, quiet, shown_code, stopped_clock, terminal,
+        unhurried, unhurried_command,
     },
 };
 
@@ -426,7 +426,7 @@ fn wlim_03_a_33rd_browser_is_refused_when_its_pairing_is_started() {
     command.wait_for_text("[> Cancel <]").expect("the dialog");
     let (result, last) = pairs_with_passkey("Browser 32");
     assert_eq!(result, "paired");
-    let all = paired(&package);
+    let all = pairings(&package);
     assert_eq!(all.len(), 32);
     dialog_reads_keys(&mut command);
     command.send("\t").expect("choose Approve");
@@ -436,7 +436,7 @@ fn wlim_03_a_33rd_browser_is_refused_when_its_pairing_is_started() {
     command.send("\r").expect("approve");
     ends_full(&mut command);
     assert_eq!(waiting.status(), "ended");
-    assert_eq!(paired(&package), all, "nobody was added or removed");
+    assert_eq!(pairings(&package), all, "nobody was added or removed");
 
     // A 33rd, started on the serving machine: no code is shown.
     let mut command = terminal(&package, &["web", "pair"]);
@@ -460,7 +460,7 @@ fn wlim_03_a_33rd_browser_is_refused_when_its_pairing_is_started() {
     // One of the 32 is still told that it is paired.
     let again = VERIFYING.uses(&made, &last.passkey_challenge(), &here);
     assert_eq!(last.passkey(&again, "Browser 32"), "paired");
-    assert_eq!(paired(&package), all, "the same 32, as they were");
+    assert_eq!(pairings(&package), all, "the same 32, as they were");
 
     // Once one is revoked, a pairing starts again.
     revoke(&package, &last.browser_id());

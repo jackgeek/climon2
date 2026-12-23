@@ -25,7 +25,7 @@ use support::{
     Package, found,
     library::archive,
     scripted_to,
-    web::{c2, config, started},
+    web::{c2, config, pairings, started},
 };
 
 /// The characters a pairing code is made of.
@@ -114,7 +114,7 @@ const APPROVE: usize = 8;
 /// Approve is pressed.
 fn pair(package: &Package, web: &WebMonitor, typed: Typed, named: &str, name: &str, press: Press) {
     let address = format!("http://localhost:{}", web.port());
-    let before = paired(package);
+    let before = pairings(package);
     let browser = Browser::open(web.addresses()[0]);
     let mut command = terminal(package, &["web", "pair"]);
     let code = shown_code(&mut command);
@@ -144,7 +144,7 @@ fn pair(package: &Package, web: &WebMonitor, typed: Typed, named: &str, name: &s
     assert!(screen.contains("Name: \"Safari, iPhone\""), "{screen}");
     // Entering the code admits nobody.
     assert_eq!(browser.status(), "waiting");
-    assert_eq!(paired(package), before);
+    assert_eq!(pairings(package), before);
 
     dialog_reads_keys(&mut command);
     if !named.is_empty() {
@@ -164,7 +164,7 @@ fn pair(package: &Package, web: &WebMonitor, typed: Typed, named: &str, name: &s
     }
     command.wait_for_text("[> Approve <]").unwrap();
     assert_eq!(browser.status(), "waiting");
-    assert_eq!(paired(package), before);
+    assert_eq!(pairings(package), before);
     match press {
         Press::Click => {
             let up = Mouse::Release(MouseButton::Left);
