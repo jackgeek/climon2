@@ -549,7 +549,6 @@ pub enum Unavailable {
     /// A modal element is open and the command does not act over it.
     Covered,
     InAnnotationsEditorOnly,
-    InLinksDialogOnly,
     /// The selected session does not show the take control screen.
     NoTakeControlScreen,
     /// A relay command that acts on a relay, with none highlighted.
@@ -565,11 +564,10 @@ pub enum Unavailable {
 }
 
 /// Each reason's text, in [`Unavailable`]'s order.
-const REASONS: [&str; 9] = [
+const REASONS: [&str; 8] = [
     "No session selected",
     "Not while this is open",
     "Only in the annotations editor",
-    "Open the links dialog first",
     "Only on the take control screen",
     "No relay highlighted",
     "The relay is not dialled",
@@ -615,7 +613,7 @@ pub(crate) fn availability(
         return Err(Unavailable::Covered);
     }
     within(command, context.modal)?;
-    relayed(command, context.relay)?;
+    relayed(command, context)?;
     let target = if command.sends() {
         situation.selected
     } else {
@@ -633,14 +631,20 @@ fn sized(command: Command, context: &Context) -> Result<(), Unavailable> {
     )
 }
 
-/// Whether a relay command applies to the highlighted `relay`: pair
-/// always, edit and forget to any relay, disconnect to one that is dialled
-/// and reconnect to one disconnected or waiting to be dialled again.
-fn relayed(command: Command, relay: Option<HighlightedRelay>) -> Result<(), Unavailable> {
+/// Whether a relay command applies to the relay `context`'s open links
+/// dialog highlights: pair always, edit and forget to any relay, disconnect
+/// to one that is dialled and reconnect to one disconnected or waiting to
+/// be dialled again. While the dialog is closed each can run, because it
+/// opens the dialog, where its user chooses the relay (links-dialog.md,
+/// "From the palette").
+fn relayed(command: Command, context: &Context) -> Result<(), Unavailable> {
     let C(relayed @ (K::Edit | K::Forget | K::Disconnect | K::Reconnect)) = command else {
         return Ok(());
     };
-    let offers = relay.ok_or(Unavailable::NoRelay)?.offers;
+    let Some(Modal::LinksDialog) = context.modal else {
+        return Ok(());
+    };
+    let offers = context.relay.ok_or(Unavailable::NoRelay)?.offers;
     match relayed {
         K::Disconnect => failed(!offers.disconnect, Unavailable::NotDialled),
         K::Reconnect => failed(!offers.reconnect, Unavailable::NothingToReconnect),
@@ -669,16 +673,15 @@ fn failed(fails: bool, reason: Unavailable) -> Result<(), Unavailable> {
     if fails { Err(reason) } else { Ok(()) }
 }
 
-/// A command whose keys act only inside one element runs only while it is
-/// open.
+/// Revert field, whose key acts only inside the annotations editor, runs
+/// only while it is open. A relay command runs while the links dialog is
+/// closed too: it opens it.
 fn within(command: Command, modal: Option<Modal>) -> Result<(), Unavailable> {
-    match (command.scope(), modal) {
-        (AnnotationsEditor, Some(Modal::AnnotationsEditor))
-        | (LinksDialog, Some(Modal::LinksDialog))
-        | (Everywhere | TakeControlScreen, _) => Ok(()),
-        (AnnotationsEditor, _) => Err(Unavailable::InAnnotationsEditorOnly),
-        (LinksDialog, _) => Err(Unavailable::InLinksDialogOnly),
-    }
+    let outside = modal != Some(Modal::AnnotationsEditor);
+    failed(
+        command.scope() == AnnotationsEditor && outside,
+        Unavailable::InAnnotationsEditorOnly,
+    )
 }
 
 #[cfg(test)]
@@ -805,8 +808,10 @@ mod tests {
         assert_eq!(check(copy, &focused, None), Ok(()));
     }
 
-    /// The relay commands and Revert field are unavailable outside their
-    /// element, with why; CTL-02 and SET-05 (Library, #1468): take control
+    /// LNK-03 and KEY-07 (Library, #1502): while the links dialog is closed
+    /// every relay command is available, whatever relay it would act on,
+    /// because it opens the dialog. Revert field is unavailable outside
+    /// its element, with why; CTL-02 and SET-05 (Library, #1468): take control
     /// is available only on the take control screen, and elsewhere is
     /// unavailable with `Only on the take control screen`.
     #[test]
@@ -820,12 +825,8 @@ mod tests {
             C(K::Reconnect),
             C(K::Forget),
         ] {
-            let refused = check(command, &outside, Some(&selected));
-            assert_eq!(refused, Err(Unavailable::InLinksDialogOnly));
-            assert_eq!(
-                refused.unwrap_err().to_string(),
-                "Open the links dialog first"
-            );
+            assert_eq!(check(command, &outside, Some(&selected)), Ok(()));
+            assert_eq!(check(command, &outside, None), Ok(()), "{}", command.id());
         }
         let revert = check(C(K::RevertField), &outside, Some(&selected));
         assert_eq!(revert, Err(Unavailable::InAnnotationsEditorOnly));
