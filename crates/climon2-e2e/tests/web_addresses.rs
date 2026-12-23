@@ -26,7 +26,8 @@ use climon2_transport_stand_in::{Forwarded, Header, Headers, Transport};
 use nix::sys::signal::Signal;
 use support::{
     Package,
-    web::{listing, pair_at, paired, stopped_clock},
+    library::archive,
+    web::{listing, pair_at, paired, started, stopped_clock},
 };
 
 const OK: &str = "200 OK";
@@ -41,11 +42,23 @@ const NOT_SERVED_HERE: &str = "climon2: the web monitor is not served at this ad
 /// The host name each front in these tests answers for.
 const NAME: &str = "web.climon2.example";
 
+/// A web monitor that lists the public addresses `listed`. Its clock
+/// stands still, so that nothing it bounds in time runs out because a
+/// machine is slow. A release archive has no such clock and keeps the
+/// system's; nothing here moves the clock.
+fn listing_web(package: &Package, listed: &[String]) -> WebMonitor {
+    if archive() {
+        started(package, &listing(listed))
+    } else {
+        stopped_clock(package, &listing(listed)).0
+    }
+}
+
 /// A web monitor that lists the public address of each of `transports`,
-/// which carry to it, with its clock standing still.
+/// which carry to it.
 fn behind(package: &Package, transports: &[&Transport]) -> WebMonitor {
     let listed: Vec<String> = transports.iter().map(|one| one.address()).collect();
-    let (web, _clock) = stopped_clock(package, &listing(&listed));
+    let web = listing_web(package, &listed);
     for transport in transports {
         transport.forward_to(web.addresses()[0]);
     }
@@ -67,7 +80,7 @@ fn wreq_02_each_listed_public_address_is_served_and_no_other_name() {
         "https://web.example.com".to_owned(),
         "https://tunnel.example.net:8443".to_owned(),
     ];
-    let (web, _clock) = stopped_clock(&package, &listing(&listed));
+    let web = listing_web(&package, &listed);
     let visitor = Visitor::at(web.addresses()[0]);
     let port = web.port();
     let local = format!("localhost:{port}");
