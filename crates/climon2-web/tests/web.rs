@@ -9,7 +9,7 @@ mod installed;
 
 use climon2_test_term::{
     Isolation, Mouse, MouseButton, Terminal,
-    browser_pairing::Browser,
+    browser_pairing::{Browser, dialog_reads_keys},
     give_up,
     web::{self, Answer, WebClock, WebMonitor},
 };
@@ -196,8 +196,8 @@ fn the_command_socket_is_for_this_users_processes_alone() {
 }
 
 /// `pair` in a terminal of `home`, whose web monitor is `web`, up to the
-/// approval dialog for a browser that calls itself Phone. Before the
-/// browser enters the code, `ahead` is typed.
+/// approval dialog for a browser that calls itself Phone, which reads its
+/// keys. Before the browser enters the code, `ahead` is typed.
 fn asked_to_approve(home: &Isolation, web: &WebMonitor, ahead: &str) -> (Terminal, Browser) {
     let mut command = home.command(&*WEB);
     command.arg("pair");
@@ -214,6 +214,7 @@ fn asked_to_approve(home: &Isolation, web: &WebMonitor, ahead: &str) -> (Termina
     let browser = Browser::open(web.addresses()[0]);
     assert_eq!(browser.enter(&code, "Phone")["result"], "waiting");
     terminal.wait_for_text("[> Cancel <]").unwrap();
+    dialog_reads_keys(&mut terminal);
     (terminal, browser)
 }
 
@@ -425,7 +426,7 @@ fn pair_in_a_small_terminal_approves_only_once_it_is_enlarged() {
     let code = code.lines().next().unwrap().trim().to_owned();
     let browser = Browser::open(web.addresses()[0]);
     assert_eq!(browser.enter(&code, "Phone")["result"], "waiting");
-    terminal.wait_for_text(TOO_SMALL[2]).unwrap();
+    dialog_reads_keys(&mut terminal);
     let mut too_small = TOO_SMALL.map(str::to_owned).to_vec();
     too_small.resize(10, String::new());
     assert_eq!(rows(&terminal, 10), too_small);

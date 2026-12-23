@@ -7,7 +7,10 @@
 //! protocol and from nothing in the web monitor. So a test that compares
 //! what the stand-in shows with what the web monitor shows compares two
 //! separate reckonings, as a user compares a phone with a terminal.
-use crate::browser::{Answer, Request, Visitor};
+use crate::{
+    Terminal,
+    browser::{Answer, Request, Visitor},
+};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use p256::{ecdsa::SigningKey, elliptic_curve::Generate as _};
 use sha2::{Digest as _, Sha256};
@@ -46,6 +49,35 @@ pub fn stated_build(document: &str) -> Option<&str> {
     let (_, rest) = document.split_once("<html lang=\"en\" data-build=\"")?;
     let (build, _) = rest.split_once('"')?;
     Some(build)
+}
+
+/// The last line of the approval dialog of `c2 web pair`, and of what it
+/// shows in a terminal too small for it.
+const DIALOG_ENDS: &str = "Escape or Ctrl+C cancels.";
+
+/// Waits until the approval dialog in `terminal` reads its keys: what is
+/// sent after this is taken.
+///
+/// The dialog drops what was typed before it was drawn, and does so once it
+/// is on the screen, so a key sent as soon as it shows there can be dropped
+/// too. No key is sent to find that out. The terminal becomes a column
+/// wider instead, then as wide as it was: the command draws the dialog
+/// again for a new size only from the loop that reads its keys. A terminal
+/// that changed its size has Cancel chosen, as it is at the start.
+///
+/// # Panics
+///
+/// When the command ends or never draws the dialog.
+pub fn dialog_reads_keys(terminal: &mut Terminal) {
+    terminal.wait_for_text(DIALOG_ENDS).expect("the dialog");
+    let (rows, columns) = terminal.size();
+    for columns in [columns + 1, columns] {
+        let mark = terminal.received_total();
+        terminal.resize(rows, columns).expect("a new size");
+        terminal
+            .wait_for_bytes_since(mark, DIALOG_ENDS.as_bytes())
+            .expect("the dialog drawn again");
+    }
 }
 
 /// A browser with a key of its own, at the page of one web monitor.
