@@ -370,15 +370,14 @@ impl<Ours: Reason + Voice, Theirs: Reason> Conversation<Ours, Theirs> {
         }
     }
 
-    /// Whether the established link carries `record`: it needs no link
-    /// capability, or the one it needs is in use. Nothing is carried
-    /// before the link is established.
+    /// Whether the link carries `record`: it needs no link capability, or
+    /// the one it needs is in use, which none is before the link is
+    /// established.
     fn carries(&self, record: &impl Spoken) -> bool {
-        let Link::Established(peer) = &self.link else {
-            return false;
+        let Some(needed) = record.capability() else {
+            return true;
         };
-        let needed = record.capability();
-        needed.is_none_or(|capability| peer.shared.contains(capability))
+        matches!(&self.link, Link::Established(peer) if peer.shared.contains(needed))
     }
 
     /// Keeps `heard`, a record `length` bytes long on `stream`, for the
