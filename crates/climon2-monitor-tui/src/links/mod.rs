@@ -13,23 +13,21 @@
 mod draw;
 mod field;
 mod forms;
-mod keys;
 mod table;
 mod toasts;
 
 use crate::delete::DELETE_KEY;
 pub(crate) use draw::Look;
-pub(crate) use keys::Press;
 pub(crate) use toasts::Watch;
 
 use crate::mouse::{Gesture, Mouse};
-use crate::router::{Key, Routed};
+use crate::press::{Press, press};
+use crate::router::Routed;
 use climon2_core::keys::ControlKey;
 use climon2_monitor::command::{Command, ConsumerCommand, HighlightedRelay, KeyMode, Keymap};
 use climon2_monitor::{LinkNews, Linking, RelayView};
 use field::Field;
 use forms::{Editing, Forgetting, Form, Naming, Pairing};
-use keys::press;
 use ratatui::layout::{Position, Rect};
 use std::cell::Cell;
 
@@ -157,16 +155,11 @@ impl LinksDialog {
     /// Input while the dialog is open, with `relays` listed: the open
     /// form takes it, or the table. Returns what to ask the monitor for.
     pub(crate) fn input(&mut self, input: &Routed, relays: &[RelayView]) -> Option<Linking> {
-        if let Routed::Mouse(mouse) = input {
-            self.mouse(*mouse, relays);
-            return None;
-        }
-        let press = press(input)?;
         let Some(form) = self.form.take() else {
-            self.table_key(press, relays);
+            self.table_input(input, relays);
             return None;
         };
-        let (form, asked) = form.press(press);
+        let (form, asked) = form.input(input);
         self.form = form;
         asked
     }
@@ -281,6 +274,7 @@ mod tests {
     use super::*;
     use crate::{
         dialog::tests::{BARE, LINED},
+        router::Key,
         theme::Theme,
     };
     use climon2_core::keys::TakeControlKey;
@@ -839,8 +833,7 @@ mod tests {
     }
 
     /// With Escape as the prefix, the prefix twice cancels, and the key bar
-    /// and the forms say so; with Enter as the prefix, the forms name it
-    /// twice to submit. A narrow host cuts every line.
+    /// says so. A narrow host cuts every line.
     #[test]
     fn the_keys_named_follow_the_prefix_and_lines_are_clipped() {
         let escape = ControlKey::from_byte(0x1b).unwrap();
@@ -848,16 +841,6 @@ mod tests {
         dialog.open();
         let (lines, _) = rendered(&dialog, &[], 110, 20);
         assert!(inside(&lines).contains(&"P Pair  Ctrl+[ then Ctrl+[ Close".to_owned()));
-        let enter_prefix = ControlKey::from_byte(b'\r').unwrap();
-        let mut dialog = LinksDialog::new(enter_prefix, &keymap(), true);
-        dialog.open();
-        dialog.pair(None);
-        let (lines, _) = rendered(&dialog, &[], 110, 20);
-        let form = in_form(&lines, "Pair with a relay");
-        assert!(
-            form.contains(&"Ctrl+M then Ctrl+M Pair  Tab Next field  Esc Cancel".to_owned()),
-            "{form:?}"
-        );
         let mut dialog = opened();
         let listed = relays();
         let (lines, _) = rendered(&dialog, &listed, 30, 20);

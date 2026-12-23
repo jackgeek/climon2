@@ -3,7 +3,7 @@
 //! Direct and Prefixed mode and their source in columns, the line below
 //! the list, and a confirmation centred over the screen.
 use super::*;
-use crate::dialog::{self, Look, cells};
+use crate::dialog::{self, Look, cells, last_row};
 
 /// The most cells across: the screen, and a confirmation over it.
 const WIDEST: u16 = 96;
@@ -233,16 +233,6 @@ fn row(cells: &[String; 4], widths: [usize; 4]) -> String {
         })
         .collect();
     cut.join(" ")
-}
-
-/// The last row of `area`, if it has one.
-fn last_row(area: Rect) -> Rect {
-    let height = area.height.min(1);
-    Rect {
-        y: area.bottom() - height,
-        height,
-        ..area
-    }
 }
 
 #[cfg(test)]

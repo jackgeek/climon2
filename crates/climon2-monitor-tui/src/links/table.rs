@@ -16,8 +16,17 @@ const MOVES: [(Press<'static>, isize, isize); 6] = [
 ];
 
 impl LinksDialog {
+    /// Input on the table, with no form open.
+    pub(super) fn table_input(&mut self, input: &Routed, relays: &[RelayView]) {
+        if let Routed::Mouse(mouse) = input {
+            self.mouse(*mouse, relays);
+        } else if let Some(press) = press(input) {
+            self.table_key(press, relays);
+        }
+    }
+
     /// A key on the table: the highlight moves, and Escape closes.
-    pub(super) fn table_key(&mut self, press: Press<'_>, relays: &[RelayView]) {
+    fn table_key(&mut self, press: Press<'_>, relays: &[RelayView]) {
         if press == Press::Cancel {
             self.open = false;
             return;
@@ -38,13 +47,10 @@ impl LinksDialog {
         self.highlight(relays, to.min(relays.len().saturating_sub(1)));
     }
 
-    /// On the table a click on a relay's row highlights it, and a wheel
-    /// notch anywhere over the dialog moves the highlight a row; any other
-    /// report, or one with a form open, does nothing.
-    pub(super) fn mouse(&mut self, mouse: Mouse, relays: &[RelayView]) {
-        if self.form.is_some() {
-            return;
-        }
+    /// A click on a relay's row highlights it, and a wheel notch anywhere
+    /// over the dialog moves the highlight a row; any other report does
+    /// nothing.
+    fn mouse(&mut self, mouse: Mouse, relays: &[RelayView]) {
         match mouse.notch() {
             Some(by) => self.step(by, relays),
             None => self.click(mouse, relays),
