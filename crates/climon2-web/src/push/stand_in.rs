@@ -7,11 +7,16 @@
 //! which must be a loopback address. Every request then goes there as
 //! plain HTTP, whatever push service its subscription names, and to no
 //! other place. Without the variable a test build sends nothing either.
-use super::post::{Carrier, Post, status};
+use super::post::{Carrier, Post};
 use std::{
-    io::{self, Write as _},
+    io::{self, Read, Write as _},
     net::{SocketAddr, TcpStream},
 };
+
+/// The most bytes of an answer's first line and headers that are read.
+const ANSWER_MOST: usize = 8 * 1024;
+/// The most headers of an answer.
+const HEADERS_MOST: usize = 64;
 
 /// The variable that names the stand-in's address, as `127.0.0.1:4567`.
 pub(super) const VARIABLE: &str = "CLIMON2_WEB_PUSH_STAND_IN";
@@ -34,10 +39,43 @@ impl StandIn {
     }
 }
 
+/// The whole of `post` as HTTP/1.1.
+fn bytes(post: &Post) -> Vec<u8> {
+    let mut head = format!("POST {} HTTP/1.1\r\n", post.endpoint.path());
+    for (name, value) in post.headers() {
+        head.push_str(&format!("{name}: {value}\r\n"));
+    }
+    head.push_str("\r\n");
+    let mut bytes = head.into_bytes();
+    bytes.extend_from_slice(&post.body);
+    bytes
+}
+
+/// The status of the answer that `answer` gives: its first line and
+/// headers are read, by `httparse`, and nothing after them. An answer
+/// that ends early, is no HTTP or is too long is an error.
+fn status(mut answer: impl Read) -> io::Result<u16> {
+    let mut read = Vec::new();
+    let mut buffer = [u8::default(); 1024];
+    loop {
+        let mut headers = [httparse::EMPTY_HEADER; HEADERS_MOST];
+        let mut response = httparse::Response::new(&mut headers);
+        let parsed = response.parse(&read).map_err(io::Error::other)?;
+        if let (true, Some(status)) = (parsed.is_complete(), response.code) {
+            return Ok(status);
+        }
+        let count = answer.read(&mut buffer)?;
+        read.extend_from_slice(&buffer[..count]);
+        if count == 0 || read.len() > ANSWER_MOST {
+            return Err(io::Error::other("the push service gave no whole answer"));
+        }
+    }
+}
+
 impl Carrier for StandIn {
     fn carry(&mut self, post: &Post) -> io::Result<u16> {
         let mut stream = TcpStream::connect(self.0)?;
-        stream.write_all(&post.bytes())?;
+        stream.write_all(&bytes(post))?;
         status(&mut stream)
     }
 }
@@ -46,7 +84,7 @@ impl Carrier for StandIn {
 mod tests {
     use super::*;
     use crate::push::post::tests::post;
-    use std::{io::Read as _, net::TcpListener, thread};
+    use std::{net::TcpListener, thread};
 
     /// Only a loopback address is a stand-in's: a test build sends to no
     /// other place either.
@@ -76,7 +114,7 @@ mod tests {
     fn a_request_goes_to_the_stand_in_whole_and_its_status_comes_back() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
-        let expected = post().bytes();
+        let expected = bytes(&post());
         let length = expected.len();
         let answering = thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
@@ -90,5 +128,101 @@ mod tests {
         assert_eq!(answering.join().unwrap(), expected);
         // Nothing listens there any more: an error, and no status.
         assert!(stand_in.carry(&post()).is_err());
+    }
+
+    /// N31, C20: the request asks for one hour and high urgency, says how
+    /// the body is encoded, and has no `Topic` and no header beyond these.
+    #[test]
+    fn wpush_02_a_request_is_written_whole_with_its_headers_and_no_topic() {
+        let bytes = bytes(&post());
+        let head = "POST /push/JzLQ3raZJfFBR0aqvOMsLrt54w4rJUsV HTTP/1.1\r\n\
+            Host: push.example.net\r\n\
+            Authorization: vapid t=token, k=key\r\n\
+            Content-Encoding: aes128gcm\r\n\
+            Content-Type: application/octet-stream\r\n\
+            Content-Length: 5\r\n\
+            TTL: 3600\r\n\
+            Urgency: high\r\n\
+            Connection: close\r\n\
+            \r\n";
+        assert_eq!(&bytes[..head.len()], head.as_bytes());
+        assert_eq!(&bytes[head.len()..], [1, 2, 3, 0, 255]);
+        // What `httparse` reads back is the same request.
+        let mut headers = [httparse::EMPTY_HEADER; 16];
+        let mut request = httparse::Request::new(&mut headers);
+        assert_eq!(
+            request.parse(&bytes).unwrap(),
+            httparse::Status::Complete(head.len())
+        );
+        assert_eq!(request.method, Some("POST"));
+        assert!(
+            request
+                .headers
+                .iter()
+                .all(|header| !header.name.eq_ignore_ascii_case("topic"))
+        );
+        assert_eq!(request.headers.len(), 8);
+    }
+
+    /// Reads that give `parts` one at a time.
+    struct Parts(Vec<Vec<u8>>);
+
+    impl Read for Parts {
+        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+            if self.0.is_empty() {
+                return Ok(0);
+            }
+            let part = self.0.remove(0);
+            buffer[..part.len()].copy_from_slice(&part);
+            Ok(part.len())
+        }
+    }
+
+    #[test]
+    fn the_status_of_an_answer_is_read_from_its_first_line() {
+        let whole = |text: &str| status(text.as_bytes());
+        assert_eq!(
+            whole("HTTP/1.1 201 Created\r\nLocation: https://a/b\r\n\r\n").unwrap(),
+            201
+        );
+        assert_eq!(
+            whole("HTTP/1.1 410 Gone\r\n\r\nrest that nobody reads").unwrap(),
+            410
+        );
+        // It comes in pieces, and nothing is read after its end.
+        let parts = Parts(vec![
+            b"HTTP/1.1 4".to_vec(),
+            b"29 Slow\r\n".to_vec(),
+            b"\r\n".to_vec(),
+            b"x".to_vec(),
+        ]);
+        let mut parts = parts;
+        assert_eq!(status(&mut parts).unwrap(), 429);
+        assert_eq!(parts.0, [b"x".to_vec()]);
+        for broken in [
+            "",
+            "HTTP/1.1 201 Created\r\n",
+            "HTTP/1.1 201",
+            "nonsense\r\n\r\n",
+        ] {
+            assert!(whole(broken).is_err(), "{broken}");
+        }
+        assert_eq!(
+            whole("HTTP/1.1 201 Created\r\n").unwrap_err().to_string(),
+            "the push service gave no whole answer"
+        );
+        // An answer whose headers never end is given up at 8 KiB.
+        let filler = format!("X: {}\r\n", "y".repeat(1000));
+        let mut endless = Parts(vec![b"HTTP/1.1 201 Created\r\n".to_vec()]);
+        endless
+            .0
+            .extend((0..20).map(|_| filler.clone().into_bytes()));
+        assert!(status(&mut endless).is_err());
+        assert_eq!(endless.0.len(), 20 - 9, "nothing is read once 8 KiB were");
+        // One that ends within it is read.
+        let mut fits = Parts(vec![b"HTTP/1.1 201 Created\r\n".to_vec()]);
+        fits.0.extend((0..8).map(|_| filler.clone().into_bytes()));
+        fits.0.push(b"\r\n".to_vec());
+        assert_eq!(status(&mut fits).unwrap(), 201);
     }
 }

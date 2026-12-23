@@ -10,17 +10,14 @@
 //! A [`Carrier`] takes a request to the push service and brings back the
 //! status of the answer. The carrier of a shipped web monitor speaks TLS;
 //! it comes with a later change, and until then a shipped web monitor has
-//! none and sends nothing. There is no carrier that speaks plain HTTP to
-//! a push service.
-use std::io::{self, Read};
+//! none and sends nothing. No carrier speaks plain HTTP to a push
+//! service, and a shipped web monitor holds no code that writes a request
+//! as plain HTTP: that is the test build's alone (`stand_in`).
+use std::io;
 
 /// How many seconds a push service may hold a notification that it cannot
 /// deliver yet: one hour (N31, C20).
 pub(crate) const HOLD_SECONDS: u32 = 60 * 60;
-/// The most bytes of an answer's first line and headers that are read.
-const ANSWER_MOST: usize = 8 * 1024;
-/// The most headers of an answer.
-const HEADERS_MOST: usize = 64;
 
 /// Where a subscription's notifications are sent: an `https` address of a
 /// push service, checked when it is read.
@@ -62,6 +59,15 @@ impl Endpoint {
         })
     }
 
+    /// The path and the query a request names.
+    #[cfg_attr(
+        not(feature = "test-hooks"),
+        expect(dead_code, reason = "the carrier that speaks TLS sends it")
+    )]
+    pub(crate) fn path(&self) -> &str {
+        &self.path
+    }
+
     /// The push service's origin, which a token is made for.
     pub(crate) fn origin(&self) -> String {
         format!("https://{}", self.authority)
@@ -80,6 +86,10 @@ pub(crate) struct Post {
 
 impl Post {
     /// The headers of the request, in the order they are sent.
+    #[cfg_attr(
+        not(feature = "test-hooks"),
+        expect(dead_code, reason = "the carrier that speaks TLS sends them")
+    )]
     pub(crate) fn headers(&self) -> Vec<(&'static str, String)> {
         vec![
             ("Host", self.endpoint.authority.clone()),
@@ -91,39 +101,6 @@ impl Post {
             ("Urgency", "high".to_owned()),
             ("Connection", "close".to_owned()),
         ]
-    }
-
-    /// The whole request as HTTP/1.1.
-    pub(crate) fn bytes(&self) -> Vec<u8> {
-        let mut head = format!("POST {} HTTP/1.1\r\n", self.endpoint.path);
-        for (name, value) in self.headers() {
-            head.push_str(&format!("{name}: {value}\r\n"));
-        }
-        head.push_str("\r\n");
-        let mut bytes = head.into_bytes();
-        bytes.extend_from_slice(&self.body);
-        bytes
-    }
-}
-
-/// The status of the answer that `answer` gives: its first line and
-/// headers are read, by `httparse`, and nothing after them. An answer
-/// that ends early, is no HTTP or is too long is an error.
-pub(crate) fn status(mut answer: impl Read) -> io::Result<u16> {
-    let mut read = Vec::new();
-    let mut buffer = [u8::default(); 1024];
-    loop {
-        let mut headers = [httparse::EMPTY_HEADER; HEADERS_MOST];
-        let mut response = httparse::Response::new(&mut headers);
-        let parsed = response.parse(&read).map_err(io::Error::other)?;
-        if let (true, Some(status)) = (parsed.is_complete(), response.code) {
-            return Ok(status);
-        }
-        let count = answer.read(&mut buffer)?;
-        read.extend_from_slice(&buffer[..count]);
-        if count == 0 || read.len() > ANSWER_MOST {
-            return Err(io::Error::other("the push service gave no whole answer"));
-        }
     }
 }
 
@@ -153,35 +130,27 @@ pub(crate) mod tests {
     /// the body is encoded, and has no `Topic` and no header beyond these.
     #[test]
     fn wpush_02_a_request_asks_for_an_hour_and_carries_no_topic() {
-        let bytes = post().bytes();
-        let head = "POST /push/JzLQ3raZJfFBR0aqvOMsLrt54w4rJUsV HTTP/1.1\r\n\
-            Host: push.example.net\r\n\
-            Authorization: vapid t=token, k=key\r\n\
-            Content-Encoding: aes128gcm\r\n\
-            Content-Type: application/octet-stream\r\n\
-            Content-Length: 5\r\n\
-            TTL: 3600\r\n\
-            Urgency: high\r\n\
-            Connection: close\r\n\
-            \r\n";
-        assert_eq!(&bytes[..head.len()], head.as_bytes());
-        assert_eq!(&bytes[head.len()..], [1, 2, 3, 0, 255]);
+        let headers = post().headers();
+        let expected = [
+            ("Host", "push.example.net"),
+            ("Authorization", "vapid t=token, k=key"),
+            ("Content-Encoding", "aes128gcm"),
+            ("Content-Type", "application/octet-stream"),
+            ("Content-Length", "5"),
+            ("TTL", "3600"),
+            ("Urgency", "high"),
+            ("Connection", "close"),
+        ];
+        let headers: Vec<_> = headers
+            .iter()
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect();
+        assert_eq!(headers, expected);
         assert_eq!(HOLD_SECONDS, 3600);
-        // What `httparse` reads back is the same request.
-        let mut headers = [httparse::EMPTY_HEADER; 16];
-        let mut request = httparse::Request::new(&mut headers);
         assert_eq!(
-            request.parse(&bytes).unwrap(),
-            httparse::Status::Complete(head.len())
+            post().endpoint.path(),
+            "/push/JzLQ3raZJfFBR0aqvOMsLrt54w4rJUsV"
         );
-        assert_eq!(request.method, Some("POST"));
-        assert!(
-            request
-                .headers
-                .iter()
-                .all(|header| !header.name.eq_ignore_ascii_case("topic"))
-        );
-        assert_eq!(request.headers.len(), 8);
     }
 
     #[test]
@@ -227,67 +196,5 @@ pub(crate) mod tests {
         assert_eq!(fits.len(), 2048);
         assert!(Endpoint::read(&fits).is_some());
         assert!(Endpoint::read(&format!("{fits}x")).is_none());
-    }
-
-    /// Reads that give `parts` one at a time.
-    struct Parts(Vec<Vec<u8>>);
-
-    impl Read for Parts {
-        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
-            if self.0.is_empty() {
-                return Ok(0);
-            }
-            let part = self.0.remove(0);
-            buffer[..part.len()].copy_from_slice(&part);
-            Ok(part.len())
-        }
-    }
-
-    #[test]
-    fn the_status_of_an_answer_is_read_from_its_first_line() {
-        let whole = |text: &str| status(text.as_bytes());
-        assert_eq!(
-            whole("HTTP/1.1 201 Created\r\nLocation: https://a/b\r\n\r\n").unwrap(),
-            201
-        );
-        assert_eq!(
-            whole("HTTP/1.1 410 Gone\r\n\r\nrest that nobody reads").unwrap(),
-            410
-        );
-        // It comes in pieces, and nothing is read after its end.
-        let parts = Parts(vec![
-            b"HTTP/1.1 4".to_vec(),
-            b"29 Slow\r\n".to_vec(),
-            b"\r\n".to_vec(),
-            b"x".to_vec(),
-        ]);
-        let mut parts = parts;
-        assert_eq!(status(&mut parts).unwrap(), 429);
-        assert_eq!(parts.0, [b"x".to_vec()]);
-        for broken in [
-            "",
-            "HTTP/1.1 201 Created\r\n",
-            "HTTP/1.1 201",
-            "nonsense\r\n\r\n",
-        ] {
-            assert!(whole(broken).is_err(), "{broken}");
-        }
-        assert_eq!(
-            whole("HTTP/1.1 201 Created\r\n").unwrap_err().to_string(),
-            "the push service gave no whole answer"
-        );
-        // An answer whose headers never end is given up at 8 KiB.
-        let filler = format!("X: {}\r\n", "y".repeat(1000));
-        let mut endless = Parts(vec![b"HTTP/1.1 201 Created\r\n".to_vec()]);
-        endless
-            .0
-            .extend((0..20).map(|_| filler.clone().into_bytes()));
-        assert!(status(&mut endless).is_err());
-        assert_eq!(endless.0.len(), 20 - 9, "nothing is read once 8 KiB were");
-        // One that ends within it is read.
-        let mut fits = Parts(vec![b"HTTP/1.1 201 Created\r\n".to_vec()]);
-        fits.0.extend((0..8).map(|_| filler.clone().into_bytes()));
-        fits.0.push(b"\r\n".to_vec());
-        assert_eq!(status(&mut fits).unwrap(), 201);
     }
 }

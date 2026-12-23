@@ -180,7 +180,7 @@ pub(crate) mod tests {
             changed[member] = value;
             file(&[entry(HERE), changed])
         };
-        let twice = format!("{{\"version\":1,\"subscriptions\":[],\"version\":1}}");
+        let twice = r#"{"version":1,"subscriptions":[],"version":1}"#.to_owned();
         let damages = [
             b"{".to_vec(),
             b"[]".to_vec(),

@@ -536,7 +536,10 @@ mod tests {
         assert_eq!(outbox.tag("a").unwrap(), 0x0102_0304_0506_0708 >> 11);
         assert_eq!(outbox.tags.len(), 1);
         // The largest is the largest number a page holds exactly.
-        outbox.random = |bytes| Ok(bytes.fill(0xff));
+        outbox.random = |bytes| {
+            bytes.fill(0xff);
+            Ok(())
+        };
         assert_eq!(outbox.tag("b").unwrap(), 9_007_199_254_740_991);
     }
 
