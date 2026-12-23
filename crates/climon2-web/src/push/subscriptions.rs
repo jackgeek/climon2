@@ -38,12 +38,13 @@ pub(crate) struct Subscription {
 
 /// The subscription `entry` holds, and the key of its browser.
 fn subscription(entry: &Value) -> Option<(PublicKey, Subscription)> {
-    let names = ["browser", "address", "endpoint", "p256dh", "auth"];
-    let [browser, address, endpoint, p256dh, auth] = json::texts(entry, names)?;
+    // The last three are named as the message that subscribes names them.
+    let names = ["browser", "address", "endpoint", "key", "secret"];
+    let [browser, address, endpoint, key, secret] = json::texts(entry, names)?;
     let subscription = Subscription {
         address: address.to_owned(),
         endpoint: Endpoint::read(endpoint)?,
-        to: Receiver::read(p256dh, auth)?,
+        to: Receiver::read(key, secret)?,
         hide_names: entry.get("hide_names")?.as_bool()?,
     };
     Some((PublicKey::read(browser)?, subscription))
@@ -112,8 +113,8 @@ pub(crate) mod tests {
             "browser": PublicKey::nobody().text(),
             "address": address,
             "endpoint": ENDPOINT,
-            "p256dh": BROWSER_PUBLIC,
-            "auth": BROWSER_AUTH,
+            "key": BROWSER_PUBLIC,
+            "secret": BROWSER_AUTH,
             "hide_names": false,
         })
     }
@@ -195,12 +196,13 @@ pub(crate) mod tests {
             without("browser"),
             without("address"),
             without("endpoint"),
-            without("p256dh"),
-            without("auth"),
+            without("key"),
+            without("secret"),
             without("hide_names"),
             with("hide_names", json!("no")),
             with("endpoint", json!("http://push.example.net/push/one")),
-            with("p256dh", json!(BROWSER_AUTH)),
+            with("key", json!(BROWSER_AUTH)),
+            with("secret", json!(BROWSER_PUBLIC)),
             with("browser", json!(BROWSER_AUTH)),
         ];
         for damage in damages {

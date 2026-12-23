@@ -92,7 +92,7 @@ mod tests {
     use super::*;
     use serde_json::Value;
 
-    const HERE: &str = "http://localhost:7280/#41";
+    const HERE: &str = "http://localhost:7280/#notification=41";
 
     fn read(payload: &str) -> Value {
         serde_json::from_str(payload).unwrap()

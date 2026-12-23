@@ -64,6 +64,7 @@ Use the [overview](../README.md), the
 | [preferences.md](preferences.md) | `preferences`: the web view preferences that every web view shares. |
 | [preference-set.md](preference-set.md) | `preference_set`: a web view changes one of them. |
 | [result.md](result.md) | `result`: the one answer to a request. |
+| [notification.md](notification.md) | The notification payload, and the request that hands it to a push service. |
 
 ## Lifecycle
 

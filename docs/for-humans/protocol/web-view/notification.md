@@ -1,0 +1,97 @@
+# The notification payload
+
+What a [notification](../../../../GLOSSARY.md#web-monitor) holds, and the
+request that carries it. It is the one message of this protocol that does
+not travel on the web view's connection: the web monitor hands it to the
+browser's [push service](../../../../GLOSSARY.md#web-monitor) by
+[Web Push](../TERMS.md#web-push), and the push service delivers it to the
+device. See the [shared rules](README.md), the
+[glossary](../../../../GLOSSARY.md) and the
+[technical terms](../TERMS.md).
+
+**Status: the payload, its encryption and the request are implemented
+([#1418](https://github.com/jackgeek/climon2/issues/1418)). No released
+web monitor sends one yet, and no browser can subscribe: `notifications_on`
+comes with [#1419](https://github.com/jackgeek/climon2/issues/1419).**
+
+## The web monitor sends
+
+One payload for each subscribed browser when a session comes to need
+attention, and when a session reaches its final outcome. It is a
+[JSON](../TERMS.md#json) object in the declarative format of Web Push,
+which a browser shows as it is, with exactly these fields:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `web_push` | whole number | `8030`: the format's own mark. |
+| `notification` | object | What to show: the four fields below and no other. |
+
+| Field of `notification` | Type | Meaning |
+|---|---|---|
+| `title` | text | The session's label: its machine and `: ` first when it is a relay's, then its name and ` • ` when it has one, then its title or command. At most 100 characters. For a browser that hides session names: `climon2`. |
+| `body` | text | `Needs attention`, `Succeeded` or `Failed`. For a browser that hides session names: `A session needs attention`, `A session succeeded` or `A session failed`. |
+| `navigate` | text | The address a tap opens: the one the browser was paired at, then `/#notification=` and the number of `tag`. |
+| `tag` | text | A whole number from 0 to 9,007,199,254,740,991, in decimal. It stands for the session. A device that honours it replaces the session's older notification. |
+
+## Rules
+
+- **Text.** `title` and `body` are plain text. A title holds no control
+  character and no character that changes the direction of text. A label
+  longer than 100 characters is cut to 99 and ends with `…`.
+- **The number** is drawn at random when a session is first told of, and
+  stays the same while the web monitor runs. It means nothing to anybody
+  else. A page that was opened by a tap gives it back in
+  [`hello`](hello.md).
+- **Encryption.** The payload is encrypted to the subscription's key as
+  [RFC 8291](https://www.rfc-editor.org/rfc/rfc8291) says, with a new
+  sender key and salt each time, as one record of the `aes128gcm` content
+  coding ([RFC 8188](https://www.rfc-editor.org/rfc/rfc8188)). The payload
+  is padded inside the encrypted part so that the body of every request is
+  exactly 2,048 [bytes](../TERMS.md#byte), whatever it says.
+- **The request** is `POST` to the subscription's address, over HTTPS, with
+  these headers and no other: `Host`, `Authorization`, `Content-Encoding:
+  aes128gcm`, `Content-Type: application/octet-stream`, `Content-Length`,
+  `TTL: 3600`, `Urgency: high` and `Connection: close`. So a push service
+  may hold a notification for at most an hour. There is never a `Topic`
+  header.
+- **`Authorization`** is `vapid t=<token>, k=<key>`
+  ([RFC 8292](https://www.rfc-editor.org/rfc/rfc8292)). The key is the
+  climon2 home's notification key, the same that
+  [`setup`](setup.md) gives a browser to subscribe with. The token's claims
+  are `aud`, the origin of the subscription's address; `exp`, 12 hours
+  after it was made; and `sub`,
+  `https://github.com/jackgeek/climon2`.
+- **What it proves.** Nothing. A notification grants nothing, and a tap
+  opens the web view, which signs in as always.
+- **Failure.** A request that cannot be sent, or that the push service
+  refuses, is recorded on the serving machine and not sent again. No web
+  view is told.
+- Outside the encrypted part, the requests about two sessions differ in
+  nothing but the moment a token ends.
+
+## Example
+
+The payload, before it is encrypted:
+
+```text
+{"notification":{"body":"Needs attention",
+    "navigate":"http://localhost:7280/#notification=4821093377190",
+    "tag":"4821093377190","title":"laptop: web • npm run dev"},
+ "web_push":8030}
+```
+
+The request:
+
+```text
+POST /push/JzLQ3raZJfFBR0aqvOMsLrt54w4rJUsV HTTP/1.1
+Host: push.example.net
+Authorization: vapid t=eyJ0eXAi…, k=BA1Hxzyi…
+Content-Encoding: aes128gcm
+Content-Type: application/octet-stream
+Content-Length: 2048
+TTL: 3600
+Urgency: high
+Connection: close
+
+(2,048 bytes)
+```

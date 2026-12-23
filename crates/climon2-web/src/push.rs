@@ -55,6 +55,10 @@ use token::{Key, Random};
 /// The bytes of every request's body, whatever the notification says.
 pub(crate) const BODY: usize = 2048;
 
+/// The bits of 64 random ones that a session's number leaves out: it keeps
+/// 53, the most a number of a page holds exactly.
+const TAG_SPARE_BITS: u32 = 11;
+
 /// What the thread that owns the monitor library holds of notifications:
 /// it says how the sessions stand, and waits for nothing.
 pub(crate) struct Notifier {
@@ -111,14 +115,15 @@ impl Outbox {
     /// at random when the session is first told of, so that it means
     /// nothing to anybody else, and the same for as long as this web
     /// monitor runs, so that a device can replace the session's older
-    /// notification.
+    /// notification. It has 53 bits, so a page reads it as a number
+    /// without losing any of it.
     fn tag(&mut self, session: &str) -> io::Result<u64> {
         if let Some(tag) = self.tags.get(session) {
             return Ok(*tag);
         }
         let mut drawn = [u8::default(); 8];
         (self.random)(&mut drawn)?;
-        let tag = u64::from_be_bytes(drawn);
+        let tag = u64::from_be_bytes(drawn) >> TAG_SPARE_BITS;
         self.tags.insert(session.to_owned(), tag);
         Ok(tag)
     }
@@ -126,7 +131,7 @@ impl Outbox {
     /// The request that tells `to` of `event`, whose session `tag` stands
     /// for.
     fn post(&mut self, event: &Event, to: &Subscription, tag: u64) -> io::Result<Post> {
-        let navigate = format!("{}/#{tag}", to.address);
+        let navigate = format!("{}/#notification={tag}", to.address);
         let tag = tag.to_string();
         let payload = text::payload(event.kind, &event.label, to.hide_names, &navigate, &tag);
         let mut drawn = Drawn {
@@ -374,8 +379,8 @@ mod tests {
             // A tap goes to the address the browser was paired at, with
             // the number that stands for the session.
             let tag = said(at, "tag");
-            assert_eq!(said(at, "navigate"), format!("{HERE}/#{tag}"));
-            assert!(tag.parse::<u64>().is_ok());
+            assert_eq!(said(at, "navigate"), format!("{HERE}/#notification={tag}"));
+            assert!(tag.parse::<u64>().unwrap() < 1 << 53);
         }
         // One session keeps its number, and no two share one.
         assert_eq!(said(0, "tag"), said(1, "tag"));
@@ -519,17 +524,20 @@ mod tests {
         assert!(kept.posts().is_empty());
     }
 
-    /// The number that stands for a session is the random bytes drawn for
-    /// it, drawn once.
+    /// The number that stands for a session is the first 53 bits of the
+    /// random bytes drawn for it, drawn once.
     #[test]
-    fn a_sessions_number_is_drawn_once() {
+    fn a_sessions_number_is_53_random_bits_drawn_once() {
         let (_folder, web) = home(&[entry(HERE)]);
         let kept = Kept::answering(Some(201));
         let mut outbox = outbox(&web, &kept, token::tests::counted);
-        assert_eq!(outbox.tag("a").unwrap(), 0x0102_0304_0506_0708);
+        assert_eq!(outbox.tag("a").unwrap(), 0x0102_0304_0506_0708 >> 11);
         outbox.random = |_| panic!("drawn once");
-        assert_eq!(outbox.tag("a").unwrap(), 0x0102_0304_0506_0708);
+        assert_eq!(outbox.tag("a").unwrap(), 0x0102_0304_0506_0708 >> 11);
         assert_eq!(outbox.tags.len(), 1);
+        // The largest is the largest number a page holds exactly.
+        outbox.random = |bytes| Ok(bytes.fill(0xff));
+        assert_eq!(outbox.tag("b").unwrap(), 9_007_199_254_740_991);
     }
 
     /// A build without `test-hooks` has no carrier at all, and a test
