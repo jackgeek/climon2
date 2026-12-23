@@ -4,8 +4,9 @@
 [client library](../../../../GLOSSARY.md#sessions)
 ([#1309](https://github.com/jackgeek/climon2/issues/1309)), part of the
 `yield-v1` amendment
-([ADR 0019](../../../adr/0019-control-follows-showing.md)). No
-[monitor](../../../../GLOSSARY.md#sessions) submits it yet
+([ADR 0019](../../../adr/0019-control-follows-showing.md)). The
+[monitor](../../../../GLOSSARY.md#sessions) submits it when its user returns
+to a session of its own machine that it yielded
 ([#1310](https://github.com/jackgeek/climon2/issues/1310)). Its
 declarations are in the [header](client-v1.h).**
 A monitor that shows again a [session](../../../../GLOSSARY.md#sessions) it

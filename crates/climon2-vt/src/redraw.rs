@@ -9,7 +9,7 @@ use crate::{
     engine::Core,
     modes::model_cursor_style,
     render::{self, cells, saved_cursor, wrapped},
-    restore::{ALTERNATE, PROLOGUE, after_rows, history_row, modes, painted},
+    restore::{PROLOGUE, after_rows, enter_alternate, history_row, modes, painted},
 };
 use alacritty_terminal::{Grid, event::EventListener, grid::Dimensions, term::cell::Cell};
 
@@ -58,17 +58,21 @@ pub(crate) fn redraw<L: EventListener>(
 /// C2 to C5 in Direct presentation: the normal screen and its cursors, a
 /// pending wrap included so that entering the alternate screen saves it,
 /// the alternate screen over it if active, with its saved cursor, then every
-/// mode, after which the active screen's cursor is placed.
+/// mode and what later output relies on, after which the active screen's
+/// cursor is placed.
 fn screen<L: EventListener>(core: &mut Core<L>) -> Vec<u8> {
     let mut out = Vec::new();
-    core.on_normal(|core| painted(core.active(), true, &mut out));
+    let sets = core.on_normal(|core| {
+        painted(core.active(), true, &mut out);
+        core.active().cursor.charsets
+    });
     if core.alternate() {
-        out.extend_from_slice(ALTERNATE);
+        enter_alternate(sets, true, &mut out);
         render::screen(core.active(), &mut out);
-        saved_cursor(core.active(), &mut out);
+        saved_cursor(core.active(), true, &mut out);
     }
     let style = model_cursor_style(core.cursor_style());
-    modes(core.mode(), &style, core.active(), true, &mut out);
+    modes(&style, &core.onward(), true, &mut out);
     out
 }
 

@@ -15,12 +15,17 @@
 //!
 //! One thread per blocking handle: one reads the output pipe and one writes
 //! the input pipe, each through a bounded channel, so a full channel behaves
-//! as a full Unix PTY buffer does.
+//! as a full Unix PTY buffer does; and one waits for the leader's end. The
+//! first and the last raise a waker, which the daemon's one wait watches
+//! beside its sockets, so it sleeps until something happens (#1926;
+//! `pty.output.windows.rs`). None of them can hold the daemon back: each
+//! ends with what it waits for, and the process's end asks none of them.
 //!
 //! Ctrl+Break has no byte the pseudoconsole could turn into an event, so a
 //! short-lived helper with no console of its own attaches to the leader's
 //! console and generates `CTRL_BREAK_EVENT` there (#326; lifecycle.md,
-//! "Ctrl+C and Ctrl+Break").
+//! "Ctrl+C and Ctrl+Break"). A leader joins its console only as it starts
+//! up, so the helper waits for that first (#1788).
 //!
 //! The pseudoconsole starts its output with its own negotiation with a host
 //! (#325, `WIN-08`). The output thread drops it: a session's clients, and the
@@ -32,12 +37,14 @@
 //! What the neutral interface adds on Windows, starting the command from the
 //! daemon's plain values and its helpers, is `pty.start.windows.rs`.
 use crate::{
+    clock,
     command::Launch,
+    notifier::{Notifier, Waker},
+    waiting::Watch,
     windows::{Attributes, check, started, wide},
 };
 use climon2_core::exit::ExitStatus;
 use std::{
-    cell::RefCell,
     ffi::OsStr,
     io::{self, PipeReader, PipeWriter, Write},
     os::windows::{
@@ -49,7 +56,6 @@ use std::{
     ptr,
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, SyncSender, TrySendError},
     },
     time::Duration,
@@ -57,9 +63,9 @@ use std::{
 use windows_sys::{
     Win32::{
         Foundation::{
-            ERROR_BROKEN_PIPE, FALSE, HANDLE, STATUS_CONTROL_C_EXIT, TRUE, WAIT_OBJECT_0,
+            ERROR_BROKEN_PIPE, ERROR_GEN_FAILURE, FALSE, HANDLE, STATUS_CONTROL_C_EXIT, TRUE,
+            WAIT_OBJECT_0,
         },
-        Storage::FileSystem::ReadFile,
         System::{
             Console::{
                 AttachConsole, COORD, CTRL_BREAK_EVENT, GenerateConsoleCtrlEvent,
@@ -95,8 +101,11 @@ const QUEUED: usize = 4;
 /// asks for the cursor position nor changes how it measures widths.
 const NO_FLAGS: u32 = 0;
 
+#[path = "pty.output.windows.rs"]
+mod output;
 #[path = "pty.start.windows.rs"]
 mod start;
+use output::Output;
 pub(super) use start::{
     Allocation, Breaker, CTRL_BREAK, Startup, allocation, break_helper, exec_helper,
 };
@@ -268,7 +277,7 @@ impl Opened {
         prepare(environment)?;
         let (leader, pid) = self.console.spawn(launch, cwd)?;
         self.console.release()?;
-        Ok(Hosted::new(self, leader, pid))
+        Hosted::new(self, leader, pid)
     }
 }
 
@@ -417,26 +426,19 @@ pub(super) struct Hosted {
 }
 
 impl Hosted {
-    fn new(opened: Opened, leader: OwnedHandle, pid: u32) -> Self {
-        let (chunks, output) = mpsc::sync_channel(QUEUED);
-        let source = opened.output;
-        let discarding = Arc::new(AtomicBool::new(false));
-        let dropping = Arc::clone(&discarding);
-        std::thread::spawn(move || pump_output(&source, &chunks, &dropping));
+    fn new(opened: Opened, leader: OwnedHandle, pid: u32) -> io::Result<Self> {
+        let waker = Arc::new(Notifier::waker()?);
+        announce_end(leader.try_clone()?, Arc::clone(&waker));
         let (input, queued) = mpsc::sync_channel(QUEUED);
         let mut sink = opened.input;
         std::thread::spawn(move || pump_input(&mut sink, &queued));
-        Self {
+        Ok(Self {
             console: opened.console,
             leader,
             pid,
-            output: Output {
-                chunks: output,
-                pending: RefCell::default(),
-                discarding,
-            },
+            output: Output::pumped(opened.output, waker),
             input,
-        }
+        })
     }
 
     /// The leader: the process started with the command.
@@ -464,11 +466,16 @@ impl Hosted {
         self.output.read(bytes)
     }
 
-    /// Waits at most `timeout` for output, or its end, without taking it;
-    /// once nothing reads the output, it passes `timeout` itself.
+    /// Waits at most `timeout` for output, or its end, without taking it, or
+    /// for the leader's end.
     pub(super) fn wait_readable(&self, timeout: Duration) -> bool {
-        self.output.wait(timeout);
+        self.wait(Vec::new(), timeout);
         true
+    }
+
+    /// As [`Self::wait_readable`], or for any of `others`, which are sockets.
+    pub(super) fn wait<'a>(&'a self, others: Vec<Watch<'a>>, timeout: Duration) {
+        self.output.wait(others, timeout);
     }
 
     pub(super) fn resize(&self, rows: u16, cols: u16) -> io::Result<()> {
@@ -513,8 +520,8 @@ impl Hosted {
     /// it stands.
     pub(super) fn end_hangup(&mut self) -> io::Result<ExitStatus> {
         self.finish()?;
-        // The handle is open with SYNCHRONIZE; the job has ended the leader.
-        unsafe { WaitForSingleObject(self.leader.as_raw_handle(), INFINITE) };
+        // The job has ended the leader.
+        await_end(&self.leader);
         exit_code(&self.leader).map(ExitStatus::Command)
     }
 
@@ -526,16 +533,59 @@ impl Hosted {
     }
 }
 
+/// Raises `waker` once `leader` has ended, from a thread of its own. The
+/// thread ends then, and the leader ends no later than the session job does,
+/// which closes with [`Hosted`].
+fn announce_end(leader: OwnedHandle, waker: Arc<Waker>) {
+    std::thread::spawn(move || {
+        await_end(&leader);
+        waker.raise();
+    });
+}
+
+/// Waits until `process` has ended.
+fn await_end(process: &OwnedHandle) {
+    // The handle is open with SYNCHRONIZE.
+    unsafe { WaitForSingleObject(process.as_raw_handle(), INFINITE) };
+}
+
 /// The helper's work: attaches this process, which has no console, to
 /// `leader`'s, ignores Ctrl+Break itself, and generates it for every process
 /// on that console.
 pub(super) fn break_console(leader: u32) -> io::Result<()> {
+    break_once_joined(leader, || ())
+}
+
+/// [`break_console`], calling `not_yet` each time it finds that `leader` has
+/// still to join its console.
+fn break_once_joined(leader: u32, not_yet: impl FnMut()) -> io::Result<()> {
+    attach(leader, not_yet)?;
     // SAFETY (each): plain console calls; the handler lives as long as the
     // process.
-    check(unsafe { AttachConsole(leader) })?;
     check(unsafe { SetConsoleCtrlHandler(Some(handled), TRUE) })?;
     check(unsafe { GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, 0) })
 }
+
+/// Attaches this process to `leader`'s console once `leader` is on it. A
+/// process joins its console as it starts up, and until then attaching to it
+/// is `ERROR_GEN_FAILURE`; nothing announces the moment, so this looks again
+/// until then (#1788). It needs no limit: a leader that has no console, or
+/// that ended, joined or not, is another error, and final.
+fn attach(leader: u32, mut not_yet: impl FnMut()) -> io::Result<()> {
+    // SAFETY: a plain console call.
+    while let Err(error) = check(unsafe { AttachConsole(leader) }) {
+        if error.raw_os_error() != Some(ERROR_GEN_FAILURE as i32) {
+            return Err(error);
+        }
+        not_yet();
+        clock::rest(LOOK_AGAIN);
+    }
+    Ok(())
+}
+
+/// The pause before the helper looks again whether the leader has joined its
+/// console.
+const LOOK_AGAIN: Duration = Duration::from_millis(10);
 
 /// A handler routine that handles every event, so the helper outlives its
 /// own Ctrl+Break.
@@ -550,104 +600,12 @@ fn exit_code(process: &OwnedHandle) -> io::Result<u32> {
     Ok(code)
 }
 
-/// The output thread: forwards each read, the last being the error that
-/// ended the output, until that or until nothing receives; once
-/// `discarding`, it drops each read until the output ends.
-fn pump_output(
-    source: &PipeReader,
-    chunks: &SyncSender<io::Result<Vec<u8>>>,
-    discarding: &AtomicBool,
-) {
-    let mut buffer = vec![u8::default(); CHUNK];
-    let mut start_up = StartUp::default();
-    while forward(
-        read(source, &mut buffer).map(|count| start_up.filter(&buffer[..count])),
-        chunks,
-        discarding,
-    )
-    .is_some()
-    {}
-}
-
-/// The sequences a pseudoconsole starts its output with: it asks its host
-/// for the window position report and the device attributes, and turns on
-/// focus reporting and win32-input-mode.
-const NEGOTIATION: [&[u8]; 4] = [b"\x1b[1t", b"\x1b[c", b"\x1b[?1004h", b"\x1b[?9001h"];
-
 /// The answer to the negotiation's device attributes request, the first thing
 /// the input thread writes. The pseudoconsole takes the first answer it reads
 /// as its host's; without this one it would take the answer to the command's
 /// own first request, which the command would then never get. It is the
 /// answer the session's terminal model gives a command.
 const DEVICE_ATTRIBUTES: &[u8] = b"\x1b[?6c";
-
-/// Drops the negotiation from the start of the output. Output that may
-/// still be the start of a negotiation sequence is held for the next read;
-/// from the first other byte on, everything passes unchanged.
-#[derive(Default)]
-struct StartUp {
-    /// Output held while it may still be the start of a sequence.
-    held: Vec<u8>,
-    /// Whether the command's own output began.
-    began: bool,
-}
-
-impl StartUp {
-    fn filter(&mut self, read: &[u8]) -> Vec<u8> {
-        if self.began {
-            return read.to_vec();
-        }
-        let output = [self.held.as_slice(), read].concat();
-        let rest = after_negotiation(&output);
-        if NEGOTIATION
-            .iter()
-            .any(|sequence| sequence.starts_with(rest))
-        {
-            self.held = rest.to_vec();
-            return Vec::new();
-        }
-        self.began = true;
-        rest.to_vec()
-    }
-}
-
-/// `output` after the whole negotiation sequences it starts with.
-fn after_negotiation(output: &[u8]) -> &[u8] {
-    NEGOTIATION
-        .iter()
-        .find_map(|sequence| output.strip_prefix(*sequence))
-        .map_or(output, after_negotiation)
-}
-
-/// Sends `chunk`, or drops it once `discarding`; `None` once nothing
-/// receives or the chunk was the error that ended the output.
-fn forward(
-    chunk: io::Result<Vec<u8>>,
-    chunks: &SyncSender<io::Result<Vec<u8>>>,
-    discarding: &AtomicBool,
-) -> Option<()> {
-    if discarding.load(Ordering::Relaxed) {
-        return chunk.ok().map(drop);
-    }
-    let more = chunk.is_ok();
-    chunks.send(chunk).ok().filter(|()| more)
-}
-
-/// Reads with `ReadFile` itself: std reports a broken pipe as end of file.
-fn read(source: &PipeReader, buffer: &mut [u8]) -> io::Result<usize> {
-    let mut count = u32::default();
-    // The buffer holds its length in bytes; the read is synchronous.
-    check(unsafe {
-        ReadFile(
-            source.as_raw_handle(),
-            buffer.as_mut_ptr(),
-            buffer.len() as u32,
-            &mut count,
-            ptr::null_mut(),
-        )
-    })?;
-    Ok(count as usize)
-}
 
 /// The input thread: writes each queued chunk until the queue closes or the
 /// pseudoconsole stops reading.
@@ -656,91 +614,6 @@ fn pump_input(sink: &mut PipeWriter, queued: &Receiver<Vec<u8>>) {
         if sink.write_all(&bytes).is_err() {
             return;
         }
-    }
-}
-
-/// The output side, used by one thread: the chunk being read from, and the
-/// raw error that ended the output.
-struct Output {
-    chunks: Receiver<io::Result<Vec<u8>>>,
-    pending: RefCell<Pending>,
-    /// Set once nothing reads the output any more.
-    discarding: Arc<AtomicBool>,
-}
-
-impl Output {
-    fn read(&self, bytes: &mut [u8]) -> io::Result<usize> {
-        let mut pending = self.pending.borrow_mut();
-        if pending.bytes.is_empty() {
-            pending.receive(self.chunks.try_recv().ok());
-        }
-        pending.read(bytes)
-    }
-
-    fn wait(&self, timeout: Duration) {
-        self.wait_on(timeout, &System);
-    }
-
-    /// Once discarding, only passes `timeout` on `clock`: no output will come.
-    fn wait_on(&self, timeout: Duration, clock: &impl Pause) {
-        if self.discarding.load(Ordering::Relaxed) {
-            return clock.pause(timeout);
-        }
-        let mut pending = self.pending.borrow_mut();
-        if pending.bytes.is_empty() {
-            pending.receive(self.chunks.recv_timeout(timeout).ok());
-        }
-    }
-
-    /// Makes the output thread drop what it reads, and empties the queue so
-    /// an output thread waiting for room goes on.
-    fn discard(&self) {
-        self.discarding.store(true, Ordering::Relaxed);
-        while self.chunks.try_recv().is_ok() {}
-    }
-}
-
-/// What a wait for output passes its time on once no output will come:
-/// [`System`], or a test's own.
-trait Pause {
-    fn pause(&self, timeout: Duration);
-}
-
-/// The system's clock.
-struct System;
-
-impl Pause for System {
-    fn pause(&self, timeout: Duration) {
-        std::thread::sleep(timeout);
-    }
-}
-
-#[derive(Default)]
-struct Pending {
-    bytes: Vec<u8>,
-    ended: Option<i32>,
-}
-
-impl Pending {
-    fn receive(&mut self, chunk: Option<io::Result<Vec<u8>>>) {
-        match chunk {
-            Some(Ok(bytes)) => self.bytes = bytes,
-            Some(Err(error)) => self.ended = error.raw_os_error(),
-            None => {}
-        }
-    }
-
-    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
-        if self.bytes.is_empty() {
-            return Err(self.ended.map_or_else(
-                || io::ErrorKind::WouldBlock.into(),
-                io::Error::from_raw_os_error,
-            ));
-        }
-        let count = bytes.len().min(self.bytes.len());
-        bytes[..count].copy_from_slice(&self.bytes[..count]);
-        self.bytes.drain(..count);
-        Ok(count)
     }
 }
 
@@ -762,41 +635,11 @@ fn hresult(result: i32) -> io::Result<()> {
 mod tests {
     use super::*;
     use climon2_test_term::give_up;
-    use std::{ffi::OsString, os::windows::process::CommandExt};
+    use std::{ffi::OsString, os::windows::process::CommandExt, process::Child};
     use windows_sys::Win32::{
         Foundation::STILL_ACTIVE,
         System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION},
     };
-
-    /// Each read through one filter, and what it passed of each.
-    fn filtered(reads: &[&[u8]]) -> Vec<Vec<u8>> {
-        let mut start_up = StartUp::default();
-        reads.iter().map(|read| start_up.filter(read)).collect()
-    }
-
-    #[test]
-    fn the_start_up_negotiation_is_dropped_and_the_output_after_it_kept() {
-        let negotiation = b"\x1b[1t\x1b[c\x1b[?1004h\x1b[?9001h";
-        assert_eq!(
-            filtered(&[&[negotiation.as_slice(), b"\x1b[?7lhi"].concat()]),
-            [b"\x1b[?7lhi".to_vec()]
-        );
-        // A sequence split across reads is held until it is whole.
-        let one_by_one: Vec<&[u8]> = negotiation.chunks(1).collect();
-        let passed = filtered(&[one_by_one.as_slice(), &[b"x"]].concat());
-        assert!(passed[..negotiation.len()].iter().all(Vec::is_empty));
-        assert_eq!(passed[negotiation.len()], b"x");
-        // The start of another sequence is held, then passed whole.
-        assert_eq!(
-            filtered(&[b"\x1b[c\x1b[", b"?25l", b"\x1b[c"]),
-            [Vec::new(), b"\x1b[?25l".to_vec(), b"\x1b[c".to_vec()]
-        );
-        // Once the command's output began, a negotiation sequence is its own.
-        assert_eq!(
-            filtered(&[b"a", b"\x1b[?1004h"]),
-            [b"a".to_vec(), b"\x1b[?1004h".to_vec()]
-        );
-    }
 
     #[test]
     fn only_a_broken_pipe_ends_the_output() {
@@ -819,51 +662,12 @@ mod tests {
         );
     }
 
-    /// A clock that only records each pause it is asked for.
-    #[derive(Default)]
-    struct Recorded(RefCell<Vec<Duration>>);
-
-    impl Pause for Recorded {
-        fn pause(&self, timeout: Duration) {
-            self.0.borrow_mut().push(timeout);
-        }
-    }
-
-    /// An output side with nothing read yet, and the sender its thread would
-    /// hold.
-    fn output(discarding: bool) -> (SyncSender<io::Result<Vec<u8>>>, Output) {
-        let (sender, chunks) = mpsc::sync_channel(QUEUED);
-        let output = Output {
-            chunks,
-            pending: RefCell::default(),
-            discarding: Arc::new(AtomicBool::new(discarding)),
-        };
-        (sender, output)
-    }
-
-    /// After a hang-up no output will come, so a wait passes its whole timeout
-    /// rather than return at once and let the daemon's loop spin.
-    #[test]
-    fn once_the_output_is_dropped_a_wait_passes_its_whole_timeout() {
-        let (_sender, output) = output(true);
-        let clock = Recorded::default();
-        output.wait_on(Duration::from_secs(7), &clock);
-        assert_eq!(*clock.0.borrow(), [Duration::from_secs(7)]);
-    }
-
-    #[test]
-    fn a_wait_for_output_already_there_takes_it_without_pausing() {
-        let (sender, output) = output(false);
-        sender.send(Ok(b"ab".to_vec())).unwrap();
-        let clock = Recorded::default();
-        output.wait_on(Duration::from_secs(7), &clock);
-        assert!(clock.0.borrow().is_empty());
-        assert_eq!(output.read(&mut [0u8; 4]).unwrap(), 2);
-    }
-
     /// Set when the test binary runs as the Ctrl+Break helper, as the daemon
     /// runs itself.
     const BREAK_HELPER: &str = "CLIMON2_PTY_BREAK_HELPER";
+    /// Names a file the helper writes each time it finds its leader not on
+    /// its console yet.
+    const NOT_YET: &str = "CLIMON2_PTY_BREAK_NOT_YET";
     /// The test that is the helper's role.
     const HELPER_TEST: &str = "pty::windows::tests::the_break_helper";
 
@@ -877,6 +681,11 @@ mod tests {
         }
         let named = std::env::args_os().next_back().unwrap();
         let leader: u32 = named.to_str().unwrap().parse().unwrap();
+        if let Some(file) = std::env::var_os(NOT_YET) {
+            let broken = break_once_joined(leader, || std::fs::write(&file, "").unwrap());
+            // The daemon's helper's statuses, neither of them a panic's.
+            std::process::exit(broken.map_or(125, |()| 0));
+        }
         // As the daemon's helper does: 0 once the event was generated.
         assert_eq!(break_helper(&[named]), 0);
         // Opening by PID has no preconditions; the handle keeps the PID ours.
@@ -906,23 +715,32 @@ mod tests {
     }
 
     /// Windows' own `timeout`, which keeps the default handler, so Ctrl+Break
-    /// ends it, once it has written its countdown: only a leader that has
-    /// joined its console can be attached to and broken. It waits `timeout`'s
-    /// longest, over a day, so it cannot end by itself first (#1760). It is
-    /// named by its full path: a `PATH` from Git Bash, as on the own Windows
-    /// runner, finds GNU `timeout` first, which refuses `/t` and ends at once.
-    /// The countdown is known by its number, which no display language
-    /// changes and which starts with 999 for its first quarter hour, however
-    /// late the pseudoconsole first paints it; a wait that gives up shows what
-    /// the leader wrote and whether it ended.
+    /// ends it. It waits its longest, over a day, so it cannot end by itself
+    /// first (#1760). It is named by its full path: a `PATH` from Git Bash, as
+    /// on the own Windows runner, finds GNU `timeout` first, which refuses
+    /// `/t` and ends at once.
+    fn timeout() -> [String; 3] {
+        let system = std::env::var("SystemRoot").unwrap();
+        [
+            format!(r"{system}\System32\timeout.exe"),
+            "/t".into(),
+            "99999".into(),
+        ]
+    }
+
+    /// [`timeout`], just started: it may still have to join its console.
+    fn new_leader() -> Hosted {
+        let argv = timeout();
+        started(&argv.each_ref().map(String::as_str), &std::env::temp_dir()).unwrap()
+    }
+
+    /// [`timeout`] on its console: it has written its countdown. The countdown
+    /// is known by its number, which no display language changes and which
+    /// starts with 999 for its first quarter hour, however late the
+    /// pseudoconsole first paints it; a wait that gives up shows what the
+    /// leader wrote and whether it ended.
     fn waiting_leader() -> Hosted {
-        let timeout =
-            Path::new(&std::env::var_os("SystemRoot").unwrap()).join(r"System32\timeout.exe");
-        let hosted = started(
-            &[timeout.to_str().unwrap(), "/t", "99999"],
-            &std::env::temp_dir(),
-        )
-        .unwrap();
+        let hosted = new_leader();
         let mut shown = Vec::new();
         give_up::until(|gave_up| {
             let mut bytes = [0u8; 512];
@@ -948,10 +766,11 @@ mod tests {
     }
 
     /// #326: `send_break` starts the helper, detached and given the leader's
-    /// PID, and its Ctrl+Break ends a program that keeps the default handler.
+    /// PID, and its Ctrl+Break ends a program that keeps the default handler,
+    /// however soon after its start it is sent (#1788).
     #[test]
     fn send_break_gives_the_leaders_console_ctrl_break() {
-        let hosted = waiting_leader();
+        let hosted = new_leader();
         hosted.send_break(&mut helper()).unwrap();
         assert_eq!(
             ended(&hosted),
@@ -964,19 +783,99 @@ mod tests {
     #[test]
     fn break_console_breaks_the_leaders_console_and_the_helper_survives() {
         let hosted = waiting_leader();
-        let status = helper()
-            .arg(hosted.pid().to_string())
-            .creation_flags(DETACHED_PROCESS)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .unwrap();
+        let status = detached(&mut helper(), hosted.pid()).wait().unwrap();
         assert!(status.success(), "{status:?}");
         assert_eq!(
             ended(&hosted),
             ExitStatus::Command(STATUS_CONTROL_C_EXIT as u32)
         );
+    }
+
+    /// `helper` given `leader`, started as `send_break` starts it, but kept.
+    fn detached(helper: &mut Command, leader: u32) -> Child {
+        helper
+            .arg(leader.to_string())
+            .creation_flags(DETACHED_PROCESS)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap()
+    }
+
+    /// A leader that has run nothing yet, so it is not on its console, and
+    /// the helper breaking it, which has found that out and is waiting.
+    struct Early {
+        hosted: Hosted,
+        process: OwnedHandle,
+        thread: OwnedHandle,
+        helper: Child,
+        /// Holds the file the helper writes at each look.
+        _folder: tempfile::TempDir,
+    }
+
+    impl Early {
+        /// The helper's exit status, once it has exited.
+        fn helped(&mut self) -> Option<i32> {
+            let status = give_up::wait_for("the helper's end", || self.helper.try_wait().unwrap());
+            status.code()
+        }
+    }
+
+    /// [`timeout`] suspended as the product creates it, with the helper
+    /// started on it. Fails if the helper ends rather than waits.
+    fn broken_early() -> Early {
+        let argv = timeout();
+        let arguments: Vec<OsString> = argv[1..].iter().map(OsString::from).collect();
+        let cwd = std::env::temp_dir();
+        let launch = crate::command::launch(OsStr::new(&argv[0]), &arguments, &cwd).unwrap();
+        let conpty = ConPty::load(climon2_test_term::ConPty::pinned().unwrap().folder()).unwrap();
+        let opened = open(conpty, 24, 80).unwrap();
+        prepare(&[]).unwrap();
+        let mut attributes = opened.console.attributes().unwrap();
+        let (process, thread, pid) = create(&mut attributes, &launch, &cwd).unwrap();
+        opened.console.release().unwrap();
+        let hosted = Hosted::new(opened, process.try_clone().unwrap(), pid).unwrap();
+
+        let folder = tempfile::tempdir().unwrap();
+        let not_yet = folder.path().join("not-yet");
+        let mut helper = detached(helper().env(NOT_YET, &not_yet), pid);
+        give_up::wait_for("the helper to find the leader not on its console", || {
+            let ended = helper.try_wait().unwrap();
+            assert_eq!(ended, None, "the helper ended before the leader had run");
+            not_yet.exists().then_some(())
+        });
+        Early {
+            hosted,
+            process,
+            thread,
+            helper,
+            _folder: folder,
+        }
+    }
+
+    /// #1788: a break sent before the leader joins its console waits for it,
+    /// then ends it.
+    #[test]
+    fn a_break_before_the_leader_joins_its_console_reaches_it() {
+        let mut early = broken_early();
+        let console = &early.hosted.console;
+        console.enter(&early.process, &early.thread).unwrap();
+        assert_eq!(early.helped(), Some(0));
+        assert_eq!(
+            ended(&early.hosted),
+            ExitStatus::Command(STATUS_CONTROL_C_EXIT as u32)
+        );
+    }
+
+    /// #1788: the helper does not outlive a leader that ends without ever
+    /// joining its console, and reports the break as not given.
+    #[test]
+    fn a_break_ends_with_a_leader_that_never_joins_its_console() {
+        let mut early = broken_early();
+        // The handle has every access; the process has run nothing.
+        check(unsafe { TerminateProcess(early.process.as_raw_handle(), 1) }).unwrap();
+        assert_eq!(early.helped(), Some(125));
     }
 
     /// `WIN-11` (#322): `CreateProcessW` refuses a working directory over 260

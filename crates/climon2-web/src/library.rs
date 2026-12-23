@@ -383,11 +383,14 @@ pub(crate) mod tests {
         fn asked(action: &Action) -> Asked {
             match action {
                 Action::Choose(Choice::Select(_)) => Asked::Request("session_select"),
+                // A web view whose connection came back says so in its `hello`,
+                // and the web monitor asks for its session on its behalf.
+                Action::Choose(Choice::Return(_)) => Asked::Never,
                 Action::Choose(Choice::Jump) => Asked::Request("attention_jump"),
                 Action::Choose(Choice::Delete(_)) => Asked::Request("session_delete"),
                 Action::Choose(Choice::Copy) => Asked::Request("clipboard_pull"),
                 Action::Drive(Drive::TakeControl) => Asked::Request("session_take_control"),
-                Action::Drive(Drive::Input(_)) => Asked::Bytes,
+                Action::Drive(Drive::Input(_) | Drive::Pointer(_)) => Asked::Bytes,
                 Action::Drive(Drive::Paste(_)) => Asked::Request("paste"),
                 // The protocol's two exceptions: a change of size and scrolling
                 // are part of a report.
@@ -439,6 +442,7 @@ pub(crate) mod tests {
             let changes = [edit, Change::Disconnect, Change::Reconnect, Change::Forget];
             let chosen = [
                 Choice::Select(session()),
+                Choice::Return(session()),
                 Choice::Jump,
                 Choice::Delete(session()),
                 Choice::Copy,
@@ -446,6 +450,7 @@ pub(crate) mod tests {
             let driven = [
                 Drive::TakeControl,
                 Drive::Input(Vec::new()),
+                Drive::Pointer(Vec::new()),
                 Drive::Paste(paste),
                 Drive::Resize,
             ];
@@ -482,19 +487,28 @@ pub(crate) mod tests {
 
         /// WMSG-03 (B, LB, W10): every action of the monitor library has exactly
         /// one message of the protocol, and no two share one, except scrolling
-        /// and a change of size, which are part of `report`. A notice is asked
-        /// for by no message: the web monitor makes its own.
+        /// and a change of size, which are part of `report`, and keys and mouse
+        /// reports, which are both the session's own bytes. A notice and the
+        /// return to a session are asked for by no message: the web monitor
+        /// asks for them itself.
         #[test]
         fn wmsg_03_every_action_of_the_monitor_library_has_exactly_one_message() {
             let carried = carried();
-            assert_eq!(carried.values().map(Vec::len).sum::<usize>(), 19);
+            assert_eq!(carried.values().map(Vec::len).sum::<usize>(), 21);
             let scrolling = vec![Action::Drive(Drive::Resize), Action::Look(Look::Scroll(1))];
             let notice = Toasting::Notice(Kind::Notice, String::new());
-            let never = vec![Action::Look(Look::Toast(notice))];
+            let returned =
+                SessionAt::local("0d5c0000-0000-4000-8000-000000000000".parse().unwrap());
+            let never = vec![
+                Action::Choose(Choice::Return(returned)),
+                Action::Look(Look::Toast(notice)),
+            ];
+            let typed = [Drive::Input(Vec::new()), Drive::Pointer(Vec::new())].map(Action::Drive);
             for (asked, actions) in &carried {
                 match asked {
                     Asked::Report("report") => assert_eq!(*actions, scrolling),
                     Asked::Never => assert_eq!(*actions, never),
+                    Asked::Bytes => assert_eq!(*actions, typed),
                     _ => assert_eq!(actions.len(), 1, "{asked:?}: {actions:?}"),
                 }
             }

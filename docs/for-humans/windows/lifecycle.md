@@ -161,7 +161,9 @@ Each session has one job object with `JOB_OBJECT_LIMIT_BREAKAWAY_OK` and
 allowed so a nested `c2 exec` can start its own daemon outside the session.
 
 The daemon learns that the command ended by waiting on the leader's process
-handle. It never polls the job for emptiness.
+handle, on a thread of its own that wakes the daemon's loop. It never polls the
+job for emptiness. The end of the console's output is not the command's end: a
+command may leave its console and go on, and the session goes on with it.
 
 Hang-up, whether from the [leave policy](../../../GLOSSARY.md) or `c2 kill`:
 
@@ -364,6 +366,14 @@ short-lived detached helper, its own executable with the private
 outside the session job, and the daemon does not wait for it. In the probes a
 default-handler program ended with `0xC000013A` and the shell survived, with
 the helper inside or outside the session job.
+
+The leader joins its console only as it starts up, so a break can come before
+it is there. `AttachConsole` then fails with `ERROR_GEN_FAILURE`, and the
+helper looks again every 10 ms until the leader has joined
+([#1788](https://github.com/jackgeek/climon2/issues/1788)). It gives up, with
+exit status 125, when the leader ends first or has no console, as a program
+with only windows of its own has none.
+
 Windows Terminal also sends a key-up record carrying `0x03` with Ctrl+Break;
 ignoring key-up records keeps it from arriving as Ctrl+C.
 

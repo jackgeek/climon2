@@ -334,7 +334,8 @@ The web view's own `part` is `{id, number, text, last}`, for a paste.
 
 Each action of the monitor library has exactly one message above, with two
 exceptions. Scrolling happens inside the page, which reports `scrolled`. A
-change of size is part of `report`.
+change of size is part of `report`. Keys and mouse reports are both the bytes
+of a binary message.
 
 ## Rules for particular messages
 

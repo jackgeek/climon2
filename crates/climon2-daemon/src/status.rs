@@ -217,6 +217,18 @@ impl Live {
         requested
     }
 
+    /// When the next poll has work: the user window's end, or the next
+    /// sample while samples are taken. Nothing is due otherwise, as in
+    /// explicit detection or during prompt rendering.
+    fn next_due(&self) -> Option<Duration> {
+        let window = match self.activity {
+            Activity::User { until } => Some(until),
+            _ => None,
+        };
+        let sample = self.observing().then_some(self.next_sample);
+        window.into_iter().chain(sample).min()
+    }
+
     fn window_ended(&self, now: Duration) -> bool {
         matches!(self.activity, Activity::User { until } if now >= until)
     }
@@ -497,6 +509,16 @@ impl<R: Random> Detector<R> {
         self.step(now, |live, random| {
             live.poll(now.monotonic, &sample, random)
         })
+    }
+
+    /// When [`Detector::poll`] next has timer or sample work, on the turn
+    /// clock; `None` once nothing is due without an event, as after the
+    /// command's final result. A poll before then changes nothing.
+    pub fn next_due(&self) -> Option<Duration> {
+        match &self.phase {
+            Phase::Live(live) => live.next_due(),
+            Phase::Final => None,
+        }
     }
 
     /// A terminal signal, at its place in the command's output; `sample`,
@@ -872,6 +894,35 @@ mod tests {
         assert_eq!(unsampled(&mut detector, 3_999), None);
         assert_eq!(poll(&mut detector, 4_000, screen("echo")), None);
         assert_eq!(detector.status(), status(StatusState::Idle, 3_500, None));
+    }
+
+    /// #1461: the session loop sleeps until the detector's next timer or
+    /// sample work, which a poll before it never does. Heuristics sample at
+    /// the drawn delay; the user window's end comes first; explicit
+    /// detection, prompt rendering and the final result have none.
+    #[test]
+    fn the_next_due_work_is_the_next_sample_or_the_user_windows_end() {
+        let ms = Duration::from_millis;
+        let mut detector = detector_from(&[300, 0], 1);
+        assert_eq!(detector.next_due(), Some(ms(800)));
+        assert_eq!(unsampled(&mut detector, 799), None);
+        assert_eq!(poll(&mut detector, 800, screen("")), None);
+        assert_eq!(detector.next_due(), Some(ms(1_300)));
+        assert_eq!(detector.input(&at(900)), running(900));
+        assert_eq!(detector.next_due(), Some(ms(2_900)));
+        assert_eq!(unsampled(&mut detector, 2_899), None);
+
+        assert_eq!(
+            shell(&mut detector, 3_000, Marker::A, screen("$")),
+            idle(3_000)
+        );
+        assert_eq!(detector.next_due(), None);
+        assert_eq!(shell(&mut detector, 3_100, Marker::B, screen("$")), None);
+        assert_eq!(detector.next_due(), Some(ms(3_600)));
+        assert_eq!(root(&mut detector, 3_200, Report::Working), running(3_200));
+        assert_eq!(detector.next_due(), None);
+        detector.finish(&at(4_000), &CommandResult::Exit { code: 0 });
+        assert_eq!(detector.next_due(), None);
     }
 
     /// STA-01 and STA-07 (pure, working states and stale deadlines): input

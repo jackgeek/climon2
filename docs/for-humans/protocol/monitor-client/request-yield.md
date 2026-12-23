@@ -4,8 +4,9 @@
 [client library](../../../../GLOSSARY.md#sessions)
 ([#1309](https://github.com/jackgeek/climon2/issues/1309)), part of the
 `yield-v1` amendment
-([ADR 0019](../../../adr/0019-control-follows-showing.md)). No
-[monitor](../../../../GLOSSARY.md#sessions) submits it yet
+([ADR 0019](../../../adr/0019-control-follows-showing.md)). The
+[monitor](../../../../GLOSSARY.md#sessions) submits it for a session of its
+own machine that it stops showing
 ([#1310](https://github.com/jackgeek/climon2/issues/1310)). Its
 declarations are in the [header](client-v1.h).**
 The monitor tells its [client](../../../../GLOSSARY.md#sessions) to
@@ -77,3 +78,7 @@ session. Local acceptance only queues the request; a lost Response is
 See [wire Yield](../daemon-client/request-yield.md),
 [Retake](request-retake.md) and
 [ownership/errors](README.md#function-calls-and-ownership).
+
+If the session ends while nobody has controlled it since this Yield, the
+monitor receives its [last screen](event-last-screen.md) once, before
+`CM1_FINAL`.

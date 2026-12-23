@@ -230,7 +230,10 @@ Decided in [Define Windows I/O and transport architecture](https://github.com/ja
   qualified on the Linux development host.
 - **Multiplexing.** One thread per blocking handle: ConPTY output and input,
   console input and console output. Sockets stay on `WSAPoll` inside the
-  existing tick loops. Thread channels are bounded to the byte limits the Unix
+  existing tick loops, which hear of a thread through a socket it raises: the
+  daemon's output thread, and the thread that waits for its command's end,
+  raise one the loop's wait watches ([#1926](https://github.com/jackgeek/climon2/issues/1926)).
+  Thread channels are bounded to the byte limits the Unix
   loops already enforce, and a full channel behaves like a full Unix buffer.
   Nothing relies on `CancelSynchronousIo`: the console input thread waits on
   its handle with a timeout and a stop flag, the ConPTY reader ends on a broken

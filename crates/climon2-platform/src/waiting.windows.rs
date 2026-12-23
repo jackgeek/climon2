@@ -5,7 +5,7 @@
 //! `WSAEventSelect`, which ADR 0003 rejected. ConPTY and console handles get
 //! threads of their own, which signal events (#321).
 use super::Interest;
-use crate::runtime::SocketStream;
+use crate::runtime::{SocketListener, SocketStream};
 use std::{
     io,
     marker::PhantomData,
@@ -51,6 +51,10 @@ pub struct Watched<'a> {
 impl<'a> Watched<'a> {
     pub fn stream(stream: &'a SocketStream) -> Self {
         Self::borrowed(stream.as_socket())
+    }
+
+    pub fn listener(listener: &'a SocketListener) -> Self {
+        Self::borrowed(listener.as_socket())
     }
 
     /// A TCP listener or stream.

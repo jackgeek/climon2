@@ -197,9 +197,14 @@ push to `main`, a tag and a release also run the full test suite on both
 systems, and the end-to-end tests against their final archives, so a
 difference that shows only on one of them is found on `main`.
 
-No pull request job runs on Intel macOS; only
+A pull request's macOS jobs ask for `macos-15` first. When GitHub has no
+such runner, rerunning the failed jobs asks for `macos-15-intel`, and then
+for `macos-26`
+([Quality runners](quality-runners.md#when-github-has-no-macos-runner)); each
+job's name or summary says where it ran. Apart from that, Intel macOS is
+tested only by
 [release qualification](distribution.md#release-qualification) and the
-Measure workflow do. Each platform tests the archive its own build uploaded,
+Measure workflow. Each platform tests the archive its own build uploaded,
 without waiting for another platform's build.
 
 Three documents describe Windows support:
@@ -228,8 +233,9 @@ when a change affects macOS or Windows
 not narrow the runtime tests, the unchanged worker baseline or the release
 checks.
 
-After each push to `main` and each release, the quality runners also run the
-[release-timing suite](quality-runners.md#release-timing). It checks the
+Once a day on `main` and at each release, the quality runners also run the
+[release-timing suite](quality-runners.md#release-timing) (until 2026-12-22,
+after each push to `main`). It checks the
 times in seconds the spec promises, against the release archive. A release
 archive has no test hooks, so these are the only checks that read the real
 clock. They run only while no gate loads the machine.
@@ -278,7 +284,10 @@ tree check, the hosted jobs the changed files select,
 the dependency check when the pull request changes what it reads, and the
 [selected quality gates](quality-runners.md#what-runs-where). A successful
 workflow with a missing or skipped required job does not pass. The archive
-jobs may be skipped only when their scope job's log says it left them out. A different
+jobs may be skipped only when their scope job's log says it left them out. A macOS job
+that passed on another of GitHub's machines than `macos-15` counts, and the
+status then names the machine
+([Quality runners](quality-runners.md#when-github-has-no-macos-runner)). A different
 pull request's results cannot stand in for this one's. Code from forks
 needs review and a trusted branch in this repository before it can get
 the private runners' results.
@@ -387,7 +396,8 @@ It comes in two levels:
 
 `--mutate-all` mutates every shipped file whole, at either level.
 `cargo xtask mutate`, which the [quality runners](quality-runners.md) run,
-chooses as the ticket gate does, and does not measure load.
+chooses as the ticket gate does, and also chooses the functions that a file's
+changed tests name. It does not measure load.
 
 **The web monitor's page.** The page's logic is TypeScript, and the gate holds
 it to the same two rules. It also checks the types of all the web

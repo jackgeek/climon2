@@ -3,14 +3,14 @@
 
 use alacritty_terminal::{
     Grid,
-    grid::{Cursor, Dimensions, GridCell},
+    grid::{Charsets, Cursor, Dimensions, GridCell},
     index::{Column, Line},
     term::cell::{Cell, Flags},
-    vte::ansi::Color,
+    vte::ansi::{CharsetIndex, Color, StandardCharset},
 };
 
 const SGR_RESET: &[u8] = b"\x1b[0m";
-const SPACERS: Flags = Flags::WIDE_CHAR_SPACER.union(Flags::LEADING_WIDE_CHAR_SPACER);
+pub(crate) const SPACERS: Flags = Flags::WIDE_CHAR_SPACER.union(Flags::LEADING_WIDE_CHAR_SPACER);
 const RENDITION: Flags = Flags::BOLD
     .union(Flags::DIM)
     .union(Flags::ITALIC)
@@ -172,44 +172,77 @@ pub(crate) fn screen(grid: &Grid<Cell>, out: &mut Vec<u8>) {
 /// re-printing the last column's character, so the host wraps as the engine
 /// would.
 pub(crate) fn cursors(grid: &Grid<Cell>, direct: bool, out: &mut Vec<u8>) {
-    saved_cursor(grid, out);
+    saved_cursor(grid, direct, out);
     cursor(grid, direct, out);
 }
 
-/// Establish the saved cursor: its position and pen, then `ESC 7`.
-pub(crate) fn saved_cursor(grid: &Grid<Cell>, out: &mut Vec<u8>) {
-    position(&grid.saved_cursor, out);
-    out.extend(Pen::of(&grid.saved_cursor.template).sgr());
+/// Establish the saved cursor: its position, pen and, in Direct
+/// presentation, character sets, then `ESC 7`. The painting that follows
+/// needs the usual sets back.
+pub(crate) fn saved_cursor(grid: &Grid<Cell>, direct: bool, out: &mut Vec<u8>) {
+    let saved = &grid.saved_cursor;
+    position(saved, 0, out);
+    out.extend(Pen::of(&saved.template).sgr());
+    let drawing = direct && saved.charsets != Charsets::default();
+    if drawing {
+        designate(saved.charsets, out);
+    }
     out.extend_from_slice(b"\x1b7");
+    if drawing {
+        out.extend_from_slice(TEXT);
+    }
+}
+
+/// Text in both character sets that output can put in use.
+pub(crate) const TEXT: &[u8] = b"\x1b(B\x1b)B";
+
+/// Choose the line drawing set wherever `sets` has it, from [`TEXT`].
+pub(crate) fn designate(sets: Charsets, out: &mut Vec<u8>) {
+    for (index, designation) in [(CharsetIndex::G0, b"\x1b(0"), (CharsetIndex::G1, b"\x1b)0")] {
+        if sets[index] == StandardCharset::SpecialCharacterAndLineDrawing {
+            out.extend_from_slice(designation);
+        }
+    }
 }
 
 /// Establish the current cursor's position, pending wrap and pen.
-pub(crate) fn cursor(grid: &Grid<Cell>, direct: bool, out: &mut Vec<u8>) {
+fn cursor(grid: &Grid<Cell>, direct: bool, out: &mut Vec<u8>) {
     let cursor = &grid.cursor;
     if direct && cursor.input_needs_wrap {
-        reprint(grid, out);
+        reprint(grid, 0, out);
     } else {
-        position(cursor, out);
+        position(cursor, 0, out);
     }
     out.extend(Pen::of(&cursor.template).sgr());
 }
 
-fn position(cursor: &Cursor<Cell>, out: &mut Vec<u8>) {
+/// Place the cursor on a host that counts rows from row `origin`. One above
+/// `origin` cannot be told to that host, and goes to that row.
+pub(crate) fn position(cursor: &Cursor<Cell>, origin: usize, out: &mut Vec<u8>) {
+    let line = cursor.point.line.0 as usize;
     goto(
         out,
-        cursor.point.line.0 as usize + 1,
+        line.saturating_sub(origin) + 1,
         cursor.point.column.0 + 1,
     );
 }
 
-/// Re-print the character the cursor wrapped after, starting at its first
-/// column (a wide character's spacer occupies the last column).
-fn reprint(grid: &Grid<Cell>, out: &mut Vec<u8>) {
+/// The line and first column of the character the cursor wrapped after (a
+/// wide character's spacer occupies the last column).
+pub(crate) fn wrapped_after(grid: &Grid<Cell>) -> (usize, usize) {
     let line = grid.cursor.point.line.0;
-    let row = cells(grid, line);
     let last = grid.cursor.point.column.0;
-    let column = last - usize::from(row[last].flags.contains(Flags::WIDE_CHAR_SPACER));
-    goto(out, line as usize + 1, column + 1);
+    let spacer = cells(grid, line)[last]
+        .flags
+        .contains(Flags::WIDE_CHAR_SPACER);
+    (line as usize, last - usize::from(spacer))
+}
+
+/// Re-print the character the cursor wrapped after, on a host that counts
+/// rows from row `origin`.
+pub(crate) fn reprint(grid: &Grid<Cell>, origin: usize, out: &mut Vec<u8>) {
+    let (line, column) = wrapped_after(grid);
+    goto(out, line.saturating_sub(origin) + 1, column + 1);
     out.extend_from_slice(SGR_RESET);
-    print(&row[column], Pen::plain(), out);
+    print(&cells(grid, line as i32)[column], Pen::plain(), out);
 }

@@ -9,7 +9,10 @@
 # cancelled job is left alone: someone cancelled it on purpose, so it is
 # reported, never rerun (owner decision, 2026-12-12). Failing tests go in a
 # ledger, $COORD_DIR/ci-failures.tsv (date, pr, job, test, first panic line,
-# job id), which says where each failed before.
+# job id), which says where each failed before. A pull request into a feature
+# branch (feature/*) does not wait for the MacBook's macOS gate (owner
+# decision, 2026-12-22, #1940): while that job waits or runs, it is named and
+# not counted; once it has failed, it is a failure like any other.
 # Usage: ci-failure.sh [--dry-run] <pr>     (--dry-run reruns and records nothing)
 # Exit: 0 green, 1 a real failure or a cancelled job, 2 only infra failures and rerun,
 #       3 still running or a workflow its files start has no run yet, 4 only infra failures but this head's reruns are used up.
@@ -23,7 +26,9 @@ gh() { command gh "$@" 2>/dev/null; }
 api="repos/{owner}/{repo}/actions"
 ledger=$COORD_DIR/ci-failures.tsv reruns=$COORD_DIR/ci-reruns.tsv owners=$COORD_DIR/run-owners.tsv
 touch "$ledger" "$reruns" "$owners"
-IFS=$'\t' read -r sha state created < <(gh pr view "$pr" --json headRefOid,state,createdAt -q '[.headRefOid,.state,.createdAt]|@tsv')
+IFS=$'\t' read -r sha state created base < <(gh pr view "$pr" --json headRefOid,state,createdAt,baseRefName -q '[.headRefOid,.state,.createdAt,.baseRefName]|@tsv')
+# The one job a feature pull request does not wait for (quality.yml).
+unwaited=""; [[ "${base:-}" == feature/* ]] && unwaited="macOS-only CRAP and mutation / own hardware"
 [ -n "${sha:-}" ] || { echo "#$pr: cannot read the pull request"; exit 3; }
 
 # The pull request a pull_request run was for: its checkout fetches pull/<n>/merge.
@@ -79,9 +84,18 @@ digest=""
 add() { digest+="$*"$'\n'; }
 for name in "${!latest[@]}"; do
   read -r run status <<< "${latest[$name]}"
-  [ "$status" = completed ] || pending=$((pending+1))
+  # A run that isn't over is waited for, unless the one job it still has to
+  # finish is the job a feature pull request does not wait for. That job
+  # starts with the run's other gates, so while it is listed no other job is
+  # still to come.
+  waited=0 left=0
   while IFS=$'\t' read -r job jstatus concl jname; do
-    [ "$jstatus" = completed ] || { pending=$((pending+1)); continue; }
+    if [ "$jstatus" != completed ]; then
+      if [ -n "$unwaited" ] && [ "$jname" = "$unwaited" ]; then
+        left=1; add "not waited for: $jname (run $run, job $job)"
+      else waited=$((waited+1)); fi
+      continue
+    fi
     case $concl in failure|cancelled|timed_out|startup_failure) ;; *) continue ;; esac
     notes=$(gh api "repos/{owner}/{repo}/check-runs/$job/annotations" -q '.[].message')
     # GitHub notes its macOS arm64 capacity on every job there, even one that
@@ -135,6 +149,8 @@ for name in "${!latest[@]}"; do
       add "$(grep -E '^(##\[error\]|error(\[[A-Z0-9]+\])?:)' <<< "$log" | head -6 | cut -c1-200 | sed 's/^/  /')"
     fi
   done < <(gh api "$api/runs/$run/jobs?per_page=100" -q '.jobs[]|[.id,.status,(.conclusion//"-"),.name]|@tsv')
+  [ "$status" = completed ] || [ $((waited+left)) -gt 0 ] || waited=1
+  pending=$((pending+waited))
 done
 
 summary() { echo "#$pr: $*"; printf '%s' "$ignored"; printf '%s' "$digest" | grep -v '^$'; }

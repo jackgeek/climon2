@@ -106,7 +106,7 @@ impl Monitor {
     pub(super) fn unlinked(&mut self, relay: PublicKey) {
         let mut open = self.registry.held(relay);
         open.retain(|id| self.registry.connected(id));
-        self.reacquire.unlinked(open, self.selected.as_ref());
+        self.holders.unlinked(&open);
     }
 
     /// A new link connection to `relay`: its fresh snapshot starts what it
@@ -114,7 +114,7 @@ impl Monitor {
     /// has ended, if nothing said so yet.
     pub(super) fn relinked(&mut self, relay: PublicKey, now: SystemTime) {
         self.unlinked(relay);
-        self.reacquire.relinked(relay);
+        self.holders.relinked(relay);
         for id in self.registry.relinked(relay, now) {
             self.supervisor.forget(id);
         }
@@ -178,7 +178,7 @@ impl Monitor {
         consumer: &dyn Consumer,
     ) {
         match event {
-            ClientEvent::Controlled(controlled) => self.reacquire.found(id, controlled),
+            ClientEvent::Controlled(_) => self.holders.found(id),
             ClientEvent::Copy(copy) => self.copied(id, copy),
             ClientEvent::Annotations(annotating) => self.annotated(id, annotating),
             event => self.client(id, event, now, consumer),
@@ -196,7 +196,7 @@ impl Monitor {
         now: SystemTime,
         consumer: &dyn Consumer,
     ) {
-        let viewed = self.viewed(consumer) == Some(id);
+        let viewed = self.views(id, consumer);
         let opened = self.opening(id, &event);
         if let Some(presentation) = ending(&event) {
             self.lost(id, &event);
@@ -205,8 +205,18 @@ impl Monitor {
         if let Some(news) = self.registry.client(id, event, now) {
             self.announce(id, news, viewed);
         }
-        if opened && self.taken_back(id) {
-            self.acquire(id, consumer);
+        if opened {
+            self.reopened(id, consumer);
+        }
+    }
+
+    /// `id`'s new client is open: it is taken back as its holder does, if
+    /// that is owed.
+    fn reopened(&mut self, id: &SessionAt, consumer: &dyn Consumer) {
+        match self.taken_back(id) {
+            Some(Returning::TakeControl) => self.acquire(id, consumer),
+            Some(Returning::Retake) => self.retake(id),
+            None => {}
         }
     }
 
@@ -214,10 +224,10 @@ impl Monitor {
     /// settled once (#505). A test build logs what was settled
     /// (`hooks::take_back`), so that a packaged scenario knows the monitor
     /// will take nothing more by itself.
-    fn taken_back(&mut self, id: &SessionAt) -> bool {
-        let taken = self.reacquire.opened(id);
+    fn taken_back(&mut self, id: &SessionAt) -> Option<Returning> {
+        let taken = self.holders.opened(id);
         #[cfg(feature = "test-hooks")]
-        crate::hooks::take_back(&id.id, taken);
+        crate::hooks::take_back(&id.id, taken.is_some());
         taken
     }
 
@@ -233,13 +243,15 @@ impl Monitor {
     }
 
     /// `id`'s client ended as `event` says: its unanswered saves are told
-    /// so (#1203), and a remote session the monitor controlled while it was
-    /// selected may be taken back after its relay links again (#505).
+    /// so (#1203), and a session the monitor controlled while it was
+    /// selected is taken back as its next client opens, a remote one after
+    /// its relay links again (#505). A client the monitor dropped itself,
+    /// for an update its model refused (#119), is not: its next one is
+    /// retried passively.
     pub(super) fn lost(&mut self, id: &SessionAt, event: &ClientEvent) {
-        let selected = self.selected.as_ref() == Some(id);
-        let held = matches!(self.control(id), Control::Restoring | Control::Controlling);
         if matches!(event, ClientEvent::Ended) {
-            self.reacquire.lost(id, selected, held);
+            let held = self.held_at_the_end(id);
+            self.holders.lost(id, held);
             self.clipboard.lost(id);
             for saved in self.annotations.lost(id) {
                 self.events.push(Event::Annotations(id.clone(), saved));
@@ -247,11 +259,27 @@ impl Monitor {
         }
     }
 
+    /// Whether the monitor controls `id`, whose client ended, so that its
+    /// next client takes it back. The control period of a session shown
+    /// until now is remembered for that.
+    fn held_at_the_end(&mut self, id: &SessionAt) -> bool {
+        let shown = self.holders.showing(id).is_some();
+        let terminal = self.terminals.get_mut(id);
+        let Some(terminal) = terminal.filter(|terminal| terminal.takes_back()) else {
+            return false;
+        };
+        if shown {
+            terminal.remember();
+        }
+        true
+    }
+
     /// A confirmed Delete is done (#117): the row is dismissed for the run
     /// and its retained cache discarded. A selected row's selection falls
     /// back to the row now at its place, else the one before it, else none,
     /// and its consumer hears of the removal to move its own highlight;
-    /// neither acquires anything.
+    /// the row the selection falls to is taken as a row chosen is
+    /// ([`Monitor::fall`]).
     pub(super) fn dismiss(&mut self, id: &SessionAt) {
         let before = self.registry.rows();
         self.registry.dismiss(id);
@@ -259,9 +287,7 @@ impl Monitor {
         self.clipboard.forget(id);
         self.annotations.forget(id);
         let after = self.registry.rows();
-        if self.selected.as_ref() == Some(id) {
-            self.select(delete::fallback(id, &ids(&before), &ids(&after)));
-        }
+        self.fall_each(id, &before, &after);
         self.events.push(Event::Removed {
             id: id.clone(),
             before,
@@ -403,7 +429,7 @@ mod tests {
     /// Selects `last`, and asks for control of it while its row is
     /// connected, as Enter does.
     fn selects(monitor: &mut Monitor, last: u8) {
-        monitor.choose(remote(last));
+        monitor.choose(HolderId::SOLE, &remote(last));
         if monitor.registry.connected(&remote(last)) {
             monitor.acquire(&remote(last), &Viewing);
         }

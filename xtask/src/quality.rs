@@ -192,6 +192,16 @@ impl Scope {
         Ok(targets)
     }
 
+    /// What the gate says when it has no file to mutate. The native gate that selects changes
+    /// gets this far only with a changed native source, which CRAP has scored, so it says that
+    /// source's changes select nothing, not that there is none (#451).
+    fn nothing_to_mutate(self, selection: Selection) -> String {
+        if self == Self::Native && !selection.whole_files() {
+            return "The changed native Rust source selects nothing to mutate.".to_owned();
+        }
+        selection.nothing_to_mutate()
+    }
+
     /// Whether the native gate has a selected native source to qualify: one it mutates, or,
     /// when it selects changes, any changed one, which CRAP scores even when its changes
     /// select no mutant (#449).
@@ -1227,7 +1237,7 @@ fn check_as(os: &str, root: &Path, selection: Selection, scope: Scope) -> io::Re
         .arg(&stage_timeouts))?;
     }
     if targets.is_empty() {
-        eprintln!("{}", selection.nothing_to_mutate());
+        eprintln!("{}", scope.nothing_to_mutate(selection));
         return Ok(());
     }
     let run = scanned_plan(root, targets.clone())?;
@@ -2830,6 +2840,10 @@ esac
         let crapper = &run.events[run.started("crapper").unwrap()];
         assert!(crapper.ends_with(".rs"), "{crapper}");
         assert_eq!(run.started("mutation"), None, "{:?}", run.events);
+        // #451: it says the changed source selects nothing, not that none changed.
+        let said = "The changed native Rust source selects nothing to mutate.\n";
+        assert!(run.output.contains(said), "{}", run.output);
+        assert!(!run.output.contains("No changed shipped"), "{}", run.output);
         let run = run_gate(Gate {
             scope: "native",
             ..Gate::default()

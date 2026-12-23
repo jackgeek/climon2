@@ -369,7 +369,9 @@ impl Device {
             | library::Event::Clipboard(_)
             | library::Event::Annotations(..)
             | library::Event::Presentation(..)
-            | library::Event::Superseded(_) => {}
+            | library::Event::Superseded(_)
+            // Only a consumer with several holders hears this (#1314).
+            | library::Event::Refused { .. } => {}
         }
     }
 }
@@ -436,6 +438,8 @@ const _: fn(&library::Action) = |action| match action {
     | library::Action::Drive(Drive::TakeControl)
     // Keys typed while the selected session takes input.
     | library::Action::Drive(Drive::Input(_))
+    // A mouse report over the selected session's application.
+    | library::Action::Drive(Drive::Pointer(_))
     // A bracketed paste from the host.
     | library::Action::Drive(Drive::Paste(_))
     // A host resize.
@@ -460,6 +464,9 @@ const _: fn(&library::Action) = |action| match action {
     | library::Action::Link(library::Linking::Relay(_, library::Change::Reconnect))
     // Forget in the links dialog's confirmation.
     | library::Action::Link(library::Linking::Relay(_, library::Change::Forget))
+    // Never asked for: this interface takes control of every session it
+    // comes to show (ADR 0019).
+    | library::Action::Choose(Choice::Return(_))
     // A field the annotations editor saves (#861).
     | library::Action::Annotate(..) => {}
 };

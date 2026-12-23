@@ -221,7 +221,7 @@ const SUCCESSION: Scenario = e2e(
 /// LOSS-06 on Unix, two gaps.
 const TAKEN_BACK: Scenario = e2e(
     "loss",
-    "loss_06_only_the_selected_session_nobody_took_is_taken_back",
+    "loss_06_only_the_selected_session_is_taken_back_whoever_took_it",
 );
 /// LOSS-06 on Unix, one gap.
 const RECOVERS_PASSIVELY: Scenario = e2e(
