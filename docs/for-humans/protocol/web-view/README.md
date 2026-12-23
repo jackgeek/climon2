@@ -10,9 +10,12 @@ requests that load the page and pair a browser, and the messages on the one
 the HTTP paths and pairing with a code, as their own pages say, and the
 socket up to a web view that has said `hello`, is told the state of the
 monitor and its sessions, and is pinged
-([#1337](https://github.com/jackgeek/climon2/issues/1337)). Of the messages
-below, those with a page of their own are implemented. Any other that a web
-view sends closes the socket with code 4007 until its ticket builds it.**
+([#1337](https://github.com/jackgeek/climon2/issues/1337)), and the rules
+that every message and every request of a web view is held to
+([#1338](https://github.com/jackgeek/climon2/issues/1338)): [Framing](#framing)
+and [`result`](result.md). Of the messages below, those with a page of their
+own are implemented. Any other that a web view sends closes the socket with
+code 4007 until its ticket builds it.**
 This page names every message, field and close code. A page for each message
 is written with the code that sends it. The behaviour behind the messages is
 decided on the tickets of
@@ -58,6 +61,9 @@ Use the [overview](../README.md), the
 | [monitor.md](monitor.md) | `monitor`: the monitor's start, its discovery error and the count of sessions that need attention. |
 | [sessions.md](sessions.md) | `sessions`: the rows that changed and the sessions no longer listed. |
 | [selection.md](selection.md) | `selection`: what this web view shows. |
+| [preferences.md](preferences.md) | `preferences`: the web view preferences that every web view shares. |
+| [preference-set.md](preference-set.md) | `preference_set`: a web view changes one of them. |
+| [result.md](result.md) | `result`: the one answer to a request. |
 
 ## Lifecycle
 
@@ -105,9 +111,18 @@ On code 4000 or status 409 the page reloads itself, with two exceptions:
   else.
 - No message in either direction is larger than 65,536 bytes. Anything larger
   is sent in parts ([Parts](#parts)).
-- A message with an unknown `type`, an unknown or missing field, a value out
-  of range, or one that is not allowed yet is a protocol violation. Either
-  side then closes with code 4007.
+- A message is a protocol violation when it is larger than that, is not
+  JSON or not one JSON object, has an unknown `type`, an unknown or missing
+  field, a field given twice or a value out of range, or is not allowed
+  yet. So is a request whose `id` does not rise ([Requests](#requests)).
+  Either side then closes with code 4007.
+- A violation takes no effect: nothing the message asks for is done, and no
+  other web view is told of it or closed for it. The web monitor knows a
+  message that is too large from its start, keeps none of it, and reads no
+  message from that connection afterwards. From a browser that has not
+  signed in yet, such a message ends the connection without a close code.
+- The web monitor writes no message larger than the limit. If it ever made
+  one, it would end that connection and send none of it.
 - The WebSocket's own pings and compression are not used.
 - Times are whole milliseconds. A point in time is milliseconds since the Unix
   epoch, by the web monitor's clock.
@@ -208,7 +223,7 @@ half of its session reference.
 | `show` | `restoration`, `session`, `columns`, `rows` | Discard everything drawn, take exactly this size, and draw the binary messages that follow. |
 | `part` | `id`, `number`, `text` or `rows`, `last` | One part of the answer to request `id`. A snapshot sends `rows`, each `{text, wrapped}`. A copy sends `text`. |
 | `part_ack` | `id`, `number` | The web monitor has taken this part of a paste. |
-| `result` | `id`, `error`, and fields of the request | The one answer to a request. `error` is null when it succeeded. |
+| [`result`](result.md) | `id`, `error`, and fields of the request | The one answer to a request. `error` is null when it succeeded. |
 | `bell` | `toast` | Ring once for this toast. Dropped for a web view that is behind. |
 | `announcement` | `id`, `kind`, `browser`, `by`, `address`, `method` | A pairing, revocation, expiry or added passkey. It is never dropped or dismissed by another web view. |
 | `notice` | `text` | A brief message for this web view alone. |
@@ -237,9 +252,11 @@ Reports have no answer.
 
 ### Requests
 
-Every request carries `id`, a number that rises by at least one with each
-request on a connection. Each is answered by exactly one `result`. A request
-in flight when the connection is lost is never sent again.
+Every request carries `id`, a whole number from 0 that rises by at least one
+with each request on a connection. Each is answered by exactly one
+[`result`](result.md). A request whose `id` is not above the one before it is
+a protocol violation. A request in flight when the connection is lost is
+never sent again.
 
 | Type | Fields | Purpose |
 |---|---|---|
