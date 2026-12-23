@@ -4,20 +4,22 @@
 //! the relay and one of its own whose titles both start `yak: `. Only the
 //! relay's sessions have a machine chip: the relay's name, padded a space
 //! each side and drawn the other way about from the text beside it, in the
-//! sessions list, the Delete confirmation and a copy toast. No title is
-//! drawn so, and the search still finds the relay's sessions by its name.
-//! The host is the test terminal, read cell by cell.
+//! sessions list, the Delete confirmation, a copy toast and a link toast.
+//! No title is drawn so, and the search still finds the relay's sessions by
+//! its name. The small drawer shows the machine as plain bright black text
+//! and the band shows none, and with `tui.theme.machine` set the chip is
+//! drawn as it says. The host is the test terminal, read cell by cell.
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
 #[allow(dead_code)]
 mod support;
 
 use base64::Engine;
-use climon2_test_term::{Terminal, drawer, give_up};
+use climon2_test_term::{AnsiColor, Cell, Color, Terminal, drawer, give_up};
 use std::fs;
 use support::{
     Package,
-    pair::{hub_monitor, leave, lists},
+    pair::{framed_monitor, hub_monitor, leave, lists, themed_monitor},
     remote::*,
 };
 
@@ -27,6 +29,9 @@ const TITLES: [&str; 2] = ["yak: Web", "yak: Qux"];
 
 /// The relay's name as a chip.
 const CHIP: &str = " yak ";
+
+/// What a link toast says of a relay whose link was lost.
+const LOST: &str = "Link lost";
 
 /// A kept session titled `title`, reporting Running, that prints whatever
 /// `$HOME/<stem>.copy` holds, then removes it, until `$HOME/finish`
@@ -153,10 +158,11 @@ fn confirmation(monitor: &mut Terminal, text: &str, chips: &[&str]) {
 /// the search still matches the machine. The Delete confirmation names the
 /// relay's session after its chip and this machine's with none. A copy in
 /// each session raises a toast: the relay's starts with the chip, then the
-/// title, and this machine's has no chip.
+/// title, and this machine's has no chip. When the relay is lost, the link
+/// toast starts with its chip.
 #[test]
 fn sta_10_only_a_remote_sessions_machine_is_a_chip() {
-    let (hub, relay) = linked(&["yak"]);
+    let (hub, mut relay) = linked(&["yak"]);
     copying(&relay.package, TITLES[0], "web");
     copying(&hub, TITLES[1], "qux");
     let mut monitor = hub_monitor(&hub);
@@ -188,8 +194,100 @@ fn sta_10_only_a_remote_sessions_machine_is_a_chip() {
     copy(&hub, "qux", b"Hello");
     chips_beside(&monitor, &copied(TITLES[1]), &[]);
 
+    // A link toast: the relay's chip, then the label its rows now show.
+    relay.kill();
+    give_up::wait_for("the link toast after the relay's chip", || {
+        let screen = monitor.screen();
+        let lost = screen.lines().enumerate();
+        let mut lost = lost.filter(|(_, line)| line.contains(LOST));
+        lost.any(|(row, _)| apart(&monitor, row, LOST).is_some_and(|runs| runs == [CHIP]))
+            .then_some(())
+    });
+    relay.start_again();
+
     leave(monitor);
     finish(&hub);
+    finish(&relay.package);
+    relay.stopped();
+    hub.assert_clean();
+}
+
+/// The text of those of `cells` that `kept` keeps.
+fn text_of(cells: &[Cell], kept: impl Fn(&Cell) -> bool) -> String {
+    let kept = cells.iter().filter(|cell| kept(cell));
+    kept.map(|cell| cell.text.as_str()).collect()
+}
+
+/// The cells of the small drawer's status line over the row titled by the
+/// relay's kept session, from the host's edge to the end of the machine
+/// it names, once the drawer has slid in whole: `None` until then.
+fn small_machine(terminal: &Terminal) -> Option<Vec<Cell>> {
+    let screen = terminal.screen();
+    let titled = screen.lines().position(|line| line.contains(RELAYED))?;
+    let cells = terminal.cells(titled.checked_sub(1)?);
+    let line = text_of(&cells, |_| true);
+    let end = line.find("yak")? + "yak".len();
+    line.contains("Idle").then_some(())?;
+    let mut cut = 0;
+    let within = cells.into_iter().take_while(|cell| {
+        cut += cell.text.len();
+        cut <= end
+    });
+    Some(within.collect())
+}
+
+/// STA-10 at the Monitor layer, where no chip is drawn and where the
+/// setting draws it. With chrome on and a session of the relay selected,
+/// the band names it by its title alone, with no machine before it and
+/// nothing reversed, and the small
+/// drawer shows the machine of the relay's other session as plain bright
+/// black text: nothing in that line is reversed. A monitor whose
+/// `tui.theme.machine` is bold and not inverted draws the list's chip bold,
+/// padded as before, and reversed no more than the title beside it.
+#[test]
+fn sta_10_the_band_and_small_drawer_have_no_chip_and_the_setting_styles_it() {
+    let (hub, relay) = linked(&["yak"]);
+    copying(&relay.package, TITLES[0], "web");
+    let all: [&[&str]; 2] = [&["Running", "yak", TITLES[0]], &["Idle", "yak", RELAYED]];
+    let mut monitor = framed_monitor(&hub);
+    lists(&mut monitor, &all);
+    monitor.send("\x1b\x1b[I").unwrap();
+    enter(&mut monitor, "Web");
+    // Prefix-free Ctrl+S shows the drawers, the small one beside the session.
+    monitor.send("\x13").unwrap();
+    let machine = give_up::wait_for("the small drawer naming the machine", || {
+        small_machine(&monitor)
+    });
+    assert_eq!(text_of(&machine, |cell| cell.rendition.inverse), "");
+    let muted = |cell: &Cell| cell.foreground == Color::Ansi(AnsiColor::BrightBlack);
+    let named = &machine[machine.len() - "yak".len()..];
+    assert_eq!(text_of(named, muted), "yak", "{named:?}");
+    let band = monitor.cells(0);
+    let shown = text_of(&band, |_| true);
+    // The links slot, at the band's other end, names the relay as its own
+    // plain text; the label has no machine before it.
+    let before = shown
+        .split(TITLES[0])
+        .next()
+        .filter(|_| shown.contains(TITLES[0]));
+    assert_eq!(
+        before.map(|text| text.contains("yak")),
+        Some(false),
+        "{shown}"
+    );
+    assert_eq!(text_of(&band, |cell| cell.rendition.inverse), "", "{shown}");
+    leave(monitor);
+
+    let theme = serde_json::json!({ "machine": { "inverted": false, "bold": true } });
+    let mut monitor = themed_monitor(&hub, theme, false);
+    lists(&mut monitor, &all);
+    give_up::wait_for("a bold chip, reversed no more than its row", || {
+        let row = row_of(&monitor, RELAYED)?;
+        let bold = text_of(&monitor.cells(row), |cell| cell.rendition.bold);
+        (bold == CHIP && apart(&monitor, row, RELAYED)?.is_empty()).then_some(())
+    });
+
+    leave(monitor);
     finish(&relay.package);
     relay.stopped();
     hub.assert_clean();

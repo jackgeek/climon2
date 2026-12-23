@@ -23,7 +23,7 @@ use std::{fs, net::TcpListener, os::unix::fs::PermissionsExt, path::Path, proces
 use support::{
     Package, kill_session,
     pair::{
-        RelayHome, framed_monitor, framed_monitor_with, host_name, kept, leave,
+        RelayHome, chip, framed_monitor, framed_monitor_with, host_name, kept, leave,
         links as links_folder, links_file, lists, pair, pair_piped, piped, says, second_host_name,
         strip, times,
     },
@@ -234,7 +234,7 @@ fn cmd_03_each_command_changes_the_store_and_the_running_monitor_acts() {
     pair(&hub, &mut relay);
     let host = host_name();
     let mut monitor = framed_monitor(&hub);
-    lists(&mut monitor, &[&[&host, RELAYED]]);
+    lists(&mut monitor, &[&[&chip(&host), RELAYED]]);
     relay.wait_for(LINKED);
     // The pairing command's first link, then the monitor's.
     says(&relay.package, "relay", "linked to ", 2);
@@ -259,7 +259,7 @@ fn cmd_03_each_command_changes_the_store_and_the_running_monitor_acts() {
 
     let mut other = RelayHome::start();
     pair(&hub, &mut other);
-    lists(&mut monitor, &[&["yak", RELAYED], &[&host, RELAYED]]);
+    lists(&mut monitor, &[&["yak", RELAYED], &[&chip(&host), RELAYED]]);
     refused(
         &c2(&hub, &["m", "e", "yak", "--name", &host]),
         &format!("climon2: error: another relay is already named {host}\n"),
@@ -286,7 +286,7 @@ fn sto_06_a_relay_paired_while_a_monitor_runs_is_dialled() {
     let mut relay = RelayHome::start();
     let mut monitor = framed_monitor(&hub);
     pair(&hub, &mut relay);
-    lists(&mut monitor, &[&[&host_name(), RELAYED]]);
+    lists(&mut monitor, &[&[&chip(&host_name()), RELAYED]]);
     relay.wait_for(LINKED);
     // The pairing command's first link, then the monitor's.
     says(&relay.package, "relay", "linked to ", 2);
@@ -310,7 +310,7 @@ fn sto_06_every_running_monitor_acts_on_each_command() {
     let mut monitors = [framed_monitor(&hub), framed_monitor(&hub)];
     pair(&hub, &mut relay);
     for monitor in &mut monitors {
-        lists(monitor, &[&[LOCAL], &[&host, RELAYED]]);
+        lists(monitor, &[&[LOCAL], &[&chip(&host), RELAYED]]);
         strip_says(monitor, &format!("● {host}"));
     }
     relay.wait_for(LINKED);
@@ -322,7 +322,10 @@ fn sto_06_every_running_monitor_acts_on_each_command() {
     says(&relay.package, "relay", "disconnected by its user", 3);
     relay.wait_for(" Listening");
     for monitor in &mut monitors {
-        lists(monitor, &[&[LOCAL], &["Disconnected", &host, RELAYED]]);
+        lists(
+            monitor,
+            &[&[LOCAL], &["Disconnected", &chip(&host), RELAYED]],
+        );
     }
 
     silent(&c2(&hub, &["m", "r", &host]));
@@ -426,7 +429,7 @@ fn sto_05_every_monitor_has_the_full_dialog_and_follows_each_change() {
     assert_eq!((kept(".json"), kept(".lock")), (2, 2), "one each");
     for monitor in [&mut first, &mut second] {
         close(monitor, LINKS);
-        lists(monitor, &[&[LOCAL], &[&host, RELAYED]]);
+        lists(monitor, &[&[LOCAL], &[&chip(&host), RELAYED]]);
         strip_says(monitor, &format!("● {host}"));
         assert!(!monitor.screen().contains(ELSEWHERE));
         open(monitor);
@@ -643,14 +646,14 @@ fn cmd_04_list_gives_a_row_for_each_running_monitor() {
     assert_eq!(listed(&hub).remove(0), stored);
 
     let mut quick = framed_monitor(&hub);
-    lists(&mut quick, &[&[LOCAL]]);
+    lists(&mut quick, &[&[RELAYED]]);
     let quick_pid = hub.pid_of("climon2-monitor");
     // It waits an hour to dial again, so no slow machine sees it link
     // before the test is done with it.
     let slow = json!({"limits": {"retry":
         {"initial_ms": 3_600_000, "cap_ms": 3_600_000, "jitter_percent": 0}}});
     let mut patient = framed_monitor_with(&hub, slow);
-    lists(&mut patient, &[&[LOCAL]]);
+    lists(&mut patient, &[&[RELAYED]]);
     let linked = |monitor: &Value| monitor["state"] == "Linked" && monitor["version"] == RELEASE;
     let both = monitors_until(&hub, |monitors| {
         monitors.len() == 2 && monitors.iter().all(linked)
@@ -815,7 +818,7 @@ fn loss_08_an_address_edit_by_command_dials_at_once() {
     let slow = json!({"limits": {"retry":
         {"initial_ms": 3_600_000, "cap_ms": 3_600_000, "jitter_percent": 0}}});
     let mut monitor = framed_monitor_with(&hub, slow);
-    lists(&mut monitor, &[&[LOCAL]]);
+    lists(&mut monitor, &[&[RELAYED]]);
     relay.wait_for(LINKED);
     // The pairing command's first link, then the monitor's.
     let linked = 2;

@@ -29,7 +29,7 @@ use support::{
     Package, UNTIMED, kill_session,
     library::archive,
     pair::{
-        RelayHome, StillLinks, disconnect, framed_monitor, framed_monitor_in, host_name,
+        RelayHome, StillLinks, chip, disconnect, framed_monitor, framed_monitor_in, host_name,
         hub_monitor, hub_monitor_in, kept, leave, links, links_file, lists, pair, pair_piped,
         rename, strip,
     },
@@ -421,7 +421,7 @@ fn lnk_07_the_links_slot_shows_where_the_selected_session_comes_from() {
 /// SEL-08 at the Monitor layer (#199, item 5): a relay paired through a
 /// faithful on-path proxy is named by the host name it suggested, which
 /// crossed only inside the encrypted link. Once its user renames it, the
-/// machine column shows the chosen name, which never crosses the link:
+/// machine column shows the chosen name as its chip, which never crosses the link:
 /// nothing the relay shows, logs or stores holds it, and no byte on the
 /// wire does.
 #[test]
@@ -436,11 +436,12 @@ fn sel_08_a_relay_keeps_its_suggested_name_until_renamed_and_never_hears_the_cho
 
     let host = host_name();
     let mut monitor = hub_monitor(&hub);
-    lists(&mut monitor, &[&[&host, RELAYED]]);
+    lists(&mut monitor, &[&[&chip(&host), RELAYED]]);
     leave(monitor);
     rename(&hub, &[chosen]);
     let mut monitor = hub_monitor(&hub);
-    lists(&mut monitor, &[&[chosen, RELAYED]]);
+    // The chosen name is over a chip's 14 cells, so the chip cuts it.
+    lists(&mut monitor, &[&[&chip(chosen), RELAYED]]);
     leave(monitor);
 
     let screen = relay.screen();

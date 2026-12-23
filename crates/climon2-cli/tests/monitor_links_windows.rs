@@ -377,7 +377,11 @@ fn sel_08_a_relay_keeps_its_suggested_name_until_renamed(model: HostModel) {
     hub.leave(monitor);
     hub.ran(&["monitor", "edit", "stand-in", "--name", chosen]);
     let mut monitor = hub.monitor(model);
-    lists(&mut monitor, &[&[chosen, "named-cmd"]]);
+    // The chosen name is over a chip's 14 cells, so the chip cuts it.
+    lists(
+        &mut monitor,
+        &[&[&support::pair::chip(chosen), "named-cmd"]],
+    );
     hub.leave(monitor);
 
     let carried = proxy.carried();

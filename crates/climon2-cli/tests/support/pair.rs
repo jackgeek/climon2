@@ -607,6 +607,16 @@ pub fn fingerprint(hex: &str) -> String {
     groups.join(":")
 }
 
+/// `name` as the sessions list's machine chip shows it (#1474): whole in
+/// up to 14 cells, otherwise its first 13 and `…`. For a name of one cell
+/// to a character, as a host name is.
+pub fn chip(name: &str) -> String {
+    if name.chars().count() <= 14 {
+        return name.to_owned();
+    }
+    name.chars().take(13).chain(['…']).collect()
+}
+
 /// This machine's DNS host name, which both sides suggest as their name.
 pub fn host_name() -> String {
     let output = Command::new("hostname").output().unwrap();

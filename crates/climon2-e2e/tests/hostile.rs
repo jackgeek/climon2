@@ -537,8 +537,7 @@ fn read_to(hub: &Package, size: u64, marks: usize) {
 /// made, and a write too large for its session to hold. Each names the
 /// session and a size, after its machine's chip (#1474), which holds no
 /// text of the session's.
-const COPY_TOASTS: [&str; 3] = [
-    " evil ",
+const COPY_TOASTS: [&str; 2] = [
     "copier: copied 5 B",
     "copier: copy too large to offer (over 2048 KiB)",
 ];
@@ -608,6 +607,7 @@ fn hos_03_hostile_copies_reach_the_host_clipboard_only_through_the_consent_key()
     for toast in COPY_TOASTS {
         assert!(frames.contains(toast), "{toast:?} never drawn");
     }
+    assert!(frames.contains(" evil "), "the machine's chip never drawn");
     undrawn(&monitor);
     leave(monitor);
     relay.finish();

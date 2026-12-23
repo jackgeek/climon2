@@ -443,10 +443,6 @@ fn set01_only_the_first_error_is_reported() {
     assert_eq!(refusal(text), "tui.show_key_hints must be true or false");
 }
 
-/// SET-01 (`fill`, #1473): a file without the key keeps each style's own
-/// `fill`, on for `running` alone; set, it is read on any style; and
-/// `inverted` wins over it, so a style both inverted and filled draws no
-/// fill.
 /// SET-01 (#1474): the machine chip is inverted in the default colours
 /// unless `tui.theme.machine` says otherwise, each key keeping its default
 /// when the file leaves it out.
@@ -469,6 +465,10 @@ fn set01_the_machine_chip_is_inverted_unless_set() {
     );
 }
 
+/// SET-01 (`fill`, #1473): a file without the key keeps each style's own
+/// `fill`, on for `running` alone; set, it is read on any style; and
+/// `inverted` wins over it, so a style both inverted and filled draws no
+/// fill.
 #[test]
 fn set01_fill_keeps_its_default_when_missing_and_inverted_wins_over_it() {
     let without = tui("[tui.theme.status]\nrunning = { color = \"blue\" }\nidle = { bold = true }");
