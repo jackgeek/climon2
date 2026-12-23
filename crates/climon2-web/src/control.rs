@@ -845,7 +845,7 @@ mod tests {
 
         let folder = desk.folder.path().to_owned();
         let own = |paired: &browsers::Paired| paired.browser == browsers::tests::numbered(32);
-        assert_eq!(browsers::end(&folder, own).unwrap().len(), 1);
+        assert_eq!(browsers::end(&folder, &mut || false, own).unwrap().len(), 1);
         let mut command = desk.sent(&[HELLO, PAIR]);
         assert_eq!(command.heard(), Some(hello()));
         assert_eq!(command.heard(), Some(code()));

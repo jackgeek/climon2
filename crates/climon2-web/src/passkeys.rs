@@ -28,10 +28,10 @@
 //! Nothing here remembers what the file holds. Whatever asks reads it
 //! again, so a passkey that was removed, by whichever process, is known
 //! to nobody from the moment the file is replaced.
-use crate::{json, key::PublicKey, supplied::Supplied};
+use crate::{json, key::PublicKey, lock, supplied::Supplied};
 use attested::CHALLENGE_BYTES;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use climon2_platform::{home_lock, key_storage::KeyStore};
+use climon2_platform::{home_lock::Held, key_storage::KeyStore};
 use serde_json::{Value, json};
 use std::{
     io,
@@ -239,10 +239,11 @@ impl Passkeys {
     /// The lock that whoever changes the file holds, for as long as the
     /// value lives, in the folder that only the user can reach. Only one
     /// process at a time is past here, so what it reads then is what its
-    /// change replaces.
-    fn alone(&self) -> io::Result<home_lock::Held> {
+    /// change replaces. A lock that somebody holds is waited for as
+    /// `waits` says ([`lock::had`]), and nobody is past here without it.
+    fn alone(&self, waits: &mut dyn FnMut() -> bool) -> io::Result<Held> {
         self.store()?;
-        home_lock::wait(&self.folder.join(LOCK))
+        lock::had(&self.folder.join(LOCK), waits)
     }
 
     /// The passkeys that are kept, in the order they were added: none
@@ -256,10 +257,10 @@ impl Passkeys {
         Ok(kept.map_or_else(Vec::new, |kept| kept.passkeys))
     }
 
-    /// The lock, and what the file holds while it is held. None when
-    /// there is no file.
-    fn held(&self) -> io::Result<(home_lock::Held, Option<Kept>)> {
-        let alone = self.alone()?;
+    /// The lock, waited for as `waits` says, and what the file holds
+    /// while it is held. None when there is no file.
+    fn held(&self, waits: &mut dyn FnMut() -> bool) -> io::Result<(Held, Option<Kept>)> {
+        let alone = self.alone(waits)?;
         Ok((alone, self.read()?))
     }
 
@@ -275,9 +276,10 @@ impl Passkeys {
     }
 
     /// What the file holds. With no file, one is made: alone, so that no
-    /// two processes draw different bytes for the user.
+    /// two processes draw different bytes for the user. Only a turn of
+    /// the web monitor asks, and waits for the lock as a turn may.
     fn kept(&self) -> io::Result<Kept> {
-        let (_alone, kept) = self.held()?;
+        let (_alone, kept) = self.held(&mut lock::briefly())?;
         kept.map_or_else(|| self.made(), Ok)
     }
 
@@ -302,9 +304,10 @@ impl Passkeys {
 
     /// Adds `passkey` after those that are kept. Refused when [`MOST`]
     /// are kept, when one with its credential ID is, and when no passkey
-    /// was begun in this home, which has no file then.
+    /// was begun in this home, which has no file then. Only a turn of
+    /// the web monitor adds one, and waits for the lock as a turn may.
     pub(crate) fn add(&self, passkey: Passkey) -> Result<(), Refused> {
-        let (_alone, kept) = self.held()?;
+        let (_alone, kept) = self.held(&mut lock::briefly())?;
         let mut kept = kept.ok_or_else(gone)?;
         kept.takes(&passkey)?;
         kept.passkeys.push(passkey);
@@ -314,9 +317,13 @@ impl Passkeys {
     /// Removes every passkey with the passkey ID `id`, and gives what was
     /// removed. Nothing, when no passkey has that ID: the file is left as
     /// it was then, and none is made. Once this returns, the file holds
-    /// none of them.
-    pub(crate) fn remove(&self, id: &str) -> io::Result<Vec<Passkey>> {
-        let (_alone, Some(mut kept)) = self.held()? else {
+    /// none of them. The file's lock is waited for as `waits` says.
+    pub(crate) fn remove(
+        &self,
+        id: &str,
+        waits: &mut dyn FnMut() -> bool,
+    ) -> io::Result<Vec<Passkey>> {
+        let (_alone, Some(mut kept)) = self.held(waits)? else {
             return Ok(Vec::new());
         };
         let all = std::mem::take(&mut kept.passkeys);
@@ -639,7 +646,12 @@ pub(crate) mod tests {
     #[test]
     fn removing_takes_the_passkeys_with_that_id_and_no_other() {
         let home = home();
-        assert_eq!(home.passkeys.remove(PASSKEY_OF_BASE).unwrap(), []);
+        assert_eq!(
+            home.passkeys
+                .remove(PASSKEY_OF_BASE, &mut || false)
+                .unwrap(),
+            []
+        );
         assert!(!home.file().exists(), "nothing to change makes no file");
         home.passkeys.begin().unwrap();
         let laptop = passkey(&[2], "Laptop key");
@@ -651,7 +663,10 @@ pub(crate) mod tests {
             home.passkeys.add(added).unwrap();
         }
         assert_eq!(laptop.id(), PASSKEY_OF_DOUBLED);
-        let gone = home.passkeys.remove(PASSKEY_OF_BASE).unwrap();
+        let gone = home
+            .passkeys
+            .remove(PASSKEY_OF_BASE, &mut || false)
+            .unwrap();
         assert_eq!(names(&gone), ["Phone key", "Twin"]);
         assert_eq!(home.passkeys.all().unwrap(), std::slice::from_ref(&laptop));
         assert!(home.written().contains(&format!("\"user\":\"{USER}\"")));
@@ -661,8 +676,17 @@ pub(crate) mod tests {
         // Left as it is: a file that were written again would replace this.
         key_files::hand_made_file(&home.file(), written.as_bytes());
         let was = std::fs::metadata(home.file()).unwrap().permissions();
-        assert_eq!(home.passkeys.remove(PASSKEY_OF_BASE).unwrap(), []);
-        assert_eq!(home.passkeys.remove("Laptop key").unwrap(), [], "no name");
+        assert_eq!(
+            home.passkeys
+                .remove(PASSKEY_OF_BASE, &mut || false)
+                .unwrap(),
+            []
+        );
+        assert_eq!(
+            home.passkeys.remove("Laptop key", &mut || false).unwrap(),
+            [],
+            "no name"
+        );
         assert_eq!(std::fs::metadata(home.file()).unwrap().permissions(), was);
         assert_eq!(home.passkeys.all().unwrap(), [laptop]);
     }
@@ -673,7 +697,10 @@ pub(crate) mod tests {
     fn removing_from_a_damaged_file_fails_and_leaves_it() {
         let home = home();
         home.write("{");
-        let failed = home.passkeys.remove(PASSKEY_OF_BASE).unwrap_err();
+        let failed = home
+            .passkeys
+            .remove(PASSKEY_OF_BASE, &mut || false)
+            .unwrap_err();
         let message = "passkeys.json is damaged: no passkey was added or removed";
         assert_eq!(failed.to_string(), message);
         assert_eq!(home.passkeys.all().unwrap_err().to_string(), message);
@@ -714,7 +741,46 @@ pub(crate) mod tests {
         std::fs::remove_file(&lock).unwrap();
         std::fs::create_dir(&lock).unwrap();
         assert!(home.passkeys.add(other(&[2], "Two")).is_err());
-        assert!(home.passkeys.remove(PASSKEY_OF_DOUBLED).is_err());
+        assert!(
+            home.passkeys
+                .remove(PASSKEY_OF_DOUBLED, &mut || false)
+                .is_err()
+        );
+        assert_eq!(home.written(), was);
+    }
+
+    /// A lock that another program goes on holding keeps no turn of the
+    /// web monitor waiting: beginning and adding fail after a turn's few
+    /// tries, and removing when its caller's wait says so. Each names the
+    /// lock, and nothing is drawn or changed.
+    #[test]
+    fn a_lock_that_is_never_let_go_fails_each_change_and_changes_nothing() {
+        let fresh = home();
+        let web = fresh.folder.path().join("web");
+        climon2_platform::private::private_directory(&web).unwrap();
+        let held = climon2_platform::home_lock::wait(&web.join(LOCK)).unwrap();
+        let said = format!("{}: another program holds it", web.join(LOCK).display());
+        assert_eq!(refused(fresh.passkeys.begin()), said);
+        assert!(!fresh.file().exists(), "no user was drawn");
+        drop(held);
+
+        let home = home();
+        home.passkeys.begin().unwrap();
+        home.passkeys.add(passkey(&[1], "One")).unwrap();
+        let was = home.written();
+        let web = home.folder.path().join("web");
+        let _held = climon2_platform::home_lock::wait(&web.join(LOCK)).unwrap();
+        let said = format!("{}: another program holds it", web.join(LOCK).display());
+        assert_eq!(refused(home.passkeys.begin()), said);
+        assert_eq!(refused(home.passkeys.add(other(&[2], "Two"))), said);
+        let mut waited = 0;
+        let mut once = || {
+            waited += 1;
+            waited == 1
+        };
+        let removed = home.passkeys.remove(PASSKEY_OF_DOUBLED, &mut once);
+        assert_eq!(removed.unwrap_err().to_string(), said);
+        assert_eq!(waited, 2);
         assert_eq!(home.written(), was);
     }
 
@@ -772,7 +838,10 @@ pub(crate) mod tests {
         running.begin().unwrap();
         running.add(passkey(&[1], "One")).unwrap();
         assert_eq!(running.begin().unwrap().exclude, [vec![1]]);
-        assert_eq!(names(&command.remove(PASSKEY_OF_DOUBLED).unwrap()), ["One"]);
+        assert_eq!(
+            names(&command.remove(PASSKEY_OF_DOUBLED, &mut || false).unwrap()),
+            ["One"]
+        );
         assert_eq!(running.all().unwrap(), []);
         assert_eq!(running.begin().unwrap().exclude, Vec::<Vec<u8>>::new());
         running.add(passkey(&[1], "One")).unwrap();

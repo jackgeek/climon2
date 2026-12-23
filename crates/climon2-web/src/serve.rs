@@ -1723,7 +1723,7 @@ pub(crate) mod tests {
             assert_eq!(found.count(), 1, "{}", String::from_utf8_lossy(&told));
 
             let new = Supplied::name("Desk").unwrap();
-            browsers::rename(&folder, &laptop.id(), &new).unwrap();
+            browsers::rename(&folder, &laptop.id(), &new, &mut || false).unwrap();
             let known = |hall: &Hall<'_>| -> Vec<String> {
                 let viewing = hall.views.viewing();
                 let names = viewing.iter().map(|view| view.browser.browser.name.text());
@@ -1734,7 +1734,7 @@ pub(crate) mod tests {
             assert_eq!(rows(&renamed), of(2, "Desk"), "the file is read each time");
 
             let mine = Supplied::name("Mine").unwrap();
-            browsers::rename(&folder, &phone.id(), &mine).unwrap();
+            browsers::rename(&folder, &phone.id(), &mine, &mut || false).unwrap();
             assert_eq!(known(&hall), ["Phone", "Phone"]);
             let done = answered(&mut hall, &folder, "reread");
             assert_eq!(done, serde_json::json!({ "type": "reread_done" }));

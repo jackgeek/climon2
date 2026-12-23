@@ -911,7 +911,8 @@ mod tests {
                     },
                     fails: vec![
                         ("gone", |hall| {
-                            browsers::remove(hall.home.path(), ID_OF_DOUBLED).unwrap();
+                            browsers::remove(hall.home.path(), ID_OF_DOUBLED, &mut || false)
+                                .unwrap();
                         }),
                         ("unavailable", |hall| {
                             std::fs::write(hall.home.path().join("browsers.json"), "{").unwrap();
@@ -928,7 +929,8 @@ mod tests {
                     },
                     fails: vec![
                         ("gone", |hall| {
-                            browsers::remove(hall.home.path(), ID_OF_DOUBLED).unwrap();
+                            browsers::remove(hall.home.path(), ID_OF_DOUBLED, &mut || false)
+                                .unwrap();
                         }),
                         ("unavailable", |hall| {
                             std::fs::write(hall.home.path().join("browsers.json"), "{").unwrap();
@@ -954,7 +956,9 @@ mod tests {
                     before: a_passkey_is_kept,
                     fails: vec![
                         ("gone", |hall| {
-                            hall.passkeys.remove(PASSKEY_OF_DOUBLED).unwrap();
+                            hall.passkeys
+                                .remove(PASSKEY_OF_DOUBLED, &mut || false)
+                                .unwrap();
                         }),
                         ("unavailable", passkeys_damaged),
                     ],

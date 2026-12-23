@@ -23,6 +23,13 @@
 //!   ([`crate::control`]), which closes every web view of a browser that
 //!   is paired no longer before it answers. It asks even when it removed
 //!   nobody, so that running it again after a failure finishes the work.
+//! - It reads a file, changes it and writes it back, so it changes none
+//!   without the file's lock: another program's change could be lost, or
+//!   a browser that was revoked meanwhile put back. A lock that another
+//!   program holds is waited for, for 5 seconds by the command's clock
+//!   at most and once for both locks ([`crate::lock`]). Then the command
+//!   leaves that file as it is, names the lock and fails with the
+//!   climon2 error code. `c2 web revoke --all` waits for no lock.
 //! - A web monitor that does not answer in time ([`crate::question`]) is
 //!   left as it is: this command stops no process. It fails with the climon2 error
 //!   code then, and says what shuts every browser out.
@@ -30,6 +37,7 @@ use crate::{
     Error,
     browsers::{self, Paired, Unnamed},
     clock::{self, Clock},
+    lock,
     passkeys::{Passkey, Passkeys},
     question,
     supplied::Supplied,
@@ -53,6 +61,19 @@ const UNCONFIRMED_PASSKEY: &str = "the web monitor did not answer, so it may not
 
 pub(crate) fn failure(message: impl std::fmt::Display) -> Error {
     Error::new(exit::CLIMON2_ERROR, message)
+}
+
+/// Why the command fails when a file was not changed, for `failed`. Of
+/// a lock that another program held to the end ([`lock::late`]) it says
+/// that the file is as it was, and what waits for no lock.
+fn unchanged(failed: io::Error) -> Error {
+    match lock::late(&failed) {
+        Some(late) => failure(format!(
+            "{late}, so the file it guards was not changed. To shut every browser out, run c2 \
+             web revoke --all, which waits for no lock"
+        )),
+        None => Error::from(failed),
+    }
 }
 
 /// What the command did: what it removed, and what kept it from more.
@@ -94,7 +115,7 @@ impl Revoked {
         Self {
             browsers,
             passkeys,
-            failed: first.or(second).map(Error::from),
+            failed: first.or(second).map(unchanged),
         }
     }
 
@@ -156,7 +177,8 @@ fn carried(
     clock: &mut dyn Clock,
     said: &mut dyn Write,
 ) -> Result<u32, Error> {
-    let revoked = revoked(folder, named);
+    let mut over = None;
+    let revoked = revoked(folder, named, &mut || lock::waits(clock, &mut over));
     for line in revoked.lines() {
         writeln!(said, "{line}")?;
     }
@@ -206,8 +228,10 @@ fn meant<'a>(named: &str, ids: &'a [String], held: bool) -> Option<(Option<&'a S
 
 /// Removes what `named` means from the files of `folder`, the browser
 /// before the passkeys, and gives what was removed. Nothing is removed
-/// when it means nothing ([`meant`]).
-fn revoked(folder: &Path, named: &str) -> Revoked {
+/// when it means nothing ([`meant`]). A lock that somebody holds is
+/// waited for as `waits` says, and what it guards is not changed
+/// without it.
+fn revoked(folder: &Path, named: &str, waits: &mut dyn FnMut() -> bool) -> Revoked {
     let passkeys = Passkeys::of(folder, randomness::fill);
     let (paired, kept) = (browsers::read(folder), passkeys.all());
     let ids = browsers_named(&paired, named);
@@ -215,8 +239,8 @@ fn revoked(folder: &Path, named: &str) -> Revoked {
     let Some((browser, passkey)) = meant(named, &ids, !held.is_empty()) else {
         return Revoked::refused(unnamed(named, &ids, &held, paired.and(kept)));
     };
-    let browsers = browser.map(|id| browsers::remove(folder, id));
-    let removed = passkey.then(|| passkeys.remove(named));
+    let browsers = browser.map(|id| browsers::remove(folder, id, waits));
+    let removed = passkey.then(|| passkeys.remove(named, waits));
     Revoked::of(
         browsers.unwrap_or_else(|| Ok(Vec::new())),
         removed.unwrap_or_else(|| Ok(Vec::new())),
@@ -288,7 +312,10 @@ pub(crate) mod tests {
         passkeys::tests::{counted, passkey},
         state::{Running, StateFile},
     };
-    use climon2_platform::runtime::{self, SocketListener};
+    use climon2_platform::{
+        home_lock,
+        runtime::{self, SocketListener},
+    };
     use std::{
         fs,
         io::{BufRead, BufReader},
@@ -730,6 +757,81 @@ pub(crate) mod tests {
         assert_eq!(names(&folder), ["Phone", "Laptop", "Tablet"]);
         assert_eq!(kept(&folder), ["Key"]);
         assert!(web.asked().ends_with("{\"type\":\"reread\"}\n"));
+    }
+
+    /// C16: a lock that another program goes on holding is waited for
+    /// until 5 seconds are over by the command's clock. Then the command
+    /// fails, names the lock and the command that waits for none, and has
+    /// changed nothing: what it read may be old by then.
+    #[test]
+    fn a_lock_that_is_never_let_go_fails_the_command_and_changes_nothing() {
+        let folder = paired();
+        keyed(&folder);
+        for (lock, named) in [
+            ("browsers.lock", "Phone"),
+            ("passkeys.lock", PASSKEY_OF_DOUBLED),
+        ] {
+            let _held = home_lock::wait(&folder.path().join(lock)).unwrap();
+            let mut clock = Stepping::by(SECOND);
+            let (ended, said) = run(&folder, named, &mut clock);
+            let why = ended.unwrap_err();
+            assert!(why.contains(lock), "{why}");
+            assert!(
+                why.contains("did not let go of it within 5 seconds"),
+                "{why}"
+            );
+            assert!(why.contains("was not changed"), "{why}");
+            let all = "run c2 web revoke --all, which waits for no lock";
+            assert!(why.ends_with(all), "{why}");
+            assert_eq!(said, "");
+            assert_eq!(names(&folder), ["Phone", "Laptop"]);
+            assert_eq!(kept(&folder), ["Key"]);
+            assert_eq!(clock.ended, 5, "a wait for each of the 5 seconds");
+        }
+    }
+
+    /// The 5 seconds are the command's, not each lock's: when the first
+    /// lock took them, the second is tried once. What a lock that is free
+    /// guards is changed all the same.
+    #[test]
+    fn the_locks_of_one_command_are_waited_for_5_seconds_in_all() {
+        let folder = same();
+        let _browsers = home_lock::wait(&folder.path().join("browsers.lock")).unwrap();
+        let mut clock = Stepping::by(SECOND);
+        let (ended, said) = run(&folder, SAME_ID, &mut clock);
+        assert!(ended.unwrap_err().contains("browsers.lock"));
+        assert_eq!(said, twin_line());
+        assert_eq!(names(&folder), ["Phone", "Laptop", "Tablet"]);
+        assert_eq!(kept(&folder), ["Key"]);
+        assert_eq!(clock.ended, 5);
+
+        let folder = same();
+        let _browsers = home_lock::wait(&folder.path().join("browsers.lock")).unwrap();
+        let _passkeys = home_lock::wait(&folder.path().join("passkeys.lock")).unwrap();
+        let mut clock = Stepping::by(SECOND);
+        let (ended, said) = run(&folder, SAME_ID, &mut clock);
+        assert!(ended.unwrap_err().contains("browsers.lock"));
+        assert_eq!(said, "");
+        assert_eq!(clock.ended, 5, "no second 5 seconds for the second lock");
+    }
+
+    /// A lock that is let go while it is waited for is had, and the
+    /// command goes on as if it had been free.
+    #[test]
+    fn a_lock_that_is_let_go_in_time_is_had() {
+        let folder = paired();
+        let mut held = Some(home_lock::wait(&folder.path().join("browsers.lock")).unwrap());
+        let mut waited = 0;
+        let mut waits = || {
+            waited += 1;
+            held = None;
+            true
+        };
+        let revoked = revoked(folder.path(), "Phone", &mut waits);
+        assert!(revoked.failed.is_none());
+        assert_eq!(revoked.lines().len(), 1);
+        assert_eq!(waited, 1);
+        assert_eq!(names(&folder), ["Laptop"]);
     }
 
     /// A web monitor that does not answer after both went fails the

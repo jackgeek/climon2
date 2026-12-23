@@ -61,7 +61,7 @@ impl Revoking {
     /// nobody is revoked then.
     pub(crate) fn revokes(&mut self, id: &str) -> Answer {
         let refused = |code, text| Err(Refusal { code, text });
-        match browsers::remove(&self.folder, id) {
+        match browsers::remove(&self.folder, id, &mut crate::lock::briefly()) {
             Ok(gone) if gone.is_empty() => refused(Code::Gone, None),
             Ok(gone) => {
                 self.gone.extend(gone);
@@ -494,7 +494,7 @@ mod tests {
         let (hall, paired) = hall();
         let revoking = Revoking::of(hall.home.path());
         assert_eq!(revoking.paired(), paired);
-        browsers::remove(hall.home.path(), ID_OF_BASE).unwrap();
+        browsers::remove(hall.home.path(), ID_OF_BASE, &mut || false).unwrap();
         assert_eq!(revoking.paired(), paired[1..]);
         fs::write(hall.home.path().join("browsers.json"), "{").unwrap();
         assert_eq!(revoking.paired(), []);

@@ -21,8 +21,14 @@
 //! works whether a web monitor runs or not (resolution #1142, item 5). So
 //! whoever changes it holds a lock of its own meanwhile, and no change of
 //! one is lost to another's.
-use crate::{json, key::PublicKey, pairing::Browser, state, supplied::Supplied};
-use climon2_platform::{home_lock, private};
+//!
+//! Nobody waits for that lock without a limit ([`crate::lock`]), and
+//! whoever does not have it in time changes nothing, which is a failure
+//! like a file that could not be written. What only a turn of the web
+//! monitor does ([`pair`], [`used`]) waits as a turn may. What a command
+//! does too ([`end`], [`remove`], [`rename`]) waits as its caller says.
+use crate::{json, key::PublicKey, lock, pairing::Browser, state, supplied::Supplied};
+use climon2_platform::private;
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -188,9 +194,14 @@ fn text(browsers: &[Paired]) -> String {
 /// browsers that `change` is given are those its result replaces. The file
 /// is written only when they are others than before: whole under a new
 /// name, owner-only, and renamed into place, so it is never seen half
-/// written.
-fn changed<T>(folder: &Path, change: impl FnOnce(&mut Vec<Paired>) -> T) -> io::Result<T> {
-    let _alone = home_lock::wait(&folder.join(LOCK))?;
+/// written. A lock that somebody holds is waited for as `waits` says
+/// ([`lock::had`]), and nothing is read or changed without it.
+fn changed<T>(
+    folder: &Path,
+    waits: &mut dyn FnMut() -> bool,
+    change: impl FnOnce(&mut Vec<Paired>) -> T,
+) -> io::Result<T> {
+    let _alone = lock::had(&folder.join(LOCK), waits)?;
     let were = read(folder)?;
     let mut browsers = were.clone();
     let made = change(&mut browsers);
@@ -275,7 +286,7 @@ pub(crate) fn pair(
     life: Life,
     now: Duration,
 ) -> io::Result<Pairs> {
-    changed(folder, |browsers| {
+    changed(folder, &mut lock::briefly(), |browsers| {
         let anew = Paired::at(browser.clone(), now.as_secs());
         placed(browsers, anew, renews, life, now)
     })
@@ -285,7 +296,7 @@ pub(crate) fn pair(
 /// browsers of `folder`, however many it holds: what a test begins with.
 #[cfg(test)]
 pub(crate) fn add(folder: &Path, browser: &Browser, now: Duration) -> io::Result<()> {
-    changed(folder, |browsers| {
+    changed(folder, &mut lock::briefly(), |browsers| {
         let anew = Paired::at(browser.clone(), now.as_secs());
         browsers.retain(|paired| !paired.is(&anew));
         browsers.push(anew);
@@ -296,7 +307,7 @@ pub(crate) fn add(folder: &Path, browser: &Browser, now: Duration) -> io::Result
 /// wall-clock time beside it, in whole seconds. Nothing else of a pairing
 /// changes, and one that the file does not hold is not put there.
 pub(crate) fn used(folder: &Path, uses: &[(&Paired, Duration)]) -> io::Result<()> {
-    changed(folder, |browsers| {
+    changed(folder, &mut lock::briefly(), |browsers| {
         for (user, at) in uses {
             let its = browsers.iter_mut().filter(|paired| paired.is(user));
             its.for_each(|paired| paired.used = at.as_secs());
@@ -308,16 +319,25 @@ pub(crate) fn used(folder: &Path, uses: &[(&Paired, Duration)]) -> io::Result<()
 /// the paired browsers of `folder`, at every address it was paired at,
 /// and gives what was removed. Nothing, when no browser has that ID: the
 /// file is left as it was then. Once this returns, nothing that browser
-/// signs is accepted.
-pub(crate) fn remove(folder: &Path, id: &str) -> io::Result<Vec<Paired>> {
-    end(folder, |paired| paired.id() == id)
+/// signs is accepted. The file's lock is waited for as `waits` says.
+pub(crate) fn remove(
+    folder: &Path,
+    id: &str,
+    waits: &mut dyn FnMut() -> bool,
+) -> io::Result<Vec<Paired>> {
+    end(folder, waits, |paired| paired.id() == id)
 }
 
 /// Removes every pairing of which `ends` says so from the paired
 /// browsers of `folder`, and gives what was removed. The file is judged
-/// as it is under its lock, and is left as it was when nobody goes.
-pub(crate) fn end(folder: &Path, ends: impl Fn(&Paired) -> bool) -> io::Result<Vec<Paired>> {
-    changed(folder, |browsers| {
+/// as it is under its lock, which is waited for as `waits` says, and is
+/// left as it was when nobody goes.
+pub(crate) fn end(
+    folder: &Path,
+    waits: &mut dyn FnMut() -> bool,
+    ends: impl Fn(&Paired) -> bool,
+) -> io::Result<Vec<Paired>> {
+    changed(folder, waits, |browsers| {
         let all = std::mem::take(browsers);
         let (gone, kept) = all.into_iter().partition(ends);
         *browsers = kept;
@@ -342,9 +362,15 @@ pub(crate) fn clear(folder: &Path, waits: &mut dyn FnMut() -> bool) -> io::Resul
 /// every address it was paired at, and gives its entries as they were
 /// before. Nothing, when no browser has that ID: the file is left as it
 /// was then. Nothing else of a pairing changes: its key, its address, its
-/// pairing date and its last use stay.
-pub(crate) fn rename(folder: &Path, id: &str, name: &Supplied) -> io::Result<Vec<Paired>> {
-    changed(folder, |browsers| {
+/// pairing date and its last use stay. The file's lock is waited for as
+/// `waits` says.
+pub(crate) fn rename(
+    folder: &Path,
+    id: &str,
+    name: &Supplied,
+    waits: &mut dyn FnMut() -> bool,
+) -> io::Result<Vec<Paired>> {
+    changed(folder, waits, |browsers| {
         let its = browsers.iter_mut().filter(|paired| paired.id() == id);
         let renamed = |paired: &mut Paired| {
             let was = paired.clone();
@@ -703,13 +729,16 @@ pub(crate) mod tests {
     #[test]
     fn revoking_removes_that_browser_alone_and_wherever_it_was_paired() {
         let folder = tempfile::tempdir().unwrap();
-        assert_eq!(remove(folder.path(), ID_OF_BASE).unwrap(), []);
+        assert_eq!(
+            remove(folder.path(), ID_OF_BASE, &mut || false).unwrap(),
+            []
+        );
         assert!(!file(&folder).exists(), "nothing to change makes no file");
         let (phone, laptop) = (browser(BASE_POINT, "Phone"), browser(DOUBLED, "Laptop"));
         for added in [&phone, &laptop, &elsewhere("Phone, forwarded")] {
             add(folder.path(), added, THEN).unwrap();
         }
-        let gone = remove(folder.path(), ID_OF_BASE).unwrap();
+        let gone = remove(folder.path(), ID_OF_BASE, &mut || false).unwrap();
         let names: Vec<_> = gone.iter().map(|gone| gone.browser.name.text()).collect();
         assert_eq!(names, ["Phone", "Phone, forwarded"]);
         let kept = [Paired::at(laptop, THEN.as_secs())];
@@ -720,8 +749,15 @@ pub(crate) mod tests {
         // Left as it is: a file that were written again would replace this.
         key_files::hand_made_file(&file(&folder), written.as_bytes());
         let was = fs::metadata(file(&folder)).unwrap().permissions();
-        assert_eq!(remove(folder.path(), ID_OF_BASE).unwrap(), []);
-        assert_eq!(remove(folder.path(), "Laptop").unwrap(), [], "no name");
+        assert_eq!(
+            remove(folder.path(), ID_OF_BASE, &mut || false).unwrap(),
+            []
+        );
+        assert_eq!(
+            remove(folder.path(), "Laptop", &mut || false).unwrap(),
+            [],
+            "no name"
+        );
         assert_eq!(fs::metadata(file(&folder)).unwrap().permissions(), was);
         assert_eq!(read(folder.path()).unwrap(), kept);
     }
@@ -772,7 +808,10 @@ pub(crate) mod tests {
     fn renaming_changes_that_browsers_name_alone_and_wherever_it_was_paired() {
         let folder = tempfile::tempdir().unwrap();
         let new = Supplied::name("Jack's phone").unwrap();
-        assert_eq!(rename(folder.path(), ID_OF_BASE, &new).unwrap(), []);
+        assert_eq!(
+            rename(folder.path(), ID_OF_BASE, &new, &mut || false).unwrap(),
+            []
+        );
         assert!(!file(&folder).exists(), "nothing to change makes no file");
         let (phone, laptop) = (browser(BASE_POINT, "Phone"), browser(DOUBLED, "Laptop"));
         let forwarded = elsewhere("Phone, forwarded");
@@ -785,7 +824,7 @@ pub(crate) mod tests {
         let hour = Duration::from_secs(3600);
         used(folder.path(), &[(&phone, THEN + hour)]).unwrap();
 
-        let were = rename(folder.path(), ID_OF_BASE, &new).unwrap();
+        let were = rename(folder.path(), ID_OF_BASE, &new, &mut || false).unwrap();
         let names: Vec<_> = were.iter().map(|was| was.browser.name.text()).collect();
         assert_eq!(names, ["Phone", "Phone, forwarded"]);
         let kept = read(folder.path()).unwrap();
@@ -806,18 +845,23 @@ pub(crate) mod tests {
         let text = written(&folder);
         key_files::hand_made_file(&file(&folder), text.as_bytes());
         let was = fs::metadata(file(&folder)).unwrap().permissions();
-        assert_eq!(rename(folder.path(), ID_OF_BASE, &new).unwrap().len(), 2);
         assert_eq!(
-            rename(folder.path(), "Laptop", &new).unwrap(),
+            rename(folder.path(), ID_OF_BASE, &new, &mut || false)
+                .unwrap()
+                .len(),
+            2
+        );
+        assert_eq!(
+            rename(folder.path(), "Laptop", &new, &mut || false).unwrap(),
             [],
             "no name"
         );
-        assert_eq!(rename(folder.path(), "", &new).unwrap(), []);
+        assert_eq!(rename(folder.path(), "", &new, &mut || false).unwrap(), []);
         assert_eq!(fs::metadata(file(&folder)).unwrap().permissions(), was);
         assert_eq!(read(folder.path()).unwrap(), kept);
 
         fs::write(file(&folder), "{").unwrap();
-        let failed = rename(folder.path(), ID_OF_BASE, &new).unwrap_err();
+        let failed = rename(folder.path(), ID_OF_BASE, &new, &mut || false).unwrap_err();
         assert_eq!(failed.kind(), io::ErrorKind::InvalidData);
         assert_eq!(written(&folder), "{");
     }
@@ -956,7 +1000,7 @@ pub(crate) mod tests {
     #[test]
     fn the_pairings_that_end_go_from_the_file_and_no_other() {
         let folder = tempfile::tempdir().unwrap();
-        let nobody = end(folder.path(), |_| true).unwrap();
+        let nobody = end(folder.path(), &mut || false, |_| true).unwrap();
         assert_eq!(nobody, []);
         assert!(!file(&folder).exists(), "nothing to change makes no file");
         let (phone, laptop) = (browser(BASE_POINT, "Phone"), browser(DOUBLED, "Laptop"));
@@ -964,14 +1008,14 @@ pub(crate) mod tests {
             add(folder.path(), added, THEN).unwrap();
         }
         let forwarded = |paired: &Paired| paired.browser.address == "http://localhost:9000";
-        let gone = end(folder.path(), forwarded).unwrap();
+        let gone = end(folder.path(), &mut || false, forwarded).unwrap();
         let names: Vec<_> = gone.iter().map(|gone| gone.browser.name.text()).collect();
         assert_eq!(names, ["Phone, forwarded"]);
         let kept = [phone, laptop].map(|browser| Paired::at(browser, THEN.as_secs()));
         assert_eq!(read(folder.path()).unwrap(), kept);
-        assert_eq!(end(folder.path(), |_| false).unwrap(), []);
+        assert_eq!(end(folder.path(), &mut || false, |_| false).unwrap(), []);
         assert_eq!(read(folder.path()).unwrap(), kept);
-        assert_eq!(end(folder.path(), |_| true).unwrap(), kept);
+        assert_eq!(end(folder.path(), &mut || false, |_| true).unwrap(), kept);
         assert_eq!(read(folder.path()).unwrap(), []);
     }
 
@@ -981,7 +1025,7 @@ pub(crate) mod tests {
     fn revoking_from_a_damaged_file_fails_and_leaves_it() {
         let folder = tempfile::tempdir().unwrap();
         fs::write(file(&folder), "{").unwrap();
-        let failed = remove(folder.path(), ID_OF_BASE).unwrap_err();
+        let failed = remove(folder.path(), ID_OF_BASE, &mut || false).unwrap_err();
         assert_eq!(failed.kind(), io::ErrorKind::InvalidData);
         assert_eq!(written(&folder), "{");
     }
@@ -997,7 +1041,44 @@ pub(crate) mod tests {
         fs::remove_file(folder.path().join(LOCK)).unwrap();
         fs::create_dir(folder.path().join(LOCK)).unwrap();
         assert!(add(folder.path(), &browser(DOUBLED, "Laptop"), THEN).is_err());
-        assert!(remove(folder.path(), ID_OF_BASE).is_err());
+        assert!(remove(folder.path(), ID_OF_BASE, &mut || false).is_err());
+        assert_eq!(written(&folder), was);
+    }
+
+    /// A lock that another program goes on holding keeps no turn of the
+    /// web monitor waiting: what a turn does fails after its few tries,
+    /// names the lock and changes nothing. What a command does too gives
+    /// up when its caller's wait says so.
+    #[test]
+    fn a_lock_that_is_never_let_go_fails_each_change_and_changes_nothing() {
+        let folder = tempfile::tempdir().unwrap();
+        let phone = Paired::at(browser(BASE_POINT, "Phone"), THEN.as_secs());
+        add(folder.path(), &phone.browser, THEN).unwrap();
+        let was = written(&folder);
+        let _held = climon2_platform::home_lock::wait(&folder.path().join(LOCK)).unwrap();
+        let laptop = browser(DOUBLED, "Laptop");
+        let life = Life::days(30);
+        let new = Supplied::name("Desk").unwrap();
+        let mut waited = 0;
+        let mut twice = || {
+            waited += 1;
+            waited % 2 == 1
+        };
+        let failed = [
+            pair(folder.path(), &laptop, true, life, THEN).unwrap_err(),
+            used(folder.path(), &[(&phone, THEN + Duration::from_secs(60))]).unwrap_err(),
+            end(folder.path(), &mut twice, |_| true).unwrap_err(),
+            remove(folder.path(), ID_OF_BASE, &mut twice).unwrap_err(),
+            rename(folder.path(), ID_OF_BASE, &new, &mut twice).unwrap_err(),
+        ];
+        let said = format!(
+            "{}: another program holds it",
+            folder.path().join(LOCK).display()
+        );
+        for failed in failed {
+            assert_eq!(failed.to_string(), said);
+        }
+        assert_eq!(waited, 6, "each waited once and was told to stop");
         assert_eq!(written(&folder), was);
     }
 

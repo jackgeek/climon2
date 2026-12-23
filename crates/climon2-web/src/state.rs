@@ -13,7 +13,6 @@ use climon2_core::config::web::Origin;
 use climon2_platform::{home_lock, private};
 use serde_json::{Value, json};
 use std::{
-    fmt::Display,
     fs,
     io::{self, Read, Write},
     path::{Path, PathBuf},
@@ -173,33 +172,18 @@ pub(crate) fn gone(removed: io::Result<()>) -> io::Result<bool> {
 
 /// Removes `file`, whatever becomes of the lock `lock` under which others
 /// change it: a change that somebody has begun must not keep it. True
-/// when it was there. The lock is tried until it is had or `waits`, which
-/// waits a moment before each further try, says that it is over. The file
-/// is removed then too, and it is a failure that names the lock: whoever
-/// holds it may still write what it read before.
+/// when it was there. The lock is tried until it is had or `waits` says
+/// that it is over ([`crate::lock::had`]). The file is removed then too,
+/// and it is a failure that names the lock: whoever holds it may still
+/// write what it read before.
 pub(crate) fn remove(
     file: &Path,
     lock: &Path,
     waits: &mut dyn FnMut() -> bool,
 ) -> io::Result<bool> {
-    let alone = had(lock, waits);
+    let alone = crate::lock::had(lock, waits);
     let gone = gone(fs::remove_file(file))?;
     alone.map(|_held| gone)
-}
-
-/// The lock `lock`, tried until it is had or `waits` says that it is
-/// over. A failure names it.
-fn had(lock: &Path, waits: &mut dyn FnMut() -> bool) -> io::Result<home_lock::Held> {
-    let unlocked = |why: &dyn Display| io::Error::other(format!("{}: {why}", lock.display()));
-    loop {
-        let taken = home_lock::take(lock).map_err(|error| unlocked(&error))?;
-        if let home_lock::Taken::Held(held) = taken {
-            return Ok(held);
-        }
-        if !waits() {
-            return Err(unlocked(&"another program holds it"));
-        }
-    }
 }
 
 /// The most bytes of a lock's note that are read: far more than one holds.

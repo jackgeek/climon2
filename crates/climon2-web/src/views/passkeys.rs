@@ -72,7 +72,7 @@ fn refusal(refused: Refused) -> Refusal {
 fn revokes(id: &str, browser: &Member, news: &News<'_>) -> Answer {
     let refused = |code, text| Err(Refusal { code, text });
     let by = &browser.paired.browser;
-    match news.passkeys.remove(id) {
+    match news.passkeys.remove(id, &mut crate::lock::briefly()) {
         Ok(gone) if gone.is_empty() => refused(Code::Gone, None),
         Ok(gone) => {
             for gone in &gone {

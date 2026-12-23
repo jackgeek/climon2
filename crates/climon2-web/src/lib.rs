@@ -41,6 +41,7 @@ mod library;
 mod list;
 mod listen;
 mod listing;
+mod lock;
 mod log;
 mod page;
 mod pair;
