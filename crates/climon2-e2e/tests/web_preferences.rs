@@ -217,6 +217,11 @@ fn wpref_03_a_choice_that_cannot_be_saved_holds_for_the_run() {
     // A new web view, which no ping is due for yet on a release archive.
     let mut wrong = browser.view();
     preferences(&mut wrong);
+    assert_eq!(
+        next(&mut wrong)["type"],
+        "pairing",
+        "the last it is told first"
+    );
     wrong.say("{\"type\":\"preference_set\",\"id\":1,\"name\":\"version\",\"value\":2}");
     assert_eq!(wrong.closed().close_code(), Some(VIOLATION));
     assert_eq!(fs::read_to_string(file(&package)).unwrap(), saved);
