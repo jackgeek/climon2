@@ -230,8 +230,9 @@ impl Holders {
         }
     }
 
-    /// `id`'s new client is open: how its holder takes it now, if it does. What it kept of its history gives way to a restoration,
-    /// so whoever reads it is back at its newest row.
+    /// `id`'s new client is open: how its holder takes it now, if it does.
+    /// What it kept of its history gives way to a restoration, so whoever
+    /// reads it is back at its newest row.
     pub(crate) fn opened(&mut self, id: &SessionAt) -> Option<Returning> {
         for holder in self.records.values_mut() {
             holder.read_at(id, 0);
