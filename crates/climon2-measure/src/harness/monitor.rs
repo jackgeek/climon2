@@ -32,7 +32,7 @@ const SAMPLER: Duration = Duration::from_secs(30);
 
 /// A toast's top-left corner, where its clockwise border draw starts: no
 /// drawer, hidden in these cases, nor any workload output has one.
-const TOAST_CORNER: char = '┌';
+const TOAST_CORNER: char = '╭';
 
 /// Whether `screen` shows the toast of session `title`: toasts hold only
 /// the session's label (NOT-02, spec #845), after their border and a

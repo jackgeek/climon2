@@ -99,13 +99,18 @@ pub fn framed_monitor_with(hub: &Package, monitor: Value) -> Terminal {
 
 /// [`hub_monitor_in`] with chrome on.
 pub fn framed_monitor_in(hub: &Package, monitor: Value, env: &[(&str, &str)]) -> Terminal {
-    spawn_hub(hub, (monitor, env), (true, HUB_COLS), Value::Null)
+    spawn_hub(hub, (monitor, env), (true, HUB_COLS), serde_json::json!({}))
 }
 
 /// [`framed_monitor`] on a host `cols` wide: the links dialog's columns
 /// grow with the host.
 pub fn framed_monitor_on(hub: &Package, cols: u16) -> Terminal {
-    spawn_hub(hub, (serde_json::json!({}), &[]), (true, cols), Value::Null)
+    spawn_hub(
+        hub,
+        (serde_json::json!({}), &[]),
+        (true, cols),
+        serde_json::json!({}),
+    )
 }
 
 /// How long a hub monitor here lets its clients take to shut down, unless a test
@@ -122,23 +127,28 @@ const FINAL_HOST_MS: u32 = 300_000;
 
 /// [`hub_monitor_with`], its process given the environment `env` adds.
 pub fn hub_monitor_in(hub: &Package, monitor: Value, env: &[(&str, &str)]) -> Terminal {
-    spawn_hub(hub, (monitor, env), (false, HUB_COLS), Value::Null)
+    spawn_hub(
+        hub,
+        (monitor, env),
+        (false, HUB_COLS),
+        serde_json::json!({}),
+    )
 }
 
 /// [`hub_monitor`], or [`framed_monitor`] with `chrome`, whose
-/// configuration sets `tui.theme` to `theme` (#1474).
-pub fn themed_monitor(hub: &Package, theme: Value, chrome: bool) -> Terminal {
-    spawn_hub(hub, (serde_json::json!({}), &[]), (chrome, HUB_COLS), theme)
+/// configuration sets the settings `tui` under `tui` (#1474).
+pub fn themed_monitor(hub: &Package, tui: Value, chrome: bool) -> Terminal {
+    spawn_hub(hub, (serde_json::json!({}), &[]), (chrome, HUB_COLS), tui)
 }
 
 /// A hub monitor as [`hub_monitor_in`] starts it, with chrome and key
-/// hints on if `chrome`, on a host `cols` wide, and with `tui.theme` set
-/// to `theme` unless that is null.
+/// hints on if `chrome`, on a host `cols` wide, and with the other `tui`
+/// settings `tui` sets.
 fn spawn_hub(
     hub: &Package,
     (mut monitor, env): (Value, &[(&str, &str)]),
     (chrome, cols): (bool, u16),
-    theme: Value,
+    mut tui: Value,
 ) -> Terminal {
     let home = hub.isolation.climon2_home();
     let preferences = SUPPRESSED[usize::from(chrome)];
@@ -152,10 +162,7 @@ fn spawn_hub(
             deadlines[name] = Value::from(generous);
         }
     }
-    let mut tui = serde_json::json!({ "show_key_hints": chrome });
-    if !theme.is_null() {
-        tui["theme"] = theme;
-    }
+    tui["show_key_hints"] = Value::from(chrome);
     let config = serde_json::json!({ "monitor": monitor, "tui": tui });
     fs::write(home.join("config.toml"), toml::to_string(&config).unwrap()).unwrap();
     let mut command = hub.command("c2");

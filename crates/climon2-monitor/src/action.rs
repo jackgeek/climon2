@@ -3,7 +3,7 @@
 //! keeps the rules that belong to no device. The set has no wildcard
 //! member and is not `non_exhaustive`, so a consumer that matches on it
 //! fails its build when a member is added.
-use crate::{annotations::Change as Annotation, machine::SessionAt, toast::Kind};
+use crate::{SessionState, annotations::Change as Annotation, machine::SessionAt, toast::Kind};
 use climon2_link::{Pin, PublicKey};
 
 /// One action, by what it acts on: which row is chosen, what drives the
@@ -31,9 +31,11 @@ pub enum Toasting {
     /// the first-run toast or `Bell on`. One the same as a toast queued or
     /// shown is dropped.
     Notice(Kind, String),
-    /// A notice about the relay named first, saying the text: a link toast
-    /// (#1474). Its consumer shows the relay apart from the text.
-    Link(String, String),
+    /// A notice about the relay named first, saying the label of the state
+    /// its link is now in: a link toast (#1474). Its consumer shows the
+    /// relay apart from the label, and the border in the label's colour
+    /// (#1492).
+    Link(String, SessionState),
     /// A layout change left the shown toast no room or no clear spot: it
     /// is erased, and shows again in full later without a second bell.
     Requeue,
