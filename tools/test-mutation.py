@@ -130,6 +130,19 @@ process group does not, and whose parent has exited (#401). On Linux this proces
 adopts orphans, so descent alone finds them. It reaps them while the tests run, as an
 orphan a test kills stays a zombie until reaped, and a test may wait for it to be gone.
 
+On Linux a run of tests is also ended once its processes together hold more memory than
+its limit, MEMORY_LIMIT_MIB or the MiB that `CLIMON2_MUTATION_MEMORY_LIMIT` names. One
+mutant's test program once grew to 35 GB, which the runner's own limit of 40 GB allowed,
+and took the PC's memory (#2037). The run's status is then OUT_OF_MEMORY, so the mutant
+counts as killed, as at a timeout, and the output and the mutant's record say what held
+the memory. An unmutated run fails the same way, and so fails the gate. What counts is the
+memory the processes hold, swapped out or not, with what several of them share counted
+once. It is not the address space they reserve, nor the pages of files, which the system
+can drop. Files the tests write in a temporary folder kept in memory count for the
+runner's limit alone. The processes are looked at about twice a second, so a run can pass
+its limit by what it takes until the next look, which a loaded machine puts off. A build
+made for a stage before its tests run has no such limit. On Windows and macOS there is none.
+
 The run's deadline and its stages' timeouts are read on the system's monotonic clock,
 unless `CLIMON2_MUTATION_CLOCK` names a hook clock file, which a test writes as
 `climon2_platform::hook_clock`'s still form: `=` and a number of milliseconds. The clock
@@ -194,6 +207,16 @@ SWEEP_PAUSE = 0.05
 REAP_PAUSE = 0.02
 PR_SET_CHILD_SUBREAPER = 36
 WINDOWS_STILL_ACTIVE = 259
+# The status of a run of tests ended for its memory: a shell's for a process the system killed.
+OUT_OF_MEMORY = 137
+# The variable that gives the memory limit, in MiB, and the limit where it is not set. What
+# it was chosen from is in docs/for-humans/quality-runners.md, "Memory".
+MEMORY_LIMIT = "CLIMON2_MUTATION_MEMORY_LIMIT"
+MEMORY_LIMIT_MIB = 4096
+# How many of a wait's rounds, each REAP_PAUSE long, go by between two looks at the memory.
+MEMORY_ROUNDS = 25
+# How many of the processes that hold the most memory a report names.
+LARGEST = 3
 # The variable that names a test's hook clock file.
 CLOCK = "CLIMON2_MUTATION_CLOCK"
 
@@ -680,6 +703,11 @@ def mutant_line(workspace, source):
     return next((at for at, (new, old) in enumerate(pairs, 1) if new != old), 0)
 
 
+def mutant(workspace, source):
+    """The mutant of `source` in `workspace`, as its record and reports name it."""
+    return f"{source.relative_to(workspace).as_posix()}:{mutant_line(workspace, source)}"
+
+
 def run_mutant():
     """Runs a mutant's stages, and records whether one of them killed it. Its exit status
     alone cannot say so: the mutator takes any failure of this script as a kill."""
@@ -688,8 +716,7 @@ def run_mutant():
         workspace = Path.cwd()
         source = mutated_source(workspace)
         if record.path is not None:
-            named = source.relative_to(workspace).as_posix()
-            record.note(f"{named}:{mutant_line(workspace, source)}")
+            record.note(mutant(workspace, source))
         if record.has_failure():
             record.note("skipped another mutant's run failed outside its stages")
             return 1
@@ -792,8 +819,9 @@ def run_stage(stage, command, timeout, build):
 
 def contain(command, timeout, build=IN_PLACE):
     """Runs `command` in `build` with its output in a file and a temporary directory of its
-    own, and returns its status, or TIMED_OUT once it outlives `timeout` seconds. Either
-    way, every process it started is gone before this returns, so none holds the mutator's
+    own, and returns its status, TIMED_OUT once it outlives `timeout` seconds, or
+    OUT_OF_MEMORY once its processes hold more than the memory limit. However it ends,
+    every process it started is gone before this returns, so none holds the mutator's
     pipe. Its test programs get their measured timeouts only where `build` has an
     unchanged twin, a mutant's: a program of the unchanged build is its own twin."""
     scratch = short_directory(Path(tempfile.gettempdir()))
@@ -819,8 +847,9 @@ def contain(command, timeout, build=IN_PLACE):
                 command, stdout=output, stderr=subprocess.STDOUT, env=environment,
                 cwd=build.folder,
             )
+            memory = Memory()
             try:
-                code = wait(process, timeout)
+                code = wait(process, timeout, memory)
             finally:
                 sweep([build.target, scratch])
                 process.wait()
@@ -828,9 +857,93 @@ def contain(command, timeout, build=IN_PLACE):
             sys.stdout.flush()
             shutil.copyfileobj(output, sys.stdout.buffer)
             sys.stdout.flush()
+            if code == OUT_OF_MEMORY and memory.passed is not None:
+                report_memory(memory.passed)
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
     return code
+
+
+def report_memory(passed):
+    """Says that this run was ended for its memory, `passed` being what held it: last in the
+    output, of which the mutator shows only the end where its baseline fails, and in the
+    mutant's record, from which the gate names it."""
+    record.note(f"memory {passed}")
+    workspace = Path.cwd()
+    source = mutated_source(workspace)
+    named = "the unmutated code" if source is None else mutant(workspace, source)
+    print(f"Stopped for memory: {named}: {passed}", file=sys.stderr, flush=True)
+
+
+class Memory:
+    """The memory the processes this one started hold together, against the limit. `passed`
+    says what held it once it was over, and is None until then."""
+
+    def __init__(self):
+        self.limit = int(os.environ.get(MEMORY_LIMIT, MEMORY_LIMIT_MIB))
+        self.rounds = 0
+        self.passed = None
+
+    def over(self):
+        """Whether the processes hold more than the limit, looking every MEMORY_ROUNDS calls."""
+        self.rounds += 1
+        if sys.platform != "linux" or self.rounds % MEMORY_ROUNDS:
+            return False
+        started = belonging(processes(), os.getpid(), ())
+        # Quick to read, and never less than the processes hold together: a page that forked
+        # processes share counts for each. Where that is over the limit, the slower reading
+        # that divides such a page among them decides.
+        for reading in (whole_memory, shared_memory):
+            held = {pid: reading(pid) for pid in started}
+            total = sum(held.values())
+            if total <= self.limit:
+                return False
+        largest = sorted(held, key=held.get, reverse=True)[:LARGEST]
+        listed = ", ".join(f"{held[pid]:.0f} MiB {described(pid)}" for pid in largest)
+        self.passed = (
+            f"its tests held {total:.0f} MiB of memory, over the limit of {self.limit} MiB; "
+            f"the largest of {len(held)} processes: {listed}"
+        )
+        return True
+
+
+def whole_memory(pid):
+    """The MiB that the process `pid` holds in memory that is not of files, or has swapped
+    out, with all of what it shares with other processes."""
+    return summed(f"/proc/{pid}/status", (b"RssAnon", b"RssShmem", b"VmSwap"))
+
+
+def shared_memory(pid):
+    """The same with only its share of what it shares: a page that four processes hold
+    counts a quarter for each."""
+    try:
+        return summed(f"/proc/{pid}/smaps_rollup", (b"Pss_Anon", b"Pss_Shmem", b"SwapPss"))
+    except PermissionError:
+        # A process may hide its memory's layout, but not its size.
+        return whole_memory(pid)
+
+
+def summed(path, names):
+    """The sum, in MiB, of the fields `names` of the file `path`, each in KiB: none for a
+    process that is gone, or is ending and holds no memory any more."""
+    try:
+        lines = Path(path).read_bytes().splitlines()
+    except (FileNotFoundError, ProcessLookupError):
+        return 0.0
+    fields = dict(line.split(b":", 1) for line in lines if b":" in line)
+    return sum(int(fields.get(name, b"0").split()[0]) for name in names) / 1024
+
+
+def described(pid):
+    """What a report calls the process `pid`: its executable, and the package whose tests
+    started it, which Cargo names in the environment of each test program."""
+    executable, package = "a process that has ended", None
+    with suppress(OSError):
+        executable = os.path.basename(os.readlink(f"/proc/{pid}/exe"))
+        for variable in Path(f"/proc/{pid}/environ").read_bytes().split(b"\0"):
+            if variable.startswith(b"CARGO_PKG_NAME="):
+                package = os.fsdecode(variable).split("=", 1)[1]
+    return executable if package is None else f"{executable} (tests of {package})"
 
 
 def program_timeouts(stage_timeouts):
@@ -853,10 +966,11 @@ def short_directory(parent):
         return directory
 
 
-def wait(process, timeout):
-    """`process`'s status, or TIMED_OUT once it outlives `timeout` seconds. Meanwhile
-    reaps the orphans this process adopted, so none that dies stays a zombie: a test that
-    kills its orphan waits until it is gone."""
+def wait(process, timeout, memory):
+    """`process`'s status, TIMED_OUT once it outlives `timeout` seconds, or OUT_OF_MEMORY
+    once `memory` finds what this process started over the limit. Meanwhile reaps the
+    orphans this process adopted, so none that dies stays a zombie: a test that kills its
+    orphan waits until it is gone."""
     deadline = None if timeout is None else now() + timeout
     while True:
         code = process.poll()
@@ -864,6 +978,8 @@ def wait(process, timeout):
             return code
         if deadline is not None and now() >= deadline:
             return TIMED_OUT
+        if memory.over():
+            return OUT_OF_MEMORY
         reap_adopted(process.pid)
         time.sleep(REAP_PAUSE)
 
