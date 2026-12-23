@@ -38,7 +38,8 @@ exceptions, each drawn only where the terminal reported its colours and takes
   background;
 - the backdrop behind a dialog: each cell moved 50% toward black, 40% behind a
   confirmation;
-- a scroll bar's quiet track.
+- a scroll bar's quiet track: the background moved 30% toward the default
+  foreground.
 
 Each has an ANSI fallback, given where it is described: the reversed
 highlight, no fill, a bright black line or track, and no darkening.

@@ -86,6 +86,8 @@ pub fn large(screen: &str) -> Option<Large> {
     let drawn = Drawn::centred(&lines)?;
     let (marker, edge) = drawn.inside;
     let said = |row: usize| text(&lines[row], marker + 1, edge);
+    // A row ends before the list's scroll bar, in the last column inside.
+    let listed_row = |row: usize| text(&lines[row], marker + 1, edge - 1);
     let end = drawn.last(&lines)?;
     let mut inside = drawn.separator..end;
     let ruled = |row: &usize| drawn.ruled(&lines[*row]);
@@ -107,7 +109,7 @@ pub fn large(screen: &str) -> Option<Large> {
         search,
         rows: rows
             .filter(|_| listed)
-            .filter_map(|row| Row::read(row, marked(row), &said(row)))
+            .filter_map(|row| Row::read(row, marked(row), &listed_row(row)))
             .collect(),
         empty,
         strip: (pane.end..end)
@@ -258,9 +260,10 @@ pub fn open(terminal: &Terminal) -> Option<Large> {
 }
 
 /// `large`'s rows that are highlighted on `terminal`: reversed in the list's
-/// last column, which no status label reaches.
+/// first column after the marker's, which no label in a style of its own
+/// reaches. The last column inside is the list's scroll bar's.
 fn lit<'a>(terminal: &Terminal, large: &'a Large) -> impl Iterator<Item = &'a Row> {
-    let column = large.columns.1 - 1;
+    let column = large.columns.0;
     large.rows.iter().filter(move |row| {
         let cells = terminal.cells(row.at);
         cells.get(column).is_some_and(|cell| cell.rendition.inverse)
@@ -319,7 +322,8 @@ mod tests {
     /// The large drawer is read inside its line, centred over the session
     /// and the small drawer (#1484): not while it is still moving to its
     /// place, nor half drawn. Each row's status is parted from its label
-    /// (#1490), and one line after another rule is the strip.
+    /// (#1490), the list's scroll bar in the last column inside is no part
+    /// of a row (#1497), and one line after another rule is the strip.
     #[test]
     fn the_large_drawer_is_read_once_it_is_centred() {
         let whole = "\
@@ -328,7 +332,7 @@ mod tests {
 █  │ [ api               ] │  █\n\
 █  ├───────────────────────┤  █\n\
 █  │▶api  a b  pi   Failed │  █\n\
-█  │                On hold│  █\n\
+█  │              On hold █│  █\n\
 █  │                       │  █\n\
 █  ├───────────────────────┤  █\n\
 █  │ ● pi                  │  █\n\

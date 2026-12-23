@@ -533,6 +533,29 @@ where the colours are known, bright black otherwise. The thumb is the default
 foreground, and at least one cell tall. With nothing to scroll only the track
 shows.
 
+- **The track's colour** is the terminal's background moved 30% toward its
+  default foreground, where the host reported both and takes 24-bit colour.
+  On any other host it is bright black, and with `NO_COLOR` it has no colour,
+  so only the thumb shows.
+- **The thumb's ends.** An eighth block fills its cell from the bottom. The
+  thumb's top end is such a block on the track. Its bottom end is the block
+  of the track under it with the two colours swapped (reverse video), which
+  every host can draw.
+- **Its length and place.** The thumb is as long as the share of the lines in
+  view, and as far down the track as the share of the hidden lines above. It
+  never leaves the track.
+- **Where a bar is.** A dialog's list has its bar in the padding inside the
+  dialog's right side, beside the list's rows; a highlight stops before it.
+  The note's bar is the annotations editor's last column. A session's bar
+  shows only while the session is scrolled into its history: in the padding
+  inside the session frame's right side, or with no session frame over the
+  last column of the session's area.
+- **Nothing draws over a bar.** A bar is one cell wide and replaces whatever
+  its cells held, so no text of a session or of another machine shows in
+  them. A wide character that would end in a bar's cell is not drawn.
+
+A click or a drag on a bar does nothing of its own.
+
 ## The session's area
 
 The session's area is the host minus the band's row, or nothing while every

@@ -438,10 +438,11 @@ fn set_01_brighten_draws_each_highlight_and_inverted_where_it_is_off() {
 }
 
 /// The backgrounds of the sessions list's rows, whole and in order, each
-/// read in the list's last cell, after every status label.
+/// read in the list's first cell after the marker's, which no label with
+/// a fill of its own reaches.
 fn list_fills(terminal: &Terminal) -> Option<Vec<Color>> {
     let list = climon2_test_term::drawer::large(&terminal.screen())?;
-    let fill = |row: &Row| terminal.cells(row.at)[list.columns.1 - 1].background;
+    let fill = |row: &Row| terminal.cells(row.at)[list.columns.0].background;
     Some(list.rows.iter().map(fill).collect())
 }
 
@@ -481,7 +482,7 @@ fn drw_04_the_wheel_moves_a_brightened_highlight_that_a_confirmation_darkens() {
     });
     let of = |terminal: &Terminal| {
         let row = at + usize::from(first);
-        terminal.cells(row)[list.columns.1 - 1].background
+        terminal.cells(row)[list.columns.0].background
     };
     assert_eq!(of(&terminal), BRIGHT);
     terminal.send("\x1b[3~").unwrap();
