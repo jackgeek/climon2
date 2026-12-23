@@ -20,6 +20,7 @@ c2 monitor list
 c2 relay
 c2 web
 c2 web pair
+c2 web revoke Phone
 c2 home
 c2 home release
 c2 home release --force
@@ -51,6 +52,7 @@ and `c2 home` and `c2 config` take verbs without one. Options come before what t
 | `relay` | `r` | `[-f] [-l <ip>:<port>]...` |
 | `web` | `w` | `[-f] [<verb>]` |
 | `web pair` | `p` | `` |
+| `web revoke` | `r` | `<browser>` |
 | `home` | `h` | `[<verb>]` |
 | `home release` | none | `[-f]` |
 | `config` | `c` | `[-d] [-c] [-j] [<path>]` |
@@ -59,7 +61,8 @@ and `c2 home` and `c2 config` take verbs without one. Options come before what t
 
 `c2 monitor`'s verbs are for linking monitors; see
 [Sessions on other machines](links.md). `c2 web pair` is described under
-[Pairing a browser](#pairing-a-browser).
+[Pairing a browser](#pairing-a-browser), and `c2 web revoke` under
+[Revoking a browser](#revoking-a-browser).
 
 Every option has a long form, such as `--keep`, and a one-letter short form,
 such as `-k`; the two mean the same. Short options can be grouped, so `-kd`
@@ -491,7 +494,8 @@ Its only option is `--force` (see
   it also holds `browsers.json`, the list of paired browsers: each one's
   name, its public key, the address it was paired at and when. The file
   holds no secret, because a browser's private key never leaves the
-  browser. These files are climon2's own, and their form can change with any
+  browser. `browsers.lock`, an empty file beside it, is held for the moment
+  in which the list is changed. These files are climon2's own, and their form can change with any
   version. Beside that folder, `web-preferences.toml` holds
   [the choices you made in web views](../behaviour/web-monitor/preferences.md),
   which every browser shares. You may edit it while `c2 web` does not run.
@@ -628,6 +632,54 @@ The check number proves that the browser you approve is the one that
 entered the code. It cannot prove that the browser is showing climon2's own
 page; the [threat model](../threat-model.md#how-a-browser-is-paired) says
 what that leaves open.
+
+### Revoking a browser
+
+`c2 web revoke <browser>`, or `c2 w r <browser>`, ends one browser's
+pairing. Name the browser by its browser ID, or by the name you gave it when
+you approved it:
+
+```console
+$ c2 web revoke Phone
+Revoked "Phone" (browser ID 5f2c91ab).
+```
+
+Nothing is asked first. The command takes the browser out of
+`browsers.json` itself, so it works whether or not a web monitor runs. It
+then tells a running web monitor, which closes every web view of that
+browser before it answers: when the command has ended with 0, that browser
+is connected no longer. Its page shows the pairing page and says
+`This browser is no longer paired with this web monitor. It was revoked, or
+went unused too long.` From then on the web monitor refuses that browser's
+key, until you pair the browser again.
+
+Text that is a paired browser's ID always means that browser, whatever
+another browser is named. A browser that you paired at more than one address
+has one browser ID and is revoked at all of them. When two browsers have the
+name you gave, neither is revoked, and the command lists their browser IDs
+for you to choose from:
+
+```text
+climon2: error: no paired browser has the name or the browser ID "Tablet"
+climon2: error: the name "Phone" is shared by the paired browsers with the browser IDs 5f2c91ab and c04d7e12; name one by its browser ID
+```
+
+A web monitor that runs and does not answer within 5 seconds is left
+running. The browser is out of the list by then, so it cannot connect again,
+but a web view that it already has may still be open:
+
+```text
+climon2: error: the web monitor did not answer, so a web view of that browser may still be connected. Nothing was stopped. To shut every browser out, run c2 web revoke --all
+```
+
+The command exits with 125 then, as it does for every other failure. Run it
+again once the web monitor answers and it finishes the work. `c2 web revoke
+--all` is not built yet; until it is, stopping the web monitor closes every
+web view.
+
+The browser keeps its own key after it is revoked. The key is worth nothing
+to this web monitor until the browser is paired again, and the
+[threat model](../threat-model.md#thr-01) says what revoking promises.
 
 ## One climon2 home, one computer
 

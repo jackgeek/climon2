@@ -8,7 +8,9 @@ same [climon2 home](../../../../GLOSSARY.md#sessions).
 [#1143](https://github.com/jackgeek/climon2/issues/1143). Implemented so far
 ([#1332](https://github.com/jackgeek/climon2/issues/1332)), on macOS and
 Linux: the socket, the opening, and `pair`, `approve` and `cancel` for a
-pairing at `localhost`. Nothing more of this page is implemented.**
+pairing at `localhost`, and `reread`
+([#1355](https://github.com/jackgeek/climon2/issues/1355)), which
+`c2 web revoke <browser>` sends. Nothing more of this page is implemented.**
 The commands themselves are decided on
 [Define c2 web's commands, flags and config.toml settings](https://github.com/jackgeek/climon2/issues/1142#issuecomment-7805274425).
 
@@ -31,6 +33,7 @@ A page for each message is written with the code that sends it.
 | [pair.md](pair.md) | Start a pairing, and the `code`, `check` and `ended` messages that answer it. |
 | [approve.md](approve.md) | Approve the browser that entered the code. |
 | [cancel.md](cancel.md) | Cancel the pairing. |
+| [reread.md](reread.md) | The file of paired browsers changed: read it again. |
 
 ## The socket
 
@@ -68,7 +71,7 @@ web monitor.
 |---|---|---|
 | `status` | `status`: the transport's state, push hosts refused, web views and paired browsers counted | The live part of `c2 web status`. |
 | `list` | `list`: the rows of the `browsers` message in [web-view](../web-view/README.md) | `c2 web list`, with who is connected now. |
-| `reread` | `reread_done` | The files of paired browsers changed. The web monitor reads them again, and closes every web view whose pairing is gone before it answers. |
+| [`reread`](reread.md) | `reread_done` | The files of paired browsers changed. The web monitor reads them again, and closes every web view whose pairing is gone before it answers. |
 | `pair` with `address` | `code`, then `check`, then `ended` | Pair a browser. |
 | `approve` with `name` | `ended` | Approve the pairing under way on this connection. |
 | `cancel` | `ended` | Cancel it. |

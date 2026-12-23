@@ -63,6 +63,7 @@ Use the [overview](../README.md), the
 | [selection.md](selection.md) | `selection`: what this web view shows. |
 | [preferences.md](preferences.md) | `preferences`: the web view preferences that every web view shares. |
 | [preference-set.md](preference-set.md) | `preference_set`: a web view changes one of them. |
+| [browser-revoke.md](browser-revoke.md) | `browser_revoke`: a web view revokes one paired browser. |
 | [result.md](result.md) | `result`: the one answer to a request. |
 
 ## Lifecycle
@@ -288,7 +289,7 @@ never sent again.
 | `pairing_approve` | `name` | Approve it under this name. |
 | `pairing_cancel` | | Cancel it. |
 | `browser_rename` | `browser`, `name` | Rename a paired browser. |
-| `browser_revoke` | `browser` | Revoke one. Its own ID means "Forget this browser". |
+| [`browser_revoke`](browser-revoke.md) | `browser` | Revoke one. Its own ID means "Forget this browser". |
 | `browser_mute` | `browser` | Turn another browser's notifications off. |
 | `passkey_begin`, `passkey_add` | see [sign-in](sign-in.md#adding-a-passkey) | Add a passkey. |
 | `passkey_revoke` | `passkey` | Remove a passkey. |

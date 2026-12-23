@@ -33,8 +33,10 @@ limits arrive with later tickets of the specification.
 
 A start checks these in order, and the first that fails ends it:
 
-1. **Arguments.** None, which runs the web monitor, or the verb `pair`
-   ([Pairing](#pairing)): `climon2_core::web` parses them. Anything else is
+1. **Arguments.** None, which runs the web monitor, the verb `pair`
+   ([Pairing](#pairing)) or the verb `revoke` with one browser
+   ([Revoking a browser](#revoking-a-browser)): `climon2_core::web` parses
+   them. Anything else is
    a usage error (status 2), before the climon2 home is touched.
 2. **Configuration.** One read of `config.toml`, which checks every table,
    and the check that the monitor's limits hold one session
@@ -126,6 +128,58 @@ The order of events for one browser:
 Ctrl+C, a termination signal or a hang-up stops it with 128 plus the
 signal's number: 130, 143 or 129. Any other failure is the climon2 error
 code, 125, with one line on stderr.
+
+## Revoking a browser
+
+One paired browser is revoked from the serving machine with
+`c2 web revoke <browser>`, or from a web view with
+[`browser_revoke`](../../docs/for-humans/protocol/web-view/browser-revoke.md)
+([#1355](https://github.com/jackgeek/climon2/issues/1355)). Both do the same
+two things in the same order: the browser is taken out of
+`web/browsers.json`, and then every web view of it is closed with code 4003.
+The parts:
+
+| File | What it holds |
+|---|---|
+| `src/browsers.rs` | Who a name or a browser ID means, the removal of a browser wherever it was paired, and the lock, `web/browsers.lock`, that every change of the file holds. |
+| `src/revoke.rs` | The command: it changes the file, says what it revoked, sends [`reread`](../../docs/for-humans/protocol/web-control/reread.md) to a running web monitor and waits 5 seconds for the answer. |
+| `src/control.rs` | `reread` on the command socket, from a command of any build, and its answer once the web views are closed. |
+| `src/views/revoking.rs` | A web view's request, and the closing of the web views of a pairing that is gone. |
+
+What it promises:
+
+- The command needs no web monitor. It changes the file itself, and a web
+  monitor that starts later refuses the browser.
+- A sign-in reads the file each time, so a revoked browser's key is refused
+  from the moment the file is changed, whether or not the web monitor has
+  been told.
+- The web monitor answers the command, and a web view's request, only after
+  each web view of the browser has been closed. A closed web view is told
+  nothing more, and nothing more is taken from it.
+- A browser ID is looked for before a name, so the name of one browser never
+  stands in the way of revoking another by its ID. A name that two browsers
+  share revokes neither.
+- A browser that is paired at more than one address has one browser ID and
+  is revoked at all of them.
+- A web view stays while its pairing, a key at an address, is in the file.
+  While the file cannot be read nobody is paired, and a `reread` closes
+  every web view.
+- No change of the file is lost to another: the web monitor, when it saves a
+  new browser, and the command each hold the lock while they read and write.
+- A web monitor that does not answer within 5 seconds is left running. The
+  command exits 125, says that a web view may still be connected, and names
+  `c2 web revoke --all`, which
+  [#1357](https://github.com/jackgeek/climon2/issues/1357) builds: until
+  then that is a usage error.
+
+What it does not do yet: a revocation leaves no record and no line on the
+terminal ([#1429](https://github.com/jackgeek/climon2/issues/1429)), is not
+announced in the other web views
+([#1400](https://github.com/jackgeek/climon2/issues/1400)), and the page has
+no control that sends `browser_revoke`
+([#1360](https://github.com/jackgeek/climon2/issues/1360)). The browser's
+own key is never removed by the web monitor: a revoked browser still holds
+it, and it is refused.
 
 ## Signing in
 
@@ -446,7 +500,12 @@ cache, and in session storage only the [marker of one
 reload](#a-page-that-is-out-of-date). It is kept only when the browser is
 paired, so a pairing that fails leaves a key that was kept before in place.
 The page opens the socket and signs in with a kept key before it shows
-anything; close code 4003 brings the pairing page.
+anything; close code 4003 brings the pairing page. When a kept key is
+refused, at sign-in or later, the page discards the list of sessions and the
+terminal with all it showed, and the pairing page says `This browser is no
+longer paired with this web monitor. It was revoked, or went unused too
+long.` ([#1355](https://github.com/jackgeek/climon2/issues/1355)). The key
+stays where it was kept until the browser is paired again.
 
 The check number shows that the browser being approved is the one in front
 of the user, provided that browser shows climon2's own page: the
@@ -661,9 +720,22 @@ in `pins/THIRD-PARTY-NOTICES.txt`.
   (WSIGN-01, and the 10 seconds a connection has to sign in), and
   `crates/climon2-e2e/tests/web_views.rs` (WMSG-01, WMSG-06 and WLOSS-01),
   `crates/climon2-e2e/tests/web_messages.rs` (WMSG-02 and WMSG-04), and
-  `crates/climon2-e2e/tests/web_preferences.rs` (WPREF-01 to WPREF-03).
+  `crates/climon2-e2e/tests/web_preferences.rs` (WPREF-01 to WPREF-03),
+  and `crates/climon2-e2e/tests/web_revoke.rs` (WREV-01, and the web monitor
+  that does not answer `c2 web revoke`).
   A page test, `crates/climon2-e2e/browser/tests/sessions.spec.ts`, holds in
   three browsers that a session's text is listed as text.
+- `crates/climon2-e2e/browser/tests/revoked.spec.ts` holds the Page layer
+  of WREV-01 in Chromium, Firefox and WebKit, as far as the page is built. A
+  real browser pairs and lists a session; `c2 web revoke` then revokes it
+  while it is connected. The page shows only the pairing page with the
+  agreed sentence, nothing of the session is left in its document, it opens
+  no socket by itself afterwards, a reload is refused the same way, and a
+  new pairing brings the web view back. The composer and its drafts
+  ([#1348](https://github.com/jackgeek/climon2/issues/1348) and later) do
+  not exist yet, so the row's draft is not held; and revoking from a web
+  view has no control in the page yet, so those two cases are held at the
+  Web layer alone.
 - `crates/climon2-e2e/browser/tests/pairing.spec.ts` holds the Page layer
   of WSIGN-03 and, for a pairing that `c2 web pair` starts, of WSIGN-04, in
   Chromium, Firefox and WebKit. A real browser's page enters the code typed
@@ -792,4 +864,6 @@ scenario say `supplement` there instead of a layer.
 | WPREF-02 (supplement, #1345): the same cases, each kind of mistake in each field, and a key row that is mended without a problem | `wpref_02_a_file_that_counts_as_missing_gives_defaults`, `wpref_02_a_wrong_field_alone_takes_its_default`, `wpref_02_a_write_changes_one_field_and_nothing_else`, `a_key_row_of_the_file_is_mended` (`src/preferences.rs`), `wpref_02_a_wrong_preferences_file_is_one_record_and_one_line` (`src/records.rs`) |
 | WPREF-03 Web: a choice that cannot be saved is answered `not_saved` with why, holds in every web view for the run, leaves one record, and is saved when it is made again and can be. Its Page layer, the toast, comes with the page's toasts | `wpref_03_a_choice_that_cannot_be_saved_holds_for_the_run` (`climon2-e2e/tests/web_preferences.rs`) |
 | WPREF-03 (supplement, #1345): the choice that is held and tried again, its answer, and its one record | `wpref_03_a_choice_that_cannot_be_saved_holds_and_is_tried_again` (`src/preferences.rs`), `wpref_03_a_choice_that_cannot_be_saved_is_answered_not_saved` (`src/views.rs`), `wpref_03_a_choice_not_saved_is_one_record` (`src/records.rs`) |
+| WREV-01 Web: a browser revoked by `c2 web revoke`, by another paired browser and by itself has its every web view closed at once with 4003, one that had not said `hello` included, and its good signature is refused from then on; no other browser's web view is touched; revoked with the web monitor stopped, it is refused when the web monitor runs again. Its Page layer is in the prose above | `wrev_01_a_revoked_browser_is_closed_at_once_and_signs_in_no_more` (`climon2-e2e/tests/web_revoke.rs`) |
+| WREV-01 (supplement, #1355): the request closes that browser's web views before its `result`, a closed web view is told and gives nothing more, a browser that revokes itself gets no `result`, and reading the file again closes the web views of a pairing that is gone, before the command is answered | `wrev_01_another_browser_revokes_and_every_web_view_closes_with_4003`, `wrev_01_a_closed_web_view_is_told_nothing_and_takes_nothing`, `wrev_01_a_browser_that_revokes_itself_is_closed_as_any_other`, `wrev_01_reading_the_file_again_closes_the_web_views_of_pairings_that_are_gone` (`src/views/revoking.rs`), `wrev_01_a_reread_closes_the_web_views_of_a_gone_pairing_and_then_answers` (`src/serve.rs`) |
 | WCMD-03 Web, the parts at `localhost`: the code in two groups, the address to open and no QR code; with no web monitor, and with no terminal, it exits 125 with its reason and starts nothing | `wcmd_03_pair_needs_a_running_web_monitor_and_a_terminal` (`climon2-e2e/tests/web_pairing.rs`) |
