@@ -23,8 +23,9 @@ use std::{fs, io::Read};
 use support::{
     Package, UNTIMED, kill_session,
     pair::{
-        StillLinks, disconnect, fingerprint, framed_monitor_in, framed_monitor_on, host_name, kept,
-        leave, links, links_file, lists, pair, pair_piped, rename, second_host_name,
+        StillLinks, disconnect, fingerprint, framed_monitor, framed_monitor_in, framed_monitor_on,
+        host_name, kept, leave, links, links_file, lists, pair, pair_piped, rename,
+        second_host_name,
     },
     proxy::Proxy,
     remote::RELAYED,
