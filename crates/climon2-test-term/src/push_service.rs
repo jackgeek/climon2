@@ -153,6 +153,14 @@ impl Subscription {
         format!("{ORIGIN}{}", self.path)
     }
 
+    /// The address notifications are sent to when the browser's push
+    /// service is at `host`, such as `web.push.apple.com`. Nothing is
+    /// ever sent to that host: a test build sends to the stand-in alone.
+    #[must_use]
+    pub fn endpoint_at(&self, host: &str) -> String {
+        format!("https://{host}{}", self.path)
+    }
+
     /// The path of that address.
     #[must_use]
     pub fn path(&self) -> &str {

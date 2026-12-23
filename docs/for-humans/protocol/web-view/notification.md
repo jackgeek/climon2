@@ -75,6 +75,10 @@ for no session.
 - **Who is sent one.** Only a browser that is paired at that moment, at
   the address it was paired at. A subscription whose browser is no longer
   paired is sent nothing.
+- **Where it is sent.** Only to a known push host or to a host the user
+  listed, as [`notifications_on`](notifications-on.md) says, and the host
+  is checked again for each one. A subscription whose host is no longer
+  listed is kept and sent nothing.
 - **Failure.** A request that cannot be made or sent, or that the push
   service refuses, is not sent again. No web view is told.
 - **The record.** Each send is one record on the serving machine: the

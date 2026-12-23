@@ -39,6 +39,9 @@ use support::{
 
 /// The bytes of every notification's body.
 const SIZE: usize = 2048;
+/// The setting that lists the host of the stand-in's subscriptions, which
+/// is no known push host: a name reserved for examples.
+const LISTED: &str = "web.notifications.extra_push_hosts = [\"push.example.net\"]";
 /// What RFC 8291 puts around the clear text of a body of one record: a
 /// header of 86 bytes, the delimiter and a tag of 16.
 const AROUND: usize = 86 + 1 + 16;
@@ -208,7 +211,7 @@ fn wpush_02_each_notification_is_sealed_for_its_browser_and_all_are_one_size() {
 
     // Two browsers are paired, and then subscribe: one shows names and
     // one hides them.
-    let (web, _clock) = stopped_clock(&hub, "");
+    let (web, _clock) = stopped_clock(&hub, LISTED);
     pair(&hub, &web, "phone");
     pair(&hub, &web, "tablet");
     let address = format!("http://localhost:{}", web.port());
@@ -499,7 +502,7 @@ fn wpush_01_nothing_leaves_the_machine_until_a_browser_turns_notifications_on_it
     steered(&hub, "one", "Build-quokka-41", &[]);
     steered(&hub, "two", "Deploy-walrus-33", &[]);
     let service = PushService::start();
-    let web = told_of(&hub, &service.address().to_string(), "");
+    let web = told_of(&hub, &service.address().to_string(), LISTED);
     let phone = pair(&hub, &web, "phone");
     let tablet = pair(&hub, &web, "tablet");
     let (mut phone_view, setup) = view_of(&phone);
@@ -638,7 +641,7 @@ fn wlog_07_each_send_is_one_record_and_a_withheld_one_only_at_the_most_detailed_
     steered(&hub, "one", "Build-quokka-41", &[]);
     steered(&hub, "two", "Deploy-walrus-33", &[]);
     let service = PushService::start();
-    let web = told_of(&hub, &service.address().to_string(), "");
+    let web = told_of(&hub, &service.address().to_string(), LISTED);
     let phone = pair(&hub, &web, "phone");
     let tablet = pair(&hub, &web, "tablet");
     let (at_phone, at_tablet) = (Subscription::new("phone"), Subscription::new("tablet"));
@@ -734,7 +737,7 @@ fn wlog_07_each_send_is_one_record_and_a_withheld_one_only_at_the_most_detailed_
     // Nothing answers at the stand-in's address any more.
     let address = service.address().to_string();
     drop(service);
-    let web = told_of(&hub, &address, "");
+    let web = told_of(&hub, &address, LISTED);
     // The session still needs attention, which this web monitor tells
     // of when it first sees it.
     let records = sends(&web, 1);
@@ -782,7 +785,7 @@ fn a_notification_opens_the_address_its_browser_was_paired_at() {
     let transport = Transport::open("web.climon2.example", Headers::UNCHANGED);
     let public = transport.address();
     let listed = listing(std::slice::from_ref(&public));
-    let (web, _clock) = stopped_clock(&package, &listed);
+    let (web, _clock) = stopped_clock(&package, &format!("{listed}\n{LISTED}"));
     transport.forward_to(web.addresses()[0]);
     let there = Browser::open_public(transport.door(), &transport.host());
     pair_at(&package, &there, "phone", &public);
@@ -820,4 +823,191 @@ fn a_notification_opens_the_address_its_browser_was_paired_at() {
     let (to_local, tag) = navigate(&received[1], &local_one);
     assert_eq!(to_local, format!("{local}/#notification={tag}"));
     web.stop(Signal::SIGTERM);
+}
+
+/// The request `id` that turns notifications on at `endpoint`, with the
+/// keys of `subscription`.
+fn turn_on_at(id: u64, endpoint: &str, subscription: &Subscription) -> Value {
+    json!({
+        "type": "notifications_on", "id": id, "endpoint": endpoint,
+        "key": subscription.p256dh(), "secret": subscription.auth(),
+    })
+}
+
+/// The lines `web` printed until it was stopped, without their dates.
+fn printed(web: WebMonitor) -> Vec<String> {
+    let output = web.stop(Signal::SIGTERM);
+    climon2_test_term::web::lines(&output.stdout)
+}
+
+/// What the terminal says of a push host that is not known, when `name`,
+/// the browser `id`, tried to turn notifications on at it.
+fn not_known(name: &str, id: &str, host: &str) -> String {
+    format!(
+        "c2 web: notifications not turned on in \"{name}\" ({id}): the push host {host} is not \
+         known. To allow it, add it to web.notifications.extra_push_hosts and start c2 web again."
+    )
+}
+
+/// WPUSH-03 at Web (N30; K7, K10-16; C17; THR-18): a paired browser
+/// gives subscriptions at a name that only resembles a known push host,
+/// at a host over plain HTTP, at a loopback and a private address, and at
+/// a host nobody listed: each is refused with nothing stored or sent,
+/// the web view learns only that it did not work, and the serving
+/// machine's terminal names the host and the setting that would allow
+/// it. At each known push host and at a host the setting lists, the
+/// subscription is taken and its test notification is sent. With the
+/// listed host removed from the setting later, its subscription is kept,
+/// named as not working and sent nothing.
+///
+/// Every request goes to the stand-in, whatever host it names: a test
+/// build has no other way out of the machine. A release archive has no
+/// way to be told of the stand-in, so the scenario does not run against
+/// one.
+#[test]
+fn wpush_03_only_a_known_or_listed_push_host_is_ever_sent_to() {
+    if archive() {
+        return;
+    }
+    let hub = Package::new();
+    blanket::web::session_text("Build-quokka-41");
+    steered(&hub, "one", "Build-quokka-41", &[]);
+    let service = PushService::start();
+    let both =
+        "web.notifications.extra_push_hosts = [\"push.example.net\", \"listed.example.org\"]";
+    let web = told_of(&hub, &service.address().to_string(), both);
+    let port = web.port();
+    let phone = pair(&hub, &web, "phone");
+    let (mut view, setup) = view_of(&phone);
+    assert_eq!(setup["notifications"], true);
+    let at = Subscription::new("phone");
+    let path = at.path().to_owned();
+
+    // Each of these is refused, and the web view is told no reason.
+    let refused = [
+        ("https://webpush.apple.com", Some("webpush.apple.com")),
+        ("https://push.apple.com", Some("push.apple.com")),
+        ("https://www.googleapis.com", Some("www.googleapis.com")),
+        (
+            "https://fcm.googleapis.com.example.org",
+            Some("fcm.googleapis.com.example.org"),
+        ),
+        ("https://unlisted.example.org", Some("unlisted.example.org")),
+        ("https://localhost", Some("localhost")),
+        ("https://127.0.0.1", Some("127.0.0.1")),
+        ("https://192.168.1.5:8443", Some("192.168.1.5")),
+        ("http://web.push.apple.com", None),
+        ("http://listed.example.org", None),
+        ("https://[::1]", None),
+    ];
+    let mut id = 0;
+    for (origin, _) in refused {
+        id += 1;
+        let result = answered(&mut view, &turn_on_at(id, &format!("{origin}{path}"), &at));
+        let error = json!({ "code": "push_host", "text": null });
+        let expected = json!({ "type": "result", "id": id, "error": error });
+        assert_eq!(result, expected, "{origin}");
+    }
+    assert_eq!(subscriptions(&hub), None, "nothing is stored");
+    assert!(!web_folder(&hub).join("notification.key").exists());
+    assert!(service.received().is_empty(), "nothing is sent");
+    web.check_contacts();
+
+    // Each known push host, and each listed one, is taken.
+    let taken = [
+        "web.push.apple.com",
+        "fcm.googleapis.com",
+        "jmt17.google.com",
+        "wns2-by3p.notify.windows.com",
+        "updates.push.services.mozilla.com",
+        "push.example.net",
+        "listed.example.org",
+    ];
+    for (sent, host) in (1..).zip(taken) {
+        id += 1;
+        let endpoint = at.endpoint_at(host);
+        assert_eq!(
+            answered(&mut view, &turn_on_at(id, &endpoint, &at)),
+            done(id)
+        );
+        let received = service.awaited(sent);
+        assert_eq!(received.len(), sent, "one test notification each");
+        assert_eq!(received[sent - 1].header("host"), Some(host));
+        assert_eq!(received[sent - 1].path, path);
+        at.open(&received[sent - 1].body)
+            .expect("its browser opens it");
+        let (claims, _) = token(&received[sent - 1]);
+        assert_eq!(claims["aud"], format!("https://{host}"));
+    }
+    let kept = subscriptions(&hub).expect("the subscription");
+    assert_eq!(kept.as_array().map(Vec::len), Some(1));
+    assert_eq!(kept[0]["endpoint"], at.endpoint_at("listed.example.org"));
+    web.check_contacts();
+
+    // The terminal named each refused host with the setting, and at the
+    // start the companies and the listed hosts. It never said the rest
+    // of an address.
+    let browser = phone.browser_id();
+    let lines = printed(web);
+    let start = "c2 web: notifications: browsers that have them on: 0. They go only to the push \
+                 services of Apple, Google, Microsoft and Mozilla and to the hosts that \
+                 web.notifications.extra_push_hosts lists: push.example.net, listed.example.org.";
+    assert!(lines.iter().any(|line| line == start), "{lines:?}");
+    let hosts = refused.iter().filter_map(|(_, host)| *host);
+    let mut said: Vec<String> = hosts
+        .map(|host| not_known("phone", &browser, host))
+        .collect();
+    let no_address = format!(
+        "c2 web: notifications not turned on in \"phone\" ({browser}): its push address is not \
+         an https address of a host name."
+    );
+    said.extend([no_address.clone(), no_address.clone(), no_address]);
+    let about: Vec<&String> = lines
+        .iter()
+        .filter(|line| line.contains("notifications not turned on"))
+        .collect();
+    assert_eq!(about, said.iter().collect::<Vec<_>>());
+    assert!(lines.iter().all(|line| !line.contains(&path)), "{lines:?}");
+
+    // The host is removed from the setting: the subscription is kept,
+    // named as not working, and sent nothing, though its session needs
+    // attention.
+    steer(&hub, "one", "blocked");
+    let config_file = hub.isolation.climon2_home().join("config.toml");
+    fs::write(config_file, config(port, LISTED)).unwrap();
+    let web = started_again(&hub, &service);
+    let withheld = format!(
+        "notification withheld browser=\"{browser}\" host=\"listed.example.org\" \
+         kind=\"attention\""
+    );
+    let log = give_up::wait_for("the record of the notification that is withheld", || {
+        Some(web.log()).filter(|log| log.contains(&withheld))
+    });
+    let record = log.lines().find(|line| line.contains(&withheld)).unwrap();
+    assert!(record.contains(" TRACE "), "{record}");
+    assert!(
+        record.ends_with("reason=\"push host not known\""),
+        "{record}"
+    );
+    let not_working = format!(
+        "notifications not working: the push host is not known browser=\"{browser}\" \
+         host=\"listed.example.org\" setting=\"web.notifications.extra_push_hosts\""
+    );
+    assert!(log.contains(&not_working), "{log}");
+    assert!(!log.contains("notification sent"), "{log}");
+    assert_eq!(
+        service.received().len(),
+        taken.len(),
+        "nothing more is sent"
+    );
+    assert_eq!(subscriptions(&hub), Some(kept), "it is kept");
+    web.check_contacts();
+    let lines = printed(web);
+    let line = format!(
+        "c2 web: notifications of browser {browser} are not working: its push host \
+         listed.example.org is not known. To allow it, add it to \
+         web.notifications.extra_push_hosts and start c2 web again."
+    );
+    assert!(lines.contains(&line), "{lines:?}");
+    fs::write(hub.isolation.home().join("finish"), "").unwrap();
 }

@@ -17,6 +17,7 @@
 //! `web.notifications.enabled` is off, the file of subscriptions is
 //! damaged, or this build has nothing that reaches a push service.
 use super::{
+    hosts::{self, Hosts},
     outbox::Told,
     post::Endpoint,
     sealed::Receiver,
@@ -58,6 +59,10 @@ struct Offered {
     held: Vec<Subscription>,
     /// Where the thread that sends is told who is subscribed.
     outbox: Sender<Told>,
+    /// The hosts a subscription may name.
+    hosts: Hosts,
+    /// What the serving machine's terminal is still to say.
+    lines: Vec<String>,
 }
 
 impl Offered {
@@ -74,16 +79,47 @@ impl Offered {
         Ok(())
     }
 
-    /// Subscribes `browser` at `endpoint` with the keys `to`.
-    fn subscribe(&mut self, browser: &Browser, endpoint: &str, to: Receiver) -> Answer {
-        let id = browser.key.browser_id();
+    /// The address `endpoint` that `browser` gave, when it is one that is
+    /// sent to: an `https` address of a known push host or of a host the
+    /// setting lists. Any other is refused, and the serving machine's
+    /// record and terminal say which browser it was. They name the host
+    /// and the setting that would allow it, and nothing else of the
+    /// address.
+    fn sent_to(&mut self, browser: &Browser, endpoint: &str) -> Result<Endpoint, Refused> {
+        let (id, name) = (browser.key.browser_id(), &browser.name);
         let Some(endpoint) = Endpoint::read(endpoint) else {
             tracing::warn!(
                 browser = id,
-                "notifications not turned on: the browser's push address is not one that is sent to"
+                "notifications not turned on: the browser's push address is no https address of a host name"
             );
+            self.lines.push(format!(
+                "notifications not turned on in {name} ({id}): its push address is not an https \
+                 address of a host name."
+            ));
             return Err(Refused::PushHost);
         };
+        let host = endpoint.host();
+        if !self.hosts.allow(host) {
+            let setting = hosts::SETTING;
+            tracing::warn!(
+                browser = id,
+                host,
+                setting,
+                "notifications not turned on: the push host is not known"
+            );
+            self.lines.push(format!(
+                "notifications not turned on in {name} ({id}): the push host {host} is not \
+                 known. To allow it, add it to {setting} and start c2 web again."
+            ));
+            return Err(Refused::PushHost);
+        }
+        Ok(endpoint)
+    }
+
+    /// Subscribes `browser` at `endpoint` with the keys `to`.
+    fn subscribe(&mut self, browser: &Browser, endpoint: &str, to: Receiver) -> Answer {
+        let id = browser.key.browser_id();
+        let endpoint = self.sent_to(browser, endpoint)?;
         // The home has its key before it has a subscription.
         Key::of(&self.store, self.random).map_err(Refused::unavailable)?;
         let place = self.place(browser);
@@ -131,13 +167,31 @@ impl Subscribers {
         random: Random,
         held: Vec<Subscription>,
         outbox: Sender<Told>,
+        hosts: Hosts,
     ) -> Self {
         Self(Ok(Offered {
             store,
             random,
             held,
             outbox,
+            hosts,
+            lines: Vec::new(),
         }))
+    }
+
+    /// What the serving machine's terminal is to say of notifications
+    /// since this was last asked: each line once.
+    pub(crate) fn lines(&mut self) -> Vec<String> {
+        let offered = self.0.as_mut().ok();
+        offered.map_or_else(Vec::new, |offered| std::mem::take(&mut offered.lines))
+    }
+
+    /// Has the serving machine's terminal say `lines`, where
+    /// notifications are offered.
+    pub(super) fn say(&mut self, lines: Vec<String>) {
+        if let Ok(offered) = &mut self.0 {
+            offered.lines.extend(lines);
+        }
     }
 
     /// Whether a browser can turn notifications on here.
@@ -215,6 +269,7 @@ mod tests {
         key_files,
         log::tests::{Held, logged},
         push::{
+            hosts::tests::listing,
             sealed::tests::{BROWSER_AUTH, BROWSER_PUBLIC},
             subscriptions::tests::{ENDPOINT, HERE, entry, file, paired},
             token::{self, tests::store},
@@ -230,6 +285,8 @@ mod tests {
 
     const THERE: &str = "https://c2.example.org";
     const OTHER: &str = "https://push.example.net/push/two";
+    /// The hosts that the setting lists in these tests.
+    const LISTED: [&str; 1] = ["push.example.net"];
 
     /// A home, who is subscribed in it as `entries` say, and what the
     /// thread that sends is told.
@@ -251,7 +308,7 @@ mod tests {
         Home {
             _folder: folder,
             web,
-            subscribers: Subscribers::offered(store, random, held, outbox),
+            subscribers: Subscribers::offered(store, random, held, outbox, listing(&LISTED)),
             told,
         }
     }
@@ -411,15 +468,106 @@ mod tests {
         assert_eq!(log.lines().count(), 3, "{log}");
         let id = PublicKey::nobody().browser_id();
         let record = format!(
-            "notifications not turned on: the browser's push address is not one that is sent \
-             to browser=\"{id}\""
+            "notifications not turned on: the browser's push address is no https address of a \
+             host name browser=\"{id}\""
         );
         for line in log.lines() {
             assert!(line.contains(" WARN ") && line.ends_with(&record), "{log}");
         }
+        // The terminal says it of each, and nothing of the address.
+        let line = format!(
+            "notifications not turned on in \"phone\" ({id}): its push address is not an https \
+             address of a host name."
+        );
+        assert_eq!(home.subscribers.lines(), [line.as_str(); 3]);
+        assert!(home.subscribers.lines().is_empty(), "each line once");
         assert!(!home.has_key());
         assert_eq!(home.file(), None);
         assert!(home.untold());
+    }
+
+    /// WPUSH-03 (N30; K7, K10-13): a subscription is taken only at a
+    /// known push host or one the setting lists by its exact name. At any
+    /// other, such as a name that only resembles a known one, a loopback
+    /// or a private address, nothing is kept, made or told to the thread
+    /// that sends. The answer says only that the push host is not one
+    /// that is sent to. The serving machine's record and its terminal
+    /// name the host and the setting that would allow it, and nothing
+    /// else of the address.
+    #[test]
+    fn wpush_03_a_subscription_is_taken_only_at_a_known_or_listed_host() {
+        let mut home = home(&[]);
+        let id = PublicKey::nobody().browser_id();
+        for (endpoint, host) in [
+            ("https://push.example.org/secret-path", "push.example.org"),
+            ("https://webpush.apple.com/secret-path", "webpush.apple.com"),
+            ("https://push.apple.com/secret-path", "push.apple.com"),
+            (
+                "https://fcm.googleapis.com.example.org:8443/secret-path",
+                "fcm.googleapis.com.example.org",
+            ),
+            (
+                "https://a.push.example.net/secret-path",
+                "a.push.example.net",
+            ),
+            ("https://localhost/secret-path", "localhost"),
+            ("https://127.0.0.1/secret-path", "127.0.0.1"),
+            ("https://192.168.1.5:8443/secret-path", "192.168.1.5"),
+            ("https://10.0.0.1/secret-path", "10.0.0.1"),
+        ] {
+            let held = Held::with_room(usize::MAX);
+            let turned = logged(&held, |_| home.on(HERE, endpoint));
+            assert_eq!(turned, Some(Err(Refused::PushHost)), "{endpoint}");
+            assert!(!home.has_key(), "{endpoint}");
+            assert_eq!(home.file(), None, "{endpoint}");
+            assert!(home.untold(), "{endpoint}");
+            let log = held.text();
+            assert_eq!(log.lines().count(), 1, "{log}");
+            let record = format!(
+                "notifications not turned on: the push host is not known browser=\"{id}\" \
+                 host=\"{host}\" setting=\"web.notifications.extra_push_hosts\""
+            );
+            assert!(
+                log.contains(" WARN ") && log.trim_end().ends_with(&record),
+                "{log}"
+            );
+            let line = format!(
+                "notifications not turned on in \"phone\" ({id}): the push host {host} is not \
+                 known. To allow it, add it to web.notifications.extra_push_hosts and start c2 \
+                 web again."
+            );
+            assert_eq!(home.subscribers.lines(), [line], "{endpoint}");
+            assert!(
+                !log.contains("secret-path") && !log.contains("8443"),
+                "{log}"
+            );
+        }
+        for endpoint in [
+            "https://web.push.apple.com/a",
+            "https://fcm.googleapis.com/fcm/send/a",
+            "https://jmt17.google.com/fcm/send/a",
+            "https://wns2-by3p.notify.windows.com/w/?token=a",
+            "https://updates.push.services.mozilla.com/wpush/v2/a",
+            "https://push.example.net/a",
+        ] {
+            assert_eq!(home.on(HERE, endpoint), Some(Ok(())), "{endpoint}");
+            assert_eq!(home.told().1.as_deref(), Some(endpoint));
+            assert!(home.subscribers.lines().is_empty(), "{endpoint}");
+        }
+    }
+
+    /// Where notifications are not offered the terminal has nothing to
+    /// say of them.
+    #[test]
+    fn where_nothing_is_offered_the_terminal_says_nothing() {
+        let mut none = Subscribers::none("not offered");
+        none.say(vec!["a line".to_owned()]);
+        assert!(none.lines().is_empty());
+        let mut home = home(&[]);
+        home.subscribers.say(vec!["a line".to_owned()]);
+        home.subscribers.say(vec!["another".to_owned()]);
+        assert_eq!(home.subscribers.lines(), ["a line", "another"]);
+        assert!(home.subscribers.lines().is_empty());
     }
 
     /// N23: a browser turns its own notifications off, and no other's.

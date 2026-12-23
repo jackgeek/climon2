@@ -18,7 +18,10 @@ request
 notifications on, over its signed-in connection, and until one does the web
 monitor contacts nothing outside the machine and has no key to send with;
 and a notification goes only to a browser that is paired at that moment
-([#1419](https://github.com/jackgeek/climon2/issues/1419)). Removing the
+([#1419](https://github.com/jackgeek/climon2/issues/1419)); and a
+subscription is taken, and a notification sent, only at a known push host
+or at one the user listed
+([#1420](https://github.com/jackgeek/climon2/issues/1420)). Removing the
 subscription of a pairing that ended is not. No released web monitor sends
 a notification yet or lets a browser subscribe: it has nothing that carries
 one to a push service. Nothing else here is implemented.** It comes from

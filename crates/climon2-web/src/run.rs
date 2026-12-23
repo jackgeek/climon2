@@ -147,8 +147,9 @@ fn monitor(
         let limits = &config.monitor().settings().limits;
         descriptor_limit::raise(library::descriptors(limits, CONNECTIONS));
         let home = home.map_err(io::Error::other)?;
-        let allowed = config.web().notifications.enabled;
-        let (notifier, subscribers) = push::start(&home.web(), allowed)?;
+        let notifications = &config.web().notifications;
+        let hosts = push::Hosts::with(&notifications.extra_push_hosts);
+        let (notifier, subscribers) = push::start(&home.web(), notifications.enabled, hosts)?;
         let board = serving.board().clone();
         let library = Library::start(home, executables, config, board, notifier)?;
         Ok((library, subscribers))
