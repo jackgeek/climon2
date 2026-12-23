@@ -100,7 +100,8 @@ session again in the selector also takes control.
 The selector lists every session with its status on the left and its title
 (or its command, if it has no title) on the right. Sessions that need
 attention come first. While the monitor remembers a relay, a machine column
-sits between them: `local`, or the relay's name (see
+sits between them: blank for this machine's sessions, and the relay's name on
+a reversed patch, a chip, for a session on another machine (see
 [Sessions on other machines](links.md#what-the-monitor-shows)).
 
 | Key | Action |
@@ -221,8 +222,8 @@ Plain `c2 exec` and `c2 attach` never pass a copy on, and no setting lets a
 copy reach your terminal without the key.
 
 A copy made inside a session on another machine, reached through a link,
-is offered the same way, and its toast names the machine
-(`Alpha on yak: copied 5 B`). The copy stays on that machine until you
+is offered the same way, and its toast starts with the machine's chip
+(` yak ` then `Alpha: copied 5 B`). The copy stays on that machine until you
 press the key. This monitor's own limit applies to it.
 
 ## The key introduction

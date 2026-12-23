@@ -10,7 +10,7 @@
 use super::{Large, Parts};
 use crate::{
     drawer::{Edge, Look, Place, coloured, frame},
-    highlight::lit,
+    highlight::{Highlight, lit},
     paint::HostCursor,
     screen, theme,
 };
@@ -60,36 +60,46 @@ impl Large {
 
     /// The matching rows in view, each after the marker's column: a status
     /// column as wide as the widest status label, each padded with a space
-    /// each side, then a space, a machine column as wide as
-    /// the widest machine and a space while there is one, then
-    /// `name • title`, or an unnamed session's title alone.
+    /// each side, then a space, a machine column as wide as the widest
+    /// machine chip and a space while any row is remote, blank for a local
+    /// session, then `name • title`, or an unnamed session's title alone.
     fn list(&self, look: &Look<'_>, list: Rect, place: Place, buffer: &mut Buffer) {
         let rows = look.rows;
         let labels: Vec<String> = rows.iter().map(label).collect();
         let status = widest(labels.iter().map(String::as_str));
-        let machine = widest(rows.iter().filter_map(|row| row.machine.as_deref()));
+        let chips: Vec<Option<String>> = rows.iter().map(chip).collect();
+        let machine = widest(chips.iter().flatten().map(String::as_str));
         let matching = self.matching(rows);
         let first = self.first(matching.len(), place);
         for (line, row) in list.rows().zip(matching.into_iter().skip(first)) {
             let label = label(row);
-            let machine = row.machine.as_deref().map(|name| padded(name, machine));
-            let columns = padded(&label, status) + &machine.unwrap_or_default();
-            self.row(look, row, (line, &columns, label.width()), buffer);
+            let chip = chip(row).unwrap_or_default();
+            let column = Some(padded(&chip, machine)).filter(|_| machine != 0);
+            let before = padded(&label, status);
+            let columns = Columns {
+                status: label.width(),
+                chip: (before.width(), chip.width()),
+                text: before + &column.unwrap_or_default(),
+            };
+            self.row(look, row, (line, &columns), buffer);
         }
     }
 
     /// One row on `line`, its status and machine `columns` before its
     /// label, the whole cut at its end: highlighted across `line`; its
-    /// status label, its first `status` cells, in its state's style alone;
-    /// any name in the session's colour; marked and its title
-    /// bold while selected.
+    /// status label in its state's style alone; its machine's chip, which
+    /// stands apart from the row whether that is brightened or reversed;
+    /// any name in the session's colour; marked and its title bold while
+    /// selected.
     fn row(
         &self,
         look: &Look<'_>,
         row: &View,
-        (line, columns, status): (Rect, &str, usize),
+        (line, columns): (Rect, &Columns),
         buffer: &mut Buffer,
     ) {
+        let Columns { status, chip, .. } = *columns;
+        let columns = columns.text.as_str();
         let highlighted = self.highlight.as_ref() == Some(&row.id);
         let selected = look.selected == Some(&row.id);
         let highlight = highlighted.then(|| look.theme.drawer_highlight());
@@ -106,11 +116,14 @@ impl Large {
         let title = row.label.width();
         let title = cells(after, text.width().saturating_sub(title), title);
         let status = cells(after, 0, status);
+        let chip = cells(after, chip.0, chip.1);
+        let reversed = highlight.is_some_and(Highlight::reverses);
         lit(highlight, line, buffer, |buffer| {
             text_at(buffer, after, &text, Style::new());
             buffer.set_style(name, coloured(look.theme, &row.annotations));
             buffer.set_style(title, Style::new().add_modifier(bold));
             theme::restyle(buffer, status, look.theme.status(row.state));
+            theme::restyle(buffer, chip, look.theme.machine(reversed));
             if selected {
                 marker(look, line, buffer);
             }
@@ -203,6 +216,24 @@ fn divider(look: &Look<'_>, place: Place, pane: Rect, buffer: &mut Buffer) {
 
 fn lined(place: Place) -> bool {
     matches!(place.edge, Edge::Dialog { lined: true })
+}
+
+/// What a row shows before its label: the `text` of its status and machine
+/// columns, how many cells its status label takes from the start, and
+/// where its machine's chip is, the cell it starts at and its cells.
+struct Columns {
+    text: String,
+    status: usize,
+    chip: (usize, usize),
+}
+
+/// A remote `row`'s machine as a chip; none for a local session, or while
+/// no relay is remembered.
+fn chip(row: &View) -> Option<String> {
+    let machine = row.machine.as_deref()?;
+    Some(machine)
+        .filter(|machine| *machine != climon2_monitor::LOCAL)
+        .and_then(|machine| theme::chip(machine, theme::CHIP_CELLS))
 }
 
 /// `row`'s status label as the list shows it: with a space each side.
@@ -357,12 +388,13 @@ mod tests {
     }
 
     /// What the list shows of each of `count` rows, after its machine
-    /// column.
+    /// column: the status label's 6 cells, the chip's 8 and a space after
+    /// each, from the marker's column.
     fn labels(buffer: &Buffer, count: usize) -> Vec<String> {
         let shown = lines(buffer);
         let labels = shown[3..3 + count].iter().map(|line| {
             let line = line.split('│').nth(1).unwrap();
-            line.chars().skip(15).collect::<String>().trim_end().into()
+            line.chars().skip(17).collect::<String>().trim_end().into()
         });
         labels.collect()
     }
@@ -397,13 +429,13 @@ mod tests {
         assert_eq!(
             shown(WIDE),
             [
-                "api • vim not…",
+                "api • vim n…",
                 "make test",
-                "web • npm run…",
-                "a title too l…",
-                "a-very-long-s…",
-                "日本語 • 東京…",
-                "日本語日本語…",
+                "web • npm r…",
+                "a title too…",
+                "a-very-long…",
+                "日本語 • 東…",
+                "日本語日本…",
             ]
         );
         assert_eq!(
@@ -412,16 +444,16 @@ mod tests {
                 "api • vim notes.txt",
                 "make test",
                 "web • npm run dev",
-                "a title too long for t…",
-                "a-very-long-session-na…",
+                "a title too long for…",
+                "a-very-long-session-…",
                 "日本語 • 東京タワー",
-                "日本語日本語日本語 • …",
+                "日本語日本語日本語 •…",
             ]
         );
         let whole = lines(&drawn(&rows, 0, NARROW, None));
         assert_eq!(
             whole[5],
-            format!("│  Idle  laptop web • npm run dev{:6}│", "")
+            format!("│  Idle   laptop  web • npm run dev{:4}│", "")
         );
     }
 
@@ -447,7 +479,7 @@ mod tests {
             (1, Color::Green, "web"),
             (3, Color::DarkGray, "db"),
             (4, Color::Green, "日 本 "),
-            (5, Color::Green, "a-very-long-session-na…"),
+            (5, Color::Green, "a-very-long-session-…"),
         ];
         let buffer = drawn(&rows, 1, NARROW, None);
         for (row, colour, name) in names {
@@ -455,7 +487,7 @@ mod tests {
             assert_eq!(kept(&buffer, row, coloured), name);
         }
         let label = |cell: &Cell| cell.fg == Color::Reset;
-        assert!(kept(&buffer, 0, label).ends_with(" local   • vim notes.txt an…"));
+        assert_eq!(kept(&buffer, 0, label).trim(), "• vim notes.txt …");
         assert!(kept(&buffer, 2, label).contains("make test"));
         assert_eq!(buffer[(NARROW - 1, 8)].fg, Color::DarkGray, "the line");
         let mono = drawn(&rows, 1, NARROW, Some("1"));
@@ -469,11 +501,15 @@ mod tests {
         for buffer in [buffer, mono] {
             let has = |modifier| move |cell: &Cell| cell.modifier.contains(modifier);
             let bold = |row| kept(&buffer, row, has(Modifier::BOLD));
-            assert_eq!(bold(0), "vim notes.txt an…");
+            assert_eq!(bold(0), "vim notes.txt …");
             assert_eq!(bold(1), "");
             let reversed = |row| kept(&buffer, row, has(Modifier::REVERSED));
             assert_eq!(reversed(0), "");
-            assert_eq!(reversed(1), format!(" laptop web • top{:14}", ""));
+            // The highlighted row is reversed but for its machine's chip.
+            assert_eq!(reversed(1), format!("  web • top{:12}", ""));
+            let chip = &buffer[(10, 4)];
+            assert_eq!(chip.symbol(), "l");
+            assert!(!has(Modifier::REVERSED)(chip), "its chip");
             let status = &buffer[(2, 4)];
             assert!(!has(Modifier::REVERSED)(status), "its status label");
         }
@@ -516,6 +552,113 @@ mod tests {
         assert_eq!(buffer[(0, 3)].bg, Color::Rgb(16, 16, 16), "the line");
         assert!(kept(&buffer, 0, |cell| cell.fg == Color::Cyan).contains("api"));
         assert!(!buffer[(30, 3)].modifier.contains(Modifier::REVERSED));
+    }
+
+    /// STA-10 and SEL-04 (pure supplement, large layout, #1474): a remote
+    /// row's machine is a chip, reversed and padded, a local row's cell is
+    /// blank, and no name or title is reversed, whatever it holds: a
+    /// machine's name and `: `, padding, wide and combining characters. On
+    /// the highlighted row the chip alone is not reversed. So with colour
+    /// and in monochrome the chip is the one run drawn the other way about
+    /// from its row. A chip is at most 16 cells.
+    #[test]
+    fn sta_10_only_a_remote_rows_machine_is_a_chip() {
+        let rows = annotated(&[
+            ("laptop", "web", Some(Colour::Green), "top"),
+            ("local", "laptop: db", None, " laptop  psql"),
+            ("local", " 東京 ", None, "laptop: e\u{301}a\u{300}"),
+            (
+                "a-machine-with-a-long-name",
+                " laptop ",
+                None,
+                "laptop: vim",
+            ),
+        ]);
+        let has = |modifier| move |cell: &Cell| cell.modifier.contains(modifier);
+        for no_color in [None, Some("1")] {
+            // The second row is highlighted, a local one.
+            let plain = drawn(&rows, 1, 58, no_color);
+            let reversed = |row| kept(&plain, row, has(Modifier::REVERSED));
+            assert_eq!(reversed(0), " laptop ");
+            assert_eq!(reversed(1).trim(), "laptop: db •  laptop  psql");
+            assert_eq!(reversed(2), "");
+            assert_eq!(reversed(3), " a-machine-wit… ");
+            let shown = lines(&plain);
+            assert!(
+                shown[3].starts_with("│▌ Idle   laptop          web • top"),
+                "{}",
+                shown[3]
+            );
+            assert!(
+                shown[4].starts_with("│  Idle                   laptop: db •  laptop  psql"),
+                "{}",
+                shown[4]
+            );
+            for highlight in 0..4 {
+                let buffer = drawn(&rows, highlight, 58, no_color);
+                let across = |row| kept(&buffer, row, |cell: &Cell| !has(Modifier::REVERSED)(cell));
+                let chips = ["laptop", "", "", "a-machine-wit…"];
+                let chip = chips[highlight];
+                let apart = across(u16::try_from(highlight).unwrap());
+                assert_eq!(apart.trim(), chip, "the highlighted row {highlight}");
+            }
+        }
+    }
+
+    /// LIM-13 and SEL-04 (pure supplement, #1214, #1474): on a host of 80
+    /// columns, whose list has 30 cells, the widest status leaves a title of
+    /// four cells whole beside a chip that names a machine in one, as the
+    /// measurement harness names its relay to find its sessions here.
+    #[test]
+    fn lim_13_a_one_letter_machine_leaves_a_short_title_whole_at_80_columns() {
+        let mut rows = annotated(&[("r", "", None, "r010"), ("r", "", None, "r006")]);
+        rows[0].status = "Awaiting resources".to_owned();
+        rows[1].status = "Running".to_owned();
+        let shown = lines(&drawn(&rows, 0, 64, None));
+        let list = |row: &str| row.split('│').nth(1).unwrap().to_owned();
+        let listed = [&shown[3], &shown[4]].map(|row| list(row));
+        let wanted = [
+            "▌ Awaiting resources   r  r010",
+            "  Running              r  r006",
+        ];
+        assert_eq!(listed, wanted);
+    }
+
+    /// STA-10 and DRW-02 (pure supplement, large layout, #1474, #1477): on a
+    /// brightened row, which is not reversed, a remote row's chip stays
+    /// reversed and is the one run that is; the name and title beside it lie
+    /// on the row's brightened background, whatever they hold.
+    #[test]
+    fn sta_10_the_chip_stays_reversed_on_a_brightened_row() {
+        use crate::theme::tests::{BRIGHT, bright};
+        let rows = annotated(&[
+            ("laptop", " laptop ", Some(Colour::Green), "laptop: top"),
+            ("local", " laptop ", None, " laptop  psql"),
+        ]);
+        let area = Rect::new(0, 0, 58, 6);
+        let place = Place {
+            area,
+            edge: crate::drawer::Edge::Dialog { lined: true },
+        };
+        for (highlighted, chip) in [(0, " laptop "), (1, "")] {
+            let large = Large::new((4096, false), &rows, Some(&id(highlighted)));
+            let look = Look {
+                rows: &rows,
+                theme: bright(),
+                tint: None,
+                line: Color::DarkGray,
+                selected: Some(&id(highlighted)),
+                keys: false,
+                strip: None,
+            };
+            let mut buffer = Buffer::empty(area);
+            large.render(&look, place, &mut buffer);
+            let row = u16::try_from(highlighted).unwrap();
+            let reversed = |cell: &Cell| cell.modifier.contains(Modifier::REVERSED);
+            assert_eq!(kept(&buffer, row, reversed), chip);
+            let beside = kept(&buffer, row, |cell| !reversed(cell) && cell.bg == BRIGHT);
+            assert!(beside.contains(" laptop  • "), "{beside}");
+        }
     }
 
     /// What `large` draws in `place` over `rows`, none selected, and the

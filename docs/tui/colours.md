@@ -282,7 +282,9 @@ the `▌` marker the selected row's frame replaced.
 Toast borders are under `theme.toast` ([toasts](toasts.md#border-colour)).
 The session frame and the selected row's frame have no colour setting of
 their own: they follow the selected session's colour, and
-`drawer.selected` without one. Dialog lines never follow it: they are the
+`drawer.selected` without one. The selected row's title takes only the
+`bold` and `italic` of `drawer.selected`, so that it never looks like a
+machine chip. Dialog lines never follow it: they are the
 gray of [resting colours](#resting-colours-and-moving-colours).
 
 ### Fill and brighten

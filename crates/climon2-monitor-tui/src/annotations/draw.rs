@@ -485,11 +485,11 @@ mod tests {
             focus: Part::Note,
             tint: true,
         };
-        let layout = Layout::new((30, 12), 4, false, shown);
-        let mut buffer = Buffer::empty(Rect::new(0, 0, 30, 12));
+        let layout = Layout::new((44, 12), 4, false, shown);
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 44, 12));
         editor.render(&look, &layout, &mut buffer);
         let tinted = |x, y| buffer[(x, y)].bg == Color::Blue;
-        assert!((4..30).all(|x| (8..12).all(|y| tinted(x, y))));
+        assert!((4..44).all(|x| (8..12).all(|y| tinted(x, y))));
         assert!(!tinted(3, 8) && !tinted(4, 7));
     }
 
@@ -500,7 +500,7 @@ mod tests {
     fn ann_10_a_picker_alone_or_cut_stays_in_its_rows() {
         let values = values("api", "", None);
         let editor = opened(Part::Colour, &values);
-        let (_, buffer, cursor) = drawn_on((40, 4), &editor, (&values, Some("No")), false);
+        let (_, buffer, cursor) = drawn_on((44, 4), &editor, (&values, Some("No")), false);
         assert_eq!(
             rows(&buffer, 1),
             [
@@ -510,9 +510,9 @@ mod tests {
             ]
         );
         assert_eq!(cursor, None);
-        let (_, buffer, _) = drawn_on((18, 12), &editor, (&values, None), true);
-        assert_eq!(rows(&buffer, 9)[0], "XXXX  Colour[∅]█ █");
-        assert_eq!(buffer[(17, 9)].fg, Color::Red);
+        let (_, buffer, _) = drawn_on((14, 12), &editor, (&values, None), true);
+        assert_eq!(rows(&buffer, 9)[0], "  Colour[∅]█ █");
+        assert_eq!(buffer[(13, 9)].fg, Color::Red);
     }
 
     /// ANN-04 (pure supplement): a name longer than its field shows from

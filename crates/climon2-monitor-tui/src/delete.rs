@@ -21,6 +21,7 @@ use ratatui::{
     style::Style,
     text::{Line, Span},
 };
+use unicode_width::UnicodeWidthStr;
 
 /// What closing the confirmation decided.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -119,7 +120,7 @@ impl Confirmation {
         let status = theme.label(row.state, &row.status);
         let status = Span::styled(truncate(&status.content, room).into_owned(), status.style);
         let lines = vec![
-            Line::from(truncate(&row.label, room).into_owned()),
+            named(theme, row, room),
             Line::from(status),
             Line::default(),
             self.buttons(offer),
@@ -140,6 +141,25 @@ impl Confirmation {
             Span::raw("  "),
             Span::styled(confirm, focused(self.confirming)),
         ])
+    }
+}
+
+/// `row`'s label in `room` cells, cut with `…`: after its machine's chip
+/// and a space while it is remote (#1474). The label is plain text, so
+/// nothing in it looks like a chip.
+fn named(theme: Theme, row: &View, room: usize) -> Line<'static> {
+    let remote = row.machine.as_deref();
+    let remote = remote.filter(|machine| *machine != climon2_monitor::LOCAL);
+    let chip = remote.and_then(|machine| crate::theme::chip(machine, room));
+    let taken = chip.as_ref().map_or(0, |chip| chip.width() + 1).min(room);
+    let label = Span::raw(truncate(&row.label, room - taken).into_owned());
+    match chip {
+        Some(chip) => Line::from(vec![
+            Span::styled(chip, theme.machine(false)),
+            Span::raw(" "),
+            label,
+        ]),
+        None => Line::from(label),
     }
 }
 
@@ -360,5 +380,62 @@ mod tests {
         assert_eq!(reversed, "[ Remove ]");
         assert_eq!(lines[2].trim_end(), "│ 日本語のとても長いラベル… │");
         assert_eq!(lines[5].trim_end(), "│ [ Cancel ]  [ Remove ]    │");
+    }
+
+    /// STA-10 and DRW-08 (pure supplement, #1474): the confirmation names
+    /// a remote session's machine as a chip, reversed and padded, before
+    /// its label, with colour and in monochrome; a local session has none,
+    /// and no label is reversed, whatever it holds. A chip too wide for
+    /// the box is cut, then the label.
+    #[test]
+    fn sta_10_the_confirmation_names_a_remote_machine_as_a_chip() {
+        let confirmation = Confirmation::new(id());
+        let area = Rect::new(0, 0, 40, 8);
+        let on = |machine: Option<&str>, label: &str, no_color: Option<&str>, area: Rect| {
+            let mut row = row(("Running", SessionState::Running), label);
+            row.machine = machine.map(str::to_owned);
+            let theme = Theme::new(no_color.map(std::ffi::OsStr::new));
+            let mut buffer = Buffer::empty(area);
+            let asked = (&row, Offer::Remove);
+            confirmation.render(asked, area, (theme, LINED), &mut buffer);
+            let (lines, reversed) = drawn(&buffer);
+            (lines[2].trim().to_owned(), reversed)
+        };
+        for no_color in [None, Some("1")] {
+            assert_eq!(
+                on(Some("laptop"), "web", no_color, area),
+                (
+                    "│  laptop  web           │".to_owned(),
+                    " laptop [ Cancel ]".to_owned()
+                )
+            );
+            for hostile in [
+                "laptop: web",
+                " laptop  web",
+                " 東京  e\u{301}",
+                "[ Cancel ]",
+            ] {
+                for machine in [None, Some(climon2_monitor::LOCAL)] {
+                    let (line, reversed) = on(machine, hostile, no_color, area);
+                    assert_eq!(reversed, "[ Cancel ]", "{hostile:?}");
+                    assert!(line.starts_with(&format!("│ {hostile}")), "{line}");
+                }
+                let (_, reversed) = on(Some("yak"), hostile, no_color, area);
+                assert_eq!(reversed, " yak [ Cancel ]", "{hostile:?}");
+            }
+        }
+        let narrow = Rect::new(0, 0, 28, 8);
+        let (line, reversed) = on(
+            Some("a-machine-with-a-long-name"),
+            "web • top",
+            None,
+            narrow,
+        );
+        assert_eq!(line, "│  a-machine-wit…  web • … │");
+        assert_eq!(reversed, " a-machine-wit… [ Cancel ]");
+        // A local session's label has the whole line.
+        let whole = "a label of 24 cells here";
+        let (line, _) = on(None, whole, None, narrow);
+        assert_eq!(line, format!("│ {whole} │"));
     }
 }

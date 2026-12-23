@@ -13,7 +13,7 @@ mod support;
 
 use climon2_link::{Advertisement, Session};
 use climon2_test_term::{
-    Terminal,
+    Mouse, MouseButton, Terminal,
     dialog::{LINKS, boxed},
     give_up,
     refusing::Refusing,
@@ -23,8 +23,9 @@ use std::{fs, io::Read};
 use support::{
     Package, UNTIMED, kill_session,
     pair::{
-        StillLinks, disconnect, fingerprint, framed_monitor_in, framed_monitor_on, host_name, kept,
-        leave, links, links_file, lists, pair, pair_piped, rename, second_host_name,
+        StillLinks, disconnect, fingerprint, framed_monitor, framed_monitor_in, framed_monitor_on,
+        host_name, kept, leave, links, links_file, lists, pair, pair_piped, rename,
+        second_host_name,
     },
     proxy::Proxy,
     remote::RELAYED,
@@ -238,10 +239,7 @@ fn dlg_01_the_dialog_lists_every_relay_in_its_state() {
     let addresses: Vec<_> = (0..5).map(address).collect();
 
     let mut monitor = framed_monitor_on(&hub, DIALOG_COLS, &still.monitor());
-    lists(
-        &mut monitor,
-        &[&["local", LOCAL_COMMAND], &["yak", RELAYED]],
-    );
+    lists(&mut monitor, &[&[LOCAL_COMMAND], &["yak", RELAYED]]);
     let today = |screen: &str| {
         dialog(screen).is_some_and(|lines| {
             lines
@@ -331,7 +329,7 @@ fn dlg_01_the_dialog_lists_every_relay_in_its_state() {
     yak.kill();
     // LNK-08: the link's loss raises a notice toast naming the relay and
     // the label its rows now show.
-    let toasted = |screen: &str| screen.contains("yak: Link lost");
+    let toasted = |screen: &str| screen.contains(" yak  Link lost");
     if monitor.wait_for_screen(toasted).is_err() {
         panic!("no toast:\n{}", monitor.screen());
     }
@@ -369,6 +367,113 @@ fn dlg_01_the_dialog_lists_every_relay_in_its_state() {
     yak.stop();
     kill_session(&hub, &local);
     hub.assert_clean();
+}
+
+/// Clicks the left button on the backdrop, at the host's bottom left.
+fn click_outside(monitor: &mut Terminal) {
+    let left = MouseButton::Left;
+    monitor.mouse(Mouse::Press(left), 25, 0).unwrap();
+    monitor.mouse(Mouse::Release(left), 25, 0).unwrap();
+}
+
+/// LNK-05 and LNK-06 (Monitor, #1485): a click outside the dialog leaves an
+/// open form as it is, what was typed included; outside the Forget
+/// confirmation it is Cancel, back to the table, forgetting nothing; and
+/// outside the table it closes the dialog.
+#[test]
+fn lnk_06_a_click_outside_closes_the_dialog_but_not_a_form() {
+    let hub = Package::new();
+    let pi = StandInRelay::advertising(vec![advertised(1, "pi-cmd")]);
+    paired(&hub, &pi);
+    rename(&hub, &["pi"]);
+    let mut monitor = framed_monitor(&hub);
+    lists(&mut monitor, &[&["pi", "pi-cmd"]]);
+    open(&mut monitor);
+    monitor.send("e").unwrap();
+    shows(&mut monitor, LINKS, &["Edit the relay", "Name    pi"]);
+    click_outside(&mut monitor);
+    // What is typed after the click still goes to the form.
+    types(&mut monitor, "lot");
+    shows(&mut monitor, LINKS, &["Edit the relay", "Name    pilot"]);
+    monitor.send(ESCAPE).unwrap();
+    row(&mut monitor, &["pi", "Linked"]);
+
+    monitor.send("\x1b[3~").unwrap();
+    let title = " Forget the relay ";
+    shows(&mut monitor, title, &["[ Cancel ]  [ Forget ]"]);
+    click_outside(&mut monitor);
+    let cancelled = |screen: &str| !screen.contains("╭─ Forget the relay ");
+    monitor.wait_for_screen(cancelled).unwrap();
+    row(&mut monitor, &["pi", "Linked"]);
+    assert_eq!(names(&hub), ["pi"], "forgets nothing");
+    click_outside(&mut monitor);
+    let gone = |screen: &str| !screen.contains("╭─ links ");
+    monitor.wait_for_screen(gone).unwrap();
+    leave(monitor);
+}
+
+/// The host's row and column where `text` starts on `screen`.
+fn cell_of(screen: &str, text: &str) -> (usize, usize) {
+    let mut lines = screen.lines().enumerate();
+    let found = lines.find_map(|(row, line)| {
+        let at = line.find(text)?;
+        Some((row, line[..at].chars().count()))
+    });
+    found.unwrap_or_else(|| panic!("no {text:?}:\n{screen}"))
+}
+
+/// LNK-06 (Monitor, #1488): each wheel notch over the dialog moves the
+/// highlight one relay, stopping at the ends, and the detail strip and the
+/// commands follow it; over an open form, over the Forget confirmation and
+/// outside the dialog the wheel does nothing. It asks nothing of a relay.
+#[test]
+fn lnk_06_the_wheel_moves_the_highlight_on_the_table_alone() {
+    let hub = Package::new();
+    let relays: Vec<_> = [(1, "pi-cmd"), (2, "yak-cmd")]
+        .map(|(id, command)| StandInRelay::advertising(vec![advertised(id, command)]))
+        .into();
+    for relay in &relays {
+        paired(&hub, relay);
+    }
+    rename(&hub, &["pi", "yak"]);
+    let mut monitor = framed_monitor(&hub);
+    lists(&mut monitor, &[&["pi", "pi-cmd"], &["yak", "yak-cmd"]]);
+    let prints = [0, 1].map(|index| format!("Fingerprint {}", relay_print(&hub, index)));
+    let turn = |monitor: &mut Terminal, notch: Mouse, (row, column): (usize, usize)| {
+        monitor.mouse(notch, row, column).unwrap();
+    };
+    open(&mut monitor);
+    shows(&mut monitor, LINKS, &[&prints[0]]);
+    let over = cell_of(&monitor.screen(), &prints[0]);
+    turn(&mut monitor, Mouse::WheelUp, over);
+    turn(&mut monitor, Mouse::WheelDown, over);
+    shows(&mut monitor, LINKS, &[&prints[1], "P Pair  D Disconnect"]);
+    turn(&mut monitor, Mouse::WheelDown, over);
+    turn(&mut monitor, Mouse::WheelUp, (25, 0));
+
+    // Edit opens on yak: nothing since moved the highlight off it.
+    monitor.send("e").unwrap();
+    shows(&mut monitor, LINKS, &["Edit the relay", "Name    yak"]);
+    let form = cell_of(&monitor.screen(), "Name    yak");
+    turn(&mut monitor, Mouse::WheelUp, form);
+    monitor.send(ESCAPE).unwrap();
+    shows(&mut monitor, LINKS, &[&prints[1]]);
+    monitor.send("\x1b[3~").unwrap();
+    let title = " Forget the relay ";
+    shows(&mut monitor, title, &["[ Cancel ]  [ Forget ]"]);
+    let asking = cell_of(&monitor.screen(), "[ Cancel ]");
+    turn(&mut monitor, Mouse::WheelUp, asking);
+    monitor.send(ESCAPE).unwrap();
+    let cancelled = |screen: &str| !screen.contains("╭─ Forget the relay ");
+    monitor.wait_for_screen(cancelled).unwrap();
+    shows(&mut monitor, LINKS, &[&prints[1]]);
+    turn(&mut monitor, Mouse::WheelUp, over);
+    shows(&mut monitor, LINKS, &[&prints[0]]);
+    row(&mut monitor, &["pi", "Linked"]);
+    row(&mut monitor, &["yak", "Linked"]);
+    assert_eq!(names(&hub), ["pi", "yak"]);
+    close(&mut monitor);
+    leave(monitor);
 }
 
 /// DLG-02 (#474, items 9, 11 and 13): one form edits a relay's name and
@@ -482,6 +587,7 @@ fn dlg_02_one_form_edits_a_relay_and_forget_asks_first() {
 /// this hub monitor, the dialog says Pair again and asks only for a PIN.
 #[test]
 fn pair_09_the_dialog_pairs_names_and_pairs_again() {
+    use climon2_test_term::{AnsiColor, Color};
     let hub = Package::new();
     let taken = StandInRelay::advertising(vec![advertised(1, "taken-cmd")]);
     paired(&hub, &taken);
@@ -562,6 +668,18 @@ fn pair_09_the_dialog_pairs_names_and_pairs_again() {
     let own = links_file(&hub, "relays.json").unwrap();
     let own = fingerprint(own["relays"][1]["public_key"].as_str().unwrap());
     relay.forget(&own[..9]);
+    // LNK-08 (#1492): the mark's toast says so after the relay's chip, its
+    // border in that label's colour.
+    give_up::wait_for("the Pair again toast in its label's colour", || {
+        let screen = monitor.screen();
+        let found = screen.lines().enumerate().find_map(|(row, line)| {
+            let at = line.find("│  yak  Pair again │")?;
+            Some((row, line[..at].chars().count()))
+        });
+        let (row, left) = found?;
+        let side = monitor.cells(row)[left].foreground;
+        (side == Color::Ansi(AnsiColor::White)).then_some(())
+    });
     row(&mut monitor, &["yak", "Pair again", RELEASE, &address]);
     monitor.send("\x1b[B").unwrap();
     shows(&mut monitor, LINKS, &["P Pair again  E Edit"]);

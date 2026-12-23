@@ -234,7 +234,7 @@ cancel.
 ### The names a relay can have
 
 A relay's name tells its sessions from this machine's, which the
-[large sessions drawer](sessions-drawer.md) lists under the machine `local`.
+[links slot](chrome.md#the-links-slot) names `local`.
 So, by the
 [owner decision on #1199](https://github.com/jackgeek/climon2/issues/1199), a
 relay can have any name but these:

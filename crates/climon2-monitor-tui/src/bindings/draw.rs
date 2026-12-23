@@ -9,14 +9,21 @@ use crate::dialog::{self, Look, cells};
 const WIDEST: u16 = 96;
 const ASKING: u16 = 60;
 
+/// What the drawn screen tells the frame: where it is, or the confirmation
+/// over it, which a click outside closes; and the capture prompt and any
+/// confirmation, which a toast keeps clear of (#859).
+#[derive(Debug, Default)]
+pub(crate) struct Drawn {
+    pub(crate) area: Option<Rect>,
+    pub(crate) clear: Vec<Rect>,
+}
+
 impl KeyBindings {
     /// Draws the screen as every dialog is drawn, in `under`, the host
     /// below the band, while it is open: at most 80% of the host's height.
-    /// Returns where it drew the capture prompt and any confirmation, which
-    /// a toast keeps clear of (#859).
-    pub(crate) fn render(&self, under: Rect, look: Look, buffer: &mut Buffer) -> Vec<Rect> {
+    pub(crate) fn render(&self, under: Rect, look: Look, buffer: &mut Buffer) -> Drawn {
         if !self.open {
-            return Vec::new();
+            return Drawn::default();
         }
         let width = dialog::across(under.width, WIDEST);
         let most = u32::from(under.bottom()) * 4 / 5;
@@ -47,10 +54,11 @@ impl KeyBindings {
         Paragraph::new(lines).render(content.text, buffer);
         let capturing = matches!(self.state, State::Capturing(_));
         let prompt = capturing.then(|| last_row(content.across));
-        prompt
-            .into_iter()
-            .chain(self.confirmation(under, look, buffer))
-            .collect()
+        let asked = self.confirmation(under, look, buffer);
+        Drawn {
+            area: asked.or(Some(boxed)),
+            clear: prompt.into_iter().chain(asked).collect(),
+        }
     }
 
     /// `Enhanced keys` or `Legacy keys`, and the prefix.
@@ -178,7 +186,7 @@ impl KeyBindings {
         ]);
         let height = cells(rows).saturating_add(dialog::frame_rows(true, look.lined));
         let boxed = dialog::centred(under, (width, height));
-        let content = look.draw(boxed, title, buffer);
+        let content = look.ask(boxed, title, buffer);
         let lines = vec![Line::from(question), Line::default(), buttons];
         // Wrap::default() does not trim a line's leading whitespace, and
         // none of these lines has any: trimming would change nothing.
@@ -241,6 +249,7 @@ fn last_row(area: Rect) -> Rect {
 mod tests {
     use super::super::tests::*;
     use super::*;
+    use crate::dialog::tests::BARE;
 
     /// KEY-08: on a legacy host the header says `Legacy keys` and the
     /// prefix as `Ctrl+5`; each row shows a command's name, its keys in
@@ -464,25 +473,43 @@ mod tests {
         screen.input(&bytes(ENTER));
         let mut buffer = Buffer::empty(Rect::new(0, 0, 100, 40));
         let drawn = screen.render(Rect::new(0, 1, 100, 39), LINED, &mut buffer);
-        let [prompt] = drawn[..] else {
+        let [prompt] = drawn.clear[..] else {
             panic!("{drawn:?}")
         };
+        assert_eq!(drawn.area, Some(Rect::new(2, 4, 96, 32)), "the screen");
         let rows = within(&buffer, prompt);
         assert_eq!(rows.len(), 1, "{rows:#?}");
         assert!(rows[0].contains("Press a key for Jump"), "{rows:#?}");
         screen.input(&bytes(b"\x19"));
         let mut buffer = Buffer::empty(Rect::new(0, 0, 100, 40));
         let drawn = screen.render(Rect::new(0, 1, 100, 39), LINED, &mut buffer);
-        let [dialog] = drawn[..] else {
+        let [dialog] = drawn.clear[..] else {
             panic!("{drawn:?}")
         };
+        assert_eq!(drawn.area, Some(dialog));
         let rows = within(&buffer, dialog);
         assert!(rows[0].starts_with("╭─ Replace key "), "{rows:#?}");
         assert!(rows[rows.len() - 1].starts_with('╰'), "{rows:#?}");
     }
 
-    /// KEY-08: on a host too narrow for a confirmation's text, the dialog
-    /// is still drawn, within the host.
+    /// KEY-08 and CHR-11 (pure supplement): a confirmation takes a heading's
+    /// row with chrome off, where its line takes two with chrome on.
+    #[test]
+    fn key_08_a_confirmation_with_chrome_off_has_a_heading_row() {
+        let home = home();
+        let mut screen = closed(&home.layout);
+        screen.open();
+        screen.input(&bytes(b"R"));
+        let area = Rect::new(0, 1, 100, 39);
+        let height = |look| {
+            let mut buffer = Buffer::empty(Rect::new(0, 0, 100, 40));
+            screen.render(area, look, &mut buffer).clear[0].height
+        };
+        assert_eq!((height(BARE), height(LINED)), (5, 6));
+    }
+
+    /// KEY-08: on a host too narrow for a confirmation's text, or for any,
+    /// the dialog is still drawn, within the host.
     #[test]
     fn key_08_a_confirmation_on_a_narrow_host_still_draws() {
         let home = home();
@@ -490,14 +517,16 @@ mod tests {
         screen.open();
         screen.input(&bytes(DELETE));
         screen.input(&bytes(b"R"));
-        let area = Rect::new(0, 1, 8, 11);
-        let mut buffer = Buffer::empty(Rect::new(0, 0, 8, 12));
-        let drawn = screen.render(area, LINED, &mut buffer);
-        let [dialog] = drawn[..] else {
-            panic!("{drawn:?}")
-        };
-        assert_eq!(dialog.intersection(area), dialog);
-        let rows = within(&buffer, dialog);
-        assert!(rows[0].starts_with('╭'), "{rows:#?}");
+        for cols in [8, 4] {
+            let area = Rect::new(0, 1, cols, 11);
+            let mut buffer = Buffer::empty(Rect::new(0, 0, cols, 12));
+            let drawn = screen.render(area, LINED, &mut buffer);
+            let [dialog] = drawn.clear[..] else {
+                panic!("{drawn:?}")
+            };
+            assert_eq!(dialog.intersection(area), dialog);
+            let rows = within(&buffer, dialog);
+            assert!(rows[0].starts_with('╭'), "{rows:#?}");
+        }
     }
 }

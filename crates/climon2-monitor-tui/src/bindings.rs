@@ -4,10 +4,11 @@
 //! with its keys in Direct and Prefixed mode and where they come from.
 //! Enter captures a new key for the highlighted command, refusing keys
 //! that cannot be bound with why; Delete removes one of its keys, `R`
-//! resets it and `Shift+R` resets every command after a confirmation.
+//! resets it and `Shift+R` resets every command after a confirmation. A
+//! wheel notch over the list moves the highlight as Up and Down do.
 //! Every change is saved to `keybindings.toml` through the library's
 //! [`Bindings`].
-use crate::{keys, router::Key as HostKey, router::Routed};
+use crate::{keys, mouse::Mouse, router::Key as HostKey, router::Routed};
 use climon2_monitor::{
     command::{
         Bindings, Capture, Code, Command, Key, KeyMode, Keymap, LibraryCommand, Mark, marks,
@@ -154,12 +155,18 @@ impl KeyBindings {
         self.open && matches!(self.state, State::Capturing(_))
     }
 
-    /// Input while it is open; pastes and mouse reports do nothing, and a
-    /// paste is never captured. Returns whether the keys changed.
+    /// Input while it is open; pastes do nothing, and are never captured.
+    /// Returns whether the keys changed.
     pub(crate) fn input(&mut self, input: &Routed) -> bool {
-        let Some((key, named)) = named(input) else {
-            return false;
-        };
+        if let Routed::Mouse(mouse) = input {
+            return self.mouse(*mouse);
+        }
+        named(input).is_some_and(|(key, named)| self.pressed(key, named))
+    }
+
+    /// A key for the list, the capture or the confirmation, whichever is
+    /// open. Returns whether the keys changed.
+    fn pressed(&mut self, key: &HostKey, named: Option<Key>) -> bool {
         let message = self.message.take();
         match std::mem::replace(&mut self.state, State::Browsing) {
             State::Browsing => self.browse(key, message),
@@ -167,6 +174,15 @@ impl KeyBindings {
             State::Replacing(capture, replace) => self.replacing(key, capture, replace),
             State::ResettingAll(reset) => self.resetting(key, reset),
         }
+    }
+
+    /// A wheel notch in the list moves the highlight a command, what the
+    /// last action said staying; one while a key is captured or a
+    /// confirmation asks, and any other report, does nothing.
+    fn mouse(&mut self, mouse: Mouse) -> bool {
+        let browsing = matches!(self.state, State::Browsing);
+        let notch = mouse.notch().filter(|_| browsing);
+        notch.is_some_and(|by| self.step(by))
     }
 
     fn highlighted(&self) -> Command {
@@ -487,6 +503,53 @@ pub(crate) mod tests {
         assert_eq!(text(), "version = 1\n\n[bindings]\n");
         let palette = Command::by_id("palette").unwrap();
         assert_eq!(screen.keymap().keys(palette).len(), 1);
+    }
+
+    /// KEY-08 (pure supplement, #1488): each wheel notch moves the
+    /// highlight one command, never wrapping and changing no key, and what
+    /// the last action said stays until the next key; it does nothing while
+    /// a key is captured or a confirmation asks.
+    #[test]
+    fn key_08_the_wheel_moves_the_highlight_only_in_the_list() {
+        let home = home();
+        let mut screen = closed(&home.layout);
+        screen.open();
+        let wheel = |code: u16| {
+            Routed::Mouse(crate::mouse::Mouse {
+                code,
+                column: 9,
+                row: 9,
+                released: false,
+            })
+        };
+        let (up, down) = (wheel(64), wheel(65));
+        let all = commands();
+        assert!(!screen.input(&up));
+        assert_eq!(screen.highlighted(), all[0], "no wrap");
+        screen.message = Some("said".to_owned());
+        assert!(!screen.input(&down));
+        assert_eq!(screen.highlighted(), all[1]);
+        assert_eq!(screen.message.as_deref(), Some("said"));
+        assert!(!screen.input(&wheel(0)), "a click");
+        assert_eq!(screen.highlighted(), all[1]);
+        screen.input(&up);
+        assert_eq!(screen.highlighted(), all[0]);
+        for _ in 0..all.len() {
+            screen.input(&down);
+        }
+        assert_eq!(Some(&screen.highlighted()), all.last(), "no wrap");
+
+        screen.highlight = 0;
+        screen.input(&bytes(ENTER));
+        screen.input(&down);
+        assert!(screen.capturing(), "still awaited");
+        screen.input(&ESCAPE);
+        assert_eq!(screen.highlighted(), all[0], "while capturing");
+        screen.input(&bytes(b"R"));
+        screen.input(&down);
+        assert!(matches!(screen.state, State::ResettingAll(false)));
+        screen.input(&ESCAPE);
+        assert_eq!(screen.highlighted(), all[0], "over the confirmation");
     }
 
     /// KEY-09 (pure supplement, #854): on a kitty host the screen binds the

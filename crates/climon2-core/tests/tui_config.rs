@@ -382,6 +382,14 @@ fn set01_each_fault_is_refused_with_the_listed_message() {
             "tui.theme.palette.match.italic must be true or false".to_owned(),
         ),
         (
+            "tui.theme.machine.inverted = 1".to_owned(),
+            "tui.theme.machine.inverted must be true or false".to_owned(),
+        ),
+        (
+            "tui.theme.machine = true".to_owned(),
+            "tui.theme.machine must be a table".to_owned(),
+        ),
+        (
             "tui.theme.status.running.fill = \"yes\"".to_owned(),
             "tui.theme.status.running.fill must be true or false".to_owned(),
         ),
@@ -449,6 +457,28 @@ fn set01_each_fault_is_refused_with_the_listed_message() {
 fn set01_only_the_first_error_is_reported() {
     let text = "[tui]\nshow_key_hints = 1\nanimations = 1\ncolor = 1";
     assert_eq!(refusal(text), "tui.show_key_hints must be true or false");
+}
+
+/// SET-01 (#1474): the machine chip is inverted in the default colours
+/// unless `tui.theme.machine` says otherwise, each key keeping its default
+/// when the file leaves it out.
+#[test]
+fn set01_the_machine_chip_is_inverted_unless_set() {
+    let inverted = style(Color::Default, false, true, false);
+    assert_eq!(TuiSettings::default().theme.machine, inverted);
+    assert_eq!(
+        tui("[tui.theme.status]\nidle = { bold = true }")
+            .theme
+            .machine,
+        inverted
+    );
+    let coloured = tui("[tui.theme.machine]\ncolor = \"cyan\"").theme.machine;
+    assert_eq!(coloured, style(ansi(6), false, true, false));
+    let quiet = tui("[tui.theme]\nmachine = { inverted = false, bold = true }");
+    assert_eq!(
+        quiet.theme.machine,
+        style(Color::Default, true, false, false)
+    );
 }
 
 /// SET-01 (`fill`, #1473): a file without the key keeps each style's own

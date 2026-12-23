@@ -153,9 +153,10 @@ remote, in place of local ones:
    `s001`..., are local and write at the background rate.
 2. That user runs `c2 relay --listen 127.0.0.1:0` at the default
    `relay.limits`. The case's hub monitor pairs with it as `c2 monitor pair`
-   does, with the PIN its pair box shows, and names it `relay`: the host name
-   it suggests can be 64 bytes long, which leaves the sessions drawer's rows
-   no room for the titles the harness finds sessions by (#1214).
+   does, with the PIN its pair box shows, and names it `r`: its chip then
+   leaves the sessions drawer's rows room for the titles the harness finds
+   sessions by, beside the widest status on 80 columns. The host name the
+   relay suggests can be 64 bytes long and leave none (#1214).
 3. The hub monitor dials a loopback forwarder in the harness rather than the
    relay. The forwarder carries the hub monitor's bytes at once and the
    relay's at 65536 B/s, a quarter of one remote session's output, with a

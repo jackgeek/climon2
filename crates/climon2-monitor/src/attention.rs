@@ -39,14 +39,14 @@ impl HostReport {
 
 /// [`NO_ATTENTION`], from when the attention jump found nothing until
 /// [`NOTICE_FOR`] has passed.
-/// Prefix+c's confirmation shows the same way, with its own text (#476).
+/// Ctrl+Y's confirmation shows the same way, with its own text (#476).
 #[derive(Default)]
 pub(crate) struct Notice {
     since: Option<(Instant, Cow<'static, str>)>,
 }
 
 impl Notice {
-    /// Prefix+j found nothing at `now`: the notice shows afresh.
+    /// Ctrl+F found nothing at `now`: the notice shows afresh.
     pub(crate) fn show(&mut self, now: Instant) {
         self.say(now, NO_ATTENTION);
     }
@@ -56,7 +56,7 @@ impl Notice {
         self.since = Some((now, text.into()));
     }
 
-    /// Prefix+j found a session: no notice.
+    /// Ctrl+F found a session: no notice.
     pub(crate) fn clear(&mut self) {
         self.since = None;
     }

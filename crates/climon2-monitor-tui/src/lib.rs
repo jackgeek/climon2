@@ -10,6 +10,7 @@
 
 mod annotations;
 mod attention;
+mod backdrop;
 mod bindings;
 mod clipboard;
 mod command_palette;
@@ -317,6 +318,19 @@ impl Device {
         }
     }
 
+    /// Whether a click on the backdrop closes the topmost dialog, or
+    /// cancels it if it is a confirmation (#1485): it does not close a
+    /// links form or a key being captured, and the annotations editor is
+    /// no dialog.
+    fn dismissible(&self) -> bool {
+        match self.context().modal {
+            Some(Modal::KeyBindings) => !self.bindings.capturing(),
+            Some(Modal::LinksDialog) => !self.links.typing(),
+            Some(Modal::Palette | Modal::SessionsList | Modal::Confirmation) => true,
+            Some(Modal::AnnotationsEditor | Modal::Pairing) | None => false,
+        }
+    }
+
     /// The screen gives the small sessions drawer the columns it takes at
     /// `now`.
     fn resessioned(&mut self, now: Instant) {
@@ -456,6 +470,8 @@ const _: fn(&library::Action) = |action| match action {
     // Bell on and off, the first-run toast and the notices shown while the
     // drawers are hidden (#859).
     | library::Action::Look(Look::Toast(library::Toasting::Notice(..)))
+    // A link toast (#1474).
+    | library::Action::Look(Look::Toast(library::Toasting::Link(..)))
     // A frame with no room or clear spot for the shown toast.
     | library::Action::Look(Look::Toast(library::Toasting::Requeue))
     // Leaving the sessions drawer back to the selected session.

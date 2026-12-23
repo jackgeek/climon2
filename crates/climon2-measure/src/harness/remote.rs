@@ -34,11 +34,11 @@ pub const LINK_RATE: u32 = 64 * 1024;
 const SETTLED: Duration = Duration::from_secs(1);
 const ROWS: u16 = 24;
 const COLS: u16 = 120;
-/// The name the hub monitor gives the relay, no wider than the `local` the
-/// large sessions drawer shows beside this machine's sessions: the relay
-/// suggests its host name, which can leave a row no room for its title
-/// (#1214).
-const NAME: &str = "relay";
+/// The name the hub monitor gives the relay: one letter, whose chip leaves a
+/// row of the large sessions drawer room for its whole title on 80 columns,
+/// beside the widest status (#1474). The relay suggests its host name, which
+/// leaves none (#1214).
+const NAME: &str = "r";
 /// The key bar of a relay nobody is linked to.
 const KEYS: &str = " p Pair  f Forget  s Stop";
 

@@ -20,18 +20,11 @@ pub fn header(screen: &str) -> &str {
     header.unwrap_or(band).trim_start()
 }
 
-/// Whether the header names the session labelled `label`, a remote one
-/// after its `machine: `.
+/// Whether the header names the session labelled `label`, a remote one too:
+/// the band shows no machine (#1474).
 pub fn names(screen: &str, label: &str) -> bool {
-    let header = header(screen);
-    let labelled = |text: &str| {
-        text.strip_prefix(label)
-            .is_some_and(|rest| rest.starts_with(' '))
-    };
-    let remote = header
-        .split_once(": ")
-        .is_some_and(|(machine, rest)| !machine.contains(' ') && labelled(rest));
-    labelled(header) || remote
+    let rest = header(screen).strip_prefix(label);
+    rest.is_some_and(|rest| rest.starts_with(' '))
 }
 
 /// How many columns the small sessions drawer shows with chrome on: the
@@ -98,9 +91,16 @@ pub fn small_rows(screen: &str, columns: usize) -> Vec<SmallRow> {
 }
 
 /// Whether a toast has begun to show: its border is drawn clockwise from
-/// its top-left corner, which the monitor draws nowhere else.
+/// its top-left corner. A dialog has the same corner (#1492), but a titled
+/// one goes on with its title, `╭─ sessions `, as no toast does. Without a
+/// title, the command palette and a confirmation look the same as a toast
+/// here, so ask this only while neither is open.
 pub fn toast_begun(screen: &str) -> bool {
-    screen.contains('┌')
+    let titled = |after: &str| {
+        let title = after.strip_prefix("─ ");
+        title.is_some_and(|title| !title.starts_with([' ', '\n']) && !title.is_empty())
+    };
+    screen.split('╭').skip(1).any(|after| !titled(after))
 }
 
 /// Whether a toast says `text`: its line starts so after its border and a
@@ -124,17 +124,16 @@ mod tests {
         assert_eq!(header(""), "");
     }
 
-    /// The whole label is named, a remote session's after its machine; no
-    /// other row names one.
+    /// The whole label is named, and not a title that starts with a
+    /// machine's name as one of that machine's; no other row names one.
     #[test]
     fn the_header_names_the_whole_label() {
         assert!(names(" s001    Running ", "s001"));
         assert!(names(" c2     ⌕ ≪  s001    Running ", "s001"));
         assert!(!names(" s0012    Running ", "s001"));
         assert!(!names(" s001", "s001"), "cut short");
-        assert!(names(" laptop: r006    Running ", "r006"));
-        assert!(!names(" a b: r006    Running ", "r006"));
-        assert!(!names(" laptop: r0061    Running ", "r006"));
+        assert!(!names(" laptop: r006    Running ", "r006"));
+        assert!(names(" laptop: r006    Running ", "laptop: r006"));
         assert!(!names(" n001    Idle \n s001    Running ", "s001"));
     }
 
@@ -196,11 +195,14 @@ mod tests {
     /// it says its whole text.
     #[test]
     fn a_toast_begins_with_its_corner_and_then_says_its_text() {
-        let begun = "xx┌───\nxx    \n";
-        assert!(toast_begun(begun) && !toast_says(begun, "s001"));
-        let whole = "┌──────┐\n│ s001 │\n└──────┘\n";
+        for begun in ["xx╭\nxx \n", "xx╭─  \nxx    \n", "xx╭─ \n", "xx╭───\n"] {
+            assert!(toast_begun(begun) && !toast_says(begun, "s001"), "{begun}");
+        }
+        let whole = "╭──────╮\n│ s001 │\n╰──────╯\n";
         assert!(toast_begun(whole) && toast_says(whole, "s001"));
         assert!(!toast_says(whole, "s00"));
-        assert!(!toast_begun("╭─ sessions ─╮\n│ s001 │\n"));
+        let list = "╭─ sessions ─╮\n│ s001 │\n";
+        assert!(!toast_begun(list), "a titled dialog");
+        assert!(toast_begun(&format!("{list}{whole}")), "over a dialog");
     }
 }

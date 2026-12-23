@@ -61,11 +61,13 @@ pub(crate) struct Look<'a> {
     pub(crate) dialog: dialog::Look,
 }
 
-/// What a drawn dialog tells the frame: where the forget confirmation is,
+/// What a drawn dialog tells the frame: where it is, or the forget
+/// confirmation over it, which a click outside closes; where that confirmation is,
 /// which a toast keeps clear of (#859), and where the terminal's cursor
 /// shows, in a form's focused field.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Drawn {
+    pub(crate) area: Option<Rect>,
     pub(crate) confirmation: Option<Rect>,
     pub(crate) cursor: Option<HostCursor>,
 }
@@ -110,6 +112,7 @@ impl LinksDialog {
             .forgetting()
             .map(|asked| boxed(asked, look.dialog, under, buffer));
         Drawn {
+            area: confirmation.or(Some(area)),
             confirmation,
             cursor,
         }
@@ -346,7 +349,11 @@ impl Space {
 
     /// The dialog's inside at its tallest, wherever it is.
     fn inside(self) -> Inside {
-        let whole = Rect::new(0, 0, self.width, self.tallest);
+        let whole = Rect {
+            width: self.width,
+            height: self.tallest,
+            ..Rect::ZERO
+        };
         dialog::inside(whole, true, self.lined)
     }
 
@@ -596,20 +603,22 @@ fn boxed(forgetting: &Forgetting, look: dialog::Look, under: Rect, buffer: &mut 
 #[cfg(test)]
 mod tests {
     use super::super::tests::*;
+    use crate::router::{Key, Routed};
     use ratatui::style::Color;
     use unicode_width::UnicodeWidthStr;
 
     /// LNK-02 (pure supplement): a dialog too short for any relay's row
     /// beside its heading, detail strip and key bar still shows the
-    /// highlighted relay's row.
+    /// highlighted relay's row, down to one with room for that row alone
+    /// under the heading.
     #[test]
     fn lnk_02_a_dialog_too_short_for_the_table_shows_the_highlighted_row() {
-        let (lines, reversed) = rendered(&opened(), &relays(), 100, 9);
-        assert!(reversed.contains("buildbox"), "{lines:#?}");
-        assert!(
-            lines.iter().any(|line| line.contains("buildbox")),
-            "{lines:#?}"
-        );
+        let (mut dialog, relays) = (opened(), relays());
+        inputs(&mut dialog, &[Routed::Key(Key::Cursor(b'B'))], &relays);
+        for rows in 4..10 {
+            let (lines, reversed) = rendered(&dialog, &relays, 100, rows);
+            assert!(reversed.contains("yak"), "{rows} rows: {lines:#?}");
+        }
     }
 
     /// STA-09 (pure supplement, #848): in a dialog whose NAME column is

@@ -166,12 +166,19 @@ const fn border(path: &'static str, color: &'static str, description: &'static s
 
 const PLAIN: [bool; 5] = [false; 5];
 const BOLD: [bool; 5] = [true, false, false, false, false];
+const INVERTED: [bool; 5] = [false, true, false, false, false];
 const BRIGHTENED: [bool; 5] = [false, true, false, false, true];
 const ITALIC: [bool; 5] = [false, false, true, false, false];
 const FILL: [bool; 5] = [false, false, false, true, false];
 
-/// `tui.theme`: 35 settings, one for each style.
-pub(super) const THEME: [Setting; 35] = [
+/// `tui.theme`: 36 settings, one for each style.
+pub(super) const THEME: [Setting; 36] = [
+    style(
+        "tui.theme.machine",
+        "default",
+        INVERTED,
+        "How the chip that names a remote session's machine is drawn.",
+    ),
     style(
         "tui.theme.status.needs_attention",
         "yellow",

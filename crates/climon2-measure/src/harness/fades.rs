@@ -90,7 +90,9 @@ enum Toward {
 }
 
 /// Whether any of `cells` is faded: drawn in a direct colour, which with
-/// these colour replies only a fade draws.
+/// these colour replies only a fade draws. The monitor's environment names
+/// no 24-bit colour (`COLORTERM`), so nothing at rest is drawn in one: not a
+/// dialog's line, its backdrop or the highlight.
 fn faded(cells: &[Cell]) -> bool {
     cells
         .iter()

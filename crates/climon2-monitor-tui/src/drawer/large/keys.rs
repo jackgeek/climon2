@@ -79,7 +79,7 @@ impl Large {
     /// Moves the highlight `by` rows among the matching ones, stopping at
     /// either end, and keeps it in view; with nothing highlighted,
     /// highlights the first match.
-    fn navigate(&mut self, pressed: Pressed, by: isize) -> Said {
+    pub(super) fn navigate(&mut self, pressed: Pressed, by: isize) -> Said {
         let matching = self.matching(pressed.rows);
         let Some(last) = matching.len().checked_sub(1) else {
             return Said::Nothing;
@@ -99,11 +99,11 @@ impl Large {
     }
 }
 
-/// What a key acts on.
+/// What a key, or a wheel notch, acts on.
 #[derive(Clone, Copy)]
-struct Pressed<'a> {
-    rows: &'a [View],
-    place: Place,
+pub(super) struct Pressed<'a> {
+    pub(super) rows: &'a [View],
+    pub(super) place: Place,
 }
 
 /// What a key does to the large drawer.
