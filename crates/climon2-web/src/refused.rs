@@ -53,38 +53,12 @@ impl Reason {
 
     /// The reason's word in a record.
     pub(crate) fn word(self) -> &'static str {
-        match self {
-            Self::Address => "address",
-            Self::Path => "path",
-            Self::Origin => "origin",
-            Self::Headers => "headers",
-            Self::Body => "body",
-            Self::Build => "build",
-            Self::Request => "request",
-            Self::NotHttp => "not_http",
-            Self::NotPaired => "not_paired",
-            Self::NoPairing => "no_pairing",
-            Self::Displaced => "displaced",
-            Self::Deadline => "deadline",
-        }
+        TOLD[self as usize].0
     }
 
     /// The reason as a terminal line says it, after a number.
     pub(crate) fn said(self) -> &'static str {
-        match self {
-            Self::Address => "at an address not served",
-            Self::Path => "not found",
-            Self::Origin => "not from the page",
-            Self::Headers => "with headers too large",
-            Self::Body => "with a body too large or not allowed",
-            Self::Build => "from another version's page",
-            Self::Request => "malformed",
-            Self::NotHttp => "not HTTP",
-            Self::NotPaired => "not paired",
-            Self::NoPairing => "pairing with no code outstanding",
-            Self::Displaced => "displaced by newer connections",
-            Self::Deadline => "unfinished after 10 seconds",
-        }
+        TOLD[self as usize].1
     }
 
     /// Whether one refusal for this reason has a record of its own at
@@ -94,6 +68,23 @@ impl Reason {
         self != Self::NotPaired
     }
 }
+
+/// Each reason's word in a record and its words on the terminal, in the
+/// order of [`Reason::ALL`].
+const TOLD: [(&str, &str); Reason::ALL.len()] = [
+    ("address", "at an address not served"),
+    ("path", "not found"),
+    ("origin", "not from the page"),
+    ("headers", "with headers too large"),
+    ("body", "with a body too large or not allowed"),
+    ("build", "from another version's page"),
+    ("request", "malformed"),
+    ("not_http", "not HTTP"),
+    ("not_paired", "not paired"),
+    ("no_pairing", "pairing with no code outstanding"),
+    ("displaced", "displaced by newer connections"),
+    ("deadline", "unfinished after 10 seconds"),
+];
 
 /// How many visitors were refused for each reason since the numbers were
 /// last taken.

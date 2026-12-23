@@ -177,16 +177,21 @@ impl Site {
         };
         self.pairing.turn(now.monotonic);
         let awaited = self.pairing.awaits_code();
-        Some(match self.pairing.enter(&code, browser, now.monotonic) {
-            Entry::Waiting => WAITING_FOR_APPROVAL,
-            Entry::Refused => {
-                // A wrong code has a record of its own (D6).
-                if !awaited {
-                    self.refuse(Reason::NoPairing);
-                }
-                REFUSED
-            }
-        })
+        let entry = self.pairing.enter(&code, browser, now.monotonic);
+        Some(self.entered(entry, awaited))
+    }
+
+    /// The answer to a code whose `entry` this is. One that was refused
+    /// while no code was `awaited` is counted; a wrong code is not, because
+    /// it has a record of its own (D6).
+    fn entered(&mut self, entry: Entry, awaited: bool) -> &'static str {
+        if entry == Entry::Waiting {
+            return WAITING_FOR_APPROVAL;
+        }
+        if !awaited {
+            self.refuse(Reason::NoPairing);
+        }
+        REFUSED
     }
 
     /// `POST /pair/status`: a browser asks after its pairing. None when

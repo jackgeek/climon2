@@ -6,6 +6,7 @@ use crate::{
     browsers::Paired,
     refused::Reason,
     request::Opening,
+    signin::Challenge,
     socket::{Heard, Socket, close},
 };
 use std::{
@@ -29,6 +30,27 @@ pub(crate) struct Signed {
         expect(dead_code, reason = "the browsers message of #1360 states it")
     )]
     pub(crate) since: Duration,
+}
+
+/// The paired browser that `answer` signs in on the connection that was
+/// sent `challenge`, as `desk` judges it. An answer that signs nobody in is
+/// counted.
+fn judged(desk: &mut dyn Desk, challenge: &Challenge, answer: &str) -> Option<Paired> {
+    let admitted = desk.admits(challenge, answer);
+    if admitted.is_none() {
+        desk.refused(Reason::NotPaired);
+    }
+    admitted
+}
+
+/// A socket that `heard` its visitor leave, or begin a message that is too
+/// long, is over. One that is too long is no answer of a paired browser's,
+/// and is counted as one that signs nobody in.
+fn gone(heard: &Heard, desk: &mut dyn Desk) -> Attended {
+    if *heard == Heard::TooLong {
+        desk.refused(Reason::NotPaired);
+    }
+    Attended::Over
 }
 
 impl Visitor {
@@ -106,18 +128,10 @@ impl Visitor {
         let mut heard = (0..TURN_READS).map(|_| socket.hear(stream));
         match heard.find(|heard| *heard != Heard::Quiet) {
             Some(Heard::Said(answer)) => {
-                let admitted = desk.admits(challenge, &answer);
-                if admitted.is_none() {
-                    desk.refused(Reason::NotPaired);
-                }
+                let admitted = judged(desk, challenge, &answer);
                 self.answered(admitted)
             }
-            // One that is too long is no answer of a paired browser's.
-            Some(Heard::TooLong) => {
-                desk.refused(Reason::NotPaired);
-                Attended::Over
-            }
-            Some(Heard::Over) => Attended::Over,
+            Some(heard @ (Heard::Over | Heard::TooLong)) => gone(&heard, desk),
             _ => Attended::Stays,
         }
     }

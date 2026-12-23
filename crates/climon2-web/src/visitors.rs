@@ -258,12 +258,21 @@ impl Visitor {
         Step::More
     }
 
-    /// Acts on what the bytes read so far are of the request's `head`.
+    /// Acts on what the bytes read so far are of the request's `head`. A
+    /// refusal is counted, and so is what is no request, which ends the
+    /// connection.
     fn headed(&mut self, head: Head, desk: &mut dyn Desk) -> Step {
-        if matches!(head, Head::Malformed) {
-            desk.refused(Reason::NotHttp);
-            return Step::Over;
-        }
+        let head = match head {
+            Head::Malformed => {
+                desk.refused(Reason::NotHttp);
+                return Step::Over;
+            }
+            Head::Refused(reason, answer) => {
+                desk.refused(reason);
+                Head::Complete(answer)
+            }
+            head => head,
+        };
         self.begin(head, desk);
         Step::More
     }
@@ -271,11 +280,7 @@ impl Visitor {
     /// Begins what the request's `head` asks for, once it is whole.
     fn begin(&mut self, head: Head, desk: &mut dyn Desk) {
         match head {
-            Head::Complete(answer) => self.answer(answer),
-            Head::Refused(reason, answer) => {
-                desk.refused(reason);
-                self.answer(answer);
-            }
+            Head::Complete(answer) | Head::Refused(_, answer) => self.answer(answer),
             Head::Post(posting, body) => {
                 self.stage = Stage::Posting(posting, body);
                 self.posted(desk);
