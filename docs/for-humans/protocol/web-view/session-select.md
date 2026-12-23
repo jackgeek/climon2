@@ -1,0 +1,70 @@
+# session_select
+
+A web view selects a session and takes it. See the
+[shared rules](README.md), the [glossary](../../../../GLOSSARY.md) and the
+[technical terms](../TERMS.md).
+
+**Status: implemented
+([#1339](https://github.com/jackgeek/climon2/issues/1339)) for a session that
+no other web view shows. Sharing a session between web views comes with
+[#1368](https://github.com/jackgeek/climon2/issues/1368).**
+
+## The web view sends
+
+At any time after [`hello`](hello.md), for every deliberate choice of a
+session by the user. It is one text message that holds a
+[JSON](../TERMS.md#json) object with exactly these fields:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `type` | text | `session_select` |
+| `id` | whole number from 0 | The [request's](README.md#requests) number, above that of every earlier request on the connection. |
+| `session` | text | The session reference of the session to select. |
+
+## The web monitor answers
+
+One [`result`](result.md), a text message with exactly these fields:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `type` | text | `result` |
+| `id` | whole number | The request's `id`. |
+| `error` | object or null | Null when the session is selected. Otherwise `code` and a null `text`, as the rules below say. |
+
+Then a [`selection`](selection.md) that names the session, and a
+[`show`](show.md) once the web monitor controls it.
+
+## Rules
+
+- A `result` without an error proves that the session is this web view's
+  selection and that the web monitor has asked for control of it. It does not
+  prove that control was granted: the `selection` says how that stands, and
+  the `show` comes when it was.
+- The web monitor takes control from whoever has it, a monitor in a terminal
+  included. It does so only for this message, never because a web view
+  connected.
+- From the request on, the web view draws no session until its next `show`,
+  and input made for an earlier `show` reaches no session.
+- Selecting the session that the web view already shows is allowed, and
+  brings a new `show`.
+- `gone`: no listed session has that session reference. Any text that is no
+  session reference gets this answer too. The selection does not change.
+- `unavailable`: another web view shows that session. The selection does not
+  change, and nothing changes for the other web view.
+- The web monitor reads no further message from the web view until it has
+  sent the `result`.
+- An `id` that does not rise, and a field that is missing, unknown, given
+  twice or of another type close the socket with code 4007. Nothing is
+  selected.
+
+## Example
+
+```text
+-> {"type":"session_select","id":3,"session":"0b7c…"}
+<- {"type":"result","id":3,"error":null}
+<- {"type":"selection","session":"0b7c…","view":"live","control":"acquiring",
+    "message":null,"older_omitted":false}
+<- {"type":"selection","session":"0b7c…","view":"live","control":"controlling",
+    "message":null,"older_omitted":false}
+<- {"type":"show","restoration":1,"session":"0b7c…","columns":120,"rows":40}
+```

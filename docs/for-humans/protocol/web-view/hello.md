@@ -7,9 +7,11 @@ it presents its session. See the
 
 **Status: implemented
 ([#1337](https://github.com/jackgeek/climon2/issues/1337)). The web monitor
-checks every field and answers with the state messages. What the fields say
-is acted on once a web view shows a session, from
-[#1339](https://github.com/jackgeek/climon2/issues/1339) on.**
+checks every field and answers with the state messages. Its `report` is
+acted on as every [`report`](report.md) is
+([#1339](https://github.com/jackgeek/climon2/issues/1339)). `opened`,
+`session` and `notification` are not acted on yet: a web view shows a session
+only once its user selects one.**
 
 ## The web view sends
 
@@ -30,7 +32,7 @@ waiting in between. It is one text message that holds a
 | `visible` | true or false | Whether the page can be seen. |
 | `focused` | true or false | Whether the page has the keyboard focus. |
 | `presence` | text | How much of the session shows: `covered`, `glanced` or `viewed`. |
-| `size` | object or null | `columns` and `rows`, each from 1 to 65,535. Null when there is no room for a terminal. |
+| `size` | object or null | `columns`, from 2 to 500, and `rows`, from 1 to 200: a size a session can have. Null when there is no room for a terminal. |
 | `scrolled` | true or false | Whether the page is scrolled back from the newest output. |
 | `highlighted` | text or null | The session reference of the highlighted row, if one is. |
 
