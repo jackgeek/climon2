@@ -45,6 +45,33 @@ fn pair_and_p_are_the_verb_that_pairs_a_browser() {
     assert_eq!(WebArgs::Pair.arguments(), [OsString::from("pair")]);
 }
 
+/// C1, C2, C4: `revoke` and its shortcut `r` take one browser, by its name
+/// or its browser ID, as the user typed it, and nothing else: no
+/// confirmation is asked, so there is no flag to skip one. What starts with
+/// a hyphen is no browser: `--all` comes with its own ticket (#1357).
+#[test]
+fn revoke_and_r_take_one_browser() {
+    for name in ["web", "w"] {
+        for verb in ["revoke", "r"] {
+            for browser in ["5f2c91ab", "My phone", "pair", "r", "a-b"] {
+                let revoke = WebArgs::Revoke(browser.to_owned());
+                assert_eq!(
+                    parse(&[name, verb, browser]).unwrap(),
+                    CliArgs::Web(revoke.clone())
+                );
+                let (command, forced) = parse(&[name, "-f", verb, browser]).unwrap().unforced();
+                assert_eq!((command, forced), (CliArgs::Web(revoke.clone()), true));
+                let direct = WebArgs::parse([verb, browser].map(OsString::from));
+                assert_eq!(direct.unwrap(), revoke);
+            }
+        }
+    }
+    assert_eq!(
+        WebArgs::Revoke("My phone".to_owned()).arguments(),
+        ["revoke", "My phone"].map(OsString::from)
+    );
+}
+
 /// C7: anything else is a usage error (2) that names the command, whether
 /// `c2` reads it or the web monitor's executable is handed it.
 #[test]
@@ -65,6 +92,17 @@ fn anything_else_is_a_usage_error_for_web() {
         &["pairs"],
         &["unpair"],
         &["list"],
+        &["revoke"],
+        &["r"],
+        &["revoke", "one", "two"],
+        &["revoke", "--all"],
+        &["revoke", "-a"],
+        &["revoke", "-"],
+        &["revoke", ""],
+        &["revoke", "--", "5f2c91ab"],
+        &["revoke", "-5f2c91ab"],
+        &["revoked", "5f2c91ab"],
+        &["pair", "revoke", "5f2c91ab"],
     ] {
         for name in ["web", "w"] {
             let args = [&[name][..], tail].concat();
@@ -80,6 +118,10 @@ fn anything_else_is_a_usage_error_for_web() {
         &["pair", "extra"],
         &["p", "p"],
         &["pai"],
+        &["revoke"],
+        &["revoke", "one", "two"],
+        &["revoke", "--all"],
+        &["r", "-x"],
     ] {
         let direct = WebArgs::parse(tail.iter().map(OsString::from));
         assert_eq!(direct.unwrap_err().exit_code(), 2, "{tail:?}");
@@ -95,7 +137,7 @@ fn anything_else_is_a_usage_error_for_web() {
 }
 
 /// `c2 web --help`, `c2 w -h` and `c2 --help web` show the command's help,
-/// which names its shortcut, its verb and its one option.
+/// which names its shortcut, its verbs and its one option.
 #[test]
 fn web_has_help() {
     for args in [&["web", "--help"][..], &["w", "-h"], &["--help", "web"]] {
@@ -105,14 +147,18 @@ fn web_has_help() {
     assert!(help.starts_with("usage: c2 web [-f] [<verb>]\n"), "{help}");
     assert!(help.contains("Shortcut: c2 w\n"), "{help}");
     assert!(
-        help.contains("\nVerbs:\n  pair, p  Pair a browser with the running web monitor\n"),
+        help.contains(
+            "\nVerbs:\n  pair, p    Pair a browser with the running web monitor\n  \
+             revoke, r  Revoke a paired browser, by its name or browser ID, or a passkey, by its \
+             passkey ID\n             <browser-or-passkey>\n"
+        ),
         "{help}"
     );
     let overview = cli::help(None);
     assert!(
         overview.contains(
             "\n  web, w      Run the web monitor on this machine's loopback addresses, or pair \
-             a browser with it\n"
+             or revoke a browser\n"
         ),
         "{overview}"
     );

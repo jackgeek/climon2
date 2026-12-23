@@ -97,6 +97,18 @@ fn none(why: impl ToString) -> (Notifier, Subscribers) {
     (Notifier::silent(), Subscribers::none(why))
 }
 
+/// Notifications that are not offered because this build has nothing that
+/// carries them, which the log says when one of `browsers` had subscribed.
+fn unreachable_for(browsers: usize) -> (Notifier, Subscribers) {
+    if browsers > 0 {
+        tracing::warn!(
+            browsers,
+            "notifications not sent: this build cannot reach a push service yet"
+        );
+    }
+    none(subscribers::NO_CARRIER)
+}
+
 /// What carries a request to a push service in this build, and what it
 /// is called in the log. A shipped web monitor has none yet. A test build
 /// has the push service stand-in, when the test names one.
@@ -138,13 +150,7 @@ fn started(
         }
     };
     let Some((carrier, through)) = carrier else {
-        if browsers > 0 {
-            tracing::warn!(
-                browsers,
-                "notifications not sent: this build cannot reach a push service yet"
-            );
-        }
-        return Ok(none(subscribers::NO_CARRIER));
+        return Ok(unreachable_for(browsers));
     };
     tracing::info!(browsers, through, "notifications offered");
     let outbox = Outbox {

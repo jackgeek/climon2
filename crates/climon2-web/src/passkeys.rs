@@ -17,13 +17,21 @@
 //! At most [`MOST`] passkeys are kept. One more is refused when it is
 //! begun and again when it is added, and nothing is removed to make room.
 //!
-//! So far a running web monitor alone writes the file. Removing a
-//! passkey, by a web view or by a command, comes with the revocation of
-//! paired browsers.
+//! The file is changed by the web monitor, which adds a passkey and
+//! removes one that a web view revokes, and by `c2 web revoke`, which
+//! works whether a web monitor runs or not. So whoever changes it holds
+//! a lock of its own meanwhile, `passkeys.lock`, and no change of one is
+//! lost to another's. It is not the lock of the paired browsers: nothing
+//! changes both files in one step, so neither change waits for the other
+//! and no two locks are ever held at once.
+//!
+//! Nothing here remembers what the file holds. Whatever asks reads it
+//! again, so a passkey that was removed, by whichever process, is known
+//! to nobody from the moment the file is replaced.
 use crate::{json, key::PublicKey, supplied::Supplied};
 use attested::CHALLENGE_BYTES;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use climon2_platform::key_storage::KeyStore;
+use climon2_platform::{home_lock, key_storage::KeyStore};
 use serde_json::{Value, json};
 use std::{
     io,
@@ -34,6 +42,8 @@ pub(crate) mod attested;
 
 /// The file of passkeys.
 pub(crate) const FILE: &str = "passkeys.json";
+/// The empty file that whoever changes the passkeys holds a lock on.
+const LOCK: &str = "passkeys.lock";
 /// The one version of the file so far.
 const VERSION: u64 = 1;
 /// The most passkeys that are kept (resolution #1134, item 14).
@@ -59,6 +69,11 @@ pub(crate) struct Passkey {
 }
 
 impl Passkey {
+    /// Its passkey ID, which the user knows it by.
+    pub(crate) fn id(&self) -> String {
+        self.key.passkey_id()
+    }
+
     fn written(&self) -> Value {
         json!({
             "credential": URL_SAFE_NO_PAD.encode(&self.credential),
@@ -219,9 +234,31 @@ impl Passkeys {
         self.store()?.store(FILE, kept.text().as_bytes())
     }
 
+    /// The lock that whoever changes the file holds, for as long as the
+    /// value lives, in the folder that only the user can reach. Only one
+    /// process at a time is past here, so what it reads then is what its
+    /// change replaces.
+    fn alone(&self) -> io::Result<home_lock::Held> {
+        self.store()?;
+        home_lock::wait(&self.folder.join(LOCK))
+    }
+
+    /// The passkeys that are kept, in the order they were added: none
+    /// without a file. A home that has no `web` folder has none either,
+    /// and no folder is made for the asking.
+    pub(crate) fn all(&self) -> io::Result<Vec<Passkey>> {
+        if !self.folder.exists() {
+            return Ok(Vec::new());
+        }
+        let kept = self.read()?;
+        Ok(kept.map_or_else(Vec::new, |kept| kept.passkeys))
+    }
+
     /// What the file holds. With no file, one is made that holds no
-    /// passkey and newly drawn bytes for a device to know the user by.
+    /// passkey and newly drawn bytes for a device to know the user by:
+    /// alone, so that no two processes draw different bytes.
     fn kept(&self) -> io::Result<Kept> {
+        let _alone = self.alone()?;
         if let Some(kept) = self.read()? {
             return Ok(kept);
         }
@@ -256,10 +293,30 @@ impl Passkeys {
     /// are kept, when one with its credential ID is, and when no passkey
     /// was begun in this home, which has no file then.
     pub(crate) fn add(&self, passkey: Passkey) -> Result<(), Refused> {
+        let _alone = self.alone()?;
         let mut kept = self.read()?.ok_or_else(gone)?;
         kept.takes(&passkey)?;
         kept.passkeys.push(passkey);
         Ok(self.write(&kept)?)
+    }
+
+    /// Removes every passkey with the passkey ID `id`, and gives what was
+    /// removed. Nothing, when no passkey has that ID: the file is left as
+    /// it was then, and none is made. Once this returns, the file holds
+    /// none of them.
+    pub(crate) fn remove(&self, id: &str) -> io::Result<Vec<Passkey>> {
+        let _alone = self.alone()?;
+        let Some(mut kept) = self.read()? else {
+            return Ok(Vec::new());
+        };
+        let all = std::mem::take(&mut kept.passkeys);
+        let (gone, stay): (Vec<_>, Vec<_>) =
+            all.into_iter().partition(|passkey| passkey.id() == id);
+        kept.passkeys = stay;
+        if !gone.is_empty() {
+            self.write(&kept)?;
+        }
+        Ok(gone)
     }
 }
 
@@ -269,7 +326,9 @@ pub(crate) mod tests {
     // #1134, item 14, and from the web view protocol's Adding a passkey.
     use super::*;
     use crate::{
-        key::tests::{BASE_POINT, DOUBLED, key, text as key_text},
+        key::tests::{
+            BASE_POINT, DOUBLED, PASSKEY_OF_BASE, PASSKEY_OF_DOUBLED, key, text as key_text,
+        },
         key_files,
     };
 
@@ -327,6 +386,20 @@ pub(crate) mod tests {
             name: Supplied::name(name).unwrap(),
             address: "http://localhost:7280".to_owned(),
             added: 1_797_498_720,
+        }
+    }
+
+    /// The names of `passkeys`, in order.
+    fn names(passkeys: &[Passkey]) -> Vec<&str> {
+        passkeys.iter().map(|passkey| passkey.name.text()).collect()
+    }
+
+    /// The passkey with the credential ID `credential` and the key of
+    /// the private key 1.
+    fn other(credential: &[u8], name: &str) -> Passkey {
+        Passkey {
+            key: key(BASE_POINT),
+            ..passkey(credential, name)
         }
     }
 
@@ -534,5 +607,115 @@ pub(crate) mod tests {
             "{added}"
         );
         assert!(home.file().join("kept").is_dir());
+    }
+
+    /// A passkey is removed by its passkey ID: every one with that ID
+    /// goes and no other, the bytes a device knows the user by stay, and
+    /// the file is still owner-only. An ID that no passkey has, a name
+    /// among it, changes nothing and makes no file.
+    #[test]
+    fn removing_takes_the_passkeys_with_that_id_and_no_other() {
+        let home = home();
+        assert_eq!(home.passkeys.remove(PASSKEY_OF_BASE).unwrap(), []);
+        assert!(!home.file().exists(), "nothing to change makes no file");
+        home.passkeys.begin().unwrap();
+        let laptop = passkey(&[2], "Laptop key");
+        for added in [
+            other(&[1], "Phone key"),
+            laptop.clone(),
+            other(&[3], "Twin"),
+        ] {
+            home.passkeys.add(added).unwrap();
+        }
+        assert_eq!(laptop.id(), PASSKEY_OF_DOUBLED);
+        let gone = home.passkeys.remove(PASSKEY_OF_BASE).unwrap();
+        assert_eq!(names(&gone), ["Phone key", "Twin"]);
+        assert_eq!(home.passkeys.all().unwrap(), std::slice::from_ref(&laptop));
+        assert!(home.written().contains(&format!("\"user\":\"{USER}\"")));
+        key_files::assert_owner_only_file(&home.file());
+
+        let written = home.written();
+        // Left as it is: a file that were written again would replace this.
+        key_files::hand_made_file(&home.file(), written.as_bytes());
+        let was = std::fs::metadata(home.file()).unwrap().permissions();
+        assert_eq!(home.passkeys.remove(PASSKEY_OF_BASE).unwrap(), []);
+        assert_eq!(home.passkeys.remove("Laptop key").unwrap(), [], "no name");
+        assert_eq!(std::fs::metadata(home.file()).unwrap().permissions(), was);
+        assert_eq!(home.passkeys.all().unwrap(), [laptop]);
+    }
+
+    /// A damaged file loses nobody's passkey to a removal either: it
+    /// fails, and the file is left exactly as it was.
+    #[test]
+    fn removing_from_a_damaged_file_fails_and_leaves_it() {
+        let home = home();
+        home.write("{");
+        let failed = home.passkeys.remove(PASSKEY_OF_BASE).unwrap_err();
+        let message = "passkeys.json is damaged: no passkey was added or removed";
+        assert_eq!(failed.to_string(), message);
+        assert_eq!(home.passkeys.all().unwrap_err().to_string(), message);
+        assert_eq!(home.written(), "{");
+    }
+
+    /// The passkeys that are kept are read without making anything: a
+    /// home with no `web` folder has none and gets no folder, and one
+    /// with no file has none and gets no file.
+    #[test]
+    fn asking_for_the_passkeys_makes_nothing() {
+        let home = home();
+        let web = home.folder.path().join("web");
+        assert_eq!(home.passkeys.all().unwrap(), []);
+        assert!(!web.exists());
+        climon2_platform::private::private_directory(&web).unwrap();
+        assert_eq!(home.passkeys.all().unwrap(), []);
+        assert!(!home.file().exists());
+    }
+
+    /// Whoever changes the file holds its lock first, an owner-only file
+    /// beside it: where the lock cannot be taken, no user is drawn, and
+    /// nothing is begun, added or removed.
+    #[test]
+    fn nothing_is_changed_without_the_lock() {
+        let blocked = home();
+        let lock = blocked.folder.path().join("web").join(LOCK);
+        std::fs::create_dir_all(&lock).unwrap();
+        assert!(blocked.passkeys.begin().is_err());
+        assert!(!blocked.file().exists(), "no user was drawn");
+
+        let home = home();
+        let lock = home.folder.path().join("web").join(LOCK);
+        home.passkeys.begin().unwrap();
+        key_files::assert_owner_only_file(&lock);
+        home.passkeys.add(passkey(&[1], "One")).unwrap();
+        let was = home.written();
+        std::fs::remove_file(&lock).unwrap();
+        std::fs::create_dir(&lock).unwrap();
+        assert!(home.passkeys.add(other(&[2], "Two")).is_err());
+        assert!(home.passkeys.remove(PASSKEY_OF_DOUBLED).is_err());
+        assert_eq!(home.written(), was);
+    }
+
+    /// A removed passkey is known to nobody at once: a web monitor that
+    /// runs remembers nothing of the file, so what another process
+    /// removed is not among its passkeys the next time it is asked, and
+    /// the same passkey can be added anew.
+    ///
+    /// Nothing signs in with a passkey yet
+    /// ([#1362](https://github.com/jackgeek/climon2/issues/1362)). What
+    /// checks one then reads the passkeys through [`Passkeys::all`] too,
+    /// and this test is where its refusal of a removed passkey is added.
+    #[test]
+    fn a_removed_passkey_is_known_to_nobody_at_once() {
+        let home = home();
+        let running = &home.passkeys;
+        let command = Passkeys::of(&home.folder.path().join("web"), dry);
+        running.begin().unwrap();
+        running.add(passkey(&[1], "One")).unwrap();
+        assert_eq!(running.begin().unwrap().exclude, [vec![1]]);
+        assert_eq!(names(&command.remove(PASSKEY_OF_DOUBLED).unwrap()), ["One"]);
+        assert_eq!(running.all().unwrap(), []);
+        assert_eq!(running.begin().unwrap().exclude, Vec::<Vec<u8>>::new());
+        running.add(passkey(&[1], "One")).unwrap();
+        assert_eq!(names(&running.all().unwrap()), ["One"]);
     }
 }

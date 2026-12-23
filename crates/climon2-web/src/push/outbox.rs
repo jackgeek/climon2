@@ -436,6 +436,32 @@ mod tests {
         );
     }
 
+    /// WREV-01, THR-18: a browser that is revoked is sent no notification
+    /// from then on, though its subscription is still kept: by a web
+    /// view's request, and by the command, whose change of the file is
+    /// what counts here, before any `reread` and with none.
+    #[test]
+    fn wrev_01_a_revoked_browser_is_sent_no_notification() {
+        let id = paired(HERE).id();
+        let by_request: fn(&Path, &str) = |web, id| {
+            let done = crate::views::Revoking::of(web).revokes(id);
+            assert!(done.is_ok(), "{done:?}");
+        };
+        let by_command: fn(&Path, &str) = crate::revoke::tests::revoked_by_the_command;
+        for revoke in [by_request, by_command] {
+            let (_folder, web) = home(&[entry(HERE)]);
+            let kept = Kept::answering(Some(201));
+            let mut outbox = outbox(&web, &kept, randomness::fill);
+            outbox.hears(news("a"));
+            assert_eq!(kept.posts().len(), 1, "paired, it is told");
+            revoke(&web, &id);
+            outbox.hears(news("a"));
+            outbox.hears(news("b"));
+            assert_eq!(kept.posts().len(), 1, "revoked, it is told nothing");
+            assert_eq!(outbox.subscriptions.len(), 1, "its subscription is kept");
+        }
+    }
+
     /// What `told` leaves in the log of an outbox whose carrier answers
     /// `status` and whose random bytes come from `random`, for the
     /// records that pass `filter`.

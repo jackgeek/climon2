@@ -219,6 +219,45 @@ struct Under {
     stage: Stage,
 }
 
+impl Under {
+    /// A browser entered the outstanding code, `right` or wrong, at the
+    /// monotonic reading `now`. With the right code `browser` is the one
+    /// that waits for approval from then on. A wrong code is counted.
+    /// Gives what the browser is answered, and what happened.
+    fn entered(&mut self, right: bool, browser: Browser, now: Duration) -> (Entry, Happened) {
+        if right {
+            self.stage = Stage::Check {
+                browser: browser.clone(),
+                expires: now.saturating_add(APPROVAL_WITHIN),
+            };
+            return (Entry::Waiting, Happened::Entered(browser));
+        }
+        if let Stage::Code { wrong, .. } = &mut self.stage {
+            *wrong += 1;
+        }
+        (Entry::Refused, Happened::WrongCode(browser.address))
+    }
+
+    /// Whether the outstanding code has had all the wrong codes it may.
+    fn spent(&self) -> bool {
+        match self.stage {
+            Stage::Code { wrong, .. } => wrong >= WRONG_MOST,
+            Stage::Check { .. } => false,
+        }
+    }
+}
+
+/// What `browser` is answered that enters a code, `right` or wrong, while
+/// the browser `waits` for approval: the same answer again when it is
+/// that browser with the right code, and a refusal otherwise.
+fn again(right: bool, waits: &Browser, browser: &Browser) -> Entry {
+    if right && waits.key == browser.key {
+        Entry::Waiting
+    } else {
+        Entry::Refused
+    }
+}
+
 /// The pairing under way, if any, and what is told of those before it.
 #[derive(Debug, Default)]
 pub(crate) struct Pairing {
@@ -345,31 +384,17 @@ impl Pairing {
             return Entry::Refused;
         };
         let right = under.code.is(typed);
-        match &mut under.stage {
-            Stage::Check { browser: waits, .. } if right && waits.key == browser.key => {
-                Entry::Waiting
-            }
-            Stage::Check { .. } => Entry::Refused,
-            Stage::Code { .. } if right => {
-                under.stage = Stage::Check {
-                    browser: browser.clone(),
-                    expires: now.saturating_add(APPROVAL_WITHIN),
-                };
-                let starter = under.starter.clone();
-                self.happened(starter, Happened::Entered(browser));
-                Entry::Waiting
-            }
-            Stage::Code { wrong, .. } => {
-                *wrong += 1;
-                let spent = *wrong >= WRONG_MOST;
-                let starter = under.starter.clone();
-                self.happened(starter, Happened::WrongCode(browser.address));
-                if spent {
-                    self.end(Ending::Unpaired(Why::WRONG_CODES));
-                }
-                Entry::Refused
-            }
+        if let Stage::Check { browser: waits, .. } = &under.stage {
+            return again(right, waits, &browser);
         }
+        let starter = under.starter.clone();
+        let (entry, happened) = under.entered(right, browser, now);
+        let spent = under.spent();
+        self.happened(starter, happened);
+        if spent {
+            self.end(Ending::Unpaired(Why::WRONG_CODES));
+        }
+        entry
     }
 
     /// Whether a code is outstanding: one that a browser may still enter.

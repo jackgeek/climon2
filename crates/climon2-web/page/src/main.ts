@@ -23,19 +23,27 @@ import { Versions } from "./versions";
 
 const FONT = '"JetBrains Mono", monospace';
 
-/** Opens a terminal in `host`, sized to it, and keeps it sized to it. */
-export function open(host: HTMLElement): Terminal {
+/**
+ * Opens a terminal in `host`, sized to it, and keeps it sized to it. Returns
+ * what discards it, with everything it holds.
+ */
+export function open(host: HTMLElement): () => void {
   const terminal = new Terminal({ fontFamily: FONT, theme: { background: "#14161b" } });
   const fit = new FitAddon();
   terminal.loadAddon(fit);
   terminal.open(host);
   fit.fit();
-  new ResizeObserver(() => fit.fit()).observe(host);
-  return terminal;
+  const sized = new ResizeObserver(() => fit.fit());
+  sized.observe(host);
+  return () => {
+    sized.disconnect();
+    terminal.dispose();
+  };
 }
 
 const element = (id: string) => document.getElementById(id) as HTMLElement;
-let terminal: Terminal | undefined;
+/** Discards the terminal that is open, if one is. */
+let discard: (() => void) | undefined;
 
 /**
  * Shows the web view, and lists in it the sessions that the web monitor
@@ -48,7 +56,7 @@ export function signedIn(wire: Wire, lost: () => void): void {
   const host = element("terminal");
   element("pairing").hidden = true;
   host.hidden = false;
-  terminal ??= open(host);
+  discard ??= open(host);
   const rows = new Rows();
   begin(wire, hello(document.visibilityState === "visible", document.hasFocus()), {
     told(message) {
@@ -62,12 +70,17 @@ export function signedIn(wire: Wire, lost: () => void): void {
   });
 }
 
-/** Takes everything of the user's sessions off the page. */
+/**
+ * Discards everything of the user's sessions that the page holds: the list
+ * and the terminal, with what it showed and its history.
+ */
 function clear(): void {
   const list = element("sessions");
   list.hidden = true;
   list.replaceChildren();
   element("terminal").hidden = true;
+  discard?.();
+  discard = undefined;
 }
 
 /** Shows that the page is out of date, and a button that loads it again. */
@@ -94,7 +107,7 @@ function page(): Page {
     },
     connect: () => new WebSocket(`${location.origin.replace(/^http/, "ws")}/socket?build=${build}`),
     address: location.origin,
-    pair() {
+    pair(refused) {
       // Nothing of a session stays on a page that is not signed in.
       clear();
       pairing = new Pairing({
@@ -115,7 +128,7 @@ function page(): Page {
         paired: (credential) => enter(opened, credential),
       });
       section.hidden = false;
-      show({ at: "entering", said: null });
+      show({ at: "entering", said: refused ? "revoked" : null });
     },
     view: (wire) => signedIn(wire, () => {}),
     match: () => versions.match(),

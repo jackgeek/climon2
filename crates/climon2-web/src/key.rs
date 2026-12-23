@@ -237,7 +237,7 @@ pub(crate) mod tests {
     /// each key.
     #[test]
     fn the_passkey_id_is_8_digits_of_the_agreed_hash() {
-        for (hex, id) in [(BASE_POINT, "69061b90"), (DOUBLED, "1fe5bd18")] {
+        for (hex, id) in [(BASE_POINT, PASSKEY_OF_BASE), (DOUBLED, PASSKEY_OF_DOUBLED)] {
             assert_eq!(key(hex).passkey_id(), id, "{hex}");
         }
     }
@@ -315,4 +315,7 @@ pub(crate) mod tests {
     pub(crate) const CHECK_OF_DOUBLED: &str = "274578";
     pub(crate) const ID_OF_BASE: &str = "9ce2277e";
     pub(crate) const ID_OF_DOUBLED: &str = "93f48a3c";
+    /// The passkey IDs of the same two keys.
+    pub(crate) const PASSKEY_OF_BASE: &str = "69061b90";
+    pub(crate) const PASSKEY_OF_DOUBLED: &str = "1fe5bd18";
 }

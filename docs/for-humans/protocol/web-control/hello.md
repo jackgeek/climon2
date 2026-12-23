@@ -29,12 +29,12 @@ The first message on a connection, once.
 - The [web monitor](../../../../GLOSSARY.md#web-monitor) answers every `hello`
   that has exactly these fields, each once, whatever the build. The answer admits nothing: the socket's own checks already
   decided who may connect.
-- When the builds differ, `c2` sends nothing more. It ends with the
+- When the builds differ, `c2` sends nothing more but a
+  [`reread`](reread.md). Any other command ends with the
   [climon2 error code](../../../../GLOSSARY.md#installation) and names the version
   that is running. The web monitor in turn
   accepts no command of this release from a command of another build, and
-  closes the connection if one is sent. `reread` will be the exception when it
-  is built.
+  closes the connection if one is sent. `reread` is the exception.
 - A second `hello`, a `hello` with another field or with a field twice, or
   any other first message closes the connection.
 

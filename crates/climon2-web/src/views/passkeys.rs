@@ -1,6 +1,7 @@
-//! The requests of a web view that add a passkey (web view protocol,
-//! Adding a passkey): `passkey_begin` gives its connection a challenge,
-//! and `passkey_add` keeps the passkey a device made for it.
+//! The requests of a web view about passkeys (web view protocol, Adding
+//! a passkey): `passkey_begin` gives its connection a challenge,
+//! `passkey_add` keeps the passkey a device made for it, and
+//! `passkey_revoke` removes one.
 //!
 //! A challenge is good for one `passkey_add`, on the connection that was
 //! given it, for [`GOOD_FOR`] on the web monitor's own clock. Whatever
@@ -8,9 +9,15 @@
 //! only when its device verified its user and made it for the address
 //! this connection's browser was paired at ([`attested`]); every other
 //! one is refused with the same `invalid`, which says no reason.
+//!
+//! Any paired browser removes any passkey, by its passkey ID. The file is
+//! changed before the `result` is sent, and nothing remembers what the
+//! file held ([`crate::passkeys`]), so a `result` without an error says
+//! that the passkey is known to nobody from then on.
 use super::{Member, News};
 use crate::{
-    asked::{Answer, Code, Refusal},
+    asked::{Answer, Code, Refusal, Requests},
+    hello::Message,
     passkeys::{
         Passkey, Refused,
         attested::{Asked, CHALLENGE_BYTES, Sent, attested},
@@ -58,7 +65,70 @@ fn refusal(refused: Refused) -> Refusal {
     Refusal { code, text }
 }
 
+/// Removes every passkey with the passkey ID `id`, for a web view of
+/// `browser` in the turn of `news`. Refused with `gone` when no passkey
+/// has that ID, and with `unavailable` and the reason when the file could
+/// not be changed: none is removed then.
+fn revokes(id: &str, browser: &Member, news: &News<'_>) -> Answer {
+    let refused = |code, text| Err(Refusal { code, text });
+    let by = &browser.paired.browser;
+    match news.passkeys.remove(id) {
+        Ok(gone) if gone.is_empty() => refused(Code::Gone, None),
+        Ok(gone) => {
+            for gone in &gone {
+                tracing::info!(
+                    passkey = %gone.name,
+                    id,
+                    by = %by.name,
+                    browser = by.key.browser_id(),
+                    "passkey removed"
+                );
+            }
+            Ok(())
+        }
+        Err(error) => refused(Code::Unavailable, Some(error.to_string())),
+    }
+}
+
 impl Begun {
+    /// Takes `message` when it is a request about passkeys, of a web view
+    /// of `browser` in the turn of `news`, and answers it through
+    /// `requests`. Gives whether it was taken, as an error, and otherwise
+    /// the message back.
+    pub(super) fn keeps(
+        &mut self,
+        message: Message,
+        requests: &mut Requests,
+        browser: &Member,
+        news: &News<'_>,
+    ) -> Result<Message, bool> {
+        match message {
+            Message::PasskeyBegin { id } => {
+                Err(requests.gives(id, GIVEN, || Some(self.begins(news))))
+            }
+            Message::PasskeyAdd {
+                id,
+                name,
+                credential,
+                client_data,
+                attestation,
+            } => {
+                let sent = Sent {
+                    credential: &credential,
+                    client_data: &client_data,
+                    attestation: &attestation,
+                };
+                let adds = || Some(self.adds(&name, sent, browser, news));
+                Err(requests.answers(id, adds))
+            }
+            Message::PasskeyRevoke { id, passkey } => {
+                let revokes = || Some(revokes(&passkey, browser, news));
+                Err(requests.answers(id, revokes))
+            }
+            other => Ok(other),
+        }
+    }
+
     /// A passkey that was begun with `challenge`, which is good until
     /// `until`.
     #[cfg(test)]
@@ -69,7 +139,7 @@ impl Begun {
     /// Begins a passkey in the turn of `news`: the values of [`GIVEN`].
     /// The challenge takes the place of any this connection was given
     /// before, and when none is given that one is spent all the same.
-    pub(super) fn begins(&mut self, news: &News<'_>) -> Result<[Value; 3], Refusal> {
+    fn begins(&mut self, news: &News<'_>) -> Result<[Value; 3], Refusal> {
         let begun = news.passkeys.begin();
         let until = news.now.monotonic + GOOD_FOR;
         let given = begun.as_ref().ok();
@@ -81,13 +151,7 @@ impl Begun {
 
     /// Adds, under `name`, the passkey that `sent` holds, for a web view
     /// of `browser` in the turn of `news`. It spends the challenge.
-    pub(super) fn adds(
-        &mut self,
-        name: &str,
-        sent: Sent<'_>,
-        browser: &Member,
-        news: &News<'_>,
-    ) -> Answer {
+    fn adds(&mut self, name: &str, sent: Sent<'_>, browser: &Member, news: &News<'_>) -> Answer {
         let challenge = self.0.take();
         let challenge = challenge.filter(|given| news.now.monotonic <= given.1);
         let by = &browser.paired.browser;
@@ -140,6 +204,7 @@ mod tests {
         key_files,
         log::tests::{Held, logged},
         passkeys::{FILE, Passkeys, tests::USER},
+        revoke::tests::revoked_by_the_command,
         signin::tests::{HERE, paired_at},
         socket::tests::{browser, framed},
     };
@@ -495,6 +560,130 @@ mod tests {
         let begun = answer(&mut hall, &mut view, &begin(7));
         assert_eq!(begun, json!({ "type": "result", "id": 7, "error": error }));
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "{");
+    }
+
+    fn revoke(id: u64, passkey: &str) -> Value {
+        json!({ "type": "passkey_revoke", "id": id, "passkey": passkey })
+    }
+
+    /// The passkey ID of the passkey `made`.
+    fn id_of(made: &Created) -> String {
+        let key = PublicKey::read(&URL_SAFE_NO_PAD.encode(&made.public)).unwrap();
+        key.passkey_id()
+    }
+
+    /// The one web view adds two passkeys, with the requests 1 to 4.
+    fn two_added(hall: &mut Hall, view: &mut Browser) -> [Created; 2] {
+        [(1, "One"), (3, "Two")].map(|(id, name)| {
+            let made = made_at(hall, view, id, HERE);
+            let added = answer(hall, view, &made.request(id + 1, name));
+            assert_eq!(added, done(id + 1));
+            made
+        })
+    }
+
+    /// C2, W9: any paired browser removes a passkey by its passkey ID.
+    /// That passkey alone goes from the file before the `result`, the
+    /// next passkey that is begun is not told of it, and no web view is
+    /// closed or told anything. An ID that no passkey has, any other text
+    /// among it, is refused with `gone` and removes nothing.
+    #[test]
+    fn a_passkey_is_removed_by_its_id_and_no_other_with_it() {
+        let (mut hall, [mut phone, mut laptop]) =
+            hall_of([paired_at(HERE, "Phone"), paired_at(HERE, "Laptop")]);
+        let [one, two] = two_added(&mut hall, &mut phone);
+        let both = [entry(&one, "One", HERE), entry(&two, "Two", HERE)];
+        for (id, text) in [(1, "One"), (2, ""), (3, "00000000")] {
+            let unknown = answer_at(&mut hall, 1, &mut laptop, &revoke(id, text), AT);
+            assert_eq!(unknown, refused(id, "gone"), "{text}");
+        }
+        assert_eq!(kept(&hall), both);
+
+        let removed = answer_at(&mut hall, 1, &mut laptop, &revoke(4, &id_of(&one)), AT);
+        assert_eq!(removed, done(4));
+        assert_eq!(kept(&hall), both[1..]);
+        key_files::assert_owner_only_file(&hall.home.path().join(FILE));
+        let begun = answer_at(&mut hall, 0, &mut phone, &begin(5), AT);
+        assert_eq!(
+            begun["exclude"],
+            json!([URL_SAFE_NO_PAD.encode(&two.credential)])
+        );
+        assert_eq!(begun["user"], USER);
+        let again = answer_at(&mut hall, 1, &mut laptop, &revoke(5, &id_of(&one)), AT);
+        assert_eq!(again, refused(5, "gone"));
+        assert!(quiet(phone.get_ref()) && quiet(laptop.get_ref()));
+        assert_eq!(hall.views.len(), 2, "nobody is closed");
+    }
+
+    /// A passkey that the file cannot give up is not removed: the request
+    /// is refused with the reason, and the file stays as it is.
+    #[test]
+    fn a_passkey_that_cannot_be_removed_is_refused_with_the_reason() {
+        let (mut hall, mut view) = one();
+        let [made, _] = two_added(&mut hall, &mut view);
+        let file = hall.home.path().join(FILE);
+        std::fs::write(&file, "{").unwrap();
+        let reason = "passkeys.json is damaged: no passkey was added or removed";
+        let error = json!({ "code": "unavailable", "text": reason });
+        let removed = answer(&mut hall, &mut view, &revoke(5, &id_of(&made)));
+        assert_eq!(
+            removed,
+            json!({ "type": "result", "id": 5, "error": error })
+        );
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "{");
+    }
+
+    /// C5: a passkey that `c2 web revoke` removed is none to a web monitor
+    /// that runs from the moment the file is replaced: the next passkey
+    /// that is begun is not told of it, and a web view that asks to
+    /// remove it finds it gone. Nothing waits for the web monitor to be
+    /// told.
+    ///
+    /// Nothing signs in with a passkey yet
+    /// ([#1362](https://github.com/jackgeek/climon2/issues/1362)): its
+    /// refusal of a removed passkey is to be added here.
+    #[test]
+    fn a_passkey_the_command_removed_is_gone_at_once() {
+        let (mut hall, mut view) = one();
+        let [one, two] = two_added(&mut hall, &mut view);
+        revoked_by_the_command(hall.home.path(), &id_of(&one));
+        assert_eq!(kept(&hall), [entry(&two, "Two", HERE)]);
+        let begun = answer(&mut hall, &mut view, &begin(5));
+        assert_eq!(
+            begun["exclude"],
+            json!([URL_SAFE_NO_PAD.encode(&two.credential)])
+        );
+        let removed = answer(&mut hall, &mut view, &revoke(6, &id_of(&one)));
+        assert_eq!(removed, refused(6, "gone"));
+        assert_eq!(hall.views.len(), 1, "it stays connected");
+    }
+
+    /// D: a removed passkey is one record, with its name, its ID, and the
+    /// name and the browser ID of the browser that removed it. A request
+    /// that removed none is no record.
+    #[test]
+    fn a_removed_passkey_is_one_record() {
+        let (mut hall, mut view) = one();
+        let [made, _] = two_added(&mut hall, &mut view);
+        let held = Held::with_room(usize::MAX);
+        logged(&held, |_| {
+            let unknown = answer(&mut hall, &mut view, &revoke(5, "00000000"));
+            assert_eq!(unknown, refused(5, "gone"));
+            let removed = answer(&mut hall, &mut view, &revoke(6, &id_of(&made)));
+            assert_eq!(removed, done(6));
+        });
+        let log = held.text();
+        let records: Vec<&str> = log.lines().collect();
+        assert_eq!(records.len(), 1, "{log}");
+        let by = paired_at(HERE, "Phone").browser.key.browser_id();
+        let record = format!(
+            "passkey removed passkey=\"One\" id=\"{}\" by=\"Phone\" browser=\"{by}\"",
+            id_of(&made)
+        );
+        assert!(
+            records[0].contains(" INFO ") && records[0].ends_with(&record),
+            "{log}"
+        );
     }
 
     /// D: an added passkey is one record, with its name, its ID, and the

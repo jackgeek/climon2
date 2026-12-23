@@ -63,6 +63,7 @@ Use the [overview](../README.md), the
 | [selection.md](selection.md) | `selection`: what this web view shows. |
 | [preferences.md](preferences.md) | `preferences`: the web view preferences that every web view shares. |
 | [preference-set.md](preference-set.md) | `preference_set`: a web view changes one of them. |
+| [browser-revoke.md](browser-revoke.md) | `browser_revoke`: a web view revokes one paired browser. |
 | [result.md](result.md) | `result`: the one answer to a request. |
 | [pairing.md](pairing.md) | `pairing`: the pairing of another browser that this paired browser started. |
 | [pairing-start.md](pairing-start.md) | `pairing_start`: a web view starts pairing another browser. |
@@ -300,7 +301,7 @@ never sent again.
 | [`pairing_approve`](pairing-approve.md) | `name` | Approve it under this name. |
 | [`pairing_cancel`](pairing-cancel.md) | | Cancel it. |
 | `browser_rename` | `browser`, `name` | Rename a paired browser. |
-| `browser_revoke` | `browser` | Revoke one. Its own ID means "Forget this browser". |
+| [`browser_revoke`](browser-revoke.md) | `browser` | Revoke one. Its own ID means "Forget this browser". |
 | `browser_mute` | `browser` | Turn another browser's notifications off. |
 | [`passkey_begin`](passkey-begin.md) | | Ask for a challenge to make a passkey with. See [sign-in](sign-in.md#adding-a-passkey). |
 | [`passkey_add`](passkey-add.md) | `name`, `credential`, `client_data`, `attestation` | Add the passkey a device made. |

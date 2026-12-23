@@ -43,7 +43,7 @@ use crate::{
     heartbeat::Heartbeat,
     hello::{self, Message, PreferenceSet},
     pairing::Starter,
-    passkeys::{Passkeys, attested::Sent},
+    passkeys::Passkeys,
     preferences::{Choice, Preferences},
     push::Subscribers,
     setup::Setup,
@@ -59,8 +59,10 @@ use std::{iter::repeat_n, net::TcpStream, sync::Arc, time::Duration};
 mod notifications;
 mod pairing;
 mod passkeys;
+mod revoking;
 
 use pairing::{approves, starts};
+pub(crate) use revoking::Revoking;
 
 /// The most messages read from one web view, and the most written to it,
 /// before the others get their turn.
@@ -85,6 +87,8 @@ pub(crate) struct News<'a> {
     pub(crate) shown: &'a Arc<Shown>,
     pub(crate) setup: &'a Setup,
     pub(crate) preferences: &'a mut Preferences,
+    /// The paired browsers, of which a web view may revoke one.
+    pub(crate) revoking: &'a mut Revoking,
     /// The pairing under way, which a web view may start, approve and
     /// cancel for its own paired browser.
     pub(crate) site: &'a mut Site,
@@ -215,34 +219,108 @@ impl Open {
     /// violation: then nothing is changed. Every request is answered
     /// through [`Requests::answers`], which holds what all requests share.
     fn takes(&mut self, message: Message, browser: &Member, news: &mut News<'_>) -> bool {
-        let told = &mut self.told;
+        let requested = self.requested(message, browser, news);
+        requested.map_or_else(|taken| taken, |other| self.heard(&other))
+    }
+
+    /// Takes `message` when it is a request, of whichever family: gives
+    /// whether it was taken, as an error, and otherwise the message back.
+    fn requested(
+        &mut self,
+        message: Message,
+        browser: &Member,
+        news: &mut News<'_>,
+    ) -> Result<Message, bool> {
+        let message = self.settles(message, news)?;
+        let message = self.pairs(message, browser, news)?;
+        let message = self.gives_key(message, news)?;
+        let message = self.notifies(message, browser, news)?;
+        let requests = &mut self.requests;
+        self.passkey.keeps(message, requests, browser, news)
+    }
+
+    /// Takes `message` when it is no request: a `ping` is to be answered,
+    /// a `pong` says nothing more, and anything else is not allowed after
+    /// `hello`.
+    fn heard(&mut self, message: &Message) -> bool {
         match message {
-            Message::Ping {} => self.asked = true,
-            Message::Pong {} => {}
-            Message::Hello(_) => return false,
+            Message::Ping {} => {
+                self.asked = true;
+                true
+            }
+            Message::Pong {} => true,
+            _ => false,
+        }
+    }
+
+    /// Takes `message` when it changes what all web views share: a
+    /// preference, or who is paired. Gives whether it was taken, as an
+    /// error, and otherwise the message back.
+    fn settles(&mut self, message: Message, news: &mut News<'_>) -> Result<Message, bool> {
+        match message {
             Message::PreferenceSet(PreferenceSet { id, name, value }) => {
                 let chooses = || chooses(&name, value, news.preferences);
-                return self.requests.answers(id, chooses);
+                Err(self.requests.answers(id, chooses))
             }
+            Message::BrowserRevoke { id, browser } => {
+                let revokes = || Some(news.revoking.revokes(&browser));
+                Err(self.requests.answers(id, revokes))
+            }
+            other => Ok(other),
+        }
+    }
+
+    /// Takes `message` when it is a request of a pairing that the web
+    /// view's `browser` starts. Gives whether it was taken, as an error,
+    /// and otherwise the message back.
+    fn pairs(
+        &mut self,
+        message: Message,
+        browser: &Member,
+        news: &mut News<'_>,
+    ) -> Result<Message, bool> {
+        let told = &mut self.told;
+        match message {
             Message::PairingStart { id, address } => {
                 let starts = || starts(&address, browser, news, told);
-                return self.requests.answers(id, starts);
+                Err(self.requests.answers(id, starts))
             }
             Message::PairingApprove { id, name } => {
                 let approves = || Some(approves(&name, browser, news));
-                return self.requests.answers(id, approves);
+                Err(self.requests.answers(id, approves))
             }
             // With none of its own under way it is as the request wants.
-            Message::PairingCancel { id } => {
-                return self.requests.answers(id, || {
-                    news.site.cancel(&browser.place);
-                    Some(Ok(()))
-                });
-            }
+            Message::PairingCancel { id } => Err(self.requests.answers(id, || {
+                news.site.cancel(&browser.place);
+                Some(Ok(()))
+            })),
+            other => Ok(other),
+        }
+    }
+
+    /// Takes `message` when it asks for the key that a browser subscribes
+    /// to notifications with. Gives whether it was taken, as an error, and
+    /// otherwise the message back.
+    fn gives_key(&mut self, message: Message, news: &mut News<'_>) -> Result<Message, bool> {
+        match message {
             Message::NotificationsKey { id } => {
                 let key = || Some(notifications::key(news));
-                return self.requests.gives(id, ["key"], key);
+                Err(self.requests.gives(id, ["key"], key))
             }
+            other => Ok(other),
+        }
+    }
+
+    /// Takes `message` when it is a request that changes the notifications
+    /// of the web view's `browser`. Gives whether it was taken, as an
+    /// error, and otherwise the message back.
+    fn notifies(
+        &mut self,
+        message: Message,
+        browser: &Member,
+        news: &mut News<'_>,
+    ) -> Result<Message, bool> {
+        match message {
             Message::NotificationsOn {
                 id,
                 endpoint,
@@ -250,37 +328,18 @@ impl Open {
                 secret,
             } => {
                 let turns_on = || notifications::turns_on(&endpoint, &key, &secret, browser, news);
-                return self.requests.answers(id, turns_on);
+                Err(self.requests.answers(id, turns_on))
             }
             Message::NotificationsOff { id } => {
                 let turns_off = || Some(notifications::turns_off(browser, news));
-                return self.requests.answers(id, turns_off);
+                Err(self.requests.answers(id, turns_off))
             }
             Message::NotificationsHideNames { id, hide } => {
                 let hides = || Some(notifications::hides(hide, browser, news));
-                return self.requests.answers(id, hides);
+                Err(self.requests.answers(id, hides))
             }
-            Message::PasskeyBegin { id } => {
-                let begins = || Some(self.passkey.begins(news));
-                return self.requests.gives(id, passkeys::GIVEN, begins);
-            }
-            Message::PasskeyAdd {
-                id,
-                name,
-                credential,
-                client_data,
-                attestation,
-            } => {
-                let sent = Sent {
-                    credential: &credential,
-                    client_data: &client_data,
-                    attestation: &attestation,
-                };
-                let adds = || Some(self.passkey.adds(&name, sent, browser, news));
-                return self.requests.answers(id, adds);
-            }
+            other => Ok(other),
         }
-        true
     }
 
     /// The next message for the web view of `browser`. None when there is
@@ -324,10 +383,10 @@ impl View {
         }
     }
 
-    /// A turn: lets a late one go, reads what it sent when it is `ready`,
-    /// and says what there is to say. False when its connection is over.
-    fn attended(&mut self, ready: bool, news: &mut News<'_>) -> bool {
-        !self.stage.late(news.now.monotonic) && self.is_there(ready, news) && self.speaks(news)
+    /// The first half of a turn: lets a late one go, and reads what it
+    /// sent when it is `ready`. False when its connection is over.
+    fn reached(&mut self, ready: bool, news: &mut News<'_>) -> bool {
+        !self.stage.late(news.now.monotonic) && self.is_there(ready, news)
     }
 
     /// Reads what it sent when it is `ready`. False when its connection is
@@ -367,10 +426,16 @@ impl View {
     fn hears(&mut self, heard: &Heard, news: &mut News<'_>) {
         self.stage.heard(news.now.monotonic);
         if !self.stage.allows(heard, &self.browser, news) {
-            // One whose close cannot be written is over at its next write.
-            self.socket.close(&self.stream, close::VIOLATION);
-            self.stage = Stage::Closing(news.now.monotonic + CLOSE_WITHIN);
+            self.closes(close::VIOLATION, news.now.monotonic);
         }
+    }
+
+    /// Closes its socket with `code` at `now`: from then on it is told
+    /// nothing, and what it sends is discarded.
+    fn closes(&mut self, code: u16, now: Duration) {
+        // One whose close cannot be written is over at its next write.
+        self.socket.close(&self.stream, code);
+        self.stage = Stage::Closing(now + CLOSE_WITHIN);
     }
 
     /// Writes what waits, then what there is to say, one message at a time
@@ -443,12 +508,20 @@ impl Views {
     /// Gives each web view its turn: one whose slot of `ready`, in the
     /// order of [`Self::watches`], says so is read, and each is told what
     /// is new in `news`. A preference that one changes is told to those
-    /// after it in the same turn, and to those before it in the next. Lets
-    /// go of those whose connections are over.
+    /// after it in the same turn, and to those before it in the next. A
+    /// browser that one revokes has its every web view closed before
+    /// that one is told that it was done. Lets go of those whose
+    /// connections are over.
     pub(crate) fn attend(&mut self, ready: &[bool], news: &mut News<'_>) {
         let mut ready = ready.iter().copied();
-        self.views
-            .retain_mut(|view| view.attended(ready.next().unwrap_or_default(), news));
+        let mut stay = Vec::with_capacity(self.views.len());
+        for index in 0..self.views.len() {
+            let reached = self.views[index].reached(ready.next().unwrap_or_default(), news);
+            self.revoked(news);
+            stay.push(reached && self.views[index].speaks(news));
+        }
+        let mut stay = stay.into_iter();
+        self.views.retain(|_| stay.next().unwrap_or_default());
     }
 
     /// How many web views are connected.
@@ -498,9 +571,12 @@ mod tests {
         use super::{AT, FIRST, Frame, HERE, Hall, MILLI, SECOND, WALL, quiet, said, set, told};
         use crate::{
             asked::tests::CODES,
+            browsers,
             clock::Now,
             hello::tests::knows,
-            key::tests::{BASE_POINT, text as key_text},
+            key::tests::{
+                BASE_POINT, DOUBLED, ID_OF_DOUBLED, PASSKEY_OF_DOUBLED, text as key_text,
+            },
             library::tests::actions::{Asked, messages},
             pairing::Starter,
             passkeys::tests::passkey,
@@ -781,6 +857,23 @@ mod tests {
                     fails: Vec::new(),
                 },
                 Built {
+                    kind: "browser_revoke",
+                    request: |id| json!({ "type": "browser_revoke", "id": id, "browser": ID_OF_DOUBLED }),
+                    // Another browser is paired.
+                    before: |hall| {
+                        let laptop = crate::pairing::tests::browser(DOUBLED, "Laptop");
+                        browsers::add(hall.home.path(), &laptop, AT).unwrap();
+                    },
+                    fails: vec![
+                        ("gone", |hall| {
+                            browsers::remove(hall.home.path(), ID_OF_DOUBLED).unwrap();
+                        }),
+                        ("unavailable", |hall| {
+                            std::fs::write(hall.home.path().join("browsers.json"), "{").unwrap();
+                        }),
+                    ],
+                },
+                Built {
                     kind: "passkey_begin",
                     request: |id| json!({ "type": "passkey_begin", "id": id }),
                     before: |_| {},
@@ -792,6 +885,17 @@ mod tests {
                     request: |id| VERIFYING.create(&CHALLENGE, HERE).request(id, "Key"),
                     before: a_passkey_is_begun,
                     fails: vec![("full", passkeys_full), ("unavailable", passkeys_damaged)],
+                },
+                Built {
+                    kind: "passkey_revoke",
+                    request: |id| json!({ "type": "passkey_revoke", "id": id, "passkey": PASSKEY_OF_DOUBLED }),
+                    before: a_passkey_is_kept,
+                    fails: vec![
+                        ("gone", |hall| {
+                            hall.passkeys.remove(PASSKEY_OF_DOUBLED).unwrap();
+                        }),
+                        ("unavailable", passkeys_damaged),
+                    ],
                 },
                 Built {
                     kind: "notifications_key",
@@ -849,6 +953,12 @@ mod tests {
                 panic!("it said hello");
             };
             open.passkey = Begun::given(CHALLENGE, AT);
+        }
+
+        /// One passkey is kept, with the passkey ID [`PASSKEY_OF_DOUBLED`].
+        fn a_passkey_is_kept(hall: &mut Hall) {
+            hall.passkeys.begin().unwrap();
+            hall.passkeys.add(passkey(&[1], "Key")).unwrap();
         }
 
         /// As many passkeys are kept as may be.
@@ -1135,6 +1245,7 @@ mod tests {
         pub(super) setup: Setup,
         pub(super) preferences: Preferences,
         pub(super) site: Site,
+        pub(super) revoking: Revoking,
         /// Who is subscribed to notifications, which are offered.
         pub(super) notifications: Subscribers,
         /// What carries the notifications, and keeps them.
@@ -1180,6 +1291,7 @@ mod tests {
                 preferences: preferences_in(home.path()),
                 site: Site::new(home.path(), 7280, zeros),
                 passkeys: Passkeys::of(home.path(), counted),
+                revoking: Revoking::of(home.path()),
                 home,
                 views: Views::default(),
                 shown: shown(0, &[]),
@@ -1221,6 +1333,7 @@ mod tests {
                 setup: &self.setup,
                 preferences: &mut self.preferences,
                 site: &mut self.site,
+                revoking: &mut self.revoking,
                 notifications: &mut self.notifications,
                 passkeys: &self.passkeys,
             };

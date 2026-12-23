@@ -1,10 +1,11 @@
 //! What a web view that has signed in may send so far (web view protocol,
 //! Messages from the web view): `hello` once, and after it `ping`, `pong`,
 //! `preference_set`, `pairing_start`, `pairing_approve`,
-//! `pairing_cancel`, `notifications_key`, `notifications_on`,
-//! `notifications_off`, `notifications_hide_names`, `passkey_begin` and
-//! `passkey_add`. A message that is none of these, or that is not exactly
-//! what the protocol says of its fields, is a protocol violation.
+//! `pairing_cancel`, `browser_revoke`, `notifications_key`,
+//! `notifications_on`, `notifications_off`, `notifications_hide_names`,
+//! `passkey_begin`, `passkey_add` and `passkey_revoke`. A message that is none of these, or
+//! that is not exactly what the protocol says of its fields, is a protocol
+//! violation.
 //!
 //! What a `hello` says is read and checked here and acted on by the
 //! tickets that show a session, from
@@ -35,6 +36,12 @@ pub(crate) enum Message {
     /// A request to cancel the pairing this paired browser started.
     PairingCancel {
         id: u64,
+    },
+    /// A request to revoke the paired browser with the browser ID
+    /// `browser`, which may be the web view's own.
+    BrowserRevoke {
+        id: u64,
+        browser: String,
     },
     /// A request for the key this browser subscribes with.
     NotificationsKey {
@@ -70,6 +77,11 @@ pub(crate) enum Message {
         credential: String,
         client_data: String,
         attestation: String,
+    },
+    /// A request to remove the passkey with the passkey ID `passkey`.
+    PasskeyRevoke {
+        id: u64,
+        passkey: String,
     },
 }
 
@@ -173,12 +185,14 @@ pub(crate) mod tests {
             "pairing_start",
             "pairing_approve",
             "pairing_cancel",
+            "browser_revoke",
             "notifications_key",
             "notifications_on",
             "notifications_off",
             "notifications_hide_names",
             "passkey_begin",
             "passkey_add",
+            "passkey_revoke",
         ];
         for kind in read {
             assert!(knows(kind), "{kind}");
@@ -258,6 +272,32 @@ pub(crate) mod tests {
             ("\"bell\"", "null"),
             ("true", "true,\"value\":true"),
             ("true", "true,\"other\":1"),
+        ] {
+            let changed = text.replacen(part, wrong, 1);
+            assert_ne!(changed, text);
+            assert_eq!(read(&changed), None, "{changed}");
+        }
+    }
+
+    /// A request to revoke a browser has a number and a browser ID, each
+    /// once and nothing else.
+    #[test]
+    fn a_browser_revoke_is_read_as_the_protocol_says() {
+        let text = r#"{"type":"browser_revoke","id":7,"browser":"5f2c91ab"}"#;
+        let revoke = Message::BrowserRevoke {
+            id: 7,
+            browser: "5f2c91ab".to_owned(),
+        };
+        assert_eq!(read(text), Some(revoke));
+        for (part, wrong) in [
+            ("\"id\":7,", ""),
+            (",\"browser\":\"5f2c91ab\"", ""),
+            ("\"id\":7", "\"id\":-1"),
+            ("\"id\":7", "\"id\":7,\"id\":8"),
+            ("\"5f2c91ab\"", "null"),
+            ("\"5f2c91ab\"", "1"),
+            ("\"5f2c91ab\"", "\"5f2c91ab\",\"browser\":\"5f2c91ab\""),
+            ("\"5f2c91ab\"", "\"5f2c91ab\",\"all\":true"),
         ] {
             let changed = text.replacen(part, wrong, 1);
             assert_ne!(changed, text);
@@ -366,6 +406,33 @@ pub(crate) mod tests {
         ] {
             assert!(whole.contains(part), "{part}");
             let changed = whole.replacen(part, wrong, 1);
+            assert_eq!(read(&changed), None, "{changed}");
+        }
+    }
+
+    /// A request to remove a passkey has a number and a passkey ID, each
+    /// once and nothing else.
+    #[test]
+    fn a_passkey_revoke_is_read_as_the_protocol_says() {
+        let text = r#"{"type":"passkey_revoke","id":7,"passkey":"1fe5bd18"}"#;
+        let revoke = Message::PasskeyRevoke {
+            id: 7,
+            passkey: "1fe5bd18".to_owned(),
+        };
+        assert_eq!(read(text), Some(revoke));
+        for (part, wrong) in [
+            ("\"id\":7,", ""),
+            (",\"passkey\":\"1fe5bd18\"", ""),
+            ("\"id\":7", "\"id\":-1"),
+            ("\"id\":7", "\"id\":7,\"id\":8"),
+            ("\"1fe5bd18\"", "null"),
+            ("\"1fe5bd18\"", "1"),
+            ("\"1fe5bd18\"", "\"1fe5bd18\",\"passkey\":\"1fe5bd18\""),
+            ("\"1fe5bd18\"", "\"1fe5bd18\",\"browser\":\"5f2c91ab\""),
+            ("\"1fe5bd18\"", "\"1fe5bd18\",\"all\":true"),
+        ] {
+            let changed = text.replacen(part, wrong, 1);
+            assert_ne!(changed, text);
             assert_eq!(read(&changed), None, "{changed}");
         }
     }
