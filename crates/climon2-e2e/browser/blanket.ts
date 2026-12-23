@@ -225,16 +225,19 @@ function checked(args: string[]): Promise<string | undefined> {
 /**
  * The blanket checks at a scenario's end: stops `web`, and returns each
  * thing that is where it may not be, in words. Nothing, when all is well.
+ * `sites` are the hosts of the hostile sites that the scenario sent its
+ * browser to on purpose, whose requests are their own.
  */
 export async function found(
   context: BrowserContext,
   web: WebMonitor,
   used: Used,
   requests: Requests,
+  sites: readonly string[] = [],
 ): Promise<string[]> {
   // One fault for each other origin, with the first address asked of it.
   const origins = new Map<string, string>();
-  for (const address of elsewhere(requests.asked(), web.hosts).reverse()) {
+  for (const address of elsewhere(requests.asked(), [...web.hosts, ...sites]).reverse()) {
     origins.set(new URL(address).origin, address);
   }
   const faults = [...origins.values()].map((address) => `a request left the page for ${address}`);

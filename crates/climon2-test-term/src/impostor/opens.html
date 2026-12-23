@@ -1,0 +1,43 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>opening</title>
+<h1 id="hostile">A hostile site of the impostor stand-in.</h1>
+<button id="open">Open</button>
+<script>
+  // Test-only: opens the page of the web monitor at `?target=` in a window
+  // of its own and keeps the handle, then says what the handle gives.
+  const target = new URLSearchParams(location.search).get("target");
+  let handle = null;
+  document.getElementById("open").addEventListener("click", () => {
+    handle = window.open(`${target}/`);
+    document.title = handle ? "opened" : "blocked";
+  });
+  /** What the handle lets this page read, each as text, or that it was refused. */
+  globalThis.probe = () => {
+    const got = {};
+    const tried = (name, read) => {
+      try {
+        got[name] = String(read());
+      } catch (error) {
+        got[name] = `refused: ${error.name}`;
+      }
+    };
+    tried("closed", () => handle.closed);
+    tried("document", () => handle.document.documentElement.outerHTML);
+    tried("address", () => handle.location.href);
+    return got;
+  };
+  /** Tries to send the window elsewhere and to tell it something. */
+  globalThis.steer = () => {
+    for (const attempt of [
+      () => handle.postMessage("from the hostile site", "*"),
+      () => (handle.location = `${location.origin}/own`),
+    ]) {
+      try {
+        attempt();
+      } catch (error) {
+        // Refused: there is nothing more to try with it.
+      }
+    }
+  };
+</script>

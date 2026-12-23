@@ -1,0 +1,26 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>framing</title>
+<h1 id="hostile">A hostile site of the impostor stand-in.</h1>
+<iframe id="framed" name="framed"></iframe>
+<iframe id="own" name="own"></iframe>
+<script>
+  // Test-only: frames the page of the web monitor at `?target=`, and then
+  // a page of its own, which shows that this browser does show a frame.
+  const target = new URLSearchParams(location.search).get("target");
+  const framed = document.getElementById("framed");
+  framed.src = `${target}/`;
+  /** Frames the site's own page. */
+  globalThis.frameOwn = () => {
+    document.getElementById("own").src = "/own";
+  };
+  /** Everything of the framed page that this page can read. */
+  globalThis.reads = () => {
+    try {
+      const held = framed.contentDocument;
+      return held === null ? "" : held.documentElement.outerHTML;
+    } catch (error) {
+      return "";
+    }
+  };
+</script>

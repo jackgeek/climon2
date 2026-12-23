@@ -172,7 +172,10 @@ and macOS, never as a release payload. It makes the
 scenarios for the page tests, whose harness is not written in Rust, and
 poses as a web monitor for the tests of those checks. It builds
 `climon2-page-terminal` the same way: it runs a command such as
-`c2 web pair` in the terminal of the Rust tests, for the page tests.
+`c2 web pair` in the terminal of the Rust tests, for the page tests. And
+`climon2-page-impostor`: the
+[impostor stand-in](../../../GLOSSARY.md#testing) for the page tests, which
+answers at loopback ports that a test names.
 
 `climon2-test-term` builds `climon2-test-owned` as test tooling on Linux and
 macOS, never as a release payload. It opens one test-owned file descriptor
