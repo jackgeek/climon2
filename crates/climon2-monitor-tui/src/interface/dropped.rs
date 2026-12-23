@@ -42,12 +42,7 @@ impl Flash {
 
 /// Keys the registry has no name for, or names by the control key that
 /// sends the same byte.
-const PLAIN: [(&[u8], &str); 4] = [
-    (b"\r", "Enter"),
-    (b"\t", "Tab"),
-    (b" ", "Space"),
-    (b"\x7f", "Backspace"),
-];
+const PLAIN: [(&[u8], &str); 3] = [(b"\r", "Enter"), (b" ", "Space"), (b"\x7f", "Backspace")];
 
 /// What a notice calls `key`: `named`, the registry's name, unless the key
 /// has a plainer one; a key with neither is never shown as it was sent.

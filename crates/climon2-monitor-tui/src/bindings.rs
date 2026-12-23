@@ -23,7 +23,7 @@ use crate::{
 use climon2_monitor::{
     command::{
         Bindings, Capture, Command, Group, Key, KeyMode, Keymap, LibraryCommand, Mark, Ranked,
-        grouped, marks,
+        Refusal, grouped, marks,
     },
     search::{Edit, Search},
     truncate,
@@ -161,6 +161,12 @@ impl KeyBindings {
     /// as the host sent it, none running a command.
     pub(crate) fn capturing(&self) -> bool {
         self.open && matches!(self.state, State::Capturing(..))
+    }
+
+    /// Whether it asks before a change: the confirmation then has the keys,
+    /// not the screen.
+    pub(crate) fn asking(&self) -> bool {
+        self.open && matches!(self.state, State::Asking(..))
     }
 
     /// Input while it is open, for the list, the capture or the

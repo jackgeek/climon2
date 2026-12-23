@@ -116,13 +116,16 @@ impl Interface {
         })
     }
 
-    /// The command a key runs on the take control screen: the take-control key's.
+    /// The command a key runs on the take control screen: the take-control
+    /// key's, which Tab is where that is `Ctrl+I`.
     pub(super) fn take_control_command(&self, input: &Routed) -> Option<Command> {
         let Routed::Key(key) = input else {
             return None;
         };
         let key = keys::decode(key)?;
-        self.keymap.local(Scope::TakeControlScreen, key)
+        let same = keys::same_byte(key);
+        let mut keys = [Some(key), same].into_iter().flatten();
+        keys.find_map(|key| self.keymap.local(Scope::TakeControlScreen, key))
     }
 
     /// Input for the key bindings screen (#853): changed keys take effect
@@ -192,7 +195,7 @@ fn revealed(covered_before: bool, covered_after: bool) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{Runtime, Stopping, started};
+    use super::super::tests::{Runtime, Stopping, started, started_with};
     use super::{Command, ConsumerCommand, revealed};
 
     /// KEY-08 (Monitor supplement, #853): Ctrl+B opens the key bindings
@@ -267,6 +270,56 @@ mod tests {
         interface.show().unwrap();
         assert_eq!(interface.input(b"\r").unwrap(), Some(super::Ending::Exit));
         interface.collected();
+    }
+
+    /// KEY-04 and CHR-11 (Monitor supplement, #1499): the palette opens over
+    /// the key bindings screen, which is there again, its search kept, once
+    /// it closes; while the screen captures a key the palette's key is
+    /// captured, and while it asks for a confirmation it does nothing. From
+    /// that palette only what acts over the screen runs.
+    #[test]
+    fn key_04_the_palette_opens_over_the_key_bindings_screen() {
+        use climon2_monitor::command::Modal;
+        on_a_host(|interface| {
+            let modal = |interface: &super::Interface| interface.device.context().modal;
+            interface.input(b"\x02toggle\x10").unwrap();
+            assert_eq!(modal(interface), Some(Modal::Palette));
+            interface.input(b"links\r").unwrap();
+            assert_eq!(modal(interface), Some(Modal::Palette), "covered");
+            interface.input(b"\x1b\x1b[I").unwrap();
+            assert_eq!(modal(interface), Some(Modal::KeyBindings));
+            interface.input(b"\r").unwrap();
+            assert!(interface.device.bindings.capturing());
+            interface.input(b"\x10").unwrap();
+            assert!(!interface.device.palette.is_open(), "captured");
+            assert!(interface.device.bindings.asking(), "to replace it");
+            assert_eq!(modal(interface), Some(Modal::Confirmation));
+            interface.input(b"\x10").unwrap();
+            assert_eq!(modal(interface), Some(Modal::Confirmation));
+            interface.input(b"\x1b\x1b[I").unwrap();
+            assert_eq!(modal(interface), Some(Modal::KeyBindings));
+            interface.input(b"\x10exit").unwrap();
+            shown(interface);
+            assert_eq!(interface.input(b"\r").unwrap(), Some(super::Ending::Exit));
+        });
+    }
+
+    /// CTL-02 (pure supplement, #1499): with `Ctrl+I` as the take-control
+    /// key, Tab, which sends the same byte, still is that key.
+    #[test]
+    fn ctl_02_tab_is_the_take_control_key_ctrl_i() {
+        use climon2_monitor::command::LibraryCommand;
+        let directory = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(directory.path()).unwrap();
+        let runtime = Runtime::prepared(&home);
+        let config = b"client.take_control_key = \"Ctrl+I\"\n";
+        let mut stopping = Stopping(started_with(&home, config), runtime);
+        let interface = &mut stopping.0;
+        let tab = super::Routed::Key(crate::router::Key::Bytes(b"\t".to_vec()));
+        let taking = Command::Library(LibraryCommand::TakeControl);
+        assert_eq!(interface.take_control_command(&tab), Some(taking));
+        interface.collected();
+        interface.show().unwrap();
     }
 
     /// Draws what `interface` shows now, the host having taken all before.

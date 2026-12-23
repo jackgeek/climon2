@@ -136,7 +136,8 @@ mod tests {
         );
         for (key, why) in [
             (&b"\x1d"[..], "This is the prefix"),
-            (b"\t", "Ctrl+I is Tab"),
+            (b"\t", "Tab moves between areas"),
+            (b"\x1b[Z", "Shift+Tab moves between areas"),
             (b"\x1b[15~", "The monitor cannot bind this key"),
         ] {
             assert!(!screen.input(&bytes(key)));
@@ -232,11 +233,11 @@ mod tests {
             let focus = (screen.foot.field(), screen.foot.button());
             // Each is refused, so that capture goes on.
             for (key, why) in [
-                (&b"\t"[..], "Ctrl+I is Tab"),
+                (&b"\t"[..], "Tab moves between areas"),
                 (ENTER, "Ctrl+M is Enter"),
                 (b" ", "The monitor cannot bind this key"),
                 (b"\x7f", "The monitor cannot bind this key"),
-                (b"\x1b[Z", "The monitor cannot bind this key"),
+                (b"\x1b[Z", "Shift+Tab moves between areas"),
             ] {
                 assert!(!screen.input(&bytes(key)));
                 let said = format!("{why}; press another key");

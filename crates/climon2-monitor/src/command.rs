@@ -73,6 +73,12 @@ pub enum ConsumerCommand {
     /// Sends the next key to the target session unchanged.
     SendKey,
     HideDrawers,
+    /// Moves the keys to the next area: from the session, into the sessions
+    /// drawer, small (#1499).
+    FocusNext,
+    /// Moves the keys to the area before, which from the session is the
+    /// drawer too.
+    FocusPrevious,
     Chrome,
     Bell,
     KeyBindings,
@@ -135,8 +141,8 @@ use Scope::{AnnotationsEditor, Everywhere, LinksDialog, TakeControlScreen};
 /// both key modes; Next and Previous session alone have a second, because a
 /// macOS terminal may not send Alt with an arrow. A plain key is a prefix
 /// command; the take-control key is `client.take_control_key`'s, not a
-/// default.
-const TABLE: [Entry; 29] = [
+/// default. The focus commands' keys are [fixed](Command::fixed).
+const TABLE: [Entry; 31] = [
     entry(
         C(K::Palette),
         "palette",
@@ -290,6 +296,22 @@ const TABLE: [Entry; 29] = [
         &["Ctrl+O"],
     ),
     entry(
+        C(K::FocusNext),
+        "focus.next",
+        "Focus next area",
+        Group::Screen,
+        Everywhere,
+        &["Tab"],
+    ),
+    entry(
+        C(K::FocusPrevious),
+        "focus.previous",
+        "Focus previous area",
+        Group::Screen,
+        Everywhere,
+        &["Shift+Tab"],
+    ),
+    entry(
         C(K::Chrome),
         "chrome.toggle",
         "Toggle chrome",
@@ -437,6 +459,12 @@ impl Command {
         matches!(self, C(K::SendPrefix | K::SendKey))
     }
 
+    /// Whether its keys are built into routing, as the prefix twice is: no
+    /// change removes them or gives it another (keys.md, "Areas and Tab").
+    pub fn fixed(self) -> bool {
+        matches!(self, C(K::FocusNext | K::FocusPrevious))
+    }
+
     /// Whether it opens the annotations editor.
     fn opens_editor(self) -> bool {
         matches!(self, C(K::Annotations | K::Rename | K::Colour | K::Note))
@@ -451,12 +479,14 @@ impl Command {
     }
 
     /// Whether this is one of `modal`'s own commands: Revert field in the
-    /// annotations editor, the relay commands and the palette in the links
-    /// dialog.
+    /// annotations editor, which the focus commands also leave, as it is an
+    /// area; the relay commands and the palette in the links dialog; and
+    /// the palette over the key bindings screen.
     fn owned_by(self, modal: Modal) -> bool {
         match modal {
-            Modal::AnnotationsEditor => self == C(K::RevertField),
+            Modal::AnnotationsEditor => self == C(K::RevertField) || self.fixed(),
             Modal::LinksDialog => self == C(K::Palette) || self.scope() == LinksDialog,
+            Modal::KeyBindings => self == C(K::Palette),
             _ => false,
         }
     }
@@ -714,8 +744,9 @@ mod tests {
     }
 
     /// KEY-04: under each modal element only exit, the jump and the
-    /// element's own commands act, and the palette over the links dialog;
-    /// while a pairing runs, only exit.
+    /// element's own commands act, and the palette over the links dialog and
+    /// the key bindings screen; the focus commands act from the annotations
+    /// editor alone; while a pairing runs, only exit.
     #[test]
     fn key_04_only_exit_the_jump_and_an_elements_own_commands_act_under_it() {
         let selected = at(1);
@@ -730,7 +761,10 @@ mod tests {
         ] {
             for command in Command::all() {
                 let own = match modal {
-                    Modal::AnnotationsEditor => command == C(K::RevertField),
+                    Modal::AnnotationsEditor => {
+                        [C(K::RevertField), C(K::FocusNext), C(K::FocusPrevious)].contains(&command)
+                    }
+                    Modal::KeyBindings => command == C(K::Palette),
                     Modal::LinksDialog => {
                         command == C(K::Palette) || command.scope() == LinksDialog
                     }

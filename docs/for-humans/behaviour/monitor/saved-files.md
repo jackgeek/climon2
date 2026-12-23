@@ -45,7 +45,7 @@ the monitor's reader and writer to it.
 | `version` | A whole number, at least 1 | The file counts as missing | A write, which raises it to 1, this release's version, and never lowers it |
 | `key_mode` | `"direct"` or `"prefixed"` | The setting `tui.keys.mode` | The key mode commands ([keys](keys.md#key-modes)) |
 | `sessions_drawer` | `"hidden"` or `"small"` | `"hidden"` | Opening and closing the drawer ([sessions drawer](sessions-drawer.md#states-focus-and-saving)) |
-| `sessions_drawer_collapsed` | `true` or `false` | `false` | "Toggle collapsed sessions drawer" ([sessions drawer](sessions-drawer.md#the-collapsed-drawer)) |
+| `sessions_drawer_collapsed` | `true` or `false` | `false` | "Toggle collapsed sessions drawer" ([sessions drawer](sessions-drawer.md#the-collapsed-drawer)); the [focus commands](keys.md#areas-and-tab) clear it |
 | `small_width` | A whole number, 8 to 65535 | The setting `tui.chrome_dimensions.session_drawer.small.width` | `+`, `-` and dragging the drawer's edge |
 | `chrome` | `true` or `false` | `true` | "Toggle chrome" ([chrome](chrome.md#chrome-on-and-off)) |
 | `drawers_hidden` | `true` or `false` | `false` | "Hide all drawers" ([chrome](chrome.md#hiding-every-drawer)) |
@@ -144,16 +144,21 @@ is saved.
 - In the saved key bindings file, a known command's entry is ignored, and the
   command keeps its default keys, when the entry is not a key or a list of up
   to two keys, holds a key that is not valid or cannot be bound, names
-  `session.take_control`, or shares a key with another saved entry. A saved
-  key that is the current prefix is dropped from its entry.
+  `session.take_control` or a [focus command](keys.md#areas-and-tab), whose key
+  is fixed, or shares a key with another saved entry. A saved key that is the
+  current prefix is dropped from its entry. No release could
+  bind `Tab` or `Shift+Tab`, so an entry that names one was always ignored;
+  the notice now says why, as in
+  `exit: Tab cannot be bound: Tab moves between areas`. Every other entry in
+  the file keeps its meaning.
 
 Each file with a problem shows one notice toast at start-up, naming the first
 problem: `Monitor preferences: <problem>; using defaults`, or
 `Saved key bindings: <problem>; using defaults for <command>`. For a file that
 cannot be read or counts as missing, the second ends at `using defaults`. The
 key bindings screen shows an ignored entry's command with the source
-`default`. Resetting that command removes the entry, and so its notice at the
-next start, even though its keys stay the same.
+`default`, or `fixed` for a focus command. Resetting that command removes the
+entry, and so its notice at the next start, even though its keys stay the same.
 
 ### A file that cannot be read
 

@@ -125,7 +125,7 @@ type Handler = fn(&mut Interface, &Context) -> Option<Ending>;
 
 /// Each consumer command this interface offers ([`keys::offered`]), and
 /// what it does for it.
-const HANDLERS: [(ConsumerCommand, Handler); 24] = [
+const HANDLERS: [(ConsumerCommand, Handler); 26] = [
     (ConsumerCommand::Exit, |interface, _| {
         interface.finish_editor();
         Some(Ending::Exit)
@@ -177,6 +177,14 @@ const HANDLERS: [(ConsumerCommand, Handler); 24] = [
     }),
     (ConsumerCommand::HideDrawers, |interface, _| {
         interface.toggle(preferences::Switch::DrawersHidden);
+        None
+    }),
+    (ConsumerCommand::FocusNext, |interface, _| {
+        interface.focus_area();
+        None
+    }),
+    (ConsumerCommand::FocusPrevious, |interface, _| {
+        interface.focus_area();
         None
     }),
     (ConsumerCommand::Bell, |interface, _| {

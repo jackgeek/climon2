@@ -418,10 +418,14 @@ impl Drawn<'_> {
         Style::new().add_modifier(italic)
     }
 
-    /// Its keys, or why it cannot run now.
+    /// Its keys, saying so if nothing can change them, or why it cannot
+    /// run now.
     fn right(&self, look: &Look<'_>) -> String {
         self.unavailable.map_or_else(
-            || (look.keys)(self.entry.command).join(", "),
+            || {
+                let fixed = ["", " (fixed)"][usize::from(self.entry.command.fixed())];
+                (look.keys)(self.entry.command).join(", ") + fixed
+            },
             |why| why.to_string(),
         )
     }
@@ -469,6 +473,7 @@ mod tests {
     fn keys(command: Command) -> Vec<String> {
         match command {
             EXIT => vec!["Ctrl+5 then X".to_owned()],
+            Command::Consumer(ConsumerCommand::FocusNext) => vec!["Ctrl+5 then Tab".to_owned()],
             Command::Consumer(ConsumerCommand::Palette) => {
                 vec!["Ctrl+P".to_owned(), "Ctrl+5 then P".to_owned()]
             }
@@ -549,7 +554,8 @@ mod tests {
     /// KEY-07 and CHR-11 (pure supplement): an untitled dialog, centred and
     /// 72 cells wide: the query's field with the cursor and, while it is
     /// empty, its placeholder in italic; a rule; then the first 12 entries
-    /// in table order, keys right-aligned, the first highlighted.
+    /// in table order, keys right-aligned, a focus command's as fixed, the
+    /// first highlighted.
     #[test]
     fn key_07_the_palette_is_an_untitled_dialog_of_twelve_entries() {
         let palette = opened();
@@ -588,6 +594,11 @@ mod tests {
         short.open(Context::default());
         let (shown, _) = entries(&short);
         assert_eq!(shown, [padded("Exit the monitor", "Ctrl+5 then X")]);
+        let next = Command::Consumer(ConsumerCommand::FocusNext);
+        let mut fixed = CommandPalette::new(vec![next], 64);
+        fixed.open(Context::default());
+        let shown_key = "Ctrl+5 then Tab (fixed)";
+        assert_eq!(entries(&fixed).0, [padded("Focus next area", shown_key)]);
         let lines = lines_of(&short);
         assert!(
             lines[2].contains('╭') && lines[6].contains('╰'),
@@ -889,18 +900,18 @@ mod tests {
         for _ in 0..3 {
             key(&mut palette, bytes(b"\x1b[6~"));
         }
-        assert_eq!(at(&palette), (17, 11), "no wrap");
+        assert_eq!(at(&palette), (19, 11), "no wrap");
         assert_eq!(
             entries(&palette).0[11],
             padded("Exit the monitor", "Ctrl+5 then X")
         );
         key(&mut palette, bytes(b"\x1b[5~"));
-        assert_eq!(at(&palette), (16, 0));
+        assert_eq!(at(&palette), (18, 0));
         key(&mut palette, Key::Cursor(b'A'));
-        assert_eq!(at(&palette), (15, 0));
+        assert_eq!(at(&palette), (17, 0));
         key(&mut palette, Key::Keypad(b'p'));
         palette.input(&Routed::Focus(true), AREA, &available);
-        assert_eq!(at(&palette), (15, 0));
+        assert_eq!(at(&palette), (17, 0));
     }
 
     /// TST-07 (pure supplement): the palette names the bell's state in

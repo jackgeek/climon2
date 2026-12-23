@@ -57,11 +57,11 @@ the code; each ticket that changes a command, its group or a default key changes
 table in the same pull request.
 [#1498](https://github.com/jackgeek/climon2/issues/1498) moved the defaults to
 those of the planned table; [#1479](https://github.com/jackgeek/climon2/issues/1479),
-[#1499](https://github.com/jackgeek/climon2/issues/1499),
 [#1507](https://github.com/jackgeek/climon2/issues/1507) and
 [#1508](https://github.com/jackgeek/climon2/issues/1508) add the new commands.
 [#1501](https://github.com/jackgeek/climon2/issues/1501) gave them the six
-groups.
+groups, and [#1499](https://github.com/jackgeek/climon2/issues/1499) added the
+focus commands.
 Once all of them have shipped, this table is the planned one and the planned
 heading goes.
 
@@ -86,6 +86,8 @@ heading goes.
 | `session.send_prefix` | Send prefix to session | Session | prefix prefix |
 | `session.send_key` | Send next key to session | Session | prefix, then the key |
 | `drawers.toggle` | Hide all drawers | Screen | `Ctrl+O` |
+| `focus.next` | Focus next area | Screen | prefix `Tab`, fixed |
+| `focus.previous` | Focus previous area | Screen | prefix `Shift+Tab`, fixed |
 | `chrome.toggle` | Toggle chrome | Screen | none; palette only |
 | `bell.toggle` | Toggle bell | Screen | none; palette only |
 | `keys.list` | Key bindings | Monitor | `Ctrl+B` |

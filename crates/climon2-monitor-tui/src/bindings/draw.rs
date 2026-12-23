@@ -262,7 +262,8 @@ impl KeyBindings {
     }
 
     /// The highlighted command's keys in full when cut, why each marked
-    /// key is marked, and where take control's key is set; nothing while
+    /// key is marked, where take control's key is set, and whether the key is
+    /// fixed; nothing while
     /// no command is listed.
     pub(super) fn details(&self, inner: usize) -> String {
         let Some(command) = self.highlighted() else {
@@ -274,6 +275,9 @@ impl KeyBindings {
         parts.extend(keys.iter().flat_map(|(key, _)| marked(*key, only)));
         if command == TAKE {
             parts.push("Set client.take_control_key instead".to_owned());
+        }
+        if command.fixed() {
+            parts.push(Refusal::Fixed.to_string());
         }
         parts.join("; ")
     }
@@ -457,7 +461,7 @@ mod tests {
         let lines = drawn(&screen, 100, 60);
         let trimmed: Vec<String> = lines.iter().map(|line| line.trim().to_owned()).collect();
         let height = trimmed.iter().filter(|line| !line.is_empty()).count();
-        assert_eq!(height, 42);
+        assert_eq!(height, 44);
         let take = row_of(&trimmed, "Take control");
         assert!(take.contains(" T ") && take.contains("default"), "{take}");
         // Only take control's key comes from a setting.
@@ -470,6 +474,14 @@ mod tests {
             take.contains("Ctrl+T") && take.contains("settings"),
             "{take}"
         );
+        // The focus commands' keys are fixed, and the reason line says so.
+        for (name, key) in [
+            ("Focus next area", "Ctrl+5 then Tab"),
+            ("Focus previous area", "Ctrl+5 then Shift+Tab"),
+        ] {
+            let cells = [name, key, key, "fixed"];
+            assert!(drawn(&screen, 100, 60).contains(&row(cells)), "{name}");
+        }
         let copy = row_of(&trimmed, "Copy session clipboard");
         assert!(
             copy.contains("Ctrl+Shift+Y* ") && copy.contains("saved"),
@@ -503,6 +515,26 @@ mod tests {
             title.contains(" key bindings · Enhanced keys · Prefix Ctrl+5 "),
             "{title}"
         );
+    }
+
+    /// KEY-14 (pure supplement, #1499): the highlighted focus command says
+    /// its key is fixed; no key is captured for it and none removed.
+    #[test]
+    fn key_14_a_focus_commands_key_cannot_be_changed() {
+        let home = home();
+        let mut screen = closed(&home.layout);
+        screen.open();
+        highlight(&mut screen, "focus.next");
+        assert_eq!(reason(&screen, 100, 40), "Its key is fixed");
+        screen.input(&bytes(ENTER));
+        assert!(!screen.input(&bytes(b"q")));
+        let refused = "Its key is fixed; press another key";
+        assert_eq!(reason(&screen, 100, 40), refused);
+        screen.input(&ESCAPE);
+        screen.input(&bytes(DELETE));
+        let next = Command::by_id("focus.next").unwrap();
+        assert_eq!(screen.keymap().keys(next).len(), 1);
+        assert!(!home.layout.keybindings().exists());
     }
 
     /// KEY-08 (#1501): a query leaves only the headings with a command under

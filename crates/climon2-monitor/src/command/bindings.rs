@@ -4,7 +4,7 @@
 //! bindings file"; docs/for-humans/behaviour/monitor/keys.md, "Key
 //! bindings screen"). It is read once, at start-up: an entry that is not
 //! a bindable key or a list of up to two (#959), that names
-//! `session.take_control`, or that shares a key with another entry is
+//! `session.take_control` or a command whose key is fixed, or that shares a key with another entry is
 //! ignored, with one problem to show, and a saved key that is the prefix
 //! is dropped. An entry for a command this release does not know, or has
 //! retired ([`climon2_core::commands`]), is ignored with nothing to show.
@@ -112,13 +112,13 @@ impl Bindings {
         name: &str,
         enhanced: bool,
     ) -> Result<Capture, Refusal> {
-        self.check(command, named(Key::parse(name)), enhanced)
+        self.check(command, Key::named(name), enhanced)
     }
 
     /// `key`, if `command` may have it.
     fn allowed(&self, command: Command, key: Option<Key>) -> Result<Key, Refusal> {
-        if command == TAKE {
-            return Err(Refusal::TakeControl);
+        if let Some(refusal) = unchangeable(command) {
+            return Err(refusal);
         }
         let key = key.ok_or(Refusal::Outside)?;
         if key == self.keymap.prefix() {
@@ -157,10 +157,11 @@ impl Bindings {
         stolen
     }
 
-    /// Removes `command`'s last key; take control's key is the setting's.
+    /// Removes `command`'s last key, but no key of a command whose keys
+    /// cannot be changed.
     pub fn remove(&mut self, command: Command) -> io::Result<()> {
         let mut keys = self.held(command);
-        if command == TAKE || keys.pop().is_none() {
+        if unchangeable(command).is_some() || keys.pop().is_none() {
             return Ok(());
         }
         self.set(command, Some(keys));
@@ -370,6 +371,9 @@ fn entry(command: Command, item: &Item, prefix: Key) -> Result<Vec<Key>, String>
     if command == TAKE {
         return Err(format!("{id}: set client.take_control_key instead"));
     }
+    if command.fixed() {
+        return Err(format!("{id}: its key is fixed"));
+    }
     let keys: Result<Vec<Key>, String> = texts(id, item)?
         .into_iter()
         .map(|text| saved_key(id, text))
@@ -411,13 +415,13 @@ fn saved_key(id: &str, text: &str) -> Result<Key, String> {
     })
 }
 
-/// The key a parsed name is, bindable or not, or none for a name the
-/// vocabulary does not have.
-fn named(parsed: Result<Key, KeyError>) -> Option<Key> {
-    match parsed {
-        Ok(key) | Err(KeyError::Unbindable(key, _)) => Some(key),
-        Err(KeyError::Invalid) => None,
+/// Why `command`'s keys cannot be changed here, whatever the key, if they
+/// cannot.
+fn unchangeable(command: Command) -> Option<Refusal> {
+    if command == TAKE {
+        return Some(Refusal::TakeControl);
     }
+    command.fixed().then_some(Refusal::Fixed)
 }
 
 /// Why a captured key that is not bindable is refused.
@@ -478,11 +482,13 @@ impl Capture {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Refusal {
     Prefix,
-    /// The terminal or the shell keeps it, or it is AltGr or looks like
-    /// the start of another key: why.
+    /// The terminal or the shell keeps it, it is AltGr, looks like the
+    /// start of another key, or moves between areas: why.
     Kept(&'static str),
     /// Take control's key is `client.take_control_key`.
     TakeControl,
+    /// The command's key is built into routing.
+    Fixed,
     /// It is outside the binding vocabulary.
     Outside,
 }
@@ -493,6 +499,7 @@ impl fmt::Display for Refusal {
             Self::Prefix => "This is the prefix",
             Self::Kept(why) => why,
             Self::TakeControl => "Set client.take_control_key instead",
+            Self::Fixed => "Its key is fixed",
             Self::Outside => "The monitor cannot bind this key",
         })
     }

@@ -14,7 +14,12 @@
 //! application is instead released to it at once ([`Router::release`]):
 //! applications do their own Escape timing, and the rest of a sequence that
 //! follows goes after it.
-use crate::{keys::decode, mouse::Mouse, palette::Reply, queries::Answer};
+use crate::{
+    keys::{decode, same_byte},
+    mouse::Mouse,
+    palette::Reply,
+    queries::Answer,
+};
 use climon2_core::keys::ControlKey;
 use climon2_monitor::command::{Command, KeyMode, Keymap, Resolved, Routing};
 
@@ -332,12 +337,22 @@ impl Router {
     /// key `key` names; a key it cannot name is no command's. A key the
     /// key bindings screen captures goes to it with the key it names.
     fn key(&mut self, key: Key, decoded: Option<climon2_monitor::command::Key>) -> Option<Routed> {
+        let decoded = decoded.map(|decoded| self.or_prefix(decoded));
         if self.capturing {
             return Some(Routed::Captured(key, decoded));
         }
         let (resolved, completed, sent) = self.press(decoded);
         let routed = self.routed(resolved, completed, (key, decoded))?;
         Some(if sent { routed.sent_on() } else { routed })
+    }
+
+    /// `key`, or the prefix where Tab sends its byte: with `Ctrl+I` as the
+    /// prefix, Tab is the prefix.
+    fn or_prefix(&self, key: climon2_monitor::command::Key) -> climon2_monitor::command::Key {
+        let prefix = ControlKey::from_byte(self.prefix).map(Into::into);
+        same_byte(key)
+            .filter(|same| Some(*same) == prefix)
+            .unwrap_or(key)
     }
 
     /// What the library's routing makes of the key `decoded`, whether it
