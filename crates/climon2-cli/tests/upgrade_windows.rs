@@ -362,11 +362,16 @@ fn loss_02_the_upgrade_restart_leaves_each_session_to_its_succession() {
             &[&["yak", "Alpha"], &["yak", "Gamma"], &["yak", RELAYED]],
         );
         support::hub::escape(&mut monitor);
-        for title in ["Alpha", "Gamma"] {
-            enter(&mut monitor, title);
-            shows(&mut monitor, &support::hub::hub_size());
-        }
+        // The hub monitor controls only the session it shows (ADR 0019,
+        // #1312): it takes Alpha from its attachment, then yields it as it
+        // comes to show Gamma, which hands Alpha back, so at the restart
+        // it controls Gamma.
+        enter(&mut monitor, "Alpha");
+        shows(&mut monitor, &support::hub::hub_size());
         shows(&mut attached, VIEWED_ELSEWHERE);
+        enter(&mut monitor, "Gamma");
+        shows(&mut monitor, &support::hub::hub_size());
+        shows(&mut attached, "SIZE 24 80");
 
         make_current(&relay.package, SECOND);
         restarted(&mut relay, RELINKED);

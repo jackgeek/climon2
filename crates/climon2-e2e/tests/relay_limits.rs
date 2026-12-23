@@ -32,6 +32,7 @@ use std::{
 use support::{
     Package, UNTIMED, kill_session,
     pair::{RelayHome, hub_monitor_with, kept, leave, lists, pair, rename, rows},
+    remote::{enter, finish, watched},
 };
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
@@ -867,6 +868,19 @@ const LEAVE_MS: u32 = 8000;
 /// room (`delivery_stall_ms`) are 5 s by default.
 const LATER_MS: u32 = 60_000;
 
+/// Waits until `c2 list` on `package`'s machine says session `id` has a
+/// controller, or has none, as `wanted` says.
+fn controlled_is(package: &Package, id: &str, wanted: bool) {
+    let reached = climon2_test_term::give_up::poll_for(|| {
+        let sessions = package.list();
+        let session = sessions
+            .iter()
+            .find(|session| session["session_id"] == id)?;
+        (session["state"]["controlled"] == wanted).then_some(())
+    });
+    assert!(reached.is_some(), "{id} controlled is not {wanted}");
+}
+
 /// LOSS-03 at the Relay and Fault layers (L5, LM11): the link is lost
 /// while one session daemon is stopped and so never accepts the relay's
 /// Leave.
@@ -883,6 +897,7 @@ fn loss_03_a_daemon_that_never_accepts_the_leave_is_given_up_on() {
     }}));
     let mut relay = RelayHome::start_configured(&config);
     let stuck = kept(&relay.package, &UNTIMED[0].argv);
+    let other = watched(&relay.package, "Other");
     let hub = Package::new();
     pair(&hub, &mut relay);
     rename(&hub, &["yak"]);
@@ -891,9 +906,16 @@ fn loss_03_a_daemon_that_never_accepts_the_leave_is_given_up_on() {
         &mut monitor,
         &[
             &["Idle", "yak", UNTIMED[0].command],
+            &["Running", "yak", "Other"],
             &["Idle", "yak", RELAYED],
         ],
     );
+    // The hub monitor shows Other, so it controls that one and has yielded
+    // any other it took as it started (ADR 0019, #1312): at the link's end
+    // the relay owes the stopped daemon's session no Yield, only its Leave.
+    enter(&mut monitor, "Other");
+    controlled_is(&relay.package, &other, true);
+    controlled_is(&relay.package, &stuck, false);
     let paused = daemon(&relay.package, &stuck);
     kill(paused, Signal::SIGSTOP).unwrap();
     // The link ends as a lost link does: the hub monitor is killed.
@@ -931,6 +953,188 @@ fn loss_03_a_daemon_that_never_accepts_the_leave_is_given_up_on() {
     kill(paused, Signal::SIGCONT).unwrap();
 
     kill_session(&relay.package, &stuck);
+    finish(&relay.package);
+    relay.stop();
+    hub.assert_clean();
+}
+
+/// What the relay logs for each session it yields as its link ends.
+const YIELDED: &str = "session yielded as its link ended";
+
+/// A stand-in hub monitor, paired as `hub`, whose Hello lists the link
+/// capabilities `listed`, plays one link to `relay`: it opens stream 1 for
+/// `session` in the connection generation `generation`, which names the
+/// client's log, asks monitor Open with the `yield-v1` family as request 1,
+/// and after each answer asks what `next` gives for it, as the next
+/// request, until `next` gives nothing. Then it drops the link without a
+/// Close, as a lost link ends. Every answer, in order.
+fn asks(
+    (hub, relay): (&Package, &RelayHome),
+    (session, generation): ([u8; 16], u64),
+    listed: &[&str],
+    mut next: impl FnMut(&client::Response) -> Option<client::Arguments>,
+) -> Vec<client::Answer> {
+    let file = support::pair::links_file(hub, "relays.json").unwrap();
+    let record = &file["relays"][0];
+    let own = StaticKey::from_private(key(&record["private_key"]));
+    let relay_key = PublicKey::from_bytes(key(&record["relay_public_key"]));
+    let hello = Hello::new("9.9.9", "stand-in", 1_048_576).unwrap();
+    let hello = hello.listing(listed.iter().copied()).unwrap();
+    let mut end = HubEnd::dialling(Revisions::published(), own, relay_key, hello);
+    let open = client::Open {
+        mode: 1,
+        geometry: client::Geometry {
+            columns: 0,
+            rows: 0,
+        },
+        required: vec!["daemon-wire-v1".into(), "monitor-v1".into()],
+        optional: vec!["yield-v1".into()],
+    };
+    let mut open = Some(asking(1, client::Arguments::Open(open)));
+    let (mut answers, mut last, mut asked) = (Vec::new(), 1, false);
+    let opened = Cell::new(false);
+    let between = |end: &mut HubEnd| {
+        let records = end.records();
+        let replied = [Next::Wait, Next::Step][usize::from(!records.is_empty())];
+        for record in records {
+            match record {
+                RelayRecord::Advertisement(Advertisement::Session(advertised))
+                    if advertised.id == session && !asked =>
+                {
+                    asked = true;
+                    let record = HubStream::Open(OpenStream {
+                        session,
+                        generation,
+                        credit: 16_384,
+                    });
+                    end.send(&HubRecord { stream: 1, record }).unwrap();
+                }
+                RelayRecord::Stream {
+                    stream: 1,
+                    record: RelayStream::Opened(_),
+                } => end.send(&open.take().expect("opened once")).unwrap(),
+                RelayRecord::Stream { stream: 1, record } => {
+                    let RelayStream::Event(event) = &record else {
+                        panic!("{record:?} after {answers:?}");
+                    };
+                    let length = u32::try_from(record.length()).unwrap();
+                    let credit = HubStream::Credit(length);
+                    end.send(&HubRecord {
+                        stream: 1,
+                        record: credit,
+                    })
+                    .unwrap();
+                    let client::Data::Response(response) = &event.data else {
+                        continue;
+                    };
+                    answers.push(response.answer.clone());
+                    let Some(arguments) = next(response) else {
+                        return Ok(Next::Stop);
+                    };
+                    last += 1;
+                    end.send(&asking(last, arguments)).unwrap();
+                }
+                _ => {}
+            }
+        }
+        Ok(replied)
+    };
+    let stream = TcpStream::connect(relay.listen()).unwrap();
+    let mut wire = Dialled::new((stream, relay.link_clock()), &opened, None);
+    drive(&mut end, &mut wire, &mut Seeded(1), between).unwrap();
+    answers
+}
+
+/// The control period an answer granted.
+fn period(answer: &client::Answer) -> u64 {
+    match answer {
+        client::Answer::Acquired(granted) | client::Answer::Retaken(granted) => granted.period,
+        other => panic!("{other:?} grants nothing"),
+    }
+}
+
+/// PLACEHOLDER-1312-A and LOSS-02 at the Relay layer (ADR 0019, #1312),
+/// with a packaged relay, a real session daemon and stand-in hub monitors
+/// made from the link code.
+///
+/// A hub monitor whose Hello lists no link capability controls the
+/// session when its link is lost: the relay sends no Yield and only
+/// leaves, as before.
+///
+/// A hub monitor that lists `yield-v1` takes control, yields, and retakes
+/// by the period it held, which is granted. Its link is lost while it
+/// controls the session: the relay yields the session before it leaves it,
+/// so no control period starts in the gap, and on its next link the Retake
+/// by the period held at the loss is granted. A Retake by a period that is
+/// no longer the latest, because the hub monitor itself took control
+/// since, is declined. A link lost while the hub monitor has yielded the
+/// session is owed no Yield.
+#[test]
+fn a_retake_across_a_link_is_granted_only_while_no_period_started_since() {
+    let hub = Package::new();
+    let (mut relay, _clock) = still_relay(&hub, &relay_limits(json!({})));
+    let kept = support::remote::kept(&relay.package, "sleep 1000");
+    let session = kept.parse::<climon2_core::SessionId>().unwrap().bytes();
+    pair(&hub, &mut relay);
+    let ended =
+        |count| support::pair::says(&relay.package, "relay-", "session stream ended", count);
+    let yields = || support::pair::times(&relay.package, "relay-", YIELDED);
+    let take = |generation| Some(client::Arguments::TakeControl(generation));
+    let yielding = |generation| Some(client::Arguments::Yield(generation));
+    let retake = |generation, period| {
+        let retake = client::Retake { generation, period };
+        Some(client::Arguments::Retake(retake))
+    };
+    let link = (&hub, &relay);
+
+    let plain = asks(link, (session, 1), &[], |response| {
+        (response.request_id == 1).then(|| take(1)).flatten()
+    });
+    assert!(matches!(plain[1], client::Answer::Acquired(_)), "{plain:?}");
+    ended(1);
+    controlled_is(&relay.package, &kept, false);
+    assert_eq!(yields(), 0, "no capability, no Yield");
+
+    let mut held = 0;
+    let first = asks(link, (session, 2), &["yield-v1"], |response| {
+        if response.request_id == 2 {
+            held = period(&response.answer);
+        }
+        [take(2), yielding(2), retake(2, held), None][response.request_id as usize - 1].clone()
+    });
+    let client::Answer::Opened(opened) = &first[0] else {
+        panic!("{first:?}");
+    };
+    let selected = opened.selected.contains(&"yield-v1".to_owned());
+    assert!(selected, "{first:?}");
+    assert_eq!(first[2], client::Answer::Yielded(1), "{first:?}");
+    let held = period(&first[3]);
+    ended(2);
+    controlled_is(&relay.package, &kept, false);
+    assert_eq!(yields(), 1, "yielded before it was left");
+
+    let mut again = 0;
+    let second = asks(link, (session, 3), &["yield-v1"], |response| {
+        if response.request_id == 2 {
+            again = period(&response.answer);
+        }
+        let script = [
+            retake(3, held),
+            yielding(3),
+            take(3),
+            yielding(3),
+            retake(3, again),
+            None,
+        ];
+        script[response.request_id as usize - 1].clone()
+    });
+    let granted = matches!(second[1], client::Answer::Retaken(_));
+    assert!(granted, "no period started in the gap: {second:?}");
+    assert_eq!(second[5], client::Answer::RetakeDeclined, "{second:?}");
+    ended(3);
+    assert_eq!(yields(), 1, "a yielded session is owed no Yield");
+
+    kill_session(&relay.package, &kept);
     relay.stop();
     hub.assert_clean();
 }

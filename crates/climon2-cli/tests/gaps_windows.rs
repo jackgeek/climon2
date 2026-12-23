@@ -207,7 +207,8 @@ fn loss_06_only_the_selected_session_is_taken_back_whoever_took_it() {
             shows(&mut monitor, &hub_size());
         }
         controlled_until(&relay, &alpha, true);
-        controlled_until(&relay, &beta, true);
+        // Beta was yielded when the hub monitor came to show Alpha (#1312).
+        controlled_until(&relay, &beta, false);
 
         let before = settles(&hub, &beta);
         gap(&mut relay, &mut monitor, &cutting, 0, |relay| {

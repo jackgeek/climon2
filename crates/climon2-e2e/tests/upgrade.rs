@@ -182,9 +182,10 @@ fn chosen(terminal: &mut Terminal, title: &str) {
 
 /// LOSS-02 and AUTH-04 at the Pair layer, the upgrade restart (L1-3, #1626):
 /// the relay restarting into a new version leaves every session it holds
-/// for the hub monitor. No session ends: control passes back to the local
-/// attachment, and the ordinary session the hub monitor alone had open runs
-/// on. The hub monitor hears why the link ended, links again without a PIN
+/// for the hub monitor. No session ends: the ordinary session the hub
+/// monitor alone had open, and controls at the restart, runs on, and the
+/// session it yielded as it came to show that one stays with its local
+/// attachment. The hub monitor hears why the link ended, links again without a PIN
 /// and lists every session as before.
 #[test]
 fn loss_02_the_upgrade_restart_leaves_each_session_to_its_succession() {
@@ -199,11 +200,16 @@ fn loss_02_the_upgrade_restart_leaves_each_session_to_its_succession() {
     shows(&mut attach, "SIZE 24 80");
     let all: [&[&str]; 3] = [&["yak", "Alpha"], &["yak", "Gamma"], &["yak", RELAYED]];
     lists(&mut monitor, &all);
-    for title in ["Alpha", "Gamma"] {
-        chosen(&mut monitor, title);
-        shows(&mut monitor, &hub_size());
-    }
+    // The hub monitor controls only the session it shows (ADR 0019,
+    // #1312): it takes Alpha from its attachment, then yields it as it
+    // comes to show Gamma, which hands Alpha back, so at the restart it
+    // controls Gamma.
+    chosen(&mut monitor, "Alpha");
+    shows(&mut monitor, &hub_size());
     shows(&mut attach, VIEWED_ELSEWHERE);
+    chosen(&mut monitor, "Gamma");
+    shows(&mut monitor, &hub_size());
+    shows(&mut attach, "SIZE 24 80");
 
     // Until the release has run, a write of its executables in this
     // process fails fast (#1594).
