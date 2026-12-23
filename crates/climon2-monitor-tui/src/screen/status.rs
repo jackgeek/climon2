@@ -64,16 +64,19 @@ pub(crate) enum Spot {
     Fold,
 }
 
+/// What a click on each part runs, in [`Spot`]'s order.
+const RUNS: [ConsumerCommand; 5] = [
+    ConsumerCommand::Annotations,
+    ConsumerCommand::Links,
+    ConsumerCommand::Palette,
+    ConsumerCommand::SessionsList,
+    ConsumerCommand::CollapseDrawer,
+];
+
 impl Spot {
     /// The command a click on this part runs.
     pub(crate) fn command(self) -> Command {
-        Command::Consumer(match self {
-            Self::Label => ConsumerCommand::Annotations,
-            Self::Links => ConsumerCommand::Links,
-            Self::Hint => ConsumerCommand::Palette,
-            Self::Search => ConsumerCommand::SessionsList,
-            Self::Fold => ConsumerCommand::CollapseDrawer,
-        })
+        Command::Consumer(RUNS[self as usize])
     }
 }
 

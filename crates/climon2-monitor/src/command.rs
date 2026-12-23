@@ -399,6 +399,12 @@ impl Command {
             || modal != Modal::Pairing && (self == L(A::Jump) || self.owned_by(modal))
     }
 
+    /// Whether it acts in the links dialog: a relay command, or the palette,
+    /// which opens over it.
+    fn in_links_dialog(self) -> bool {
+        self == C(K::Palette) || self.scope() == LinksDialog
+    }
+
     /// Whether this is one of `modal`'s own commands: Revert field in the
     /// annotations editor, the relay commands and the palette in the links
     /// dialog, and Toggle collapsed sessions drawer in the sessions list,
@@ -406,7 +412,7 @@ impl Command {
     fn owned_by(self, modal: Modal) -> bool {
         match modal {
             Modal::AnnotationsEditor => self == C(K::RevertField),
-            Modal::LinksDialog => self == C(K::Palette) || self.scope() == LinksDialog,
+            Modal::LinksDialog => self.in_links_dialog(),
             Modal::SessionsList => self == C(K::CollapseDrawer),
             _ => false,
         }
