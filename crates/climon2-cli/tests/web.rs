@@ -105,7 +105,7 @@ fn a_web_usage_error_starts_nothing_and_touches_no_home() {
         let stderr = String::from_utf8(output.stderr).unwrap();
         assert!(stderr.starts_with("climon2: error: "), "{stderr}");
         assert!(
-            stderr.ends_with("\nusage: c2 web [-f]\nRun 'c2 web --help' for more.\n"),
+            stderr.ends_with("\nusage: c2 web [-f] [<verb>]\nRun 'c2 web --help' for more.\n"),
             "{stderr}"
         );
     }

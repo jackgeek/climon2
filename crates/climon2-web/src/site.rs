@@ -2,9 +2,10 @@
 //! way and the file of paired browsers. A browser that answers its
 //! challenge is judged against that file as it is at that moment
 //! ([`crate::signin`]), so a pairing is good from the moment it is saved,
-//! across a restart, and until the file no longer holds it. A pairing request arrives here as
-//! the body of a `POST` that passed every check ([`crate::request`]), and
-//! a command as a message of the command socket ([`crate::control`]).
+//! across a restart, and until the file no longer holds it. A pairing
+//! request arrives here as the body of a `POST` that passed every check
+//! ([`crate::request`]), and a command as a message of the command socket
+//! ([`crate::control`]).
 //!
 //! Every answer to a pairing request is one of a few fixed JSON objects
 //! with status 200, and every refusal of a code is the same one, whatever

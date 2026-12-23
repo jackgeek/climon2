@@ -1,0 +1,5 @@
+{
+  "extends": "./base.json",
+  "compilerOptions": { "lib": ["ESNext"], "types": ["bun-types"] },
+  "include": ["crates/climon2-web/page/build.ts"]
+}
