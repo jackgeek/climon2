@@ -35,6 +35,9 @@ pub(super) struct Status<'a> {
     /// the pending-prefix cue in the key mode's slot says.
     pub(super) waiting: bool,
     pub(super) error: Option<&'a str>,
+    /// Whether the error slot says the session's own error, which
+    /// `tui.theme.bar.error` styles, and not a notice.
+    pub(super) failed: bool,
     /// The links slot, while a relay is remembered.
     pub(super) links: Option<LinksSlot>,
     /// The command palette's hint, while key hints are on.
@@ -129,10 +132,13 @@ impl Status<'_> {
                 StatusItemKind::Control,
                 Some(self.control(Width::Natural, theme)),
             ),
-            (StatusItemKind::KeyMode, Some(self.mode(Width::Natural))),
+            (
+                StatusItemKind::KeyMode,
+                Some(self.mode(Width::Natural, theme)),
+            ),
             (
                 StatusItemKind::Error,
-                Some(natural(self.error.unwrap_or_default())),
+                Some(self.error(Width::Natural, theme)),
             ),
             (StatusItemKind::Links, self.links(theme)),
             (
@@ -168,8 +174,8 @@ impl Status<'_> {
         let mut slots = vec![
             self.status_slot(theme),
             self.control(Width::Cells(CONTROL_SLOT), theme),
-            self.mode_slot(),
-            Item::new(self.error.unwrap_or_default(), Width::Rest),
+            self.mode_slot(theme),
+            self.error(Width::Rest, theme),
         ];
         slots.extend(self.links(theme));
         slots
@@ -181,6 +187,15 @@ impl Status<'_> {
             style: theme.control(),
             control: true,
             ..Item::new(self.control, width)
+        }
+    }
+
+    /// The error slot, `width` wide: the session's own error as
+    /// `tui.theme.bar.error` says, a notice in the row's style.
+    fn error(&self, width: Width, theme: Theme) -> Item {
+        Item {
+            style: [Style::new(), theme.error()][usize::from(self.failed)],
+            ..Item::new(self.error.unwrap_or_default(), width)
         }
     }
 
@@ -196,15 +211,19 @@ impl Status<'_> {
         })
     }
 
-    /// The key mode's name, `width` wide, or while the prefix waits the
-    /// pending-prefix cue at its own width, which never goes (chrome.md,
-    /// "The pending-prefix cue").
-    fn mode(&self, width: Width) -> Item {
+    /// The key mode's name, `width` wide, as `tui.theme.bar.mode` says, or while the prefix waits the
+    /// pending-prefix cue at its own width, bold as well, which never goes
+    /// (chrome.md, "The pending-prefix cue").
+    fn mode(&self, width: Width, theme: Theme) -> Item {
+        let style = theme.mode();
         if !self.waiting {
-            return Item::new(self.mode, width);
+            return Item {
+                style,
+                ..Item::new(self.mode, width)
+            };
         }
         Item {
-            style: CUE,
+            style: style.patch(CUE),
             short: Some(WAITING.to_owned()),
             stays: true,
             ..Item::new(format!("{} · {WAITING}", self.mode), Width::Natural)
@@ -212,8 +231,8 @@ impl Status<'_> {
     }
 
     /// The key-mode slot: [`MODE_SLOT`] cells, or the cue's width.
-    fn mode_slot(&self) -> Item {
-        self.mode(Width::Cells(MODE_SLOT))
+    fn mode_slot(&self, theme: Theme) -> Item {
+        self.mode(Width::Cells(MODE_SLOT), theme)
     }
 
     /// The status bar on the row `area`: the label, the slots and the
@@ -327,6 +346,7 @@ pub(super) mod tests {
             mode: "Direct",
             waiting: false,
             error: None,
+            failed: false,
             links: None,
             hint: Some("Ctrl+P: Commands"),
             items: None,
@@ -626,5 +646,74 @@ pub(super) mod tests {
         };
         assert!(mono("{ color = \"magenta\" }").contains("Controlling"));
         assert!(!mono("{ italic = true }").contains("Controlling"));
+    }
+
+    /// CHR-02, CHR-08, CHR-10, KEY-15 and SET-01 (pure supplement, #2054):
+    /// the key mode is cyan and the session's error red, or as `bar.mode`
+    /// and `bar.error` say, on a tint and, alone, on a bar in reverse
+    /// video, with the items listed too; the pending-prefix cue is bold as
+    /// well. A notice in the error slot keeps the row's own style, and in
+    /// monochrome so do all three, but for the cue's bold.
+    #[test]
+    fn chr_02_the_key_mode_and_an_error_have_their_colours() {
+        let set = "[tui.theme.bar]\nmode = { color = \"magenta\", italic = true }\n\
+             error = { color = \"green\", fill = true }\n";
+        let listed = [StatusItemKind::KeyMode, StatusItemKind::Error].map(|item| entry(item, None));
+        let area = Rect::new(0, 0, 90, 1);
+        let (none, bold, italic) = (Modifier::empty(), Modifier::BOLD, Modifier::ITALIC);
+        let fill = Some(Color::Rgb(0, 60, 30));
+        let (red, green) = ((Color::Red, None), (Color::Green, fill));
+        for (config, (ink, slant), (wrong, fill)) in [
+            ("", (Color::Cyan, none), red),
+            (set, (Color::Magenta, italic), green),
+        ] {
+            let cases = [None, Some(&listed[..])]
+                .into_iter()
+                .flat_map(|items| [Some(Color::Blue), None].map(|tint| (items, tint)));
+            for ((items, tint), failed) in cases.flat_map(|case| [(case, true), (case, false)]) {
+                let resting = (
+                    Color::Reset,
+                    tint.unwrap_or_default(),
+                    [Modifier::REVERSED, none][usize::from(tint.is_some())],
+                );
+                let own = tint.unwrap_or_default();
+                for (waiting, word, weight) in
+                    [(false, "Direct", none), (true, "Direct · prefix…", bold)]
+                {
+                    let status = Status {
+                        waiting,
+                        error: Some("refused"),
+                        failed,
+                        items,
+                        ..running()
+                    };
+                    let mut buffer = Buffer::empty(area);
+                    let theme = themed(config, Host::Bright);
+                    status.bar(&mut buffer, area, (theme, tint));
+                    let what = format!("{config:?} {tint:?} {waiting} {failed}");
+                    assert_eq!(look(&buffer, word), (ink, own, slant | weight), "{what}");
+                    let error = (wrong, fill.unwrap_or(own), none);
+                    let wanted = [resting, error][usize::from(failed)];
+                    assert_eq!(look(&buffer, "refused"), wanted, "{what}");
+                    let theme = themed("", Host::Monochrome);
+                    let mut buffer = Buffer::empty(area);
+                    status.bar(&mut buffer, area, (theme, tint));
+                    let (fg, bg, rest) = resting;
+                    assert_eq!(look(&buffer, word), (fg, bg, rest | weight), "{what}");
+                    assert_eq!(look(&buffer, "refused"), resting, "{what}");
+                }
+            }
+        }
+    }
+
+    /// How every cell of `word` on `buffer`'s one row is drawn.
+    fn look(buffer: &Buffer, word: &str) -> (Color, Color, Modifier) {
+        let row = rows(buffer).remove(0);
+        let at = row[..row.find(word).unwrap()].chars().count();
+        let cells = &buffer.content[at..at + word.chars().count()];
+        let looks = cells.iter().map(|cell| (cell.fg, cell.bg, cell.modifier));
+        let looks: Vec<_> = looks.collect();
+        assert!(looks.iter().all(|look| *look == looks[0]), "{looks:?}");
+        looks[0]
     }
 }

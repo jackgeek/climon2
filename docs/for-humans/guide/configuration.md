@@ -765,8 +765,10 @@ palette is gray; neither has a setting.
 the lines between the rows of the sessions drawer. `palette.match` styles the
 letters a search matched on the key bindings screen too.
 
-The monitor checks `bar.mode` and `bar.error` but does not act on them yet: it
-draws the key mode and errors in your terminal's text colour.
+`bar.control` styles who controls the session, `bar.mode` the key mode, cyan
+unless you set it, and `bar.error` an error of the session, red unless you set
+it. A notice in the same place, such as that a copy was sent, keeps your
+terminal's text colour.
 
 `drawer.background` colours the drawers with chrome
 off: `"auto"` blends your terminal's own background slightly toward its text

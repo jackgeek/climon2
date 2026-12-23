@@ -173,6 +173,7 @@ impl Screen {
             status: Some((session.status, session.state)),
             control: control_slot(session),
             error: error(scene.notice, session.error, scene.late),
+            failed: failed(scene.notice, session.error),
             colour,
             ..status
         }

@@ -1,7 +1,7 @@
 //! The elements `tui.theme` styles one by one (#2054; docs/tui/colours.md,
 //! "Other elements"): the drawer's title and separators, the command
 //! palette's matched letters, keys and unavailable commands, and the
-//! header's control slot. Each follows the rules a status label does: the
+//! header's control, key-mode and error slots. Each follows the rules a status label does: the
 //! contrast check only for a colour left at its default, a fill only where
 //! the host allows it, no colour in monochrome. Pure.
 use super::{Palette, Styled, Theme, TuiSettings};
@@ -26,19 +26,26 @@ pub(super) struct Elements<T> {
     unavailable: T,
     /// `bar.control`.
     control: T,
+    /// `bar.mode`.
+    mode: T,
+    /// `bar.error`.
+    error: T,
 }
 
 impl Elements<Styled> {
     /// The styles `tui` sets.
     pub(super) fn of(tui: &TuiSettings) -> Self {
         let (drawer, palette) = (tui.theme.drawer.styles, tui.theme.palette);
+        let bar = tui.theme.bar;
         Self {
             title: drawer.title,
             separator: drawer.separator,
             matched: palette.r#match,
             keys: palette.keys,
             unavailable: palette.unavailable,
-            control: tui.theme.bar.control,
+            control: bar.control,
+            mode: bar.mode,
+            error: bar.error,
         }
     }
 
@@ -55,6 +62,8 @@ impl Elements<Styled> {
             keys: over(self.keys, default.keys),
             unavailable: over(self.unavailable, default.unavailable),
             control: over(self.control, default.control),
+            mode: over(self.mode, default.mode),
+            error: over(self.error, default.error),
         }
     }
 }
@@ -98,6 +107,17 @@ impl Theme {
     pub(crate) fn control(self) -> Style {
         self.elements.control
     }
+
+    /// The header's key mode, over its row's style: cyan unless set.
+    pub(crate) fn mode(self) -> Style {
+        self.elements.mode
+    }
+
+    /// The session's own error in the header, over its row's style: red
+    /// unless set.
+    pub(crate) fn error(self) -> Style {
+        self.elements.error
+    }
 }
 
 /// Draws the cells of `area` in `style` over the style they have. An
@@ -121,11 +141,11 @@ mod tests {
         format!(
             "[tui.theme.drawer]\ntitle = {style}\nseparator = {style}\n\
              [tui.theme.palette]\nmatch = {style}\nkeys = {style}\nunavailable = {style}\n\
-             [tui.theme.bar]\ncontrol = {style}\n"
+             [tui.theme.bar]\ncontrol = {style}\nmode = {style}\nerror = {style}\n"
         )
     }
 
-    fn drawn(config: &str, host: Host) -> [Style; 6] {
+    fn drawn(config: &str, host: Host) -> [Style; 8] {
         let theme = themed(config, host);
         [
             theme.drawer_title(),
@@ -134,6 +154,8 @@ mod tests {
             theme.palette_keys(),
             theme.palette_unavailable(),
             theme.control(),
+            theme.mode(),
+            theme.error(),
         ]
     }
 
@@ -141,21 +163,23 @@ mod tests {
     /// each element is drawn as it was before its setting was read: the
     /// title bold, the separator bright black or, where that is unreadable,
     /// in the default foreground, the matched letters bold yellow, an
-    /// unavailable command italic, and the keys and the control slot in
-    /// their row's own style. Monochrome drops the colours alone.
+    /// unavailable command italic, the keys and the control slot in their
+    /// row's own style, the key mode cyan and an error red. Monochrome drops
+    /// the colours alone.
     #[test]
     fn set_01_the_elements_keep_their_look_with_nothing_set() {
         let (new, reset) = (Style::new(), Style::new().fg(Color::Reset));
-        let wanted = |line, letters: Style| {
-            let rule = reset.fg(line);
-            [reset.bold(), rule, letters.bold(), new, new.italic(), new]
+        let wanted = |line, [letters, mode, error]: [Style; 3]| {
+            let (title, rule) = (reset.bold(), reset.fg(line));
+            let (letters, unavailable) = (letters.bold(), new.italic());
+            [title, rule, letters, new, unavailable, new, mode, error]
         };
-        let yellow = new.fg(Color::Yellow);
+        let colours = [Color::Yellow, Color::Cyan, Color::Red].map(|colour| new.fg(colour));
         let gray = Color::DarkGray;
-        assert_eq!(drawn("", Host::Silent), wanted(gray, yellow));
-        assert_eq!(drawn("", Host::Bright), wanted(gray, yellow));
-        assert_eq!(drawn("", Host::Unreadable), wanted(Color::Reset, yellow));
-        assert_eq!(drawn("", Host::Monochrome), wanted(Color::Reset, new));
+        assert_eq!(drawn("", Host::Silent), wanted(gray, colours));
+        assert_eq!(drawn("", Host::Bright), wanted(gray, colours));
+        assert_eq!(drawn("", Host::Unreadable), wanted(Color::Reset, colours));
+        assert_eq!(drawn("", Host::Monochrome), wanted(Color::Reset, [new; 3]));
     }
 
     /// SET-01, CHR-09 and CHR-10 (pure supplement, #2054): set, each element
@@ -171,8 +195,8 @@ mod tests {
         let shown = drawn(&filled, Host::Bright);
         // The matched letters and the title were bold, and an unavailable
         // command italic, already.
-        assert_eq!(shown, [styled.bg(Color::Rgb(0, 60, 30)); 6]);
-        assert_eq!(drawn(&filled, Host::Silent), [styled; 6]);
+        assert_eq!(shown, [styled.bg(Color::Rgb(0, 60, 30)); 8]);
+        assert_eq!(drawn(&filled, Host::Silent), [styled; 8]);
         for (at, style) in drawn(&filled, Host::Monochrome).into_iter().enumerate() {
             let fg = [Some(Color::Reset), None][usize::from(at > 1)];
             assert_eq!(style, Style { fg, ..styled }, "{at}");
@@ -180,11 +204,11 @@ mod tests {
         let brightened = all(
             "{ color = \"green\", bold = false, italic = false, brighten = true, inverted = true }",
         );
-        assert_eq!(drawn(&brightened, Host::Bright), [green.bg(BRIGHT); 6]);
-        assert_eq!(drawn(&brightened, Host::Silent), [green.reversed(); 6]);
+        assert_eq!(drawn(&brightened, Host::Bright), [green.bg(BRIGHT); 8]);
+        assert_eq!(drawn(&brightened, Host::Silent), [green.reversed(); 8]);
         let gray = all("{ color = \"bright-black\" }");
         let colours = drawn(&gray, Host::Unreadable).map(|style| style.fg.unwrap());
-        let mut wanted = [Color::DarkGray; 6];
+        let mut wanted = [Color::DarkGray; 8];
         wanted[1] = Color::Reset;
         assert_eq!(colours, wanted);
     }

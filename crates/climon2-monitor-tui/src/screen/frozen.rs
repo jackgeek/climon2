@@ -55,13 +55,15 @@ impl Held {
         (control, notice): (Option<&'a str>, Option<&'a str>),
     ) -> Status<'a> {
         let slot = self.error.as_ref();
+        let own = slot.and_then(|(own, _)| own.as_deref());
         Status {
             label: self.label.clone(),
             status: (self.status.as_ref()).map(|(text, state)| (text.as_str(), *state)),
             control: control.unwrap_or(&self.control),
             mode: &self.mode,
             waiting: self.waiting,
-            error: slot.and_then(|(own, late)| error(notice, own.as_deref(), *late)),
+            error: slot.and_then(|(_, late)| error(notice, own, *late)),
+            failed: failed(notice, own),
             links: self.links.clone(),
             hint: self.hint.as_deref(),
             items,
@@ -809,5 +811,54 @@ mod tests {
             ..session(&first, Canvas::View(model.view()))
         };
         assert_eq!(Subject::of(Some(&ended)), stopped[0], "its view froze");
+    }
+
+    /// CHR-02, CLP-05 and SET-01 (pure supplement, #2054): the band draws
+    /// the session's own error in red, live and in Snapshot mode; a notice
+    /// that takes its place there is no error and is not.
+    #[test]
+    fn chr_02_the_sessions_error_is_red_and_a_notice_is_not() {
+        let model = model(44, 7, b"one");
+        let drawer = crate::drawer::SessionsDrawer::new(true, Width::Cells(12));
+        let mut screen = screen(ON);
+        screen.sessions(drawer.committed());
+        let colours = crate::theme::Colours::new(None);
+        let id = id(1);
+        let mut staged = |also: Also<'_>, act: &dyn Fn(&mut Screen, Scene<'_>) -> Frozen| {
+            let failed = Session {
+                error: Some("timed out"),
+                ..session(&id, Canvas::View(model.view()))
+            };
+            let (said, over) = ((instant(), false), (&colours, None));
+            let marked = (&Toasts::default(), None);
+            let shown = (failed, &drawer, &[][..]);
+            staged(&mut screen, shown, said, over, marked, also, act)
+        };
+        let red = |buffer: &Buffer| -> String {
+            let cells = (0..COLS).map(|x| &buffer[(x, 0)]);
+            let cells = cells.filter(|cell| cell.fg == Color::Red);
+            cells.map(|cell| cell.symbol()).collect()
+        };
+        let frozen = staged(Also::default(), &|screen, scene| screen.freeze(&scene));
+        assert_eq!(red(frozen.buffer()), "timed out");
+        for freeze in [None, Some((&frozen, &[][..]))] {
+            for (notice, wanted) in [(None, "timed out"), (Some("Sent"), "")] {
+                let also = Also {
+                    notice,
+                    freeze,
+                    ..Also::default()
+                };
+                let drawn = std::cell::RefCell::new(None);
+                staged(also, &|screen, scene| {
+                    let frame = screen.frame(&scene);
+                    drawn.replace(Some(frame.buffer));
+                    screen.freeze(&scene)
+                });
+                let buffer = drawn.take().unwrap();
+                let top = text(&buffer, 0);
+                assert!(top.contains(notice.unwrap_or("timed out")), "{top}");
+                assert_eq!(red(&buffer), wanted, "{notice:?}");
+            }
+        }
     }
 }

@@ -586,8 +586,9 @@ mod tests {
         assert_eq!(bar(&waiting, 7), "no…   …");
     }
 
-    /// KEY-15 (pure supplement): the cue is bold, over the status bar's
-    /// tint or reversed with the bar, and nothing else is.
+    /// KEY-15 (pure supplement): the cue is bold in the key mode's colour,
+    /// over the status bar's tint, or on a reversed bar in that style alone
+    /// (#2054), and nothing else is.
     #[test]
     fn key_15_the_cue_is_bold_in_the_bars_own_look() {
         let status = Status {
@@ -604,7 +605,7 @@ mod tests {
             let mut buffer = Buffer::empty(area);
             status.bar(&mut buffer, area, (Theme::new(None), tint));
             let looks = |bold: bool| -> String {
-                let cue = plain | [Modifier::empty(), Modifier::BOLD][usize::from(bold)];
+                let cue = [plain, Modifier::BOLD][usize::from(bold)];
                 let cells = (0..70).map(|x| &buffer[(x, 0)]);
                 cells
                     .filter(|cell| cell.modifier == cue)

@@ -272,8 +272,8 @@ inverted = true
 
 [tui.theme.bar]                                 # the header, on the band or the status bar
 control = { color = "default" }
-mode    = { color = "cyan" }                    # not acted on yet (#2054)
-error   = { color = "red" }                     # not acted on yet (#2054)
+mode    = { color = "cyan" }                    # bold too while the prefix waits
+error   = { color = "red" }                     # the session's own error, never a notice
 ```
 
 Before the 2026-12-18 amendment `drawer.highlight` and `palette.highlight`
@@ -281,7 +281,7 @@ were `{ inverted = true }`, and `drawer.selected` was magenta, the colour of
 the `▌` marker the selected row's frame replaced.
 
 Where the `color` of `palette.match`, `palette.keys`, `palette.unavailable` or
-`bar.control` is `default`, the text keeps its row's colour. An inverted
+a `bar` element is `default`, the text keeps its row's colour. An inverted
 `palette` element on a reversed highlight is drawn the other way about, so it
 still stands apart. The rules inside dialogs are part of the dialog's line, so
 `drawer.separator` does not style them.

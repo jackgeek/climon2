@@ -23,11 +23,6 @@ monitor sets [the host's title](#the-hosts-title).
   annotations editor, the frames and the label keep the stored colour.
 - **A click outside the annotations editor** giving the keys back
   ([#1495](https://github.com/jackgeek/climon2/issues/1495)): today the editor is modal until it closes.
-- **Two theme settings.** `tui.theme.bar.mode` and `tui.theme.bar.error` are
-  checked but not acted on: the header draws the key mode and errors in the
-  default foreground
-  ([#2054](https://github.com/jackgeek/climon2/issues/2054)), not at their
-  defaults.
 - **The hints** that [each state's table](#in-each-monitor-state) leaves out
   still show on the empty screen and the take control screen
   ([keys](keys.md#not-built-yet)).
@@ -137,8 +132,10 @@ rules in their own style. `palette.match`, `palette.keys` and `palette.unavailab
 [command palette](keys.md#command-palette), and `palette.match` the
 [key bindings screen's](keys.md#key-bindings-screen) search too. On a reversed
 highlight an inverted one is drawn the other way about, as the machine chip
-is. `bar.control` styles the header's control slot; on a status bar in reverse
-video its cells take that style alone, as a status label's do.
+is. In [the header](#the-header), `bar.control` styles the control slot, in
+the default foreground unless set, `bar.mode` the key mode, cyan by default,
+and `bar.error` an error of the session, red by default. On a status bar in
+reverse video their cells take that style alone, as a status label's do.
 
 **Fill and brighten.** Every themed element of the
 `{ color, bold, inverted, italic }` shape also takes two boolean keys,
@@ -232,8 +229,8 @@ annotations editor picks a colour, the label
 |---|---|---|
 | Status | 18 cells, or the label's width when wider | The session's status label in its state's colour and style, padded one space each side as [every label](../session-status.md#how-the-labels-are-drawn) is. Only a Windows status code shown in hexadecimal, such as `Failed (0xC000013A)`, is wider than 18 cells; it shows whole, and the error slot gives up the cell it takes |
 | Control | 15 cells | `Controlling`, `Not controlling`, `Acquiring` or `Restoring`, as today; `History` over a live session scrolled back; `Read-only` over [retained history](#read-only-history); `Snapshot` in [Snapshot mode](text-selection.md#snapshot-mode), which wins over both |
-| Key mode | 8 cells, or the cue's width | `Direct` or `Prefixed`, always; while the prefix waits, the [pending-prefix cue](#the-pending-prefix-cue) |
-| Error | The rest | Today's notices and errors, in today's priority (the jump notice, then the session's error, then late discovery), clipped |
+| Key mode | 8 cells, or the cue's width | `Direct` or `Prefixed`, always, cyan by default; while the prefix waits, the [pending-prefix cue](#the-pending-prefix-cue) |
+| Error | The rest | Today's notices and errors, in today's priority (the jump notice, then the session's error, then late discovery), clipped. Only the session's error takes `bar.error`, red by default; a notice and late discovery keep the row's own style |
 | Links | Its content | The [links slot](#the-links-slot), only while a relay is remembered |
 
 **The palette hint**, while key hints are on, names the command palette's
@@ -433,7 +430,7 @@ bright black, and on a reversed row it takes the row's own style.
 The monitor draws a chip only from the machine it holds for the row or the
 relay, never from a label's text. With colour off the chip stays reversed,
 because reversing is not a colour, so it is told apart as it is with colour
-on. Three limits remain:
+on. Four limits remain:
 
 - The chip shows a name, not a proof. The name is the one the user accepted
   or typed when pairing, and no two relays of one home share a name, but two
@@ -442,6 +439,9 @@ on. Three limits remain:
   fingerprint.
 - A user who sets `tui.theme.machine` to a style with nothing reversed, bold
   or coloured gives up the difference: the chip is then padded plain text.
+- A user who sets `tui.theme.bar.error` to an inverted style has an error,
+  which may hold a relay's name, drawn reversed in the header's error slot. No
+  chip is ever drawn there.
 - The session's own screen is the session's to draw. Reversed text there is
   inside the session frame, not in the chrome.
 
@@ -449,11 +449,11 @@ on. Three limits remain:
 
 From the moment the prefix is pressed until the next key is taken, or until
 a second prefix sends one prefix through, the key-mode slot reads
-`Direct · prefix…` or `Prefixed · prefix…` in bold, so the user knows the
-next key is a command. Where the header is too narrow the cue is `prefix…`
-alone. It is never dropped while it shows: the header drops its other items
-first. The status bar shows the same cue. With every drawer hidden there is
-no header, and so no cue. KEY-15 covers it.
+`Direct · prefix…` or `Prefixed · prefix…` in bold, in the key mode's
+colour, so the user knows the next key is a command. Where the header is too
+narrow the cue is `prefix…` alone. It is never dropped while it shows: the
+header drops its other items first. The status bar shows the same cue. With
+every drawer hidden there is no header, and so no cue. KEY-15 covers it.
 
 ## Read-only history
 

@@ -641,3 +641,61 @@ fn chr_10_color_never_draws_no_colour() {
     assert!(!coloured, "{}", terminal.screen());
     leave(&package, &mut terminal);
 }
+
+/// How the top row's cells from the key mode's `Direct` on are drawn: the
+/// mode's, and those of the error slot after it, as far as three blank
+/// cells, with its text.
+fn mode_and_error(terminal: &Terminal) -> Option<(Vec<Cell>, Vec<Cell>)> {
+    let row = terminal.row(0);
+    let at = row[..row.find("   Direct   ")? + 3].chars().count();
+    let cells = terminal.cells(0);
+    // The slot is eight cells and the gap three.
+    let after = &cells[at + 11..];
+    let blank = |three: &[Cell]| three.iter().all(|cell| cell.text.trim().is_empty());
+    let end = after.windows(3).position(blank)?;
+    Some((cells[at..at + 6].to_vec(), after[..end].to_vec()))
+}
+
+/// SET-01, CHR-02 and CHR-08 (Monitor, #2054): the status bar draws the key
+/// mode in cyan and a lost session's error in red, or as `tui.theme.bar`'s
+/// `mode` and `error` say, each in its own style alone on the reversed bar;
+/// a session with no error shows none.
+#[test]
+fn set_01_the_key_mode_is_cyan_and_an_error_red_unless_set() {
+    let set = json!({
+        "mode": {"color": "magenta", "bold": true},
+        "error": {"color": "blue"},
+    });
+    let ansi = Color::Ansi;
+    for (bar, mode, error) in [
+        (
+            json!({}),
+            (ansi(AnsiColor::Cyan), false, false),
+            (ansi(AnsiColor::Red), false, false),
+        ),
+        (
+            set,
+            (ansi(AnsiColor::Magenta), true, false),
+            (ansi(AnsiColor::Blue), false, false),
+        ),
+    ] {
+        let package = Package::new();
+        configured(&package, json!({"theme": {"bar": bar}}));
+        let id = kept(&package, "alone", ":", ":");
+        let mut terminal = monitor(&package, "");
+        selected(&terminal, &["alone"]);
+        let drawn = |terminal: &Terminal, failed: bool| {
+            mode_and_error(terminal).is_some_and(|(shown, slot)| {
+                shown.iter().all(|cell| style(cell) == mode)
+                    && slot.is_empty() != failed
+                    && slot.iter().all(|cell| style(cell) == error)
+            })
+        };
+        until(&terminal, "the key mode alone", |terminal| {
+            terminal.row(0).contains("Controlling") && drawn(terminal, false)
+        });
+        lose(&package, &id);
+        until(&terminal, "the error", |terminal| drawn(terminal, true));
+        leave(&package, &mut terminal);
+    }
+}
