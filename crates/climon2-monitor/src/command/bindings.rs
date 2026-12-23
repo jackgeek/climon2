@@ -421,7 +421,7 @@ fn unchangeable(command: Command) -> Option<Refusal> {
     if command == TAKE {
         return Some(Refusal::TakeControl);
     }
-    command.fixed().then_some(Refusal::Fixed)
+    command.fixed().then_some(Refusal::FIXED)
 }
 
 /// Why a captured key that is not bindable is refused.
@@ -483,14 +483,18 @@ impl Capture {
 pub enum Refusal {
     Prefix,
     /// The terminal or the shell keeps it, it is AltGr, looks like the
-    /// start of another key, or moves between areas: why.
+    /// start of another key, or moves between areas, or the command's key is
+    /// fixed ([`Refusal::FIXED`]): why.
     Kept(&'static str),
     /// Take control's key is `client.take_control_key`.
     TakeControl,
-    /// The command's key is built into routing.
-    Fixed,
     /// It is outside the binding vocabulary.
     Outside,
+}
+
+impl Refusal {
+    /// The command's key is built into routing, so no key can replace it.
+    pub const FIXED: Self = Self::Kept("Its key is fixed");
 }
 
 impl fmt::Display for Refusal {
@@ -499,7 +503,6 @@ impl fmt::Display for Refusal {
             Self::Prefix => "This is the prefix",
             Self::Kept(why) => why,
             Self::TakeControl => "Set client.take_control_key instead",
-            Self::Fixed => "Its key is fixed",
             Self::Outside => "The monitor cannot bind this key",
         })
     }

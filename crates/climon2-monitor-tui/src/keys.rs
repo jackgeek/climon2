@@ -62,8 +62,7 @@ pub(crate) fn decode(key: &router::Key) -> Option<Key> {
 /// The key a host sent as `bytes`: one byte, or an `ESC [` sequence.
 fn sent(bytes: &[u8]) -> Option<Key> {
     match bytes {
-        SHIFT_TAB => Some(tab(true)),
-        [TAB] => Some(tab(false)),
+        [TAB] | SHIFT_TAB => Some(tab(bytes == SHIFT_TAB)),
         [byte] => single(*byte),
         [ESC, b'[', body @ ..] => sequence(body),
         _ => None,

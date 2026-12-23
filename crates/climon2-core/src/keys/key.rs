@@ -163,7 +163,7 @@ impl Key {
         match self.code {
             Code::Char(character) => self.allowed_with(character),
             Code::Space => self.held() == CTRL_ALONE,
-            Code::Tab => !(self.ctrl || self.alt),
+            Code::Tab => matches!(self.held(), (false, false, _)),
             _ => self.one_or_no_modifier(),
         }
     }
@@ -187,11 +187,20 @@ impl Key {
     /// Why the terminal, the shell or the monitor's areas keep this key, if
     /// one does.
     fn kept(self) -> Option<&'static str> {
-        match (self.code, self.held()) {
-            (Code::Char('a'..='z'), (true, true, _)) => Some(ALTGR),
-            (Code::Char('o'), (_, true, true)) => Some(ALT_SHIFT_O),
-            (Code::Char(letter), (true, _, _)) => kept_letter(letter),
-            (Code::Tab, (_, _, shift)) => Some([TAB, SHIFT_TAB][usize::from(shift)]),
+        match self.code {
+            Code::Char(character) => self.kept_with(character),
+            Code::Tab => Some([TAB, SHIFT_TAB][usize::from(self.shift)]),
+            _ => None,
+        }
+    }
+
+    /// Why the terminal or the shell keeps these modifiers with `character`,
+    /// if one does.
+    fn kept_with(self, character: char) -> Option<&'static str> {
+        match (character, self.held()) {
+            ('a'..='z', (true, true, _)) => Some(ALTGR),
+            ('o', (_, true, true)) => Some(ALT_SHIFT_O),
+            (letter, (true, _, _)) => kept_letter(letter),
             _ => None,
         }
     }

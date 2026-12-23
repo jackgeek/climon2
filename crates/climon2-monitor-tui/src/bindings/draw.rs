@@ -277,7 +277,7 @@ impl KeyBindings {
             parts.push("Set client.take_control_key instead".to_owned());
         }
         if command.fixed() {
-            parts.push(Refusal::Fixed.to_string());
+            parts.push(Refusal::FIXED.to_string());
         }
         parts.join("; ")
     }

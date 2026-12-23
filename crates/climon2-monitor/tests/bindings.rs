@@ -529,7 +529,7 @@ fn key_14_the_focus_commands_keys_are_fixed() {
     let fixed = [("focus.next", "Tab"), ("focus.previous", "Shift+Tab")];
     for (id, shown_key) in fixed {
         let refused = bindings.check(command(id), Some(key("Q")), false);
-        assert_eq!(refused, Err(Refusal::Fixed));
+        assert_eq!(refused, Err(Refusal::FIXED));
         assert_eq!(refused.unwrap_err().to_string(), "Its key is fixed");
         bindings.remove(command(id)).unwrap();
         bindings.reset(command(id)).unwrap();

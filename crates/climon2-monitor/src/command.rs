@@ -480,15 +480,23 @@ impl Command {
 
     /// Whether this is one of `modal`'s own commands: Revert field in the
     /// annotations editor, which the focus commands also leave, as it is an
-    /// area; the relay commands and the palette in the links dialog; and
-    /// the palette over the key bindings screen.
+    /// area; the relay commands in the links dialog; and the palette over
+    /// what it opens over.
     fn owned_by(self, modal: Modal) -> bool {
-        match modal {
-            Modal::AnnotationsEditor => self == C(K::RevertField) || self.fixed(),
-            Modal::LinksDialog => self == C(K::Palette) || self.scope() == LinksDialog,
-            Modal::KeyBindings => self == C(K::Palette),
+        let own = match modal {
+            Modal::AnnotationsEditor => {
+                [C(K::RevertField), C(K::FocusNext), C(K::FocusPrevious)].contains(&self)
+            }
+            Modal::LinksDialog => self.scope() == LinksDialog,
             _ => false,
-        }
+        };
+        own || self.opens_over(modal)
+    }
+
+    /// Whether this is the palette and it opens over `modal`: the links
+    /// dialog and the key bindings screen.
+    fn opens_over(self, modal: Modal) -> bool {
+        self == C(K::Palette) && [Modal::LinksDialog, Modal::KeyBindings].contains(&modal)
     }
 }
 
