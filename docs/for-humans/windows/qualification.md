@@ -524,7 +524,8 @@ both with default settings. The limits that follow:
 - **The mouse.** Both hosts report Alt with a click or a drag. Neither
   reports Shift: Shift with the mouse makes the host's own selection, which
   Windows Terminal copies with Ctrl+C. In VS Code, Ctrl+C after such a
-  selection was seen to reach the monitor and copy nothing. A right-click reaches the monitor in
+  selection was seen to reach the program running in the terminal and to
+  copy nothing. A right-click reaches the monitor in
   both. **VS Code also pastes the clipboard into the terminal on a
   right-click**, as `terminal.integrated.rightClickBehavior` is `copyPaste`
   by default on Windows, so the monitor receives the clipboard's text
