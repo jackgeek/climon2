@@ -329,6 +329,16 @@ fn the_test_hooks_job_runs_beside_the_full_windows_tests_and_names_no_archive() 
     }
 }
 
+/// #1954: the daemon's unit tests run on Windows too, not only its Windows
+/// test file: five of them failed there and nothing said so.
+#[test]
+fn the_windows_test_job_runs_the_daemons_unit_tests() {
+    let check = workflow("check.yml");
+    let lines = job(&check, "windows-test");
+    let run = "run: cargo test --locked -p climon2-daemon --lib --test windows --no-fail-fast";
+    assert!(lines.iter().any(|line| line.trim() == run), "{lines:#?}");
+}
+
 /// #1827: the suites install the programs beside the CLI's, so the job builds
 /// each from a test build of its own package first, and on Windows that build
 /// turns the package's test hooks on. A program without them ignores the hook
