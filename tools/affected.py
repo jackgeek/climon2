@@ -7,8 +7,8 @@ it.
 A change **affects** a system when it touches any of:
 
 - a platform file of that system: one whose name carries the suffix
-  `.macos.rs` or `.unix.rs` (macOS) or `.windows.rs` (Windows), or one still
-  listed for that system in the registry, `xtask/src/native-sources.txt`.
+  `.macos.rs` or `.unix.rs` (macOS) or `.windows.rs` (Windows), or a launcher or
+  installer file listed for that system in `xtask/src/native-sources.txt`.
   A platform file affects only its own systems, wherever it lives;
 - anything else in `crates/climon2-platform/`, or in a workspace package it
   depends on (its normal and build dependencies, followed through);
@@ -37,8 +37,8 @@ With no diff to judge (no base, a base of zeros, a base git cannot read),
 every system is affected and needs its full tests.
 
 The developer's own machines (point 14) **mutate** a push when it touches a
-platform file of their own system alone: a `.macos.rs` file or a registered
-macOS file for the MacBook, a `.windows.rs` file or a registered Windows file
+platform file of their own system alone: a `.macos.rs` file or a listed
+macOS file for the MacBook, a `.windows.rs` file or a listed Windows file
 for the Windows machine. A `.unix.rs` file is mutated by the Linux gate only.
 
 Usage:
@@ -147,7 +147,7 @@ def suffix_systems(path):
 
 @lru_cache(maxsize=None)
 def registry():
-    """Each registered native file's system."""
+    """The system of each launcher or installer file the list names."""
     text = (ROOT / REGISTRY).read_text(encoding="utf-8")
     return dict(reversed(line.split(" ", 1)) for line in text.splitlines() if line)
 

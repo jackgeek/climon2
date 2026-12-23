@@ -111,10 +111,9 @@ fn a_platform_file_affects_only_its_own_systems() {
 }
 
 #[test]
-fn a_file_still_in_the_registry_is_a_platform_file_of_its_system() {
+fn a_listed_launcher_or_installer_file_is_a_platform_file_of_its_system() {
     assert_affects(&[
         ("crates/climon2-install/src/windows.rs", "windows"),
-        // The launcher's and the installer's listed files are platform files.
         ("crates/climon2-launcher/src/handoff/windows.rs", "windows"),
         ("crates/climon2-install/src/platform/macos.rs", "macos"),
         ("crates/climon2-install/src/platform/linux.rs", ""),
