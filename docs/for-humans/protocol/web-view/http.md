@@ -13,7 +13,9 @@ redirect from the two numeric addresses; the refusals 431, 421, 404, 403 and
 and the refusals 409 and 400 on those two. With
 [#1333](https://github.com/jackgeek/climon2/issues/1333): `GET /socket`, the
 upgrade to a WebSocket, and the 10 seconds a connection has to
-[sign in](sign-in.md) on it. A request for a passkey path that passes the
+[sign in](sign-in.md) on it. With
+[#1364](https://github.com/jackgeek/climon2/issues/1364): the 10 seconds of
+every connection without a credential, whatever it asked for. A request for a passkey path that passes the
 checks of its address, origin and body gets the 404 until that path is
 built. Only `localhost` is served: listed public addresses come
 with [#1351](https://github.com/jackgeek/climon2/issues/1351). Nothing more
@@ -140,3 +142,7 @@ cookie or `Service-Worker-Allowed`.
 A connection without a credential has 10 seconds. At most 64 exist at once,
 and the newest takes the place of the oldest. A `/socket` connection counts
 until it has signed in. No request is refused for arriving too often.
+
+The 10 seconds run from the moment the web monitor accepted the connection,
+and it is then ended with nothing more sent, an answer that was not yet
+taken in full included.

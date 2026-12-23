@@ -29,6 +29,62 @@ body {
   flex-direction: column;
 }
 
+/* The load screen: the logo on black over the whole page, held for a second
+   and then faded. No script has a part in it. */
+#load-screen {
+  position: fixed;
+  z-index: 1000;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #000;
+  animation: load-screen-fade 0.6s ease 1s forwards;
+}
+
+#load-screen img {
+  max-width: 60%;
+  max-height: 60%;
+  object-fit: contain;
+}
+
+@keyframes load-screen-fade {
+  to {
+    visibility: hidden;
+    opacity: 0;
+  }
+}
+
+/* What the document says until the script starts and removes it. */
+#not-started {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem;
+  padding: 1.5rem;
+  color: #d8dbe2;
+  font-family: system-ui, sans-serif;
+  text-align: center;
+}
+
+#not-started h1,
+#not-started p {
+  max-width: 26rem;
+  margin: 0;
+}
+
+#not-started h1 {
+  font-size: 1.125rem;
+}
+
+#not-started p:first-child {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 1.375rem;
+  font-weight: 700;
+}
+
 #sessions {
   box-sizing: border-box;
   max-height: 50%;
@@ -53,8 +109,10 @@ body {
   display: none;
 }
 
-/* The pairing page: one card in the middle of the page. */
-#pairing {
+/* The pairing page, and what a page that is out of date says: each is one
+   card in the middle of the page. */
+#pairing,
+#out-of-date {
   display: flex;
   flex: 1;
   align-items: center;
@@ -65,11 +123,13 @@ body {
 }
 
 #pairing[hidden],
+#out-of-date[hidden],
 #pairing [hidden] {
   display: none;
 }
 
-#pairing .card {
+#pairing .card,
+#out-of-date .card {
   box-sizing: border-box;
   width: 100%;
   max-width: 26rem;
@@ -79,7 +139,8 @@ body {
   background: #1c1f26;
 }
 
-#pairing h1 {
+#pairing h1,
+#out-of-date h1 {
   margin: 0 0 1rem;
   font-size: 1.25rem;
 }
@@ -118,12 +179,14 @@ body {
 }
 
 #pairing .box:focus-visible,
-#pairing button:focus-visible {
+#pairing button:focus-visible,
+#out-of-date button:focus-visible {
   outline: 2px solid #7aa2f7;
   outline-offset: 1px;
 }
 
-#pairing button {
+#pairing button,
+#out-of-date button {
   padding: 0.5rem 1.5rem;
   border: 1px solid #7aa2f7;
   border-radius: 0.25rem;

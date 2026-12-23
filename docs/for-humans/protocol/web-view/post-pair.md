@@ -8,9 +8,10 @@ the [shared rules](README.md), the
 
 **Status: implemented for a pairing that `c2 web pair` starts at `localhost`
 ([#1332](https://github.com/jackgeek/climon2/issues/1332),
-[#1350](https://github.com/jackgeek/climon2/issues/1350)). A pairing started
-from a paired [web view](../../../../GLOSSARY.md#web-monitor), which gives `started_by` a name, is agreed and not
-implemented.**
+[#1350](https://github.com/jackgeek/climon2/issues/1350)), and for one that a
+paired [web view](../../../../GLOSSARY.md#web-monitor) starts with
+[`pairing_start`](pairing-start.md)
+([#1359](https://github.com/jackgeek/climon2/issues/1359)).**
 
 ## Request
 
@@ -30,7 +31,7 @@ Status 200 with `Cache-Control: no-store` and one JSON object:
 
 | Answer | When |
 |---|---|
-| `{"result":"waiting","started_by":null}` | The code is the outstanding one. The browser now waits for approval. `started_by` is null for a pairing the serving machine started. |
+| `{"result":"waiting","started_by":null}` | The code is the outstanding one. The browser now waits for approval. `started_by` is null for a pairing the serving machine started. For one that a paired browser started it is that browser's name, as text, so that the page can say where the approval is waited for. |
 | `{"result":"refused"}` | Anything else: a wrong code, a used one, an expired one, or none outstanding. The answer does not say which. |
 
 ## Rules

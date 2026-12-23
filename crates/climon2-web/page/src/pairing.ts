@@ -34,9 +34,10 @@ export type Browser = {
   /**
    * Sends `body` to `path` of the web monitor. It gives the answer's
    * object, which is empty for an answer that has none, and fails when no
-   * answer came.
+   * answer came. It gives null when the page is out of date: the page then
+   * reloads or stops, and the pairing does nothing more.
    */
-  post(path: string, body: Record<string, string>): Promise<{ result?: unknown }>;
+  post(path: string, body: Record<string, string>): Promise<{ result?: unknown } | null>;
   /** What the browser calls itself. */
   name: string;
   show(state: State): void;
@@ -66,12 +67,15 @@ export class Pairing {
     }
   }
 
-  /** Sends `code`, and says why the browser does not wait for approval, when it does not. */
+  /** Sends `code`, and says why the boxes are to be shown again, when they are. */
   private async sent(code: string): Promise<Said | null> {
     this.credential ??= await this.browser.make();
     const credential = this.credential;
     const key = base64url(credential.publicKey);
     const answer = await this.browser.post("/pair", { code, key, name: this.browser.name });
+    if (answer === null) {
+      return null;
+    }
     if (answer.result !== "waiting") {
       return "refused";
     }
@@ -86,10 +90,13 @@ export class Pairing {
 
   /** Asks what became of the pairing. A question that gets no answer is asked again. */
   private async ask(credential: Credential, key: string): Promise<void> {
-    const result = await this.browser.post("/pair/status", { key }).then(
-      (answer) => answer.result,
-      () => "waiting",
-    );
+    const answer = await this.browser
+      .post("/pair/status", { key })
+      .catch(() => ({ result: "waiting" }));
+    if (answer === null) {
+      return;
+    }
+    const { result } = answer;
     if (result === "waiting") {
       this.later(credential, key);
     } else if (result === "paired") {

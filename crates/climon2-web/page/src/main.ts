@@ -19,6 +19,7 @@ import { pairingPage } from "./pairing-page";
 import { Rows } from "./rows";
 import { type Page, enter, start } from "./signin";
 import { keep, kept } from "./store";
+import { Versions } from "./versions";
 
 const FONT = '"JetBrains Mono", monospace';
 
@@ -61,10 +62,29 @@ export function signedIn(wire: Wire, lost: () => void): void {
   });
 }
 
+/** Takes everything of the user's sessions off the page. */
+function clear(): void {
+  const list = element("sessions");
+  list.hidden = true;
+  list.replaceChildren();
+  element("terminal").hidden = true;
+}
+
+/** Shows that the page is out of date, and a button that loads it again. */
+function stop(): void {
+  clear();
+  element("pairing").hidden = true;
+  element("out-of-date").hidden = false;
+  element("reload").focus();
+}
+
 /** The page as the browser has it. */
 function page(): Page {
   const build = document.documentElement.dataset.build;
   const section = element("pairing");
+  const reload = () => location.reload();
+  element("reload").addEventListener("click", reload);
+  const versions = new Versions({ storage: () => sessionStorage, reload, stop });
   let pairing: Pairing;
   const show = pairingPage(section, (code) => pairing.enter(code));
   const opened: Page = {
@@ -76,10 +96,7 @@ function page(): Page {
     address: location.origin,
     pair() {
       // Nothing of a session stays on a page that is not signed in.
-      const list = element("sessions");
-      list.hidden = true;
-      list.replaceChildren();
-      element("terminal").hidden = true;
+      clear();
       pairing = new Pairing({
         make: made,
         keep: ({ pair }) => keep(indexedDB, pair),
@@ -91,7 +108,7 @@ function page(): Page {
             cache: "no-store",
             credentials: "omit",
           });
-          return answer.status === 200 ? answer.json() : {};
+          return versions.read(answer);
         },
         name: suggested(navigator.userAgent),
         show,
@@ -101,10 +118,15 @@ function page(): Page {
       show({ at: "entering", said: null });
     },
     view: (wire) => signedIn(wire, () => {}),
+    match: () => versions.match(),
+    differ: () => versions.differ(),
   };
   return opened;
 }
 
 if (document.getElementById("pairing")) {
-  void start(page());
+  const opened = page();
+  // The script has started, so the document's text that it did not goes.
+  element("not-started").remove();
+  void start(opened);
 }

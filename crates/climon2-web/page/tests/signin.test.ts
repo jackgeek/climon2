@@ -3,7 +3,7 @@ import { base64url, unbase64url } from "../src/bytes";
 import type { Wire } from "../src/connection";
 import { type Credential, made, signInBytes } from "../src/credential";
 import { type Page, answer, enter, start } from "../src/signin";
-import { bytes, settled } from "./keys";
+import { BASE_POINT, bytes, known, settled } from "./keys";
 
 /** A socket that notes what the page does with it. */
 class Socket implements Wire {
@@ -56,6 +56,7 @@ function signing() {
       came.push("answered");
     },
     refused: () => came.push("refused"),
+    outOfDate: () => came.push("out of date"),
   });
   return { socket, came, wire: () => wire as Wire };
 }
@@ -116,8 +117,14 @@ test("a browser that is not paired is refused, before its answer or after", asyn
   expect(late.came).toEqual(["answered", "refused"]);
 });
 
+test("a page of another build is told so, and is not refused", () => {
+  const { socket, came } = signing();
+  socket.closes(4000);
+  expect(came).toEqual(["out of date"]);
+});
+
 test("a socket that closes for another reason refuses nobody", () => {
-  for (const code of [1000, 1006, 4000, 4002, 4004]) {
+  for (const code of [1000, 1006, 3999, 4001, 4002, 4004]) {
     const { socket, came } = signing();
     socket.closes(code);
     expect(came).toEqual([]);
@@ -154,6 +161,8 @@ function page(kept: () => Promise<Credential | undefined>) {
     },
     address: "http://localhost:7280",
     pair: () => shown.push("pair"),
+    match: () => shown.push("match"),
+    differ: () => shown.push("differ"),
     view: (wire) => shown.push(["view", wire]),
   };
   return { page, sockets, shown };
@@ -188,13 +197,23 @@ test("a browser that kept a key signs in with it at the page's address", async (
   );
   expect(checks).toBe(true);
 
-  // The web view gets the wire, and a refusal brings the pairing page.
-  expect(shown.length).toBe(1);
-  const [, wire] = shown[0] as [string, Wire];
+  // The web monitor's challenge says that the builds match. The web view
+  // gets the wire, and a refusal brings the pairing page.
+  expect(shown.length).toBe(2);
+  expect(shown[0]).toBe("match");
+  const [, wire] = shown[1] as [string, Wire];
   wire.send("hello");
   expect(sockets[0].noted[1]).toBe("hello");
   sockets[0].closes(4003);
-  expect(shown.slice(1)).toEqual(["pair"]);
+  expect(shown.slice(2)).toEqual(["pair"]);
+});
+
+test("a page whose sign-in is closed for its build is out of date, and shows nothing", async () => {
+  const { page: opened, sockets, shown } = page(async () => known(BASE_POINT));
+  await start(opened);
+  sockets[0].closes(4000);
+  expect(shown).toEqual(["differ"]);
+  expect(sockets.length).toBe(1);
 });
 
 test("a browser that kept no key, or cannot say, is shown the pairing page", async () => {
@@ -214,5 +233,6 @@ test("a browser signs in with the credential it is given", async () => {
   await sockets[0].sends();
   await settled();
   expect(JSON.parse(sockets[0].noted[0] as string).key).toBe(base64url(credential.publicKey));
-  expect(shown.map((one) => (one as unknown[])[0])).toEqual(["view"]);
+  expect(shown.length).toBe(2);
+  expect(shown[1]).toEqual(["view", expect.anything()]);
 });

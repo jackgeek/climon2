@@ -179,6 +179,7 @@ fn wreq_18_only_xterm_js_and_its_fit_addon_are_in_the_bundle() {
             "src/rows.ts",
             "src/signin.ts",
             "src/store.ts",
+            "src/versions.ts",
         ]
     );
     assert_eq!(
@@ -537,7 +538,7 @@ fn wreq_18_the_program_answers_with_the_page_that_was_built() {
         WebMonitor::start_on_free_port(&home, &command, |port| format!("[web]\nport = {port}\n"))
             .unwrap_or_else(|refused| panic!("the web monitor did not start: {refused:?}"));
     let address = web.addresses()[0];
-    assert_eq!(built.paths.len(), 8);
+    assert_eq!(built.paths.len(), 9);
     let mut copies = 0;
     for path in &built.paths {
         let request = format!("GET {path} HTTP/1.1\r\nHost: localhost\r\n\r\n");
