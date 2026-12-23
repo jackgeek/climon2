@@ -157,10 +157,7 @@ impl Theme {
         let set = ordered(settings.status);
         let defaults = ordered(StatusStyles::default());
         theme.labels = std::array::from_fn(|at| theme.drawn((set[at], defaults[at]), fills));
-        theme.title = Style {
-            fg: None,
-            ..theme.drawn((settings.selected, settings.selected), fills)
-        };
+        theme.title = plain(settings.selected);
         let default = Highlights::of(&TuiSettings::default());
         let set = settings.highlights;
         theme.highlights = Highlights {
@@ -206,14 +203,8 @@ impl Theme {
         let fg = [self.colour(colour), self.readable(colour)][usize::from(checked)];
         let bright = fills.filter(|_| set.brighten);
         let bright = bright.and_then(|palette| palette.brightened(Color::Reset, Ground::Back));
-        let styles = [
-            (set.bold, Modifier::BOLD),
-            (set.inverted && bright.is_none(), Modifier::REVERSED),
-            (set.italic, Modifier::ITALIC),
-        ];
-        let on = styles.into_iter().filter(|(on, _)| *on);
-        let modifier = on.fold(Modifier::empty(), |all, (_, one)| all | one);
-        let style = Style::new().fg(fg).add_modifier(modifier);
+        let inverted = set.inverted && bright.is_none();
+        let style = modified(Styled { inverted, ..set }).fg(fg);
         let fill = fills
             .filter(|_| set.fills())
             .and_then(|palette| palette.fill(fg));
@@ -255,8 +246,8 @@ impl Theme {
         Style::new().fg(colour.map_or(self.line, |colour| self.colour(colour)))
     }
 
-    /// The selected row's title: `drawer.selected` but for its colour, which
-    /// is the frame's alone.
+    /// The selected row's title: bold and italic as `drawer.selected` says,
+    /// whose colour is the frame's alone.
     pub(crate) fn selected_title(self) -> Style {
         self.title
     }
@@ -320,6 +311,28 @@ pub(crate) fn chip(name: &str, room: usize) -> Option<String> {
     let cells = room.min(CHIP_CELLS).checked_sub(2)?;
     let shown = climon2_monitor::truncate(name, cells);
     (!shown.is_empty()).then(|| padded(&shown))
+}
+
+/// The selected row's title in the style `set`, `drawer.selected`: bold and
+/// italic alone. The title is the session's own text, and drawn reversed or
+/// on a fill it would be a run apart from its row, as only the machine chip
+/// may be (chrome.md, "The machine chip").
+fn plain(set: Styled) -> Style {
+    modified(Styled {
+        inverted: false,
+        ..set
+    })
+}
+
+/// What `set` makes text besides its colour and what is behind it.
+fn modified(set: Styled) -> Style {
+    let styles = [
+        (set.bold, Modifier::BOLD),
+        (set.inverted, Modifier::REVERSED),
+        (set.italic, Modifier::ITALIC),
+    ];
+    let on = styles.into_iter().filter(|(on, _)| *on);
+    Style::new().add_modifier(on.fold(Modifier::empty(), |all, (_, one)| all | one))
 }
 
 /// A status label's text as drawn: one space each side.
@@ -666,6 +679,38 @@ pub(crate) mod tests {
         let none = Some(Color::Reset);
         let set = Settings::of(&tui, (Some(OsStr::new("1")), None));
         assert_eq!(drawn(set), (none, none, italic));
+    }
+
+    /// STA-10 and SET-01 (pure supplement, #1474, #1476): however
+    /// `drawer.selected` is set, the selected row's title, which the
+    /// session writes, is never reversed nor on a fill, so it cannot pass
+    /// for a machine's chip.
+    #[test]
+    fn sta_10_no_setting_draws_the_selected_title_as_a_run_apart() {
+        for (inverted, fill, brighten) in [
+            (true, false, false),
+            (false, true, false),
+            (false, false, true),
+            (true, true, true),
+        ] {
+            let selected = Styled {
+                color: Setting::Ansi(2),
+                bold: true,
+                inverted,
+                italic: true,
+                fill,
+                brighten,
+            };
+            let settings = Settings {
+                selected,
+                ..direct(StatusStyles::default())
+            };
+            let bold = Style::new().add_modifier(Modifier::BOLD | Modifier::ITALIC);
+            for palette in [answered(), Palette::default()] {
+                let title = Theme::made(settings, &palette).selected_title();
+                assert_eq!(title, bold, "{inverted} {fill} {brighten}");
+            }
+        }
     }
 
     /// CHR-11 and CHR-10 (pure supplement; chrome.md, "The backdrop"):

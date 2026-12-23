@@ -78,7 +78,10 @@ each element takes its setting, and a missing field its default. The session
 frame, the selected drawer row's frame and the band's label take the selected
 session's colour. A session with no colour takes `tui.theme.drawer.selected`,
 whose default is `{ color = "bright-black", bold = true }` (it was magenta,
-the colour of an earlier marker). Dialog lines never take a session's colour:
+the colour of an earlier marker). Its colour is the frame's alone, and the
+selected row's title takes only its `bold` and `italic`: the title is the
+session's own text, so no setting reverses or fills it, which would let it
+look like a [machine chip](#the-machine-chip). Dialog lines never take a session's colour:
 see [Dialogs](#dialogs). The exception is
 [a black session](annotations.md#a-black-or-bright-black-session): its frames
 are black, but its label and name are bright black, so that they can be read.
