@@ -63,11 +63,16 @@ pub(super) fn stop(pid: u32, started: u64) -> io::Result<bool> {
     if exited(&process) || created(&process)? != started {
         return Ok(false);
     }
-    // The handle is open with PROCESS_TERMINATE.
+    terminate(&process).map(|()| true)
+}
+
+/// Ends the process that `process` names, a handle open with
+/// `PROCESS_TERMINATE`.
+fn terminate(process: &OwnedHandle) -> io::Result<()> {
     if unsafe { TerminateProcess(process.as_raw_handle(), STOPPED) } == FALSE {
         return Err(io::Error::last_os_error());
     }
-    Ok(true)
+    Ok(())
 }
 
 /// The exit status of a process that [`stop`] ended.

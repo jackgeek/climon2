@@ -19,7 +19,7 @@ use crate::{
 use climon2_core::{
     cli::Usage,
     layout::{ExecutableHome, HomeLayout},
-    web::{Browsers, Replaced, WebArgs},
+    web::{Browsers, Replaced, Revoked, WebArgs},
 };
 use climon2_platform::{
     descriptor_limit, home,
@@ -50,8 +50,15 @@ fn carry_out(arguments: WebArgs, home: &Path) -> Result<u32, Error> {
         }
         WebArgs::Pair(address) => pair::pair(home, address.as_ref()),
         WebArgs::Browsers(asked) => browsers(asked, home),
-        WebArgs::Revoke(browser) => revoke::revoke(home, &browser),
-        WebArgs::RevokeAll => revoke_all::revoke_all(home),
+        WebArgs::Revoke(revoked) => revoking(&revoked, home),
+    }
+}
+
+/// Revokes what `revoked` says in the canonical climon2 home `home`.
+fn revoking(revoked: &Revoked, home: &Path) -> Result<u32, Error> {
+    match revoked {
+        Revoked::One(named) => revoke::revoke(home, named),
+        Revoked::All => revoke_all::revoke_all(home),
     }
 }
 

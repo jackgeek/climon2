@@ -5,7 +5,7 @@
 use climon2_core::{
     cli::{self, CliArgs, Problem},
     config::web::{Origin, Transport, WebConfig},
-    web::{Browsers, Replaced, WebArgs},
+    web::{Browsers, Replaced, Revoked, WebArgs},
 };
 use std::ffi::OsString;
 
@@ -341,7 +341,7 @@ fn revoke_and_r_take_one_browser() {
     for name in ["web", "w"] {
         for verb in ["revoke", "r"] {
             for browser in ["5f2c91ab", "My phone", "pair", "r", "a-b"] {
-                let revoke = WebArgs::Revoke(browser.to_owned());
+                let revoke = WebArgs::Revoke(Revoked::One(browser.to_owned()));
                 assert_eq!(
                     parse(&[name, verb, browser]).unwrap(),
                     CliArgs::Web(revoke.clone())
@@ -354,7 +354,7 @@ fn revoke_and_r_take_one_browser() {
         }
     }
     assert_eq!(
-        WebArgs::Revoke("My phone".to_owned()).arguments(),
+        WebArgs::Revoke(Revoked::One("My phone".to_owned())).arguments(),
         ["revoke", "My phone"].map(OsString::from)
     );
 }
@@ -449,18 +449,19 @@ fn edit_and_e_rename_one_browser() {
 /// the letter `a` is `--all`; everywhere else it stays `--address`.
 #[test]
 fn revoke_all_takes_nothing_else() {
+    let all = WebArgs::Revoke(Revoked::All);
     for name in ["web", "w"] {
         for tail in [&["revoke", "--all"][..], &["r", "-a"], &["revoke", "-a"]] {
             let args = [&[name][..], tail].concat();
-            assert_eq!(parse(&args).unwrap(), CliArgs::Web(WebArgs::RevokeAll));
+            assert_eq!(parse(&args).unwrap(), CliArgs::Web(all.clone()));
             let forced = [&[name, "-f"][..], tail].concat();
             let (command, forced) = parse(&forced).unwrap().unforced();
-            assert_eq!((command, forced), (CliArgs::Web(WebArgs::RevokeAll), true));
+            assert_eq!((command, forced), (CliArgs::Web(all.clone()), true));
         }
     }
-    let handed = WebArgs::RevokeAll.arguments();
+    let handed = all.arguments();
     assert_eq!(handed, words(&["revoke", "--all"]));
-    assert_eq!(WebArgs::parse(handed).unwrap(), WebArgs::RevokeAll);
+    assert_eq!(WebArgs::parse(handed).unwrap(), all);
     for tail in [
         &["revoke", "--all", "Phone"][..],
         &["revoke", "Phone", "--all"],

@@ -180,10 +180,7 @@ fn asked(
         lines: Lines::default(),
         other: None,
     };
-    let until = match until {
-        Some(until) => until,
-        None => deadline(clock),
-    };
+    let until = until.unwrap_or_else(|| deadline(clock));
     answered(&mut stream, &mut hearing, clock, until)
 }
 

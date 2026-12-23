@@ -64,13 +64,28 @@ pub(crate) fn known(folder: &Path, note: &str) -> Option<Known> {
 /// of the home's command socket.
 fn identified(folder: &Path, note: &str) -> Option<Known> {
     let noted = state::noted_pid(note)?;
-    let found = state::found(folder).ok()??;
+    let held = reached(folder)?;
+    let (pid, started) = listening(&held)?;
+    (pid == noted).then_some(Known { pid, started, held })
+}
+
+/// A connection to the command socket that the state file of `folder`
+/// names, whose other end is this user's. Nothing is sent on it, and a
+/// read of it does not wait.
+fn reached(folder: &Path) -> Option<SocketStream> {
+    let found = state::found(folder).ok().flatten()?;
     let held = SocketStream::connect(&found.socket).ok()?;
     peer::authenticate(&held).ok()?;
-    let pid = peer::process(&held).ok()??;
-    let started = process::start_time(pid).ok()??;
     held.set_nonblocking(true).ok()?;
-    (pid == noted).then_some(Known { pid, started, held })
+    Some(held)
+}
+
+/// The process at the other end of `held`, as the system reports it, and
+/// when it started.
+fn listening(held: &SocketStream) -> Option<(u32, u64)> {
+    let pid = peer::process(held).ok().flatten()?;
+    let started = process::start_time(pid).ok().flatten()?;
+    Some((pid, started))
 }
 
 /// Whether what a read without waiting gave, `read`, says that the other
@@ -135,7 +150,7 @@ mod tests {
 
     /// The state file of a stand-in that listens in `folder`, and its
     /// listener, which accepts nothing.
-    fn listening(folder: &Folder) -> (StateFile, SocketListener) {
+    fn stand_in(folder: &Folder) -> (StateFile, SocketListener) {
         let socket = folder.path().join("web.sock");
         let listener = runtime::bind(&socket).unwrap();
         let running = Running {
@@ -159,7 +174,7 @@ mod tests {
     #[test]
     fn wcmd_05_a_process_is_known_when_the_note_and_the_system_name_it() {
         let folder = Folder::new();
-        let (_state, _listener) = listening(&folder);
+        let (_state, _listener) = stand_in(&folder);
         let own = std::process::id();
         let web = known(folder.path(), &note(own)).expect("it is known");
         assert_eq!(web.pid(), own);
@@ -179,7 +194,7 @@ mod tests {
         let own = note(std::process::id());
         let folder = Folder::new();
         assert!(known(folder.path(), &own).is_none(), "no state file");
-        let (state, listener) = listening(&folder);
+        let (state, listener) = stand_in(&folder);
         let web = identified(folder.path(), &own).expect("it listens");
         drop(listener);
         assert!(!web.runs(), "its end is gone");
@@ -227,7 +242,7 @@ mod tests {
     #[test]
     fn wcmd_05_a_stop_returns_once_the_process_is_gone() {
         let folder = Folder::new();
-        let (_state, listener) = listening(&folder);
+        let (_state, listener) = stand_in(&folder);
         let own = std::process::id();
         let web = known(folder.path(), &note(own)).unwrap();
         let started = web.started;
@@ -253,7 +268,7 @@ mod tests {
     #[test]
     fn a_stop_says_whether_it_stopped_and_fails_at_once() {
         let folder = Folder::new();
-        let (_state, listener) = listening(&folder);
+        let (_state, listener) = stand_in(&folder);
         let own = note(std::process::id());
         let (ended, _waited) = mpsc::channel();
         let mut clock = Turns { ended, count: 0 };

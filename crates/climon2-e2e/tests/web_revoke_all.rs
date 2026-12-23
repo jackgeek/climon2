@@ -451,7 +451,7 @@ fn wcmd_05_a_web_monitor_that_does_not_confirm_is_killed_at_5_seconds() {
     assert_eq!(paired(&package), Vec::<Value>::new());
 
     // The kept session runs on.
-    assert_eq!(listed(&package), [id.clone()]);
+    assert_eq!(listed(&package), std::slice::from_ref(&id));
     let mut attach = package.command("c2");
     attach.args(["attach", &id]);
     let mut session = Terminal::spawn(attach, 24, 80).unwrap();

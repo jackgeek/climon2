@@ -168,10 +168,23 @@ fn shut(
     if question::confirmed(folder, clock, until) {
         return Ok(Ended::Confirmed);
     }
-    let Some(note) = state::holder(folder).map_err(|_| failure(UNKNOWN))? else {
-        return Ok(Ended::NoneRuns);
-    };
-    let web = holder::known(folder, &note).ok_or_else(|| failure(UNKNOWN))?;
+    match state::holder(folder) {
+        Ok(None) => Ok(Ended::NoneRuns),
+        Ok(Some(note)) => stopped(folder, &note, clock, stop),
+        Err(_) => Err(failure(UNKNOWN)),
+    }
+}
+
+/// Stops, with `stop`, the web monitor that runs in `folder` and did not
+/// confirm, whose lock has the note `note`, when it is known for
+/// certain. One that is not is a failure, and nothing is stopped.
+fn stopped(
+    folder: &Path,
+    note: &str,
+    clock: &mut dyn Clock,
+    stop: Stop<'_>,
+) -> Result<Ended, Error> {
+    let web = holder::known(folder, note).ok_or_else(|| failure(UNKNOWN))?;
     let pid = web.pid();
     match web.stop(stop, clock) {
         Ok(true) => Ok(Ended::Stopped(pid)),
@@ -198,19 +211,28 @@ fn ended(
     removed: io::Result<bool>,
     said: &mut dyn Write,
 ) -> Result<u32, Error> {
-    if removed.is_ok() && web.is_ok() {
+    if let Ok(web) = &web {
+        say(web, removed.is_ok(), said)?;
+    }
+    removed.map_err(|error| kept(&error))?;
+    web.map(|_| 0)
+}
+
+/// Says on `said` that everything is removed, when `removed` says so,
+/// and what became of the web monitor, `web`.
+fn say(web: &Ended, removed: bool, said: &mut dyn Write) -> io::Result<()> {
+    if removed {
         writeln!(said, "{REMOVED}")?;
     }
-    if let Ok(web) = &web {
-        writeln!(said, "{}", web.line())?;
-    }
-    removed.map_err(|error| {
-        failure(format!(
-            "not everything could be removed, so a browser may still be paired or a passkey \
-             kept: {error}"
-        ))
-    })?;
-    web.map(|_| 0)
+    writeln!(said, "{}", web.line())
+}
+
+/// Why the command fails when a file could not be removed, for `error`.
+fn kept(error: &io::Error) -> Error {
+    failure(format!(
+        "not everything could be removed, so a browser may still be paired or a passkey kept: \
+         {error}"
+    ))
 }
 
 #[cfg(test)]

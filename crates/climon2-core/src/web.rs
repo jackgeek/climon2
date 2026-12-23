@@ -71,15 +71,33 @@ pub enum WebArgs {
     /// `c2 web list` and `c2 web edit`: the list of the home's paired
     /// browsers, shown or changed.
     Browsers(Browsers),
-    /// `c2 web revoke <browser-or-passkey>`: revoke the paired browser
-    /// that the text names, by its name or its browser ID, or the passkey
-    /// with that passkey ID, as the user typed it (resolution #1142,
-    /// items 2, 4 and 5). Nothing is asked first.
-    Revoke(String),
-    /// `c2 web revoke --all`: revoke every paired browser, remove every
-    /// passkey and disconnect every web view (resolution #1142, items 1,
-    /// 4 and 14). Nothing is asked first.
-    RevokeAll,
+    /// `c2 web revoke`: revoke one paired browser or passkey, or
+    /// everything. Nothing is asked first.
+    Revoke(Revoked),
+}
+
+/// What `c2 web revoke` revokes.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Revoked {
+    /// `c2 web revoke <browser-or-passkey>`: the paired browser that the
+    /// text names, by its name or its browser ID, or the passkey with
+    /// that passkey ID, as the user typed it (resolution #1142, items 2,
+    /// 4 and 5).
+    One(String),
+    /// `c2 web revoke --all`: every paired browser and every passkey,
+    /// with every web view disconnected (resolution #1142, items 1, 4
+    /// and 14).
+    All,
+}
+
+impl Revoked {
+    /// The words after the verb that say this.
+    fn argument(&self) -> &str {
+        match self {
+            Self::One(named) => named,
+            Self::All => REVOKE_ALL.long,
+        }
+    }
 }
 
 impl Default for WebArgs {
@@ -283,8 +301,11 @@ fn edit(rest: &[OsString]) -> Result<WebArgs, UsageError> {
 /// and nothing beside it. Anything else is a usage error.
 fn revoke(rest: &[OsString]) -> Result<WebArgs, UsageError> {
     match rest {
-        [flag] if flag == REVOKE_ALL.long => Ok(WebArgs::RevokeAll),
-        [named] => browser(named).map(WebArgs::Revoke).ok_or(UsageError),
+        [flag] if flag == REVOKE_ALL.long => Ok(WebArgs::Revoke(Revoked::All)),
+        [named] => {
+            let named = browser(named).ok_or(UsageError)?;
+            Ok(WebArgs::Revoke(Revoked::One(named)))
+        }
         _ => Err(UsageError),
     }
 }
@@ -318,8 +339,7 @@ impl WebArgs {
             Self::Run(replaced) => replaced.arguments(),
             Self::Pair(address) => pair_arguments(address.as_ref()),
             Self::Browsers(browsers) => browsers.arguments(),
-            Self::Revoke(browser) => vec![OsString::from(REVOKE), OsString::from(browser)],
-            Self::RevokeAll => [REVOKE, REVOKE_ALL.long].map(OsString::from).to_vec(),
+            Self::Revoke(revoked) => [REVOKE, revoked.argument()].map(OsString::from).to_vec(),
         }
     }
 }
