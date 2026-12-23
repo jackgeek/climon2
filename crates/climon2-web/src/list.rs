@@ -390,7 +390,10 @@ PASSKEY  ID        ADDED       LAST USED
         );
 
         // A socket that a web monitor left, on which nobody listens.
-        drop(std::os::unix::net::UnixListener::bind(folder.path().join("web.sock")).unwrap());
+        let socket = folder.path().join("web.sock");
+        let listener: climon2_platform::runtime::SocketListener =
+            climon2_platform::runtime::bind(&socket).unwrap();
+        drop(listener);
         let running = crate::state::Running {
             pid: std::process::id(),
             port: 7280,

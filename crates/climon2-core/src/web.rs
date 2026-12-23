@@ -287,7 +287,10 @@ fn revoke(rest: &[OsString]) -> Result<WebArgs, UsageError> {
 }
 
 /// What reads the words after each verb of [`VERBS`], in that order.
-const READERS: [fn(&[OsString]) -> Result<WebArgs, UsageError>; 4] = [pair, list, edit, revoke];
+const READERS: [Reader; 4] = [pair, list, edit, revoke];
+
+/// What reads the arguments after a verb.
+type Reader = fn(&[OsString]) -> Result<WebArgs, UsageError>;
 
 impl WebArgs {
     /// A verb, by its name or its shortcut, with what it takes after it:

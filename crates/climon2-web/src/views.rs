@@ -118,7 +118,7 @@ enum Stage {
     /// It signed in, and has until then to say `hello`.
     Greeting(Duration),
     /// It said `hello`.
-    Open(Open),
+    Open(Box<Open>),
     /// Its socket was closed, and its browser has until then to answer.
     Closing(Duration),
 }
@@ -179,7 +179,7 @@ impl Stage {
             // What a browser sent before it read the close is discarded.
             (Self::Closing(_), _) => true,
             (stage @ Self::Greeting(_), Some(Message::Hello(_))) => {
-                *stage = Self::Open(Open::at(news.now.monotonic));
+                *stage = Self::Open(Box::new(Open::at(news.now.monotonic)));
                 true
             }
             (Self::Open(open), Some(message)) => open.takes(message, browser, news),
