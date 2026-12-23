@@ -2205,8 +2205,8 @@ them.
 
 ### Annotations
 
-Status: built for local sessions (#861); remote sessions over links are
-[#862](https://github.com/jackgeek/climon2/issues/862).
+Status: built for local sessions (#861) and for remote sessions over links
+([#862](https://github.com/jackgeek/climon2/issues/862)).
 
 [Annotations](../../GLOSSARY.md#annotations), a session's name, colour and
 note, are on `View` and `Session`. `Action::Annotate` sets some or all of
@@ -2220,9 +2220,9 @@ under way is the monitor's own and raises nothing. When annotations cannot
 be set, `Monitor::annotatable` gives the read-only reason
 (`annotations::ReadOnly`): the session's daemon lacks `annotations-v1`, the
 session has ended, or it is not connected. A local client asks for
-`annotations-v1` when it opens (`owner::LOCAL_OPTIONAL`); a relay does not
-yet carry it, so a remote session is read-only as its daemon's would be
-until [#862](https://github.com/jackgeek/climon2/issues/862).
+`annotations-v1` when it opens (`climon2_embed::owner::OPTIONAL`), and so does the
+hub monitor's Open for a remote session, whose saves cross the link as Set
+annotations.
 
 The terminal interface's editor (`../climon2-monitor-tui/src/annotations/`)
 keeps one draft, of the focused name or note, and the values at focus time for
