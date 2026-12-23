@@ -20,18 +20,11 @@ pub fn header(screen: &str) -> &str {
     header.unwrap_or(band).trim_start()
 }
 
-/// Whether the header names the session labelled `label`, a remote one
-/// after its `machine: `.
+/// Whether the header names the session labelled `label`, a remote one too:
+/// the band shows no machine (#1474).
 pub fn names(screen: &str, label: &str) -> bool {
-    let header = header(screen);
-    let labelled = |text: &str| {
-        text.strip_prefix(label)
-            .is_some_and(|rest| rest.starts_with(' '))
-    };
-    let remote = header
-        .split_once(": ")
-        .is_some_and(|(machine, rest)| !machine.contains(' ') && labelled(rest));
-    labelled(header) || remote
+    let rest = header(screen).strip_prefix(label);
+    rest.is_some_and(|rest| rest.starts_with(' '))
 }
 
 /// How many columns the small sessions drawer shows with chrome on: the
@@ -124,17 +117,16 @@ mod tests {
         assert_eq!(header(""), "");
     }
 
-    /// The whole label is named, a remote session's after its machine; no
-    /// other row names one.
+    /// The whole label is named, and not a title that starts with a
+    /// machine's name as one of that machine's; no other row names one.
     #[test]
     fn the_header_names_the_whole_label() {
         assert!(names(" s001    Running ", "s001"));
         assert!(names(" c2     ⌕ ≪  s001    Running ", "s001"));
         assert!(!names(" s0012    Running ", "s001"));
         assert!(!names(" s001", "s001"), "cut short");
-        assert!(names(" laptop: r006    Running ", "r006"));
-        assert!(!names(" a b: r006    Running ", "r006"));
-        assert!(!names(" laptop: r0061    Running ", "r006"));
+        assert!(!names(" laptop: r006    Running ", "r006"));
+        assert!(names(" laptop: r006    Running ", "laptop: r006"));
         assert!(!names(" n001    Idle \n s001    Running ", "s001"));
     }
 

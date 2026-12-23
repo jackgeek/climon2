@@ -605,6 +605,25 @@ mod tests {
         }
     }
 
+    /// LIM-13 and SEL-04 (pure supplement, #1214, #1474): on a host of 80
+    /// columns, whose list has 30 cells, the widest status leaves a title of
+    /// four cells whole beside a chip that names a machine in one, as the
+    /// measurement harness names its relay to find its sessions here.
+    #[test]
+    fn lim_13_a_one_letter_machine_leaves_a_short_title_whole_at_80_columns() {
+        let mut rows = annotated(&[("r", "", None, "r010"), ("r", "", None, "r006")]);
+        rows[0].status = "Awaiting resources".to_owned();
+        rows[1].status = "Running".to_owned();
+        let shown = lines(&drawn(&rows, 0, 64, None));
+        let list = |row: &str| row.split('│').nth(1).unwrap().to_owned();
+        let listed = [&shown[3], &shown[4]].map(|row| list(row));
+        let wanted = [
+            "▌ Awaiting resources   r  r010",
+            "  Running              r  r006",
+        ];
+        assert_eq!(listed, wanted);
+    }
+
     /// STA-10 and DRW-02 (pure supplement, large layout, #1474, #1477): on a
     /// brightened row, which is not reversed, a remote row's chip stays
     /// reversed and is the one run that is; the name and title beside it lie

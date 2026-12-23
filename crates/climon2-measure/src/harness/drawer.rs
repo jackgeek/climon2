@@ -59,8 +59,7 @@ fn open(terminal: &mut Terminal) -> Option<Duration> {
 }
 
 /// Whether the screen shows session `title` selected: the header names it
-/// (a remote one after its machine) and, for a silent session, its start
-/// line is restored (output scrolls a writing session's away).
+/// and, for a silent session, its start line is restored (output scrolls a writing session's away).
 pub(super) fn shows(screen: &str, title: &str, silent: bool) -> bool {
     look::names(screen, title) && (!silent || screen.contains(&format!("started {title}")))
 }
@@ -257,16 +256,23 @@ mod tests {
     }
 
     /// A hub monitor's large drawer whose list is `list` cells wide, as the
-    /// Measure run of #1214 showed it: the status column as wide as the
-    /// widest status, the machine column as wide as the widest machine, then
-    /// the title, each row cut to the list with `…`.
+    /// interface's own `lim_13_a_one_letter_machine_leaves_a_short_title_whole_at_80_columns`
+    /// draws it: the status column as wide as the widest status, padded a
+    /// space each side, the machine column as wide as the widest chip, at
+    /// most 16 cells, blank for a local session, then the title, each row
+    /// cut to the list with `…`.
     fn hub_drawer(list: usize, relay: &str) -> String {
+        let name: String = match relay.chars().count() {
+            0..=14 => relay.to_owned(),
+            _ => relay.chars().take(13).chain(['…']).collect(),
+        };
+        let chip = format!(" {name} ");
         let rows = [
-            ("Awaiting resources", relay, "r010"),
-            (" Running ", relay, "r006"),
-            (" Running ", "local", "s001"),
+            ("Awaiting resources", chip.as_str(), "r010"),
+            ("Running", &chip, "r006"),
+            ("Running", "", "s001"),
         ];
-        let column = relay.len().max("local".len());
+        let column = chip.chars().count();
         let pane = "─".repeat(31);
         let mut lines = vec![
             format!("╭─ sessions {}╮", "─".repeat(list + 21)),
@@ -274,7 +280,7 @@ mod tests {
             format!("├{}┬{pane}┤", "─".repeat(list)),
         ];
         lines.extend(rows.map(|(status, machine, title)| {
-            let mut row = format!(" {status:<18} {machine:<column$} {title}");
+            let mut row = format!("  {status:<18}  {machine:<column$} {title}");
             if row.chars().count() > list {
                 row = row.chars().take(list - 1).chain(['…']).collect();
             }
@@ -369,8 +375,7 @@ mod tests {
     }
 
     /// The header names the selected session, beside the small drawer's
-    /// heading too, a remote one after its machine; a silent one shows only
-    /// once its start line is restored.
+    /// heading too; a silent one shows only once its start line is restored.
     #[test]
     fn a_session_shows_once_the_header_names_it() {
         let named = " s001    Running            Controlling \n▄▄▄▄\n";
@@ -381,7 +386,6 @@ mod tests {
         assert!(!shows(&screen, "s002", false));
         let beside = " c2     ⌕ ≪  s001    Running \n────────────▄▄▄▄\n";
         assert!(shows(beside, "s001", false));
-        assert!(shows(" relay: r006    Running ", "r006", false));
         assert!(!shows("╭─ s001 ───╮\n│ Running │", "s001", false));
     }
 }
