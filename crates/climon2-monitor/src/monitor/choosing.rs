@@ -681,18 +681,17 @@ pub(super) mod tests {
 
     /// CTL-09 (Contract, #1963): a session another client took from this
     /// monitor is not taken as its client opens, however often its
-    /// connection is lost, until the user asks for it again: by Enter on
-    /// its row while it has no client, or by choosing another and it again.
+    /// connection is lost, until the user asks for it again, by Enter on
+    /// its row while it has no client, or the selection falls to it anew.
     /// One the session daemon gave back meanwhile is the monitor's as any
     /// other.
     #[test]
     fn ctl_09_a_session_another_client_took_is_not_taken_as_its_client_opens() {
-        let returns = |monitor: &mut Monitor, at: &SessionAt| {
-            monitor.let_go(HolderId::SOLE);
-            enters(monitor, at);
+        let falls = |monitor: &mut Monitor, at: &SessionAt| {
+            monitor.fall(HolderId::SOLE, Some(at.clone()));
         };
         for row in ROWS {
-            for asks in [enters, returns] {
+            for asks in [enters, falls] {
                 let (_home, mut monitor) = monitor();
                 let alpha = row(&mut monitor, 1);
                 opens_for(&mut monitor, &alpha, &Roomy);

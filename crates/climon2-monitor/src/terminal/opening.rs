@@ -23,11 +23,14 @@ pub(super) enum Opening {
 }
 
 impl Opening {
-    /// The connection ended: only what withholds outlasts it.
-    pub(super) fn ended(self) -> Self {
+    /// Control ended, `taken` by another client or not, on a connection
+    /// still `open` or not: a takeover withholds, and of the rest only what
+    /// withholds outlasts the connection.
+    pub(super) fn ended(self, taken: bool, open: bool) -> Self {
         match self {
-            Self::Withheld => Self::Withheld,
-            Self::Free | Self::Due => Self::Free,
+            _ if taken => Self::Withheld,
+            Self::Due if !open => Self::Free,
+            other => other,
         }
     }
 }

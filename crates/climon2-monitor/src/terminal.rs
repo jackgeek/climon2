@@ -349,14 +349,11 @@ impl Terminal {
             self.acquiring = self.acquiring.ended(open);
             self.held = None;
             self.taken = *presentation == Presentation::Revoked(Revocation::Takeover);
-            if self.taken {
-                self.opening = Opening::Withheld;
-            }
+            self.opening = self.opening.ended(self.taken, open);
             self.focusable &= open;
             self.viewable &= open;
             if !open {
                 self.yielding.ended();
-                self.opening = self.opening.ended();
             }
             self.error = self.error.take().filter(|_| open);
             self.dropped &= open;
