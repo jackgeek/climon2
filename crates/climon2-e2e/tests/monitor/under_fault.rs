@@ -261,7 +261,7 @@ fn begin(restoration: u8) -> Act {
         RESTORATION_BEGIN,
         json!({
             "period": "1", "restoration_id": restoration.to_string(),
-            "geometry": {"cols": 120, "rows": 29},
+            "geometry": {"cols": 120, "rows": 29}, "last_screen": false,
         }),
     )
 }

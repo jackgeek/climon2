@@ -329,11 +329,12 @@ impl Interface {
         }
     }
 
-    /// The modes `routed` is encoded in for the selected session, while it
-    /// takes input and `routed` is for it.
+    /// The modes `routed` is encoded in for the selected session, while
+    /// keys are typed for it, also as a resize restores it again (#1919),
+    /// and `routed` is for it.
     fn application(&self, routed: &Routed) -> Option<Modes> {
-        let taking = self.monitor.taking(&self.device)?;
-        for_session(routed, self.device.drawer.is_focused()).then_some(taking.modes)
+        let modes = self.monitor.typing(&self.device)?;
+        for_session(routed, self.device.drawer.is_focused()).then_some(modes)
     }
 
     /// The selected session's terminal modes while keys are typed for it:

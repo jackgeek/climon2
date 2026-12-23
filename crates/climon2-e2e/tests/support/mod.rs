@@ -174,7 +174,8 @@ pub const PALETTE_HINT: &str = "Ctrl+P: Commands";
 /// The status bar `cols` wide as #855 lays it out (chrome.md, "The status
 /// bar"): the label, then the status, padded one space each side, in 18
 /// cells or its own width when wider (#1473), the control in 15 and
-/// the key mode in 8, three spaces apart, then any error in what is left
+/// the key mode in 8, or its own width when wider, as the cue of a waiting
+/// prefix is (#1482), three spaces apart, then any error in what is left
 /// and the `hint` against the right edge. Items are dropped from the end
 /// while the rest do not fit; the error never makes the row too narrow.
 #[allow(dead_code)]
@@ -191,7 +192,7 @@ pub fn status_bar(
         (label.to_owned(), width(label)),
         (status.clone(), width(&status).max(18)),
         (control.to_owned(), 15),
-        (mode.to_owned(), 8),
+        (mode.to_owned(), width(mode).max(8)),
     ];
     let left = |kept: usize| -> usize {
         items[..kept]

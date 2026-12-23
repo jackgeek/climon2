@@ -5351,8 +5351,9 @@ fn enter_selects_starting_and_unavailable_rows_read_only_until_the_user_acquires
     for label in ["Slow", "Paused", "Alpha"] {
         listed_with(&terminal, RUNNING, label);
     }
+    // Alpha was yielded, so its keys go once control of it is back.
     enter_on(&mut terminal, "Alpha");
-    first_row_starts(&terminal, "RAW");
+    ready_at(&mut terminal, "Alpha", RUNNING, "29 120");
     terminal.send("z").unwrap();
     received_by(&package, "Alpha", b"az");
     terminal.send("\x1dx").unwrap();
@@ -5706,32 +5707,29 @@ fn keys_and_a_prefix_typed_around_a_host_resize_reach_the_session() {
     let hook = format!("CLIMON2_MONITOR_INTERFACE_CLOCK={}", quote(&file));
     let mut terminal = outer(&package, &format!("{hook} c2 monitor"));
     let mut from = 0;
-    let mut ready = |terminal: &mut Terminal, cols: u16, size: &str| {
-        let top = session_top_row(
-            usize::from(cols),
-            "Alpha",
-            &[RUNNING, CONTROLLING, SESSIONS_HINT],
-        );
+    // Ready to type at `size`, its key mode slot saying `mode`.
+    let mut ready = |terminal: &mut Terminal, cols: u16, size: &str, mode: &str| {
+        let slots = [RUNNING, CONTROLLING, mode];
+        let top = support::status_bar(usize::from(cols), "Alpha", slots, None, Some(SESSIONS_HINT));
         let line = format!("SIZE {size}");
         moving(Some(&clock), &mut from, terminal, |screen| {
             let mut rows = screen.lines();
             rows.next() == Some(top.as_str())
                 && rows.nth(1).is_some_and(|row| row.starts_with(&line))
         });
-        ready_on(terminal, cols, ("Alpha", RUNNING), size);
     };
-    ready(&mut terminal, COLS, "29 120");
+    ready(&mut terminal, COLS, "29 120", "Direct");
 
     terminal.resize(40, 100).unwrap();
     sized_to(&package, "Alpha", &["24 80", "29 120", "39 100"]);
     terminal.send("k").unwrap();
     terminal.send("l").unwrap();
-    ready(&mut terminal, 100, "39 100");
+    ready(&mut terminal, 100, "39 100", "Direct");
     // Its prefix waits, read with a key the session has received.
     terminal.send("m\x1d").unwrap();
     received_by(&package, "Alpha", b"klm");
     terminal.resize(30, 100).unwrap();
-    ready(&mut terminal, 100, "29 100");
+    ready(&mut terminal, 100, "29 100", "Direct · prefix…");
     terminal.send("\x1d").unwrap();
     received_by(&package, "Alpha", b"klm\x1d");
 
