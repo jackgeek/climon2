@@ -465,7 +465,7 @@ pub(crate) mod tests {
         SessionAt::local(id.parse().unwrap())
     }
 
-    pub(super) fn toast(kind: Kind, label: &str) -> Toast {
+    pub(crate) fn toast(kind: Kind, label: &str) -> Toast {
         Toast {
             kind,
             session: None,

@@ -742,6 +742,22 @@ mod tests {
         assert_eq!(placed(true, 40, ON, long), Some((7, 14)), "collapsed");
     }
 
+    /// TST-09 (pure supplement, #2082): only the start's tip wraps: not
+    /// another hint, nor another kind of toast that says the same.
+    #[test]
+    fn tst_09_only_the_starts_tip_wraps() {
+        let mut screen = Screen::new(TerminalSize { cols: 80, rows: 12 }, &keymap("t"), true);
+        let wraps = |screen: &Screen, kind, label: &str| {
+            let toast = toast::tests::toast(kind, label);
+            screen.says(&toast, (None, None)).wraps
+        };
+        assert!(!wraps(&screen, Kind::Hint, "a tip"), "before one is shared");
+        screen.tip("a tip".to_owned());
+        assert!(wraps(&screen, Kind::Hint, "a tip"));
+        assert!(!wraps(&screen, Kind::Hint, "the first-run toast"));
+        assert!(!wraps(&screen, Kind::Notice, "a tip"));
+    }
+
     /// DRW-01, CHR-03 and TRM-03 (pure supplement, #857): the open small
     /// sessions drawer lies left of the session frame, from under the band
     /// to the bottom, and the session's area inside the frame and its
