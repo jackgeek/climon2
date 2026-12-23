@@ -93,19 +93,21 @@ impl Choices {
             Choice::KeyMode(mode) => self.key_mode = Some(mode),
             Choice::SessionsDrawer(drawer) => self.sessions_drawer = drawer,
             Choice::SmallWidth(cells) => self.small_width = Some(cells),
-            Choice::Switch(switch, on) => *self.switch(switch) = on,
+            Choice::Switch(switch, on) => self.set(switch, on),
         }
         self
     }
 
-    fn switch(&mut self, switch: Switch) -> &mut bool {
-        match switch {
-            Switch::DrawerCollapsed => &mut self.sessions_drawer_collapsed,
-            Switch::Chrome => &mut self.chrome,
-            Switch::DrawersHidden => &mut self.drawers_hidden,
-            Switch::Bell => &mut self.bell,
-            Switch::FirstRunHintShown => &mut self.first_run_hint_shown,
-        }
+    fn set(&mut self, switch: Switch, on: bool) {
+        // In the order [`Switch`] declares them.
+        let switches = [
+            &mut self.sessions_drawer_collapsed,
+            &mut self.chrome,
+            &mut self.drawers_hidden,
+            &mut self.bell,
+            &mut self.first_run_hint_shown,
+        ];
+        *switches[switch as usize] = on;
     }
 
     /// Every choice this monitor knows, for a new file.

@@ -64,18 +64,20 @@ pub(crate) enum Spot {
     Fold,
 }
 
+/// What a click on each part opens.
+const OPENS: [(Spot, ConsumerCommand); 4] = [
+    (Spot::Label, ConsumerCommand::Annotations),
+    (Spot::Links, ConsumerCommand::Links),
+    (Spot::Hint, ConsumerCommand::Palette),
+    (Spot::Search, ConsumerCommand::SessionsList),
+];
+
 impl Spot {
     /// The command a click on this part runs; none for `≪` and `≫`, which
     /// have no command yet (#1480).
     pub(crate) fn command(self) -> Option<Command> {
-        let command = match self {
-            Self::Label => ConsumerCommand::Annotations,
-            Self::Links => ConsumerCommand::Links,
-            Self::Hint => ConsumerCommand::Palette,
-            Self::Search => ConsumerCommand::SessionsList,
-            Self::Fold => return None,
-        };
-        Some(Command::Consumer(command))
+        let opens = OPENS.iter().find(|(spot, _)| *spot == self);
+        opens.map(|&(_, command)| Command::Consumer(command))
     }
 }
 

@@ -544,6 +544,26 @@ mod tests {
         );
     }
 
+    /// CHR-08 (pure supplement, #1478): with chrome off the status bar is
+    /// reversed over the collapsed drawer too, one row deep.
+    #[test]
+    fn chr_08_the_status_bar_covers_the_collapsed_drawers_heading() {
+        let mut screen = screen(Chrome { on: false, ..ON });
+        let drawer = crate::drawer::SessionsDrawer::new(true, Width::Cells(12)).folded(true);
+        screen.sessions(drawer.committed());
+        let session = model(60, 9, b"top");
+        let frame = framed(&mut screen, &session, &drawer, epoch());
+        let reversed = |y| {
+            let is = |x| {
+                frame.buffer[(x, y)]
+                    .modifier
+                    .contains(ratatui::style::Modifier::REVERSED)
+            };
+            (0..5).filter(|&x| is(x)).count()
+        };
+        assert_eq!([0, 1].map(reversed), [5, 0]);
+    }
+
     /// CHR-07 (pure supplement, #860): when the drawers come back from
     /// hidden the band slides down with the session frame's top, its
     /// padding row first, the session's text sliding down with it; the
