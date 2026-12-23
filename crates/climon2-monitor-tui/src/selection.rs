@@ -741,6 +741,18 @@ pub(crate) mod tests {
         assert_eq!(selection.copy(&Lines::of(&view)), text("cd"));
     }
 
+    /// CLP-04 (pure supplement, #1505): the mouse selects over the whole
+    /// width of a session of a single row, and over no more of the host than
+    /// the session fills.
+    #[test]
+    fn clp_04_a_session_of_one_row_is_selected_over_its_whole_width() {
+        let model = model(12, 1, b"one two");
+        let view = model.view();
+        let area = Lines::of(&view).area(ratatui::layout::Rect::new(3, 2, 80, 20));
+        let at = (area.left, area.top, area.cols, area.rows);
+        assert_eq!(at, (3, 2, 12, 1));
+    }
+
     /// CLP-04 (pure supplement, #1505): the marks are the selected cells
     /// the canvas shows, a wide character's two columns together. Scrolled
     /// back, the same lines are marked lower down, those out of view not at
