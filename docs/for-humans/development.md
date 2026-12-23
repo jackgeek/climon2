@@ -120,7 +120,7 @@ GNU/Linux, `curl`, `unzip`, and a `tar` that reads `.tar.xz`. It does this:
    archive against the SHA-256 hash in `pins/page-tests.txt`, and unpacks
    none that differs. Nothing goes to your home folder or your system, and no
    other command needs these tools. A changed pin file fetches them all
-   again and removes the old ones.
+   again and removes the old ones, and so does a file missing from them.
 2. It builds the workspace's programs with their test hooks, and installs
    them into a temporary folder under `target`.
 3. It runs the tests in `crates/climon2-e2e/browser/tests`. A failed test's
