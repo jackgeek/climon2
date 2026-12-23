@@ -57,13 +57,19 @@ pub(super) fn start_time(pid: u32) -> io::Result<Option<u64>> {
 /// Ends the process `pid` when it was created at `started`. The handle
 /// names one process from the look to the stop, whatever becomes of its PID.
 pub(super) fn stop(pid: u32, started: u64) -> io::Result<bool> {
-    let Some(process) = open_to(pid, LOOK | PROCESS_TERMINATE)? else {
-        return Ok(false);
-    };
-    if exited(&process) || created(&process)? != started {
+    match open_to(pid, LOOK | PROCESS_TERMINATE)? {
+        Some(process) => stop_open(&process, started),
+        None => Ok(false),
+    }
+}
+
+/// Ends the process that `process` names, unless it has ended already or
+/// was created at another time than `started`.
+fn stop_open(process: &OwnedHandle, started: u64) -> io::Result<bool> {
+    if exited(process) || created(process)? != started {
         return Ok(false);
     }
-    terminate(&process).map(|()| true)
+    terminate(process).map(|()| true)
 }
 
 /// Ends the process that `process` names, a handle open with
