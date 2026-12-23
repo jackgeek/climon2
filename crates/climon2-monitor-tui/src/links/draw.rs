@@ -599,20 +599,22 @@ fn boxed(forgetting: &Forgetting, look: dialog::Look, under: Rect, buffer: &mut 
 #[cfg(test)]
 mod tests {
     use super::super::tests::*;
+    use crate::router::{Key, Routed};
     use ratatui::style::Color;
     use unicode_width::UnicodeWidthStr;
 
     /// LNK-02 (pure supplement): a dialog too short for any relay's row
     /// beside its heading, detail strip and key bar still shows the
-    /// highlighted relay's row.
+    /// highlighted relay's row, down to one with room for that row alone
+    /// under the heading.
     #[test]
     fn lnk_02_a_dialog_too_short_for_the_table_shows_the_highlighted_row() {
-        let (lines, reversed) = rendered(&opened(), &relays(), 100, 9);
-        assert!(reversed.contains("buildbox"), "{lines:#?}");
-        assert!(
-            lines.iter().any(|line| line.contains("buildbox")),
-            "{lines:#?}"
-        );
+        let (mut dialog, relays) = (opened(), relays());
+        inputs(&mut dialog, &[Routed::Key(Key::Cursor(b'B'))], &relays);
+        for rows in 4..10 {
+            let (lines, reversed) = rendered(&dialog, &relays, 100, rows);
+            assert!(reversed.contains("yak"), "{rows} rows: {lines:#?}");
+        }
     }
 
     /// STA-09 (pure supplement, #848): in a dialog whose NAME column is
