@@ -191,7 +191,13 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
 - Only the selected session, controlling with its restoration applied,
   Ready accepted and painted, with no modal open and room on the host,
   receives application input; otherwise input is discarded, never kept for
-  later. Ctrl+C is ordinary input. Each read's keys for the session are
+  later. Keys typed around a resize are the exception (#1919,
+  `src/terminal/kept.rs`). The resize restores the session again within its
+  control period, and the daemon refuses input until that restoration is
+  ready, so keys refused on their way there and keys typed meanwhile are kept
+  and sent in order once it is. Keys typed before the period's first
+  restoration takes input are still discarded, and so are kept keys once the
+  period ends, and keys past 64 KiB, which the error slot says. Ctrl+C is ordinary input. Each read's keys for the session are
   submitted together, before anything after them acts. Nothing read after
   prefix+x is routed; keys read before it in the same read reach the session
   before shutdown (below). Unmodified cursor keys (`A`-`D`, `H`, `F`, as CSI or SS3) are
@@ -448,7 +454,7 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   order with every other event, so a fresh terminal fed the restoration
   and then these bytes holds what the model holds, but for the
   [state no restoration carries](../climon2-vt/README.md#monitor-models),
-  such as a scroll region the program set before it. A Display can end
+  such as hyperlinks. A Display can end
   inside an escape sequence or a character: the restoration then ends with
   its beginning and the next bytes finish it. Bytes a staged restoration
   takes never come. When the model changes other than by
@@ -580,7 +586,14 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   old authority, no view of it is kept, and a grant that arrives before
   the Yield's answer is not held. A Yield refused for want of room goes
   once an answer frees some. Each terminal remembers, in memory only,
-  only the Yield it owes (`src/terminal/yielding.rs`).
+  the Yield it owes and the control wanted meanwhile
+  (`src/terminal/yielding.rs`). Control that is wanted again before the
+  Yield is answered is asked for only once it is, and the session shows as
+  Acquiring until then: the session daemon counts the monitor as the
+  controller until the Yield takes effect, and an Acquire from the
+  controller brings neither a grant nor a restoration. A Yield refused for
+  good gives up the control wanted and shows why; a new Yield goes first
+  when control is asked for next.
 
   Whenever the monitor comes to show a session it acquires it afresh,
   whoever controls it (owner decisions, 2026-12-22): Enter or a click on
@@ -853,9 +866,10 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   every answer, when the library may have room again, and before any later
   input to that session, until the library accepts it.
 - **Target changes.** A change of the selection, of whether a modal covers
-  the canvas, or of the selected session's control period or restoration
-  (a grant, a new restoration, revocation, the end of its client), seen
-  between two reads, discards a pending prefix. A paste or a mouse gesture
+  the canvas, or of the selected session's control period (a grant,
+  revocation, the end of its client), seen between two reads, discards a
+  pending prefix. A new restoration in the same period does not: only a
+  resize brings one (#1919). A paste or a mouse gesture
   belongs to the target, and the authority, that took input when it began;
   once that target stops taking input for any reason (those changes, a
   too-small host), the rest of it is discarded through its end marker or
@@ -2044,7 +2058,7 @@ A consumer with several views calls `Monitor::join` for each, and
 consumer with no use for `HolderId::SOLE`, for which alone initial selection
 is made, parts it. Every action, and every question about "the selected
 session", is asked for one holder (`act_for`, `selected_for`,
-`authority_for`, `session_for`, `history_for`, `taking_for`,
+`authority_for`, `session_for`, `history_for`, `taking_for`, `typing_for`,
 `command_for`); the shorter names ask for `SOLE`. `Consumer::view` gives the
 view that answers for a holder, so presence, focus, size and the highlighted
 row never cross from one session to another. Discovery, toasts and memory
@@ -2070,8 +2084,10 @@ How a holder takes control (ADR 0019) is the consumer's to choose:
 | The row it had selected went away | Take control | Nothing: selected only (#1137) |
 
 A Retake names the control period under which the session was last shown,
-which its terminal remembers in memory, once, until it is used or control is
-asked for afresh. Declined, or with no period remembered, the holder shows
+which its terminal remembers in memory until a request for control goes. Like
+every such request it goes only once an unanswered Yield is answered
+(Switching above), because the session daemon declines a Retake while the
+monitor still counts as the controller. Declined, or with no period remembered, the holder shows
 the placeholder with no error. None is asked of a remote session (until
 #1312) or on a connection without `yield-v1`.
 
@@ -2368,14 +2384,15 @@ library through its own interface.
 | DSC-01 (Monitor, bounded collection; uncertainty explicit), owner decisions of 2026-11-16, spec #73 initial selection: progress while two first-pass clients start; at `deadlines.start_ms` collection ends selecting nothing, and `Discovery incomplete: some sessions are still starting` shows while one still starts, in the top row's error slot once a row is selected; the late row, once eligible, is selected and acquired once; an explicit read-only selection made meanwhile prevents it | `a_late_session_ends_collection_at_its_deadline_and_is_selected_once_eligible` (e2e, Fault peers) |
 | Spec #73 Enter on Starting and Unavailable rows without a connected client (derived scenarios), CTL-05 (Monitor: unavailable) (#110): selected without acquiring, with no terminal content and the condition, keys reach no session; once the client connects, the placeholder until the take-control key acquires | `enter_selects_starting_and_unavailable_rows_read_only_until_the_user_acquires` (e2e) |
 | CTL-10 (Monitor, Fault; test build only; CTL-04 as it stood before ADR 0019, #110): with a session daemon that withholds `yield-v1`, promotion keeps a background model live without selection, resize or input; Enter then shows it at once and only then resizes | `promotion_keeps_a_background_model_without_selection_resize_or_input` (e2e) |
-| CTL-02, CTL-04, CTL-08, CTL-09 and CTL-10 (Monitor; ADR 0019, #1310): yielding on a switch, taking control of a session chosen again or that the selection falls to, also from another client, two monitors on one session that settle, a promotion yielded at once, a session left with no attachment, a switch away and back before the Yield is answered, a session that ends while yielded and shows its last screen (#1913), and a daemon without `yield-v1` | `climon2-e2e/tests/yielding_monitor.rs`, listed in the [e2e README](../climon2-e2e/README.md) |
+| CTL-02, CTL-04, CTL-08, CTL-09 and CTL-10 (Monitor; ADR 0019, #1310): yielding on a switch, taking control of a session chosen again or that the selection falls to, also from another client, two monitors on one session that settle, a promotion yielded at once, a session left with no attachment, a switch away and back before the Yield is answered, also with no room for it, a session that ends while yielded and shows its last screen (#1913), and a daemon without `yield-v1` | `climon2-e2e/tests/yielding_monitor.rs`, listed in the [e2e README](../climon2-e2e/README.md) |
 | CTL-02 and CTL-04 (Contract; #1310), the stepped monitor told each report in a chosen order: a switch yields the session left and acquires the one chosen, whether or not it was yielded; a selection that falls to a session acquires it; the selected session controlled when its connection ended is acquired again on the next, and not one another client had taken; a grant for a session not shown is yielded at once; a selection that falls away yields, and a remote session is never yielded | `ctl_02_switching_away_yields_and_choosing_again_takes_control_afresh`, `a_selection_that_falls_to_a_session_takes_control_of_it`, `a_selected_session_controlled_when_its_connection_ended_is_taken_again`, `ctl_04_a_promotion_for_a_session_not_shown_is_yielded_at_once`, `a_selection_that_falls_away_yields_the_session_it_leaves`, `a_remote_session_is_never_yielded` (`src/monitor/choosing.rs`) |
 | Several holders (Contract; #1314), the stepped monitor told each report in a chosen order: each holder's control, size, focus, viewing, input, paste and acknowledgement reach its own session only; an explicit choice against an automatic return; the refusal of a session another holder shows, by a choice, the jump, a return, a fall and initial selection; memory relief; the holder a monitor starts with is never refused. With real session daemons: `climon2-e2e/tests/holders_library.rs` | `src/monitor/showing.rs`, `src/monitor/holder.rs` |
-| CTL-02, CTL-04, CTL-09 and CTL-10 (pure supplement; #1310), one terminal: nothing is held from the moment a session is left; a grant before a Yield's answer is not held; control granted while not shown, or taken by another client, is yielded; a Yield waits for room and is otherwise given up; the end of a connection ends its Yield; a session that ended is not yielded, and one that ends while yielded has no view unless its last screen came; without the family nothing changes | `src/terminal/yielding.rs` |
+| CTL-02, CTL-04, CTL-09 and CTL-10 (pure supplement; #1310), one terminal: nothing is held from the moment a session is left; a grant before a Yield's answer is not held; control granted while not shown, or taken by another client, is yielded; a Yield waits for room and is otherwise given up; control wanted again goes only once the Yield is answered, whichever way that comes to it, and a waiting Ready, the Yield and that request never displace each other; the end of a connection ends its Yield; a session that ended is not yielded, and one that ends while yielded has no view unless its last screen came; without the family nothing changes | `src/terminal/yielding.rs` |
 | CTL-09 (pure supplement; #1913), one terminal: a last screen is shown once the end is known and brings no control or Ready; none, or one not complete, shows no content; it is taken only without control and before the end; one cut short or over the model's limit is dropped; it supersedes a consumer's copy | `src/terminal/last.rs` |
 | CTL-09 (pure supplement; #1310): the library's declined Retake, a success with its own result tag, is read as a refusal and never as accepted; an Open that selected `yield-v1` says so before it says it opened | `answers_say_how_they_ended_and_carry_a_kills_command_result`, `opening_says_whether_focus_and_status_were_selected` (`src/supervisor/client.rs`) |
 | INP-01 (Monitor: takeover on a too-small host; owner decision on #110): the take-control key acquires with no placeholder showing, nothing is resized until the host has room; prefix+x exits from the placeholder | `the_take_control_key_acquires_on_a_too_small_host` (e2e) |
 | CTL-05 (Monitor: restoring) (#110): while a restoration is applied but its Ready not yet accepted, keys and a host resize reach no session, the background controller included; once ready, the session is sized to the host and keys reach it | `keys_and_resizes_during_a_restoration_reach_no_session` (e2e) |
+| CTL-05, INP-04 (Monitor, Contract; #1919): keys typed around a resize, whether before the monitor hears of its restoration, while that is on its way or once it takes input, reach the session in order, each once; a prefix pressed before a resize still waits for its key | `keys_and_a_prefix_typed_around_a_host_resize_reach_the_session` (e2e), `keys_typed_around_a_resize_reach_the_session_in_order_and_once` (`../climon2-e2e/tests/restoration_library.rs`), `keys_typed_around_a_resize_go_in_order_once_it_is_ready`, `only_keys_refused_without_effect_are_sent_again`, `kept_keys_end_with_their_control_period`, `keys_past_the_bound_are_not_kept_and_the_error_says_so` (`src/terminal/kept.rs`) |
 | DSC-05 (Monitor, Fault: failed acquisition and loss) (#110): a timed-out Acquire keeps the selection, shows the failure, and input reaches no session; the resumed daemon still serves that Acquire, so the other controller loses control and gets it back | `a_failed_acquisition_keeps_the_selection_and_redirects_no_input` (e2e) |
 | DSC-05 (Monitor: completion) | `a_finished_session_keeps_its_last_screen_and_cannot_be_acquired` (e2e) |
 | CTL-02, INP-01 takeover, spec #73 placeholders (pure supplement, #110): only an uncontrolled connected row shows the placeholder and takes the key; without a view, the placeholder, the condition or nothing; the placeholder's hint only with a bound key and hints on | `only_an_uncontrolled_connected_row_shows_the_placeholder`, `a_selected_row_without_a_view_shows_the_placeholder_its_history_or_no_content` (`src/session.rs`), `the_placeholder_and_the_no_content_state_say_why_nothing_is_painted` (`../climon2-monitor-tui/src/screen/frame.rs`) |

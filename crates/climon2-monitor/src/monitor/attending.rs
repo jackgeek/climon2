@@ -15,9 +15,9 @@ impl Monitor {
         }
     }
 
-    /// The session `holder` selected while the monitor views it: its target takes
-    /// input (controlling, ready, painted uncovered with room, not ended),
-    /// its view is live, it has the user's focus in its consumer
+    /// The session `holder` selected while the monitor views it: its target
+    /// takes input (controlling, ready, painted uncovered with room, not
+    /// ended), its view is live, it has the user's focus in its consumer
     /// (`Presence::attended`), whose window has focus (assumed until it
     /// reports otherwise), and no toast covers its canvas.
     pub(super) fn viewed(&self, holder: HolderId, consumer: &dyn Consumer) -> Option<&SessionAt> {

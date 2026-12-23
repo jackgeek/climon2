@@ -4,6 +4,44 @@ use super::*;
 use crate::annotations::Part;
 use screen::Spot;
 
+/// What gathered application bytes are: keys, which are kept while a resize
+/// restores the session again, or mouse reports, which are not (#1919).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Kind {
+    #[default]
+    Keys,
+    Reports,
+}
+
+/// The application bytes of one host read not yet submitted, all of one
+/// kind: a click's press and release read together go as one request.
+#[derive(Default)]
+struct Gathered {
+    kind: Kind,
+    bytes: Vec<u8>,
+}
+
+impl Gathered {
+    /// Gathers `kind` from here on; gives what was gathered of another.
+    fn turn(&mut self, kind: Kind) -> Option<Drive> {
+        let before = (self.kind != kind).then(|| self.take()).flatten();
+        self.kind = kind;
+        before
+    }
+
+    /// Everything gathered, as the request that submits it.
+    fn take(&mut self) -> Option<Drive> {
+        if self.bytes.is_empty() {
+            return None;
+        }
+        let bytes = mem::take(&mut self.bytes);
+        Some(match self.kind {
+            Kind::Keys => Drive::Input(bytes),
+            Kind::Reports => Drive::Pointer(bytes),
+        })
+    }
+}
+
 impl Interface {
     /// Routes one host read; a lone Escape that ends it then goes at once
     /// to a session taking input, while a modal waits for the next byte.
@@ -26,7 +64,7 @@ impl Interface {
     /// nothing typed after an action can reach the target before it, and
     /// nothing after prefix+x reaches any.
     fn route(&mut self, routed: Vec<Routed>) -> io::Result<Option<Ending>> {
-        let mut typed = Vec::new();
+        let mut typed = Gathered::default();
         let mut ending = None;
         for routed in routed {
             ending = self.routed(routed, &mut typed)?;
@@ -41,7 +79,7 @@ impl Interface {
     /// Pastes, mouse reports, host focus reports and the answers to the
     /// monitor's own queries bypass keys. A colour answer after the wait
     /// for them is dropped, as any late answer is (#854).
-    fn routed(&mut self, routed: Routed, typed: &mut Vec<u8>) -> io::Result<Option<Ending>> {
+    fn routed(&mut self, routed: Routed, typed: &mut Gathered) -> io::Result<Option<Ending>> {
         let routed = self.unanswered(routed);
         let Some(routed) = routed.and_then(|routed| self.device.reported(routed)) else {
             return Ok(None);
@@ -103,7 +141,7 @@ impl Interface {
     /// discards it; a paste a modal covers part-way is cut, and the search
     /// ignores the rest of it, which it never saw begin. A prefix the paste
     /// discarded reaches its target as one literal prefix first.
-    fn paste(&mut self, pasted: Pasted, typed: &mut Vec<u8>) -> io::Result<Option<Ending>> {
+    fn paste(&mut self, pasted: Pasted, typed: &mut Gathered) -> io::Result<Option<Ending>> {
         let starts = pasted.begin != Begin::Continued;
         if self.device.covered() {
             let part = library::Paste {
@@ -120,7 +158,7 @@ impl Interface {
             return Ok(None);
         }
         if starts {
-            typed.extend(pasted.begin.prefix());
+            self.gather(typed, Kind::Keys).extend(pasted.begin.prefix());
         }
         self.submit(typed);
         let part = library::Paste {
@@ -139,7 +177,7 @@ impl Interface {
     /// read-only session's history (#116). Over an application that does
     /// not report the mouse, a wheel notch scrolls its history a row, or on
     /// its alternate screen is a cursor key with alternate scroll on (#112).
-    fn mouse(&mut self, mouse: Mouse, typed: &mut Vec<u8>) -> io::Result<Option<Ending>> {
+    fn mouse(&mut self, mouse: Mouse, typed: &mut Gathered) -> io::Result<Option<Ending>> {
         let taking = self.taking();
         let toasted = self.toasted(mouse);
         let target = taking.as_ref().map(|taking| {
@@ -157,9 +195,14 @@ impl Interface {
         };
         match mouse::wheel(mouse, &taking.modes, taking.alternate) {
             Some(Wheel::History(rows)) => self.ask(library::Action::Look(Look::Scroll(rows))),
-            Some(Wheel::Key(key)) => Key::Cursor(key).encode(&taking.modes, typed),
+            Some(Wheel::Key(key)) => {
+                Key::Cursor(key).encode(&taking.modes, self.gather(typed, Kind::Keys))
+            }
             Some(Wheel::Nothing) => {}
-            None => mouse::encode(mouse, cell, &taking.modes, typed),
+            None => {
+                let reports = self.gather(typed, Kind::Reports);
+                mouse::encode(mouse, cell, &taking.modes, reports);
+            }
         }
         Ok(None)
     }
@@ -212,10 +255,10 @@ impl Interface {
         }
     }
 
-    fn keyed(&mut self, routed: Routed, typed: &mut Vec<u8>) -> io::Result<Option<Ending>> {
+    fn keyed(&mut self, routed: Routed, typed: &mut Gathered) -> io::Result<Option<Ending>> {
         match self.application(&routed) {
             Some(modes) => {
-                routed.encode(&modes, typed);
+                routed.encode(&modes, self.gather(typed, Kind::Keys));
                 Ok(None)
             }
             None => {
@@ -242,11 +285,13 @@ impl Interface {
         self.accepting().filter(|_| !command)
     }
 
-    /// The selected session's terminal modes while it accepts application
-    /// input: no modal is open, the host has room for it, and its control
-    /// period's restoration is applied, ready and painted.
+    /// The selected session's terminal modes while keys are typed for it:
+    /// no modal is open, the host has room for it, the small sessions
+    /// drawer has no focus, and its control period took input. A resize
+    /// that restores it again does not send them elsewhere (#1919).
     fn accepting(&self) -> Option<Modes> {
-        self.taking().map(|taking| taking.modes)
+        let modes = self.monitor.typing(&self.device);
+        modes.filter(|_| !self.device.drawer.is_focused())
     }
 
     /// The target taking application input, as the library says, unless
@@ -270,11 +315,19 @@ impl Interface {
 
     /// Submits the application bytes gathered so far to the target they
     /// were encoded for, under its current authority.
-    fn submit(&mut self, typed: &mut Vec<u8>) {
-        if typed.is_empty() {
-            return;
+    fn submit(&mut self, typed: &mut Gathered) {
+        if let Some(drive) = typed.take() {
+            self.ask(library::Action::Drive(drive));
         }
-        self.ask(library::Action::Drive(Drive::Input(mem::take(typed))));
+    }
+
+    /// Where more bytes of `kind` go: what was gathered of the other kind
+    /// is submitted first, so everything arrives in the order it was made.
+    fn gather<'a>(&mut self, typed: &'a mut Gathered, kind: Kind) -> &'a mut Vec<u8> {
+        if let Some(drive) = typed.turn(kind) {
+            self.ask(library::Action::Drive(drive));
+        }
+        &mut typed.bytes
     }
 
     /// A command a key ran (#851): nothing, its key used up, unless the
@@ -388,7 +441,8 @@ impl Interface {
 
     /// Sends one prefix to the selected session.
     fn send_prefix(&mut self) {
-        self.submit(&mut vec![self.prefix]);
+        let prefix = vec![self.prefix];
+        self.ask(library::Action::Drive(Drive::Input(prefix)));
     }
 
     /// Input no application takes goes to [`Interface::modal_input`]. When
@@ -663,7 +717,31 @@ const HANDLERS: [(ConsumerCommand, Handler); 24] = [
 #[cfg(test)]
 mod tests {
     use super::super::tests::{Runtime, Stopping, started};
-    use super::{Command, ConsumerCommand, Mouse, inspected, revealed};
+    use super::{Command, ConsumerCommand, Drive, Gathered, Kind, Mouse, inspected, revealed};
+
+    /// Bytes of one kind go together; those of the other kind go first,
+    /// and nothing goes for none.
+    #[test]
+    fn reports_read_together_are_one_request_between_the_keys_around_them() {
+        let mut gathered = Gathered::default();
+        assert_eq!(gathered.turn(Kind::Keys), None);
+        gathered.bytes.extend(b"a");
+        assert_eq!(
+            gathered.turn(Kind::Reports),
+            Some(Drive::Input(b"a".to_vec()))
+        );
+        gathered.bytes.extend(b"press");
+        assert_eq!(gathered.turn(Kind::Reports), None);
+        gathered.bytes.extend(b"release");
+        assert_eq!(
+            gathered.turn(Kind::Keys),
+            Some(Drive::Pointer(b"pressrelease".to_vec()))
+        );
+        assert_eq!(gathered.turn(Kind::Reports), None);
+        gathered.bytes.extend(b"press");
+        assert_eq!(gathered.take(), Some(Drive::Pointer(b"press".to_vec())));
+        assert_eq!(gathered.take(), None);
+    }
 
     /// KEY-06 and the consumer commands (#851): prefix+2 and prefix+1
     /// switch the key mode at once and save it, the same mode again

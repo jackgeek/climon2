@@ -79,23 +79,49 @@ def opted_out(jobs, scope, step):
 
 # Each system's jobs that run on every pull request, and those that run when its
 # change affects that system (#1612 points 6 and 9, #1662, #1663).
-MACOS_ALWAYS = ["Release artifact / macos-universal", "Smoke / macos-15"]
-MACOS_AFFECTED = ["Platform / macos-15", "Scenarios / macos-15"]
+MACOS_ARTIFACT = "Release artifact / macos-universal"
+MACOS_ALWAYS = ["Smoke"]
+MACOS_AFFECTED = ["Platform", "Scenarios"]
+# The hosted machines an attempt of check.yml's macOS jobs asks for, first
+# choice first, and each one's processor (tools/check-platforms.sh, #1914).
+MACOS_RUNNERS = {"macos-15": "Apple silicon", "macos-15-intel": "Intel", "macos-26": "Apple silicon"}
 WINDOWS_ALWAYS = ["Windows dist / windows-2025", "Smoke / windows-2025"]
 WINDOWS_AFFECTED = ["Platform / windows-2025", "Scenarios / windows-2025"]
+
+
+def on_its_machine(jobs, kind):
+    """The macOS job of this kind in the run's latest attempt, which names its machine."""
+    names = [f"{kind} / {runner}" for runner in MACOS_RUNNERS]
+    return next((name for name in names if name in jobs), names[0])
+
+
+def macos_checks(jobs, paths):
+    kinds = MACOS_ALWAYS + (MACOS_AFFECTED if "macos" in affected(paths) else [])
+    return [MACOS_ARTIFACT, *(on_its_machine(jobs, kind) for kind in kinds)]
+
+
+def machine(job):
+    """The machine a macOS job asked for, or None for one this rule does not know."""
+    labels = job.get("labels")
+    known = isinstance(labels, list) and len(labels) == 1 and labels[0] in MACOS_RUNNERS
+    return labels[0] if known else None
+
+
+def other_machines(used):
+    """Says which machines but the first choice ran macOS jobs, so that a pass never hides it."""
+    others = [f"{runner} ({cpu})" for runner, cpu in list(MACOS_RUNNERS.items())[1:] if runner in used]
+    return "; macOS jobs on " + ", ".join(others) if others else ""
 
 
 def hosted_checks(args, jobs, paths):
     required = [
         "Platforms", "ubuntu-24.04 / bash 5", "Platform-neutral / ubuntu-24.04",
         "Archive scope", "Release artifact / linux-x86_64-gnu",
-        *MACOS_ALWAYS, *WINDOWS_ALWAYS,
+        *macos_checks(jobs, paths), *WINDOWS_ALWAYS,
     ]
     # The same rule the Platforms job asks (tools/affected.py), here over the
     # pull request's changed paths.
     systems = affected(paths)
-    if "macos" in systems:
-        required.extend(MACOS_AFFECTED)
     # Only a change to packaging, a tag or a release runs the archive jobs
     # (#1794). Accept their skip only from the Archive scope's opt-out.
     archives = not opted_out(jobs, "Archive scope", "Archive scope excludes the archive jobs")
@@ -132,6 +158,7 @@ def verdict(api, args, pr):
     if response.get("total_count", len(runs)) > len(runs):
         raise ValueError("Incomplete workflow run list")
     pending = []
+    note = ""
     for workflow, names in required.items():
         run = latest(runs, workflow, pr, args.repo)
         if not run or run["status"] != "completed":
@@ -147,9 +174,15 @@ def verdict(api, args, pr):
             job = jobs.get(name)
             if not job or job["status"] != "completed" or job["conclusion"] != "success":
                 return "failure", f"Missing or unsuccessful: {name}"
+        if workflow == "check":
+            used = {name: machine(jobs[name]) for name in macos_checks(jobs, paths)}
+            for name, runner in used.items():
+                if not runner:
+                    return "failure", f"On a machine this rule does not know: {name}"
+            note = other_machines(used.values())
     if pending:
         return "pending", "Waiting for " + ", ".join(pending)
-    return "success", success(pr)
+    return "success", success(pr) + note
 
 
 def publish(api, args):
@@ -190,7 +223,8 @@ def verified_status(api, args):
     if (
         status["state"] != "success"
         or status["creator"]["login"] != "github-actions[bot]"
-        or status["description"] != success(pr)
+        # A pass may go on to say which other machines ran the macOS jobs.
+        or not (status["description"] + ";").startswith(success(pr) + ";")
     ):
         raise ValueError(f"{CONTEXT} missing a trusted pass for this PR and current main")
     return status

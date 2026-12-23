@@ -412,10 +412,7 @@ mod tests {
         assert!(asked.contains(&(alpha.clone(), Request::Retake(4))));
         assert_eq!(two.selected(0), Some(&alpha));
         assert_eq!(two.monitor.control(&alpha), Control::Acquiring);
-        let declined = Err(Declined {
-            why: "controlled since".to_owned(),
-            full: false,
-        });
+        let declined = Err(Declined::rejected("controlled since".to_owned()));
         two.hears(&alpha, Presentation::Answered(Request::Retake(4), declined));
         assert_eq!(two.monitor.control(&alpha), Control::NotControlling);
         let rows = two.monitor.rows();
@@ -432,6 +429,29 @@ mod tests {
         assert_eq!(two.asked(), [], "control is awaited already");
         two.returns(1, &beta);
         assert_eq!(two.asked(), [], "still shown and controlled");
+    }
+
+    /// A session its view comes back to before its Yield is answered is
+    /// asked for only once it is: by a return with a Retake, by a choice
+    /// with an Acquire, which outranks a return that still waits.
+    #[test]
+    fn coming_back_before_the_yield_is_answered_waits_for_the_answer() {
+        for (chosen, request) in [(false, Request::Retake(4)), (true, Request::Acquire)] {
+            let mut two = two(Returning::Retake);
+            let [alpha, beta] = two.showing();
+            let gamma = discovered(&mut two.monitor, 3);
+            two.chooses(0, &gamma);
+            two.asked();
+            two.returns(0, &alpha);
+            if chosen {
+                two.chooses(0, &alpha);
+            }
+            assert_eq!(two.asked(), []);
+            assert_eq!(two.monitor.control(&alpha), Control::Acquiring);
+            two.accepted(&alpha, Request::Yield);
+            assert_eq!(two.asked(), [(alpha.clone(), request)]);
+            assert_eq!(two.monitor.control(&beta), Control::Controlling);
+        }
     }
 
     /// An automatic return to a session this monitor never held while it
@@ -659,6 +679,7 @@ mod tests {
         two.monitor.part(two.holders[1]);
         assert_eq!(two.asked(), [(beta.clone(), Request::Yield)]);
         assert_eq!(two.monitor.holders(), [two.holders[0]]);
+        two.accepted(&beta, Request::Yield);
         assert_eq!(two.chooses(1, &beta), [refused(&two, &beta)]);
         assert_eq!(two.asked(), []);
         assert_eq!(two.chooses(0, &beta), [Event::Selected]);

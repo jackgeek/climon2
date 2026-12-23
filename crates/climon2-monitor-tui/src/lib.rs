@@ -438,6 +438,8 @@ const _: fn(&library::Action) = |action| match action {
     | library::Action::Drive(Drive::TakeControl)
     // Keys typed while the selected session takes input.
     | library::Action::Drive(Drive::Input(_))
+    // A mouse report over the selected session's application.
+    | library::Action::Drive(Drive::Pointer(_))
     // A bracketed paste from the host.
     | library::Action::Drive(Drive::Paste(_))
     // A host resize.

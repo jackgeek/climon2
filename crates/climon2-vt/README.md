@@ -209,10 +209,13 @@ place.
   character the model was fed only the beginning of (a Display can end inside
   one) ends the bytes and counts with the screen, so the bytes the model is
   fed next continue a fresh terminal fed the restoration too (#1317). What
-  paints nothing yet is otherwise not restored: the scroll region, tab
-  stops, character sets and the character `CSI n b` repeats, as in the session
-  daemon's restorations. Later output that relies on one of these paints
-  differently in the fresh terminal until the program sets it again.
+  paints nothing itself but decides what later output paints, the scroll
+  region, tab stops, character sets and the character `CSI n b` repeats, is
+  restored and counted with the screen too, as in the session daemon's
+  restorations (#1892): about 4 KiB at most, for a tab stop in every
+  column of the widest model. All of it is fixed sequences with numbers of
+  the screen's size, that one printed character and its cell's rendition.
+  [Limitations](#limitations) lists what is left out.
 - `Model::footprint()` is the allocation capacity charged against `bytes`, the
   engine's allocation plus `Model::RESERVE` and growth charges;
   `Model::screen()` and `Model::history()` are text views of the current model,
@@ -351,14 +354,25 @@ monitor's evidence.
 | TRM-05 (crate cases, #112): the normal screen's view scrolls a row at a time between the live screen and the oldest row (the notice above it once truncated), never on the alternate screen, which keeps its place; it stays anchored while output pushes rows (one at a time, several in one read, by wrapping), not for a scroll region below the top row or cursor movement; eviction one row past its anchor moves it to the notice above the oldest row retained, and so does shortening beneath it; clearing history or RIS returns it live, and so does an applied restoration | `tests/scrolled.rs`: `scrolling_stays_within_history_and_live`, `a_scrolled_view_stays_anchored_while_output_continues`, `eviction_moves_the_view_to_the_notice_above_the_oldest_row`, `clearing_history_returns_a_scrolled_view_to_live`, `the_alternate_screen_is_never_scrolled`, `shortening_history_beneath_a_scrolled_view_moves_it_to_the_notice`, `an_applied_restoration_is_live` |
 | TRM-01 (crate case, #112): a synchronized update is open from `CSI ? 2026 h` to `CSI ? 2026 l` or RIS, a second begin changing nothing | `tests/scrolled.rs`: `a_synchronized_update_is_open_from_its_begin_to_its_end` |
 | TRM-01, TRM-03 and TRM-05 (crate cases, #1316): a model's restoration, fed to a fresh model of its size, gives the same cells, colours, rendition, history, cursor (position, visibility, shape, blink, pending wrap) and modes over the monitor's terminal fixtures (colours, wide and combining characters, the alternate screen, scroll regions, cursor shapes, input modes, soft wraps, the smallest and largest sizes), and both go on alike; reading it changes nothing the model paints | `tests/redraw.rs`: `a_restoration_rebuilds_the_model_in_a_fresh_model`, `the_largest_model_with_long_history_rebuilds_whole`, `a_restoration_changes_nothing_the_model_paints` |
+| TRM-01 and TRM-03 (crate cases, #1892): output after a restoration by each serializer (an attach, a canonical one and a model's) paints what it paints in the terminal that was there all along, for the scroll region (with origin mode, a pending wrap, the alternate screen, the last row alone, RIS and a resize), tab stops, character sets (both sets and the shift, the saved cursor's, the normal screen's beneath the alternate one) and the repeated character (shown, erased since, wide, line drawing, at a pending wrap, in insert and origin modes), and taking it changes nothing on the screen; one with no place is left out; a host that becomes Direct again gets the same state; a replacement, a derived picture and a release start from text; the state counts with the screen in a model's budget | `tests/carried.rs` |
 | WLIM-06 and story 79 (crate cases, #1316): a model's restoration under a budget at, a byte under and part way past a whole row: the screen first, then history from the newest row back cut at a whole row, saying older history was left out, also when the model discarded it; a screen alone over the budget is refused with what it needs | `tests/redraw.rs`: `a_budget_at_the_whole_restoration_leaves_nothing_out`, `a_budget_under_a_row_cuts_history_at_a_whole_row`, `a_screen_over_the_budget_is_refused`, `history_the_model_discarded_is_left_out`, `a_cut_restoration_rebuilds_the_newest_rows_and_the_whole_screen` |
 | Story 61 (crate cases, #1317): a restoration made after any byte of a stream, inside an escape sequence, a title or a character too, and the bytes after it give a fresh model what the model has; the unfinished sequence counts with the screen in the budget | `tests/redraw.rs`: `a_restoration_joins_the_bytes_after_it_wherever_they_were_cut`, `an_unfinished_sequence_counts_with_the_screen` |
 | ADR 0007 (#83): no engine type in the public interface, the views included | `xtask/tests/vt_interface.rs`: `the_virtual_terminal_interface_names_no_engine_type` |
 
 ## Limitations
 
-Scroll region, tab stops, character sets, palette, keyboard-protocol modes,
-hyperlinks and the host title are not restored. A restoration taken while the
+Palette, keyboard-protocol modes, hyperlinks and the host title are not
+restored. Neither are a repeated character that is a combining mark or has no
+place (the screen neither shows it nor has a blank cell for it, or a wrap is
+pending after another character); a cursor above the
+scroll region in origin mode, which goes to the region's top row; the
+character sets G2 and G3, which the engine never puts in use; the saved
+cursor's pending wrap; which rows of the screen a wrap joined, so a later
+resize reflows them apart; and a tab stop in the last column, which counts only
+once the terminal is widened. A host that becomes Direct again without a
+restoration is not given the saved cursor. `CSI ? 5 W`, which puts the usual
+tab stops back on a host an earlier stream used, is ignored by some
+terminals, Alacritty among them. A restoration taken while the
 application is on the alternate screen, the daemon's or a model's, sets the
 normal saved cursor to the normal current cursor (E1). Combining marks per cell are unbounded in
 Alacritty 0.26.0; only `Model` bounds them, by allocation. A model's bound is

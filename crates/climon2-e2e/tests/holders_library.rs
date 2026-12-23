@@ -18,13 +18,18 @@ use climon2_core::{
 };
 use climon2_monitor::{
     Action, Canvas, Choice, Clock, Consumer, Control, Drive, Event, HolderId, Inputs, Monitor,
-    Presence, Returning, SessionAt, SessionState, System, Verdict, load,
+    Presence, Returning, Session, SessionAt, SessionState, System, Verdict, load,
     toast::{Timings, Toast},
 };
 use climon2_test_term::{Terminal, give_up::wait_for};
 use climon2_vt::view::{Content, Screen, View};
+use nix::{
+    sys::signal::{Signal, kill},
+    unistd::Pid,
+};
 use serde_json::{Value, json};
 use std::{
+    fs,
     sync::Arc,
     time::{Instant, SystemTime},
 };
@@ -225,9 +230,14 @@ impl Watching {
 
     /// What the top row of `view` says of control of its session.
     fn control(&self, view: usize) -> Option<String> {
+        self.session(view, |session| session.control.to_owned())
+    }
+
+    /// What `look` makes of the session `view` shows.
+    fn session<T>(&self, view: usize, look: impl FnOnce(Session<'_>) -> T) -> Option<T> {
         let rows = self.monitor.rows();
         let session = self.monitor.session_for(self.views.holders[view], &rows);
-        session.map(|session| session.control.to_owned())
+        session.map(look)
     }
 
     fn types(&mut self, view: usize, keys: &[u8]) {
@@ -343,6 +353,14 @@ fn an_automatic_return_takes_back_only_what_nobody_controlled_since() {
     assert_eq!(watching.act(0, back()), []);
     watching.shows(0, &alpha);
 
+    // At once, with the Yield of the session left not answered yet.
+    let away = Action::Choose(Choice::Select(beta.clone()));
+    assert_eq!(watching.act(0, away), [Event::Selected]);
+    assert_eq!(watching.act(0, back()), []);
+    watching.shows(0, &alpha);
+    watching.types(0, b"k");
+    received_by(&package, "Alpha", b"k");
+
     yielded(&mut watching);
     let mut command = package.command("c2");
     command.args(["attach", &ids[0]]);
@@ -370,5 +388,53 @@ fn an_automatic_return_takes_back_only_what_nobody_controlled_since() {
     assert_eq!(state(&package, &ids[0]), free());
 
     watching.chooses(0, &alpha);
+    watching.leave(&package);
+}
+
+/// The process of session `id`'s daemon, from its metadata.
+fn daemon_of(package: &Package, id: &str) -> Pid {
+    let sessions = package.isolation.climon2_home().join("sessions");
+    let metadata = fs::read(sessions.join(format!("{id}.pty"))).unwrap();
+    let metadata: Value = serde_json::from_slice(&metadata).unwrap();
+    Pid::from_raw(i32::try_from(metadata["daemon_pid"].as_i64().unwrap()).unwrap())
+}
+
+/// #1314 beside ADR 0019: a view leaves a session whose client has no room
+/// for the Yield, because its daemon is stopped and answers nothing, and an
+/// automatic return brings it back. The daemon still counts the monitor as
+/// the controller and would decline a Retake, so the Yield goes first once
+/// the daemon runs, and then the Retake: the view controls the session, and
+/// a key typed then reaches it, after those that had room.
+#[test]
+fn an_automatic_return_with_no_room_for_the_yield_takes_the_session_back() {
+    let package = Package::new();
+    let ids = ["Alpha", "Beta"].map(|title| watched(&package, title));
+    let mut watching = Watching::on(&package);
+    let [alpha, beta] = [&ids[0], &ids[1]].map(|id| watching.listed(id));
+    watching.chooses(0, &alpha);
+    let daemon = daemon_of(&package, &ids[0]);
+    kill(daemon, Signal::SIGSTOP).unwrap();
+    wait_for("a key with no room", || {
+        watching.types(0, b"k");
+        let error = watching.session(0, |session| session.error.map(str::to_owned));
+        error.flatten()?.contains("Input not sent").then_some(())
+    });
+    watching.chooses(0, &beta);
+    let back = Action::Choose(Choice::Return(alpha.clone()));
+    assert_eq!(watching.act(0, back), []);
+    let acquiring = Some(Control::Acquiring.label().to_owned());
+    assert_eq!(watching.control(0), acquiring);
+    kill(daemon, Signal::SIGCONT).unwrap();
+
+    watching.shows(0, &alpha);
+    assert_eq!(state(&package, &ids[0]), controlled());
+    watching.types(0, b"c");
+    let path = package.isolation.home().join("Alpha.got");
+    let got = wait_for("the key typed last", || {
+        watching.round();
+        fs::read(&path).ok().filter(|got| got.ends_with(b"c"))
+    });
+    let keys = got.strip_suffix(b"c").unwrap();
+    assert!(!keys.is_empty() && keys.iter().all(|key| *key == b'k'));
     watching.leave(&package);
 }

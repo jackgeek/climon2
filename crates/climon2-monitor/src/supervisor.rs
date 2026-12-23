@@ -875,10 +875,12 @@ impl State {
     fn input_pending(&self) -> bool {
         self.instances.values().any(|instance| {
             matches!(instance.phase, Phase::Open(_))
-                && instance
-                    .pending
-                    .values()
-                    .any(|pending| matches!(pending, Pending::Request(Request::Input(..))))
+                && instance.pending.values().any(|pending| {
+                    matches!(
+                        pending,
+                        Pending::Request(Request::Input(..) | Request::Pointer(..))
+                    )
+                })
         })
     }
 
@@ -4655,7 +4657,7 @@ mod tests {
         for request in requests {
             supervisor.request(&id, request.clone());
             let answer = if matches!(request, Asked::Ready(_)) {
-                Err("stale".into())
+                Err(Declined::rejected("stale".into()))
             } else {
                 Ok(())
             };

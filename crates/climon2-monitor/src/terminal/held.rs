@@ -41,6 +41,9 @@ pub(super) struct Held {
     pub(super) live: bool,
     /// The desire last sent in this period, if any.
     pub(super) resized: Option<TerminalSize>,
+    /// A restoration of this period took input: keys typed while a resize
+    /// restores the session again are kept for it (#1919).
+    pub(super) reached: bool,
 }
 
 impl Held {
@@ -54,6 +57,20 @@ impl Held {
             } => Control::Controlling,
             _ => Control::Restoring,
         }
+    }
+
+    /// Whether the restoration takes input: Ready accepted, and painted.
+    pub(super) fn takes_input(self) -> bool {
+        self.phase
+            == Phase::Applied {
+                ready: Readiness::Accepted,
+                painted: true,
+            }
+    }
+
+    /// Notes that this period reached input, if its restoration takes it.
+    pub(super) fn reach(&mut self) {
+        self.reached |= self.takes_input();
     }
 
     /// Moves the applied restoration's Ready on, if it stands at `from`:

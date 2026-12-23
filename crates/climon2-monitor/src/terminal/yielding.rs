@@ -5,7 +5,11 @@
 //! to show it again (owner decisions, 2026-12-22). A consumer whose user did
 //! not choose the session retakes it instead, by the control period held
 //! when it was last shown (#1137, #1314), which is all that is remembered.
-//! Nothing here applies to a connection that did not select
+//! The session daemon counts the monitor as the controller until the Yield
+//! took effect: it answers a controller's Acquire with neither a grant nor
+//! a restoration, and declines a Retake while anyone controls the session.
+//! So control that is wanted again is asked for only once the Yield is
+//! answered. Nothing here applies to a connection that did not select
 //! `yield-v1`: it keeps its control in the background, as before.
 use super::{Acquiring, Declined, Request, Terminal};
 
@@ -19,9 +23,24 @@ enum Leaving {
     Waiting,
     /// Submitted, and not answered.
     Submitted,
+    /// Refused for good: it goes again only before control is asked for,
+    /// because the session daemon may still count this connection as the
+    /// controller.
+    Refused,
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+impl Leaving {
+    /// After the Yield submitted was `declined`.
+    fn refused(declined: &Declined) -> Self {
+        if declined.full {
+            Self::Waiting
+        } else {
+            Self::Refused
+        }
+    }
+}
+
+#[derive(Debug, Default)]
 pub(super) struct Yielding {
     /// The connection selected `yield-v1`, until it ends.
     offered: bool,
@@ -30,10 +49,12 @@ pub(super) struct Yielding {
     attached: bool,
     leaving: Leaving,
     /// The control period held as the session stopped being shown, or as
-    /// its connection was lost, until it is used or control is asked for
-    /// afresh. The session daemon judges a Retake by its period alone, so
+    /// its connection was lost, until a request for control goes. The session daemon judges a Retake by its period alone, so
     /// it outlives the connection.
     returning: Option<u64>,
+    /// The request for control that goes once the Yield is answered: the
+    /// session is shown again.
+    wanted: Option<Request>,
 }
 
 impl Yielding {
@@ -50,18 +71,40 @@ impl Yielding {
         };
     }
 
-    /// Control is asked for afresh: there is nothing to take back.
-    pub(super) fn asked(&mut self) {
-        self.returning = None;
-    }
-
     /// A grant arrived: whether it is held. One that comes before a Yield's
     /// answer is not, because the records come in the session daemon's
     /// order and that Yield ends it.
     pub(super) fn granted(&mut self) -> bool {
-        let held = self.leaving == Leaving::No;
-        self.attached |= held;
+        let held = matches!(self.leaving, Leaving::No | Leaving::Refused);
+        if held {
+            self.attached = true;
+            self.leaving = Leaving::No;
+        }
         held
+    }
+
+    /// Control is asked for with `request`: what goes now. That is the
+    /// request itself where no Yield is owed; otherwise the request goes
+    /// once the Yield is answered, and one refused for good goes again now.
+    fn ask(&mut self, request: Request) -> Option<Request> {
+        if self.leaving == Leaving::No {
+            self.returning = None;
+            return Some(request);
+        }
+        self.wanted = Some(request);
+        let again = self.leaving == Leaving::Refused;
+        again.then(|| {
+            self.leaving = Leaving::Submitted;
+            Request::Yield
+        })
+    }
+
+    /// The request for control that waited for the Yield's answer, once
+    /// that has come.
+    fn due(&mut self) -> Option<Request> {
+        let due = self.wanted.take_if(|_| self.leaving == Leaving::No)?;
+        self.returning = None;
+        Some(due)
     }
 
     /// The session is not shown: whether to submit a Yield now, which a
@@ -81,28 +124,18 @@ impl Yielding {
         self.offered && self.attached && self.leaving == Leaving::No
     }
 
-    /// A request was answered, `refused` or not: a Yield is
-    /// [answered](Self::answered), and no other request matters here.
-    pub(super) fn settle(&mut self, request: &Request, refused: Option<&Declined>) {
-        if *request == Request::Yield {
-            self.answered(refused);
-        }
-    }
-
     /// The Yield submitted was answered: accepted, or `refused`. Accepted,
     /// the connection is no attachment any more. Refused for want of room,
-    /// it waits. Refused otherwise it is given up. An answer that comes
+    /// it waits. Refused otherwise it is given up, and with it the control
+    /// wanted, if any was: whether it was. An answer that comes
     /// once the connection has ended says nothing of the next one.
-    fn answered(&mut self, refused: Option<&Declined>) {
-        if self.leaving == Leaving::No {
-            return;
+    fn answered(&mut self, refused: Option<&Declined>) -> bool {
+        if self.leaving != Leaving::Submitted {
+            return false;
         }
-        if refused.is_some_and(|declined| declined.full) {
-            self.leaving = Leaving::Waiting;
-            return;
-        }
-        self.leaving = Leaving::No;
-        self.attached = false;
+        self.leaving = refused.map_or(Leaving::No, Leaving::refused);
+        self.attached &= refused.is_some();
+        self.leaving == Leaving::Refused && self.wanted.take().is_some()
     }
 
     /// Whether the Yield that waited for room goes now, while there is
@@ -117,14 +150,57 @@ impl Yielding {
 }
 
 impl Terminal {
+    /// The session is shown and control of it is asked for with `request`:
+    /// what goes now ([`Yielding::ask`]). The session shows as Acquiring
+    /// from now on.
+    pub(super) fn ask(&mut self, request: Request) -> Option<Request> {
+        self.error = None;
+        let goes = self.yielding.ask(request);
+        self.acquiring = Acquiring::Awaited;
+        goes
+    }
+
+    /// Whether control was asked for and neither came nor was refused: the
+    /// request is submitted, or waits for a Yield's answer.
+    pub(super) fn awaits(&self) -> bool {
+        self.acquiring == Acquiring::Awaited || self.yielding.wanted.is_some()
+    }
+
+    /// A Yield was answered, `refused` or not; no other `request` matters
+    /// here. A refusal is shown only where control was wanted again and is
+    /// given up with it.
+    pub(super) fn yield_answered(&mut self, request: &Request, refused: Option<&Declined>) {
+        if *request == Request::Yield && self.yielding.answered(refused) {
+            self.acquiring = Acquiring::No;
+            self.error = refused.map(|declined| declined.why.clone());
+        }
+    }
+
+    /// What goes after an answer: the Yield that waited for room, while
+    /// there may be some, or the control wanted that waited for the Yield's
+    /// answer, unless the session's command ended since.
+    pub(super) fn leaves_or_returns(&mut self) -> Option<Request> {
+        if self.yielding.again(!self.full) {
+            return Some(Request::Yield);
+        }
+        let wanted = self.yielding.due();
+        let wanted = wanted.filter(|_| self.finished.is_none())?;
+        self.acquiring = Acquiring::Awaited;
+        Some(wanted)
+    }
+
     /// The session is not shown (ADR 0019): the Yield its connection owes,
     /// once, while it selected `yield-v1` and is an attachment. Control
     /// held is over from this moment, before the Yield is answered, since
     /// no revocation follows a Yield: nothing more is asked under it and
     /// no view of it is kept. Nothing is known from here on of who
     /// controls the session, so its placeholder no longer says it is
-    /// viewed elsewhere (#400).
+    /// viewed elsewhere (#400). Control wanted that still waits for a
+    /// Yield's answer is wanted no more.
     pub(crate) fn leave(&mut self) -> Option<Request> {
+        if self.yielding.wanted.take().is_some() {
+            self.acquiring = Acquiring::No;
+        }
         let over = self.finished.is_some();
         self.yielding.leave(over).then(|| {
             self.held = None;
@@ -153,19 +229,16 @@ impl Terminal {
         self.yielding.returning = period.or(self.yielding.returning);
     }
 
-    /// The session is shown again without its user choosing it: the Retake
-    /// of the control period remembered, once, awaited as an Acquire is.
-    /// None while control is held or awaited, with nothing remembered, or
-    /// on a connection without `yield-v1`.
+    /// The session is shown again without its user choosing it: control is
+    /// asked for with a Retake of the control period remembered
+    /// ([`Terminal::ask`]), and what goes now is returned. Nothing is asked
+    /// for while control is held or awaited, with nothing remembered, or on
+    /// a connection without `yield-v1`.
     pub(crate) fn back(&mut self) -> Option<Request> {
         let without = self.control() == super::Control::NotControlling;
-        let period = self
-            .yielding
-            .returning
-            .take_if(|_| without && self.yielding.offered)?;
-        self.acquiring = Acquiring::Awaited;
-        self.error = None;
-        Some(Request::Retake(period))
+        let asks = without && self.yielding.offered;
+        let period = self.yielding.returning.filter(|_| asks)?;
+        self.ask(Request::Retake(period))
     }
 }
 
@@ -279,12 +352,87 @@ mod tests {
         terminal.hidden();
         answered(&mut terminal, Request::Yield, Ok(()));
         terminal.acquire();
-        let failed = Declined {
-            why: "no".to_owned(),
-            full: false,
-        };
+        let failed = Declined::rejected("no".to_owned());
         answered(&mut terminal, Request::Acquire, Err(failed));
         assert_eq!(terminal.back(), None, "asked for afresh since");
+    }
+
+    /// A terminal that controlled the session under period 4 while it was
+    /// shown, then stopped showing it: its Yield is submitted.
+    fn hid() -> Terminal {
+        let mut terminal = yielding();
+        terminal.acquire();
+        control(&mut terminal, 4);
+        assert_eq!(terminal.hidden(), Some(Request::Yield));
+        terminal
+    }
+
+    /// #1314 (pure supplement): a session shown again before its Yield took
+    /// effect is retaken only once that is answered, as it is acquired,
+    /// because the session daemon declines a Retake while anyone controls
+    /// the session, this monitor included.
+    #[test]
+    fn a_retake_goes_only_once_the_yield_is_answered() {
+        for (before, after) in [(false, false), (true, false), (false, true)] {
+            let case = format!("no room before {before}, after {after}");
+            let mut terminal = hid();
+            if before {
+                assert_eq!(yields(&mut terminal, full()), None, "{case}");
+            }
+            assert_eq!(terminal.back(), None, "{case}");
+            assert_eq!(terminal.control(), Control::Acquiring, "{case}");
+            if after {
+                assert_eq!(yields(&mut terminal, full()), None, "{case}");
+            }
+            if before || after {
+                assert_eq!(frees(&mut terminal), Some(Request::Yield), "{case}");
+            }
+            let retake = Some(Request::Retake(4));
+            assert_eq!(yields(&mut terminal, Ok(())), retake, "{case}");
+            assert_eq!(terminal.control(), Control::Acquiring, "{case}");
+            assert_eq!(frees(&mut terminal), None, "once: {case}");
+            control(&mut terminal, 5);
+            answered(&mut terminal, Request::Retake(4), Ok(()));
+            assert_eq!(terminal.control(), Control::Controlling, "{case}");
+        }
+    }
+
+    /// #1314 (pure supplement): a return that never went leaves its period
+    /// to retake by, whether the session was left again, its connection
+    /// ended or its Yield was refused for good, which shows why and has a
+    /// new Yield go first. A choice that went leaves none.
+    #[test]
+    fn a_return_that_never_went_can_be_asked_for_again() {
+        let retake = Some(Request::Retake(4));
+        let mut terminal = hid();
+        terminal.back();
+        assert_eq!(terminal.hidden(), None, "a Yield is under way");
+        assert_eq!(terminal.control(), Control::NotControlling);
+        assert_eq!(yields(&mut terminal, Ok(())), None);
+        assert_eq!(terminal.back(), retake);
+
+        let mut terminal = hid();
+        terminal.back();
+        says(&mut terminal, Presentation::Ended);
+        assert_eq!(terminal.control(), Control::NotControlling);
+        says(&mut terminal, Presentation::Yielding);
+        assert_eq!(frees(&mut terminal), None);
+        assert_eq!(terminal.back(), retake);
+
+        let mut terminal = hid();
+        terminal.back();
+        assert_eq!(yields(&mut terminal, Err("refused".into())), None);
+        assert_eq!(terminal.control(), Control::NotControlling);
+        assert_eq!(terminal.error(), Some("refused"));
+        assert_eq!(terminal.back(), Some(Request::Yield));
+        assert_eq!(yields(&mut terminal, Ok(())), retake);
+
+        let mut terminal = hid();
+        terminal.acquire();
+        assert_eq!(terminal.back(), None, "control is awaited");
+        assert_eq!(yields(&mut terminal, Ok(())), Some(Request::Acquire));
+        answered(&mut terminal, Request::Acquire, Err("refused".into()));
+        assert_eq!(terminal.back(), None, "it went");
     }
 
     /// CTL-02 (pure supplement): a session no longer shown is yielded once,
@@ -306,20 +454,210 @@ mod tests {
     }
 
     /// CTL-02 (pure supplement), a switch away and back before the Yield is
-    /// answered: the Take control goes behind the Yield. A grant that
+    /// answered: the Take control goes once it is. A grant that
     /// comes before the Yield's answer is one the Yield ends, so it is not
     /// held; the grant after it is the Take control's.
     #[test]
     fn a_grant_before_the_yields_answer_is_not_held() {
         let mut terminal = left(4);
-        assert_eq!(terminal.acquire(), Request::Acquire);
+        assert_eq!(terminal.acquire(), None);
         grant(&mut terminal, 5);
         assert_eq!(terminal.control(), Control::Acquiring, "not held");
         assert_eq!(terminal.authority(), None);
-        answered(&mut terminal, Request::Yield, Ok(()));
+        assert_eq!(yields(&mut terminal, Ok(())), Some(Request::Acquire));
         control(&mut terminal, 6);
         assert_eq!(terminal.authority(), Some(authority(6)));
         assert_eq!(terminal.control(), Control::Controlling);
+    }
+
+    /// What goes as the Yield submitted is answered.
+    fn yields(terminal: &mut Terminal, answer: Result<(), Declined>) -> Option<Request> {
+        says(terminal, Presentation::Answered(Request::Yield, answer))
+    }
+
+    /// What goes as another request is answered, which frees room.
+    fn frees(terminal: &mut Terminal) -> Option<Request> {
+        let other = Request::Acknowledge(authority(4));
+        says(terminal, Presentation::Answered(other, Ok(())))
+    }
+
+    fn full() -> Result<(), Declined> {
+        Err(Declined::full("no room".to_owned()))
+    }
+
+    /// CTL-02 (pure supplement): a session shown again before its Yield
+    /// took effect is acquired only once that Yield is answered. The
+    /// session daemon still counts this monitor as the controller until
+    /// then, and answers a controller's Acquire with no grant and no
+    /// restoration, though the monitor dropped its own. That holds for a
+    /// Yield under way, for one that waits for room already, and for one
+    /// refused for want of it afterwards. The session shows as Acquiring
+    /// throughout, and the control granted is yielded when it is left.
+    #[test]
+    fn control_wanted_again_is_asked_for_only_once_the_yield_is_answered() {
+        for (before, after) in [(false, false), (true, false), (false, true), (true, true)] {
+            let case = format!("no room before {before}, after {after}");
+            let mut terminal = left(4);
+            if before {
+                assert_eq!(yields(&mut terminal, full()), None, "{case}");
+            }
+            assert_eq!(terminal.acquire(), None, "{case}");
+            assert_eq!(terminal.control(), Control::Acquiring, "{case}");
+            if before {
+                assert_eq!(frees(&mut terminal), Some(Request::Yield), "{case}");
+            }
+            if after {
+                assert_eq!(yields(&mut terminal, full()), None, "{case}");
+                assert_eq!(frees(&mut terminal), Some(Request::Yield), "{case}");
+            }
+            assert_eq!(frees(&mut terminal), None, "one Yield is under way: {case}");
+            assert_eq!(terminal.control(), Control::Acquiring, "{case}");
+            assert_eq!(yields(&mut terminal, Ok(())), Some(Request::Acquire));
+            assert_eq!(terminal.control(), Control::Acquiring, "{case}");
+            assert_eq!(frees(&mut terminal), None, "it goes once: {case}");
+            control(&mut terminal, 5);
+            answered(&mut terminal, Request::Acquire, Ok(()));
+            assert_eq!(terminal.control(), Control::Controlling, "{case}");
+            assert_eq!(terminal.leave(), Some(Request::Yield), "{case}");
+        }
+    }
+
+    /// The control wanted is over once the session is left again, its
+    /// command ends or its connection does: the Yield's answer is followed
+    /// by nothing.
+    #[test]
+    fn control_wanted_again_is_over_once_the_session_is_left_or_ends() {
+        let mut terminal = left(4);
+        terminal.acquire();
+        assert_eq!(terminal.leave(), None, "its Yield is under way");
+        assert_eq!(terminal.control(), Control::NotControlling);
+        assert_eq!(yields(&mut terminal, Ok(())), None);
+
+        let mut terminal = left(4);
+        terminal.acquire();
+        says(&mut terminal, Presentation::Final);
+        assert_eq!(terminal.control(), Control::Ended);
+        assert_eq!(yields(&mut terminal, Ok(())), None);
+
+        let mut terminal = left(4);
+        terminal.acquire();
+        says(&mut terminal, Presentation::Ended);
+        assert_eq!(terminal.control(), Control::NotControlling);
+        assert_eq!(yields(&mut terminal, Err("closed".into())), None);
+        assert_eq!(terminal.error(), None, "the loss says why");
+        says(&mut terminal, Presentation::Yielding);
+        assert_eq!(terminal.acquire(), Some(Request::Acquire), "afresh");
+    }
+
+    /// Neither the answer to an Acquire from before the session was left
+    /// nor a revocation ends the control wanted since: the session shows as
+    /// Acquiring until its own Acquire is answered.
+    #[test]
+    fn control_wanted_again_outlasts_what_came_before_it() {
+        let mut terminal = yielding();
+        assert_eq!(terminal.acquire(), Some(Request::Acquire));
+        grant(&mut terminal, 4);
+        assert_eq!(terminal.leave(), Some(Request::Yield));
+        terminal.acquire();
+        answered(&mut terminal, Request::Acquire, Ok(()));
+        assert_eq!(terminal.control(), Control::Acquiring);
+        let revoked = Presentation::Revoked(super::super::Revocation::Takeover);
+        says(&mut terminal, revoked);
+        assert_eq!(terminal.control(), Control::Acquiring);
+        assert_eq!(yields(&mut terminal, Ok(())), Some(Request::Acquire));
+        assert_eq!(terminal.control(), Control::Acquiring);
+        answered(&mut terminal, Request::Acquire, Err("refused".into()));
+        assert_eq!(terminal.control(), Control::NotControlling);
+        assert_eq!(terminal.error(), Some("refused"));
+    }
+
+    /// A Yield refused for good never took effect, so the session daemon
+    /// may still count this monitor as the controller, and an Acquire would
+    /// bring nothing. Control wanted meanwhile is given up and the refusal
+    /// shown. Control asked for later, whether or not it was wanted then,
+    /// goes behind a new Yield, and so starts from what the daemon says.
+    #[test]
+    fn after_a_yield_refused_for_good_another_goes_before_control_is_asked_for() {
+        for wanted in [true, false] {
+            let mut terminal = left(4);
+            if wanted {
+                terminal.acquire();
+            }
+            assert_eq!(yields(&mut terminal, Err("refused".into())), None);
+            assert_eq!(terminal.control(), Control::NotControlling);
+            assert_eq!(terminal.error(), wanted.then_some("refused"));
+            assert_eq!(terminal.leave(), None, "none goes by itself");
+            assert_eq!(frees(&mut terminal), None);
+
+            assert_eq!(terminal.acquire(), Some(Request::Yield));
+            assert_eq!(terminal.control(), Control::Acquiring);
+            assert_eq!(terminal.error(), None);
+            assert_eq!(yields(&mut terminal, Ok(())), Some(Request::Acquire));
+            control(&mut terminal, 5);
+            assert_eq!(terminal.control(), Control::Controlling);
+        }
+    }
+
+    /// Several answers in one turn: a Ready that waited for room is the
+    /// control's that the Yield ends, so it never goes after it, and takes
+    /// the place of neither the Yield nor the Acquire, whose restoration's
+    /// Ready goes in its turn.
+    #[test]
+    fn a_waiting_ready_a_yield_and_the_control_wanted_do_not_displace_each_other() {
+        let mut terminal = yielding();
+        terminal.acquire();
+        let restores = |terminal: &mut Terminal, period| {
+            grant(terminal, period);
+            says(terminal, Presentation::Begin(authority(period), geometry()));
+            says(terminal, Presentation::Display(b"shown".to_vec()));
+            says(terminal, Presentation::Complete)
+        };
+        let ready = |period| Request::Ready(authority(period));
+        assert_eq!(restores(&mut terminal, 4), Some(ready(4)));
+        answered(&mut terminal, ready(4), full());
+        assert_eq!(terminal.leave(), Some(Request::Yield));
+        assert_eq!(yields(&mut terminal, full()), None);
+        terminal.acquire();
+        assert_eq!(frees(&mut terminal), Some(Request::Yield));
+        assert_eq!(frees(&mut terminal), None);
+        assert_eq!(yields(&mut terminal, Ok(())), Some(Request::Acquire));
+        assert_eq!(frees(&mut terminal), None);
+        assert_eq!(restores(&mut terminal, 5), Some(ready(5)));
+        answered(&mut terminal, ready(5), full());
+        assert_eq!(frees(&mut terminal), Some(ready(5)));
+        assert_eq!(frees(&mut terminal), None);
+    }
+
+    /// CTL-05 with CTL-02 (pure supplement; #1919 beside ADR 0019): keys
+    /// kept for a resize's restoration never outlive the control period
+    /// they were typed in. A session yielded meanwhile and taken afresh
+    /// receives none of them, and nothing is kept for it while it is not
+    /// shown.
+    #[test]
+    fn keys_kept_for_a_resize_never_reach_a_session_taken_afresh() {
+        let mut terminal = yielding();
+        terminal.acquire();
+        control(&mut terminal, 4);
+        let resized = Authority {
+            restoration: 9,
+            ..authority(4)
+        };
+        says(&mut terminal, Presentation::Begin(resized, geometry()));
+        assert!(terminal.typing());
+        assert_eq!(terminal.typed(b"kept"), None, "they wait for the resize");
+        assert_eq!(terminal.leave(), Some(Request::Yield));
+        assert!(!terminal.typing());
+        assert_eq!(terminal.typed(b"late"), None);
+        assert_eq!(terminal.kept_input(), None);
+        answered(&mut terminal, Request::Yield, Ok(()));
+        terminal.acquire();
+        control(&mut terminal, 5);
+        assert_eq!(
+            terminal.typed(b"new"),
+            Some(Request::Input(authority(5), b"new".to_vec())),
+            "only what was typed in the new period"
+        );
+        assert_eq!(terminal.kept_input(), None);
     }
 
     /// CTL-04 (pure supplement): control granted for a session the monitor
@@ -398,7 +736,9 @@ mod tests {
     }
 
     /// A Yield refused for any other reason is given up: nothing is held,
-    /// none is submitted again and no error is shown.
+    /// none is submitted again by itself and no error is shown. Control
+    /// handed back to the monitor afterwards is held, and yielded when the
+    /// session is left.
     #[test]
     fn a_yield_refused_otherwise_is_given_up() {
         let mut terminal = left(4);
@@ -408,6 +748,8 @@ mod tests {
         assert_eq!(terminal.leave(), None);
         grant(&mut terminal, 6);
         assert_eq!(terminal.authority(), Some(authority(6)), "held again");
+        assert_eq!(terminal.acquire(), Some(Request::Acquire));
+        assert_eq!(terminal.leave(), Some(Request::Yield));
     }
 
     /// The link or daemon ending in between: the connection's end ends its

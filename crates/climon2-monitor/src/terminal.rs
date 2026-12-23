@@ -15,12 +15,14 @@ mod acquiring;
 mod answers;
 mod content;
 mod held;
+mod kept;
 mod last;
 mod presenting;
 mod report;
 mod yielding;
 use acquiring::Acquiring;
 use held::{Held, Phase, Readiness};
+use kept::Kept;
 use last::Last;
 pub(crate) use presenting::Live;
 use presenting::Presenting;
@@ -133,6 +135,8 @@ pub(crate) struct Terminal {
     /// A bracketed paste cut short under this authority: its application is
     /// owed the end marker.
     cut: Option<Authority>,
+    /// Keys typed around a resize, until its restoration takes them.
+    kept: Option<Kept>,
     /// A restoration was ever applied: the model holds terminal content,
     /// kept as a read-only cache once control or the connection ends.
     cached: bool,
@@ -171,6 +175,7 @@ impl Terminal {
             viewed: Report::default(),
             unacknowledged: false,
             cut: None,
+            kept: None,
             cached: false,
             rejection: None,
             dropped: false,
@@ -181,12 +186,10 @@ impl Terminal {
         }
     }
 
-    /// Explicit selection asks for control.
-    pub(crate) fn acquire(&mut self) -> Request {
-        self.yielding.asked();
-        self.acquiring = Acquiring::Awaited;
-        self.error = None;
-        Request::Acquire
+    /// The session is shown, and control of it is asked for: what goes now
+    /// ([`Terminal::ask`]).
+    pub(crate) fn acquire(&mut self) -> Option<Request> {
+        self.ask(Request::Acquire)
     }
 
     /// Applies one report, feeding Display through the monitor's one shared
@@ -248,6 +251,7 @@ impl Terminal {
             phase: Phase::Granted,
             live: false,
             resized: None,
+            reached: false,
         });
     }
 
@@ -365,6 +369,7 @@ impl Terminal {
                 ready,
                 painted: shown,
             };
+            held.reach();
         }
     }
 
@@ -385,11 +390,7 @@ impl Terminal {
     /// Ready accepted and painted, and the model current.
     pub(crate) fn input(&self) -> Option<Authority> {
         let held = self.held.filter(|_| self.finished.is_none())?;
-        let ready = Phase::Applied {
-            ready: Readiness::Accepted,
-            painted: true,
-        };
-        (held.phase == ready).then_some(held.authority)
+        held.takes_input().then_some(held.authority)
     }
 
     /// The Focus to submit so the application's focus is `desired`: only
@@ -479,7 +480,7 @@ impl Terminal {
         }
         match self.held {
             Some(held) => held.control(),
-            None if self.acquiring == Acquiring::Awaited => Control::Acquiring,
+            None if self.awaits() => Control::Acquiring,
             None => Control::NotControlling,
         }
     }
@@ -544,7 +545,7 @@ mod tests {
         let mut parser = Parser::new();
         let mut terminal = Terminal::new(LIMITS);
         let held = authority(2, 3);
-        assert_eq!(terminal.acquire(), Request::Acquire);
+        assert_eq!(terminal.acquire(), Some(Request::Acquire));
         terminal.present(&mut parser, Presentation::Granted(held, geometry(10, 3)));
         terminal.present(&mut parser, Presentation::Begin(held, geometry(10, 3)));
         terminal.present(&mut parser, Presentation::Display(text.to_vec()));

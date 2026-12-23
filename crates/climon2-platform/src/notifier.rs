@@ -1,6 +1,7 @@
 //! The client library's notifier: a handle it raises and clears, for its
 //! notification descriptor (ADR 0008), and each instance's waker, which a
-//! wait watches beside the instance's sockets.
+//! wait watches beside the instance's sockets. On Windows the session
+//! daemon's wait watches a waker beside its own (`pty.windows.rs`, #1926).
 //!
 //! On Linux a notifier is one `eventfd` (`notifier.linux.rs`); on macOS it
 //! is a pipe, both of whose ends it holds (`notifier.macos.rs`). On Unix a

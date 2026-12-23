@@ -275,7 +275,7 @@ fn the_platforms_job_asks_the_platforms_script() {
         let (name, key, start) = (
             "macos",
             "runner",
-            "fromJSON(needs.platforms.outputs.macos == 'full' && '[\"macos-15\", \"ubuntu-24.04\"]' || ",
+            "fromJSON(needs.platforms.outputs.macos == 'full' && format('[\"{0}\", \"ubuntu-24.04\"]', ",
         );
         let lines = job(&check, name);
         let at = lines

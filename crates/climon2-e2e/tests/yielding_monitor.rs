@@ -330,8 +330,8 @@ fn stopped(pid: Pid) {
 /// returns to it, so neither request is answered meanwhile. The monitor
 /// holds nothing of Alpha at once: it shows no content of it and delivers
 /// no key. Once the daemon runs again it serves the Yield, then the Take
-/// control behind it, and the monitor controls Alpha in a new control
-/// period.
+/// control that follows its answer, and the monitor controls Alpha in a
+/// new control period.
 #[test]
 fn ctl_09_a_switch_away_and_back_before_the_yield_is_answered_takes_control() {
     let package = Package::new();
@@ -355,6 +355,56 @@ fn ctl_09_a_switch_away_and_back_before_the_yield_is_answered_takes_control() {
     ready(&package, &mut monitor, "Alpha", "three");
     state_is(&package, &alpha, &controlled());
     types(&package, &mut monitor, "c", ("Alpha", b"ac"));
+    leave(monitor);
+    finished(&package);
+}
+
+/// CTL-09 with CTL-02 (Monitor, Fault), a switch away and back while
+/// Alpha's client has no room for the Yield: Alpha's daemon is stopped, and
+/// keys are typed until one is refused for want of room. Leaving Alpha then
+/// yields nothing yet, so its daemon still counts the monitor as its
+/// controller, and an Acquire from the controller would bring no
+/// restoration. The user returns meanwhile. Once the daemon runs again the
+/// Yield goes first and the Take control after its answer: the monitor
+/// controls Alpha, and a key typed then reaches it, after those that had
+/// room.
+#[test]
+fn ctl_09_a_switch_away_and_back_with_no_room_for_the_yield_takes_control() {
+    let package = Package::new();
+    let alpha = watched(&package, "Alpha");
+    watched(&package, "Beta");
+    let mut monitor = local_monitor(&package);
+    controls(&package, &mut monitor, "Alpha", "one");
+    types(&package, &mut monitor, "a", ("Alpha", b"a"));
+
+    let daemon = daemon_of(&package, &alpha);
+    stopped(daemon);
+    give_up::wait_for("a key with no room", || {
+        monitor.send("k").unwrap();
+        monitor.screen().contains("Input not sent").then_some(())
+    });
+    controls(&package, &mut monitor, "Beta", "two");
+    enter(&mut monitor, "Alpha");
+    give_up::wait_for("Alpha awaited, with none of its content", || {
+        let screen = monitor.screen();
+        let top = screen.lines().next().unwrap_or_default();
+        let awaited = top.starts_with("Alpha") && top.contains("Acquiring");
+        (awaited && !screen.contains("one")).then_some(())
+    });
+    kill(daemon, Signal::SIGCONT).unwrap();
+
+    ready(&package, &mut monitor, "Alpha", "three");
+    state_is(&package, &alpha, &controlled());
+    monitor.send("c").unwrap();
+    let path = package.isolation.home().join("Alpha.got");
+    let got = give_up::wait_for("the key typed last", || {
+        fs::read(&path).ok().filter(|got| got.ends_with(b"c"))
+    });
+    let keys = got
+        .strip_prefix(b"a")
+        .and_then(|got| got.strip_suffix(b"c"));
+    let keys = keys.expect("the first and the last key once each");
+    assert!(!keys.is_empty() && keys.iter().all(|key| *key == b'k'));
     leave(monitor);
     finished(&package);
 }

@@ -3,6 +3,15 @@
 use super::*;
 
 impl Monitor {
+    /// Gives the session `holder` selected the user's keys or mouse report.
+    pub(super) fn give(&mut self, holder: HolderId, input: Drive, consumer: &dyn Consumer) {
+        match input {
+            Drive::Input(bytes) => self.submit(holder, bytes, consumer),
+            Drive::Pointer(bytes) => self.point(holder, bytes, consumer),
+            _ => {}
+        }
+    }
+
     /// A paste is data for the target that took input when it began, sent
     /// with that target's markers while it still takes input; once it does
     /// not, the paste is [cut](Monitor::cut) (spec #73, "Paste rules",
@@ -64,11 +73,11 @@ impl Monitor {
             })
     }
 
-    /// The session `holder` shows ([`Holder::shown`]), its terminal and the authority it
-    /// takes input with, while it may take input. `Terminal::input` alone
-    /// learns of a modal or a small consumer only at the next frame; within
-    /// one read of its device, input after a modal opened must already
-    /// reach the modal.
+    /// The session `holder` shows ([`Holder::shown`]), its terminal and the
+    /// authority it takes input with, while it may take input.
+    /// `Terminal::input` alone learns of a modal or a small consumer only at
+    /// the next frame; within one read of its device, input after a modal
+    /// opened must already reach the modal.
     pub(super) fn target(
         &self,
         holder: HolderId,
@@ -80,9 +89,45 @@ impl Monitor {
         terminal.input().map(|authority| (id, terminal, authority))
     }
 
-    /// Submits application `bytes` to the target taking input now, under
-    /// its current authority; without one they are discarded.
+    /// The modes keys are typed in for the selected session, while they are
+    /// for it: its consumer shows its canvas, and its control period took
+    /// input. A resize that restores the session again changes nothing:
+    /// [`Monitor::taking`] has no target then, but keys typed are kept for
+    /// it (#1919).
+    pub fn typing(&self, consumer: &dyn Consumer) -> Option<Modes> {
+        self.typing_for(HolderId::SOLE, consumer)
+    }
+
+    /// [`Monitor::typing`] for `holder`: the session it selected, while its
+    /// view shows it.
+    pub fn typing_for(&self, holder: HolderId, consumer: &dyn Consumer) -> Option<Modes> {
+        let view = consumer::view(consumer, holder);
+        let id = self.holders.get(holder)?.shown(view)?;
+        let terminal = self.terminals.get(id)?;
+        let view = terminal.view().filter(|_| terminal.typing())?;
+        Some(view.modes())
+    }
+
+    /// Submits the keys in `bytes` to the session `holder` types them for
+    /// ([`Monitor::typing_for`]), at once or when its restoration is ready;
+    /// without one they are discarded.
     pub(super) fn submit(&mut self, holder: HolderId, bytes: Vec<u8>, consumer: &dyn Consumer) {
+        if bytes.is_empty() || self.typing_for(holder, consumer).is_none() {
+            return;
+        }
+        if let Some(id) = self.selected_for(holder).cloned() {
+            let terminal = self.terminal(&id);
+            terminal.return_live();
+            // A paste cut short ends before the keys typed after it.
+            let (end, keys) = (terminal.paste_end(), terminal.typed(&bytes));
+            self.request(&id, end);
+            self.request(&id, keys);
+        }
+    }
+
+    /// Submits a mouse report to the target taking input now, under its
+    /// current authority; without one it is discarded.
+    pub(super) fn point(&mut self, holder: HolderId, bytes: Vec<u8>, consumer: &dyn Consumer) {
         if bytes.is_empty() {
             return;
         }
@@ -91,7 +136,7 @@ impl Monitor {
             .map(|(id, _, authority)| (id.clone(), authority));
         if let Some((id, authority)) = target {
             self.terminal(&id).return_live();
-            self.request(&id, Some(Request::Input(authority, bytes)));
+            self.request(&id, Some(Request::Pointer(authority, bytes)));
         }
     }
 

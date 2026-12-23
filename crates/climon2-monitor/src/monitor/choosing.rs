@@ -98,7 +98,7 @@ impl Monitor {
         let takes = self.holders.returning(holder) == Some(Returning::TakeControl);
         if takes && self.registry.kind(&id) == Some(Kind::Connected) {
             let request = self.terminal(&id).acquire();
-            self.request(&id, Some(request));
+            self.request(&id, request);
         }
     }
 
@@ -143,7 +143,7 @@ impl Monitor {
     /// controller's size.
     pub(super) fn acquire(&mut self, id: &SessionAt, consumer: &dyn Consumer) {
         let request = self.terminal(id).acquire();
-        self.request(id, Some(request));
+        self.request(id, request);
         self.resize(consumer);
     }
 
@@ -279,6 +279,11 @@ pub(super) mod tests {
         says(monitor, at, Presentation::Granted(authority, geometry));
     }
 
+    /// The session daemon accepts `at`'s Yield.
+    fn yielded(monitor: &mut Monitor, at: &SessionAt) {
+        says(monitor, at, Presentation::Answered(Request::Yield, Ok(())));
+    }
+
     /// Enter on `at`'s row.
     pub(in crate::monitor) fn enters(monitor: &mut Monitor, at: &SessionAt) {
         monitor.act(
@@ -303,8 +308,8 @@ pub(super) mod tests {
     }
 
     /// CTL-02 (Contract): choosing another session yields the one shown
-    /// until then, and choosing it again takes control of it afresh, as
-    /// choosing any session does: one never yielded, and one chosen where
+    /// until then, and choosing it again takes control of it afresh, once
+    /// its Yield is answered, as choosing any session does: one never yielded, and one chosen where
     /// it already shows (owner decision, 2026-12-22).
     #[test]
     fn ctl_02_switching_away_yields_and_choosing_again_takes_control_afresh() {
@@ -344,14 +349,20 @@ pub(super) mod tests {
         );
 
         enters(&mut monitor, &alpha);
+        assert_eq!(asked(&mut monitor), [(beta.clone(), Request::Yield)]);
+        assert_eq!(monitor.control(&alpha), Control::Acquiring);
+        yielded(&mut monitor, &alpha);
+        assert_eq!(asked(&mut monitor), [(alpha.clone(), Request::Acquire)]);
+        assert_eq!(monitor.control(&alpha), Control::Acquiring);
+
+        yielded(&mut monitor, &beta);
+        assert_eq!(asked(&mut monitor), [], "Beta is not shown");
+        enters(&mut monitor, &beta);
         assert_eq!(
             asked(&mut monitor),
-            [
-                (beta.clone(), Request::Yield),
-                (alpha.clone(), Request::Acquire)
-            ]
+            [(beta.clone(), Request::Acquire)],
+            "answered before it is chosen"
         );
-        assert_eq!(monitor.control(&alpha), Control::Acquiring);
     }
 
     /// CTL-02 (Contract): a selection that falls to a session, because
@@ -377,6 +388,7 @@ pub(super) mod tests {
 
         monitor.dismiss(&gamma);
         assert_eq!(monitor.selected(), Some(&alpha), "the row before it");
+        yielded(&mut monitor, &alpha);
         assert_eq!(asked(&mut monitor), [(alpha.clone(), Request::Acquire)]);
         monitor.dismiss(&alpha);
         assert_eq!(monitor.selected(), None);
@@ -433,6 +445,7 @@ pub(super) mod tests {
         assert_eq!(asked(&mut monitor), [(beta.clone(), Request::Yield)]);
         assert_eq!(monitor.control(&beta), Control::NotControlling);
         assert_eq!(monitor.control(&alpha), Control::Restoring);
+        yielded(&mut monitor, &beta);
 
         enters(&mut monitor, &beta);
         assert_eq!(
