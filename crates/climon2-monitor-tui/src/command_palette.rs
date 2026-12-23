@@ -447,7 +447,7 @@ fn query_line(query: &Search, area: Rect, buffer: &mut Buffer) -> Option<HostCur
     buffer.set_stringn(field.x, field.y, shown, room, Style::new());
     if query.text().is_empty() {
         let shown = truncate(PLACEHOLDER, room - 1);
-        buffer.set_stringn(field.x + 1, field.y, shown, room - 1, Style::new().italic());
+        buffer.set_string(field.x + 1, field.y, shown, Style::new().italic());
     }
     Some(HostCursor {
         column: field.x + cells(cursor),
@@ -768,6 +768,53 @@ mod tests {
             None
         );
         assert_eq!(buffer, Buffer::empty(buffer.area));
+    }
+
+    /// CHR-11 (pure supplement): with chrome off the untitled palette has
+    /// no row of its own round its field, rule and entries.
+    #[test]
+    fn chr_11_the_palette_with_chrome_off_has_no_frame_rows() {
+        let bare = layout((AREA.0, false), 3);
+        assert_eq!((bare.outer.height, bare.list.height), (3 + FIELD, 3));
+        let lined = layout(AREA, 3);
+        assert_eq!((lined.outer.height, lined.list.height), (5 + FIELD, 3));
+    }
+
+    /// KEY-07 (pure supplement): an entry's keys are cut to leave a blank
+    /// cell after its name, and a cut name marks no letter past its row.
+    #[test]
+    fn key_07_a_narrow_entry_cuts_its_keys_and_marks_within_its_name() {
+        let entry = Ranked {
+            command: EXIT,
+            letters: vec![0, 10, 12],
+        };
+        let drawn = |cells: u16| {
+            let mut buffer = Buffer::empty(Rect::new(0, 0, 40, 1));
+            let look = Look {
+                theme: Theme::new(None),
+                available: &available,
+                keys: &keys,
+                bell: true,
+            };
+            let drawn = Drawn {
+                entry: &entry,
+                highlighted: false,
+                unavailable: None,
+            };
+            drawn.render(&look, Rect::new(0, 0, cells, 1), &mut buffer);
+            buffer
+        };
+        let narrow = drawn(29);
+        assert_eq!(
+            lines(&narrow)[0].trim_end(),
+            "Exit the monitor Ctrl+5 then…"
+        );
+        let cut = drawn(10);
+        assert_eq!(lines(&cut)[0].trim_end(), "Exit the …");
+        let marked: Vec<u16> = (0..40)
+            .filter(|x| cut[(*x, 0)].fg == Color::Yellow)
+            .collect();
+        assert_eq!(marked, [0]);
     }
 
     fn lines_of(palette: &CommandPalette) -> Vec<String> {
