@@ -36,6 +36,9 @@ httparse = "1.10"
 # signature a browser signs in with, with exactly the features ADR 0024
 # records.
 p256 = { version = "0.14", default-features = false, features = ["ecdsa", "ecdh", "getrandom"] }
+# Draws the pairing QR code in the terminal with half-block characters.
+# With no feature it has no dependency, as ADR 0024 records.
+qrcode = { version = "0.15.0", default-features = false }
 # SHA-256: the check number and the browser ID (ADR 0024), at the version
 # the link code pins.
 sha2 = { version = "=0.11.3", default-features = false }

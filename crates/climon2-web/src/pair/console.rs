@@ -1,7 +1,10 @@
 //! The terminal and the web monitor's connection of one `c2 web pair`:
 //! where its dialogue is carried ([`super::Place`]). One loop waits on
-//! both, so the command reads nothing of the terminal until the approval
-//! dialog is open.
+//! both. The command reads nothing of the terminal until the approval
+//! dialog is open, but for the one line that answers a question it
+//! asked: that line is read as the terminal gives lines, with the
+//! terminal as it was, and what was typed before the question is
+//! dropped.
 //!
 //! While the dialog is open the terminal is raw, shows its other screen,
 //! wraps no line, marks pasted text and, where both buttons are shown
@@ -89,6 +92,9 @@ pub(super) struct Console {
     /// The terminal, to ask its size of.
     sized: File,
     dialog: Option<Dialog>,
+    /// The terminal's input while a question waits for the line that
+    /// answers it.
+    asked: Option<Bridged>,
 }
 
 /// Whether a read that failed with `error` only has nothing to take for
@@ -118,6 +124,7 @@ impl Console {
             output: terminal::screen_output()?,
             sized: terminal::output()?,
             dialog: None,
+            asked: None,
         })
     }
 
@@ -132,11 +139,9 @@ impl Console {
     /// came.
     fn wait(&mut self) -> io::Result<()> {
         let mut watches = vec![Watch::new(&self.stream, Interest::Read)];
-        let typing = self
-            .dialog
-            .as_ref()
-            .map(|dialog| dialog.input.watch_input());
-        watches.extend(typing);
+        let dialog = self.dialog.as_ref().map(|dialog| &dialog.input);
+        let typing = dialog.or(self.asked.as_ref());
+        watches.extend(typing.map(Bridged::watch_input));
         waited(waiting::wait(&mut watches, TICK))?;
         let told = watches[0].ready();
         let typed = watches.get(1).is_some_and(Watch::ready);
@@ -160,10 +165,24 @@ impl Console {
         }
     }
 
-    /// Reads what the user typed or clicked.
+    /// Reads what the user typed or clicked at the dialog, or else the
+    /// line that answers a question.
     fn read_keys(&mut self) {
-        let typed = self.dialog.as_mut().and_then(Dialog::read);
+        let typed = match &mut self.dialog {
+            Some(dialog) => dialog.read(),
+            None => self.answer(),
+        };
         self.queued.extend(typed);
+    }
+
+    /// The line that answers the question, if it is there to read. One
+    /// line is read for each question.
+    fn answer(&mut self) -> Option<Input> {
+        let mut buffer = [u8::default(); READ_BYTES];
+        let read = self.asked.as_mut()?.read(&mut buffer);
+        let answer = typed(read, &buffer)?;
+        self.asked = None;
+        Some(answer)
     }
 
     /// What happened and waits to be given: something queued, else a
@@ -243,6 +262,17 @@ impl Place for Console {
     }
 
     fn say(&mut self, text: &str) -> io::Result<()> {
+        self.show(text)
+    }
+
+    /// Shows the question `text`, and from then on reads the terminal
+    /// for the line that answers it. The lines typed before the question
+    /// are read and dropped first.
+    fn ask(&mut self, text: &str) -> io::Result<()> {
+        let mut input = Bridged::new(terminal::input()?)?;
+        let mut buffer = [u8::default(); READ_BYTES];
+        while given(input.read(&mut buffer), &buffer).is_some() {}
+        self.asked = Some(input);
         self.show(text)
     }
 

@@ -43,7 +43,7 @@ pub fn run(arguments: impl IntoIterator<Item = OsString>) -> Result<u32, Error> 
 fn carry_out(arguments: WebArgs, home: &Path) -> Result<u32, Error> {
     match arguments {
         WebArgs::Run(replaced) => Ok(logged(home, |log| web(home, &replaced, log))?),
-        WebArgs::Pair => pair::pair(home),
+        WebArgs::Pair(address) => pair::pair(home, address.as_ref()),
     }
 }
 
