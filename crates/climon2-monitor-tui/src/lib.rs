@@ -304,9 +304,8 @@ impl Device {
             modal,
             drawer_focused,
             highlighted: self.drawer.highlight().filter(|_| drawer_focused).cloned(),
-            relay: None,
             too_small: self.screen.rows() < EDITOR_HOST_ROWS,
-            text_selected: false,
+            ..Context::default()
         }
     }
 
