@@ -6,8 +6,11 @@
 //! told nothing before. From then on it is told what the monitor shows
 //! ([`crate::telling`]) and pinged ([`crate::heartbeat`]). What the
 //! protocol does not allow, or not yet, closes its socket with 4007
-//! ([`crate::hello`]). One that is late or silent is let go without a
-//! close code, which its page takes for a lost connection.
+//! and takes no effect: a message that is not as the protocol has it
+//! ([`crate::hello`]), one that is too long ([`crate::socket`]), and a
+//! request that breaks the rule of all requests ([`crate::asked`]). One
+//! that is late or silent is let go without a close code, which its page
+//! takes for a lost connection.
 //!
 //! No web view makes the web monitor wait or hold more than a bounded
 //! amount. A message is made only once the one before it has been handed
@@ -20,6 +23,7 @@
 //! more slowly than its silence lasts may be. How many web views there may
 //! be is [#1383](https://github.com/jackgeek/climon2/issues/1383)'s.
 use crate::{
+    asked::{Answer, Code, Refusal, Requests},
     board::Shown,
     browsers::Paired,
     heartbeat::Heartbeat,
@@ -31,7 +35,7 @@ use crate::{
     visitors::Signed,
 };
 use climon2_platform::waiting::{Interest, Watch};
-use serde_json::json;
+use serde_json::Value;
 use std::{iter::repeat_n, net::TcpStream, sync::Arc, time::Duration};
 
 /// The most messages read from one web view, and the most written to it,
@@ -77,11 +81,9 @@ struct Open {
     /// Whether its last `ping` is still to be answered. Several before the
     /// answer are one.
     asked: bool,
-    /// The number of its last request.
-    request: Option<u64>,
-    /// The `result` of its last request while it is still to be said.
-    /// Nothing more is read from the web view until it is.
-    result: Option<String>,
+    /// Its requests. Nothing more is read from the web view until the
+    /// last one's `result` is said.
+    requests: Requests,
     told: Told,
 }
 
@@ -114,7 +116,7 @@ impl Stage {
 
     /// Whether the web view has a `result` to come.
     fn owes(&self) -> bool {
-        matches!(self, Self::Open(Open { result, .. }) if result.is_some())
+        matches!(self, Self::Open(open) if open.requests.owes())
     }
 
     /// Takes the message `text`, which came in the turn of `news`. False
@@ -131,6 +133,27 @@ impl Stage {
             _ => false,
         }
     }
+
+    /// Whether the protocol allows what was `heard` in the turn of
+    /// `news`. What it allows is done.
+    fn allows(&mut self, heard: &Heard, news: &mut News<'_>) -> bool {
+        match heard {
+            Heard::Said(text) => self.takes(text, news),
+            Heard::TooLong => false,
+            _ => true,
+        }
+    }
+}
+
+/// Makes the choice of `value` for the preference `name`, and says
+/// whether it is saved. None when there is no such choice: then nothing
+/// is changed.
+fn chooses(name: &str, value: Value, preferences: &mut Preferences) -> Option<Answer> {
+    let saved = preferences.choose(Choice::of(name, value)?);
+    Some(saved.map_err(|text| Refusal {
+        code: Code::NotSaved,
+        text: Some(text),
+    }))
 }
 
 impl Open {
@@ -139,36 +162,25 @@ impl Open {
         Self {
             heartbeat: Heartbeat::from(now),
             asked: false,
-            request: None,
-            result: None,
+            requests: Requests::default(),
             told: Told::default(),
         }
     }
 
-    /// Takes `message`. False when it is not allowed after `hello`.
+    /// Takes `message`. False when it is not allowed after `hello`, and
+    /// for a request that is a protocol violation: then nothing is
+    /// changed. Every request is answered through
+    /// [`Requests::answers`], which holds what all requests share.
     fn takes(&mut self, message: Message, preferences: &mut Preferences) -> bool {
         match message {
             Message::Ping {} => self.asked = true,
             Message::Pong {} => {}
             Message::Hello(_) => return false,
-            Message::PreferenceSet(set) => return self.sets(set, preferences),
+            Message::PreferenceSet(PreferenceSet { id, name, value }) => {
+                let chooses = || chooses(&name, value, preferences);
+                return self.requests.answers(id, chooses);
+            }
         }
-        true
-    }
-
-    /// Makes the choice that `set` asks for. False when it is none, or its
-    /// number is not above that of the request before it: then nothing is
-    /// changed.
-    fn sets(&mut self, set: PreferenceSet, preferences: &mut Preferences) -> bool {
-        let PreferenceSet { id, name, value } = set;
-        let rises = self.request.is_none_or(|last| id > last);
-        let Some(choice) = Choice::of(&name, value).filter(|_| rises) else {
-            return false;
-        };
-        let error = preferences.choose(choice).err();
-        let error = error.map(|text| json!({ "code": "not_saved", "text": text }));
-        self.request = Some(id);
-        self.result = Some(json!({ "type": "result", "id": id, "error": error }).to_string());
         true
     }
 
@@ -181,7 +193,7 @@ impl Open {
         if self.heartbeat.pings(news.now) {
             return Some(PING.to_owned());
         }
-        let result = self.result.take();
+        let result = self.requests.result();
         result.or_else(|| {
             let setup = || news.setup.message(browser);
             self.told
@@ -248,9 +260,7 @@ impl View {
     /// allow closes the socket.
     fn hears(&mut self, heard: &Heard, news: &mut News<'_>) {
         self.stage.heard(news.now);
-        if let Heard::Said(text) = heard
-            && !self.stage.takes(text, news)
-        {
+        if !self.stage.allows(heard, news) {
             // One whose close cannot be written is over at its next write.
             self.socket.close(&self.stream, close::VIOLATION);
             self.stage = Stage::Closing(news.now + CLOSE_WITHIN);
@@ -358,8 +368,11 @@ mod tests {
     };
     use climon2_core::config::web::WebConfig;
     use climon2_test_term::give_up;
+    use serde_json::json;
     use std::io::{Read, Write};
     use tungstenite::{Message as Frame, WebSocket};
+
+    mod wmsg;
 
     /// When these tests' web views sign in.
     const AT: Duration = Duration::from_secs(50);

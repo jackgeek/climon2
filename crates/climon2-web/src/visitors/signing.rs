@@ -107,7 +107,8 @@ impl Visitor {
                 let admitted = desk.admits(challenge, &answer);
                 self.answered(admitted)
             }
-            Some(Heard::Over) => Attended::Over,
+            // One that is too long is no answer of a paired browser's.
+            Some(Heard::Over | Heard::TooLong) => Attended::Over,
             _ => Attended::Stays,
         }
     }
@@ -400,6 +401,24 @@ mod tests {
             });
             assert!(door.judged.is_empty());
         }
+    }
+
+    /// WMSG-02 (W4): a browser that begins a message of more than 65,536
+    /// bytes before it has signed in holds no place from then on, though
+    /// it stays, and nobody judges what it sent.
+    #[test]
+    fn a_browser_that_sends_a_message_too_long_before_signing_in_holds_no_place() {
+        let (stream, mut visitors) = visited();
+        let mut door = Door::default();
+        let mut browser = challenged(stream, &mut visitors, &mut door);
+        let length = (crate::socket::MESSAGE_MOST as u64 + 1).to_be_bytes();
+        let start = [&[0x81, 0xff][..], &length, &[0; 4]].concat();
+        browser.get_mut().write_all(&start).unwrap();
+        give_up::wait_for("the visitor to be let go", || {
+            assert!(visitors.attend(&[true], AT, &mut door).is_empty());
+            (visitors.len() == 0).then_some(())
+        });
+        assert!(door.judged.is_empty());
     }
 
     /// M25: a connection has 10 seconds to sign in from the moment it was
