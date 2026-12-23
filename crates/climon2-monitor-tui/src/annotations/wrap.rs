@@ -26,13 +26,7 @@ fn broken(line: &str, width: usize) -> impl Iterator<Item = Range<usize>> {
     // Where the word being read starts, and the row's cells before `at`.
     let (mut word, mut cells) = (0, 0);
     for (at, character) in line.char_indices() {
-        let after = at + character.len_utf8();
-        // An emoji selector, no cells itself, widens the one before it.
-        let wide = if line[after..].starts_with(EMOJI) {
-            line[at..after + EMOJI.len_utf8()].width()
-        } else {
-            character.width().unwrap_or(1)
-        };
+        let wide = wide(character, &line[at + character.len_utf8()..]);
         if matches!(character, ' ' | '\t') {
             word = at + 1;
         } else {
@@ -50,6 +44,15 @@ fn broken(line: &str, width: usize) -> impl Iterator<Item = Range<usize>> {
     }
     let ends: Vec<_> = starts[1..].iter().copied().chain([line.len()]).collect();
     starts.into_iter().zip(ends).map(|(start, end)| start..end)
+}
+
+/// The cells `character` takes before `rest`: in its emoji form, which a
+/// selector after it asks for and which can be wider, as many as that does.
+fn wide(character: char, rest: &str) -> usize {
+    if rest.starts_with(EMOJI) {
+        return format!("{character}{EMOJI}").width();
+    }
+    character.width().unwrap_or(1)
 }
 
 /// The cells `text` takes on a row, a tab being drawn as a space.
