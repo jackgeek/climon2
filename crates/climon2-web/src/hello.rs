@@ -1,6 +1,6 @@
 //! What a web view that has signed in may send so far (web view protocol,
-//! Messages from the web view): `hello` once, and `ping`, `pong` and
-//! `preference_set` after it. A message that is none of these, or that is not exactly what the
+//! Messages from the web view): `hello` once, and `ping`, `pong`,
+//! `preference_set` and `browser_revoke` after it. A message that is none of these, or that is not exactly what the
 //! protocol says of its fields, is a protocol violation.
 //!
 //! What a `hello` says is read and checked here and acted on by the
@@ -19,6 +19,12 @@ pub(crate) enum Message {
     Ping {},
     Pong {},
     PreferenceSet(PreferenceSet),
+    /// A request to revoke the paired browser with the browser ID
+    /// `browser`, which may be the web view's own.
+    BrowserRevoke {
+        id: u64,
+        browser: String,
+    },
 }
 
 /// A request to change one web view preference. Whether there is one of
@@ -113,7 +119,7 @@ pub(crate) mod tests {
     /// of their own, and no other is.
     #[test]
     fn the_types_that_are_read_are_known() {
-        for kind in ["hello", "ping", "pong", "preference_set"] {
+        for kind in ["hello", "ping", "pong", "preference_set", "browser_revoke"] {
             assert!(knows(kind), "{kind}");
         }
         for kind in ["sign_in", "session_select", "report", "result", ""] {
@@ -191,6 +197,32 @@ pub(crate) mod tests {
             ("\"bell\"", "null"),
             ("true", "true,\"value\":true"),
             ("true", "true,\"other\":1"),
+        ] {
+            let changed = text.replacen(part, wrong, 1);
+            assert_ne!(changed, text);
+            assert_eq!(read(&changed), None, "{changed}");
+        }
+    }
+
+    /// A request to revoke a browser has a number and a browser ID, each
+    /// once and nothing else.
+    #[test]
+    fn a_browser_revoke_is_read_as_the_protocol_says() {
+        let text = r#"{"type":"browser_revoke","id":7,"browser":"5f2c91ab"}"#;
+        let revoke = Message::BrowserRevoke {
+            id: 7,
+            browser: "5f2c91ab".to_owned(),
+        };
+        assert_eq!(read(text), Some(revoke));
+        for (part, wrong) in [
+            ("\"id\":7,", ""),
+            (",\"browser\":\"5f2c91ab\"", ""),
+            ("\"id\":7", "\"id\":-1"),
+            ("\"id\":7", "\"id\":7,\"id\":8"),
+            ("\"5f2c91ab\"", "null"),
+            ("\"5f2c91ab\"", "1"),
+            ("\"5f2c91ab\"", "\"5f2c91ab\",\"browser\":\"5f2c91ab\""),
+            ("\"5f2c91ab\"", "\"5f2c91ab\",\"all\":true"),
         ] {
             let changed = text.replacen(part, wrong, 1);
             assert_ne!(changed, text);

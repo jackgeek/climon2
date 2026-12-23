@@ -51,6 +51,12 @@ impl Paired {
         self.browser.key.browser_id()
     }
 
+    /// Whether `other` is this pairing: the same key at the same address,
+    /// whatever its name and its date.
+    pub(crate) fn is(&self, other: &Self) -> bool {
+        (self.browser.key, &self.browser.address) == (other.browser.key, &other.browser.address)
+    }
+
     fn written(&self) -> Value {
         json!({
             "key": self.browser.key.text(),
@@ -131,13 +137,12 @@ fn changed<T>(folder: &Path, change: impl FnOnce(&mut Vec<Paired>) -> T) -> io::
 /// address is paired anew: its earlier entry goes.
 pub(crate) fn add(folder: &Path, browser: &Browser, now: Duration) -> io::Result<()> {
     changed(folder, |browsers| {
-        browsers.retain(|paired| {
-            (paired.browser.key, &paired.browser.address) != (browser.key, &browser.address)
-        });
-        browsers.push(Paired {
+        let anew = Paired {
             browser: browser.clone(),
             paired: now.as_secs(),
-        });
+        };
+        browsers.retain(|paired| !paired.is(&anew));
+        browsers.push(anew);
     })
 }
 
