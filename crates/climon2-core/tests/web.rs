@@ -335,7 +335,7 @@ fn pair_takes_one_public_address_and_nothing_else() {
 /// C1, C2, C4: `revoke` and its shortcut `r` take one browser, by its name
 /// or its browser ID, as the user typed it, and nothing else: no
 /// confirmation is asked, so there is no flag to skip one. What starts with
-/// a hyphen is no browser: `--all` comes with its own ticket (#1357).
+/// a hyphen is no browser.
 #[test]
 fn revoke_and_r_take_one_browser() {
     for name in ["web", "w"] {
@@ -444,6 +444,64 @@ fn edit_and_e_rename_one_browser() {
     }
 }
 
+/// C1, C14: `revoke --all`, or `r -a`, revokes everything, and takes
+/// nothing else: no browser beside it, and the flag once. After `revoke`
+/// the letter `a` is `--all`; everywhere else it stays `--address`.
+#[test]
+fn revoke_all_takes_nothing_else() {
+    for name in ["web", "w"] {
+        for tail in [&["revoke", "--all"][..], &["r", "-a"], &["revoke", "-a"]] {
+            let args = [&[name][..], tail].concat();
+            assert_eq!(parse(&args).unwrap(), CliArgs::Web(WebArgs::RevokeAll));
+            let forced = [&[name, "-f"][..], tail].concat();
+            let (command, forced) = parse(&forced).unwrap().unforced();
+            assert_eq!((command, forced), (CliArgs::Web(WebArgs::RevokeAll), true));
+        }
+    }
+    let handed = WebArgs::RevokeAll.arguments();
+    assert_eq!(handed, words(&["revoke", "--all"]));
+    assert_eq!(WebArgs::parse(handed).unwrap(), WebArgs::RevokeAll);
+    for tail in [
+        &["revoke", "--all", "Phone"][..],
+        &["revoke", "Phone", "--all"],
+        &["revoke", "-a", "Phone"],
+        &["revoke", "--all", "--all"],
+        &["revoke", "-aa"],
+        &["revoke", "--all", "-j"],
+        &["--all"],
+        &["--all", "revoke"],
+        &["pair", "--all"],
+        &["list", "--all"],
+        &["edit", "--all", "-n", "New", "Phone"],
+    ] {
+        let args = [&["web"][..], tail].concat();
+        let usage = parse(&args).unwrap_err();
+        assert_eq!(usage.exit_code(), 2, "{args:?}");
+        assert_eq!(usage.command(), Some("web"), "{args:?}");
+    }
+    // Where no verb or another verb is named, the letter is `--address`,
+    // which needs its value.
+    for tail in [&["-a"][..], &["pair", "-a"], &["-f", "pair", "-a"]] {
+        let args = [&["web"][..], tail].concat();
+        match parse(&args).unwrap_err().problem {
+            Problem::MissingValue(missing) => assert_eq!(missing.long, "--address"),
+            other => panic!("{args:?}: {other:?}"),
+        }
+    }
+    let run = parse(&["web", "-a", "https://a.example"]).unwrap();
+    assert!(matches!(run, CliArgs::Web(WebArgs::Run(_))), "{run:?}");
+    for tail in [
+        &["revoke", "--all", "Phone"][..],
+        &["revoke", "--all", "--all"],
+        &["revoke", "-a"],
+        &["--all"],
+        &["pair", "--all"],
+    ] {
+        let direct = WebArgs::parse(tail.iter().map(OsString::from));
+        assert_eq!(direct.unwrap_err().exit_code(), 2, "{tail:?}");
+    }
+}
+
 /// C3: `edit` needs its option, and takes one browser. `list` takes
 /// nothing but `--json`. Anything else is a usage error (2).
 #[test]
@@ -525,8 +583,6 @@ fn anything_else_is_a_usage_error_for_web() {
         &["revoke"],
         &["r"],
         &["revoke", "one", "two"],
-        &["revoke", "--all"],
-        &["revoke", "-a"],
         &["revoke", "-"],
         &["revoke", ""],
         &["revoke", "--", "5f2c91ab"],
@@ -550,7 +606,6 @@ fn anything_else_is_a_usage_error_for_web() {
         &["pai"],
         &["revoke"],
         &["revoke", "one", "two"],
-        &["revoke", "--all"],
         &["r", "-x"],
     ] {
         let direct = WebArgs::parse(tail.iter().map(OsString::from));
@@ -586,6 +641,8 @@ fn web_has_help() {
         "  -t, --transport <name>|none  ",
         "  -j, --json  ",
         "  -n, --name <name>  ",
+        "  -a, --all  ",
+        "  Revoke every paired browser and passkey, and disconnect every web view\n",
         "  Print JSON instead of a table\n",
         "  The paired browser's new name\n",
     ] {
@@ -600,7 +657,7 @@ fn web_has_help() {
              edit, e    Rename a paired browser, named by its name or browser ID\n             \
              [-n <name>] <browser>\n  \
              revoke, r  Revoke a paired browser, by its name or browser ID, or a passkey, by its \
-             passkey ID\n             <browser-or-passkey>\n"
+             passkey ID, or everything with --all\n             [-a] [<browser-or-passkey>]\n"
         ),
         "{help}"
     );

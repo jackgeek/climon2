@@ -493,6 +493,14 @@ impl Pairing {
         own
     }
 
+    /// Cancels the pairing under way, whoever started it: its code is
+    /// worth nothing from then on, a browser that waits for approval is
+    /// told that its pairing ended, and so is the place that started it.
+    /// With none under way nothing changes.
+    pub(crate) fn shut(&mut self) {
+        self.end(Ending::Unpaired(Why::CANCELLED));
+    }
+
     /// What happened since this was last asked, in order.
     pub(crate) fn events(&mut self) -> Vec<Event> {
         std::mem::take(&mut self.events)

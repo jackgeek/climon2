@@ -193,6 +193,28 @@ impl Subscribers {
         Ok(())
     }
 
+    /// A command changed the home's files: holds the subscriptions that
+    /// the file has now, and has the thread that sends take them and let
+    /// go of the notification key it held. So what `c2 web revoke --all`
+    /// removed is not written back by a later change, and no notification
+    /// is signed with a key the home has no longer. While the file cannot
+    /// be read nobody is subscribed, and notifications are offered no
+    /// more, as at a start. Where they are not offered nothing is read.
+    pub(crate) fn read_again(&mut self) {
+        let Ok(offered) = &mut self.0 else {
+            return;
+        };
+        let read = subscriptions::read(&offered.store);
+        let held = read.as_ref().map_or_else(|_| Vec::new(), Clone::clone);
+        offered.held.clone_from(&held);
+        // The thread that sends ends only with the web monitor.
+        let _ = offered.outbox.send(Told::Reread(held));
+        if let Err(error) = read {
+            tracing::warn!(%error, "notifications no longer offered");
+            self.0 = Err(error.to_string());
+        }
+    }
+
     /// Chooses whether the notifications of `browser` say fixed words and
     /// no session's name. Only a browser whose notifications are on has
     /// the choice.
@@ -368,6 +390,55 @@ mod tests {
         let told = home.told();
         assert_eq!(told.0, [(newer.to_owned(), false), two]);
         assert_eq!(told.1.as_deref(), Some(newer));
+    }
+
+    /// WREV-02 (N29, C14): after a command removed the file of
+    /// subscriptions, a web monitor that runs holds none, tells the
+    /// thread that sends so, and writes none of them back with the next
+    /// change. A file that cannot be read leaves nobody subscribed and
+    /// nothing offered, and is left as it is. Where nothing is offered
+    /// nothing is read or told.
+    #[test]
+    fn wrev_02_what_a_command_removed_is_held_no_more() {
+        let mut home = home(&[entry(HERE), sent_to(THERE, OTHER, true)]);
+        home.subscribers.read_again();
+        let Ok(Told::Reread(all)) = home.told.try_recv() else {
+            panic!("the thread was not told of the file");
+        };
+        assert_eq!(all.len(), 2, "the file is as it was");
+
+        fs::remove_file(home.web.join(subscriptions::FILE)).unwrap();
+        home.subscribers.read_again();
+        let Ok(Told::Reread(all)) = home.told.try_recv() else {
+            panic!("the thread was not told of the file");
+        };
+        assert!(all.is_empty() && home.untold());
+        assert_eq!(home.on(THERE, ENDPOINT), Some(Ok(())));
+        let only = json!([sent_to(THERE, ENDPOINT, false)]);
+        assert_eq!(home.file(), Some(only), "what was removed stays gone");
+        home.told();
+
+        fs::write(home.web.join(subscriptions::FILE), "{").unwrap();
+        let held = Held::with_room(usize::MAX);
+        logged(&held, |_| home.subscribers.read_again());
+        let Ok(Told::Reread(all)) = home.told.try_recv() else {
+            panic!("the thread was not told of the file");
+        };
+        assert!(all.is_empty());
+        let log = held.text();
+        let record = "notifications no longer offered error=subscriptions.json is damaged: no \
+                      notification is sent";
+        assert!(
+            log.contains(" WARN ") && log.trim_end().ends_with(record),
+            "{log}"
+        );
+        assert!(!home.subscribers.is_offered());
+        let damaged = unavailable("subscriptions.json is damaged: no notification is sent");
+        assert_eq!(home.on(HERE, ENDPOINT), Some(Err(damaged)));
+        let left = fs::read_to_string(home.web.join(subscriptions::FILE)).unwrap();
+        assert_eq!(left, "{", "the damaged file is left as it is");
+        home.subscribers.read_again();
+        assert!(home.untold(), "nothing is offered, so nothing is read");
     }
 
     /// A subscription that takes another's place keeps what that one

@@ -326,6 +326,19 @@ impl Passkeys {
         }
         Ok(gone)
     }
+
+    /// Removes the file whole, whatever it holds, a damaged one too: no
+    /// passkey is kept from then on, and the bytes a device knew this
+    /// home's user by are gone with them. It goes under the file's lock.
+    /// True when there was a file. A home that has no `web` folder has
+    /// none, and no folder is made for the asking.
+    pub(crate) fn clear(&self) -> io::Result<bool> {
+        if !self.folder.exists() {
+            return Ok(false);
+        }
+        let _alone = self.alone()?;
+        crate::state::gone(std::fs::remove_file(self.folder.join(FILE)))
+    }
 }
 
 #[cfg(test)]
@@ -701,6 +714,38 @@ pub(crate) mod tests {
         assert!(home.passkeys.add(other(&[2], "Two")).is_err());
         assert!(home.passkeys.remove(PASSKEY_OF_DOUBLED).is_err());
         assert_eq!(home.written(), was);
+    }
+
+    /// C14, P16: the file goes whole, whatever it holds, under its lock:
+    /// no passkey is kept, and the next one begun draws the user's bytes
+    /// anew. With no file, and in a home without a `web` folder, there is
+    /// nothing to remove, and nothing is made.
+    #[test]
+    fn clearing_removes_the_file_whole_under_its_lock() {
+        let fresh = home();
+        assert!(!fresh.passkeys.clear().unwrap());
+        assert!(!fresh.folder.path().join("web").exists(), "no folder made");
+
+        let home = home();
+        home.passkeys.begin().unwrap();
+        home.passkeys.add(passkey(&[1], "One")).unwrap();
+        assert!(home.passkeys.clear().unwrap());
+        assert!(!home.file().exists());
+        assert_eq!(home.passkeys.all().unwrap(), []);
+        assert!(!home.passkeys.clear().unwrap(), "nothing was there");
+
+        home.write("{");
+        assert!(home.passkeys.all().is_err(), "it is damaged");
+        assert!(home.passkeys.clear().unwrap(), "a damaged file goes too");
+        assert!(!home.file().exists());
+
+        // Without the lock nothing is removed.
+        home.passkeys.begin().unwrap();
+        let lock = home.folder.path().join("web").join(LOCK);
+        std::fs::remove_file(&lock).unwrap();
+        std::fs::create_dir(&lock).unwrap();
+        assert!(home.passkeys.clear().is_err());
+        assert!(home.file().exists());
     }
 
     /// A removed passkey is known to nobody at once: a web monitor that

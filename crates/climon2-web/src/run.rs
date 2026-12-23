@@ -9,7 +9,7 @@ use crate::{
     pair,
     push::{self, Subscribers},
     records::Records,
-    revoke,
+    revoke, revoke_all,
     serve::{self, Doors},
     start::{self, Given, Serving},
     terminal::Lines,
@@ -51,6 +51,7 @@ fn carry_out(arguments: WebArgs, home: &Path) -> Result<u32, Error> {
         WebArgs::Pair(address) => pair::pair(home, address.as_ref()),
         WebArgs::Browsers(asked) => browsers(asked, home),
         WebArgs::Revoke(browser) => revoke::revoke(home, &browser),
+        WebArgs::RevokeAll => revoke_all::revoke_all(home),
     }
 }
 

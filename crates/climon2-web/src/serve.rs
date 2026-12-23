@@ -218,10 +218,12 @@ fn turn(hall: &mut Hall<'_>, ready: &[bool], now: Now, records: &mut Records) ->
         records.pairing(now, &event);
     }
     let (views, revoking) = (&mut hall.views, &hall.revoking);
+    let notifications = &mut *hall.notifications;
     hall.control.reread(|| {
         let paired = revoking.paired();
         views.keep(&paired, now.monotonic, site);
         views.named(&paired);
+        notifications.read_again();
     });
     records.visitors(now, site.refused());
     listed(hall, now);

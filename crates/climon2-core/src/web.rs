@@ -6,7 +6,7 @@
 use crate::{
     cli::{
         Syntax, UsageError,
-        flags::{BROWSER_NAME, JSON, PAIR_ADDRESS, PORT, TRANSPORT, WEB_ADDRESS},
+        flags::{BROWSER_NAME, JSON, PAIR_ADDRESS, PORT, REVOKE_ALL, TRANSPORT, WEB_ADDRESS},
     },
     config::web::{self, Origin, Transport, WebConfig, WebSettings},
 };
@@ -75,9 +75,11 @@ pub enum WebArgs {
     /// that the text names, by its name or its browser ID, or the passkey
     /// with that passkey ID, as the user typed it (resolution #1142,
     /// items 2, 4 and 5). Nothing is asked first.
-    /// Revoking everything comes with
-    /// [#1357](https://github.com/jackgeek/climon2/issues/1357).
     Revoke(String),
+    /// `c2 web revoke --all`: revoke every paired browser, remove every
+    /// passkey and disconnect every web view (resolution #1142, items 1,
+    /// 4 and 14). Nothing is asked first.
+    RevokeAll,
 }
 
 impl Default for WebArgs {
@@ -212,9 +214,9 @@ static VERBS: [Syntax; 4] = [
     Syntax {
         name: REVOKE,
         shortcut: "r",
-        operands: "<browser-or-passkey>",
-        summary: "Revoke a paired browser, by its name or browser ID, or a passkey, by its passkey ID",
-        flags: &[],
+        operands: "[<browser-or-passkey>]",
+        summary: "Revoke a paired browser, by its name or browser ID, or a passkey, by its passkey ID, or everything with --all",
+        flags: &[REVOKE_ALL],
     },
 ];
 
@@ -277,10 +279,11 @@ fn edit(rest: &[OsString]) -> Result<WebArgs, UsageError> {
     Ok(WebArgs::Browsers(Browsers::Edit { browser, name }))
 }
 
-/// What follows the verb `revoke`: the one browser or passkey. Anything
-/// else is a usage error.
+/// What follows the verb `revoke`: the one browser or passkey, or `--all`
+/// and nothing beside it. Anything else is a usage error.
 fn revoke(rest: &[OsString]) -> Result<WebArgs, UsageError> {
     match rest {
+        [flag] if flag == REVOKE_ALL.long => Ok(WebArgs::RevokeAll),
         [named] => browser(named).map(WebArgs::Revoke).ok_or(UsageError),
         _ => Err(UsageError),
     }
@@ -296,7 +299,7 @@ impl WebArgs {
     /// A verb, by its name or its shortcut, with what it takes after it:
     /// `pair` with the address it may name, `list` with `--json` or
     /// nothing, `edit` with a new name and the one browser, and `revoke`
-    /// with the one browser or passkey. Without a verb, the flags of the
+    /// with the one browser or passkey, or with `--all`. Without a verb, the flags of the
     /// web monitor itself, which may be none. Anything else is a usage
     /// error.
     pub fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Self, UsageError> {
@@ -316,6 +319,7 @@ impl WebArgs {
             Self::Pair(address) => pair_arguments(address.as_ref()),
             Self::Browsers(browsers) => browsers.arguments(),
             Self::Revoke(browser) => vec![OsString::from(REVOKE), OsString::from(browser)],
+            Self::RevokeAll => [REVOKE, REVOKE_ALL.long].map(OsString::from).to_vec(),
         }
     }
 }

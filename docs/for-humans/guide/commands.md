@@ -58,7 +58,7 @@ and `c2 home` and `c2 config` take verbs without one. Options come before what t
 | `web pair` | `p` | `[-a <https origin>]` |
 | `web list` | `l` | `[-j]` |
 | `web edit` | `e` | `[-n <name>] <browser>` |
-| `web revoke` | `r` | `<browser-or-passkey>` |
+| `web revoke` | `r` | `[-a] [<browser-or-passkey>]` |
 | `home` | `h` | `[<verb>]` |
 | `home release` | none | `[-f]` |
 | `config` | `c` | `[-d] [-c] [-j] [<path>]` |
@@ -106,6 +106,7 @@ given more than once, each time with its own value.
 | `web pair` | `-a, --address <https origin>` | Pair at this public address of the web monitor, without asking which |
 | `web list` | `-j, --json` | Print JSON instead of a table |
 | `web edit` | `-n, --name <name>` | The paired browser's new name |
+| `web revoke` | `-a, --all` | Revoke every paired browser and passkey, and disconnect every web view |
 | `home release` | `-f, --force` | Release it even while it holds sessions, this host's or another's |
 | `config` | `-d, --defaults` | Show every setting at its default, without reading config.toml |
 | `config` | `-c, --changed` | Show only the settings config.toml sets |

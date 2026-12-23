@@ -41,6 +41,10 @@ pub(super) enum Told {
         all: Vec<Subscription>,
         test: Option<Box<Subscription>>,
     },
+    /// A command changed the home's files: who is subscribed as the file
+    /// of subscriptions has it now. The notification key that was held
+    /// is the home's no longer, or may not be.
+    Reread(Vec<Subscription>),
 }
 
 /// What a send came to.
@@ -191,6 +195,11 @@ impl Outbox {
                 if let Some(to) = test {
                     self.send(&to, Kind::Test, None, "");
                 }
+            }
+            Told::Reread(all) => {
+                self.subscriptions = all;
+                // The next notification reads the home's key anew.
+                self.key = None;
             }
         }
     }
@@ -389,6 +398,38 @@ mod tests {
         outbox.hears(news("a"));
         assert_eq!(kept.posts().len(), 1);
         assert!(outbox.subscriptions.is_empty());
+    }
+
+    /// WREV-02 (N29, C14): once a command has changed the home's files,
+    /// the thread sends to who the file of subscriptions has now, and
+    /// signs with the key the home has then: the key it held before is
+    /// used no more.
+    #[test]
+    fn wrev_02_after_a_reread_the_key_that_was_held_is_used_no_more() {
+        let (_folder, web) = home(&[entry(HERE)]);
+        let kept = Kept::answering(Some(201));
+        let mut outbox = outbox(&web, &kept, randomness::fill);
+        let public = |post: &Post| {
+            let (_, key) = post.authorization.split_once(", k=").unwrap();
+            key.to_owned()
+        };
+        outbox.hears(news("a"));
+        let first = public(&kept.posts()[0]);
+        outbox.hears(news("b"));
+        assert_eq!(public(&kept.posts()[1]), first, "the key is held");
+
+        std::fs::remove_file(web.join(token::FILE)).unwrap();
+        outbox.hears(Told::Reread(outbox.subscriptions.clone()));
+        outbox.hears(news("c"));
+        let posts = kept.posts();
+        assert_eq!(posts.len(), 3);
+        assert_ne!(public(&posts[2]), first, "a key of the home's new file");
+        let made = Key::of(&outbox.store, randomness::fill).unwrap();
+        assert_eq!(public(&posts[2]), made.public());
+
+        outbox.hears(Told::Reread(Vec::new()));
+        outbox.hears(news("d"));
+        assert_eq!(kept.posts().len(), 3, "nobody is subscribed");
     }
 
     /// THR-18: a notification goes only to a browser that is paired at

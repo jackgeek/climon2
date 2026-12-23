@@ -43,14 +43,14 @@ mod token;
 pub(crate) use news::{Sighting, Standing};
 pub(crate) use subscribers::{Refused, Subscribers};
 
-use crate::browsers;
+use crate::{browsers, state};
 use climon2_platform::{clock, key_storage::KeyStore, randomness};
 use news::Watch;
 use outbox::{Outbox, Told};
 use post::Carrier;
 use std::{
     collections::BTreeMap,
-    io,
+    fs, io,
     path::Path,
     sync::mpsc::{self, Sender},
     thread,
@@ -176,6 +176,18 @@ fn started(
     Ok((notifier, subscribers))
 }
 
+/// Removes what the home whose `web` folder is `folder` keeps to send
+/// notifications with: its file of subscriptions, and then its
+/// notification key. Each removal stands for itself: one that fails does
+/// not keep the other from being done. True when either was there. A web
+/// monitor that runs holds both until it is told to read its files again
+/// ([`Subscribers::read_again`]).
+pub(crate) fn forget(folder: &Path) -> io::Result<bool> {
+    let subscriptions = state::gone(fs::remove_file(folder.join(subscriptions::FILE)));
+    let key = state::gone(fs::remove_file(folder.join(token::FILE)));
+    Ok(subscriptions? | key?)
+}
+
 /// Starts the notifications of the home whose `web` folder is `folder`,
 /// when the setting `web.notifications.enabled` `allowed` them. When it
 /// did not, nothing is read, made, offered or sent.
@@ -256,6 +268,39 @@ pub(crate) mod tests {
             store.store(subscriptions::FILE, &file(entries)).unwrap();
         }
         (folder, web)
+    }
+
+    /// WREV-02 (N29, C14): the file of subscriptions and the notification
+    /// key go, each whether or not the other is there, and it is said
+    /// whether anything went. What cannot be removed is a failure, and
+    /// the other is removed all the same.
+    #[test]
+    fn wrev_02_the_subscriptions_and_the_key_are_removed() {
+        let (_folder, web) = home(&[entry(HERE)]);
+        let (subscriptions, key) = (web.join(subscriptions::FILE), web.join(token::FILE));
+        let keyed = || std::fs::write(&key, [7; 32]).unwrap();
+        keyed();
+        assert!(forget(&web).unwrap());
+        assert!(!subscriptions.exists() && !key.exists());
+        assert!(!forget(&web).unwrap(), "nothing was there");
+        keyed();
+        assert!(forget(&web).unwrap(), "the key alone");
+        assert!(!key.exists());
+        std::fs::write(&subscriptions, "{").unwrap();
+        assert!(forget(&web).unwrap(), "a damaged file alone");
+        assert!(!subscriptions.exists());
+        assert!(!forget(&web.join("no such folder")).unwrap());
+
+        // A folder is no file: it stays, and the other goes all the same.
+        std::fs::create_dir(&subscriptions).unwrap();
+        keyed();
+        assert!(forget(&web).is_err());
+        assert!(!key.exists());
+        std::fs::remove_dir(&subscriptions).unwrap();
+        std::fs::create_dir(&key).unwrap();
+        std::fs::write(&subscriptions, "{").unwrap();
+        assert!(forget(&web).is_err());
+        assert!(!subscriptions.exists());
     }
 
     pub(crate) fn sighting(session: &str, standing: Standing, label: &str) -> Sighting {

@@ -10,7 +10,7 @@
 //! it as a setting.
 use crate::json;
 use climon2_core::config::web::Origin;
-use climon2_platform::private;
+use climon2_platform::{home_lock, private};
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -24,6 +24,9 @@ pub(crate) const LOCK: &str = "web.lock";
 const STATE: &str = "state.json";
 /// Where a new state file is written before it takes the state file's name.
 const FRESH: &str = "state.json.new";
+
+/// What begins a lock's note, before the process ID.
+const NOTED: &str = "process ";
 
 /// What a running web monitor says of itself.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -42,7 +45,7 @@ pub(crate) struct Running {
 impl Running {
     /// What it notes on its lock, for a second start to name it.
     pub(crate) fn note(&self) -> String {
-        format!("process {}, port {}", self.pid, self.port)
+        format!("{NOTED}{}, port {}", self.pid, self.port)
     }
 
     /// The state file's content: one line of JSON. `addresses` are the
@@ -155,6 +158,52 @@ impl Drop for StateFile {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.0);
     }
+}
+
+/// Whether a removal removed something: not when there was nothing to
+/// remove, which is no failure.
+pub(crate) fn gone(removed: io::Result<()>) -> io::Result<bool> {
+    match removed {
+        Ok(()) => Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+/// The most bytes of a lock's note that are read: far more than one holds.
+const NOTE_MOST: u64 = 4096;
+
+/// The note of the web monitor that runs in the `web` folder `folder`:
+/// the one that holds its lock. None when nobody holds the lock, or the
+/// home has none: no web monitor runs then, whatever a state file says.
+/// The lock is only tried shared, and never taken from a web monitor. A
+/// lock that cannot be looked at is a failure, never read as nobody.
+pub(crate) fn holder(folder: &Path) -> io::Result<Option<String>> {
+    let lock = folder.join(LOCK);
+    if !lock.exists() {
+        return Ok(None);
+    }
+    match home_lock::shared(&lock)? {
+        None => noted(&lock).map(Some),
+        Some(_free) => Ok(None),
+    }
+}
+
+/// The note in the lock file `lock`, which is opened only when it is a
+/// plain file.
+fn noted(lock: &Path) -> io::Result<String> {
+    let mut note = String::new();
+    let file = private::open_plain_file(lock)?;
+    file.take(NOTE_MOST).read_to_string(&mut note)?;
+    Ok(note)
+}
+
+/// The process ID that `note` names, as [`Running::note`] writes it. None
+/// for anything else. A note alone names no process for certain: it is
+/// text in a file.
+pub(crate) fn noted_pid(note: &str) -> Option<u32> {
+    let (pid, _port) = note.strip_prefix(NOTED)?.split_once(", port ")?;
+    pid.parse().ok()
 }
 
 /// A removal that found nothing to remove is done all the same.
@@ -316,5 +365,63 @@ mod tests {
         assert!(cleared(Err(io::Error::from(io::ErrorKind::NotFound))).is_ok());
         let denied = cleared(Err(io::Error::from(io::ErrorKind::PermissionDenied)));
         assert_eq!(denied.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+    }
+
+    /// A removal says whether something went: nothing to remove is no
+    /// failure, and any other failure is one.
+    #[test]
+    fn a_removal_says_whether_something_went() {
+        assert!(gone(Ok(())).unwrap());
+        assert!(!gone(Err(io::Error::from(io::ErrorKind::NotFound))).unwrap());
+        let denied = gone(Err(io::Error::from(io::ErrorKind::PermissionDenied)));
+        assert_eq!(denied.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+    }
+
+    /// PS3, C14: a web monitor runs in a home exactly while its lock is
+    /// held, and is known by the note it left there. A home without a
+    /// lock, and a lock that nobody holds, whatever note a web monitor
+    /// that is gone left in it, have none.
+    #[test]
+    fn a_web_monitor_runs_while_its_lock_is_held() {
+        let parent = tempfile::tempdir().unwrap();
+        let folder = parent.path().join("web");
+        assert_eq!(holder(&folder).unwrap(), None, "no folder");
+        private::private_directory(&folder).unwrap();
+        assert_eq!(holder(&folder).unwrap(), None, "no lock");
+        fs::write(folder.join(LOCK), running().note()).unwrap();
+        assert_eq!(holder(&folder).unwrap(), None, "nobody holds it");
+
+        let home_lock::Taken::Held(mut held) = home_lock::take(&folder.join(LOCK)).unwrap() else {
+            panic!("the lock was busy");
+        };
+        assert_eq!(holder(&folder).unwrap(), Some(String::new()));
+        held.note(&running().note()).unwrap();
+        let note = holder(&folder).unwrap();
+        assert_eq!(note.as_deref(), Some("process 41873, port 7280"));
+        // Only the first bytes of a note are read.
+        held.note(&"7".repeat(5000)).unwrap();
+        assert_eq!(holder(&folder).unwrap().unwrap().len(), 4096);
+        drop(held);
+    }
+
+    /// A note names its process only in the form a web monitor writes.
+    #[test]
+    fn a_note_names_its_process_only_as_a_web_monitor_writes_it() {
+        assert_eq!(noted_pid(&running().note()), Some(41873));
+        assert_eq!(noted_pid("process 1, port 2"), Some(1));
+        for other in [
+            "",
+            "41873",
+            "process 41873",
+            "process , port 7280",
+            "process x, port 7280",
+            "process -1, port 7280",
+            "process 4294967296, port 7280",
+            " process 41873, port 7280",
+            "Process 41873, port 7280",
+            "process 41873 port 7280",
+        ] {
+            assert_eq!(noted_pid(other), None, "{other:?}");
+        }
     }
 }

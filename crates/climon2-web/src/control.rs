@@ -861,6 +861,32 @@ mod tests {
         assert_eq!(read_again, 2);
     }
 
+    /// WCMD-06 (W12): the opening and `reread` never change between
+    /// versions, so their bytes are held here as a command of another
+    /// version sends them, and the answers as it reads them: the two
+    /// lines in one write, from a build this web monitor does not know.
+    /// Whoever changes these bytes breaks `c2 web revoke --all` of every
+    /// other version.
+    #[test]
+    fn wcmd_06_the_bytes_of_the_opening_and_of_reread_never_change() {
+        const SENT: &[u8] =
+            b"{\"build\":\"9f31c2d07a4be815\",\"type\":\"hello\"}\n{\"type\":\"reread\"}\n";
+        let mut desk = desk();
+        let mut command = desk.command();
+        command.0.get_mut().write_all(SENT).unwrap();
+        desk.turn();
+        desk.control.reread(|| {});
+        desk.turn();
+        let mut answered = String::new();
+        command.0.read_to_string(&mut answered).unwrap();
+        let version = env!("CARGO_PKG_VERSION");
+        let answers = format!(
+            "{{\"build\":\"{BUILD}\",\"type\":\"hello\",\"version\":\"{version}\"}}\n\
+             {{\"type\":\"reread_done\"}}\n"
+        );
+        assert_eq!(answered, answers);
+    }
+
     /// W12, C5, C11: `list` is in order after the opening from a command
     /// of this build. Each command that asked is answered with the list
     /// it is given, once, and its connection ends then. A command that

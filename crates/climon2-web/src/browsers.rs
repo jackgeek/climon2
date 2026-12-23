@@ -248,6 +248,19 @@ pub(crate) fn end(folder: &Path, ends: impl Fn(&Paired) -> bool) -> io::Result<V
     })
 }
 
+/// Removes the file of paired browsers of `folder` whole, whatever it
+/// holds, a damaged one too: nobody is paired from then on. It goes under
+/// the file's lock, so no change of another process puts it back. True
+/// when there was a file. A home that has no `web` folder has none, and
+/// no folder is made for the asking.
+pub(crate) fn clear(folder: &Path) -> io::Result<bool> {
+    if !folder.exists() {
+        return Ok(false);
+    }
+    let _alone = home_lock::wait(&folder.join(LOCK))?;
+    state::gone(fs::remove_file(folder.join(FILE)))
+}
+
 /// Gives the paired browser with the browser ID `id` the name `name`, at
 /// every address it was paired at, and gives its entries as they were
 /// before. Nothing, when no browser has that ID: the file is left as it
@@ -505,6 +518,37 @@ pub(crate) mod tests {
         assert_eq!(remove(folder.path(), "Laptop").unwrap(), [], "no name");
         assert_eq!(fs::metadata(file(&folder)).unwrap().permissions(), was);
         assert_eq!(read(folder.path()).unwrap(), kept);
+    }
+
+    /// C14, P16: the file goes whole, whatever it holds, under its lock,
+    /// and nobody is paired from then on. With no file, and in a home
+    /// without a `web` folder, there is nothing to remove, and nothing is
+    /// made.
+    #[test]
+    fn clearing_removes_the_file_whole_under_its_lock() {
+        let folder = tempfile::tempdir().unwrap();
+        add(folder.path(), &browser(BASE_POINT, "Phone"), THEN).unwrap();
+        add(folder.path(), &browser(DOUBLED, "Laptop"), THEN).unwrap();
+        assert!(clear(folder.path()).unwrap());
+        assert!(!file(&folder).exists());
+        assert_eq!(read(folder.path()).unwrap(), []);
+        assert!(!clear(folder.path()).unwrap(), "nothing was there");
+
+        fs::write(file(&folder), "{").unwrap();
+        assert!(read(folder.path()).is_err(), "it is damaged");
+        assert!(clear(folder.path()).unwrap(), "a damaged file goes too");
+        assert!(!file(&folder).exists());
+
+        let missing = folder.path().join("no such folder");
+        assert!(!clear(&missing).unwrap());
+        assert!(!missing.exists(), "no folder was made");
+
+        // Without the lock nothing is removed.
+        add(folder.path(), &browser(BASE_POINT, "Phone"), THEN).unwrap();
+        fs::remove_file(folder.path().join(LOCK)).unwrap();
+        fs::create_dir(folder.path().join(LOCK)).unwrap();
+        assert!(clear(folder.path()).is_err());
+        assert!(file(&folder).exists());
     }
 
     /// C2, C5, D4: a browser is renamed by its browser ID at every address

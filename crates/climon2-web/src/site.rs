@@ -263,6 +263,11 @@ impl Site {
         self.pairing.cancel(starter)
     }
 
+    /// Cancels the pairing under way, whoever started it.
+    pub(crate) fn shut(&mut self) {
+        self.pairing.shut();
+    }
+
     /// The paired browsers `there` each have a web view connected at
     /// `now`. A pairing whose paired browser has had none for five
     /// minutes on end is cancelled.

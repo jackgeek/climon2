@@ -182,8 +182,16 @@ impl Subcommand {
 
     /// Every flag it or its verbs take, `--help` last, each once.
     pub fn options(&self) -> Vec<Flag> {
+        self.options_after(None)
+    }
+
+    /// Every flag it or its verbs take, those of `verb` first: where two
+    /// flags share a letter, such as `web`'s `--address` and `web
+    /// revoke`'s `--all`, the letter is the flag of the verb named.
+    fn options_after(&self, verb: Option<&Syntax>) -> Vec<Flag> {
         let verbs = self.verbs();
-        let all = self.syntax.flags.iter();
+        let named = verb.map_or(&[][..], |verb| verb.flags).iter();
+        let all = named.chain(self.syntax.flags);
         let all = all.chain(verbs.iter().flat_map(|verb| verb.flags));
         let mut options: Vec<Flag> = Vec::new();
         for flag in all.chain([&flags::HELP]) {
@@ -194,6 +202,15 @@ impl Subcommand {
         options
     }
 
+    /// The verb that `arguments` name: their first word, after `--force`
+    /// when that comes first, by its name or its shortcut.
+    fn verb_of(&self, arguments: &[OsString]) -> Option<&'static Syntax> {
+        let forced = |word: &&OsString| word.to_str().is_some_and(|text| FORCE.is(text));
+        let word = arguments.iter().find(|word| !forced(word))?;
+        let mut verbs = self.verbs().into_iter();
+        verbs.find(|verb| verb.name == word.as_os_str() || verb.shortcut == word.as_os_str())
+    }
+
     /// `--help` or `-h` alone is its help; otherwise short flags expanded,
     /// then the command itself. Help anywhere else is an unknown option.
     fn parse_all(&'static self, arguments: Vec<OsString>) -> Result<CliArgs, Usage> {
@@ -202,7 +219,7 @@ impl Subcommand {
         {
             return Ok(CliArgs::Help(Some(self.syntax.name)));
         }
-        let mut options = self.options();
+        let mut options = self.options_after(self.verb_of(&arguments));
         options.retain(|flag| *flag != flags::HELP);
         let expanded = flags::expand(&options, &[flags::HELP], self.reach, arguments)
             .map_err(|error| Usage::new(Some(self), Problem::from(error)))?;

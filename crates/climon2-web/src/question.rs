@@ -67,6 +67,35 @@ pub(crate) fn read_again(folder: &Path, clock: &mut dyn Clock) -> bool {
     }
 }
 
+/// Whether the web monitor that the `web` folder `folder` says is running
+/// said that it read its files again, before `until` came by `clock`.
+/// False for everything else: none found, no answer, or no answer in time.
+pub(crate) fn confirmed(folder: &Path, clock: &mut dyn Clock, until: Duration) -> bool {
+    match put_until(folder, REREAD, clock, Some(until)) {
+        Reply::Said(_) => true,
+        Reply::NoneRuns | Reply::Silent | Reply::Other(_) => false,
+    }
+}
+
+/// When an answer is given up, for a question put now by `clock`:
+/// [`WITHIN`] from now.
+pub(crate) fn deadline(clock: &mut dyn Clock) -> Duration {
+    clock.now().monotonic + WITHIN
+}
+
+/// The build that this command states in its opening: the build of the
+/// page compiled into it ([`page::BUILD`]). A test build states the one
+/// that `CLIMON2_WEB_COMMAND_BUILD` names, so that a test can put a
+/// command of another build before a web monitor: compiled only with
+/// `test-hooks`, which release builds never enable (ADR 0004).
+pub(crate) fn stated() -> &'static str {
+    #[cfg(feature = "test-hooks")]
+    if let Ok(named) = std::env::var("CLIMON2_WEB_COMMAND_BUILD") {
+        return Box::leak(named.into_boxed_str());
+    }
+    page::BUILD
+}
+
 /// What became of a question.
 #[derive(Debug, Eq, PartialEq)]
 pub(crate) enum Reply {
@@ -84,6 +113,18 @@ pub(crate) enum Reply {
 /// Asks the web monitor that the `web` folder `folder` says is running
 /// `question`, and waits for its answer by `clock`.
 pub(crate) fn put(folder: &Path, question: Question, clock: &mut dyn Clock) -> Reply {
+    put_until(folder, question, clock, None)
+}
+
+/// Asks the web monitor that the `web` folder `folder` says is running
+/// `question`, and waits for its answer until `until` comes by `clock`:
+/// with none given, for [`WITHIN`] from the moment the question is put.
+fn put_until(
+    folder: &Path,
+    question: Question,
+    clock: &mut dyn Clock,
+    until: Option<Duration>,
+) -> Reply {
     let Ok(found) = state::found(folder) else {
         return Reply::Silent;
     };
@@ -92,7 +133,7 @@ pub(crate) fn put(folder: &Path, question: Question, clock: &mut dyn Clock) -> R
     };
     match SocketStream::connect(&found.socket) {
         // A failure on the way is no answer.
-        Ok(stream) => asked(stream, question, clock).unwrap_or(Reply::Silent),
+        Ok(stream) => asked(stream, question, clock, until).unwrap_or(Reply::Silent),
         Err(error) => nobody(&error),
     }
 }
@@ -110,30 +151,48 @@ fn nobody(error: &io::Error) -> Reply {
 /// What the command sends: the opening and its question, which need no
 /// answer in between. A web monitor of another build closes the
 /// connection for a question it does not take from one.
-fn asking(question: Question) -> String {
-    let hello = json!({ "type": "hello", "build": page::BUILD });
+///
+/// These bytes are the same in every version for `reread`: the opening
+/// and that question never change, so a command of any later version can
+/// still shut out the browsers of a web monitor that runs
+/// (web-control protocol, Opening).
+fn asking(question: Question, build: &str) -> String {
+    let hello = json!({ "type": "hello", "build": build });
     format!("{hello}\n{}\n", json!({ "type": question.asks }))
 }
 
 /// Puts `question` to the web monitor at the other end of `stream`, and
-/// waits for its answer, for [`WITHIN`] by `clock` at most. A socket that
+/// waits for its answer until `until` comes by `clock`. A socket that
 /// is not this user's is a failure: nothing is sent then.
-fn asked(mut stream: SocketStream, question: Question, clock: &mut dyn Clock) -> io::Result<Reply> {
+fn asked(
+    mut stream: SocketStream,
+    question: Question,
+    clock: &mut dyn Clock,
+    until: Option<Duration>,
+) -> io::Result<Reply> {
     peer::authenticate(&stream)?;
-    stream.write_all(asking(question).as_bytes())?;
+    let build = stated();
+    stream.write_all(asking(question, build).as_bytes())?;
     stream.set_nonblocking(true)?;
     let mut hearing = Hearing {
         answer: question.answer,
+        build,
         lines: Lines::default(),
         other: None,
     };
-    answered(&mut stream, &mut hearing, clock)
+    let until = match until {
+        Some(until) => until,
+        None => deadline(clock),
+    };
+    answered(&mut stream, &mut hearing, clock, until)
 }
 
 /// What a command has heard of the web monitor so far.
 struct Hearing {
     /// The `type` of the answer it waits for.
     answer: &'static str,
+    /// The build this command stated.
+    build: &'static str,
     lines: Lines,
     /// The version of a web monitor whose opening stated another build.
     other: Option<String>,
@@ -156,7 +215,7 @@ impl Hearing {
         match message["type"].as_str() {
             Some(kind) if kind == self.answer => Some(Reply::Said(message.clone())),
             Some("hello") => {
-                self.other = other(message);
+                self.other = other(message, self.build);
                 None
             }
             _ => Some(self.unanswered()),
@@ -165,20 +224,20 @@ impl Hearing {
 }
 
 /// The version of the web monitor whose opening is `hello`, when that
-/// states another build than this command's.
-fn other(hello: &Value) -> Option<String> {
+/// states another build than `build`, this command's.
+fn other(hello: &Value, build: &str) -> Option<String> {
     let version = hello["version"].as_str().unwrap_or_default();
-    (hello["build"] != page::BUILD).then(|| version.to_owned())
+    (hello["build"] != build).then(|| version.to_owned())
 }
 
-/// Waits until the web monitor at the other end of `stream` answers, for
-/// [`WITHIN`] by `clock` at most.
+/// Waits until the web monitor at the other end of `stream` answers, or
+/// `until` comes by `clock`.
 fn answered(
     stream: &mut SocketStream,
     hearing: &mut Hearing,
     clock: &mut dyn Clock,
+    until: Duration,
 ) -> io::Result<Reply> {
-    let until = clock.now().monotonic + WITHIN;
     let mut reply = waited(stream, hearing)?;
     while waits_on(reply.is_none(), clock, until)? {
         reply = waited(stream, hearing)?;
@@ -250,6 +309,7 @@ mod tests {
     fn hearing(answer: &'static str) -> Hearing {
         Hearing {
             answer,
+            build: page::BUILD,
             lines: Lines::default(),
             other: None,
         }
@@ -312,6 +372,58 @@ mod tests {
         let unnamed = "{\"type\":\"hello\",\"build\":\"0123456789abcdef\"}";
         assert_eq!(list.takes(&told(unnamed)), None);
         assert_eq!(list.unanswered(), Reply::Other(String::new()));
+    }
+
+    /// WCMD-06 (W12): the opening and `reread` never change between
+    /// versions, so their bytes are held here as this command sends
+    /// them, and the answer as a web monitor of any version gives it.
+    /// Whoever changes these bytes breaks `c2 web revoke --all` against
+    /// every web monitor of another version.
+    #[test]
+    fn wcmd_06_the_bytes_of_the_opening_and_of_reread_never_change() {
+        assert_eq!(
+            asking(REREAD, "9f31c2d07a4be815"),
+            "{\"build\":\"9f31c2d07a4be815\",\"type\":\"hello\"}\n{\"type\":\"reread\"}\n"
+        );
+        assert_eq!(stated(), page::BUILD, "no test names another build");
+        assert_eq!(DONE, "{\"type\":\"reread_done\"}");
+        let mut reread = hearing(REREAD.answer);
+        assert_eq!(reread.takes(&told(HELLO)), None);
+        let done = Reply::Said(serde_json::from_str(DONE).unwrap());
+        assert_eq!(reread.takes(&told(DONE)), Some(done));
+    }
+
+    /// C14: `c2 web revoke --all` counts its 5 seconds once: a question
+    /// that is given the moment they end waits no longer than that,
+    /// however late it is put, and only the web monitor's own word that
+    /// it read its files again confirms.
+    #[test]
+    fn a_question_given_its_end_waits_until_then_and_only_done_confirms() {
+        let folder = Folder::new();
+        let mut clock = Stepping::by(SECOND);
+        // The clock starts at 100 seconds.
+        let until = deadline(&mut clock);
+        assert_eq!(until, Duration::from_secs(105));
+        assert!(!confirmed(folder.path(), &mut clock, until), "none runs");
+        assert_eq!(clock.read, 1, "nothing was waited for");
+
+        let web = monitor(&folder, &[HELLO, DONE]);
+        assert!(confirmed(folder.path(), &mut clock, until));
+        web.asked();
+
+        // The clock reads 101, 102, 103, 104 and then 105 seconds.
+        let web = monitor(&folder, &[HELLO]);
+        assert!(!confirmed(folder.path(), &mut clock, until));
+        assert_eq!((clock.read, clock.ended), (6, 4));
+        web.asked();
+        // Its end has come: one look, and no wait.
+        let web = monitor(&folder, &[]);
+        assert!(!confirmed(folder.path(), &mut clock, until));
+        assert_eq!((clock.read, clock.ended), (7, 4));
+        web.asked();
+        let web = monitor(&folder, &[HELLO, "{\"type\":\"list\"}"]);
+        assert!(!confirmed(folder.path(), &mut clock, until));
+        web.asked();
     }
 
     /// C5, C16: a question is put with the opening, at once. No state
