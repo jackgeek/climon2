@@ -32,7 +32,7 @@ impl Monitor {
             return;
         }
         if kind == Some(Kind::Connected) {
-            self.dismiss_toast(&id, now, consumer::view(consumer, holder));
+            self.dismiss_toast(holder, &id, now, consumer);
             self.acquire(&id, consumer);
             self.defer_acknowledgement(holder);
         }

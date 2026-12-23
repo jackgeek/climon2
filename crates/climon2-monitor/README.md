@@ -1064,7 +1064,9 @@ consumer takes at once is the consumer's to bound.
 
 ## Toasts and bell (#115)
 
-`toast.rs` is pure; `lib.rs` feeds it what the registry announces.
+`toast.rs` and `src/toast/` are pure; the monitor feeds them what the registry
+announces. For a consumer with several views, see
+[Toasts in several views](#toasts-in-several-views).
 
 - **Eligibility.** Each status needing attention announces its episode ID;
   a final outcome is announced once, and only when the session's Initial
@@ -2062,8 +2064,8 @@ session", is asked for one holder (`act_for`, `selected_for`,
 `authority_for`, `session_for`, `history_for`, `taking_for`, `typing_for`,
 `command_for`); the shorter names ask for `SOLE`. `Consumer::view` gives the
 view that answers for a holder, so presence, focus, size and the highlighted
-row never cross from one session to another. Discovery, toasts and memory
-are the monitor's, once: a session any holder shows or reads is relieved of
+row never cross from one session to another. Discovery, the
+[toast queue](#toasts-in-several-views) and memory are the monitor's, once: a session any holder shows or reads is relieved of
 memory as the selected one is.
 
 A session is shown by one holder at most. `Monitor::show`
@@ -2118,6 +2120,51 @@ monitor still counts as the controller. Declined, or with no period remembered, 
 the placeholder with no error. None is asked of a remote session (until
 #1312) or on a connection without `yield-v1`.
 
+### Toasts in several views
+
+Status: built (#1319) in `src/toast/views.rs` and `src/monitor/toasting.rs`.
+
+One queue serves every view that joined (`Monitor::join`), whether or not it
+has selected a session. Each toast is for a set of them, fixed when it is
+raised, so a view that joins later, a returning one too, is shown nothing old.
+With `HolderId::SOLE` alone all of this is the terminal interface's behaviour.
+
+| Toast | The views it is for |
+|---|---|
+| Attention, a final outcome | Every view but one that viewed the session as it happened. Holding or reading it is not viewing it |
+| A clipboard copy | Every view |
+| `Toasting::Notice` | The view that raised it |
+| `Toasting::Announce` | The views it names |
+
+An episode is still a toast once per run, in whichever views. One that no view
+was there to be shown, or that the only view viewed, stays eligible.
+
+What a consumer does for each view:
+
+- **Each frame.** `Monitor::frame` once for all views; it asks each view's
+  `Consumer::fits`. Then `toast_for(holder)` is what that view shows, and when
+  it began, which tells it from every other toast.
+- **Shown in full.** `titled_for(holder, began, now)` once the view has shown
+  its full title, for every view that does. The first starts the hold in all
+  views and brings the one `Event::Bell`.
+- **Dismissed.** `act_for(holder, …Toasting::Dismiss…)`. It is about whichever
+  toast shows now, so a consumer that hears of a dismissal late first compares
+  `toast_for`.
+- **No room any more.** `act_for(holder, …Toasting::Requeue…)`, for a view that
+  is hidden or no longer answers too. The toast goes back to the queue once no
+  view it is for has room. Until some view shows its title a toast has no end,
+  so a view that says nothing holds the queue up.
+
+The next toast to show is the first in the queue that is the next one of some
+view with room for it. A view with no room so delays only its own. The queue
+is full for a toast once each view it is for has three, or an overflow toast,
+ahead of it.
+
+An announcement comes before every other toast, takes no place among the three
+and is never left to the overflow toast. The toast it interrupts shows again for
+its full time, with no second bell. When its time is over, or a view dismisses
+it, it waits again for those of its views that have not shown it.
+
 ### Presence
 
 Status: built (#847).
@@ -2166,7 +2213,8 @@ Status: built (#859) in `src/toast.rs`: `Toast` carries a `Kind` and its
 session, `Action::Toast` takes `Toasting::Notice` and `Toasting::Requeue`,
 and `Inputs::toasts` gives the timings.
 
-- **Kind and session.** Each toast carries a kind, one of `attention`,
+- **Kind and session.** Each toast carries a kind, one of `announcement`
+  (which the terminal interface never raises), `attention`,
   `failed`, `succeeded`, `copy`, `overflow`, `notice` and `hint`, and the
   session it is about, if any. The consumer reads that session's name, colour
   and machine from its row, and picks the border colour from the kind.

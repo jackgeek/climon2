@@ -224,6 +224,7 @@ mod presenting;
 mod reading;
 mod showing;
 mod snapshotting;
+mod toasting;
 
 use holder::Holders;
 pub use holder::{HolderId, Returning};
@@ -447,18 +448,20 @@ impl Monitor {
     fn look(&mut self, holder: HolderId, look: Look, now: Instant) {
         match look {
             Look::Scroll(rows) => self.scroll(holder, rows),
-            Look::Toast(toasting) => self.toast(toasting, now),
+            Look::Toast(toasting) => self.toast(holder, toasting, now),
             Look::Acknowledge => self.defer_acknowledgement(holder),
         }
     }
 
     /// Dismisses the shown toast, queues a notice, or hands the shown toast
-    /// back to the queue, at `now` (#859).
-    fn toast(&mut self, toasting: Toasting, now: Instant) {
+    /// back to the queue, at `now` (#859), for `holder`'s view (#1319), or
+    /// queues an announcement for the views it names.
+    fn toast(&mut self, holder: HolderId, toasting: Toasting, now: Instant) {
         match toasting {
-            Toasting::Dismiss => self.toasts.dismiss(now),
-            Toasting::Notice(kind, text) => self.toasts.notice(kind, text),
-            Toasting::Requeue => self.toasts.requeue(now),
+            Toasting::Dismiss => self.toasts.dismiss_in(holder, now),
+            Toasting::Notice(kind, text) => self.toasts.notice_in(holder, kind, text),
+            Toasting::Announce(views, text) => self.toasts.announcement(&views, text),
+            Toasting::Requeue => self.toasts.requeue_in(holder, now),
         }
     }
 
@@ -514,7 +517,8 @@ impl Monitor {
         let shown = self.holders.selections().cloned();
         self.inspected.extend(shown.map(|id| (id, now)));
         self.menus(consumer);
-        self.toasts.advance(now, |toast| consumer.fits(toast));
+        let fits = |view, toast: &_| consumer::view(consumer, view).fits(toast);
+        self.toasts.advance_in(now, fits);
         self.mark_shown(consumer);
         self.synchronise(consumer);
     }
@@ -543,10 +547,12 @@ impl Monitor {
     }
 
     /// Hands `id`'s `news` to the toasts, with its label and whether this
-    /// monitor viewed it when it arrived.
+    /// monitor viewed it when it arrived: only its holder's view can have,
+    /// and the toast is for every other one (#1319).
     fn announce(&mut self, id: &SessionAt, news: registry::News, viewed: bool) {
         let label = self.registry.label(id).unwrap_or_default();
-        self.toasts.announce(id, news, label, viewed);
+        let viewer = self.holders.showing(id).filter(|_| viewed);
+        self.toasts.announced(id, news, label, viewer);
     }
 
     /// Once a frame showing the full title of the toast that began at
@@ -556,10 +562,7 @@ impl Monitor {
     /// docs/for-humans/protocol/monitor-host/bell.md). Whether it rings is
     /// the consumer's saved choice (#618).
     pub fn titled(&mut self, toast: Instant, now: Instant) -> Vec<Event> {
-        if self.toasts.titled(toast, now) {
-            self.events.push(Event::Bell);
-        }
-        self.events()
+        self.titled_for(HolderId::SOLE, toast, now)
     }
 
     /// Once a frame is painted (spec #73, "Viewing, focus, acknowledgement

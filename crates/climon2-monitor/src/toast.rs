@@ -15,6 +15,9 @@
 //! (ADR 0011): the queue asks, and never places one. A consumer whose
 //! layout no longer has room for the shown toast hands it back
 //! ([`Toasts::requeue`]), to show again later without a second bell.
+//! A consumer with several views has the one queue for all of them, each
+//! toast for the views it is meant for (`views`, #1319).
+use crate::HolderId;
 use crate::machine::SessionAt;
 use crate::registry::News;
 use std::{
@@ -24,9 +27,11 @@ use std::{
 
 mod shown;
 mod timing;
+mod views;
 
 use shown::{Queued, Shown};
 pub use timing::{Schedule, Text, Timings, schedule, text};
+use views::Views;
 
 /// The toast that follows a full queue (owner decision on #115).
 pub const MORE: &str = "More events occurred. Check sessions list";
@@ -37,6 +42,11 @@ const QUEUED: usize = 3;
 /// (toasts.md, "Border colour").
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Kind {
+    /// What every view meant to see it is shown ahead of any other toast,
+    /// as who was paired or revoked (#1137): no overflow toast stands for
+    /// it, and a dismissal keeps it from no view that has yet to show it.
+    /// The terminal interface raises none.
+    Announcement,
     Attention,
     Failed,
     Succeeded,
@@ -84,6 +94,12 @@ pub struct Toasts {
     waiting: VecDeque<Queued>,
     /// The [`MORE`] toast follows the waiting ones.
     more: bool,
+    /// The views the [`MORE`] toast is for: none while it does not follow.
+    left_out: Views,
+    /// The announcements waiting to show, before every other toast.
+    announcements: VecDeque<Queued>,
+    /// Every view there is.
+    views: Views,
     shown: Option<Shown>,
 }
 
@@ -103,13 +119,17 @@ impl Default for Toasts {
 }
 
 impl Toasts {
-    /// No toasts yet, each to show at `timings`.
+    /// No toasts yet, each to show at `timings`, in the one view of
+    /// [`HolderId::SOLE`].
     pub fn new(timings: Timings) -> Self {
         Self {
             timings,
             ledger: BTreeSet::new(),
             waiting: VecDeque::new(),
             more: false,
+            left_out: Views::new(),
+            announcements: VecDeque::new(),
+            views: Views::from([HolderId::SOLE]),
             shown: None,
         }
     }
@@ -118,20 +138,35 @@ impl Toasts {
     /// it or not. Each is toasted at most once per run. A final outcome
     /// learned while viewed is never toasted; an episode first seen while
     /// viewed stays eligible, to be announced again unviewed once a menu
-    /// opens.
+    /// opens. For a consumer with one view.
     pub fn announce(&mut self, id: &SessionAt, news: News, label: String, viewed: bool) {
+        self.announced(id, news, label, viewed.then_some(HolderId::SOLE));
+    }
+
+    /// [`Toasts::announce`] of news that `viewer` viewed as it arrived, if
+    /// any view did: the toast is for every other view.
+    pub(crate) fn announced(
+        &mut self,
+        id: &SessionAt,
+        news: News,
+        label: String,
+        viewer: Option<HolderId>,
+    ) {
+        let views = self.all_but(viewer);
+        let viewed = views.is_empty();
         let kind = Kind::of(news);
         let quiet = viewed && kind == Kind::Attention;
         if quiet || !self.ledger.insert((id.clone(), news)) {
             return;
         }
         if !viewed {
-            self.queue(Toast {
+            let toast = Toast {
                 kind,
                 session: Some(id.clone()),
                 label,
                 detail: None,
-            });
+            };
+            self.queue_for(toast, views);
         }
     }
 
@@ -156,23 +191,12 @@ impl Toasts {
             label: text,
             detail: None,
         };
-        let shown = self.shown.iter().map(|shown| &shown.content);
-        let mut queued = shown.chain(self.waiting.iter().map(|queued| &queued.toast));
-        if !queued.any(|other| *other == toast) {
-            self.queue(toast);
-        }
+        self.merge(toast, self.views.clone());
     }
 
-    /// A toast queues behind at most two others, the shown one included,
-    /// so however frames batch arrivals the same toasts show; past them,
-    /// and until it shows, the [`MORE`] toast stands for every later one.
+    /// `toast` queues for every view.
     fn queue(&mut self, toast: Toast) {
-        let queued = self.waiting.len() + usize::from(self.shown.is_some());
-        if self.more || queued == QUEUED {
-            self.more = true;
-        } else {
-            self.waiting.push_back(Queued::new(toast));
-        }
+        self.queue_for(toast, self.views.clone());
     }
 
     /// The toasts waiting to show, in turn, before any [`MORE`] toast.

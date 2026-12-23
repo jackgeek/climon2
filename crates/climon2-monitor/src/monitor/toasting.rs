@@ -1,0 +1,296 @@
+//! The shown toast in each of a consumer's views (#1319): what a view asks
+//! of the one toast queue, and what it says of the toast it shows. Every
+//! view that joined is one of them, whether or not it has selected a
+//! session.
+use super::*;
+use crate::toast::Toast;
+
+impl Monitor {
+    /// The toast `holder`'s view is to show now, where it has room, and
+    /// when it began, which tells it from every other toast: none while
+    /// none shows, or the one that does is not for it (#1319).
+    pub fn toast_for(&self, holder: HolderId) -> Option<(Instant, &Toast)> {
+        self.toasts.shown_in(holder)
+    }
+
+    /// [`Monitor::titled`] in `holder`'s view (#1319): its hold runs in
+    /// every view from the first one that showed it in full, and only that
+    /// one hears of its bell. Each view says so once, a later one too: an
+    /// announcement is over only once every view has.
+    pub fn titled_for(&mut self, holder: HolderId, toast: Instant, now: Instant) -> Vec<Event> {
+        if self.toasts.titled_in(holder, toast, now) {
+            self.events.push(Event::Bell);
+        }
+        self.events()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! Contract tests through the monitor's actions, with two views that
+    //! answer for themselves, on a clock the tests move.
+    use super::*;
+    use crate::{
+        Presence,
+        clipboard::{Heard, tests::made},
+        monitor::{
+            choosing::tests::AT,
+            showing::tests::{Two, now, two},
+        },
+        toast::Kind,
+    };
+
+    fn ms(millis: u64) -> Duration {
+        Duration::from_millis(millis)
+    }
+
+    /// When a toast begun at once has its text drawn, and when that has
+    /// been held and gone ([`Timings::default`]).
+    const DRAWN: u64 = 400;
+    const GONE: u64 = 3100;
+
+    impl Two {
+        fn at(&mut self, millis: u64) {
+            self.monitor.frame(now() + ms(millis), &self.views);
+        }
+
+        fn reports(&mut self, at: &SessionAt, state: registry::State, episode: Option<u64>) {
+            let status = registry::Status {
+                state,
+                changed: AT,
+                episode,
+            };
+            let status = ClientEvent::Report(Report::Status(status));
+            self.monitor.report(at, status, AT, &self.views);
+        }
+
+        fn needs_attention(&mut self, at: &SessionAt, episode: u64) {
+            self.reports(at, registry::State::NeedsAttention, Some(episode));
+        }
+
+        /// What each view is to show now.
+        fn toasts(&self) -> [Option<Kind>; 2] {
+            let shown = |holder| self.monitor.toast_for(holder);
+            self.holders
+                .map(|holder| shown(holder).map(|(_, toast)| toast.kind))
+        }
+
+        fn began(&self, view: usize) -> Instant {
+            self.monitor.toast_for(self.holders[view]).unwrap().0
+        }
+
+        /// `view` has shown the full title of the toast that `began`.
+        fn titles(&mut self, view: usize, began: Instant, millis: u64) -> Vec<Event> {
+            let (holder, at) = (self.holders[view], now() + ms(millis));
+            self.monitor.titled_for(holder, began, at)
+        }
+
+        fn toasting(&mut self, view: usize, toasting: Toasting, millis: u64) -> Vec<Event> {
+            let action = Action::Look(Look::Toast(toasting));
+            let (holder, at) = (self.holders[view], now() + ms(millis));
+            self.monitor.act_for(holder, action, at, &self.views)
+        }
+
+        /// The two views show Alpha and Beta, both viewed.
+        fn viewing(&mut self) -> [SessionAt; 2] {
+            let each = self.showing();
+            for (view, at) in each.iter().enumerate() {
+                let holder = self.holders[view];
+                assert_eq!(self.monitor.viewed(holder, &self.views), Some(at));
+            }
+            each
+        }
+    }
+
+    const ATTENTION: Option<Kind> = Some(Kind::Attention);
+    const COPY: Option<Kind> = Some(Kind::Copy);
+
+    /// H11, BH (Library): attention a session raises while its holder views
+    /// it is a toast in the other view only. Raised while its holder only
+    /// holds it, it is a toast in both.
+    #[test]
+    fn attention_is_a_toast_in_every_view_but_the_one_viewing_it() {
+        let mut views = two(Returning::Retake);
+        let [alpha, _] = views.viewing();
+        views.needs_attention(&alpha, 1);
+        views.at(0);
+        assert_eq!(views.toasts(), [None, ATTENTION]);
+        views.at(1);
+        assert_eq!(views.toasts(), [None, ATTENTION], "never toasted twice");
+
+        let mut views = two(Returning::Retake);
+        let [alpha, _] = views.viewing();
+        views.views.views[0].presence.set(Presence::Glanced);
+        views.needs_attention(&alpha, 1);
+        views.at(0);
+        assert_eq!(views.toasts(), [ATTENTION; 2]);
+    }
+
+    /// H11 (Library): with no other view, attention seen while viewed waits
+    /// until its holder looks elsewhere, as in the terminal interface; and
+    /// a view that has selected nothing is shown the toasts of every
+    /// session.
+    #[test]
+    fn a_view_that_holds_nothing_is_shown_every_toast() {
+        let mut views = two(Returning::Retake);
+        let [alpha, _] = views.viewing();
+        views.monitor.part(views.holders[1]);
+        views.needs_attention(&alpha, 1);
+        views.at(0);
+        assert_eq!(views.toasts(), [None; 2]);
+        let browsing = views.monitor.join(Returning::Retake);
+        views.needs_attention(&alpha, 2);
+        views.at(0);
+        let (_, toast) = views.monitor.toast_for(browsing).unwrap();
+        assert_eq!(toast.session.as_ref(), Some(&alpha));
+        assert_eq!(views.monitor.selected_for(browsing), None);
+    }
+
+    /// WCLIP-01 (Library): a copy is a toast in every view, its viewing
+    /// holder's included.
+    #[test]
+    fn a_copy_is_a_toast_in_every_view() {
+        let mut views = two(Returning::Retake);
+        let [alpha, _] = views.viewing();
+        let notice = ClientEvent::Copy(Heard::Notice(made(1, 6)));
+        views.monitor.report(&alpha, notice, AT, &views.views);
+        views.at(0);
+        assert_eq!(views.toasts(), [COPY; 2]);
+    }
+
+    /// WTOAST-01 (Library): a dismissal in one view removes the toast in
+    /// both, and asks nothing of any session.
+    #[test]
+    fn a_dismissal_in_one_view_is_one_in_all_and_acknowledges_nothing() {
+        let mut views = two(Returning::Retake);
+        let [alpha, _] = views.viewing();
+        views.views.views[0].presence.set(Presence::Glanced);
+        views.needs_attention(&alpha, 1);
+        views.at(0);
+        views.asked();
+        views.toasting(1, Toasting::Dismiss, 0);
+        views.at(0);
+        assert_eq!(views.toasts(), [None; 2]);
+        views.frame();
+        assert_eq!(views.asked(), []);
+        assert!(!views.monitor.registry.pending().is_empty());
+    }
+
+    /// WTOAST-02 (Library): a toast is held from its first full display in
+    /// any view, whose view alone hears of the bell.
+    #[test]
+    fn the_first_view_to_show_a_toast_starts_its_time_and_hears_its_bell() {
+        let mut views = two(Returning::Retake);
+        let [alpha, _] = views.viewing();
+        views.views.views[0].presence.set(Presence::Glanced);
+        views.needs_attention(&alpha, 1);
+        views.at(0);
+        let began = views.began(0);
+        assert_eq!(views.titles(1, began, DRAWN), [Event::Bell]);
+        assert_eq!(views.titles(0, began, DRAWN + 1500), []);
+        views.at(GONE - 1);
+        assert_eq!(views.toasts(), [ATTENTION; 2]);
+        views.at(GONE);
+        assert_eq!(views.toasts(), [None; 2]);
+    }
+
+    /// WTOAST-02 (Library): each view says what fits it, so one with no
+    /// room keeps no toast from the other; and only a toast that covers a
+    /// session in its own holder's view keeps it from being viewed.
+    #[test]
+    fn a_views_room_and_what_a_toast_covers_are_its_own() {
+        let mut views = two(Returning::Retake);
+        let [alpha, beta] = views.viewing();
+        views.views.views[0].room.set(false);
+        views.views.views[0].covers.set(true);
+        views.views.views[1].covers.set(true);
+        views.toasting(0, Toasting::Notice(Kind::Notice, "Bell on".to_owned()), 0);
+        views.needs_attention(&alpha, 1);
+        views.at(0);
+        assert_eq!(views.toasts(), [None, ATTENTION]);
+        let viewed = |views: &Two| {
+            let each = views.holders;
+            each.map(|holder| views.monitor.viewed(holder, &views.views).cloned())
+        };
+        assert_eq!(viewed(&views), [Some(alpha), None]);
+        views.act(1, Action::Choose(Choice::Select(beta.clone())));
+        views.at(0);
+        assert_eq!(views.toasts(), [None; 2], "Enter dismissed what covered");
+        assert_eq!(viewed(&views)[1], Some(beta));
+    }
+
+    /// Enter in a view dismisses only what covers its own session there.
+    #[test]
+    fn enter_leaves_a_toast_that_covers_nothing_there() {
+        let mut views = two(Returning::Retake);
+        let [alpha, beta] = views.viewing();
+        views.views.views[0].covers.set(true);
+        views.needs_attention(&beta, 1);
+        views.at(0);
+        assert_eq!(views.toasts(), [ATTENTION, None]);
+        views.act(1, Action::Choose(Choice::Select(beta)));
+        views.at(0);
+        assert_eq!(views.toasts(), [ATTENTION, None]);
+        views.act(0, Action::Choose(Choice::Select(alpha)));
+        views.at(0);
+        assert_eq!(views.toasts(), [None; 2]);
+    }
+
+    /// WTOAST-03 (Library): an announcement interrupts in the views it
+    /// names, and the toast it interrupted then shows for its full time
+    /// with no second bell.
+    #[test]
+    fn an_announcement_interrupts_in_the_views_it_names() {
+        let mut views = two(Returning::Retake);
+        let [alpha, _] = views.viewing();
+        views.views.views[0].presence.set(Presence::Glanced);
+        views.needs_attention(&alpha, 1);
+        views.at(0);
+        let began = views.began(0);
+        assert_eq!(views.titles(0, began, DRAWN), [Event::Bell]);
+        let paired = Toasting::Announce(vec![views.holders[1]], "Paired".to_owned());
+        views.toasting(0, paired, 1000);
+        views.at(1000);
+        assert_eq!(views.toasts(), [None, Some(Kind::Announcement)]);
+        let began = views.began(1);
+        assert_eq!(views.titles(1, began, 1000 + DRAWN), []);
+        views.at(1000 + GONE);
+        assert_eq!(views.toasts(), [ATTENTION; 2]);
+        let began = views.began(1);
+        assert_eq!(views.titles(1, began, 1000 + GONE + DRAWN), []);
+        views.at(1000 + 2 * GONE - 1);
+        assert_eq!(views.toasts(), [ATTENTION; 2]);
+        views.at(1000 + 2 * GONE);
+        assert_eq!(views.toasts(), [None; 2]);
+    }
+
+    /// A view that lost its room for the shown toast keeps it from no
+    /// other; once none has room, it waits.
+    #[test]
+    fn a_toast_goes_back_once_no_view_has_room() {
+        let mut views = two(Returning::Retake);
+        let [alpha, _] = views.viewing();
+        views.views.views[0].presence.set(Presence::Glanced);
+        views.needs_attention(&alpha, 1);
+        views.at(0);
+        views.toasting(0, Toasting::Requeue, 0);
+        assert_eq!(views.toasts(), [ATTENTION; 2]);
+        views.toasting(1, Toasting::Requeue, 0);
+        assert_eq!(views.toasts(), [None; 2]);
+    }
+
+    /// A view that joins is shown nothing raised before; what only a view
+    /// that parts was to show goes with it.
+    #[test]
+    fn a_view_that_joins_or_parts_does_so_for_toasts_at_once() {
+        let mut views = two(Returning::Retake);
+        let [alpha, _] = views.viewing();
+        views.needs_attention(&alpha, 1);
+        let late = views.monitor.join(Returning::Retake);
+        views.at(0);
+        assert_eq!(views.toasts(), [None, ATTENTION]);
+        assert!(views.monitor.toast_for(late).is_none());
+        views.monitor.part(views.holders[1]);
+        assert!(views.monitor.toasts().shown().is_none());
+    }
+}

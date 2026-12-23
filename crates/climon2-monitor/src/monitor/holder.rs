@@ -30,7 +30,7 @@ use std::collections::BTreeMap;
 
 /// Which holder: one view of the consumer's that shows a session.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub struct HolderId(u64);
+pub struct HolderId(pub(crate) u64);
 
 impl HolderId {
     /// The one holder of a consumer that shows one session at a time, as

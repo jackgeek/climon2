@@ -24,7 +24,7 @@ impl Monitor {
         let consumer = consumer::view(consumer, holder);
         let (id, terminal, _) = self.target(holder, consumer)?;
         let live = terminal.view().is_some_and(|view| view.scrolled() == 0);
-        let covered = self.obscured(id, consumer);
+        let covered = self.obscured(holder, id, consumer);
         let focused = self.holders.get(holder)?.focused(consumer) == Some(id);
         (live && focused && !covered).then_some(id)
     }
@@ -35,21 +35,28 @@ impl Monitor {
         holder.is_some_and(|holder| self.viewed(holder, consumer) == Some(id))
     }
 
-    /// Whether the shown toast covers `id`'s canvas, as its consumer
-    /// places both.
-    pub(super) fn obscured(&self, id: &SessionAt, consumer: &dyn Consumer) -> bool {
+    /// Whether the shown toast covers `id`'s canvas in `holder`'s view, as
+    /// its `consumer` places both: one that is not for it covers nothing
+    /// there.
+    fn obscured(&self, holder: HolderId, id: &SessionAt, consumer: &dyn Consumer) -> bool {
         let terminal = self.terminals.get(id);
         let geometry = terminal.and_then(Terminal::geometry);
         let geometry = geometry.map(|geometry| (geometry.cols(), geometry.rows()));
-        let shown = self.toasts.shown();
-        shown.is_some_and(|toast| consumer.obscures(toast, geometry))
+        let shown = self.toasts.shown_in(holder);
+        shown.is_some_and(|(_, toast)| consumer.obscures(toast, geometry))
     }
 
     /// The attention jump and Enter dismiss a toast covering their
     /// target's canvas (owner decision on #114).
-    pub(super) fn dismiss_toast(&mut self, id: &SessionAt, now: Instant, consumer: &dyn Consumer) {
-        if self.obscured(id, consumer) {
-            self.toasts.dismiss(now);
+    pub(super) fn dismiss_toast(
+        &mut self,
+        holder: HolderId,
+        id: &SessionAt,
+        now: Instant,
+        consumer: &dyn Consumer,
+    ) {
+        if self.obscured(holder, id, consumer::view(consumer, holder)) {
+            self.toasts.dismiss_in(holder, now);
         }
     }
 
@@ -94,7 +101,7 @@ impl Monitor {
             return;
         }
         self.notice.clear();
-        self.dismiss_toast(&id, now, consumer::view(consumer, holder));
+        self.dismiss_toast(holder, &id, now, consumer);
         if self.control(&id) == Control::NotControlling {
             self.acquire(&id, consumer);
         }
