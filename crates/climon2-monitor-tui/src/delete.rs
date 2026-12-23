@@ -75,14 +75,11 @@ impl Confirmation {
 
     /// Acts on input while open: a decision closes it.
     pub(crate) fn input(&mut self, input: &Routed) -> Option<Decision> {
-        let pressed = match input {
-            Routed::Mouse(mouse) => self.foot.click(*mouse),
-            input => match press(input)? {
-                Press::Cancel => return Some(Decision::Cancel),
-                press => self.foot.press(press),
-            },
-        };
-        pressed.map(|button| self.decided(button))
+        if press(input) == Some(Press::Cancel) {
+            return Some(Decision::Cancel);
+        }
+        let button = self.foot.input(input)?;
+        Some(self.decided(button))
     }
 
     /// What pressing `button` decides.

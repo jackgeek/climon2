@@ -124,9 +124,8 @@ impl LinksDialog {
         self.table
             .set(listed.map(|(count, first)| (rows(content.across, count), first)));
         let cursor = draw_parts(parts, (area, &content), (look.dialog, look.theme), buffer);
-        let confirmation = self
-            .forgetting()
-            .map(|asked| boxed(asked, (look.dialog, look.theme), under, buffer));
+        let form = self.form.as_ref();
+        let confirmation = form.and_then(|form| boxed(form, look, under, buffer));
         Drawn {
             area: confirmation.or(Some(area)),
             confirmation,
@@ -150,14 +149,6 @@ impl LinksDialog {
             .map(|form| Part::Buttons(form.buttons(), form.foot()));
         let parts = form_parts(title, body, space.room());
         (parts.into_iter().chain(buttons).collect(), None)
-    }
-
-    /// The forget confirmation, while it is open.
-    fn forgetting(&self) -> Option<&Forgetting> {
-        match &self.form {
-            Some(Form::Forget(forgetting)) => Some(forgetting),
-            _ => None,
-        }
     }
 
     /// The table, the detail strip, the message and the key bar, as many
@@ -286,11 +277,11 @@ fn draw_part(
     buffer: &mut Buffer,
 ) -> Option<HostCursor> {
     match part {
-        Part::Text(line) => {
-            buffer.set_line(row.x, row.y, &line, row.width);
-        }
-        Part::Rule => look.rule(area, row.y, buffer),
-        Part::Buttons(buttons, foot) => foot.draw(&buttons, theme, row, buffer),
+        Part::Field {
+            label,
+            field,
+            focused,
+        } => return draw_field((label, &field), row, buffer).filter(|_| focused),
         Part::Row {
             line,
             highlighted,
@@ -301,13 +292,20 @@ fn draw_part(
                 draw_row((&line, state), row, buffer);
             });
         }
-        Part::Field {
-            label,
-            field,
-            focused,
-        } => return draw_field((label, &field), row, buffer).filter(|_| focused),
+        Part::Rule => look.rule(area, row.y, buffer),
+        part => draw_plain(&part, row, theme, buffer),
     }
     None
+}
+
+/// Draws a line of text or the buttons on `row`.
+fn draw_plain(part: &Part<'_>, row: Rect, theme: Theme, buffer: &mut Buffer) {
+    if let Part::Text(line) = part {
+        buffer.set_line(row.x, row.y, line, row.width);
+    }
+    if let Part::Buttons(buttons, foot) = part {
+        foot.draw(buttons, theme, row, buffer);
+    }
 }
 
 /// Draws a table row: its line, then its state label's cells in its
@@ -590,20 +588,19 @@ fn fit(line: Line<'static>, room: usize) -> Line<'static> {
     Line::from(spans.collect::<Vec<_>>()).style(line.style)
 }
 
-/// Draws the forget confirmation centred over whatever `buffer` holds, as
+/// Draws the forget confirmation, if `form` is that, centred over whatever `buffer` holds, as
 /// tall and wide as it needs and `under`, the host below the band, allows;
 /// returns where.
-fn boxed(
-    forgetting: &Forgetting,
-    (look, theme): (dialog::Look, Theme),
-    under: Rect,
-    buffer: &mut Buffer,
-) -> Rect {
-    let room = look.room(under);
+fn boxed(form: &Form, look: Look<'_>, under: Rect, buffer: &mut Buffer) -> Option<Rect> {
+    let Form::Forget(forgetting) = form else {
+        return None;
+    };
+    let room = look.dialog.room(under);
     let lines = forgetting.lines();
     let lines = lines.into_iter().map(|line| fit(line, room)).collect();
-    let asked = (&forgetting.foot, &Forgetting::buttons()[..], theme);
-    look.confirm(("Forget the relay", lines), asked, under, buffer)
+    let asked = (form.foot(), &form.buttons()[..], look.theme);
+    let said = ("Forget the relay", lines);
+    Some(look.dialog.confirm(said, asked, under, buffer))
 }
 
 #[cfg(test)]

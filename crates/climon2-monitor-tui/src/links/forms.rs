@@ -34,38 +34,45 @@ type Step = (Option<Form>, Option<Linking>);
 impl Form {
     /// Input for the form. While the pairing it asked for runs, input
     /// waits; Escape cancels otherwise.
-    pub(crate) fn input(self, input: &Routed) -> Step {
-        let running = matches!(&self, Self::Pair(pairing) if pairing.pairing);
-        match (input, press(input)) {
-            _ if running => (Some(self), None),
-            (Routed::Mouse(mouse), _) => {
-                let button = self.foot().click(*mouse);
+    pub(crate) fn input(mut self, input: &Routed) -> Step {
+        if matches!(&self, Self::Pair(pairing) if pairing.pairing) {
+            return (Some(self), None);
+        }
+        match press(input) {
+            Some(Press::Cancel) => (None, None),
+            Some(press) => self.key(press),
+            None => {
+                let button = self.foot_mut().input(input);
                 self.pressed(button)
             }
-            (_, Some(Press::Cancel)) => (None, None),
-            (_, Some(press)) => self.key(press),
-            _ => (Some(self), None),
         }
     }
 
     /// A key: it moves the focus, presses the focused button, or is the
-    /// focused field's, where Enter does what the last button does. Up and
-    /// Down walk as Shift+Tab and Tab do.
+    /// focused field's, where Enter does what the last button does.
     fn key(mut self, press: Press<'_>) -> Step {
-        let press = match press {
-            Press::Up => Press::BackTab,
-            Press::Down => Press::Tab,
-            press => press,
-        };
-        if let Some(button) = self.foot_mut().press(press) {
-            return self.pressed(Some(button));
+        let walked = self.walked(press);
+        let button = self.foot_mut().press(walked);
+        if button.is_some() {
+            return self.pressed(button);
         }
-        match self.focused() {
-            Some(_) if press == Press::Enter => return self.submit(),
-            Some(field) => type_in(field, press),
-            None => {}
+        if press == Press::Enter {
+            return self.submit();
+        }
+        if let Some(field) = self.focused() {
+            type_in(field, press);
         }
         (Some(self), None)
+    }
+
+    /// In a form with fields Up and Down walk as Shift+Tab and Tab do.
+    fn walked<'a>(&self, press: Press<'a>) -> Press<'a> {
+        match (self, press) {
+            (Self::Forget(_), press) => press,
+            (_, Press::Up) => Press::BackTab,
+            (_, Press::Down) => Press::Tab,
+            (_, press) => press,
+        }
     }
 
     /// `button` was pressed, if any was: the last does what the form is
@@ -115,24 +122,23 @@ impl Form {
             Self::Pair(_) => vec![CANCEL, Button::new("Pair")],
             Self::Naming(_) => vec![Button::new("Keep name")],
             Self::Edit(_) => vec![CANCEL, Button::new("Save")],
-            Self::Forget(_) => Forgetting::buttons().into(),
+            Self::Forget(_) => vec![CANCEL, Button::danger("Forget")],
         }
     }
 
     /// The field with the focus, unless a button has it.
     fn focused(&mut self) -> Option<&mut Field> {
         let at = self.foot().field()?;
+        self.fields().into_iter().nth(at)
+    }
+
+    /// Its fields, in Tab's order.
+    fn fields(&mut self) -> Vec<&mut Field> {
         match self {
-            Self::Pair(pairing) => {
-                // Pairing again has no address field.
-                let at = at + usize::from(pairing.again.is_some());
-                [&mut pairing.address, &mut pairing.pin].into_iter().nth(at)
-            }
-            Self::Naming(naming) => Some(&mut naming.name),
-            Self::Edit(editing) => [&mut editing.name, &mut editing.address]
-                .into_iter()
-                .nth(at),
-            Self::Forget(_) => None,
+            Self::Pair(pairing) => pairing.fields(),
+            Self::Naming(naming) => vec![&mut naming.name],
+            Self::Edit(editing) => vec![&mut editing.name, &mut editing.address],
+            Self::Forget(_) => Vec::new(),
         }
     }
 
@@ -222,6 +228,13 @@ impl Pairing {
             foot: Foot::new(1, 2),
             ..Self::new()
         }
+    }
+
+    /// Its fields: pairing again has no address to type.
+    fn fields(&mut self) -> Vec<&mut Field> {
+        let known = usize::from(self.again.is_some());
+        let fields = [&mut self.address, &mut self.pin];
+        fields.into_iter().skip(known).collect()
     }
 
     /// Pairs, once the PIN is 8 digits and there is an address;
@@ -340,10 +353,6 @@ impl Forgetting {
             name: relay.name.clone(),
             foot: Foot::new(0, 2),
         }
-    }
-
-    pub(crate) fn buttons() -> [Button; 2] {
-        [CANCEL, Button::danger("Forget")]
     }
 }
 
@@ -663,7 +672,9 @@ mod tests {
         assert!(inputs(&mut dialog, &[key(b" ")], &listed).is_empty());
         assert_eq!(dialog.form, None, "Space on Cancel");
         dialog.forget(&listed[0]);
-        let moves = [RIGHT, LEFT, RIGHT, RIGHT, key(b"z")];
+        assert!(inputs(&mut dialog, &[DOWN], &listed).is_empty());
+        assert!(focus(&dialog).0.ends_with("[ Cancel ]"), "Down is no move");
+        let moves = [RIGHT, LEFT, DOWN, UP, DOWN, RIGHT, RIGHT, UP, key(b"z")];
         assert!(inputs(&mut dialog, &moves, &listed).is_empty());
         let (_, reversed) = rendered(&dialog, &listed, 100, 30);
         assert!(reversed.ends_with("[ Forget ]"), "{reversed}");

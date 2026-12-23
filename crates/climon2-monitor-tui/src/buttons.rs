@@ -10,7 +10,8 @@ use crate::{
     dialog::cells,
     highlight::lit,
     mouse::{Gesture, Mouse},
-    press::Press,
+    press::{Press, press},
+    router::Routed,
     theme::Theme,
 };
 use climon2_monitor::truncate;
@@ -102,6 +103,16 @@ fn surplus(shown: &Shown, focused: Option<usize>) -> Option<usize> {
     shown.iter().rposition(|(at, _)| Some(*at) != focused)
 }
 
+/// The button `press` moves the focus to from `button`: the one before for
+/// Left, and for Right the one after, if there were always one.
+fn beside(press: Press<'_>, button: usize) -> usize {
+    match press {
+        Press::Left => button.saturating_sub(1),
+        Press::Right => button + 1,
+        _ => button,
+    }
+}
+
 /// The focus in a dialog that ends in buttons, and where the last frame
 /// drew them.
 #[derive(Debug, PartialEq, Eq)]
@@ -159,13 +170,16 @@ impl Foot {
     /// A key that means something on a button alone.
     fn on_button(&mut self, press: Press<'_>) -> Option<usize> {
         let button = self.button()?;
-        match press {
-            Press::Left => self.at = self.fields + button.saturating_sub(1),
-            Press::Right => self.at = self.fields + (button + 1).min(self.buttons - 1),
-            Press::Enter | Press::Space => return Some(button),
-            _ => {}
+        self.at = self.fields + beside(press, button).min(self.buttons - 1);
+        matches!(press, Press::Enter | Press::Space).then_some(button)
+    }
+
+    /// Takes a key or a mouse report: the button it presses, if any.
+    pub(crate) fn input(&mut self, input: &Routed) -> Option<usize> {
+        match input {
+            Routed::Mouse(mouse) => self.click(*mouse),
+            input => self.press(press(input)?),
         }
-        None
     }
 
     /// The button `mouse` presses, if it is a click on one the last frame
