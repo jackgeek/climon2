@@ -40,18 +40,20 @@ fn takes(session: Option<&Session<'_>>, (mouse, area): (Mouse, Rect), covered: b
 
 /// Gives `selecting` its report `mouse`, at `now`, at the nearest cell of
 /// what `session` shows in `area`, the session's area on the host, and says
-/// whether a drag is held past the top or bottom edge. Returns the copy
-/// asked for, if any; a session that shows nothing takes nothing.
+/// whether a drag is held at the top or bottom edge: past the area, or,
+/// where it is `bare` of the session frame, on its first or last row
+/// (#2029). Returns the copy asked for, if any; a session that shows
+/// nothing takes nothing.
 fn stroke(
     selecting: &mut Selecting<SessionAt>,
     session: Option<&Session<'_>>,
-    (mouse, area): (Mouse, Rect),
+    (mouse, area, bare): (Mouse, Rect, bool),
     now: Instant,
 ) -> Option<Copy> {
     let (home, lines) = shown(session)?;
     let area = lines.area(area);
     let copy = selecting.report(mouse, mouse.clamped(area), (home, &lines), now);
-    selecting.strayed(mouse.past(area));
+    selecting.strayed(mouse.reach(area, bare));
     copy
 }
 
@@ -104,9 +106,13 @@ impl Interface {
     /// scrolls at once.
     fn selected(&mut self, mouse: Mouse) {
         let now = self.read;
-        let area = self.device.screen.session_area();
-        let copy =
-            self.selecting(|selecting, session| stroke(selecting, session, (mouse, area), now));
+        let screen = &self.device.screen;
+        let at = (
+            mouse,
+            screen.session_area(),
+            screen.top() != screen::Top::Band,
+        );
+        let copy = self.selecting(|selecting, session| stroke(selecting, session, at, now));
         self.finish(copy);
         self.creep();
     }
@@ -348,7 +354,7 @@ mod tests {
             let mut selecting = Selecting::default();
             let shown = session(&home, canvas(&model));
             let stroke = |selecting: &mut Selecting<SessionAt>, mouse| {
-                super::stroke(selecting, Some(&shown), (mouse, AREA), now)
+                super::stroke(selecting, Some(&shown), (mouse, AREA, false), now)
             };
             // `two` is at columns 5 to 7 of the view's first row.
             assert_eq!(stroke(&mut selecting, at(0, 9, 3)), None);
@@ -377,12 +383,12 @@ mod tests {
         // What shows is asked afresh before a frame.
         let mut selecting = Selecting::default();
         let shown = session(&home, Canvas::View(model.view()));
-        let press = (at(0, 9, 3), AREA);
+        let press = (at(0, 9, 3), AREA, false);
         assert_eq!(
             super::stroke(&mut selecting, Some(&shown), press, now),
             None
         );
-        let drag = (at(32, 11, 3), AREA);
+        let drag = (at(32, 11, 3), AREA, false);
         assert_eq!(super::stroke(&mut selecting, Some(&shown), drag, now), None);
         super::keep(&mut selecting, Some(&shown));
         assert!(selecting.shown(Some(&home)).is_some());
@@ -397,7 +403,7 @@ mod tests {
             &home,
             Canvas::TakeControlScreen(TakeControlScreen::TakenOver),
         );
-        let right = (at(2, 9, 3), AREA);
+        let right = (at(2, 9, 3), AREA, false);
         assert_eq!(
             super::stroke(&mut selecting, Some(&taken), right, now),
             None
@@ -437,6 +443,37 @@ mod tests {
         interface.creep();
         assert_eq!(interface.output.pending(), before);
         assert!(interface.selecting.shown(None).is_none());
+    }
+
+    /// CLP-04 and TRM-05 (pure supplement, #2029): where no session frame
+    /// shows round the session's area, a drag that reaches its first row
+    /// asks for a row of history back and one that reaches its last row
+    /// for a row forward, as a drag past either does; with the frame
+    /// neither row asks for any. A press on such a row, and its drag along
+    /// the row, ask for none.
+    #[test]
+    fn clp_04_a_drag_to_the_first_or_last_row_of_a_bare_area_scrolls() {
+        let now = climon2_platform::clock::epoch();
+        let home = id(1);
+        let model = model(b"zero\r\none two\r\nthree\r\nfour");
+        let shown = session(&home, Canvas::View(model.view()));
+        // The area's rows are the host's 3 to 5, from 1.
+        let crept = |bare: bool, rows: &[u16]| {
+            let mut selecting = Selecting::default();
+            let mut all = Vec::new();
+            for (index, row) in rows.iter().enumerate() {
+                let code = [0, 32][usize::from(index > 0)];
+                let at = (at(code, 6, *row), AREA, bare);
+                assert_eq!(super::stroke(&mut selecting, Some(&shown), at, now), None);
+                all.push(selecting.creep(now));
+            }
+            all
+        };
+        assert_eq!(crept(true, &[4, 3]), [None, Some(1)]);
+        assert_eq!(crept(true, &[4, 5]), [None, Some(-1)]);
+        assert_eq!(crept(false, &[4, 3, 5]), [None; 3]);
+        assert_eq!(crept(true, &[3, 3, 4, 3]), [None, None, None, Some(1)]);
+        assert_eq!(crept(true, &[5, 5, 6, 5]), [None, None, Some(-1), None]);
     }
 
     /// INP-05 (Monitor supplement, #1505): a press in the session's area
