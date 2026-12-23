@@ -73,9 +73,10 @@ fn got(package: &Package, title: &str) -> Vec<u8> {
     fs::read(path).unwrap_or_default()
 }
 
-/// Waits until the screen satisfies `shown`. Each screen seen on the way
+/// Waits until the screen satisfies `shown`, and returns that screen: one
+/// read after the wait may already be another. Each screen seen on the way
 /// is told, for a failure to show.
-fn shows(terminal: &Terminal, what: &str, shown: impl Fn(&str) -> bool) {
+fn shows(terminal: &Terminal, what: &str, shown: impl Fn(&str) -> bool) -> String {
     let mut last = String::new();
     give_up::wait_for(what, || {
         let screen = terminal.screen();
@@ -83,8 +84,8 @@ fn shows(terminal: &Terminal, what: &str, shown: impl Fn(&str) -> bool) {
             eprintln!("{screen}");
             last.clone_from(&screen);
         }
-        shown(&screen).then_some(())
-    });
+        shown(&screen).then_some(screen)
+    })
 }
 
 /// Row `row` of `screen`.
@@ -403,8 +404,17 @@ fn drw_02_the_annotations_pane_follows_the_highlight() {
                 && pane[1..] == ["Note    No note", "", ""]
         })
     };
-    let listing =
-        |screen: &str| support::drawer::large(screen).filter(|large| large.rows.len() == 2);
+    // Both rows once each says its session's own name or title: a session
+    // not yet loaded is listed by its command, and its row may yet move.
+    let listing = |screen: &str| {
+        support::drawer::large(screen).filter(|large| {
+            let named = |label: &str| label.starts_with("api") && label.ends_with("titled");
+            let labels = large.rows.iter().map(|row| row.label.as_str());
+            let mut labels: Vec<&str> = labels.collect();
+            labels.sort_unstable();
+            matches!(labels[..], [api, "plain"] if named(api))
+        })
+    };
     // The pane's cell that starts `text`, on its first line.
     let at = |terminal: &Terminal, text: &str| {
         let screen = terminal.screen();
@@ -414,13 +424,17 @@ fn drw_02_the_annotations_pane_follows_the_highlight() {
     };
 
     let mut terminal = monitor(&package, 17);
-    shows(&terminal, "a session selected", |screen| {
-        labelled(screen, "api • titled") || labelled(screen, "plain")
+    // The band is taken once it says Controlling, as it does from then on:
+    // one taken while the session is acquired or restored says so, and the
+    // band never says that again (#2019).
+    let controlled = shows(&terminal, "a session selected and controlled", |screen| {
+        let selected = labelled(screen, "api • titled") || labelled(screen, "plain");
+        selected && row(screen, 0).contains("Controlling")
     });
-    let header = row(&terminal.screen(), 0).to_owned();
+    let header = row(&controlled, 0);
     terminal.send("\x07").unwrap();
-    shows(&terminal, "the list", |screen| listing(screen).is_some());
-    let list = listing(&terminal.screen()).unwrap();
+    let listed = shows(&terminal, "the list", |screen| listing(screen).is_some());
+    let list = listing(&listed).unwrap();
     let first = list.rows[0].label.starts_with("api");
     let [up, down] = ["\x1b[A", "\x1b[B"];
     let [to, back] = [[down, up], [up, down]][usize::from(first)];

@@ -46,7 +46,7 @@ fn configure(package: &Package, more: &str) {
 /// its terminal's rows and columns each time they change, and appends
 /// them to `$HOME/sizes`; with `mouse`, it reports clicks in SGR form and
 /// appends every byte it receives to `$HOME/got`. It ends once
-/// `$HOME/finish` exists.
+/// `$HOME/finish` exists. Returns once it has recorded its first size.
 fn session(package: &Package, mouse: bool) {
     let reporting = if mouse {
         "printf '\\033[?1000h\\033[?1006h'; stty raw -echo; cat </dev/tty >\"$HOME/got\" & "
@@ -60,6 +60,13 @@ fn session(package: &Package, mouse: bool) {
     let args = ["exec", "--detached", "/bin/bash", "-c", &script];
     let output = scripted_to(package, "c2", &args, Stdio::piped());
     assert_eq!(output.status.code(), Some(0), "{output:?}");
+    // Its own size recorded: a test that counts its resizes leaves that
+    // first one out, so no monitor may size the session before it.
+    let path = package.isolation.home().join("sizes");
+    give_up::wait_for("the session's own size", || {
+        let sizes = fs::read_to_string(&path).unwrap_or_default();
+        sizes.ends_with('\n').then_some(())
+    });
 }
 
 /// `c2 monitor` on its own host, `rows` by [`COLS`].
@@ -768,7 +775,8 @@ fn chr_11_a_click_on_the_dark_backdrop_closes_the_dialog_and_nothing_else() {
                     gone_from(&terminal, "sessions");
                 }
                 backgrounds(&terminal, &[BESIDE, BAND], &light);
-                assert!(open_palette(&terminal.screen()).is_none(), "{title:?}");
+                let screen = terminal.screen();
+                assert!(open_palette(&screen).is_none(), "{title:?}\n{screen}");
             }
         }
         // The session starts at row 3 and column 2.

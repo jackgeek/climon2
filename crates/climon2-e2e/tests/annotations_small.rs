@@ -332,7 +332,10 @@ fn chr_08_without_chrome_the_editor_is_on_the_tint_or_under_an_edge() {
             let drawer = [5, 30][usize::from(cols == 100)];
             sized(&package, "bare", 19 - editor - edge, cols - drawer);
             let background = tint.unwrap_or(Color::Default);
-            give_up::wait_for("the tint or the edge", || {
+            // The drawer's last column too: at start-up the drawer slides
+            // in, and until it stops that column is not yet its own
+            // (#2019).
+            give_up::wait_for("the tint or the edge, and the drawer's", || {
                 let rows: Vec<_> = (top..20).map(|row| terminal.cells(row)).collect();
                 // The bar is after the note's bracket, the last of the
                 // editor's bottom row.
@@ -347,8 +350,6 @@ fn chr_08_without_chrome_the_editor_is_on_the_tint_or_under_an_edge() {
                 let edged = over[left..]
                     .iter()
                     .all(|cell| cell.text == "─" && cell.foreground == line);
-                // The drawer is drawn in the same frame, which the wait
-                // may read before the host has taken all of it.
                 let beside = &terminal.cells(8)[usize::from(drawer) - 1];
                 let drawn =
                     beside.background == background && (beside.text == "│") == tint.is_none();
@@ -402,6 +403,14 @@ fn ann_09_a_host_that_shrinks_saves_the_name_or_the_note() {
                         && screen.iter().any(|row| row.contains("Host too small"))
                         && !screen.iter().any(|row| row.contains("Colour"))
                 });
+                if rows == 4 {
+                    // The size the 4-row host leaves it, recorded: the
+                    // size of 5 rows is the one it had before the editor
+                    // opened too, and a session that had recorded none
+                    // since would pass for one the monitor has grown back
+                    // (#2019).
+                    sized(&package, "tiny", 3, 120);
+                }
                 terminal.resize(5, 120).unwrap();
                 sized(&package, "tiny", 4, 120);
                 terminal.send(key).unwrap();

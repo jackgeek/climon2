@@ -175,7 +175,12 @@ fn drw_09_the_highlight_stays_in_sight_as_the_drawer_changes_form() {
     }
     let mut terminal = monitor(&package, 14, &[], &[]);
     terminal.resize(14, 80).unwrap();
-    until(&terminal, "four blocks", || blocks(&terminal).len() == 4);
+    // One of them marked: until the monitor has selected a session itself,
+    // a step up selects the last one (#2019).
+    until(&terminal, "four blocks, one marked", || {
+        let blocks = blocks(&terminal);
+        blocks.len() == 4 && blocks.iter().any(|block| block.selected)
+    });
     let rows = |terminal: &Terminal| look::small_rows(&terminal.screen(), SMALL.into());
     // The topmost session selected, then the last one highlighted.
     terminal.send("\x1b[1;3A\x1b[1;3A").unwrap();
@@ -233,10 +238,19 @@ fn drw_13_a_short_host_shows_one_line_rows_and_what_is_out_of_sight() {
     let cues = |terminal: &Terminal| look::cues(&terminal.screen(), SMALL.into());
     let tall = |terminal: &Terminal| look::small_rows(&terminal.screen(), SMALL.into());
     let short = |terminal: &Terminal| look::one_line_rows(&terminal.screen(), SMALL.into());
-    until(&terminal, "three of five rows of three lines", || {
-        let rows = tall(&terminal);
-        rows.len() == 3 && rows.iter().all(|row| titles.contains(&row.third.as_str()))
-    });
+    // One of them selected: the monitor selects a session itself only once
+    // it has loaded them all, and a step before that would end that with
+    // the rows not yet in their places (#2019).
+    until(
+        &terminal,
+        "three of five rows of three lines, one selected",
+        || {
+            let rows = tall(&terminal);
+            rows.len() == 3
+                && rows.iter().all(|row| titles.contains(&row.third.as_str()))
+                && rows.iter().any(|row| row.selected)
+        },
+    );
     // The topmost session selected, by enough steps up from any other.
     terminal.send("\x1b[1;3A".repeat(titles.len())).unwrap();
     until(&terminal, "the first row framed", || {
@@ -335,9 +349,18 @@ fn key_14_prefix_tab_on_a_narrow_and_a_short_host() {
         session(&package, title, "working", &[]);
     }
     let mut terminal = monitor(&package, SHORT, &[], &[]);
-    until(&terminal, "blocks under the user's collapse", || {
-        blocks(&terminal).len() == 3 && terminal.screen().contains('≫')
-    });
+    // One of them marked: the monitor selects a session itself only once it
+    // has loaded them all, and a step before that would end that with the
+    // blocks not yet in their places (#2019).
+    until(
+        &terminal,
+        "blocks under the user's collapse, one marked",
+        || {
+            let blocks = blocks(&terminal);
+            let marked = blocks.iter().any(|block| block.selected);
+            blocks.len() == 3 && marked && terminal.screen().contains('≫')
+        },
+    );
     // The last session selected, by enough steps down from any other.
     terminal.send("\x1b[1;3B".repeat(titles.len())).unwrap();
     let cues = |terminal: &Terminal, width: u16| look::cues(&terminal.screen(), width.into());

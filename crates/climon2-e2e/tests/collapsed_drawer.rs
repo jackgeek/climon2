@@ -406,7 +406,13 @@ fn drw_04_the_wheel_scrolls_the_collapsed_drawer_one_session() {
         let blocks = blocks(terminal);
         blocks.iter().map(|block| block.selected).collect()
     };
-    until(&terminal, "two blocks", || marks(&terminal).len() == 2);
+    // One of them marked: until the monitor has selected a session itself,
+    // a step up selects the last one, and two steps the one before it
+    // (#2019).
+    until(&terminal, "two blocks, one marked", || {
+        let marks = marks(&terminal);
+        marks.len() == 2 && marks.contains(&true)
+    });
     // The topmost session selected: a step up from it changes nothing.
     terminal.send("\x1b[1;3A\x1b[1;3A").unwrap();
     until(&terminal, "the topmost block marked", || {
@@ -465,9 +471,11 @@ fn three_statuses(environment: &[(&str, &str)], right: impl Fn(&Terminal, &Block
     configure(&package, COLLAPSED_SMALL);
     session(&package, "works", "working", &["--color", "cyan"]);
     let terminal = monitor(&package, ROWS, ANSWERS, environment);
-    until(&terminal, "the running session", || {
-        letters(&terminal) == "R"
-    });
+    until(
+        &terminal,
+        "the running session, selected",
+        || matches!(&blocks(&terminal)[..], [block] if block.selected && block.letter == 'R'),
+    );
     session(&package, "asks", "blocked", &["--color", "red"]);
     session(&package, "fails", "working", &[]);
     let lettered = |wanted: [char; 3]| {
