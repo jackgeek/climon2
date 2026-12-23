@@ -10,10 +10,14 @@ impl Interface {
     /// typed straight after Escape reaches the session (owner decision on
     /// #109). That frame's state is in force at once; on a backed-up host
     /// its draw waits until the host has room (owner decision on #420,
-    /// option A). Nothing is kept beyond the read.
+    /// option A). Nothing is kept beyond the read but the bytes of a
+    /// character typed so far, which goes there whole.
     pub(super) fn modal(&mut self, input: &Routed) -> io::Result<Option<Ending>> {
+        let Some(input) = self.characters.whole(input) else {
+            return Ok(None);
+        };
         let covered = self.device.covered();
-        let ending = self.modal_input(input);
+        let ending = self.modal_input(&input);
         if revealed(covered, self.device.covered()) || self.freezing {
             self.show()?;
         }
@@ -233,6 +237,57 @@ mod tests {
         interface.collected();
         interface.show().unwrap();
         assert_eq!(interface.input(b"\x01").unwrap(), Some(super::Ending::Exit));
+    }
+
+    /// KEY-07, KEY-08, DRW-03 and LNK-04 (Monitor supplement, #2068): a
+    /// character of two, three or four bytes typed into the command
+    /// palette, the key bindings screen, the sessions list's search or a
+    /// links form goes in whole, a byte at a time and wherever two reads
+    /// split it; so does one a kitty host reports by its code. Backspace
+    /// takes all of it off, and bytes of no character leave no trace.
+    #[test]
+    fn key_07_every_text_field_takes_whole_characters() {
+        let directory = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(directory.path()).unwrap();
+        let runtime = Runtime::prepared(&home);
+        let mut stopping = Stopping(started(&home), runtime);
+        let interface = &mut stopping.0;
+        interface.router.enhance();
+        let shown = |interface: &mut super::Interface| {
+            // The host has taken all it was handed.
+            interface.output = super::Output::default();
+            interface.show().unwrap();
+            interface.hand_on().unwrap();
+            let frame = interface.output.pending();
+            String::from_utf8_lossy(frame).into_owned()
+        };
+        for opens in [&b"\x10"[..], b"\x02", b"\x07", b"\x0cp"] {
+            for character in ["é", "界", "🦀"] {
+                let code = format!("\x1b[{}u", u32::from(character.chars().next().unwrap()));
+                let mut reads: Vec<Vec<&[u8]>> = (1..character.len())
+                    .map(|at| character.as_bytes().split_at(at))
+                    .map(|(first, rest)| vec![first, rest])
+                    .collect();
+                reads.push(character.as_bytes().chunks(1).collect());
+                reads.push(vec![code.as_bytes()]);
+                reads.push(vec![b"\xf0\x9f", character.as_bytes()]);
+                for reads in reads {
+                    interface.input(opens).unwrap();
+                    for read in &reads {
+                        interface.input(read).unwrap();
+                    }
+                    let frame = shown(interface);
+                    let whole = frame.contains(character) && !frame.contains('\u{fffd}');
+                    assert!(whole, "{opens:x?} {reads:x?}:\n{frame}");
+                    interface.input(b"q\x7f\x7f").unwrap();
+                    let frame = shown(interface);
+                    assert!(!frame.contains(character), "{opens:x?}:\n{frame}");
+                    // The first Escape leaves a links form.
+                    interface.input(&b"\x1b\x1b[I".repeat(2)).unwrap();
+                    assert!(interface.device.context().modal.is_none());
+                }
+            }
+        }
     }
 
     /// KEY-07 and KEY-04 (Monitor supplement, #852): Ctrl+P opens the

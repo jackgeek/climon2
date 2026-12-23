@@ -31,6 +31,8 @@ pub(super) struct Interface {
     prefix: u8,
     /// The key mode keys are resolved in.
     mode: KeyMode,
+    /// The character being typed into an open element (#2068).
+    characters: characters::Characters,
     /// The mouse gesture under way and its owner.
     gestures: Gestures<Target>,
     /// The text selection, and the press that may drag one out (#1505).
@@ -227,6 +229,7 @@ impl Interface {
             keymap,
             prefix: prefix.byte(),
             mode,
+            characters: characters::Characters::default(),
             gestures: Gestures::default(),
             selecting: selection::Selecting::default(),
             context: (None, Presence::Viewed, None),

@@ -12,6 +12,7 @@ use super::Place;
 use crate::{
     dialog,
     mouse::{Gesture, Mouse},
+    query,
     router::{Begin, Key, Pasted, Routed},
 };
 use climon2_monitor::{

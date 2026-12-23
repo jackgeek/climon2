@@ -56,12 +56,21 @@ fn edited(query: &mut Search, edit: Option<Editing>) -> Edit {
     edit.map_or(Edit::Unchanged, |edit| edit(query))
 }
 
-/// A key sent as `bytes`: one that edits, or one typed byte.
+/// A key sent as `bytes`: one that edits, or text.
 fn typed(query: &mut Search, bytes: &[u8]) -> Edit {
-    match bytes {
-        [byte] if found(&KEYS, &bytes).is_none() => query.typed(*byte),
-        _ => edited(query, found(&KEYS, &bytes)),
+    match found(&KEYS, &bytes) {
+        Some(edit) => edit(query),
+        None => text(query, bytes),
     }
+}
+
+/// A typed character goes in; an escape sequence is none.
+pub(crate) fn text(query: &mut Search, bytes: &[u8]) -> Edit {
+    if bytes.first() == Some(&0x1b) {
+        return Edit::Unchanged;
+    }
+    let edits = bytes.iter().map(|byte| query.typed(*byte));
+    edits.last().unwrap_or(Edit::Unchanged)
 }
 
 /// A bracketed paste fills the query as one line once it ends.
