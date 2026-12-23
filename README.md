@@ -52,21 +52,22 @@ c2 monitor
 
 ## Monitor keys
 
-Every monitor key starts with the **escape prefix**, Ctrl+]. Press Ctrl+],
-let go, then press the key:
+A monitor command has a key of its own, or one that follows the **escape
+prefix**, Ctrl+]: press Ctrl+], let go, then press the key.
 
 | Keys | Action |
 | --- | --- |
-| Ctrl+] then `s` | Open the session list |
-| Ctrl+] then `j` | Jump to the session that needs attention |
-| Ctrl+] then `l` | Open the links dialog |
-| Ctrl+] then `c` | Send the session's last copy to your clipboard |
-| Ctrl+] then `?` | Show the keys |
+| Ctrl+G | Open the session list |
+| Ctrl+F | Jump to the session that needs attention |
+| Ctrl+L | Open the links dialog |
+| Ctrl+Y | Send the session's last copy to your clipboard |
+| Ctrl+B | Show and change the keys |
 | Ctrl+] then `x` | Exit the monitor; sessions keep running |
 
 In the session list, type to search (by status, machine and title), use the arrow keys to move, Enter to
 switch, Esc to cancel, and Del to end a session. Everything else you type goes
-to the session you are viewing.
+to the session you are viewing. To send that session one of the keys above,
+press Ctrl+] first.
 
 ## Sessions on other machines
 

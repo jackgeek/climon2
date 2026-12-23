@@ -4,14 +4,17 @@
 //! cell of padding inside them. Pure.
 use super::status::{Spot, Status};
 use super::*;
+use crate::drawer::Shape;
 
 /// The drawer's heading's name, at its left after one blank cell.
 const NAME: &str = " c2";
 /// The heading's mark that opens the sessions list.
 const SEARCH: &str = "⌕";
-/// The heading's mark that folds the drawer: Toggle collapsed sessions
-/// drawer, which the collapsed drawer brings (#1478).
+/// The heading's marks that collapse the drawer and restore it (#1478).
 const COLLAPSE: &str = "≪";
+const RESTORE: &str = "≫";
+/// The collapsed drawer's heading: its mark, over the blocks' letters.
+const RESTORE_AT: u16 = 2;
 /// The least heading that holds its name and both marks, each one cell
 /// apart, with a blank cell after the last.
 const MARKED: u16 = 8;
@@ -27,6 +30,8 @@ pub(super) struct Form {
     pub(super) framed: bool,
     pub(super) theme: Theme,
     pub(super) tint: Option<Color>,
+    /// How the drawer under the heading shows its rows.
+    pub(super) shape: Shape,
 }
 
 /// The band on the row `area`: the drawer's heading over its first `left`
@@ -54,30 +59,42 @@ pub(super) fn band(
         buffer.set_style(area, super::status::base(form.tint));
         status.bar(buffer, header, (form.theme, form.tint))
     };
-    spots.extend(heading(
-        buffer,
-        Rect {
-            width: left,
-            ..area
-        },
-    ));
+    let over = Rect {
+        width: left,
+        ..area
+    };
+    spots.extend(match form.shape {
+        Shape::Lines => heading(buffer, over),
+        Shape::Blocks => restore(buffer, over),
+    });
     spots
 }
 
-/// The drawer's heading in `area`: `c2` at its left and, while there is
-/// room, `⌕` and `≪` at its right. Returns where `⌕` was drawn.
-fn heading(buffer: &mut Buffer, area: Rect) -> Option<(Spot, Rect)> {
-    if area.is_empty() {
-        return None;
+/// The collapsed drawer's heading in `area`: `≫` alone, over the letters,
+/// while there is room. Returns where it was drawn.
+fn restore(buffer: &mut Buffer, area: Rect) -> Vec<(Spot, Rect)> {
+    if area.width <= RESTORE_AT {
+        return Vec::new();
     }
+    let at = Rect::new(area.x + RESTORE_AT, area.y, 1, 1);
+    buffer.set_string(at.x, at.y, RESTORE, Style::new());
+    vec![(Spot::Fold, at)]
+}
+
+/// The small drawer's heading in `area`: `c2` at its left and, while there
+/// is room, `⌕` and `≪` at its right. Returns where those were drawn.
+fn heading(buffer: &mut Buffer, area: Rect) -> Vec<(Spot, Rect)> {
     buffer.set_stringn(area.x, area.y, NAME, area.width.into(), Style::new());
     if area.width < MARKED {
-        return None;
+        return Vec::new();
     }
-    let search = area.right() - 4;
-    buffer.set_string(search, area.y, SEARCH, Style::new());
-    buffer.set_string(search + 2, area.y, COLLAPSE, Style::new());
-    Some((Spot::Search, Rect::new(search, area.y, 1, 1)))
+    let marks = [(Spot::Search, SEARCH, 4), (Spot::Fold, COLLAPSE, 2)];
+    let drawn = marks.map(|(spot, mark, from_right)| {
+        let at = Rect::new(area.right() - from_right, area.y, 1, 1);
+        buffer.set_string(at.x, at.y, mark, Style::new());
+        (spot, at)
+    });
+    drawn.into()
 }
 
 /// The session frame's top edge and the padding row under it, on rows 1
@@ -168,9 +185,14 @@ mod tests {
 
     /// `status`'s band `width` wide over a small drawer `left` wide, as
     /// `form` draws it, and where its parts were drawn.
-    fn drawn(
-        width: u16,
-        left: u16,
+    fn drawn(width: u16, left: u16, form: (bool, Option<Color>)) -> (Buffer, Vec<(Spot, Rect)>) {
+        over(Shape::Lines, (width, left), form)
+    }
+
+    /// [`drawn`] over a drawer of `shape`.
+    fn over(
+        shape: Shape,
+        (width, left): (u16, u16),
         (framed, tint): (bool, Option<Color>),
     ) -> (Buffer, Vec<(Spot, Rect)>) {
         let area = Rect::new(0, 0, width, 1);
@@ -179,6 +201,7 @@ mod tests {
             framed,
             theme: Theme::new(None),
             tint,
+            shape,
         };
         let spots = band(&running(), &mut buffer, (area, left), form);
         (buffer, spots)
@@ -188,8 +211,8 @@ mod tests {
     /// with chrome on the band holds the drawer's heading, `c2` at its left
     /// and `⌕` and `≪` at its right, then the header one cell in, the
     /// label, the slots and the hint against the right edge, one cell
-    /// from it; nothing is filled. `⌕` opens the sessions list; `≪` waits
-    /// for the collapsed drawer.
+    /// from it; nothing is filled. `⌕` opens the sessions list; `≪`
+    /// collapses the drawer.
     #[test]
     fn chr_02_the_band_holds_the_drawers_heading_and_the_header() {
         let (buffer, spots) = drawn(130, 30, (true, None));
@@ -206,10 +229,7 @@ mod tests {
         assert!(spots.contains(&(Spot::Search, Rect::new(26, 0, 1, 1))));
         assert!(spots.contains(&(Spot::Label, Rect::new(31, 0, 19, 1))));
         assert!(spots.contains(&(Spot::Hint, Rect::new(113, 0, 16, 1))));
-        assert!(
-            !spots.iter().any(|(_, area)| area.x == 28),
-            "≪ does nothing yet"
-        );
+        assert!(spots.contains(&(Spot::Fold, Rect::new(28, 0, 1, 1))));
         for x in [0, 1, 26, 31, 129] {
             let cell = &buffer[(x, 0)];
             assert_eq!(
@@ -250,14 +270,43 @@ mod tests {
             let spot = super::heading(&mut buffer, Rect::new(0, 0, width, 1));
             (row(&buffer, 0), spot)
         };
-        assert_eq!(heading(7), (format!("{:10}", " c2"), None));
-        assert_eq!(heading(2), (format!("{:10}", " c"), None));
-        assert_eq!(heading(0), (format!("{:10}", ""), None));
+        assert_eq!(heading(7), (format!("{:10}", " c2"), vec![]));
+        assert_eq!(heading(2), (format!("{:10}", " c"), vec![]));
+        assert_eq!(heading(0), (format!("{:10}", ""), vec![]));
         let marked = (
             format!(" c2 ⌕ ≪ {:2}", ""),
-            Some((Spot::Search, Rect::new(4, 0, 1, 1))),
+            vec![
+                (Spot::Search, Rect::new(4, 0, 1, 1)),
+                (Spot::Fold, Rect::new(6, 0, 1, 1)),
+            ],
         );
         assert_eq!(heading(8), marked);
+    }
+
+    /// CHR-02 and CHR-06 (pure supplement, #1478; chrome.md, "The band"):
+    /// over the collapsed drawer the heading is `≫` alone, above the blocks'
+    /// letters, and a click finds it there, with chrome on and off; as the
+    /// drawer slides out it goes once its cell does.
+    #[test]
+    fn chr_06_the_collapsed_drawers_heading_is_its_mark_alone() {
+        for framed in [true, false] {
+            let shown = |left| {
+                let (buffer, spots) = over(Shape::Blocks, (60, left), (framed, None));
+                let mark = |(spot, at): &(Spot, Rect)| (*spot == Spot::Fold).then_some(*at);
+                let heading: String = row(&buffer, 0).chars().take(5).collect();
+                (heading, spots.iter().find_map(mark), spots.len())
+            };
+            let at = Some(Rect::new(2, 0, 1, 1));
+            let (heading, mark, spots) = shown(5);
+            assert_eq!((heading.as_str(), mark), ("  ≫  ", at));
+            assert_eq!(shown(3).1, at);
+            let (_, gone, rest) = shown(2);
+            assert_eq!((gone, rest), (None, spots - 1));
+        }
+        let mut offset = Buffer::empty(Rect::new(0, 0, 10, 2));
+        let spots = restore(&mut offset, Rect::new(4, 1, 5, 1));
+        assert_eq!(spots, [(Spot::Fold, Rect::new(6, 1, 1, 1))]);
+        assert_eq!(offset[(6, 1)].symbol(), "≫");
     }
 
     /// CHR-03 and TRM-01 (pure supplement; chrome.md, "The session
@@ -467,7 +516,8 @@ mod tests {
         let cursor = frame.cursor.map(|cursor| (cursor.column, cursor.row));
         assert_eq!(cursor, Some((18, 4)));
         assert_eq!(screen.on_status((8, 0)), Some(Some(Spot::Search)));
-        assert_eq!(screen.on_status((10, 0)), Some(None));
+        assert_eq!(screen.on_status((10, 0)), Some(Some(Spot::Fold)));
+        assert_eq!(screen.on_status((9, 0)), Some(None));
         let off = Chrome { on: false, ..on };
         let (_, frame) = drawered(10, off, &session, &drawer);
         assert_eq!(text(&frame.buffer, 1).trim_end(), "────────────top");

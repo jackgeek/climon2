@@ -144,7 +144,7 @@ fn key_06_the_key_mode_switches_at_once_and_is_kept_across_a_restart() {
     recording(&package);
     let mut terminal = monitor(&package, "Direct", "Ctrl+P: Commands");
     terminal.send("\x1d2").unwrap();
-    let prefixed = "Ctrl+5 then P: Commands";
+    let prefixed = "Ctrl+5 then Ctrl+P: Commands";
     top_row(&mut terminal, "Prefixed", prefixed);
     terminal.send("\x07").unwrap();
     received(&package, b"\x07");
@@ -164,6 +164,78 @@ fn key_06_the_key_mode_switches_at_once_and_is_kept_across_a_restart() {
     listed_then_closed(&mut terminal);
     terminal.send("\x1d\x07").unwrap();
     received(&package, b"\x07a\x07");
+    terminal.send("\x1dx").unwrap();
+    assert_eq!(terminal.wait_exit().unwrap(), 0);
+    drop(terminal);
+    finished(&package);
+}
+
+/// Each default Ctrl key that opens an element, with text only that
+/// element shows.
+const OPENERS: [(&str, &str); 6] = [
+    ("\x0b", "Delete session"),
+    ("\x05", "  Annotations  "),
+    ("\x12", "  Annotations  "),
+    ("\x15", "  Annotations  "),
+    ("\x0c", " links "),
+    ("\x02", " key bindings "),
+];
+
+/// KEY-11, KEY-01 and KEY-05 (Monitor, #1498): each new default runs its
+/// command alone in Direct mode and after the prefix in Prefixed mode, and
+/// the other way round the session gets the key; with the small sessions
+/// drawer focused the prefix twice, and the prefix then a bound key in
+/// Direct mode, still reach the session.
+#[test]
+fn key_11_each_default_runs_its_command_in_both_modes() {
+    let package = Package::new();
+    configure(&package);
+    recording(&package);
+    let mut terminal = monitor(&package, "Direct", "Ctrl+P: Commands");
+    let mut got = Vec::new();
+    for (mode, before, other) in [("Direct", "", "\x1d"), ("Prefixed", "\x1d", "")] {
+        let hint = ["Ctrl+P: Commands", "Ctrl+5 then Ctrl+P: Commands"];
+        let hint = hint[usize::from(mode == "Prefixed")];
+        top_row(&mut terminal, mode, hint);
+        for (key, shown) in OPENERS {
+            terminal.send(format!("{before}{key}")).unwrap();
+            waits_for(&mut terminal, shown);
+            terminal.send("\x1b\x1b[I").unwrap();
+            terminal
+                .wait_for_screen(|screen| !screen.contains(shown))
+                .unwrap_or_else(|_| panic!("{shown:?} stayed:\n{}", terminal.screen()));
+            top_row(&mut terminal, mode, hint);
+        }
+        // Hide all drawers: the bar goes, and comes back.
+        terminal.send(format!("{before}\x0f")).unwrap();
+        resized(&terminal, ROWS, COLS);
+        terminal.send(format!("{before}\x0f")).unwrap();
+        top_row(&mut terminal, mode, hint);
+        // The jump has nowhere to go and is not the session's.
+        terminal.send(format!("{before}\x06")).unwrap();
+        for key in [
+            "\x06", "\x0f", "\x0b", "\x05", "\x12", "\x15", "\x0c", "\x02",
+        ] {
+            terminal.send(format!("{other}{key}")).unwrap();
+            got.extend_from_slice(key.as_bytes());
+        }
+        received(&package, &got);
+        terminal.send("\x1d2").unwrap();
+    }
+    terminal.send("\x1d1").unwrap();
+    top_row(&mut terminal, "Direct", "Ctrl+P: Commands");
+    terminal.send("\x13").unwrap();
+    terminal
+        .wait_for_screen(|screen| {
+            let narrowed = format!("RAW {} ", ROWS - 1);
+            screen.contains(&narrowed)
+                && !screen.contains(&shown_size(ROWS - 1, COLS))
+                && screen.contains("Controlling")
+        })
+        .unwrap_or_else(|_| panic!("no drawer:\n{}", terminal.screen()));
+    terminal.send("a\x1d\x1d\x1d\x0c").unwrap();
+    got.extend_from_slice(b"\x1d\x0c");
+    received(&package, &got);
     terminal.send("\x1dx").unwrap();
     assert_eq!(terminal.wait_exit().unwrap(), 0);
     drop(terminal);
@@ -219,7 +291,7 @@ fn key_07_the_palette_finds_and_runs_commands() {
     recording(&package);
     let mut terminal = monitor(&package, "Direct", "Ctrl+P: Commands");
     terminal.send("\x10").unwrap();
-    let palette = entry("Command palette", "Ctrl+P, Ctrl+5 then P");
+    let palette = entry("Command palette", "Ctrl+P");
     let direct = entry("Direct keys mode", "Ctrl+5 then 1");
     let prefixed = entry("Prefixed keys mode", "Ctrl+5 then 2");
     palette_shows(&mut terminal, "", &[&palette, &direct, &prefixed]);
@@ -232,18 +304,18 @@ fn key_07_the_palette_finds_and_runs_commands() {
     palette_shows(&mut terminal, "keys mode", &[&direct, &prefixed]);
     terminal.send("\x1b[B\r").unwrap();
     palette_closed(&mut terminal);
-    let hint = "Ctrl+5 then P: Commands";
+    let hint = "Ctrl+5 then Ctrl+P: Commands";
     top_row(&mut terminal, "Prefixed", hint);
 
-    terminal.send("\x1dp").unwrap();
+    terminal.send("\x1d\x10").unwrap();
     let prefixed = entry("Prefixed keys mode", "Ctrl+5 then 2");
-    let palette = entry("Command palette", "Ctrl+5 then P, Ctrl+5 then Ctrl+P");
+    let palette = entry("Command palette", "Ctrl+5 then Ctrl+P");
     let direct = entry("Direct keys mode", "Ctrl+5 then 1");
     palette_shows(&mut terminal, "", &[&prefixed, &palette, &direct]);
     terminal.send("\x1b[<0;2;26M\x1b[<0;2;26m").unwrap();
     palette_closed(&mut terminal);
     top_row(&mut terminal, "Prefixed", hint);
-    terminal.send("\x1dp").unwrap();
+    terminal.send("\x1d\x10").unwrap();
     palette_shows(&mut terminal, "", &[&prefixed, &palette, &direct]);
     let row = open_palette(&terminal.screen()).unwrap().entries[2].0 + 1;
     terminal
@@ -287,7 +359,7 @@ fn waits_for(terminal: &mut Terminal, text: &str) {
         .unwrap_or_else(|_| panic!("never showed {text:?}:\n{}", terminal.screen()));
 }
 
-/// KEY-08 and SET-08 (Monitor, #853): prefix+? opens the key bindings
+/// KEY-08 and SET-08 (Monitor, #853): Ctrl+B opens the key bindings
 /// screen, which names the host's keys and the prefix and shows the saved
 /// file's problem; a key captured there for exit acts at once, is saved to
 /// `keybindings.toml`, and survives a restart, where the bad entry still
@@ -302,7 +374,7 @@ fn key_08_a_rebinding_survives_a_restart() {
                  'session.take_control' = [ 'U' ]\n";
     fs::write(&saved, later).unwrap();
     let mut terminal = empty_monitor(&package);
-    terminal.send("\x1d?").unwrap();
+    terminal.send("\x02").unwrap();
     waits_for(&mut terminal, " key bindings ");
     waits_for(&mut terminal, "Legacy keys  Prefix Ctrl+5");
     waits_for(
@@ -319,29 +391,29 @@ fn key_08_a_rebinding_survives_a_restart() {
         &mut terminal,
         "Press a key for Exit the monitor; Escape cancels",
     );
-    terminal.send("\x0f").unwrap();
-    let rebound = format!("{later}exit = [\"X\", \"Ctrl+O\"]\n");
+    terminal.send("\x01").unwrap();
+    let rebound = format!("{later}exit = [\"X\", \"Ctrl+A\"]\n");
     climon2_test_term::give_up::wait_for("exit's key saved", || {
         let text = fs::read_to_string(&saved).unwrap_or_default();
         (text == rebound).then_some(())
     });
-    waits_for(&mut terminal, "Your terminal sends this as Ctrl+O");
+    waits_for(&mut terminal, "Your terminal sends this as Ctrl+A");
     terminal.send("\x1b\x1b[I").unwrap();
     terminal
         .wait_for_screen(|screen| !screen.contains(" key bindings "))
         .unwrap_or_else(|_| panic!("the screen stayed:\n{}", terminal.screen()));
-    terminal.send("\x0f").unwrap();
+    terminal.send("\x01").unwrap();
     assert_eq!(terminal.wait_exit().unwrap(), 0);
     drop(terminal);
 
     let mut terminal = empty_monitor(&package);
-    terminal.send("\x1d?").unwrap();
+    terminal.send("\x02").unwrap();
     waits_for(&mut terminal, "Saved key bindings: session.take_control");
     terminal.send("\x1b\x1b[I").unwrap();
     terminal
         .wait_for_screen(|screen| !screen.contains(" key bindings "))
         .unwrap();
-    terminal.send("\x0f").unwrap();
+    terminal.send("\x01").unwrap();
     assert_eq!(terminal.wait_exit().unwrap(), 0);
     package.assert_clean();
 }
@@ -393,10 +465,10 @@ fn key_07_the_wheel_moves_the_highlight_and_never_acts() {
     // outside moved nothing.
     terminal.send("\r").unwrap();
     palette_closed(&mut terminal);
-    top_row(&mut terminal, "Prefixed", "Ctrl+5 then P: Commands");
+    top_row(&mut terminal, "Prefixed", "Ctrl+5 then Ctrl+P: Commands");
 
     // The first command is the palette, the second Direct keys mode.
-    terminal.send("\x1d?").unwrap();
+    terminal.send("\x1d\x02").unwrap();
     waits_for(&mut terminal, "Legacy keys  Prefix Ctrl+5");
     turn(&mut terminal, Mouse::WheelDown, OUTSIDE);
     turn(&mut terminal, Mouse::WheelUp, OVER);
@@ -513,7 +585,7 @@ fn key_15_the_band_says_the_prefix_waits_for_its_key() {
             (terminal.row(0).trim() == "Alpha").then_some(())
         });
 
-        terminal.send("\x1dh").unwrap();
+        terminal.send("\x0f").unwrap();
         climon2_test_term::give_up::wait_for("no band", || {
             (!terminal.row(0).contains("Alpha")).then_some(())
         });
@@ -521,7 +593,7 @@ fn key_15_the_band_says_the_prefix_waits_for_its_key() {
         let before = terminal.received_total();
         terminal.send("\x1d").unwrap();
         terminal.send("1").unwrap();
-        terminal.send("\x1dh").unwrap();
+        terminal.send("\x0f").unwrap();
         waits_for(&mut terminal, "Alpha");
         let painted = usize::try_from(terminal.received_total() - before).unwrap();
         let painted = terminal.received_tail(painted);

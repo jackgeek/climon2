@@ -252,7 +252,7 @@ mod tests {
         let editor = Editor::open(id(), Part::Name, &values);
         let mut host = host((51, 20), true, 12);
         let closed = frame(&mut host, None, None);
-        assert_eq!(host.0.drawer((12, false)).unwrap().area.height, 19);
+        assert_eq!(host.0.drawer(&host.1).unwrap().area.height, 19);
         assert!(text(&closed.buffer, 15).starts_with("   "), "the drawer");
         let open = frame(&mut host, Some((&editor, &values)), Some("Why"));
         let row = |y| text(&open.buffer, y);
@@ -264,13 +264,13 @@ mod tests {
         assert!(row(16).starts_with("  Colour[∅]█ █"), "{}", row(16));
         assert!(row(18).starts_with("  Note   [ "), "{}", row(18));
         assert!(row(19).starts_with("  Why"), "{}", row(19));
-        let drawer = host.0.drawer((12, false)).unwrap().area;
+        let drawer = host.0.drawer(&host.1).unwrap().area;
         assert_eq!(drawer, Rect::new(0, 1, 12, 14));
         assert_eq!(host.0.session_area(), Rect::new(14, 3, 35, 10));
         assert_eq!(host.0.on_editor((9, 15)), Some((Part::Name, None)));
         host.0.resize(TerminalSize { cols: 52, rows: 20 });
         frame(&mut host, Some((&editor, &values)), Some("Why"));
-        let drawer = host.0.drawer((12, false)).unwrap().area;
+        let drawer = host.0.drawer(&host.1).unwrap().area;
         assert_eq!(drawer, Rect::new(0, 1, 12, 19));
         assert_eq!(host.0.on_editor((9, 15)), None);
     }
@@ -301,7 +301,7 @@ mod tests {
             let parts = (&session, &host.1, &[][..]);
             let now = instant() + Duration::from_millis(elapsed);
             let open = framed_in(&mut host.0, parts, now, (&colours, Some(editing)));
-            assert_eq!(host.0.drawer((12, false)).unwrap().area.height, 0);
+            assert_eq!(host.0.drawer(&host.1).unwrap().area.height, 0);
             if elapsed == 150 {
                 assert!(text(&open.buffer, 1).starts_with("  Name   [ "));
             }

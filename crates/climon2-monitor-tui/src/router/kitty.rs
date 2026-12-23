@@ -352,28 +352,33 @@ mod tests {
         assert_eq!(router.read(b"\x1b[53;5ux"), [EXIT]);
         assert_eq!(router.read(b"\x1b[93;5ux"), [EXIT]);
         assert_eq!(router.read(b"\x1b[120;3u"), [bytes(b"\x1bx")]);
-        assert_eq!(router.read(b"\x1b[53;5u\x1b[115;5u"), typed(b"\x13"));
+        assert_eq!(router.read(b"\x1b[53;5u\x1b[115;5u"), [sent_on(b"\x13")]);
     }
 
     /// KEY-07 (pure input-router supplement, #852): on a kitty host the
-    /// palette's keys, Ctrl+P and the prefix then P, open it as on a
-    /// legacy one, and Send next key passes the next key, a command's key
+    /// palette's key, Ctrl+P, opens it as on a legacy one, after the
+    /// prefix in Prefixed mode, and Send next key passes the next key, a command's key
     /// or the prefix included, to the session as its legacy bytes.
     #[test]
     fn key_07_the_palette_keys_and_send_next_key_work_on_a_kitty_host() {
         let mut router = kitty("Ctrl+]");
         let palette = consumer(ConsumerCommand::Palette);
         assert_eq!(router.read(b"\x1b[112;5u"), std::slice::from_ref(&palette));
-        assert_eq!(router.read(b"\x1b[93;5up"), std::slice::from_ref(&palette));
+        router.switch(KeyMode::Prefixed);
+        assert_eq!(
+            router.read(b"\x1b[93;5u\x1b[112;5u"),
+            std::slice::from_ref(&palette)
+        );
+        router.switch(KeyMode::Direct);
         router.send_next();
         assert_eq!(
             router.read(b"\x1b[112;5u\x1b[112;5u"),
-            [bytes(b"\x10"), palette]
+            [sent_on(b"\x10"), palette]
         );
         router.send_next();
-        assert_eq!(router.read(b"\x1b[93;5u"), typed(b"\x1d"));
+        assert_eq!(router.read(b"\x1b[93;5u"), [sent_on(b"\x1d")]);
         router.send_next();
-        assert_eq!(router.read(b"\x1b[27u"), [Routed::Key(Key::Escape)]);
+        assert_eq!(router.read(b"\x1b[27u"), [Routed::Sent(Key::Escape)]);
     }
 
     /// KEY-09 (pure input-router supplement, #853): on a kitty host the key
@@ -409,7 +414,7 @@ mod tests {
             router.read(b"\x1b[91;5u\x1b[27u"),
             [Routed::Unknown(0x1b, Key::Escape, None)]
         );
-        assert_eq!(router.read(b"\x1b[91;5u\x1b[91;5u"), typed(b"\x1b"));
+        assert_eq!(router.read(b"\x1b[91;5u\x1b[91;5u"), [sent_on(b"\x1b")]);
         assert_eq!(router.read(b"\x1b[120;3u"), [bytes(b"\x1bx")]);
     }
 

@@ -105,8 +105,8 @@ fn name(key: &Key) -> String {
 fn gives(routed: &[Routed], prefix: ControlKey) -> Value {
     match routed {
         [] => json!("wait"),
-        [Routed::Command(command)] => json!({ "run": command.id() }),
-        [Routed::Key(key)] => json!({ "send": [name(key)] }),
+        [Routed::Command(command) | Routed::Shared(command, _)] => json!({ "run": command.id() }),
+        [Routed::Key(key) | Routed::Sent(key)] => json!({ "send": [name(key)] }),
         [Routed::Unknown(_, key, _)] => {
             json!({ "send": [Named::from(prefix).to_string(), name(key)] })
         }
@@ -202,7 +202,7 @@ fn legacy_bytes_decode_to_their_keys() {
         let mut router = super::router("Ctrl+B");
         router.send_next();
         match router.read(&bytes).as_slice() {
-            [Routed::Key(sent)] => assert_eq!(decode(sent), Some(key), "{text}"),
+            [Routed::Sent(sent)] => assert_eq!(decode(sent), Some(key), "{text}"),
             other => panic!("{text}: {other:?}"),
         }
     }

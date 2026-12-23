@@ -63,11 +63,11 @@ fn row(monitor: &mut Terminal, cells: &[&str]) {
 
 /// Closes the large sessions drawer the monitor starts with, which the
 /// links dialog does not open over (KEY-04, #851), then opens the dialog
-/// with prefix+l.
+/// with Ctrl+L.
 fn open(monitor: &mut Terminal) {
     escape(monitor);
     drawer::wait_closed(monitor);
-    monitor.send("\x1dl").unwrap();
+    monitor.send("\x0c").unwrap();
     shows(monitor, LINKS, &["[ P Pair ]"]);
 }
 
@@ -246,7 +246,7 @@ fn vs_codes_escapes_close_a_modal_each_with_a_focus_report_right_behind_them() {
             }
             let closed = monitor.wait_for_screen(|screen| !dialog_shown(screen));
             assert!(closed.is_ok(), "{closed:?}");
-            monitor.send("\x1dl").unwrap();
+            monitor.send("\x0c").unwrap();
             shows(&mut monitor, LINKS, &["[ P Pair ]"]);
         }
         escape(&mut monitor);

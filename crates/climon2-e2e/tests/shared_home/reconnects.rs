@@ -31,7 +31,7 @@ fn reconnects(hub: &crate::support::Package) -> u64 {
 
 /// Presses Reconnect in `monitor`'s links dialog, once it offers it.
 fn press_reconnect(monitor: &mut Terminal) {
-    monitor.send("\x1b\x1b[I\x1dl").unwrap();
+    monitor.send("\x1b\x1b[I\x0c").unwrap();
     let offered = |screen: &str| screen.contains("╭─ links ") && screen.contains(DOWN);
     if monitor.wait_for_screen(offered).is_err() {
         panic!("Reconnect never offered:\n{}", monitor.screen());
@@ -122,7 +122,7 @@ fn sto_05_an_address_edit_abandons_a_dial_under_way_but_no_link() {
         &hub,
         &["monitor", "edit", "yak", "--address", &silent_address],
     );
-    monitor.send("\x1b\x1b[I\x1dl").unwrap();
+    monitor.send("\x1b\x1b[I\x0c").unwrap();
     let followed = |screen: &str| screen.contains("Linked") && screen.contains(&silent_address);
     if monitor.wait_for_screen(followed).is_err() {
         panic!("the edit was never followed:\n{}", monitor.screen());

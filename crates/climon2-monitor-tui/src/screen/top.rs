@@ -2,7 +2,7 @@
 //! mode and hint, or why nothing is shown.
 use super::*;
 
-/// The top row's error slot: prefix+j's `notice` while it shows (owner
+/// The top row's error slot: the attention jump's `notice` while it shows (owner
 /// decision on #114), otherwise the session's own error, otherwise, while
 /// the initial collection's late sessions still start, that discovery is
 /// incomplete (owner decision, 2026-11-16).
@@ -154,7 +154,7 @@ mod tests {
     /// the initial collection's late sessions still start, the top row's
     /// error slot says discovery is incomplete with a row selected too,
     /// unless the session has its own error, which it never hides.
-    /// Prefix+j's notice shows there first while it shows (NOT-03, owner
+    /// The attention jump's notice shows there first while it shows (NOT-03, owner
     /// decision on #114).
     #[test]
     fn a_late_collection_shows_in_the_error_slot_unless_the_session_has_its_own() {

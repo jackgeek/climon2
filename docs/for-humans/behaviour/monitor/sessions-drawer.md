@@ -109,9 +109,18 @@ better contrast on the block's colour.
 
 `Pair again` never shows on a row, so it has no letter.
 
+The drawer is five cells wide: the block and a cell either side for the marks
+below. Each block takes one line, with a blank line and no rule between
+blocks. Without colour no block can be drawn, so the letter alone shows, in
+its status label's style, and only `Needs attention` stands out. With chrome
+off the tint or the `│` edge sets the drawer apart as it does the small one,
+and `◀` takes the edge's place on the selected row.
+
 `▶` and `◀` either side of a block, in the colour of the selected row's frame
 (see [What a row shows](#what-a-row-shows)), mark the selected session. While
-the drawer has the focus, the highlighted block takes the highlight's fill.
+the drawer has the focus, the highlighted block takes the highlight's fill,
+across the drawer's whole width; where the highlight is inverted, only the
+cells either side of the block are, and the block keeps its colours.
 The full status label shows only in the band, for the selected session, and
 the collapsed drawer shows no machine.
 

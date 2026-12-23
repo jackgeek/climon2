@@ -32,12 +32,14 @@ impl SessionsDrawer {
         self.resized(wanted, was)
     }
 
-    /// A click on the drawer's last column starts a drag of its border; a
+    /// A click on the small drawer's last column starts a drag of its
+    /// border, which the collapsed one, of one width, does not have; a
     /// click on any line of a row switches to it, and one on the rule
     /// between two does nothing.
     fn click(&mut self, mouse: Mouse, rows: &[View], place: Place) -> Asked {
         let (column, line) = mouse.host_cell();
-        if column + 1 == place.area.right() {
+        let border = place.shape() == Shape::Lines;
+        if border && column + 1 == place.area.right() {
             self.dragging = Some(place.area.width);
             return Asked::Nothing;
         }

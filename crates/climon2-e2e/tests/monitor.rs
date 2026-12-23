@@ -397,7 +397,7 @@ const PATIENT: [(&str, u32); 5] = [
 /// `suppressed`: the version and every current value.
 fn saved(suppressed: bool) -> String {
     format!(
-        "version = 1\nsessions_drawer = \"hidden\"\nchrome = true\ndrawers_hidden = false\nbell = true\nfirst_run_hint_shown = {suppressed}\n"
+        "version = 1\nsessions_drawer = \"hidden\"\nsessions_drawer_collapsed = false\nchrome = true\ndrawers_hidden = false\nbell = true\nfirst_run_hint_shown = {suppressed}\n"
     )
 }
 
@@ -1308,7 +1308,7 @@ fn installed_monitor_logs_content_free_records_to_its_general_log() {
 }
 
 /// KEY-10 and SET-06 (Monitor, amended by #859): with key hints off, or
-/// `first_run_hint_shown` saved, no first-run toast shows; prefix+? opens
+/// `first_run_hint_shown` saved, no first-run toast shows; Ctrl+B opens
 /// the key bindings screen whatever either says, and Escape closes it. A
 /// later release's preference file, with a higher version and fields this
 /// release does not know, is honoured and left as it is.
@@ -1319,7 +1319,7 @@ fn no_first_run_toast_once_shown_or_without_hints_and_a_later_file_is_kept() {
     let mut hidden = outer_rows(&package, CHROME_ROWS, "c2 monitor");
     let quiet = drawer_monitor(CHROME_ROWS, COLS, &[EMPTY]);
     opened_on(&mut hidden, &quiet);
-    hidden.send(b"\x1d?").unwrap();
+    hidden.send(b"\x02").unwrap();
     hidden.wait_for_text(" key bindings ").unwrap();
     hidden.send(b"\x1b\x1b[I").unwrap();
     shows(&mut hidden, &quiet);
@@ -1333,7 +1333,7 @@ fn no_first_run_toast_once_shown_or_without_hints_and_a_later_file_is_kept() {
     let mut suppressed = outer_rows(&package, CHROME_ROWS, "c2 monitor");
     let empty = drawer_screen(CHROME_ROWS, COLS, "Ctrl+]");
     opened_on(&mut suppressed, &empty);
-    suppressed.send(b"\x1d?").unwrap();
+    suppressed.send(b"\x02").unwrap();
     suppressed.wait_for_text(" key bindings ").unwrap();
     suppressed.send(b"\x1dx").unwrap();
     assert_released(&package, &mut suppressed, 0);
@@ -1602,7 +1602,7 @@ fn a_failing_save_is_a_notice_toast_and_saves_nothing() {
 
 /// KEY-03 (Monitor, over the empty monitor): with Ctrl+[ (Escape) as the
 /// prefix, Escape cannot close the key bindings screen (#853), the accepted
-/// limitation. Escape ? (prefix+?, also legacy Alt+?) opens it, naming the
+/// limitation. Ctrl+B opens it, naming the
 /// prefix `Ctrl+[`; a doubled Escape is one
 /// literal Escape, which it owns, so a resize repaints it still open; a lone
 /// Escape waits as the prefix, and x after it exits with status 0.
@@ -1617,7 +1617,7 @@ fn with_escape_as_the_prefix_escape_cannot_close_the_key_bindings_and_prefix_x_s
     let mut terminal = outer_rows(&package, CHROME_ROWS, "c2 monitor");
     let quiet = drawer_monitor(CHROME_ROWS, COLS, &[EMPTY]);
     opened_on(&mut terminal, &quiet);
-    terminal.send(b"\x1b?").unwrap();
+    terminal.send(b"\x02").unwrap();
     terminal.wait_for_text(" key bindings ").unwrap();
     terminal
         .wait_for_text("Legacy keys  Prefix Ctrl+[")
@@ -1871,7 +1871,7 @@ fn sessions_appear_as_they_are_created_each_with_one_passive_client() {
     top_row_is(&mut terminal, &alpha);
     // Its screen and title never change, so it stays Idle on any clock.
     let untitled = kept(&package, ": untitled", "finish");
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     shows_row(&mut terminal, &row("Idle", "/bin/bash -c : untitled"));
     shows_row(&mut terminal, &row(settled(), "Alpha"));
     terminal.send(ESCAPE).unwrap();
@@ -2509,7 +2509,7 @@ fn uncertain_discovery_is_explicit_and_never_deletes_metadata_or_clients() {
     );
     let mut terminal = outer(&package, "c2 monitor");
     terminal.wait_for_text("No session selected.").unwrap();
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     shows_row(&mut terminal, "║Unavailable Live");
     shows_row(
         &mut terminal,
@@ -2534,14 +2534,14 @@ fn uncertain_discovery_is_explicit_and_never_deletes_metadata_or_clients() {
         &mut terminal,
         "Discovery incomplete: cannot list sessions: Permission denied (os error 13)",
     );
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     shows_row(&mut terminal, "║Unavailable Live");
     terminal.send(ESCAPE).unwrap();
     fs::set_permissions(&sessions, fs::Permissions::from_mode(0o700)).unwrap();
     terminal
         .wait_for_screen(|screen| !screen.contains("Discovery incomplete"))
         .unwrap();
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     // The live session's client was never torn down: its row is still
     // connected, never Disconnected.
     shows_row(&mut terminal, "║Unavailable Live");
@@ -2616,7 +2616,7 @@ fn clients_start_one_at_a_time_newest_first_with_ascending_id_ties() {
         .collect();
     let mut terminal = outer(&package, "c2 monitor");
     terminal.wait_for_text("No session selected.").unwrap();
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     for (id, _) in ids {
         shows_row(&mut terminal, &format!("║Unavailable fake {id}"));
     }
@@ -2687,7 +2687,7 @@ fn discovery_passes_start_a_second_after_the_previous_one_ends_without_overlap()
     let mut terminal = outer(&package, &format!("{hook} c2 monitor"));
     // The first pass has started: request the large drawer during it.
     until_connected(&ear, 1);
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     gate.open();
     shows_row(&mut terminal, "║Unavailable fake");
     if let Some(clock) = &clock {
@@ -2867,7 +2867,7 @@ fn the_own_session_is_hidden_while_nested_and_controlled_sessions_appear() {
             &serde_json::json!({"lifecycle": "attached", "attachments": 1, "controlled": true}),
         );
     }
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     // The host's screen text follows each wide character with its covered cell.
     for (status, title) in [
         (RUNNING, "Nested 日 本 "),
@@ -2982,10 +2982,10 @@ fn click(terminal: &mut Terminal, row: usize, column: usize) {
         .unwrap();
 }
 
-/// DRW-01 and DRW-03 (Monitor, basic cases; #858): prefix+g opens the large
+/// DRW-01 and DRW-03 (Monitor, basic cases; #858): Ctrl+G opens the large
 /// sessions drawer over the hidden one with the title column and the
 /// selected row highlighted, reversed; Up and Down move the highlight
-/// without wrapping, prefix+g while it is open changes nothing, and Escape
+/// without wrapping, Ctrl+G while it is open changes nothing, and Escape
 /// closes it, back to the selected session. Every step is followed by a
 /// key with a known effect, so a step that wrapped or reopened the drawer
 /// ends on another row. After an empty start, initial selection acquires
@@ -3011,25 +3011,25 @@ fn drw_01_the_large_drawer_lists_rows_and_covers_the_session_without_resizing() 
     for name in ["B2", "A1"] {
         kept(&package, &working(&sized(name)), "finish");
     }
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     let rows = [(RUNNING, "A1"), (RUNNING, "B2"), (RUNNING, "C3")];
     // Rows reorder as their statuses arrive, and the highlight keeps the row
     // that was first when the drawer opened: reopen it on the settled list.
     drawer_shows(&terminal, ("", None), &rows, &[FIRST + 2]);
     terminal.send(ESCAPE).unwrap();
     shows(&mut terminal, &body);
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     // It opens on the selected session, C3, the last row (#113).
     drawer_shows(&terminal, ("", None), &rows, &[FIRST + 2]);
     // Each step's keys end on a row that differs from where the step
     // started, and that no wrapping, dropped or reopening step could reach:
-    // Down at the bottom then Up; Up; prefix+g while open, which must not
+    // Down at the bottom then Up; Up; Ctrl+G while open, which must not
     // reopen on C3, then Down; Down past the bottom; Up past the top then
     // Down.
     for (keys, expected) in [
         (&b"\x1b[B\x1b[A"[..], 1),
         (b"\x1b[A", 0),
-        (b"\x1dg\x1b[B", 1),
+        (b"\x07\x1b[B", 1),
         (b"\x1b[B\x1b[B", 2),
         (b"\x1b[A\x1b[A\x1b[A\x1b[B", 1),
     ] {
@@ -3092,7 +3092,7 @@ fn drw_06_the_search_filters_by_status_and_title_in_row_order() {
     }
     let mut terminal = outer(&package, "c2 monitor");
     top_row_is(&mut terminal, &controlled("Build Replica", RUNNING));
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     // The host's screen text follows each wide character with its covered
     // cell.
     let (replica, build, fox, wide) = (
@@ -3184,7 +3184,7 @@ fn drw_04_navigation_clicks_and_the_wheel_on_narrow_and_large_hosts() {
         serde_json::json!({"lifecycle": "attached", "attachments": 1, "controlled": true});
     // Initial selection takes S8, the newest, before the drawer opens.
     listed_as(&package, "]2;S8", &controlled_here);
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     let names: Vec<String> = (3..=8).rev().map(|index| format!("S{index}")).collect();
     let clipped_wide = format!("S2 {}…", "日 ".repeat(12));
     let mut rows: Vec<(&str, &str)> = names.iter().map(|name| (RUNNING, name.as_str())).collect();
@@ -3236,7 +3236,7 @@ fn drw_04_navigation_clicks_and_the_wheel_on_narrow_and_large_hosts() {
     click(&mut terminal, FIRST + 2, 5);
     listed_as(&package, "]2;S6", &controlled_here);
     drawer_closed(&terminal);
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     window(&terminal, 0, &[FIRST + 2]);
     terminal.send("\x1b[A").unwrap();
     window(&terminal, 0, &[FIRST + 1]);
@@ -3277,7 +3277,7 @@ fn drw_06_async_updates_clear_the_highlight_and_enter_pins_the_highlighted_sessi
     kept(&package, &watched("Beta"), "finish");
     ready_at(&mut terminal, "Beta", RUNNING, "29 120");
     let alpha = kept(&package, &watched("Alpha"), "finish");
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     listed_with(&terminal, RUNNING, "Alpha");
     terminal.send("al").unwrap();
     let searched = |terminal: &Terminal, search: &str, rows: Rows, lit: &[usize]| {
@@ -3337,7 +3337,7 @@ fn drw_07_enter_pins_the_highlighted_session_while_it_is_lost() {
     ready_at(&mut terminal, "Beta", RUNNING, "29 120");
     kept(&package, &watched("Alpha"), "finish");
     let gamma = kept(&package, &watched("Gamma"), "finish");
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     for label in ["Alpha", "Gamma"] {
         listed_with(&terminal, RUNNING, label);
     }
@@ -3364,7 +3364,7 @@ fn drw_07_enter_pins_the_highlighted_session_while_it_is_lost() {
                 && top.ends_with(SESSIONS_HINT)
         })
     });
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     listing(&terminal, &lost, &[FIRST + 2]);
     terminal.send("\x1b[A\x1b[A\r").unwrap();
     ready_at(&mut terminal, "Alpha", RUNNING, "29 120");
@@ -3400,7 +3400,7 @@ fn drw_03_escape_closes_and_an_escape_prefix_cannot() {
     kept(&package, &watched("Beta"), "finish");
     ready_at(&mut terminal, "Beta", RUNNING, "29 120");
     kept(&package, &watched("Alpha"), "finish");
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     listed_with(&terminal, RUNNING, "Alpha");
     terminal.send("al").unwrap();
     let searched =
@@ -3410,7 +3410,7 @@ fn drw_03_escape_closes_and_an_escape_prefix_cannot() {
     drawer_closed(&terminal);
     terminal.send("z").unwrap();
     received_by(&package, "Beta", b"z");
-    terminal.send("\x1dgal").unwrap();
+    terminal.send("\x07al").unwrap();
     searched(&terminal);
     click(&mut terminal, 29, 110);
     drawer_closed(&terminal);
@@ -3431,7 +3431,7 @@ fn drw_03_escape_closes_and_an_escape_prefix_cannot() {
         let top = screen.lines().next()?;
         (top.contains(CONTROLLING) && top.ends_with(hint)).then(|| top.to_owned())
     });
-    terminal.send("\x1bg").unwrap();
+    terminal.send("\x07").unwrap();
     listed_with(&terminal, RUNNING, "Alpha");
     terminal.send("al").unwrap();
     let searched =
@@ -3454,7 +3454,7 @@ fn drw_03_escape_closes_and_an_escape_prefix_cannot() {
 
 /// KEY-04 (Monitor, over the large sessions drawer; #851, #858): after an
 /// empty start Beta is the initial selection and Alpha appears above it.
-/// Under the large drawer, a modal element, prefix+? does nothing: the
+/// Under the large drawer, a modal element, Ctrl+B does nothing: the
 /// drawer keeps its search, highlight and cursor, while the selected
 /// session's output keeps reaching its model. Escape then closes the drawer
 /// and the session shows the output it wrote meanwhile, still controlled,
@@ -3468,14 +3468,14 @@ fn key_04_the_key_bindings_command_does_nothing_over_the_large_drawer() {
     kept(&package, &watched("Beta"), "finish");
     ready_at(&mut terminal, "Beta", RUNNING, "29 120");
     kept(&package, &watched("Alpha"), "finish");
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     listed_with(&terminal, RUNNING, "Alpha");
     terminal.send("a\x1b[A").unwrap();
     let rows = [(RUNNING, "Alpha"), (RUNNING, "Beta")];
     drawer_shows(&terminal, ("a", None), &rows, &[FIRST]);
     search_at(&terminal, 2);
     say(&package, "Beta");
-    terminal.send("\x1d?").unwrap();
+    terminal.send("\x02").unwrap();
     terminal.send("l").unwrap();
     drawer_shows(&terminal, ("al", None), &[(RUNNING, "Alpha")], &[FIRST]);
     search_at(&terminal, 3);
@@ -3490,7 +3490,7 @@ fn key_04_the_key_bindings_command_does_nothing_over_the_large_drawer() {
     listed_as(&package, "Alpha", &detached);
     // The key bindings command does nothing over the drawer (KEY-04);
     // prefix+x still exits from it.
-    terminal.send("\x1dg\x1d?").unwrap();
+    terminal.send("\x07\x02").unwrap();
     whole_frame_shows(&terminal, "the drawer alone", |screen| {
         !screen.contains("Exit the monitor") && support::drawer::large(screen).is_some()
     });
@@ -3519,7 +3519,7 @@ fn search_text_past_its_byte_limit_is_refused_visibly() {
         drawer_shows(terminal, (search, strip), &[], &[]);
     };
     let steps: [(&str, &str, Option<&str>, usize); 5] = [
-        ("\x1dgabcdé", "abcdé", None, 6),
+        ("\x07abcdé", "abcdé", None, 6),
         ("f", "abcdé", refused, 6),
         ("\x1b[D", "abcdé", None, 5),
         ("\x7f\x1b[Fé", "abcé", refused, 5),
@@ -3740,7 +3740,7 @@ fn the_initial_selection_is_acquired_and_painted_live() {
     cursor_at(&terminal, 3, 8);
 
     kept(&package, &working(&titled_hold("Later")), "finish");
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     shows_row(&mut terminal, &format!("║{RUNNING} Later"));
     // The large drawer covers the canvas, but control has not changed: the top
     // row still says Controlling (owner decision, 2026-11-14).
@@ -3886,7 +3886,7 @@ fn host_resizes_reach_only_the_selected_controller() {
     kept(&package, &working(&sized("First")), "finish");
     sized_to(&package, "First", &["24 80", "29 120"]);
     kept(&package, &working(&sized("Second")), "finish");
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     listed_with(&terminal, RUNNING, "Second");
     enter_on(&mut terminal, "Second");
     sized_to(&package, "Second", &["24 80", "29 120"]);
@@ -3894,7 +3894,7 @@ fn host_resizes_reach_only_the_selected_controller() {
     sized_to(&package, "Second", &["24 80", "29 120", "39 100"]);
     terminal.resize(35, 90).unwrap();
     sized_to(&package, "Second", &["24 80", "29 120", "39 100", "34 90"]);
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     enter_on(&mut terminal, "First");
     sized_to(&package, "First", &["24 80", "29 120", "34 90"]);
     for session in package.list() {
@@ -4024,7 +4024,7 @@ fn a_revoked_session_shows_no_cached_output_until_enter_takes_control_again() {
     fs::write(package.isolation.home().join("change"), b"").unwrap();
     attach.wait_for_text("CHANGED").unwrap();
 
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     enter_on(&mut terminal, "Taken");
     top_row_is(&mut terminal, &controlling);
     // The large drawer slides out over the canvas before it shows whole
@@ -4077,7 +4077,7 @@ fn a_finished_session_keeps_its_last_screen_and_cannot_be_acquired() {
     let tab = " Failed (exit 3) · read-only history";
     assert_eq!(terminal.row(1).trim_end(), tab);
     assert_eq!(terminal.row(2).trim_end(), "FINAL OUTPUT");
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     shows_row(&mut terminal, "║Failed (exit 3) Done");
     terminal.send("\r").unwrap();
     terminal.send(ESCAPE).unwrap();
@@ -4158,16 +4158,16 @@ fn record(terminal: &mut Terminal, title: &str, cols: u16) {
 /// Typed keys, host replies and reports, as the host sends them: NUL, a
 /// non-UTF-8 byte, `A`, Ctrl+C and invalid UTF-8; a doubled prefix; the
 /// prefix with e, f, w, uppercase J and Ctrl+T, which no command binds;
-/// prefix+j;
+/// Ctrl+F and prefix+1, commands that change nothing here;
 /// Up as CSI and Down as SS3; keypad 0 in application form; Alt+x; a device
 /// attributes reply, an OSC colour reply, a focus report, an SGR mouse
 /// press and release; then `end`.
-const TYPED: &[u8] = b"\x00\xff\x41\x03\xc3\x28\x1d\x1d\x1de\x1df\x1dw\x1dJ\x1d\x14\x1dj\
+const TYPED: &[u8] = b"\x00\xff\x41\x03\xc3\x28\x1d\x1d\x1de\x1df\x1dw\x1dJ\x1d\x14\x06\x1d1\
 \x1b[A\x1bOB\x1bOp\x1bx\x1b[?62;22c\x1b]11;rgb:0/0/0\x07\x1b[I\x1b[<0;5;5M\x1b[<0;5;5mend";
 
 /// What an application in normal cursor and keypad modes receives for
 /// [`TYPED`], written by hand: every key exactly, one literal prefix for
-/// the doubled one, both bytes of each unknown suffix, nothing for prefix+j,
+/// the doubled one, both bytes of each unknown suffix, nothing for Ctrl+F and prefix+1,
 /// the replies and the reports, the cursor keys as CSI and keypad 0 as `0`.
 const RECEIVED: &[u8] =
     b"\x00\xff\x41\x03\xc3\x28\x1d\x1de\x1df\x1dw\x1dJ\x1d\x14\x1b[A\x1b[B0\x1bxend";
@@ -4179,8 +4179,8 @@ const FRAGMENTS: [&[u8]; 10] = [
     b"\x00\xff\x41\x03\xc3",
     b"\x28\x1d",
     b"\x1d\x1d",
-    b"e\x1df\x1dw\x1dJ\x1d\x14\x1d",
-    b"j\x1b",
+    b"e\x1df\x1dw\x1dJ\x1d\x14\x06\x1d",
+    b"1\x1b",
     b"[A\x1bOB\x1bO",
     b"p\x1bx\x1b[?62;",
     b"22c\x1b]11;rgb",
@@ -4193,7 +4193,7 @@ const FRAGMENTS: [&[u8]; 10] = [
 /// controlling session's application exactly: binary and invalid UTF-8
 /// bytes and Ctrl+C as they are, a doubled prefix as one literal prefix,
 /// the prefix with a key no command binds as both bytes (#851), and
-/// prefix+j, host replies, focus and mouse reports never. The same bytes
+/// Ctrl+F, prefix+1, host replies, focus and mouse reports never. The same bytes
 /// cut into ten reads, each read alone, arrive identically. Once the
 /// application turns on application cursor keys and keypad, the host keypad
 /// follows it, and cursor keys typed in either form arrive as SS3, keypad
@@ -4242,10 +4242,10 @@ fn typed_bytes_reach_the_selected_session_exactly_however_reads_split() {
 }
 
 /// INP-01 (Monitor: live and too-small screens) and spec #73 Routing: from a
-/// live session, prefix+? opens the key bindings screen and prefix+g the
+/// live session, Ctrl+B opens the key bindings screen and Ctrl+G the
 /// large drawer, and keys typed while either is open reach neither the session
 /// nor anything later. On a host too small for any session, typed input is
-/// discarded, never kept for later, while prefix+g still opens the large drawer,
+/// discarded, never kept for later, while Ctrl+G still opens the large drawer,
 /// shown once the host has room again, and prefix+x still exits.
 #[test]
 fn global_actions_work_from_live_and_too_small_screens_and_input_is_never_buffered() {
@@ -4254,14 +4254,14 @@ fn global_actions_work_from_live_and_too_small_screens_and_input_is_never_buffer
     kept(&package, &recorder("Keys"), "finish");
     let mut terminal = outer(&package, "c2 monitor");
     record(&mut terminal, "Keys", COLS);
-    terminal.send("\x1d?").unwrap();
+    terminal.send("\x02").unwrap();
     shows_row(&mut terminal, "Exit the monitor");
     terminal.send("a").unwrap();
     terminal.send(ESCAPE).unwrap();
     whole_frame_shows(&terminal, "no key bindings screen", |screen| {
         !screen.contains("Exit the monitor")
     });
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     shows_row(&mut terminal, &format!("║{RUNNING} Keys"));
     terminal.send("b").unwrap();
     terminal.send(ESCAPE).unwrap();
@@ -4271,7 +4271,7 @@ fn global_actions_work_from_live_and_too_small_screens_and_input_is_never_buffer
     terminal.resize(3, COLS).unwrap();
     top_row_is(&mut terminal, &format!("{:<120}", "Terminal too small"));
     let monitor = monitor_process(&package).0;
-    read_alone(&mut terminal, monitor, b"lost\x1dg");
+    read_alone(&mut terminal, monitor, b"lost\x07");
     terminal.resize(ROWS, COLS).unwrap();
     shows_row(&mut terminal, &format!("║{RUNNING} Keys"));
     terminal.send(ESCAPE).unwrap();
@@ -4295,9 +4295,9 @@ fn global_actions_work_from_live_and_too_small_screens_and_input_is_never_buffer
 /// Up split after its introducer, each read alone, move the large drawer's
 /// highlight and never close it. A lone Escape leaves the large drawer open
 /// until the next key arrives, then closes it, and that key acts as itself:
-/// prefix+? opens the key bindings screen. The key introduction behaves alike
-/// with split Up and Down, and Escape and prefix+s in one read close it
-/// (the prefix, Ctrl+], does not consume Escape) and then open the
+/// Ctrl+B opens the key bindings screen. The key introduction behaves alike
+/// with split Up and Down, and Escape and Ctrl+G in one read close it
+/// (the Ctrl key does not consume Escape) and then open the
 /// large drawer. Escape and a key in one read close the large drawer or the key
 /// introduction and the key reaches the session (owner decision on #109:
 /// the uncovered session is painted before the rest of the read is
@@ -4317,11 +4317,11 @@ fn split_escape_sequences_never_close_dialogs_and_escape_then_a_key_is_both() {
     let monitor = monitor_process(&package).0;
     // Once Other's row has its status, reopen the large drawer on the settled
     // list: Other, the newer, then Keys, the selected row it opens on (#113).
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     shows_row(&mut terminal, &format!("║{RUNNING} Other"));
     terminal.send(ESCAPE).unwrap();
     drawer_closed(&terminal);
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     shows_row(&mut terminal, &format!("║{RUNNING} Other"));
     highlight_at(&terminal, FIRST + 1);
     for (reads, row) in [
@@ -4337,11 +4337,11 @@ fn split_escape_sequences_never_close_dialogs_and_escape_then_a_key_is_both() {
     whole_frame_shows(&terminal, "the drawer", |screen| {
         support::drawer::large(screen).is_some()
     });
-    read_alone(&mut terminal, monitor, b"\x1d?");
+    read_alone(&mut terminal, monitor, b"\x02");
     whole_frame_shows(&terminal, "the key introduction alone", |screen| {
         !support::drawer::any(screen) && screen.contains("Exit the monitor")
     });
-    for read in [&b"\x1b"[..], b"[A", b"\x1b[", b"B", b"\x1b\x1dg"] {
+    for read in [&b"\x1b"[..], b"[A", b"\x1b[", b"B", b"\x1b\x07"] {
         read_alone(&mut terminal, monitor, read);
     }
     whole_frame_shows(&terminal, "the drawer alone", |screen| {
@@ -4350,17 +4350,17 @@ fn split_escape_sequences_never_close_dialogs_and_escape_then_a_key_is_both() {
     read_alone(&mut terminal, monitor, b"\x1bq");
     received(&package, b"q");
     drawer_closed(&terminal);
-    terminal.send("\x1d?").unwrap();
+    terminal.send("\x02").unwrap();
     shows_row(&mut terminal, "Exit the monitor");
     read_alone(&mut terminal, monitor, b"\x1bz");
     received(&package, b"qz");
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     shows_row(&mut terminal, &format!("║{RUNNING} Other"));
     read_alone(&mut terminal, monitor, b"\x1b");
     read_alone(&mut terminal, monitor, b"y");
     received(&package, b"qzy");
     drawer_closed(&terminal);
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     shows_row(&mut terminal, &format!("║{RUNNING} Other"));
     terminal.send("\x1dx").unwrap();
     // Its many frames outgrow the oracle's recent bytes, so only the
@@ -4856,7 +4856,7 @@ fn a_revoked_selection_shows_only_the_take_control_screen_until_the_take_control
     terminal.send("a").unwrap();
     received_by(&package, "Alpha", b"a");
     // Rows, both Running: Beta, newer, then Alpha.
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     listed_with(&terminal, RUNNING, "Beta");
     enter_on(&mut terminal, "Beta");
     top_row_is(&mut terminal, &controlled("Beta", RUNNING));
@@ -4867,7 +4867,7 @@ fn a_revoked_selection_shows_only_the_take_control_screen_until_the_take_control
         serde_json::json!({"lifecycle": "attached", "attachments": 1, "controlled": true});
     listed_as(&package, "Alpha", &attached);
 
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     shows_row(&mut terminal, &format!("║{RUNNING} Alpha"));
     retitle(&package, "Alpha", "Alpha background");
     shows_row(&mut terminal, &format!("║{RUNNING} Alpha background"));
@@ -4907,12 +4907,12 @@ fn a_revoked_selection_shows_only_the_take_control_screen_until_the_take_control
     );
     assert_eq!(settled_sizes(&package, "Beta"), ["24 80", "29 120"]);
 
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     shows_row(&mut terminal, &format!("║{RUNNING} Alpha background"));
     terminal.send("t").unwrap();
     terminal.send(ESCAPE).unwrap();
     drawer_closed(&terminal);
-    terminal.send("\x1d?").unwrap();
+    terminal.send("\x02").unwrap();
     terminal.wait_for_text(" key bindings ").unwrap();
     terminal.send("t").unwrap();
     terminal.send(ESCAPE).unwrap();
@@ -4936,7 +4936,7 @@ fn a_revoked_selection_shows_only_the_take_control_screen_until_the_take_control
     received_by(&package, "Alpha", b"actd");
     // Beta, in the background all along, received nothing more: once
     // selected, what it receives next follows anything sent before.
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     enter_on(&mut terminal, "Beta");
     top_row_is(&mut terminal, &controlled("Beta", RUNNING));
     first_row_starts(&terminal, "RAW");
@@ -5044,13 +5044,13 @@ fn status_keeps_updating_for_background_covered_and_revoked_rows() {
     let alpha = kept(&package, &watched("Alpha"), "finish");
     ready_at(&mut terminal, "Alpha", RUNNING, "29 120");
     kept(&package, &watched("Beta"), "finish");
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     listed_with(&terminal, RUNNING, "Beta");
     enter_on(&mut terminal, "Beta");
     ready_at(&mut terminal, "Beta", RUNNING, "29 120");
 
     report_state(&package, "Alpha", "idle");
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     listed_with(&terminal, "Needs attention", "Alpha");
     report_state(&package, "Beta", "idle");
     listed_with(&terminal, "Needs attention", "Beta");
@@ -5061,7 +5061,7 @@ fn status_keeps_updating_for_background_covered_and_revoked_rows() {
     // Ready on its own host once Alpha, resized for it, says so live; its
     // attach acknowledged Alpha's pending attention (#102).
     let other = attach(&package, &alpha);
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     listed_with(&terminal, "Acknowledged", "Alpha");
     report_state(&package, "Alpha", "done");
     listed_with(&terminal, "Needs attention", "Alpha");
@@ -5147,7 +5147,7 @@ fn a_late_session_ends_collection_at_its_deadline_and_is_selected_once_eligible(
         // moved past its start deadline, Held's client fails (#1608).
         package.client_clock().set(10_001);
         if explicit {
-            terminal.send("\x1dg").unwrap();
+            terminal.send("\x07").unwrap();
             // Once Held's client has failed the rows keep their order.
             listed_with(&terminal, "Unavailable", &format!("fake {held}"));
             enter_on(&mut terminal, slow_id);
@@ -5164,7 +5164,7 @@ fn a_late_session_ends_collection_at_its_deadline_and_is_selected_once_eligible(
         }
         fs::write(&go, b"").unwrap();
         if explicit {
-            terminal.send("\x1dg").unwrap();
+            terminal.send("\x07").unwrap();
             listed_with(&terminal, STATUS, "Slow");
             terminal.send(ESCAPE).unwrap();
             drawer_closed(&terminal);
@@ -5238,7 +5238,7 @@ fn enter_selects_starting_and_unavailable_rows_read_only_until_the_user_acquires
     let paused = daemon_of(&package, &paused);
     stop(paused);
     let mut terminal = outer(&package, "c2 monitor");
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     // A stopped daemon never answers the probe's hello: no client.
     terminal.send("Paused").unwrap();
     whole_frame_shows(&terminal, "Paused unavailable", |screen| {
@@ -5259,13 +5259,13 @@ fn enter_selects_starting_and_unavailable_rows_read_only_until_the_user_acquires
         Answer::Held(HELD),
         &ear,
     );
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     shows_row(&mut terminal, &format!("║Starting fake {HELD}"));
     // Reopened, the large drawer highlights the selected session, Alpha.
     terminal.send(ESCAPE).unwrap();
     drawer_closed(&terminal);
     kept(&package, &watched("Slow"), "finish");
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     terminal.send("Slow").unwrap();
     whole_frame_shows(&terminal, "Slow starting", |screen| {
         drawer_row(screen, |row| row.starts_with("Starting /bin/bash"))
@@ -5281,7 +5281,7 @@ fn enter_selects_starting_and_unavailable_rows_read_only_until_the_user_acquires
     terminal.send("\r").unwrap();
     read_only_shows(&terminal, "Unavailable", "", &[NO_CONTENT, "Unavailable"]);
     terminal.send("k").unwrap();
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     lists_count(&terminal, 4);
     highlight_row(&mut terminal, FIRST + 1);
     terminal.send("\r").unwrap();
@@ -5290,7 +5290,7 @@ fn enter_selects_starting_and_unavailable_rows_read_only_until_the_user_acquires
     // Keys are handled in order, so once the drawer opens, `t` was handled
     // while Slow was still starting. Only then may Slow connect: a `t`
     // handled after that is a request to take control of it (#1205).
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     lists_count(&terminal, 4);
     terminal.send(ESCAPE).unwrap();
     drawer_closed(&terminal);
@@ -5310,7 +5310,7 @@ fn enter_selects_starting_and_unavailable_rows_read_only_until_the_user_acquires
     received_by(&package, "Slow", b"s");
 
     kill(Pid::from_raw(paused), Signal::SIGCONT).unwrap();
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     // Every session reported `working`; once Paused's resumed daemon is
     // reached too, the rows stay put.
     for label in ["Slow", "Paused", "Alpha"] {
@@ -5349,7 +5349,7 @@ fn promotion_keeps_a_background_model_without_selection_resize_or_input() {
     top_row_is(&mut terminal, &controlled("Other", RUNNING));
     let promoted = kept(&package, &watched("Promoted"), "finish");
     let other = attach(&package, &promoted);
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     shows_row(&mut terminal, &format!("║{RUNNING} Promoted"));
     terminal.send(ESCAPE).unwrap();
     drawer_closed(&terminal);
@@ -5365,7 +5365,7 @@ fn promotion_keeps_a_background_model_without_selection_resize_or_input() {
     assert_eq!(settled_sizes(&package, "Promoted"), ["24 80", "30 120"]);
 
     // Rows, both Running: Promoted, newer, then Other.
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     enter_on(&mut terminal, "Promoted");
     top_row_is(&mut terminal, &controlled("Promoted", RUNNING));
     first_row_starts(&terminal, "RAW SAID");
@@ -5416,7 +5416,7 @@ fn a_failed_acquisition_keeps_the_selection_and_redirects_no_input() {
     terminal.send("a").unwrap();
     received_by(&package, "Alpha", b"a");
     // Rows, both Running: Taken, newer, then Alpha.
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     listed_with(&terminal, RUNNING, "Taken");
     highlight_on(&mut terminal, "Taken");
     let daemon = daemon_of(&package, &taken);
@@ -5439,7 +5439,7 @@ fn a_failed_acquisition_keeps_the_selection_and_redirects_no_input() {
     say(&package, "Taken");
     other.wait_for_text("RAW SAID").unwrap();
     assert!(top_says(&terminal.row(0), TIMED_OUT));
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     // Taken's row may be Disconnected or already retried: its status
     // column's width is not settled here, nor its place. Its retry moves
     // it from below Alpha to above it, so Alpha is found by search, not by
@@ -5592,7 +5592,7 @@ fn keys_and_resizes_during_a_restoration_reach_no_session() {
     terminal.send("a").unwrap();
     received_by(&package, "Alpha", b"a");
     // Rows, both Running: Held, newer, then Alpha.
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     listed_with(&terminal, RUNNING, "Held");
     enter_on(&mut terminal, "Held");
     ready_at(&mut terminal, "Held", RUNNING, "29 120");
@@ -5630,7 +5630,7 @@ fn keys_and_resizes_during_a_restoration_reach_no_session() {
     ready_on(&mut terminal, 100, ("Held", RUNNING), "39 100");
     terminal.send("z").unwrap();
     received_by(&package, "Held", b"z");
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     shows_row(&mut terminal, &format!("║{RUNNING} Held"));
     enter_on(&mut terminal, "Alpha");
     // Alpha, background throughout, is sized only now that it is selected.
@@ -5749,7 +5749,7 @@ fn real_sessions_show_their_effective_status_and_final_outcomes_in_order() {
     // Initial selection acquires signal, the first row (#266).
     let selected = beneath(&controlled("signal", "Idle"));
     shows(&mut terminal, &selected);
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     lists(
         &terminal,
         &selected,
@@ -6108,7 +6108,7 @@ fn rows_order_by_status_group_daemon_change_time_and_full_session_id() {
         ],
     );
     shows(&mut terminal, &collecting);
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     let mut rows = vec![
         ("Needs attention", "attention new"),
         ("Needs attention", "attention old"),
@@ -6244,7 +6244,7 @@ fn not_connected_rows_and_untimed_finals_sort_by_when_the_monitor_recorded_them(
         ("Failed (exit 4)", "fail old"),
         ("Unavailable", "without"),
     ];
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     lists(&terminal, &selected, &rows);
 
     daemons.push(start(0xc6, Answer::Silent));
@@ -6348,7 +6348,7 @@ fn pastes_reach_the_selected_session_exactly_with_markers_only_when_it_asks() {
     received_by(&package, "Paste", &expected);
     // A modal the read itself opens is no target change for the prefix
     // that read leaves pending after it: prefix+x still exits.
-    read_alone(&mut terminal, monitor, b"\x1dg\x1d");
+    read_alone(&mut terminal, monitor, b"\x07\x1d");
     terminal.send("x").unwrap();
     support::assert_released(&package, &mut terminal, 0);
     assert_eq!(terminal.title().as_deref(), Some(TITLE));
@@ -6564,7 +6564,7 @@ fn a_disconnect_discards_a_pending_prefix() {
         top.starts_with("Gone") && top.contains("Disconnected")
     });
     read_alone(&mut terminal, monitor, b"x");
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     // Gone's row is Disconnected until its passive retry fails, then
     // Unavailable, one column narrower: either may be listed by now.
     listed_with(&terminal, RUNNING, "Other");
@@ -6679,12 +6679,12 @@ fn lost_while_selected(
         ear,
     );
     let mut terminal = outer(package, "c2 monitor");
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     listed_with(&terminal, "Unavailable", "Kept");
     // Reopened over its row, the large drawer highlights it.
     terminal.send(ESCAPE).unwrap();
     drawer_closed(&terminal);
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     enter_on(&mut terminal, "Kept");
     read_only_frame(
         &terminal,
@@ -6819,7 +6819,7 @@ fn killed_and_ended_sessions_stay_read_only_and_are_never_retried() {
     emit(&package, "Lost", &numbered(1..=40));
     frame_rows(&terminal, &controlled("Lost", RUNNING), &[(29, "line40")]);
     let ended = kept(&package, &watched("Ended"), "finish");
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     shows_row(&mut terminal, &format!("║{RUNNING} Ended"));
     terminal.send(ESCAPE).unwrap();
     drawer_closed(&terminal);
@@ -6889,7 +6889,7 @@ fn killed_and_ended_sessions_stay_read_only_and_are_never_retried() {
     );
 
     support::kill_session(&package, &ended);
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     // The final row is listed first; the large drawer opens on Lost, selected,
     // the row below it, and the read-only history shows beside its box.
     shows_row(&mut terminal, "║Failed (signal 1) Ended");
@@ -6910,7 +6910,7 @@ fn killed_and_ended_sessions_stay_read_only_and_are_never_retried() {
             && lines.iter().any(|line| line.trim() == "Failed (signal 1)")
     });
     kept(&package, &watched("Later"), "finish");
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     shows_row(&mut terminal, "Later");
     // Retries of Lost stopped once discovery proved it gone, and Ended was
     // never retried: the supervisor schedules a retry, and logs it, as it
@@ -6975,7 +6975,7 @@ fn failed_clients_retry_with_backoff_until_repaired_or_rejected_for_good() {
     let moved = library.with_file_name(format!("{}.moved", support::LIBRARY));
     fs::rename(&library, &moved).unwrap();
     let mut terminal = outer(&package, "c2 monitor");
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     terminal.send("Fixed").unwrap();
     whole_frame_shows(&terminal, "Fixed unavailable", |screen| {
         drawer_row(screen, |row| row.starts_with("Unavailable /bin/bash"))
@@ -6995,7 +6995,7 @@ fn failed_clients_retry_with_backoff_until_repaired_or_rejected_for_good() {
     // it is opened again.
     terminal.send(ESCAPE).unwrap();
     drawer_closed(&terminal);
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     // Both rows retry, and each retry moves its row to the top as it enters
     // its condition again (DSC-01), so the highlight is put on the rejecting
     // row by searching for it, never by moving it to where the row was.
@@ -7037,7 +7037,7 @@ fn failed_clients_retry_with_backoff_until_repaired_or_rejected_for_good() {
                 && !lines.iter().any(|line| line.contains(RECONNECTING))
         },
     );
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     listed_with(&terminal, RUNNING, "Fixed");
     terminal.send(ESCAPE).unwrap();
     drawer_closed(&terminal);
@@ -7084,7 +7084,7 @@ fn a_contained_panic_is_retried_on_its_own_row() {
     let first = kept(&package, &watched("First"), "finish");
     let second = kept(&package, &watched("Second"), "finish");
     let mut terminal = outer(&package, "CLIMON2_LIBRARY_FAULT=panic:receive c2 monitor");
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     for label in ["First", "Second"] {
         listed_with(&terminal, RUNNING, label);
     }
@@ -7217,13 +7217,13 @@ fn a_session_over_its_memory_limit_becomes_unavailable_read_only_and_is_retried(
         &ear,
     );
     let mut terminal = outer(&package, "c2 monitor");
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     listed_with(&terminal, "Unavailable", "Bloated");
     listed_with(&terminal, "Unavailable", "Other");
     // Reopened over its rows, the large drawer highlights one.
     terminal.send(ESCAPE).unwrap();
     drawer_closed(&terminal);
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     enter_on(&mut terminal, "Bloated");
     read_only_frame(
         &terminal,
@@ -7258,7 +7258,7 @@ fn a_session_over_its_memory_limit_becomes_unavailable_read_only_and_is_retried(
                 && !lines.iter().any(|line| line.contains(RECONNECTING))
         },
     );
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     listed_with(&terminal, "Unavailable", "Other later");
     terminal.send(ESCAPE).unwrap();
     drawer_closed(&terminal);
@@ -7314,11 +7314,11 @@ fn a_session_whose_generations_are_exhausted_keeps_its_cache_and_stops() {
         &package,
         "CLIMON2_MONITOR_FIRST_GENERATION=18446744073709551614 c2 monitor",
     );
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     listed_with(&terminal, "Unavailable", "Kept");
     terminal.send(ESCAPE).unwrap();
     drawer_closed(&terminal);
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     enter_on(&mut terminal, "Kept");
     let cached = |lines: &[&str]| lines[2].trim_end() == "CACHED-LINE";
     read_only_frame(
@@ -7405,7 +7405,7 @@ fn the_host_mirrors_the_application_mouse_tracking_level() {
     host_tracks(&terminal, 1003);
     terminal.send("\x1b[<35;6;4M").unwrap();
     received_by(&package, "Track", b"\x1b[<35;6;3M");
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     shows_row(&mut terminal, "║Running Track");
     host_tracks(&terminal, 1002);
     terminal.send(ESCAPE).unwrap();
@@ -7481,7 +7481,7 @@ fn mouse_events_reach_the_application_translated_and_keep_their_gesture() {
     terminal.send("\x1b[<0;4;4M").unwrap();
     expected.extend(b"\x1b[<0;4;3M");
     received_by(&package, "Mouse", &expected);
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     shows_row(&mut terminal, "║Running Mouse");
     terminal.send("\x1b[<32;5;5M").unwrap();
     terminal.send(ESCAPE).unwrap();
@@ -7491,7 +7491,7 @@ fn mouse_events_reach_the_application_translated_and_keep_their_gesture() {
         .unwrap();
     expected.extend(b"\x1b[<0;9;8M\x1b[<0;9;8m");
     received_by(&package, "Mouse", &expected);
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     shows_row(&mut terminal, "║Running Mouse");
     terminal.send("\x1b[<0;40;3M\x1b[<0;40;3m").unwrap();
     // Outside the list, a press closes it and is used up with the rest of
@@ -7542,7 +7542,7 @@ fn application_focus_follows_selection_menus_and_host_focus_once_each() {
     set_modes(&package, &terminal, "Alpha", b"\x1b[?1004h", "F1");
     let mut alpha = b"\x1b[I".to_vec();
     received_by(&package, "Alpha", &alpha);
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     alpha.extend(b"\x1b[O");
     received_by(&package, "Alpha", &alpha);
     terminal.send(ESCAPE).unwrap();
@@ -7551,14 +7551,14 @@ fn application_focus_follows_selection_menus_and_host_focus_once_each() {
     terminal.send("\x1b[O").unwrap();
     alpha.extend(b"\x1b[O");
     received_by(&package, "Alpha", &alpha);
-    terminal.send("\x1b[O\x1dg").unwrap();
+    terminal.send("\x1b[O\x07").unwrap();
     shows_row(&mut terminal, "║Running Alpha");
     // Escape closes the large drawer; the host then reports focus in.
     terminal.send(ESCAPE).unwrap();
     alpha.extend(b"\x1b[I");
     received_by(&package, "Alpha", &alpha);
 
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     alpha.extend(b"\x1b[O");
     received_by(&package, "Alpha", &alpha);
     listed_with(&terminal, RUNNING, "Beta");
@@ -7567,7 +7567,7 @@ fn application_focus_follows_selection_menus_and_host_focus_once_each() {
     set_modes(&package, &terminal, "Beta", b"\x1b[?1004h", "F2");
     let mut beta = b"\x1b[I".to_vec();
     received_by(&package, "Beta", &beta);
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     beta.extend(b"\x1b[O");
     received_by(&package, "Beta", &beta);
     enter_on(&mut terminal, "Alpha");
@@ -7618,12 +7618,12 @@ fn without_focus_support_sessions_stay_usable_and_nothing_is_shown() {
         let bar = top.trim_end().ends_with(SESSIONS_HINT);
         bar && ["Real", "plain"].iter().any(|label| top_says(top, label))
     });
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     enter_on(&mut terminal, "Real");
     ready_at(&mut terminal, "Real", RUNNING, "29 120");
     terminal.send("u").unwrap();
     received_by(&package, "Real", b"u");
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     enter_on(&mut terminal, "plain");
     let fields = ["Idle", "Acquiring", SESSIONS_HINT];
     let top = session_top_row(usize::from(COLS), "plain", &fields);
@@ -7880,12 +7880,12 @@ fn a_notification_storm_stays_within_the_toast_bound_while_input_responds() {
         })
         .collect();
     let mut terminal = outer(&package, "c2 monitor");
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     listed_with(&terminal, RUNNING, "S7");
     terminal.send(ESCAPE).unwrap();
     drawer_closed(&terminal);
     fs::write(&go, b"").unwrap();
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     for index in 0..8 {
         listed_with(&terminal, ATTENTION, &format!("S{index}E25"));
     }
@@ -7946,7 +7946,7 @@ fn overflowing_titles_are_truncated_statically_with_an_ellipsis() {
     retitle(&package, "Title", "");
     report_state(&package, "Title", "idle");
     // The bar has no room for the status: the list shows it changed.
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     shows_row(&mut terminal, "║Needs attention ");
     terminal.send(ESCAPE).unwrap();
     drawer_closed(&terminal);
@@ -8214,7 +8214,7 @@ fn rendering_keeps_to_its_frame_rate_while_input_the_large_drawer_and_exit_respo
     // The drawer slides on the interface's clock: in a test build the
     // scenario moves it on a tenth of a second at a time until the drawer
     // shows, and again until it has gone.
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     let row = format!("{RUNNING} Tick");
     moving(clock.as_ref(), &mut from, &terminal, |screen| {
         listed_row(screen, &row)
@@ -8427,7 +8427,7 @@ fn inp_06_a_dropped_key_flashes_that_a_session_has_no_content_yet() {
     let hook = format!("CLIMON2_MONITOR_INTERFACE_CLOCK={}", quote(&file));
     let mut terminal = outer(&package, &format!("{hook} c2 monitor"));
     let mut from = 0;
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     moving(Some(&clock), &mut from, &terminal, |screen| {
         drawer_row(screen, |row| row.starts_with("Starting"))
     });
@@ -8685,7 +8685,7 @@ fn a_host_that_stops_reading_stalls_only_its_own_output() {
 
 const ATTENTION: &str = "Needs attention";
 const ACKNOWLEDGED: &str = "Acknowledged";
-/// What prefix+j says when no session qualifies (owner decision on #114).
+/// What Ctrl+F says when no session qualifies (owner decision on #114).
 const NO_ATTENTION: &str = "No sessions need attention";
 
 /// Waits until a whole frame shows `text` anywhere.
@@ -8701,38 +8701,38 @@ fn frame_lacks(terminal: &Terminal, text: &str) {
 /// Opens the large drawer, waits until it lists `label` with `status`, and
 /// cancels it again with Escape.
 fn glance(terminal: &mut Terminal, status: &str, label: &str) {
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     listed_with(terminal, status, label);
     terminal.send(ESCAPE).unwrap();
     drawer_closed(terminal);
 }
 
-/// NOT-03 (Monitor and Fault), INP-01 (Monitor, prefix+j from the empty,
+/// NOT-03 (Monitor and Fault), INP-01 (Monitor, Ctrl+F from the empty,
 /// large drawer, help, take control screen and live screens) and STA-08 (Monitor, jump
-/// case), against real daemons: prefix+j picks the connected session that
+/// case), against real daemons: Ctrl+F picks the connected session that
 /// needs attention with the newest change at the keypress, closes any
 /// overlay, takes control only when the monitor does not hold it, and
 /// acknowledges it once ready. From the empty screen nothing qualifies, so
 /// the body says `No sessions need attention` until it disappears (3 s,
 /// owner decision on #114). Alpha is the initial selection; Beta, then
-/// Gamma report `idle`, and from the open large drawer prefix+j jumps to Gamma,
+/// Gamma report `idle`, and from the open large drawer Ctrl+F jumps to Gamma,
 /// the newer, acquiring it, then from Gamma's live screen to Beta, as Gamma
 /// is acknowledged; from the key introduction to Alpha once it reports
 /// `done`, controlled in the background, so never acquired again. Another
-/// client's attach takes Alpha over, and from Alpha's take control screen prefix+j
+/// client's attach takes Alpha over, and from Alpha's take control screen Ctrl+F
 /// jumps to Gamma once Gamma reports `done`; then, once Alpha reports
-/// `blocked` while the other client shows it, prefix+j takes Alpha back.
+/// `blocked` while the other client shows it, Ctrl+F takes Alpha back.
 /// Beta's daemon killed after Beta reported `done` leaves it Disconnected,
-/// which never qualifies, so prefix+j keeps Alpha selected and says so in
+/// which never qualifies, so Ctrl+F keeps Alpha selected and says so in
 /// the top row's error slot. Each jump's acknowledgement shows only once
 /// its session is ready, never refused.
 #[test]
-fn prefix_j_jumps_to_the_newest_connected_attention_and_acknowledges_it_once_ready() {
+fn ctrl_f_jumps_to_the_newest_connected_attention_and_acknowledges_it_once_ready() {
     let package = Package::new();
     without_first_run_toast(&package);
     let mut terminal = outer(&package, "c2 monitor");
     opened(&mut terminal);
-    terminal.send("\x1dj").unwrap();
+    terminal.send("\x06").unwrap();
     shows(
         &mut terminal,
         &empty_monitor(ROWS, COLS, &[NO_ATTENTION, "Press Ctrl+5 then X to exit."]),
@@ -8743,32 +8743,32 @@ fn prefix_j_jumps_to_the_newest_connected_attention_and_acknowledges_it_once_rea
     ready_at(&mut terminal, "Alpha", RUNNING, "29 120");
     let beta = kept(&package, &watched("Beta"), "finish");
     kept(&package, &watched("Gamma"), "finish");
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     report_state(&package, "Beta", "idle");
     listed_with(&terminal, ATTENTION, "Beta");
     report_state(&package, "Gamma", "idle");
     listed_with(&terminal, ATTENTION, "Gamma");
-    terminal.send("\x1dj").unwrap();
+    terminal.send("\x06").unwrap();
     ready_at(&mut terminal, "Gamma", ACKNOWLEDGED, "29 120");
-    terminal.send("\x1dj").unwrap();
+    terminal.send("\x06").unwrap();
     ready_at(&mut terminal, "Beta", ACKNOWLEDGED, "29 120");
 
     report_state(&package, "Alpha", "done");
     glance(&mut terminal, ATTENTION, "Alpha");
-    terminal.send("\x1d?").unwrap();
+    terminal.send("\x02").unwrap();
     shows_row(&mut terminal, "Exit the monitor");
-    terminal.send("\x1dj").unwrap();
+    terminal.send("\x06").unwrap();
     ready_at(&mut terminal, "Alpha", ACKNOWLEDGED, "29 120");
 
     let mut other = attach(&package, &alpha);
     shows(&mut terminal, &take_control_screen("Alpha", ACKNOWLEDGED));
     report_state(&package, "Gamma", "done");
     glance(&mut terminal, ATTENTION, "Gamma");
-    terminal.send("\x1dj").unwrap();
+    terminal.send("\x06").unwrap();
     ready_at(&mut terminal, "Gamma", ACKNOWLEDGED, "29 120");
     report_state(&package, "Alpha", "blocked");
     glance(&mut terminal, ATTENTION, "Alpha");
-    terminal.send("\x1dj").unwrap();
+    terminal.send("\x06").unwrap();
     ready_at(&mut terminal, "Alpha", ACKNOWLEDGED, "29 120");
     other.wait_for_text(VIEWED_ELSEWHERE).unwrap();
 
@@ -8776,7 +8776,7 @@ fn prefix_j_jumps_to_the_newest_connected_attention_and_acknowledges_it_once_rea
     glance(&mut terminal, ATTENTION, "Beta");
     kill(Pid::from_raw(daemon_of(&package, &beta)), Signal::SIGKILL).unwrap();
     glance(&mut terminal, "Disconnected", "Beta");
-    terminal.send("\x1dj").unwrap();
+    terminal.send("\x06").unwrap();
     let noticed = session_top_row(
         usize::from(COLS),
         &format!("Alpha | {NO_ATTENTION}"),
@@ -8814,9 +8814,9 @@ fn prefix_j_jumps_to_the_newest_connected_attention_and_acknowledges_it_once_rea
 /// deferred acknowledgement). Once Alpha reports `blocked`, its view
 /// scrolled back into history is not viewed: closing the large drawer
 /// there acknowledges nothing until a wheel notch returns the view live. Once
-/// Alpha reports `idle`, prefix+j on a host too small to show it (INP-01's
+/// Alpha reports `idle`, Ctrl+F on a host too small to show it (INP-01's
 /// too-small case) acknowledges it once the host has room again, at a new
-/// size; once it reports `done`, prefix+j from its history (INP-01's
+/// size; once it reports `done`, Ctrl+F from its history (INP-01's
 /// history case) returns its view live and acknowledges it.
 #[test]
 fn acknowledgement_waits_until_viewed_and_closing_help_or_focus_in_never_acknowledges() {
@@ -8832,7 +8832,7 @@ fn acknowledgement_waits_until_viewed_and_closing_help_or_focus_in_never_acknowl
     report_state(&package, "Alpha", "idle");
     top_row_is(&mut terminal, &controlled("Alpha", ATTENTION));
 
-    terminal.send("\x1d?").unwrap();
+    terminal.send("\x02").unwrap();
     shows_row(&mut terminal, "Exit the monitor");
     got.extend(b"\x1b[O");
     received_by(&package, "Alpha", &got);
@@ -8849,7 +8849,7 @@ fn acknowledgement_waits_until_viewed_and_closing_help_or_focus_in_never_acknowl
     terminal.resize(ROWS - 1, COLS).unwrap();
     ready_at(&mut terminal, "Alpha", ATTENTION, "28 120");
 
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     listed_with(&terminal, ATTENTION, "Alpha");
     got.extend(b"\x1b[O");
     received_by(&package, "Alpha", &got);
@@ -8870,11 +8870,11 @@ fn acknowledgement_waits_until_viewed_and_closing_help_or_focus_in_never_acknowl
     terminal.focus(false).unwrap();
     got.extend(b"\x1b[O");
     received_by(&package, "Alpha", &got);
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     listed_with(&terminal, ATTENTION, "Alpha");
     terminal.send("\x1b\x1b[O").unwrap();
     drawer_closed(&terminal);
-    terminal.send("\x1d?").unwrap();
+    terminal.send("\x02").unwrap();
     shows_row(&mut terminal, "Exit the monitor");
     terminal.focus(true).unwrap();
     terminal.send(ESCAPE).unwrap();
@@ -8884,7 +8884,7 @@ fn acknowledgement_waits_until_viewed_and_closing_help_or_focus_in_never_acknowl
     ready_at(&mut terminal, "Alpha", ATTENTION, "28 120");
     terminal.resize(ROWS, COLS).unwrap();
     ready_at(&mut terminal, "Alpha", ATTENTION, "29 120");
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     listed_with(&terminal, ATTENTION, "Alpha");
     // Focus is coalesced (owner decision on #114): only once Alpha has
     // received focus out was the Focus before it answered, so the Escape's
@@ -8910,7 +8910,7 @@ fn acknowledgement_waits_until_viewed_and_closing_help_or_focus_in_never_acknowl
         )
     };
     frame_rows(&terminal, &scrolled("Alpha"), &[(29, "line39")]);
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     listed_with(&terminal, ATTENTION, "Alpha");
     got.extend(b"\x1b[O");
     received_by(&package, "Alpha", &got);
@@ -8927,10 +8927,10 @@ fn acknowledgement_waits_until_viewed_and_closing_help_or_focus_in_never_acknowl
     top_row_is(&mut terminal, &controlled("Alpha scrolled", ATTENTION));
     terminal.resize(3, COLS).unwrap();
     top_row_is(&mut terminal, &format!("{:<120}", "Terminal too small"));
-    // Read before the resize, so the monitor takes prefix+j while too small:
+    // Read before the resize, so the monitor takes Ctrl+F while too small:
     // keys sent just before a resize may be read after it (#1107).
     let monitor = monitor_process(&package).0;
-    read_alone(&mut terminal, monitor, b"\x1dj");
+    read_alone(&mut terminal, monitor, b"\x06");
     terminal.resize(ROWS - 2, COLS).unwrap();
     ready_at(&mut terminal, "Alpha scrolled", ACKNOWLEDGED, "27 120");
 
@@ -8943,7 +8943,7 @@ fn acknowledgement_waits_until_viewed_and_closing_help_or_focus_in_never_acknowl
         &[ATTENTION, "History", SESSIONS_HINT],
     );
     top_row_is(&mut terminal, &history);
-    terminal.send("\x1dj").unwrap();
+    terminal.send("\x06").unwrap();
     top_row_is(&mut terminal, &controlled("Alpha scrolled", ACKNOWLEDGED));
     terminal.send("\x1dx").unwrap();
     assert_released(&package, &mut terminal, 0);
@@ -9001,14 +9001,14 @@ fn the_host_hears_the_attention_state_once_per_change_and_the_clear_on_exit() {
     report_state(&package, "Alpha", "idle");
     top_row_is(&mut terminal, &controlled("Alpha", ATTENTION));
     host_heard(&mut terminal, &[WORKING, BLOCKED]);
-    // Cancelling the large drawer would acknowledge Alpha, so prefix+j closes it.
+    // Cancelling the large drawer would acknowledge Alpha, so Ctrl+F closes it.
     report_state(&package, "Beta", "idle");
     emit(&package, "Beta", b"\x07");
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     listed_with(&terminal, ATTENTION, "Beta");
-    terminal.send("\x1dj").unwrap();
+    terminal.send("\x06").unwrap();
     ready_at(&mut terminal, "Beta", ACKNOWLEDGED, "29 120");
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     listed_with(&terminal, ATTENTION, "Alpha");
     let mut heard = vec![
         title_pushed(),
@@ -9021,7 +9021,7 @@ fn the_host_hears_the_attention_state_once_per_change_and_the_clear_on_exit() {
     ];
     assert_eq!(monitor_signals(&terminal), heard);
     assert_eq!(terminal.title(), Some(own_title(1)));
-    terminal.send("\x1dj").unwrap();
+    terminal.send("\x06").unwrap();
     ready_at(&mut terminal, "Alpha", ACKNOWLEDGED, "29 120");
     host_heard(&mut terminal, &[WORKING, BLOCKED, WORKING]);
     report_state(&package, "Alpha", "done");
@@ -9206,7 +9206,7 @@ fn episode_status(state: &str, episode: u64, second: u32) -> Act {
 /// NOT-01 (Monitor) and NOT-02 (Monitor: the queue), with fake daemons, and
 /// INP-05 (Monitor: toast clicks): a final outcome the first Initial
 /// metadata already knew never toasts (owner decision on #115), while
-/// attention pending at startup toasts once, with the prefix+j hint. A
+/// attention pending at startup toasts once, with the Ctrl+F hint. A
 /// burst of six attention episodes from one session, each under a new
 /// title, shows E1, E2 and E3, then, without a hint, `More events
 /// occurred. Check sessions list` in place of E4 to E6: the queue holds
@@ -9304,7 +9304,7 @@ fn toasts_announce_each_episode_and_final_once_and_queue_three_then_more() {
     no_toast(&terminal);
     rang(&mut terminal, 4);
 
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     listed_with(&terminal, ATTENTION, "E6");
     // A toast the menu brought would begin with the frame that opened it
     // and ring once its title showed: no toast shows, four bells stay
@@ -9313,7 +9313,7 @@ fn toasts_announce_each_episode_and_final_once_and_queue_three_then_more() {
     searching(&terminal, "p");
     terminal.send(ESCAPE).unwrap();
     drawer_closed(&terminal);
-    terminal.send("\x1d?").unwrap();
+    terminal.send("\x02").unwrap();
     shows_row(&mut terminal, "Exit the monitor");
     terminal.send(ESCAPE).unwrap();
     frame_lacks(&terminal, "Exit the monitor");
@@ -9325,7 +9325,7 @@ fn toasts_announce_each_episode_and_final_once_and_queue_three_then_more() {
     toast_coloured(&terminal, &toast(6, "E6", None), AnsiColor::Red, |_| true);
     rang(&mut terminal, 5);
     no_toast(&terminal);
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     listed_with(&terminal, "Failed (exit 1)", "E6");
     listed_with(&terminal, "Succeeded", "known");
     terminal.send(ESCAPE).unwrap();
@@ -9342,11 +9342,11 @@ fn toasts_announce_each_episode_and_final_once_and_queue_three_then_more() {
 /// resize case), through real daemons: Beta's OSC 9;4 progress and an
 /// incomplete OSC 99 chunk request nothing and toast nothing; its OSC 9
 /// text notification needs attention and toasts once, bottom-right in
-/// yellow, `Beta` above the prefix+j hint, ringing one bell. Resized to
+/// yellow, `Beta` above the Ctrl+F hint, ringing one bell. Resized to
 /// 80x25 under it, the toast is 32 cells, 40% of the host, the hint ending
 /// in `…`, with no second bell. While that episode is pending, an OSC 777
 /// notify and a complete OSC 99 notification toast nothing more. Once
-/// prefix+j has acknowledged Beta, dismissing its toast, Done, selected and
+/// Ctrl+F has acknowledged Beta, dismissing its toast, Done, selected and
 /// viewed, exits 3: a final outcome learned while viewed never toasts, not
 /// even once a menu opens (NOT-01). With Alpha selected again, Beta's OSC 777 notify is a new episode and toasts once
 /// more; prefix+x exits at once while it draws.
@@ -9385,7 +9385,7 @@ fn notifications_toast_once_per_episode_and_progress_never_does() {
     );
     retitle(&package, "Beta", "Beta 3");
     glance(&mut terminal, ATTENTION, "Beta 3");
-    terminal.send("\x1dj").unwrap();
+    terminal.send("\x06").unwrap();
     ready_at(&mut terminal, "Beta 3", ACKNOWLEDGED, "29 120");
     no_toast(&terminal);
     assert_eq!(bells(&terminal), 1);
@@ -9394,7 +9394,7 @@ fn notifications_toast_once_per_episode_and_progress_never_does() {
     // would see the title change and soon request attention (`settled`).
     kept(&package, &working(&stepped("Done", &["exit 3"])), "finish");
     glance(&mut terminal, RUNNING, "Done");
-    terminal.send("\x1dgDone\r").unwrap();
+    terminal.send("\x07Done\r").unwrap();
     top_row_is(&mut terminal, &controlled("Done", RUNNING));
     step(&package, "Done", 1);
     let ended = session_top_row(
@@ -9407,7 +9407,7 @@ fn notifications_toast_once_per_episode_and_progress_never_does() {
     assert_eq!(bells(&terminal), 1);
     no_toast(&terminal);
 
-    terminal.send("\x1dgAlpha\r").unwrap();
+    terminal.send("\x07Alpha\r").unwrap();
     top_row_is(&mut terminal, &controlled("Alpha", RUNNING));
     emit(&package, "Beta", b"\x1b]777;notify;Done;All good\x1b\\");
     toast_shown(&terminal, &attention_toast("Beta 3"));
@@ -9452,7 +9452,7 @@ fn tst_08_a_toast_over_the_backdrop_is_not_darkened() {
         screen.lines().next() == Some(live.as_str())
     });
     kept(&package, &watched("Beta"), "finish");
-    terminal.send("\x1dl").unwrap();
+    terminal.send("\x0c").unwrap();
     let dialog = |screen: &str| screen.contains("serves another machine");
     moving(Some(&clock), &mut from, &terminal, dialog);
     emit(&package, "Beta", b"\x1b]9;over\x07");
@@ -9523,7 +9523,7 @@ fn a_covering_toast_stops_viewing_while_keys_and_drags_still_reach_the_session()
     assert_eq!(bells(&terminal), 0);
     no_toast(&terminal);
 
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     toast_shown_with(&terminal, &attention_toast("Alpha 2"), |screen| {
         listed_row(screen, "Needs attention Alpha 2")
     });
@@ -9581,7 +9581,7 @@ fn a_covering_toast_stops_viewing_while_keys_and_drags_still_reach_the_session()
 /// footer; the take control screen another client's takeover leaves shows no
 /// takeover hint, yet the take-control key acquires; Beta's notification
 /// toasts as three rows, `Beta` alone, with no bell, while the host hears
-/// that attention is pending; prefix+j jumps to Beta and prefix+x exits.
+/// that attention is pending; Ctrl+F jumps to Beta and prefix+x exits.
 #[test]
 fn without_key_hints_or_bell_no_hint_shows_and_no_bell_rings() {
     let package = Package::new();
@@ -9606,7 +9606,7 @@ fn without_key_hints_or_bell_no_hint_shows_and_no_bell_rings() {
                 .is_some_and(|row| row.starts_with("SIZE 29 120"))
     });
     kept(&package, &watched("Beta"), "finish");
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     let rows = [(RUNNING, "Beta"), (RUNNING, "Alpha")];
     drawer_shows(&terminal, ("", None), &rows, &[FIRST + 1]);
     terminal.send(ESCAPE).unwrap();
@@ -9628,7 +9628,7 @@ fn without_key_hints_or_bell_no_hint_shows_and_no_bell_rings() {
     emit(&package, "Beta", b"\x1b]9;Build finished\x07");
     toast_shown(&terminal, &toast(8, "Beta", None));
     host_heard(&mut terminal, &[WORKING, BLOCKED]);
-    terminal.send("\x1dj").unwrap();
+    terminal.send("\x06").unwrap();
     whole_frame_shows(&terminal, "Beta acknowledged", |screen| {
         screen.lines().next() == Some(plain("Beta", ACKNOWLEDGED, CONTROLLING).as_str())
     });
@@ -9658,10 +9658,10 @@ fn reported(
 
 /// STA-01, STA-03, STA-04 and STA-05 (Monitor: representative sequences
 /// through a real daemon) and INP-01 (Monitor: uppercase J and a pasted
-/// prefix+j are literal): Seq, the initial selection, reports root
+/// Ctrl+F are literal): Seq, the initial selection, reports root
 /// `working` (Running), then `idle` (Needs attention), then `working`,
 /// which changes nothing shown while attention is pending. Prefix then J,
-/// and a pasted prefix+j, reach Seq as its input, never jumping to Other,
+/// and a pasted Ctrl+F, reach Seq as its input, never jumping to Other,
 /// which needs attention too, and that accepted input clears Seq's
 /// attention: Running. `blocked` needs attention again, and Enter on Seq
 /// acknowledges it; `done` after the acknowledgement needs attention again,
@@ -9699,8 +9699,8 @@ fn representative_status_sequences_show_the_right_row_states() {
         ATTENTION,
     );
     terminal.send("\x1dJ").unwrap();
-    terminal.paste("\x1dj").unwrap();
-    received_by(&package, "Seq", b"\x1dJ\x1dj");
+    terminal.paste("\x06").unwrap();
+    received_by(&package, "Seq", b"\x1dJ\x06");
     top_row_is(&mut terminal, &controlled("Seq", RUNNING));
 
     reported(
@@ -9711,7 +9711,7 @@ fn representative_status_sequences_show_the_right_row_states() {
         "M3",
         ATTENTION,
     );
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     enter_on(&mut terminal, "Seq");
     top_row_is(&mut terminal, &controlled("Seq", ACKNOWLEDGED));
     reported(
@@ -9749,7 +9749,7 @@ fn representative_status_sequences_show_the_right_row_states() {
         ATTENTION,
     );
     terminal.send("z").unwrap();
-    received_by(&package, "Seq", b"\x1dJ\x1djz");
+    received_by(&package, "Seq", b"\x1dJ\x06z");
     top_row_is(&mut terminal, &controlled("Seq", RUNNING));
     terminal.send("\x1dx").unwrap();
     assert_released(&package, &mut terminal, 0);
@@ -9813,7 +9813,7 @@ fn stalled_newer_starts_give_the_oldest_session_its_turn_while_the_monitor_respo
         .collect();
     let mut terminal = outer(&package, "c2 monitor");
     until_served(&ear, 1);
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     // The list cuts each fake's ID: count their rows.
     whole_frame_shows(&terminal, "every session listed", |screen| {
         let rows = drawer_rows(screen);
@@ -9832,7 +9832,7 @@ fn stalled_newer_starts_give_the_oldest_session_its_turn_while_the_monitor_respo
     assert_eq!(served(&ear), [ids[3], ids[0], ids[2], ids[1]]);
     // Exit once the last start has failed: no connection is left whose
     // departure shutdown could not confirm (#118), so exit is clean.
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     // The list cuts each fake's ID: every fake's row says Unavailable.
     whole_frame_shows(&terminal, "every start failed", |screen| {
         let rows = drawer_rows(screen);
@@ -9928,7 +9928,7 @@ fn a_stalled_release_load_is_reported_and_never_holds_up_the_monitor() {
         idle("Stalled"),
         &ear,
     ));
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     enter_on(&mut terminal, stalled);
     let slowly = format!("fake {stalled} | library loading slowly ");
     top_row_starts(&terminal, &slowly);
@@ -9940,14 +9940,14 @@ fn a_stalled_release_load_is_reported_and_never_holds_up_the_monitor() {
         &ear,
     ));
     fs::write(&change, b"").unwrap();
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     listed_with(&terminal, RUNNING, "Loaded");
     listed_with(&terminal, "Starting", &format!("fake {stalled}"));
     terminal.send(ESCAPE).unwrap();
     drawer_closed(&terminal);
     top_row_starts(&terminal, &slowly);
     unstall(&terminal, &library, "Unavailable");
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     listed_with(&terminal, STATUS, "Older");
     terminal.send(ESCAPE).unwrap();
     drawer_closed(&terminal);
@@ -10030,7 +10030,7 @@ fn a_resource_blocked_session_awaits_resources_until_capacity_is_freed() {
         watched,
         &ear,
     ));
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     let awaiting = "Awaiting resources";
     let (gamma_row, beta_row) = (format!("{awaiting} fake {gamma}"), format!("{STATUS} Beta"));
     // The order is read from the frame the wait ended on (#1170).
@@ -10132,7 +10132,7 @@ fn too_many_qualified_workers_is_an_explicit_rejection_before_any_create() {
     whole_frame_shows(&terminal, "the row", |screen| {
         screen.contains("No session selected.")
     });
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     enter_on(&mut terminal, id);
     let why = "the release needs 1 worker threads for each client; \
                monitor.limits.resources.max_workers_per_client allows 0";
@@ -10179,7 +10179,7 @@ fn the_operating_system_descriptor_limit_bounds_admission_until_it_rises() {
     ];
     let mut terminal = outer_sized(&package, "c2 monitor", WIDE);
     top_row_starts(&terminal, "One ");
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     listed_with(&terminal, STATUS, "One");
     listed_with(&terminal, STATUS, "Two");
     let (pid, _) = monitor_process(&package);
@@ -10337,7 +10337,7 @@ fn delete_terminates_or_removes_only_the_confirmed_session() {
     let bravo = kept(&package, &watched("Bravo"), "finish");
     let mut terminal = outer(&package, "c2 monitor");
     ready_at(&mut terminal, "Bravo", RUNNING, "29 120");
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     listed_with(&terminal, RUNNING, "Alpha");
     terminal.send(DELETE).unwrap();
     let bravo_running = ("Bravo", Some(RUNNING));
@@ -10359,7 +10359,7 @@ fn delete_terminates_or_removes_only_the_confirmed_session() {
     terminal.send("after").unwrap();
     received_by(&package, "Bravo", b"after");
 
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     listed_with(&terminal, RUNNING, "Bravo");
     terminal.send(DELETE).unwrap();
     asks(&terminal, bravo_running, TERMINATE, CANCEL_FOCUSED);
@@ -10382,7 +10382,7 @@ fn delete_terminates_or_removes_only_the_confirmed_session() {
             .next()
             .is_some_and(|top| top_says(top, &format!("Alpha | {GONE}")))
     });
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     terminal.send(DELETE).unwrap();
     asks(&terminal, ("Alpha", None), REMOVE, CANCEL_FOCUSED);
     terminal.send("\x1b[C").unwrap();
@@ -10399,12 +10399,12 @@ fn delete_terminates_or_removes_only_the_confirmed_session() {
     assert!(sessions.join(format!("{alpha}.pty")).exists());
     for later in ["Charlie", "Delta"] {
         kept(&package, &watched(later), "finish");
-        terminal.send("\x1dg").unwrap();
+        terminal.send("\x07").unwrap();
         listed_with(&terminal, RUNNING, later);
         terminal.send(ESCAPE).unwrap();
         drawer_closed(&terminal);
     }
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     listed_with(&terminal, RUNNING, "Delta");
     assert!(!terminal.screen().contains("Alpha"));
     terminal.send("\x1dx").unwrap();
@@ -10420,15 +10420,15 @@ fn delete_terminates_or_removes_only_the_confirmed_session() {
 /// acknowledges attention, against real daemons. Calm, the newer, is the
 /// initial selection, which acknowledges nothing, and comes to need
 /// attention under the open large drawer. Inside Delete's dialog on Calm,
-/// prefix+s and prefix+? do nothing (Tab moves the focus as before, and no
+/// Ctrl+G and Ctrl+B do nothing (Tab moves the focus as before, and no
 /// key introduction shows), and Escape cancels back to the large drawer with
 /// Calm still needing attention. Once Asking needs attention too, its
 /// daemon's clock moved past Calm's,
-/// prefix+j inside the dialog on Calm cancels it and jumps to Asking,
+/// Ctrl+F inside the dialog on Calm cancels it and jumps to Asking,
 /// acknowledging it once viewed, while Calm still needs attention; inside
 /// the dialog again, prefix+x exits the monitor, and Calm was never killed.
 #[test]
-fn inside_the_delete_dialog_prefix_j_cancels_and_jumps_and_prefix_x_exits() {
+fn inside_the_delete_dialog_ctrl_f_cancels_and_jumps_and_prefix_x_exits() {
     let package = Package::new();
     without_first_run_toast(&package);
     // A release archive's daemons have no clock hook: there Asking reads
@@ -10439,7 +10439,7 @@ fn inside_the_delete_dialog_prefix_j_cancels_and_jumps_and_prefix_x_exits() {
     kept(&package, &watched("Calm"), "finish");
     let mut terminal = outer(&package, "c2 monitor");
     ready_at(&mut terminal, "Calm", RUNNING, "29 120");
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     listed_with(&terminal, RUNNING, "Asking");
     report_state(&package, "Calm", "idle");
     listed_with(&terminal, ATTENTION, "Calm");
@@ -10447,9 +10447,9 @@ fn inside_the_delete_dialog_prefix_j_cancels_and_jumps_and_prefix_x_exits() {
     terminal.send(DELETE).unwrap();
     let calm = ("Calm", Some(ATTENTION));
     asks(&terminal, calm, TERMINATE, CANCEL_FOCUSED);
-    terminal.send("\x1dg\t").unwrap();
+    terminal.send("\x07\t").unwrap();
     asks(&terminal, calm, TERMINATE, TERMINATE_FOCUSED);
-    terminal.send("\x1d?\t").unwrap();
+    terminal.send("\x02\t").unwrap();
     asks(&terminal, calm, TERMINATE, CANCEL_FOCUSED);
     assert!(!terminal.screen().contains("Exit the monitor"));
     terminal.send(ESCAPE).unwrap();
@@ -10463,9 +10463,9 @@ fn inside_the_delete_dialog_prefix_j_cancels_and_jumps_and_prefix_x_exits() {
     highlight_on(&mut terminal, "Calm");
     terminal.send(DELETE).unwrap();
     asks(&terminal, calm, TERMINATE, CANCEL_FOCUSED);
-    terminal.send("\x1dj").unwrap();
+    terminal.send("\x06").unwrap();
     ready_at(&mut terminal, "Asking", ACKNOWLEDGED, "29 120");
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     listed_with(&terminal, ATTENTION, "Calm");
     highlight_on(&mut terminal, "Calm");
     terminal.send(DELETE).unwrap();
@@ -10498,11 +10498,11 @@ fn until_heard(ear: &Ear, id: &str, what: Heard, count: usize) {
 /// Opens the large drawer until it lists `label` with `status`, then opens it
 /// again, so that it opens with a highlight.
 fn listed_on_reopening(terminal: &mut Terminal, status: &str, label: &str) {
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     listed_with(terminal, status, label);
     terminal.send(ESCAPE).unwrap();
     drawer_closed(terminal);
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     listed_with(terminal, status, label);
 }
 
@@ -10563,7 +10563,7 @@ fn a_held_kill_is_sent_once_and_a_refused_one_keeps_its_row_with_why() {
     );
     let mut terminal = outer(&package, "c2 monitor");
     ready_at(&mut terminal, "Other", RUNNING, "29 120");
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     highlight_on(&mut terminal, "Held");
     terminal.send(DELETE).unwrap();
     let held = ("Held", Some("Unavailable"));
@@ -10584,11 +10584,11 @@ fn a_held_kill_is_sent_once_and_a_refused_one_keeps_its_row_with_why() {
     received_by(&package, "Other", b"still");
 
     fs::write(home.join("refuse"), b"").unwrap();
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     listed_with(&terminal, "Unavailable", "Held");
     enter_on(&mut terminal, "Held");
     top_row_starts(&terminal, "Held | Termination refused: refused by the fake");
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     terminal.send(DELETE).unwrap();
     asks(&terminal, held, TERMINATE, CANCEL_FOCUSED);
     terminal.send(ESCAPE).unwrap();
@@ -10647,7 +10647,7 @@ fn a_lost_kill_is_never_sent_again_and_removal_waits_for_the_outcome_and_cleanup
     listed_on_reopening(&mut terminal, "Unavailable", "Next");
     enter_on(&mut terminal, "Lost");
     top_row_starts(&terminal, "Lost ");
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     terminal.send(DELETE).unwrap();
     let asked = ("Lost", Some("Unavailable"));
     asks(&terminal, asked, TERMINATE, CANCEL_FOCUSED);
@@ -10660,7 +10660,7 @@ fn a_lost_kill_is_never_sent_again_and_removal_waits_for_the_outcome_and_cleanup
 
     fs::write(home.join("final"), b"").unwrap();
     until_heard(&ear, LOST, Heard::Request(LEAVE), 1);
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     listed_with(&terminal, "Terminating", "Lost");
     fs::write(home.join("leave"), b"").unwrap();
     whole_frame_shows(&terminal, "Lost removed", |screen| {
@@ -10670,7 +10670,7 @@ fn a_lost_kill_is_never_sent_again_and_removal_waits_for_the_outcome_and_cleanup
     shows(&mut terminal, &not_controlled_screen("Next", "Unavailable"));
     let probed = times_heard(&ear, LOST, Heard::Connected);
     until_heard(&ear, LOST, Heard::Connected, probed + 2);
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     listed_with(&terminal, "Unavailable", "Next");
     assert!(!terminal.screen().contains("Lost"));
     terminal.send("\x1dx").unwrap();

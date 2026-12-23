@@ -88,14 +88,14 @@ fn listed_as(hub: &Hub, state: Value) -> Value {
     })
 }
 
-/// Opens `monitor`'s links dialog with prefix+l, once its large sessions
+/// Opens `monitor`'s links dialog with Ctrl+L, once its large sessions
 /// drawer is closed: the dialog does not open over it (KEY-04, #851).
 fn open(monitor: &mut Terminal) {
     if drawer::any(&monitor.screen()) {
         escape(monitor);
         drawer::wait_closed(monitor);
     }
-    monitor.send("\x1dl").unwrap();
+    monitor.send("\x0c").unwrap();
     in_box(monitor, LINKS, &["[ P Pair ]"]);
 }
 

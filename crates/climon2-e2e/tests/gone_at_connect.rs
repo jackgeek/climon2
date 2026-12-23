@@ -96,7 +96,7 @@ fn a_session_that_ends_while_the_monitor_connects_shows_as_gone() {
     shows(&terminal, "the monitor done connecting", |screen| {
         screen.contains("No session selected.") && !screen.contains("Connecting")
     });
-    terminal.send("\x1dg").unwrap();
+    terminal.send("\x07").unwrap();
     shows(&terminal, "the session listed Unavailable", |screen| {
         support::drawer::large(screen).is_some_and(|large| {
             let mut rows = large.rows.iter();

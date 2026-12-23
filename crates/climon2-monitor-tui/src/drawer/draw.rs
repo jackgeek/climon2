@@ -5,7 +5,8 @@
 //! the top, and the tint or an edge where no session frame sets the drawer
 //! apart. Where each row goes is [`super::rows`]'s. Pure.
 use super::{
-    Edge, Place, SessionsDrawer,
+    Edge, Place, SessionsDrawer, Shape,
+    blocks::block,
     rows::{Slot, ends},
 };
 use crate::{
@@ -105,24 +106,39 @@ impl SessionsDrawer {
         }
     }
 
-    /// One row in `slot`: its first line, a blank line, its third line and
-    /// its rule. The highlight fills its lines inside the margins, while
-    /// the drawer has the keys; the selected row is framed like a tab, over
-    /// the rules above and below it.
+    /// One row in `slot`, as its shape says: its first line, a blank line,
+    /// its third line and its rule, or its block. The highlight fills its
+    /// lines inside the margins, or the block's whole line, while the drawer
+    /// has the keys; the selected row is framed like a tab, over the rules
+    /// above and below it, or its block marked.
     fn row(&self, look: &Look<'_>, row: &View, slot: Slot, buffer: &mut Buffer) {
         let highlighted = look.keys && self.highlight.as_ref() == Some(&row.id);
         let highlight = highlighted.then(|| look.theme.drawer_highlight());
         let selected = look.selected == Some(&row.id);
         let reversed = highlight.is_some_and(Highlight::reverses);
         lit(highlight, slot.inside(), buffer, |buffer| {
-            texts((look.theme, reversed), row, (slot, selected), buffer);
-            if let Some(rule) = slot.rule() {
-                ruled(look.theme, rule, buffer);
-            }
-            if selected {
-                tab(look.frame(), slot, buffer);
-            }
+            match slot.shape {
+                Shape::Lines => lines((look, reversed), row, (slot, selected), buffer),
+                Shape::Blocks => block(look, row, (slot, selected), buffer),
+            };
         });
+    }
+}
+
+/// The small drawer's row: its texts, its rule and, while `selected`, its
+/// frame, on a highlighted row drawn `reversed` or not.
+fn lines(
+    (look, reversed): (&Look<'_>, bool),
+    row: &View,
+    (slot, selected): (Slot, bool),
+    buffer: &mut Buffer,
+) {
+    texts((look.theme, reversed), row, (slot, selected), buffer);
+    if let Some(rule) = slot.rule() {
+        ruled(look.theme, rule, buffer);
+    }
+    if selected {
+        tab(look.frame(), slot, buffer);
     }
 }
 
@@ -246,7 +262,7 @@ pub(super) fn frame(look: &Look<'_>, place: Place, buffer: &mut Buffer) {
         Edge::Dialog { lined } => {
             look.dialog(lined).draw(area, "sessions", buffer);
         }
-        Edge::Ruled { framed } => {
+        Edge::Ruled { framed, .. } => {
             if !framed {
                 set_apart(look, area, line, buffer);
             }
@@ -294,7 +310,10 @@ mod tests {
         };
         let place = Place {
             area: Rect::new(0, 0, 20, 9),
-            edge: Edge::Ruled { framed: false },
+            edge: Edge::Ruled {
+                framed: false,
+                shape: Shape::Lines,
+            },
         };
         let mut buffer = Buffer::empty(place.area);
         drawer.render(&look, place, &mut buffer);
@@ -348,7 +367,10 @@ mod tests {
         };
         let place = Place {
             area: Rect::new(0, 0, 20, 5),
-            edge: Edge::Ruled { framed: true },
+            edge: Edge::Ruled {
+                framed: true,
+                shape: Shape::Lines,
+            },
         };
         let mut buffer = Buffer::empty(place.area);
         drawer.render(&look, place, &mut buffer);

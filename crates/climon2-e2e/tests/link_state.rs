@@ -118,7 +118,7 @@ fn redialled(relay: &StandInRelay, dials: usize) {
 /// Selects the one row `text` finds from a freshly opened large drawer, and waits until
 /// its top row holds each of `top` and the screen `overlay`.
 fn opened(monitor: &mut Terminal, text: &str, top: &[&str], overlay: &str) {
-    monitor.send("\x1dg").unwrap();
+    monitor.send("\x07").unwrap();
     support::drawer::wait_open(monitor);
     monitor.send(text).unwrap();
     monitor.wait_for_text(text).unwrap();
@@ -217,7 +217,7 @@ fn sel_05_to_sel_07_each_down_relay_says_why_in_its_rows_strip_and_chrome() {
     if monitor.wait_for_screen(small).is_err() {
         panic!("the small drawer never said why:\n{}", monitor.screen());
     }
-    monitor.send("\x13\x1dg").unwrap();
+    monitor.send("\x13\x07").unwrap();
     support::drawer::wait_open(&mut monitor);
     // A minute after the cut the relay is dialled again and refuses the
     // link as on hold, which a slow runner may reach first against a
@@ -318,7 +318,7 @@ fn slotted(monitor: &Terminal, wanted: &str, colours: &[Color]) -> usize {
 
 /// Selects the one row `text` finds from a freshly opened large drawer.
 fn selects(monitor: &mut Terminal, text: &str) {
-    monitor.send("\x1dg").unwrap();
+    monitor.send("\x07").unwrap();
     support::drawer::wait_open(monitor);
     monitor.send(text).unwrap();
     lists(monitor, &[&[text]]);
@@ -389,7 +389,7 @@ fn lnk_07_the_links_slot_shows_where_the_selected_session_comes_from() {
         Color::Default,
     ];
     slotted(&monitor, "○●○○ held", &lost);
-    monitor.send("\x1dg").unwrap();
+    monitor.send("\x07").unwrap();
     support::drawer::wait_open(&mut monitor);
     lists(
         &mut monitor,
@@ -501,16 +501,16 @@ fn sel_09_the_sessions_drawer_has_no_link_actions() {
     // which is not the sessions drawer (#512, #853).
     // The screen replaces the large drawer: its title can show before its
     // lines do, so wait for the line.
-    monitor.send("\x1b\x1b[I\x1d?").unwrap();
+    monitor.send("\x1b\x1b[I\x02").unwrap();
     shows(&mut monitor, " key bindings ");
     let listed = |screen: &str| {
         let links = screen.lines().find(|line| line.contains("Monitor links"));
-        links.is_some_and(|line| line.contains("Ctrl+5 then L"))
+        links.is_some_and(|line| line.contains(" Ctrl+L "))
     };
     if monitor.wait_for_screen(listed).is_err() {
         panic!("{}", monitor.screen());
     }
-    monitor.send("\x1b\x1b[I\x1dg").unwrap();
+    monitor.send("\x1b\x1b[I\x07").unwrap();
     support::drawer::wait_open(&mut monitor);
     monitor.send("pdrfel").unwrap();
     lists(&mut monitor, &[]);

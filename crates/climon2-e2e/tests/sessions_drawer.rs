@@ -371,7 +371,7 @@ fn drw_11_moving_between_small_and_large_never_resizes_without_colour_replies() 
 }
 
 /// CHR-12 and DRW-11 (Monitor, #911; owner decision Q13 on #858): with
-/// the drawers' changes lasting seconds, prefix+g opens the large drawer
+/// the drawers' changes lasting seconds, Ctrl+G opens the large drawer
 /// over the hidden drawer's full-width session, keys typed while it slides
 /// in going to its search, and Escape slides it out: the session is never
 /// resized and gets none of the keys, and once it is out the session's
@@ -385,7 +385,7 @@ fn chr_12_the_large_drawer_covers_the_session_and_uncovers_it() {
     let mut terminal = monitor_with(&package, REPLIES);
     sized(&package, &terminal, "Alpha", FULL);
     let before = sizes(&package, "Alpha").len();
-    terminal.send("\x1dgzz").unwrap();
+    terminal.send("\x07zz").unwrap();
     shows(&terminal, "the large drawer searching", |screen| {
         searched(screen, "zz")
     });
@@ -522,7 +522,7 @@ fn drw_04_enter_a_click_and_alt_arrows_switch_sessions() {
     });
     // DRW-10: Delete session with the focus in the drawer asks about the
     // highlighted row, not the selected one; Escape cancels it.
-    terminal.send("\x13\x1b[B\x1dk").unwrap();
+    terminal.send("\x13\x1b[B\x0b").unwrap();
     shows(&terminal, "the confirmation for the highlight", |screen| {
         let mut lines = screen
             .lines()
@@ -632,7 +632,7 @@ fn framed(
         && line(9, ["─", "▀"][usize::from(rows[1].selected)].repeat(width))
 }
 
-/// DRW-10 (Monitor, #1476): prefix+j with the focus in the small drawer
+/// DRW-10 (Monitor, #1476): Ctrl+F with the focus in the small drawer
 /// returns the focus to the session, then jumps to the one that needs
 /// attention: its row is then the selected one, and a typed key reaches it.
 #[test]
@@ -657,7 +657,7 @@ fn drw_10_a_jump_from_the_small_drawer_returns_the_focus() {
             .iter()
             .any(|row| row.status == "Needs attention" && !row.selected)
     });
-    terminal.send("\x1dj").unwrap();
+    terminal.send("\x06").unwrap();
     shows(&terminal, "the jump", |screen| {
         let selected = small(screen).into_iter().find(|row| row.selected);
         ready(screen, "Beta") && selected.is_some_and(|row| row.label.starts_with('B'))
@@ -676,7 +676,7 @@ fn drw_10_a_jump_from_the_small_drawer_returns_the_focus() {
 /// goes after everything the read typed, so the restoration it brings
 /// refuses none of it. The commands: the `Ctrl+S` that closes the focused
 /// small drawer (with a key, then a paste), Hide all drawers and its
-/// restore (prefix+h), and Toggle chrome off and on from the palette.
+/// restore (Ctrl+O), and Toggle chrome off and on from the palette.
 #[test]
 fn a_key_or_paste_read_with_a_command_that_resizes_the_session_reaches_it() {
     let package = Package::new();
@@ -712,8 +712,8 @@ fn a_key_or_paste_read_with_a_command_that_resizes_the_session_reaches_it() {
     let reach = |terminal: &mut Terminal, read: &[u8], wanted: &[u8], size| {
         read_reaches(&package, (terminal, monitor), read, (wanted, size));
     };
-    reach(&mut terminal, b"\x1dhy", b"y", (ROWS, COLS));
-    reach(&mut terminal, b"\x1dhz", b"z", full);
+    reach(&mut terminal, b"\x0fy", b"y", (ROWS, COLS));
+    reach(&mut terminal, b"\x0fz", b"z", full);
     for (wanted, size) in [(b"w", (ROWS - 1, COLS)), (b"v", full)] {
         terminal.send("\x10").unwrap();
         shows(&terminal, "the command palette", |screen| {

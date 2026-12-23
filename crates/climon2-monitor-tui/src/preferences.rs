@@ -31,13 +31,17 @@ pub(crate) enum SessionsDrawer {
 /// A choice that is on or off.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Switch {
+    /// Whether the sessions drawer beside the session is collapsed, apart
+    /// from whether it is open.
+    DrawerCollapsed,
     Chrome,
     DrawersHidden,
     Bell,
     FirstRunHintShown,
 }
 
-const SWITCHES: [(&str, Switch); 4] = [
+const SWITCHES: [(&str, Switch); 5] = [
+    ("sessions_drawer_collapsed", Switch::DrawerCollapsed),
     ("chrome", Switch::Chrome),
     ("drawers_hidden", Switch::DrawersHidden),
     ("bell", Switch::Bell),
@@ -60,6 +64,7 @@ pub(crate) enum Choice {
 pub(crate) struct Choices {
     pub(crate) key_mode: Option<KeyMode>,
     pub(crate) sessions_drawer: SessionsDrawer,
+    pub(crate) sessions_drawer_collapsed: bool,
     pub(crate) small_width: Option<u16>,
     pub(crate) chrome: bool,
     pub(crate) drawers_hidden: bool,
@@ -72,6 +77,7 @@ impl Default for Choices {
         Self {
             key_mode: None,
             sessions_drawer: SessionsDrawer::Hidden,
+            sessions_drawer_collapsed: false,
             small_width: None,
             chrome: true,
             drawers_hidden: false,
@@ -87,24 +93,28 @@ impl Choices {
             Choice::KeyMode(mode) => self.key_mode = Some(mode),
             Choice::SessionsDrawer(drawer) => self.sessions_drawer = drawer,
             Choice::SmallWidth(cells) => self.small_width = Some(cells),
-            Choice::Switch(switch, on) => *self.switch(switch) = on,
+            Choice::Switch(switch, on) => self.set(switch, on),
         }
         self
     }
 
-    fn switch(&mut self, switch: Switch) -> &mut bool {
-        match switch {
-            Switch::Chrome => &mut self.chrome,
-            Switch::DrawersHidden => &mut self.drawers_hidden,
-            Switch::Bell => &mut self.bell,
-            Switch::FirstRunHintShown => &mut self.first_run_hint_shown,
-        }
+    fn set(&mut self, switch: Switch, on: bool) {
+        // In the order [`Switch`] declares them.
+        let switches = [
+            &mut self.sessions_drawer_collapsed,
+            &mut self.chrome,
+            &mut self.drawers_hidden,
+            &mut self.bell,
+            &mut self.first_run_hint_shown,
+        ];
+        *switches[switch as usize] = on;
     }
 
     /// Every choice this monitor knows, for a new file.
     fn all(self) -> Vec<Choice> {
         let mut all = vec![
             Choice::SessionsDrawer(self.sessions_drawer),
+            Choice::Switch(Switch::DrawerCollapsed, self.sessions_drawer_collapsed),
             Choice::Switch(Switch::Chrome, self.chrome),
             Choice::Switch(Switch::DrawersHidden, self.drawers_hidden),
             Choice::Switch(Switch::Bell, self.bell),
@@ -348,9 +358,10 @@ mod tests {
         }
     }
 
-    const EVERY_CHOICE: [Choice; 7] = [
+    const EVERY_CHOICE: [Choice; 8] = [
         Choice::KeyMode(KeyMode::Prefixed),
         Choice::SessionsDrawer(SessionsDrawer::Small),
+        Choice::Switch(Switch::DrawerCollapsed, true),
         Choice::SmallWidth(40),
         Choice::Switch(Switch::Chrome, false),
         Choice::Switch(Switch::DrawersHidden, true),
@@ -361,6 +372,7 @@ mod tests {
     const CHANGED: Choices = Choices {
         key_mode: Some(KeyMode::Prefixed),
         sessions_drawer: SessionsDrawer::Small,
+        sessions_drawer_collapsed: true,
         small_width: Some(40),
         chrome: false,
         drawers_hidden: true,
@@ -395,6 +407,7 @@ mod tests {
         for choice in [
             Choice::KeyMode(KeyMode::Direct),
             Choice::SessionsDrawer(SessionsDrawer::Hidden),
+            Choice::Switch(Switch::DrawerCollapsed, false),
             Choice::SmallWidth(8),
             Choice::Switch(Switch::Chrome, true),
             Choice::Switch(Switch::DrawersHidden, false),
@@ -419,7 +432,7 @@ mod tests {
         preferences.choose(Choice::Switch(Switch::Bell, false));
         assert_eq!(
             home.text(),
-            "version = 1\nsessions_drawer = \"hidden\"\nchrome = true\ndrawers_hidden = false\nbell = false\nfirst_run_hint_shown = false\n"
+            "version = 1\nsessions_drawer = \"hidden\"\nsessions_drawer_collapsed = false\nchrome = true\ndrawers_hidden = false\nbell = false\nfirst_run_hint_shown = false\n"
         );
     }
 
@@ -477,6 +490,11 @@ mod tests {
                 "sessions_drawer must be \"hidden\" or \"small\"",
             ),
             (
+                "sessions_drawer_collapsed",
+                "\"yes\"",
+                "sessions_drawer_collapsed must be true or false",
+            ),
+            (
                 "small_width",
                 "7",
                 "small_width must be a whole number from 8 to 65535",
@@ -505,7 +523,7 @@ mod tests {
             ),
         ] {
             let home = home();
-            let others = "version = 1\nkey_mode = \"prefixed\"\nsessions_drawer = \"small\"\nsmall_width = 40\nchrome = false\ndrawers_hidden = true\nbell = false\nfirst_run_hint_shown = true\n";
+            let others = "version = 1\nkey_mode = \"prefixed\"\nsessions_drawer = \"small\"\nsessions_drawer_collapsed = true\nsmall_width = 40\nchrome = false\ndrawers_hidden = true\nbell = false\nfirst_run_hint_shown = true\n";
             let text = others
                 .lines()
                 .map(|line| match line.split_once(" = ") {
@@ -523,6 +541,10 @@ mod tests {
                 },
                 "sessions_drawer" => Choices {
                     sessions_drawer: SessionsDrawer::Hidden,
+                    ..CHANGED
+                },
+                "sessions_drawer_collapsed" => Choices {
+                    sessions_drawer_collapsed: false,
                     ..CHANGED
                 },
                 "small_width" => Choices {
@@ -770,6 +792,7 @@ mod tests {
         let Choices {
             key_mode,
             sessions_drawer,
+            sessions_drawer_collapsed,
             small_width,
             chrome,
             drawers_hidden,
@@ -785,6 +808,10 @@ mod tests {
             (
                 "sessions_drawer",
                 Some(value(Choice::SessionsDrawer(sessions_drawer))),
+            ),
+            (
+                "sessions_drawer_collapsed",
+                Some(sessions_drawer_collapsed.to_string()),
             ),
             (
                 "small_width",
