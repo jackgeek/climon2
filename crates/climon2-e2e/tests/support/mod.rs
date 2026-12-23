@@ -16,6 +16,9 @@ pub mod frames;
 /// Only the Library-layer suites use it.
 #[allow(dead_code)]
 pub mod library;
+/// Only the links dialog's suites use it (#2068).
+#[allow(dead_code)]
+pub mod links_dialog;
 /// Only the Pair-layer suites use these (#501).
 #[allow(dead_code)]
 pub mod pair;

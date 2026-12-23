@@ -139,6 +139,12 @@ pub fn themed_monitor(hub: &Package, tui: Value, chrome: bool) -> Terminal {
     spawn_hub(hub, (serde_json::json!({}), &[]), (chrome, HUB_COLS), tui)
 }
 
+/// [`framed_monitor_in`] with no `monitor` section, whose configuration
+/// sets the settings `tui` under `tui` (#2068).
+pub fn framed_themed_monitor(hub: &Package, tui: Value, env: &[(&str, &str)]) -> Terminal {
+    spawn_hub(hub, (serde_json::json!({}), env), (true, HUB_COLS), tui)
+}
+
 /// A hub monitor as [`hub_monitor_in`] starts it, with chrome and key
 /// hints on if `chrome`, on a host `cols` wide, and with the other `tui`
 /// settings `tui` sets.
