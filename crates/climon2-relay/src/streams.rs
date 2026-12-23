@@ -725,7 +725,7 @@ impl Stream {
         let controls = match &event.data {
             Data::Granted(_) => true,
             Data::Revoked(_) => false,
-            Data::Response(response) if yielded(&response.answer) && self.controls => false,
+            Data::Response(response) if self.gives_up(&response.answer) => false,
             _ => return,
         };
         let what = [
@@ -735,6 +735,12 @@ impl Stream {
         let monitor = &self.monitor;
         tracing::info!(session = %self.id, monitor, "{}", what[usize::from(controls)]);
         self.controls = controls;
+    }
+
+    /// Whether `answer` ends the control this client has: a Yield that took
+    /// effect does.
+    fn gives_up(&self, answer: &Answer) -> bool {
+        self.controls && yielded(answer)
     }
 
     /// A drain found nothing more: the client's end, a failed drain, which

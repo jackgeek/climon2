@@ -19,8 +19,6 @@ pub(crate) fn request(
 ) -> Request {
     use climon2_embed::request::{Paste, Request as Asked};
     let arguments = match request {
-        Asked::Acquire => Arguments::TakeControl(generation),
-        Asked::Yield => Arguments::Yield(generation),
         Asked::Retake(period) => Arguments::Retake(Retake {
             generation,
             period: *period,
@@ -32,10 +30,21 @@ pub(crate) fn request(
             bytes: bytes.clone(),
         }),
         Asked::Annotate(change) => Arguments::SetAnnotations(set_annotations(change)),
-        Asked::PullClipboard => Arguments::PullClipboard,
-        held => authorized(held),
+        other => valueless(other, generation),
     };
     Request { id, arguments }
+}
+
+/// A request that carries nothing of its own but the stream's
+/// `generation`, or nothing at all; any other carries its authority.
+fn valueless(request: &climon2_embed::request::Request, generation: u64) -> Arguments {
+    use climon2_embed::request::Request as Asked;
+    match request {
+        Asked::Acquire => Arguments::TakeControl(generation),
+        Asked::Yield => Arguments::Yield(generation),
+        Asked::PullClipboard => Arguments::PullClipboard,
+        held => authorized(held),
+    }
 }
 
 /// Set annotations (#862): the fields `change` names, its colour's native

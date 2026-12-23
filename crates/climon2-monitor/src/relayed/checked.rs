@@ -46,11 +46,17 @@ impl Checked {
     /// hub monitor checks; it is noted for the records after it.
     pub(super) fn admits(&mut self, data: &Data) -> bool {
         match data {
-            Data::Response(response) => return self.answered(response),
-            Data::InitialMetadata(_) => self.described = true,
-            Data::Annotations(values) => return self.annotated(values),
-            Data::LastScreenStart(_) => return self.last_begins(),
-            _ => {}
+            Data::Response(response) => self.answered(response),
+            Data::Annotations(values) => self.annotated(values),
+            Data::LastScreenStart(_) => self.last_begins(),
+            other => self.noted(other),
+        }
+    }
+
+    /// Notes whether `data`, which may always come, is Initial metadata.
+    fn noted(&mut self, data: &Data) -> bool {
+        if matches!(data, Data::InitialMetadata(_)) {
+            self.described = true;
         }
         true
     }
