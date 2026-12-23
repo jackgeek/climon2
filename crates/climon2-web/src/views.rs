@@ -590,9 +590,12 @@ mod tests {
             let sent = framed(vec![long, after.clone()]);
             let mut stream = browser.get_ref().try_clone().unwrap();
             let sending = std::thread::spawn(move || stream.write_all(&sent).unwrap());
-            give_up::wait_for("all of it to be taken", || {
+            // The connection can hold all of it unread, so a writer that is
+            // done says nothing of what was read: the close does. It is looked
+            // for only then, as `quiet` would make the writer's side not wait.
+            give_up::wait_for("all of it to be sent and the close to arrive", || {
                 hall.turn(&[true], AT + SECOND);
-                sending.is_finished().then_some(())
+                (sending.is_finished() && !quiet(browser.get_ref())).then_some(())
             });
             sending.join().unwrap();
             let Frame::Close(Some(frame)) = browser.read().unwrap() else {
