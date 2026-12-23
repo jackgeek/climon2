@@ -304,11 +304,16 @@ impl Router {
     /// a right-click (#2048). The byte after it still decides whether a
     /// sequence follows; if one does, only its rest is sent.
     pub(crate) fn release(&mut self) -> Option<Routed> {
-        let lone = matches!(self.scan, Scan::Escape) && !self.released;
-        let lone = lone && !self.click_paste.awaited();
-        let releasable = lone && !self.routing.pending() && self.prefix != ESC && !self.kitty;
+        let releasable = self.lone_escape() && !self.routing.pending() && self.prefix != ESC;
         self.released |= releasable;
         releasable.then_some(Routed::Key(Key::Escape))
+    }
+
+    /// Whether the reads so far end with an Escape not yet released that
+    /// begins no sequence the host is known to send.
+    fn lone_escape(&self) -> bool {
+        let unreleased = matches!(self.scan, Scan::Escape) && !self.released;
+        unreleased && !self.kitty && !self.click_paste.awaited()
     }
 
     fn route(&mut self, tokens: Vec<Token>) -> Vec<Routed> {
