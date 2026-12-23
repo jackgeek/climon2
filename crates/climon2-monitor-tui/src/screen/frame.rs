@@ -105,6 +105,7 @@ impl Screen {
             framed,
             theme: scene.theme,
             tint: scene.tint,
+            shape: scene.drawer.shape(),
         };
         let row = Rect { height: 1, ..area };
         let spots = band::band(status, &mut drawn, (row, left), form);

@@ -201,11 +201,16 @@ impl Interface {
 
     /// A report on the status drawer or bar (chrome.md, "Mouse"): a click on
     /// the label opens the annotations editor, on the links slot the links
-    /// dialog and on the hint the command palette; anything else does
-    /// nothing and never reaches the session.
+    /// dialog, on the hint the command palette and on `⌕` the sessions list,
+    /// and on `≪` or `≫` collapses the sessions drawer or restores it;
+    /// anything else does nothing and never reaches the session.
     fn status_click(&mut self, mouse: Mouse, spot: Option<Spot>) -> Option<Ending> {
         let spot = spot.filter(|_| mouse.gesture() == mouse::Gesture::Click)?;
-        self.command(spot.command())
+        let Some(command) = spot.command() else {
+            self.fold_drawer();
+            return None;
+        };
+        self.command(command)
     }
 
     /// A vertical wheel notch, with no modal open, scrolls the selected

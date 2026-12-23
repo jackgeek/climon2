@@ -1,0 +1,476 @@
+//! The collapsed sessions drawer (#1478;
+//! docs/for-humans/behaviour/monitor/sessions-drawer.md, "The collapsed
+//! drawer") through the packaged product: `≪` on the band collapses the
+//! small drawer to one block a session with its status letter and `≫`
+//! restores it, the session resized once for each; keys, clicks and the
+//! wheel act as in the small drawer; and the collapse is kept while the
+//! drawer is hidden and across a restart. Nothing here needs a test hook, so
+//! every test also runs against a release archive.
+#![cfg(any(target_os = "macos", target_os = "linux"))]
+
+#[allow(dead_code)]
+mod support;
+
+use climon2_test_term::{
+    AnsiColor, Color, Mouse, MouseButton, Options, Terminal, give_up,
+    look::{self, Block},
+};
+use std::{fs, process::Stdio};
+use support::{Package, scripted_to, sizes};
+
+const ROWS: u16 = 30;
+const COLS: u16 = 120;
+/// The session's columns inside the session frame and its padding, with no
+/// drawer beside it.
+const FULL: u16 = COLS - 4;
+/// The small drawer's default width, 20% of the host, and the collapsed
+/// one's.
+const SMALL: u16 = 24;
+const COLLAPSED: u16 = 5;
+/// Where `≪` and `≫` are on the band.
+const COLLAPSE: (usize, usize) = (0, SMALL as usize - 2);
+const RESTORE: (usize, usize) = (0, 2);
+/// Escape, then a focus report that nothing takes: a lone Escape waits for
+/// the byte after it.
+const ESCAPE: &str = "\x1b\x1b[I";
+
+/// A host that answers its colours: a pale red, a cyan, a bright black, and
+/// gray on black.
+const ANSWERS: &[(usize, [u8; 3])] = &[
+    (1, [255, 200, 200]),
+    (6, [0, 200, 200]),
+    (8, [80, 80, 80]),
+    (256, [200, 200, 200]),
+    (257, [0, 0, 0]),
+];
+/// On that host, black moved 22% toward the gray, and so the cyan.
+const BRIGHT: Color = Color::Rgb(44, 44, 44);
+const BRIGHT_CYAN: Color = Color::Rgb(44, 200, 200);
+const BLACK: Color = Color::Rgb(0, 0, 0);
+const WHITE: Color = Color::Rgb(255, 255, 255);
+
+/// Preferences that open the small drawer collapsed.
+const COLLAPSED_SMALL: &str = "sessions_drawer = \"small\"\nsessions_drawer_collapsed = true\n";
+
+/// Saves Don't show again and `more` preferences, and gives a loaded host
+/// patient deadlines.
+fn configure(package: &Package, more: &str) {
+    let home = package.isolation.climon2_home();
+    let saved = format!("version = 1\nfirst_run_hint_shown = true\n{more}");
+    fs::write(home.join("monitor-preferences.toml"), saved).unwrap();
+    let deadlines = ["load_ms", "start_ms", "operation_ms"]
+        .map(|name| format!("{name} = 60000"))
+        .join("\n");
+    let config = format!("[monitor.limits.deadlines]\n{deadlines}\n");
+    fs::write(home.join("config.toml"), config).unwrap();
+}
+
+/// A kept session titled `title`, started with `options`, that reports
+/// `state`; shows its terminal's rows and columns each time they change and
+/// appends them to `$HOME/<title>.sizes`; appends every byte it receives to
+/// `$HOME/<title>.got`; and ends with the code `$HOME/<title>.exit` holds,
+/// or 0 once `$HOME/finish` exists.
+fn session(package: &Package, title: &str, state: &str, options: &[&str]) {
+    let script = format!(
+        "printf '\\033]7501;state={state}\\033\\\\\\033]2;{title}\\007'; stty raw -echo; \
+         cat </dev/tty >\"$HOME/{title}.got\" & p=; \
+         until [ -e \"$HOME/finish\" ]; do \
+         s=$(stty size </dev/tty); if [ \"$s\" != \"$p\" ]; then \
+         printf '\\033[H\\033[2Jsize %s' \"$s\"; echo \"$s\" >> \"$HOME/{title}.sizes\"; \
+         p=$s; fi; if [ -s \"$HOME/{title}.exit\" ]; then \
+         exit \"$(cat \"$HOME/{title}.exit\")\"; fi; sleep 0.05; done"
+    );
+    let command = ["--detached", "/bin/bash", "-c", &script];
+    let args = [&["exec"], options, &command].concat();
+    let output = scripted_to(package, "c2", &args, Stdio::piped());
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+}
+
+/// Has the session titled `title` exit with `code`.
+fn end(package: &Package, title: &str, code: &str) {
+    let path = package.isolation.home().join(format!("{title}.exit"));
+    fs::write(path, code).unwrap();
+}
+
+/// `c2 monitor` on a host `rows` tall that takes 24-bit colour and answers
+/// for `colours`, with `environment` added.
+fn monitor(
+    package: &Package,
+    rows: u16,
+    colours: &'static [(usize, [u8; 3])],
+    environment: &[(&str, &str)],
+) -> Terminal {
+    let mut command = package.command("c2");
+    command.arg("monitor");
+    command.env("COLORTERM", "truecolor");
+    for (name, value) in environment {
+        command.env(name, value);
+    }
+    let options = Options {
+        colours,
+        ..Options::default()
+    };
+    Terminal::spawn_with(command, rows, COLS, options).unwrap()
+}
+
+/// Waits until `shown`; a failure shows each screen on the way.
+fn until(terminal: &Terminal, what: &str, shown: impl Fn() -> bool) {
+    let mut last = String::new();
+    give_up::wait_for(what, || {
+        let screen = terminal.screen();
+        if screen != last {
+            eprintln!("{screen}");
+            last = screen;
+        }
+        shown().then_some(())
+    });
+}
+
+fn blocks(terminal: &Terminal) -> Vec<Block> {
+    look::blocks(&terminal.screen()).unwrap_or_default()
+}
+
+fn letters(terminal: &Terminal) -> String {
+    blocks(terminal).iter().map(|block| block.letter).collect()
+}
+
+/// Whether the band's label is `title`.
+fn labelled(terminal: &Terminal, title: &str) -> bool {
+    look::names(&terminal.screen(), title)
+}
+
+/// Waits until the selected session `title` has `cols` columns, shows them
+/// and is controlled, so that it takes input.
+fn sized(package: &Package, terminal: &Terminal, title: &str, cols: u16) {
+    until(terminal, &format!("{title} at {cols} columns"), || {
+        let screen = terminal.screen();
+        let last = sizes(package, title).pop().unwrap_or_default();
+        let shown = screen.contains(&format!("size {last}"));
+        let controlled = look::header(&screen).contains("Controlling");
+        last.ends_with(&format!(" {cols}")) && shown && controlled && labelled(terminal, title)
+    });
+}
+
+/// Whether the cue says the keys go to the drawer.
+fn focused(terminal: &Terminal) -> bool {
+    terminal.screen().contains("Keys go to the sessions drawer")
+}
+
+fn click(terminal: &mut Terminal, (row, column): (usize, usize)) {
+    let left = MouseButton::Left;
+    terminal.mouse(Mouse::Press(left), row, column).unwrap();
+    terminal.mouse(Mouse::Release(left), row, column).unwrap();
+}
+
+/// What `title` has received.
+fn got(package: &Package, title: &str) -> Vec<u8> {
+    let path = package.isolation.home().join(format!("{title}.got"));
+    fs::read(path).unwrap_or_default()
+}
+
+/// Types `key` until the session `title` has it: a restoration may refuse
+/// it first.
+fn reaches(package: &Package, terminal: &mut Terminal, title: &str, key: u8) {
+    give_up::wait_for(&format!("a key typed to {title}"), || {
+        let arrived = got(package, title).contains(&key);
+        arrived.then_some(()).or_else(|| {
+            terminal.send([key]).unwrap();
+            None
+        })
+    });
+}
+
+/// The preferences file's lines.
+fn preferences(package: &Package) -> Vec<String> {
+    let home = package.isolation.climon2_home();
+    let saved = fs::read_to_string(home.join("monitor-preferences.toml")).unwrap();
+    saved.lines().map(str::to_owned).collect()
+}
+
+fn collapse_saved(package: &Package, collapsed: bool) -> bool {
+    let line = format!("sessions_drawer_collapsed = {collapsed}");
+    preferences(package).contains(&line)
+}
+
+/// Exits the monitor with prefix+x.
+fn exited(mut terminal: Terminal) {
+    terminal.send("\x1dx").unwrap();
+    assert_eq!(terminal.wait_exit().unwrap(), 0);
+}
+
+/// Ends the sessions and checks the package is left clean.
+fn finished(package: &Package) {
+    fs::write(package.isolation.home().join("finish"), b"").unwrap();
+    let sessions = package.isolation.climon2_home().join("sessions");
+    give_up::wait_for("the sessions to end", || {
+        let mut entries = fs::read_dir(&sessions).ok()?.flatten();
+        let live = entries.any(|entry| entry.path().extension().is_some_and(|ext| ext == "pty"));
+        (!live).then_some(())
+    });
+    package.assert_clean();
+}
+
+/// CHR-06, DRW-01 and SET-06 (Monitor, #1478): from a preferences file
+/// without the collapse, `≪` collapses the open drawer to five columns and
+/// `≫` restores its width, each resizing the session once and saved, the
+/// keys staying in the session; the large drawer over the collapsed one
+/// resizes nothing and closes back to it; `Ctrl+S` hides it and brings it
+/// back collapsed; and a restart starts so, the session at its narrowed
+/// width with the keys.
+#[test]
+fn drw_01_the_marks_collapse_and_restore_the_drawer_and_a_restart_keeps_it() {
+    let package = Package::new();
+    configure(&package, "sessions_drawer = \"small\"\n");
+    session(&package, "Alpha", "working", &[]);
+    let mut terminal = monitor(&package, ROWS, &[], &[]);
+    sized(&package, &terminal, "Alpha", FULL - SMALL);
+    assert!(!preferences(&package).join("\n").contains("collapsed"));
+    let start = sizes(&package, "Alpha").len();
+    let widths = || -> Vec<String> {
+        let sizes = sizes(&package, "Alpha");
+        let width = |size: &String| size.rsplit(' ').next().unwrap().to_owned();
+        sizes[start..].iter().map(width).collect()
+    };
+
+    click(&mut terminal, COLLAPSE);
+    sized(&package, &terminal, "Alpha", FULL - COLLAPSED);
+    until(&terminal, "one marked block", || {
+        let alone = |block: &Block| block.selected && block.letter == 'R';
+        matches!(&blocks(&terminal)[..], [block] if alone(block))
+    });
+    assert!(collapse_saved(&package, true));
+    reaches(&package, &mut terminal, "Alpha", b'a');
+    click(&mut terminal, RESTORE);
+    sized(&package, &terminal, "Alpha", FULL - SMALL);
+    assert!(collapse_saved(&package, false));
+    click(&mut terminal, COLLAPSE);
+    sized(&package, &terminal, "Alpha", FULL - COLLAPSED);
+    let [small, collapsed] = [SMALL, COLLAPSED].map(|width| (FULL - width).to_string());
+    let expected = [&collapsed, &small, &collapsed].map(String::as_str);
+    assert_eq!(widths(), expected, "once per change");
+
+    terminal.send("\x07").unwrap();
+    let list = |terminal: &Terminal| climon2_test_term::drawer::large(&terminal.screen()).is_some();
+    until(&terminal, "the sessions list", || list(&terminal));
+    terminal.send(ESCAPE).unwrap();
+    until(&terminal, "the collapsed drawer again", || {
+        !list(&terminal) && letters(&terminal) == "R"
+    });
+    assert_eq!(widths().len(), 3, "never resized by the list");
+
+    terminal.send("\x13").unwrap();
+    until(&terminal, "the keys in the drawer", || focused(&terminal));
+    terminal.send("\x13").unwrap();
+    sized(&package, &terminal, "Alpha", FULL);
+    until(&terminal, "the drawer hidden", || {
+        look::blocks(&terminal.screen()).is_none()
+    });
+    let hidden = "sessions_drawer = \"hidden\"".to_owned();
+    assert!(preferences(&package).contains(&hidden) && collapse_saved(&package, true));
+    terminal.send("\x13").unwrap();
+    sized(&package, &terminal, "Alpha", FULL - COLLAPSED);
+    until(&terminal, "the drawer back, collapsed", || {
+        focused(&terminal) && letters(&terminal) == "R"
+    });
+    let resizes = widths().len();
+    exited(terminal);
+
+    let mut terminal = monitor(&package, ROWS, &[], &[]);
+    sized(&package, &terminal, "Alpha", FULL - COLLAPSED);
+    until(&terminal, "the drawer collapsed at start-up", || {
+        letters(&terminal) == "R" && !focused(&terminal)
+    });
+    assert_eq!(widths().len(), resizes, "never resized at start-up");
+    reaches(&package, &mut terminal, "Alpha", b'b');
+    exited(terminal);
+    finished(&package);
+}
+
+/// How the five cells of `block`'s line are drawn: their background, and
+/// the letter's colour.
+fn drawn(terminal: &Terminal, block: &Block) -> ([Color; 5], Color) {
+    let cells = terminal.cells(block.at);
+    let fills = [0, 1, 2, 3, 4].map(|column| cells[column].background);
+    (fills, cells[2].foreground)
+}
+
+/// DRW-03 and DRW-04 (Monitor, #1478): with the keys in the collapsed
+/// drawer, `+`, `-` and typed characters do nothing and reach no session;
+/// Down moves the highlight, which fills the block's line, without
+/// switching; Enter switches and gives the session the keys; a click on
+/// either end of a block's line switches too, and one between two does not;
+/// a click on the session takes the keys back and does not reach it.
+#[test]
+fn drw_03_keys_and_clicks_act_in_the_collapsed_drawer_as_in_the_small_one() {
+    let package = Package::new();
+    configure(&package, COLLAPSED_SMALL);
+    session(&package, "Alpha", "working", &["--color", "cyan"]);
+    session(&package, "Beta", "working", &["--color", "cyan"]);
+    let mut terminal = monitor(&package, ROWS, ANSWERS, &[]);
+    until(&terminal, "both blocks, one marked", || {
+        let blocks = blocks(&terminal);
+        blocks.len() == 2 && blocks.iter().any(|block| block.selected)
+    });
+    let selected = |terminal: &Terminal, at: usize| {
+        let blocks = blocks(terminal);
+        blocks.len() == 2 && blocks[at].selected && !blocks[1 - at].selected
+    };
+    // The upper row selected, whichever session it is.
+    terminal.send("\x1b[1;3A").unwrap();
+    until(&terminal, "the upper block marked", || {
+        selected(&terminal, 0)
+    });
+    let upper = ["Alpha", "Beta"][usize::from(labelled(&terminal, "Beta"))];
+    let lower = ["Beta", "Alpha"][usize::from(upper == "Beta")];
+    sized(&package, &terminal, upper, FULL - COLLAPSED);
+
+    let cyan = Color::Ansi(AnsiColor::Cyan);
+    let none = Color::Default;
+    let plain = [none, cyan, cyan, cyan, none];
+    let bright = [BRIGHT, BRIGHT_CYAN, BRIGHT_CYAN, BRIGHT_CYAN, BRIGHT];
+    let filled = |terminal: &Terminal, at: usize| {
+        let blocks = blocks(terminal);
+        let wanted = |index| [plain, bright][usize::from(index == at)];
+        let mut each = blocks.iter().enumerate();
+        blocks.len() == 2 && each.all(|(i, block)| drawn(terminal, block) == (wanted(i), BLACK))
+    };
+    until(&terminal, "no highlight at first", || {
+        filled(&terminal, usize::MAX)
+    });
+    terminal.send("\x13").unwrap();
+    until(&terminal, "the upper block highlighted", || {
+        focused(&terminal) && filled(&terminal, 0)
+    });
+    let before = sizes(&package, upper).len();
+    terminal.send("+-xx\x1b[B").unwrap();
+    until(&terminal, "the lower block highlighted", || {
+        filled(&terminal, 1) && selected(&terminal, 0)
+    });
+    assert_eq!(sizes(&package, upper).len(), before);
+    assert!(!preferences(&package).join("\n").contains("small_width"));
+    terminal.send("\r").unwrap();
+    until(&terminal, "Enter switched", || {
+        selected(&terminal, 1) && !focused(&terminal)
+    });
+    sized(&package, &terminal, lower, FULL - COLLAPSED);
+    reaches(&package, &mut terminal, lower, b'e');
+    for title in [upper, lower] {
+        let got = got(&package, title);
+        assert!(!got.contains(&b'x') && !got.contains(&b'+'), "{got:?}");
+    }
+
+    // Between the two blocks, then on either end of a block's line.
+    click(&mut terminal, (3, 2));
+    click(&mut terminal, (2, 4));
+    until(&terminal, "a click on the upper block", || {
+        selected(&terminal, 0) && labelled(&terminal, upper)
+    });
+    click(&mut terminal, (4, 0));
+    until(&terminal, "a click on the lower block", || {
+        selected(&terminal, 1) && labelled(&terminal, lower)
+    });
+    sized(&package, &terminal, lower, FULL - COLLAPSED);
+    terminal.send("\x13").unwrap();
+    until(&terminal, "the keys in the drawer", || focused(&terminal));
+    click(&mut terminal, (10, 60));
+    until(&terminal, "the keys back in the session", || {
+        !focused(&terminal) && filled(&terminal, usize::MAX)
+    });
+    reaches(&package, &mut terminal, lower, b'f');
+    assert!(!got(&package, lower).contains(&b'<'), "no click");
+    exited(terminal);
+    finished(&package);
+}
+
+/// DRW-04 (Monitor, #1478): on a host with room for two of three blocks a
+/// wheel notch over the collapsed drawer scrolls it one session, moving
+/// neither the keys nor the selection.
+#[test]
+fn drw_04_the_wheel_scrolls_the_collapsed_drawer_one_session() {
+    let package = Package::new();
+    configure(&package, COLLAPSED_SMALL);
+    for title in ["Alpha", "Beta", "Gamma"] {
+        session(&package, title, "working", &[]);
+    }
+    // Six rows: the status bar, the rule, and two blocks with a line after
+    // each.
+    let mut terminal = monitor(&package, 6, &[], &[]);
+    let marks = |terminal: &Terminal| -> Vec<bool> {
+        let blocks = blocks(terminal);
+        blocks.iter().map(|block| block.selected).collect()
+    };
+    until(&terminal, "two blocks", || marks(&terminal).len() == 2);
+    // The topmost session selected: a step up from it changes nothing.
+    terminal.send("\x1b[1;3A\x1b[1;3A").unwrap();
+    until(&terminal, "the topmost block marked", || {
+        marks(&terminal) == [true, false]
+    });
+    terminal.mouse(Mouse::WheelDown, 3, 1).unwrap();
+    until(&terminal, "one session scrolled past", || {
+        marks(&terminal) == [false, false]
+    });
+    terminal.mouse(Mouse::WheelUp, 3, 1).unwrap();
+    until(&terminal, "the topmost block back", || {
+        marks(&terminal) == [true, false] && !focused(&terminal)
+    });
+    exited(terminal);
+    finished(&package);
+}
+
+/// STA-09 and DRW-12 (Monitor; the collapsed drawer, #1478): each block is
+/// its session's colour, bright black without one, its status letter black
+/// or white by contrast with that colour as the host reported it.
+#[test]
+fn sta_09_each_block_is_its_sessions_colour_with_a_letter_that_contrasts() {
+    let bright_black = Color::Ansi(AnsiColor::BrightBlack);
+    three_statuses(&[], |terminal, block| {
+        let (fill, ink) = match block.letter {
+            'N' => (Color::Ansi(AnsiColor::Red), BLACK),
+            'R' => (Color::Ansi(AnsiColor::Cyan), BLACK),
+            'F' => (bright_black, WHITE),
+            _ => return false,
+        };
+        let none = Color::Default;
+        drawn(terminal, block) == ([none, fill, fill, fill, none], ink)
+    });
+}
+
+/// STA-09 and CHR-10 (Monitor; the collapsed drawer, #1478): with
+/// `NO_COLOR` a block has no colour, and only `Needs attention` stands out,
+/// its three cells reversed.
+#[test]
+fn sta_09_without_colour_only_needs_attention_stands_out() {
+    three_statuses(&[("NO_COLOR", "1")], |terminal, block| {
+        let cells = &terminal.cells(block.at)[..5];
+        let solid: Vec<_> = cells.iter().map(|cell| cell.rendition.inverse).collect();
+        let attention = block.letter == 'N';
+        let plain = drawn(terminal, block) == ([Color::Default; 5], Color::Default);
+        plain && solid == [false, attention, attention, attention, false]
+    });
+}
+
+/// Waits until the collapsed drawer shows three sessions, a red one that
+/// needs attention, a cyan one running and one without a colour that
+/// failed, and `right` holds for each block, on a host with `environment`.
+/// The running one is selected, so nothing acknowledges the first.
+fn three_statuses(environment: &[(&str, &str)], right: impl Fn(&Terminal, &Block) -> bool) {
+    let package = Package::new();
+    configure(&package, COLLAPSED_SMALL);
+    session(&package, "works", "working", &["--color", "cyan"]);
+    let terminal = monitor(&package, ROWS, ANSWERS, environment);
+    until(&terminal, "the running session", || {
+        letters(&terminal) == "R"
+    });
+    session(&package, "asks", "blocked", &["--color", "red"]);
+    session(&package, "fails", "working", &[]);
+    until(&terminal, "three blocks", || blocks(&terminal).len() == 3);
+    end(&package, "fails", "2");
+    until(&terminal, "each block's letter and colours", || {
+        let blocks = blocks(&terminal);
+        let mut letters: Vec<_> = blocks.iter().map(|block| block.letter).collect();
+        letters.sort_unstable();
+        letters == ['F', 'N', 'R'] && blocks.iter().all(|block| right(&terminal, block))
+    });
+    exited(terminal);
+    finished(&package);
+}

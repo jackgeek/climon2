@@ -118,7 +118,8 @@ impl Device {
 }
 
 /// The small sessions drawer as `preferences` saved it, hidden unless they
-/// say small, at the width they saved, otherwise the `small` setting's.
+/// say small, collapsed if they say so, at the width they saved, otherwise
+/// the `small` setting's.
 fn sessions_drawer(
     preferences: &preferences::Preferences,
     small: climon2_core::config::tui::Width,
@@ -128,7 +129,7 @@ fn sessions_drawer(
     let width = choices
         .small_width
         .map_or(small, climon2_core::config::tui::Width::Cells);
-    crate::drawer::SessionsDrawer::new(open, width)
+    crate::drawer::SessionsDrawer::new(open, width).folded(choices.sessions_drawer_collapsed)
 }
 
 /// The chrome `preferences` saved: on, and the drawers shown, unless they

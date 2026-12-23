@@ -59,17 +59,25 @@ pub(crate) enum Spot {
     Hint,
     /// The drawer's heading's `⌕`: opens the sessions list.
     Search,
+    /// The drawer's heading's `≪` or `≫`: collapses the drawer or restores
+    /// it.
+    Fold,
 }
 
+/// What a click on each part opens.
+const OPENS: [(Spot, ConsumerCommand); 4] = [
+    (Spot::Label, ConsumerCommand::Annotations),
+    (Spot::Links, ConsumerCommand::Links),
+    (Spot::Hint, ConsumerCommand::Palette),
+    (Spot::Search, ConsumerCommand::SessionsList),
+];
+
 impl Spot {
-    /// The command a click on this part runs.
-    pub(crate) fn command(self) -> Command {
-        Command::Consumer(match self {
-            Self::Label => ConsumerCommand::Annotations,
-            Self::Links => ConsumerCommand::Links,
-            Self::Hint => ConsumerCommand::Palette,
-            Self::Search => ConsumerCommand::SessionsList,
-        })
+    /// The command a click on this part runs; none for `≪` and `≫`, which
+    /// have no command yet (#1480).
+    pub(crate) fn command(self) -> Option<Command> {
+        let opens = OPENS.iter().find(|(spot, _)| *spot == self);
+        opens.map(|&(_, command)| Command::Consumer(command))
     }
 }
 
@@ -311,15 +319,17 @@ pub(super) mod tests {
 
     /// CHR-06 (pure supplement; chrome.md, "Mouse"): a click on the label
     /// opens the annotations editor, on the links slot the links dialog,
-    /// on the hint the command palette and on `⌕` the sessions list.
+    /// on the hint the command palette and on `⌕` the sessions list; `≪`
+    /// and `≫` run no command.
     #[test]
     fn each_spot_opens_its_own_element() {
         let opens = |spot: Spot| spot.command();
-        let consumer = Command::Consumer;
+        let consumer = |command| Some(Command::Consumer(command));
         assert_eq!(opens(Spot::Label), consumer(ConsumerCommand::Annotations));
         assert_eq!(opens(Spot::Links), consumer(ConsumerCommand::Links));
         assert_eq!(opens(Spot::Hint), consumer(ConsumerCommand::Palette));
         assert_eq!(opens(Spot::Search), consumer(ConsumerCommand::SessionsList));
+        assert_eq!(opens(Spot::Fold), None);
     }
 
     /// CHR-01 (pure supplement): with no session selected the label says

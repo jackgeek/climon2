@@ -67,9 +67,8 @@ impl Screen {
     /// Where the large sessions drawer comes to rest, while it is open:
     /// input acts on that at once, wherever it slides.
     fn sessions_list(&self, drawer: &crate::drawer::SessionsDrawer) -> Option<Rect> {
-        let place = self.drawer((drawer.shown(self.size.cols), true));
-        let area = place.map(|place| place.area);
-        area.filter(|_| drawer.is_large())
+        let place = self.drawer(drawer).filter(|_| drawer.is_large());
+        place.map(|place| place.area)
     }
 
     /// Whether host cell `(column, row)`, from 0, is outside the topmost

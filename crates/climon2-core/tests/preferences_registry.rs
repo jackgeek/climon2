@@ -21,7 +21,7 @@ use std::{collections::BTreeSet, env, fs, path::PathBuf};
 /// values may only widen in the registry. A field climon2 stops using is
 /// retired there and keeps its line. Defaults are not listed: they may
 /// change.
-const EVER_ADDED: [(&str, Kind); 7] = [
+const EVER_ADDED: [(&str, Kind); 8] = [
     ("key_mode", Kind::Choice(&["direct", "prefixed"])),
     ("sessions_drawer", Kind::Choice(&["hidden", "small"])),
     ("small_width", Kind::Integer { min: 8, max: 65535 }),
@@ -29,6 +29,7 @@ const EVER_ADDED: [(&str, Kind); 7] = [
     ("drawers_hidden", Kind::Boolean),
     ("bell", Kind::Boolean),
     ("first_run_hint_shown", Kind::Boolean),
+    ("sessions_drawer_collapsed", Kind::Boolean),
 ];
 
 /// Whether `now` accepts every value `then` did.

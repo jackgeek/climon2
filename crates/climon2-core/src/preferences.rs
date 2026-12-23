@@ -80,7 +80,7 @@ impl fmt::Display for Kind {
     }
 }
 
-const FIELDS: [Field; 7] = [
+const FIELDS: [Field; 8] = [
     Field {
         name: "key_mode",
         kind: Kind::Choice(&["direct", "prefixed"]),
@@ -92,6 +92,12 @@ const FIELDS: [Field; 7] = [
         kind: Kind::Choice(&["hidden", "small"]),
         default: FieldDefault::Text("hidden"),
         changed_by: "Opening and closing the drawer ([sessions drawer](sessions-drawer.md#states-focus-and-saving))",
+    },
+    Field {
+        name: "sessions_drawer_collapsed",
+        kind: Kind::Boolean,
+        default: FieldDefault::Boolean(false),
+        changed_by: "\"Toggle collapsed sessions drawer\" ([sessions drawer](sessions-drawer.md#the-collapsed-drawer))",
     },
     Field {
         name: "small_width",

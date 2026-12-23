@@ -11,7 +11,8 @@
 use crate::{
     backdrop::Backdrop,
     highlight::Highlight,
-    palette::{Ground, Palette, Reply},
+    mix::ink,
+    palette::{Ground, Palette, Reply, Rgb},
 };
 use climon2_core::config::tui::{
     Background, Color as Setting, StatusStyles, Style as Styled, TuiSettings,
@@ -124,7 +125,23 @@ pub(crate) struct Theme {
     highlights: Highlights<Highlight>,
     /// The machine chip's style as drawn.
     machine: Style,
+    /// The host's colours, by which a block's letter is black or white.
+    palette: Palette,
+    /// That black and white: in 24-bit colour where the host takes it, as a
+    /// theme may give the ANSI ones any colour.
+    inks: [Color; 2],
 }
+
+/// The ANSI colours that white reads better on than black does on the usual
+/// palettes, for a host that has not said what they are.
+const DARK: [Color; 6] = [
+    Color::Black,
+    Color::Red,
+    Color::Blue,
+    Color::Magenta,
+    BRIGHT_BLACK,
+    Color::LightBlue,
+];
 
 impl Theme {
     /// The theme of the default labels before any host colour is known,
@@ -150,6 +167,8 @@ impl Theme {
                 palette: Highlight::new(Style::new(), None),
             },
             machine: Style::new(),
+            palette: *palette,
+            inks: inks(settings.direct),
         };
         theme.line = theme.colour(converted(settings.selected.color));
         // A fill needs colour and a host that takes 24-bit colour.
@@ -252,6 +271,19 @@ impl Theme {
         self.title
     }
 
+    /// The block of a session whose status is `state`, filled with `fill`:
+    /// its letter black or white, whichever has the better contrast on it.
+    /// Monochrome has no block, so the letter takes the style of its status
+    /// label: only `Needs attention` stands out.
+    pub(crate) fn block(self, state: SessionState, fill: Color) -> Style {
+        if !self.colour {
+            return self.status(state);
+        }
+        let known = self.palette.rgb(fill, Ground::Back);
+        let white = known.map_or(DARK.contains(&fill), |rgb| ink(rgb) != Rgb::default());
+        Style::new().fg(self.inks[usize::from(white)]).bg(fill)
+    }
+
     /// A separator line, `drawer.separator`: bright black, or the default
     /// foreground once the host shows bright black unreadable
     /// (chrome.md, "The contrast check").
@@ -293,6 +325,13 @@ impl Theme {
     pub(crate) fn label(self, state: SessionState, text: &str) -> Span<'static> {
         Span::styled(padded(text), self.status(state))
     }
+}
+
+/// Black and white: `direct`, in 24-bit colour, or the ANSI ones.
+fn inks(direct: bool) -> [Color; 2] {
+    let ansi = [Color::Black, Color::White];
+    let rgb = [Color::Rgb(0, 0, 0), Color::Rgb(0xff, 0xff, 0xff)];
+    [ansi, rgb][usize::from(direct)]
 }
 
 /// The widest a machine chip is drawn, its padding included
@@ -557,6 +596,38 @@ pub(crate) mod tests {
             palette.keep(Reply { slot, rgb });
         }
         palette
+    }
+
+    /// DRW-12 (pure supplement, #1478): a block's letter is black or white,
+    /// whichever contrasts better with its fill as the host reported it,
+    /// and, where it did not, as the usual palettes have it; in 24-bit
+    /// colour where the host takes it, so that a theme's own black does not
+    /// replace it.
+    #[test]
+    fn drw_12_a_blocks_letter_is_black_or_white_by_contrast() {
+        let running = SessionState::Running;
+        let (black, white) = (Color::Black, Color::White);
+        let unknown = Theme::new(None);
+        for fill in crate::paint::ANSI {
+            let dark = [0, 1, 4, 5, 8, 12].map(|at: usize| crate::paint::ANSI[at]);
+            let ink = [black, white][usize::from(dark.contains(&fill))];
+            let wanted = Style::new().fg(ink).bg(fill);
+            assert_eq!(unknown.block(running, fill), wanted, "{fill:?}");
+        }
+        assert_eq!(unknown.block(running, Color::Rgb(0, 0, 90)).fg, Some(white));
+        // A host whose red is pale and whose cyan is dark.
+        let mut palette = Palette::default();
+        for (slot, rgb) in [(1, [255, 200, 200]), (6, [0, 60, 60])] {
+            let slot = Slot::Index(slot);
+            palette.keep(Reply { slot, rgb });
+        }
+        let inks = |settings| {
+            let theme = Theme::made(settings, &palette);
+            [Color::Red, Color::Cyan].map(|fill| theme.block(running, fill).fg)
+        };
+        assert_eq!(inks(Settings::new(None)), [Some(black), Some(white)]);
+        let exact = [Color::Rgb(0, 0, 0), Color::Rgb(255, 255, 255)];
+        assert_eq!(inks(direct(StatusStyles::default())), exact.map(Some));
     }
 
     /// SET-01 (pure supplement, #1477): each highlight follows its own

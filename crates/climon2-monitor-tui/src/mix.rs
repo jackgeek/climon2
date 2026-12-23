@@ -16,10 +16,6 @@ pub(crate) fn mix(from: Rgb, to: Rgb, share: f64) -> Rgb {
 
 /// Black or white, whichever has the better contrast on `background`;
 /// black when they tie: the collapsed drawer's status letters (#1455).
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "drawn first by the collapsed drawer (#1455)")
-)]
 pub(crate) fn ink(background: Rgb) -> Rgb {
     let (black, white): (Rgb, Rgb) = ([0; 3], [0xff; 3]);
     let reads = |ink: &Rgb| contrast(*ink, background);
