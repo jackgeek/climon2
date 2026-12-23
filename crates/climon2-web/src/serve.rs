@@ -1183,6 +1183,58 @@ pub(crate) mod tests {
         });
     }
 
+    /// WCMD-07 (W12): nothing that comes in at the web monitor's
+    /// listeners reaches the command socket. A message of the web-control
+    /// protocol from a web view that signed in closes its socket as a
+    /// message that is not allowed, and the lines of a command sent to a
+    /// listener are no request and get no answer. The command socket
+    /// holds no connection throughout, and is asked nothing.
+    #[test]
+    fn wcmd_07_nothing_a_browser_sends_reaches_the_command_socket() {
+        let commands = [
+            format!("{{\"type\":\"hello\",\"build\":\"{}\"}}", page::BUILD),
+            "{\"type\":\"reread\"}".to_owned(),
+            "{\"type\":\"list\"}".to_owned(),
+            "{\"type\":\"pair\",\"address\":\"http://localhost:7280\"}".to_owned(),
+            "{\"type\":\"approve\",\"name\":\"Mine\"}".to_owned(),
+            "{\"type\":\"cancel\"}".to_owned(),
+        ];
+        for command in &commands {
+            challenged(|hall, mut stream, sign_in| {
+                let both = framed(vec![Message::text(sign_in), Message::text(command.clone())]);
+                stream.write_all(&both).unwrap();
+                let closed = sent_to(hall, stream, 4);
+                assert_eq!(closed, closing(close::VIOLATION), "{command}");
+                assert_eq!(hall.control.len(), 0, "{command}");
+                assert!(!hall.control.lists(), "{command}");
+
+                // The same as lines, to the listener itself.
+                let mut visitor = TcpStream::connect(stream.peer_addr().unwrap()).unwrap();
+                let lines = format!("{}\n{command}\n", commands[0]);
+                visitor.write_all(lines.as_bytes()).unwrap();
+                visitor.set_nonblocking(true).unwrap();
+                let mut answer = Vec::new();
+                give_up::wait_for("the connection to end", || {
+                    turn_of(hall);
+                    let mut buffer = [u8::default(); 512];
+                    match visitor.read(&mut buffer) {
+                        Ok(0) => Some(()),
+                        Ok(read) => {
+                            answer.extend_from_slice(&buffer[..read]);
+                            None
+                        }
+                        Err(error) if error.kind() == io::ErrorKind::WouldBlock => None,
+                        Err(_) => Some(()),
+                    }
+                });
+                assert_eq!(answer.escape_ascii().to_string(), "", "{command}");
+                assert_eq!(hall.control.len(), 0, "{command}");
+                assert!(!hall.control.lists(), "{command}");
+                assert!(hall.site.events().is_empty(), "{command}");
+            });
+        }
+    }
+
     /// A command that has sent nothing has nothing to act on, as a
     /// listener that nobody came to: both are waited on.
     #[test]
