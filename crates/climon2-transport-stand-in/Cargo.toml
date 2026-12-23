@@ -1,0 +1,28 @@
+[package]
+name = "climon2-transport-stand-in"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# Test-only (#1351): the transport stand-in of spec #1300, a local HTTPS
+# front that gives a web monitor a public address. Never shipped, and no
+# shipped crate may depend on it: the web monitor itself speaks no TLS
+# (ADR 0017). It is a crate of its own so that only the suites that reach a
+# web monitor through a transport build the TLS library.
+[dependencies]
+# TLS, with the library ADR 0024 chose for the web monitor's later push
+# request: AWS-LC, and no second one. TLS 1.3 alone.
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std"] }
+# The front's certificate, made new for each front and kept in memory.
+rcgen = { version = "0.13", default-features = false, features = ["aws_lc_rs"] }
+# Only to write that certificate as PEM, for a browser that is told to
+# trust it.
+base64 = "0.22.1"
+
+[dev-dependencies]
+# The give-up limit that ends a hung test.
+climon2-test-term = { path = "../climon2-test-term" }

@@ -11,7 +11,7 @@
 //! the monitor reads them, and `web`.
 mod names;
 
-pub use names::{HostName, Origin, PluginName, Transport};
+pub use names::{HostName, Origin, PluginName, Transport, port};
 
 use super::{
     ConfigError, ExecConfig, MonitorConfig, Range, RelayConfig,
@@ -51,6 +51,12 @@ impl WebConfig {
         &self.web
     }
 
+    /// This read with `web` as its `web` section: what the flags of
+    /// `c2 web` make of it for one run. The file is not touched.
+    pub fn with_web(self, web: WebSettings) -> Self {
+        Self { web, ..self }
+    }
+
     /// This read with its monitor configuration passed through `admit`,
     /// the monitor library's check that its limits hold a session.
     pub fn admitted(
@@ -71,7 +77,7 @@ struct WebFile {
 
 pub(super) const PORT: Range = Range { min: 1, max: 65535 };
 /// The most public addresses `web.addresses` may list.
-pub(super) const MOST_ADDRESSES: u16 = 16;
+pub const MOST_ADDRESSES: u16 = 16;
 pub(super) const PAIRING_DAYS: Range = Range { min: 1, max: 365 };
 pub(super) const WIDE_FROM_PX: Range = Range {
     min: 320,

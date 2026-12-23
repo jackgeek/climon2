@@ -70,10 +70,18 @@ impl Lines {
     /// and never waits. The line is lost when the terminal is gone, or
     /// takes nothing while as many lines wait as may.
     pub(crate) fn say(&mut self, wall: Duration, text: &str) {
+        self.say_all(wall, &[text]);
+    }
+
+    /// Prints each of `texts` as one line, as [`Self::say`] does, all of
+    /// them or none: together they take one place among the lines that
+    /// wait, so that a terminal which is only slow loses no part of them.
+    pub(crate) fn say_all(&mut self, wall: Duration, texts: &[impl AsRef<str>]) {
         let at = stamp(wall.as_secs(), self.offset);
-        let line = format!("{at} c2 web: {}\n", one_line(text));
+        let line = |text: &_| format!("{at} c2 web: {}\n", one_line(AsRef::as_ref(text)));
+        let lines: String = texts.iter().map(line).collect();
         if let Some(waiting) = &self.waiting {
-            let _ = waiting.try_send(line);
+            let _ = waiting.try_send(lines);
         }
     }
 }
@@ -295,6 +303,45 @@ pub(crate) mod tests {
             .map(|line| line.rsplit(' ').next().unwrap().parse::<u32>().unwrap())
             .collect();
         assert_eq!(said, (0..=16).collect::<Vec<u32>>());
+    }
+
+    /// Lines said together are each a line of their own, dated alike, and
+    /// take one place among those that wait: a terminal that takes nothing
+    /// for a while gets all of them, however many they are, and the 15
+    /// lines after them.
+    #[test]
+    fn lines_said_together_take_one_place_and_are_all_printed() {
+        let printed = Printed::default();
+        let mut lines = printed.lines(|_| 0);
+        lines.say_all(Duration::ZERO, &["listening", "  an\naddress", "advice"]);
+        drop(lines);
+        assert_eq!(
+            printed.text(),
+            "1970-01-01 00:00:00 c2 web: listening\n\
+             1970-01-01 00:00:00 c2 web:   an\\naddress\n\
+             1970-01-01 00:00:00 c2 web: advice\n|"
+        );
+
+        let (mut lines, hold) = stopped();
+        lines.say(Duration::ZERO, "0");
+        hold.wait_for_a_write();
+        let together: Vec<String> = (1..=40).map(|line| line.to_string()).collect();
+        lines.say_all(Duration::ZERO, &together);
+        for line in 41..=80 {
+            lines.say(Duration::ZERO, &line.to_string());
+        }
+        drop(lines);
+        let printed = hold.printed.clone();
+        hold.let_go();
+        climon2_test_term::give_up::wait_for("the lines that waited", || {
+            (Arc::strong_count(&printed.0) == 1).then_some(())
+        });
+        let text = printed.text();
+        let said: Vec<_> = text
+            .lines()
+            .map(|line| line.rsplit(' ').next().unwrap().parse::<u32>().unwrap())
+            .collect();
+        assert_eq!(said, (0..=55).collect::<Vec<u32>>());
     }
 
     /// The end waits for a terminal that takes output, and asks it a

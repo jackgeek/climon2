@@ -17,12 +17,13 @@
 mod support;
 
 use climon2_test_term::{
-    browser::Request,
+    browser::{Request, Visitor},
     browser_pairing::Browser,
-    browser_signin::{Answering, Heard, NOT_PAIRED, PONG_MESSAGE, RELOAD, Socket, opening},
+    browser_signin::{Answering, CLOSE, Heard, NOT_PAIRED, PONG_MESSAGE, RELOAD, Socket, opening},
     give_up,
     web::{self, Answer, lines},
 };
+use climon2_transport_stand_in::{Headers, Transport};
 use nix::sys::signal::Signal;
 use std::{
     io::{self, Read, Write},
@@ -31,7 +32,7 @@ use std::{
 use support::{
     Package,
     library::archive,
-    web::{pair, stopped_clock, stopped_clock_logging},
+    web::{listing, pair, pair_at, stopped_clock, stopped_clock_logging},
 };
 
 /// The most connections that have not signed in (M30).
@@ -85,10 +86,9 @@ impl Unfinished {
 /// The head of a pairing request from `browser`'s page that declares 64
 /// bytes of body.
 fn pairing_head(browser: &Browser) -> Vec<u8> {
-    let local = browser.local();
     Request::new("POST", &format!("/pair?build={}", browser.build()))
-        .host(local)
-        .origin(&format!("http://{local}"))
+        .host(browser.local())
+        .origin(&browser.origin())
         .header("Content-Type: application/json")
         .header("Content-Length: 64")
         .bytes()
@@ -464,4 +464,192 @@ fn wlog_03_visitors_are_counted_in_one_summary_a_minute() {
     assert_eq!(single.len() as u64, listed, "no other single record");
     // A failed credential check is named only in the two summaries.
     assert_eq!(detailed.matches("not_paired").count(), 2);
+}
+
+/// The host name the transport stand-in answers for.
+const NAME: &str = "web.climon2.example";
+/// How often each kind of refusal is caused through the transport.
+const EACH: u64 = 2;
+/// A name a visitor sends that the web monitor is not served at.
+const NOT_SERVED: &str = "a-visitor-named-this.example";
+
+/// Causes [`EACH`] refusals of each kind a request at the public address
+/// of `stranger`'s page can get, through the transport. Each answer is
+/// the one the protocol states.
+fn refused_at_a_public_address(stranger: &Browser) {
+    let visitor = Visitor::at(stranger.address());
+    let host = stranger.local().to_owned();
+    let origin = stranger.origin();
+    let own = format!("/pair?build={}", stranger.build());
+    let status = |request: Request| visitor.ask(&described(request)).status;
+    let post = |target: &str, origin: &str| Request::new("POST", target).host(&host).origin(origin);
+    for _ in 0..EACH {
+        let other = Request::new("GET", "/").host(NOT_SERVED);
+        assert_eq!(status(other), "421 Misdirected Request");
+        let nothing = Request::new("GET", "/nothing").host(&host);
+        assert_eq!(status(nothing), "404 Not Found");
+        // The public address over plain HTTP is not the page's address.
+        let plain = post(&own, &format!("http://{host}"));
+        assert_eq!(status(plain), "403 Forbidden");
+        let large = Request::new("GET", "/")
+            .host(&host)
+            .header(&format!("X-Filler: {}", "a".repeat(33 * 1024)));
+        assert_eq!(status(large), "431 Request Header Fields Too Large");
+        let bodied = Request::new("GET", "/")
+            .host(&host)
+            .header("Content-Length: 1");
+        assert_eq!(status(bodied), "413 Content Too Large");
+        let empty = post(&own, &origin).header("Content-Length: 2").body(b"{}");
+        assert_eq!(status(empty), "400 Bad Request");
+        let stale = post("/pair?build=0000000000000000", &origin);
+        assert_eq!(status(stale), "409 Conflict");
+        let mut socket = stranger.socket();
+        let nonce = socket.challenge();
+        socket.say(&stranger.answer(&socket, &nonce, Answering::Rightly));
+        assert_eq!(socket.closed().close_code(), Some(NOT_PAIRED));
+        assert_eq!(stranger.enter("2345 6789", "Stranger")["result"], "refused");
+    }
+}
+
+/// WLIM-04 (M27, M30) and WLOG-03 (D5, D7, D8) at a public address,
+/// evidence for THR-13: what reaches the web monitor through a transport
+/// is bound and counted as at `localhost`. The transport stand-in here
+/// connects to the web monitor for each connection it accepts, before
+/// anything has come over TLS. A visitor that never begins TLS, one that
+/// stops within its handshake, within its headers or within its body,
+/// and one that opened the socket and does not sign in each hold one of
+/// the 64 places, for 10 seconds on the test's clock at most and not a
+/// millisecond less, while a web view at the public address stays. Each
+/// refusal is counted once, by its reason, and no record names anything
+/// a visitor sent: an address in a record is one the web monitor is
+/// served at. A release archive has no clock to move, so this does not
+/// run against one.
+#[test]
+fn visitors_through_a_transport_are_bound_and_counted_as_at_localhost() {
+    if archive() {
+        return;
+    }
+    let package = Package::new();
+    let transport = Transport::open_connecting_first(NAME, Headers::UNCHANGED);
+    let public = transport.address();
+    let listed = listing(std::slice::from_ref(&public));
+    let (mut web, clock) = stopped_clock_logging(&package, &listed, None);
+    transport.forward_to(web.addresses()[0]);
+    let (front, door, host) = (transport.front(), transport.door(), transport.host());
+    let phone = Browser::open_public(door, &host);
+    pair_at(&package, &phone, "Phone", &public);
+    let mut view = phone.view();
+    greeted(&mut view);
+    web.move_clock(&clock, WITHIN);
+    assert!(answered(&mut view));
+
+    refused_at_a_public_address(&Browser::open_public(door, &host));
+    // Ten seconds on, none of those connections is still held.
+    let start = 2 * WITHIN;
+    web.move_clock(&clock, start);
+    assert!(answered(&mut view));
+
+    // All 64 places are taken by visitors that never finish. Those that
+    // stop before or within the TLS handshake came first; the last has
+    // its challenge, so the web monitor accepted them all.
+    let headers = format!("GET / HTTP/1.1\r\nHost: {host}\r\n");
+    let body = [pairing_head(&phone), b"{\"code\":".to_vec()].concat();
+    let mut held: Vec<Unfinished> = (0..MOST / 2)
+        .map(|kind| match kind % 2 {
+            0 => Unfinished::after(front, b""),
+            _ => Unfinished::after(front, &[0x16, 0x03, 0x01]),
+        })
+        .collect();
+    let challenged = || {
+        let mut socket = phone.socket();
+        socket.challenge();
+        Unfinished::Challenged(socket)
+    };
+    held.extend((1..MOST / 2).map(|kind| match kind % 3 {
+        1 => Unfinished::after(door, headers.as_bytes()),
+        2 => Unfinished::after(door, &body),
+        _ => challenged(),
+    }));
+    held.push(challenged());
+    assert_eq!(held.len(), MOST);
+    // One more comes, and is served: the oldest is ended for it, which
+    // never began TLS.
+    let page = Request::new("GET", "/").host(&host);
+    assert_eq!(Visitor::at(door).ask(&page).status, "200 OK");
+    let mut held = held.into_iter();
+    held.next().expect("the oldest").ended();
+    // A millisecond before its 10 seconds one finishes its request and
+    // is answered, and the sockets are still open.
+    web.move_clock(&clock, start + WITHIN - 1);
+    let mut rest: Vec<Unfinished> = held.collect();
+    let within_body = rest.remove(MOST / 2);
+    assert_eq!(
+        within_body.finished(&[b' '; 56]),
+        "HTTP/1.1 400 Bad Request"
+    );
+    for socket in &mut rest {
+        if let Unfinished::Challenged(socket) = socket {
+            assert!(socket.is_open_and_quiet(), "a millisecond before");
+        }
+    }
+    assert!(answered(&mut view));
+    // At 10 seconds every one of them is ended, the handshakes that
+    // never finished included.
+    web.move_clock(&clock, start + WITHIN);
+    rest.iter_mut().for_each(Unfinished::ended);
+    assert!(answered(&mut view), "the web view is not closed");
+    assert!(view.send(CLOSE, &1000_u16.to_be_bytes()));
+    while view.hear() != Heard::Ended {}
+
+    // The minute's summary: each refusal once, by its reason.
+    web.move_clock(&clock, 60_000);
+    let unfinished = MOST as u64 - 2;
+    let expected = [
+        ("total", 9 * EACH + 2 + unfinished),
+        ("address", EACH),
+        ("path", EACH),
+        ("origin", EACH),
+        ("headers", EACH),
+        ("body", EACH),
+        ("build", EACH),
+        ("request", EACH + 1),
+        ("not_paired", EACH),
+        ("no_pairing", EACH),
+        ("displaced", 1),
+        ("deadline", unfinished),
+    ];
+    let log = web.log();
+    let told = summaries(&log);
+    assert_eq!(told.len(), 1, "{told:?}");
+    let counted: Vec<(&str, u64)> = told[0]
+        .iter()
+        .filter(|(_, count)| *count != 0)
+        .map(|(name, count)| (name.as_str(), *count))
+        .collect();
+    assert_eq!(counted, expected);
+    let single = singles(&log);
+    for (reason, count) in expected {
+        let times = single.iter().filter(|one| *one == reason).count() as u64;
+        let listed = !["total", "not_paired"].contains(&reason);
+        assert_eq!(times, if listed { count } else { 0 }, "{reason}");
+    }
+
+    // No record names what a visitor sent, and each address in a record
+    // is one the web monitor is served at.
+    let local = format!("http://localhost:{}", web.port());
+    let output = web.stop(Signal::SIGTERM);
+    let printed = lines(&output.stdout).join("\n");
+    for told in [FORWARDED, DESCRIPTION, NOT_SERVED] {
+        assert!(!log.contains(told) && !printed.contains(told), "{told}");
+    }
+    let named = log
+        .split(" address=")
+        .skip(1)
+        .map(|rest| rest.split_whitespace().next().expect("a value"))
+        .filter(|value| value.parse::<u64>().is_err());
+    let mut addresses: Vec<&str> = named.collect();
+    addresses.sort_unstable();
+    addresses.dedup();
+    assert_eq!(addresses, [local.as_str(), public.as_str()]);
+    package.isolation.assert_clean();
 }

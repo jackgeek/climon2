@@ -16,9 +16,46 @@ use crate::{
     start::Serving,
     supplied::Supplied,
     terminal::Lines,
+    transport::{Reach, Reader, Reported},
     views, visitors,
 };
 use std::io;
+
+/// A transport reported `one`: what it is served as for this run, or
+/// that it is no address. The record holds nothing the transport wrote
+/// but the address the web monitor read, and the provider's name as it
+/// is shown.
+fn reported(one: &Reported) {
+    let transport = one.transport.as_str();
+    let Some(address) = &one.address else {
+        tracing::warn!(transport, "transport reported what is no address");
+        return;
+    };
+    let (reads, reach) = (read_by(one.reads.as_ref()), reached_by(one.reach));
+    tracing::info!(transport, %address, reads, reach, "transport reported an address");
+}
+
+/// Who reads an address, as a record says it.
+fn read_by(reads: Option<&Reader>) -> &str {
+    match reads {
+        Some(Reader::Devices) => "your devices only",
+        Some(Reader::Provider(provider)) => provider.as_str(),
+        None => NOT_KNOWN,
+    }
+}
+
+/// Who reaches an address, as a record says it.
+fn reached_by(reach: Option<Reach>) -> &'static str {
+    match reach {
+        Some(Reach::Gated) => "gated",
+        Some(Reach::Open) => "open",
+        None => NOT_KNOWN,
+    }
+}
+
+/// A fact that a transport did not report, or reported in words the web
+/// monitor does not know.
+const NOT_KNOWN: &str = "not known";
 
 pub(crate) struct Records {
     log: Log,
@@ -64,8 +101,10 @@ impl Records {
             silence_ms_most = heartbeat::SILENCE.as_millis(),
             "web monitor started"
         );
-        let line = format!("listening on {listening}. Press Ctrl+C to stop.");
-        self.say(now, &line);
+        serving.reported().iter().for_each(reported);
+        let mut lines = vec![format!("listening on {listening}. Press Ctrl+C to stop.")];
+        lines.extend(serving.described());
+        self.terminal.say_all(now.wall, &lines);
         if let Some(problem) = serving.preferences().problem() {
             self.preferences_problem(now, problem);
         }
@@ -234,10 +273,11 @@ fn cause(signal: u32) -> &'static str {
 pub(crate) mod tests {
     use super::*;
     use crate::{
-        listen::tests::any_port,
         log::tests::{Held, logged, logged_at},
+        request::Addresses,
         start,
         terminal::tests::Printed,
+        transport::{Reach, Reads, tests::report},
     };
     use serde_json::{Value, json};
     use std::{fs, time::Duration};
@@ -369,7 +409,7 @@ pub(crate) mod tests {
     fn a_start_is_one_record_with_its_settings_and_limits_and_one_line() {
         let home = start::tests::home();
         fs::write(home.path().join("config.toml"), "web.pairing_days = 7\n").unwrap();
-        let serving = start::start(home.path(), &any_port, Duration::ZERO).unwrap();
+        let serving = start::tests::plain(home.path());
         let listening = serving.listening().unwrap();
         let (log, printed) = recorded(usize::MAX, |records| {
             records.started(after(0), &serving).unwrap();
@@ -399,12 +439,105 @@ pub(crate) mod tests {
         assert_eq!(field(&log, "pairing_approval_ms_most"), "300000");
         assert_eq!(field(&log, "commands_most"), "16");
         assert_eq!(field(&log, "command_message_bytes_most").trim(), "65536");
+        let lines: Vec<&str> = printed.lines().collect();
         assert_eq!(
-            printed,
-            format!(
-                "2026-12-23 00:05:09 c2 web: listening on {listening}. Press Ctrl+C to stop.\n"
-            )
+            lines[0],
+            format!("2026-12-23 00:05:09 c2 web: listening on {listening}. Press Ctrl+C to stop.")
         );
+        assert_eq!(
+            lines[1..],
+            [
+                "2026-12-23 00:05:09 c2 web:   http://localhost:7280",
+                "2026-12-23 00:05:09 c2 web:       The web monitor cannot tell what forwards to \
+                 this port: whatever does is served as localhost, and only a paired browser \
+                 gets in.",
+                "2026-12-23 00:05:09 c2 web: Stop the transport when you stop the web monitor, \
+                 and take particular care on a machine other people can log in to.",
+            ]
+        );
+    }
+
+    /// WREQ-06 (R10, A31; D14): after the line that it listens come the
+    /// lines about its addresses and the advice, each dated as every line
+    /// is. An address a transport reported is one record more, with the
+    /// transport and what is known of who reads and who reaches it; a
+    /// report that is no address is a warning that repeats nothing of it.
+    #[test]
+    fn wreq_06_a_start_says_who_can_read_each_address_and_records_what_was_reported() {
+        let home = start::tests::home();
+        let listed = "web.addresses = [\"https://web.example.com\"]\n";
+        fs::write(home.path().join("config.toml"), listed).unwrap();
+        let reports = vec![
+            report(
+                "https://box.tail1234.ts.net",
+                Some(Reads::Devices),
+                Some(Reach::Gated),
+            ),
+            report(
+                "https://abc.devtunnels.example",
+                Some(Reads::Provider("Micro\u{1b}soft".to_owned())),
+                Some(Reach::Open),
+            ),
+            report("https://quiet.example", None, None),
+            report("http://secret.example/\u{1b}", None, None),
+        ];
+        let serving = start::tests::reporting(home.path(), "mytunnel", reports);
+        let listening = serving.listening().unwrap();
+        let (log, printed) = recorded(usize::MAX, |records| {
+            records.started(after(0), &serving).unwrap();
+        });
+        let records: Vec<&str> = log.lines().collect();
+        assert_eq!(records.len(), 5, "{log}");
+        assert!(records[0].contains("web monitor started"), "{log}");
+        for (record, expected) in records[1..].iter().zip([
+            "INFO climon2_web::records: transport reported an address transport=\"mytunnel\" \
+             address=https://box.tail1234.ts.net reads=\"your devices only\" reach=\"gated\"",
+            "INFO climon2_web::records: transport reported an address transport=\"mytunnel\" \
+             address=https://abc.devtunnels.example reads=\"Microsoft\" reach=\"open\"",
+            "INFO climon2_web::records: transport reported an address transport=\"mytunnel\" \
+             address=https://quiet.example reads=\"not known\" reach=\"not known\"",
+            "WARN climon2_web::records: transport reported what is no address transport=\"mytunnel\"",
+        ]) {
+            assert!(record.trim_end().ends_with(expected), "{record}");
+        }
+        assert!(!log.contains("secret") && !printed.contains("secret"));
+
+        let third = "Treat this address as readable and changeable by a third party.";
+        let open = "Anyone who knows this address can reach it; only a paired browser gets in.";
+        let expected = [
+            format!("listening on {listening}. Press Ctrl+C to stop."),
+            "  http://localhost:7280".to_owned(),
+            "      The web monitor cannot tell what forwards to this port: whatever does is \
+             served as localhost, and only a paired browser gets in."
+                .to_owned(),
+            "  https://web.example.com".to_owned(),
+            format!("      {third}"),
+            "      The web monitor cannot tell whether this address is open to anyone; only a \
+             paired browser gets in."
+                .to_owned(),
+            "  https://box.tail1234.ts.net        transport mytunnel".to_owned(),
+            "      Only your own devices can read this traffic.".to_owned(),
+            "      The provider lets in only the people you allowed; after that, only a paired \
+             browser gets in."
+                .to_owned(),
+            "  https://abc.devtunnels.example        transport mytunnel".to_owned(),
+            "      Microsoft can read and change everything sent through this address.".to_owned(),
+            format!("      {open}"),
+            "  https://quiet.example        transport mytunnel".to_owned(),
+            format!("      {third}"),
+            format!("      {open}"),
+            "  transport mytunnel: an address it reported is not an \"https://\" origin and is \
+             not served"
+                .to_owned(),
+            "Stop the transport when you stop the web monitor, and take particular care on a \
+             machine other people can log in to."
+                .to_owned(),
+        ];
+        let dated: Vec<String> = expected
+            .iter()
+            .map(|line| format!("2026-12-23 00:05:09 c2 web: {line}"))
+            .collect();
+        assert_eq!(printed.lines().collect::<Vec<_>>(), dated);
     }
 
     /// WPREF-02 (F18, D9): a preferences file with problems leaves one more
@@ -415,7 +548,7 @@ pub(crate) mod tests {
         let home = start::tests::home();
         let text = "version = 1\nsidebar = \"secret\"\nbell = \"secret\"\n";
         fs::write(home.path().join("web-preferences.toml"), text).unwrap();
-        let serving = start::start(home.path(), &any_port, Duration::ZERO).unwrap();
+        let serving = start::tests::plain(home.path());
         let (log, printed) = recorded(usize::MAX, |records| {
             records.started(after(0), &serving).unwrap();
         });
@@ -426,7 +559,7 @@ pub(crate) mod tests {
         assert!(record.contains(" WARN "), "{record}");
         assert!(record.contains("web view preferences not used as they are"));
         assert!(record.contains(&format!("sidebar {}", must.replace('"', "\\\""))));
-        let [_, line] = printed.lines().collect::<Vec<_>>()[..] else {
+        let [_, _, _, _, line] = printed.lines().collect::<Vec<_>>()[..] else {
             panic!("{printed}");
         };
         let expected = format!("web view preferences: sidebar {must}; using defaults");
@@ -609,7 +742,7 @@ pub(crate) mod tests {
             site::{Site, tests::zeros},
         };
         let folder = tempfile::tempdir().unwrap();
-        let mut site = Site::new(folder.path(), 7280, zeros);
+        let mut site = Site::new(folder.path(), Addresses::new(7280, &[]), zeros);
         let post = |site: &mut Site, code: &str| {
             let body = json!({ "code": code, "key": text(BASE_POINT), "name": "Phone" });
             let body = body.to_string();
@@ -698,17 +831,19 @@ pub(crate) mod tests {
         );
     }
 
-    /// D13: a start whose own record is lost says so right after its line.
+    /// D13: a start whose own record is lost says so right after its
+    /// lines.
     #[test]
     fn a_log_that_fails_at_the_start_is_told_after_the_start_line() {
         let home = start::tests::home();
-        let serving = start::start(home.path(), &any_port, Duration::ZERO).unwrap();
+        let serving = start::tests::plain(home.path());
         let (_, printed) = recorded(0, |records| {
             records.started(after(0), &serving).unwrap();
         });
         let lines: Vec<_> = printed.lines().collect();
-        assert_eq!(lines.len(), 2, "{printed}");
+        assert_eq!(lines.len(), 5, "{printed}");
         assert!(lines[0].contains("listening on "), "{printed}");
-        assert!(lines[1].contains("the log cannot be written"), "{printed}");
+        assert!(lines[3].contains("Stop the transport when"), "{printed}");
+        assert!(lines[4].contains("the log cannot be written"), "{printed}");
     }
 }

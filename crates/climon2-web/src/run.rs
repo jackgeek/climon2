@@ -10,14 +10,15 @@ use crate::{
     records::Records,
     revoke,
     serve::{self, Doors},
-    start::{self, Serving},
+    start::{self, Given, Serving},
     terminal::Lines,
+    transport::NoPlugins,
     visitors,
 };
 use climon2_core::{
     cli::Usage,
     layout::{ExecutableHome, HomeLayout},
-    web::WebArgs,
+    web::{Replaced, WebArgs},
 };
 use climon2_platform::{
     descriptor_limit, home,
@@ -43,7 +44,7 @@ pub fn run(arguments: impl IntoIterator<Item = OsString>) -> Result<u32, Error> 
 /// runs the web monitor, or a verb for the one that runs.
 fn carry_out(arguments: WebArgs, home: &Path) -> Result<u32, Error> {
     match arguments {
-        WebArgs::Run => Ok(logged(home, |log| web(home, log))?),
+        WebArgs::Run(replaced) => Ok(logged(home, |log| web(home, &replaced, log))?),
         WebArgs::Pair => pair::pair(home),
         WebArgs::Revoke(browser) => revoke::revoke(home, &browser),
     }
@@ -76,14 +77,19 @@ fn logged(home: &Path, work: impl FnOnce(Log) -> io::Result<u32>) -> io::Result<
 /// caught before anything is written to the home, so a web monitor that is
 /// stopped at any moment after that removes its state file. Where it was
 /// started from is checked first: without that it could reach no session.
-fn web(home: &Path, log: Log) -> io::Result<u32> {
+/// `replaced` is what the flags put in place of a setting for this run.
+fn web(home: &Path, replaced: &Replaced, log: Log) -> io::Result<u32> {
     let signals = Signals::client()?;
     let mut clock = clock::web_clock();
     let started = clock.now();
     let mut records = Records::since(started, log, printed()?);
     let signal = library::executables()
         .and_then(|executables| {
-            let begun = Begun { started, signals };
+            let begun = Begun {
+                started,
+                signals,
+                replaced,
+            };
             begun.serve(home, executables, clock.as_mut(), &mut records)
         })
         .inspect_err(|error| tracing::error!(%error, "web monitor failed"))?;
@@ -91,13 +97,15 @@ fn web(home: &Path, log: Log) -> io::Result<u32> {
     Ok(128 + signal)
 }
 
-/// A run that has begun: when it did, and the signals that stop it.
-struct Begun {
+/// A run that has begun: when it did, the signals that stop it, and what
+/// the flags put in place of a setting.
+struct Begun<'a> {
     started: Now,
     signals: Signals,
+    replaced: &'a Replaced,
 }
 
-impl Begun {
+impl Begun<'_> {
     /// Starts the web monitor of the home `home`, says so, and serves until
     /// a signal stops it, which it returns.
     fn serve(
@@ -108,7 +116,13 @@ impl Begun {
         records: &mut Records,
     ) -> io::Result<u32> {
         let listen = |family: Loopback, port| family.listen(port);
-        let serving = start::start(home, &listen, self.started.wall)?;
+        // No transport plugin can be installed yet: the transport plugin
+        // specification brings them (#895).
+        let given = Given {
+            replaced: self.replaced,
+            plugins: &NoPlugins,
+        };
+        let serving = start::start(home, &listen, self.started.wall, &given)?;
         records.started(self.started, &serving)?;
         served(serving, monitor(home, executables), |doors| {
             let stopped = || self.signals.termination_signal();

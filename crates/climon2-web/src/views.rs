@@ -533,6 +533,7 @@ mod tests {
         hello::tests::HELLO,
         preferences::tests::preferences_in,
         push::tests::{Kept, offered},
+        request::Addresses,
         signin::tests::{HERE, paired_at},
         site::tests::zeros,
         socket::{
@@ -567,7 +568,7 @@ mod tests {
                 Subscribers,
                 tests::{KEY_FILE, SUBSCRIPTION, SUBSCRIPTIONS_FILE},
             },
-            request::{Post, Posting},
+            request::{Addresses, Post, Posting},
             signin::tests::paired_at,
             site::Site,
             socket::{
@@ -824,7 +825,7 @@ mod tests {
                     // The system gives no randomness for a code.
                     fails: vec![("unavailable", |hall| {
                         let dry = |_: &mut [u8]| Err(std::io::Error::other("dry"));
-                        hall.site = Site::new(hall.home.path(), 7280, dry);
+                        hall.site = Site::new(hall.home.path(), Addresses::new(7280, &[]), dry);
                     })],
                 },
                 Built {
@@ -1194,7 +1195,7 @@ mod tests {
                 notifications,
                 carried,
                 preferences: preferences_in(home.path()),
-                site: Site::new(home.path(), 7280, zeros),
+                site: Site::new(home.path(), Addresses::new(7280, &[]), zeros),
                 revoking: Revoking::of(home.path()),
                 home,
                 views: Views::default(),

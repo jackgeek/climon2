@@ -40,6 +40,9 @@ fn around(command: &str, flag: &flags::Flag) -> (&'static [&'static str], &'stat
         ("monitor", "--name") => (&["pair"], &["box", "relay"]),
         ("monitor", "--address") => (&["edit"], &["box:1", "relay"]),
         ("relay", "--listen") => (&[], &["127.0.0.1:7222"]),
+        ("web", "--port") => (&[], &["7280"]),
+        ("web", "--address") => (&[], &["https://web.example.com"]),
+        ("web", "--transport") => (&[], &["none"]),
         _ => (&[], &[]),
     }
 }
