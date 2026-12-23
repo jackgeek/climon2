@@ -719,6 +719,7 @@ dependencies = [
  "climon2-web",
  "coset",
  "hkdf",
+ "hmac",
  "httparse",
  "libc",
  "nix 0.31.3",

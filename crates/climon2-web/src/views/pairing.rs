@@ -3,13 +3,15 @@
 use super::{Member, News};
 use crate::{
     asked::{Answer, Code, Refusal},
+    site::{Approved, Unstarted},
     standing,
     telling::Told,
 };
 
 /// Starts a pairing for `address` in the name of `browser`, in the turn
 /// of `news`. None when the web monitor is not served at `address`:
-/// nothing is started then. A pairing that took another's place leaves
+/// nothing is started then, nor when 32 browsers are paired already,
+/// which is refused with `full`. A pairing that took another's place leaves
 /// that to be said in `told`.
 pub(super) fn starts(
     address: &str,
@@ -23,7 +25,8 @@ pub(super) fn starts(
         .start(browser.place.clone(), by, address, news.now);
     let begun = match started {
         Ok(started) => started?.1,
-        Err(error) => return Some(unavailable(&error.to_string())),
+        Err(Unstarted::Full) => return Some(full()),
+        Err(Unstarted::Failed(error)) => return Some(unavailable(&error.to_string())),
     };
     if begun.replaced {
         told.notice(standing::TOOK_PLACE);
@@ -35,10 +38,20 @@ pub(super) fn starts(
 /// `browser`, in the turn of `news`.
 pub(super) fn approves(name: &str, browser: &Member, news: &mut News<'_>) -> Answer {
     match news.site.approve(&browser.place, name, news.now) {
-        Some(true) => Ok(()),
-        Some(false) => unavailable(standing::NOT_SAVED),
+        Some(Approved::Paired) => Ok(()),
+        Some(Approved::Full) => full(),
+        Some(Approved::NotSaved) => unavailable(standing::NOT_SAVED),
         None => unavailable(standing::NONE_WAITS),
     }
+}
+
+/// A pairing that is refused because as many browsers are paired as may
+/// be: one must be revoked first.
+fn full() -> Answer {
+    Err(Refusal {
+        code: Code::Full,
+        text: None,
+    })
 }
 
 /// A request that cannot be done now, for the reason `text` gives.
@@ -633,5 +646,54 @@ mod tests {
             assert_eq!(rest(&stream), closing(4007));
             assert_eq!(hall.site.events(), []);
         }
+    }
+
+    fn full(id: u64) -> Value {
+        json!({ "type": "result", "id": id, "error": { "code": "full", "text": null } })
+    }
+
+    /// WLIM-03 (P13, M13): with 32 browsers paired, a web view's
+    /// `pairing_start` is refused with `full`, which says to revoke one
+    /// first. Nothing is started, nothing is shown, and the file holds
+    /// the same 32. With one fewer, a pairing starts.
+    #[test]
+    fn wlim_03_a_33rd_pairing_is_refused_with_full_when_a_web_view_starts_it() {
+        let mut hall = Hall::new();
+        let mut view = hall.opened();
+        browsers::tests::fill(hall.home.path(), 32, WALL);
+        let held = browsers::read(hall.home.path()).unwrap();
+        asks(&mut hall, 0, &view, start(1), AT);
+        assert_eq!(told(&mut view), full(1));
+        assert!(quiet(view.get_ref()), "no pairing is shown");
+        assert_eq!(hall.site.events(), []);
+        assert_eq!(browsers::read(hall.home.path()).unwrap(), held);
+
+        let last = browsers::tests::numbered(32).key.browser_id();
+        assert_eq!(browsers::remove(hall.home.path(), &last).unwrap().len(), 32);
+        browsers::tests::fill(hall.home.path(), 31, WALL);
+        asks(&mut hall, 0, &view, start(2), AT);
+        assert_eq!(told(&mut view), done(2));
+        assert_eq!(told(&mut view), code(120_000));
+    }
+
+    /// WLIM-03 (M13): the limit is judged again when a browser is
+    /// approved. One that was approved after a 32nd browser was paired
+    /// meanwhile is refused with `full`: it is not paired, its pairing
+    /// has ended, its web view is told why, and nobody was removed.
+    #[test]
+    fn wlim_03_an_approval_is_refused_with_full_when_32_were_paired_meanwhile() {
+        let mut hall = Hall::new();
+        browsers::tests::fill(hall.home.path(), 31, WALL);
+        let mut view = entered(&mut hall);
+        browsers::add(hall.home.path(), &browsers::tests::numbered(32), WALL).unwrap();
+        let held = browsers::read(hall.home.path()).unwrap();
+
+        asks(&mut hall, 0, &view, approve(2, "My phone"), AT);
+        assert_eq!(told(&mut view), full(2));
+        assert_eq!(told(&mut view), none());
+        let why = "No browser was paired: 32 browsers are paired already; revoke one first.";
+        assert_eq!(told(&mut view), notice(why));
+        assert_eq!(status(&mut hall), json!({ "result": "ended" }));
+        assert_eq!(browsers::read(hall.home.path()).unwrap(), held);
     }
 }

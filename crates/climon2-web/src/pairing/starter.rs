@@ -1,7 +1,8 @@
 //! The place that started a pairing: a connection of the command socket,
-//! or a paired browser (resolution #1015, items 31 to 34).
+//! or a paired browser (resolution #1015, items 31 to 34). A pairing with
+//! a passkey has no such place: the passkey stands where the place would.
 use super::Browser;
-use crate::key::PublicKey;
+use crate::{key::PublicKey, supplied::Supplied};
 
 /// The place that started a pairing, and alone can approve or cancel it.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -11,6 +12,9 @@ pub(crate) enum Starter {
     /// A paired browser, which is one key at one address: every web view
     /// of it, and no other browser's.
     Browser { key: PublicKey, address: String },
+    /// A passkey, by its passkey ID and its name: it paired a browser
+    /// with no code and nobody's approval, and starts nothing else.
+    Passkey { id: String, name: Supplied },
 }
 
 impl Starter {

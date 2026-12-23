@@ -1,17 +1,22 @@
-//! A browser stand-in's passkey device (spec #1300, WSIGN-10 and WLIM-03):
-//! what a browser returns when its page asks the device for a new passkey,
-//! made here as a device and a browser make it.
+//! A browser stand-in's passkey device (spec #1300, WSIGN-10, WSIGN-11
+//! and WLIM-03): what a browser returns when its page asks the device for
+//! a new passkey, and when it asks the device to use one, made here as a
+//! device and a browser make it.
 //!
 //! Everything here is written from the web view protocol's sign-in page,
 //! from Web Authentication Level 3 (the client data, the authenticator
-//! data and the attestation object of a registration), from RFC 8949
-//! (CBOR) and from RFC 9053 (the COSE key of ES256), and from nothing in
-//! the web monitor. The CBOR is written out byte by byte, with no library,
+//! data, the attestation object of a registration and the signature of an
+//! assertion), from RFC 8949 (CBOR) and from RFC 9053 (the COSE key of
+//! ES256), and from nothing in the web monitor. The CBOR and the
+//! signature's encoding are written out byte by byte, with no library,
 //! so a mistake in the web monitor's reading is not repeated here. Each
 //! part is its own function, so a test can make one part wrong and leave
 //! the rest as a device makes it.
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use p256::{ecdsa::SigningKey, elliptic_curve::Generate as _};
+use p256::{
+    ecdsa::{Signature, SigningKey, signature::Signer as _},
+    elliptic_curve::Generate as _,
+};
 use sha2_current::{Digest as _, Sha256};
 
 /// The flags of authenticator data (Web Authentication, section 6.1): the
@@ -43,6 +48,22 @@ pub struct Created {
     pub attestation: Vec<u8>,
     /// The passkey's public key, as the 65 bytes of an uncompressed point.
     pub public: Vec<u8>,
+    /// The passkey's private key, 32 bytes, which never leaves a real
+    /// device: the stand-in signs with it when the passkey is used.
+    pub private: Vec<u8>,
+}
+
+/// What a browser returns to its page for a passkey that was just used.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Used {
+    /// The credential ID of the passkey.
+    pub credential: Vec<u8>,
+    /// The client data: JSON, as the browser wrote it.
+    pub client_data: Vec<u8>,
+    /// The authenticator data: 37 bytes.
+    pub authenticator_data: Vec<u8>,
+    /// The device's signature, as a device encodes one.
+    pub signature: Vec<u8>,
 }
 
 impl Device {
@@ -74,8 +95,87 @@ impl Device {
             attestation: attestation_object(&data),
             credential,
             public,
+            private: key.to_bytes().to_vec(),
         }
     }
+
+    /// Uses `passkey` for the page at `origin` that gave `challenge`:
+    /// the device says whether it verified its user, and signs.
+    #[must_use]
+    pub fn uses(self, passkey: &Created, challenge: &[u8], origin: &str) -> Used {
+        let verified = if self.verifies_user { VERIFIED } else { 0 };
+        let flags = PRESENT | verified | BACKUP_ELIGIBLE | BACKED_UP;
+        let client_data = client_data("webauthn.get", challenge, origin);
+        let authenticator_data = assertion_data(relying_party(origin), flags);
+        Used {
+            signature: signature(&passkey.private, &authenticator_data, &client_data),
+            credential: passkey.credential.clone(),
+            client_data,
+            authenticator_data,
+        }
+    }
+}
+
+impl Used {
+    /// The body of the `POST /passkey` that pairs the browser whose
+    /// public key is `key`, base64url text, under `name`.
+    #[must_use]
+    pub fn request(&self, key: &str, name: &str) -> serde_json::Value {
+        serde_json::json!({
+            "key": key,
+            "name": name,
+            "credential": URL_SAFE_NO_PAD.encode(&self.credential),
+            "client_data": URL_SAFE_NO_PAD.encode(&self.client_data),
+            "authenticator_data": URL_SAFE_NO_PAD.encode(&self.authenticator_data),
+            "signature": URL_SAFE_NO_PAD.encode(&self.signature),
+        })
+    }
+}
+
+/// Authenticator data of a passkey that is used, for the relying party
+/// `relying_party` with `flags` (Web Authentication, section 6.1): the
+/// hash of the relying party, the flags and a zero counter, 37 bytes.
+#[must_use]
+pub fn assertion_data(relying_party: &str, flags: u8) -> Vec<u8> {
+    [&Sha256::digest(relying_party)[..], &[flags], &[0; 4]].concat()
+}
+
+/// `r` and `s`, 32 bytes each, as a device encodes a signature (Web
+/// Authentication, section 6.5.5): an ASN.1 DER sequence of two
+/// integers, each without leading zero bytes and with one zero byte
+/// before a first bit that is set.
+///
+/// # Panics
+///
+/// When `raw` is not 64 bytes.
+#[must_use]
+pub fn encoded(raw: &[u8]) -> Vec<u8> {
+    assert_eq!(raw.len(), 64, "r and s");
+    let integer = |number: &[u8]| {
+        let zeros = number.iter().take_while(|byte| **byte == 0).count();
+        let number = &number[zeros.min(number.len() - 1)..];
+        let sign: &[u8] = if number[0] >= 0x80 { &[0] } else { &[] };
+        let length = u8::try_from(sign.len() + number.len()).expect("33 bytes at most");
+        [&[0x02, length][..], sign, number].concat()
+    };
+    let both = [integer(&raw[..32]), integer(&raw[32..])].concat();
+    let length = u8::try_from(both.len()).expect("70 bytes at most");
+    [&[0x30, length][..], &both].concat()
+}
+
+/// The signature of the passkey whose private key is `private` over
+/// `authenticator_data` and the SHA-256 of `client_data` (Web
+/// Authentication, section 6.3.3), as a device encodes it.
+///
+/// # Panics
+///
+/// When `private` is no private key.
+#[must_use]
+pub fn signature(private: &[u8], authenticator_data: &[u8], client_data: &[u8]) -> Vec<u8> {
+    let key = SigningKey::from_slice(private).expect("a private key");
+    let signed = [authenticator_data, &Sha256::digest(client_data)[..]].concat();
+    let signature: Signature = key.sign(&signed);
+    encoded(&signature.to_bytes())
 }
 
 /// The ID that names the passkey with the public key `public` in lists
@@ -334,5 +434,67 @@ mod tests {
         assert_eq!(request["client_data"], URL_SAFE_NO_PAD.encode(client));
         assert_eq!(request["attestation"], URL_SAFE_NO_PAD.encode(&object));
         assert_eq!(request.as_object().unwrap().len(), 6);
+    }
+
+    /// A signature is encoded as ASN.1 DER has two integers: RFC 6979's
+    /// worked example for P-256 (appendix A.2.5), whose `r` and `s` both
+    /// have their first bit set, and numbers with leading zero bytes.
+    #[test]
+    fn a_signature_is_encoded_as_two_integers_of_one_sequence() {
+        let digit = |hex: &str, at: usize| u8::from_str_radix(&hex[at..at + 2], 16).unwrap();
+        let bytes =
+            |hex: &str| -> Vec<u8> { (0..hex.len()).step_by(2).map(|at| digit(hex, at)).collect() };
+        let r = "efd48b2aacb6a8fd1140dd9cd45e81d69d2c877b56aaf991c34d0ea84eaf3716";
+        let s = "f7cb1c942d657c41d436c7a1b6e29f65f3e900dbb9aff4064dc4ab2f843acda8";
+        let expected = format!("3046022100{r}022100{s}");
+        assert_eq!(encoded(&bytes(&format!("{r}{s}"))), bytes(&expected));
+
+        let mut small = [0; 64];
+        (small[31], small[62], small[63]) = (0x7f, 0x80, 0x01);
+        assert_eq!(
+            encoded(&small),
+            [0x30, 0x08, 0x02, 0x01, 0x7f, 0x02, 0x03, 0x00, 0x80, 0x01]
+        );
+        assert_eq!(
+            encoded(&[0; 64]),
+            [0x30, 0x06, 0x02, 0x01, 0, 0x02, 0x01, 0]
+        );
+    }
+
+    /// A passkey that is used is laid out as Web Authentication has it:
+    /// client data that says so, 37 bytes of authenticator data without a
+    /// credential, and a signature over them that checks under the
+    /// passkey's public key.
+    #[test]
+    fn a_used_passkey_is_laid_out_as_web_authentication_has_it() {
+        use p256::ecdsa::{VerifyingKey, signature::Verifier as _};
+        let origin = "https://buildbox.example.net";
+        for verifies_user in [true, false] {
+            let device = Device { verifies_user };
+            let made = device.create(&[9; 32], origin);
+            let used = device.uses(&made, &[5; 40], origin);
+            let challenge = URL_SAFE_NO_PAD.encode([5; 40]);
+            let client = format!(
+                "{{\"type\":\"webauthn.get\",\"challenge\":\"{challenge}\",\
+                 \"origin\":\"{origin}\",\"crossOrigin\":false}}"
+            );
+            assert_eq!(used.client_data, client.as_bytes());
+            assert_eq!(used.credential, made.credential);
+            let data = &used.authenticator_data;
+            assert_eq!(data.len(), 37);
+            assert_eq!(data[..32], Sha256::digest("buildbox.example.net")[..]);
+            let flags = if verifies_user { 0x1d } else { 0x19 };
+            assert_eq!(data[32..], [flags, 0, 0, 0, 0]);
+
+            let key = VerifyingKey::from_sec1_bytes(&made.public).unwrap();
+            let signature = Signature::from_der(&used.signature).unwrap();
+            let signed = [&data[..], &Sha256::digest(&used.client_data)[..]].concat();
+            assert!(key.verify(&signed, &signature).is_ok());
+            let body = used.request("KEY", "Phone");
+            assert_eq!(body["key"], "KEY");
+            assert_eq!(body["name"], "Phone");
+            assert_eq!(body["signature"], URL_SAFE_NO_PAD.encode(&used.signature));
+            assert_eq!(body.as_object().unwrap().len(), 6);
+        }
     }
 }

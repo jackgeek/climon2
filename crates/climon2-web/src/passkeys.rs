@@ -38,7 +38,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub(crate) mod asserted;
 pub(crate) mod attested;
+pub(crate) mod challenge;
 
 /// The file of passkeys.
 pub(crate) const FILE: &str = "passkeys.json";

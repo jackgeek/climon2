@@ -47,7 +47,7 @@ pub(crate) enum Ending {
     Failed(String),
 }
 
-/// Why a pairing ended with nobody paired: one of the five reasons below,
+/// Why a pairing ended with nobody paired: one of the six reasons below,
 /// each with its two wordings.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct Why {
@@ -81,6 +81,12 @@ impl Why {
     pub(crate) const UNANSWERED: Self = Self {
         word: "unanswered",
         said: "nobody approved the browser within five minutes",
+    };
+    /// The browser was approved while as many browsers were paired as
+    /// may be.
+    pub(crate) const FULL: Self = Self {
+        word: "full",
+        said: "32 browsers are paired already; revoke one first",
     };
 
     /// The word for it in an `ended` message and in a record.
@@ -480,6 +486,18 @@ impl Pairing {
             }
             Err(reason) => self.end(Ending::Failed(reason)),
         }
+    }
+
+    /// The approved browser was not saved, because as many browsers are
+    /// paired as may be: the pairing ends with nobody paired.
+    pub(crate) fn full(&mut self) {
+        self.end(Ending::Unpaired(Why::FULL));
+    }
+
+    /// A pairing that `passkey` made, with no code, ended as `ending`.
+    /// The pairing under way, if any, is none of it and goes on.
+    pub(crate) fn by_passkey(&mut self, passkey: Starter, ending: Ending) {
+        self.happened(passkey, Happened::Ended(ending));
     }
 
     /// `starter` cancels its pairing, or went away. False when it has
@@ -902,5 +920,50 @@ pub(crate) mod tests {
         pairing.start(COMMAND, None, code("22223333"), HERE, START);
         assert_eq!(pairing.enter("22223333", phone(), START), Entry::Waiting);
         assert_eq!(pairing.status(&phone().key), Status::Waiting);
+    }
+
+    /// WLIM-03 (M13): a browser that was approved while 32 were paired is
+    /// not admitted. Its pairing ends as full, which its place is told,
+    /// and the browser is told only that the pairing ended.
+    #[test]
+    fn wlim_03_an_approval_with_32_paired_ends_the_pairing_as_full() {
+        let mut pairing = entered();
+        assert!(pairing.approve(&COMMAND, None).is_some());
+        pairing.full();
+        let full = Ending::Unpaired(Why::FULL);
+        assert_eq!(pairing.events(), [ended(COMMAND, full)]);
+        assert_eq!(pairing.status(&phone().key), Status::Ended);
+        assert_eq!(pairing.approve(&COMMAND, None), None);
+        assert_eq!(Why::FULL.word(), "full");
+        assert_eq!(
+            Why::FULL.said(),
+            "32 browsers are paired already; revoke one first"
+        );
+    }
+
+    /// WSIGN-11 (P10): a pairing that a passkey made is told as an
+    /// ending of its own, in the passkey's name, and leaves the pairing
+    /// under way as it was: its code, its browser and what it is told.
+    #[test]
+    fn a_pairing_by_passkey_leaves_the_pairing_under_way_alone() {
+        let passkey = Starter::Passkey {
+            id: "0badcafe".to_owned(),
+            name: Supplied::name("Keys").unwrap(),
+        };
+        let paired = Ending::Paired(stranger());
+        let mut pairing = entered();
+        let before = pairing.shown(&COMMAND, START).map(|(mark, _)| mark);
+        pairing.by_passkey(passkey.clone(), paired.clone());
+        assert_eq!(pairing.events(), [ended(passkey.clone(), paired.clone())]);
+        assert_eq!(pairing.shown(&COMMAND, START).map(|(mark, _)| mark), before);
+        assert_eq!(pairing.status(&phone().key), Status::Waiting);
+        assert_eq!(pairing.status(&stranger().key), Status::Ended);
+        assert_eq!(pairing.ended(&passkey), None);
+        assert_eq!(pairing.approve(&COMMAND, None), Some(phone()));
+
+        let mut none = Pairing::new();
+        none.by_passkey(passkey.clone(), paired.clone());
+        assert_eq!(none.events(), [ended(passkey, paired)]);
+        assert!(!none.awaits_code());
     }
 }
