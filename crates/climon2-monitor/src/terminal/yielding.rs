@@ -232,6 +232,38 @@ mod tests {
         assert_eq!(terminal.control(), Control::Controlling);
     }
 
+    /// CTL-05 with CTL-02 (pure supplement; #1919 beside ADR 0019): keys
+    /// kept for a resize's restoration never outlive the control period
+    /// they were typed in. A session yielded meanwhile and taken afresh
+    /// receives none of them, and nothing is kept for it while it is not
+    /// shown.
+    #[test]
+    fn keys_kept_for_a_resize_never_reach_a_session_taken_afresh() {
+        let mut terminal = yielding();
+        terminal.acquire();
+        control(&mut terminal, 4);
+        let resized = Authority {
+            restoration: 9,
+            ..authority(4)
+        };
+        says(&mut terminal, Presentation::Begin(resized, geometry()));
+        assert!(terminal.typing());
+        assert_eq!(terminal.typed(b"kept"), None, "they wait for the resize");
+        assert_eq!(terminal.leave(), Some(Request::Yield));
+        assert!(!terminal.typing());
+        assert_eq!(terminal.typed(b"late"), None);
+        assert_eq!(terminal.kept_input(), None);
+        answered(&mut terminal, Request::Yield, Ok(()));
+        terminal.acquire();
+        control(&mut terminal, 5);
+        assert_eq!(
+            terminal.typed(b"new"),
+            Some(Request::Input(authority(5), b"new".to_vec())),
+            "only what was typed in the new period"
+        );
+        assert_eq!(terminal.kept_input(), None);
+    }
+
     /// CTL-04 (pure supplement): control granted for a session the monitor
     /// is not showing is yielded at once.
     #[test]
