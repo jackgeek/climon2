@@ -84,12 +84,19 @@ fn listed(lines: &[Vec<char>], row: usize) -> Option<Palette> {
 
 /// Whether `above`, the line above a field whose bracket is in the column
 /// `left`, has no title: the dialog's top line, whole, where its `rule`
-/// joins a line; else anything but the sessions list's heading.
+/// joins a line; else anything but the sessions list's heading. With
+/// chrome on that heading starts a cell after the bracket's column, and
+/// it is all there is to tell the list by while it slides in or out with
+/// its line off the host (#2019).
 fn untitled(above: &[char], rule: &[char], left: usize) -> bool {
     let above = above.get(left..).unwrap_or_default();
     match left.checked_sub(2).map(|side| rule[side]) {
         Some('├') => above.first() == Some(&'─'),
-        _ => !above.iter().collect::<String>().starts_with("sessions"),
+        _ => {
+            let above: String = above.iter().collect();
+            let heading = above.strip_prefix(' ').unwrap_or(&above);
+            !heading.starts_with("sessions")
+        }
     }
 }
 
@@ -136,6 +143,21 @@ mod tests {
         assert_eq!(palette(bare), None);
         let over = palette(&bare.replace("sessions", "a shell "));
         assert_eq!(over.expect("over a session's text").query, "a");
+    }
+
+    /// The sessions list is no palette while it slides in or out either,
+    /// its left side off the host: its search is then in the host's first
+    /// columns, a cell before its heading with chrome on (#2019).
+    #[test]
+    fn the_sessions_list_half_off_the_host_is_no_palette() {
+        let lined = "╭─ sessions ─╮\n│ [ a      ] │\n├────────────┤\n";
+        let bare = " sessions   \n [ a      ] \n ────────── \n";
+        for (list, off) in [(lined, 1), (lined, 2), (bare, 1)] {
+            let slid = |line: &str| line.chars().skip(off).chain(['\n']).collect::<String>();
+            let screen: String = list.lines().map(slid).collect();
+            assert!(screen.contains("[ a"), "the search shows: {screen}");
+            assert_eq!(palette(&screen), None, "{off} off the host:\n{screen}");
+        }
     }
 
     /// A dialog's lines are read inside its line, its rule among them;

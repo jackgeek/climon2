@@ -326,7 +326,10 @@ fn chr_08_without_chrome_the_editor_is_on_the_tint_or_under_an_edge() {
             let drawer = [5, 30][usize::from(cols == 100)];
             sized(&package, "bare", 19 - editor - edge, cols - drawer);
             let background = tint.unwrap_or(Color::Default);
-            give_up::wait_for("the tint or the edge", || {
+            // The drawer's last column too: at start-up the drawer slides
+            // in, and until it stops that column is not yet its own
+            // (#2019).
+            give_up::wait_for("the tint or the edge, and the drawer's", || {
                 let on = |row: usize, column: usize| terminal.cells(row)[column].background;
                 let editor = (top..20).all(|row| {
                     (left..usize::from(cols)).all(|column| on(row, column) == background)
@@ -335,11 +338,10 @@ fn chr_08_without_chrome_the_editor_is_on_the_tint_or_under_an_edge() {
                 let edged = over[left..]
                     .iter()
                     .all(|cell| cell.text == "─" && cell.foreground == line);
-                (editor && edged == tint.is_none()).then_some(())
+                let beside = &terminal.cells(8)[usize::from(drawer) - 1];
+                let drawer = beside.background == background && (beside.text == "│") == edged;
+                (editor && edged == tint.is_none() && drawer).then_some(())
             });
-            let beside = &terminal.cells(8)[usize::from(drawer) - 1];
-            assert_eq!(beside.background, background);
-            assert_eq!(beside.text == "│", tint.is_none(), "{beside:?}");
         }
         terminal.send(ESCAPE).unwrap();
         sized(&package, "bare", 19, 44 - 5);

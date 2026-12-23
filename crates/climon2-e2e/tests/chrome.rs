@@ -775,7 +775,8 @@ fn chr_11_a_click_on_the_dark_backdrop_closes_the_dialog_and_nothing_else() {
                     gone_from(&terminal, "sessions");
                 }
                 backgrounds(&terminal, &[BESIDE, BAND], &light);
-                assert!(open_palette(&terminal.screen()).is_none(), "{title:?}");
+                let screen = terminal.screen();
+                assert!(open_palette(&screen).is_none(), "{title:?}\n{screen}");
             }
         }
         // The session starts at row 3 and column 2.
