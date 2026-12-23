@@ -636,9 +636,13 @@ fn palette(monitor: &mut Terminal, query: &str, entries: &[(&str, &str)]) {
     monitor.send(format!("{ESCAPE}\x10{query}")).unwrap();
     let listed = |screen: &str| {
         let shown = |(name, right): &(&str, &str)| {
-            // The palette's line is each side of an entry.
+            // The palette's line is each side of an entry, and the last
+            // cell inside it is the list's scroll bar's (#1497), no part
+            // of the entry.
             let entry = |text: &str| {
-                let text = text.trim();
+                let mut cells = text.chars();
+                cells.next_back();
+                let text = cells.as_str().trim();
                 text.starts_with(name) && text.ends_with(right)
             };
             screen.lines().any(|line| line.split('│').any(entry))

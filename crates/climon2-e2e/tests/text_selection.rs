@@ -66,12 +66,21 @@ fn selected(terminal: &Terminal, answers: bool) -> Vec<(usize, usize)> {
 }
 
 /// [`selected`], of the cells from host column `left` on: those of a
-/// session beside the small sessions drawer.
+/// session beside the small sessions drawer. The history scroll bar
+/// (#1497) is no part of it: with chrome off it is over the session's last
+/// column while the session is scrolled back, on a bright black track
+/// where the host does not answer its colours, and the bottom end of its
+/// thumb is reversed as selected text is.
 fn selected_from(terminal: &Terminal, answers: bool, left: usize) -> Vec<(usize, usize)> {
+    let track = Color::Ansi(AnsiColor::BrightBlack);
     let mut selected = Vec::new();
     for row in 1..usize::from(ROWS) {
-        for (column, cell) in terminal.cells(row).iter().enumerate().skip(left) {
-            let marked = [cell.rendition.inverse, cell.background == FILL][usize::from(answers)];
+        let cells = terminal.cells(row);
+        let last = cells.len().saturating_sub(1);
+        for (column, cell) in cells.iter().enumerate().skip(left) {
+            let bar = column == last && cell.background == track;
+            let reversed = cell.rendition.inverse && !bar;
+            let marked = [reversed, cell.background == FILL][usize::from(answers)];
             if marked {
                 selected.push((row, column));
             }
@@ -949,5 +958,63 @@ fn drw_04_a_press_on_the_session_from_the_drawer_moves_the_keys_and_selects() {
     assert_eq!(echoed, 2, "{}", terminal.screen());
     assert_eq!(drawn(&terminal), []);
     assert_eq!(stores(&terminal).len(), 1);
+    finish(&package);
+}
+
+/// CLP-04 and DRW-04 with KEY-14 and DRW-13 (Monitor, against a real
+/// daemon; #1506 with #1499 and #1480): a press on the session takes the
+/// keys from a drawer that prefix `Tab` gave them, and selects in the same
+/// gesture: beside the small drawer, and on a host of 89 columns, where
+/// the drawer has the keys and shows collapsed.
+///
+/// The session's first line is 83 characters: it wraps only once the
+/// session has the 80 columns the narrow host leaves it. The host shows it
+/// wrapped only once the restoration that resize brought is applied, so
+/// with `Controlling` after it the session shows its view again.
+#[test]
+fn drw_04_a_press_on_the_session_takes_the_keys_prefix_tab_gave_the_drawer() {
+    let package = Package::new();
+    configure_framed(&package);
+    let mut terminal = monitor(&package, true);
+    let long = "w".repeat(80) + "END";
+    let text = format!("\x1b[2J\x1b[H{long}\r\none two\r\nTABBED");
+    print(&package, &mut terminal, text.as_bytes(), "TABBED");
+    // Prefix Tab, then a drag over `two`, and a right-click for its copy.
+    let press = |terminal: &mut Terminal, copies: &[&str]| {
+        let (row, left) = origin(terminal, "one two");
+        terminal.send("\x1d\t").unwrap();
+        until(terminal, "the drawer to have the keys", |screen| {
+            screen.contains(DRAWER_KEYS)
+        });
+        let ends = ((row, left + 4), (row, left + 6));
+        drag(terminal, MouseModifiers::NONE, ends);
+        until(terminal, "the session to have the keys", |screen| {
+            !screen.contains(DRAWER_KEYS)
+        });
+        let two = [4, 5, 6].map(|column| (row, left + column));
+        give_up::wait_for("`two` to be drawn selected", || {
+            (selected_from(terminal, true, left) == two).then_some(())
+        });
+        right_click(terminal, row + 5, left + 9);
+        stores_are(terminal, copies);
+    };
+    press(&mut terminal, &["two"]);
+    assert_eq!(look::small_drawer(&terminal.screen()), Some(SMALL));
+
+    terminal.resize(ROWS, 89).unwrap();
+    until(&terminal, "the drawer collapsed by the host", |screen| {
+        let wrapped = |line: &str| line.trim_end_matches(['█', ' ']).ends_with("█ END");
+        look::blocks(screen).is_some_and(|blocks| blocks.len() == 1)
+            && screen.lines().any(wrapped)
+            && look::header(screen).contains("Controlling")
+    });
+    press(&mut terminal, &["two", "two"]);
+    assert!(
+        look::blocks(&terminal.screen()).is_some(),
+        "still collapsed"
+    );
+    // The keys are the session's: its terminal echoes the one typed.
+    terminal.send("Q").unwrap();
+    shows(&mut terminal, "TABBEDQ");
     finish(&package);
 }
