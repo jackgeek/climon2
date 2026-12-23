@@ -11,6 +11,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
 import { type Wire, begin } from "./connection";
 import { credential, made } from "./credential";
+import { Once, scanned } from "./link";
 import { draw } from "./list";
 import { hello } from "./messages";
 import { suggested } from "./name";
@@ -20,6 +21,16 @@ import { Rows } from "./rows";
 import { type Page, enter, start } from "./signin";
 import { keep, kept } from "./store";
 import { Versions } from "./versions";
+
+// Before anything else: the pairing code that a QR code's link carries
+// leaves the address, and the tab's history with it.
+const linked = new Once(
+  scanned({
+    hash: location.hash,
+    path: location.pathname + location.search,
+    replace: (path) => history.replaceState(history.state, "", path),
+  }),
+);
 
 const FONT = '"JetBrains Mono", monospace';
 
@@ -116,6 +127,10 @@ function page(): Page {
       });
       section.hidden = false;
       show({ at: "entering", said: null });
+      const code = linked.take();
+      if (code !== null) {
+        void pairing.enter(code);
+      }
     },
     view: (wire) => signedIn(wire, () => {}),
     match: () => versions.match(),
