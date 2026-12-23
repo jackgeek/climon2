@@ -189,7 +189,10 @@ impl Screen {
         let status = frozen
             .held
             .status(self.items.as_deref(), (control, scene.notice));
-        let row = Rect::new(0, 0, buffer.area.width, BAND_ROWS);
+        let row = Rect {
+            height: BAND_ROWS,
+            ..buffer.area
+        };
         let mut drawn = Buffer::empty(row);
         let form = band::Form {
             framed: frozen.says(),

@@ -159,7 +159,9 @@ impl Interface {
         self.bells
             .keep(toasts.shown().into_iter().chain(toasts.waiting()));
         let held = beginning.into_iter().chain(toasts.waiting());
-        let rings = [0, self.bells.hold(held)][usize::from(self.device.snapshot.is_some())];
+        // Outside the mode nothing is held, and no bell is kept back.
+        let frozen = self.device.snapshot.as_ref();
+        let rings = frozen.map_or(0, |_| self.bells.hold(held));
         for _ in 0..rings {
             self.sound();
         }
@@ -543,6 +545,62 @@ mod tests {
         assert_eq!(shown(interface), None);
     }
 
+    /// TST-07 (Monitor supplement): a toast that had begun when the mode
+    /// started, with its title not yet written, is held too: it rings once
+    /// then, and the bell the library reports for it is not heard again. A
+    /// toast whose title was written before the mode rang then, and is not
+    /// rung for again in the mode.
+    #[test]
+    fn tst_07_a_toast_begun_before_the_mode_rings_once_when_it_is_held() {
+        let raise = |interface: &mut Interface| {
+            let notice = climon2_monitor::Toasting::Notice(Kind::Failed, "Build failed".to_owned());
+            let look = climon2_monitor::Look::Toast(notice);
+            interface.ask(climon2_monitor::Action::Look(look));
+        };
+        let (_home, mut stopping, clock) = quiet("");
+        let interface = &mut stopping.0;
+        raise(interface);
+        // The host has not taken the frame the toast begins in, so its
+        // title is not written yet.
+        interface.show().unwrap();
+        assert!(interface.monitor.toasts().shown().is_some(), "it began");
+        let bells = |interface: &Interface| handed(interface).matches('\x07').count();
+        toggle(interface);
+        let before = bells(interface);
+        interface.show().unwrap();
+        assert_eq!(bells(interface), before + 1, "it rings when it is held");
+        interface.show().unwrap();
+        assert_eq!(bells(interface), before + 1, "once");
+        interface.ring();
+        assert_eq!(bells(interface), before + 1, "the library's bell for it");
+        drop(stopping);
+
+        let (_home, mut stopping, _clock) = quiet("");
+        let interface = &mut stopping.0;
+        raise(interface);
+        let mut rung = 0;
+        // Its title is written, on the test's clock, before the mode.
+        for _ in 0..8 {
+            clock.moved(Duration::from_millis(100));
+            interface.clock = clock.clone();
+            interface.show().unwrap();
+            interface.output = crate::host::Output::default();
+            interface.hand_on().unwrap();
+            rung += handed(interface).matches('\x07').count();
+        }
+        assert_eq!(rung, 1, "the library rang for it");
+        assert!(
+            interface.monitor.toasts().shown().is_some(),
+            "it still shows"
+        );
+        taken(interface);
+        toggle(interface);
+        interface.show().unwrap();
+        interface.output = crate::host::Output::default();
+        interface.hand_on().unwrap();
+        assert_eq!(handed(interface).matches('\x07').count(), 0, "not again");
+    }
+
     /// TST-07 (Monitor supplement): with the bell off a held toast rings
     /// nothing; and outside Snapshot mode a waiting toast rings only as
     /// the library reports, when its title is written.
@@ -565,10 +623,14 @@ mod tests {
         let (_home, mut stopping, _clock) = quiet("");
         let interface = &mut stopping.0;
         raise(interface);
-        raise(interface);
         interface.held_bells(clock.now());
         assert_eq!(handed(interface), "", "nothing is held outside the mode");
+        // The toast shows, and the bell the library reports for it rings.
+        interface.show().unwrap();
+        assert!(interface.monitor.toasts().shown().is_some());
+        let before = handed(interface).matches('\x07').count();
         interface.ring();
-        assert_eq!(handed(interface), "\x07", "the library's bell rings");
+        let after = handed(interface).matches('\x07').count();
+        assert_eq!(after, before + 1, "the library's bell rings");
     }
 }

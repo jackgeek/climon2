@@ -24,7 +24,7 @@ type At = (u16, u16);
 
 /// A text selection on the picture: a run from one cell to another in
 /// reading order, or the rectangle between them.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 struct Marked {
     rectangle: bool,
     anchor: At,
@@ -106,7 +106,7 @@ fn row(buffer: &Buffer, y: u16) -> Row {
 fn line(cells: &[Option<String>], from: usize, to: usize) -> String {
     let text = |cells: &[Option<String>]| cells.iter().flatten().cloned().collect::<String>();
     let mut selected = text(&cells[from..=to]);
-    if text(&cells[to + 1..]).trim_end_matches(' ').is_empty() {
+    if text(&cells[to..]).trim_end_matches(' ').is_empty() {
         selected.truncate(selected.trim_end_matches(' ').len());
     }
     selected
@@ -122,14 +122,13 @@ impl Picture {
         }
     }
 
-    /// The cell of the picture nearest host cell `(column, row)`, if the
-    /// picture has any.
+    /// Host cell `(column, row)` on the picture, on its last row when the
+    /// cell is below it, if the picture has any row. A column past a row's
+    /// end counts as its last where the cells are [spanned](Self::span).
     fn at(&self, (column, row): (u16, u16)) -> Option<At> {
         let last = self.rows.len().checked_sub(1)?;
         let row = usize::from(row).min(last);
-        let last = self.rows[row].len().checked_sub(1)?;
-        let column = usize::from(column).min(last);
-        u16::try_from(row).ok().zip(u16::try_from(column).ok())
+        Some((u16::try_from(row).ok()?, column))
     }
 
     /// The cells `marked` selects on `row`: the row, with its first and
@@ -156,11 +155,10 @@ impl Picture {
 
     /// The whole picture, as a run from its first cell to its last.
     fn whole(&self) -> Marked {
-        let last = self.rows.len().saturating_sub(1);
+        let end = (u16::MAX, u16::MAX);
         Marked {
-            rectangle: false,
-            anchor: (0, 0),
-            head: (u16::try_from(last).unwrap_or(u16::MAX), u16::MAX),
+            head: self.at(end).unwrap_or_default(),
+            ..Marked::default()
         }
     }
 
