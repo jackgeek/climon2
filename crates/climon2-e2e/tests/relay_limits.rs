@@ -1053,7 +1053,7 @@ fn period(answer: &client::Answer) -> u64 {
     }
 }
 
-/// PLACEHOLDER-1312-A and LOSS-02 at the Relay layer (ADR 0019, #1312),
+/// STR-11 and LOSS-02 at the Relay layer (ADR 0019, #1312),
 /// with a packaged relay, a real session daemon and stand-in hub monitors
 /// made from the link code.
 ///

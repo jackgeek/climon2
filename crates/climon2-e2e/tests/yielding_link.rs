@@ -4,9 +4,7 @@
 //! session it stops showing, as it does a local one, and a remote session
 //! that ends while yielded shows its last screen.
 //!
-//! The scenario IDs of these tests are placeholders until the coordinator
-//! assigns them: PLACEHOLDER-1312-A and PLACEHOLDER-1312-B in the links'
-//! acceptance table.
+//! STR-11 and STR-12 in the links' acceptance table.
 //! Nothing here waits on real time: each step waits for its effect.
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
@@ -56,7 +54,7 @@ fn controls(monitor: &mut Terminal, title: &str) {
     shows(monitor, &hub_size());
 }
 
-/// PLACEHOLDER-1312-A (Pair): the hub monitor controls Alpha, then
+/// STR-11 (Pair): the hub monitor controls Alpha, then
 /// chooses Beta. Alpha's daemon then reports no attachment and no
 /// controller, where before #1312 the hub monitor kept its control in the
 /// background, and keys reach only the session shown. Choosing Alpha again
@@ -110,7 +108,7 @@ fn chooses_ended(monitor: &mut Terminal, title: &str) {
     monitor.send("\r").unwrap();
 }
 
-/// PLACEHOLDER-1312-B (Pair, #1913 across a link): a remote session
+/// STR-12 (Pair, #1913 across a link): a remote session
 /// whose command ends while the hub monitor has yielded it shows its
 /// outcome and its last screen, with what it printed after the yield,
 /// read-only as any ended session's.
