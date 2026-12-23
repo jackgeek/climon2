@@ -638,7 +638,10 @@ fn loss_02_every_ending_leaves_each_session_to_its_succession() {
     controlled_until(&relay.package, &controlled.ids[2], true);
     leave(monitor);
     says(&relay.package, "relay-", "session stream ended", 8);
-    controlled.left(&relay);
+    // Gamma, which only the hub monitor had open, has no controller any
+    // more and runs on with the others.
+    controlled_until(&relay.package, &controlled.ids[2], false);
+    controlled.all_run(&relay);
 
     controlled.finish(&relay);
     drop(cutting);

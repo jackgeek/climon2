@@ -482,6 +482,10 @@ impl Controlled {
     /// again and shows the session at its own size.
     fn left(&mut self, relay: &RelayHome) {
         shows(&mut self.attach, "SIZE 24 80");
+        self.all_run(relay);
+    }
+
+    fn all_run(&self, relay: &RelayHome) {
         let listed = listed(relay);
         for id in &self.ids {
             assert!(listed.contains(id), "{id} ended: {listed:?}");
@@ -550,7 +554,10 @@ fn loss_02_every_ending_leaves_each_session_to_its_succession() {
         shows(&mut monitor, &hub_size());
         controlled_until(&relay, &controlled.ids[2], true);
         hub.leave(monitor);
-        controlled.left(&relay);
+        // Gamma, which only the hub monitor had open, has no controller
+        // any more and runs on with the others.
+        controlled_until(&relay, &controlled.ids[2], false);
+        controlled.all_run(&relay);
 
         drop(controlled);
         drop(cutting);
