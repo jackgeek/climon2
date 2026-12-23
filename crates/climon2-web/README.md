@@ -251,7 +251,7 @@ What it promises:
   `c2 web edit` wait 5 seconds on the command's clock, once for both locks
   of one command. Then they leave the file as it is, name the lock and exit
   125. `c2 web revoke` also names
-  [`c2 web revoke --all`](#revoking-everything), which waits for no lock.
+  [`c2 web revoke --all`](#revoking-everything), which needs no lock.
 - A turn of the web monitor tries a held lock 5 times more, 20 milliseconds
   apart, and then goes on without it. What it meant to change then fails as
   it does when the file cannot be written: a browser is not paired, a

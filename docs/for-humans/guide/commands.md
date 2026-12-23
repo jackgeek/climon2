@@ -934,7 +934,7 @@ the command leaves that file as it is and exits with 125. The browser is
 still paired then:
 
 ```text
-climon2: error: /home/me/.climon2/web/browsers.lock: another program holds it and did not let go of it within 5 seconds, so the file it guards was not changed. To shut every browser out, run c2 web revoke --all, which waits for no lock
+climon2: error: /home/me/.climon2/web/browsers.lock: another program holds it and did not let go of it within 5 seconds, so the file it guards was not changed. To shut every browser out, run c2 web revoke --all, which needs no lock
 ```
 
 ### Removing a passkey

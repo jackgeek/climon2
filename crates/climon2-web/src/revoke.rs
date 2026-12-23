@@ -29,7 +29,7 @@
 //!   program holds is waited for, for 5 seconds by the command's clock
 //!   at most and once for both locks ([`crate::lock`]). Then the command
 //!   leaves that file as it is, names the lock and fails with the
-//!   climon2 error code. `c2 web revoke --all` waits for no lock.
+//!   climon2 error code. `c2 web revoke --all` goes on without one.
 //! - A web monitor that does not answer in time ([`crate::question`]) is
 //!   left as it is: this command stops no process. It fails with the climon2 error
 //!   code then, and says what shuts every browser out.
@@ -65,12 +65,12 @@ pub(crate) fn failure(message: impl std::fmt::Display) -> Error {
 
 /// Why the command fails when a file was not changed, for `failed`. Of
 /// a lock that another program held to the end ([`lock::late`]) it says
-/// that the file is as it was, and what waits for no lock.
+/// that the file is as it was, and what needs no lock.
 fn unchanged(failed: io::Error) -> Error {
     match lock::late(&failed) {
         Some(late) => failure(format!(
             "{late}, so the file it guards was not changed. To shut every browser out, run c2 \
-             web revoke --all, which waits for no lock"
+             web revoke --all, which needs no lock"
         )),
         None => Error::from(failed),
     }
@@ -761,7 +761,7 @@ pub(crate) mod tests {
 
     /// C16: a lock that another program goes on holding is waited for
     /// until 5 seconds are over by the command's clock. Then the command
-    /// fails, names the lock and the command that waits for none, and has
+    /// fails, names the lock and the command that needs none, and has
     /// changed nothing: what it read may be old by then.
     #[test]
     fn a_lock_that_is_never_let_go_fails_the_command_and_changes_nothing() {
@@ -781,7 +781,7 @@ pub(crate) mod tests {
                 "{why}"
             );
             assert!(why.contains("was not changed"), "{why}");
-            let all = "run c2 web revoke --all, which waits for no lock";
+            let all = "run c2 web revoke --all, which needs no lock";
             assert!(why.ends_with(all), "{why}");
             assert_eq!(said, "");
             assert_eq!(names(&folder), ["Phone", "Laptop"]);
