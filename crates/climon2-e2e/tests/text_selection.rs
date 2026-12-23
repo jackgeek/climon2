@@ -11,13 +11,15 @@
 mod support;
 
 use climon2_test_term::{
-    AnsiColor, Color, Mouse, MouseButton, MouseModifiers, Options, Terminal, give_up,
+    AnsiColor, Color, Mouse, MouseButton, MouseModifiers, Options, Terminal, give_up, look,
 };
 use std::{fs, process::Stdio};
 use support::{Package, scripted_to};
 
 const ROWS: u16 = 30;
 const COLS: u16 = 120;
+/// The small sessions drawer's default width on this host.
+const SMALL: usize = 30;
 const SENT: &str = "Sent to your terminal's clipboard";
 const TOO_LARGE: &str = "Selection too large to copy (over 64 KiB)";
 
@@ -97,7 +99,7 @@ fn monitor(package: &Package, answers: bool) -> Terminal {
     session(package);
     terminal
         .wait_for_screen(|screen| {
-            let top = screen.lines().next().unwrap_or_default();
+            let top = look::header(screen);
             top.starts_with("Text") && top.contains("Controlling")
         })
         .unwrap_or_else(|_| panic!("never controlled:\n{}", terminal.screen()));
@@ -298,6 +300,100 @@ fn clp_04_a_drag_selects_text_and_a_right_click_copies_it() {
         selects(&terminal, answers, &[]);
         finish(&package);
     }
+}
+
+/// Chrome on and the small sessions drawer open, for the test of what lies
+/// round the session's area.
+fn configure_framed(package: &Package) {
+    configure(package);
+    let home = package.isolation.climon2_home();
+    let preferences = "version = 1\nfirst_run_hint_shown = true\nsessions_drawer = \"small\"\n";
+    fs::write(home.join("monitor-preferences.toml"), preferences).unwrap();
+}
+
+/// CLP-04 with DRW-09 and CHR-06 (Monitor, against a real daemon; #1505
+/// with #1478 to #1481), with chrome on: a text selection starts only in
+/// the session's own area. A drag begun on a row of the small sessions
+/// drawer, on its edge, which widens it, on the session frame or its
+/// padding, or on a block of the collapsed drawer selects nothing, and a
+/// right-click after each copies nothing. A drag begun in the session
+/// beside the small drawer, and beside the collapsed one, still selects.
+///
+/// The session's second line is 83 characters: it wraps only while the
+/// session has under 83 columns, as it has beside the widened drawer and
+/// has not beside the collapsed one. The host shows it wrapped, or whole
+/// again, only once the restoration that resize brought is applied, so
+/// with `Controlling` after it the session takes the mouse again.
+#[test]
+fn clp_04_a_drag_begun_outside_the_sessions_area_selects_nothing() {
+    let package = Package::new();
+    configure_framed(&package);
+    let mut terminal = monitor(&package, true);
+    until(&terminal, "the small drawer", |screen| {
+        look::small_drawer(screen) == Some(SMALL)
+    });
+    let long = "w".repeat(80) + "END";
+    let text = format!("\x1b[2J\x1b[H{long}\r\nREADY");
+    print(&package, &mut terminal, text.as_bytes(), "READY");
+    let controlled = |screen: &str| look::header(screen).contains("Controlling");
+    let (row, left) = origin(&terminal, "READY");
+    assert_eq!(
+        left,
+        SMALL + 2,
+        "beside the drawer, the frame and its padding"
+    );
+    let none = MouseModifiers::NONE;
+    // On the drawer's only row, on the frame's left side and on its padding.
+    for from in [(row, 4), (row, SMALL), (row, SMALL + 1)] {
+        drag(&mut terminal, none, (from, (row, left + 4)));
+        right_click(&mut terminal, row, left + 4);
+    }
+    // On the drawer's edge, which widens it by five columns.
+    drag(&mut terminal, none, ((row, SMALL - 1), (row, SMALL + 4)));
+    until(&terminal, "the drawer five columns wider", |screen| {
+        let wrapped = |line: &str| line.trim_end_matches(['█', ' ']).ends_with("█ ND");
+        look::small_drawer(screen) == Some(SMALL + 5)
+            && screen.lines().any(wrapped)
+            && controlled(screen)
+    });
+    let (row, left) = origin(&terminal, "READY");
+    assert_eq!(left, SMALL + 7);
+    right_click(&mut terminal, row, left + 4);
+    drag(&mut terminal, none, ((row, left), (row, left + 2)));
+    selects(&terminal, true, &[(row, left, left + 2)]);
+    right_click(&mut terminal, row, left);
+    stores_are(&terminal, &["REA"]);
+
+    // The same beside the collapsed drawer, from one of its blocks.
+    terminal.send("\x10toggle collapsed").unwrap();
+    shows(&mut terminal, "Toggle collapsed sessions drawer");
+    terminal.send("\r").unwrap();
+    until(&terminal, "the collapsed drawer", |screen| {
+        look::blocks(screen).is_some_and(|blocks| blocks.len() == 1)
+            && screen.contains(&long)
+            && controlled(screen)
+    });
+    let (row, left) = origin(&terminal, "READY");
+    let block = look::blocks(&terminal.screen()).unwrap()[0].at;
+    drag(&mut terminal, none, ((block, 2), (row, left + 4)));
+    right_click(&mut terminal, row, left + 4);
+    drag(&mut terminal, none, ((row, left + 2), (row, left + 4)));
+    selects(&terminal, true, &[(row, left + 2, left + 4)]);
+    right_click(&mut terminal, row, left);
+    stores_are(&terminal, &["REA", "ADY"]);
+    assert!(controlled(&terminal.screen()));
+    finish(&package);
+}
+
+/// The host row and column where the session's `text` starts.
+fn origin(terminal: &Terminal, text: &str) -> (usize, usize) {
+    let screen = terminal.screen();
+    let (row, line) = screen
+        .lines()
+        .enumerate()
+        .find(|(_, line)| line.contains(text))
+        .unwrap_or_else(|| panic!("no {text:?}:\n{screen}"));
+    (row, line[..line.find(text).unwrap()].chars().count())
 }
 
 /// INP-05 and FOC-02 (Monitor, against a real daemon; #1505): while the
