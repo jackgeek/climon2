@@ -238,7 +238,7 @@ mod tests {
         all(&mut told, &shown(0, &[row("a", "1")]));
         let _replaced = shown(5, &[row("a", "2"), row("b", "2")]);
         let newest = row("a", "3");
-        let next = all(&mut told, &shown(1, &[newest.clone()]));
+        let next = all(&mut told, &shown(1, std::slice::from_ref(&newest)));
         assert_eq!(next.len(), 2);
         assert_eq!(next[0]["attention"], 1);
         assert_eq!(next[1], sessions(&[&newest], &[], true));
@@ -284,7 +284,7 @@ mod tests {
         let mut told = Told::default();
         all(&mut told, &shown(0, &rows));
         let new = row("new", "row");
-        let next = all(&mut told, &shown(0, &[new.clone()]));
+        let next = all(&mut told, &shown(0, std::slice::from_ref(&new)));
         // 1,003 bytes each, in 65,456.
         let names: Vec<_> = (0..100).map(name).collect();
         let names: Vec<_> = names.iter().map(String::as_str).collect();

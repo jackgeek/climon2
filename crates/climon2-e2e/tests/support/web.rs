@@ -3,7 +3,12 @@
 //! browser. The harness itself is `climon2_test_term::web`; this adds the
 //! package: every start here goes through the installed launcher.
 use super::{Package, found};
-use climon2_test_term::{Terminal, browser_pairing::Browser, web::WebMonitor};
+use climon2_test_term::{
+    Terminal,
+    browser_pairing::Browser,
+    give_up,
+    web::{WebClock, WebMonitor},
+};
 use portable_pty::CommandBuilder;
 use std::{fs, process::Output};
 
@@ -30,6 +35,24 @@ pub fn started(package: &Package, rest: &str) -> WebMonitor {
     let command = c2(package, &["web"]);
     WebMonitor::start_on_free_port(&package.isolation, &command, |port| config(port, rest))
         .unwrap_or_else(|refused| panic!("c2 web did not start with {rest:?}: {refused:?}"))
+}
+
+/// As [`started`], with the web monitor's clock standing still at its start
+/// until the test moves it: nothing it bounds in time runs out because a
+/// machine is slow. A release archive has no such clock and keeps the
+/// system's.
+///
+/// # Panics
+///
+/// When it does not start.
+pub fn stopped_clock(package: &Package, rest: &str) -> (WebMonitor, WebClock) {
+    let clock = WebClock::stopped(package.isolation.home().join("web-clock"));
+    let mut command = c2(package, &["web"]);
+    command.env("CLIMON2_WEB_CLOCK", clock.file());
+    let web =
+        WebMonitor::start_on_free_port(&package.isolation, &command, |port| config(port, rest))
+            .unwrap_or_else(|refused| panic!("c2 web did not start with {rest:?}: {refused:?}"));
+    (web, clock)
 }
 
 /// What `c2 <args>` left when the home's `config.toml` is `config` and the
@@ -102,7 +125,17 @@ pub fn pair(package: &Package, web: &WebMonitor, name: &str) -> Browser {
     let code = shown_code(&mut command);
     assert_eq!(browser.enter(&code, name)["result"], "waiting");
     command.wait_for_text("[> Cancel <]").expect("the dialog");
-    command.send("\t\r").expect("approve");
+    // The dialog drops what was typed before it was drawn, and a stand-in is
+    // fast enough to type just then. Left chooses Approve however often it
+    // comes, so it is sent until the dialog has taken it.
+    give_up::wait_for("the dialog to take a key", || {
+        let taken = command.screen().contains("[> Approve <]");
+        if !taken {
+            command.send("\x1b[D").expect("choose Approve");
+        }
+        taken.then_some(())
+    });
+    command.send("\r").expect("approve");
     let paired = format!("Paired \"{name}\" (browser ID {}).", browser.browser_id());
     command.wait_for_text(&paired).expect("paired");
     assert_eq!(command.wait_exit().expect("the command ends"), 0);

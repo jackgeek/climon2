@@ -14,14 +14,14 @@ mod support;
 
 use climon2_test_term::{
     browser_pairing::Browser,
-    browser_signin::{Answering, Frame, Heard, NOT_PAIRED, Socket},
-    web::{WebClock, WebMonitor},
+    browser_signin::{Answering, Frame, HELLO, Heard, NOT_PAIRED, Socket},
+    web::WebMonitor,
 };
 use nix::sys::signal::Signal;
 use support::{
     Package,
     library::archive,
-    web::{c2, config, pair, started},
+    web::{c2, pair, stopped_clock},
 };
 
 /// The one frame every refused answer gets: a close with code 4003 and
@@ -42,7 +42,8 @@ fn refused(mut socket: Socket, answer: &str) -> Frame {
 #[test]
 fn wsign_01_only_a_good_signature_of_its_own_challenge_signs_in() {
     let package = Package::new();
-    let web = started(&package, "");
+    // A web view has 10 seconds for its `hello`, which none here says.
+    let (web, _clock) = stopped_clock(&package, "");
     let browser = pair(&package, &web, "Phone");
     let stranger = Browser::open(web.addresses()[0]);
 
@@ -133,13 +134,7 @@ fn a_connection_has_10_seconds_to_sign_in_and_not_a_millisecond_less() {
         return;
     }
     let package = Package::new();
-    let folder = tempfile::tempdir().unwrap();
-    let clock = WebClock::stopped(folder.path().join("web-clock"));
-    let mut start = c2(&package, &["web"]);
-    start.env("CLIMON2_WEB_CLOCK", clock.file());
-    let mut web =
-        WebMonitor::start_on_free_port(&package.isolation, &start, |port| config(port, ""))
-            .unwrap_or_else(|refused| panic!("c2 web did not start: {refused:?}"));
+    let (mut web, clock) = stopped_clock(&package, "");
     let browser = pair(&package, &web, "Phone");
 
     // Accepted at 0, answered at 9,999 ms.
@@ -148,6 +143,9 @@ fn a_connection_has_10_seconds_to_sign_in_and_not_a_millisecond_less() {
     web.move_clock(&clock, 9_999);
     early.say(&browser.answer(&early, &nonce, Answering::Rightly));
     assert!(early.is_open_and_quiet(), "a millisecond before 10 seconds");
+    early.say(HELLO);
+    let first = ["setup", "monitor", "sessions", "selection"];
+    assert_eq!(first.map(|_| early.message()["type"].clone()), first);
 
     // Accepted at 9,999 ms: ended at 19,999 ms, and not at 19,998.
     let mut late = browser.socket();
@@ -157,8 +155,8 @@ fn a_connection_has_10_seconds_to_sign_in_and_not_a_millisecond_less() {
     web.move_clock(&clock, 19_999);
     assert_eq!(late.hear(), Heard::Ended, "at 10 seconds");
 
-    // The connection that signed in is still there, long after.
-    web.move_clock(&clock, 120_000);
+    // The connection that signed in is still there, and is pinged.
+    assert_eq!(early.message()["type"], "ping");
     assert!(early.is_open_and_quiet());
     assert!(browser.sign_in().is_open_and_quiet());
     web.stop(Signal::SIGTERM);
