@@ -769,7 +769,11 @@ mod tests {
         dialog.pair(None);
         let (buffer, drawn) = painted(&dialog, &[], 5, 20);
         let cursor = drawn.cursor.unwrap_or_else(|| panic!("{buffer:?}"));
-        assert_eq!(cursor.column, 2, "the one cell of room");
+        assert_eq!(
+            (cursor.column, cursor.style),
+            (2, 0),
+            "the one cell of room"
+        );
         let (_, drawn) = painted(&dialog, &[], 4, 20);
         assert!(drawn.cursor.is_none());
     }

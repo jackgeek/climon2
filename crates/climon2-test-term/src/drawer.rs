@@ -87,7 +87,7 @@ pub fn large(screen: &str) -> Option<Large> {
     let (marker, edge) = drawn.inside;
     let said = |row: usize| text(&lines[row], marker + 1, edge);
     let end = drawn.last(&lines)?;
-    let mut inside = drawn.separator + 1..end;
+    let mut inside = drawn.separator..end;
     let ruled = |row: &usize| drawn.ruled(&lines[*row]);
     let whole = inside.all(|row| ruled(&row) || drawn.whole(&lines[row]));
     let marked = |row: usize| lines[row].get(marker) == Some(&'▶');
