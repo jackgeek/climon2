@@ -356,13 +356,12 @@ impl Screen {
         self.toast_colours = colours;
     }
 
-    /// Where a toast saying `lines` would sit now: in the session's area,
-    /// clear of what the last frame kept clear; nowhere while the host is
+    /// Where a toast saying `lines` would sit now: in its viewport, clear of what the last frame kept clear; nowhere while the host is
     /// too small.
     pub(crate) fn place(&self, lines: &toast::Lines) -> Option<Rect> {
         self.desire()?;
         let room = Room {
-            viewport: self.overlay(),
+            viewport: self.viewport(),
             settings: self.toast_settings,
             clear: &self.clear,
         };
@@ -689,6 +688,37 @@ mod tests {
             assert_eq!(desire(120, 3, chrome), None);
             assert_eq!(desire(0, 0, chrome), None);
         }
+    }
+
+    /// TST-01 and TST-04 (pure supplement, #2070): a toast is placed in the
+    /// host's columns right of the drawer beside the session, small or
+    /// collapsed, and is at most 40% of them wide; closing the drawer or
+    /// hiding them all gives it every column at once.
+    #[test]
+    fn tst_01_a_toast_is_placed_beside_the_small_drawer() {
+        use climon2_core::config::tui::{Horizontal, ToastColors, ToastSettings, Vertical, Width};
+        let settings = ToastSettings {
+            position: (Vertical::Top, Horizontal::Left),
+            ..ToastSettings::default()
+        };
+        let placed = |open, cols, chrome, text: &str| {
+            let mut screen = Screen::new(TerminalSize { cols, rows: 12 }, &keymap("t"), true);
+            screen.toasts(settings, ToastColors::default());
+            screen.chrome(chrome);
+            let drawer = crate::drawer::SessionsDrawer::new(open, Width::Cells(12));
+            screen.sessions(drawer.committed());
+            let lines = toast::Lines {
+                first: text.to_owned(),
+                ..toast::Lines::default()
+            };
+            screen.place(&lines).map(|rect| (rect.x, rect.width))
+        };
+        let long = "a toast that has more to say than it has room for";
+        assert_eq!(placed(true, 72, ON, "Build"), Some((14, 9)));
+        assert_eq!(placed(true, 72, ON, long), Some((14, 24)));
+        assert_eq!(placed(false, 72, ON, long), Some((2, 28)));
+        assert_eq!(placed(true, 72, HIDDEN, long), Some((2, 28)));
+        assert_eq!(placed(true, 40, ON, long), Some((7, 14)), "collapsed");
     }
 
     /// DRW-01, CHR-03 and TRM-03 (pure supplement, #857): the open small
