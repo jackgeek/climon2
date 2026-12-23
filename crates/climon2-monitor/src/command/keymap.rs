@@ -16,12 +16,15 @@ pub enum Source {
     Settings,
     /// The saved key bindings file, `keybindings.toml` (#853).
     Saved,
+    /// Routing itself: the focus commands' keys, which nothing changes
+    /// (#1499).
+    Fixed,
 }
 
 impl Source {
     /// How the key bindings screen names it.
     pub fn name(self) -> &'static str {
-        ["default", "settings", "saved"][self as usize]
+        ["default", "settings", "saved", "fixed"][self as usize]
     }
 }
 
@@ -91,12 +94,12 @@ impl Keymap {
     }
 
     /// Where `command`'s keys come from: the saved file, the take-control
-    /// setting, or the defaults, even when that leaves it none.
+    /// setting, or the table, even when that leaves it none.
     pub fn source(&self, command: Command) -> Source {
         self.sources
             .iter()
             .find(|(each, _)| *each == command)
-            .map_or(Source::Default, |(_, source)| *source)
+            .map_or(from_table(command), |(_, source)| *source)
     }
 
     /// The command other than `command` whose key `key` is, where the two
@@ -204,10 +207,15 @@ fn defaults(command: Command, prefix: Key) -> Vec<(Key, Source)> {
     command
         .defaults()
         .iter()
-        .map(|text| Key::parse(text).expect("every default is a key"))
+        .map(|text| Key::named(text).expect("every default is a key"))
         .filter(|key| *key != prefix)
-        .map(|key| (key, Source::Default))
+        .map(|key| (key, from_table(command)))
         .collect()
+}
+
+/// Where a key the command table gives `command` comes from.
+fn from_table(command: Command) -> Source {
+    [Source::Default, Source::Fixed][usize::from(command.fixed())]
 }
 
 /// Gives `command` exactly the keys `set`, from `source`, taking each from

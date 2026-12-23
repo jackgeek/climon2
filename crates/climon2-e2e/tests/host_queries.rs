@@ -540,7 +540,7 @@ fn closed(screen: &str) -> bool {
         .is_some_and(|row| row.starts_with("RAW"))
 }
 
-/// KEY-08 (Monitor, #854): the key bindings screen's header says whether
+/// KEY-08 (Monitor, #854): the key bindings screen's title says whether
 /// the host's keys are enhanced: Legacy keys on a host that answers no
 /// `CSI ? u`, Enhanced keys on a kitty host.
 #[test]

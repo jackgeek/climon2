@@ -205,6 +205,19 @@ fn set08_bad_entries_fall_back_with_one_notice() {
              using defaults for session.take_control",
         ),
         (
+            "\"exit\" = [\"Q\", \"tab\"]",
+            "exit: Tab cannot be bound: Tab moves between areas; using defaults for exit",
+        ),
+        (
+            "\"exit\" = \"Shift+Tab\"",
+            "exit: Shift+Tab cannot be bound: Shift+Tab moves between areas; \
+             using defaults for exit",
+        ),
+        (
+            "\"focus.next\" = \"Ctrl+N\"",
+            "focus.next: its key is fixed; using defaults for focus.next",
+        ),
+        (
             "\"exit\" = [\"Ctrl+O\"]\n\"palette\" = [\"ctrl+o\"]",
             "exit and palette both use Ctrl+O; using defaults for exit and palette",
         ),
@@ -475,6 +488,16 @@ fn key_09_captured_keys_are_refused_with_their_reasons_or_noted() {
         take.unwrap_err().to_string(),
         "Set client.take_control_key instead"
     );
+    for (shift, why) in [
+        (false, "Tab moves between areas"),
+        (true, "Shift+Tab moves between areas"),
+    ] {
+        assert_eq!(refused(decoded(Code::Tab, false, false, shift)), why);
+    }
+    assert_eq!(
+        refused(decoded(Code::Tab, true, false, false)),
+        "The monitor cannot bind this key"
+    );
     let noted = |text: &str, enhanced: bool| {
         bindings
             .check(exit, Some(key(text)), enhanced)
@@ -492,6 +515,47 @@ fn key_09_captured_keys_are_refused_with_their_reasons_or_noted() {
     assert_eq!(noted("Shift+Q", false), Vec::<String>::new());
     let shifted = bindings.check(exit, Some(key("Shift+Q")), false).unwrap();
     assert_eq!(shifted.key.to_string(), "Shift+Q");
+}
+
+/// KEY-14, KEY-09 and SET-03 (Library, #1499): the focus commands' keys are
+/// fixed: no key is captured for them, none is removed, and a saved entry
+/// for one is ignored, takes its key from no other command and stays in the
+/// file until a reset. An entry that binds `Tab` is ignored alone: the other
+/// entries mean what they say.
+#[test]
+fn key_14_the_focus_commands_keys_are_fixed() {
+    let home = home();
+    let mut bindings = home.load();
+    let fixed = [("focus.next", "Tab"), ("focus.previous", "Shift+Tab")];
+    for (id, shown_key) in fixed {
+        let refused = bindings.check(command(id), Some(key("Q")), false);
+        assert_eq!(refused, Err(Refusal::FIXED));
+        assert_eq!(refused.unwrap_err().to_string(), "Its key is fixed");
+        bindings.remove(command(id)).unwrap();
+        bindings.reset(command(id)).unwrap();
+        assert_eq!(shown(&bindings, id), keys(&[shown_key], Source::Fixed));
+    }
+    assert_eq!(Source::Fixed.name(), "fixed");
+    assert!(!home.layout.keybindings().exists(), "nothing to save");
+    let text = "version = 1\n\n[bindings]\n\"focus.next\" = [\"Ctrl+O\"]\n\
+                exit = [\"Q\", \"Tab\"]\n\"palette\" = [\"Ctrl+G\"]\n";
+    home.write(text);
+    let (mut bindings, problem) = home.load_with("Ctrl+]");
+    let said = "Saved key bindings: focus.next: its key is fixed; using defaults for focus.next";
+    assert_eq!(problem.as_deref(), Some(said));
+    for (id, expected) in [
+        ("focus.next", keys(&["Tab"], Source::Fixed)),
+        ("drawers.toggle", keys(&["Ctrl+O"], Source::Default)),
+        ("exit", keys(&["X"], Source::Default)),
+        ("palette", keys(&["Ctrl+G"], Source::Saved)),
+        ("sessions.large", keys(&[], Source::Default)),
+    ] {
+        assert_eq!(shown(&bindings, id), expected, "{id}");
+    }
+    assert_eq!(home.text(), text);
+    bindings.reset(command("focus.next")).unwrap();
+    let reset = text.replace("\"focus.next\" = [\"Ctrl+O\"]\n", "");
+    assert_eq!(home.text(), reset);
 }
 
 /// WKEY-03 (Library supplement, #1320): a key a web view names in the
@@ -516,6 +580,9 @@ fn wkey_03_a_named_key_is_checked_as_a_sent_key_is() {
     assert_eq!(refused("Ctrl+C"), "Ctrl+C is interrupt");
     assert_eq!(refused("Ctrl+Alt+T"), "Ctrl+Alt is AltGr on Windows");
     assert_eq!(refused("Ctrl+]"), "This is the prefix");
+    assert_eq!(refused("Tab"), "Tab moves between areas");
+    assert_eq!(refused("Shift+Tab"), "Shift+Tab moves between areas");
+    assert_eq!(refused("Ctrl+I"), "Ctrl+I is Tab");
     let take = bindings.check_named(command("session.take_control"), "U", true);
     assert_eq!(take, Err(Refusal::TakeControl));
     let taken = bindings.check_named(exit, "Ctrl+S", true).unwrap();
@@ -572,30 +639,74 @@ fn key_08_keys_that_may_not_work_everywhere_are_marked() {
     );
 }
 
-/// KEY-08: the screen lists every command under its group, the relay
-/// commands under `Links dialog`.
+/// KEY-08 (#1501): the commands fall into six groups, in the order the key
+/// bindings screen lists them.
 #[test]
-fn key_08_commands_are_grouped_with_the_relay_commands_under_links_dialog() {
-    let names: Vec<&str> = Group::ALL.iter().map(|group| group.name()).collect();
-    assert_eq!(
-        names,
-        ["General", "Sessions", "Annotations", "Links dialog"]
-    );
-    for (id, group) in [
-        ("palette", Group::General),
-        ("links.open", Group::General),
-        ("exit", Group::General),
-        ("sessions.collapse", Group::Sessions),
-        ("sessions.next", Group::Sessions),
-        ("session.take_control", Group::Sessions),
-        ("session.send_key", Group::Sessions),
-        ("session.note", Group::Annotations),
-        ("session.revert_field", Group::Annotations),
-        ("links.pair", Group::LinksDialog),
-        ("links.forget", Group::LinksDialog),
-    ] {
-        assert_eq!(command(id).group(), group, "{id}");
-    }
+fn key_08_the_commands_fall_into_six_groups() {
+    let grouped = Group::ALL.map(|group| {
+        let within = Command::all().filter(|each| each.group() == group);
+        (group.name(), within.map(Command::id).collect::<Vec<_>>())
+    });
+    let expected: [(&str, &[&str]); 6] = [
+        (
+            "Monitor",
+            &[
+                "palette",
+                "mode.direct",
+                "mode.prefixed",
+                "keys.list",
+                "exit",
+            ],
+        ),
+        (
+            "Sessions",
+            &[
+                "sessions.focus",
+                "sessions.large",
+                "sessions.collapse",
+                "sessions.next",
+                "sessions.previous",
+                "attention.jump",
+            ],
+        ),
+        (
+            "Session",
+            &[
+                "clipboard.copy",
+                "session.take_control",
+                "session.delete",
+                "session.annotations",
+                "session.rename",
+                "session.colour",
+                "session.note",
+                "session.revert_field",
+                "session.send_prefix",
+                "session.send_key",
+            ],
+        ),
+        (
+            "Screen",
+            &[
+                "drawers.toggle",
+                "focus.next",
+                "focus.previous",
+                "chrome.toggle",
+                "bell.toggle",
+            ],
+        ),
+        ("Links", &["links.open"]),
+        (
+            "Links dialog",
+            &[
+                "links.pair",
+                "links.edit",
+                "links.disconnect",
+                "links.reconnect",
+                "links.forget",
+            ],
+        ),
+    ];
+    assert_eq!(grouped, expected.map(|(name, ids)| (name, ids.to_vec())));
 }
 
 /// A later release's file: a higher version, fields and a table this

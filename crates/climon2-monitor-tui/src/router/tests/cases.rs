@@ -18,7 +18,7 @@ const FILE: &str = include_str!(concat!(
 const ESC: u8 = 0x1b;
 
 fn named(text: &str) -> Named {
-    Named::parse(text).unwrap_or_else(|error| panic!("{text}: {error:?}"))
+    Named::named(text).unwrap_or_else(|| panic!("{text}"))
 }
 
 fn string(value: &Value) -> &str {
@@ -38,6 +38,8 @@ fn legacy(key: Named) -> Vec<u8> {
     let (final_byte, number) = match key.code() {
         Code::Char(character) => return typed(character, key),
         Code::Space => return vec![0],
+        Code::Tab if key.shift() => return b"\x1b[Z".to_vec(),
+        Code::Tab => return b"\t".to_vec(),
         Code::Up => (b'A', None),
         Code::Down => (b'B', None),
         Code::Right => (b'C', None),
@@ -178,6 +180,25 @@ fn wkey_01_every_routing_case_routes_through_the_router() {
     }
 }
 
+/// KEY-01 (pure input-router supplement, #1499): with `Ctrl+I` as the
+/// prefix, Tab, which sends the same byte, is the prefix: twice it is one
+/// prefix for the session; Shift+Tab after it is a focus command. With
+/// another prefix Send next key passes Tab on.
+#[test]
+fn key_01_tab_is_the_prefix_ctrl_i() {
+    let mut router = super::router("Ctrl+I");
+    assert_eq!(router.read(b"\tx"), [super::EXIT]);
+    assert_eq!(router.read(b"\t\t"), [super::sent_on(b"\t")]);
+    let previous = super::consumer(super::ConsumerCommand::FocusPrevious);
+    assert_eq!(router.read(b"\t\x1b[Z"), [previous]);
+    let mut router = super::router("Ctrl+]");
+    router.send_next();
+    assert_eq!(
+        router.read(b"\t\t"),
+        [super::sent_on(b"\t"), super::bytes(b"\t")]
+    );
+}
+
 /// The legacy bytes this test sends are those the router decodes to the
 /// same keys.
 #[test]
@@ -193,6 +214,8 @@ fn legacy_bytes_decode_to_their_keys() {
         "Alt+Down",
         "Home",
         "Delete",
+        "Tab",
+        "Shift+Tab",
         "PageUp",
         "Ctrl+PageDown",
         "Ctrl+Right",

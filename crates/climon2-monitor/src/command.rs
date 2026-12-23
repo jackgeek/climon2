@@ -22,7 +22,7 @@ pub use climon2_core::{
     keys::{Code, Key},
 };
 pub use keymap::{Keymap, Resolved, Source};
-pub use ranking::{Ranked, ranked};
+pub use ranking::{Ranked, grouped, ranked};
 pub use routing::Routing;
 
 use crate::machine::SessionAt;
@@ -76,6 +76,12 @@ pub enum ConsumerCommand {
     /// Sends the next key to the target session unchanged.
     SendKey,
     HideDrawers,
+    /// Moves the keys to the next area: from the session, into the sessions
+    /// drawer, small (#1499).
+    FocusNext,
+    /// Moves the keys to the area before, which from the session is the
+    /// drawer too.
+    FocusPrevious,
     Chrome,
     Bell,
     KeyBindings,
@@ -104,6 +110,7 @@ struct Entry {
     command: Command,
     id: &'static str,
     name: &'static str,
+    group: Group,
     scope: Scope,
     /// The default keys, as the saved key bindings file spells them.
     defaults: &'static [&'static str],
@@ -113,6 +120,7 @@ const fn entry(
     command: Command,
     id: &'static str,
     name: &'static str,
+    group: Group,
     scope: Scope,
     defaults: &'static [&'static str],
 ) -> Entry {
@@ -120,6 +128,7 @@ const fn entry(
         command,
         id,
         name,
+        group,
         scope,
         defaults,
     }
@@ -135,12 +144,13 @@ use Scope::{AnnotationsEditor, Everywhere, LinksDialog, TakeControlScreen};
 /// both key modes; Next and Previous session alone have a second, because a
 /// macOS terminal may not send Alt with an arrow. A plain key is a prefix
 /// command; the take-control key is `client.take_control_key`'s, not a
-/// default.
-const TABLE: [Entry; 30] = [
+/// default. The focus commands' keys are [fixed](Command::fixed).
+const TABLE: [Entry; 32] = [
     entry(
         C(K::Palette),
         "palette",
         "Command palette",
+        Group::Monitor,
         Everywhere,
         &["Ctrl+P"],
     ),
@@ -148,6 +158,7 @@ const TABLE: [Entry; 30] = [
         C(K::DirectMode),
         "mode.direct",
         "Direct keys mode",
+        Group::Monitor,
         Everywhere,
         &["1"],
     ),
@@ -155,6 +166,7 @@ const TABLE: [Entry; 30] = [
         C(K::PrefixedMode),
         "mode.prefixed",
         "Prefixed keys mode",
+        Group::Monitor,
         Everywhere,
         &["2"],
     ),
@@ -162,6 +174,7 @@ const TABLE: [Entry; 30] = [
         C(K::SessionsDrawer),
         "sessions.focus",
         "Open sessions drawer",
+        Group::Sessions,
         Everywhere,
         &["Ctrl+S"],
     ),
@@ -169,6 +182,7 @@ const TABLE: [Entry; 30] = [
         C(K::SessionsList),
         "sessions.large",
         "Open sessions list",
+        Group::Sessions,
         Everywhere,
         &["Ctrl+G"],
     ),
@@ -176,6 +190,7 @@ const TABLE: [Entry; 30] = [
         C(K::CollapseDrawer),
         "sessions.collapse",
         "Toggle collapsed sessions drawer",
+        Group::Sessions,
         Everywhere,
         &[],
     ),
@@ -183,6 +198,7 @@ const TABLE: [Entry; 30] = [
         L(A::NextSession),
         "sessions.next",
         "Next session",
+        Group::Sessions,
         Everywhere,
         &["Alt+Down", "Down"],
     ),
@@ -190,6 +206,7 @@ const TABLE: [Entry; 30] = [
         L(A::PreviousSession),
         "sessions.previous",
         "Previous session",
+        Group::Sessions,
         Everywhere,
         &["Alt+Up", "Up"],
     ),
@@ -197,6 +214,7 @@ const TABLE: [Entry; 30] = [
         L(A::Jump),
         "attention.jump",
         "Jump to session needing attention",
+        Group::Sessions,
         Everywhere,
         &["Ctrl+F"],
     ),
@@ -204,6 +222,7 @@ const TABLE: [Entry; 30] = [
         L(A::Copy),
         "clipboard.copy",
         "Copy session clipboard",
+        Group::Session,
         Everywhere,
         &["Ctrl+Y"],
     ),
@@ -211,6 +230,7 @@ const TABLE: [Entry; 30] = [
         L(A::TakeControl),
         "session.take_control",
         "Take control",
+        Group::Session,
         TakeControlScreen,
         &[],
     ),
@@ -218,6 +238,7 @@ const TABLE: [Entry; 30] = [
         C(K::Delete),
         "session.delete",
         "Delete session",
+        Group::Session,
         Everywhere,
         &["Ctrl+K"],
     ),
@@ -225,6 +246,7 @@ const TABLE: [Entry; 30] = [
         C(K::Annotations),
         "session.annotations",
         "Edit annotations",
+        Group::Session,
         Everywhere,
         &["Ctrl+E"],
     ),
@@ -232,6 +254,7 @@ const TABLE: [Entry; 30] = [
         C(K::Rename),
         "session.rename",
         "Rename session",
+        Group::Session,
         Everywhere,
         &["Ctrl+R"],
     ),
@@ -239,6 +262,7 @@ const TABLE: [Entry; 30] = [
         C(K::Colour),
         "session.colour",
         "Colour session",
+        Group::Session,
         Everywhere,
         &["Ctrl+U"],
     ),
@@ -246,6 +270,7 @@ const TABLE: [Entry; 30] = [
         C(K::Note),
         "session.note",
         "Edit session note",
+        Group::Session,
         Everywhere,
         &["N"],
     ),
@@ -253,6 +278,7 @@ const TABLE: [Entry; 30] = [
         C(K::RevertField),
         "session.revert_field",
         "Revert field",
+        Group::Session,
         AnnotationsEditor,
         &["Ctrl+R"],
     ),
@@ -260,6 +286,7 @@ const TABLE: [Entry; 30] = [
         C(K::SendPrefix),
         "session.send_prefix",
         "Send prefix to session",
+        Group::Session,
         Everywhere,
         &[],
     ),
@@ -267,6 +294,7 @@ const TABLE: [Entry; 30] = [
         C(K::SendKey),
         "session.send_key",
         "Send next key to session",
+        Group::Session,
         Everywhere,
         &[],
     ),
@@ -274,21 +302,47 @@ const TABLE: [Entry; 30] = [
         C(K::HideDrawers),
         "drawers.toggle",
         "Hide all drawers",
+        Group::Screen,
         Everywhere,
         &["Ctrl+O"],
+    ),
+    entry(
+        C(K::FocusNext),
+        "focus.next",
+        "Focus next area",
+        Group::Screen,
+        Everywhere,
+        &["Tab"],
+    ),
+    entry(
+        C(K::FocusPrevious),
+        "focus.previous",
+        "Focus previous area",
+        Group::Screen,
+        Everywhere,
+        &["Shift+Tab"],
     ),
     entry(
         C(K::Chrome),
         "chrome.toggle",
         "Toggle chrome",
+        Group::Screen,
         Everywhere,
         &[],
     ),
-    entry(C(K::Bell), "bell.toggle", "Toggle bell", Everywhere, &[]),
+    entry(
+        C(K::Bell),
+        "bell.toggle",
+        "Toggle bell",
+        Group::Screen,
+        Everywhere,
+        &[],
+    ),
     entry(
         C(K::KeyBindings),
         "keys.list",
         "Key bindings",
+        Group::Monitor,
         Everywhere,
         &["Ctrl+B"],
     ),
@@ -296,15 +350,31 @@ const TABLE: [Entry; 30] = [
         C(K::Links),
         "links.open",
         "Monitor links",
+        Group::Links,
         Everywhere,
         &["Ctrl+L"],
     ),
-    entry(C(K::Pair), "links.pair", "Pair relay", LinksDialog, &["P"]),
-    entry(C(K::Edit), "links.edit", "Edit relay", LinksDialog, &["E"]),
+    entry(
+        C(K::Pair),
+        "links.pair",
+        "Pair relay",
+        Group::LinksDialog,
+        LinksDialog,
+        &["P"],
+    ),
+    entry(
+        C(K::Edit),
+        "links.edit",
+        "Edit relay",
+        Group::LinksDialog,
+        LinksDialog,
+        &["E"],
+    ),
     entry(
         C(K::Disconnect),
         "links.disconnect",
         "Disconnect relay",
+        Group::LinksDialog,
         LinksDialog,
         &["D"],
     ),
@@ -312,6 +382,7 @@ const TABLE: [Entry; 30] = [
         C(K::Reconnect),
         "links.reconnect",
         "Reconnect relay",
+        Group::LinksDialog,
         LinksDialog,
         &["R"],
     ),
@@ -319,10 +390,18 @@ const TABLE: [Entry; 30] = [
         C(K::Forget),
         "links.forget",
         "Forget relay",
+        Group::LinksDialog,
         LinksDialog,
         &["Delete"],
     ),
-    entry(C(K::Exit), "exit", "Exit the monitor", Everywhere, &["X"]),
+    entry(
+        C(K::Exit),
+        "exit",
+        "Exit the monitor",
+        Group::Monitor,
+        Everywhere,
+        &["X"],
+    ),
 ];
 
 impl Command {
@@ -356,6 +435,11 @@ impl Command {
         self.entry().name
     }
 
+    /// The group the key bindings screen lists it under.
+    pub fn group(self) -> Group {
+        self.entry().group
+    }
+
     pub fn scope(self) -> Scope {
         self.entry().scope
     }
@@ -386,6 +470,12 @@ impl Command {
         matches!(self, C(K::SendPrefix | K::SendKey))
     }
 
+    /// Whether its keys are built into routing, as the prefix twice is: no
+    /// change removes them or gives it another (keys.md, "Areas and Tab").
+    pub fn fixed(self) -> bool {
+        matches!(self, C(K::FocusNext | K::FocusPrevious))
+    }
+
     /// Whether it opens the annotations editor.
     fn opens_editor(self) -> bool {
         matches!(self, C(K::Annotations | K::Rename | K::Colour | K::Note))
@@ -399,69 +489,68 @@ impl Command {
             || modal != Modal::Pairing && (self == L(A::Jump) || self.owned_by(modal))
     }
 
-    /// Whether it acts in the links dialog: a relay command, or the palette,
-    /// which opens over it.
-    fn in_links_dialog(self) -> bool {
-        self == C(K::Palette) || self.scope() == LinksDialog
-    }
-
     /// Whether this is one of `modal`'s own commands: Revert field in the
-    /// annotations editor, the relay commands and the palette in the links
-    /// dialog, and Toggle collapsed sessions drawer in the sessions list,
-    /// which is that drawer, large.
+    /// annotations editor, which the focus commands also leave, as it is an
+    /// area; the relay commands in the links dialog; Toggle collapsed
+    /// sessions drawer in the sessions list, which is that drawer, large;
+    /// and the palette over what it opens over.
     fn owned_by(self, modal: Modal) -> bool {
-        match modal {
-            Modal::AnnotationsEditor => self == C(K::RevertField),
-            Modal::LinksDialog => self.in_links_dialog(),
+        let own = match modal {
+            Modal::AnnotationsEditor => {
+                [C(K::RevertField), C(K::FocusNext), C(K::FocusPrevious)].contains(&self)
+            }
+            Modal::LinksDialog => self.scope() == LinksDialog,
             Modal::SessionsList => self == C(K::CollapseDrawer),
             _ => false,
-        }
+        };
+        own || self.opens_over(modal)
+    }
+
+    /// Whether this is the palette and it opens over `modal`: the links
+    /// dialog and the key bindings screen.
+    fn opens_over(self, modal: Modal) -> bool {
+        self == C(K::Palette) && [Modal::LinksDialog, Modal::KeyBindings].contains(&modal)
     }
 }
 
 /// The groups the key bindings screen lists commands under, in its order
-/// (#853): the relay commands under `Links dialog`.
+/// (#853, #1501; docs/tui/keyboard.md, "Commands and default keys").
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum Group {
-    General,
+    /// The monitor itself: the palette, the key modes and its exit.
+    Monitor,
+    /// The list of sessions, and moving among them.
     Sessions,
-    Annotations,
+    /// One session.
+    Session,
+    /// What is drawn, and the bell.
+    Screen,
+    Links,
+    /// The relay commands, whose keys act in the links dialog.
     LinksDialog,
 }
 
 impl Group {
-    pub const ALL: [Self; 4] = [
-        Self::General,
+    pub const ALL: [Self; 6] = [
+        Self::Monitor,
         Self::Sessions,
-        Self::Annotations,
+        Self::Session,
+        Self::Screen,
+        Self::Links,
         Self::LinksDialog,
     ];
 
     /// Its heading.
     pub fn name(self) -> &'static str {
-        ["General", "Sessions", "Annotations", "Links dialog"][self as usize]
-    }
-}
-
-impl Command {
-    /// The group the key bindings screen lists it under.
-    pub fn group(self) -> Group {
-        match self {
-            _ if self.scope() == LinksDialog => Group::LinksDialog,
-            C(K::Annotations | K::Rename | K::Colour | K::Note | K::RevertField) => {
-                Group::Annotations
-            }
-            L(_)
-            | C(
-                K::SessionsDrawer
-                | K::SessionsList
-                | K::CollapseDrawer
-                | K::Delete
-                | K::SendPrefix
-                | K::SendKey,
-            ) => Group::Sessions,
-            C(_) => Group::General,
-        }
+        let names = [
+            "Monitor",
+            "Sessions",
+            "Session",
+            "Screen",
+            "Links",
+            "Links dialog",
+        ];
+        names[self as usize]
     }
 }
 
@@ -676,8 +765,9 @@ mod tests {
     }
 
     /// KEY-04: under each modal element only exit, the jump and the
-    /// element's own commands act, and the palette over the links dialog;
-    /// while a pairing runs, only exit.
+    /// element's own commands act, and the palette over the links dialog and
+    /// the key bindings screen; the focus commands act from the annotations
+    /// editor alone; while a pairing runs, only exit.
     #[test]
     fn key_04_only_exit_the_jump_and_an_elements_own_commands_act_under_it() {
         let selected = at(1);
@@ -692,7 +782,10 @@ mod tests {
         ] {
             for command in Command::all() {
                 let own = match modal {
-                    Modal::AnnotationsEditor => command == C(K::RevertField),
+                    Modal::AnnotationsEditor => {
+                        [C(K::RevertField), C(K::FocusNext), C(K::FocusPrevious)].contains(&command)
+                    }
+                    Modal::KeyBindings => command == C(K::Palette),
                     Modal::LinksDialog => {
                         command == C(K::Palette) || command.scope() == LinksDialog
                     }

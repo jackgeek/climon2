@@ -464,7 +464,11 @@ const ESCAPE: &str = "\x1b\x1b[I";
 /// cells across on a host 160 wide.
 const DIALOGS: [(&str, &str, Option<usize>); 5] = [
     ("\x10", "", Some(72)),
-    ("\x02", "key bindings", Some(96)),
+    (
+        "\x02",
+        "key bindings · Legacy keys · Prefix Ctrl+5",
+        Some(96),
+    ),
     ("\x0c", "links", Some(92)),
     ("\x07", "sessions", Some(110)),
     ("\x07\x1b[3~", "Delete session", None),
@@ -578,7 +582,7 @@ fn chr_11_every_dialog_is_centred_in_one_gray_rounded_line() {
                 assert_eq!(cell.foreground, gray, "{title}: {cell:?}");
             }
             let top = terminal.cells(row);
-            for cell in &top[left + 3..left + 3 + title.len()] {
+            for cell in &top[left + 3..left + 3 + title.chars().count()] {
                 let bold = cell.text == " " || cell.rendition.bold;
                 assert!(
                     bold && cell.foreground == Color::Default,

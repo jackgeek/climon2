@@ -53,6 +53,15 @@ pub(crate) enum Stepped {
     Closed,
 }
 
+/// What the focus commands changed as the small drawer took the focus.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) struct Entered {
+    /// It was closed.
+    pub(crate) opened: bool,
+    /// It was collapsed, and is no more.
+    pub(crate) restored: bool,
+}
+
 /// What the interface does after the drawer took input.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum Asked {
@@ -392,6 +401,20 @@ impl SessionsDrawer {
             self.arrive(rows, selected);
         }
         stepped
+    }
+
+    /// The focus commands from the session (#1499): the focus moves into
+    /// the drawer as `Ctrl+S` moves it, but always into the small one, a
+    /// closed drawer opening and a collapsed one restored to its width.
+    pub(crate) fn focus_small(&mut self, rows: &[View], selected: Option<&SessionAt>) -> Entered {
+        let entered = Entered {
+            opened: !self.open,
+            restored: self.collapsed,
+        };
+        self.collapsed = false;
+        self.dragging = None;
+        self.arrive(rows, selected);
+        entered
     }
 
     /// The open drawer has the focus, on the selected session's row or the

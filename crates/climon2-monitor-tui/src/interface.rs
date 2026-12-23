@@ -164,7 +164,6 @@ impl Interface {
             tracing::warn!(%problem, "saved key bindings unusable");
         }
         let keymap = bindings.keymap().clone();
-        let bindings = KeyBindings::new(bindings, problem.clone());
         let mode = preferences
             .choices()
             .key_mode
@@ -172,6 +171,7 @@ impl Interface {
         let hints = config.tui().show_key_hints;
         let limits = &config.settings().limits;
         let search = usize::try_from(limits.search_bytes()).unwrap_or(usize::MAX);
+        let bindings = KeyBindings::new(bindings, problem.clone(), search);
         let fps = limits.cadence().fps;
         let background = config.tui().theme.drawer.background;
         let environment = |name| std::env::var_os(name);

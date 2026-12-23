@@ -38,6 +38,7 @@ mod palette;
 mod preferences;
 mod press;
 mod queries;
+mod query;
 mod router;
 mod screen;
 mod theme;
@@ -307,12 +308,13 @@ impl Device {
         }
     }
 
-    /// The dialog open under any palette or confirmation, if any.
+    /// The dialog open under any palette or Delete confirmation, if any; the
+    /// key bindings screen's own confirmation is one like any other.
     fn dialog(&self) -> Option<Modal> {
         if self.editor.is_some() {
             Some(Modal::AnnotationsEditor)
         } else if self.bindings.is_open() {
-            Some(Modal::KeyBindings)
+            Some([Modal::KeyBindings, Modal::Confirmation][usize::from(self.bindings.asking())])
         } else if self.links.is_open() {
             Some([Modal::LinksDialog, Modal::Pairing][usize::from(self.links.pairing())])
         } else {

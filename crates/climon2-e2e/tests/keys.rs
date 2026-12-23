@@ -7,7 +7,9 @@
 #[allow(dead_code)]
 mod support;
 
-use climon2_test_term::{Mouse, Terminal, dialog::palette as open_palette};
+use climon2_test_term::{
+    AnsiColor, Cell, Color, Mouse, MouseButton, Options, Terminal, dialog::palette as open_palette,
+};
 use std::{fs, process::Stdio};
 use support::{Package, scripted_to};
 
@@ -376,13 +378,13 @@ fn key_08_a_rebinding_survives_a_restart() {
     let mut terminal = empty_monitor(&package);
     terminal.send("\x02").unwrap();
     waits_for(&mut terminal, " key bindings ");
-    waits_for(&mut terminal, "Legacy keys  Prefix Ctrl+5");
+    waits_for(&mut terminal, "Legacy keys · Prefix Ctrl+5");
     waits_for(
         &mut terminal,
         "Saved key bindings: session.take_control: set client.take_control_key instead",
     );
-    // Exit is the ninth command.
-    for _ in 0..8 {
+    // Exit is the fifth command.
+    for _ in 0..4 {
         terminal.send("\x1b[B").unwrap();
     }
     waits_for(&mut terminal, "Exit the monitor");
@@ -416,6 +418,219 @@ fn key_08_a_rebinding_survives_a_restart() {
     terminal.send("\x01").unwrap();
     assert_eq!(terminal.wait_exit().unwrap(), 0);
     package.assert_clean();
+}
+
+/// The cells of `text` on the first host row that has it, once one does.
+fn drawn(terminal: &Terminal, text: &str) -> (usize, usize, Vec<Cell>) {
+    climon2_test_term::give_up::wait_for(&format!("{text:?} drawn"), || {
+        let screen = terminal.screen();
+        let mut lines = screen.lines().enumerate();
+        let (row, line) = lines.find(|(_, line)| line.contains(text))?;
+        let column = line[..line.find(text)?].chars().count();
+        let cells = terminal.cells(row);
+        let cells = cells.get(column..column + text.chars().count())?;
+        let same = cells.iter().map(|cell| cell.text.as_str());
+        (same.collect::<String>() == text).then(|| (row, column, cells.to_vec()))
+    })
+}
+
+/// KEY-08 and KEY-09 (Monitor, #1501): the key bindings screen opens on an
+/// empty search with its placeholder. What is typed filters the list, `r`
+/// and `R` too, its matched letters bold yellow, under the headings that
+/// still have a command, bold bright white on their band; a query with no
+/// match says so. Tab, Space, Enter and a click reach the buttons: Change
+/// captures, where Tab is refused and not a move, Remove and Reset act on
+/// the highlighted command, Reset all asks first with Cancel focused, and
+/// Close closes. Each change is saved to `keybindings.toml`.
+#[test]
+fn key_08_the_screen_is_searched_and_its_buttons_act() {
+    let package = Package::new();
+    configure(&package);
+    let saved = package.isolation.climon2_home().join("keybindings.toml");
+    let holds = |wanted: &str| {
+        climon2_test_term::give_up::wait_for(&format!("saved {wanted:?}"), || {
+            let text = fs::read_to_string(&saved).unwrap_or_default();
+            (text == format!("version = 1\n\n[bindings]\n{wanted}")).then_some(())
+        });
+    };
+    let mut command = package.command("c2");
+    command.arg("monitor");
+    command.env("COLORTERM", "truecolor");
+    let options = Options {
+        colours: &[(256, [200, 200, 200]), (257, [0, 0, 0])],
+        ..Options::default()
+    };
+    let mut terminal = Terminal::spawn_with(command, ROWS, COLS, options).unwrap();
+    waits_for(&mut terminal, "Ctrl+P: Commands");
+    terminal.send("\x02").unwrap();
+    let (_, _, placeholder) = drawn(&terminal, "Search commands");
+    assert!(placeholder.iter().all(|cell| cell.rendition.italic));
+    // Black is 8% toward 200 as the tint and 22% as the highlight: 16 and
+    // 44, the band between them 30.
+    let band = Color::Rgb(30, 30, 30);
+    climon2_test_term::give_up::wait_for("the heading on its band", || {
+        let (row, column, _) = drawn(&terminal, "Command palette");
+        let heading = &terminal.cells(row.checked_sub(1)?)[column..column + 7];
+        let white = Color::Ansi(AnsiColor::BrightWhite);
+        let bright = |cell: &Cell| {
+            (cell.foreground, cell.background, cell.rendition.bold) == (white, band, true)
+        };
+        let text: String = heading.iter().map(|cell| cell.text.as_str()).collect();
+        (text == "Monitor" && heading.iter().all(bright)).then_some(())
+    });
+
+    terminal.send("Rr").unwrap();
+    waits_for(&mut terminal, "[ Rr ");
+    waits_for(&mut terminal, "Forget relay");
+    let filtered = |screen: &str| !screen.contains("Command palette");
+    terminal.wait_for_screen(filtered).unwrap();
+    terminal.send("zz").unwrap();
+    let (_, _, none) = drawn(&terminal, "No command matches");
+    assert!(none.iter().all(|cell| cell.rendition.italic));
+    terminal
+        .send(format!("{}toggle b", "\x7f".repeat(4)))
+        .unwrap();
+    let (row, column, letters) = drawn(&terminal, "Toggle bell");
+    assert_eq!(terminal.row(row - 1).trim(), "Screen");
+    let yellow = |cell: &Cell| cell.foreground == Color::Ansi(AnsiColor::Yellow);
+    let marked: String = letters
+        .iter()
+        .filter(|cell| yellow(cell))
+        .map(|cell| cell.text.as_str())
+        .collect();
+    assert_eq!(marked, "Toggle b", "{letters:?}");
+    assert!(column > 0);
+
+    let capturing = "Press a key for Toggle bell; Escape cancels";
+    terminal.send("\t ").unwrap();
+    waits_for(&mut terminal, capturing);
+    terminal.send("\t").unwrap();
+    waits_for(&mut terminal, "press another key");
+    terminal.send("\x01").unwrap();
+    holds("\"bell.toggle\" = [\"Ctrl+A\"]\n");
+    // The focus is still on Change: Right is Remove.
+    terminal.send("\x1b[C\r").unwrap();
+    holds("\"bell.toggle\" = []\n");
+    let (row, column, _) = drawn(&terminal, "[ Reset ]");
+    terminal
+        .mouse(Mouse::Press(MouseButton::Left), row, column + 1)
+        .unwrap();
+    holds("");
+    // Left is Change again; then Delete removes, as Remove did.
+    terminal.send("\x1b[D ").unwrap();
+    waits_for(&mut terminal, capturing);
+    terminal.send("\x01").unwrap();
+    holds("\"bell.toggle\" = [\"Ctrl+A\"]\n");
+    terminal.send("\x1b[3~").unwrap();
+    holds("\"bell.toggle\" = []\n");
+    let asks = "Reset every command's keys to their defaults?";
+    let all = |terminal: &mut Terminal, keys: &str| {
+        terminal.send("\x1b[C\x1b[C\x1b[C ").unwrap();
+        waits_for(terminal, asks);
+        terminal.send(keys).unwrap();
+        terminal
+            .wait_for_screen(|screen| !screen.contains(asks))
+            .unwrap_or_else(|_| panic!("still asks:\n{}", terminal.screen()));
+    };
+    all(&mut terminal, "\r");
+    holds("\"bell.toggle\" = []\n");
+    // The focus is on Reset all still: back to Change.
+    terminal.send("\x1b[D\x1b[D\x1b[D").unwrap();
+    all(&mut terminal, "\t\r");
+    holds("");
+    terminal.send("\x1b[C\r").unwrap();
+    terminal
+        .wait_for_screen(|screen| !screen.contains(" key bindings "))
+        .unwrap_or_else(|_| panic!("the screen stayed:\n{}", terminal.screen()));
+    terminal.send("\x1dx").unwrap();
+    assert_eq!(terminal.wait_exit().unwrap(), 0);
+    package.assert_clean();
+}
+
+/// KEY-04, KEY-09, KEY-14, SET-03 and CHR-11 (Monitor, #1499): a saved
+/// entry that binds `Tab` is ignored with its reason while the entry beside
+/// it holds; the key bindings screen shows a focus command's key as fixed;
+/// the palette opens over that screen, but its key is captured while the
+/// screen captures, where `Tab` and `Shift+Tab` are refused with their
+/// reasons; and under each dialog prefix `Tab` and prefix `Shift+Tab` do
+/// nothing and reach no session. Alone, both reach it.
+#[test]
+fn key_04_the_focus_commands_wait_under_a_dialog_and_tab_is_never_bound() {
+    let package = Package::new();
+    configure(&package);
+    let saved = package.isolation.climon2_home().join("keybindings.toml");
+    let text =
+        "version = 1\n[bindings]\n\"exit\" = [\"Q\", \"Tab\"]\n\"bell.toggle\" = \"Ctrl+T\"\n";
+    fs::write(&saved, text).unwrap();
+    recording(&package);
+    let hint = "Ctrl+P: Commands";
+    let mut terminal = monitor(&package, "Direct", hint);
+    let closed = |terminal: &mut Terminal, shown: &str| {
+        terminal.send("\x1b\x1b[I").unwrap();
+        terminal
+            .wait_for_screen(|screen| !screen.contains(shown))
+            .unwrap_or_else(|_| panic!("{shown:?} stayed:\n{}", terminal.screen()));
+    };
+    terminal.send("\x02").unwrap();
+    waits_for(
+        &mut terminal,
+        "exit: Tab cannot be bound: Tab moves between areas",
+    );
+    terminal.send("toggle b").unwrap();
+    let (row, ..) = drawn(&terminal, "Toggle bell");
+    let bell = terminal.row(row);
+    assert!(bell.contains("Ctrl+T") && bell.contains("saved"), "{bell}");
+    terminal.send("\x10").unwrap();
+    waits_for(&mut terminal, "[  Type a command");
+    closed(&mut terminal, "[  Type a command");
+    waits_for(&mut terminal, "[ toggle b");
+    terminal
+        .send(format!("{}focus next", "\x7f".repeat(8)))
+        .unwrap();
+    let (row, ..) = drawn(&terminal, "Focus next area");
+    let focus = terminal.row(row);
+    assert_eq!(focus.matches("Ctrl+5 then Tab").count(), 2, "{focus}");
+    assert!(focus.contains("fixed"), "{focus}");
+    terminal
+        .send(format!("{}toggle b\r", "\x7f".repeat(10)))
+        .unwrap();
+    waits_for(&mut terminal, "Press a key for Toggle bell; Escape cancels");
+    for (key, why) in [
+        ("\t", "Tab moves between areas"),
+        ("\x1b[Z", "Shift+Tab moves between areas"),
+    ] {
+        terminal.send(key).unwrap();
+        waits_for(&mut terminal, &format!("{why}; press another key"));
+    }
+    terminal.send("\x10").unwrap();
+    waits_for(&mut terminal, "Ctrl+P is bound to Command palette");
+    terminal.send("\x10").unwrap();
+    closed(&mut terminal, "Ctrl+P is bound to Command palette");
+    assert!(!terminal.screen().contains("Type a command"));
+    closed(&mut terminal, " key bindings ");
+    assert_eq!(fs::read_to_string(&saved).unwrap(), text);
+
+    for (opens, shown) in [
+        ("\x10", "Type a command"),
+        ("\x02", "Search commands"),
+        ("\x0c", " links "),
+        ("\x0b", "Delete session"),
+        ("\x07", "Unnamed"),
+    ] {
+        terminal.send(opens).unwrap();
+        waits_for(&mut terminal, shown);
+        terminal.send("\x1d\t\x1d\x1b[Z").unwrap();
+        closed(&mut terminal, shown);
+        // Neither the drawer nor its cue: the session has the keys.
+        top_row(&mut terminal, "Direct", hint);
+    }
+    assert!(!terminal.screen().contains("Keys go to"));
+    terminal.send("\t\x1b[Z").unwrap();
+    received(&package, b"\t\x1b[Z");
+    terminal.send("\x1dx").unwrap();
+    assert_eq!(terminal.wait_exit().unwrap(), 0);
+    drop(terminal);
+    finished(&package);
 }
 
 /// Waits until the palette's highlight, reversed, is on the entry at
@@ -469,7 +684,7 @@ fn key_07_the_wheel_moves_the_highlight_and_never_acts() {
 
     // The first command is the palette, the second Direct keys mode.
     terminal.send("\x1d\x02").unwrap();
-    waits_for(&mut terminal, "Legacy keys  Prefix Ctrl+5");
+    waits_for(&mut terminal, "Legacy keys · Prefix Ctrl+5");
     turn(&mut terminal, Mouse::WheelDown, OUTSIDE);
     turn(&mut terminal, Mouse::WheelUp, OVER);
     turn(&mut terminal, Mouse::WheelDown, OVER);
@@ -489,11 +704,13 @@ fn key_07_the_wheel_moves_the_highlight_and_never_acts() {
     cancelled(&mut terminal, capturing);
     captures(&mut terminal);
     cancelled(&mut terminal, capturing);
-    terminal.send("R").unwrap();
+    // Tab four times to Reset all, and two more round to the list.
+    terminal.send("\t\t\t\t ").unwrap();
     let asks = "Reset every command's keys to their defaults?";
     waits_for(&mut terminal, asks);
     turn(&mut terminal, Mouse::WheelDown, OVER);
     cancelled(&mut terminal, asks);
+    terminal.send("\t\t").unwrap();
     captures(&mut terminal);
     cancelled(&mut terminal, capturing);
     terminal.send("\x1b\x1b[I").unwrap();

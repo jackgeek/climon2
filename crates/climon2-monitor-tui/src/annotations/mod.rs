@@ -11,7 +11,7 @@ mod draw;
 mod layout;
 mod picker;
 mod text;
-mod wrap;
+pub(crate) mod wrap;
 
 pub(crate) use draw::{Look, drawn as draw_colour};
 pub(crate) use layout::{Layout, Shown};

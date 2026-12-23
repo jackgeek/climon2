@@ -757,7 +757,8 @@ text colour, every character keeping its own colour, under the same conditions;
 `highlight` settings have both on, so a terminal that cannot draw the one shows
 the other. For a reversed highlight everywhere, set `brighten = false`. The
 status labels and the two `highlight` settings draw these styles so far;
-`drawer.highlight` styles the links dialog's highlighted relay too. A toast
+`drawer.highlight` styles the links dialog's highlighted relay too, and
+`palette.highlight` the key bindings screen's highlighted command. A toast
 border under `theme.toast` reads only `color`. Borders follow the session's own
 colour and have no setting. `drawer.background` colours the drawers with chrome
 off: `"auto"` blends your terminal's own background slightly toward its text
@@ -808,7 +809,8 @@ These cannot be bound, with or without Shift, because they belong to the
 terminal or the shell: `Ctrl+C`, `Ctrl+D`, `Ctrl+Z`, `Ctrl+\`, `Ctrl+H`
 (Backspace), `Ctrl+I` (Tab), `Ctrl+J` and `Ctrl+M` (Enter), and `Ctrl+[`
 (Escape). Neither can `Ctrl+Alt` with a letter, which is AltGr on Windows,
-nor `session.take_control`, whose key is `client.take_control_key`.
+nor `session.take_control`, whose key is `client.take_control_key`, nor
+`Tab` and `Shift+Tab`, which move between areas after the prefix.
 
 No command may use the prefix, so a default that is the prefix is dropped:
 with the prefix `Ctrl+P`, the palette has no key until you give it one. A key
@@ -845,8 +847,9 @@ screen and in the notice about a saved file that holds one. The reasons are
 `Ctrl+C is interrupt`,
 `Ctrl+D is end of input`, `Ctrl+Z is suspend`, `Ctrl+\ is quit`,
 `Ctrl+H is Backspace`, `Ctrl+I is Tab`, `Ctrl+J is Enter`,
-`Ctrl+M is Enter`, `Ctrl+[ is Escape`, `Ctrl+Alt is AltGr on Windows` and
-`Alt+Shift+O looks like the start of another key`.
+`Ctrl+M is Enter`, `Ctrl+[ is Escape`, `Ctrl+Alt is AltGr on Windows`,
+`Alt+Shift+O looks like the start of another key`, `Tab moves between areas`
+and `Shift+Tab moves between areas`.
 
 ### The status bar items
 

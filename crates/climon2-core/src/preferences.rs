@@ -97,7 +97,7 @@ const FIELDS: [Field; 8] = [
         name: "sessions_drawer_collapsed",
         kind: Kind::Boolean,
         default: FieldDefault::Boolean(false),
-        changed_by: "\"Toggle collapsed sessions drawer\" ([sessions drawer](sessions-drawer.md#the-collapsed-drawer))",
+        changed_by: "\"Toggle collapsed sessions drawer\" ([sessions drawer](sessions-drawer.md#the-collapsed-drawer)); the [focus commands](keys.md#areas-and-tab) clear it",
     },
     Field {
         name: "small_width",

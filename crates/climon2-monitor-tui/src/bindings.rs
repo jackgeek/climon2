@@ -1,61 +1,77 @@
-//! The key bindings screen (#853; docs/for-humans/behaviour/monitor/keys.md,
-//! "Key bindings screen"; docs/tui/keyboard.md): `Ctrl+B` opens it, a
-//! modal box below the top row that lists every command under its group
-//! with its keys in Direct and Prefixed mode and where they come from.
-//! Enter captures a new key for the highlighted command, refusing keys
-//! that cannot be bound with why; Delete removes one of its keys, `R`
-//! resets it and `Shift+R` resets every command after a confirmation. A
-//! wheel notch over the list moves the highlight as Up and Down do.
-//! Every change is saved to `keybindings.toml` through the library's
-//! [`Bindings`].
-use crate::{keys, mouse::Mouse, router::Key as HostKey, router::Routed};
+//! The key bindings screen (#853, #1501; docs/for-humans/behaviour/monitor/
+//! keys.md, "Key bindings screen"; docs/tui/keyboard.md): `Ctrl+B` opens it,
+//! a dialog that lists every command under its group with its keys in Direct
+//! and Prefixed mode and where they come from. What is typed goes to the
+//! search at its top, which filters the list with the palette's matcher, and
+//! Tab walks the list and the [buttons](crate::buttons) under it. Enter, or
+//! Change, captures a new key for the highlighted command, refusing keys
+//! that cannot be bound with why; Delete, or Remove, removes one of its
+//! keys, Reset resets it and Reset all resets every command after a
+//! confirmation. A wheel notch over the screen moves the highlight as Up and
+//! Down do. While a key is captured every key is the capture's, so neither
+//! the search nor a button takes one. Every change is saved to
+//! `keybindings.toml` through the library's [`Bindings`].
+use crate::{
+    buttons::{Button, Foot},
+    keys,
+    mouse::Mouse,
+    press::{Press, press},
+    query,
+    router::Key as HostKey,
+    router::Routed,
+};
 use climon2_monitor::{
     command::{
-        Bindings, Capture, Code, Command, Key, KeyMode, Keymap, LibraryCommand, Mark, marks,
+        Bindings, Capture, Command, Group, Key, KeyMode, Keymap, LibraryCommand, Mark, Ranked,
+        Refusal, grouped, marks,
     },
+    search::{Edit, Search},
     truncate,
 };
-use ratatui::{
-    buffer::Buffer,
-    layout::Rect,
-    style::Style,
-    text::{Line, Span},
-    widgets::{Paragraph, Widget, Wrap},
-};
+use ratatui::{buffer::Buffer, layout::Rect, style::Style, text::Line};
 use std::cell::Cell;
 use unicode_width::UnicodeWidthStr;
 
+mod capture;
 mod draw;
+
+use capture::{Asked, asking};
+pub(crate) use draw::Look;
 
 const TAKE: Command = Command::Library(LibraryCommand::TakeControl);
 
-/// What a key does in the list, by its key, Ctrl and Shift.
-type Browsing = fn(&mut KeyBindings, Command) -> bool;
-const BROWSING: [((Code, bool, bool), Browsing); 8] = [
-    ((Code::Up, false, false), |screen, _| screen.step(-1)),
-    ((Code::Down, false, false), |screen, _| screen.step(1)),
-    ((Code::PageUp, false, false), |screen, _| screen.page(-1)),
-    ((Code::PageDown, false, false), |screen, _| screen.page(1)),
-    ((Code::Char('m'), true, false), |screen, _| {
-        screen.ask(State::Capturing(None))
-    }),
-    ((Code::Delete, false, false), |screen, command| {
-        screen.saved(|bindings| bindings.remove(command))
-    }),
-    ((Code::Char('r'), false, false), |screen, command| {
-        screen.saved(|bindings| bindings.reset(command))
-    }),
-    ((Code::Char('r'), false, true), |screen, _| {
-        screen.ask(State::ResettingAll(false))
-    }),
+/// What a button under the list does, and Enter and Delete in the list.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Act {
+    /// Captures a new key for the highlighted command.
+    Change,
+    /// Removes one of its keys.
+    Remove,
+    /// Resets its keys to the default.
+    Reset,
+    ResetAll,
+    Close,
+}
+
+/// The buttons under the list, in their order.
+const BUTTONS: [(Act, Button); 5] = [
+    (Act::Change, Button::new("Change")),
+    (Act::Remove, Button::new("Remove")),
+    (Act::Reset, Button::new("Reset")),
+    (Act::ResetAll, Button::new("Reset all")),
+    (Act::Close, Button::new("Close")),
 ];
 
-/// What `key` does in the list, if anything: Enter is `Ctrl+M`.
-fn browsing(key: Key) -> Option<Browsing> {
-    let held = (key.code(), key.ctrl(), key.shift());
-    let found = BROWSING.iter().find(|(each, _)| *each == held);
-    found.filter(|_| !key.alt()).map(|(_, action)| *action)
-}
+/// How far each key moves the highlight: by commands and by pages.
+const MOVES: [(Press<'static>, isize, isize); 4] = [
+    (Press::Up, -1, 0),
+    (Press::Down, 1, 0),
+    (Press::PageUp, 0, -1),
+    (Press::PageDown, 0, 1),
+];
+
+/// Forward Delete, as the host sends it.
+const DELETE: &[u8] = b"\x1b[3~";
 
 /// The source column's width.
 const SOURCE: usize = 9;
@@ -66,15 +82,11 @@ const PAGE: usize = 10;
 /// What the screen is doing.
 enum State {
     Browsing,
-    /// Waiting for a key for the highlighted command, after the refusal of
-    /// the last one, if any.
-    Capturing(Option<String>),
-    /// Asking whether a captured key may be taken from another command;
-    /// whether Replace has the focus.
-    Replacing(Capture, bool),
-    /// Asking whether to reset every command; whether Reset all has the
-    /// focus.
-    ResettingAll(bool),
+    /// Waiting for a key for the command, after the refusal of the last one,
+    /// if any.
+    Capturing(Command, Option<String>),
+    /// Asking before a change, Cancel focused at first.
+    Asking(Asked, Foot),
 }
 
 /// The key bindings screen and the bindings it changes.
@@ -83,8 +95,11 @@ pub(crate) struct KeyBindings {
     /// Whether the host speaks the kitty keyboard protocol (#854).
     enhanced: bool,
     open: bool,
-    /// The highlighted command, by its place in [`commands`].
+    query: Search,
+    /// The highlighted command, by its place among those the query lists.
     highlight: usize,
+    /// The focus: on the list, whose keys the search shares, or a button.
+    foot: Foot,
     state: State,
     /// What the last action has to say: a captured key's notes, a failed
     /// save, or at first the saved file's problem; until the next key.
@@ -93,33 +108,22 @@ pub(crate) struct KeyBindings {
     page: Cell<usize>,
 }
 
-/// Every command in the screen's order: by group, then the table's.
-fn commands() -> Vec<Command> {
-    let mut commands: Vec<Command> = Command::all().collect();
-    commands.sort_by_key(|command| command.group());
-    commands
-}
-
-/// The key `input` is, as the host sent it, and the key it names: decoded
-/// by the router for a captured key, which on a kitty host tells apart
-/// keys legacy bytes cannot (#854).
-fn named(input: &Routed) -> Option<(&HostKey, Option<Key>)> {
-    match input {
-        Routed::Key(key) => Some((key, keys::decode(key))),
-        Routed::Captured(key, named) => Some((key, *named)),
-        _ => None,
-    }
+/// The focus on the list, with the buttons after it.
+fn on_the_list() -> Foot {
+    Foot::new(1, BUTTONS.len())
 }
 
 impl KeyBindings {
     /// The screen over `bindings`, closed, with the saved file's `problem`
-    /// to show when it first opens.
-    pub(crate) fn new(bindings: Bindings, problem: Option<String>) -> Self {
+    /// to show when it first opens, whose search holds at most `limit` bytes.
+    pub(crate) fn new(bindings: Bindings, problem: Option<String>, limit: usize) -> Self {
         Self {
             bindings,
             enhanced: false,
             open: false,
+            query: Search::new(limit),
             highlight: 0,
+            foot: on_the_list(),
             state: State::Browsing,
             message: problem,
             page: Cell::new(PAGE),
@@ -135,8 +139,12 @@ impl KeyBindings {
         self.enhanced = enhanced;
     }
 
+    /// Opens it on an empty search, the first command highlighted.
     pub(crate) fn open(&mut self) {
         self.open = true;
+        self.query = Search::new(self.query.limit());
+        self.highlight = 0;
+        self.foot = on_the_list();
     }
 
     /// Closes it, cancelling a capture or a confirmation.
@@ -152,123 +160,145 @@ impl KeyBindings {
     /// Whether it waits for a key to capture: every key then comes to it
     /// as the host sent it, none running a command.
     pub(crate) fn capturing(&self) -> bool {
-        self.open && matches!(self.state, State::Capturing(_))
+        self.open && matches!(self.state, State::Capturing(..))
     }
 
-    /// Input while it is open; pastes do nothing, and are never captured.
-    /// Returns whether the keys changed.
+    /// Whether it asks before a change: the confirmation then has the keys,
+    /// not the screen.
+    pub(crate) fn asking(&self) -> bool {
+        self.open && matches!(self.state, State::Asking(..))
+    }
+
+    /// Input while it is open, for the list, the capture or the
+    /// confirmation, whichever has the keys. Returns whether the bindings
+    /// changed.
     pub(crate) fn input(&mut self, input: &Routed) -> bool {
-        if let Routed::Mouse(mouse) = input {
-            return self.mouse(*mouse);
-        }
-        named(input).is_some_and(|(key, named)| self.pressed(key, named))
-    }
-
-    /// A key for the list, the capture or the confirmation, whichever is
-    /// open. Returns whether the keys changed.
-    fn pressed(&mut self, key: &HostKey, named: Option<Key>) -> bool {
-        let message = self.message.take();
         match std::mem::replace(&mut self.state, State::Browsing) {
-            State::Browsing => self.browse(key, message),
-            State::Capturing(_) => self.capture(key, named),
-            State::Replacing(capture, replace) => self.replacing(key, capture, replace),
-            State::ResettingAll(reset) => self.resetting(key, reset),
+            State::Browsing => self.browse(input),
+            State::Capturing(command, refusal) => self.capture(input, command, refusal),
+            State::Asking(asked, foot) => self.answer(input, asked, foot),
         }
     }
 
-    /// A wheel notch in the list moves the highlight a command, what the
-    /// last action said staying; one while a key is captured or a
-    /// confirmation asks, and any other report, does nothing.
+    /// The commands the query lists, in the screen's order.
+    fn listed(&self) -> Vec<Ranked> {
+        let all: Vec<Command> = Command::all().collect();
+        grouped(self.query.text(), &all)
+    }
+
+    /// The highlighted command, unless the query matches none.
+    fn highlighted(&self) -> Option<Command> {
+        let listed = self.listed();
+        listed.get(self.highlight).map(|entry| entry.command)
+    }
+
+    /// Input for the list and its buttons: a wheel notch moves the
+    /// highlight, what the last action said staying, a click presses the
+    /// button it is on, and a key or a paste is the screen's.
+    fn browse(&mut self, input: &Routed) -> bool {
+        match input {
+            Routed::Mouse(mouse) => self.mouse(*mouse),
+            Routed::Key(_) | Routed::Paste(_) => self.pressed(input),
+            _ => false,
+        }
+    }
+
     fn mouse(&mut self, mouse: Mouse) -> bool {
-        let browsing = matches!(self.state, State::Browsing);
-        let notch = mouse.notch().filter(|_| browsing);
-        notch.is_some_and(|by| self.step(by))
+        self.step(mouse.notch().unwrap_or_default());
+        let button = self.foot.click(mouse);
+        button.is_some_and(|button| self.act(BUTTONS[button].0))
     }
 
-    fn highlighted(&self) -> Command {
-        commands()[self.highlight]
-    }
-
-    /// A key in the list.
-    fn browse(&mut self, key: &HostKey, message: Option<String>) -> bool {
-        if *key == HostKey::Escape {
-            self.close();
-            return false;
+    /// A key or a paste: it acts, moves the highlight, or edits the search,
+    /// which a changed query gives the focus back.
+    fn pressed(&mut self, input: &Routed) -> bool {
+        self.message = None;
+        // Left and Right are the button's while one has the focus.
+        let beside = self.foot.button().is_some()
+            && matches!(press(input), Some(Press::Left | Press::Right));
+        if let Some(act) = self.asked(input) {
+            return self.act(act);
         }
-        let action = keys::decode(key).and_then(browsing);
-        let Some(action) = action else {
-            self.message = message;
-            return false;
+        if !beside {
+            self.moved(input);
+            self.search(input);
+        }
+        false
+    }
+
+    /// What `input` asks to do: a pressed button's act, or one of the keys
+    /// that act wherever the focus is.
+    fn asked(&mut self, input: &Routed) -> Option<Act> {
+        match input {
+            Routed::Key(HostKey::Escape) => Some(Act::Close),
+            Routed::Key(HostKey::Bytes(bytes)) if bytes == DELETE => Some(Act::Remove),
+            _ => self.focused(input),
+        }
+    }
+
+    /// What `input` does where the focus is, moving it if it is Tab: Enter
+    /// on the list changes, and on a button, as Space does, presses it.
+    fn focused(&mut self, input: &Routed) -> Option<Act> {
+        let list = self.foot.field().is_some();
+        if list && press(input) == Some(Press::Enter) {
+            return Some(Act::Change);
+        }
+        let button = self.foot.input(input)?;
+        Some(BUTTONS[button].0)
+    }
+
+    /// Moves the highlight, if `input` is a key that does.
+    fn moved(&mut self, input: &Routed) {
+        let pressed = press(input);
+        let found = MOVES.iter().find(|(each, ..)| Some(*each) == pressed);
+        let Some((_, by, pages)) = found else {
+            return;
         };
-        action(self, self.highlighted())
+        // A page is the commands last drawn, which always have the
+        // highlighted one among them.
+        let page = isize::try_from(self.page.get()).unwrap_or(isize::MAX);
+        self.step(page.saturating_mul(*pages).saturating_add(*by));
     }
 
     /// Moves the highlight `by` commands, within the list.
-    fn step(&mut self, by: isize) -> bool {
-        let last = commands().len() - 1;
+    fn step(&mut self, by: isize) {
+        let last = self.listed().len().saturating_sub(1);
         self.highlight = self.highlight.saturating_add_signed(by).min(last);
-        false
     }
 
-    /// Moves the highlight `pages` lists' worth: the rows last drawn, which
-    /// always hold the highlighted one.
-    fn page(&mut self, pages: isize) -> bool {
-        let page = isize::try_from(self.page.get()).unwrap_or(isize::MAX);
-        self.step(page.saturating_mul(pages))
-    }
-
-    /// Waits for `state`'s answer.
-    fn ask(&mut self, state: State) -> bool {
-        self.state = state;
-        false
-    }
-
-    /// A key to capture: Escape cancels, a refused key says why and
-    /// capture goes on, a key another command has asks first.
-    fn capture(&mut self, key: &HostKey, named: Option<Key>) -> bool {
-        if *key == HostKey::Escape {
-            return false;
+    /// Edits the search. A changed query highlights the first command it
+    /// lists and takes the focus, so that a space typed next is not a press.
+    fn search(&mut self, input: &Routed) {
+        if query::edit(&mut self.query, input) == Edit::Changed {
+            self.highlight = 0;
+            self.foot = on_the_list();
         }
-        let command = self.highlighted();
-        match self.bindings.check(command, named, self.enhanced) {
-            Err(refusal) => {
-                self.state = State::Capturing(Some(refusal.to_string()));
+    }
+
+    /// Does `act`. Returns whether the bindings changed.
+    fn act(&mut self, act: Act) -> bool {
+        self.message = None;
+        match act {
+            Act::Close => self.close(),
+            Act::ResetAll => self.state = asking(Asked::ResetAll),
+            act => {
+                let command = self.highlighted();
+                return command.is_some_and(|command| self.act_on(act, command));
+            }
+        }
+        false
+    }
+
+    /// Does `act` to `command`.
+    fn act_on(&mut self, act: Act, command: Command) -> bool {
+        match act {
+            Act::Remove => self.saved(|bindings| bindings.remove(command)),
+            Act::Reset => self.saved(|bindings| bindings.reset(command)),
+            _ => {
+                self.state = State::Capturing(command, None);
                 false
             }
-            Ok(capture) if capture.taken.is_some() => {
-                self.state = State::Replacing(capture, false);
-                false
-            }
-            Ok(capture) => self.bind(command, capture),
         }
-    }
-
-    /// Binds the captured key, saying its notes.
-    fn bind(&mut self, command: Command, capture: Capture) -> bool {
-        let notes = capture.notes.join("; ");
-        let changed = self.saved(|bindings| bindings.bind(command, capture.key));
-        if self.message.is_none() && !notes.is_empty() {
-            self.message = Some(notes);
-        }
-        changed
-    }
-
-    fn replacing(&mut self, key: &HostKey, capture: Capture, replace: bool) -> bool {
-        match confirmed(key, replace) {
-            Answer::Focus(replace) => self.state = State::Replacing(capture, replace),
-            Answer::Cancel => {}
-            Answer::Confirm => return self.bind(self.highlighted(), capture),
-        }
-        false
-    }
-
-    fn resetting(&mut self, key: &HostKey, reset: bool) -> bool {
-        match confirmed(key, reset) {
-            Answer::Focus(reset) => self.state = State::ResettingAll(reset),
-            Answer::Cancel => {}
-            Answer::Confirm => return self.saved(Bindings::reset_all),
-        }
-        false
     }
 
     /// Makes `change`, which holds for the run whether or not it is saved;
@@ -282,43 +312,11 @@ impl KeyBindings {
     }
 }
 
-/// What a key in a confirmation answers, by which button has the focus.
-type Answering = fn(bool) -> Answer;
-
-/// What a key does in a confirmation.
-#[derive(Clone, Copy)]
-enum Answer {
-    /// Moves the focus: whether the confirming button has it now.
-    Focus(bool),
-    Cancel,
-    Confirm,
-}
-
-/// Enter runs the focused button, Escape cancels, Tab and Right move the
-/// focus on, Shift+Tab and Left back; anything else changes nothing.
-fn confirmed(key: &HostKey, confirming: bool) -> Answer {
-    let answers: [(HostKey, Answering); 6] = [
-        (HostKey::Escape, |_| Answer::Cancel),
-        (HostKey::Cursor(b'C'), |_| Answer::Focus(true)),
-        (HostKey::Cursor(b'D'), |_| Answer::Focus(false)),
-        (HostKey::Bytes(b"\r".to_vec()), |confirming| {
-            [Answer::Cancel, Answer::Confirm][usize::from(confirming)]
-        }),
-        (HostKey::Bytes(b"\t".to_vec()), |confirming| {
-            Answer::Focus(!confirming)
-        }),
-        (HostKey::Bytes(b"\x1b[Z".to_vec()), |confirming| {
-            Answer::Focus(!confirming)
-        }),
-    ];
-    let found = answers.into_iter().find(|(each, _)| each == key);
-    found.map_or(Answer::Focus(confirming), |(_, answer)| answer(confirming))
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
     pub(super) use crate::dialog::tests::LINED;
+    use crate::{dialog, theme::Theme};
     use climon2_core::{
         keys::{ControlKey, TakeControlKey},
         layout::HomeLayout,
@@ -336,7 +334,13 @@ pub(crate) mod tests {
         let patience = &mut climon2_platform::patience::Patience::default();
         let opened = climon2_monitor::saved::open(home.keybindings(), patience);
         let (bindings, problem) = Bindings::load(opened, prefix, take);
-        KeyBindings::new(bindings, problem)
+        KeyBindings::new(bindings, problem, 64)
+    }
+
+    /// The commands `screen` lists, in its order.
+    pub(super) fn commands(screen: &KeyBindings) -> Vec<Command> {
+        let listed = screen.listed().into_iter();
+        listed.map(|entry| entry.command).collect()
     }
 
     pub(super) struct Home {
@@ -357,18 +361,29 @@ pub(crate) mod tests {
         Routed::Key(HostKey::Bytes(bytes.to_vec()))
     }
 
-    const UP: Routed = Routed::Key(HostKey::Cursor(b'A'));
-    const DOWN: Routed = Routed::Key(HostKey::Cursor(b'B'));
-    const ESCAPE: Routed = Routed::Key(HostKey::Escape);
+    pub(super) const UP: Routed = Routed::Key(HostKey::Cursor(b'A'));
+    pub(super) const DOWN: Routed = Routed::Key(HostKey::Cursor(b'B'));
+    pub(super) const LEFT: Routed = Routed::Key(HostKey::Cursor(b'D'));
+    pub(super) const RIGHT: Routed = Routed::Key(HostKey::Cursor(b'C'));
+    pub(super) const ESCAPE: Routed = Routed::Key(HostKey::Escape);
     pub(super) const ENTER: &[u8] = b"\r";
-    pub(super) const DELETE: &[u8] = b"\x1b[3~";
+
+    /// What the screen is drawn with, its dialogs as `dialog`, on a host
+    /// that reported no colours.
+    pub(super) fn look(dialog: dialog::Look) -> Look {
+        Look {
+            theme: Theme::new(None),
+            heading: Style::new().bold().underlined(),
+            dialog,
+        }
+    }
 
     /// The lines of the screen drawn on a host `cols` by `rows`, without
     /// the top row.
     pub(super) fn drawn(screen: &KeyBindings, cols: u16, rows: u16) -> Vec<String> {
         let area = Rect::new(0, 1, cols, rows - 1);
         let mut buffer = Buffer::empty(Rect::new(0, 0, cols, rows));
-        screen.render(area, LINED, &mut buffer);
+        screen.render(look(LINED), area, &mut buffer);
         (1..rows)
             .map(|y| {
                 let line: String = (0..cols).map(|x| buffer[(x, y)].symbol()).collect();
@@ -377,12 +392,27 @@ pub(crate) mod tests {
             .collect()
     }
 
-    /// Highlights `id`'s row.
+    /// Presses the button named `name` by Tab from the search and Space.
+    pub(super) fn button(screen: &mut KeyBindings, name: &str) -> bool {
+        let names = ["Change", "Remove", "Reset", "Reset all", "Close"];
+        let at = names.iter().position(|each| *each == name).unwrap();
+        screen.foot = on_the_list();
+        for _ in 0..=at {
+            assert!(!screen.input(&bytes(b"\t")));
+        }
+        screen.input(&bytes(b" "))
+    }
+
+    /// Highlights `id`'s row, at or below the highlighted one.
     pub(super) fn highlight(screen: &mut KeyBindings, id: &str) {
         let wanted = Command::by_id(id).unwrap();
-        while screen.highlighted() != wanted {
+        for _ in Command::all() {
+            if screen.highlighted() == Some(wanted) {
+                return;
+            }
             screen.input(&DOWN);
         }
+        panic!("{id} is not listed below");
     }
 
     pub(super) fn row_of<'a>(lines: &'a [String], name: &str) -> &'a str {
@@ -396,11 +426,11 @@ pub(crate) mod tests {
         std::fs::write(home.keybindings(), text).unwrap();
     }
 
-    /// The line below the list.
+    /// The line below the list, above the buttons.
     pub(super) fn reason(screen: &KeyBindings, cols: u16, rows: u16) -> String {
         let lines = drawn(screen, cols, rows);
         let last = lines.iter().rposition(|line| line.contains('╰')).unwrap();
-        lines[last - 1].trim().trim_matches('│').trim().to_owned()
+        lines[last - 2].trim().trim_matches('│').trim().to_owned()
     }
 
     /// KEY-08: Up and Down move the highlight and the list scrolls with
@@ -434,10 +464,7 @@ pub(crate) mod tests {
             "Set client.take_control_key instead"
         );
         screen.input(&UP);
-        assert_eq!(
-            screen.highlighted(),
-            Command::by_id("clipboard.copy").unwrap()
-        );
+        assert_eq!(screen.highlighted(), Command::by_id("clipboard.copy"));
         screen.highlight = 0;
         highlight(&mut screen, "exit");
         let narrow = reason(&screen, 70, 20);
@@ -461,9 +488,9 @@ pub(crate) mod tests {
         assert!(!screen.is_open());
     }
 
-    /// KEY-08: Delete removes a key, `R` resets the command and `Shift+R`
-    /// resets every command after a confirmation, Cancel first; each change
-    /// is saved to `keybindings.toml`.
+    /// KEY-08: Delete and Remove remove a key, Reset resets the command and
+    /// Reset all resets every command after a confirmation, Cancel first;
+    /// each change is saved to `keybindings.toml`.
     #[test]
     fn key_08_delete_and_reset_one_and_all_are_saved() {
         let home = home();
@@ -472,37 +499,169 @@ pub(crate) mod tests {
         assert!(screen.input(&bytes(DELETE)));
         let text = || std::fs::read_to_string(home.layout.keybindings()).unwrap();
         assert_eq!(text(), "version = 1\n\n[bindings]\npalette = []\n");
-        assert!(screen.input(&bytes(b"r")));
+        assert!(button(&mut screen, "Reset"));
         assert_eq!(text(), "version = 1\n\n[bindings]\n");
-        screen.input(&bytes(DELETE));
+        assert!(button(&mut screen, "Remove"));
+        assert_eq!(text(), "version = 1\n\n[bindings]\npalette = []\n");
         screen.input(&DOWN);
-        screen.input(&bytes(DELETE));
-        assert!(!screen.input(&bytes(b"R")));
+        // Delete acts wherever the focus is, as the button does.
+        assert!(screen.input(&bytes(DELETE)));
+        assert!(!button(&mut screen, "Reset all"));
         let lines = drawn(&screen, 100, 40).join("\n");
         assert!(
             lines.contains("Reset every command's keys to their defaults?"),
             "{lines}"
         );
-        assert!(lines.contains("[ Cancel ]  [ Reset all ]"), "{lines}");
+        assert!(lines.contains("│ [ Cancel ] [ Reset all ] "), "{lines}");
         assert!(!screen.input(&bytes(ENTER)), "Cancel has the focus");
-        screen.input(&bytes(b"R"));
+        assert!(matches!(screen.state, State::Browsing));
+        button(&mut screen, "Reset all");
         screen.input(&bytes(b"\x1b[Z"));
-        screen.input(&Routed::Key(HostKey::Cursor(b'D')));
+        screen.input(&LEFT);
         screen.input(&bytes(b"x"));
         assert!(!screen.input(&bytes(ENTER)), "Left gave Cancel the focus");
-        screen.input(&bytes(b"R"));
+        button(&mut screen, "Reset all");
         screen.input(&ESCAPE);
         assert!(screen.is_open(), "Escape cancelled the confirmation alone");
-        screen.input(&Routed::Key(HostKey::Bytes(b"\x1b[6~".to_vec())));
-        screen.input(&Routed::Key(HostKey::Bytes(b"\x1b[5~".to_vec())));
-        assert_eq!(screen.highlighted(), Command::by_id("mode.direct").unwrap());
         assert!(text().contains("palette"));
-        screen.input(&bytes(b"R"));
+        button(&mut screen, "Reset all");
         screen.input(&bytes(b"\t"));
         assert!(screen.input(&bytes(ENTER)));
         assert_eq!(text(), "version = 1\n\n[bindings]\n");
         let palette = Command::by_id("palette").unwrap();
         assert_eq!(screen.keymap().keys(palette).len(), 1);
+    }
+
+    /// KEY-08 (#1501): typed characters go to the search, `R` and `Shift+R`
+    /// among them, which lists the best match first in its group; a changed
+    /// query highlights the first command and takes the focus back from a
+    /// button. With nothing listed no act changes anything. The screen opens
+    /// on an empty search again.
+    #[test]
+    fn key_08_what_is_typed_searches() {
+        let home = home();
+        let mut screen = closed(&home.layout);
+        assert_eq!(screen.highlighted(), Command::by_id("palette"));
+        screen.open();
+        let ids = |screen: &KeyBindings| -> Vec<&str> {
+            let listed = screen.listed().into_iter();
+            listed.map(|entry| entry.command.id()).collect()
+        };
+        screen.input(&DOWN);
+        for typed in [b"R", b"e", b"s", b"e"] {
+            assert!(!screen.input(&bytes(typed)));
+        }
+        assert_eq!(screen.query.text(), "Rese");
+        screen.input(&bytes(b"\x7f"));
+        screen.input(&bytes(b"\x7f"));
+        screen.input(&bytes(b"l"));
+        assert_eq!(screen.query.text(), "Rel");
+        assert_eq!(screen.highlight, 0);
+        assert!(ids(&screen).contains(&"links.forget"));
+        assert!(!ids(&screen).contains(&"palette"));
+        // In the search Left moves the cursor; on a button, the focus.
+        screen.input(&LEFT);
+        screen.input(&bytes(b"r"));
+        assert_eq!(screen.query.text(), "Rerl");
+        screen.open();
+        assert_eq!(screen.query.text(), "");
+        for typed in b"ky" {
+            screen.input(&bytes(&[*typed]));
+        }
+        for _ in 0..2 {
+            screen.input(&bytes(b"\t"));
+        }
+        screen.input(&LEFT);
+        assert_eq!(screen.foot.button(), Some(0));
+        screen.input(&RIGHT);
+        screen.input(&RIGHT);
+        assert_eq!(screen.foot.button(), Some(2));
+        screen.input(&bytes(b"\x01"));
+        assert_eq!(screen.foot.button(), Some(2), "nothing typed");
+        screen.input(&DOWN);
+        assert_eq!((screen.highlight, screen.foot.button()), (1, Some(2)));
+        assert!(!screen.input(&bytes(b"s")));
+        assert_eq!(screen.query.text(), "kys", "Left and Right left its cursor");
+        assert_eq!((screen.highlight, screen.foot.button()), (0, None));
+        assert!(!screen.input(&bytes(b" ")), "typed, not a press");
+        assert_eq!(screen.query.text(), "kys ");
+        assert_eq!(ids(&screen), ["mode.direct", "mode.prefixed"]);
+        for _ in 0..4 {
+            screen.input(&DOWN);
+        }
+        assert_eq!(screen.highlighted(), Command::by_id("mode.prefixed"));
+        let paste = Routed::Paste(crate::router::Pasted {
+            begin: crate::router::Begin::Started,
+            bytes: b"zz\r".to_vec(),
+            ends: true,
+        });
+        assert!(!screen.input(&paste));
+        assert_eq!(ids(&screen), [""; 0]);
+        for input in [bytes(ENTER), bytes(DELETE), UP, DOWN] {
+            assert!(!screen.input(&input));
+            assert!(matches!(screen.state, State::Browsing));
+        }
+        assert!(!button(&mut screen, "Reset"));
+        assert!(!home.layout.keybindings().exists());
+        screen.input(&ESCAPE);
+        screen.open();
+        assert_eq!((screen.query.text(), screen.foot.field()), ("", Some(0)));
+        assert_eq!(screen.highlighted(), Command::by_id("palette"));
+    }
+
+    /// KEY-08 (#1501): Tab and Shift+Tab walk the list and the buttons and
+    /// round; Enter and Space press the focused one, and a click the one
+    /// under it: Change captures, Close closes; nothing else on the screen
+    /// takes a click.
+    #[test]
+    fn key_08_tab_and_clicks_reach_the_buttons() {
+        let home = home();
+        let mut screen = closed(&home.layout);
+        screen.open();
+        let shown = drawn(&screen, 100, 40);
+        let row = shown.iter().position(|line| line.contains("[ Change ]"));
+        let row = row.unwrap();
+        let foot = "│ [ Change ] [ Remove ] [ Reset ] [ Reset all ] [ Close ]";
+        assert!(shown[row].trim_start().starts_with(foot), "{shown:#?}");
+        assert!(shown[row + 1].contains('╰'));
+        let click = |column: usize, line: usize| {
+            let at = |cell: usize| u16::try_from(cell).unwrap();
+            Routed::Mouse(Mouse {
+                code: 0,
+                column: at(column + 1),
+                // The lines drawn start below the top row.
+                row: at(line + 2),
+                released: false,
+            })
+        };
+        let of = |name: &str| {
+            let at = shown[row].find(name).unwrap();
+            shown[row][..at].chars().count()
+        };
+        assert!(!screen.input(&click(of("[ Change ]"), row - 1)));
+        assert!(!screen.capturing());
+        screen.input(&click(of("[ Change ]"), row));
+        assert!(screen.capturing());
+        screen.input(&ESCAPE);
+        drawn(&screen, 100, 40);
+        assert!(screen.input(&click(of("[ Remove ]"), row)));
+        screen.input(&click(of("[ Close ]"), row));
+        assert!(!screen.is_open());
+
+        screen.open();
+        screen.input(&bytes(b"\x1b[Z"));
+        assert_eq!(screen.foot.button(), Some(4));
+        screen.input(&bytes(b"\t"));
+        assert_eq!(screen.foot.field(), Some(0), "round to the list");
+        assert!(!button(&mut screen, "Change"));
+        assert!(screen.capturing());
+        screen.input(&ESCAPE);
+        assert_eq!(screen.foot.button(), Some(0), "the focus stays");
+        screen.input(&bytes(ENTER));
+        assert!(screen.capturing());
+        screen.input(&ESCAPE);
+        button(&mut screen, "Close");
+        assert!(!screen.is_open());
     }
 
     /// KEY-08 (pure supplement, #1488): each wheel notch moves the
@@ -523,147 +682,33 @@ pub(crate) mod tests {
             })
         };
         let (up, down) = (wheel(64), wheel(65));
-        let all = commands();
+        let all = commands(&screen);
         assert!(!screen.input(&up));
-        assert_eq!(screen.highlighted(), all[0], "no wrap");
+        assert_eq!(screen.highlighted(), Some(all[0]), "no wrap");
         screen.message = Some("said".to_owned());
         assert!(!screen.input(&down));
-        assert_eq!(screen.highlighted(), all[1]);
+        assert_eq!(screen.highlighted(), Some(all[1]));
         assert_eq!(screen.message.as_deref(), Some("said"));
         assert!(!screen.input(&wheel(0)), "a click");
-        assert_eq!(screen.highlighted(), all[1]);
+        assert_eq!(screen.highlighted(), Some(all[1]));
         screen.input(&up);
-        assert_eq!(screen.highlighted(), all[0]);
+        assert_eq!(screen.highlighted(), Some(all[0]));
         for _ in 0..all.len() {
             screen.input(&down);
         }
-        assert_eq!(Some(&screen.highlighted()), all.last(), "no wrap");
+        assert_eq!(screen.highlighted().as_ref(), all.last(), "no wrap");
 
         screen.highlight = 0;
         screen.input(&bytes(ENTER));
         screen.input(&down);
         assert!(screen.capturing(), "still awaited");
         screen.input(&ESCAPE);
-        assert_eq!(screen.highlighted(), all[0], "while capturing");
-        screen.input(&bytes(b"R"));
+        assert_eq!(screen.highlighted(), Some(all[0]), "while capturing");
+        button(&mut screen, "Reset all");
         screen.input(&down);
-        assert!(matches!(screen.state, State::ResettingAll(false)));
+        assert!(matches!(screen.state, State::Asking(Asked::ResetAll, _)));
         screen.input(&ESCAPE);
-        assert_eq!(screen.highlighted(), all[0], "over the confirmation");
-    }
-
-    /// KEY-09 (pure supplement, #854): on a kitty host the screen binds the
-    /// key the router decoded, not what its legacy bytes would name.
-    #[test]
-    fn key_09_a_kitty_host_captures_the_key_it_names() {
-        let home = home();
-        let mut screen = closed(&home.layout);
-        screen.enhance(true);
-        screen.open();
-        highlight(&mut screen, "attention.jump");
-        screen.input(&bytes(ENTER));
-        let named = Key::parse("Ctrl+Shift+S").unwrap();
-        assert!(screen.input(&Routed::Captured(
-            HostKey::Bytes(b"\x13".to_vec()),
-            Some(named)
-        )));
-        let jump = Command::by_id("attention.jump").unwrap();
-        let shown: Vec<String> = screen
-            .keymap()
-            .keys(jump)
-            .iter()
-            .map(|(key, _)| key.to_string())
-            .collect();
-        assert_eq!(shown, ["Ctrl+F", "Ctrl+Shift+S"]);
-    }
-
-    /// KEY-09: Enter captures a key: refused keys say why and capture
-    /// goes on; a paste is ignored; Escape cancels; an Alt key is captured
-    /// with its note; Shift and a letter becomes a prefix command; a key
-    /// another command has asks first, Cancel focused.
-    #[test]
-    fn key_09_capture_refuses_with_reasons_and_asks_before_replacing() {
-        let home = home();
-        let mut screen = closed(&home.layout);
-        screen.open();
-        highlight(&mut screen, "attention.jump");
-        screen.input(&bytes(ENTER));
-        assert!(screen.capturing());
-        assert_eq!(
-            reason(&screen, 100, 40),
-            "Press a key for Jump to session needing attention; Escape cancels"
-        );
-        for (key, why) in [
-            (&b"\x1d"[..], "This is the prefix"),
-            (b"\t", "Ctrl+I is Tab"),
-            (b"\x1b[15~", "The monitor cannot bind this key"),
-        ] {
-            assert!(!screen.input(&bytes(key)));
-            assert_eq!(
-                reason(&screen, 100, 40),
-                format!("{why}; press another key")
-            );
-            assert!(screen.capturing());
-        }
-        let paste = Routed::Paste(crate::router::Pasted {
-            begin: crate::router::Begin::Started,
-            bytes: b"q".to_vec(),
-            ends: true,
-        });
-        assert!(!screen.input(&paste));
-        assert!(screen.capturing());
-        assert!(!screen.input(&ESCAPE), "cancelling changes no key");
-        assert!(!screen.capturing() && screen.is_open());
-        screen.input(&bytes(ENTER));
-        assert!(screen.input(&bytes(b"\x1b[1;3C")));
-        let jump = Command::by_id("attention.jump").unwrap();
-        let shown: Vec<String> = screen
-            .keymap()
-            .keys(jump)
-            .iter()
-            .map(|(key, _)| key.to_string())
-            .collect();
-        assert_eq!(shown, ["Ctrl+F", "Alt+Right"]);
-        screen.input(&bytes(ENTER));
-        assert!(screen.input(&bytes(b"U")));
-        let shown: Vec<String> = screen
-            .keymap()
-            .keys(jump)
-            .iter()
-            .map(|(key, _)| key.to_string())
-            .collect();
-        assert_eq!(shown, ["Ctrl+F", "Shift+U"]);
-        assert_eq!(
-            screen.keymap().spelled(jump, KeyMode::Direct),
-            ["Ctrl+F", "Ctrl+5 then Shift+U"]
-        );
-        screen.input(&bytes(ENTER));
-        assert!(!screen.input(&bytes(b"\x19")));
-        let lines = drawn(&screen, 100, 40).join("\n");
-        assert!(
-            lines.contains("Ctrl+Y is bound to Copy session clipboard. Replace it?"),
-            "{lines}"
-        );
-        assert!(lines.contains("[ Cancel ]  [ Replace ]"), "{lines}");
-        assert!(!screen.input(&bytes(ENTER)));
-        assert!(!screen.capturing());
-        screen.input(&bytes(ENTER));
-        screen.input(&bytes(b"\x19"));
-        screen.input(&Routed::Key(HostKey::Cursor(b'C')));
-        assert!(screen.input(&bytes(ENTER)));
-        assert_eq!(
-            reason(&screen, 100, 40),
-            "Your terminal sends this as Ctrl+Y"
-        );
-        let copy = Command::by_id("clipboard.copy").unwrap();
-        assert!(screen.keymap().keys(copy).is_empty());
-        highlight(&mut screen, "session.take_control");
-        screen.input(&bytes(ENTER));
-        screen.input(&bytes(b"u"));
-        assert_eq!(
-            reason(&screen, 100, 40),
-            "Set client.take_control_key instead; press another key"
-        );
+        assert_eq!(screen.highlighted(), Some(all[0]), "over the confirmation");
     }
 
     /// SET-08: the saved file's problem shows on the screen until a key,
@@ -692,16 +737,14 @@ pub(crate) mod tests {
         assert!(screen.keymap().keys(palette).is_empty());
     }
 
-    /// SET-08 (#975): `R` on a command whose entry is ignored, its keys the
-    /// defaults already, removes the entry, and so does `Shift+R`; neither
+    /// SET-08 (#975): Reset on a command whose entry is ignored, its keys the
+    /// defaults already, removes the entry, and so does Reset all; neither
     /// has anything to say, and the next start has no problem to show.
     #[test]
     fn set08_an_ignored_entry_can_be_reset() {
-        let one: &[&[u8]] = &[b"r"];
-        let all: &[&[u8]] = &[b"R", b"\t", ENTER];
         let shown = "Direct: Alt+Down, Ctrl+5 then Down  \
                      Prefixed: Ctrl+5 then Alt+Down, Ctrl+5 then Down";
-        for resetting in [one, all] {
+        for name in ["Reset", "Reset all"] {
             let home = home();
             fs_write(
                 &home.layout,
@@ -711,8 +754,9 @@ pub(crate) mod tests {
             screen.open();
             assert!(reason(&screen, 200, 40).starts_with("Saved key bindings: sessions.next: "));
             highlight(&mut screen, "sessions.next");
-            for key in resetting {
-                screen.input(&bytes(key));
+            if !button(&mut screen, name) {
+                screen.input(&bytes(b"\t"));
+                assert!(screen.input(&bytes(ENTER)), "{name}");
             }
             assert_eq!(reason(&screen, 200, 40), shown);
             assert_eq!(
@@ -727,20 +771,24 @@ pub(crate) mod tests {
         }
     }
 
-    /// KEY-08: moving the highlight and keys the list does not use change
-    /// no key; the highlight stops at the last command.
+    /// KEY-08: moving the highlight changes no key; the highlight stops at
+    /// the last command, and PageUp and PageDown move it by those shown.
     #[test]
     fn key_08_moving_changes_no_key_and_stops_at_the_last_command() {
         let home = home();
         let mut screen = closed(&home.layout);
         screen.open();
         assert!(!screen.input(&DOWN));
-        assert!(!screen.input(&bytes(b"x")));
-        let all = commands();
+        assert!(!screen.input(&Routed::Focus(true)));
+        let all = commands(&screen);
+        screen.input(&bytes(b"\x1b[6~"));
+        assert_eq!(screen.highlight, 1 + PAGE, "not drawn yet");
+        screen.input(&bytes(b"\x1b[5~"));
+        assert_eq!(screen.highlight, 1);
         for _ in 0..all.len() + 2 {
             screen.input(&DOWN);
         }
-        assert_eq!(screen.highlighted(), all[all.len() - 1]);
+        assert_eq!(screen.highlighted().as_ref(), all.last());
         let lines = drawn(&screen, 100, 40);
         assert!(
             lines
@@ -748,42 +796,5 @@ pub(crate) mod tests {
                 .any(|line| line.contains(all[all.len() - 1].name())),
             "{lines:#?}"
         );
-    }
-
-    /// KEY-08: in a confirmation Shift+Tab moves the focus from Cancel to
-    /// the confirming button; the question sits a cell in from the border.
-    #[test]
-    fn key_08_shift_tab_moves_the_focus_to_confirm() {
-        let home = home();
-        let mut screen = closed(&home.layout);
-        screen.open();
-        screen.input(&bytes(DELETE));
-        screen.input(&bytes(b"R"));
-        let lines = drawn(&screen, 100, 40);
-        assert!(
-            lines
-                .iter()
-                .any(|line| line.contains("│ Reset every command")),
-            "{lines:#?}"
-        );
-        screen.input(&bytes(b"\x1b[Z"));
-        assert!(screen.input(&bytes(ENTER)), "Reset all had the focus");
-        let palette = Command::by_id("palette").unwrap();
-        assert_eq!(screen.keymap().keys(palette).len(), 1);
-    }
-
-    /// SET-08: a failed save's message is not replaced by the captured
-    /// key's notes.
-    #[test]
-    fn set08_a_failed_save_outranks_a_captured_keys_notes() {
-        let home = home();
-        let gone = HomeLayout::at(&home.layout.root().join("gone")).unwrap();
-        let mut screen = closed(&gone);
-        screen.open();
-        highlight(&mut screen, "attention.jump");
-        screen.input(&bytes(ENTER));
-        // Ctrl+A, which a legacy host sends as it sends Ctrl+Shift+A.
-        assert!(screen.input(&bytes(b"\x01")));
-        assert!(reason(&screen, 200, 40).starts_with("Could not save key bindings: "));
     }
 }

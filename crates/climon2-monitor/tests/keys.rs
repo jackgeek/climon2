@@ -60,6 +60,7 @@ fn vocabulary() -> Vec<Key> {
     let named = [
         "Up", "Down", "Left", "Right", "PageUp", "PageDown", "Home", "End", "Delete",
     ];
+    let reserved = ["Tab", "Shift+Tab"].map(str::to_owned);
     for letter in 'a'..='z' {
         for modifiers in ["", "Shift+", "Ctrl+", "Ctrl+Shift+", "Alt+", "Alt+Shift+"] {
             texts.push(format!("{modifiers}{letter}"));
@@ -74,10 +75,8 @@ fn vocabulary() -> Vec<Key> {
         }
     }
     texts.extend(["Ctrl+]", "Ctrl+^", "Ctrl+_", "Ctrl+Space"].map(str::to_owned));
-    texts
-        .iter()
-        .filter_map(|text| Key::parse(text).ok())
-        .collect()
+    texts.extend(reserved);
+    texts.iter().filter_map(|text| Key::named(text)).collect()
 }
 
 /// KEY-13: every command is in the palette's list, once, with the ID
@@ -112,31 +111,41 @@ fn key_13_every_key_that_works_everywhere_runs_a_registered_command() {
 }
 
 /// KEY-13 (#975): the keyboard documentation's table lists exactly the
-/// registered commands, in order, with each one's ID, name and default
-/// keys.
+/// registered commands, in order, with each one's ID, name, group and
+/// default keys.
 #[test]
 fn key_13_the_keyboard_documentation_lists_every_command() {
     let page = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/tui/keyboard.md");
     let page = std::fs::read_to_string(page).unwrap();
     let mut lines = page.lines();
-    let heading = "| ID | Name | Default keys |";
+    let heading = "| ID | Name | Group | Default keys |";
     assert!(lines.any(|line| line == heading), "no {heading}");
     let rows = lines.skip(1).take_while(|line| line.starts_with('|'));
-    let documented: Vec<(String, String, Vec<String>)> = rows
+    let documented: Vec<(String, String, String, Vec<String>)> = rows
         .map(|row| {
             let cells: Vec<&str> = row.trim_matches('|').split('|').map(str::trim).collect();
-            let [id, name, keys] = cells[..] else {
+            let [id, name, group, keys] = cells[..] else {
                 panic!("{row}")
             };
             let keys = keys.split('`').skip(1).step_by(2).map(str::to_owned);
-            (id.replace('`', ""), name.to_owned(), keys.collect())
+            (
+                id.replace('`', ""),
+                name.to_owned(),
+                group.to_owned(),
+                keys.collect(),
+            )
         })
         .collect();
     let keymap = keymap();
     let registered: Vec<_> = Command::all()
         .map(|each| {
             let keys = shown(&keymap, each.id());
-            (each.id().to_owned(), each.name().to_owned(), keys)
+            (
+                each.id().to_owned(),
+                each.name().to_owned(),
+                each.group().name().to_owned(),
+                keys,
+            )
         })
         .collect();
     assert_eq!(documented, registered);
@@ -190,7 +199,8 @@ fn key_11_every_default_key_is_browser_safe() {
     let keymap = keymap();
     for each in Command::all() {
         for (typed, source) in keymap.keys(each) {
-            assert_eq!(*source, Source::Default, "{}", each.id());
+            let table = [Source::Default, Source::Fixed][usize::from(each.fixed())];
+            assert_eq!(*source, table, "{}", each.id());
             let text = typed.to_string();
             if typed.ctrl() {
                 assert!(safe.contains(&text.as_str()), "{}: {text}", each.id());
@@ -226,6 +236,8 @@ fn the_default_keys_are_the_keyboard_designs() {
         ("session.send_prefix", &[]),
         ("session.send_key", &[]),
         ("drawers.toggle", &["Ctrl+O"]),
+        ("focus.next", &["Tab"]),
+        ("focus.previous", &["Shift+Tab"]),
         ("chrome.toggle", &[]),
         ("bell.toggle", &[]),
         ("keys.list", &["Ctrl+B"]),
@@ -252,7 +264,8 @@ fn the_default_keys_are_the_keyboard_designs() {
 /// Prefixed mode; after the prefix it goes alone to the session in Direct
 /// mode and runs in Prefixed mode; a bound plain key after the prefix runs
 /// in both; an unbound one after the prefix is sent with the prefix; the
-/// prefix twice sends one; a lone prefix waits; any other key goes to the
+/// prefix twice sends one; `Tab` and `Shift+Tab` after the prefix are the
+/// focus commands in both and alone go to the session; a lone prefix waits; any other key goes to the
 /// session.
 #[test]
 fn key_01_each_mode_follows_the_routing_table() {
@@ -282,12 +295,18 @@ fn key_01_each_mode_follows_the_routing_table() {
         (DIRECT, false, "Ctrl+]", Resolved::Await),
         (PREFIXED, false, "Ctrl+]", Resolved::Await),
         (DIRECT, true, "Ctrl+]", Resolved::Send),
+        (DIRECT, false, "Tab", Resolved::Send),
+        (PREFIXED, false, "Shift+Tab", Resolved::Send),
+        (DIRECT, true, "Tab", run("focus.next")),
+        (PREFIXED, true, "Tab", run("focus.next")),
+        (DIRECT, true, "Shift+Tab", run("focus.previous")),
+        (PREFIXED, true, "Shift+Tab", run("focus.previous")),
         (PREFIXED, true, "Ctrl+]", Resolved::Send),
     ] {
         let typed = if typed == "Ctrl+]" {
             prefix
         } else {
-            key(typed)
+            Key::named(typed).unwrap()
         };
         assert_eq!(
             keymap.resolve(mode, pending, typed),
@@ -421,6 +440,10 @@ fn keys_are_spelled_for_the_mode_and_the_prefix_as_a_digit() {
         spelled("session.send_prefix", DIRECT),
         ["Ctrl+5 then Ctrl+5"]
     );
+    for mode in [DIRECT, PREFIXED] {
+        assert_eq!(spelled("focus.next", mode), ["Ctrl+5 then Tab"]);
+        assert_eq!(spelled("focus.previous", mode), ["Ctrl+5 then Shift+Tab"]);
+    }
     for (prefix, shown) in [("Ctrl+^", "Ctrl+6"), ("Ctrl+_", "Ctrl+7")] {
         let keymap = keymap_with(prefix, &[]);
         assert_eq!(

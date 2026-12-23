@@ -6,8 +6,8 @@
 //! Escape is not `Ctrl+[`, `Alt+x` is not Escape then `x`, and
 //! `Ctrl+Shift+S` is not `Ctrl+S`.
 use super::{CURSOR, ESC, Key, Token};
-use crate::keys::decode;
-use climon2_monitor::command::Key as Named;
+use crate::keys::{TAB, decode, same_byte};
+use climon2_monitor::command::{Code, Key as Named};
 
 /// Shift, Alt and Ctrl in the protocol's modifier bits, and the lock keys'
 /// bits, which no legacy key carries.
@@ -153,9 +153,14 @@ fn unicode(code: u32, modifiers: u16) -> Option<Token> {
 /// The key the registry names for the key whose legacy key without Alt
 /// is `base`: that key's name, with Alt when it was held, and Shift when
 /// it was held with Ctrl and a letter, which the legacy key loses. Escape
-/// names none.
+/// names none. Tab and `Ctrl+I`, one legacy byte, are told apart.
 fn named(base: &Key, code: u32, modifiers: u16) -> Option<Named> {
+    if code == u32::from(TAB) {
+        let held = |bit| modifiers & bit != 0;
+        return Some(Named::new(Code::Tab, held(CTRL), held(ALT), held(SHIFT)));
+    }
     let named = decode(base).filter(|_| code != ESCAPE)?;
+    let named = same_byte(named).unwrap_or(named);
     let letter = char::from_u32(code).is_some_and(|character| character.is_ascii_lowercase());
     let lost = letter & (modifiers & (CTRL | SHIFT) == CTRL | SHIFT);
     let alt = modifiers & ALT != 0;
@@ -397,6 +402,48 @@ mod tests {
                 Routed::Captured(Key::Bytes(b"\x1bx".to_vec()), named("Alt+X")),
                 Routed::Captured(Key::Escape, None),
             ]
+        );
+    }
+
+    /// KEY-01 and KEY-09 (pure input-router supplement, #1499): on a kitty
+    /// host Tab and Shift+Tab after the prefix are the focus commands, while
+    /// `Ctrl+I`, `Ctrl+Tab` and `Alt+Tab` are keys of their own, bound to
+    /// nothing, and captured as themselves.
+    #[test]
+    fn key_01_a_kitty_host_tells_tab_from_ctrl_i() {
+        use climon2_monitor::command::{Code, Key as Named};
+        let mut router = kitty("Ctrl+]");
+        let next = consumer(ConsumerCommand::FocusNext);
+        let previous = consumer(ConsumerCommand::FocusPrevious);
+        assert_eq!(router.read(b"\x1d\t\x1d\x1b[9u"), [next.clone(), next]);
+        assert_eq!(
+            router.read(b"\x1d\x1b[Z\x1d\x1b[9;2u"),
+            [previous.clone(), previous]
+        );
+        let tab = |ctrl, alt| Named::new(Code::Tab, ctrl, alt, false);
+        let ctrl_i = |shift| Named::new(Code::Char('i'), true, false, shift);
+        let keys = b"\x1b[105;5u\x1b[105;6u\x1b[9;5u\x1b[9;3u";
+        let named = [
+            ctrl_i(false),
+            ctrl_i(true),
+            tab(true, false),
+            tab(false, true),
+        ];
+        let sent = [&b"\t"[..], b"\t", b"\t", b"\x1b\t"];
+        router.capture(true);
+        let captured = router.read(keys);
+        router.capture(false);
+        for (at, (named, sent)) in named.into_iter().zip(sent).enumerate() {
+            let sent = Key::Bytes(sent.to_vec());
+            assert_eq!(captured[at], Routed::Captured(sent.clone(), Some(named)));
+        }
+        assert_eq!(
+            router.read(b"\x1d\x1b[105;5u"),
+            [Routed::Unknown(
+                0x1d,
+                Key::Bytes(b"\t".to_vec()),
+                Some(ctrl_i(false))
+            )]
         );
     }
 

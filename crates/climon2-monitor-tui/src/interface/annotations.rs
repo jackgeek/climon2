@@ -343,6 +343,34 @@ mod tests {
         assert_eq!(runs(interface), rename);
     }
 
+    /// KEY-04 (Monitor supplement, #1499): until #1500 moves the keys on
+    /// from the open editor, the focus commands use up their key there: the
+    /// editor keeps its focused field, and neither the drawer nor the
+    /// session gets the keys.
+    #[test]
+    fn key_04_the_open_editor_keeps_the_keys_from_the_focus_commands() {
+        let directory = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(directory.path()).unwrap();
+        let runtime = Runtime::prepared(&home);
+        let mut stopping = Stopping(started(&home), runtime);
+        let interface = &mut stopping.0;
+        let id = SessionAt::local("00000000-0000-4000-8000-000000000001".parse().unwrap());
+        let open = || Editor::open(id.clone(), Part::Colour, &Default::default());
+        for drawer_first in [false, true] {
+            if drawer_first {
+                interface.focus_area();
+            }
+            interface.device.editor = Some(open());
+            for command in [ConsumerCommand::FocusNext, ConsumerCommand::FocusPrevious] {
+                assert_eq!(interface.command(Command::Consumer(command)), None);
+                let focus = interface.device.editor.as_ref().map(Editor::focus);
+                assert_eq!(focus, Some(open().focus()));
+                assert_eq!(interface.device.drawer.is_focused(), drawer_first);
+            }
+            interface.device.editor = None;
+        }
+    }
+
     /// INP-01 (Monitor supplement, #1498): a key the links dialog shares is
     /// its own only while its table shows and the palette is not over it.
     #[test]
