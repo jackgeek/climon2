@@ -15,6 +15,9 @@
 //! (ADR 0011): the queue asks, and never places one. A consumer whose
 //! layout no longer has room for the shown toast hands it back
 //! ([`Toasts::requeue`]), to show again later without a second bell.
+//! A tip ([`Toasts::tip`], #2082) is outside that queue: it takes none of
+//! its places, shows only when nothing in it waits, for a hold of its own,
+//! and leaves for good once another toast can show.
 use crate::{SessionState, machine::SessionAt, registry::News};
 use std::{
     collections::{BTreeSet, VecDeque},
@@ -60,7 +63,7 @@ pub enum Kind {
     /// A link toast: a relay's link is now in this state, whose label the
     /// toast says (#1492).
     Link(SessionState),
-    /// The first-run toast.
+    /// The first-run toast, or a tip.
     Hint,
 }
 
@@ -102,12 +105,31 @@ pub struct Toast {
 struct Queued {
     toast: Toast,
     rang: bool,
+    /// How long it holds, for a tip alone: every other toast holds as the
+    /// timings say.
+    tip: Option<Duration>,
 }
 
 impl Queued {
+    /// It begins drawing at `now`.
+    fn begun(self, now: Instant) -> Shown {
+        Shown {
+            content: self.toast,
+            rang: self.rang,
+            tip: self.tip,
+            began: now,
+            titled: None,
+            dismissed: None,
+        }
+    }
+
     /// `toast`, newly queued: its bell has not rung.
     fn new(toast: Toast) -> Self {
-        Self { toast, rang: false }
+        Self {
+            toast,
+            rang: false,
+            tip: None,
+        }
     }
 }
 
@@ -115,6 +137,8 @@ impl Queued {
 struct Shown {
     content: Toast,
     rang: bool,
+    /// How long it holds, for a tip alone.
+    tip: Option<Duration>,
     began: Instant,
     /// How long after it began the frame showing its full title finished
     /// writing to the host: its hold starts then.
@@ -132,6 +156,8 @@ pub struct Toasts {
     waiting: VecDeque<Queued>,
     /// The [`MORE`] toast follows the waiting ones.
     more: bool,
+    /// The tip waiting for a moment when nothing else does.
+    tip: Option<Queued>,
     shown: Option<Shown>,
 }
 
@@ -158,6 +184,7 @@ impl Toasts {
             ledger: BTreeSet::new(),
             waiting: VecDeque::new(),
             more: false,
+            tip: None,
             shown: None,
         }
     }
@@ -216,6 +243,25 @@ impl Toasts {
         self.noticed(Kind::Link(state), Some(machine), state.text().to_owned());
     }
 
+    /// A tip saying `text`, about no session, to hold for `hold` whatever
+    /// the timings say (#2082). It waits outside the queue, so it takes none
+    /// of its places, and begins only once nothing in the queue waits. When
+    /// another toast can show, a tip on screen leaves at once and does not
+    /// come back.
+    pub fn tip(&mut self, text: String, hold: Duration) {
+        let toast = Toast {
+            kind: Kind::Hint,
+            session: None,
+            machine: None,
+            label: text,
+            detail: None,
+        };
+        self.tip = Some(Queued {
+            tip: Some(hold),
+            ..Queued::new(toast)
+        });
+    }
+
     fn noticed(&mut self, kind: Kind, machine: Option<String>, text: String) {
         let toast = Toast {
             kind,
@@ -231,11 +277,13 @@ impl Toasts {
         }
     }
 
-    /// A toast queues behind at most two others, the shown one included,
+    /// A toast queues behind at most two others, the shown one included
+    /// unless it is a tip,
     /// so however frames batch arrivals the same toasts show; past them,
     /// and until it shows, the [`MORE`] toast stands for every later one.
     fn queue(&mut self, toast: Toast) {
-        let queued = self.waiting.len() + usize::from(self.shown.is_some());
+        let shown = self.shown.as_ref().filter(|shown| shown.tip.is_none());
+        let queued = self.waiting.len() + usize::from(shown.is_some());
         if self.more || queued == QUEUED {
             self.more = true;
         } else {
@@ -243,47 +291,58 @@ impl Toasts {
         }
     }
 
-    /// Advances to `now`: a toast that has disappeared goes, and the next
-    /// one begins drawing if none shows and its consumer says it `fits`.
+    /// Advances to `now`: a toast that has disappeared goes, a tip goes when
+    /// the next toast has room, and the next one begins drawing if none
+    /// shows and its consumer says it `fits`.
     pub fn advance(&mut self, now: Instant, fits: impl Fn(&Toast) -> bool) {
         let timings = self.timings;
         self.shown = self.shown.take().filter(|shown| !shown.ended(now, timings));
-        if self.shown.is_some() {
+        if self.shown.as_ref().is_some_and(|shown| shown.tip.is_none()) {
             return;
         }
-        let next = self.waiting.front().map(|queued| &queued.toast);
-        let more = more();
-        let next = next.or_else(|| self.more.then_some(&more));
-        if !next.is_some_and(fits) {
-            return;
+        if let Some(next) = self.next(&fits) {
+            self.shown = Some(next.begun(now));
+        } else if self.shown.is_none() {
+            self.shown = self.tipped(&fits).map(|tip| tip.begun(now));
         }
-        let Queued { toast, rang } = self.waiting.pop_front().unwrap_or_else(|| {
-            self.more = false;
-            Queued::new(more)
-        });
-        self.shown = Some(Shown {
-            content: toast,
-            rang,
-            began: now,
-            titled: None,
-            dismissed: None,
-        });
+    }
+
+    /// The queue's next toast, taken from it, if it `fits`.
+    fn next(&mut self, fits: impl Fn(&Toast) -> bool) -> Option<Queued> {
+        if let Some(next) = self.waiting.front() {
+            return fits(&next.toast).then(|| self.waiting.pop_front())?;
+        }
+        let more = Some(more()).filter(|more| self.more && fits(more))?;
+        self.more = false;
+        Some(Queued::new(more))
+    }
+
+    /// The waiting tip, taken, if nothing waits in the queue and it `fits`.
+    fn tipped(&mut self, fits: impl Fn(&Toast) -> bool) -> Option<Queued> {
+        let idle = self.waiting.is_empty() && !self.more;
+        self.tip.take_if(|tip| idle && fits(&tip.toast))
     }
 
     /// Its consumer's layout no longer has room for the shown toast at
     /// `now` (TST-04): erased at once, it goes back to the front of the
-    /// queue to show again in full later, never ringing twice. One already
-    /// disappearing, dismissed or fading, just goes.
+    /// queue to show again in full later, never ringing twice; a tip waits as
+    /// it did before it showed. One already disappearing, dismissed or
+    /// fading, just goes.
     pub fn requeue(&mut self, now: Instant) {
         let Some(shown) = self.shown.take() else {
             return;
         };
         let schedule = shown.schedule(self.timings);
         if shown.dismissed.is_none() && shown.elapsed(now) < schedule.fade {
-            self.waiting.push_front(Queued {
+            let back = Queued {
                 toast: shown.content,
                 rang: shown.rang,
-            });
+                tip: shown.tip,
+            };
+            match back.tip {
+                Some(_) => self.tip = Some(back),
+                None => self.waiting.push_front(back),
+            }
         }
     }
 
@@ -336,7 +395,7 @@ impl Toasts {
             toast: &shown.content,
             elapsed: shown.elapsed(now),
             schedule: shown.schedule(self.timings),
-            timings: self.timings,
+            timings: shown.timings(self.timings),
         })
     }
 
@@ -355,8 +414,14 @@ impl Shown {
         now.saturating_duration_since(self.began)
     }
 
+    /// `timings`, with a tip's own hold.
+    fn timings(&self, timings: Timings) -> Timings {
+        let hold = self.tip.unwrap_or(timings.hold);
+        Timings { hold, ..timings }
+    }
+
     fn schedule(&self, timings: Timings) -> Schedule {
-        schedule(timings, self.titled, self.dismissed)
+        schedule(self.timings(timings), self.titled, self.dismissed)
     }
 
     fn ended(&self, now: Instant, timings: Timings) -> bool {
@@ -1075,5 +1140,111 @@ mod tests {
         title(&mut toasts, start);
         assert!(!begins(&mut toasts, start));
         assert!(toasts.shown().is_none());
+    }
+
+    const TIP: Duration = Duration::from_millis(8000);
+
+    /// What shows after a frame at `now`.
+    fn showing_at(toasts: &mut Toasts, now: Instant) -> Option<String> {
+        toasts.advance(now, |_| true);
+        toasts.shown().map(|toast| toast.label.clone())
+    }
+
+    /// The default timings with a hold of none, which a tip's own outlasts.
+    fn tipping() -> Toasts {
+        let mut toasts = Toasts::new(Timings {
+            hold: Duration::ZERO,
+            ..Timings::default()
+        });
+        toasts.tip("a tip".to_owned(), TIP);
+        toasts
+    }
+
+    /// TST-09 (Library, #2082): a tip is a silent hint that holds for its
+    /// own time from when its text was written, whatever the timings' hold
+    /// is, and shows once; the toast after it holds as they say.
+    #[test]
+    fn tst_09_a_tip_holds_for_its_own_time_in_silence() {
+        let start = epoch();
+        let mut toasts = tipping();
+        assert!(begins(&mut toasts, start));
+        assert_eq!(toasts.shown().unwrap().kind, Kind::Hint);
+        assert!(!title(&mut toasts, start + DRAW));
+        let showing = toasts.showing(start).unwrap();
+        assert_eq!(showing.timings, Timings { hold: TIP, ..T });
+        assert_eq!(showing.schedule.fade, DRAW + TIP);
+        let end = DRAW + TIP + ms(300) + DRAW;
+        let shown = |toasts: &mut Toasts, at| showing_at(toasts, start + at);
+        assert_eq!(shown(&mut toasts, end - ms(1)).as_deref(), Some("a tip"));
+        assert_eq!(shown(&mut toasts, end), None);
+        toasts.notice(Kind::Notice, "Bell on".to_owned());
+        assert!(begins(&mut toasts, start + end));
+        title(&mut toasts, start + end + DRAW);
+        assert_eq!(toasts.showing(start).unwrap().schedule.fade, DRAW);
+    }
+
+    /// TST-09 (Library, #2082): a tip shows after every toast that waits,
+    /// the overflow toast included, and until it has room.
+    #[test]
+    fn tst_09_a_tip_shows_after_every_other_toast() {
+        let start = epoch();
+        let mut toasts = tipping();
+        for number in 1..=4 {
+            episode(&mut toasts, number);
+        }
+        let shown = shown_in_turn(&mut toasts, start);
+        assert_eq!(shown.len(), 5, "{shown:?}");
+        assert_eq!(shown[3..], [MORE, "a tip"]);
+
+        let mut toasts = tipping();
+        episode(&mut toasts, 1);
+        toasts.advance(start, |toast| toast.label == "a tip");
+        assert_eq!(toasts.shown(), None, "the first waits, so the tip does");
+        let mut toasts = tipping();
+        toasts.advance(start, |_| false);
+        assert_eq!(toasts.shown(), None);
+        assert!(begins(&mut toasts, start));
+    }
+
+    /// TST-09 (Library, #2082): a tip on screen takes no place in the queue,
+    /// so three toasts still queue without the overflow toast. It leaves in
+    /// the frame that has room for one of them, not before, and never comes
+    /// back.
+    #[test]
+    fn tst_09_a_tip_gives_way_for_good() {
+        let start = epoch();
+        let mut toasts = tipping();
+        assert!(begins(&mut toasts, start));
+        for number in 1..=3 {
+            episode(&mut toasts, number);
+        }
+        toasts.advance(start + ms(1), |_| false);
+        assert_eq!(toasts.shown().unwrap().label, "a tip");
+        let shown = shown_in_turn(&mut toasts, start + ms(2));
+        assert_eq!(shown.len(), 3, "{shown:?}");
+        let ours = |label: &String| label == "a tip" || label == MORE;
+        assert!(!shown.iter().any(ours), "{shown:?}");
+    }
+
+    /// TST-04 and TST-09 (Library, #2082): a tip its consumer has no more
+    /// room for waits as it did before, behind any other toast, and shows
+    /// again in full with its own hold.
+    #[test]
+    fn tst_09_a_requeued_tip_waits_behind_the_others() {
+        let start = epoch();
+        let mut toasts = tipping();
+        assert!(begins(&mut toasts, start));
+        title(&mut toasts, start + DRAW);
+        toasts.requeue(start + ms(1000));
+        assert_eq!(toasts.shown(), None);
+        episode(&mut toasts, 1);
+        let shown = shown_in_turn(&mut toasts, start + ms(1000));
+        assert_eq!(shown.len(), 2, "{shown:?}");
+        assert_eq!(shown[1], "a tip");
+        let mut toasts = tipping();
+        assert!(begins(&mut toasts, start));
+        toasts.requeue(start);
+        assert!(begins(&mut toasts, start + ms(1)));
+        assert_eq!(toasts.showing(start).unwrap().timings.hold, TIP);
     }
 }

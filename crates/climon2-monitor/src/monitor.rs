@@ -854,6 +854,12 @@ impl Monitor {
         self.notice.say(now, text);
     }
 
+    /// Its consumer shares a tip, `text`, to hold for `hold`: the one toast
+    /// that gives way to every other ([`Toasts::tip`], #2082).
+    pub fn tip(&mut self, text: String, hold: Duration) {
+        self.toasts.tip(text, hold);
+    }
+
     /// The toasts, for a consumer to place and draw the shown one.
     pub fn toasts(&self) -> &Toasts {
         &self.toasts
