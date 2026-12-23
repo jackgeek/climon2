@@ -41,6 +41,7 @@ mod opening;
 use crate::{
     answers::{self, Answer, Refusal},
     page::{Accepts, File},
+    refused::Reason,
 };
 pub(crate) use host::Addresses;
 use host::{Host, Kind, forwarded_hosts};
@@ -98,6 +99,9 @@ pub(crate) struct Opening {
 pub(crate) enum Asked {
     /// Its answer.
     Answer(Answer),
+    /// The refusal of the first check it failed, and what that is counted
+    /// as.
+    Refused(Reason, Answer),
     /// A `POST` that waits for its body.
     Post(Posting),
     /// The socket, which opens once the upgrade is answered.
@@ -126,7 +130,7 @@ pub(crate) fn asked(
     let whole = request.method != "HEAD";
     match request.checked(addresses, files, build) {
         Ok(served) => served.asked(request, addresses.port(), whole),
-        Err(refusal) => Asked::Answer(refusal.answer(whole)),
+        Err(refusal) => Asked::Refused(refusal.reason, refusal.answer(whole)),
     }
 }
 
@@ -417,7 +421,7 @@ pub(crate) mod tests {
     /// waits for its body.
     pub(crate) fn asked(text: &str) -> Answer {
         match met(text) {
-            Asked::Answer(answer) => answer,
+            Asked::Answer(answer) | Asked::Refused(_, answer) => answer,
             Asked::Post(posting) => panic!("{text:?} waits for its body: {posting:?}"),
             Asked::Socket(opening) => panic!("{text:?} opens the socket: {opening:?}"),
         }
@@ -428,7 +432,7 @@ pub(crate) mod tests {
     /// passed every check and waits for its body.
     pub(crate) fn status(method: &str, target: &str, headers: &str) -> String {
         match met(&format!("{method} {target} HTTP/1.1\r\n{headers}\r\n")) {
-            Asked::Answer(answer) => {
+            Asked::Answer(answer) | Asked::Refused(_, answer) => {
                 let (status, _, _) = parts(&answer);
                 status.strip_prefix("HTTP/1.1 ").unwrap().to_owned()
             }
@@ -803,6 +807,36 @@ pub(crate) mod tests {
                 "{method} {target} {headers:?}"
             );
         }
+    }
+
+    /// D5: each refusal is counted as the check that failed, and a request
+    /// that is answered or goes on is counted as nothing.
+    #[test]
+    fn each_refusal_is_counted_as_the_check_that_failed() {
+        let origin = "Origin: http://localhost\r\n";
+        let local = host("localhost");
+        let counted = |method: &str, target: &str, headers: &str| match met(&format!(
+            "{method} {target} HTTP/1.1\r\n{headers}\r\n"
+        )) {
+            Asked::Refused(reason, _) => Some(reason),
+            _ => None,
+        };
+        let other = host("example.com");
+        assert_eq!(counted("GET", "/", &other), Some(Reason::Address));
+        let numeric = host("127.0.0.1");
+        assert_eq!(counted("POST", "/pair", &numeric), Some(Reason::Address));
+        assert_eq!(counted("GET", "/nothing", &local), Some(Reason::Path));
+        assert_eq!(counted("POST", "/pair", &local), Some(Reason::Origin));
+        let sized = format!("{local}Content-Length: 1\r\n");
+        assert_eq!(counted("GET", "/", &sized), Some(Reason::Body));
+        let own = format!("{local}{origin}");
+        assert_eq!(counted("POST", "/pair", &own), Some(Reason::Build));
+        let socket = "/socket?build=0123456789abcdef";
+        assert_eq!(counted("GET", socket, &own), Some(Reason::Request));
+        assert_eq!(counted("GET", "/", &local), None);
+        assert_eq!(counted("GET", "/", &numeric), None);
+        let pairing = "/pair?build=0123456789abcdef";
+        assert_eq!(counted("POST", pairing, &own), None);
     }
 
     /// M29: a pairing or passkey body of exactly 16 KiB passes and one byte

@@ -8,11 +8,13 @@ use crate::{
     clock::Now,
     control, heartbeat,
     log::Log,
-    pairing::{self, Ending, Event, Happened},
+    pairing::{self, Ending, Event, Happened, Starter},
+    refused::{self, Counts, Minutes, Reason},
     request,
     running::StillRunning,
     settings,
     start::Serving,
+    supplied::Supplied,
     terminal::Lines,
     views, visitors,
 };
@@ -22,6 +24,8 @@ pub(crate) struct Records {
     log: Log,
     terminal: Lines,
     running: StillRunning,
+    /// When the next summary of the visitors is due.
+    minutes: Minutes,
 }
 
 impl Records {
@@ -31,6 +35,7 @@ impl Records {
             log,
             terminal,
             running: StillRunning::since(started.monotonic),
+            minutes: Minutes::since(started.monotonic),
         }
     }
 
@@ -44,6 +49,8 @@ impl Records {
             listen = %listening,
             settings = %settings::effective(serving.config())?,
             visitors_most = visitors::MOST,
+            visitor_ms_most = visitors::WITHIN.as_millis(),
+            visitors_summary_ms = refused::EVERY.as_millis(),
             request_head_bytes_most = visitors::HEAD_MOST,
             request_headers_most = visitors::HEADERS_MOST,
             request_body_bytes_most = request::BODY_MOST,
@@ -81,6 +88,40 @@ impl Records {
         self.tell_trouble(now);
     }
 
+    /// A turn of the web monitor's loop ends at `now`, with `refused`
+    /// holding what its visitors were refused since the last summary (D5,
+    /// D14, M39). At each whole minute of the run, the numbers there are
+    /// leave as one record and one line, by reason, and none are left. A
+    /// minute with nothing refused leaves nothing. So there is at most one
+    /// summary a minute, whatever the visitors do.
+    pub(crate) fn visitors(&mut self, now: Now, refused: &mut Counts) {
+        if !self.minutes.due(now.monotonic) {
+            return;
+        }
+        let Some(counts) = refused.take() else {
+            return;
+        };
+        tracing::info!(
+            total = counts.total(),
+            address = counts.of(Reason::Address),
+            path = counts.of(Reason::Path),
+            origin = counts.of(Reason::Origin),
+            headers = counts.of(Reason::Headers),
+            body = counts.of(Reason::Body),
+            build = counts.of(Reason::Build),
+            request = counts.of(Reason::Request),
+            not_http = counts.of(Reason::NotHttp),
+            not_paired = counts.of(Reason::NotPaired),
+            no_pairing = counts.of(Reason::NoPairing),
+            displaced = counts.of(Reason::Displaced),
+            deadline = counts.of(Reason::Deadline),
+            "visitors refused"
+        );
+        let line = format!("visitors refused: {} ({})", counts.total(), counts.said());
+        self.say(now, &line);
+        self.tell_trouble(now);
+    }
+
     /// The web monitor stopped at `now`, on `signal`.
     pub(crate) fn stopped(&mut self, now: Now, signal: u32) {
         let cause = cause(signal);
@@ -95,17 +136,31 @@ impl Records {
     /// line holds a pairing code, a check number or a key (D9).
     pub(crate) fn pairing(&mut self, now: Now, event: &Event) {
         match &event.happened {
-            Happened::Started(address) => {
-                tracing::info!(%address, by = SERVING_MACHINE, "pairing started");
-                let line = format!("pairing started on {SERVING_MACHINE} for {address}");
-                self.say(now, &line);
-            }
+            Happened::Started { address, by } => self.pairing_started(now, event, address, by),
             Happened::WrongCode(address) => tracing::info!(%address, "wrong pairing code"),
             // It is told to the place that approves, and admits nobody.
             Happened::Entered(_) => {}
             Happened::Ended(ending) => self.pairing_ended(now, ending),
         }
         self.tell_trouble(now);
+    }
+
+    /// A pairing was started for `address`: on the serving machine, or
+    /// in a web view of the paired browser `by`, which is named with its
+    /// browser ID.
+    fn pairing_started(&mut self, now: Now, event: &Event, address: &str, by: &Option<Supplied>) {
+        let line = match (&event.starter, by) {
+            (Starter::Browser { key, .. }, Some(name)) => {
+                let id = key.browser_id();
+                tracing::info!(%address, by = %name, %id, "pairing started");
+                format!("pairing started in {name} ({id}) for {address}")
+            }
+            _ => {
+                tracing::info!(%address, by = SERVING_MACHINE, "pairing started");
+                format!("pairing started on {SERVING_MACHINE} for {address}")
+            }
+        };
+        self.say(now, &line);
     }
 
     /// A pairing ended. A completed one names the browser, its browser
@@ -151,6 +206,16 @@ pub(crate) fn preference_not_saved(field: &str, error: &io::Error) {
     tracing::warn!(field, %error, "web view preference not saved");
 }
 
+/// A visitor was refused for `reason` (D5, D7, D8). It is one record at the
+/// most detailed level, which holds the reason and nothing the visitor
+/// sent: no address and no description of a browser. A failed credential
+/// check has no record of its own at any level.
+pub(crate) fn visitor_refused(reason: Reason) {
+    if reason.listed() {
+        tracing::debug!(reason = reason.word(), "visitor refused");
+    }
+}
+
 /// Where a pairing is started with `c2 web pair`.
 const SERVING_MACHINE: &str = "this machine";
 /// The method of a pairing that a code started.
@@ -170,7 +235,7 @@ pub(crate) mod tests {
     use super::*;
     use crate::{
         listen::tests::any_port,
-        log::tests::{Held, logged},
+        log::tests::{Held, logged, logged_at},
         request::Addresses,
         start,
         terminal::tests::Printed,
@@ -215,6 +280,89 @@ pub(crate) mod tests {
         value.split(' ').next().unwrap()
     }
 
+    /// WLOG-03 (D5, D14, M39): what the visitors were refused leaves as
+    /// one record and one line at each whole minute of the run, by reason,
+    /// and not a millisecond before. Nothing is left to count twice, and a
+    /// minute with nothing refused leaves nothing.
+    #[test]
+    fn wlog_03_the_visitors_are_one_record_and_one_line_a_minute_by_reason() {
+        let milli_before = Now {
+            monotonic: Duration::from_millis(59_999),
+            ..after(59)
+        };
+        let mut refused = Counts::default();
+        let (log, printed) = recorded(usize::MAX, |records| {
+            for (times, reason) in Reason::ALL.into_iter().enumerate() {
+                (0..=times).for_each(|_| refused.count(reason));
+            }
+            records.visitors(milli_before, &mut refused);
+            assert_eq!(refused.total(), 78, "not due yet");
+            records.visitors(after(60), &mut refused);
+            assert_eq!(refused.total(), 0, "taken");
+            // Nothing was refused in the second minute.
+            records.visitors(after(120), &mut refused);
+            // Refused in the third, and told at its end.
+            refused.count(Reason::Deadline);
+            records.visitors(after(179), &mut refused);
+            records.visitors(after(180), &mut refused);
+            records.visitors(after(180), &mut refused);
+        });
+        let records: Vec<&str> = log.lines().collect();
+        assert_eq!(records.len(), 2, "{log}");
+        assert!(records[0].contains(" INFO "), "{log}");
+        assert!(
+            records[0].ends_with(
+                "visitors refused total=78 address=1 path=2 origin=3 headers=4 body=5 \
+                 build=6 request=7 not_http=8 not_paired=9 no_pairing=10 displaced=11 \
+                 deadline=12"
+            ),
+            "{log}"
+        );
+        assert!(
+            records[1].ends_with(
+                "visitors refused total=1 address=0 path=0 origin=0 headers=0 body=0 \
+                 build=0 request=0 not_http=0 not_paired=0 no_pairing=0 displaced=0 \
+                 deadline=1"
+            ),
+            "{log}"
+        );
+        assert_eq!(
+            printed,
+            "2026-12-23 00:06:09 c2 web: visitors refused: 78 (1 at an address not served, \
+             2 not found, 3 not from the page, 4 with headers too large, \
+             5 with a body too large or not allowed, 6 from another version's page, \
+             7 malformed, 8 not HTTP, 9 not paired, 10 pairing with no code outstanding, \
+             11 displaced by newer connections, 12 unfinished after 10 seconds)\n\
+             2026-12-23 00:08:09 c2 web: visitors refused: 1 (1 unfinished after 10 seconds)\n"
+        );
+    }
+
+    /// WLOG-03 (D5, D7, D8): one refusal is one record at the most detailed
+    /// level, which holds its reason and nothing else, and no record at the
+    /// normal level. A failed credential check has no record of its own at
+    /// any level.
+    #[test]
+    fn wlog_03_a_single_refusal_is_recorded_only_at_the_most_detailed_level() {
+        let refuse_all = || Reason::ALL.into_iter().for_each(visitor_refused);
+        let held = Held::with_room(usize::MAX);
+        logged_at("info", &held, |_| refuse_all());
+        assert_eq!(held.text(), "", "at the normal level");
+        let held = Held::with_room(usize::MAX);
+        logged(&held, |_| refuse_all());
+        let log = held.text();
+        let records: Vec<&str> = log.lines().collect();
+        let listed = Reason::ALL.into_iter().filter(|reason| reason.listed());
+        let expected: Vec<String> = listed
+            .map(|reason| format!("visitor refused reason=\"{}\"", reason.word()))
+            .collect();
+        assert_eq!(records.len(), expected.len(), "{log}");
+        for (record, expected) in records.iter().zip(&expected) {
+            assert!(record.contains(" DEBUG "), "{log}");
+            assert!(record.ends_with(expected.as_str()), "{log}");
+        }
+        assert!(!log.contains("not_paired"), "{log}");
+    }
+
     /// D2, M37, D14: a start leaves one record, with the version, the
     /// addresses, the effective settings and the release's limits, and one
     /// line that names the addresses.
@@ -239,6 +387,8 @@ pub(crate) mod tests {
         assert_eq!(settings["web.pairing_days"], json!(7));
         assert_eq!(settings["web.port"], json!(7280));
         assert_eq!(field(&log, "visitors_most"), "64");
+        assert_eq!(field(&log, "visitor_ms_most"), "10000");
+        assert_eq!(field(&log, "visitors_summary_ms"), "60000");
         assert_eq!(field(&log, "hello_ms_most"), "10000");
         assert_eq!(field(&log, "ping_ms"), "5000");
         assert_eq!(field(&log, "silence_ms_most").trim_end(), "15000");
@@ -322,17 +472,24 @@ pub(crate) mod tests {
     }
 
     fn event(happened: Happened) -> Event {
-        Event {
-            starter: crate::pairing::Starter(1),
-            happened,
-        }
+        from(Starter::Command(1), happened)
+    }
+
+    fn from(starter: Starter, happened: Happened) -> Event {
+        Event { starter, happened }
     }
 
     /// What one pairing event leaves in the log, after its level, and on
     /// the terminal, after its time.
     fn pairing_recorded(happened: Happened) -> (String, String) {
+        event_recorded(&event(happened))
+    }
+
+    /// What the pairing event `event` leaves, as [`pairing_recorded`]
+    /// gives it.
+    fn event_recorded(event: &Event) -> (String, String) {
         let (log, printed) = recorded(usize::MAX, |records| {
-            records.pairing(after(HOUR), &event(happened));
+            records.pairing(after(HOUR), event);
         });
         assert!(log.lines().count() <= 1, "{log}");
         let record = log.split_once(" INFO ").or(log.split_once(" ERROR "));
@@ -355,8 +512,12 @@ pub(crate) mod tests {
         use crate::pairing::{Ending, Why, tests::browser};
         const HERE: &str = "http://localhost:7280";
         let phone = || browser(crate::key::tests::BASE_POINT, "My \"phone\"\u{1b}[2J");
+        let started = |by: Option<&str>| Happened::Started {
+            address: HERE.to_owned(),
+            by: by.map(Supplied::new),
+        };
         assert_eq!(
-            pairing_recorded(Happened::Started(HERE.to_owned())),
+            pairing_recorded(started(None)),
             (
                 format!("pairing started address={HERE} by=\"this machine\"\n"),
                 format!("pairing started on this machine for {HERE}\n")
@@ -375,6 +536,25 @@ pub(crate) mod tests {
         );
         let named = "\"My \\\"phone\\\"[2J\"";
         let address = &phone().address;
+        // Started in a web view: the paired browser is named, with its
+        // browser ID. A name without a browser is no paired browser's.
+        let laptop = Starter::browser(&phone());
+        let by_laptop = started(Some("My \"phone\"\u{1b}[2J"));
+        assert_eq!(
+            event_recorded(&from(laptop.clone(), by_laptop.clone())),
+            (
+                format!("pairing started address={HERE} by={named} id=9ce2277e\n"),
+                format!("pairing started in {named} (9ce2277e) for {HERE}\n")
+            )
+        );
+        for event in [event(by_laptop), from(laptop, started(None))] {
+            let (record, line) = event_recorded(&event);
+            assert!(record.ends_with("by=\"this machine\"\n"), "{record}");
+            assert_eq!(
+                line,
+                format!("pairing started on this machine for {HERE}\n")
+            );
+        }
         assert_eq!(
             pairing_recorded(Happened::Ended(Ending::Paired(phone()))),
             (
@@ -442,12 +622,13 @@ pub(crate) mod tests {
             site.post(&posting, body.as_bytes(), after(0));
         };
         let (code, _) = site
-            .start(Starter(1), "http://localhost:7280", after(0))
+            .start(Starter::Command(1), None, "http://localhost:7280", after(0))
             .unwrap()
             .unwrap();
         post(&mut site, "33333333");
         post(&mut site, &code.text());
-        assert!(site.approve(Starter(1), "Phone", after(0)));
+        let approved = site.approve(&Starter::Command(1), "Phone", after(0));
+        assert_eq!(approved, Some(true));
         let events = site.events();
         assert_eq!(events.len(), 4);
         let (log, printed) = recorded(usize::MAX, |records| {

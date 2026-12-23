@@ -5,7 +5,7 @@ use crate::{
     control,
     library::{self, Library, Verdict},
     log::{self, Log},
-    pair,
+    pair, push,
     records::Records,
     serve::{self, Doors},
     start::{self, Serving},
@@ -130,7 +130,9 @@ fn monitor(
         let limits = &config.monitor().settings().limits;
         descriptor_limit::raise(library::descriptors(limits, CONNECTIONS));
         let home = home.map_err(io::Error::other)?;
-        Library::start(home, executables, config, serving.board().clone())
+        let allowed = config.web().notifications.enabled;
+        let notifier = push::start(&home.web(), allowed)?;
+        Library::start(home, executables, config, serving.board().clone(), notifier)
     }
 }
 

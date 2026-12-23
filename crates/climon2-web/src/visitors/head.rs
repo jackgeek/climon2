@@ -4,15 +4,19 @@ use super::{HEAD_MOST, HEADERS_MOST};
 use crate::{
     answers::{Answer, Refusal},
     page,
+    refused::Reason,
     request::{self, Addresses, Asked, Opening, Posting, Request},
 };
 
 /// What the bytes read so far are of a request's first line and headers.
 #[derive(Debug, Eq, PartialEq)]
 pub(super) enum Head {
-    /// The answer to the request: its head is whole, or is already more
-    /// than this web monitor reads.
+    /// The answer to the request, whose head is whole.
     Complete(Answer),
+    /// The refusal of the request, and what it is counted as: its head is
+    /// whole and failed a check, or is already more than this web monitor
+    /// reads.
+    Refused(Reason, Answer),
     /// A pairing request whose head is whole, and what came of its body
     /// with the head.
     Post(Posting, Vec<u8>),
@@ -43,7 +47,9 @@ pub(super) fn head(bytes: &[u8], addresses: &Addresses) -> Head {
             asked(&request, &bytes[length..], addresses)
         }
         Ok(httparse::Status::Partial) if bytes.len() < HEAD_MOST => Head::Partial,
-        Ok(_) | Err(httparse::Error::TooManyHeaders) => Head::Complete(too_large(bytes)),
+        Ok(_) | Err(httparse::Error::TooManyHeaders) => {
+            Head::Refused(Reason::Headers, too_large(bytes))
+        }
         Err(_) => Head::Malformed,
     }
 }
@@ -59,6 +65,7 @@ fn too_large(bytes: &[u8]) -> Answer {
 fn asked(request: &Request<'_>, body: &[u8], addresses: &Addresses) -> Head {
     match request::asked(request, addresses, page::FILES, page::BUILD) {
         Asked::Answer(answer) => Head::Complete(answer),
+        Asked::Refused(reason, answer) => Head::Refused(reason, answer),
         Asked::Post(posting) => Head::Post(posting, body.to_vec()),
         Asked::Socket(opening) => Head::Socket(opening, body.to_vec()),
     }
@@ -75,12 +82,12 @@ pub(crate) mod tests {
 
     /// Whether `bytes` are a whole head.
     fn whole(bytes: &[u8]) -> bool {
-        matches!(head(bytes), Head::Complete(_))
+        matches!(head(bytes), Head::Complete(_) | Head::Refused(..))
     }
 
     /// The refusal of a head that is more than is read.
     fn too_large() -> Head {
-        Head::Complete(Refusal::HEADERS.answer(true))
+        Head::Refused(Reason::Headers, Refusal::HEADERS.answer(true))
     }
 
     /// A request's head is whole at its blank line, partial before it, and
@@ -106,7 +113,7 @@ pub(crate) mod tests {
     }
 
     fn not_found() -> Head {
-        Head::Complete(Refusal::PATH.answer(true))
+        Head::Refused(Reason::Path, Refusal::PATH.answer(true))
     }
 
     /// A pairing request with a body of `length` bytes declared, from the
@@ -160,7 +167,7 @@ pub(crate) mod tests {
         let headed = sized(HEAD_MOST + 1).replacen("GET ", "HEAD ", 1);
         assert_eq!(
             head(&headed.as_bytes()[..HEAD_MOST]),
-            Head::Complete(Refusal::HEADERS.answer(false))
+            Head::Refused(Reason::Headers, Refusal::HEADERS.answer(false))
         );
         assert_eq!(head(&vec![b'a'; HEAD_MOST - 1]), Head::Partial);
         assert_eq!(head(&vec![b'a'; HEAD_MOST]), too_large());
@@ -169,7 +176,7 @@ pub(crate) mod tests {
     /// The answer to `request`, which is a whole head.
     pub(crate) fn answered(request: &str) -> Answer {
         match head(request.as_bytes()) {
-            Head::Complete(answer) => answer,
+            Head::Complete(answer) | Head::Refused(_, answer) => answer,
             other => panic!("{request:?} is {other:?}"),
         }
     }

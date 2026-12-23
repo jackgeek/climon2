@@ -2,6 +2,7 @@
 // (#1331; resolution #1014, items 7 to 9): the page as it ships breaks none
 // of it, and the policy does refuse what it is there to refuse.
 import { expect, test } from "../harness";
+import { pair } from "../pairing";
 
 /** The policy of every answer, written out by hand from the resolution. */
 const POLICY =
@@ -18,6 +19,8 @@ declare global {
 test("the page breaks none of its policy, and text cannot become markup @all", async ({
   page,
   web,
+  clocks,
+  used,
 }) => {
   await page.addInitScript(() => {
     globalThis.violations = [];
@@ -29,8 +32,8 @@ test("the page breaks none of its policy, and text cannot become markup @all", a
   const response = await page.goto(web.address);
   expect(response?.headers()["content-security-policy"]).toBe(POLICY);
 
-  // The page loads, takes input and is resized.
-  await expect(page.locator("#terminal .xterm-screen")).toBeVisible();
+  // The page loads, pairs, signs in, takes input and is resized.
+  await pair(page, web, clocks, used);
   await page.locator("#terminal").click();
   await page.keyboard.type("hello");
   await page.setViewportSize({ width: 700, height: 400 });

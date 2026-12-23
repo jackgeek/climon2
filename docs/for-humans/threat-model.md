@@ -7,8 +7,15 @@ with `c2 web pair`
 browser's sign-in on the socket
 ([#1333](https://github.com/jackgeek/climon2/issues/1333)), after which it is
 told what the monitor lists
-([#1337](https://github.com/jackgeek/climon2/issues/1337)). Nothing else
-here is implemented.** It comes from
+([#1337](https://github.com/jackgeek/climon2/issues/1337)), and can pair
+another browser
+([#1359](https://github.com/jackgeek/climon2/issues/1359)). Of
+notifications, what makes one private in transit ([THR-17](#thr-17)) is
+implemented: its encryption to the browser, its one size and its signed
+request
+([#1418](https://github.com/jackgeek/climon2/issues/1418)). No released
+web monitor sends a notification yet, and no browser can subscribe. Nothing
+else here is implemented.** It comes from
 [Define the web monitor threat model and security goals](https://github.com/jackgeek/climon2/issues/234),
 part of
 [Chart the web monitor specification](https://github.com/jackgeek/climon2/issues/229),

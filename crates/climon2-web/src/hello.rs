@@ -1,7 +1,8 @@
 //! What a web view that has signed in may send so far (web view protocol,
-//! Messages from the web view): `hello` once, and `ping`, `pong` and
-//! `preference_set` after it. A message that is none of these, or that is not exactly what the
-//! protocol says of its fields, is a protocol violation.
+//! Messages from the web view): `hello` once, and after it `ping`, `pong`,
+//! `preference_set`, `pairing_start`, `pairing_approve` and
+//! `pairing_cancel`. A message that is none of these, or that is not
+//! exactly what the protocol says of its fields, is a protocol violation.
 //!
 //! What a `hello` says is read and checked here and acted on by the
 //! tickets that show a session, from
@@ -19,10 +20,27 @@ pub(crate) enum Message {
     Ping {},
     Pong {},
     PreferenceSet(PreferenceSet),
+    /// A request to start pairing another browser, for `address`.
+    PairingStart {
+        id: u64,
+        address: String,
+    },
+    /// A request to approve the browser that waits, under `name`.
+    PairingApprove {
+        id: u64,
+        name: String,
+    },
+    /// A request to cancel the pairing this paired browser started.
+    PairingCancel {
+        id: u64,
+    },
 }
 
 /// A request to change one web view preference. Whether there is one of
 /// that name that may have that value is [`crate::preferences`]'s to say.
+///
+/// Like every request it has `id`, its number, which
+/// [`crate::asked::Requests`] holds to the rule of all requests.
 #[derive(Debug, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct PreferenceSet {
@@ -94,6 +112,38 @@ pub(crate) mod tests {
 
     /// The `hello` of the protocol's example.
     pub(crate) const HELLO: &str = r#"{"type":"hello","opened":"user","session":null,"notification":null,"report":{"visible":true,"focused":true,"presence":"viewed","size":{"columns":120,"rows":40},"scrolled":false,"highlighted":null}}"#;
+
+    /// Whether `kind` is the type of a message that is read so far,
+    /// whatever fields it must have.
+    pub(crate) fn knows(kind: &str) -> bool {
+        let message = serde_json::json!({ "type": kind }).to_string();
+        let read = serde_json::from_str::<Message>(&message);
+        read.map_or_else(
+            |error| !error.to_string().starts_with("unknown variant"),
+            |_| true,
+        )
+    }
+
+    /// The types that are read so far are known, with or without fields
+    /// of their own, and no other is.
+    #[test]
+    fn the_types_that_are_read_are_known() {
+        let read = [
+            "hello",
+            "ping",
+            "pong",
+            "preference_set",
+            "pairing_start",
+            "pairing_approve",
+            "pairing_cancel",
+        ];
+        for kind in read {
+            assert!(knows(kind), "{kind}");
+        }
+        for kind in ["sign_in", "session_select", "report", "result", ""] {
+            assert!(!knows(kind), "{kind}");
+        }
+    }
 
     /// The protocol's own example of a `hello` is read as it says, and so
     /// is each other value its fields may have.
@@ -168,6 +218,57 @@ pub(crate) mod tests {
         ] {
             let changed = text.replacen(part, wrong, 1);
             assert_ne!(changed, text);
+            assert_eq!(read(&changed), None, "{changed}");
+        }
+    }
+
+    /// The three requests of a pairing have a number, the first the
+    /// address and the second the name, each once and as text, and
+    /// nothing else.
+    #[test]
+    fn the_requests_of_a_pairing_are_read_as_the_protocol_says() {
+        let start = r#"{"type":"pairing_start","id":3,"address":"http://localhost:7280"}"#;
+        let approve = r#"{"type":"pairing_approve","id":4,"name":"My phone"}"#;
+        let cancel = r#"{"type":"pairing_cancel","id":18446744073709551615}"#;
+        let started = Message::PairingStart {
+            id: 3,
+            address: "http://localhost:7280".to_owned(),
+        };
+        assert_eq!(read(start), Some(started));
+        let approved = Message::PairingApprove {
+            id: 4,
+            name: "My phone".to_owned(),
+        };
+        assert_eq!(read(approve), Some(approved));
+        let empty = approve.replace("My phone", "");
+        assert!(read(&empty).is_some(), "a name may be empty");
+        let cancelled = Message::PairingCancel { id: u64::MAX };
+        assert_eq!(read(cancel), Some(cancelled));
+        for (whole, part, wrong) in [
+            (start, "\"id\":3,", ""),
+            (start, ",\"address\":\"http://localhost:7280\"", ""),
+            (start, "\"http://localhost:7280\"", "null"),
+            (start, "\"http://localhost:7280\"", "7280"),
+            (start, "\"id\":3", "\"id\":3,\"id\":4"),
+            (start, "}", ",\"name\":\"\"}"),
+            (start, "\"id\":3", "\"id\":-3"),
+            (approve, "\"id\":4,", ""),
+            (approve, ",\"name\":\"My phone\"", ""),
+            (approve, "\"My phone\"", "null"),
+            (approve, "\"My phone\"", "[\"My phone\"]"),
+            (approve, "}", ",\"address\":\"\"}"),
+            (approve, "\"id\":4", "\"id\":\"4\""),
+            (
+                cancel,
+                "\"id\":18446744073709551615",
+                "\"id\":18446744073709551616",
+            ),
+            (cancel, ",\"id\":18446744073709551615", ""),
+            (cancel, "}", ",\"name\":\"\"}"),
+            (cancel, "}", ",\"id\":1}"),
+        ] {
+            assert!(whole.contains(part), "{part}");
+            let changed = whole.replacen(part, wrong, 1);
             assert_eq!(read(&changed), None, "{changed}");
         }
     }

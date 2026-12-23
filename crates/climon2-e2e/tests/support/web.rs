@@ -2,10 +2,11 @@
 //! started by `c2 web` in a package's test home, with real programs and no
 //! browser. The harness itself is `climon2_test_term::web`; this adds the
 //! package: every start here goes through the installed launcher.
-use super::{Package, found};
+use super::{Package, found, library::archive};
 use climon2_test_term::{
     Terminal,
     browser_pairing::{Browser, dialog_reads_keys},
+    browser_signin::{PONG_MESSAGE, Socket},
     web::{WebClock, WebMonitor},
 };
 use portable_pty::CommandBuilder;
@@ -46,13 +47,78 @@ pub fn started(package: &Package, rest: &str) -> WebMonitor {
 ///
 /// When it does not start.
 pub fn stopped_clock(package: &Package, rest: &str) -> (WebMonitor, WebClock) {
+    stopped_clock_logging(package, rest, None)
+}
+
+/// As [`stopped_clock`], with a log that takes the records passing
+/// `filter`, a `CLIMON2_LOG` filter such as `info`. With none the log is
+/// the build's own: every level in a test build.
+///
+/// # Panics
+///
+/// When it does not start.
+pub fn stopped_clock_logging(
+    package: &Package,
+    rest: &str,
+    filter: Option<&str>,
+) -> (WebMonitor, WebClock) {
     let clock = WebClock::stopped(package.isolation.home().join("web-clock"));
     let mut command = c2(package, &["web"]);
     command.env("CLIMON2_WEB_CLOCK", clock.file());
+    if let Some(filter) = filter {
+        command.env("CLIMON2_LOG", filter);
+    }
     let web =
         WebMonitor::start_on_free_port(&package.isolation, &command, |port| config(port, rest))
             .unwrap_or_else(|refused| panic!("c2 web did not start with {rest:?}: {refused:?}"));
     (web, clock)
+}
+
+/// A web monitor as [`stopped_clock`] starts it, for a test that never
+/// moves the clock: nothing it bounds in time runs out because a machine is
+/// slow. A release archive has no such clock, so against one the test runs
+/// on the system's. There a web view is pinged while the test runs: see
+/// [`next`].
+///
+/// # Panics
+///
+/// When it does not start.
+pub fn unhurried(package: &Package, rest: &str) -> WebMonitor {
+    if archive() {
+        started(package, rest)
+    } else {
+        stopped_clock(package, rest).0
+    }
+}
+
+/// How many pings in a row [`next`] answers: 5 minutes of them.
+const PINGS: u32 = 60;
+
+/// The next message of `view`, a web view of an [`unhurried`] web monitor.
+/// On a release archive's clock a `ping` comes every 5 seconds: it is
+/// answered as a page does, and the message after it is the next one. On
+/// the test's clock none is due, so one that comes is the next message.
+///
+/// # Panics
+///
+/// When no message comes within the give-up limit, or nothing but pings.
+pub fn next(view: &mut Socket) -> Value {
+    for _ in 0..PINGS {
+        let message = view.message();
+        if !archive() || message["type"] != "ping" {
+            return message;
+        }
+        view.say(PONG_MESSAGE);
+    }
+    panic!("nothing but pings came");
+}
+
+/// Whether the web monitor holds `view`'s socket and had nothing to tell it
+/// but what [`next`] passes over: the very next message is the answer to a
+/// `ping` of the web view's own.
+pub fn quiet(view: &mut Socket) -> bool {
+    view.say("{\"type\":\"ping\"}");
+    next(view)["type"] == "pong"
 }
 
 /// What `c2 <args>` left when the home's `config.toml` is `config` and the
@@ -109,6 +175,8 @@ pub fn shown_code(terminal: &mut Terminal) -> String {
         assert_eq!(group.len(), 4, "{code:?}");
         assert!(group.chars().all(|one| ALPHABET.contains(one)), "{code:?}");
     }
+    // The blanket check looks for it wherever the run wrote.
+    climon2_test_term::blanket::web::pairing_code(&code);
     code
 }
 

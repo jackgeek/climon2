@@ -22,7 +22,7 @@ At any time after [`hello`](hello.md). It is one text message that holds a
 
 ## The web monitor answers
 
-One `result`, a text message with exactly these fields:
+One [`result`](result.md), a text message with exactly these fields:
 
 | Field | Type | Meaning |
 |---|---|---|

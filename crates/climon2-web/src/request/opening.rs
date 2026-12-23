@@ -23,6 +23,7 @@ impl Request<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::refused::Reason;
     use crate::request::{
         Asked,
         tests::{
@@ -122,7 +123,7 @@ mod tests {
     fn a_request_for_the_socket_that_is_no_upgrade_gets_the_400() {
         let own = format!("/socket?build={BUILD}");
         let bad = |headers: &str| match socket(&own, "localhost", headers) {
-            Asked::Answer(answer) => answer == Refusal::OBJECT.answer(true),
+            Asked::Refused(Reason::Request, answer) => answer == Refusal::OBJECT.answer(true),
             _ => false,
         };
         assert!(!bad(UPGRADE));

@@ -22,7 +22,7 @@ use std::{
 };
 use support::{
     Package,
-    web::{pair, stopped_clock},
+    web::{next, pair, unhurried},
 };
 
 /// The preferences file of the package's home.
@@ -33,12 +33,10 @@ fn file(package: &Package) -> PathBuf {
         .join("web-preferences.toml")
 }
 
-/// The next `preferences` message `view` is told. The web monitor's clock
-/// stands still in these tests, so no ping keeps a wait for one that never
-/// comes from being given up.
+/// The next `preferences` message `view` is told.
 fn preferences(view: &mut Socket) -> Value {
     loop {
-        let message = view.message();
+        let message = next(view);
         if message["type"] == "preferences" {
             return message;
         }
@@ -51,7 +49,7 @@ fn set(view: &mut Socket, id: u64, name: &str, value: &Value) -> Value {
     let set = json!({ "type": "preference_set", "id": id, "name": name, "value": value });
     view.say(&set.to_string());
     loop {
-        let message = view.message();
+        let message = next(view);
         if message["type"] == "result" {
             assert_eq!(message["id"], id);
             return message["error"].clone();
@@ -75,7 +73,8 @@ fn mode(path: &Path) -> u32 {
 /// WPREF-01 (F1-2, F8, C28-30): each preference changed in one web view is
 /// told at once to a web view of another browser. Both get the same set
 /// when they are opened again, and so does a browser paired after that, and
-/// all of it is there after a restart.
+/// all of it is there after a restart. A release archive runs all of it on
+/// the system's clock, as it does the other two.
 #[test]
 fn wpref_01_one_shared_set_is_applied_at_once_and_kept() {
     let changes = [
@@ -98,7 +97,7 @@ fn wpref_01_one_shared_set_is_applied_at_once_and_kept() {
         ("phone_zoom", json!(true)),
     ];
     let package = Package::new();
-    let (web, _clock) = stopped_clock(&package, "");
+    let web = unhurried(&package, "");
     let (laptop, phone) = (
         pair(&package, &web, "Laptop"),
         pair(&package, &web, "Phone"),
@@ -127,7 +126,7 @@ fn wpref_01_one_shared_set_is_applied_at_once_and_kept() {
     }
     let (_, log) = left(web);
     assert!(!log.contains("web view preference"), "{log}");
-    let (web, _clock) = stopped_clock(&package, "");
+    let web = unhurried(&package, "");
     let again = pair(&package, &web, "Again");
     assert_eq!(preferences(&mut again.view()), expected);
     web.stop(Signal::SIGTERM);
@@ -142,7 +141,7 @@ fn wpref_01_one_shared_set_is_applied_at_once_and_kept() {
 #[test]
 fn wpref_02_a_file_with_mistakes_is_used_as_far_as_it_goes() {
     let package = Package::new();
-    let (web, _clock) = stopped_clock(&package, "");
+    let web = unhurried(&package, "");
     let defaults = preferences(&mut pair(&package, &web, "Phone").view());
     let (printed, log) = left(web);
     assert!(!printed.concat().contains("preferences"), "{printed:?}");
@@ -159,7 +158,7 @@ fn wpref_02_a_file_with_mistakes_is_used_as_far_as_it_goes() {
     ] {
         fs::write(file(&package), text).unwrap();
         fs::set_permissions(file(&package), PermissionsExt::from_mode(0o644)).unwrap();
-        let (web, _clock) = stopped_clock(&package, "");
+        let web = unhurried(&package, "");
         let mut view = pair(&package, &web, "Phone").view();
         let mut expected = defaults.clone();
         expected["bell"] = json!(bell);
@@ -193,7 +192,7 @@ fn wpref_02_a_file_with_mistakes_is_used_as_far_as_it_goes() {
 #[test]
 fn wpref_03_a_choice_that_cannot_be_saved_holds_for_the_run() {
     let package = Package::new();
-    let (web, _clock) = stopped_clock(&package, "");
+    let web = unhurried(&package, "");
     let browser = pair(&package, &web, "Phone");
     let (mut view, mut other) = (browser.view(), browser.view());
     preferences(&mut view);
@@ -215,8 +214,16 @@ fn wpref_03_a_choice_that_cannot_be_saved_holds_for_the_run() {
     let saved = fs::read_to_string(file(&package)).unwrap();
     assert!(saved.contains("bell = true\n"), "{saved}");
 
-    other.say("{\"type\":\"preference_set\",\"id\":1,\"name\":\"version\",\"value\":2}");
-    assert_eq!(other.closed().close_code(), Some(VIOLATION));
+    // A new web view, which no ping is due for yet on a release archive.
+    let mut wrong = browser.view();
+    preferences(&mut wrong);
+    assert_eq!(
+        next(&mut wrong)["type"],
+        "pairing",
+        "the last it is told first"
+    );
+    wrong.say("{\"type\":\"preference_set\",\"id\":1,\"name\":\"version\",\"value\":2}");
+    assert_eq!(wrong.closed().close_code(), Some(VIOLATION));
     assert_eq!(fs::read_to_string(file(&package)).unwrap(), saved);
     let (_, log) = left(web);
     let records = log

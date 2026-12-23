@@ -19,6 +19,7 @@
 //! [#1433](https://github.com/jackgeek/climon2/issues/1433).
 
 mod answers;
+mod asked;
 mod board;
 mod browsers;
 mod clock;
@@ -35,7 +36,9 @@ mod page;
 mod pair;
 mod pairing;
 mod preferences;
+mod push;
 mod records;
+mod refused;
 mod request;
 mod run;
 mod running;
@@ -45,6 +48,7 @@ mod setup;
 mod signin;
 mod site;
 mod socket;
+mod standing;
 mod start;
 mod state;
 mod supplied;

@@ -21,7 +21,7 @@ use nix::sys::signal::Signal;
 use support::{
     Package,
     library::archive,
-    web::{c2, pair, stopped_clock},
+    web::{c2, pair, stopped_clock, unhurried},
 };
 
 /// The one frame every refused answer gets: a close with code 4003 and
@@ -38,12 +38,13 @@ fn refused(mut socket: Socket, answer: &str) -> Frame {
 /// WSIGN-01 (P2, P12, W6, L28): each connection has its own challenge,
 /// only a good signature of that challenge signs in, and every other
 /// answer gets the same close, code 4003, which does not say what was
-/// wrong. A pairing survives a restart of the web monitor.
+/// wrong. A pairing survives a restart of the web monitor. A release archive
+/// runs all of it on the system's clock.
 #[test]
 fn wsign_01_only_a_good_signature_of_its_own_challenge_signs_in() {
     let package = Package::new();
     // A web view has 10 seconds for its `hello`, which none here says.
-    let (web, _clock) = stopped_clock(&package, "");
+    let web = unhurried(&package, "");
     let browser = pair(&package, &web, "Phone");
     let stranger = Browser::open(web.addresses()[0]);
 
@@ -144,7 +145,14 @@ fn a_connection_has_10_seconds_to_sign_in_and_not_a_millisecond_less() {
     early.say(&browser.answer(&early, &nonce, Answering::Rightly));
     assert!(early.is_open_and_quiet(), "a millisecond before 10 seconds");
     early.say(HELLO);
-    let first = ["setup", "monitor", "sessions", "selection", "preferences"];
+    let first = [
+        "setup",
+        "monitor",
+        "sessions",
+        "selection",
+        "preferences",
+        "pairing",
+    ];
     assert_eq!(first.map(|_| early.message()["type"].clone()), first);
 
     // Accepted at 9,999 ms: ended at 19,999 ms, and not at 19,998.
