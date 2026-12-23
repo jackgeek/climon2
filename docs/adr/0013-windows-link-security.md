@@ -303,7 +303,7 @@ below, and the rejected forms are under Considered options.
 - The key storage, home lock and socket seams' shared contract suites
   (`crates/climon2-platform/tests/seam_*.rs`, ONE-03) run unchanged on
   Windows in the Windows Test job.
-- Tests in registered `windows.rs` files (WLNK-01, WLNK-02, WLNK-03): a
+- Tests in `.windows.rs` platform files (WLNK-01, WLNK-02, WLNK-03): a
   `links/` with the inherited descriptor, with an extra ACE, owned by
   `BUILTIN\Administrators`, or replaced by a junction is refused and left
   alone; a key file that is a reparse point, a folder, foreign-owned, has an

@@ -270,9 +270,9 @@ macOS and run against the final archive by the archive job:
   and `less` in a session: `installed_real_vim_edits_and_saves` and
   `installed_real_less_navigates_and_resizes`.
 
-Until the macOS switch, their twins in `tests/packaged.rs` run too, on
-Linux and macOS. At the switch `packaged.rs` becomes Linux-only and these
-two files are all macOS runs of this crate.
+They are all a pull request runs of this crate on macOS, unless it changes a
+test file only macOS compiles. A push to `main`, a tag and a release also run
+their twins in `tests/packaged.rs` there, with the rest of the crate's tests.
 
 ## Specification mapping
 

@@ -106,16 +106,11 @@ permissions:
 # Windows job: the pull request ran those. No newer push cancels such a run
 # (the concurrency group below), so each merge's result is kept;
 # tools/agents/feature-macos.sh reports a failed one to the coordinator. A
-# pull request into the monitor links feature branch or one of its ticket
-# branches runs no macOS job, and Windows's platform tier when its head is a
-# Stack W ticket branch or when it changes what affects Windows. A pull
-# request into the TUI redo feature branch or one of its ticket branches runs
-# no macOS and no Windows job, whatever it changes. A pull request into one of
-# the TUI look feature's ticket branches runs no Windows job, whatever it
-# changes. The platforms job asks tools/check-platforms.sh, which names the
-# branches (docs/for-humans/quality-runners.md, "Feature branches", "The
-# monitor links feature's branches", "The TUI redo feature's branches" and
-# "The TUI look feature's branches").
+# pull request into one of the TUI look feature's ticket branches runs no
+# macOS and no Windows job, whatever it changes. The platforms job asks
+# tools/check-platforms.sh, which names the branches
+# (docs/for-humans/quality-runners.md, "Feature branches" and "The TUI look
+# feature's branches").
 #
 # While Windows support is being built, the Windows Quality job (CRAP and
 # mutation) runs, when the change affects Windows, only when the repository
@@ -159,7 +154,6 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
-          HEAD_REF: ${{ github.head_ref }}
           BASE: ${{ github.event.pull_request.base.sha }}
           REF: ${{ github.ref }}
           BEFORE: ${{ github.event.before }}
@@ -526,7 +520,7 @@ jobs:
           Add-LocalGroupMember -Group Users -Member c2second
           [IO.File]::AppendAllText($env:GITHUB_ENV, "CLIMON2_SECOND_ACCOUNT=c2second`nCLIMON2_SECOND_ACCOUNT_PASSWORD=$password`n")
       # On Windows the gate first runs the sentinel and the killed-process coverage
-      # probe. A release mutates every registered Windows file; its time is recorded
+      # probe. A release mutates every Windows platform file; its time is recorded
       # against the 90-minute budget in docs/for-humans/windows/quality.md.
       - name: Qualify only Windows-exclusive source (shared source runs on Linux)
         env:
