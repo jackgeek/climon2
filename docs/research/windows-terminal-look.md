@@ -33,11 +33,12 @@ What the runs showed that the expectations did not say:
    hand, the same host sent motion reports and selected the words. In both
    hosts the synthetic Ctrl+C neither copied nor reached the probe. The
    results below say which run each one comes from.
-3. **By hand, the step named "Shift and click" recorded reports without
-   Shift in Windows Terminal**: a click and a short drag, all with the Shift
-   bit clear. The synthetic Shift-click sent no report at all. The record
-   cannot say whether Shift was down for those clicks, so the by-hand record
-   is not counted, and "Shift never arrives" rests on the synthetic run.
+3. **In VS Code, by hand, Ctrl+C after a Shift-drag did not copy.** The
+   probe received the Ctrl+C as `\x03`, and the clipboard was unchanged.
+   The by-hand run takes no picture, so it does not show whether a
+   selection was on the screen at that moment; the synthetic Shift-drag
+   did draw one. In Windows Terminal the same gestures by hand copied the
+   words, twice.
 4. **VS Code's paste on a right-click arrives before the release report**,
    and with bracketed paste on it is framed: the press report, then
    `CSI 200 ~`, the clipboard's text and `CSI 201 ~`, then the release.
@@ -61,9 +62,9 @@ clipboard, and clicks and drags in it. `probe scan` reads the pictures.
 | 2. 24-bit colour is drawn exactly (the brightened highlight, `fill`, the gray line, the backdrop) | Yes | Backgrounds and block glyphs yes; **text** foregrounds no where contrast is under 4.5 | Both **as expected**: Windows Terminal all exact; VS Code all exact but the low-contrast text |
 | 3. A title stack for `CSI 22 ; 0 t` and `CSI 23 ; 0 t` | **No**: both are ignored | **No**: both are ignored | Windows Terminal: **no stack, but the shell's title is back after exit**. VS Code: **not measurable**, it shows no title |
 | 4. `🔗` in an OSC 2 title is shown | Yes, in the tab and the window title | The title is **not shown** by default | Both **as expected**; the tab draws `🔗` |
-| 5. SGR mouse reports carry Alt and Shift | Alt yes; Shift never | Alt yes; Shift never | Both **as expected** (Shift: synthetic run only) |
+| 5. SGR mouse reports carry Alt and Shift | Alt yes; Shift never | Alt yes; Shift never | Both **as expected**, by hand and synthetic |
 | 6. A right-click reaches the monitor while it takes the mouse | Yes, and the host does nothing else | Yes, **and VS Code also pastes the clipboard** | Both **as expected**; VS Code's paste is bracketed, between press and release |
-| 7. The host's own Shift-drag selection over a program that takes the mouse | Yes | Yes | Windows Terminal: **yes**, selected and copied, by hand. VS Code: **selected**; the copy is not measured |
+| 7. The host's own Shift-drag selection over a program that takes the mouse | Yes | Yes | Windows Terminal: **yes**, selected and copied, by hand. VS Code: **selected** (synthetic), but by hand **Ctrl+C reached the program and copied nothing** |
 | 8. An OSC 52 copy of 64 KiB arrives whole | Yes, if the pane has the focus | Yes | Both: **yes**, and 100,000 bytes too |
 | 9. Half and eighth blocks tile in the default font | Yes: the host draws them itself | Yes, with the default GPU renderer | Both: **yes**, no gap of one pixel |
 
@@ -92,6 +93,8 @@ The runs:
 | `wt-20261223-130656` | Windows Terminal | Every step, synthetic input |
 | `wt-20261223-131205` | Windows Terminal | The mouse step, gestures made by a person (`-ByHand -Steps mouse`) |
 | `vscode-20261223-131829` | VS Code | Every step, synthetic input |
+| `vscode-20261223-134106` | VS Code | The mouse step, gestures made by a person |
+| `wt-20261223-134310` | Windows Terminal | The mouse step by hand again, with Shift held for the whole of its Shift steps |
 | `vscode-20261223-133331` | VS Code | The paste step, synthetic input (`-Steps paste`) |
 | `wt-20261223-133429` | Windows Terminal | The paste step, synthetic input |
 | `wt-title-after-exit-20261223.txt` | Windows Terminal | The title step under `cmd` and under PowerShell 7, each in a new window, with the window's title read every 100 ms |
@@ -278,17 +281,21 @@ gesture. With `-ByHand`, a person makes each gesture.
   and click reported 8, for the press and the release. By hand, an Alt-drag
   sent its press (8), a motion report for each cell crossed (40) and its
   release (8). The synthetic Alt-drag sent only the press and the release.
-  The synthetic Shift-click sent no report.
+  The Shift-click sent no report, synthetic and in the second by-hand run.
+  The first by-hand run recorded reports without the Shift bit in that
+  step; Shift was probably not down for those clicks, and that record is
+  not counted.
 - **Result, Windows Terminal, fact 6:** a right-click reported button 2,
   press and release, in both runs. The clipboard still held the sentinel
   and the pictures show no menu.
 - **Result, Windows Terminal, fact 7:** by hand, the Shift-drag sent no
   report, and after Ctrl+C the clipboard held `c2probe-shift-drag-words`;
-  the Ctrl+C did not reach the probe. The synthetic Shift-drag selected
-  nothing.
+  the Ctrl+C did not reach the probe. Both by-hand runs gave this. The
+  synthetic Shift-drag selected nothing.
 - **Result, VS Code, fact 5:** the same codes: 0, and 8 with Alt. The
   synthetic Alt-drag sent its press (8), ten motion reports (40) and its
-  release (8). The Shift-click sent no report.
+  release (8). The Shift-click sent no report. By hand, the same: Alt 8,
+  motion 40 with Alt, and no report for the Shift-click.
 - **Result, VS Code, fact 6:** the right-click reported button 2, and
   between its press and its release the probe received the clipboard's
   text. Without bracketed paste (the mouse step) it came as plain input.
@@ -302,10 +309,13 @@ gesture. With `-ByHand`, a person makes each gesture.
   reports only. Nothing was pasted.
 - **Result, VS Code, fact 7:** the Shift-drag sent no report and selected
   the words (`mouse-shift-drag.png`). The synthetic Ctrl+C then changed
-  nothing: the clipboard kept the sentinel, the selection stayed, and the
-  probe received no key. It did the same in Windows Terminal, where Ctrl+C
-  by hand copied, so whether Ctrl+C copies this selection in VS Code is
-  not measured.
+  nothing, as in Windows Terminal. By hand, the Shift-drag again sent no
+  report, and the Ctrl+C after it reached the probe as `\x03` with the
+  clipboard unchanged: nothing was copied. Whether a selection was showing
+  when Ctrl+C was pressed is not recorded.
+- By hand in VS Code, the right-click pasted what was on the clipboard at
+  the time, the command line that started the run, as plain input after
+  the press report.
 - In Windows Terminal's synthetic run, the Escape sent after the right-click
   did not reach the probe either, though the one after the Alt-click did.
 
@@ -371,18 +381,14 @@ Open after these runs:
   and what the tab shows after a monitor started with no shell exits.
 - **VS Code's title stack**, which cannot be seen while VS Code shows no
   title.
-- **Whether Ctrl+C copies a Shift-drag selection in VS Code.** The selection
-  itself is measured.
-- **Shift and click by hand in Windows Terminal**: see
-  [Surprises](#surprises).
+- **Why Ctrl+C did not copy after a Shift-drag in VS Code**: whether the
+  selection was there, and what does copy it.
 
 Not measured, and outside what the probe does:
 
 - Any setting other than the defaults, and Windows' high contrast mode.
 - VS Code's DOM renderer, which it uses only when WebGL fails.
 - Windows Terminal and VS Code versions other than the ones on the VM.
-- Gestures by a person in VS Code: its mouse step ran with synthetic input
-  only (`SetCursorPos`, `mouse_event` and `keybd_event`).
 
 ## What needs the owner
 
