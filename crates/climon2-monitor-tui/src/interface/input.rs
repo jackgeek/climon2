@@ -9,6 +9,7 @@ impl Interface {
     /// to a session taking input, while a modal waits for the next byte.
     /// A resize the read caused goes after everything typed (#929).
     pub(super) fn input(&mut self, bytes: &[u8]) -> io::Result<Option<Ending>> {
+        self.read = self.clock.now();
         let routed = self.router.read(bytes);
         let ending = self.route(routed)?;
         if ending.is_none() && self.accepting().is_some() {

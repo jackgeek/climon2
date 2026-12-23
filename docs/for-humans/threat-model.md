@@ -534,7 +534,8 @@ Decided on
 [Give the TUI the web view's look](https://github.com/jackgeek/climon2/issues/1455).
 The title is built ([#1504](https://github.com/jackgeek/climon2/issues/1504));
 so is the text selection's copy by a right-click
-([#1505](https://github.com/jackgeek/climon2/issues/1505)); the Copy
+([#1505](https://github.com/jackgeek/climon2/issues/1505)) and what ends a
+text selection ([#1506](https://github.com/jackgeek/climon2/issues/1506)); the Copy
 selection command and Snapshot mode are not yet. A monitor's
 [host](../../GLOSSARY.md#sessions) is the terminal it runs in. The monitor
 writes the host's window title and, at the user's request, the host's
@@ -568,6 +569,14 @@ page's title and the browser's clipboard.
   nothing are left out, so a copy holds no text the screen did not show.
   The characters that draw nothing are those Unicode says a display ignores
   by default, such as zero-width characters and direction marks.
+- A copy holds only text that was shown selected. A session's program can
+  change its screen between the user's selecting and copying, so the monitor
+  checks, before each frame and again at the copy, that the selected lines
+  still show what they showed; when they do not, the text selection ends and
+  nothing is copied. The check compares a keyed digest of each line, with a
+  key made afresh each run, and reads a bounded number of lines, so a
+  session's output cannot hold the monitor up by it. The monitor does not
+  promise to notice a cell rewritten with the same text.
 - Selecting and copying send nothing to the session, and the monitor never
   reads the host's clipboard.
 - A remote session's machine is drawn as a reversed chip, and the monitor

@@ -50,6 +50,10 @@ pub(super) struct Interface {
     /// The clock the interface paints, animates and acts by: the
     /// system's, which a test replaces with one it moves.
     clock: std::sync::Arc<dyn library::Clock + Send + Sync>,
+    /// When the host read being routed arrived, on that clock: the time of
+    /// every mouse press in it, so the count of a double click that arrives
+    /// whole never depends on how long the monitor took over it (#1506).
+    read: Instant,
     /// The error slot's notice last raised as a toast while the drawers
     /// are hidden (CHR-05).
     said: Option<String>,
@@ -199,6 +203,7 @@ impl Interface {
             shutdown_clock: std::sync::Arc::new(library::Shutdown),
             toasts: timings,
         })?;
+        let clock = interface_clock();
         let mut interface = Self {
             monitor,
             device: Device::new(
@@ -220,7 +225,8 @@ impl Interface {
             queries: queries::Queries::default(),
             query_clock,
             asked,
-            clock: interface_clock(),
+            read: clock.now(),
+            clock,
             said: None,
             flash: dropped::Flash::new(beat),
             watch: links::Watch::default(),

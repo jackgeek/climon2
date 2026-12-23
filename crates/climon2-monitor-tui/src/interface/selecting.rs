@@ -96,10 +96,11 @@ impl Interface {
         with(&mut self.selecting, session.as_ref())
     }
 
-    /// The text selection takes `mouse`: the copy it asks for is written,
-    /// and a drag that came to an edge scrolls at once.
+    /// The text selection takes `mouse`, at the time its read arrived: the
+    /// copy it asks for is written, and a drag that came to an edge
+    /// scrolls at once.
     fn selected(&mut self, mouse: Mouse) {
-        let now = self.clock.now();
+        let now = self.read;
         let area = self.device.screen.session_area();
         let copy =
             self.selecting(|selecting, session| stroke(selecting, session, (mouse, area), now));

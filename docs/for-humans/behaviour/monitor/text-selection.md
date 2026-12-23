@@ -172,19 +172,47 @@ then runs.
 
 ## What is built
 
-Built so far ([#1505](https://github.com/jackgeek/climon2/issues/1505)): the
-drag and the Alt-drag, [who owns a press](#who-owns-a-press), the
-[drawing](#drawing), and the right-click's [copy](#copying) with its notices
-and its 64 KiB limit. A text selection is its session's alone, on the screen,
-normal or alternate, it was made on. The characters that draw nothing are
-those Unicode says a display ignores by default
-(`Default_Ignorable_Code_Point`); one that fills a cell of its own copies as
-a space, as a concealed cell does. A copy with no text in it writes nothing.
+Built so far ([#1505](https://github.com/jackgeek/climon2/issues/1505),
+[#1506](https://github.com/jackgeek/climon2/issues/1506)): every
+[gesture](#gestures), [who owns a press](#who-owns-a-press),
+[rows and history](#rows-and-history),
+[what ends a text selection](#what-ends-a-text-selection), the
+[drawing](#drawing), the press [from the sessions drawer](#from-the-sessions-drawer),
+and the right-click's [copy](#copying) with its notices and its 64 KiB
+limit. A text selection is its session's alone, on the screen, normal or
+alternate, it was made on; while the other screen shows, it waits and is
+there again on the way back. The characters that draw nothing are those
+Unicode says a display ignores by default (`Default_Ignorable_Code_Point`);
+one that fills a cell of its own copies as a space, as a concealed cell does.
+A copy with no text in it writes nothing.
 
-Not built yet: the double and triple click, the drag past an edge, read-only
-history, the rest of [what ends a text selection](#what-ends-a-text-selection)
-beyond a left click and a copy, the press from the sessions drawer, the Copy
-selection command and [Snapshot mode](#snapshot-mode).
+Where the specification is silent, the monitor does this:
+
+- **Clicks.** A press counts on from the one before it when it lands on the
+  same cell within 500 ms. A fourth is a single click again. A word and a
+  logical line carry on across soft wraps; a double-click on a cell that
+  shows no word character selects that cell. Alt makes a rectangle only of a
+  single press's drag.
+- **The drag past an edge.** Past means above the session's first row or
+  below its last. The first row of history scrolls at once and one more every
+  50 ms while the drag is held there, on the monitor's own clock. Where the
+  session's last row is the host's last, as with chrome off, there is no row
+  below it to hold the drag on, and the wheel scrolls forward instead.
+- **What a text selection is held to.** The monitor remembers what each
+  selected line showed and finds those lines again after output moved them.
+  It ends the text selection when it cannot, so a copy always holds text
+  that was shown selected. Two results follow. A line that moved whole, as
+  when the program clears the screen into history, keeps its text selection.
+  And when a selected cell is rewritten while lines further back show the
+  very same text, the text selection moves to those lines instead of ending;
+  its copy is the same text either way.
+- **A paste** that reaches the session ends the text selection, as a key
+  does.
+- **A session that stops showing its view**, as when another client takes
+  control of it, ends the text selection.
+
+Not built yet: the Copy selection command and
+[Snapshot mode](#snapshot-mode).
 
 ## Out of scope
 
