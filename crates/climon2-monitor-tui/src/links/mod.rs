@@ -619,12 +619,13 @@ mod tests {
     /// off the dialog has a bold heading, no line, and the drawer tint.
     #[test]
     fn lnk_02_key_hints_and_chrome_change_the_frame_and_the_buttons() {
-        let rebound = keymap_with(&[("links.disconnect", &["X"]), ("links.edit", &[])]);
+        let rebound = keymap_with(&[("links.disconnect", &["Ctrl+L"]), ("links.edit", &[])]);
         let mut dialog = LinksDialog::new(prefix(), &keymap(), true);
         dialog.rehint(&rebound);
         dialog.open();
-        let bar =
-            format!("[ P Pair ] [ Edit ] [ X Disconnect ] [ {DELETE_KEY} Forget ] [ Esc Close ]");
+        let bar = format!(
+            "[ P Pair ] [ Edit ] [ Ctrl+L Disconnect ] [ {DELETE_KEY} Forget ] [ Esc Close ]"
+        );
         assert_eq!(buttons(&dialog, &relays()), bar);
         let mut quiet = LinksDialog::new(prefix(), &keymap(), false);
         quiet.open();

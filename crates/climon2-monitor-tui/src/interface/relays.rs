@@ -93,6 +93,35 @@ mod tests {
         interface.show().unwrap();
     }
 
+    /// LNK-03 and KEY-05 (Monitor supplement, #1487, #1498): saved keys
+    /// give Pair relay the key that opens the dialog, and Monitor links
+    /// keeps it: the key opens the dialog, in it runs Pair relay, whose
+    /// button names it, and in the form neither.
+    #[test]
+    fn lnk_03_a_relay_command_shares_the_key_that_opens_the_dialog() {
+        let directory = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(directory.path()).unwrap();
+        let bindings = "version = 1\n[bindings]\n\"links.pair\" = \"Ctrl+L\"\n";
+        std::fs::write(home.join("keybindings.toml"), bindings).unwrap();
+        let runtime = Runtime::prepared(&home);
+        let mut stopping = Stopping(started(&home), runtime);
+        let interface = &mut stopping.0;
+        interface.input(b"\x0c").unwrap();
+        assert!(interface.device.links.on_table(), "Monitor links");
+        interface.input(b"p").unwrap();
+        assert!(interface.device.links.on_table(), "no longer its key");
+        interface.input(b"\x0c").unwrap();
+        let on_form = |interface: &Interface| {
+            let links = &interface.device.links;
+            links.is_open() && !links.on_table()
+        };
+        assert!(on_form(interface), "Pair relay");
+        interface.input(b"\x0c").unwrap();
+        assert!(on_form(interface));
+        interface.collected();
+        interface.show().unwrap();
+    }
+
     /// A relay record as the store holds it, with the key `byte`,
     /// disconnected by its user or forgotten by the relay: neither is ever
     /// dialled.
