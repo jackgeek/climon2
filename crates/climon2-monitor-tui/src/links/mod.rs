@@ -570,7 +570,11 @@ mod tests {
                     .count(),
             15
         );
-        assert_eq!(reversed.chars().count(), 90, "across the box: {reversed:?}");
+        assert_eq!(
+            reversed.chars().count(),
+            89,
+            "to the scroll bar: {reversed:?}"
+        );
         assert!(reversed.starts_with(" buildbox"), "{reversed}");
         let style = |x, y| (buffer[(x, y)].fg, buffer[(x, y)].modifier);
         assert_eq!(style(4, 5), (Color::DarkGray, Modifier::empty()), "line");
@@ -708,12 +712,17 @@ mod tests {
         assert_eq!(reversed, "");
         let y = lines.iter().position(|line| line.contains("yak")).unwrap();
         let y = u16::try_from(y).unwrap();
-        // The dialog is 92 cells wide, a line at each side.
-        for x in 0..100 {
-            let wanted = [Color::Reset, BRIGHT][usize::from((5..95).contains(&x))];
+        // The dialog is 92 cells wide, a line at each side, and the
+        // table's scroll bar inside the right one.
+        for x in (0..100).filter(|x| *x != 94) {
+            let wanted = [Color::Reset, BRIGHT][usize::from((5..94).contains(&x))];
             assert_eq!(buffer[(x, y)].bg, wanted, "{x}");
             assert_eq!(buffer[(x, y + 1)].bg, Color::Reset, "{x}");
         }
+        let bar = [y - 2, y - 1, y, y + 1, y + 2].map(|y| buffer[(94, y)].bg);
+        let track = Color::DarkGray;
+        let beside = [Color::Reset, track, track, track, Color::Reset];
+        assert_eq!(bar, beside, "beside the three relays' rows alone");
         let red = (0..100)
             .filter(|x| buffer[(*x, y)].fg == Color::Red)
             .count();

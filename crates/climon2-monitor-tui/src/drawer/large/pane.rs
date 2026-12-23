@@ -156,6 +156,7 @@ mod tests {
             rows,
             theme: Theme::new(None),
             tint: None,
+            track: Color::DarkGray,
             line: Color::DarkGray,
             selected: None,
             keys: true,

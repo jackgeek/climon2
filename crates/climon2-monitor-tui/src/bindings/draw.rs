@@ -11,6 +11,7 @@ use crate::{
     field,
     highlight::lit,
     paint::HostCursor,
+    scroll_bar::Scrolled,
     theme::Theme,
 };
 
@@ -199,9 +200,14 @@ impl KeyBindings {
         }
         let highlighted = |row: &Row| matches!(row, Row::Command(_, at) if *at == self.highlight);
         let at = rows.iter().position(highlighted).unwrap_or_default();
-        let skip = (at + 1).saturating_sub(area.height.into());
+        let scrolled = Scrolled {
+            total: rows.len(),
+            shown: area.height.into(),
+            above: (at + 1).saturating_sub(area.height.into()),
+        };
+        look.dialog.scroll_bar(area, scrolled, buffer);
         let mut commands = 0;
-        for (row, area) in rows.iter().skip(skip).zip(area.rows()) {
+        for (row, area) in rows.iter().skip(scrolled.above).zip(area.rows()) {
             match row {
                 Row::Heading(group) => heading(*group, look.heading, area, buffer),
                 Row::Command(entry, index) => {
@@ -441,10 +447,17 @@ mod tests {
             ))
         };
         assert_eq!(lines[6], row(["Command", "Direct", "Prefixed", "Source"]));
-        assert_eq!(lines[7], inside("Monitor"));
+        // The list's first rows, the scroll bar's thumb beside them.
+        let beside = |line: String| format!("{}█│", line.strip_suffix(" │").unwrap());
+        assert_eq!(lines[7], beside(inside("Monitor")));
         assert_eq!(
             lines[8],
-            row(["Command palette", "Ctrl+P", "Ctrl+5 then Ctrl+P", "default"])
+            beside(row([
+                "Command palette",
+                "Ctrl+P",
+                "Ctrl+5 then Ctrl+P",
+                "default"
+            ]))
         );
         let next = row([
             "Next session",
@@ -452,7 +465,7 @@ mod tests {
             "Ctrl+5 then Alt+Down, C…",
             "default",
         ]);
-        assert!(lines.contains(&next), "{lines:#?}");
+        assert!(lines.contains(&beside(next)), "{lines:#?}");
         assert_eq!(lines[32], inside(""));
         let buttons = "[ Change ] [ Remove ] [ Reset ] [ Reset all ] [ Close ]";
         assert_eq!(lines[33], inside(buttons));
@@ -630,15 +643,47 @@ mod tests {
         };
         let [heading, first, second] = rows(look);
         let behind = |styles: [Style; 6]| styles.map(|style| style.bg.unwrap());
+        // The last cell is the scroll bar's, on its track.
         let across = |colour| {
             let mut cells = [colour; 6];
-            (cells[0], cells[5]) = (Color::Reset, Color::Reset);
+            (cells[0], cells[5]) = (Color::Reset, Color::DarkGray);
             cells
         };
         assert_eq!(behind(heading), across(band));
         assert_eq!(heading[1].fg, Some(Color::White));
         assert_eq!(behind(first), across(BRIGHT));
-        assert_eq!(behind(second), [Color::Reset; 6]);
+        assert_eq!(behind(second), across(Color::Reset));
+    }
+
+    /// KEY-08 (pure supplement, #1497; chrome.md, "Scroll bars"): the
+    /// list's scroll bar is down the padding inside the line's right side,
+    /// beside the list's 25 rows of its 38: 132 eighths of its 200. As the
+    /// highlight goes down the list the thumb goes down with it, its ends
+    /// at eighths of a cell, to the track's end.
+    #[test]
+    fn key_08_the_lists_scroll_bar_shows_which_rows_are_in_view() {
+        let home = home();
+        let mut screen = closed(&home.layout);
+        screen.open();
+        let bar = |screen: &KeyBindings| {
+            let mut buffer = Buffer::empty(Rect::new(0, 0, 100, 40));
+            screen.render(look(LINED), Rect::new(0, 1, 100, 39), &mut buffer);
+            let track = |y: u16| buffer[(96, y)].bg == Color::DarkGray;
+            let on_track: Vec<u16> = (0..40).filter(|y| track(*y)).collect();
+            assert_eq!(on_track, (8..33).collect::<Vec<_>>());
+            crate::scroll_bar::drawn(&buffer, 96, 8..33)
+        };
+        let mut bars = vec![bar(&screen)];
+        for _ in Command::all() {
+            screen.input(&DOWN);
+            bars.push(bar(&screen));
+        }
+        let full = |cells| "█".repeat(cells);
+        assert_eq!(bars[0], format!("{}▄~{:8}", full(16), ""));
+        // Five rows down of the 13 out of view: 26 eighths of the 68.
+        let part = format!("{:3}▆{}▂~{:5}", "", full(15), "");
+        assert!(bars.contains(&part), "{bars:#?}");
+        assert_eq!(bars.last(), Some(&format!("{:8}▄{}", "", full(16))));
     }
 
     /// KEY-08 (pure supplement, #1501): the cursor is in the search while

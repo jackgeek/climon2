@@ -20,13 +20,14 @@ use crate::{
     dialog::{self, Inside, cells},
     highlight::lit,
     paint::HostCursor,
+    scroll_bar::Scrolled,
     theme::Theme,
 };
 use climon2_core::keys::ControlKey;
 use climon2_monitor::{RelayView, command::ConsumerCommand, truncate};
 use ratatui::{
     buffer::Buffer,
-    layout::Rect,
+    layout::{Margin, Rect},
     style::Style,
     text::{Line, Span},
 };
@@ -131,6 +132,9 @@ impl LinksDialog {
             .set(listed.map(|(count, first)| (rows(content.across, count, above == 0), first)));
         let parts = parts.into_iter().skip(above);
         let cursor = draw_parts(parts, (area, &content), (look.dialog, look.theme), buffer);
+        if let Some(listed) = listed {
+            scroll_bar(look, listed, (content.across, above), buffer);
+        }
         let form = self.form.as_ref();
         let confirmation = form.and_then(|form| boxed(form, look, under, buffer));
         Drawn {
@@ -264,6 +268,28 @@ fn scrolled(parts: &[Part<'_>], height: u16) -> usize {
     let focused = parts.iter().position(Part::is_focused);
     let above = |at: usize| (at + 1).checked_sub(height.into());
     focused.and_then(above).unwrap_or_default()
+}
+
+/// Draws the table's scroll bar beside the rows of the relays `listed`,
+/// those of them in view `across` the dialog, whose first `above` parts
+/// are out of view: the headings, then the first of the rows.
+fn scroll_bar(
+    look: Look<'_>,
+    (count, first): (usize, usize),
+    (across, above): (Rect, usize),
+    buffer: &mut Buffer,
+) {
+    let total = look.relays.len();
+    let gone = above.saturating_sub(1);
+    let shown = count.min(total).saturating_sub(gone);
+    let rows = rows(across, shown, above == 0);
+    let scrolled = Scrolled {
+        total,
+        shown: rows.height.into(),
+        above: first + gone,
+    };
+    let text = rows.inner(Margin::new(1, 0));
+    look.dialog.scroll_bar(text, scrolled, buffer);
 }
 
 /// Draws `parts`, one to a row of the `content` of the dialog in `area`, as

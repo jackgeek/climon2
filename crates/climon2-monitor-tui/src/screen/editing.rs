@@ -74,6 +74,7 @@ impl Screen {
             message: editing.message,
             theme: scene.theme,
             tint: self.editor_tint(scene.tint),
+            track: scene.colours.track(),
         };
         editing.editor.render(&look, &layout, buffer)
     }

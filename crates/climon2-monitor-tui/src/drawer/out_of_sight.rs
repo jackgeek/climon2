@@ -84,6 +84,7 @@ mod tests {
             theme,
             tint: None,
             line: Color::DarkGray,
+            track: Color::DarkGray,
             selected: Some(&id(1)),
             keys: false,
             strip: None,

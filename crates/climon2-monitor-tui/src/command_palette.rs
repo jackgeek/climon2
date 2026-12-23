@@ -25,6 +25,7 @@ use crate::{
     press::{Press, press},
     query,
     router::{Key, Routed},
+    scroll_bar::Scrolled,
     theme::Theme,
 };
 use climon2_monitor::{
@@ -220,8 +221,13 @@ impl CommandPalette {
         if entries.is_empty() {
             field::said(query::NO_COMMAND, layout.list, buffer);
         }
-        let first = opened.first(entries.len(), layout.list.height);
-        let shown = entries.iter().enumerate().skip(first);
+        let scrolled = Scrolled {
+            total: entries.len(),
+            shown: layout.list.height.into(),
+            above: opened.first(entries.len(), layout.list.height),
+        };
+        dialog.scroll_bar(layout.list, scrolled, buffer);
+        let shown = entries.iter().enumerate().skip(scrolled.above);
         for (row, (index, entry)) in layout.list.rows().zip(shown) {
             let highlighted = index == opened.highlight;
             let unavailable = (look.available)(entry.command, &opened.over).err();
@@ -887,7 +893,8 @@ mod tests {
 
     /// KEY-07 (pure supplement): Up, Down, PageUp and PageDown move the
     /// highlight without wrapping, PageUp and PageDown by the 12 entries in
-    /// view, scrolling to keep it in view.
+    /// view, scrolling to keep it in view. The scroll bar (#1497) shows
+    /// which entries those are, its thumb's ends at eighths of a cell.
     #[test]
     fn key_07_twelve_entries_show_and_the_list_scrolls_to_the_highlight() {
         let all: Vec<Command> = Command::all().collect();
@@ -900,16 +907,28 @@ mod tests {
                 .position(|each| shown[0].starts_with(each.name()));
             (first.unwrap(), highlighted.unwrap())
         };
+        // The scroll bar, in the padding inside the line's right side
+        // beside the 12 entries: 36 eighths of its 96 for 12 of 32.
+        let bar = |palette: &CommandPalette| {
+            let buffer = drawn(palette).0;
+            let track = |y: u16| buffer[(74, y)].bg == Color::DarkGray;
+            let on_track: Vec<u16> = (0..21).filter(|y| track(*y)).collect();
+            assert_eq!(on_track, (FIRST..FIRST + 12).collect::<Vec<_>>());
+            crate::scroll_bar::drawn(&buffer, 74, FIRST..FIRST + 12)
+        };
         key(&mut palette, Key::Cursor(b'A'));
         assert_eq!(at(&palette), (0, 0), "no wrap");
+        assert_eq!(bar(&palette), format!("████▄~{:7}", ""));
         key(&mut palette, bytes(b"\x1b[6~"));
         assert_eq!(at(&palette), (1, 11));
+        assert_eq!(bar(&palette), format!("▅███▁~{:7}", ""));
         key(&mut palette, Key::Cursor(b'B'));
         assert_eq!(at(&palette), (2, 11));
         for _ in 0..3 {
             key(&mut palette, bytes(b"\x1b[6~"));
         }
         assert_eq!(at(&palette), (20, 11), "no wrap");
+        assert_eq!(bar(&palette), format!("{:7}▄████", ""));
         assert_eq!(
             entries(&palette).0[11],
             padded("Exit the monitor", "Ctrl+5 then X")
@@ -918,9 +937,29 @@ mod tests {
         assert_eq!(at(&palette), (19, 0));
         key(&mut palette, Key::Cursor(b'A'));
         assert_eq!(at(&palette), (18, 0));
+        assert_eq!(bar(&palette), format!("{:6}▂████▆~", ""));
         key(&mut palette, Key::Keypad(b'p'));
         palette.input(&Routed::Focus(true), AREA, &available);
         assert_eq!(at(&palette), (18, 0));
+    }
+
+    /// KEY-07 (pure supplement, #1497; chrome.md, "Scroll bars"): with
+    /// every matching entry in view the scroll bar shows only its track,
+    /// beside those entries or the line that says none matches.
+    #[test]
+    fn key_07_a_list_that_fits_shows_only_the_scroll_bars_track() {
+        let mut palette = opened();
+        for (query, least) in [("exit", 1), ("zzzz", 0)] {
+            typed(&mut palette, query);
+            let (buffer, listed) = (drawn(&palette).0, entries(&palette).0.len());
+            assert!(listed >= least && listed < 12, "{query}: {listed}");
+            let track = |y: u16| buffer[(74, y)].bg == Color::DarkGray;
+            let on_track: Vec<u16> = (0..21).filter(|y| track(*y)).collect();
+            let rows = FIRST + u16::try_from(listed.max(1)).unwrap();
+            assert_eq!(on_track, (FIRST..rows).collect::<Vec<_>>(), "{query}");
+            let bar = crate::scroll_bar::drawn(&buffer, 74, FIRST..rows);
+            assert_eq!(bar.trim(), "", "{query}");
+        }
     }
 
     /// TST-07 (pure supplement): the palette names the bell's state in

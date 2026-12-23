@@ -10,6 +10,7 @@
 use crate::{
     backdrop::Backdrop,
     buttons::{self, Button, Foot},
+    scroll_bar::{self, Scrolled},
     theme::Theme,
 };
 use climon2_monitor::truncate;
@@ -98,6 +99,9 @@ pub(crate) struct Look {
     pub(crate) tint: Option<Color>,
     /// What darkens the cells behind it.
     pub(crate) backdrop: Backdrop,
+    /// The track of a scroll bar in it
+    /// ([`crate::theme::Colours::track`]).
+    pub(crate) track: Color,
 }
 
 impl Look {
@@ -122,6 +126,18 @@ impl Look {
             self.backdrop.behind_confirmation(buffer);
         }
         self.panel(area, title, buffer)
+    }
+
+    /// Draws the [scroll bar](crate::scroll_bar) of a list whose rows in
+    /// view are `list`, in the dialog's text: down the padding after them,
+    /// which no text reaches.
+    pub(crate) fn scroll_bar(self, list: Rect, scrolled: Scrolled, buffer: &mut Buffer) {
+        let column = Rect {
+            x: list.right(),
+            width: u16::from(!list.is_empty()),
+            ..list
+        };
+        scroll_bar::draw(column, scrolled, self.track, buffer);
     }
 
     /// The empty dialog alone.
@@ -231,6 +247,7 @@ pub(crate) mod tests {
         line: Color::DarkGray,
         tint: None,
         backdrop: Backdrop::NONE,
+        track: Color::DarkGray,
     };
     pub(crate) const BARE: Look = Look {
         lined: false,

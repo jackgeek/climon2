@@ -3,6 +3,7 @@
 //! history is and what happens next, set into the session frame's top
 //! edge, or on the history's top row without one. Pure.
 use super::*;
+use crate::scroll_bar::{self, Scrolled};
 use climon2_monitor::{Control, SessionState};
 
 /// What every tab ends with, but a gone session's.
@@ -65,7 +66,43 @@ pub(super) fn draw(
     buffer.set_stringn(area.x, area.y, truncate(&text, cells), cells, style);
 }
 
+/// What the scroll bar of `view` shows (chrome.md, "Scroll bars"): its
+/// rows over those of its history and screen, while it is scrolled into
+/// its history; the truncation notice above the oldest row kept is a row
+/// of it. None on the live screen, or the alternate one.
+fn scrolled(view: &vt::View<'_>) -> Option<Scrolled> {
+    let back = Some(view.scrolled()).filter(|back| *back > 0)?;
+    let vt::Screen::Normal { rows, history } = view.screen() else {
+        return None;
+    };
+    let kept = history.rows.len().max(back);
+    Some(Scrolled {
+        total: kept + rows.len(),
+        shown: rows.len(),
+        above: kept - back,
+    })
+}
+
 impl Screen {
+    /// Draws the scroll bar of the session of `scene` while its canvas at
+    /// `below` is scrolled into its history: down the padding inside the
+    /// session frame's right side, or with no frame over the canvas's last
+    /// column, where nothing of the session shows through it.
+    pub(super) fn history_bar(&self, scene: &Scene<'_>, buffer: &mut Buffer, below: Rect) {
+        let session = scene.session.as_ref();
+        let view = session.and_then(|session| session.canvas.painted());
+        let Some(scrolled) = view.and_then(scrolled) else {
+            return;
+        };
+        let width = below.width.min(1);
+        let column = Rect {
+            x: below.right() - width * u16::from(self.inset() == 0),
+            width,
+            ..below
+        };
+        scroll_bar::draw(column, scrolled, scene.colours.track(), buffer);
+    }
+
     /// Where the tab goes, with the band and frame showing `rows` rows and
     /// the drawer `left` columns as they slide: two cells into the session
     /// frame's top edge, clear of its last two, or, where no edge shows,
@@ -87,6 +124,134 @@ impl Screen {
 mod tests {
     use super::super::tests::{id, keymap, model};
     use super::*;
+
+    /// TRM-05 (pure supplement, #1497; chrome.md, "Scroll bars"): a view
+    /// scrolled into its history shows its screen's rows of all its rows,
+    /// history first; the truncation notice above the oldest row kept is
+    /// one more. The live screen and the alternate one have no bar.
+    #[test]
+    fn trm_05_a_scrolled_views_bar_counts_its_history_and_its_screen() {
+        use climon2_vt::{Geometry, Limits, Model, Parser};
+        let bar = |total, above| {
+            Some(Scrolled {
+                total,
+                shown: 3,
+                above,
+            })
+        };
+        let mut model = model(6, 3, b"h0\r\nh1\r\nh2\r\ns0\r\ns1\r\ns2");
+        assert_eq!(scrolled(&model.view()), None, "live");
+        model.scroll(1);
+        assert_eq!(scrolled(&model.view()), bar(6, 2));
+        model.scroll(2);
+        assert_eq!(scrolled(&model.view()), bar(6, 0));
+        model.feed(&mut Parser::new(), b"\x1b[?1049h").unwrap();
+        assert_eq!(scrolled(&model.view()), None, "the alternate screen");
+        let limits = Limits {
+            bytes: 64 << 20,
+            history_rows: 2,
+        };
+        let mut evicted = Model::new(Geometry::for_host(6, 3).unwrap(), limits).unwrap();
+        let mut parser = Parser::new();
+        evicted
+            .feed(&mut parser, b"h0\r\nh1\r\ns0\r\ns1\r\ns2")
+            .unwrap();
+        evicted.scroll(2);
+        evicted.feed(&mut parser, b"\r\ns3").unwrap();
+        assert_eq!(scrolled(&evicted.view()), bar(6, 0), "under the notice");
+    }
+
+    /// Thirty lines as wide as a session `cols` wide, each ending in `z`,
+    /// but the one that ends in a wide character.
+    fn lines(cols: usize, wide: usize) -> Vec<u8> {
+        let line = |line: usize| {
+            let end = ["xz", "界"][usize::from(line == wide)];
+            format!("{line:02}{}{end}", "x".repeat(cols - 4))
+        };
+        let lines: Vec<String> = (0..30).map(line).collect();
+        lines.join("\r\n").into_bytes()
+    }
+
+    /// TRM-05 (pure supplement, #1497; chrome.md, "Scroll bars"): a session
+    /// scrolled into its history has its scroll bar in the padding inside
+    /// the session frame's right side, on the session's rows alone, on its
+    /// track, and covering none of the session; the live session has none.
+    #[test]
+    fn trm_05_the_history_bar_is_in_the_session_frames_padding() {
+        use super::super::frame::tests::{chromed, text};
+        let chrome = Chrome {
+            on: true,
+            hidden: false,
+        };
+        let mut model = model(56, 7, &lines(56, 99));
+        let live = chromed(12, chrome, &model).1.buffer;
+        model.scroll(5);
+        let back = chromed(12, chrome, &model).1.buffer;
+        assert!(text(&back, 0).contains(" History "), "{}", text(&back, 0));
+        assert_eq!(scroll_bar::drawn(&live, 58, 2..11), " ".repeat(9));
+        // Rows 18 to 24 of 30: 13 eighths of the 56, 34 down.
+        assert_eq!(scroll_bar::drawn(&back, 58, 2..11), "     ▆▁~  ");
+        for y in 2..11 {
+            let on_track = back[(58, y)].bg == Color::DarkGray;
+            assert_eq!(on_track, (3..10).contains(&y), "{y}");
+            assert_eq!(live[(58, y)].bg, Color::Reset, "{y}");
+            assert_eq!(back[(59, y)].symbol(), "█", "the frame's side");
+        }
+        let last: String = (3..10).map(|y| back[(57, y)].symbol()).collect();
+        assert_eq!(last, "zzzzzzz", "the session's last column");
+    }
+
+    /// TRM-05 (pure supplement, #1497; chrome.md, "Scroll bars"): with no
+    /// session frame the bar is over the last column of the session's
+    /// area, whatever the session shows there: a wide character that ends
+    /// in that column is not drawn at all. Read-only history scrolled back
+    /// has its bar too.
+    #[test]
+    fn trm_05_with_no_session_frame_the_history_bar_covers_the_last_column() {
+        use super::super::frame::tests::{chromed, framed_session, instant};
+        use ratatui::buffer::CellWidth;
+        let chrome = Chrome {
+            on: false,
+            hidden: false,
+        };
+        let mut model = model(60, 11, &lines(60, 20));
+        let live = chromed(12, chrome, &model).1.buffer;
+        assert_eq!(scroll_bar::drawn(&live, 59, 1..12), " ".repeat(11));
+        assert_eq!(
+            (live[(58, 2)].symbol(), live[(58, 2)].cell_width()),
+            ("界", 2)
+        );
+        model.scroll(5);
+        let back = chromed(12, chrome, &model).1.buffer;
+        // Rows 14 to 24 of 30: 32 eighths of the 88, 41 down.
+        assert_eq!(scroll_bar::drawn(&back, 59, 1..12), "     ▇███▇~ ");
+        let before: String = (1..12).map(|y| back[(58, y)].symbol()).collect();
+        assert_eq!(before, "xxxxxx xxxx", "line 20's wide character is gone");
+        assert!((1..12).all(|y| back[(58, y)].cell_width() == 1));
+
+        let mut kept = super::super::tests::model(20, 4, &lines(20, 99));
+        kept.scroll(13);
+        let mut screen = Screen::new(TerminalSize { cols: 20, rows: 5 }, &keymap("t"), true);
+        let drawer = crate::drawer::SessionsDrawer::new(
+            false,
+            climon2_core::config::tui::Width::Percent(20),
+        );
+        let (at, lost) = (id(), ("Link lost", SessionState::LinkLost));
+        let canvas = Canvas::Retained(kept.view(), None);
+        let session = session(&at, lost, Control::NotControlling, canvas);
+        let frame = framed_session(
+            &mut screen,
+            (session, &drawer, &[]),
+            (instant(), false),
+            (&Colours::new(None), None),
+            (&Toasts::default(), None),
+        );
+        // Rows 13 to 16 of 30, halfway: 8 eighths of the 32, 12 down. The
+        // tab, on the history's top row, stops at the bar.
+        assert_eq!(scroll_bar::drawn(&frame.buffer, 19, 1..5), " ▄▄~ ");
+        let reversed = |x: u16| frame.buffer[(x, 1)].modifier.contains(Modifier::REVERSED);
+        assert!(reversed(18) && !reversed(19));
+    }
 
     fn session<'a>(
         id: &'a SessionAt,

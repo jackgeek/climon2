@@ -487,6 +487,19 @@ impl Colours {
         gray.unwrap_or_else(|| self.theme.colour(BRIGHT_BLACK))
     }
 
+    /// A scroll bar's quiet track (chrome.md, "Scroll bars"): the
+    /// background moved 30% toward the default foreground where the host
+    /// reported both and takes 24-bit colour, bright black otherwise, and
+    /// no colour in monochrome.
+    pub(crate) fn track(&self) -> Color {
+        let mixed = self.palette.fill(Color::Reset);
+        let mixed = mixed.filter(|_| self.theme.colour && self.settings.direct);
+        mixed.map_or_else(
+            || self.theme.colour(BRIGHT_BLACK),
+            |[r, g, b]| Color::Rgb(r, g, b),
+        )
+    }
+
     /// What darkens the cells behind a dialog (chrome.md, "The backdrop"):
     /// nothing in monochrome, or on a host that has not reported its
     /// colours or takes no 24-bit colour.
@@ -907,6 +920,40 @@ pub(crate) mod tests {
             assert_eq!(shown, Color::DarkGray, "{colorterm:?} {slots:?}");
         }
         assert_eq!(line(Some("1"), Some("truecolor"), &both), Color::Reset);
+    }
+
+    /// #1497 (pure supplement; chrome.md, "Scroll bars"): a scroll bar's
+    /// track is the background moved 30% toward the default foreground on a
+    /// host that reported both and takes 24-bit colour, bright black on any
+    /// other, and no colour in monochrome.
+    #[test]
+    fn a_scroll_bars_track_is_the_background_30_percent_into_the_foreground() {
+        let track = |no_color: Option<&str>, colorterm: Option<&str>, slots: &[Slot]| {
+            let host = (no_color.map(OsStr::new), colorterm.map(OsStr::new));
+            let mut colours = Colours::with(Settings::of(&TuiSettings::default(), host));
+            for slot in slots {
+                let rgb = match slot {
+                    Slot::Foreground => [200, 220, 240],
+                    _ => [0, 20, 100],
+                };
+                colours.reply(Reply { slot: *slot, rgb });
+            }
+            colours.track()
+        };
+        let both = [Slot::Foreground, Slot::Background];
+        let wanted = Color::Rgb(60, 80, 142);
+        assert_eq!(track(None, Some("truecolor"), &both), wanted);
+        for (colorterm, slots) in [
+            (None, &both[..]),
+            (Some("truecolor"), &both[..1]),
+            (Some("truecolor"), &both[1..]),
+            (Some("truecolor"), &[]),
+        ] {
+            let shown = track(None, colorterm, slots);
+            assert_eq!(shown, Color::DarkGray, "{colorterm:?} {slots:?}");
+        }
+        assert_eq!(track(Some("1"), Some("truecolor"), &both), Color::Reset);
+        assert_eq!(track(Some("1"), None, &[]), Color::Reset);
     }
 
     /// STA-09 (pure supplement): restyling a label leaves the tint behind

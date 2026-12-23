@@ -83,6 +83,9 @@ impl Screen {
         let area = self.tab_area(slid, below);
         history::draw(tab, buffer, area, (line, scene.flash));
         self.cue(scene, (slid.1, below), colour, buffer);
+        // Last, so that the tab and the cue, on the session's own rows
+        // with no frame, leave the bar whole.
+        self.history_bar(scene, buffer, below);
         let shows = |cursor: &HostCursor| below.contains((cursor.column, cursor.row).into());
         cursor.filter(shows)
     }

@@ -40,6 +40,8 @@ pub(crate) struct Look<'a> {
     pub(crate) tint: Option<Color>,
     /// The line of every dialog, the large drawer's included.
     pub(crate) line: Color,
+    /// The track of the sessions list's scroll bar.
+    pub(crate) track: Color,
     pub(crate) selected: Option<&'a SessionAt>,
     /// Whether the keys go to the small drawer, which only then shows its
     /// highlight.
@@ -74,6 +76,7 @@ impl Look<'_> {
             // The screen darkens what lies behind this one, which slides
             // and is drawn on its own.
             backdrop: Backdrop::NONE,
+            track: self.track,
         }
     }
 }
@@ -314,6 +317,7 @@ mod tests {
             theme: bright(),
             tint,
             line: Color::DarkGray,
+            track: Color::DarkGray,
             selected: Some(&id(selected)),
             keys,
             strip: None,
@@ -368,6 +372,7 @@ mod tests {
                 theme: bright(),
                 tint: None,
                 line: Color::DarkGray,
+                track: Color::DarkGray,
                 selected: None,
                 keys: true,
                 strip: None,
@@ -403,6 +408,7 @@ mod tests {
             theme: bright(),
             tint: None,
             line: Color::DarkGray,
+            track: Color::DarkGray,
             selected: None,
             keys: true,
             strip: None,

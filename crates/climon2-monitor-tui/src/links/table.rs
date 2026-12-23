@@ -104,7 +104,8 @@ mod tests {
     /// LNK-02 (pure supplement): more relays than fit scroll, the box no
     /// taller than the host less 4; Up, Down, PageUp, PageDown, Home and
     /// End move the highlight without wrapping, kept in view; names are
-    /// cut with `…`.
+    /// cut with `…`. The table's scroll bar (#1497) shows which rows those
+    /// are, its thumb's ends at eighths of a cell.
     #[test]
     fn lnk_02_the_table_scrolls_to_keep_the_highlight_in_view() {
         let mut dialog = opened();
@@ -119,20 +120,31 @@ mod tests {
                 .count();
             assert_eq!(lines.iter().filter(|line| !line.is_empty()).count(), 16);
             assert_eq!(rows, 9, "the rows that fit");
-            reversed.trim().split(' ').next().unwrap().to_owned()
+            // The row's cells, without the reversed end of the bar's thumb.
+            let row = reversed.trim_matches(|end| " ▁▂▃▄▅▆▇".contains(end));
+            row.split(' ').next().unwrap().to_owned()
+        };
+        // The bar is inside the line's right side, beside the nine rows.
+        let bar = |dialog: &LinksDialog| {
+            let buffer = painted(dialog, &listed, 100, 20).0;
+            let beside = |y| crate::scroll_bar::drawn(&buffer, 94, y..y + 1);
+            assert_eq!([beside(3), beside(13)], [" ", " "]);
+            crate::scroll_bar::drawn(&buffer, 94, 4..13)
         };
         assert_eq!(highlighted(&dialog), "relay-01-with-a-lon…");
+        assert_eq!(bar(&dialog), "████     ");
         let moves = [
-            (vec![UP], "relay-01"),
-            (vec![DOWN, DOWN], "relay-03"),
-            (vec![key(b"\x1b[6~")], "relay-12"),
-            (vec![END, DOWN], "relay-20"),
-            (vec![key(b"\x1b[5~")], "relay-11"),
-            (vec![HOME], "relay-01"),
+            (vec![UP], "relay-01", "████     "),
+            (vec![DOWN, DOWN], "relay-03", "████     "),
+            (vec![key(b"\x1b[6~")], "relay-12", " ▅███▅~   "),
+            (vec![END, DOWN], "relay-20", "     ████"),
+            (vec![key(b"\x1b[5~")], "relay-11", "▁███▁~    "),
+            (vec![HOME], "relay-01", "████     "),
         ];
-        for (keys, wanted) in moves {
+        for (keys, wanted, thumb) in moves {
             inputs(&mut dialog, &keys, &listed);
             assert!(highlighted(&dialog).starts_with(wanted), "{wanted}");
+            assert_eq!(bar(&dialog), thumb, "{wanted}");
         }
     }
 

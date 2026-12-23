@@ -42,6 +42,7 @@ mod queries;
 mod query;
 mod router;
 mod screen;
+mod scroll_bar;
 mod selection;
 mod theme;
 mod title;

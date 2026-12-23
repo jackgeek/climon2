@@ -341,6 +341,7 @@ mod tests {
             theme: Theme::new(None),
             tint: None,
             line: ratatui::style::Color::DarkGray,
+            track: ratatui::style::Color::DarkGray,
             selected,
             keys: true,
             strip,

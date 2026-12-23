@@ -75,8 +75,8 @@ mod tests {
 
     /// CLP-04 (pure supplement, #1505): a frame marks the selected cells of
     /// the session's canvas, below the status bar, and no other cell; it
-    /// marks the same lines where a scrolled canvas shows them, and nothing
-    /// on read-only history.
+    /// marks the same lines where a scrolled canvas shows them, but for the
+    /// cell under its scroll bar, and nothing on read-only history.
     #[test]
     fn clp_04_a_frame_marks_the_selected_cells_of_the_canvas() {
         use crate::mouse::Cell;
@@ -105,9 +105,10 @@ mod tests {
         .concat();
         assert_eq!(marked(Canvas::View(model.view()), &selection), (two, true));
         model.scroll(1);
+        // The last column is the scroll bar's while the canvas is scrolled.
         let lower = [
             row(2, 4, "two"),
-            row(2, 7, &" ".repeat(13)),
+            row(2, 7, &" ".repeat(12)),
             row(3, 0, "th"),
         ]
         .concat();

@@ -11,6 +11,7 @@ use super::{
 use crate::{
     field::{BRACKET, bracket, bracketed},
     paint::{ANSI, HostCursor},
+    scroll_bar::{self, Scrolled},
     theme::Theme,
 };
 use climon2_monitor::{
@@ -41,6 +42,9 @@ pub(crate) struct Look<'a> {
     pub(crate) theme: Theme,
     /// The drawers' tint without the session frame, if it can be made.
     pub(crate) tint: Option<Color>,
+    /// The track of the note's scroll bar
+    /// ([`crate::theme::Colours::track`]).
+    pub(crate) track: Color,
 }
 
 /// Bold when `on`.
@@ -170,8 +174,9 @@ impl Editor {
     }
 
     /// The note, wrapped to its field: its rows from the first in view,
-    /// which follows the cursor while it has the focus. The cursor past a
-    /// full row's last cell is in the space before the bracket.
+    /// which follows the cursor while it has the focus, and its scroll bar
+    /// down the column after the field. The cursor past a full row's last
+    /// cell is in the space before the bracket.
     fn note(&self, look: &Look<'_>, layout: &Layout, buffer: &mut Buffer) -> Option<HostCursor> {
         let area = layout.field(Part::Note)?;
         let inside = bracketed(area, bracket(look.theme, self.focus == Part::Note), buffer);
@@ -183,6 +188,17 @@ impl Editor {
         let at = focused.map(|note| note.place(&rows));
         let row = at.map_or(0, |(row, _)| row);
         let top = self.scrolled(row, usize::from(inside.height));
+        let scrolled = Scrolled {
+            total: rows.len(),
+            shown: inside.height.into(),
+            above: top,
+        };
+        let bar = Rect {
+            x: area.right(),
+            width: 1,
+            ..area
+        };
+        scroll_bar::draw(bar, scrolled, look.track, buffer);
         for (shown, y) in rows[top..].iter().zip(inside.top()..inside.bottom()) {
             let shown = wrap::drawn(&text[shown.clone()]);
             buffer.set_stringn(inside.x, y, shown, width, Style::new());
@@ -324,6 +340,7 @@ mod tests {
             message,
             theme: Theme::new(None),
             tint: None,
+            track: Color::DarkGray,
         };
         let layout = Layout::new((cols, rows), 4, framed, shown);
         let mut buffer = Buffer::empty(Rect::new(0, 0, cols, rows));
@@ -447,6 +464,8 @@ mod tests {
         let unfocused = opened(Part::Name, &two);
         let (_, buffer, _) = drawn_on((53, 12), &unfocused, (&two, None), false);
         assert!(rows(&buffer, 11)[0].starts_with("XXXX  Note   [ one  "));
+        let bar = scroll_bar::drawn(&buffer, 52, 11..12);
+        assert_eq!(bar, "█", "two rows' bar on the one row");
         let (area, cut) = (Rect::new(2, 1, 10, 1), Rect::new(12, 1, 0, 1));
         assert_eq!(past(area, 3), Rect::new(5, 1, 7, 1));
         assert_eq!(past(area, 11), cut);
@@ -456,6 +475,7 @@ mod tests {
             message: None,
             theme: Theme::new(None),
             tint: Some(Color::Blue),
+            track: Color::DarkGray,
         };
         let shown = Shown {
             message: false,
@@ -466,7 +486,10 @@ mod tests {
         let mut buffer = Buffer::empty(Rect::new(0, 0, 44, 12));
         editor.render(&look, &layout, &mut buffer);
         let tinted = |x, y| buffer[(x, y)].bg == Color::Blue;
-        assert!((4..44).all(|x| (8..12).all(|y| tinted(x, y))));
+        // All but the note's scroll bar, on its track.
+        let bar = |x, y| (x, y) == (43, 11);
+        assert!((4..44).all(|x| (8..12).all(|y| tinted(x, y) != bar(x, y))));
+        assert_eq!(buffer[(43, 11)].bg, Color::DarkGray);
         assert!(!tinted(3, 8) && !tinted(4, 7));
     }
 
@@ -515,6 +538,8 @@ mod tests {
     /// row a key once the cursor is at its edge, and unfocused it shows
     /// from its first row. The cursor after a full row is in the space
     /// before the bracket, and the keys that move by row go by those shown.
+    /// Its scroll bar, down the editor's last column, shows which of its
+    /// six rows those are; a note that fits has only the track.
     #[test]
     fn ann_02_a_long_note_wraps_and_scrolls_in_its_four_rows() {
         let full = "x".repeat(33);
@@ -525,16 +550,27 @@ mod tests {
             let first = |y: u16| buffer[(34, y)].symbol().to_owned();
             ([16, 17, 18, 19].map(first).concat(), cursor)
         };
+        let bar = |editor: &Editor, values: &Annotations| {
+            let (_, buffer, _) = drawn_on((70, 20), editor, (values, None), true);
+            let track = (16..20).all(|y| buffer[(69, y)].bg == Color::DarkGray);
+            assert!(track && buffer[(69, 15)].bg == Color::Reset);
+            scroll_bar::drawn(&buffer, 69, 16..20)
+        };
         assert_eq!(shown(&editor), ("345x".to_owned(), at(67, 19)));
+        assert_eq!(bar(&editor, &long), " ▅██");
         for (view, row) in [("345x", 18), ("345x", 17), ("345x", 16), ("2345", 16)] {
             editor.key(Press::Up, &long, true);
             let (seen, cursor) = shown(&editor);
             assert_eq!((seen.as_str(), cursor.unwrap().row), (view, row));
         }
+        assert_eq!(bar(&editor, &long), "▂██▅~");
         editor.key(Press::PageDown, &long, true);
         assert_eq!(shown(&editor).0, "345x", "a page is the four rows");
         let unfocused = opened(Part::Name, &long);
         assert_eq!(shown(&unfocused).0, "1234");
+        assert_eq!(bar(&unfocused, &long), "██▃~ ");
+        let short = values("", "1\n2\n3\n4", None);
+        assert_eq!(bar(&opened(Part::Note, &short), &short), "    ");
     }
 
     /// ANN-03 (pure supplement): each session colour is drawn as its ANSI

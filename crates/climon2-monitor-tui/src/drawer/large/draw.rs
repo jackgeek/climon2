@@ -18,6 +18,7 @@ use crate::{
     highlight::{Highlight, lit},
     paint::HostCursor,
     query, screen,
+    scroll_bar::Scrolled,
     theme::{self, Theme},
 };
 use climon2_monitor::{View, truncate};
@@ -52,7 +53,7 @@ impl Large {
                 dialog.rule(place.area, line.y, buffer);
             }
         }
-        self.list(look, parts.list, place, buffer);
+        self.list(look, parts.list, (place, dialog), buffer);
         let highlighted = self.highlighted(look.rows);
         let mut rows = look.rows.iter();
         if let Some(row) = rows.find(|row| Some(&row.id) == highlighted.as_ref()) {
@@ -74,17 +75,29 @@ impl Large {
 
     /// The matching rows in view, in columns as wide as every row needs,
     /// whether the search matches it or not, so that they stay put while the
-    /// search is typed; with none, why.
-    fn list(&self, look: &Look<'_>, list: Rect, place: Place, buffer: &mut Buffer) {
+    /// search is typed; with none, why. The list's scroll bar is down the
+    /// padding at its right.
+    fn list(
+        &self,
+        look: &Look<'_>,
+        list: Rect,
+        (place, dialog): (Place, dialog::Look),
+        buffer: &mut Buffer,
+    ) {
         let columns = Columns::of(look.rows, list);
         let matching = self.matching(look.rows);
         if matching.is_empty() {
-            return none(look.rows, inside(list), buffer);
+            none(look.rows, inside(list), buffer);
         }
-        let first = self.first(matching.len(), place);
-        for (line, row) in list.rows().zip(matching.into_iter().skip(first)) {
+        let scrolled = Scrolled {
+            total: matching.len(),
+            shown: list.height.into(),
+            above: self.first(matching.len(), place),
+        };
+        for (line, row) in list.rows().zip(matching.into_iter().skip(scrolled.above)) {
             self.row(look, row, (line, columns), buffer);
         }
+        dialog.scroll_bar(inside(list), scrolled, buffer);
     }
 
     /// One row on `line`, highlighted across it: its name and title; its
@@ -236,6 +249,7 @@ mod tests {
             theme,
             tint: None,
             line: Color::DarkGray,
+            track: Color::DarkGray,
             selected: Some(&selected),
             keys: true,
             strip: None,
@@ -258,12 +272,13 @@ mod tests {
             .collect()
     }
 
-    /// The text of the list's row `row` in the cells `kept` keeps, a wide
-    /// character's second cell, which no host is sent, left out.
+    /// The text of the list's row `row` in the cells `kept` keeps, up to
+    /// its scroll bar, a wide character's second cell, which no host is
+    /// sent, left out.
     fn kept(buffer: &Buffer, row: u16, kept: impl Fn(&Cell) -> bool) -> String {
         let mut text = String::new();
         let mut x = 1;
-        while x < buffer.area.width - 1 {
+        while x < buffer.area.width - 2 {
             let cell = &buffer[(x, row + 3)];
             if kept(cell) {
                 text.push_str(cell.symbol());
@@ -412,8 +427,9 @@ mod tests {
                 let row = reversed(1);
                 assert!(row.starts_with(" web"), "{row}");
                 assert!(!row.contains("Idle"), "{row}");
-                // The dialog's last cell inside, beside the label.
-                assert!(has(Modifier::REVERSED)(&buffer[(width - 2, 4)]));
+                // The scroll bar's cell, beside the label, and the
+                // dialog's line.
+                assert!(!has(Modifier::REVERSED)(&buffer[(width - 2, 4)]));
                 assert!(!has(Modifier::REVERSED)(&buffer[(width - 1, 4)]));
             }
         }
@@ -433,11 +449,13 @@ mod tests {
         rows[0].state = climon2_monitor::SessionState::Running;
         let buffer = themed(&rows, 0, 40, bright());
         // The label's text is `Idle`, a space each side, a cell from the end.
-        for x in 1..39 {
+        for x in 1..38 {
             let wanted = [BRIGHT, BRIGHT_RUNNING][usize::from((32..38).contains(&x))];
             assert_eq!(buffer[(x, 3)].bg, wanted, "{x}");
             assert_eq!(buffer[(x, 4)].bg, Color::Reset, "{x}");
         }
+        let bar = [3, 4].map(|y| buffer[(38, y)].bg);
+        assert_eq!(bar, [Color::DarkGray; 2], "the scroll bar's track");
         assert_eq!(buffer[(0, 3)].bg, Color::Reset, "the dialog's line");
         assert_eq!(kept(&buffer, 0, |cell| cell.fg == Color::Cyan), "▶api");
         assert_eq!(kept(&buffer, 0, has(Modifier::REVERSED)), "");
@@ -556,6 +574,52 @@ mod tests {
         }
     }
 
+    /// DRW-02 (pure supplement, #1497; chrome.md, "Scroll bars"): the
+    /// list's scroll bar is down the padding inside the dialog's right
+    /// side, beside the list's rows alone and on its track; its thumb shows
+    /// which of the matching rows are in view, its ends at eighths of a
+    /// cell, and with every one in view, or none matching, only the track
+    /// shows.
+    #[test]
+    fn drw_02_the_lists_scroll_bar_shows_which_rows_are_in_view() {
+        let rows = super::super::tests::letters(12);
+        let place = Place {
+            area: Rect::new(0, 0, 30, 8),
+            edge: crate::drawer::Edge::Dialog { lined: true },
+        };
+        let bar = |large: &Large, rows: &[View]| {
+            let look = Look {
+                rows,
+                theme: Theme::new(None),
+                tint: None,
+                line: Color::DarkGray,
+                track: Color::Rgb(1, 2, 3),
+                selected: None,
+                keys: true,
+                strip: None,
+                unsupported: false,
+            };
+            let mut buffer = Buffer::empty(place.area);
+            large.render(&look, place, &mut buffer);
+            let track = |y: u16| buffer[(28, y)].bg == Color::Rgb(1, 2, 3);
+            let on_track: Vec<u16> = (0..8).filter(|y| track(*y)).collect();
+            assert_eq!(on_track, [3, 4, 5, 6], "the list's four rows");
+            assert_eq!(buffer[(29, 4)].symbol(), "│", "the dialog's line");
+            crate::scroll_bar::drawn(&buffer, 28, 3..7)
+        };
+        // Four of twelve: 11 eighths of the 32.
+        for (highlight, thumb) in [(0, "█▅~  "), (5, "▃█  "), (11, "  ▃█")] {
+            let mut large = Large::new((4096, false), &rows, Some(&id(highlight)));
+            large.reveal(&rows, place);
+            assert_eq!(bar(&large, &rows), thumb, "{highlight}");
+        }
+        let mut large = Large::new((4096, false), &rows, None);
+        assert_eq!(bar(&large, &rows[..4]), "    ", "every row in view");
+        assert_eq!(bar(&large, &[]), "    ", "no session");
+        typed(&mut large, "zzz", &rows);
+        assert_eq!(bar(&large, &rows), "    ", "none matches");
+    }
+
     /// What `large` draws in `place` over `rows`, none selected, and the
     /// search's cursor.
     fn shown(large: &Large, rows: &[View], place: Place) -> (Vec<String>, Option<HostCursor>) {
@@ -564,6 +628,7 @@ mod tests {
             theme: Theme::new(None),
             tint: None,
             line: ratatui::style::Color::DarkGray,
+            track: ratatui::style::Color::DarkGray,
             selected: None,
             keys: true,
             strip: None,

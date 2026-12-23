@@ -36,6 +36,7 @@ impl Screen {
             line: scene.colours.dialog_line(),
             tint: scene.tint,
             backdrop: scene.colours.backdrop(),
+            track: scene.colours.track(),
         };
         let look = crate::links::Look {
             relays: scene.relays,

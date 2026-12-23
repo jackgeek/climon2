@@ -154,6 +154,7 @@ impl Screen {
             theme: scene.theme,
             tint: scene.tint,
             line: scene.colours.dialog_line(),
+            track: scene.colours.track(),
             selected: scene.selected,
             keys: scene.drawer_has_keys(),
             strip: scene.strip.as_deref(),
