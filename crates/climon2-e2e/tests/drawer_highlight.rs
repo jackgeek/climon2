@@ -506,7 +506,7 @@ fn drw_04_the_wheel_moves_a_brightened_highlight_that_a_confirmation_darkens() {
 fn buttons(terminal: &Terminal, host: Host, deleting: bool) -> (usize, [usize; 2]) {
     const ROW: &str = "│ [ Cancel ] [ Terminate and remove ] │";
     let red = Color::Ansi(AnsiColor::Red);
-    let mut found = None;
+    let found = std::cell::Cell::new(None);
     until(terminal, "the buttons drawn", || {
         let screen = terminal.screen();
         let at = screen.lines().enumerate().find_map(|(row, line)| {
@@ -518,7 +518,7 @@ fn buttons(terminal: &Terminal, host: Host, deleting: bool) -> (usize, [usize; 2
         };
         // Cancel's ten cells, a space, then the other's 24.
         let columns = [left, left + 11];
-        found = Some((row, columns));
+        found.set(Some((row, columns)));
         let cells = terminal.cells(row);
         let look = |cell: &Cell| (drawn(cell), cell.rendition.bold);
         let wanted = |focused: bool, ink: Color| {
@@ -539,7 +539,7 @@ fn buttons(terminal: &Terminal, host: Host, deleting: bool) -> (usize, [usize; 2
                 .iter()
                 .all(|cell| look(cell) == wanted(deleting, red))
     });
-    found.expect("the buttons drawn")
+    found.get().expect("the buttons drawn")
 }
 
 /// DRW-08 (Monitor, #1486), on `host`: Delete over the sessions list opens
