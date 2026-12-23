@@ -21,7 +21,7 @@ use support::{
     Package, detach,
     library::archive,
     remote::{VIEWED_ELSEWHERE, finish, report_state, watched},
-    web::{pair, stopped_clock},
+    web::{next, pair, quiet, stopped_clock, unhurried},
 };
 
 /// The state messages a web view gets for its `hello`, in order.
@@ -29,7 +29,7 @@ const STATE: [&str; 5] = ["setup", "monitor", "sessions", "selection", "preferen
 
 /// The next five messages, which are the state messages once each.
 fn state(view: &mut Socket) -> [Value; 5] {
-    let state = STATE.map(|_| view.message());
+    let state = STATE.map(|_| next(view));
     assert_eq!(state.each_ref().map(|message| &message["type"]), STATE);
     state
 }
@@ -46,7 +46,7 @@ fn told(view: &mut Socket, attention: u64, rows: &[(&str, &str)]) {
             .iter()
             .any(|(id, state)| states.get(*id).is_none_or(|told| told != state))
     {
-        let message = view.message();
+        let message = next(view);
         if message["type"] == "monitor" {
             told = json!([message["starting"], message["attention"]]);
         }
@@ -63,7 +63,8 @@ fn told(view: &mut Socket, attention: u64, rows: &[(&str, &str)]) {
 /// state message once, with the monitor's rows in its order and the number
 /// of sessions that need attention, and then only what changes, to every
 /// web view. The web monitor takes control from nobody, and no text of a
-/// session is in its log.
+/// session is in its log. A release archive runs all of it on the system's
+/// clock.
 #[test]
 fn wmsg_01_a_web_view_is_told_the_state_once_and_then_its_changes() {
     let package = Package::new();
@@ -74,7 +75,7 @@ fn wmsg_01_a_web_view_is_told_the_state_once_and_then_its_changes() {
     attach.args(["attach", &beta]);
     let mut terminal = Terminal::spawn(attach, 24, 80).unwrap();
     terminal.wait_for_text("SIZE 24 80").unwrap();
-    let (web, _clock) = stopped_clock(&package, "");
+    let web = unhurried(&package, "");
     let browser = pair(&package, &web, "Phone");
 
     // The first web view follows the start until all is as it stays.
@@ -134,17 +135,17 @@ fn wmsg_01_a_web_view_is_told_the_state_once_and_then_its_changes() {
     assert_eq!(rows[0]["annotate"], Value::Null);
     assert_eq!(selection["session"], Value::Null);
     assert_eq!(selection["view"], "none");
-    assert!(second.is_open_and_quiet(), "each once, and no show");
+    assert!(quiet(&mut second), "each once, and no show");
 
     // Only what changes comes, and it comes to both.
     report_state(&package, "Gamma", "idle");
     for view in [&mut first, &mut second] {
-        let monitor = view.message();
+        let monitor = next(view);
         assert_eq!(
             (&monitor["type"], &monitor["attention"]),
             (&json!("monitor"), &json!(2))
         );
-        let sessions = view.message();
+        let sessions = next(view);
         let rows = sessions["rows"].as_array().unwrap();
         assert_eq!(rows.len(), 1, "{sessions}");
         assert_eq!(
@@ -181,7 +182,8 @@ fn wmsg_01_a_web_view_is_told_the_state_once_and_then_its_changes() {
 /// web view that connects takes none. The one session here is what a
 /// monitor in a terminal would take at its start; the terminal that is in
 /// control of it still is while the web monitor runs. (It would take the
-/// session back once the web monitor left.)
+/// session back once the web monitor left.) A release archive runs all of it
+/// on the system's clock.
 #[test]
 fn starting_the_web_monitor_takes_control_from_no_terminal() {
     let package = Package::new();
@@ -190,14 +192,14 @@ fn starting_the_web_monitor_takes_control_from_no_terminal() {
     attach.args(["attach", &id]);
     let mut terminal = Terminal::spawn(attach, 24, 80).unwrap();
     terminal.wait_for_text("SIZE 24 80").unwrap();
-    let (web, _clock) = stopped_clock(&package, "");
+    let web = unhurried(&package, "");
     let browser = pair(&package, &web, "Phone");
     let mut view = browser.view();
     told(&mut view, 0, &[(&id, "running")]);
     // A change that the session's daemon tells the web monitor of now comes
     // after anything the web monitor asked of it at its start.
     report_state(&package, "Alpha", "idle");
-    while !matches!(view.message()["rows"][0]["state"].as_str(), Some(state) if state != "running")
+    while !matches!(next(&mut view)["rows"][0]["state"].as_str(), Some(state) if state != "running")
     {
     }
 
@@ -256,11 +258,11 @@ fn wmsg_01_a_silence_before_hello_ends_at_10_seconds_and_a_message_out_of_turn_c
 /// WMSG-06 (W11): a browser that offers compression gets a socket with no
 /// extension, on which the web view's messages come uncompressed. The
 /// stand-in refuses an answer that names an extension and a frame that is
-/// marked as compressed.
+/// marked as compressed. A release archive runs it on the system's clock.
 #[test]
 fn wmsg_06_no_compression_is_negotiated() {
     let package = Package::new();
-    let (web, _clock) = stopped_clock(&package, "");
+    let web = unhurried(&package, "");
     let browser = pair(&package, &web, "Phone");
     let request = opening(browser.local(), browser.build())
         .header("Sec-WebSocket-Extensions: permessage-deflate; client_max_window_bits");
