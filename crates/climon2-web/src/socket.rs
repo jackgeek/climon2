@@ -205,12 +205,7 @@ impl Socket {
         if self.deaf {
             return dropped(stream);
         }
-        let heard = match self.context.read(&mut stream) {
-            Ok(message) => Heard::of(message),
-            Err(Error::Io(error)) if error.kind() == io::ErrorKind::WouldBlock => Heard::Nothing,
-            Err(Error::Capacity(_)) => Heard::TooLong,
-            Err(_) => Heard::Over,
-        };
+        let heard = Heard::read(self.context.read(&mut stream));
         self.deaf = heard == Heard::TooLong;
         self.more = heard.may_be_followed();
         heard
@@ -234,6 +229,16 @@ impl Heard {
     /// held by the socket.
     fn may_be_followed(&self) -> bool {
         matches!(self, Self::Said(_) | Self::Quiet)
+    }
+
+    /// What one read of a socket that still reads messages came to.
+    fn read(read: Result<Message, Error>) -> Self {
+        match read {
+            Ok(message) => Self::of(message),
+            Err(Error::Io(error)) if error.kind() == io::ErrorKind::WouldBlock => Self::Nothing,
+            Err(Error::Capacity(_)) => Self::TooLong,
+            Err(_) => Self::Over,
+        }
     }
 
     /// What the frame or message `message` is to a socket's reader.
