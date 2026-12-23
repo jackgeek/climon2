@@ -907,9 +907,9 @@ climon2: error: the web monitor did not answer, so a web view of that browser ma
 ```
 
 The command exits with 125 then, as it does for every other failure. Run it
-again once the web monitor answers and it finishes the work. `c2 web revoke
---all` is not built yet; until it is, stopping the web monitor closes every
-web view.
+again once the web monitor answers and it finishes the work. To shut every
+browser out whether or not the web monitor answers, see
+[Revoking everything](#revoking-everything).
 
 ### Removing a passkey
 
@@ -958,6 +958,65 @@ same.
 The browser keeps its own key after it is revoked. The key is worth nothing
 to this web monitor until the browser is paired again, and the
 [threat model](../threat-model.md#thr-01) says what revoking promises.
+
+### Revoking everything
+
+`c2 web revoke --all`, or `c2 w r -a`, shuts every browser out with one
+command. Use it when you no longer trust a browser and do not know which,
+or when the web monitor does not answer:
+
+```console
+$ c2 web revoke --all
+Every paired browser is revoked. Every passkey and notification subscription is removed, and the notification key with them.
+The web monitor closed every web view and ended any pairing code.
+```
+
+Nothing is asked first. The command does this, in this order:
+
+1. It removes the files of paired browsers, of passkeys and of notification
+   subscriptions, and the key that sends notifications. From that moment no
+   browser can connect, to this web monitor or to one you start later.
+2. It has a web monitor that runs close every web view and end the pairing
+   code that is out, and waits for it to say that it has.
+
+Your web preferences stay as they are. To let a browser in again, pair it
+again with `c2 web pair`.
+
+With no web monitor running the second line says so, and the command has
+done all there is to do:
+
+```text
+No web monitor is running.
+```
+
+A web monitor that does not confirm within 5 seconds is killed. Unlike every
+other `c2 web` command, this one stops it:
+
+```text
+The web monitor did not confirm, so its process (48213) was killed. A session that it controlled may have ended with it.
+```
+
+A session that you started without keeping it, and that only this web
+monitor was showing, ends with the web monitor. A kept session runs on.
+Start the web monitor again with `c2 web` when you want it back.
+
+The command kills a process only when it is sure that the process is this
+climon2 home's web monitor, running as you. When it cannot be sure, it
+kills nothing, says so and exits with 125:
+
+```text
+climon2: error: a web monitor of this climon2 home runs and did not confirm, and its process could not be told for certain from every other, so nothing was stopped. No browser can sign in again, but a web view that is connected may stay connected until that web monitor stops. Stop it, then run c2 web revoke --all again
+```
+
+The files are gone by then, so no browser can connect again. Only a web
+view that was already connected may still be open, until you stop that web
+monitor yourself.
+
+The command is safe to run again, at any time and after any failure: what is
+gone stays gone, and it finishes what is left. It also works when the web
+monitor that runs is another version of climon2 than this `c2`, and does not
+kill it for that. The [threat model](../threat-model.md#thr-14) says what
+the command promises.
 
 ### A pairing that is not used ends
 

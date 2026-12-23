@@ -7,7 +7,9 @@ publish.workspace = true
 
 # Marks a test build, so that the release checks can tell one from a release,
 # and compiles in the clock a test moves, `CLIMON2_WEB_CLOCK` (src/clock.rs;
-# ADR 0004, #1327). Release builds never enable it.
+# ADR 0004, #1327), and the build a test's command states,
+# `CLIMON2_WEB_COMMAND_BUILD` (src/question.rs, #1357). Release builds never
+# enable it.
 [features]
 test-hooks = ["climon2-monitor/test-hooks", "climon2-platform/test-hooks"]
 

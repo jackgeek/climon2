@@ -881,6 +881,30 @@ pub(crate) mod tests {
         assert!(!Pairing::new().cancel(&COMMAND));
     }
 
+    /// WREV-02 (C14): a pairing is shut whoever started it, with its code
+    /// out or with a browser waiting: the place that started it is told
+    /// that it was cancelled, once, the browser is told that it ended,
+    /// the code admits nobody and nothing is left to approve. With none
+    /// under way nothing happens.
+    #[test]
+    fn wrev_02_a_pairing_is_shut_whoever_started_it() {
+        for mut pairing in [started(), entered()] {
+            pairing.shut();
+            assert_eq!(
+                pairing.events(),
+                [ended(COMMAND, Ending::Unpaired(Why::CANCELLED))]
+            );
+            pairing.shut();
+            assert_eq!(pairing.events(), [], "once");
+            assert_eq!(pairing.status(&phone().key), Status::Ended);
+            assert_eq!(pairing.enter(CODE, phone(), START), Entry::Refused);
+            assert_eq!(pairing.approve(&COMMAND, None), None);
+        }
+        let mut none = Pairing::new();
+        none.shut();
+        assert_eq!(none.events(), []);
+    }
+
     /// A browser is told `paired` only while it is the one the latest
     /// approval admitted: the next approval's browser takes its place.
     #[test]

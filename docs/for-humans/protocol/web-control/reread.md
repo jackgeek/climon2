@@ -1,16 +1,17 @@
 # reread
 
 A command tells the [web monitor](../../../../GLOSSARY.md#web-monitor) that
-the file of [paired browsers](../../../../GLOSSARY.md#web-monitor), or the
-file of passkeys, changed.
+the file of [paired browsers](../../../../GLOSSARY.md#web-monitor), the file
+of passkeys, or the files that send notifications changed.
 See the [shared rules](README.md), the [glossary](../../../../GLOSSARY.md) and
 the [technical terms](../TERMS.md).
 
 **Status: implemented
 ([#1355](https://github.com/jackgeek/climon2/issues/1355)). `c2 web revoke`
 sends it, and so does `c2 web edit`
-([#1356](https://github.com/jackgeek/climon2/issues/1356)).
-`c2 web revoke --all` will, when it is built.**
+([#1356](https://github.com/jackgeek/climon2/issues/1356)) and
+`c2 web revoke --all`
+([#1357](https://github.com/jackgeek/climon2/issues/1357)).**
 
 ## The command sends
 
@@ -42,12 +43,20 @@ then on. Then it sends this, and ends the connection:
   file is changed, with or without an answer.
 - A pairing of another browser that such a web view's browser started is
   cancelled.
+- When the file holds nobody, the pairing under way is cancelled whoever
+  started it, a command included: its code is good no more.
+- The web monitor also reads the file of notification subscriptions again,
+  and lets go of the key that sends notifications. It sends nothing more to
+  a subscription that is gone, and uses a key that was removed no more.
 - A pairing is a key at an address. A web view stays when that pairing is
   still in the file, whatever else changed.
 - While the file cannot be read, nobody is paired: every web view is closed,
   as every sign-in is refused.
 - It is accepted from a command of any build, unlike every other command.
-  Neither it nor `reread_done` changes between versions.
+  Neither it nor `reread_done` changes between versions, and neither does
+  the [opening](hello.md) before it. The bytes of all four are fixed for
+  good: a later version may add no field to them and take none away. Tests
+  on both sides hold them.
 - The web monitor reads the file again even when the command has gone before
   the answer.
 - A `reread` with another field or with a field twice, and one that is not
@@ -60,6 +69,13 @@ then on. Then it sends this, and ends the connection:
 - `c2 web revoke` and `c2 web edit` wait 5 seconds for `reread_done`. With
   no answer each stops nothing and ends with the
   [climon2 error code](../../../../GLOSSARY.md#installation).
+- `c2 web revoke --all` removes the files of paired browsers, of passkeys
+  and of notification subscriptions and the key that sends notifications
+  before it sends this. It waits 5 seconds for `reread_done`, counted from
+  its start. With no answer by then it stops the web monitor's process, as
+  the [shared rules](README.md#rules) say. A web monitor of another build
+  answers as one of its own does, so it is not stopped for being another
+  version.
 
 ## Example
 

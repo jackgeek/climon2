@@ -40,7 +40,8 @@ A start checks these in order, and the first that fails ends it:
    ([Addresses, transports and flags](#addresses-transports-and-flags)),
    which run the web monitor, the verb `pair` ([Pairing](#pairing)) or the
    verb `revoke` with one browser or passkey
-   ([Revoking a browser](#revoking-a-browser), [Passkeys](#passkeys)):
+   ([Revoking a browser](#revoking-a-browser), [Passkeys](#passkeys)) or
+   with `--all` ([Revoking everything](#revoking-everything)):
    `climon2_core::web` parses them. Anything else is a usage error
    (status 2), before the climon2 home is touched.
 2. **Configuration.** One read of `config.toml`, which checks every table,
@@ -241,9 +242,7 @@ What it promises:
   new browser, and the command each hold the lock while they read and write.
 - A web monitor that does not answer within 5 seconds is left running. The
   command exits 125, says that a web view may still be connected, and names
-  `c2 web revoke --all`, which
-  [#1357](https://github.com/jackgeek/climon2/issues/1357) builds: until
-  then that is a usage error.
+  [`c2 web revoke --all`](#revoking-everything).
 
 What it does not do yet: a revocation leaves no record and no line on the
 terminal ([#1429](https://github.com/jackgeek/climon2/issues/1429)), is not
@@ -253,6 +252,66 @@ no control that sends `browser_revoke`
 ([#1360](https://github.com/jackgeek/climon2/issues/1360)). The browser's
 own key is never removed by the web monitor: a revoked browser still holds
 it, and it is refused.
+
+## Revoking everything
+
+`c2 web revoke --all` shuts every browser out with one command, whether or
+not a web monitor runs or answers
+([#1357](https://github.com/jackgeek/climon2/issues/1357); resolution
+[#1142](https://github.com/jackgeek/climon2/issues/1142), items 14 and 15).
+It asks nothing first.
+
+| Module | What it holds |
+|---|---|
+| `src/revoke_all.rs` | The command: it removes the files, asks a running web monitor to read them again, stops one that does not confirm, removes again what was written meanwhile, and says what it did. |
+| `src/holder.rs` | Which process is the home's web monitor, for the one command that may stop it, and the wait until a stopped one is gone. |
+| `src/state.rs` | Whether the home's web monitor lock is held, and the process its note names. |
+| `src/question.rs` | The request and the 5 seconds, which this command counts once from its start. |
+| `climon2-platform`, `peer` and `process` | The process at the other end of a socket, as the system reports it, and stopping a process by its process ID and its start time. |
+
+What it promises:
+
+- **The files go first.** `browsers.json` and `passkeys.json` are removed
+  under the locks that every writer of them holds, and
+  `subscriptions.json` and `notification.key` with them, before any web
+  monitor is spoken to. A command that is ended at any moment after that
+  leaves nobody paired. The web preferences file stays.
+- **A running web monitor is asked with
+  [`reread`](../../docs/for-humans/protocol/web-control/reread.md)**, the
+  one request that is the same in every version. It closes every web view,
+  cancels the pairing under way whoever started it, because the file holds
+  nobody, and lets go of the subscriptions and the notification key it
+  held, before it answers. A web monitor of another version confirms as
+  one of this version does, and is not stopped.
+- **A web monitor that does not confirm within 5 seconds is killed.** The
+  5 seconds are read from the command's clock and counted once from its
+  start. The command names the process, says that a session it controlled
+  may have ended with it, and exits 0.
+- **Nothing is killed that is not known for certain.** A process is
+  stopped only when the home's web monitor lock is held and its note names
+  the process, the system reports that same process, running as this user,
+  at the other end of the home's command socket, and the connection to it
+  is still open. A number in a file alone stops nothing. When that cannot
+  be shown the command stops nothing, says so and exits 125. Windows
+  reports no peer for the socket, so nothing is stopped there.
+- **What was written meanwhile goes too.** After the web monitor confirmed
+  or ended, the files are removed again. When a web monitor that confirmed
+  had written something, it is asked again, within the same 5 seconds.
+- **Running it again ends in the same state**, after a failure or after it
+  was ended half way.
+
+What it does not promise:
+
+- On macOS and Linux a process is stopped in two steps, a look at its
+  start time and then the signal, as every stop of a process by its ID is
+  there. A process that ended and whose ID was given to a new process
+  between the two steps is not told apart.
+- A command reaches the web monitor through its command socket, as every
+  `c2 web` command does. While a web monitor is kept from running and its
+  socket takes no more connections, the command waits for a connection
+  and stops nothing. The files are gone by then.
+- The revocation leaves no record of its own yet
+  ([#1429](https://github.com/jackgeek/climon2/issues/1429)).
 
 ## The list of paired browsers
 
@@ -1312,6 +1371,9 @@ in `pins/THIRD-PARTY-NOTICES.txt`.
   makes (`climon2-test-term`, `src/browser_passkey.rs`),
   `crates/climon2-e2e/tests/web_revoke.rs` (WREV-01, and the web monitor
   that does not answer `c2 web revoke`),
+  `crates/climon2-e2e/tests/web_revoke_all.rs` (WREV-02, WCMD-05 and
+  WCMD-06: `c2 web revoke --all`, on the test's clock where a web monitor
+  is kept from answering, and from a command that states another build),
   `crates/climon2-e2e/tests/web_list.rs` (WREV-05 and WREV-06, and the
   listing and renaming of WCMD-04, the web monitor running and stopped),
   `crates/climon2-e2e/tests/web_impostor.rs` (WREQ-04, WREQ-16 and WSIGN-02,
@@ -1457,6 +1519,16 @@ the effect, never for time to pass. A release build reads no such file:
 only in code a test build compiles, and that a packaged test that sets it
 says what it does against a release archive.
 
+A command of `c2 web` reads the same clock, so a test moves the 5 seconds a
+command waits for the web monitor. A test build's command also states the
+build that `CLIMON2_WEB_COMMAND_BUILD` names, when that variable is set, in
+place of its own: a test puts a command of another version before a web
+monitor with it (WCMD-06). The same check holds for that variable.
+
+`tests/revoke_all.rs` runs `revoke --all` of the executable beside a web
+monitor that the test itself started in its own home and holds: that
+process is the only one the command is ever let stop in a test.
+
 ## Executed scenarios
 
 The scenarios of the acceptance documents that tests run so far, each with
@@ -1539,6 +1611,12 @@ scenario say `supplement` there instead of a layer.
 | WREV-04 (supplement, #1358): when a last use is saved and which time, the hour on the measuring clock, a save that fails, and the file's entry | `wrev_04_a_last_use_is_saved_on_connecting_and_once_an_hour`, `wrev_04_a_last_use_is_saved_when_the_last_web_view_has_left`, `the_hour_is_measured_and_the_date_is_saved`, `a_last_use_that_cannot_be_saved_is_recorded_and_tried_again` (`src/uses.rs`), `a_last_use_is_saved_for_the_pairings_named_and_no_other`, `a_last_use_is_not_saved_to_a_damaged_file_or_without_the_lock`, `an_entry_with_no_last_use_counts_from_its_pairing` (`src/browsers.rs`), `wrev_04_a_turn_saves_the_last_use_of_a_browser_that_connects_and_that_leaves` (`src/serve.rs`) |
 | WCMD-04 Web, listing and renaming; muting comes with #1423 and revoking is WREV-01's: `c2 web list` and `c2 web edit` work with the web monitor running and stopped; a browser is named by its name or its browser ID; a shared name is refused with the IDs; `edit` needs its option; a running web monitor has acted on a rename when the command returns; stopped, a pairing whose days are over is not listed, and a `config.toml` that cannot be used fails the list | `wcmd_04_list_and_edit_work_with_the_web_monitor_running_and_stopped` (`climon2-e2e/tests/web_list.rs`) |
 | WCMD-04 (supplement, #1356): the table and the JSON of a known home; who is connected as a running web monitor says it; `not known` and 125 when it does not say within 5 seconds or is another build; a damaged file; names shown in quotes; each refusal of a rename; the `list` command on the socket | the tests of `src/list.rs` and `src/edit.rs`, `a_question_is_answered_or_not_within_5_seconds` (`src/question.rs`), `list_is_answered_with_the_list_once`, `a_list_that_is_not_in_order_closes_its_connection` (`src/control.rs`) |
+| WREV-02 Web: with two paired browsers, a passkey, a pairing code out and three web views connected, one of which had not said `hello`, `c2 web revoke --all` closes every web view with 4003, the code is good no more, no pairing and no passkey is left, nothing either browser signs is accepted again and the web preferences file is as it was; the web monitor runs on; stopped, the command removes all the same. With notifications on and all 64 visitor connections in use: the command returns as without them, the subscription and the notification key are gone, nothing more is sent and the next key is a new one | `wrev_02_revoke_all_closes_every_web_view_ends_the_code_and_removes_everything`, `wrev_02_the_subscriptions_and_the_key_go_and_visitors_cannot_delay_it` (`climon2-e2e/tests/web_revoke_all.rs`) |
+| WREV-02 (supplement, #1357): the files go and nothing beside them, with no web monitor, twice, and in a home with no folder; the web monitor is asked once the files are gone; a reread that finds nobody paired cancels the pairing under way; the subscriptions and the key a web monitor held are held no more after a reread; each removal is made under its lock and stands for itself | `wrev_02_with_no_web_monitor_the_files_go_and_nothing_else`, `wrev_02_a_web_monitor_that_confirms_is_asked_once_the_files_are_gone`, `what_cannot_be_removed_is_a_failure_and_the_rest_goes`, `wrev_02_with_nobody_paired_the_pairing_under_way_is_cancelled`, `wrev_02_what_a_command_removed_is_held_no_more`, `wrev_02_after_a_reread_the_key_that_was_held_is_used_no_more`, `wrev_02_the_subscriptions_and_the_key_are_removed`, `revoke_all_removes_the_files_with_no_web_monitor` |
+| WCMD-05 Web, without the ordinary session, which ends with a web monitor that controlled it: the web monitor controls no session yet. A web monitor kept from answering has its files removed first, is not stopped at 4,999 ms on the test's clock and is killed at 5,000 ms; the command names the process and says that a session may have ended; the web view's connection ends; the kept session runs on and a terminal attaches to it; a new web monitor starts and refuses the browser. Revoking one browser kills nothing, exits 125 and names `--all` | `wcmd_05_a_web_monitor_that_does_not_confirm_is_killed_at_5_seconds` (`climon2-e2e/tests/web_revoke_all.rs`), `revoking_one_browser_stops_no_web_monitor_that_does_not_answer` (`climon2-e2e/tests/web_revoke.rs`) |
+| WCMD-05 (supplement, #1357): the process stopped is the one the lock's note names and the system finds at the command socket, by its process ID and start time; one that is not known for certain is not stopped and the command fails; the 5 seconds are counted once; what a web monitor wrote meanwhile goes and it is asked again; one that ended by itself was not killed; the executable's own run beside a web monitor its test started | `wcmd_05_a_web_monitor_that_does_not_confirm_is_stopped_at_5_seconds`, `wcmd_05_the_5_seconds_are_counted_once`, `wcmd_05_a_process_that_is_not_known_for_certain_is_not_stopped`, `thr_14_what_a_web_monitor_wrote_meanwhile_goes_and_it_is_asked_again`, `a_web_monitor_that_ended_by_itself_was_not_killed`, `wcmd_05_a_process_is_known_when_the_note_and_the_system_name_it`, `wcmd_05_a_process_that_cannot_be_reached_is_not_known`, `wcmd_05_a_stop_returns_once_the_process_is_gone`, `revoke_all_kills_a_web_monitor_that_does_not_confirm_at_5_seconds_and_not_before` |
+| WCMD-06 Web: from a `c2` that states another build, revoking one browser and revoking everything both work, the web views close and the web monitor is not killed; `list` and `pair` are refused, naming the version that runs | `wcmd_06_a_c2_of_another_version_revokes_and_stops_nothing` (`climon2-e2e/tests/web_revoke_all.rs`) |
+| WCMD-06 (supplement, #1357): the bytes of the opening, of `reread` and of their answers, held on the command's side and on the web monitor's; a command of another build that asks at once is still told the version | `wcmd_06_the_bytes_of_the_opening_and_of_reread_never_change`, `wcmd_06_a_command_of_another_build_that_asks_at_once_is_told_the_version`, `revoke_all_from_another_build_is_confirmed_and_stops_nothing` |
 | WREV-05 Web, without notifications, which come with #1423: a web view and `c2 web list` give the same list, each browser with its name, browser ID, pairing date, last use, address, and how many web views it has and since when, with the passkeys beside them; the list in a web view follows a browser that connects, leaves, renames itself and shares a name | `wrev_05_a_web_view_and_the_command_list_the_same_browsers_live` (`climon2-e2e/tests/web_list.rs`) |
 | WREV-05 (supplement, #1356): the rows and nothing else in them; a full home's list is one message; the list is made while there is somebody to tell; the message is told whenever it is another; a rename from a web view at every address, and each refusal; the names the web views take when the file is read again | `wrev_05_a_row_holds_what_the_list_shows_and_nothing_else`, `the_list_of_a_full_home_is_one_message`, `a_web_monitor_makes_the_list_while_there_is_somebody_to_tell`, `a_pairing_that_ended_is_not_listed_unless_it_may_be_connected` (`src/listing.rs`), `a_pairing_that_ended_is_not_listed` (`src/list.rs`), `wrev_05_a_pairing_that_ends_is_out_of_the_list_in_that_turn` (`src/serve.rs`), `wrev_05_the_list_of_browsers_is_told_whenever_it_is_another` (`src/telling.rs`), `wrev_05_a_web_view_renames_a_browser_wherever_it_was_paired`, `wrev_05_a_rename_that_cannot_be_done_renames_nobody` (`src/views/browsers.rs`), `wrev_05_the_list_is_what_the_files_hold_and_who_is_connected` (`src/serve.rs`) |
 | WREV-06 Web: a second paired browser that connects while a web view is open changes the list, prints one line on the terminal and leaves a record; the web view is told by the list alone and gets no toast; a message that would disconnect a browser or ask for a history is no request and closes the socket. Its Page layer comes with the Settings panel (#1360) | `wrev_06_a_browser_that_connects_is_a_line_a_record_and_no_toast` (`climon2-e2e/tests/web_list.rs`) |

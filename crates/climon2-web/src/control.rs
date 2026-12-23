@@ -193,6 +193,11 @@ impl Connection {
     /// any build may say so once it has opened, and none before. The
     /// command is answered by [`Control::reread`], once the file was read
     /// again.
+    ///
+    /// This message, its answer and the opening before it
+    /// ([`Self::hello`]) are fixed for good: `c2 web revoke --all` of
+    /// every other version sends these bytes and reads these answers, so
+    /// no field is ever added to them or taken away. A test holds them.
     fn reread(&mut self, kind: &str, message: &Value) -> bool {
         let opened = matches!(self.stage, Stage::Open | Stage::Foreign);
         let asked = opened && kind == "reread" && json::exactly(message, ["type"]).is_some();
@@ -222,14 +227,21 @@ impl Connection {
     /// Reads what the command sent, without waiting and for no more than
     /// a turn's worth, and takes each whole message. False when the
     /// connection is over: it left, it failed, or it sent what is not in
-    /// order.
+    /// order. What it is owed by then is written first, once and without
+    /// waiting: a command of another build that sent its opening and its
+    /// command at once reads this web monitor's version from the opening
+    /// it is owed, and names it.
     fn hear(&mut self, site: &mut Site, build: &str, now: Now) -> bool {
         let mut buffer = [u8::default(); READ_BYTES];
-        visitors::turn(|| match self.stream.read(&mut buffer) {
+        let open = visitors::turn(|| match self.stream.read(&mut buffer) {
             Ok(0) => Step::Over,
             Ok(read) => self.heard(&buffer[..read], site, build, now),
             Err(error) => visitors::failed(&error),
-        })
+        });
+        if !open {
+            self.write();
+        }
+        open
     }
 
     /// Takes each whole message of what was read before and `bytes`, which
@@ -812,6 +824,22 @@ mod tests {
         command.say(PAIR);
         assert_eq!(desk.turn(), []);
         assert_eq!(command.heard(), None);
+    }
+
+    /// WCMD-06 (W12): a command of another build that sends its opening
+    /// and its command at once, as `c2` does, is still told this build
+    /// and version before its connection is closed: it names the version
+    /// that runs from that.
+    #[test]
+    fn wcmd_06_a_command_of_another_build_that_asks_at_once_is_told_the_version() {
+        for asked in ["{\"type\":\"list\"}", PAIR] {
+            let mut desk = desk();
+            let foreign = "{\"type\":\"hello\",\"build\":\"fedcba9876543210\"}";
+            let mut command = desk.sent(&[foreign, asked]);
+            assert_eq!(command.heard(), Some(hello()), "{asked}");
+            assert_eq!(command.heard(), None, "{asked}");
+            assert_eq!(desk.control.len(), 0, "{asked}");
+        }
     }
 
     /// W12, C5: `reread` is in order after the opening, from a command of

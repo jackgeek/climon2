@@ -15,7 +15,10 @@ address, whose QR code `c2 web pair` draws
 ([#1355](https://github.com/jackgeek/climon2/issues/1355)), which
 `c2 web revoke` and `c2 web edit` send, and `list`
 ([#1356](https://github.com/jackgeek/climon2/issues/1356)), which
-`c2 web list` sends. Nothing more of this page is implemented.**
+`c2 web list` sends, and `c2 web revoke --all`
+([#1357](https://github.com/jackgeek/climon2/issues/1357)), which sends
+`reread` and stops a web monitor that does not answer it. Nothing more of
+this page is implemented.**
 The commands themselves are decided on
 [Define c2 web's commands, flags and config.toml settings](https://github.com/jackgeek/climon2/issues/1142#issuecomment-7805274425).
 
@@ -70,7 +73,8 @@ The command sends `{"type":"hello","build":…}`. The web monitor answers
 When the builds differ, every command but one is refused by `c2`, which names
 the version still running. The exception is `reread`. It and `hello` never
 change between versions, so a new `c2` can still revoke browsers of an older
-web monitor.
+web monitor. Their bytes, and those of `reread_done`, are fixed for good:
+no later version adds a field to them or takes one away.
 
 ## Messages
 
@@ -95,8 +99,19 @@ The messages of a pairing:
 
 - `edit` and `revoke` change the files themselves, so they work with no web
   monitor running, and then send `reread`.
-- `revoke --all` waits 5 seconds for `reread_done`. With no answer it stops
-  the process. The other commands never do.
+- `revoke --all` removes its files first, and then waits 5 seconds, counted
+  from its start, for `reread_done`. With no answer it stops the process.
+  The other commands never do.
+- It stops a process only when that process is known to be this home's web
+  monitor: the home's web monitor lock is held and names the process, and
+  the system reports that process, running as the same OS user, at the
+  other end of this socket. Otherwise it stops nothing and ends with the
+  [climon2 error code](../../../../GLOSSARY.md#installation). Windows
+  reports no peer for the socket, so nothing is ever stopped there.
+- After `reread_done`, and after it stopped the process, `revoke --all`
+  removes again whatever was written to its files in between. When
+  something was, and the web monitor runs, it sends `reread` once more on a
+  new connection, within the same 5 seconds.
 - A connection that closes during a pairing cancels it, so ending
   `c2 web pair` leaves no code behind.
 - An unknown message, one out of order, and one with a field it should not
