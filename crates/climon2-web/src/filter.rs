@@ -63,8 +63,9 @@ impl Filter {
         match mem::take(&mut self.state) {
             State::Text => self.text(byte, passed),
             State::Escaped => self.escaped(byte, passed),
-            State::String => self.state = in_string(byte),
-            State::StringEscaped => self.string_escaped(byte, passed),
+            in_string @ (State::String | State::StringEscaped) => {
+                self.string(&in_string, byte, passed);
+            }
             State::Character(held, length) => self.character(held, length, byte, passed),
         }
     }
@@ -99,12 +100,14 @@ impl Filter {
         }
     }
 
-    /// The byte after an Escape in a string sequence: a backslash ends the
-    /// string with it. Any other byte follows an Escape that ended the
-    /// string and begins something new.
-    fn string_escaped(&mut self, byte: u8, passed: &mut Vec<u8>) {
-        if byte != b'\\' {
-            self.escaped(byte, passed);
+    /// A byte in a string sequence, which was at `at`. After an Escape,
+    /// a backslash ends the string with it, and any other byte follows an
+    /// Escape that ended the string and begins something new.
+    fn string(&mut self, at: &State, byte: u8, passed: &mut Vec<u8>) {
+        match (at, byte) {
+            (State::String, _) => self.state = in_string(byte),
+            (_, b'\\') => {}
+            _ => self.escaped(byte, passed),
         }
     }
 
@@ -127,13 +130,12 @@ impl Filter {
 /// How many bytes the character has that `first` begins: one for ASCII,
 /// two to four for the others. None for a byte that begins no character.
 fn length(first: u8) -> Option<usize> {
-    match first {
-        0x00..=0x7f => Some(1),
-        0xc2..=0xdf => Some(2),
-        0xe0..=0xef => Some(3),
-        0xf0..=0xf4 => Some(4),
-        _ => None,
+    if first.is_ascii() {
+        return Some(1);
     }
+    let mut firsts = [(0xc2..=0xdf, 2), (0xe0..=0xef, 3), (0xf0..=0xf4, 4)].into_iter();
+    let found = firsts.find(|(firsts, _)| firsts.contains(&first));
+    found.map(|(_, length)| length)
 }
 
 /// Whether `byte` is one that follows the first byte of a character.

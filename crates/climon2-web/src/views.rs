@@ -275,8 +275,9 @@ impl Open {
         browser: &Member,
         news: &mut News<'_>,
     ) -> Result<Message, bool> {
-        let message = self.shows(message)?;
-        let message = self.settles(message, news)?;
+        let message = self
+            .shows(message)
+            .and_then(|message| self.settles(message, news))?;
         let message = self.pairs(message, browser, news)?;
         let message = self.gives_key(message, news)?;
         let message = self.notifies(message, browser, news)?;

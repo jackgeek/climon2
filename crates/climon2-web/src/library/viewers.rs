@@ -60,6 +60,15 @@ pub(super) struct Standing {
     pub(super) restoring: bool,
 }
 
+impl Standing {
+    /// Whether a session that its user chose may still come to be taken:
+    /// it is not connected yet, so nobody was asked for control of it.
+    fn waits(&self) -> bool {
+        let unasked = self.view == "empty" || self.control.is_none();
+        self.session.is_some() && self.view != "placeholder" && unasked
+    }
+}
+
 /// A holder that selected no session.
 impl Default for Standing {
     fn default() -> Self {
@@ -185,6 +194,11 @@ impl Screen {
         self.since.or(self.painted.then_some(self.number))
     }
 
+    /// Whether the bytes `session` takes follow this screen.
+    fn follows(&self, session: &str) -> bool {
+        self.session == session && !self.stale
+    }
+
     /// Whether the picture is the session as it is now, drawn whole.
     fn current(&self) -> bool {
         self.painted && !self.stale
@@ -273,6 +287,23 @@ impl<H> Viewer<H> {
         self.report.size
     }
 
+    /// It reports `report`. Whether its size changed, for which a `show`
+    /// is due.
+    fn reports(&mut self, report: Report) -> bool {
+        let resized = self.report.size != report.size;
+        self.report = report;
+        self.due |= resized;
+        resized
+    }
+
+    /// It fell behind: what it drew is no picture of its session any
+    /// more.
+    fn behind(&mut self) -> bool {
+        self.screen = None;
+        self.due = true;
+        true
+    }
+
     /// Its user chose a session: what it drew is of no use any more.
     fn chose(&mut self) {
         self.screen = None;
@@ -288,8 +319,7 @@ impl<H> Viewer<H> {
     /// nothing more, and one that is not connected yet is waited for.
     fn takes_control(&mut self, standing: &Standing) -> bool {
         let takes = self.choosing && standing.view == "placeholder";
-        let waits = standing.view == "empty" || standing.control.is_none();
-        self.choosing = self.choosing && !takes && waits && standing.session.is_some();
+        self.choosing = self.choosing && standing.waits();
         takes
     }
 
@@ -325,20 +355,24 @@ impl<H> Viewer<H> {
         match heard {
             Heard::Bytes(session, bytes) => {
                 let screen = self.screen.as_mut();
-                let screen = screen.filter(|screen| screen.session == *session && !screen.stale)?;
+                let screen = screen.filter(|screen| screen.follows(session))?;
                 Some(screen.filter.pass(bytes))
             }
             Heard::Superseded(session) => {
-                if self.selected.as_ref() == Some(session) {
-                    self.due = true;
-                }
-                let screen = self.screen.as_mut();
-                if let Some(screen) = screen.filter(|screen| screen.session == *session) {
-                    screen.stale = true;
-                }
+                self.superseded(session);
                 None
             }
         }
+    }
+
+    /// The last restoration of `session` is one no more: what follows a
+    /// screen of that session follows it no longer, and when it is the
+    /// session selected, a new `show` is due.
+    fn superseded(&mut self, session: &String) {
+        self.due |= self.selected.as_ref() == Some(session);
+        let screen = self.screen.as_mut();
+        let screen = screen.filter(|screen| screen.session == *session);
+        screen.into_iter().for_each(|screen| screen.stale = true);
     }
 
     /// Lets go of a screen that is no picture of how its session `stands`
@@ -387,6 +421,51 @@ impl<H> Viewer<H> {
             number: self.numbered,
             restoration,
         }
+    }
+
+    /// The control period to make its `show` in, when one is due and can
+    /// be made as its session `stands`: this web monitor controls the
+    /// session, and the web view reported a size. It is due no longer.
+    fn owed(&mut self, standing: &Standing) -> Option<Period> {
+        let sized = self.due && self.report.size.is_some();
+        let period = standing.period.filter(|_| sized)?;
+        self.due = false;
+        Some(period)
+    }
+
+    /// The `show` of what its session `restored` to in `period`, when
+    /// that is at the size it reported. A restoration at another size is
+    /// not shown: the one that brings the session to its size supersedes
+    /// it, and the `show` is due again then. A screen too large for a
+    /// `show` leaves it with no picture.
+    fn restored(
+        &mut self,
+        standing: &Standing,
+        period: Period,
+        restored: Result<Restored, Unrestored>,
+    ) -> Option<Show> {
+        match restored {
+            Ok(restored) if Some(restored.size) == self.report.size => {
+                Some(self.shows(standing, period, restored))
+            }
+            Ok(_) | Err(Unrestored::Nothing) => None,
+            Err(Unrestored::TooLarge) => {
+                self.screen = None;
+                self.too_large = true;
+                None
+            }
+        }
+    }
+
+    /// The `selection` message for a session that `stands` so, when it is
+    /// another than the last it was told.
+    fn tells(&mut self, standing: &Standing) -> Option<String> {
+        let selection = self.selection(standing);
+        let changed = selection != self.told;
+        changed.then(|| {
+            self.told.clone_from(&selection);
+            selection
+        })
     }
 
     /// The `selection` message for a session that `stands` so.
@@ -440,8 +519,11 @@ impl<H: Copy + Eq> Viewers<H> {
         for heard in sessions.heard() {
             self.hears(&heard, exchange);
         }
-        let views: Vec<Viewing> = self.views.keys().copied().collect();
-        for view in views {
+        let views = self
+            .views
+            .iter()
+            .map(|(view, viewer)| (*view, viewer.holder));
+        for view in views.collect::<Vec<_>>() {
             self.settles(view, sessions, exchange);
         }
     }
@@ -477,45 +559,94 @@ impl<H: Copy + Eq> Viewers<H> {
         sessions: &mut S,
         exchange: &Exchange,
     ) {
-        let Some(viewer) = self.views.get_mut(&view) else {
-            return;
-        };
         match ask {
-            Ask::Report(report) => {
-                let resized = viewer.report.size != report.size;
-                viewer.report = report;
-                if resized {
-                    viewer.due = true;
-                    sessions.resize(holder, self);
-                }
-            }
+            Ask::Report(report) => self.reported(view, holder, report, sessions),
             Ask::Select(session) => {
-                let answer = sessions.select(holder, &session, self);
-                let chosen = self.views.get_mut(&view).filter(|_| answer.is_ok());
-                if let Some(viewer) = chosen {
-                    viewer.chose();
-                }
+                let answer = self.selected(view, holder, &session, sessions);
                 exchange.answer(view, answer);
             }
-            Ask::Painted(restoration) => {
-                if viewer.painted(restoration) {
-                    sessions.seen(self);
-                }
-            }
+            drawn => self.drew(view, holder, drawn, sessions),
+        }
+    }
+
+    /// Does `ask` of the web view `view`, the library's `holder`, when
+    /// it is about what the web view drew: that it drew a restoration
+    /// whole, what was typed on one, and that it fell behind.
+    fn drew<S: Sessions<Holder = H>>(
+        &mut self,
+        view: Viewing,
+        holder: H,
+        ask: Ask,
+        sessions: &mut S,
+    ) {
+        match ask {
+            Ask::Painted(restoration) => self.painted(view, restoration, sessions),
             Ask::Typed {
                 restoration,
                 kind,
                 bytes,
             } => {
-                if viewer.takes(restoration, kind) {
-                    sessions.typed(holder, kind, bytes, self);
-                }
+                let taken = self.change(view, |viewer| viewer.takes(restoration, kind));
+                let typed = Some((kind, bytes)).filter(|_| taken);
+                typed
+                    .into_iter()
+                    .for_each(|(kind, bytes)| sessions.typed(holder, kind, bytes, self));
             }
-            // What it drew is no picture of its session any more.
             Ask::CaughtUp => {
-                viewer.screen = None;
-                viewer.due = true;
+                self.change(view, Viewer::behind);
             }
+            // Done before this.
+            Ask::Report(_) | Ask::Select(_) => {}
+        }
+    }
+
+    /// The user of the web view `view`, the library's `holder`, chose
+    /// `session`. When the library has it so, what the web view drew is
+    /// of no use any more.
+    fn selected<S: Sessions<Holder = H>>(
+        &mut self,
+        view: Viewing,
+        holder: H,
+        session: &str,
+        sessions: &mut S,
+    ) -> Answer {
+        let answer = sessions.select(holder, session, self);
+        let chosen = self.views.get_mut(&view).filter(|_| answer.is_ok());
+        chosen.into_iter().for_each(Viewer::chose);
+        answer
+    }
+
+    /// The web view `view` drew the restoration of the `show` with the
+    /// number `restoration` whole. When that is the picture it has, the
+    /// library hears at once that its session is seen.
+    fn painted<S: Sessions<Holder = H>>(
+        &mut self,
+        view: Viewing,
+        restoration: u32,
+        sessions: &mut S,
+    ) {
+        if self.change(view, |viewer| viewer.painted(restoration)) {
+            sessions.seen(self);
+        }
+    }
+
+    /// What `change` gives for the web view `view`; false for one that
+    /// is not there.
+    fn change(&mut self, view: Viewing, change: impl FnOnce(&mut Viewer<H>) -> bool) -> bool {
+        self.views.get_mut(&view).is_some_and(change)
+    }
+
+    /// The web view `view`, the library's `holder`, reports `report`. A
+    /// changed size is the session's from now on.
+    fn reported<S: Sessions<Holder = H>>(
+        &mut self,
+        view: Viewing,
+        holder: H,
+        report: Report,
+        sessions: &mut S,
+    ) {
+        if self.change(view, |viewer| viewer.reports(report)) {
+            sessions.resize(holder, self);
         }
     }
 
@@ -529,49 +660,42 @@ impl<H: Copy + Eq> Viewers<H> {
         }
     }
 
-    /// Makes the `show` that `view` is due, when its session can give one
-    /// at the size it reported, and tells it its `selection` when that
-    /// changed.
+    /// Takes control for the web view `view`, the library's `holder`,
+    /// when its user chose a session that could not be taken then and can
+    /// be now.
+    fn honours<S: Sessions<Holder = H>>(&mut self, view: Viewing, holder: H, sessions: &mut S) {
+        let standing = sessions.standing(holder);
+        if self.change(view, |viewer| viewer.takes_control(&standing)) {
+            sessions.take(holder, self);
+        }
+    }
+
+    /// Makes the `show` that `view`, the library's `holder`, is due, when
+    /// its session can give one at the size it reported, and tells it its
+    /// `selection` when that changed.
     fn settles<S: Sessions<Holder = H>>(
         &mut self,
-        view: Viewing,
+        (view, holder): (Viewing, H),
         sessions: &mut S,
         exchange: &Exchange,
     ) {
+        self.honours(view, holder, sessions);
+        let standing = sessions.standing(holder);
         let budget = self.budget;
         let Some(viewer) = self.views.get_mut(&view) else {
             return;
         };
-        let holder = viewer.holder;
-        if viewer.takes_control(&sessions.standing(holder)) {
-            sessions.take(holder, self);
-        }
-        let Some(viewer) = self.views.get_mut(&view) else {
-            return;
-        };
-        let standing = sessions.standing(viewer.holder);
         viewer.selected.clone_from(&standing.session);
         viewer.keeps(&standing);
-        if let (true, Some(period), Some(size)) = (viewer.due, standing.period, viewer.size()) {
-            viewer.due = false;
-            match sessions.restoration(viewer.holder, budget) {
-                Ok(restored) if restored.size == size => {
-                    exchange.show(view, viewer.shows(&standing, period, restored));
-                }
-                // Not at its size yet: the restoration that brings it
-                // there supersedes this one, and the `show` is due again.
-                Ok(_) | Err(Unrestored::Nothing) => {}
-                Err(Unrestored::TooLarge) => {
-                    viewer.screen = None;
-                    viewer.too_large = true;
-                }
-            }
+        if let Some(period) = viewer.owed(&standing) {
+            let restored = sessions.restoration(holder, budget);
+            let show = viewer.restored(&standing, period, restored);
+            show.into_iter().for_each(|show| exchange.show(view, show));
         }
-        let selection = viewer.selection(&standing);
-        if selection != viewer.told {
-            exchange.select(view, selection.clone());
-            viewer.told = selection;
-        }
+        let selection = viewer.tells(&standing);
+        selection
+            .into_iter()
+            .for_each(|selection| exchange.select(view, selection));
     }
 }
 

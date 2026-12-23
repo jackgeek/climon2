@@ -211,20 +211,30 @@ impl Report {
     /// One that is scrolled back shows older output, so its session is
     /// seen at most.
     pub(crate) fn shown(&self) -> showing::Report {
-        let presence = match self.presence {
-            Presence::Covered => showing::Presence::Covered,
-            Presence::Glanced => showing::Presence::Glanced,
-            Presence::Viewed => showing::Presence::Viewed,
-        };
-        let most = match (self.visible, self.scrolled) {
+        showing::Report {
+            presence: self.presence.said().min(self.most()),
+            focused: self.focused && self.visible,
+            size: self.size.as_ref().map(|size| (size.columns, size.rows)),
+        }
+    }
+
+    /// The most that the page shows of its session, whatever it says.
+    fn most(&self) -> showing::Presence {
+        match (self.visible, self.scrolled) {
             (false, _) => showing::Presence::Covered,
             (true, true) => showing::Presence::Glanced,
             (true, false) => showing::Presence::Viewed,
-        };
-        showing::Report {
-            presence: presence.min(most),
-            focused: self.focused && self.visible,
-            size: self.size.as_ref().map(|size| (size.columns, size.rows)),
+        }
+    }
+}
+
+impl Presence {
+    /// What the page says of its session, as the monitor library is told.
+    fn said(&self) -> showing::Presence {
+        match self {
+            Self::Covered => showing::Presence::Covered,
+            Self::Glanced => showing::Presence::Glanced,
+            Self::Viewed => showing::Presence::Viewed,
         }
     }
 }

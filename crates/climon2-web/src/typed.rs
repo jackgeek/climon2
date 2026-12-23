@@ -20,17 +20,18 @@ const HEAD: usize = 5;
 pub(crate) fn read(message: &[u8]) -> Option<Ask> {
     let (head, bytes) = message.split_at_checked(HEAD)?;
     let (number, kind) = head.split_at(4);
-    let kind = match kind {
-        [0] => Kind::Keys,
-        [1] => Kind::Pointer,
-        _ => return None,
-    };
     let typed = Ask::Typed {
         restoration: u32::from_be_bytes(number.try_into().ok()?),
-        kind,
+        kind: kind_of(kind[0])?,
         bytes: bytes.to_vec(),
     };
     (!bytes.is_empty()).then_some(typed)
+}
+
+/// What the byte `kind` says the input is. None for a byte that names no
+/// kind.
+fn kind_of(kind: u8) -> Option<Kind> {
+    [Kind::Keys, Kind::Pointer].get(usize::from(kind)).copied()
 }
 
 #[cfg(test)]

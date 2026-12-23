@@ -136,13 +136,7 @@ impl Open {
     /// as an error, and otherwise the message back.
     pub(super) fn shows(&mut self, message: Message) -> Result<Message, bool> {
         match message {
-            Message::SessionSelect { id, session } => {
-                let taken = self.requests.awaits(id);
-                if taken {
-                    self.shows.line.ask(Ask::Select(session));
-                }
-                Err(taken)
-            }
+            Message::SessionSelect { id, session } => Err(self.selects(id, session)),
             Message::Report(report) => {
                 self.shows.line.ask(Ask::Report(report.shown()));
                 Err(true)
@@ -150,6 +144,17 @@ impl Open {
             Message::Ack { restoration, bytes } => Err(self.shows.acked(restoration, bytes)),
             other => Ok(other),
         }
+    }
+
+    /// Takes the `session_select` with the number `id` for `session`:
+    /// the library's thread is asked, and its answer is awaited. False
+    /// for a number that does not rise, which asks nothing.
+    fn selects(&mut self, id: u64, session: String) -> bool {
+        let taken = self.requests.awaits(id);
+        if taken {
+            self.shows.line.ask(Ask::Select(session));
+        }
+        taken
     }
 
     /// The answer of the library's thread to the web view's
