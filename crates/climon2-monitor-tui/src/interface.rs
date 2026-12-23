@@ -770,9 +770,49 @@ mod tests {
             }
             let removed = std::fs::remove_dir(&self.path);
             if let (Err(error), false) = (removed, std::thread::panicking()) {
-                panic!("removing {}: {error}", self.path.display());
+                let left = left_in(&self.path);
+                panic!(
+                    "removing {}: {error}; it holds {left:?}",
+                    self.path.display()
+                );
             }
         }
+    }
+
+    /// The names of what `directory` holds, in order: what a monitor left
+    /// in a runtime directory that should be empty once it has stopped.
+    fn left_in(directory: &std::path::Path) -> Vec<String> {
+        let entries = std::fs::read_dir(directory).into_iter().flatten().flatten();
+        let mut names: Vec<_> = entries
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// #439: a runtime directory that is not empty when its monitor has
+    /// stopped fails its test with the names of what was left in it.
+    #[test]
+    fn a_runtime_directory_left_with_files_fails_naming_them() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("runtime");
+        std::fs::create_dir(&path).unwrap();
+        std::fs::write(path.join("b.sock"), b"").unwrap();
+        std::fs::write(path.join("a.sock"), b"").unwrap();
+        let runtime = Runtime {
+            path: path.clone(),
+            kept: false,
+        };
+        let failure = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(runtime)));
+        let failure = failure.expect_err("the directory is not empty");
+        let message = failure.downcast_ref::<String>().unwrap();
+        let start = format!("removing {}: ", path.display());
+        assert!(message.starts_with(&start), "{message}");
+        assert!(
+            message.ends_with(r#"; it holds ["a.sock", "b.sock"]"#),
+            "{message}"
+        );
+        assert!(path.exists());
     }
 
     /// A started interface whose monitor shuts down when it is dropped, a
@@ -785,6 +825,7 @@ mod tests {
         /// is kept when it did not stop cleanly.
         fn drop(&mut self) {
             let monitor = &mut self.0.monitor;
+            let used = monitor.runtime().to_owned();
             monitor.shut_down();
             crate::give_up::wait_for("the monitor's shutdown", || {
                 if monitor.waiting(climon2_monitor::shutdown_now()).is_none() {
@@ -799,6 +840,10 @@ mod tests {
             if !std::thread::panicking() {
                 let runtime = self.1.path.display();
                 assert!(stopped, "{verdict:?}; {runtime} is left");
+                // The directory removed is the one the monitor itself
+                // used, so a monitor that moves its own cannot pass while
+                // leaving it behind (#439).
+                assert_eq!(used, self.1.path, "the monitor's runtime directory");
             }
         }
     }
