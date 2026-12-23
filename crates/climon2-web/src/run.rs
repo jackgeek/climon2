@@ -2,8 +2,9 @@
 use crate::{
     Error,
     clock::{self, Clock, Now},
-    control,
+    control, edit,
     library::{self, Library, Verdict},
+    list,
     log::{self, Log},
     pair,
     push::{self, Subscribers},
@@ -46,6 +47,8 @@ fn carry_out(arguments: WebArgs, home: &Path) -> Result<u32, Error> {
     match arguments {
         WebArgs::Run(replaced) => Ok(logged(home, |log| web(home, &replaced, log))?),
         WebArgs::Pair(address) => pair::pair(home, address.as_ref()),
+        WebArgs::List { json } => list::list(home, json),
+        WebArgs::Edit { browser, name } => edit::edit(home, &browser, &name),
         WebArgs::Revoke(browser) => revoke::revoke(home, &browser),
     }
 }

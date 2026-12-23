@@ -25,10 +25,6 @@ pub(crate) struct Signed {
     /// at.
     pub(crate) browser: Paired,
     /// When its connection was accepted, on the monotonic clock.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the browsers message of #1360 states it")
-    )]
     pub(crate) since: Duration,
 }
 

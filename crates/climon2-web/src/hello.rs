@@ -1,7 +1,7 @@
 //! What a web view that has signed in may send so far (web view protocol,
 //! Messages from the web view): `hello` once, and after it `ping`, `pong`,
 //! `preference_set`, `pairing_start`, `pairing_approve`,
-//! `pairing_cancel`, `browser_revoke`, `notifications_key`,
+//! `pairing_cancel`, `browser_rename`, `browser_revoke`, `notifications_key`,
 //! `notifications_on`, `notifications_off`, `notifications_hide_names`,
 //! `passkey_begin`, `passkey_add` and `passkey_revoke`. A message that is none of these, or
 //! that is not exactly what the protocol says of its fields, is a protocol
@@ -36,6 +36,13 @@ pub(crate) enum Message {
     /// A request to cancel the pairing this paired browser started.
     PairingCancel {
         id: u64,
+    },
+    /// A request to give the paired browser with the browser ID
+    /// `browser`, which may be the web view's own, the name `name`.
+    BrowserRename {
+        id: u64,
+        browser: String,
+        name: String,
     },
     /// A request to revoke the paired browser with the browser ID
     /// `browser`, which may be the web view's own.
@@ -185,6 +192,7 @@ pub(crate) mod tests {
             "pairing_start",
             "pairing_approve",
             "pairing_cancel",
+            "browser_rename",
             "browser_revoke",
             "notifications_key",
             "notifications_on",
@@ -272,6 +280,35 @@ pub(crate) mod tests {
             ("\"bell\"", "null"),
             ("true", "true,\"value\":true"),
             ("true", "true,\"other\":1"),
+        ] {
+            let changed = text.replacen(part, wrong, 1);
+            assert_ne!(changed, text);
+            assert_eq!(read(&changed), None, "{changed}");
+        }
+    }
+
+    /// A request to rename a browser has a number, a browser ID and a
+    /// name, each once and nothing else.
+    #[test]
+    fn a_browser_rename_is_read_as_the_protocol_says() {
+        let text = r#"{"type":"browser_rename","id":7,"browser":"5f2c91ab","name":"Desk"}"#;
+        let rename = Message::BrowserRename {
+            id: 7,
+            browser: "5f2c91ab".to_owned(),
+            name: "Desk".to_owned(),
+        };
+        assert_eq!(read(text), Some(rename));
+        for (part, wrong) in [
+            ("\"id\":7,", ""),
+            ("\"browser\":\"5f2c91ab\",", ""),
+            (",\"name\":\"Desk\"", ""),
+            ("\"id\":7", "\"id\":-1"),
+            ("\"id\":7", "\"id\":7,\"id\":8"),
+            ("\"5f2c91ab\"", "1"),
+            ("\"Desk\"", "null"),
+            ("\"Desk\"", "7"),
+            ("\"Desk\"", "\"Desk\",\"name\":\"Desk\""),
+            ("\"Desk\"", "\"Desk\",\"all\":true"),
         ] {
             let changed = text.replacen(part, wrong, 1);
             assert_ne!(changed, text);

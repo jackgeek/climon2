@@ -290,7 +290,7 @@ pub(crate) mod tests {
         let flags = flags.iter().map(std::ffi::OsString::from);
         match WebArgs::parse(flags).unwrap() {
             WebArgs::Run(replaced) => replaced,
-            WebArgs::Pair(_) | WebArgs::Revoke(_) => panic!("flags, not a verb"),
+            _ => panic!("flags, not a verb"),
         }
     }
 

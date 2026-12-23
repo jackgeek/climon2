@@ -57,6 +57,9 @@ enum Stage {
     /// It asked for the file of paired browsers to be read again, and is
     /// answered once that is done: nothing more is in order.
     Rereading,
+    /// It asked who is connected, and is answered at the end of the turn:
+    /// nothing more is in order.
+    Listing,
     /// Its command is done: nothing more is in order.
     Done,
 }
@@ -109,6 +112,7 @@ impl Connection {
         let taken = message(line).map(|(kind, message)| match (self.stage, kind.as_str()) {
             (Stage::Opening, "hello") => self.hello(&message, build),
             (Stage::Open, "pair") => self.pair(&message, site, now),
+            (Stage::Open, "list") => self.list(&message),
             (Stage::Pairing, kind) => self.decide(kind, &message, site, now),
             (_, kind) => self.reread(kind, &message),
         });
@@ -163,6 +167,16 @@ impl Connection {
             "replaced": begun.replaced,
         }));
         true
+    }
+
+    /// `list`: the command asks who is connected, and is answered by
+    /// [`Control::list`] once the turn has attended to its web views.
+    fn list(&mut self, message: &Value) -> bool {
+        let asked = json::exactly(message, ["type"]).is_some();
+        if asked {
+            self.stage = Stage::Listing;
+        }
+        asked
     }
 
     /// A message of the type `kind` that is `reread`, and no other: the
@@ -409,6 +423,24 @@ impl Control {
             }
             kept
         });
+    }
+
+    /// Whether a command asked who is connected, and is still to be
+    /// answered.
+    pub(crate) fn lists(&self) -> bool {
+        let mut stages = self.connections.iter().map(|held| held.stage);
+        stages.any(|stage| stage == Stage::Listing)
+    }
+
+    /// Answers each command that asked who is connected with `list`, the
+    /// `list` message, which ends its command.
+    pub(crate) fn list(&mut self, list: &str) {
+        let asking = |connection: &&mut Connection| connection.stage == Stage::Listing;
+        for connection in self.connections.iter_mut().filter(asking) {
+            connection.stage = Stage::Done;
+            connection.unsent.extend_from_slice(list.as_bytes());
+            connection.unsent.push(b'\n');
+        }
     }
 
     /// When a command asked since this was last called for the file of
@@ -813,6 +845,69 @@ mod tests {
         assert_eq!(read_again, 2, "the file is read again all the same");
         desk.control.reread(|| read_again += 1);
         assert_eq!(read_again, 2);
+    }
+
+    /// W12, C5, C11: `list` is in order after the opening from a command
+    /// of this build. Each command that asked is answered with the list
+    /// it is given, once, and its connection ends then. A command that
+    /// did not ask is told nothing of it.
+    #[test]
+    fn list_is_answered_with_the_list_once() {
+        const LIST: &str = "{\"type\":\"list\"}";
+        let listed = "{\"browsers\":[],\"passkeys\":[],\"type\":\"list\"}";
+        let mut desk = desk();
+        assert!(!desk.control.lists());
+        let mut idle = desk.sent(&[HELLO]);
+        assert!(!desk.control.lists(), "nobody asked");
+        desk.control.list(listed);
+        let mut first = desk.sent(&[HELLO, LIST]);
+        let mut second = desk.sent(&[HELLO, LIST]);
+        assert!(desk.control.lists());
+        for command in [&mut first, &mut second, &mut idle] {
+            assert_eq!(command.heard(), Some(hello()));
+            assert!(command.waits(), "not before the list is made");
+        }
+        desk.control.list(listed);
+        assert!(!desk.control.lists(), "each is answered once");
+        desk.turn();
+        for command in [&mut first, &mut second] {
+            let heard = command.heard().unwrap();
+            assert_eq!(heard, serde_json::from_str::<Value>(listed).unwrap());
+            assert_eq!(command.heard(), None, "its command is done");
+        }
+        assert!(idle.waits());
+        assert_eq!(desk.control.len(), 1);
+        desk.control.list("{\"type\":\"never\"}");
+        desk.turn();
+        assert!(idle.waits(), "it did not ask");
+    }
+
+    /// A `list` before the opening, from a command of another build, one
+    /// with a member it should not have, and anything sent after one
+    /// close the connection, which is given no list.
+    #[test]
+    fn a_list_that_is_not_in_order_closes_its_connection() {
+        const LIST: &str = "{\"type\":\"list\"}";
+        let foreign = "{\"type\":\"hello\",\"build\":\"fedcba9876543210\"}";
+        for lines in [
+            &[LIST][..],
+            &[foreign, LIST],
+            &[HELLO, "{\"type\":\"list\",\"all\":true}"],
+            &[HELLO, LIST, LIST],
+            &[HELLO, LIST, "{\"type\":\"reread\"}"],
+            &[HELLO, "{\"type\":\"reread\"}", LIST],
+            &[HELLO, PAIR, LIST],
+        ] {
+            let mut desk = desk();
+            let mut command = desk.sent(lines);
+            assert!(!desk.control.lists(), "{lines:?}");
+            desk.control.list("{\"type\":\"list\"}");
+            desk.turn();
+            let said: Vec<Value> = std::iter::from_fn(|| command.heard()).collect();
+            let listed = said.iter().any(|said| said["type"] == "list");
+            assert!(!listed, "{lines:?}: {said:?}");
+            assert_eq!(desk.control.len(), 0, "{lines:?}");
+        }
     }
 
     /// A `reread` before the opening, one with a member it should not

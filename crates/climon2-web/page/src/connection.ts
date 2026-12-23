@@ -30,6 +30,7 @@ const KNOWN = [
   "sessions",
   "selection",
   "preferences",
+  "browsers",
   "pairing",
   "notice",
   "ping",

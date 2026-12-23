@@ -1,0 +1,508 @@
+//! The list of a climon2 home's paired browsers and passkeys (resolution
+//! #236, item 15; #1132, items 15 and 16; #1142, items 11 and 13): what
+//! `c2 web list`, the `list` answer of the command socket and the
+//! `browsers` message of a web view all hold, made here and nowhere else.
+//!
+//! - A row is a paired browser, which is one key at one address, or a
+//!   passkey. It holds nothing that proves a pairing, and nothing of a
+//!   session: the list says who can get in and who is connected, never
+//!   what a web view shows.
+//! - A browser has a browser ID and a passkey a passkey ID. Either
+//!   names its row to `c2 web revoke`.
+//! - A name is text that a browser supplied. It is plain data here, as
+//!   it was cleaned and cut when it was kept ([`crate::supplied`]).
+//! - How many web views a browser has, and since when, is known to a
+//!   web monitor that runs and to nothing else. Whoever cannot ask one
+//!   says that it is not known, and never that nobody is connected.
+//! - A browser's last use is the one its file holds ([`crate::uses`]),
+//!   which is up to an hour old while the browser is connected.
+use crate::{
+    browsers::{self, Paired},
+    passkeys::{Passkey, Passkeys},
+};
+use climon2_platform::randomness;
+use serde_json::{Value, json};
+use std::{io, path::Path};
+
+/// A web view that is connected: its paired browser, and when its
+/// connection was accepted, in seconds since the Unix epoch.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Viewing<'a> {
+    pub(crate) browser: &'a Paired,
+    pub(crate) since: u64,
+}
+
+/// What is known of a paired browser's web views.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Live {
+    /// No web monitor said: one may run, and did not answer.
+    Unknown,
+    /// It has none.
+    Away,
+    /// It has `views` of them, the earliest since `since`, in seconds
+    /// since the Unix epoch.
+    Here { views: u64, since: u64 },
+}
+
+impl Live {
+    /// What `viewing`, every web view that is connected, says of the
+    /// paired browser `of`.
+    pub(crate) fn of(of: &Paired, viewing: &[Viewing<'_>]) -> Self {
+        let its = viewing.iter().filter(|view| view.browser.is(of));
+        let since = its.map(|view| view.since);
+        match (since.clone().count(), since.min()) {
+            (views, Some(since)) => Self::Here {
+                views: views as u64,
+                since,
+            },
+            _ => Self::Away,
+        }
+    }
+
+    /// What the row `row` of a `list` answer says of its browser's web
+    /// views: none, or how many with the time since when. Not known, when
+    /// it says neither.
+    fn said(row: &Value) -> Self {
+        match (row["views"].as_u64(), row["since"].as_u64()) {
+            (Some(0), None) => Self::Away,
+            (Some(views), Some(since)) if views > 0 => Self::Here { views, since },
+            _ => Self::Unknown,
+        }
+    }
+
+    /// The `views` and `since` of a row: both null when they are not
+    /// known.
+    fn fields(self) -> (Option<u64>, Option<u64>) {
+        match self {
+            Self::Unknown => (None, None),
+            Self::Away => (Some(0), None),
+            Self::Here { views, since } => (Some(views), Some(since)),
+        }
+    }
+}
+
+/// What `rows`, the rows of browsers in a web monitor's `list` answer, say
+/// of the web views of `paired`: what the row of that browser at that
+/// address says, and that it has none when there is no such row.
+pub(crate) fn answered(rows: &[Value], paired: &Paired) -> Live {
+    let (id, address) = (paired.id(), &paired.browser.address);
+    let its = |row: &&Value| row["id"] == id.as_str() && row["address"] == address.as_str();
+    rows.iter().find(its).map_or(Live::Away, Live::said)
+}
+
+/// The row of the paired browser `paired`, whose web views are `live`.
+fn browser(paired: &Paired, live: Live) -> Value {
+    let (views, since) = live.fields();
+    json!({
+        "id": paired.id(),
+        "name": paired.browser.name.text(),
+        "address": paired.browser.address,
+        "paired": paired.paired,
+        "last_used": paired.last_used(),
+        "views": views,
+        "since": since,
+    })
+}
+
+/// The row of `passkey`. Nothing uses a passkey yet, so none has a last
+/// use.
+fn passkey(passkey: &Passkey) -> Value {
+    json!({
+        "id": passkey.id(),
+        "name": passkey.name.text(),
+        "added": passkey.added,
+        "last_used": null,
+    })
+}
+
+/// The paired browsers and the passkeys of one climon2 home, each as its
+/// file was read: a file that could not be read is its failure, and takes
+/// nothing from the other.
+#[derive(Debug)]
+pub(crate) struct Stored {
+    pub(crate) browsers: io::Result<Vec<Paired>>,
+    pub(crate) passkeys: io::Result<Vec<Passkey>>,
+}
+
+impl Stored {
+    /// What the files of the `web` folder `folder` hold now. Nothing is
+    /// made or changed for the asking.
+    pub(crate) fn read(folder: &Path) -> Self {
+        Self {
+            browsers: browsers::read(folder),
+            passkeys: Passkeys::of(folder, randomness::fill).all(),
+        }
+    }
+
+    /// The rows of the browsers, in the order they were paired, each with
+    /// what `live` says of its web views. None for a file that could not
+    /// be read.
+    pub(crate) fn browsers(&self, live: impl Fn(&Paired) -> Live) -> Option<Vec<Value>> {
+        let paired = self.browsers.as_ref().ok()?;
+        Some(paired.iter().map(|one| browser(one, live(one))).collect())
+    }
+
+    /// The rows of the passkeys, in the order they were added. None for a
+    /// file that could not be read.
+    pub(crate) fn passkeys(&self) -> Option<Vec<Value>> {
+        let kept = self.passkeys.as_ref().ok()?;
+        Some(kept.iter().map(passkey).collect())
+    }
+
+    /// The message of the type `kind` that a web monitor makes of the
+    /// list, where `viewing` is every web view that is connected. While a
+    /// file cannot be read it lists nothing, as nobody is signed in by it
+    /// then.
+    pub(crate) fn message(&self, kind: &str, viewing: &[Viewing<'_>]) -> String {
+        let browsers = self.browsers(|paired| Live::of(paired, viewing));
+        let message = json!({
+            "type": kind,
+            "browsers": browsers.unwrap_or_default(),
+            "passkeys": self.passkeys().unwrap_or_default(),
+        });
+        message.to_string()
+    }
+}
+
+/// The list of a web monitor that runs: what its web views are told of
+/// it.
+#[derive(Debug)]
+pub(crate) struct Listing {
+    /// The home's `web` folder, which holds the two files.
+    folder: std::path::PathBuf,
+    /// The newest `browsers` message.
+    message: String,
+}
+
+impl Listing {
+    /// Of the web monitor whose files are in the `web` folder `folder`.
+    pub(crate) fn of(folder: &Path) -> Self {
+        Self {
+            folder: folder.to_owned(),
+            message: String::new(),
+        }
+    }
+
+    /// The newest `browsers` message, as the last turn that had somebody
+    /// to tell made it.
+    pub(crate) fn message(&self) -> &str {
+        &self.message
+    }
+
+    /// The end of a turn, in which `viewing` is every web view that is
+    /// connected: reads the files and makes the `browsers` message of
+    /// what they hold now, and the `list` answer when a command `asked`
+    /// for it. The files are read only while there is somebody to tell: a
+    /// web view, or such a command.
+    pub(crate) fn turn(&mut self, viewing: &[Viewing<'_>], asked: bool) -> Option<String> {
+        if viewing.is_empty() && !asked {
+            return None;
+        }
+        let stored = Stored::read(&self.folder);
+        self.message = stored.message("browsers", viewing);
+        asked.then(|| stored.message("list", viewing))
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    // Each expectation is written from WREV-05 of the web monitor
+    // acceptance documents, from resolutions #236 (item 15), #1132 (items
+    // 15 and 16) and #1142 (items 11 and 13), and from the protocol's
+    // pages of the `browsers` message and of `list`.
+    use super::*;
+    use crate::{
+        control::LINE_MOST,
+        key::tests::{BASE_POINT, DOUBLED, ID_OF_BASE, ID_OF_DOUBLED, PASSKEY_OF_DOUBLED},
+        pairing::tests::browser as named,
+        passkeys::tests::{counted, passkey},
+        revoke::tests::{Folder, THEN},
+        socket::MESSAGE_MOST,
+        supplied::Supplied,
+    };
+    use std::{fs, time::Duration};
+
+    pub(crate) const HERE: &str = "http://localhost:7280";
+    pub(crate) const THERE: &str = "https://buildbox.example.net";
+    const DAY: Duration = Duration::from_secs(86_400);
+
+    /// The pairing of the key `hex` under `name` at `address`, made at
+    /// `paired`.
+    fn pairing(hex: &str, name: &str, address: &str, paired: Duration) -> Paired {
+        let mut browser = named(hex, name);
+        browser.address = address.to_owned();
+        Paired::at(browser, paired.as_secs())
+    }
+
+    /// The pairings of [`home`], in the order they were made.
+    pub(crate) fn pairings() -> [Paired; 3] {
+        [
+            pairing(BASE_POINT, "Phone", HERE, THEN),
+            pairing(DOUBLED, "Laptop", HERE, THEN + DAY),
+            pairing(BASE_POINT, "Phone, away", THERE, THEN + 2 * DAY),
+        ]
+    }
+
+    /// A `web` folder with the paired browsers "Phone" and "Laptop" at
+    /// `localhost`, the phone's key paired at a public address as "Phone,
+    /// away" too, each a day after the one before, and the passkey "Key".
+    pub(crate) fn home() -> Folder {
+        let folder = Folder::new();
+        for paired in pairings() {
+            let at = Duration::from_secs(paired.paired);
+            browsers::add(folder.path(), &paired.browser, at).unwrap();
+        }
+        let passkeys = Passkeys::of(folder.path(), counted);
+        passkeys.begin().unwrap();
+        passkeys.add(passkey(&[1], "Key")).unwrap();
+        folder
+    }
+
+    fn viewing(browser: &Paired, since: u64) -> Viewing<'_> {
+        Viewing { browser, since }
+    }
+
+    /// D15: a browser has the web views of its own pairing, which is its
+    /// key at its address, whatever it is called, and has them since the
+    /// earliest of them was connected. One with none is away.
+    #[test]
+    fn a_browser_has_the_web_views_of_its_pairing_since_the_earliest() {
+        let [phone, laptop, away] = pairings();
+        let renamed = pairing(BASE_POINT, "Renamed", HERE, Duration::ZERO);
+        let connected = [
+            viewing(&phone, 70),
+            viewing(&away, 20),
+            viewing(&renamed, 50),
+            viewing(&phone, 60),
+        ];
+        let here = |views, since| Live::Here { views, since };
+        assert_eq!(Live::of(&phone, &connected), here(3, 50));
+        assert_eq!(Live::of(&away, &connected), here(1, 20));
+        assert_eq!(Live::of(&laptop, &connected), Live::Away);
+        assert_eq!(Live::of(&phone, &[]), Live::Away);
+        assert_eq!(Live::of(&phone, &connected[..1]), here(1, 70));
+    }
+
+    /// What a `list` answer says of a browser is what its row for that
+    /// browser at that address says. A browser without a row has no web
+    /// view. A row that says neither none nor how many since when says
+    /// nothing that is known.
+    #[test]
+    fn a_list_answer_says_who_is_connected_or_that_it_is_not_known() {
+        let [phone, laptop, away] = pairings();
+        let row = |id: &str, address: &str, views: Value, since: Value| json!({ "id": id, "address": address, "views": views, "since": since });
+        let rows = [
+            row(ID_OF_BASE, THERE, json!(2), json!(90)),
+            row(ID_OF_BASE, HERE, json!(0), json!(null)),
+        ];
+        let here = Live::Here {
+            views: 2,
+            since: 90,
+        };
+        assert_eq!(answered(&rows, &away), here);
+        assert_eq!(answered(&rows, &phone), Live::Away);
+        assert_eq!(answered(&rows, &laptop), Live::Away, "no row");
+        assert_eq!(answered(&[], &phone), Live::Away);
+        for (views, since) in [
+            (json!(0), json!(90)),
+            (json!(2), json!(null)),
+            (json!("2"), json!(90)),
+            (json!(2), json!("90")),
+            (json!(-1), json!(90)),
+            (json!(null), json!(null)),
+            (json!(1.5), json!(90)),
+        ] {
+            let rows = [row(ID_OF_DOUBLED, HERE, views.clone(), since.clone())];
+            assert_eq!(
+                answered(&rows, &laptop),
+                Live::Unknown,
+                "{views} since {since}"
+            );
+        }
+        let one = [row(ID_OF_DOUBLED, HERE, json!(1), json!(0))];
+        let since_the_epoch = Live::Here { views: 1, since: 0 };
+        assert_eq!(answered(&one, &laptop), since_the_epoch);
+        let named = [json!({ "id": 5, "address": HERE, "views": 1, "since": 1 })];
+        assert_eq!(answered(&named, &laptop), Live::Away, "its ID is text");
+    }
+
+    /// WREV-05 (P15, D4, D15, D16): a browser's row holds its browser ID,
+    /// its name, its address, when it was paired and last used, how many
+    /// web views it has and since when, and nothing else. A passkey's
+    /// holds its passkey ID, its name and when it was added, and no last
+    /// use yet. The rows are in the order of the files, and a name is
+    /// plain data.
+    #[test]
+    fn wrev_05_a_row_holds_what_the_list_shows_and_nothing_else() {
+        let folder = home();
+        let [phone, _, away] = pairings();
+        let used = THEN + 3 * DAY;
+        browsers::used(folder.path(), &[(&away, used)]).unwrap();
+        let stored = Stored::read(folder.path());
+        let live = |paired: &Paired| match paired.browser.name.text() {
+            "Phone" => Live::Here {
+                views: 2,
+                since: 1_797_500_000,
+            },
+            "Laptop" => Live::Away,
+            _ => Live::Unknown,
+        };
+        let then = THEN.as_secs();
+        let browsers = json!([
+            {
+                "id": ID_OF_BASE, "name": "Phone", "address": HERE, "paired": then,
+                "last_used": then, "views": 2, "since": 1_797_500_000_u64,
+            },
+            {
+                "id": ID_OF_DOUBLED, "name": "Laptop", "address": HERE,
+                "paired": then + 86_400, "last_used": then + 86_400, "views": 0, "since": null,
+            },
+            {
+                "id": ID_OF_BASE, "name": "Phone, away", "address": THERE,
+                "paired": then + 172_800, "last_used": then + 259_200, "views": null,
+                "since": null,
+            },
+        ]);
+        assert_eq!(json!(stored.browsers(live)), browsers);
+        let passkeys = json!([
+            { "id": PASSKEY_OF_DOUBLED, "name": "Key", "added": then, "last_used": null },
+        ]);
+        assert_eq!(json!(stored.passkeys()), passkeys);
+
+        let connected = [viewing(&phone, 7), viewing(&phone, 5)];
+        let message: Value = serde_json::from_str(&stored.message("browsers", &connected)).unwrap();
+        assert_eq!(message["type"], "browsers");
+        assert_eq!(message["passkeys"], passkeys);
+        let lives: Vec<_> = message["browsers"].as_array().unwrap().iter().collect();
+        let lives: Vec<_> = lives
+            .iter()
+            .map(|row| (&row["views"], &row["since"]))
+            .collect();
+        let none = (&json!(0), &json!(null));
+        assert_eq!(lives, [(&json!(2), &json!(5)), none, none]);
+        assert_eq!(message.as_object().unwrap().len(), 3);
+        let list: Value = serde_json::from_str(&stored.message("list", &connected)).unwrap();
+        assert_eq!(list["type"], "list");
+        assert_eq!(list["browsers"], message["browsers"]);
+        assert_eq!(list["passkeys"], message["passkeys"]);
+    }
+
+    /// A name that needs escaping is escaped as JSON is, and is the same
+    /// text again once it is read: nothing in it ends its field.
+    #[test]
+    fn a_name_is_plain_data_in_a_row() {
+        let name = "a\"b\\c</script>\u{202e}é";
+        let stored = Stored {
+            browsers: Ok(vec![pairing(BASE_POINT, name, HERE, THEN)]),
+            passkeys: Ok(vec![passkey(&[1], name)]),
+        };
+        let text = stored.message("browsers", &[]);
+        assert_eq!(text.lines().count(), 1);
+        let message: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(message["browsers"][0]["name"], name);
+        assert_eq!(message["passkeys"][0]["name"], name);
+    }
+
+    /// C5, P1: reading makes and changes nothing. A home without a `web`
+    /// folder, and one without the files, has nobody paired and no
+    /// passkey. A file that cannot be read is its own failure and takes
+    /// nothing from the other; a web monitor's message lists nothing of
+    /// it.
+    #[test]
+    fn a_file_that_cannot_be_read_takes_nothing_from_the_other() {
+        let parent = tempfile::tempdir().unwrap();
+        let missing = parent.path().join("web");
+        let stored = Stored::read(&missing);
+        assert_eq!(stored.browsers(|_| Live::Away), Some(Vec::new()));
+        assert_eq!(stored.passkeys(), Some(Vec::new()));
+        assert!(!missing.exists(), "no folder is made for the asking");
+        let empty = Folder::new();
+        let nobody = "{\"browsers\":[],\"passkeys\":[],\"type\":\"list\"}";
+        assert_eq!(Stored::read(empty.path()).message("list", &[]), nobody);
+        assert_eq!(fs::read_dir(empty.path()).unwrap().count(), 0);
+
+        let folder = home();
+        fs::write(folder.path().join("browsers.json"), "{").unwrap();
+        let stored = Stored::read(folder.path());
+        assert_eq!(stored.browsers(|_| Live::Away), None);
+        assert_eq!(stored.passkeys().unwrap().len(), 1);
+        let message: Value = serde_json::from_str(&stored.message("browsers", &[])).unwrap();
+        assert_eq!(message["browsers"], json!([]));
+        assert_eq!(message["passkeys"].as_array().unwrap().len(), 1);
+
+        let folder = home();
+        let store = climon2_platform::key_storage::KeyStore::open(folder.path()).unwrap();
+        store.store("passkeys.json", b"{").unwrap();
+        let stored = Stored::read(folder.path());
+        assert_eq!(stored.browsers(|_| Live::Away).unwrap().len(), 3);
+        assert_eq!(stored.passkeys(), None);
+        let message: Value = serde_json::from_str(&stored.message("browsers", &[])).unwrap();
+        assert_eq!(message["browsers"].as_array().unwrap().len(), 3);
+        assert_eq!(message["passkeys"], json!([]));
+    }
+
+    /// M14: the list of a home that is full, 32 browsers and 32 passkeys
+    /// with the longest names and addresses there are, is one message of
+    /// a web view and one line of the command socket.
+    #[test]
+    fn the_list_of_a_full_home_is_one_message() {
+        let name = "\"".repeat(crate::supplied::MOST);
+        assert_eq!(Supplied::name(&name).unwrap().text(), name);
+        let host = format!("{}.example", "a".repeat(245));
+        let address = format!("https://{host}:65535");
+        assert_eq!(host.len(), 253);
+        // Paired, and so last used, at the latest date there is: the
+        // longest numbers.
+        let longest = pairing(BASE_POINT, &name, &address, Duration::from_secs(u64::MAX));
+        assert_eq!(longest.last_used(), u64::MAX);
+        let stored = Stored {
+            browsers: Ok(vec![longest.clone(); 32]),
+            passkeys: Ok(vec![passkey(&[1], &name); crate::passkeys::MOST]),
+        };
+        let connected = vec![viewing(&longest, u64::MAX); 64];
+        let message = stored.message("browsers", &connected);
+        let rows: Value = serde_json::from_str(&message).unwrap();
+        assert_eq!(rows["browsers"].as_array().unwrap().len(), 32);
+        assert_eq!(rows["browsers"][31]["views"], 64);
+        assert!(message.len() <= MESSAGE_MOST, "{}", message.len());
+        assert!(message.len() < LINE_MOST, "{}", message.len());
+    }
+
+    /// WREV-05: a web monitor makes the list at the end of a turn, of
+    /// what the files hold then, while it has a web view to tell or a
+    /// command that asked; with neither it reads nothing, and its message
+    /// stays the last one. A command that asked is given the same rows.
+    #[test]
+    fn a_web_monitor_makes_the_list_while_there_is_somebody_to_tell() {
+        let folder = home();
+        let [phone, laptop, _] = pairings();
+        let mut listing = Listing::of(folder.path());
+        assert_eq!(listing.message(), "");
+        assert_eq!(listing.turn(&[], false), None);
+        assert_eq!(listing.message(), "", "nobody to tell");
+
+        let connected = [viewing(&laptop, 9)];
+        assert_eq!(listing.turn(&connected, false), None, "no command asked");
+        let stored = Stored::read(folder.path());
+        let first = stored.message("browsers", &connected);
+        assert_eq!(listing.message(), first);
+        assert!(first.contains("\"views\":1"), "{first}");
+
+        let new = Supplied::name("Desk").unwrap();
+        browsers::rename(folder.path(), ID_OF_DOUBLED, &new).unwrap();
+        assert_eq!(listing.turn(&[], false), None);
+        assert_eq!(listing.message(), first, "nobody to tell: nothing is read");
+
+        let asked = listing.turn(&[], true).unwrap();
+        let stored = Stored::read(folder.path());
+        assert_eq!(asked, stored.message("list", &[]));
+        assert_eq!(listing.message(), stored.message("browsers", &[]));
+        assert!(asked.contains("\"name\":\"Desk\""), "{asked}");
+        assert!(!asked.contains("\"views\":1"), "{asked}");
+
+        let both = [viewing(&phone, 3), viewing(&laptop, 9)];
+        let asked = listing.turn(&both, true).unwrap();
+        assert_eq!(asked, stored.message("list", &both));
+        assert_eq!(listing.message(), stored.message("browsers", &both));
+    }
+}

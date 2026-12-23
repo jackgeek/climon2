@@ -6,6 +6,7 @@ use crate::{
     board::Board,
     clock::{Clock, Now},
     control::Control,
+    listing::Listing,
     page,
     passkeys::Passkeys,
     preferences::Preferences,
@@ -72,6 +73,9 @@ struct Hall<'a> {
     revoking: Revoking,
     /// When each paired browser that is connected was last used.
     uses: Uses,
+    /// The list of paired browsers and passkeys, as the web views are
+    /// told it.
+    listing: Listing,
     notifications: &'a mut Subscribers,
 }
 
@@ -91,6 +95,7 @@ impl<'a> Hall<'a> {
             preferences: doors.preferences,
             revoking: Revoking::of(doors.folder),
             uses: Uses::of(doors.folder),
+            listing: Listing::of(doors.folder),
             notifications: doors.notifications,
         })
     }
@@ -163,7 +168,12 @@ fn port(listeners: &[TcpListener]) -> io::Result<u16> {
 /// were attended to. The last use of each paired browser is kept as this
 /// turn's web views have it ([`crate::uses`]). For a command that asked for it, the file
 /// of paired browsers is read again, and the web views of every pairing
-/// that is gone from it are closed before that command is answered.
+/// that is gone from it are closed, and every other takes the name its
+/// browser has there, before that command is answered. A web view that
+/// signed in is recorded. At the end the list of paired browsers and
+/// passkeys is made of what the files hold and of who is connected now
+/// ([`crate::listing`]): a command that asked for it is answered with it,
+/// and the web views are told it from the next turn on.
 fn turn(hall: &mut Hall<'_>, ready: &[bool], now: Now, records: &mut Records) -> io::Result<()> {
     let (accepting, calling) = ready.split_at(hall.listeners.len());
     let (visiting, calling) = calling.split_at(hall.visitors.len());
@@ -179,12 +189,15 @@ fn turn(hall: &mut Hall<'_>, ready: &[bool], now: Now, records: &mut Records) ->
         revoking: &mut hall.revoking,
         notifications: hall.notifications,
         passkeys: &hall.passkeys,
+        browsers: hall.listing.message(),
     };
     hall.views.attend(viewing, &mut news);
     let signed = hall
         .visitors
         .attend(visiting, now.monotonic, &mut site.at(now));
-    hall.views.admit(signed, now.monotonic);
+    for arrived in hall.views.admit(signed, now) {
+        records.connected(now, &arrived);
+    }
     site.attended(hall.views.places(), now);
     hall.uses.turn(hall.views.paired(), now);
     let listening = hall.listeners.iter().zip(accepting);
@@ -196,8 +209,15 @@ fn turn(hall: &mut Hall<'_>, ready: &[bool], now: Now, records: &mut Records) ->
         records.pairing(now, &event);
     }
     let (views, revoking) = (&mut hall.views, &hall.revoking);
-    hall.control
-        .reread(|| views.keep(&revoking.paired(), now.monotonic, site));
+    hall.control.reread(|| {
+        let paired = revoking.paired();
+        views.keep(&paired, now.monotonic, site);
+        views.named(&paired);
+    });
+    let asked = hall.control.lists();
+    if let Some(list) = hall.listing.turn(&hall.views.viewing(), asked) {
+        hall.control.list(&list);
+    }
     records.visitors(now, site.refused());
     Ok(())
 }
@@ -276,6 +296,8 @@ fn waiting_on(listener: &TcpListener) -> Option<TcpStream> {
 
 #[cfg(test)]
 mod lasting;
+#[cfg(test)]
+mod listed;
 
 #[cfg(test)]
 pub(crate) mod tests {
@@ -903,12 +925,12 @@ pub(crate) mod tests {
     }
 
     /// One turn of the loop, as it runs: its own wait, then what is due.
-    fn turn_of(hall: &mut Hall<'_>) {
+    pub(super) fn turn_of(hall: &mut Hall<'_>) {
         timed(hall, &mut Turns::default(), &mut unread(START)).unwrap();
     }
 
     /// Everything that has arrived on `stream`, which does not wait.
-    fn taken(mut stream: &TcpStream) -> Vec<u8> {
+    pub(super) fn taken(mut stream: &TcpStream) -> Vec<u8> {
         let (mut taken, mut buffer) = (Vec::new(), [0; 4096]);
         while let Ok(read @ 1..) = stream.read(&mut buffer) {
             taken.extend_from_slice(&buffer[..read]);
@@ -918,7 +940,7 @@ pub(crate) mod tests {
 
     /// Runs turns until `enough` of what the web monitor sent `stream`
     /// has arrived, and gives all of it.
-    fn sent_to(hall: &mut Hall<'_>, stream: &TcpStream, enough: usize) -> Vec<u8> {
+    pub(super) fn sent_to(hall: &mut Hall<'_>, stream: &TcpStream, enough: usize) -> Vec<u8> {
         let mut sent = Vec::new();
         give_up::wait_for("what the web monitor sends", || {
             turn_of(hall);
@@ -931,7 +953,7 @@ pub(crate) mod tests {
     /// Runs `test` with a hall that one browser is paired with, that
     /// browser's connection, which has opened the socket and has its
     /// challenge, and the `sign_in` that answers it.
-    fn challenged(test: impl FnOnce(&mut Hall<'_>, &TcpStream, String)) {
+    pub(super) fn challenged(test: impl FnOnce(&mut Hall<'_>, &TcpStream, String)) {
         use crate::{
             browsers,
             signin::tests::{answer, paired_at},
@@ -995,7 +1017,7 @@ pub(crate) mod tests {
                 browser,
                 since,
             };
-            hall.views.admit(vec![signed], since);
+            hall.views.admit(vec![signed], START);
             browsers.push(end);
         }
         let mut command = SocketStream::connect(folder.join("web.sock")).unwrap();
@@ -1158,14 +1180,14 @@ pub(crate) mod tests {
         assert_eq!(ready(&hall).unwrap(), [false, false]);
     }
 
-    const START: Now = Now {
+    pub(super) const START: Now = Now {
         monotonic: Duration::ZERO,
         wall: Duration::ZERO,
     };
 
     /// A clock that stands still at the start and counts what it is told.
     #[derive(Default)]
-    struct Turns {
+    pub(super) struct Turns {
         read: u32,
         ended: u32,
         failing: bool,

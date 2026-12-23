@@ -38,7 +38,7 @@ fn signed_in(hall: &mut Hall<'_>, paired: &Paired, now: Now) -> TcpStream {
         browser: paired.clone(),
         since: now.monotonic,
     };
-    hall.views.admit(vec![signed], now.monotonic);
+    hall.views.admit(vec![signed], now);
     end
 }
 

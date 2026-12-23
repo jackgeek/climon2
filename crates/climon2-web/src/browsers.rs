@@ -15,8 +15,8 @@
 //! never through a link, and replaced whole under a new name.
 //!
 //! The file is changed by the web monitor, which adds a browser it pairs,
-//! saves a last use and removes a browser that a web view revokes, and by
-//! `c2 web revoke`, which
+//! saves a last use, renames a browser and removes one that a web view
+//! revokes, and by `c2 web edit` and `c2 web revoke`, which
 //! works whether a web monitor runs or not (resolution #1142, item 5). So
 //! whoever changes it holds a lock of its own meanwhile, and no change of
 //! one is lost to another's.
@@ -204,6 +204,23 @@ pub(crate) fn remove(folder: &Path, id: &str) -> io::Result<Vec<Paired>> {
         let (gone, kept) = all.into_iter().partition(|paired| paired.id() == id);
         *browsers = kept;
         gone
+    })
+}
+
+/// Gives the paired browser with the browser ID `id` the name `name`, at
+/// every address it was paired at, and gives its entries as they were
+/// before. Nothing, when no browser has that ID: the file is left as it
+/// was then. Nothing else of a pairing changes: its key, its address, its
+/// pairing date and its last use stay.
+pub(crate) fn rename(folder: &Path, id: &str, name: &Supplied) -> io::Result<Vec<Paired>> {
+    changed(folder, |browsers| {
+        let its = browsers.iter_mut().filter(|paired| paired.id() == id);
+        let renamed = |paired: &mut Paired| {
+            let was = paired.clone();
+            paired.browser.name = name.clone();
+            was
+        };
+        its.map(renamed).collect()
     })
 }
 
@@ -447,6 +464,65 @@ pub(crate) mod tests {
         assert_eq!(remove(folder.path(), "Laptop").unwrap(), [], "no name");
         assert_eq!(fs::metadata(file(&folder)).unwrap().permissions(), was);
         assert_eq!(read(folder.path()).unwrap(), kept);
+    }
+
+    /// C2, C5, D4: a browser is renamed by its browser ID at every address
+    /// it was paired at, and nobody else is. Its key, its address, its
+    /// pairing date and its last use stay as they were. Renaming a
+    /// browser that is not there, and one to the name it has, writes
+    /// nothing.
+    #[test]
+    fn renaming_changes_that_browsers_name_alone_and_wherever_it_was_paired() {
+        let folder = tempfile::tempdir().unwrap();
+        let new = Supplied::name("Jack's phone").unwrap();
+        assert_eq!(rename(folder.path(), ID_OF_BASE, &new).unwrap(), []);
+        assert!(!file(&folder).exists(), "nothing to change makes no file");
+        let (phone, laptop) = (browser(BASE_POINT, "Phone"), browser(DOUBLED, "Laptop"));
+        let forwarded = elsewhere("Phone, forwarded");
+        for added in [&phone, &laptop, &forwarded] {
+            add(folder.path(), added, THEN).unwrap();
+        }
+        let then = THEN.as_secs();
+        let [phone, laptop, forwarded] =
+            [phone, laptop, forwarded].map(|browser| Paired::at(browser, then));
+        let hour = Duration::from_secs(3600);
+        used(folder.path(), &[(&phone, THEN + hour)]).unwrap();
+
+        let were = rename(folder.path(), ID_OF_BASE, &new).unwrap();
+        let names: Vec<_> = were.iter().map(|was| was.browser.name.text()).collect();
+        assert_eq!(names, ["Phone", "Phone, forwarded"]);
+        let kept = read(folder.path()).unwrap();
+        let names: Vec<_> = kept.iter().map(|kept| kept.browser.name.text()).collect();
+        assert_eq!(names, ["Jack's phone", "Laptop", "Jack's phone"]);
+        let last: Vec<_> = kept.iter().map(Paired::last_used).collect();
+        assert_eq!(last, [then + 3600, then, then], "each last use stays");
+        let mut same = kept.clone();
+        for (one, was) in same.iter_mut().zip([&phone, &laptop, &forwarded]) {
+            one.browser.name = was.browser.name.clone();
+            one.used = was.used;
+        }
+        assert_eq!(same, [phone, laptop, forwarded], "nothing else");
+        key_files::assert_owner_only_file(&file(&folder));
+        assert!(!folder.path().join(FRESH).exists());
+
+        // Left as it is: a file that were written again would replace this.
+        let text = written(&folder);
+        key_files::hand_made_file(&file(&folder), text.as_bytes());
+        let was = fs::metadata(file(&folder)).unwrap().permissions();
+        assert_eq!(rename(folder.path(), ID_OF_BASE, &new).unwrap().len(), 2);
+        assert_eq!(
+            rename(folder.path(), "Laptop", &new).unwrap(),
+            [],
+            "no name"
+        );
+        assert_eq!(rename(folder.path(), "", &new).unwrap(), []);
+        assert_eq!(fs::metadata(file(&folder)).unwrap().permissions(), was);
+        assert_eq!(read(folder.path()).unwrap(), kept);
+
+        fs::write(file(&folder), "{").unwrap();
+        let failed = rename(folder.path(), ID_OF_BASE, &new).unwrap_err();
+        assert_eq!(failed.kind(), io::ErrorKind::InvalidData);
+        assert_eq!(written(&folder), "{");
     }
 
     /// D16, P14: the last use of the pairings that are named is saved, in
