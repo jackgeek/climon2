@@ -563,8 +563,8 @@ page's title and the browser's clipboard.
   saved titles shows `🔗 climon2` after exit, and a crash restores nothing.
 - The monitor writes the host's clipboard for a
   [text selection](../../GLOSSARY.md#restoration-and-presentation) only when
-  the user asks: a right-click on the text selection, or the Copy selection
-  command. In [Snapshot mode](../../GLOSSARY.md#restoration-and-presentation)
+  the user asks: a right-click in the session's area while there is a text
+  selection, or the Copy selection command. In [Snapshot mode](../../GLOSSARY.md#restoration-and-presentation)
   the same acts with nothing selected copy the whole screen. Nothing writes
   the clipboard on a press or a drag alone.
 - A copy is what is shown, as plain text, and at most 64 KiB; a larger one
@@ -595,7 +595,23 @@ page's title and the browser's clipboard.
   `Snapshot` cue: a user who leaves the mode on sees a screen that may be
   long out of date. The session is not counted as viewed, so its attention
   still raises the bell, the host's title count and, once the mode ends, its
-  toast. With the drawers hidden nothing on the screen says the mode is on.
+  toast.
+- Where the band does not show, as with the drawers hidden, Snapshot mode
+  says it is on with a marker of the monitor's own at the right end of the
+  host's first row ([#2030](https://github.com/jackgeek/climon2/issues/2030)).
+  The monitor draws it over every frame of the mode, after everything else,
+  so nothing a session or a relay sends can remove it, cover it or change
+  it, and no copy holds it. So a frozen screen always shows the marker. One
+  limit is stated: the reverse is not promised. With the drawers hidden every
+  cell of the host is the session's while the mode is off, the marker's
+  place included, so a session can show the same word there in the same
+  style, before the mode is turned on or after it ends. The marker showing
+  is therefore not proof that the screen is frozen, any more than a band
+  drawn by a session there would be proof of anything. What such a session
+  gains is small: a key typed at a screen taken for frozen reaches the
+  session, as it would after ending the mode, and a right-click there copies
+  nothing. A user who needs a cue that no session's text can reach shows the
+  drawers: the band's cells are never a session's.
 - Selecting and copying send nothing to the session, and the monitor never
   reads the host's clipboard.
 - A remote session's machine is drawn as a reversed chip, and the monitor

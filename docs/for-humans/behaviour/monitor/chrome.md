@@ -219,7 +219,8 @@ before the hint, against the right edge with it.
 
 With chrome off, turning Snapshot mode on shows the notice
 `Snapshot: select and right-click to copy, type to return` instead of the
-`Snapshot` control slot.
+`Snapshot` control slot. Where the band does not show, Snapshot mode's
+[marker](text-selection.md#the-cue) says the mode is on.
 
 ### The links slot
 
@@ -589,7 +590,9 @@ a notice toast `Chrome on` or `Chrome off`, and leaves the drawers hidden.
 
 While hidden, each notice the error slot would have shown appears as a toast
 instead, with a bright black border (`tui.theme.toast.notice`). Other toasts
-appear as usual.
+appear as usual. Snapshot mode, which holds toasts back, shows its
+[marker](text-selection.md#the-cue) at the right end of the host's first row
+instead.
 
 ## The host's title
 
