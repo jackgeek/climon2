@@ -21,7 +21,7 @@
 //! passkey, by a web view or by a command, comes with the revocation of
 //! paired browsers.
 use crate::{json, key::PublicKey, supplied::Supplied};
-use attested::{CHALLENGE_BYTES, CREDENTIAL_MOST};
+use attested::CHALLENGE_BYTES;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use climon2_platform::key_storage::KeyStore;
 use serde_json::{Value, json};
@@ -69,19 +69,22 @@ impl Passkey {
         })
     }
 
+    /// The credential ID and the public key that `entry` holds.
+    fn public(entry: &Value) -> Option<(Vec<u8>, PublicKey)> {
+        let [credential, key] = json::texts(entry, ["credential", "key"])?;
+        Some((attested::credential(credential)?, PublicKey::read(key)?))
+    }
+
     fn read(entry: &Value) -> Option<Self> {
-        let names = ["credential", "key", "name", "address"];
-        let [credential, key, name, address] = json::texts(entry, names)?;
-        let credential = URL_SAFE_NO_PAD.decode(credential).ok()?;
-        let sized = (1..=CREDENTIAL_MOST).contains(&credential.len());
-        let passkey = Self {
+        let (credential, key) = Self::public(entry)?;
+        let [name, address] = json::texts(entry, ["name", "address"])?;
+        Some(Self {
             credential,
-            key: PublicKey::read(key)?,
+            key,
             name: Supplied::name(name)?,
             address: address.to_owned(),
             added: json::number(entry, "added")?,
-        };
-        sized.then_some(passkey)
+        })
     }
 }
 
@@ -99,12 +102,36 @@ impl Kept {
     fn parsed(bytes: &[u8]) -> Option<Self> {
         let file = json::object(bytes)?;
         let known = json::number(&file, "version") == Some(VERSION);
-        let [user] = json::texts(&file, ["user"])?;
-        let user = URL_SAFE_NO_PAD.decode(user).ok()?.try_into().ok()?;
+        let kept = Self {
+            user: Self::user(&file)?,
+            passkeys: Self::passkeys(&file)?,
+        };
+        known.then_some(kept)
+    }
+
+    /// What a device knows this home's user by, as `file` holds it.
+    fn user(file: &Value) -> Option<[u8; USER_BYTES]> {
+        let [user] = json::texts(file, ["user"])?;
+        URL_SAFE_NO_PAD.decode(user).ok()?.try_into().ok()
+    }
+
+    /// The passkeys that `file` holds.
+    fn passkeys(file: &Value) -> Option<Vec<Passkey>> {
         let entries = file.get("passkeys")?.as_array()?;
-        let passkeys: Option<Vec<_>> = entries.iter().map(Passkey::read).collect();
-        let passkeys = passkeys.filter(|_| known)?;
-        Some(Self { user, passkeys })
+        entries.iter().map(Passkey::read).collect()
+    }
+
+    /// Whether `passkey` may be added: there is room, and none with its
+    /// credential ID is kept.
+    fn takes(&self, passkey: &Passkey) -> Result<(), Refused> {
+        let known = |kept: &Passkey| kept.credential == passkey.credential;
+        if self.passkeys.len() >= MOST {
+            Err(Refused::Full)
+        } else if self.passkeys.iter().any(known) {
+            Err(Refused::Known)
+        } else {
+            Ok(())
+        }
     }
 
     /// The file's content.
@@ -192,22 +219,26 @@ impl Passkeys {
         self.store()?.store(FILE, kept.text().as_bytes())
     }
 
+    /// What the file holds. With no file, one is made that holds no
+    /// passkey and newly drawn bytes for a device to know the user by.
+    fn kept(&self) -> io::Result<Kept> {
+        if let Some(kept) = self.read()? {
+            return Ok(kept);
+        }
+        let mut user = [u8::default(); USER_BYTES];
+        (self.random)(&mut user)?;
+        let passkeys = Vec::new();
+        let kept = Kept { user, passkeys };
+        self.write(&kept)?;
+        Ok(kept)
+    }
+
     /// Begins a passkey: a new challenge, and what the file holds for a
     /// device. The first time, the bytes a device knows this home's user
     /// by are drawn and the file is made. Refused when [`MOST`] passkeys
     /// are kept.
     pub(crate) fn begin(&self) -> Result<Begun, Refused> {
-        let kept = match self.read()? {
-            Some(kept) => kept,
-            None => {
-                let mut user = [u8::default(); USER_BYTES];
-                (self.random)(&mut user)?;
-                let passkeys = Vec::new();
-                let kept = Kept { user, passkeys };
-                self.write(&kept)?;
-                kept
-            }
-        };
+        let kept = self.kept()?;
         if kept.passkeys.len() >= MOST {
             return Err(Refused::Full);
         }
@@ -226,13 +257,7 @@ impl Passkeys {
     /// was begun in this home, which has no file then.
     pub(crate) fn add(&self, passkey: Passkey) -> Result<(), Refused> {
         let mut kept = self.read()?.ok_or_else(gone)?;
-        if kept.passkeys.len() >= MOST {
-            return Err(Refused::Full);
-        }
-        let known = |kept: &Passkey| kept.credential == passkey.credential;
-        if kept.passkeys.iter().any(known) {
-            return Err(Refused::Known);
-        }
+        kept.takes(&passkey)?;
         kept.passkeys.push(passkey);
         Ok(self.write(&kept)?)
     }

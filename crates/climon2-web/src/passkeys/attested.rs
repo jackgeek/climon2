@@ -65,17 +65,20 @@ pub(crate) struct Asked<'a> {
 /// holds, when it was made for `asked` by a device that verified its
 /// user. None for anything else.
 pub(crate) fn attested(sent: Sent<'_>, asked: Asked<'_>) -> Option<(Vec<u8>, PublicKey)> {
-    let credential = bytes(sent.credential)?;
-    let client = json::object(&bytes(sent.client_data)?)?;
-    let data = authenticator_data(&bytes(sent.attestation)?)?;
-    let key = attested_key(&data, &credential, relying_party(asked.address)?)?;
-    let sized = (1..=CREDENTIAL_MOST).contains(&credential.len());
-    (sized && agrees(&client, asked)).then_some((credential, key))
+    let credential = credential(sent.credential)?;
+    let key = device_key(sent.attestation, &credential, asked.address)?;
+    said(sent.client_data, asked).then_some((credential, key))
 }
 
 /// The bytes `text` holds as base64url without padding.
 fn bytes(text: &str) -> Option<Vec<u8>> {
     URL_SAFE_NO_PAD.decode(text).ok()
+}
+
+/// The credential ID `text` holds as base64url without padding: 1 to
+/// [`CREDENTIAL_MOST`] bytes.
+pub(crate) fn credential(text: &str) -> Option<Vec<u8>> {
+    bytes(text).filter(|credential| (1..=CREDENTIAL_MOST).contains(&credential.len()))
 }
 
 /// The relying party of a passkey made at `address`: its host name,
@@ -86,6 +89,13 @@ fn relying_party(address: &str) -> Option<&str> {
         Some((name, port)) if port.bytes().all(|byte| byte.is_ascii_digit()) => name,
         _ => host,
     })
+}
+
+/// Whether `client_data`, base64url text, is one JSON object in which
+/// the browser says that a passkey was made for `asked`.
+fn said(client_data: &str, asked: Asked<'_>) -> bool {
+    let client = bytes(client_data).and_then(|client| json::object(&client));
+    client.is_some_and(|client| agrees(&client, asked))
 }
 
 /// Whether the browser's client data `client` says that a passkey was
@@ -99,10 +109,30 @@ fn agrees(client: &serde_json::Value, asked: Asked<'_>) -> bool {
     let own_page = client
         .get("crossOrigin")
         .is_none_or(|cross| *cross == serde_json::Value::Bool(false));
-    own_page
-        && kind == MADE
-        && challenge == URL_SAFE_NO_PAD.encode(asked.challenge)
-        && origin == asked.address
+    let asked_for = challenge == URL_SAFE_NO_PAD.encode(asked.challenge) && origin == asked.address;
+    own_page && kind == MADE && asked_for
+}
+
+/// The public key that the attestation object `attestation`, base64url
+/// text, attests for the credential ID `credential`, when its device
+/// made it for the host name of `address`.
+fn device_key(attestation: &str, credential: &[u8], address: &str) -> Option<PublicKey> {
+    let data = authenticator_data(&bytes(attestation)?)?;
+    attested_key(&data, credential, relying_party(address)?)
+}
+
+/// The member `name` of the CBOR map `members`.
+fn member<'a>(members: &'a [(Cbor, Cbor)], name: &str) -> Option<&'a Cbor> {
+    let named = |(label, _): &&(Cbor, Cbor)| label.as_text() == Some(name);
+    members.iter().find(named).map(|(_, value)| value)
+}
+
+/// Whether the attestation object's `members` attest nothing about the
+/// device: `fmt` is `none` and `attStmt` is an empty map.
+fn unattested(members: &[(Cbor, Cbor)]) -> bool {
+    let format = member(members, "fmt").and_then(Cbor::as_text);
+    let statement = member(members, "attStmt").and_then(Cbor::as_map);
+    format == Some("none") && statement.is_some_and(Vec::is_empty)
 }
 
 /// The authenticator data of the attestation object `attestation`: one
@@ -111,17 +141,22 @@ fn agrees(client: &serde_json::Value, asked: Asked<'_>) -> bool {
 fn authenticator_data(attestation: &[u8]) -> Option<Vec<u8>> {
     let mut rest = attestation;
     let object: Cbor = ciborium::from_reader(&mut rest).ok()?;
-    let Cbor::Map(members) = object else {
-        return None;
-    };
-    let member = |name: &str| {
-        let named = |(label, _): &&(Cbor, Cbor)| label.as_text() == Some(name);
-        members.iter().find(named).map(|(_, value)| value)
-    };
-    let unattested = member("fmt")?.as_text() == Some("none")
-        && member("attStmt")?.as_map().is_some_and(Vec::is_empty);
-    let data = member("authData")?.as_bytes()?;
-    (unattested && members.len() == 3 && rest.is_empty()).then(|| data.clone())
+    let members = object.as_map().filter(|members| members.len() == 3)?;
+    let data = member(members, "authData").and_then(Cbor::as_bytes);
+    data.filter(|_| unattested(members) && rest.is_empty())
+        .cloned()
+}
+
+/// Whether the bytes `before` the credential ID in authenticator data
+/// say that the device made a credential for `relying_party` with its
+/// user present and verified, with an ID of `length` bytes and no
+/// extension.
+fn made_for(before: &[u8], relying_party: &str, length: usize) -> bool {
+    let (party, rest) = before.split_at(32);
+    let stated = usize::from(u16::from_be_bytes([rest[21], rest[22]]));
+    party == Sha256::digest(relying_party).as_slice()
+        && rest[0] & JUDGED == REQUIRED
+        && stated == length
 }
 
 /// The public key that the authenticator data `data` attests for the
@@ -130,34 +165,38 @@ fn authenticator_data(attestation: &[u8]) -> Option<Vec<u8>> {
 /// that credential and nothing more.
 fn attested_key(data: &[u8], credential: &[u8], relying_party: &str) -> Option<PublicKey> {
     let (before, rest) = data.split_at_checked(BEFORE_CREDENTIAL)?;
-    let (party, before) = before.split_at(32);
-    let flags = before[0];
-    let length = usize::from(u16::from_be_bytes([before[21], before[22]]));
-    let (named, mut key) = rest.split_at_checked(length)?;
-    let item: Cbor = ciborium::from_reader(&mut key).ok()?;
-    let sound = party == Sha256::digest(relying_party).as_slice()
-        && flags & JUDGED == REQUIRED
-        && named == credential
-        && key.is_empty();
-    es256(item).filter(|_| sound)
+    let sound = made_for(before, relying_party, credential.len());
+    let key = rest.strip_prefix(credential).filter(|_| sound)?;
+    es256(key)
 }
 
-/// The key that the CBOR item `item` is: a COSE key of exactly the key
-/// type EC2, the algorithm ES256, the curve P-256 and two coordinates of
-/// 32 bytes, in that order, which are a point of the curve.
-fn es256(item: Cbor) -> Option<PublicKey> {
+/// The key that `bytes` are: one CBOR item with nothing after it, which
+/// is a COSE key of exactly the key type EC2, the algorithm ES256, the
+/// curve P-256 and two coordinates of 32 bytes, in that order, which are
+/// a point of the curve.
+fn es256(bytes: &[u8]) -> Option<PublicKey> {
+    let mut rest = bytes;
+    let item: Cbor = ciborium::from_reader(&mut rest).ok()?;
     let key = CoseKey::from_cbor_value(item).ok()?;
-    let coordinate = |label: iana::Ec2KeyParameter| {
-        let named = |(named, _): &&(Label, Cbor)| *named == Label::Int(label as i64);
-        let (_, value) = key.params.iter().find(named)?;
-        <[u8; 32]>::try_from(value.as_bytes()?.as_slice()).ok()
-    };
-    let x = coordinate(iana::Ec2KeyParameter::X)?;
-    let y = coordinate(iana::Ec2KeyParameter::Y)?;
+    point(&key).filter(|_| rest.is_empty())
+}
+
+/// The coordinate that `key` holds under `label`: 32 bytes.
+fn coordinate(key: &CoseKey, label: iana::Ec2KeyParameter) -> Option<[u8; 32]> {
+    let named = |(named, _): &&(Label, Cbor)| *named == Label::Int(label as i64);
+    let (_, value) = key.params.iter().find(named)?;
+    <[u8; 32]>::try_from(value.as_bytes()?.as_slice()).ok()
+}
+
+/// The point of P-256 that `key` names, when `key` is an ES256 public
+/// key and holds nothing else.
+fn point(key: &CoseKey) -> Option<PublicKey> {
+    let x = coordinate(key, iana::Ec2KeyParameter::X)?;
+    let y = coordinate(key, iana::Ec2KeyParameter::Y)?;
     let exact = CoseKeyBuilder::new_ec2_pub_key(iana::EllipticCurve::P_256, x.into(), y.into())
         .algorithm(iana::Algorithm::ES256)
         .build();
-    PublicKey::at(&x, &y).filter(|_| key == exact)
+    PublicKey::at(&x, &y).filter(|_| *key == exact)
 }
 
 #[cfg(test)]
