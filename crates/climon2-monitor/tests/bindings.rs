@@ -572,29 +572,67 @@ fn key_08_keys_that_may_not_work_everywhere_are_marked() {
     );
 }
 
-/// KEY-08: the screen lists every command under its group, the relay
-/// commands under `Links dialog`.
+/// KEY-08 (#1501): the commands fall into six groups, in the order the key
+/// bindings screen lists them.
 #[test]
-fn key_08_commands_are_grouped_with_the_relay_commands_under_links_dialog() {
-    let names: Vec<&str> = Group::ALL.iter().map(|group| group.name()).collect();
-    assert_eq!(
-        names,
-        ["General", "Sessions", "Annotations", "Links dialog"]
-    );
-    for (id, group) in [
-        ("palette", Group::General),
-        ("links.open", Group::General),
-        ("exit", Group::General),
-        ("sessions.next", Group::Sessions),
-        ("session.take_control", Group::Sessions),
-        ("session.send_key", Group::Sessions),
-        ("session.note", Group::Annotations),
-        ("session.revert_field", Group::Annotations),
-        ("links.pair", Group::LinksDialog),
-        ("links.forget", Group::LinksDialog),
-    ] {
-        assert_eq!(command(id).group(), group, "{id}");
-    }
+fn key_08_the_commands_fall_into_six_groups() {
+    let grouped = Group::ALL.map(|group| {
+        let within = Command::all().filter(|each| each.group() == group);
+        (group.name(), within.map(Command::id).collect::<Vec<_>>())
+    });
+    let expected: [(&str, &[&str]); 6] = [
+        (
+            "Monitor",
+            &[
+                "palette",
+                "mode.direct",
+                "mode.prefixed",
+                "keys.list",
+                "exit",
+            ],
+        ),
+        (
+            "Sessions",
+            &[
+                "sessions.focus",
+                "sessions.large",
+                "sessions.next",
+                "sessions.previous",
+                "attention.jump",
+            ],
+        ),
+        (
+            "Session",
+            &[
+                "clipboard.copy",
+                "session.take_control",
+                "session.delete",
+                "session.annotations",
+                "session.rename",
+                "session.colour",
+                "session.note",
+                "session.revert_field",
+                "session.send_prefix",
+                "session.send_key",
+            ],
+        ),
+        (
+            "Screen",
+            &["drawers.toggle", "chrome.toggle", "bell.toggle"],
+        ),
+        ("Links", &["links.open"]),
+        (
+            "Links dialog",
+            &[
+                "links.pair",
+                "links.edit",
+                "links.disconnect",
+                "links.reconnect",
+                "links.forget",
+            ],
+        ),
+    ];
+    assert_eq!(grouped, expected.map(|(name, ids)| (name, ids.to_vec())));
 }
 
 /// A later release's file: a higher version, fields and a table this
