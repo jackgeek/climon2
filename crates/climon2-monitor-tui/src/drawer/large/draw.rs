@@ -254,7 +254,8 @@ fn wrap(line: &str, width: usize) -> Vec<String> {
     let mut lines = Vec::new();
     let mut current = String::new();
     for character in line.chars() {
-        let cells = unicode_width::UnicodeWidthChar::width(character).unwrap_or(0);
+        // A tab has no width of its own; the line's width counts it as one.
+        let cells = unicode_width::UnicodeWidthChar::width(character).unwrap_or(1);
         if current.width() + cells > width {
             lines.push(std::mem::take(&mut current));
         }
@@ -511,6 +512,25 @@ mod tests {
         assert_eq!(note_rows("x".repeat(58)), [full.clone(), full.clone()]);
         let cut = format!(" {}…", "x".repeat(28));
         assert_eq!(note_rows("x".repeat(59)), [full, cut]);
+    }
+
+    /// DRW-02 (pure supplement, #861): a tab after a full row of a note
+    /// goes to the next row, and cuts nothing off the row it follows.
+    #[test]
+    fn a_tab_after_a_full_row_of_a_note_cuts_nothing() {
+        assert_eq!(wrap("abc\td", 3), ["abc", "\td"]);
+        assert_eq!(wrapped("abc\td", 3, 2), ["abc", "\td"]);
+        let place = Place {
+            area: Rect::new(0, 0, 61, 5),
+            bordered: false,
+        };
+        let mut rows = rows(&[("Running", None, "Alpha")]);
+        let note = format!("{}\ty", "x".repeat(29));
+        rows[0].annotations.note = climon2_monitor::annotations::Note::new(note);
+        let large = Large::new((4096, false), &rows, None);
+        let (shown, _) = shown(&large, &rows, place);
+        let row = shown[3].split('│').nth(1).unwrap();
+        assert_eq!(row, format!(" {}", "x".repeat(29)));
     }
 
     /// DRW-03 (pure supplement, large layout): a search longer than its
