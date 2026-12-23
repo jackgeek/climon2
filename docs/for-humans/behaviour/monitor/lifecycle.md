@@ -106,8 +106,9 @@ The monitor comes to show a session when:
 - the row selected goes away, by a confirmed Delete or a forgotten relay,
   and the selection falls to another session;
 - the monitor starts, and selects its first session;
-- the connection of the session it shows and controls is lost and comes
-  back ([taking control back after a reconnect](#taking-control-back-after-a-reconnect)).
+- the client of the session selected opens, after it was starting, could not
+  be reached or lost its connection
+  ([taking control as a client opens](#taking-control-as-a-client-opens)).
 
 Stepping past several sessions with the switch keys takes control of each
 in turn, with no pause, and yields it again. A client that controlled one
@@ -174,7 +175,7 @@ choosing the session again acquires it, as before.
 **Remote sessions** keep their control in the background too, until the
 monitor link carries the two requests
 ([#1312](https://github.com/jackgeek/climon2/issues/1312)).
-[Taking control back after a reconnect](#taking-control-back-after-a-reconnect)
+[Taking control as a client opens](#taking-control-as-a-client-opens)
 applies to them as to local sessions.
 
 ## History and passive recovery
@@ -215,8 +216,8 @@ library handle remains loaded until process exit, including later-rejected ones.
 
 Recovery is passive: refresh metadata and reconcile retained state, but never
 replay indeterminate requests/input. The one exception is
-[taking control back after a reconnect](#taking-control-back-after-a-reconnect),
-for the session the monitor shows and controlled. A session the monitor
+[taking control as a client opens](#taking-control-as-a-client-opens),
+for the session the monitor has selected. A session the monitor
 yielded is taken again when the monitor next shows it
 ([control follows showing](#control-follows-showing)).
 Remove the
@@ -291,42 +292,44 @@ live link invitation holds the restart back until it ends, for at most 5
 minutes. A new version that fails to start shows its error, and the relay
 does not fall back to the old one.
 
-### Taking control back after a reconnect
+### Taking control as a client opens
 
-**Implemented ([#505](https://github.com/jackgeek/climon2/issues/505))** as
-item 9 of the resolution of [#198](https://github.com/jackgeek/climon2/issues/198) decided, and amended by the owner's
+**Implemented ([#505](https://github.com/jackgeek/climon2/issues/505),
+[#1963](https://github.com/jackgeek/climon2/issues/1963))** as the owner's
 decision of 2026-12-22 on
-[#1310](https://github.com/jackgeek/climon2/issues/1310): "take control
-automatically". It now holds for local sessions too, and no longer asks
-whether anybody controlled the session meanwhile.
+[#1310](https://github.com/jackgeek/climon2/issues/1310) says: "take control
+automatically". It replaces item 9 of the resolution of
+[#198](https://github.com/jackgeek/climon2/issues/198), which took back only
+a session controlled when its link was lost.
 
-After the connection of a session is lost and comes back, the monitor takes
-control of that session again by itself when both hold:
+A session can be selected while the monitor has no open client for it: its
+row is Starting, Awaiting resources, Unavailable or Disconnected, and it is
+shown read-only. When its client opens, for the first time or again, and the
+session is still selected, the monitor sends one Acquire, as Enter does, and
+takes control from whoever has it. It holds for local and
+[remote sessions](../../../../GLOSSARY.md#monitor-links) alike, whether or
+not the monitor controlled the session before, and whether or not the
+selection moved away and back meanwhile. A session that is not selected
+stays as it is.
 
-1. It was the session's controller when the connection ended. A monitor
-   that had lost its control to another client takes nothing back: losing
-   control is never by itself a reason to take it back.
-2. The session is still the monitor's selected session, and the selection
-   has not changed since the connection ended, even to another row and
-   back. For a remote session the end of its old client can reach the
-   monitor later than the end of the link; a change between the two counts
-   ([#737](https://github.com/jackgeek/climon2/issues/737)).
+In three cases the monitor does not take control then:
 
-It then sends one Acquire once the new client is open, as Enter does, and
-takes control from whoever has it. Otherwise recovery is passive: the
-session's row reconnects, and while it is selected it shows the placeholder
-until the user takes control.
+| Case | Until when |
+|---|---|
+| Another client took the session from this monitor. Losing control is never by itself a reason to take it back. | The user chooses the session again, also while it has no client, or takes control. |
+| The monitor dropped the session's client itself, because an update was over its memory limit. Taking control would bring the same update again. | The same. |
+| The terminal is too small to show a session. | There is room: the monitor then comes to show the session, and takes control of it. |
 
-For a remote session the reconnect is the relay's link coming back. The
-relay's [Stream opened](../../protocol/monitor-link/stream-opened.md) still
-says whether it found the session with a controller, and the monitor no
-longer uses it to decide. A stream that ended because it fell behind is
-reopened by the ordinary passive retry, not by a reconnect, so control is
-not taken back then.
+The first two hold however often the connection is lost and comes back
+meanwhile, and end if the session daemon gives the monitor control by a
+[promotion](../../../../GLOSSARY.md#attachment-and-control). While one of
+them holds, the session shows the placeholder.
 
-Two cases do not take control back. A session whose client the monitor
-dropped itself, because an update was over its memory limit, is retried
-passively. A session that is not selected stays as it is.
+For a remote session the relay's
+[Stream opened](../../protocol/monitor-link/stream-opened.md) still says
+whether it found the session with a controller, and the monitor does not use
+it to decide. A stream that ended because it fell behind and is opened again
+is a client that opens like any other.
 
 **What a user at another client sees.** If a link keeps dropping, each drop
 leaves the session to the session daemon's succession, which may give
