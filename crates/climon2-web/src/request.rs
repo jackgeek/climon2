@@ -11,7 +11,10 @@
 //!    redirected to the root of `localhost` on the web monitor's own port,
 //!    whatever it asked for.
 //! 2. **The path** (404). The method and path must be on the closed list:
-//!    a file of the page, the socket, or one of the pairing requests.
+//!    a file of the page, the socket, or one of the pairing requests. A
+//!    request for the script of a worker that is not the web monitor's
+//!    own is answered whatever its path, with a worker that removes
+//!    itself ([`remover`]).
 //! 3. **The origin** (403), on the socket and on every `POST`. Exactly
 //!    one `Origin` header, naming the scheme, host and port the request
 //!    was sent to: `http://` and what `Host` says at `localhost`,
@@ -38,6 +41,7 @@
 //! ([#1362](https://github.com/jackgeek/climon2/issues/1362)).
 mod host;
 mod opening;
+mod remover;
 use crate::{
     answers::{self, Answer, Refusal},
     page::{Accepts, File},
@@ -138,6 +142,8 @@ pub(crate) fn asked(
 #[derive(Debug)]
 enum Served {
     File(&'static File),
+    /// The worker that removes itself.
+    Remover,
     /// The redirect to `localhost`.
     Redirect,
     /// What its body asks for.
@@ -153,6 +159,7 @@ impl Served {
     fn asked(self, request: &Request<'_>, port: u16, whole: bool) -> Asked {
         match self {
             Self::File(file) => Asked::Answer(file.answer(request.accepts(), whole)),
+            Self::Remover => Asked::Answer(remover::answer()),
             Self::Redirect => Asked::Answer(answers::redirect(port, whole)),
             Self::Post(posting) => Asked::Post(posting),
             Self::Socket(opening) => Asked::Socket(opening),
@@ -164,6 +171,9 @@ impl Served {
 #[derive(Clone, Copy, Debug)]
 enum Route {
     File(&'static File),
+    /// The script of a worker that is not the web monitor's own, at any
+    /// path.
+    ForeignWorker,
     Socket,
     /// A `POST`, with the request that is built for its path.
     Post(Option<Post>),
@@ -172,14 +182,17 @@ enum Route {
 impl Route {
     /// Whether a request for it must come from the web monitor's own page.
     fn origin_checked(self) -> bool {
-        !matches!(self, Self::File(_))
+        match self {
+            Self::File(_) | Self::ForeignWorker => false,
+            Self::Socket | Self::Post(_) => true,
+        }
     }
 
     /// The most bytes of body a request for it may declare.
     fn body_most(self) -> usize {
         match self {
             Self::Post(_) => BODY_MOST,
-            Self::File(_) | Self::Socket => 0,
+            Self::File(_) | Self::ForeignWorker | Self::Socket => 0,
         }
     }
 }
@@ -247,6 +260,7 @@ impl<'a> Request<'a> {
     ) -> Result<Served, &'static Refusal> {
         match route {
             Route::File(file) => Ok(Served::File(file)),
+            Route::ForeignWorker => Ok(Served::Remover),
             Route::Post(Some(post)) => self.posting(post, host, length, build),
             Route::Socket => self.opening(host, build),
             // The passkey requests: on the list and not built yet.
@@ -317,7 +331,8 @@ impl<'a> Request<'a> {
 
     /// The entry of the closed list that the method and target name. A
     /// file's path is the whole target; the socket and a `POST` may have
-    /// a query after their path.
+    /// a query after their path. A request for a foreign worker's script
+    /// is one at any path.
     fn route(&self, files: &'static [File]) -> Option<Route> {
         let path = self
             .target
@@ -325,6 +340,7 @@ impl<'a> Request<'a> {
             .map_or(self.target, |(path, _)| path);
         let file = || files.iter().find(|file| file.path == self.target);
         match self.method {
+            "GET" if self.for_foreign_worker() => Some(Route::ForeignWorker),
             "GET" if path == "/socket" => Some(Route::Socket),
             "GET" | "HEAD" => file().map(Route::File),
             "POST" => POSTS
