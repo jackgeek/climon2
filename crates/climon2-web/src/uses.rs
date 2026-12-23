@@ -397,8 +397,10 @@ mod tests {
 
     /// WREV-03 (P13): a browser that is connected is in use whatever the
     /// file says of its last use: a date that leaps ends no pairing of a
-    /// browser that has a web view. It is paired for its days from when it
-    /// left.
+    /// browser that has a web view, and ends the unused pairing of one
+    /// that has none. It is paired for its days from when it left. A date
+    /// that is set back ends nothing early and keeps a pairing longer by
+    /// as much as it was set back, and no more.
     #[test]
     fn wrev_03_a_date_that_leaps_ends_no_pairing_in_use() {
         let (folder, [phone, _]) = folder();
@@ -416,8 +418,12 @@ mod tests {
         uses.turn([].into_iter(), now);
         assert_eq!(uses.expired(now), []);
         assert_eq!(last(&folder), [DAY * 40]);
-        let now = leapt(SECOND * 4, DAY * 70 - SECOND);
-        assert_eq!(uses.expired(now), []);
+        // The date is set back to before that last use: the pairing is
+        // there for as much longer, and ends its days after the last use
+        // on the date as it then reads.
+        for back in [DAY * 5, DAY * 39, DAY * 70 - SECOND] {
+            assert_eq!(uses.expired(leapt(SECOND * 4, back)), [], "{back:?}");
+        }
         let now = leapt(SECOND * 5, DAY * 70);
         assert_eq!(names(&uses.expired(now)), ["Phone"]);
     }

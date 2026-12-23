@@ -1445,5 +1445,68 @@ pub(crate) mod tests {
             );
             assert_eq!(printed.text().replace('|', ""), said);
         }
+
+        /// WREV-03 (P13), evidence for THR-02: a pairing whose bound passed
+        /// is refused at its sign-in, whoever judges first. A web monitor
+        /// that starts after the bound refuses it before any turn has
+        /// taken it from the file, and one that cannot change the file
+        /// refuses it all the same, a second before the bound not yet.
+        #[test]
+        fn wrev_03_an_ended_pairing_is_refused_before_and_without_its_removal() {
+            use crate::{
+                signin::{
+                    Challenge,
+                    tests::{NONCE, answer},
+                },
+                visitors::Desk as _,
+            };
+            let listener = Loopback::V4.listen(0).unwrap().expect("IPv4 loopback");
+            let (listeners, mut place) = ([listener], Place::new());
+            place.life = Life::days(2);
+            let folder = place.folder().to_owned();
+            let phone = paired_at(HERE, "Phone");
+            browsers::add(&folder, &phone.browser, THEN).unwrap();
+            let bound = SECOND * 2 * 86_400;
+            let mut hall = Hall::behind(place.doors(&listeners)).unwrap();
+            let signs_in = |hall: &mut Hall<'_>, now: Now| {
+                let (challenge, good) = (Challenge::new(NONCE, HERE), answer(&NONCE, HERE));
+                hall.site.at(now).admits(&challenge, &good).is_some()
+            };
+            // It started after the bound, and no turn has run yet.
+            assert!(!signs_in(&mut hall, at(bound)));
+            assert_eq!(browsers::read(&folder).unwrap().len(), 1);
+            // The file cannot be changed: its lock cannot be held.
+            let lock = folder.join("browsers.lock");
+            std::fs::remove_file(&lock).unwrap();
+            std::fs::create_dir(&lock).unwrap();
+            turn_at(&mut hall, at(bound - SECOND));
+            assert!(signs_in(&mut hall, at(bound - SECOND)));
+            turn_at(&mut hall, at(bound));
+            assert_eq!(browsers::read(&folder).unwrap().len(), 1, "not removed");
+            assert!(!signs_in(&mut hall, at(bound)));
+            assert!(!signs_in(&mut hall, at(bound * 2)));
+        }
+
+        /// WREV-03 (P13): a browser that has a web view in the turn at
+        /// which its bound is reached is in use: its pairing stays, and its
+        /// last use is that turn. No web view is left without a pairing.
+        #[test]
+        fn wrev_03_a_browser_with_a_web_view_at_its_bound_keeps_its_pairing() {
+            let listener = Loopback::V4.listen(0).unwrap().expect("IPv4 loopback");
+            let (listeners, mut place) = ([listener], Place::new());
+            place.life = Life::days(2);
+            let folder = place.folder().to_owned();
+            let phone = paired_at(HERE, "Phone");
+            browsers::add(&folder, &phone.browser, THEN).unwrap();
+            let bound = SECOND * 2 * 86_400;
+            let mut hall = Hall::behind(place.doors(&listeners)).unwrap();
+            turn_at(&mut hall, at(bound - SECOND));
+            let _end = signed_in(&mut hall, &phone, at(bound));
+            turn_at(&mut hall, at(bound));
+            assert_eq!(hall.views.len(), 1);
+            assert_eq!(last(&folder), [bound]);
+            turn_at(&mut hall, at(bound + SECOND));
+            assert_eq!(last(&folder), [bound]);
+        }
     }
 }
