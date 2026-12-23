@@ -404,7 +404,13 @@ and recorded in
 - The notification script is registered only while notifications are on in
   that browser, and it is given no page to control.
 - The web monitor and the web view remove what an impostor left in a browser
-  ([THR-19](#thr-19)).
+  ([THR-19](#thr-19)). The web monitor answers a browser that asks for a
+  worker's script other than the notification script with one that removes
+  itself and reloads its pages. The page, each time it starts and before it
+  signs in, removes every worker but the notification worker and empties
+  the browser's page cache. Both happen only when the browser next reaches
+  the web monitor, and neither undoes what was done before then: that is
+  why such a browser is paired again ([Outside the model](#outside-the-model)).
 - An address should not stay reachable while the web monitor is stopped,
   because an impostor could answer there. The web monitor says so when it
   starts: stop the transport when you stop the web monitor, and take
