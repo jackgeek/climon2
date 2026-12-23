@@ -13,7 +13,9 @@ pairing at `localhost` or, with
 address, whose QR code `c2 web pair` draws
 ([#1354](https://github.com/jackgeek/climon2/issues/1354)), and `reread`
 ([#1355](https://github.com/jackgeek/climon2/issues/1355)), which
-`c2 web revoke` sends. Nothing more of this page is implemented.**
+`c2 web revoke` and `c2 web edit` send, and `list`
+([#1356](https://github.com/jackgeek/climon2/issues/1356)), which
+`c2 web list` sends. Nothing more of this page is implemented.**
 The commands themselves are decided on
 [Define c2 web's commands, flags and config.toml settings](https://github.com/jackgeek/climon2/issues/1142#issuecomment-7805274425).
 
@@ -37,6 +39,7 @@ A page for each message is written with the code that sends it.
 | [approve.md](approve.md) | Approve the browser that entered the code. |
 | [cancel.md](cancel.md) | Cancel the pairing. |
 | [reread.md](reread.md) | The file of paired browsers changed: read it again. |
+| [list.md](list.md) | Which paired browsers are connected now. |
 
 ## The socket
 
@@ -74,7 +77,7 @@ web monitor.
 | Command sends | Web monitor answers | Purpose |
 |---|---|---|
 | `status` | `status`: the transport's state, push hosts refused, web views and paired browsers counted | The live part of `c2 web status`. |
-| `list` | `list`: the rows of the `browsers` message in [web-view](../web-view/README.md) | `c2 web list`, with who is connected now. |
+| [`list`](list.md) | `list`: the rows of the `browsers` message in [web-view](../web-view/README.md) | `c2 web list`, with who is connected now. |
 | [`reread`](reread.md) | `reread_done` | The files of paired browsers changed. The web monitor reads them again, and closes every web view whose pairing is gone before it answers. |
 | `pair` with `address` | `code`, then `check`, then `ended` | Pair a browser. |
 | `approve` with `name` | `ended` | Approve the pairing under way on this connection. |

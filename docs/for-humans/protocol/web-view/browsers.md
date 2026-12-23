@@ -1,0 +1,83 @@
+# browsers
+
+Every [paired browser](../../../../GLOSSARY.md#web-monitor) and every passkey
+of the climon2 home, and which browsers are connected now. See the
+[shared rules](README.md), the [glossary](../../../../GLOSSARY.md) and the
+[technical terms](../TERMS.md).
+
+**Status: implemented
+([#1356](https://github.com/jackgeek/climon2/issues/1356)), but for the two
+fields of a browser that say whether it has notifications on and whether
+they hide names. Those come with
+[#1423](https://github.com/jackgeek/climon2/issues/1423).**
+
+## The web monitor sends
+
+Once after [`hello`](hello.md), before [`pairing`](pairing.md), and again to
+every [web view](../../../../GLOSSARY.md#web-monitor) whenever anything in it
+changes. It is one text message that holds a [JSON](../TERMS.md#json) object
+with exactly these fields:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `type` | text | `browsers` |
+| `browsers` | list of objects | One for each pairing, in the order they were made. |
+| `passkeys` | list of objects | One for each passkey, in the order they were added. |
+
+A browser:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `id` | text | Its [browser ID](../../../../GLOSSARY.md#web-monitor). |
+| `name` | text | Its name. |
+| `address` | text | The [address](README.md#shared-terms) it was paired at. |
+| `paired` | whole number | When it was paired, in seconds since the Unix epoch. |
+| `last_used` | whole number | When it was last used, in seconds since the Unix epoch. For a browser that was never used since, when it was paired. |
+| `views` | whole number from 0 | How many web views it has now. |
+| `since` | whole number or null | When the earliest of those web views connected, in seconds since the Unix epoch. Null when it has none. |
+
+A passkey:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `id` | text | Its [passkey ID](sign-in.md#the-passkey-id). |
+| `name` | text | Its name. |
+| `added` | whole number | When it was added, in seconds since the Unix epoch. |
+| `last_used` | null | Nothing uses a passkey yet. |
+
+## Rules
+
+- Each message replaces the one before it. A web view that is behind gets the
+  newest alone.
+- A browser that is paired at two addresses has one browser ID and two
+  objects. Each counts the web views of its own address.
+- A web view counts for its browser from the moment its
+  [`sign_in`](sign-in-message.md) was accepted, whatever it has said since.
+- `last_used` is what the file of paired browsers holds. For a browser with
+  `views` above 0 it may be up to an hour old: such a browser is in use now.
+- A name is text that a browser supplied. It is plain data here, never
+  markup, and has no control character.
+- The message follows a change within a moment of it, whoever made the
+  change: a web view, a `c2 web` command, or a browser that connects or
+  leaves. A web view that asked for the change gets its
+  [`result`](result.md) first.
+- A file that cannot be read gives an empty list. The message does not say
+  so.
+- The message says who is connected now and nothing of the past: there is no
+  history of connections, and nothing in it ends one. To cut a browser off,
+  [revoke](browser-revoke.md) it.
+- It has no answer.
+
+## Example
+
+```text
+<- {"type":"browsers","browsers":[
+     {"id":"5f2c91ab","name":"Phone","address":"http://localhost:7280",
+      "paired":1797498720,"last_used":1797585120,"views":2,"since":1797980709},
+     {"id":"0c77e1d4","name":"Laptop","address":"https://buildbox.example.net",
+      "paired":1797585120,"last_used":1797585120,"views":0,"since":null}],
+    "passkeys":[
+     {"id":"1fe5bd18","name":"Key","added":1797498720,"last_used":null}]}
+```
+
+The message is one line. It is broken here to fit the page.

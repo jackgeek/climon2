@@ -22,6 +22,8 @@ c2 web
 c2 web --port 7300 --address https://web.example.com
 c2 web pair
 c2 web pair --address https://web.example.com
+c2 web list
+c2 web edit --name Pocket Phone
 c2 web revoke Phone
 c2 home
 c2 home release
@@ -54,6 +56,8 @@ and `c2 home` and `c2 config` take verbs without one. Options come before what t
 | `relay` | `r` | `[-f] [-l <ip>:<port>]...` |
 | `web` | `w` | `[-f] [-p <port>] [-a <https origin>]... [-t <name>\|none] [<verb>]` |
 | `web pair` | `p` | `[-a <https origin>]` |
+| `web list` | `l` | `[-j]` |
+| `web edit` | `e` | `[-n <name>] <browser>` |
 | `web revoke` | `r` | `<browser-or-passkey>` |
 | `home` | `h` | `[<verb>]` |
 | `home release` | none | `[-f]` |
@@ -63,8 +67,9 @@ and `c2 home` and `c2 config` take verbs without one. Options come before what t
 
 `c2 monitor`'s verbs are for linking monitors; see
 [Sessions on other machines](links.md). `c2 web pair` is described under
-[Pairing a browser](#pairing-a-browser), and `c2 web revoke` under
-[Revoking a browser](#revoking-a-browser).
+[Pairing a browser](#pairing-a-browser), `c2 web list` and `c2 web edit`
+under [Listing and renaming browsers](#listing-and-renaming-browsers), and
+`c2 web revoke` under [Revoking a browser](#revoking-a-browser).
 
 Every option has a long form, such as `--keep`, and a one-letter short form,
 such as `-k`; the two mean the same. Short options can be grouped, so `-kd`
@@ -99,6 +104,8 @@ given more than once, each time with its own value.
 | `web` | `-a, --address <https origin>` | Serve at this public address for this run, in place of the web.addresses setting (can be repeated) |
 | `web` | `-t, --transport <name>\|none` | Start this transport plugin, or none, for this run, in place of the web.transport setting |
 | `web pair` | `-a, --address <https origin>` | Pair at this public address of the web monitor, without asking which |
+| `web list` | `-j, --json` | Print JSON instead of a table |
+| `web edit` | `-n, --name <name>` | The paired browser's new name |
 | `home release` | `-f, --force` | Release it even while it holds sessions, this host's or another's |
 | `config` | `-d, --defaults` | Show every setting at its default, without reading config.toml |
 | `config` | `-c, --changed` | Show only the settings config.toml sets |
@@ -763,6 +770,90 @@ entered the code. It cannot prove that the browser is showing climon2's own
 page; the [threat model](../threat-model.md#how-a-browser-is-paired) says
 what that leaves open.
 
+### Listing and renaming browsers
+
+`c2 web list`, or `c2 w l`, lists every paired browser of the climon2 home,
+and then every passkey:
+
+```console
+$ c2 web list
+BROWSER   ID        STATE                                          LAST USED   PAIRED      ADDRESS
+"Phone"   5f2c91ab  connected, 2 web views since 2026-12-22 14:03  now         2026-12-17  "http://localhost:7280"
+"Laptop"  c04d7e12  -                                              2026-12-20  2026-12-18  "https://web.example.com"
+
+PASSKEY        ID        ADDED       LAST USED
+"Phone's key"  1fe5bd18  2026-12-19  -
+```
+
+A row under `BROWSER` is a paired browser and its ID is a browser ID. A row
+under `PASSKEY` is a passkey and its ID is a passkey ID. Either ID names its
+row to [`c2 web revoke`](#revoking-a-browser). A browser that you paired at
+two addresses has a row for each, with the same browser ID.
+
+`STATE` says how many web views the browser has now and since when, or `-`
+when it has none. `LAST USED` is `now` for a connected browser and otherwise
+the day it was last connected; a browser that never connected since has the
+day it was paired. Nothing uses a passkey yet, so a passkey has no last use.
+Dates are in the machine's local time. Names and addresses are shown in
+quotes, with every character that would not be seen written as an escape,
+and cut to 64 bytes.
+
+The command reads the files itself and changes nothing, so it works whether
+or not a web monitor runs. Who is connected is known to a running web
+monitor alone, and the command asks it. With none running, nobody is
+connected. When a web monitor runs and does not answer within 5 seconds, or
+is another version of climon2, the command still lists what the files hold,
+shows `not known` under `STATE`, and exits with 125:
+
+```text
+climon2: error: the web monitor did not answer, so who is connected is not known. Nothing was stopped
+```
+
+`c2 web list --json` prints the same facts as one line of JSON: `browsers`
+and `passkeys`, each a list. A browser has `id`, `name`, `address`,
+`paired`, `last_used`, `views` and `since`; a passkey has `id`, `name`,
+`added` and `last_used`. Times are seconds since the Unix epoch. `views` and
+`since` are null when who is connected is not known, and a list is null
+when its file cannot be read. Names are plain data there, cleaned and not
+quoted.
+
+The list says who is connected now. It keeps no history of connections, and
+nothing disconnects a browser but [revoking it](#revoking-a-browser).
+
+While a web monitor runs, it prints a line when a browser's first web view
+connects, and its log has a record for every web view that connects:
+
+```text
+2026-12-22 14:03:05 c2 web: "Phone" (5f2c91ab) connected at http://localhost:7280
+```
+
+`c2 web edit --name <name> <browser>`, or `c2 w e -n <name> <browser>`,
+renames one paired browser. Name the browser by its browser ID or by its
+present name:
+
+```console
+$ c2 web edit --name Pocket Phone
+Renamed "Phone" to "Pocket" (browser ID 5f2c91ab).
+```
+
+The command changes `browsers.json` itself, so it works whether or not a web
+monitor runs, and then tells a running web monitor, which takes the name
+before it answers. Only the name changes: the browser stays paired and
+connected. A browser that you paired at more than one address is renamed at
+all of them, with a line for each. The new name is kept without control
+characters and cut to 64 bytes, and the command shows it as it is kept. A
+name with nothing left to show is refused. When two browsers have the name
+you gave, neither is renamed, and the command lists their browser IDs, as
+`c2 web revoke` does. A passkey cannot be renamed.
+
+A web monitor that runs and does not answer within 5 seconds is left
+running, and the command exits with 125. The name is changed in the file by
+then:
+
+```text
+climon2: error: the web monitor did not answer, so it may still show the old name. Nothing was stopped
+```
+
 ### Revoking a browser
 
 `c2 web revoke <browser-or-passkey>`, or `c2 w r <browser-or-passkey>`,
@@ -811,7 +902,7 @@ web view.
 ### Removing a passkey
 
 The same command removes a passkey. Name it by its passkey ID, such as
-`1fe5bd18`, which the web monitor's log gives when the passkey is added:
+`1fe5bd18`, which `c2 web list` shows:
 
 ```console
 $ c2 web revoke 1fe5bd18
