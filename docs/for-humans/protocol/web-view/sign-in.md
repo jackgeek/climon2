@@ -12,8 +12,11 @@ side of both, for a code that is typed or pasted. The page does not read a
 code from its address yet. With
 [#1361](https://github.com/jackgeek/climon2/issues/1361): the web monitor's
 side of [adding a passkey](#adding-a-passkey), and removing one
-([`passkey_revoke`](passkey-revoke.md)). The page's side of both, and
-pairing with a passkey, are not implemented.**
+([`passkey_revoke`](passkey-revoke.md)). With
+[#1362](https://github.com/jackgeek/climon2/issues/1362): the web monitor's
+side of [pairing with a passkey](#pairing-with-a-passkey), and the limit of
+32 paired browsers. The page's side of passkeys is not implemented
+([#1363](https://github.com/jackgeek/climon2/issues/1363)).**
 How a browser proves its credential on every connection, and the two ways it
 gets one. See the [shared rules](README.md), the
 [glossary](../../../../GLOSSARY.md) and the [technical terms](../TERMS.md).
@@ -26,6 +29,8 @@ The credential itself is decided in
   **public key** is its 65-[byte](../TERMS.md#byte) uncompressed point.
 - A **signature** is 64 bytes, `r` then `s`, over
   [SHA-256](../TERMS.md#sha-256-and-sha-512). This is what a browser produces.
+  A passkey's device writes the same two numbers as one ASN.1 DER sequence,
+  and [`POST /passkey`](post-passkey.md) carries that as the device wrote it.
 - Bytes inside [JSON](../TERMS.md#json) are
   [base64url](../TERMS.md#base64url) text.
 - `‖` joins byte strings. A label is [ASCII](../TERMS.md#ascii) text followed
@@ -172,14 +177,19 @@ it.
 
 ## Pairing with a passkey
 
-1. The new browser makes its key and sends `POST /passkey/challenge` with
-   `key`. The answer holds `challenge`.
+1. The new browser makes its key and sends
+   [`POST /passkey/challenge`](post-passkey-challenge.md) with `key`. The
+   answer holds `challenge`.
 2. The user approves the passkey.
-3. The browser sends `POST /passkey` with `key`, `name`, `credential`,
-   `client_data`, `authenticator_data` and `signature`.
+3. The browser sends [`POST /passkey`](post-passkey.md) with `key`, `name`,
+   `credential`, `client_data`, `authenticator_data` and `signature`.
 4. The answer is `paired`, `refused`, or `full` when 32 browsers are already
    paired. `full` is said only for a passkey that checked.
 5. On `paired` it opens the socket and signs in.
+
+The pairing is a new [paired browser](../../../../GLOSSARY.md#web-monitor),
+saved and recorded as one that a code paired. No code is entered, no check
+number is shown and nobody approves it: the passkey stands for its user.
 
 The web monitor keeps nothing between the two requests, because a transport
 may carry them on different connections and a person may take longer than a
@@ -190,12 +200,29 @@ expiry ‖ HMAC-SHA-256(secret, "climon2 web passkey" 00 ‖ expiry ‖ public k
 ```
 
 - `expiry` is a `u64` in milliseconds on the web monitor's own
-  [monotonic clock](../TERMS.md#monotonic-clock), 2 minutes ahead.
-- `secret` is 32 random bytes made when the web monitor starts and kept only
-  in memory, so a restart ends every challenge.
+  [monotonic clock](../TERMS.md#monotonic-clock), 2 minutes ahead, as 8
+  [big-endian](../TERMS.md#big-endian) bytes. A challenge is good up to and
+  at that millisecond.
+- `secret` is 32 random bytes that a web monitor draws once, when it is
+  first asked for a challenge, and keeps only in memory, so a restart ends
+  every challenge.
 - `public key` is the new browser's. An approval can therefore admit that key
-  and no other, and sending it twice changes nothing.
+  and no other, and sending it twice changes nothing: the browser is paired
+  already, and is left as it is.
+- `address` is the address the request for the challenge came to, as a
+  browser names it.
 
 The web monitor also requires that the passkey is still listed, that the user
 was verified, and that the address and relying party are the ones the request
-came to.
+came to. The passkey must have been added at that address.
+[`POST /passkey`](post-passkey.md) lists every check.
+
+## The limit of paired browsers
+
+At most 32 browsers are paired. One more pairing is refused when it is
+started: [`pairing_start`](pairing-start.md) with `full`, `c2 web pair` with
+its own message, and a passkey that checked with `full`. The limit is judged
+again when a browser is saved, so pairings that were started with room
+cannot together make one more: the browser that is approved once 32 are
+paired is not paired, and its place is told `full`. Nothing is removed to
+make room. A pairing that ended without use does not count.

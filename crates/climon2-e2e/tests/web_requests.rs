@@ -62,16 +62,15 @@ const POSTS: [&str; 4] = ["/pair", "/pair/status", "/passkey/challenge", "/passk
 
 /// What a request for `target` gets once it has passed the checks of its
 /// address, its path, its origin and its body, when it states no build or
-/// one that is not the web monitor's. The two pairing requests are built
-/// (#1332) and say that the page is of another build. The socket is built
-/// (#1333), and a request for it that is no WebSocket upgrade, as every
-/// one here, is not what its path expects: the 400. The passkey requests
-/// are on the closed list and not built yet (#1362): the 404.
+/// one that is not the web monitor's. The two pairing requests (#1332)
+/// and the two passkey requests (#1362) say that the page is of another
+/// build. The socket is built (#1333), and a request for it that is no
+/// WebSocket upgrade, as every one here, is not what its path expects:
+/// the 400.
 fn passed(target: &str) -> &'static str {
     match target.split('?').next().unwrap_or(target) {
-        "/pair" | "/pair/status" => OTHER_BUILD,
         "/socket" => NOT_THE_OBJECT,
-        _ => NOT_FOUND,
+        _ => OTHER_BUILD,
     }
 }
 
@@ -521,17 +520,12 @@ fn wlim_05_cases(served: &Served) -> Vec<Case> {
     ];
     let build = served.build();
     for path in POSTS {
-        // A body within the cap is not refused for its size. A pairing
-        // request from the page of this build has its body read, all 16
-        // KiB of it, and is told that it is not the object expected;
-        // the passkey requests are not built yet (#1362).
+        // A body within the cap is not refused for its size. A request
+        // from the page of this build has its body read, all 16 KiB of
+        // it, and is told that it is not the object expected.
         cases.push((posting(path, 16 * 1024, &local), passed(path)));
         let path = &format!("{path}?build={build}");
-        let read = match passed(path) {
-            OTHER_BUILD => NOT_THE_OBJECT,
-            unbuilt => unbuilt,
-        };
-        cases.push((posting(path, 16 * 1024, &local), read));
+        cases.push((posting(path, 16 * 1024, &local), NOT_THE_OBJECT));
         cases.push((posting(path, 16 * 1024 + 1, &local), BODY_REFUSED));
         cases.push((posting(path, 1024 * 1024, &local), BODY_REFUSED));
         let chunked = own_page(Request::new("POST", path), &local);

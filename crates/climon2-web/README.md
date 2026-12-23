@@ -191,8 +191,13 @@ check number, the limits and the approval are the command's. What differs:
   own yet: its announcement comes with
   [#1400](https://github.com/jackgeek/climon2/issues/1400).
 
-What it does not do yet: refuse a pairing when 32 browsers are paired
-([#1362](https://github.com/jackgeek/climon2/issues/1362)).
+At most 32 browsers are paired
+([#1362](https://github.com/jackgeek/climon2/issues/1362)). The limit is
+judged when a pairing is started, by `c2 web pair`, by a web view or by a
+passkey, and again when a browser is saved, with the file's lock held, so
+pairings that run together cannot make 33. A pairing that is refused for it
+takes nobody's place. Nothing is removed to make room, and a pairing that
+ended by expiry does not count (`src/browsers.rs`, `src/site/limit.rs`).
 
 ## Revoking a browser
 
@@ -390,8 +395,9 @@ A **passkey** is a sign-in key that a device or a password manager keeps
 and uses only after it checked its user. A paired browser adds one in a web
 view, so that it can pair again later without a code if it loses its own
 key ([ADR 0018](../../docs/adr/0018-web-credential-is-a-non-exportable-signing-key.md)).
-**So far a passkey can be added and removed.** Pairing with one
-([#1362](https://github.com/jackgeek/climon2/issues/1362)), the page's side
+**So far a passkey can be added and removed, and a browser pairs again
+with one ([#1362](https://github.com/jackgeek/climon2/issues/1362), see
+[Pairing with a passkey](#pairing-with-a-passkey)).** The page's side
 ([#1363](https://github.com/jackgeek/climon2/issues/1363)), listing
 ([#1356](https://github.com/jackgeek/climon2/issues/1356)), removing all at
 once ([#1357](https://github.com/jackgeek/climon2/issues/1357)) and
@@ -402,6 +408,10 @@ with their own tickets.
 |---|---|
 | `src/passkeys.rs` | The owner-only file `web/passkeys.json`, through the platform's key storage: each passkey's credential ID, public key, name, address and date, and the 16 bytes a device knows this home's user by. The limit of 32, the removal by passkey ID, and the lock, `web/passkeys.lock`, that every change of the file holds. |
 | `src/passkeys/attested.rs` | The checks of what a browser returns for a new passkey. |
+| `src/passkeys/challenge.rs` | The challenge of a pairing with a passkey, which is recognised when it returns and never stored: good for two minutes, for one key, at one address, in one run. |
+| `src/passkeys/asserted.rs` | The checks of what a browser returns for a passkey that was used. |
+| `src/site/passkey.rs` | `POST /passkey/challenge` and `POST /passkey`: a browser pairs again with a listed passkey, through the path a pairing by code takes. |
+| `src/site/limit.rs` | Where a pairing is started and where an approved browser is saved, each of which judges the limit of 32 paired browsers. |
 | `src/views/passkeys.rs` | `passkey_begin`, `passkey_add` and [`passkey_revoke`](../../docs/for-humans/protocol/web-view/passkey-revoke.md), and the one challenge of a connection. |
 | `src/revoke.rs` | `c2 web revoke` with a passkey ID: it removes the passkey from the file itself, says which, and sends `reread` as it does for a browser. |
 
@@ -435,13 +445,11 @@ What it promises:
   copy of the file and reads it whenever it is asked about a passkey, so the
   moment the file is replaced is the moment the passkey is gone, whichever
   process replaced it and whether or not the web monitor was told. Today
-  that shows in two places: the next `passkey_begin` does not list it, and
-  it cannot be removed again. Nothing signs in with a passkey yet; what
-  does ([#1362](https://github.com/jackgeek/climon2/issues/1362)) must read
-  the file the same way, and the tests
-  `a_removed_passkey_is_known_to_nobody_at_once` (`src/passkeys.rs`) and
-  `a_passkey_the_command_removed_is_gone_at_once`
-  (`src/views/passkeys.rs`) are where its refusal is to be added.
+  that shows in three places: the next `passkey_begin` does not list it, it
+  cannot be removed again, and it pairs no browser, whenever its challenge
+  was given
+  (`wsign_11_a_passkey_removed_while_a_challenge_is_out_pairs_nothing`,
+  `src/site/passkey.rs`).
 - Removing a passkey closes no web view and ends no pairing. A web view is
   signed in with its browser's own key, and that pairing ends when the
   browser is revoked.
@@ -483,6 +491,51 @@ from removing that passkey until the browser is revoked.
 The JSON is read by `serde_json`, the attestation object by `ciborium`, the
 public key by `coset` and the point by `p256`. Only the authenticator data,
 whose layout is fixed, is read by the web monitor's own code.
+
+#### Pairing with a passkey
+
+A browser that holds no pairing pairs again with a listed passkey
+([#1362](https://github.com/jackgeek/climon2/issues/1362)): no code, no
+check number and nobody's approval. It asks for a challenge
+([`POST /passkey/challenge`](../../docs/for-humans/protocol/web-view/post-passkey-challenge.md)),
+a device uses the passkey for it, and it returns what the device wrote
+([`POST /passkey`](../../docs/for-humans/protocol/web-view/post-passkey.md)).
+The page's side comes with
+[#1363](https://github.com/jackgeek/climon2/issues/1363).
+
+- **The challenge is recognised, never stored** (`src/passkeys/challenge.rs`).
+  It is its expiry and an HMAC of that expiry, the browser's key and the
+  address, under 32 random bytes that a web monitor draws when it is first
+  asked and keeps in memory alone. Nothing is kept between the two
+  requests, so asking costs the web monitor nothing, however often.
+- **Its four bounds.** A challenge is good for two minutes on the web
+  monitor's clock, to the millisecond; for the key that asked; at the
+  address it was asked at; and until the web monitor ends.
+- **The passkey** must be listed when the challenge returns, and have been
+  added at that address. Its device must say that it verified its user,
+  for this address's host name, and its signature must check
+  (`src/passkeys/asserted.rs`). The file is read at each request, so a
+  passkey that was removed while a challenge was out pairs nothing.
+- **Every refusal is the same answer**, whatever was wrong: one status, one
+  body, the same headers. A refusal is counted with the failed sign-ins and
+  has no record of its own.
+- **The pairing is a new paired browser, made as a code makes one**
+  (`src/site/passkey.rs`): saved in `web/browsers.json` under the same lock
+  with its last use, recorded, and printed on the terminal, each naming the
+  passkey and its ID in place of who approved.
+- **`full`** is said only for a passkey that checked, so the answer tells
+  nobody else how many browsers are paired.
+- **A challenge that returns twice changes nothing.** Nothing is stored, so
+  no challenge is spent. A browser that is paired at the address already is
+  told `paired` and left as it is, and nothing is recorded again.
+
+What it does not promise: the answers are the same, and the time they take
+is not held the same. A passkey's use counter is not read, so a copy of a
+passkey is not told from the passkey. A passkey admits whoever holds it for
+as long as it is listed: revoking a browser that a passkey paired does not
+remove the passkey, which must be removed as well.
+
+The signature is read and checked by `p256`, and the HMAC is `hmac`'s.
 
 ### Preferences
 
@@ -746,11 +799,7 @@ web monitor as requests for `localhost`, where a browser whose page is at
 the public address can sign in to nothing.
 
 Every comparison is of the bytes as sent. A `POST` that passed check 6 has
-its body read, exactly the bytes it declared, before check 7. The socket and
-the two passkey paths are on the list and are not built yet: a request for
-one that passes checks 1 to 5 gets the 404, until
-[#1333](https://github.com/jackgeek/climon2/issues/1333) and
-[#1362](https://github.com/jackgeek/climon2/issues/1362) build them.
+its body read, exactly the bytes it declared, before check 7.
 
 Every answer is made in one place (`src/answers.rs`), so each carries the
 same fixed headers: the content security policy, `X-Frame-Options: DENY`,
@@ -1123,9 +1172,7 @@ yet.
   since the start. It never says whether some other key is paired.
 - The check number is six digits. It shows the user which browser entered
   the code, and it is no secret: anyone with the public key can work it out.
-- The cap of 32 paired browsers comes with
-  [#1362](https://github.com/jackgeek/climon2/issues/1362), and a limit on
-  how often codes may be tried across pairings with
+- A limit on how often codes may be tried across pairings comes with
   [#1350](https://github.com/jackgeek/climon2/issues/1350). A paired
   browser can sign in
   ([#1333](https://github.com/jackgeek/climon2/issues/1333)) and is told what
@@ -1179,7 +1226,8 @@ upgraded, with its `handshake` feature alone. The signature check is
 `p256`'s. A notification is sealed with `p256`'s key agreement, `hkdf` and
 `aes-gcm`, the last with its `aes` feature alone, and its token is signed
 by `p256`. A passkey's attestation object is read by `ciborium` and its
-public key by `coset`. Randomness comes through the platform crate's
+public key by `coset`, and the challenge of a pairing with a passkey is
+made and checked with `hmac`. Randomness comes through the platform crate's
 seam. It never depends on the virtual terminal
 crate, Ratatui or the relay. The architecture guard
 (`xtask/tests/architecture.rs`) holds all of it.
@@ -1241,6 +1289,8 @@ in `pins/THIRD-PARTY-NOTICES.txt`.
   `crates/climon2-e2e/tests/web_messages.rs` (WMSG-02 and WMSG-04),
   `crates/climon2-e2e/tests/web_preferences.rs` (WPREF-01 to WPREF-03),
   `crates/climon2-e2e/tests/web_visitors.rs` (WLIM-04 and WLOG-03),
+  `crates/climon2-e2e/tests/web_passkey_pairing.rs` (WSIGN-11 and the
+  browser half of WLIM-03),
   `crates/climon2-e2e/tests/web_passkeys.rs` (the passkey half of WLIM-03,
   adding a passkey, at `localhost` and at a listed public address, and
   removing one from a web view and with `c2 web revoke`, the web monitor
@@ -1472,8 +1522,14 @@ scenario say `supplement` there instead of a layer.
 | WREV-04 Web: last used is saved when the browser connects, at the hour and not a second before, and when its last web view leaves, not when one of two does; it is in the file after a restart, and the browser signs in again. That a notification is no use comes with #1423 | `wrev_04_last_used_is_saved_on_connecting_each_hour_and_on_leaving_and_is_kept` (`climon2-e2e/tests/web_expiry.rs`) |
 | WREV-04 (supplement, #1358): when a last use is saved and which time, the hour on the measuring clock, a save that fails, and the file's entry | `wrev_04_a_last_use_is_saved_on_connecting_and_once_an_hour`, `wrev_04_a_last_use_is_saved_when_the_last_web_view_has_left`, `the_hour_is_measured_and_the_date_is_saved`, `a_last_use_that_cannot_be_saved_is_recorded_and_tried_again` (`src/uses.rs`), `a_last_use_is_saved_for_the_pairings_named_and_no_other`, `a_last_use_is_not_saved_to_a_damaged_file_or_without_the_lock`, `an_entry_with_no_last_use_counts_from_its_pairing` (`src/browsers.rs`), `wrev_04_a_turn_saves_the_last_use_of_a_browser_that_connects_and_that_leaves` (`src/serve.rs`) |
 | WCMD-03 Web, the parts at `localhost`: the code in two groups, the address to open and no QR code; with no web monitor, and with no terminal, it exits 125 with its reason and starts nothing | `wcmd_03_pair_needs_a_running_web_monitor_and_a_terminal` (`climon2-e2e/tests/web_pairing.rs`) |
-| WLIM-03 Web, the passkey half: a paired browser adds 32 passkeys in a web view, each made by the stand-in's device for the challenge it was given; a 33rd `passkey_begin` is refused with `full` and no reason, a passkey without a challenge is refused, and the file holds the same 32 afterwards. The 33rd pairing comes with its ticket | `wlim_03_a_33rd_passkey_is_refused_when_it_is_begun` (`climon2-e2e/tests/web_passkeys.rs`) |
+| WLIM-03 Web, the passkey half: a paired browser adds 32 passkeys in a web view, each made by the stand-in's device for the challenge it was given; a 33rd `passkey_begin` is refused with `full` and no reason, a passkey without a challenge is refused, and the file holds the same 32 afterwards | `wlim_03_a_33rd_passkey_is_refused_when_it_is_begun` (`climon2-e2e/tests/web_passkeys.rs`) |
 | WLIM-03 (supplement, #1361): the limit in the store and in the requests, where a passkey that was begun before the 32nd was added is refused with `full` when it is added | `wlim_03_a_33rd_passkey_is_refused_and_nothing_is_removed`, `wlim_03_a_33rd_passkey_is_refused_with_full_and_the_32_are_kept` |
+| WLIM-03 Web, the browser half (#1362): 32 browsers are paired, by a code and by a passkey; with one place left a pairing by code waits for its approval while a passkey takes the place, and its approval then pairs nobody and says that 32 are paired; a 33rd `c2 web pair` shows no code and says to revoke one first, a web view's `pairing_start` is refused with `full`, a passkey that checked is answered `full` and one that did not is refused as ever; the file holds the same 32 throughout, and a pairing starts again once one is revoked | `wlim_03_a_33rd_browser_is_refused_when_its_pairing_is_started` (`climon2-e2e/tests/web_passkey_pairing.rs`) |
+| WLIM-03 (supplement, #1362): the limit of browsers in the file, where a pairing that ended by expiry does not count and a browser that is paired already keeps its place; judged when a pairing is started and again when a browser is saved, from the command, a web view and a passkey | `wlim_03_a_33rd_browser_is_not_paired_and_nothing_is_removed` (`src/browsers.rs`), `wlim_03_a_33rd_pairing_is_refused_when_it_is_started`, `wlim_03_a_browser_approved_when_32_are_paired_is_not_paired` (`src/site/limit.rs`), `wlim_03_an_approval_with_32_paired_ends_the_pairing_as_full` (`src/pairing.rs`), `wlim_03_a_33rd_pairing_is_ended_as_full_when_a_command_starts_it` (`src/control.rs`), `wlim_03_a_33rd_pairing_is_refused_with_full_when_a_web_view_starts_it`, `wlim_03_an_approval_is_refused_with_full_when_32_were_paired_meanwhile` (`src/views/pairing.rs`), `wlim_03_a_33rd_browser_is_refused_as_full_only_when_its_passkey_checked` (`src/site/passkey.rs`) |
+| WSIGN-11 Web (#1362), the packaged program and browser stand-ins: a browser with a new key asks for a challenge, for which the home's files stay as they were; a device that did not verify its user pairs nobody; the listed passkey pairs it with no code and no approval, as a new paired browser beside the first, in the file with its last use, in one record and one terminal line that name the passkey, and it signs in; sent again, nothing changes | `wsign_11_a_listed_passkey_pairs_a_new_browser_with_no_code` (`climon2-e2e/tests/web_passkey_pairing.rs`) |
+| WSIGN-11 Web, the two minutes, on the moved clock: a challenge that returns at 120,000 ms pairs its browser, and one that returns at 120,001 ms is refused as anything else is | `wsign_11_a_challenge_is_good_for_two_minutes_and_not_a_millisecond_more` (`climon2-e2e/tests/web_passkey_pairing.rs`) |
+| WSIGN-11 Web, the other bounds: a challenge returned for another browser's key, at another listed address, with a passkey of another address, without user verification, with a passkey that was never listed or was removed while it was out, or after a restart pairs nobody, and every refusal is the same answer in every byte | `wsign_11_every_refusal_is_the_same_answer_and_pairs_nobody` (`climon2-e2e/tests/web_passkey_pairing.rs`) |
+| WSIGN-11 (supplement, #1362), in the crate: the challenge's bytes against a known answer, each of its four bounds, and each check of what a browser returns for a passkey that was used; every refusal as one answer over all its reasons; the passkey removed while a challenge is out; the challenge returned twice | `wsign_11_a_challenge_is_good_for_2_minutes_to_the_millisecond`, `wsign_11_a_challenge_is_for_the_key_that_asked_at_the_address_asked`, `wsign_11_a_challenge_is_recognised_by_the_run_that_gave_it_alone` (`src/passkeys/challenge.rs`), `wsign_11_a_passkey_counts_only_when_its_device_verified_the_user` (`src/passkeys/asserted.rs`), `wsign_11_a_listed_passkey_pairs_the_browser_that_asked`, `wsign_11_a_challenge_pairs_at_2_minutes_and_not_a_millisecond_later`, `wsign_11_a_challenge_admits_only_the_key_that_asked`, `wsign_11_a_challenge_is_good_at_the_address_it_was_asked_at`, `wsign_11_a_challenge_is_good_until_a_restart`, `wsign_11_every_refusal_is_the_same_answer`, `wsign_11_a_passkey_removed_while_a_challenge_is_out_pairs_nothing`, `wsign_11_a_challenge_returned_twice_changes_nothing` (`src/site/passkey.rs`) |
 | WSIGN-10 (supplement, #1361), the packaged program and browser stand-ins: a web view is given a challenge; the passkey of a device that did not verify its user is refused and nothing is kept; the passkey of a device that did is added, and the home holds its public part alone in an owner-only file; a challenge adds one passkey and no second; every browser that begins one afterwards is told its credential ID; a passkey made at another address is refused; a connection that did not sign in begins nothing and a request that names a browser closes its socket; one record names the passkey and who added it | `wsign_10_a_web_view_adds_a_passkey_only_when_its_device_verified_the_user` (`climon2-e2e/tests/web_passkeys.rs`) |
 | WSIGN-10 (supplement, #1361), in the crate: each check of what a browser returns, and each refusal: the flags, the challenge, the address and the relying party, the client data, the attestation object, the credential ID and its sizes, the ES256 key and every other key; the challenge of a connection, its 2 minutes to the millisecond and its one use; the file; the record | `wsign_10_a_passkey_whose_device_verified_its_user_is_kept`, `wsign_10_a_passkey_whose_device_did_not_verify_its_user_is_refused`, `the_key_is_an_es256_key_and_no_other`, `the_attestation_object_attests_nothing_and_has_nothing_after_it`, `wsign_10_a_passkey_whose_device_verified_its_user_is_added`, `wsign_10_a_passkey_whose_device_did_not_verify_its_user_is_not_added`, `a_challenge_is_good_for_2_minutes`, `a_challenge_is_good_for_one_passkey_add`, `the_file_holds_the_public_part_of_each_passkey`, `an_added_passkey_is_one_record_that_holds_nothing_of_it` |
 | WCMD-03 Web, with one public address: the command uses it and asks nothing; it draws a QR code of 37 columns and 19 rows for a link of 38 bytes, black on white, with its three finder patterns, and the typed code beside its middle row; in a terminal a row too short it shows the typed code alone and says what the QR code needs; Ctrl+C, with the code out and with a browser waiting, exits 130 with the terminal as it was, the pairing cancelled and the code refused; `c2 web` itself draws no QR code and no record holds the code | `wcmd_03_pair_draws_a_qr_code_for_the_one_public_address` (`climon2-e2e/tests/web_pair_address.rs`) |

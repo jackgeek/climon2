@@ -26,7 +26,10 @@ a [JSON](../TERMS.md#json) object with exactly these fields:
 ## The web monitor answers
 
 One [`result`](result.md). Its `error` is null when the browser is paired.
-Otherwise its `code` is `unavailable`, and nobody was paired:
+Otherwise nobody was paired. Its `code` is `full`, with a null `text`, when
+32 browsers were paired by then: another pairing took the last place since
+this one was started. The pairing has ended, and one must be revoked before
+another is started. Or its `code` is `unavailable`:
 
 | `text` says | When |
 |---|---|

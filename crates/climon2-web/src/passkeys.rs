@@ -710,10 +710,9 @@ pub(crate) mod tests {
     /// removed is not among its passkeys the next time it is asked, and
     /// the same passkey can be added anew.
     ///
-    /// Nothing signs in with a passkey yet
-    /// ([#1362](https://github.com/jackgeek/climon2/issues/1362)). What
-    /// checks one then reads the passkeys through [`Passkeys::all`] too,
-    /// and this test is where its refusal of a removed passkey is added.
+    /// What pairs a browser with a passkey reads the passkeys through
+    /// [`Passkeys::all`] too, and its refusal of a removed passkey is
+    /// tested where it is (`src/site/passkey.rs`).
     #[test]
     fn a_removed_passkey_is_known_to_nobody_at_once() {
         let home = home();

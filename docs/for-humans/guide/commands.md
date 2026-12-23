@@ -719,6 +719,16 @@ command ends with:
 climon2: error: a newer pairing took this one's place; no browser was paired
 ```
 
+At most 32 browsers are paired. With 32 paired already, `c2 web pair` shows
+no code and ends with:
+
+```text
+climon2: error: 32 browsers are paired already, and no more can be; no browser was paired. Revoke one first: c2 web revoke <browser>
+```
+
+Nothing is removed to make room. The command ends the same way when the
+last place was taken while its pairing waited for your approval.
+
 The newer one shows this line with its code:
 
 ```text
