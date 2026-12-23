@@ -240,7 +240,10 @@ impl Under {
 
     /// Whether the outstanding code has had all the wrong codes it may.
     fn spent(&self) -> bool {
-        matches!(self.stage, Stage::Code { wrong, .. } if wrong >= WRONG_MOST)
+        match self.stage {
+            Stage::Code { wrong, .. } => wrong >= WRONG_MOST,
+            Stage::Check { .. } => false,
+        }
     }
 }
 
