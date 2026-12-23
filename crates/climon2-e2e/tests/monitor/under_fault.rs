@@ -527,8 +527,9 @@ impl Beside {
         self.has_keys();
     }
 
-    /// Waits until `label`'s row is gone and the others stay.
-    fn removed(&mut self, label: &str) {
+    /// Waits until `label`'s row is gone and the others stay; gives the
+    /// place it had.
+    fn removed(&mut self, label: &str) -> usize {
         let index = self.index(label);
         self.labels.remove(index);
         let left = self.labels.len();
@@ -539,14 +540,14 @@ impl Beside {
                 Form::Collapsed => look::blocks(screen).is_some_and(|rows| rows.len() == left),
             }
         });
+        index
     }
 
     /// Checks every frame painted after the first `from` bytes, up to and
-    /// with the first without the row just [`removed`](Self::removed): until
-    /// then one row, and only one, shows `status`. It is accepted in any
-    /// place, as its command's end moves it: #2078 is to keep it in place,
-    /// and this can then ask for the row it had.
-    fn showed_until_gone(&self, from: usize, (status, letter): (&str, char)) {
+    /// with the first without the row just [`removed`](Self::removed) from
+    /// `place`: until then the row there, and no other, shows `status`, its
+    /// command's end included (ST-17, #2078).
+    fn showed_until_gone(&self, from: usize, place: usize, (status, letter): (&str, char)) {
         let left = self.labels.len();
         let frames = painted(&self.terminal);
         let mut frames = frames.iter().filter(|(end, _)| *end > from);
@@ -562,10 +563,11 @@ impl Beside {
                     blocks.iter().map(|block| block.letter == letter).collect()
                 }
             };
-            let pending = shown.iter().filter(|shown| **shown).count();
             let gone = shown.len() == left;
             assert!(gone || shown.len() == left + 1, "{screen}");
-            assert_eq!(pending, usize::from(!gone), "{status}:\n{screen}");
+            let pending = (0..shown.len()).filter(|row| shown[*row]);
+            let wanted = (!gone).then_some(place);
+            assert!(pending.eq(wanted), "{status} in row {place}:\n{screen}");
             gone
         });
         assert!(gone, "no frame without the row");
@@ -710,15 +712,13 @@ fn deletes_beside_the_session(form: Form, machine: Machine) {
     fs::write(home.join("final"), b"").unwrap();
     until_heard(&ear, LOST_KILL, Heard::Request(LEAVE), 1);
     // The monitor knows of the end by now, and answers these keys with
-    // frames that say so. The first row is asked about, as Lost's may have
-    // moved above the others (#2078).
-    let first = drawer.labels[0].clone();
-    drawer.ask(&first, TERMINATE);
+    // frames that say so.
+    drawer.ask("Held", TERMINATE);
     drawer.terminal.send(ESCAPE).unwrap();
     drawer.has_keys();
     fs::write(home.join("lost.leave"), b"").unwrap();
-    drawer.removed("Lost");
-    drawer.showed_until_gone(from, TERMINATING);
+    let place = drawer.removed("Lost");
+    drawer.showed_until_gone(from, place, TERMINATING);
     drawer.has_keys();
 
     drawer.ask("Over", REMOVE);
