@@ -611,12 +611,38 @@ script that runs on the page, which is why the page runs only its own files.
 
 What the page decides is in `page/src/`, apart from the browser: `pairing.ts`
 (the pairing, from the code to the kept key), `signin.ts` (the challenge and
-its answer), `versions.ts` (a page that is out of date), `credential.ts` (the
+its answer), `versions.ts` (a page that is out of date), `secure.ts` (a page
+with no secure context), `credential.ts` (the
 key, the check number and the bytes that are signed), `store.ts` (where the
 key is kept), `code.ts` (the boxes) and `name.ts` (the suggested name).
 `page/tests/` holds their unit tests, which the quality gate scores and
 mutates. `main.ts` and `pairing-page.ts` join them to the document and are
 covered by the page tests.
+
+### A page with no secure context
+
+A browser gives a page a secure context at an `https://` address and at
+`localhost`, and nowhere else. The page needs one for its key, so opened
+anywhere else it does not run
+([#1353](https://github.com/jackgeek/climon2/issues/1353)). The script asks
+the browser first, before it makes any other part of the page. Told no, or
+told nothing, it shows one card and does nothing more: it opens no database,
+reads and keeps nothing, makes no key, opens no socket and sends no pairing
+request. The card says:
+
+> **climon2 cannot run at this address.**
+> The browser lets climon2 keep this browser's key only at a secure address,
+> and this one is not.
+> Open climon2 at an address that begins with `https://`, or at
+> `http://localhost` on the machine that serves it.
+
+The web monitor serves plain HTTP on loopback and the transport supplies
+HTTPS ([ADR 0017](../../docs/adr/0017-web-monitor-serves-plain-http-on-loopback.md)),
+so this is what a user sees whose transport supplies none. The page's refusal
+is for that user. It does not keep what such a transport carries from
+whoever can read it. The
+[threat model](../../docs/for-humans/threat-model.md#how-the-web-monitor-is-reached)
+states what a transport and its provider are trusted with.
 
 ### A page that is out of date
 
@@ -875,6 +901,15 @@ in `pins/THIRD-PARTY-NOTICES.txt`.
   and starts afresh when Reload is pressed. The same holds for a code that is
   entered, which is not spent, and a page that falls behind while it waits
   for approval reloads to an empty pairing page. The marker is gone each time.
+- `crates/climon2-e2e/browser/tests/secure-context.spec.ts` holds WREQ-07 in
+  Chromium. The web monitor is real and lists a public address, and the
+  browser reaches it there over plain HTTP through a stand-in for a transport
+  that supplies no HTTPS, so the browser itself says that the context is not
+  secure. The page shows the card and nothing else; the browser holds no
+  database and nothing in local or session storage; and neither the browser
+  nor the stand-in saw a socket or any request but for the page's files.
+  `page/tests/secure.test.ts` holds that only a browser that says yes runs
+  the page.
 - Every one of those scenarios ends with the two
   [blanket checks](../../docs/for-humans/behaviour/web-monitor/acceptance.md#blanket-checks),
   which the harness makes. `crates/climon2-e2e/tests/web_checks.rs` and

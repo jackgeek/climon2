@@ -1,8 +1,9 @@
-// The page's one script. A browser that is not paired is shown the pairing
-// page. A paired one signs in and is shown the web view: so far the list of
-// the user's sessions above an empty terminal that fills the page, xterm.js
-// with its fit addon in the shipped font. Everything else a web view does
-// arrives with later tickets of spec #1300.
+// The page's one script. Where the browser gives it no secure context it
+// says so and does nothing else (secure.ts). A browser that is not paired is
+// shown the pairing page. A paired one signs in and is shown the web view:
+// so far the list of the user's sessions above an empty terminal that fills
+// the page, xterm.js with its fit addon in the shipped font. Everything else
+// a web view does arrives with later tickets of spec #1300.
 //
 // This file joins the page's parts to the browser: its document, its
 // storage, its requests and its sockets. What the page decides is in the
@@ -17,6 +18,7 @@ import { suggested } from "./name";
 import { Pairing } from "./pairing";
 import { pairingPage } from "./pairing-page";
 import { Rows } from "./rows";
+import { secured } from "./secure";
 import { type Page, enter, start } from "./signin";
 import { keep, kept } from "./store";
 import { Versions } from "./versions";
@@ -125,8 +127,15 @@ function page(): Page {
 }
 
 if (document.getElementById("pairing")) {
-  const opened = page();
   // The script has started, so the document's text that it did not goes.
   element("not-started").remove();
-  void start(opened);
+  // Nothing of the page is made before this: a page that refuses has read
+  // and kept nothing.
+  secured({
+    secure: globalThis.isSecureContext,
+    run: () => void start(page()),
+    refuse() {
+      element("not-secure").hidden = false;
+    },
+  });
 }
