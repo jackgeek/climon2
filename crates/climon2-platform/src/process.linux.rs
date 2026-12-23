@@ -3,7 +3,7 @@
 //! system's date moves.
 use super::unix::{ProcessList, pid};
 pub(super) use super::unix::{
-    descriptor_limit, exit, exit_immediately, is_same_process, out_of_descriptors,
+    descriptor_limit, exit, exit_immediately, is_same_process, out_of_descriptors, stop,
 };
 use climon2_core::metadata::{BootId, LinuxProcessIdentity, SessionMetadata};
 use std::{fs, io, num::NonZeroU32};

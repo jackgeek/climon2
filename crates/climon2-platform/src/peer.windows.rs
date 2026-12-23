@@ -14,3 +14,8 @@ pub(super) fn accept(listener: &SocketListener) -> io::Result<SocketStream> {
 pub(super) fn authenticate(_stream: &SocketStream) -> io::Result<()> {
     Ok(())
 }
+
+/// Nobody is reported at the other end, so no process is named.
+pub(super) fn process(_stream: &SocketStream) -> io::Result<Option<u32>> {
+    Ok(None)
+}

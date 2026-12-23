@@ -104,6 +104,36 @@ fn issue26_a_process_that_ended_is_no_longer_the_same() {
     assert!(!process::is_same_daemon(&metadata).unwrap());
 }
 
+/// #1357: a process is stopped only as the one it is, by its PID and its
+/// start time together. Asked with another start time nothing is stopped:
+/// the process runs on and leaves with its own status.
+#[test]
+fn issue1357_a_process_named_with_another_start_time_is_not_stopped() {
+    let mut child = role();
+    let pid = child.id();
+    let started = process::start_time(pid).unwrap().unwrap();
+    assert!(!process::stop(pid, started + 1).unwrap());
+    assert!(!process::stop(pid, started - 1).unwrap());
+    drop(child.stdin.take());
+    assert_eq!(child.wait().unwrap().code(), Some(7), "it ran on");
+}
+
+/// #1357: named by its PID and its own start time, a process is stopped at
+/// once and without its leave: it never gives the status it would have
+/// left with. Stopping it again, when it is gone, stops nothing.
+#[test]
+fn issue1357_a_process_named_by_its_own_start_time_is_stopped_at_once() {
+    let mut child = role();
+    let pid = child.id();
+    let started = process::start_time(pid).unwrap().unwrap();
+    assert!(process::stop(pid, started).unwrap());
+    // Its standard input is still open: only the stop ends it.
+    let status = child.wait().unwrap();
+    assert!(!status.success(), "{status:?}");
+    assert_ne!(status.code(), Some(7), "it did not leave by itself");
+    assert!(!process::stop(pid, started).unwrap(), "it is gone");
+}
+
 /// #312: admission has a limit to count against, and only running out of
 /// descriptors reads as that.
 #[test]

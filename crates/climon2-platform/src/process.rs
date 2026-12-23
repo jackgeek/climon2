@@ -1,5 +1,5 @@
-//! Which process a PID names, how this process ends, and its descriptor
-//! limit. A PID alone names no process for long, so a process is its PID
+//! Which process a PID names, how this process ends, how another is
+//! stopped, and this one's descriptor limit. A PID alone names no process for long, so a process is its PID
 //! plus when it started: on Linux its boot ID and start in clock ticks
 //! (`process.linux.rs`), on macOS and Windows its start time
 //! (`process.macos.rs`, `process.windows.rs`). What Linux and macOS share
@@ -42,6 +42,21 @@ pub fn is_same_process(pid: u32, expected_start: u64) -> io::Result<bool> {
 /// an error on Unix, where it names no single process.
 pub fn start_time(pid: u32) -> io::Result<Option<u64>> {
     os::start_time(pid)
+}
+
+/// Stops the running process `pid` at once and without its leave, when it
+/// is the one that started at `started`, as [`start_time`] reads it:
+/// `SIGKILL` on Linux and macOS, `TerminateProcess` on Windows. False, with
+/// nothing stopped, when no process has that PID any more, or the one that
+/// has it started at another moment. A failure to look or to stop is an
+/// error, and never says that the process is gone.
+///
+/// The start time is looked at immediately before the stop. On Linux and
+/// macOS the two are separate steps, so the caller should hold evidence of
+/// its own that the process runs, such as an open connection to it. The
+/// stop is asked for, not waited for: the process ends a moment later.
+pub fn stop(pid: u32, started: u64) -> io::Result<bool> {
+    os::stop(pid, started)
 }
 
 /// The limit admission counts this process's descriptors against, read

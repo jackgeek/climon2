@@ -55,6 +55,22 @@ mod tests {
         assert_eq!(super::super::os::uid(&client).unwrap(), effective_uid());
     }
 
+    /// #1357: with both ends held here, the process at either end is
+    /// this one.
+    #[test]
+    fn the_kernel_reports_this_process_at_either_end() {
+        let (server, client) = connection();
+
+        assert_eq!(
+            super::super::os::process(&server).unwrap(),
+            Some(std::process::id())
+        );
+        assert_eq!(
+            super::super::os::process(&client).unwrap(),
+            Some(std::process::id())
+        );
+    }
+
     #[test]
     fn a_stream_accept_returns_has_this_processs_user_at_its_other_end() {
         let folder = tempfile::tempdir().expect("a folder");

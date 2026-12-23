@@ -6,6 +6,8 @@
 //!   refuse anyone but this process's effective user (`peer.unix.rs`). Linux
 //!   reads `SO_PEERCRED` (`peer.linux.rs`); macOS calls `getpeereid`
 //!   (`peer.macos.rs`).
+//! - [`process`] names the process at the other end, where the system
+//!   reports one (#1357).
 //! - Windows checks nothing per connection (`peer.windows.rs`): its AF_UNIX
 //!   sockets report no peer credentials. There the runtime directory's
 //!   private descriptor is the only check: it keeps other users from the
@@ -35,6 +37,19 @@ pub fn accept(listener: &SocketListener) -> io::Result<SocketStream> {
 /// could reach the socket.
 pub fn authenticate(stream: &SocketStream) -> io::Result<()> {
     os::authenticate(stream)
+}
+
+/// The process at the other end of `stream`, as the system recorded it:
+/// for a connection to a listening socket, the process that listens there,
+/// whether or not it has accepted the connection. It is the system's word
+/// and not the peer's, so nothing the other end sends can change it.
+///
+/// Linux reads it with `SO_PEERCRED` and macOS with `LOCAL_PEERPID`. None
+/// on Windows, whose sockets report nobody at the other end. A PID names a
+/// process only while that process runs: `process::stop` takes its start
+/// time as well.
+pub fn process(stream: &SocketStream) -> io::Result<Option<u32>> {
+    os::process(stream)
 }
 
 /// The refusal of a connection whose other end is another user's.

@@ -47,6 +47,17 @@ pub(super) fn is_same_process(pid: u32, expected_start: u64) -> io::Result<bool>
     Ok(os::start_time(pid)? == Some(expected_start))
 }
 
+/// Kills the process `value` when it started at `started`. The look and the
+/// signal are two steps: nothing holds the PID between them.
+pub(super) fn stop(value: u32, started: u64) -> io::Result<bool> {
+    let pid = pid(value)?;
+    if !is_same_process(value, started)? {
+        return Ok(false);
+    }
+    crate::syscall::checked(unsafe { libc::kill(pid, libc::SIGKILL) })?;
+    Ok(true)
+}
+
 /// When the process started, in a unit that tells it apart from a later one
 /// with its PID; `None` when it's gone.
 pub(crate) fn stable_start(pid: u32) -> io::Result<Option<u64>> {
