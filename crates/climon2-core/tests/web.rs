@@ -208,7 +208,7 @@ fn each_flag_replaces_its_own_setting_and_no_other() {
 
     let flagged = |flags: &[&str]| match WebArgs::parse(words(flags)).unwrap() {
         WebArgs::Run(replaced) => replaced.applied(read()),
-        WebArgs::Pair | WebArgs::Revoke(_) => panic!("{flags:?}"),
+        WebArgs::Pair(_) | WebArgs::Revoke(_) => panic!("{flags:?}"),
     };
     let filed = Transport::parse("filed").unwrap();
     let file_address = [origin("https://file.example")];
@@ -242,21 +242,94 @@ fn each_flag_replaces_its_own_setting_and_no_other() {
     }
 }
 
-/// C6, C8: `pair` and its shortcut `p` pair a browser with the web monitor
-/// that runs. The verb takes nothing yet, and is handed to the web
-/// monitor's executable by its name.
+/// C1, C8, C9: `pair` and its shortcut `p` pair a browser with the web
+/// monitor that runs. `-a, --address <https origin>` names the public
+/// address to pair at, once, after the verb. The verb is
+/// handed to the web monitor's executable by its name, and the address in
+/// its long form, kept as a browser writes it.
 #[test]
 fn pair_and_p_are_the_verb_that_pairs_a_browser() {
+    let asked = WebArgs::Pair(None);
     for name in ["web", "w"] {
         for verb in ["pair", "p"] {
-            assert_eq!(parse(&[name, verb]).unwrap(), CliArgs::Web(WebArgs::Pair));
+            assert_eq!(parse(&[name, verb]).unwrap(), CliArgs::Web(asked.clone()));
             let (command, forced) = parse(&[name, "-f", verb]).unwrap().unforced();
-            assert_eq!((command, forced), (CliArgs::Web(WebArgs::Pair), true));
+            assert_eq!((command, forced), (CliArgs::Web(asked.clone()), true));
             let direct = WebArgs::parse([OsString::from(verb)]);
-            assert_eq!(direct.unwrap(), WebArgs::Pair);
+            assert_eq!(direct.unwrap(), asked);
         }
     }
-    assert_eq!(WebArgs::Pair.arguments(), [OsString::from("pair")]);
+    assert_eq!(asked.arguments(), [OsString::from("pair")]);
+
+    let named = WebArgs::Pair(Some(origin("https://web.example.com")));
+    for tail in [
+        &["pair", "-a", "https://web.example.com"][..],
+        &["p", "--address", "https://Web.Example.com:443"],
+    ] {
+        let args = [&["web"][..], tail].concat();
+        assert_eq!(
+            parse(&args).unwrap(),
+            CliArgs::Web(named.clone()),
+            "{args:?}"
+        );
+    }
+    let (command, forced) = parse(&["w", "-f", "p", "-a", "https://web.example.com"])
+        .unwrap()
+        .unforced();
+    assert_eq!((command, forced), (CliArgs::Web(named.clone()), true));
+    let handed = named.arguments();
+    assert_eq!(
+        handed,
+        words(&["pair", "--address", "https://web.example.com"])
+    );
+    assert_eq!(WebArgs::parse(handed).unwrap(), named);
+}
+
+/// C9: `pair` takes one address, an `https` origin as `web.addresses`
+/// holds one, and nothing else: anything more is a usage error (2).
+#[test]
+fn pair_takes_one_public_address_and_nothing_else() {
+    for tail in [
+        &["pair", "-a", "http://localhost:7280"][..],
+        &["pair", "-a", "localhost"],
+        &["pair", "-a", "https://web.example.com/"],
+        &["pair", "-a", "https://a.example", "-a", "https://b.example"],
+        &["pair", "-a", "https://a.example", "-a", "https://a.example"],
+        &["-a", "https://a.example", "pair", "-a", "https://b.example"],
+        &["-a", "https://a.example", "pair"],
+        &["pair", "-a", "https://a.example", "now"],
+        &["pair", "now"],
+        &["pair", "pair"],
+        &["pair", "-t", "none"],
+        &["pair", "-a", "https://a.example", "-p", "7280"],
+    ] {
+        let args = [&["web"][..], tail].concat();
+        let usage = parse(&args).unwrap_err();
+        assert_eq!(usage.exit_code(), 2, "{args:?}");
+        assert_eq!(usage.command(), Some("web"), "{args:?}");
+    }
+    let missing = parse(&["web", "pair", "-a"]).unwrap_err().problem;
+    match missing {
+        Problem::MissingValue(missing) => assert_eq!(missing.long, "--address"),
+        other => panic!("{other:?}"),
+    }
+    for tail in [
+        &["pair", "--address"][..],
+        &["pair", "-a", "https://a.example"],
+        &["pair", "--address", "a.example"],
+        &["pair", "--port", "7280"],
+        &[
+            "pair",
+            "--address",
+            "https://a.example",
+            "--address",
+            "https://b.example",
+        ],
+        &["--address", "https://a.example", "pair", "extra"],
+    ] {
+        let direct = WebArgs::parse(tail.iter().map(OsString::from));
+        assert_eq!(direct.unwrap_err().exit_code(), 2, "{tail:?}");
+    }
 }
 
 /// C1, C2, C4: `revoke` and its shortcut `r` take one browser, by its name
@@ -374,9 +447,10 @@ fn web_has_help() {
     assert!(help.contains("Shortcut: c2 w\n"), "{help}");
     assert!(
         help.contains(
-            "\nVerbs:\n  pair, p    Pair a browser with the running web monitor\n  \
-             revoke, r  Revoke a paired browser, named by its name or its browser ID\n             \
-             <browser>\n"
+            "\nVerbs:\n  pair, p    Pair a browser with the running web monitor\n             \
+             [-a <https origin>]\n  \
+             revoke, r  Revoke a paired browser, by its name or browser ID, or a passkey, by its \
+             passkey ID\n             <browser-or-passkey>\n"
         ),
         "{help}"
     );

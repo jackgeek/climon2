@@ -1,7 +1,8 @@
 # reread
 
 A command tells the [web monitor](../../../../GLOSSARY.md#web-monitor) that
-the file of [paired browsers](../../../../GLOSSARY.md#web-monitor) changed.
+the file of [paired browsers](../../../../GLOSSARY.md#web-monitor), or the
+file of passkeys, changed.
 See the [shared rules](README.md), the [glossary](../../../../GLOSSARY.md) and
 the [technical terms](../TERMS.md).
 
@@ -49,7 +50,11 @@ it. Then it sends this, and ends the connection:
 - A `reread` with another field or with a field twice, and one that is not
   the first message after the opening, close the connection. Nothing is read
   again.
-- `c2 web revoke <browser>` waits 5 seconds for `reread_done`. With no answer
+- A command that removed a passkey sends it too. The web monitor keeps no
+  copy of the file of passkeys and reads it whenever it is asked about one,
+  so a removed passkey is known to it no longer from the moment the file is
+  changed, with or without an answer. No web view is closed for it.
+- `c2 web revoke` waits 5 seconds for `reread_done`. With no answer
   it stops nothing and ends with the
   [climon2 error code](../../../../GLOSSARY.md#installation).
 

@@ -35,9 +35,11 @@ the request came on. It is one text message that holds a
 | `text` | text or null | The reason in words, when the monitor, a relay or the serving machine gave one. |
 
 The page of a request says which codes it can have, and names any field its
-`result` has besides these. So far one request has such a field:
-[`notifications_key`](notifications-key.md), whose `result` holds `key` when
-it was done. Every other `result` holds exactly `type`, `id` and `error`.
+`result` has besides these. So far two requests have such fields, and only
+when they were done: [`notifications_key`](notifications-key.md), whose
+`result` holds `key`, and [`passkey_begin`](passkey-begin.md), whose `result`
+holds `challenge`, `user` and `exclude`. Every other `result` holds exactly
+`type`, `id` and `error`.
 
 ## Rules
 

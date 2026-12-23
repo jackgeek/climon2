@@ -27,6 +27,11 @@ aes-gcm = { version = "0.11.1", default-features = false, features = ["aes"] }
 # The base64url text that carries a browser's public key inside JSON
 # (ADR 0024).
 base64 = "0.22.1"
+# CBOR: reads the attestation object a browser returns when a passkey is
+# added, and the one item the passkey's public key is (ADR 0024).
+ciborium = "0.2.2"
+# The passkey's public key, a COSE key (ADR 0024).
+coset = "0.4.2"
 # The two key derivations of a notification's encryption (ADR 0024), at
 # the version the link code pins.
 hkdf = { version = "=0.13.0", default-features = false }
@@ -36,6 +41,9 @@ httparse = "1.10"
 # signature a browser signs in with, with exactly the features ADR 0024
 # records.
 p256 = { version = "0.14", default-features = false, features = ["ecdsa", "ecdh", "getrandom"] }
+# Draws the pairing QR code in the terminal with half-block characters.
+# With no feature it has no dependency, as ADR 0024 records.
+qrcode = { version = "0.15.0", default-features = false }
 # SHA-256: the check number and the browser ID (ADR 0024), at the version
 # the link code pins.
 sha2 = { version = "=0.11.3", default-features = false }

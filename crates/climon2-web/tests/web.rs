@@ -132,7 +132,8 @@ fn revoke_runs_with_no_web_monitor_and_says_whom_it_did_not_find() {
         assert_eq!(text(&refused.stdout), "", "{verb}");
         assert_eq!(
             text(&refused.stderr),
-            "climon2: error: no paired browser has the name or the browser ID \"Phone\"\n"
+            "climon2: error: no paired browser has the name or the browser ID \"Phone\", and no \
+             passkey has that passkey ID\n"
         );
     }
 }

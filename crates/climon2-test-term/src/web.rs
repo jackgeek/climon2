@@ -64,6 +64,8 @@ const TRIES: usize = 10;
 /// What a web monitor's state file says of it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct State {
+    /// The public addresses it serves, in its own order.
+    pub addresses: Vec<String>,
     pub pid: u32,
     pub port: u16,
     /// When it started, in seconds since the Unix epoch.
@@ -74,12 +76,15 @@ pub struct State {
 }
 
 impl State {
-    /// The state `text` holds: one JSON object with exactly these five
+    /// The state `text` holds: one JSON object with exactly these six
     /// members. `None` for anything else.
     pub fn parse(text: &str) -> Option<Self> {
         let value: serde_json::Value = serde_json::from_str(text).ok()?;
-        let object = value.as_object().filter(|object| object.len() == 5)?;
+        let object = value.as_object().filter(|object| object.len() == 6)?;
+        let addresses = object.get("addresses")?.as_array()?.iter();
+        let addresses = addresses.map(|address| Some(address.as_str()?.to_owned()));
         Some(Self {
+            addresses: addresses.collect::<Option<_>>()?,
             pid: u32::try_from(object.get("pid")?.as_u64()?).ok()?,
             port: u16::try_from(object.get("port")?.as_u64()?).ok()?,
             since: object.get("since")?.as_u64()?,
@@ -662,10 +667,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_state_is_exactly_its_five_members() {
-        let text = "{\"pid\":41873,\"port\":7280,\"since\":1797498720,\
+    fn a_state_is_exactly_its_six_members() {
+        let text = "{\"addresses\":[\"https://web.example.com\"],\"pid\":41873,\"port\":7280,\"since\":1797498720,\
                     \"socket\":\"/run/user/1000/climon2/web.sock\",\"version\":\"1.2.3\"}\n";
         let state = State {
+            addresses: vec!["https://web.example.com".to_owned()],
             pid: 41873,
             port: 7280,
             since: 1_797_498_720,
@@ -677,13 +683,16 @@ mod tests {
             "",
             "{}",
             "[]",
-            "{\"pid\":41873,\"port\":7280,\"since\":1,\"socket\":\"/s\",\"version\":\"1.2.3\",\"more\":1}",
-            "{\"pid\":41873,\"port\":65536,\"since\":1,\"socket\":\"/s\",\"version\":\"1.2.3\"}",
-            "{\"pid\":\"41873\",\"port\":7280,\"since\":1,\"socket\":\"/s\",\"version\":\"1.2.3\"}",
-            "{\"pid\":41873,\"port\":7280,\"since\":1,\"socket\":\"/s\",\"version\":1}",
-            "{\"pid\":41873,\"port\":7280,\"since\":1,\"socket\":7,\"version\":\"1.2.3\"}",
-            "{\"pid\":41873,\"port\":7280,\"since\":1,\"version\":\"1.2.3\"}",
-            "{\"pid\":41873,\"port\":7280,\"since\":1,\"socket\":\"/s\"}",
+            "{\"addresses\":[],\"pid\":41873,\"port\":7280,\"since\":1,\"socket\":\"/s\",\"version\":\"1.2.3\",\"more\":1}",
+            "{\"addresses\":[],\"pid\":41873,\"port\":65536,\"since\":1,\"socket\":\"/s\",\"version\":\"1.2.3\"}",
+            "{\"addresses\":[],\"pid\":\"41873\",\"port\":7280,\"since\":1,\"socket\":\"/s\",\"version\":\"1.2.3\"}",
+            "{\"addresses\":[],\"pid\":41873,\"port\":7280,\"since\":1,\"socket\":\"/s\",\"version\":1}",
+            "{\"addresses\":[],\"pid\":41873,\"port\":7280,\"since\":1,\"socket\":7,\"version\":\"1.2.3\"}",
+            "{\"addresses\":[],\"pid\":41873,\"port\":7280,\"since\":1,\"version\":\"1.2.3\"}",
+            "{\"addresses\":[],\"pid\":41873,\"port\":7280,\"since\":1,\"socket\":\"/s\"}",
+            "{\"pid\":41873,\"port\":7280,\"since\":1,\"socket\":\"/s\",\"version\":\"1.2.3\"}",
+            "{\"addresses\":[7],\"pid\":41873,\"port\":7280,\"since\":1,\"socket\":\"/s\",\"version\":\"1.2.3\"}",
+            "{\"addresses\":\"\",\"pid\":41873,\"port\":7280,\"since\":1,\"socket\":\"/s\",\"version\":\"1.2.3\"}",
         ] {
             assert_eq!(State::parse(wrong), None, "{wrong}");
         }

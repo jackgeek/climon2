@@ -3,7 +3,13 @@
 //! lock, which a second start names it by, and its state file, which the
 //! `c2 web` commands read to find it. Both are private to climon2: no other
 //! program should read them, and their form may change with any version.
+//!
+//! The state file names every public address the web monitor serves for
+//! this run, those a transport reported among them, so that `c2 web pair`
+//! can offer them. It goes when the web monitor stops, and nothing reads
+//! it as a setting.
 use crate::json;
+use climon2_core::config::web::Origin;
 use climon2_platform::private;
 use serde_json::{Value, json};
 use std::{
@@ -39,9 +45,12 @@ impl Running {
         format!("process {}, port {}", self.pid, self.port)
     }
 
-    /// The state file's content: one line of JSON.
-    fn text(&self) -> String {
+    /// The state file's content: one line of JSON. `addresses` are the
+    /// public addresses served.
+    fn text(&self, addresses: &[Origin]) -> String {
+        let addresses: Vec<String> = addresses.iter().map(Origin::to_string).collect();
         let state = json!({
+            "addresses": addresses,
             "pid": self.pid,
             "port": self.port,
             "since": self.since,
@@ -62,6 +71,8 @@ pub(crate) struct Found {
     pub(crate) port: u16,
     /// Its command socket.
     pub(crate) socket: PathBuf,
+    /// The public addresses it serves, in the order it lists them.
+    pub(crate) addresses: Vec<Origin>,
 }
 
 /// What the state file of the `web` folder `folder` says, and none when
@@ -87,7 +98,21 @@ fn read(text: &str) -> Option<Found> {
     let port = port.filter(|port| *port != 0)?;
     let [socket] = json::texts(&state, ["socket"])?;
     let socket = PathBuf::from(socket);
-    socket.is_absolute().then_some(Found { port, socket })
+    let addresses = addresses(&state)?;
+    socket.is_absolute().then_some(Found {
+        port,
+        socket,
+        addresses,
+    })
+}
+
+/// The public addresses that the state file `state` lists. None when it
+/// lists none, or when one of them is no public address.
+fn addresses(state: &Value) -> Option<Vec<Origin>> {
+    let listed = state.get("addresses")?.as_array()?.iter();
+    listed
+        .map(|address| Origin::parse(address.as_str()?))
+        .collect()
 }
 
 /// The refusal of a second start; `holder` is the running web monitor's
@@ -107,14 +132,19 @@ pub(crate) fn already_running(holder: &str) -> String {
 pub(crate) struct StateFile(PathBuf);
 
 impl StateFile {
-    /// Writes `running` as the state file of the `web` folder `folder`,
-    /// owner-only, in place of any a killed web monitor left. The caller
-    /// holds the folder's lock, so nothing else writes there.
-    pub(crate) fn write(folder: &Path, running: &Running) -> io::Result<Self> {
+    /// Writes `running`, which serves the public addresses `addresses`,
+    /// as the state file of the `web` folder `folder`, owner-only, in
+    /// place of any a killed web monitor left. The caller holds the
+    /// folder's lock, so nothing else writes there.
+    pub(crate) fn write(
+        folder: &Path,
+        running: &Running,
+        addresses: &[Origin],
+    ) -> io::Result<Self> {
         let fresh = folder.join(FRESH);
         cleared(fs::remove_file(&fresh))?;
         let mut file = private::create_private_file(&fresh)?;
-        file.write_all(running.text().as_bytes())?;
+        file.write_all(running.text(addresses).as_bytes())?;
         let state = folder.join(STATE);
         fs::rename(&fresh, &state)?;
         Ok(Self(state))
@@ -166,18 +196,27 @@ mod tests {
         );
     }
 
-    /// PS5: the state file is one line of JSON with the process, the port,
-    /// the start time, the command socket and the version, readable by its
-    /// owner alone, and it goes when the web monitor stops. A command finds
-    /// the port and the socket in it, and nothing once it is gone.
+    fn served() -> Vec<Origin> {
+        let listed = ["https://web.example.com", "https://tunnel.example.net:8443"];
+        listed
+            .map(|address| Origin::parse(address).unwrap())
+            .to_vec()
+    }
+
+    /// PS5: the state file is one line of JSON with the public addresses
+    /// served, the process, the port, the start time, the command socket
+    /// and the version, readable by its owner alone, and it goes when the
+    /// web monitor stops. A command finds the port, the socket and the
+    /// addresses in it, in their order, and nothing once it is gone.
     #[test]
     fn the_state_file_is_owner_only_and_goes_with_the_web_monitor() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("state.json");
-        let state = StateFile::write(folder.path(), &running()).unwrap();
+        let state = StateFile::write(folder.path(), &running(), &served()).unwrap();
         let text = fs::read_to_string(&path).unwrap();
         let expected = format!(
-            "{{\"pid\":41873,\"port\":7280,\"since\":1797498720,\
+            "{{\"addresses\":[\"https://web.example.com\",\
+             \"https://tunnel.example.net:8443\"],\"pid\":41873,\"port\":7280,\"since\":1797498720,\
              \"socket\":\"{SOCKET}\",\"version\":\"{}\"}}\n",
             env!("CARGO_PKG_VERSION")
         );
@@ -187,16 +226,29 @@ mod tests {
         let named = Found {
             port: 7280,
             socket: PathBuf::from(SOCKET),
+            addresses: served(),
         };
         assert_eq!(found(folder.path()).unwrap(), Some(named));
         drop(state);
         assert!(!path.exists());
         assert_eq!(found(folder.path()).unwrap(), None);
+
+        // A web monitor with no public address lists none.
+        let state = StateFile::write(folder.path(), &running(), &[]).unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(
+            text.starts_with("{\"addresses\":[],\"pid\":41873,"),
+            "{text}"
+        );
+        let named = found(folder.path()).unwrap().unwrap();
+        assert_eq!(named.addresses, []);
+        drop(state);
     }
 
-    /// A state file that is damaged, names no port or names a socket by a
-    /// path that is not absolute is a failure, never "no web monitor". So
-    /// is one that is no plain file.
+    /// A state file that is damaged, names no port, names a socket by a
+    /// path that is not absolute, or lists no addresses or one that is no
+    /// public address is a failure, never "no web monitor". So is one that
+    /// is no plain file.
     #[test]
     fn a_state_file_that_is_no_state_file_is_a_failure() {
         let folder = tempfile::tempdir().unwrap();
@@ -207,18 +259,25 @@ mod tests {
             "[]",
             "{\"port\":7280}",
             "{\"socket\":\"/tmp/web.sock\"}",
-            "{\"port\":0,\"socket\":\"/tmp/web.sock\"}",
-            "{\"port\":65536,\"socket\":\"/tmp/web.sock\"}",
-            "{\"port\":\"7280\",\"socket\":\"/tmp/web.sock\"}",
-            "{\"port\":7280,\"socket\":\"web.sock\"}",
-            "{\"port\":7280,\"socket\":7}",
+            "{\"port\":0,\"socket\":\"/tmp/web.sock\",\"addresses\":[]}",
+            "{\"port\":65536,\"socket\":\"/tmp/web.sock\",\"addresses\":[]}",
+            "{\"port\":\"7280\",\"socket\":\"/tmp/web.sock\",\"addresses\":[]}",
+            "{\"port\":7280,\"socket\":\"web.sock\",\"addresses\":[]}",
+            "{\"port\":7280,\"socket\":7,\"addresses\":[]}",
+            "{\"port\":7280,\"socket\":\"/tmp/web.sock\"}",
+            "{\"port\":7280,\"socket\":\"/tmp/web.sock\",\"addresses\":\"https://a.example\"}",
+            "{\"port\":7280,\"socket\":\"/tmp/web.sock\",\"addresses\":[7]}",
+            "{\"port\":7280,\"socket\":\"/tmp/web.sock\",\"addresses\":[\"http://a.example\"]}",
+            "{\"port\":7280,\"socket\":\"/tmp/web.sock\",\
+             \"addresses\":[\"https://a.example\",\"http://localhost:7280\"]}",
         ] {
             fs::write(&path, damaged).unwrap();
             let failed = found(folder.path()).unwrap_err();
             assert_eq!(failed.kind(), io::ErrorKind::InvalidData, "{damaged}");
             assert_eq!(failed.to_string(), "the state file is damaged");
         }
-        fs::write(&path, "{\"port\":1,\"socket\":\"/s\",\"later\":true}").unwrap();
+        let later = "{\"port\":1,\"socket\":\"/s\",\"addresses\":[],\"later\":true}";
+        fs::write(&path, later).unwrap();
         let named = found(folder.path()).unwrap().unwrap();
         assert_eq!((named.port, named.socket), (1, PathBuf::from("/s")));
         fs::remove_file(&path).unwrap();
@@ -235,9 +294,9 @@ mod tests {
             let path = folder.path().join(left);
             key_files::hand_made_file(&path, b"left behind");
         }
-        let state = StateFile::write(folder.path(), &running()).unwrap();
+        let state = StateFile::write(folder.path(), &running(), &[]).unwrap();
         let path = folder.path().join("state.json");
-        assert_eq!(fs::read_to_string(&path).unwrap(), running().text());
+        assert_eq!(fs::read_to_string(&path).unwrap(), running().text(&[]));
         key_files::assert_owner_only_file(&path);
         drop(state);
     }
@@ -248,11 +307,11 @@ mod tests {
     fn a_state_file_that_cannot_be_written_is_a_failure() {
         let folder = tempfile::tempdir().unwrap();
         let missing = folder.path().join("no such folder");
-        let failed = StateFile::write(&missing, &running()).unwrap_err();
+        let failed = StateFile::write(&missing, &running(), &[]).unwrap_err();
         assert_eq!(failed.kind(), io::ErrorKind::NotFound);
         // A folder where the new file goes cannot be removed as a file.
         fs::create_dir(folder.path().join("state.json.new")).unwrap();
-        assert!(StateFile::write(folder.path(), &running()).is_err());
+        assert!(StateFile::write(folder.path(), &running(), &[]).is_err());
         assert!(cleared(Ok(())).is_ok());
         assert!(cleared(Err(io::Error::from(io::ErrorKind::NotFound))).is_ok());
         let denied = cleared(Err(io::Error::from(io::ErrorKind::PermissionDenied)));

@@ -1,9 +1,11 @@
 //! What a web view that has signed in may send so far (web view protocol,
 //! Messages from the web view): `hello` once, and after it `ping`, `pong`,
 //! `preference_set`, `pairing_start`, `pairing_approve`,
-//! `pairing_cancel`, `browser_revoke`, `notifications_key`, `notifications_on`,
-//! `notifications_off` and `notifications_hide_names`. A message that is none of these, or that is not
-//! exactly what the protocol says of its fields, is a protocol violation.
+//! `pairing_cancel`, `browser_revoke`, `notifications_key`,
+//! `notifications_on`, `notifications_off`, `notifications_hide_names`,
+//! `passkey_begin`, `passkey_add` and `passkey_revoke`. A message that is none of these, or
+//! that is not exactly what the protocol says of its fields, is a protocol
+//! violation.
 //!
 //! What a `hello` says is read and checked here and acted on by the
 //! tickets that show a session, from
@@ -62,6 +64,24 @@ pub(crate) enum Message {
     NotificationsHideNames {
         id: u64,
         hide: bool,
+    },
+    /// A request to begin a passkey: for what a device needs to make one.
+    PasskeyBegin {
+        id: u64,
+    },
+    /// A request to add the passkey a device made, under `name`: what
+    /// the browser returned, each part as base64url text.
+    PasskeyAdd {
+        id: u64,
+        name: String,
+        credential: String,
+        client_data: String,
+        attestation: String,
+    },
+    /// A request to remove the passkey with the passkey ID `passkey`.
+    PasskeyRevoke {
+        id: u64,
+        passkey: String,
     },
 }
 
@@ -170,6 +190,9 @@ pub(crate) mod tests {
             "notifications_on",
             "notifications_off",
             "notifications_hide_names",
+            "passkey_begin",
+            "passkey_add",
+            "passkey_revoke",
         ];
         for kind in read {
             assert!(knows(kind), "{kind}");
@@ -380,6 +403,74 @@ pub(crate) mod tests {
             (hide, "true", "null"),
             (hide, "}", ",\"browser\":\"5f2c91ab\"}"),
             (hide, "}", ",\"hide\":false}"),
+        ] {
+            assert!(whole.contains(part), "{part}");
+            let changed = whole.replacen(part, wrong, 1);
+            assert_eq!(read(&changed), None, "{changed}");
+        }
+    }
+
+    /// A request to remove a passkey has a number and a passkey ID, each
+    /// once and nothing else.
+    #[test]
+    fn a_passkey_revoke_is_read_as_the_protocol_says() {
+        let text = r#"{"type":"passkey_revoke","id":7,"passkey":"1fe5bd18"}"#;
+        let revoke = Message::PasskeyRevoke {
+            id: 7,
+            passkey: "1fe5bd18".to_owned(),
+        };
+        assert_eq!(read(text), Some(revoke));
+        for (part, wrong) in [
+            ("\"id\":7,", ""),
+            (",\"passkey\":\"1fe5bd18\"", ""),
+            ("\"id\":7", "\"id\":-1"),
+            ("\"id\":7", "\"id\":7,\"id\":8"),
+            ("\"1fe5bd18\"", "null"),
+            ("\"1fe5bd18\"", "1"),
+            ("\"1fe5bd18\"", "\"1fe5bd18\",\"passkey\":\"1fe5bd18\""),
+            ("\"1fe5bd18\"", "\"1fe5bd18\",\"browser\":\"5f2c91ab\""),
+            ("\"1fe5bd18\"", "\"1fe5bd18\",\"all\":true"),
+        ] {
+            let changed = text.replacen(part, wrong, 1);
+            assert_ne!(changed, text);
+            assert_eq!(read(&changed), None, "{changed}");
+        }
+    }
+
+    /// The two requests that add a passkey have a number, and the one
+    /// that adds it the name and the three parts a browser returned as
+    /// text, each once and nothing else.
+    #[test]
+    fn the_requests_of_a_passkey_are_read_as_the_protocol_says() {
+        let begin = r#"{"type":"passkey_begin","id":1}"#;
+        let add = r#"{"type":"passkey_add","id":2,"name":"Phone","credential":"AQ","client_data":"e30","attestation":"oA"}"#;
+        assert_eq!(read(begin), Some(Message::PasskeyBegin { id: 1 }));
+        let added = Message::PasskeyAdd {
+            id: 2,
+            name: "Phone".to_owned(),
+            credential: "AQ".to_owned(),
+            client_data: "e30".to_owned(),
+            attestation: "oA".to_owned(),
+        };
+        assert_eq!(read(add), Some(added));
+        for (whole, part, wrong) in [
+            (begin, ",\"id\":1", ""),
+            (begin, "\"id\":1", "\"id\":-1"),
+            (begin, "}", ",\"browser\":\"5f2c91ab\"}"),
+            (begin, "}", ",\"address\":\"http://localhost:7280\"}"),
+            (begin, "}", ",\"id\":2}"),
+            (add, "\"id\":2,", ""),
+            (add, "\"name\":\"Phone\",", ""),
+            (add, "\"credential\":\"AQ\",", ""),
+            (add, "\"client_data\":\"e30\",", ""),
+            (add, ",\"attestation\":\"oA\"", ""),
+            (add, "\"Phone\"", "null"),
+            (add, "\"AQ\"", "[1]"),
+            (add, "\"e30\"", "{}"),
+            (add, "\"oA\"", "160"),
+            (add, "}", ",\"challenge\":\"AQ\"}"),
+            (add, "}", ",\"browser\":\"5f2c91ab\"}"),
+            (add, "}", ",\"credential\":\"AQ\"}"),
         ] {
             assert!(whole.contains(part), "{part}");
             let changed = whole.replacen(part, wrong, 1);

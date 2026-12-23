@@ -69,6 +69,9 @@ Use the [overview](../README.md), the
 | [pairing-start.md](pairing-start.md) | `pairing_start`: a web view starts pairing another browser. |
 | [pairing-approve.md](pairing-approve.md) | `pairing_approve`: a web view approves the browser that entered the code. |
 | [pairing-cancel.md](pairing-cancel.md) | `pairing_cancel`: a web view cancels its paired browser's pairing. |
+| [passkey-begin.md](passkey-begin.md) | `passkey_begin`: a web view asks for a challenge to make a passkey with. |
+| [passkey-add.md](passkey-add.md) | `passkey_add`: a web view adds the passkey a device made. |
+| [passkey-revoke.md](passkey-revoke.md) | `passkey_revoke`: a web view removes a passkey. |
 | [notice.md](notice.md) | `notice`: a brief message for one web view alone. |
 | [notification.md](notification.md) | The notification payload, and the request that hands it to a push service. |
 | [notifications-key.md](notifications-key.md) | `notifications_key`: a web view asks for the key its browser subscribes with. |
@@ -301,8 +304,9 @@ never sent again.
 | `browser_rename` | `browser`, `name` | Rename a paired browser. |
 | [`browser_revoke`](browser-revoke.md) | `browser` | Revoke one. Its own ID means "Forget this browser". |
 | `browser_mute` | `browser` | Turn another browser's notifications off. |
-| `passkey_begin`, `passkey_add` | see [sign-in](sign-in.md#adding-a-passkey) | Add a passkey. |
-| `passkey_revoke` | `passkey` | Remove a passkey. |
+| [`passkey_begin`](passkey-begin.md) | | Ask for a challenge to make a passkey with. See [sign-in](sign-in.md#adding-a-passkey). |
+| [`passkey_add`](passkey-add.md) | `name`, `credential`, `client_data`, `attestation` | Add the passkey a device made. |
+| [`passkey_revoke`](passkey-revoke.md) | `passkey` | Remove a passkey, named by its [passkey ID](sign-in.md#the-passkey-id). |
 | [`notifications_key`](notifications-key.md) | | Ask for the key this browser subscribes with. The home's notification key is made by the first such request. |
 | [`notifications_on`](notifications-on.md) | `endpoint`, `key`, `secret` | Subscribe this browser. |
 | [`notifications_off`](notifications-off.md) | | Unsubscribe this browser. |
@@ -399,12 +403,12 @@ the monitor library, a relay or the serving machine.
 |---|---|---|
 | `gone` | The session, relay, browser or passkey no longer exists. | Any request naming one |
 | `unavailable` | It cannot be done now; `text` says why. | Any |
-| `invalid` | The value is refused; `text` says why. | Annotations, bindings, names, relays |
+| `invalid` | The value is refused; `text` says why, except for a passkey. | Annotations, bindings, names, relays, `passkey_add` |
 | `conflict` | Another command has the key, or the offer changed. | `binding_set`, `session_delete` |
 | `busy` | One is already under way. | `relay_pair`, `snapshot_take` |
 | `not_saved` | It applies now but could not be saved; `text` says why. | Bindings, preferences |
 | `no_room` | The web monitor has no memory for it. | `snapshot_take` |
-| `full` | 32 browsers or 32 passkeys already. | `pairing_start`, `passkey_begin` |
+| `full` | 32 browsers or 32 passkeys already. | `pairing_start`, `passkey_begin`, `passkey_add` |
 | `push_host` | This browser's push service is not allowed. The serving machine names it. | `notifications_on` |
 | `no_copy` | The session has no copy. | `clipboard_pull` |
 | `ended` | The copy went with the session. | `clipboard_pull` |

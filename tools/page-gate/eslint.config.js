@@ -1,19 +1,22 @@
+// What ESLint holds the web monitor's TypeScript to. The quality gate
+// (xtask/src/page_gate/lint.rs) runs it, and first proves it on
+// xtask/tests/fixtures/page-lint, where a comment names the fault of each
+// line. There is no list of allowed faults, and no comment turns a rule off.
+//
+// In all of it, no comment turns the type check off.
+//
 // The page's tests use no real timers (AGENTS.md, "Tests use no real
 // timers"): what `cargo test -p xtask --test test_timing` is for the Rust
 // tests, this is for the TypeScript ones, the page's unit tests and the Page
-// tests. The quality gate (xtask/src/page_gate/timing.rs) runs it, and first
-// proves it on xtask/tests/fixtures/page-timing, where a comment names the
-// fault of each line.
-//
-// The one place that may name real time is the Playwright configuration,
-// whose limits only end a hung test. There is no list of allowed faults, and
-// no comment turns a rule off.
+// tests. The one place that may name real time is the Playwright
+// configuration, whose limits only end a hung test.
 import parser from "@typescript-eslint/parser";
 import playwright from "eslint-plugin-playwright";
 
 const SCRIPTS = "**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}";
 const PAGE_TESTS = "crates/climon2-e2e/browser";
-const UNIT_TESTS = "crates/climon2-web/page/tests";
+const PAGE = "crates/climon2-web/page";
+const UNIT_TESTS = `${PAGE}/tests`;
 /** Playwright's configuration, held to rules of its own. */
 const CONFIGURATION = `${PAGE_TESTS}/*.config.*`;
 
@@ -106,15 +109,41 @@ const SHORT_LIMIT = [
   `${EXPECT} > ObjectExpression:not(:has(> ${TEST_LIMIT}))`,
 ];
 
+/**
+ * A comment that turns the type check off, matched where TypeScript looks
+ * for one: at the start of a line comment, and of a block's last line. Named
+ * anywhere else, or in a string, it turns nothing off.
+ */
+const TYPE_CHECK_OFF = {
+  Line: /^\/?\s*@ts-(ignore|expect-error|nocheck)/i,
+  Block: /^[\s/*]*@ts-(ignore|expect-error|nocheck)/i,
+};
+
+const typeCheckOff = {
+  create: ({ report, sourceCode }) => ({
+    Program() {
+      for (const { type, value, loc } of sourceCode.getAllComments()) {
+        const lastLine = value.split(/[\n\r\u2028\u2029]/).at(-1);
+        if (TYPE_CHECK_OFF[type]?.test(lastLine)) {
+          report({ loc: loc.end, message: "no comment turns the type check off: correct the type." });
+        }
+      }
+    },
+  }),
+};
+
 function restricted(...rules) {
   return { "no-restricted-syntax": ["error", ...faults(rules)] };
 }
 
 export default [
   {
-    files: [`${PAGE_TESTS}/${SCRIPTS}`, `${UNIT_TESTS}/${SCRIPTS}`],
+    // The parts whose types the gate checks (xtask/src/page_gate/types.rs).
+    files: [`${PAGE}/src/${SCRIPTS}`, `${UNIT_TESTS}/${SCRIPTS}`, `${PAGE}/build.ts`, `${PAGE_TESTS}/${SCRIPTS}`],
     languageOptions: { parser },
     linterOptions: { noInlineConfig: true },
+    plugins: { gate: { rules: { "type-check-off": typeCheckOff } } },
+    rules: { "gate/type-check-off": "error" },
   },
   {
     files: [`${UNIT_TESTS}/${SCRIPTS}`],

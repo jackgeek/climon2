@@ -9,8 +9,9 @@
 //! done and it has no `result`, because its connection is closed.
 //!
 //! Each request is taken by [`Requests::answers`], or by
-//! [`Requests::gives`] when its `result` holds something of its own, and
-//! no `result` is made anywhere else. What a request does is its own
+//! [`Requests::gives`] when its `result` holds something of its own:
+//! then the request names each field its `result` may hold, and a
+//! `result` holds no other. No `result` is made anywhere else. What a request does is its own
 //! module's to say.
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -54,8 +55,8 @@ pub(crate) struct Refusal {
 pub(crate) type Answer = Result<(), Refusal>;
 
 /// A field that the `result` of one request has besides those of every
-/// `result`, which the request's page names: its name and its text.
-pub(crate) type Field = (&'static str, String);
+/// `result`, which the request's page names: its name and its value.
+type Field = (&'static str, Value);
 
 /// The requests of one web view so far.
 #[derive(Debug, Default)]
@@ -74,33 +75,35 @@ impl Requests {
     /// of the request before, in which case `act` is not called, or `act`
     /// said nothing.
     pub(crate) fn answers(&mut self, id: u64, act: impl FnOnce() -> Option<Answer>) -> bool {
-        self.takes(id, || Some((act()?, None)))
+        self.takes(id, || Some((act()?, Vec::new())))
     }
 
     /// As [`Self::answers`], for a request that gives something when it
-    /// is done: its `result` then holds that field too.
-    pub(crate) fn gives(
+    /// is done: its `result` then holds the fields `names` too, each with
+    /// the value `act` gave for it, and no other.
+    pub(crate) fn gives<const N: usize>(
         &mut self,
         id: u64,
-        act: impl FnOnce() -> Option<Result<Field, Refusal>>,
+        names: [&'static str; N],
+        act: impl FnOnce() -> Option<Result<[Value; N], Refusal>>,
     ) -> bool {
         self.takes(id, || {
             Some(match act()? {
-                Ok(field) => (Ok(()), Some(field)),
-                Err(refusal) => (Err(refusal), None),
+                Ok(values) => (Ok(()), names.into_iter().zip(values).collect()),
+                Err(refusal) => (Err(refusal), Vec::new()),
             })
         })
     }
 
     /// Takes the request `id`, which `act` does: what it came to, and the
-    /// field its `result` holds besides.
-    fn takes(&mut self, id: u64, act: impl FnOnce() -> Option<(Answer, Option<Field>)>) -> bool {
+    /// fields its `result` holds besides.
+    fn takes(&mut self, id: u64, act: impl FnOnce() -> Option<(Answer, Vec<Field>)>) -> bool {
         let rises = self.last.is_none_or(|last| id > last);
-        let Some((answer, field)) = rises.then(act).flatten() else {
+        let Some((answer, fields)) = rises.then(act).flatten() else {
             return false;
         };
         self.last = Some(id);
-        self.result = Some(result(id, &answer, field));
+        self.result = Some(result(id, &answer, fields));
         true
     }
 
@@ -115,15 +118,15 @@ impl Requests {
     }
 }
 
-/// The `result` of the request `id` that came to `answer`, with `field`
-/// when the request gives one. A field never takes the place of what
+/// The `result` of the request `id` that came to `answer`, with the
+/// `fields` the request gives. A field never takes the place of what
 /// every `result` holds.
-fn result(id: u64, answer: &Answer, field: Option<Field>) -> String {
+fn result(id: u64, answer: &Answer, fields: Vec<Field>) -> String {
     let mut result = json!({ "type": "result", "id": id, "error": answer.as_ref().err() });
-    if let Some((name, text)) = field
-        && result.get(name).is_none()
-    {
-        result[name] = Value::String(text);
+    for (name, value) in fields {
+        if result.get(name).is_none() {
+            result[name] = value;
+        }
     }
     result.to_string()
 }
@@ -201,28 +204,34 @@ pub(crate) mod tests {
     #[test]
     fn wmsg_03_a_result_holds_what_its_request_gives() {
         let mut requests = Requests::default();
-        assert!(requests.gives(2, || Some(Ok(("key", "BA1H".to_owned())))));
+        assert!(requests.gives(2, ["key"], || Some(Ok([json!("BA1H")]))));
         let result = json!({ "type": "result", "id": 2, "error": null, "key": "BA1H" });
         assert_eq!(said(&mut requests), result);
         for taken in ["type", "id", "error"] {
-            assert!(requests.gives(3, || Some(Ok((taken, "x".to_owned())))));
-            let result = json!({ "type": "result", "id": 3, "error": null });
+            assert!(requests.gives(3, [taken, "more"], || Some(Ok([json!("x"), json!(1)]))));
+            let result = json!({ "type": "result", "id": 3, "error": null, "more": 1 });
             assert_eq!(said(&mut requests), result, "{taken}");
             requests = Requests::default();
         }
+        // Several fields, each under its own name, of any JSON value.
+        let given = || Some(Ok([json!("a"), json!(["b", "c"]), json!(null)]));
+        assert!(requests.gives(3, ["one", "two", "three"], given));
+        let result = json!({ "type": "result", "id": 3, "error": null, "one": "a",
+            "two": ["b", "c"], "three": null });
+        assert_eq!(said(&mut requests), result);
         let refusal = || Refusal {
             code: Code::Unavailable,
             text: Some("why".to_owned()),
         };
-        assert!(requests.gives(4, || Some(Err(refusal()))));
+        assert!(requests.gives(4, ["key"], || Some(Err(refusal()))));
         let error = json!({ "code": "unavailable", "text": "why" });
         let result = json!({ "type": "result", "id": 4, "error": error });
         assert_eq!(said(&mut requests), result);
         // The rule of all requests holds for it.
-        assert!(!requests.gives(4, || Some(Ok(("key", String::new())))));
-        assert!(!requests.gives(9, || None));
+        assert!(!requests.gives(4, ["key"], || Some(Ok([json!("")]))));
+        assert!(!requests.gives(9, ["key"], || None));
         assert!(!requests.owes());
-        assert!(requests.gives(5, || Some(Ok(("key", String::new())))));
+        assert!(requests.gives(5, ["key"], || Some(Ok([json!("")]))));
     }
 
     /// The codes are the protocol's own: the Errors table of its

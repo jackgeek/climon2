@@ -1,10 +1,17 @@
-//! The test timing rules of `AGENTS.md` ("Tests use no real timers") for the
-//! web monitor's TypeScript tests, as `cargo test -p xtask --test
-//! test_timing` holds the Rust tests to them. ESLint reads the page's unit
-//! tests and the Page tests with their harness;
+//! The rules that ESLint holds the web monitor's TypeScript to:
+//!
+//! - No comment turns the type check off (#2041), in any part whose types
+//!   the gate checks ([`super::types`]).
+//! - The page's unit tests, and the Page tests with their harness, use no real
+//!   time (`AGENTS.md`, "Tests use no real timers"), as `cargo test -p xtask
+//!   --test test_timing` holds the Rust tests to it.
+//!
 //! `tools/page-gate/eslint.config.js` holds the rules. There is no list of
 //! allowed faults, and no comment turns a rule off.
-use super::faults::{Fault, listed, marked, prove};
+use super::{
+    faults::{Fault, listed, marked, prove},
+    types::PARTS,
+};
 use serde_json::Value;
 use std::{
     io,
@@ -12,41 +19,35 @@ use std::{
     process::{Command, Output},
 };
 
-/// The Page tests, their harness and Playwright's configuration.
-const PAGE_TESTS: &str = "crates/climon2-e2e/browser";
-/// The page's unit tests. The folder comes with the page's first logic.
-const UNIT_TESTS: &str = "crates/climon2-web/page/tests";
-/// Test code with every kind of fault, in the folders of the real tests.
-const FIXTURE: &str = "xtask/tests/fixtures/page-timing";
-/// ESLint's status when it could not read the tests or its own rules.
+/// Code with every kind of fault, in the folders of the real parts.
+const FIXTURE: &str = "xtask/tests/fixtures/page-lint";
+/// ESLint's status when it could not read the code or its own rules.
 const BROKEN: i32 = 2;
 
-/// Fails if a test of the page uses real time, and unless ESLint first finds
-/// each fault of the fixture and no other. `eslint` runs it in a folder with
-/// the gate's rules.
+/// Fails if the tree breaks a rule, and unless ESLint first finds each fault
+/// of the fixture and no other. `eslint` runs it in a folder with the gate's
+/// rules.
 pub(super) fn check(root: &Path, eslint: impl Fn(&Path) -> Command) -> io::Result<()> {
     let fixture = root.join(FIXTURE);
-    let marked = marked(&fixture, &[PAGE_TESTS, UNIT_TESTS])?;
+    let marked = marked(&fixture, &["crates"])?;
     prove(FIXTURE, &marked, &faults(&fixture, &eslint)?)?;
-    eprintln!("Verified that ESLint finds each kind of real time in a test.");
+    eprintln!("Verified that ESLint finds real time in a test and a type check turned off.");
     let found = faults(root, &eslint)?;
     if found.is_empty() {
-        eprintln!("The web monitor's page: its tests use no real time.");
+        eprintln!("The web monitor's page: it breaks no rule of ESLint's.");
         return Ok(());
     }
     Err(io::Error::other(format!(
-        "the web monitor's page: its tests use real time:\n{}",
+        "the web monitor's page: it breaks these rules:\n{}",
         listed(&found)
     )))
 }
 
-/// What ESLint finds in the tests of the page below `root`.
+/// What ESLint finds in the parts below `root`. It fails if one is missing.
 fn faults(root: &Path, eslint: impl Fn(&Path) -> Command) -> io::Result<Vec<Fault>> {
-    // ESLint fails if a folder it is given is missing or has no script.
-    let unit_tests = Some(UNIT_TESTS).filter(|folder| root.join(folder).exists());
     let report = eslint(root)
-        .args(["--format", "json", PAGE_TESTS])
-        .args(unit_tests)
+        .args(["--format", "json"])
+        .args(PARTS.map(|(_, reads)| reads))
         .output()?;
     reported(root, &report)
 }
@@ -78,8 +79,9 @@ fn reported(root: &Path, report: &Output) -> io::Result<Vec<Fault>> {
     Ok(faults)
 }
 
-/// The rule that `message` is of, and what it says. A rule of our own is an
-/// option of `no-restricted-syntax` and starts its message with its name.
+/// The rule that `message` is of, and what it says. A rule of our own on
+/// time is an option of `no-restricted-syntax` and starts its message with its
+/// name.
 /// What is of no rule, such as a script that does not parse, is ESLint's.
 fn named(message: &Value) -> (&str, &str) {
     let text = message["message"].as_str().unwrap_or("");
@@ -94,6 +96,7 @@ fn named(message: &Value) -> (&str, &str) {
 mod tests {
     use super::*;
     use serde_json::json;
+    use std::fs;
 
     /// The table of #1449: each of its kinds is among the fixture's faults,
     /// which the gate requires ESLint to find.
@@ -102,7 +105,7 @@ mod tests {
         let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("..")
             .join(FIXTURE);
-        let marked = marked(&fixture, &[PAGE_TESTS, UNIT_TESTS]).unwrap();
+        let marked = marked(&fixture, &["crates"]).unwrap();
         let of = |file: &str| {
             let faults = marked.iter().filter(|fault| fault.file.ends_with(file));
             let mut rules: Vec<_> = faults.map(|fault| fault.rule.as_str()).collect();
@@ -131,10 +134,40 @@ mod tests {
         assert_eq!(of("default.config.ts"), ["short-limit"]);
     }
 
+    /// #2041: each comment that turns the type check off, as a line and as a
+    /// block, in every part.
+    #[test]
+    fn the_fixture_turns_the_type_check_off_in_every_way_in_every_part() {
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join(FIXTURE);
+        let marked = marked(&fixture, &["crates"]).unwrap();
+        for (_, reads) in PARTS {
+            let off = marked.iter().filter(|fault| {
+                fault.file.starts_with(reads) && fault.rule == "gate/type-check-off"
+            });
+            let lines: Vec<_> = off
+                .map(|fault| {
+                    let text = fs::read_to_string(fixture.join(&fault.file)).unwrap();
+                    let line = usize::try_from(fault.line).unwrap();
+                    text.lines().nth(line - 1).unwrap().to_owned()
+                })
+                .collect();
+            for word in ["ignore", "expect-error", "nocheck"] {
+                for comment in [format!("// @ts-{word} "), format!("/* @ts-{word} */")] {
+                    assert!(
+                        lines.iter().any(|line| line.starts_with(&comment)),
+                        "{comment} in {reads}: {lines:?}"
+                    );
+                }
+            }
+        }
+    }
+
     #[cfg(unix)]
     mod with_a_stand_in {
         use super::*;
-        use std::{cell::Cell, fs, os::unix::process::ExitStatusExt, process::ExitStatus};
+        use std::{cell::Cell, os::unix::process::ExitStatusExt, process::ExitStatus};
 
         fn output(code: i32, printed: &str) -> Output {
             Output {
@@ -183,10 +216,9 @@ mod tests {
         fn a_fault_in_the_tree_fails_the_check() {
             let root = tempfile::tempdir().unwrap();
             let fixture = root.path().join(FIXTURE);
-            for folder in [PAGE_TESTS, UNIT_TESTS] {
-                fs::create_dir_all(fixture.join(folder)).unwrap();
-            }
-            let spec = format!("{PAGE_TESTS}/a.spec.ts");
+            let folder = "crates/climon2-e2e/browser";
+            fs::create_dir_all(fixture.join(folder)).unwrap();
+            let spec = format!("{folder}/a.spec.ts");
             fs::write(fixture.join(&spec), "now(); // fault: real-clock\n").unwrap();
             let report = |folder: &Path| {
                 let message = json!({

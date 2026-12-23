@@ -57,7 +57,8 @@ pub(crate) struct Serving {
     /// What the transport reported, for this run only.
     reported: Vec<Reported>,
     /// Every public address served: those the settings list, and those
-    /// of `reported`. Held in memory alone.
+    /// of `reported`. The state file names them while this run lasts, and
+    /// no setting ever takes them.
     served: Vec<Origin>,
     /// The home's `web` folder.
     folder: PathBuf,
@@ -192,12 +193,12 @@ impl Serving {
         let reported = transport.map(|transport| transport.start(running.port));
         let reported = reported.unwrap_or_default();
         let control = Control::listen(Path::new(&running.socket))?;
-        let state = StateFile::write(&folder, running)?;
         let listed = config.web().addresses.iter();
-        let served = listed
+        let served: Vec<Origin> = listed
             .chain(transport::served(&reported))
             .cloned()
             .collect();
+        let state = StateFile::write(&folder, running, &served)?;
         Ok(Self {
             listeners,
             control,
@@ -289,7 +290,7 @@ pub(crate) mod tests {
         let flags = flags.iter().map(std::ffi::OsString::from);
         match WebArgs::parse(flags).unwrap() {
             WebArgs::Run(replaced) => replaced,
-            WebArgs::Pair | WebArgs::Revoke(_) => panic!("flags, not a verb"),
+            WebArgs::Pair(_) | WebArgs::Revoke(_) => panic!("flags, not a verb"),
         }
     }
 
@@ -372,8 +373,8 @@ pub(crate) mod tests {
         assert_eq!(
             state(&home),
             format!(
-                "{{\"pid\":{pid},\"port\":7280,\"since\":1797498720,\"socket\":{:?},\
-                 \"version\":\"{}\"}}\n",
+                "{{\"addresses\":[],\"pid\":{pid},\"port\":7280,\"since\":1797498720,\
+                 \"socket\":{:?},\"version\":\"{}\"}}\n",
                 socket.to_str().unwrap(),
                 env!("CARGO_PKG_VERSION")
             )
@@ -548,6 +549,10 @@ pub(crate) mod tests {
             assert!(serves(&serving, "http://localhost:7280"));
             assert!(!serves(&serving, "https://not an address"));
             assert_eq!(serving.served.len(), 2);
+            // The state file names both while the run lasts, listed first,
+            // for `c2 web pair` to offer.
+            let both = "{\"addresses\":[\"https://file.example\",\"https://open.example\"],";
+            assert!(state(&home).starts_with(both), "{}", state(&home));
             let described = serving.described();
             let at = described
                 .iter()

@@ -7,6 +7,7 @@ use crate::{
     clock::{Clock, Now},
     control::Control,
     page,
+    passkeys::Passkeys,
     preferences::Preferences,
     push::Subscribers,
     records::Records,
@@ -61,6 +62,8 @@ struct Hall<'a> {
     /// The connections that signed in.
     views: Views,
     site: Site,
+    /// The passkeys, to which a web view may add one.
+    passkeys: Passkeys,
     board: &'a Board,
     setup: &'a Setup,
     preferences: &'a mut Preferences,
@@ -79,6 +82,7 @@ impl<'a> Hall<'a> {
             visitors: Visitors::of(addresses.clone()),
             views: Views::default(),
             site: Site::new(doors.folder, addresses, randomness::fill),
+            passkeys: Passkeys::of(doors.folder, randomness::fill),
             board: doors.board,
             setup: doors.setup,
             preferences: doors.preferences,
@@ -169,6 +173,7 @@ fn turn(hall: &mut Hall<'_>, ready: &[bool], now: Now, records: &mut Records) ->
         site,
         revoking: &mut hall.revoking,
         notifications: hall.notifications,
+        passkeys: &hall.passkeys,
     };
     hall.views.attend(viewing, &mut news);
     let signed = hall
@@ -1120,6 +1125,23 @@ pub(crate) mod tests {
             assert_eq!(hall.visitors.len(), 1);
             assert_eq!(held(hall), [false, false]);
         });
+    }
+
+    /// A command that has sent nothing has nothing to act on, as a
+    /// listener that nobody came to: both are waited on.
+    #[test]
+    fn a_command_that_sent_nothing_is_waited_on() {
+        use climon2_platform::runtime::SocketStream;
+        let listener = Loopback::V4.listen(0).unwrap().expect("IPv4 loopback");
+        let (listeners, mut place) = ([listener], Place::new());
+        let socket = place.folder.path().join("web.sock");
+        let mut hall = Hall::behind(place.doors(&listeners)).unwrap();
+        let _command = SocketStream::connect(socket).unwrap();
+        give_up::wait_for("the command to be admitted", || {
+            turn_of(&mut hall);
+            (hall.control.len() == 1).then_some(())
+        });
+        assert_eq!(ready(&hall).unwrap(), [false, false]);
     }
 
     const START: Now = Now {

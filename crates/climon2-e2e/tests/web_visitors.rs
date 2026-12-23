@@ -634,9 +634,9 @@ fn visitors_through_a_transport_are_bound_and_counted_as_at_localhost() {
         assert_eq!(times, if listed { count } else { 0 }, "{reason}");
     }
 
-    // No record names what a visitor sent, and each address in a record
-    // is one the web monitor is served at.
-    let local = format!("http://localhost:{}", web.port());
+    // No record names what a visitor sent, and the one address in the
+    // records is the public one, which the pairing was started for and
+    // the browser used.
     let output = web.stop(Signal::SIGTERM);
     let printed = lines(&output.stdout).join("\n");
     for told in [FORWARDED, DESCRIPTION, NOT_SERVED] {
@@ -650,6 +650,6 @@ fn visitors_through_a_transport_are_bound_and_counted_as_at_localhost() {
     let mut addresses: Vec<&str> = named.collect();
     addresses.sort_unstable();
     addresses.dedup();
-    assert_eq!(addresses, [local.as_str(), public.as_str()]);
+    assert_eq!(addresses, [public.as_str()]);
     package.isolation.assert_clean();
 }

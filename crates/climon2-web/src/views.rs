@@ -32,6 +32,9 @@
 //! A web view turns the notifications of its own paired browser on and
 //! off, and of no other: a request names no browser, and acts for the one
 //! whose connection it came on ([`crate::push::Subscribers`]).
+//!
+//! A web view adds a passkey with a challenge that its own connection was
+//! given, for the address its paired browser was paired at ([`passkeys`]).
 use crate::{
     asked::{Answer, Code, Refusal, Requests},
     board::Shown,
@@ -40,6 +43,7 @@ use crate::{
     heartbeat::Heartbeat,
     hello::{self, Message, PreferenceSet},
     pairing::Starter,
+    passkeys::Passkeys,
     preferences::{Choice, Preferences},
     push::Subscribers,
     setup::Setup,
@@ -54,6 +58,7 @@ use std::{iter::repeat_n, net::TcpStream, sync::Arc, time::Duration};
 
 mod notifications;
 mod pairing;
+mod passkeys;
 mod revoking;
 
 use pairing::{approves, starts};
@@ -90,6 +95,8 @@ pub(crate) struct News<'a> {
     /// Who is subscribed to notifications, which a web view may change
     /// for its own paired browser.
     pub(crate) notifications: &'a mut Subscribers,
+    /// The passkeys, to which a web view may add one.
+    pub(crate) passkeys: &'a Passkeys,
 }
 
 /// The paired browser of a web view.
@@ -122,6 +129,8 @@ struct Open {
     /// last one's `result` is said.
     requests: Requests,
     told: Told,
+    /// The passkey it began, which it may add.
+    passkey: passkeys::Begun,
 }
 
 /// One web view's connection.
@@ -201,6 +210,7 @@ impl Open {
             asked: false,
             requests: Requests::default(),
             told: Told::default(),
+            passkey: passkeys::Begun::default(),
         }
     }
 
@@ -224,7 +234,9 @@ impl Open {
         let message = self.settles(message, news)?;
         let message = self.pairs(message, browser, news)?;
         let message = self.gives_key(message, news)?;
-        self.notifies(message, browser, news)
+        let message = self.notifies(message, browser, news)?;
+        let requests = &mut self.requests;
+        self.passkey.keeps(message, requests, browser, news)
     }
 
     /// Takes `message` when it is no request: a `ping` is to be answered,
@@ -292,7 +304,8 @@ impl Open {
     fn gives_key(&mut self, message: Message, news: &mut News<'_>) -> Result<Message, bool> {
         match message {
             Message::NotificationsKey { id } => {
-                Err(self.requests.gives(id, || Some(notifications::key(news))))
+                let key = || Some(notifications::key(news));
+                Err(self.requests.gives(id, ["key"], key))
             }
             other => Ok(other),
         }
@@ -531,6 +544,7 @@ mod tests {
     use crate::{
         board::tests::{row, shown},
         hello::tests::HELLO,
+        passkeys::tests::counted,
         preferences::tests::preferences_in,
         push::tests::{Kept, offered},
         request::Addresses,
@@ -561,9 +575,12 @@ mod tests {
             browsers,
             clock::Now,
             hello::tests::knows,
-            key::tests::{BASE_POINT, DOUBLED, ID_OF_DOUBLED, text as key_text},
+            key::tests::{
+                BASE_POINT, DOUBLED, ID_OF_DOUBLED, PASSKEY_OF_DOUBLED, text as key_text,
+            },
             library::tests::actions::{Asked, messages},
             pairing::Starter,
+            passkeys::tests::passkey,
             push::{
                 Subscribers,
                 tests::{KEY_FILE, SUBSCRIPTION, SUBSCRIPTIONS_FILE},
@@ -575,8 +592,9 @@ mod tests {
                 MESSAGE_MOST,
                 tests::{closing, framed},
             },
+            views::{Stage, passkeys::Begun},
         };
-        use climon2_test_term::give_up;
+        use climon2_test_term::{browser_passkey::Device, give_up};
         use serde_json::{Value, json};
         use std::{
             collections::BTreeMap,
@@ -865,6 +883,30 @@ mod tests {
                     ],
                 },
                 Built {
+                    kind: "passkey_begin",
+                    request: |id| json!({ "type": "passkey_begin", "id": id }),
+                    before: |_| {},
+                    // 32 are kept, and a file that holds no passkeys.
+                    fails: vec![("full", passkeys_full), ("unavailable", passkeys_damaged)],
+                },
+                Built {
+                    kind: "passkey_add",
+                    request: |id| VERIFYING.create(&CHALLENGE, HERE).request(id, "Key"),
+                    before: a_passkey_is_begun,
+                    fails: vec![("full", passkeys_full), ("unavailable", passkeys_damaged)],
+                },
+                Built {
+                    kind: "passkey_revoke",
+                    request: |id| json!({ "type": "passkey_revoke", "id": id, "passkey": PASSKEY_OF_DOUBLED }),
+                    before: a_passkey_is_kept,
+                    fails: vec![
+                        ("gone", |hall| {
+                            hall.passkeys.remove(PASSKEY_OF_DOUBLED).unwrap();
+                        }),
+                        ("unavailable", passkeys_damaged),
+                    ],
+                },
+                Built {
                     kind: "notifications_key",
                     request: |id| json!({ "type": "notifications_key", "id": id }),
                     before: |_| {},
@@ -906,6 +948,41 @@ mod tests {
             ]
         }
 
+        /// The device these tests' passkeys are made by, and the challenge
+        /// they are made for.
+        const VERIFYING: Device = Device {
+            verifies_user: true,
+        };
+        const CHALLENGE: [u8; 32] = [7; 32];
+
+        /// The one web view was given [`CHALLENGE`] for a passkey.
+        fn a_passkey_is_begun(hall: &mut Hall) {
+            hall.passkeys.begin().unwrap();
+            let Stage::Open(open) = &mut hall.views.views[0].stage else {
+                panic!("it said hello");
+            };
+            open.passkey = Begun::given(CHALLENGE, AT);
+        }
+
+        /// One passkey is kept, with the passkey ID [`PASSKEY_OF_DOUBLED`].
+        fn a_passkey_is_kept(hall: &mut Hall) {
+            hall.passkeys.begin().unwrap();
+            hall.passkeys.add(passkey(&[1], "Key")).unwrap();
+        }
+
+        /// As many passkeys are kept as may be.
+        fn passkeys_full(hall: &mut Hall) {
+            hall.passkeys.begin().unwrap();
+            for count in 0..32 {
+                hall.passkeys.add(passkey(&[count], "Key")).unwrap();
+            }
+        }
+
+        /// The file of passkeys holds none.
+        fn passkeys_damaged(hall: &mut Hall) {
+            std::fs::write(hall.home.path().join(crate::passkeys::FILE), "{").unwrap();
+        }
+
         /// The request `id` that turns notifications on, sent to `endpoint`.
         fn subscribe(id: u64, endpoint: &str) -> Value {
             let [_, key, secret] = SUBSCRIPTION;
@@ -943,16 +1020,29 @@ mod tests {
         /// monitor holds: the type, the request with the number `id`, and
         /// the code of its `result`.
         fn refused_as_said() -> Vec<Said> {
-            vec![(
-                "notifications_on",
-                |id| subscribe(id, "http://push.example.net/push/one"),
-                "push_host",
-            )]
+            vec![
+                // No passkey was begun on its connection.
+                (
+                    "passkey_add",
+                    |id| VERIFYING.create(&CHALLENGE, HERE).request(id, "Key"),
+                    "invalid",
+                ),
+                (
+                    "notifications_on",
+                    |id| subscribe(id, "http://push.example.net/push/one"),
+                    "push_host",
+                ),
+            ]
         }
 
-        /// The one request whose `result` holds a field of its own when it
-        /// was done, and that field.
-        const GIVES: (&str, &str) = ("notifications_key", "key");
+        /// The requests whose `result` holds fields of its own when it was
+        /// done, and those fields. The `result` of every other request,
+        /// and of these when they were not done, holds its type, its
+        /// number and its error, and nothing else.
+        const GIVES: [(&str, &[&str]); 2] = [
+            ("passkey_begin", &["challenge", "user", "exclude"]),
+            ("notifications_key", &["key"]),
+        ];
 
         /// The types in the first column of the table under `heading` of the
         /// protocol's document, which ends at the next heading.
@@ -1014,15 +1104,14 @@ mod tests {
                 let result = &results[0];
                 assert_eq!(result["id"], request["id"], "{kind} {code}");
                 let error = &result["error"];
-                let mut members = 3;
+                let mut members = vec!["type", "id", "error"];
                 if code.is_empty() {
                     assert_eq!(*error, Value::Null, "{kind}");
-                    // One request gives a field of its own, and no other
-                    // `result` holds anything but its type, number and error.
-                    if kind == GIVES.0 {
-                        assert!(result[GIVES.1].is_string(), "{kind}");
-                        members = 4;
-                    }
+                    // A request that gives fields of its own has each of
+                    // them, and no other `result` holds anything but its
+                    // type, number and error.
+                    let gives = GIVES.iter().find(|(gives, _)| *gives == kind);
+                    members.extend(gives.map_or(&[][..], |(_, fields)| fields));
                 } else {
                     assert_eq!(error["code"], *code, "{kind}");
                     assert!(codes.contains(&code), "{kind} {code}");
@@ -1030,7 +1119,19 @@ mod tests {
                     assert!(text.is_null() || text.is_string(), "{kind} {code}");
                     assert_eq!(error.as_object().unwrap().len(), 2, "{kind} {code}");
                 }
-                assert_eq!(result.as_object().unwrap().len(), members, "{kind} {code}");
+                let held: Vec<&str> = result
+                    .as_object()
+                    .unwrap()
+                    .keys()
+                    .map(String::as_str)
+                    .collect();
+                members.sort_unstable();
+                assert_eq!(held, members, "{kind} {code}");
+                assert!(
+                    members
+                        .iter()
+                        .all(|member| *member == "error" || !result[*member].is_null())
+                );
                 assert_eq!(hall.views.len(), 1, "{kind} {code}");
             };
             for Built {
@@ -1158,6 +1259,8 @@ mod tests {
         pub(super) notifications: Subscribers,
         /// What carries the notifications, and keeps them.
         pub(super) carried: Kept,
+        /// The passkeys, with random bytes that count up from 1.
+        pub(super) passkeys: Passkeys,
         pub(super) home: Home,
     }
 
@@ -1196,6 +1299,7 @@ mod tests {
                 carried,
                 preferences: preferences_in(home.path()),
                 site: Site::new(home.path(), Addresses::new(7280, &[]), zeros),
+                passkeys: Passkeys::of(home.path(), counted),
                 revoking: Revoking::of(home.path()),
                 home,
                 views: Views::default(),
@@ -1240,6 +1344,7 @@ mod tests {
                 site: &mut self.site,
                 revoking: &mut self.revoking,
                 notifications: &mut self.notifications,
+                passkeys: &self.passkeys,
             };
             self.views.attend(ready, &mut news);
             self.site.attended(self.views.places(), now);

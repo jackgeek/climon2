@@ -84,3 +84,42 @@ test("WREQ-07 a page with no secure context does not run, and says why and what 
   }
   expect(await web.paired()).toEqual([]);
 });
+
+test("WREQ-07, WSIGN-05 a page with no secure context leaves a link's code alone and enters nothing", async ({
+  page,
+  web,
+  plain,
+}) => {
+  const requests: string[] = [];
+  page.on("request", (request) => requests.push(`${request.method()} ${request.url()}`));
+  await page.addInitScript(() => {
+    const replace = History.prototype.replaceState;
+    History.prototype.replaceState = function (...given) {
+      document.documentElement.dataset.replaced = "yes";
+      return replace.apply(this, given);
+    };
+  });
+
+  // The address of a QR code's link, with eight characters where its code goes.
+  const link = `http://${NAME}/#pair=7KQ2M4XP`;
+  await page.goto(link);
+
+  await expect(
+    page.getByRole("heading", { name: "climon2 cannot run at this address." }),
+  ).toBeVisible();
+  expect(await page.evaluate(() => isSecureContext)).toBe(false);
+
+  // The page changed nothing: its address is as it was opened, and it
+  // never asked the browser to replace it.
+  expect(await page.evaluate(() => location.hash)).toBe("#pair=7KQ2M4XP");
+  await expect(page).toHaveURL(link);
+  await expect(page.locator("html")).not.toHaveAttribute("data-replaced");
+  await expect(page.locator("#pairing")).toBeHidden();
+
+  // It entered nothing: the page asked for its files alone.
+  for (const asked of plain.asked) {
+    expect(asked).toMatch(FILE);
+  }
+  expect(requests.filter((request) => !request.startsWith("GET "))).toEqual([]);
+  expect(await web.paired()).toEqual([]);
+});

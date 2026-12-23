@@ -39,7 +39,8 @@ A start checks these in order, and the first that fails ends it:
 1. **Arguments.** None or the flags that replace a setting for one run
    ([Addresses, transports and flags](#addresses-transports-and-flags)),
    which run the web monitor, the verb `pair` ([Pairing](#pairing)) or the
-   verb `revoke` with one browser ([Revoking a browser](#revoking-a-browser)):
+   verb `revoke` with one browser or passkey
+   ([Revoking a browser](#revoking-a-browser), [Passkeys](#passkeys)):
    `climon2_core::web` parses them. Anything else is a usage error
    (status 2), before the climon2 home is touched.
 2. **Configuration.** One read of `config.toml`, which checks every table,
@@ -64,9 +65,10 @@ A start checks these in order, and the first that fails ends it:
    the held lock makes safe; anything else at the path refuses the start. A
    stop removes it.
 6. **The state file.** `web/state.json`, owner-only, written whole under a
-   new name and renamed into place: one line of JSON with `pid`, `port`,
-   `since` (seconds since the Unix epoch), `socket` (the command socket's
-   path) and `version`. A clean stop removes it. A web monitor that is killed leaves it behind, so only the
+   new name and renamed into place: one line of JSON with `addresses` (the
+   public addresses served for this run, those a transport reported among
+   them, for `c2 web pair` to offer), `pid`, `port`, `since` (seconds since
+   the Unix epoch), `socket` (the command socket's path) and `version`. A clean stop removes it. A web monitor that is killed leaves it behind, so only the
    held lock says that one runs.
 
 It then records the start, prints one line that names each address
@@ -114,8 +116,10 @@ say. The parts:
 | `src/standing.rs` | What a web view is told of its paired browser's pairing: the `pairing` message, and the `notice` for one that ended with nobody paired. |
 | `src/control.rs` | The command socket: the peer check, the opening, and `pair`, `approve` and `cancel`. |
 | `src/pair.rs` | The command: what it shows, what it asks, and what it sends. Its dialogue is a pure function of what it is told and what is typed. |
+| `src/pair/choice.rs` | Which address the pairing is for: the one `--address` names, the only public one, the one the user chooses by number, or `localhost`. |
+| `src/pair/invitation.rs` | What is shown once the pairing is started: the code and the address and, for a public address, the QR code with the code beside it, when the terminal shows all of it. |
 | `src/pair/approval.rs` | The approval dialog, with no I/O: its text, where its buttons are, which keys and clicks press them, and the name as it is edited. |
-| `src/pair/console.rs` | The terminal the dialog is drawn on: the other screen, raw input and click reports while the dialog is open, and their restoration. |
+| `src/pair/console.rs` | The terminal the dialog is drawn on: the other screen, raw input and click reports while the dialog is open, and their restoration. Before the dialog it reads one thing: the line that answers which address. |
 
 The order of events for one browser:
 
@@ -123,20 +127,42 @@ The order of events for one browser:
    the other end is this user's process. With no state file, or nobody
    listening, it says that no web monitor is running. Without a terminal on
    both its input and its output it says that, and sends nothing.
-2. `pair` draws a code. The command shows it. Starting another pairing ends
-   this one.
-3. A browser's `POST /pair` with that code makes it the browser that waits.
+2. The command settles the address. The state file lists the web monitor's
+   public addresses: with none the pairing is at `localhost`, with one at
+   that one, and with several the command lists them and reads a number
+   from the terminal, a line as the terminal gives lines. A line typed
+   before the question is dropped, and an answer that is no number of the
+   list is asked again. `--address` settles it without a question; an
+   address that the web monitor does not serve is refused with 125 and the
+   addresses it does serve. The answer chooses an address and approves
+   nothing.
+3. `pair` draws a code. The command shows it. Starting another pairing ends
+   this one. For a public address the `code` message carries `link`, the
+   address with the code after a `#`, and the command draws it as a QR code
+   with the typed code beside it
+   ([ADR 0024](../../docs/adr/0024-web-monitor-links-a-closed-list-of-crates.md)
+   names the crate). It is drawn in half-block characters, black on white
+   whatever the terminal's colours
+   ([ADR 0025](../../docs/adr/0025-web-monitor-windows-security.md)), with
+   a quiet zone of four modules, and only when the terminal shows all of
+   it at once with the two rows below it. A smaller terminal gets the
+   typed code alone and a line that says what the QR code needs. It is not
+   drawn again when the terminal changes its size. `c2 web` itself draws
+   none.
+4. A browser's `POST /pair` with that code makes it the browser that waits.
    The command shows the check number and the address the browser used, both
    in quotes where they came from the browser.
-4. The command draws its approval dialog on the terminal's other screen:
+5. The command draws its approval dialog on the terminal's other screen:
    the address, the check number, the name and two buttons. `approve` is
    sent only when the user presses Approve, by a click or by choosing it
    and pressing Enter; Cancel is the one chosen at the start. `approve`
    saves the browser to the file, and only a saved browser is told
    `paired`. Five minutes after the browser entered the code, an
    unanswered pairing ends by itself with `unanswered`.
-5. A command that ends, for any reason, closes its connection, and that
-   cancels its pairing.
+6. A command that ends, for any reason, closes its connection, and that
+   cancels its pairing: Ctrl+C exits 130 and leaves no code behind. The
+   code that the terminal still shows is refused from then on. At the
+   question nothing is started yet, and Ctrl+C there starts nothing.
 
 Ctrl+C, a termination signal or a hang-up stops it with 128 plus the
 signal's number: 130, 143 or 129. Any other failure is the climon2 error
@@ -181,7 +207,7 @@ The parts:
 | File | What it holds |
 |---|---|
 | `src/browsers.rs` | Who a name or a browser ID means, the removal of a browser wherever it was paired, and the lock, `web/browsers.lock`, that every change of the file holds. |
-| `src/revoke.rs` | The command: it changes the file, says what it revoked, sends [`reread`](../../docs/for-humans/protocol/web-control/reread.md) to a running web monitor and waits 5 seconds for the answer. |
+| `src/revoke.rs` | The command, which also [removes a passkey](#passkeys): it changes the file, says what it revoked, sends [`reread`](../../docs/for-humans/protocol/web-control/reread.md) to a running web monitor and waits 5 seconds for the answer. |
 | `src/control.rs` | `reread` on the command socket, from a command of any build, and its answer once the web views are closed. |
 | `src/views/revoking.rs` | A web view's request, and the closing of the web views of a pairing that is gone. |
 
@@ -288,12 +314,13 @@ The parts:
 | `src/telling.rs` | What one web view has been told, and so which message it gets next. |
 | `src/setup.rs` | The `setup` message, from the configuration, and whether notifications are offered. |
 | `src/hello.rs` | The messages a web view may send so far, and the check of every field. |
-| `src/asked.rs` | The rule of every request: a number that rises, exactly one `result`, the closed list of its errors, and the one field a `result` may hold besides. |
+| `src/asked.rs` | The rule of every request: a number that rises, exactly one `result`, the closed list of its errors, and the fields a `result` may hold besides, which its request names. |
 | `src/heartbeat.rs` | When a `ping` is due and when a connection is silent for too long. |
 | `src/preferences.rs` | The web view preferences: read at the start, sent to every web view, and saved one at a time. See [Preferences](#preferences). |
 | `src/views.rs` | The connections themselves: their 10 seconds for `hello`, reading, writing and closing. |
 | `src/views/pairing.rs` | The requests that pair another browser: what each asks of the pairing, and its answer. |
 | `src/views/notifications.rs` | The requests about a browser's own notifications, and their answers. See [Notifications](#notifications). |
+| `src/views/passkeys.rs` | The requests about passkeys, which are a family of their own among a web view's requests, and the challenge a connection was given. See [Passkeys](#passkeys). |
 
 What it promises:
 
@@ -312,6 +339,106 @@ What it promises:
 - A stop leaves every session, as the TUI monitor's does. If a client library
   cannot be shown to have stopped, the whole process ends at once with
   status 125.
+
+### Passkeys
+
+A **passkey** is a sign-in key that a device or a password manager keeps
+and uses only after it checked its user. A paired browser adds one in a web
+view, so that it can pair again later without a code if it loses its own
+key ([ADR 0018](../../docs/adr/0018-web-credential-is-a-non-exportable-signing-key.md)).
+**So far a passkey can be added and removed.** Pairing with one
+([#1362](https://github.com/jackgeek/climon2/issues/1362)), the page's side
+([#1363](https://github.com/jackgeek/climon2/issues/1363)), listing
+([#1356](https://github.com/jackgeek/climon2/issues/1356)), removing all at
+once ([#1357](https://github.com/jackgeek/climon2/issues/1357)) and
+announcing ([#1400](https://github.com/jackgeek/climon2/issues/1400)) come
+with their own tickets.
+
+| File | What it holds |
+|---|---|
+| `src/passkeys.rs` | The owner-only file `web/passkeys.json`, through the platform's key storage: each passkey's credential ID, public key, name, address and date, and the 16 bytes a device knows this home's user by. The limit of 32, the removal by passkey ID, and the lock, `web/passkeys.lock`, that every change of the file holds. |
+| `src/passkeys/attested.rs` | The checks of what a browser returns for a new passkey. |
+| `src/views/passkeys.rs` | `passkey_begin`, `passkey_add` and [`passkey_revoke`](../../docs/for-humans/protocol/web-view/passkey-revoke.md), and the one challenge of a connection. |
+| `src/revoke.rs` | `c2 web revoke` with a passkey ID: it removes the passkey from the file itself, says which, and sends `reread` as it does for a browser. |
+
+What it promises:
+
+- A passkey is kept only when its device says that it verified its user and
+  that its user was present, for a challenge that this connection was given
+  no more than 2 minutes ago on the web monitor's clock, on a page of the
+  address the connection's browser was paired at, for that address's host
+  name. That address is `localhost` with the web monitor's port or a listed
+  public address, written exactly as a browser names its page there, and a
+  passkey made for any other, another listed address among them, is
+  refused. A challenge is good for one `passkey_add`, whatever that comes
+  to.
+- Only an ES256 key that is a point of P-256 is kept. Another algorithm, an
+  attestation, an extension, a second credential and any byte after what the
+  protocol names are refused, each with the same `invalid` and no reason.
+- The file holds nothing that lets anyone use a passkey. A challenge is
+  held in memory for its connection alone and is in no file and no record.
+- At most 32 passkeys are kept. A 33rd is refused when it is begun, and
+  when it is added if another connection added the 32nd meanwhile. Nothing
+  is removed to make room.
+- A file that is not whole and valid is damage: nothing is begun or added,
+  and it is neither repaired nor read as empty.
+- An added passkey is one record, with its name and ID and the browser that
+  added it. So is one that a web view removed.
+- A passkey is removed by its passkey ID, by any paired browser in a web
+  view and by `c2 web revoke` on the serving machine, which needs no web
+  monitor. Nothing is asked first. Passkeys that share an ID all go.
+- A removed passkey is known to nobody at once. The web monitor keeps no
+  copy of the file and reads it whenever it is asked about a passkey, so the
+  moment the file is replaced is the moment the passkey is gone, whichever
+  process replaced it and whether or not the web monitor was told. Today
+  that shows in two places: the next `passkey_begin` does not list it, and
+  it cannot be removed again. Nothing signs in with a passkey yet; what
+  does ([#1362](https://github.com/jackgeek/climon2/issues/1362)) must read
+  the file the same way, and the tests
+  `a_removed_passkey_is_known_to_nobody_at_once` (`src/passkeys.rs`) and
+  `a_passkey_the_command_removed_is_gone_at_once`
+  (`src/views/passkeys.rs`) are where its refusal is to be added.
+- Removing a passkey closes no web view and ends no pairing. A web view is
+  signed in with its browser's own key, and that pairing ends when the
+  browser is revoked.
+- No change of the file is lost to another: the web monitor and the command
+  each hold `web/passkeys.lock` while they read and write, and so does the
+  first `passkey_begin` of a home, which draws the bytes a device knows the
+  user by. It is a lock of its own, not that of the paired browsers. Nothing
+  changes both files in one step, so one lock for both would only make a
+  pairing wait for a passkey, and with one lock each no process ever holds
+  two.
+- Text that is a paired browser's ID always revokes that browser. When it
+  is a passkey ID as well, the command revokes the browser and removes the
+  passkey, and says a line for each. Each of the two stands for itself: if
+  one cannot be removed the other goes all the same, the browser first, and
+  the command exits 125 with what failed.
+- Text that is a browser's name, one browser's or several's, and a passkey
+  ID as well revokes neither: the command fails and lists both. The browser
+  can then be revoked by its browser ID, after which the text means the
+  passkey alone.
+- A file that cannot be read does not stand in the way of the other. With a
+  damaged `passkeys.json` the command still revokes a browser, and with a
+  damaged `browsers.json` it still removes a passkey. When the text then
+  names nothing, the command fails with the damage.
+- A web monitor that does not answer within 5 seconds is left running, as
+  for a browser. The passkey is out of the file by then, and the command
+  exits 125 and says that the web monitor may not have acted on the removal.
+
+What it does not promise: it asks for no attestation, so it does not know
+which make of device holds a passkey, and it relies on the device's own
+statement that it verified its user. A passkey that a password manager
+syncs is accepted. A browser ID and a passkey ID are both 8 digits. When a
+browser's ID is a passkey's ID too, `c2 web revoke` removes both and cannot
+remove one alone: the passkey can be added again, and a web view's requests
+name one kind each
+([`browser_revoke`](../../docs/for-humans/protocol/web-view/browser-revoke.md),
+`passkey_revoke`). A browser whose name is a passkey's ID keeps the command
+from removing that passkey until the browser is revoked.
+
+The JSON is read by `serde_json`, the attestation object by `ciborium`, the
+public key by `coset` and the point by `p256`. Only the authenticator data,
+whose layout is fixed, is read by the web monitor's own code.
 
 ### Preferences
 
@@ -739,6 +866,20 @@ with a box for each character of the
    that was refused, cancelled or left unanswered brings the boxes back with
    a line that says so.
 
+A page opened by the link of a QR code, `<address>/#pair=<code>`, takes the
+code out of its address before it does anything else
+([#1354](https://github.com/jackgeek/climon2/issues/1354);
+`page/src/link.ts`): it puts the address without the code in place of its
+own, in the same entry of the tab's history, and only then reads its
+storage, opens its database or sends a request. The code is entered once,
+as if it had been typed, when the pairing page is shown; a browser that is
+paired signs in and the code is dropped. What follows `#pair=` and is not
+exactly a code's 8 characters is taken out and not entered, and a code that
+could not be taken out of the address is not used. No request carries the
+code in its address: a browser sends nothing after a `#`. A page that
+[does not run](#a-page-with-no-secure-context) comes before this: it leaves
+its address as it was opened and enters nothing.
+
 The key pair is one record of one IndexedDB database, `climon2`, and it is
 all the page keeps in the browser: no cookie, nothing in local storage, no
 cache, and in session storage only the [marker of one
@@ -776,8 +917,9 @@ anywhere else it does not run
 ([#1353](https://github.com/jackgeek/climon2/issues/1353)). The script asks
 the browser first, before it makes any other part of the page. Told no, or
 told nothing, it shows one card and does nothing more: it opens no database,
-reads and keeps nothing, makes no key, opens no socket and sends no pairing
-request. The card says:
+reads and keeps nothing, makes no key, opens no socket, sends no pairing
+request and leaves its address as it was opened, with whatever a link put
+there. The card says:
 
 > **climon2 cannot run at this address.**
 > The browser lets climon2 keep this browser's key only at a secure address,
@@ -970,7 +1112,8 @@ member twice; and `tungstenite`, for the WebSocket once a request has been
 upgraded, with its `handshake` feature alone. The signature check is
 `p256`'s. A notification is sealed with `p256`'s key agreement, `hkdf` and
 `aes-gcm`, the last with its `aes` feature alone, and its token is signed
-by `p256`. Randomness comes through the platform crate's
+by `p256`. A passkey's attestation object is read by `ciborium` and its
+public key by `coset`. Randomness comes through the platform crate's
 seam. It never depends on the virtual terminal
 crate, Ratatui or the relay. The architecture guard
 (`xtask/tests/architecture.rs`) holds all of it.
@@ -1020,6 +1163,9 @@ in `pins/THIRD-PARTY-NOTICES.txt`.
   own tickets prove them at the Web layer),
   `crates/climon2-e2e/tests/web_pairing.rs` (WSIGN-04 for a pairing that
   `c2 web pair` starts, and the parts of WCMD-03 at `localhost`),
+  `crates/climon2-e2e/tests/web_pair_address.rs` (the rest of WCMD-03: the
+  choice of address, the QR code, the dialog in a terminal too small for it
+  and Ctrl+C),
   `crates/climon2-e2e/tests/web_pair_from_view.rs` (WSIGN-04 for a pairing
   that a web view starts, and WSIGN-08) and
   `crates/climon2-e2e/tests/web_pairing_code.rs` (WSIGN-06 and WSIGN-07),
@@ -1029,6 +1175,11 @@ in `pins/THIRD-PARTY-NOTICES.txt`.
   `crates/climon2-e2e/tests/web_messages.rs` (WMSG-02 and WMSG-04),
   `crates/climon2-e2e/tests/web_preferences.rs` (WPREF-01 to WPREF-03),
   `crates/climon2-e2e/tests/web_visitors.rs` (WLIM-04 and WLOG-03),
+  `crates/climon2-e2e/tests/web_passkeys.rs` (the passkey half of WLIM-03,
+  adding a passkey, at `localhost` and at a listed public address, and
+  removing one from a web view and with `c2 web revoke`, the web monitor
+  running and stopped), whose passkeys the browser stand-in's own device
+  makes (`climon2-test-term`, `src/browser_passkey.rs`),
   `crates/climon2-e2e/tests/web_revoke.rs` (WREV-01, and the web monitor
   that does not answer `c2 web revoke`),
   `crates/climon2-e2e/tests/web_impostor.rs` (WREQ-04, WREQ-16 and WSIGN-02,
@@ -1068,6 +1219,19 @@ in `pins/THIRD-PARTY-NOTICES.txt`.
   holds one record, a key pair whose private key is an ECDSA P-256 key that
   signs and that the browser refuses to export in every form; nothing else
   is stored; and the web monitor's file holds that public key.
+- `crates/climon2-e2e/browser/tests/pair-link.spec.ts` holds the Page layer
+  of WSIGN-05, in Chromium. A real browser opens the address with a code of
+  `c2 web pair` after `#pair=`. The first thing the page's script does that
+  reaches outside it is to replace its address, and its address holds no
+  code at any read of storage, opening of its database or request after
+  that. The browser shows its check number with nothing typed, and is
+  paired once the command approves it. A reload, and a step away and back,
+  find the address without the code and enter nothing: one `POST /pair` was
+  sent in all. No request's address and no referrer held the code. A link
+  whose code is not accepted, and one that holds no code, leave the address
+  too, and the boxes take a typed code. `secure-context.spec.ts` holds the
+  other side: a page with no secure context that is opened with such a link
+  never replaces its address and sends no pairing request.
 - `crates/climon2-e2e/browser/tests/load-screen.spec.ts` holds WUI-10 in
   Chromium. With the script held back, the load screen covers the page for a
   second, fades and uncovers the document's text, which goes when the script
@@ -1231,6 +1395,15 @@ scenario say `supplement` there instead of a layer.
 | WREV-01 Web: a browser revoked by `c2 web revoke`, by another paired browser and by itself has its every web view closed at once with 4003, one that had not said `hello` included, and its good signature is refused from then on; no other browser's web view is touched; revoked with the web monitor stopped, it is refused when the web monitor runs again. Its Page layer is in the prose above | `wrev_01_a_revoked_browser_is_closed_at_once_and_signs_in_no_more` (`climon2-e2e/tests/web_revoke.rs`) |
 | WREV-01 (supplement, #1355): the request closes that browser's web views before its `result`, a closed web view is told and gives nothing more, a browser that revokes itself gets no `result`, and reading the file again closes the web views of a pairing that is gone, before the command is answered | `wrev_01_another_browser_revokes_and_every_web_view_closes_with_4003`, `wrev_01_a_closed_web_view_is_told_nothing_and_takes_nothing`, `wrev_01_a_browser_that_revokes_itself_is_closed_as_any_other`, `wrev_01_reading_the_file_again_closes_the_web_views_of_pairings_that_are_gone` (`src/views/revoking.rs`), `wrev_01_a_reread_closes_the_web_views_of_a_gone_pairing_and_then_answers` (`src/serve.rs`) |
 | WCMD-03 Web, the parts at `localhost`: the code in two groups, the address to open and no QR code; with no web monitor, and with no terminal, it exits 125 with its reason and starts nothing | `wcmd_03_pair_needs_a_running_web_monitor_and_a_terminal` (`climon2-e2e/tests/web_pairing.rs`) |
+| WLIM-03 Web, the passkey half: a paired browser adds 32 passkeys in a web view, each made by the stand-in's device for the challenge it was given; a 33rd `passkey_begin` is refused with `full` and no reason, a passkey without a challenge is refused, and the file holds the same 32 afterwards. The 33rd pairing comes with its ticket | `wlim_03_a_33rd_passkey_is_refused_when_it_is_begun` (`climon2-e2e/tests/web_passkeys.rs`) |
+| WLIM-03 (supplement, #1361): the limit in the store and in the requests, where a passkey that was begun before the 32nd was added is refused with `full` when it is added | `wlim_03_a_33rd_passkey_is_refused_and_nothing_is_removed`, `wlim_03_a_33rd_passkey_is_refused_with_full_and_the_32_are_kept` |
+| WSIGN-10 (supplement, #1361), the packaged program and browser stand-ins: a web view is given a challenge; the passkey of a device that did not verify its user is refused and nothing is kept; the passkey of a device that did is added, and the home holds its public part alone in an owner-only file; a challenge adds one passkey and no second; every browser that begins one afterwards is told its credential ID; a passkey made at another address is refused; a connection that did not sign in begins nothing and a request that names a browser closes its socket; one record names the passkey and who added it | `wsign_10_a_web_view_adds_a_passkey_only_when_its_device_verified_the_user` (`climon2-e2e/tests/web_passkeys.rs`) |
+| WSIGN-10 (supplement, #1361), in the crate: each check of what a browser returns, and each refusal: the flags, the challenge, the address and the relying party, the client data, the attestation object, the credential ID and its sizes, the ES256 key and every other key; the challenge of a connection, its 2 minutes to the millisecond and its one use; the file; the record | `wsign_10_a_passkey_whose_device_verified_its_user_is_kept`, `wsign_10_a_passkey_whose_device_did_not_verify_its_user_is_refused`, `the_key_is_an_es256_key_and_no_other`, `the_attestation_object_attests_nothing_and_has_nothing_after_it`, `wsign_10_a_passkey_whose_device_verified_its_user_is_added`, `wsign_10_a_passkey_whose_device_did_not_verify_its_user_is_not_added`, `a_challenge_is_good_for_2_minutes`, `a_challenge_is_good_for_one_passkey_add`, `the_file_holds_the_public_part_of_each_passkey`, `an_added_passkey_is_one_record_that_holds_nothing_of_it` |
+| WCMD-03 Web, with one public address: the command uses it and asks nothing; it draws a QR code of 37 columns and 19 rows for a link of 38 bytes, black on white, with its three finder patterns, and the typed code beside its middle row; in a terminal a row too short it shows the typed code alone and says what the QR code needs; Ctrl+C, with the code out and with a browser waiting, exits 130 with the terminal as it was, the pairing cancelled and the code refused; `c2 web` itself draws no QR code and no record holds the code | `wcmd_03_pair_draws_a_qr_code_for_the_one_public_address` (`climon2-e2e/tests/web_pair_address.rs`) |
+| WCMD-03 Web, with several public addresses: the command lists them and asks for a number; a line typed before the question and an answer that is no number of the list choose nothing; the number of an address starts the pairing for it; in a terminal too small for the dialog no key approves, and enlarged it shows the dialog; Ctrl+C at the question exits 130 and input that ends there 125, and neither starts a pairing | `wcmd_03_pair_asks_which_of_several_public_addresses` (`climon2-e2e/tests/web_pair_address.rs`) |
+| WCMD-03 Web, `--address`: by its long or its short form it names the address and nothing is asked; an address the web monitor does not serve exits 125 with the addresses it does serve, and one that is no public address is a usage error; neither starts a pairing | `wcmd_03_address_skips_the_question` (`climon2-e2e/tests/web_pair_address.rs`) |
+| WCMD-03 Web, the end by expiry: at two minutes on the test's clock the command says that the code expired and exits 125 | `wsign_06_a_code_dies_at_two_minutes_and_not_a_millisecond_before` (`climon2-e2e/tests/web_pairing_code.rs`) |
+| WCMD-03 (supplement, #1354): which address is chosen, and each refusal; the question and what answers it; the QR code of a known link, row for row, which a reader that is no part of climon2 read back; the sizes at which it is drawn and is not; the text of the QR code in the `code` message; the addresses in the state file; and the same in a real terminal at the executable | the tests of `src/pair/choice.rs` and `src/pair/invitation.rs`, `a_pairing_for_a_public_address_is_told_the_text_of_its_qr_code` (`src/control.rs`), `the_state_file_is_owner_only_and_goes_with_the_web_monitor` (`src/state.rs`), `tests/pair_address.rs` |
 | WLIM-04 Web, on the test's clock: with all 64 connections that have not signed in held by visitors that never finish, the page loads and the oldest connection, and no other, is ended for it; each unfinished connection is still held 9,999 ms after it was accepted and ended at 10,000 ms; with every place taken again a new browser is paired, both paired browsers connect, and the web view connected before is answered throughout | `wlim_04_visitors_that_never_finish_refuse_no_paired_browser` (`climon2-e2e/tests/web_visitors.rs`) |
 | WLIM-04 (supplement, #1364): every stage of a visitor ends at 10 seconds and not a millisecond before; the 65th displaces the oldest alone; a turn counts the displaced and those that reached their time | `every_visitor_has_10_seconds_whatever_it_has_done` (`src/visitors/signing.rs`), `at_most_64_visitors_are_held_and_the_newest_displaces_the_oldest` (`src/visitors.rs`), `a_turn_counts_its_visitors_and_the_minute_tells_them_once` (`src/serve.rs`) |
 | WLIM-04 and WLOG-03 (supplement, #1351), on the test's clock, through a transport stand-in that connects to the web monitor before anything has come over TLS: a visitor that never begins TLS, one that stops within its handshake, its headers or its body, and one that opened the socket and does not sign in each hold one of the 64 places for 10 seconds at most and not a millisecond less, while a web view at the public address stays; each refusal at the public address is counted once, by its reason; no record names what a visitor sent, and every address in a record is one the web monitor is served at | `visitors_through_a_transport_are_bound_and_counted_as_at_localhost` (`climon2-e2e/tests/web_visitors.rs`) |

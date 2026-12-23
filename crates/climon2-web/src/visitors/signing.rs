@@ -416,6 +416,31 @@ mod tests {
         assert_eq!(browser.read().unwrap(), Message::Pong(vec![1].into()));
     }
 
+    /// One turn reads 16 times from a socket and no more: an answer behind
+    /// 15 pings is judged in the turn that reads them, and one behind 16
+    /// waits for the next.
+    #[test]
+    fn a_turn_reads_a_socket_16_times() {
+        let behind = |pings: u8| {
+            let ping = |ping| Message::Ping(vec![ping].into());
+            let mut early: Vec<_> = (0..pings).map(ping).collect();
+            early.push(Message::text(answer(&NONCE, HERE)));
+            let signing = Stage::Signing(Socket::after(framed(early)), Challenge::new(NONCE, HERE));
+            staged(signing)
+        };
+        let mut door = Door::default();
+        let (_browser, mut visitor) = behind(15);
+        let signed = Attended::SignedIn(paired_at(HERE, "Mine"));
+        assert_eq!(visitor.converse(&mut door), signed);
+        assert_eq!(door.judged.len(), 1);
+
+        let mut door = Door::default();
+        let (_browser, mut visitor) = behind(16);
+        assert_eq!(visitor.converse(&mut door), Attended::Stays);
+        assert_eq!(door.judged.len(), 0, "the 17th read is the next turn's");
+        assert_eq!(visitor.converse(&mut door), signed);
+    }
+
     /// A browser that closes its socket, or leaves, before it has signed in
     /// holds no place, and was refused nothing.
     #[test]
