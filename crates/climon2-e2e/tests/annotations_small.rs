@@ -388,6 +388,14 @@ fn ann_09_a_host_that_shrinks_saves_the_name_or_the_note() {
                         && screen.iter().any(|row| row.contains("Host too small"))
                         && !screen.iter().any(|row| row.contains("Colour"))
                 });
+                if rows == 4 {
+                    // The size the 4-row host leaves it, recorded: the
+                    // size of 5 rows is the one it had before the editor
+                    // opened too, and a session that had recorded none
+                    // since would pass for one the monitor has grown back
+                    // (#2019).
+                    sized(&package, "tiny", 3, 120);
+                }
                 terminal.resize(5, 120).unwrap();
                 sized(&package, "tiny", 4, 120);
                 terminal.send(key).unwrap();

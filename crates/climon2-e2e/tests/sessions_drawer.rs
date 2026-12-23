@@ -58,7 +58,8 @@ fn configure(package: &Package, more: &str) {
 /// SGR clicks, shows `size` and its terminal's rows and columns each time
 /// they change and appends them to `$HOME/<title>.sizes`, and appends
 /// every byte it receives to `$HOME/<title>.got`. It reports `blocked` once
-/// `$HOME/<title>.asks` exists, and ends once `$HOME/finish` does.
+/// `$HOME/<title>.asks` exists, and ends once `$HOME/finish` does. Returns
+/// once it has recorded its first size.
 fn session(package: &Package, title: &str) {
     session_with(package, title, &[]);
 }
@@ -80,6 +81,12 @@ fn session_with(package: &Package, title: &str, options: &[&str]) {
     let args = [&["exec"], options, &command].concat();
     let output = scripted_to(package, "c2", &args, Stdio::piped());
     assert_eq!(output.status.code(), Some(0), "{output:?}");
+    // Its first size recorded: a test that counts its resizes leaves the
+    // session's own size out, so no monitor started after this may size
+    // the session before it.
+    give_up::wait_for(&format!("{title}'s first size"), || {
+        (!sizes(package, title).is_empty()).then_some(())
+    });
 }
 
 /// `c2 monitor` on its own host, [`ROWS`] by [`COLS`].
@@ -559,14 +566,21 @@ fn drw_02_the_selected_small_row_is_framed_with_chrome_on_and_off() {
         );
         let mut terminal = monitor(&package);
         // Each session selected in turn: its label, its frame's colour, and
-        // both rows whichever is first.
+        // both rows whichever is first. The key is chosen from a screen
+        // that has one of them selected and both named: until the monitor
+        // has selected one itself, a step selects the first or the last
+        // row, whichever session that is, and a session not yet loaded is
+        // listed by its command, where it may not stay (#2019).
         for (label, colour) in [("api", AnsiColor::Cyan), ("Beta", AnsiColor::BrightBlack)] {
-            shows(&terminal, "both rows", |screen| small(screen).len() == 2);
-            if !small(&terminal.screen())
-                .iter()
-                .any(|row| row.selected && row.label == label)
-            {
-                let up = small(&terminal.screen())[0].label == label;
+            let screen = shows(&terminal, "both rows, one selected", |screen| {
+                let rows = small(screen);
+                let mut labels: Vec<&str> = rows.iter().map(|row| row.label.as_str()).collect();
+                labels.sort_unstable();
+                labels == ["Beta", "api"] && rows.iter().any(|row| row.selected)
+            });
+            let rows = small(&screen);
+            if !rows.iter().any(|row| row.selected && row.label == label) {
+                let up = rows[0].label == label;
                 terminal
                     .send(["\x1b[1;3B", "\x1b[1;3A"][usize::from(up)])
                     .unwrap();
