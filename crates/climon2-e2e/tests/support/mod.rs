@@ -10,6 +10,9 @@ pub mod drawer;
 /// Only the suites that write or install executables use it (#1594).
 #[allow(dead_code)]
 pub mod forker;
+/// Only the suites that read every frame the host received use it (#2070).
+#[allow(dead_code)]
+pub mod frames;
 /// Only the Library-layer suites use it.
 #[allow(dead_code)]
 pub mod library;
