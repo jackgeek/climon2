@@ -1041,6 +1041,7 @@ mod tests {
         let runtime = Runtime::prepared(&home);
         let mut stopping = Stopping(started(&home), runtime);
         let device = &mut stopping.0.device;
+        assert!(device.host_focused, "focused until the host says not");
         assert_eq!(device.reported(Routed::Focus(false)), None);
         assert!(!device.host_focused);
         for body in [&b"4;8;rgb:30/30/30"[..], b"11;rgb:0/0/0"] {
