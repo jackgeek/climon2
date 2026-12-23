@@ -397,16 +397,11 @@ const PATIENT: [(&str, u32); 5] = [
     ("delivery_stall_ms", 60_000),
 ];
 
-/// The counts of the tips it has shown, none here ([`support::NO_TIPS`]).
-const TIPS: &str = "tip_attention_jump_shown = 0\ntip_name_and_colour_shown = 0\n\
-                    tip_snapshot_mode_shown = 0\ntip_machine_links_shown = 0\n\
-                    tip_vscode_title_shown = 0\n";
-
 /// The new preferences file a release writes when Don't show again is
 /// `suppressed`: the version and every current value.
 fn saved(suppressed: bool) -> String {
     format!(
-        "version = 1\nsessions_drawer = \"hidden\"\nsessions_drawer_collapsed = false\nchrome = true\ndrawers_hidden = false\nbell = true\nfirst_run_hint_shown = {suppressed}\n{TIPS}"
+        "version = 1\nsessions_drawer = \"hidden\"\nsessions_drawer_collapsed = false\nchrome = true\ndrawers_hidden = false\nbell = true\nfirst_run_hint_shown = {suppressed}\n"
     )
 }
 
@@ -1356,9 +1351,18 @@ fn temporary_file(package: &Package) -> PathBuf {
 const QUIET: &str = "tui.show_tips = false\ntui.show_key_hints = false\ntui.toast.margin = { rows = 0, columns = 0 }\n";
 
 /// The new preferences file a release writes once prefix+2 or prefix+1
-/// chose `mode`: the version, every current value, then the key mode.
+/// chose `mode`: the version, every current value, then the key mode and
+/// the tips shown, none here.
 fn saved_mode(mode: &str) -> String {
-    format!("{}key_mode = \"{mode}\"\n", saved(false))
+    let tips = [
+        "attention_jump",
+        "name_and_colour",
+        "snapshot_mode",
+        "machine_links",
+        "vscode_title",
+    ];
+    let tips = tips.map(|tip| format!("tip_{tip}_shown = 0\n")).concat();
+    format!("{}key_mode = \"{mode}\"\n{tips}", saved(false))
 }
 
 /// The climon2 home's preferences file is readable and writable only by
@@ -1415,7 +1419,7 @@ fn preferences_are_saved_privately_and_atomically_per_home() {
     let prefixed = quiet.replacen("Direct  ", "Prefixed", 1);
     opened_on(&mut second, &prefixed);
     second.send(b"\x1d1").unwrap();
-    let direct = format!("{}key_mode = \"direct\"\n", saved(false));
+    let direct = saved_mode("direct");
     file_says(&package, &direct);
     assert_eq!(fs::read_to_string(&old).unwrap(), saved_mode("prefixed"));
     second.send(b"\x1dx").unwrap();
@@ -8316,7 +8320,7 @@ fn inp_06_a_dropped_key_flashes_the_reason_on_screen_for_one_beat() {
     let package = Package::new();
     without_first_run_toast(&package);
     let config = fs::read_to_string(config_file(&package)).unwrap();
-    let still = format!("tui.animations = false\n{config}");
+    let still = config.replacen("[tui]", "[tui]\nanimations = false", 1);
     fs::write(config_file(&package), still).unwrap();
     let alpha = kept(&package, &watched("Alpha"), "finish");
     let file = package.isolation.home().join("interface-clock");
@@ -9424,7 +9428,7 @@ fn tst_08_a_toast_over_the_backdrop_is_not_darkened() {
     let package = Package::new();
     without_first_run_toast(&package);
     let config = fs::read_to_string(config_file(&package)).unwrap();
-    let still = format!("tui.animations = false\n{config}");
+    let still = config.replacen("[tui]", "[tui]\nanimations = false", 1);
     fs::write(config_file(&package), still).unwrap();
     kept(&package, &watched("Alpha"), "finish");
     let file = package.isolation.home().join("interface-clock");
