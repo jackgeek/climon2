@@ -27,7 +27,6 @@ use std::{
 };
 use support::{
     Package, UNTIMED, kill_session,
-    library::archive,
     pair::{
         RelayHome, StillLinks, disconnect, framed_monitor, framed_monitor_in, host_name,
         hub_monitor, hub_monitor_in, kept, leave, links, links_file, lists, pair, pair_piped,
@@ -146,7 +145,8 @@ fn opened(monitor: &mut Terminal, text: &str, top: &[&str], overlay: &str) {
 #[test]
 fn sel_05_to_sel_07_each_down_relay_says_why_in_its_rows_strip_and_chrome() {
     let hub = Package::new();
-    let mut yak = RelayHome::start();
+    let still = StillLinks::new(&hub);
+    let mut yak = still.relay();
     pair(&hub, &mut yak);
     let sleeping = kept(&yak.package, &UNTIMED[1].argv);
     let cut = Arc::new(AtomicBool::new(false));
@@ -158,11 +158,7 @@ fn sel_05_to_sel_07_each_down_relay_says_why_in_its_rows_strip_and_chrome() {
     paired(&hub, &gone);
     rename(&hub, &["yak", "held", "newer", "gone"]);
 
-    let clocks = tempfile::tempdir().unwrap();
-    let clock = clocks.path().join("hub-clock");
-    let hook = [("CLIMON2_MONITOR_LINK_CLOCK", clock.to_str().unwrap())];
-    let hook = if archive() { &[][..] } else { &hook[..] };
-    let mut monitor = hub_monitor_in(&hub, serde_json::json!({}), hook);
+    let mut monitor = hub_monitor_in(&hub, serde_json::json!({}), &still.monitor());
     lists(
         &mut monitor,
         &[
@@ -185,6 +181,8 @@ fn sel_05_to_sel_07_each_down_relay_says_why_in_its_rows_strip_and_chrome() {
     cut.store(true, Ordering::Relaxed);
     newer.refuse();
     disconnect(&hub, 3, true);
+    // Only a redial finds that a relay shares no link revision.
+    still.redial_all(&hub, 3);
     let down = [
         &["Link lost", "yak", RELAYED][..],
         &["Link lost", "yak", UNTIMED[1].command],
@@ -210,7 +208,8 @@ fn sel_05_to_sel_07_each_down_relay_says_why_in_its_rows_strip_and_chrome() {
     monitor.send("\x13\x1dg").unwrap();
     support::drawer::wait_open(&mut monitor);
     // A minute after the cut the relay is dialled again and refuses the
-    // link as on hold, which a slow runner may reach first.
+    // link as on hold, which a slow runner may reach first against a
+    // release archive, where time is real.
     let on_hold = "○ held: on hold; retrying every minute, next attempt in ";
     let cases: [(&str, &[&str], &[&str]); 4] = [
         (
@@ -244,9 +243,9 @@ fn sel_05_to_sel_07_each_down_relay_says_why_in_its_rows_strip_and_chrome() {
     // A minute on, the cut relay is dialled again, and stays on hold:
     // its rows stay, saying so (#824). Only a test build can move the
     // hub monitor's links' clock on.
-    if !archive() {
+    if let Some(clock) = still.monitor_clock() {
         let dials = held.dials();
-        fs::write(&clock, "75000").unwrap();
+        clock.set(75_000);
         redialled(&held, dials);
         explains(&mut monitor, "held-cmd", down[2], &[on_hold]);
         lists(&mut monitor, &down);

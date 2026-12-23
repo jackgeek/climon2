@@ -604,9 +604,17 @@ impl<'a> Driver<'a> {
         match effect {
             Effect::Record(event) => self.offer(event),
             Effect::Opened(response, opened) => self.opened(response, opened),
-            Effect::Answered(response) => self.taken.answer(response),
+            Effect::Answered(response) => self.answered(response),
             Effect::Left(response, departure) => self.left(response, departure),
         }
+    }
+
+    /// A command's outcome, and what it does to the restoration under way.
+    /// Nothing waits for room when a response is read, so the beginning of
+    /// a restoration it ends, if any, is already queued.
+    fn answered(&mut self, response: Response) {
+        self.restored(response.restoring());
+        self.taken.answer(response);
     }
 
     fn offer(&mut self, event: Event) {

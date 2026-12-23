@@ -165,6 +165,7 @@ flowchart TB
         install["climon2-install"]
         tui["climon2-monitor-tui"]
         monitor["climon2-monitor"]
+        vt["climon2-vt"]
         embed["climon2-embed"]
         relay["climon2-relay"]
         web["climon2-web"]
@@ -204,6 +205,8 @@ flowchart TB
     e2e -.->|"dev"| install
     e2e -.->|"dev"| link
     e2e -.->|"dev"| test_term
+    e2e -.->|"dev: the library's restoration on demand"| monitor
+    e2e -.->|"dev"| vt
     fixtures --> core
     fixtures --> platform
     fixtures -.->|"dev"| test_term
@@ -365,7 +368,8 @@ interface and the CLI reach the link code only through them. The test-only
 [link peer stand-in](../../../GLOSSARY.md#testing), which speaks the link's
 bytes itself. It also consumes `climon2-embed` as a dev-dependency, for the
 monitor Open families the content capture asks for as a hub monitor does
-(#518).
+(#518), and to run an instance that yields and retakes a real session
+(#1309).
 
 **Current (#75):** the [client library](../../../GLOSSARY.md#sessions)'s `cdylib`,
 `libclimon2_client.dylib` on macOS and `libclimon2_client.so` on Linux, is an

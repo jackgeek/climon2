@@ -59,9 +59,7 @@ of monitor-mode connections. It serves all fifteen requests, Break only on
 Windows ([#326](https://github.com/jackgeek/climon2/issues/326)), and
 [Yield](request-yield.md) and [Retake](request-retake.md) for a monitor that
 selected `yield-v1`
-([#1308](https://github.com/jackgeek/climon2/issues/1308)); the client
-library does not send those two yet
-([#1309](https://github.com/jackgeek/climon2/issues/1309)). The
+([#1308](https://github.com/jackgeek/climon2/issues/1308)). The
 [client library](../../../../GLOSSARY.md#sessions) speaks this revision for
 passive monitor connections ([#93](https://github.com/jackgeek/climon2/issues/93)),
 for control, display and Focus ([#94](https://github.com/jackgeek/climon2/issues/94)),
@@ -71,7 +69,8 @@ with Command final, and for standalone Kill
 `notification-v1` and `progress-v1`
 ([#98](https://github.com/jackgeek/climon2/issues/98)), and for
 `annotations-v1` ([#850](https://github.com/jackgeek/climon2/issues/850)), and for
-`clipboard-v1` ([#1273](https://github.com/jackgeek/climon2/issues/1273)), and the
+`clipboard-v1` ([#1273](https://github.com/jackgeek/climon2/issues/1273)), and for
+`yield-v1` ([#1309](https://github.com/jackgeek/climon2/issues/1309)), and the
 [client executable](../../../../GLOSSARY.md#sessions) drives that library for
 ordinary attach and kill ([#100](https://github.com/jackgeek/climon2/issues/100),
 [#101](https://github.com/jackgeek/climon2/issues/101); on Windows, kill

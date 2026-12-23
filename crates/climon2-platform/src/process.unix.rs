@@ -213,13 +213,20 @@ impl TerminalSession {
     /// leader is still on it: members left in that group are killed even if the leader
     /// exits before any later look.
     pub fn new(leader: u32, terminal: Terminal) -> io::Result<Self> {
-        let mut session = Self {
+        let mut session = Self::unobserved(leader, terminal)?;
+        session.observe()?;
+        Ok(session)
+    }
+
+    /// The session before any look at its terminal: only a `leader` that
+    /// cannot be a PID is refused. [`Self::observe`] follows at once, as in
+    /// [`Self::new`].
+    pub(crate) fn unobserved(leader: u32, terminal: Terminal) -> io::Result<Self> {
+        Ok(Self {
             id: pid(leader)?,
             terminal,
             groups: Vec::new(),
-        };
-        session.observe()?;
-        Ok(session)
+        })
     }
 
     /// Records the process groups of members currently on the terminal.
@@ -243,6 +250,15 @@ impl TerminalSession {
     pub fn kill(&mut self) -> io::Result<()> {
         self.observe()?;
         self.kill_rounds()
+    }
+
+    /// Kills the session, then its leader by its PID, and reaps the leader,
+    /// the caller's child. The leader dies even when the session's processes
+    /// could not be listed (#1881). One that cannot be signalled either, as
+    /// it runs as another user, is left rather than waited for.
+    pub(crate) fn end(&mut self) {
+        let _ = self.kill();
+        let _ = end_child(self.leader());
     }
 
     fn kill_rounds(&self) -> io::Result<()> {
@@ -296,6 +312,23 @@ fn group_of(member: NonZeroU32) -> Option<NonZeroU32> {
 fn kill_process(member: NonZeroU32) -> io::Result<()> {
     let member = i32::try_from(member.get()).map_err(io::Error::other)?;
     send(member, libc::SIGKILL)
+}
+
+/// Kills and reaps the caller's child `child`. Until it is reaped its PID
+/// names no other process; once it was, the first look fails and nothing is
+/// signalled.
+fn end_child(child: u32) -> io::Result<()> {
+    if try_wait(child)?.is_none() {
+        kill_child(child)?;
+    }
+    Ok(())
+}
+
+/// Kills the caller's child `child`, not yet reaped, and reaps it. One that
+/// cannot be signalled is not waited for.
+fn kill_child(child: u32) -> io::Result<()> {
+    send(pid(child)?, libc::SIGKILL)?;
+    wait(child).map(drop)
 }
 
 /// Caller closes every PTY-master handle here. Even if the leader exits, every
@@ -377,6 +410,20 @@ mod tests {
             assert!(super::group_target(group).is_err(), "{group}");
         }
         assert_eq!(super::group_target(2).unwrap(), -2);
+    }
+
+    /// #1881: a child still running is killed and reaped, and one that
+    /// exited is reaped. Once reaped it is no child: nothing is signalled.
+    #[test]
+    fn a_child_is_ended_whether_it_runs_or_exited_and_only_once() {
+        let mut children = [leader(Stdio::null()), leader(Stdio::null())];
+        children[1].kill().unwrap();
+        for child in &mut children {
+            super::end_child(child.id()).unwrap();
+            let again = [super::end_child(child.id()), child.wait().map(drop)];
+            let codes = again.map(|end| end.unwrap_err().raw_os_error());
+            assert_eq!(codes, [Some(libc::ECHILD); 2]);
+        }
     }
 
     /// The two sides of a new pseudoterminal: the main side, then the

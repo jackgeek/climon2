@@ -10,13 +10,17 @@
 #[allow(dead_code)]
 mod support;
 
-use climon2_link_peers::{Advertisement, Session, stand_in::StandInRelay};
+use climon2_link_peers::{
+    Advertisement, Session,
+    stand_in::{StandInRelay, archive},
+};
 use climon2_test_term::{HostModel, controlled_pwsh};
 use std::{fs, process::Command};
 use support::{
     hub::{Hub, lists},
     pair::{RELAYED, RelayHome, host_name, logged, outside},
     release::{SECOND, install_second_release},
+    still::StillLinks,
 };
 
 climon2_test_term::outside_relay!();
@@ -69,7 +73,9 @@ fn rev_05_relays_of_other_releases_are_listed_alike() {
         for (from, to) in suggested.iter().zip(names) {
             hub.ran(&["monitor", "edit", from, "--name", to]);
         }
-        let mut monitor = hub.monitor(MODEL);
+        // Every relay links once however long the scenario takes (#1877).
+        let still = StillLinks::new(archive());
+        let mut monitor = hub.monitor_with(MODEL, &still.monitor());
         lists(
             &mut monitor,
             &[

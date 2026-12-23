@@ -370,7 +370,7 @@ fn log_05_the_start_the_daily_record_and_the_stop_are_logged() {
     home.assert_clean();
 }
 
-/// One TCP connection on a clock that starts with it, as a stand-in hub
+/// One TCP connection on a clock that stands still, as a stand-in hub
 /// monitor drives the link code over it.
 struct Dialled(TcpStream);
 
@@ -448,11 +448,14 @@ fn key() -> StaticKey {
 /// hub monitor suggests, in pairing and in its Hello, is logged and shown
 /// with its control characters removed. Each failed
 /// attempt, the invitation used up, a cancel, a mint and a pairing are
-/// INFO records; the PIN is in none.
+/// INFO records; the PIN is in none. The relay's clock stands still, as the
+/// stand-ins' does (#1883).
 #[test]
 fn log_07_a_hostile_hub_monitors_name_is_logged_and_shown_inert() {
     let home = Isolation::new();
-    let mut terminal = start(&home, 30, &[]);
+    let clock = StillClock::stopped(home.home().join("relay-clock"));
+    let file = clock.file().to_str().unwrap();
+    let mut terminal = start(&home, 30, &[("CLIMON2_RELAY_CLOCK", file)]);
     let address = listening(&mut terminal);
     // As long as a suggested name may be: one longer is refused by the
     // decoders before any record, and display_name's cut is the Link

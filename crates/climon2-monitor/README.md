@@ -397,7 +397,7 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   background when another is selected. Enter on other rows is #110's
   (below), and on disconnected and final rows
   [#116's](#disconnection-read-only-history-and-passive-recovery-116).
-- **Terminals** (`terminal.rs`, pure): each session has one `climon2-vt`
+- **Terminals** (`terminal.rs` and `terminal/`, pure): each session has one `climon2-vt`
   model, kept by session ID for the whole run and bounded by
   `memory.client_bytes` and `history.max_rows`: the model holds what the
   library's share leaves of that budget, never a second allowance (#119,
@@ -431,6 +431,26 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   frame shows the restoration again. The control label ignores visibility
   (owner decision, 2026-11-14): `Controlling` once the restoration is applied
   and Ready accepted, even while the canvas is covered.
+- **A restoration on demand** (`terminal/presenting.rs`,
+  `monitor/presenting.rs`, #1317, ADR 0012): `Monitor::restoration(id,
+  budget)` serializes a restoration of the terminal content a session's
+  canvas shows (the live model, the view frozen at the command's end, or
+  the history kept once it is not connected), at the model's columns and
+  rows and within the budget (`Unrestored::TooLarge` when the screen alone
+  does not fit; `older_omitted` when history was left out). From then on
+  each Display the current model takes comes as `Event::Presentation`, in
+  order with every other event, so a fresh terminal fed the restoration
+  and then these bytes holds what the model holds, but for the
+  [state no restoration carries](../climon2-vt/README.md#monitor-models),
+  such as a scroll region the program set before it. A Display can end
+  inside an escape sequence or a character: the restoration then ends with
+  its beginning and the next bytes finish it. Bytes a staged restoration
+  takes never come. When the model changes other than by
+  taking bytes (a restoration from the daemon is applied, or output is
+  refused part-way) `Event::Superseded` comes once and the bytes stop until
+  a consumer asks again. Shortening history for memory relief does not
+  supersede: a copy may keep older history than the model. Nothing is kept
+  once delivered, and with no restoration asked for no event comes.
 - **Canvas.** The selected session's active screen is painted directly below
   the top row at the model's geometry, clipped to the host, with blank
   margins: each cell's character and combining marks, a wide character over
@@ -969,6 +989,29 @@ knows for each session, local or remote, and no copy.
   ending with the session, never the bytes; the bytes are never drawn or
   kept in history.
 
+## Plain-text snapshots (#1318)
+
+`Monitor::snapshot(id, limit)` gives a consumer's copy panel a session's
+screen and history as plain text (spec #1300, "A bounded plain-text
+snapshot"), from what its canvas paints: the live or frozen view, or its
+retained history read-only. A session with no row, or whose canvas shows
+the non-controller placeholder, nothing yet or no content, is refused
+(`Refused::NoContent`): a snapshot never shows what the canvas would not.
+Each `Line` is a row's text (`Row::text`) and whether it wraps
+(`Row::wraps`). The screen comes whole, then history from newest to
+oldest while the next whole row fits `limit`; the lines read top first.
+`Snapshot::left_out` says older history was left out, cut at the limit or
+already discarded by the model. On the alternate screen a snapshot is its
+rows alone. A line takes its text's bytes and the `Line` itself, and
+`limit` bounds their sum (`Snapshot::bytes`): a screen over it alone is
+refused (`Refused::TooLarge`), as a web view's `show` is. While a consumer
+holds a snapshot, its bytes count in `memory.total_bytes` beside the
+models, the parser, unapplied reports, admitted reservations and the room
+for one pulled copy, so the pressure policy counts them too; one over what is left of the total is
+refused whole (`Refused::NoRoom`), never cut to fit. `snapshot.rs` is
+pure; `monitor/snapshotting.rs` finds the view and the room. How many a
+consumer takes at once is the consumer's to bound.
+
 ## Toasts and bell (#115)
 
 `toast.rs` is pure; `lib.rs` feeds it what the registry announces.
@@ -1208,6 +1251,25 @@ repeats an exit just before the deadline however slow the machine is
 binary; the workspace tests that follow unify `test-hooks` through
 `climon2-test-term` into the same sibling path.
 
+## Key and search cases (#1321)
+
+`key-and-search-cases.json` holds cases of the routing, search and ranking
+rules, generated from this library by `tests/cases.rs`; never edit it by
+hand. The web view's page and the terminal interface's router
+(`climon2-monitor-tui`, `router/tests/cases.rs`) are tested against the same
+file, so all three agree. A change to the default keys, the routing rules,
+the search or the palette's ranking makes the file stale, and a test fails
+until it is written again:
+
+```text
+CLIMON2_KEY_CASES=write cargo test -p climon2-monitor --test cases
+```
+
+[`command::Routing`](src/command/routing.rs) holds the routing rules one key
+after another: the key mode, a pending prefix, which a change of the
+target, what covers it or control drops, a paste, and Send next key to
+session.
+
 ## On-screen strings
 
 Owner decision on #73 (2026-11-16): every user-visible monitor string lives
@@ -1444,6 +1506,8 @@ client is the client-instance interface's other adapter.
   carries (`relayed/record.rs`), with the supervisor's own reader, and grants
   its length back as credit. Request refused answers its request as refused,
   for want of room when its code is `CM1_FULL` (#1266), and monitor Open's makes the client unavailable.
+  Yield and Retake are declined at `submit`, with nothing sent: the link
+  does not carry them until #1312 (ADR 0019).
 - **Starts.** A start for a session that already has an instance waits until
   that instance is joined; one waiting out a retry's backoff starts at once.
   A stream the relay has not answered within `deadlines.start_ms` is closed

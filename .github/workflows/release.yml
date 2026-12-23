@@ -108,11 +108,10 @@ jobs:
           expected=arm64
           if [[ "$RUNNER_LABEL" != macos-15 ]]; then expected=x86_64; fi
           test "$(uname -m)" = "$expected"
-      - name: Install test prerequisites
+      - name: Install Linux packages
         if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y clang libclang-dev shellcheck vim less
+        timeout-minutes: 5
+        run: bash tools/apt-install.sh clang libclang-dev shellcheck vim less
       # macOS takes the pinned release binary: Homebrew has no Intel bottle
       # and builds GHC from source there (#1128).
       - name: Install pinned ShellCheck on macOS

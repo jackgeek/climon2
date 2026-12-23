@@ -8,15 +8,19 @@
 mod owned_process;
 
 use climon2_platform::process::{self, unix};
-use owned_process::{fixture, gone, reported, reporting_fixture};
+use owned_process::{fixture, give_up, gone, reported, reporting_fixture};
 use std::{
     io::{BufRead, BufReader, Write},
+    os::unix::process::{CommandExt, ExitStatusExt},
     process::{Child, Command, Stdio},
     time::Duration,
 };
 
 /// The fixture of this suite: in mode `named` it first takes a name that
-/// holds a space, parentheses, a newline and a byte that is no text.
+/// holds a space, parentheses, a newline and a byte that is no text. In
+/// modes `threaded` and `threaded-exec` it ignores the hang-up and ends its
+/// main thread, so that only this one runs it on; `threaded-exec` then
+/// execs `sleep` once a line reaches its terminal.
 #[test]
 #[ignore = "owned subprocess fixture"]
 fn owned_process_fixture() {
@@ -24,6 +28,43 @@ fn owned_process_fixture() {
         if mode == "named" {
             std::fs::write("/proc/self/comm", b"a ) name\n\xff(").unwrap();
         }
+        if mode.starts_with("threaded") {
+            // SAFETY: only sets how a signal is handled.
+            unsafe { libc::signal(libc::SIGHUP, libc::SIG_IGN) };
+            end_main_thread();
+        }
+        if mode == "threaded-exec" {
+            println!("fixture-ready");
+            std::io::stdout().flush().unwrap();
+            std::io::stdin().read_line(&mut String::new()).unwrap();
+            panic!("{}", Command::new("sleep").arg("600").exec());
+        }
+    });
+}
+
+/// Ends the main thread of this process, and it alone, from another thread.
+/// It is a zombie in procfs from then on, though the process runs.
+fn end_main_thread() {
+    extern "C" fn end_this_thread(_: libc::c_int) {
+        // SAFETY: ends the calling thread and runs nothing else.
+        unsafe { libc::syscall(libc::SYS_exit, 0) };
+    }
+    let handler = end_this_thread as extern "C" fn(libc::c_int);
+    // SAFETY: the handler makes one system call, which is all it may do in a
+    // signal; the signal goes to this process's main thread, whose ID is the
+    // process's.
+    unsafe {
+        libc::signal(libc::SIGUSR1, handler as libc::sighandler_t);
+        let main = libc::getpid();
+        assert_ne!(libc::gettid(), main, "a test runs beside the main thread");
+        assert_eq!(
+            libc::syscall(libc::SYS_tgkill, main, main, libc::SIGUSR1),
+            0
+        );
+    }
+    give_up::wait_for("the main thread's end", || {
+        let stat = std::fs::read_to_string("/proc/self/stat").unwrap();
+        stat.contains(") Z ").then_some(())
     });
 }
 
@@ -255,4 +296,45 @@ fn parent_of(pid: u32) -> u32 {
         .trim()
         .parse()
         .unwrap()
+}
+
+/// Whether `child`, killed or not by the test, had been: the signal that
+/// ended it by now. One still running is killed here, so that none is left.
+fn ended_by(child: &mut Child) -> Option<i32> {
+    let ended = child.try_wait().unwrap();
+    let _ = child.kill();
+    let _ = child.wait();
+    ended.and_then(|status| status.signal())
+}
+
+/// #1876: a leader whose main thread ended while another runs it on is a
+/// zombie in procfs but no ended process: it is still identified, and the
+/// kill reaches it. Left alive, it kept whoever then waited to reap it.
+#[test]
+fn issue1876_kill_session_reaches_a_leader_whose_main_thread_ended() {
+    let (mut child, _master, _, terminal) = reporting_fixture("threaded");
+    let runs = process::start_time(child.id()).unwrap().is_some();
+    let mut session = unix::TerminalSession::new(child.id(), terminal).unwrap();
+    session.kill().unwrap();
+    assert_eq!(ended_by(&mut child), Some(libc::SIGKILL));
+    assert!(runs, "a process one thread still runs was taken for ended");
+}
+
+/// #1876: a leader looked at while a thread other than its main one execs is
+/// a zombie in procfs for that moment. Its group is recorded all the same, so
+/// once the hang-up has detached the terminal, which then lists it no more,
+/// the kill still reaches the command it became, which ignores the hang-up.
+#[test]
+fn issue1876_a_leader_looked_at_while_a_thread_execs_is_killed_after_the_hang_up() {
+    let (mut child, mut master, _, terminal) = reporting_fixture("threaded-exec");
+    let mut session = unix::TerminalSession::new(child.id(), terminal).unwrap();
+    master.write_all(b"\n").unwrap();
+    let comm = format!("/proc/{}/comm", child.id());
+    give_up::wait_for("the exec", || {
+        let name = std::fs::read_to_string(&comm).unwrap();
+        (name == "sleep\n").then_some(())
+    });
+    drop(master);
+    session.kill().unwrap();
+    assert_eq!(ended_by(&mut child), Some(libc::SIGKILL));
 }

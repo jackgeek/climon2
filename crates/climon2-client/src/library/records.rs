@@ -277,6 +277,29 @@ impl Response {
         Self::unanswered(id, Outcome::Indeterminate(fault))
     }
 
+    /// Whether it is a Yield's success, which ends the control period and
+    /// any restoration the connection held, with no revocation (ADR 0019).
+    pub(super) fn yielded(&self) -> bool {
+        matches!(
+            self,
+            Self {
+                outcome: Outcome::Ok,
+                answer: Some(Answer::Done(Done::Changed(Changed::Yielded(_)))),
+                ..
+            }
+        )
+    }
+
+    /// What it does to a restoration under way (#99): a Yield's success
+    /// ends one, for no complete or revocation follows it.
+    pub(super) fn restoring(&self) -> Restoring {
+        if self.yielded() {
+            Restoring::Ends
+        } else {
+            Restoring::Neither
+        }
+    }
+
     fn unanswered(id: u64, outcome: Outcome) -> Self {
         Self {
             id,
@@ -378,6 +401,9 @@ pub(super) enum Changed {
     Acknowledged(bool),
     /// Set annotations' (#607): whether a stored value changed.
     Annotations(bool),
+    /// Yield's (ADR 0019): whether the connection was an attachment until
+    /// then.
+    Yielded(bool),
 }
 
 /// An effective status, its stored change time, exact, and the episode
@@ -835,15 +861,23 @@ fn barrier(ids: AuthorityIds) -> native::Barrier {
     }
 }
 
-/// The native reason of a grant. The library selects no `yield-v1` and
-/// sends no Retake yet (#1309), so no daemon grants it control for
-/// `retake`; like `acquire`, that reason names the connection's own request.
+/// The native reason of a grant.
 fn granted(reason: GrantReason) -> u32 {
     match reason {
         GrantReason::Attach => native::ATTACH,
-        GrantReason::Acquire | GrantReason::Retake => native::TAKE_CONTROL,
-        GrantReason::HandBack => native::HAND_BACK,
-        GrantReason::Successor => native::SUCCESSOR,
+        GrantReason::Acquire => native::TAKE_CONTROL,
+        GrantReason::Retake => native::RETAKE_CONTROL,
+        GrantReason::HandBack | GrantReason::Successor => passed(reason),
+    }
+}
+
+/// The native reason of a grant the connection did not ask for, another's
+/// departure passing control to it.
+fn passed(reason: GrantReason) -> u32 {
+    if reason == GrantReason::HandBack {
+        native::HAND_BACK
+    } else {
+        native::SUCCESSOR
     }
 }
 
@@ -1064,6 +1098,10 @@ impl Changed {
                 response.result_tag = native::ANNOTATIONS_RESULT;
                 response.result.changed = u8::from(changed);
             }
+            Self::Yielded(changed) => {
+                response.result_tag = native::YIELDED;
+                response.result.changed = u8::from(changed);
+            }
         }
     }
 }
@@ -1132,5 +1170,66 @@ mod tests {
         let resized = written(Done::bare(native::RESIZE_ACCEPTED));
         assert_eq!(resized, (native::RESIZE_ACCEPTED, 0));
         assert_eq!(written(Done::input(7)), (native::INPUT_ACCEPTED, 7));
+    }
+
+    /// ADR 0019: Yield's result is `CM1_YIELDED` with whether the
+    /// connection was an attachment until then.
+    #[test]
+    fn a_yield_writes_whether_it_was_an_attachment() {
+        for changed in [false, true] {
+            // SAFETY: zero is valid for every field.
+            let mut response: native::Response = unsafe { mem::zeroed() };
+            Done::Changed(Changed::Yielded(changed)).native(&mut response);
+            // SAFETY: the member is an integer, valid whatever was written.
+            let written = unsafe { response.result.changed };
+            assert_eq!(
+                (response.result_tag, written),
+                (native::YIELDED, u8::from(changed))
+            );
+        }
+    }
+
+    /// ADR 0019: a grant for the connection's own Retake has its own
+    /// native reason; every other reason keeps its own.
+    #[test]
+    fn each_grant_reason_is_its_native_reason() {
+        let reasons = [
+            (GrantReason::Attach, native::ATTACH),
+            (GrantReason::Acquire, native::TAKE_CONTROL),
+            (GrantReason::HandBack, native::HAND_BACK),
+            (GrantReason::Successor, native::SUCCESSOR),
+            (GrantReason::Retake, native::RETAKE_CONTROL),
+        ];
+        for (reason, native) in reasons {
+            assert_eq!(granted(reason), native, "{reason:?}");
+        }
+    }
+
+    /// ADR 0019: only a Yield's success ends the control the connection
+    /// held and any restoration of it; a refused Yield, and any other
+    /// success, end neither.
+    #[test]
+    fn only_a_yields_success_ends_control_and_its_restoration() {
+        let response = |outcome, done| Response {
+            id: 3,
+            outcome,
+            answer: Some(Answer::Done(done)),
+        };
+        let fault = || super::super::failure::Fault::library("x", "y");
+        let yielded = Done::Changed(Changed::Yielded(true));
+        let acknowledged = Done::Changed(Changed::Acknowledged(true));
+        let ends = |response: Response| (response.yielded(), response.restoring());
+        assert_eq!(
+            ends(response(Outcome::Ok, yielded)),
+            (true, Restoring::Ends)
+        );
+        let neither = [
+            response(Outcome::Rejected(fault()), yielded),
+            response(Outcome::Ok, acknowledged),
+            Response::rejected(3, fault()),
+        ];
+        for response in neither {
+            assert_eq!(ends(response), (false, Restoring::Neither));
+        }
     }
 }
