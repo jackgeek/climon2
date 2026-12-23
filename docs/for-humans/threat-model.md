@@ -533,7 +533,9 @@ in the browser and in the keyboard's settings.
 Decided on
 [Give the TUI the web view's look](https://github.com/jackgeek/climon2/issues/1455).
 The title is built ([#1504](https://github.com/jackgeek/climon2/issues/1504));
-the text selection's copy is not yet. A monitor's
+so is the text selection's copy by a right-click
+([#1505](https://github.com/jackgeek/climon2/issues/1505)); the Copy
+selection command and Snapshot mode are not yet. A monitor's
 [host](../../GLOSSARY.md#sessions) is the terminal it runs in. The monitor
 writes the host's window title and, at the user's request, the host's
 clipboard. The web view follows the same rules for its
@@ -564,6 +566,8 @@ page's title and the browser's clipboard.
 - A copy is what is shown, as plain text, and at most 64 KiB; a larger one
   writes nothing. A concealed cell becomes a space and characters that draw
   nothing are left out, so a copy holds no text the screen did not show.
+  The characters that draw nothing are those Unicode says a display ignores
+  by default, such as zero-width characters and direction marks.
 - Selecting and copying send nothing to the session, and the monitor never
   reads the host's clipboard.
 - A remote session's machine is drawn as a reversed chip, and the monitor

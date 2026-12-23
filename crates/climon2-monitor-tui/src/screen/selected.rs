@@ -21,11 +21,11 @@ pub(super) fn draw(scene: &Scene<'_>, buffer: &mut Buffer, below: Rect) {
 #[cfg(test)]
 mod tests {
     use super::super::frame::tests::{EMPTY, framed_session, instant};
-    use climon2_core::config::tui::Width;
-    use ratatui::style::Modifier;
     use super::*;
     use crate::selection::{TextSelection, tests::dragged};
+    use climon2_core::config::tui::Width;
     use climon2_vt::{Model, Parser};
+    use ratatui::style::Modifier;
 
     /// The cells of a 20 by 5 host with chrome off that a frame of
     /// `canvas` draws differently with `selection`: each one's column, row
@@ -80,23 +80,45 @@ mod tests {
     #[test]
     fn clp_04_a_frame_marks_the_selected_cells_of_the_canvas() {
         use crate::mouse::Cell;
-        let mut model: Model = crate::selection::tests::model(20, 4, b"h0\r\none two\r\nthree\r\nfour\r\nfive");
+        let mut model: Model =
+            crate::selection::tests::model(20, 4, b"h0\r\none two\r\nthree\r\nfour\r\nfive");
         let ends = (Cell { column: 5, row: 1 }, Cell { column: 2, row: 2 });
         let selection = dragged(&model, 0, ends);
         let cells = |cells: &[(u16, u16, &str)]| {
-            let cells = cells.iter().map(|(x, y, symbol)| (*x, *y, (*symbol).to_owned()));
+            let cells = cells
+                .iter()
+                .map(|(x, y, symbol)| (*x, *y, (*symbol).to_owned()));
             (cells.collect::<Vec<_>>(), true)
         };
         let row = |y: u16, from: u16, text: &str| {
-            let cells = text.chars().zip(from..).map(|(symbol, x)| (x, y, symbol.to_string()));
+            let cells = text
+                .chars()
+                .zip(from..)
+                .map(|(symbol, x)| (x, y, symbol.to_string()));
             cells.collect::<Vec<_>>()
         };
-        let two = [row(1, 4, "two"), row(1, 7, &" ".repeat(13)), row(2, 0, "th")].concat();
+        let two = [
+            row(1, 4, "two"),
+            row(1, 7, &" ".repeat(13)),
+            row(2, 0, "th"),
+        ]
+        .concat();
         assert_eq!(marked(Canvas::View(model.view()), &selection), (two, true));
         model.scroll(1);
-        let lower = [row(2, 4, "two"), row(2, 7, &" ".repeat(13)), row(3, 0, "th")].concat();
-        assert_eq!(marked(Canvas::View(model.view()), &selection), (lower, true));
-        assert_eq!(marked(Canvas::Retained(model.view(), None), &selection), cells(&[]));
+        let lower = [
+            row(2, 4, "two"),
+            row(2, 7, &" ".repeat(13)),
+            row(3, 0, "th"),
+        ]
+        .concat();
+        assert_eq!(
+            marked(Canvas::View(model.view()), &selection),
+            (lower, true)
+        );
+        assert_eq!(
+            marked(Canvas::Retained(model.view(), None), &selection),
+            cells(&[])
+        );
         model.feed(&mut Parser::new(), b"\x1b[?1049h").unwrap();
         assert_eq!(marked(Canvas::View(model.view()), &selection), cells(&[]));
     }

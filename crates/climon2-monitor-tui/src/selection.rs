@@ -74,9 +74,7 @@ impl<'a> Lines<'a> {
     /// The canvas row, from 0, that shows `line`, if one does.
     fn row(&self, line: usize) -> Option<u16> {
         let row = (line + self.scrolled).checked_sub(self.kept())?;
-        u16::try_from(row)
-            .ok()
-            .filter(|_| row < self.screen.len())
+        u16::try_from(row).ok().filter(|_| row < self.screen.len())
     }
 }
 
@@ -118,7 +116,10 @@ impl Span<'_> {
         let mut cells = self.cells.iter().skip(self.from);
         let selected = cells.by_ref().take(self.to + 1 - self.from);
         let mut text: String = selected.map(shown).collect();
-        let ends = !self.wraps && cells.map(shown).all(|rest| rest.trim_end_matches(' ').is_empty());
+        let ends = !self.wraps
+            && cells
+                .map(shown)
+                .all(|rest| rest.trim_end_matches(' ').is_empty());
         if ends {
             text.truncate(text.trim_end_matches(' ').len());
         }
@@ -261,7 +262,9 @@ impl TextSelection {
     pub(crate) fn marks(&self, lines: &Lines<'_>) -> Vec<(u16, u16, u16)> {
         let spans = self.spans(lines);
         let marks = spans.iter().filter_map(|span| {
-            let columns = u16::try_from(span.from).ok().zip(u16::try_from(span.to).ok());
+            let columns = u16::try_from(span.from)
+                .ok()
+                .zip(u16::try_from(span.to).ok());
             lines.row(span.line).zip(columns)
         });
         marks.map(|(row, (from, to))| (row, from, to)).collect()
@@ -466,8 +469,14 @@ pub(crate) mod tests {
             text("efgh")
         );
         // The run ends on the wrapped row: nothing follows it.
-        assert_eq!(copied(&model, PRESS, (cell(1, 4), cell(6, 4))), text("ab    "));
-        assert_eq!(copied(&model, PRESS, (cell(1, 4), cell(4, 4))), text("ab  "));
+        assert_eq!(
+            copied(&model, PRESS, (cell(1, 4), cell(6, 4))),
+            text("ab    ")
+        );
+        assert_eq!(
+            copied(&model, PRESS, (cell(1, 4), cell(4, 4))),
+            text("ab  ")
+        );
         assert_eq!(
             copied(&model, ALT, (cell(1, 1), cell(2, 2))),
             text("ab\ngh")
@@ -480,7 +489,10 @@ pub(crate) mod tests {
         assert_eq!(copied(&model, PRESS, (cell(1, 3), cell(4, 3))), text("xy"));
         assert_eq!(copied(&model, ALT, (cell(2, 3), cell(4, 3))), text("y"));
         let model = super::tests::model(12, 2, b"one two");
-        assert_eq!(copied(&model, PRESS, (cell(1, 1), cell(4, 1))), text("one "));
+        assert_eq!(
+            copied(&model, PRESS, (cell(1, 1), cell(4, 1))),
+            text("one ")
+        );
         // Only blank cells: no text, so no copy.
         assert_eq!(copied(&model, PRESS, (cell(9, 1), cell(12, 1))), None);
     }
@@ -630,7 +642,10 @@ pub(crate) mod tests {
         assert!(selecting.owns(drag, true, true));
         assert!(selecting.owns(drag, true, false), "the program asked since");
         assert!(selecting.owns(release, true, false));
-        assert!(!selecting.owns(drag, false, true), "its gesture was dropped");
+        assert!(
+            !selecting.owns(drag, false, true),
+            "its gesture was dropped"
+        );
         selecting.report(release, cell(1, 1), on);
         assert!(!selecting.owns(drag, true, true), "released");
         // A press the program takes ends the wait for a drag.
@@ -704,7 +719,8 @@ pub(crate) mod tests {
         let wide = super::tests::model(12, 2, b"one two 0123\r\nxyz");
         let selection = dragged(&wide, PRESS, ends);
         assert_eq!(selection.marks(&lines), [(0, 8, 11), (1, 0, 2)]);
-        let alternate = super::tests::model(12, 2, b"one two 0123\r\nxyz\x1b[?1049h\x1b[HALTERNATE");
+        let alternate =
+            super::tests::model(12, 2, b"one two 0123\r\nxyz\x1b[?1049h\x1b[HALTERNATE");
         let view = alternate.view();
         assert_eq!(selection.marks(&Lines::of(&view)), []);
         assert_eq!(selection.copy(&Lines::of(&view)), None);
