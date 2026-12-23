@@ -280,16 +280,50 @@ fn annotations_given_to_exec_are_listed_and_shown() {
     finished(&package);
 }
 
-/// DRW-02 (Monitor, #1270): the large sessions drawer lists a named session
-/// as `name • title`, the name alone in its colour, beside the annotations
-/// and on a host too narrow to show them; an unnamed one by its title.
+/// DRW-02 (Monitor, #1490): the sessions list has the name, the title and
+/// the status in columns, the name bold and in its session's colour and an
+/// unnamed session's blank, two cells apart where the list has 80 cells
+/// inside and one under that; `▶`, in the colour of its frame, marks the
+/// selected session, whose title alone is bold. On a host that leaves the
+/// title under 10 cells the name and title share a column.
 #[test]
-fn drw_02_the_large_drawer_lists_names_wide_and_narrow() {
+fn drw_02_the_sessions_list_shows_columns_and_joins_them_on_a_narrow_host() {
     let package = Package::new();
     configure(&package);
-    session_with(&package, "titled", &["--name", "api", "--color", "green"]);
+    session_with(
+        &package,
+        "titled",
+        &["--name", "api-server", "--color", "green"],
+    );
     session(&package, "plain");
-    for (cols, annotated) in [(COLS, true), (50, false)] {
+    let columns = |name: &str, title: &str, widths: [usize; 2]| {
+        let [named, titled] = widths;
+        format!("{name:named$}{title:titled$} Running  ")
+    };
+    let (apart, near) = ([12, 71], [11, 16]);
+    for (cols, rows) in [
+        (
+            COLS,
+            [
+                columns("api-server", "titled", apart),
+                columns("", "plain", apart),
+            ],
+        ),
+        (
+            50,
+            [
+                columns("api-server", "titled", near),
+                columns("", "plain", near),
+            ],
+        ),
+        (
+            43,
+            [
+                columns("api-server • titled", "", [20, 0]),
+                columns("plain", "", [20, 0]),
+            ],
+        ),
+    ] {
         let mut command = package.command("c2");
         command.arg("monitor");
         let mut terminal = Terminal::spawn(command, ROWS, cols).unwrap();
@@ -297,23 +331,40 @@ fn drw_02_the_large_drawer_lists_names_wide_and_narrow() {
             screen.contains("titled") || screen.contains("plain")
         });
         terminal.send("\x07").unwrap();
-        let named = "Running  api • titled";
-        shows(&terminal, "the name and the title", |screen| {
+        shows(&terminal, "the columns", |screen| {
             let Some(large) = support::drawer::large(screen) else {
                 return false;
             };
-            let Some(at) = large.rows.iter().position(|(_, text)| text == named) else {
+            let drawn = |at: usize| {
+                let line = screen.lines().nth(at).unwrap_or_default().chars();
+                let width = large.columns.1 - large.columns.0;
+                line.skip(large.columns.0).take(width).collect::<String>()
+            };
+            let found = |wanted: &String| large.rows.iter().find(|row| drawn(row.at) == *wanted);
+            let (Some(titled), Some(plain)) = (found(&rows[0]), found(&rows[1])) else {
                 return false;
             };
-            let cells = terminal.cells(large.rows[at].0);
-            // An inverted status has a space each side, then the column's own.
-            let name = large.columns.0 + " Running  ".len();
-            let green =
-                |cell: &climon2_test_term::Cell| cell.foreground == Color::Ansi(AnsiColor::Green);
-            large.texts().contains(&"Running  plain".to_owned())
-                && large.pane.is_empty() != annotated
-                && cells[name..name + 3].iter().all(green)
-                && !cells[name + 3..large.columns.1].iter().any(green)
+            let green = Color::Ansi(AnsiColor::Green);
+            let cells = |at: usize| terminal.cells(at)[large.columns.0..].to_vec();
+            let named = cells(titled.at);
+            let first = |text: &str, cells: &[climon2_test_term::Cell], line: &str| {
+                let at = line.find(text).map(|at| line[..at].chars().count());
+                cells[at.unwrap()].clone()
+            };
+            let mark = |at: usize| terminal.cells(at)[large.columns.0 - 1].clone();
+            let title = first("titled", &named, &rows[0]);
+            let other = first("plain", &cells(plain.at), &rows[1]);
+            let selected = if titled.marked { titled } else { plain };
+            // The label Running is green too, a space after the last column.
+            named[..10]
+                .iter()
+                .all(|cell| cell.foreground == green && cell.rendition.bold)
+                && title.foreground == Color::Default
+                && title.rendition.bold == titled.marked
+                && other.rendition.bold == plain.marked
+                && titled.marked != plain.marked
+                && mark(selected.at).text == "▶"
+                && (mark(selected.at).foreground == green) == titled.marked
         });
         terminal.send(ESCAPE).unwrap();
         exited(terminal);

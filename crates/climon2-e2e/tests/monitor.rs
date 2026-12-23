@@ -1746,13 +1746,20 @@ fn shows_row(terminal: &mut Terminal, text: &str) {
     });
 }
 
+/// The rows the large sessions drawer on `screen` lists, none while it is
+/// closed or half drawn, each its status then its label, each run of spaces
+/// in it one space.
+fn drawer_rows(screen: &str) -> Vec<String> {
+    let large = support::drawer::large(screen);
+    let rows = large.into_iter().flat_map(|large| large.rows);
+    rows.map(|row| squeezed(&format!("{} {}", row.status, row.label)))
+        .collect()
+}
+
 /// Whether the large sessions drawer on `screen` lists a row that `wanted`
-/// takes, each run of spaces in it one space.
+/// takes, as [`drawer_rows`] gives it.
 fn drawer_row(screen: &str, wanted: impl Fn(&str) -> bool) -> bool {
-    let rows = support::drawer::large(screen).map(|large| large.texts());
-    rows.unwrap_or_default()
-        .iter()
-        .any(|row| wanted(&squeezed(row)))
+    drawer_rows(screen).iter().any(|row| wanted(row))
 }
 
 /// Waits until a whole frame shows the large sessions drawer listing
@@ -1771,20 +1778,18 @@ fn searching(terminal: &Terminal, search: &str) {
     });
 }
 
-/// Whether the large sessions drawer on `screen` lists a row that starts
-/// with `text`, each run of spaces in either counting as one.
+/// Whether the large sessions drawer on `screen` lists a row whose status,
+/// then its label, starts with `text`, each run of spaces in either counting
+/// as one.
 fn listed_row(screen: &str, text: &str) -> bool {
     let text = squeezed(text);
-    let rows = support::drawer::large(screen).map(|large| large.texts());
-    rows.unwrap_or_default().iter().any(|row| {
-        let row = squeezed(row);
-        format!("{row} ").starts_with(&text) || cut_from(&row, &text)
+    drawer_row(screen, |row| {
+        format!("{row} ").starts_with(&text) || cut_from(row, &text)
     })
 }
 
 /// Whether the drawer row `shown` is `wanted` (both [`squeezed`]), whole
-/// or cut with `…` at the list's edge: the list, left of the annotations
-/// pane, is narrower than many titles (#858).
+/// or cut with `…` at its column's end.
 fn shown_as(shown: &str, wanted: &str) -> bool {
     shown.trim_end() == wanted.trim_end() || cut_from(shown, wanted)
 }
@@ -2874,10 +2879,9 @@ fn the_own_session_is_hidden_while_nested_and_controlled_sessions_appear() {
     kept(&package, &working(&titled_hold("Later")), "finish");
     shows_row(&mut terminal, &row(RUNNING, "Later"));
     // Every pass so far is shown: four rows, and none is the monitor's own.
-    // Wide labels, and the long one clipped to the list, keep the drawer's
-    // edge and its divider whole once the frame is painted: a row that
-    // broke either would end the drawer or read as its strip, and one
-    // snapshot may land mid-paint.
+    // Wide labels, and the long one clipped to its column, keep the drawer's
+    // edge whole once the frame is painted: a row that broke it would end
+    // the drawer, and one snapshot may land mid-paint.
     terminal
         .wait_for_screen(|screen| {
             support::drawer::large(screen)
@@ -2959,7 +2963,7 @@ fn drawer_shows(
         let Some(large) = support::drawer::large(screen) else {
             return false;
         };
-        let texts: Vec<String> = large.texts().iter().map(|row| squeezed(row)).collect();
+        let texts = drawer_rows(screen);
         let lit = support::drawer::highlighted(terminal, &large);
         large.search == search.trim_end()
             && rows_as(&texts, &wanted)
@@ -4380,14 +4384,14 @@ fn enter_on(terminal: &mut Terminal, text: &str) {
 /// `text`.
 fn row_showing(screen: &str, text: &str) -> Option<usize> {
     let large = support::drawer::large(screen)?;
-    let mut found = large.rows.iter().filter(|(_, row)| shows_text(row, text));
-    let (row, _) = found.next()?;
+    let mut found = large.rows.iter().filter(|row| shows_text(&row.label, text));
+    let row = found.next()?;
     // Rows cut alike could each be the one.
-    found.next().is_none().then_some(*row)
+    found.next().is_none().then_some(row.at)
 }
 
-/// Whether the drawer row `row` shows `text`, whole or from its start up
-/// to the `…` that cuts the row.
+/// Whether the drawer row labelled `row` shows `text`, whole or from its
+/// start up to the `…` that cuts it.
 fn shows_text(row: &str, text: &str) -> bool {
     let cut = |row: &str| {
         let cut = row.strip_suffix('…')?;
@@ -4401,7 +4405,7 @@ fn shows_text(row: &str, text: &str) -> bool {
 /// Whether the open large drawer on `screen` lists a row cut with `…`.
 fn cut_row(screen: &str) -> bool {
     let large = support::drawer::large(screen);
-    large.is_some_and(|large| large.texts().iter().any(|row| row.ends_with('…')))
+    large.is_some_and(|large| large.rows.iter().any(|row| row.label.ends_with('…')))
 }
 
 /// In the open large drawer, once a whole frame lists a row containing `text`,
@@ -5465,7 +5469,7 @@ fn enter_on_found(terminal: &mut Terminal, text: &str) {
         support::drawer::large(screen).is_some_and(|large| {
             large.search == text
                 && large.rows.len() == 1
-                && shows_text(&large.rows[0].1, text)
+                && shows_text(&large.rows[0].label, text)
                 && support::drawer::highlighted(terminal, &large).len() == 1
         })
     });
@@ -5676,10 +5680,8 @@ fn lists(terminal: &Terminal, beneath: &str, rows: &[(&str, &str)]) {
     whole_frame_shows(terminal, &format!("{wanted:?} below {top:?}"), |screen| {
         let large = support::drawer::large(screen);
         screen.lines().next() == top
-            && large.is_some_and(|large| {
-                let texts: Vec<String> = large.texts().iter().map(|row| squeezed(row)).collect();
-                large.search.is_empty() && rows_as(&texts, &wanted)
-            })
+            && large.is_some_and(|large| large.search.is_empty())
+            && rows_as(&drawer_rows(screen), &wanted)
     });
 }
 
@@ -7005,11 +7007,11 @@ fn failed_clients_retry_with_backoff_until_repaired_or_rejected_for_good() {
         let listed: Vec<_> = large
             .rows
             .iter()
-            .filter(|(_, line)| line.contains("Unavailable"))
+            .filter(|row| row.status == "Unavailable")
             .collect();
         // The search matches the whole title, which the list cuts.
-        matches!(listed[..], [(row, line)] if line.contains("fake 0d5c")
-            && support::drawer::highlighted(&terminal, &large) == [*row])
+        matches!(listed[..], [row] if row.label.contains("fake 0d5c")
+            && support::drawer::highlighted(&terminal, &large) == [row.at])
     });
     terminal.send("\r").unwrap();
     let missing = |lines: &[&str]| {
@@ -9814,15 +9816,9 @@ fn stalled_newer_starts_give_the_oldest_session_its_turn_while_the_monitor_respo
     terminal.send("\x1dg").unwrap();
     // The list cuts each fake's ID: count their rows.
     whole_frame_shows(&terminal, "every session listed", |screen| {
-        let large = support::drawer::large(screen);
-        large.is_some_and(|large| {
-            let fakes = large
-                .texts()
-                .iter()
-                .filter(|row| row.contains(" fake 0d5c"))
-                .count();
-            fakes == ids.len()
-        })
+        let rows = drawer_rows(screen);
+        let fakes = rows.iter().filter(|row| row.contains(" fake 0d5c"));
+        fakes.count() == ids.len()
     });
     terminal.send(ESCAPE).unwrap();
     drawer_closed(&terminal);
@@ -9839,15 +9835,11 @@ fn stalled_newer_starts_give_the_oldest_session_its_turn_while_the_monitor_respo
     terminal.send("\x1dg").unwrap();
     // The list cuts each fake's ID: every fake's row says Unavailable.
     whole_frame_shows(&terminal, "every start failed", |screen| {
-        let large = support::drawer::large(screen);
-        large.is_some_and(|large| {
-            let failed = large
-                .texts()
-                .iter()
-                .filter(|row| row.starts_with("Unavailable  fake"))
-                .count();
-            failed == ids.len()
-        })
+        let rows = drawer_rows(screen);
+        let failed = rows
+            .iter()
+            .filter(|row| row.starts_with("Unavailable fake"));
+        failed.count() == ids.len()
     });
     terminal.send("\x1dx").unwrap();
     assert_released(&package, &mut terminal, 0);
@@ -10672,7 +10664,7 @@ fn a_lost_kill_is_never_sent_again_and_removal_waits_for_the_outcome_and_cleanup
     listed_with(&terminal, "Terminating", "Lost");
     fs::write(home.join("leave"), b"").unwrap();
     whole_frame_shows(&terminal, "Lost removed", |screen| {
-        !screen.contains("Lost") && screen.contains("Unavailable  Next")
+        !screen.contains("Lost") && listed_row(screen, "Unavailable Next")
     });
     terminal.send(ESCAPE).unwrap();
     shows(&mut terminal, &not_controlled_screen("Next", "Unavailable"));
@@ -10747,9 +10739,9 @@ fn a_session_ending_while_asked_is_only_removed_after_its_cleanup() {
         REMOVE_FOCUSED,
     );
     whole_frame_shows(&terminal, "Ending first", |screen| {
-        let large = support::drawer::large(screen);
-        let first = large.and_then(|large| large.texts().first().map(|row| squeezed(row)));
-        first.is_some_and(|row| row.trim_start().starts_with("Succeeded Ending"))
+        let rows = drawer_rows(screen);
+        rows.first()
+            .is_some_and(|row| row.starts_with("Succeeded Ending"))
     });
     terminal.send("\r").unwrap();
     listed_with(&terminal, "Removing", "Ending");
@@ -10757,7 +10749,7 @@ fn a_session_ending_while_asked_is_only_removed_after_its_cleanup() {
     listed_with(&terminal, "Removing", "Ending");
     fs::write(home.join("leave"), b"").unwrap();
     whole_frame_shows(&terminal, "Ending removed", |screen| {
-        !screen.contains("Ending") && screen.contains("Unavailable  Stay")
+        !screen.contains("Ending") && listed_row(screen, "Unavailable Stay")
     });
     terminal.send("\x1dx").unwrap();
     assert_released(&package, &mut terminal, 0);

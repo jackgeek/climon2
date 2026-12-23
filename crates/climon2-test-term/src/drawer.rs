@@ -1,11 +1,10 @@
-//! The large sessions drawer as a host shows it (#858;
-//! docs/for-humans/behaviour/monitor/sessions-drawer.md, "Large layout"):
-//! a dialog titled `sessions` centred on the host, the search on its first
-//! line inside, a rule under it joined to the dialog's line while chrome is
-//! on, one line per matching row, the highlighted row's annotations right
-//! of a `│` while the drawer has 60 cells inside, and a hub monitor's
-//! status strip on its last line. Screen text has one character per host
-//! column.
+//! The large sessions drawer as a host shows it (#858, #1490;
+//! docs/for-humans/behaviour/monitor/sessions-drawer.md, "The sessions
+//! list"): a dialog titled `sessions` centred on the host, the search on its
+//! first line inside, a rule under it joined to the dialog's line while
+//! chrome is on, one line per matching row in the columns name, title,
+//! machine and status, and another rule over a hub monitor's status strip
+//! on its last line. Screen text has one character per host column.
 use crate::Terminal;
 
 /// The open large drawer, as one whole frame shows it.
@@ -13,24 +12,52 @@ use crate::Terminal;
 pub struct Large {
     /// The search text.
     pub search: String,
-    /// Each listed row: its host row and its text after the marker's
-    /// column, trimmed: a status label's padding is not text.
-    pub rows: Vec<(usize, String)>,
-    /// The annotations pane's lines, trimmed, while there is one.
-    pub pane: Vec<String>,
+    pub rows: Vec<Row>,
     /// The last line, while it holds a strip or a refusal.
     pub strip: Option<String>,
-    /// The host columns: the first after the marker's, and the last of
-    /// the list.
+    /// The host columns: the first after the marker's, and the one after
+    /// the last of the list.
     pub columns: (usize, usize),
-    /// Whether the selected session's `▌` marks each row.
-    pub marked: Vec<bool>,
+}
+
+/// A listed row.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Row {
+    /// Its host row.
+    pub at: usize,
+    /// Whether the selected session's `▶` marks it.
+    pub marked: bool,
+    /// Its name, title and machine as drawn, without the blanks around them.
+    pub label: String,
+    /// Its status label, without its padding.
+    pub status: String,
+}
+
+impl Row {
+    /// The row on host row `at` whose cells after its mark say `text`. Its
+    /// status is what follows the last two blanks: the gap between columns
+    /// and the label's padding part it from the rest, and no label has two.
+    fn read(at: usize, marked: bool, text: &str) -> Self {
+        let text = text.trim();
+        let (label, status) = text.rsplit_once("  ").unwrap_or(("", text));
+        Self {
+            at,
+            marked,
+            label: label.trim_end().to_owned(),
+            status: status.to_owned(),
+        }
+    }
+
+    /// The row as drawn: its label, then its status.
+    fn text(&self) -> String {
+        format!("{}  {}", self.label, self.status)
+    }
 }
 
 impl Large {
-    /// The rows' texts.
+    /// The rows' texts, each as drawn: its label, then its status.
     pub fn texts(&self) -> Vec<String> {
-        self.rows.iter().map(|(_, text)| text.clone()).collect()
+        self.rows.iter().map(Row::text).collect()
     }
 }
 
@@ -40,45 +67,31 @@ pub fn large(screen: &str) -> Option<Large> {
     let lines: Vec<Vec<char>> = screen.lines().map(|line| line.chars().collect()).collect();
     let drawn = Drawn::centred(&lines)?;
     let (marker, edge) = drawn.inside;
-    let divider = drawn.divider(&lines);
     let mut large = Large {
         search: text(&lines[drawn.separator - 1], marker + 1, edge),
         rows: Vec::new(),
-        pane: Vec::new(),
         strip: None,
-        columns: (marker + 1, divider.unwrap_or(edge)),
-        marked: Vec::new(),
+        columns: (marker + 1, edge),
     };
-    let listed = lines.iter().enumerate().take(drawn.last(&lines)?);
-    for (row, line) in listed.skip(drawn.separator + 1) {
+    let inside = drawn.separator + 1..drawn.last(&lines)?;
+    let ruled = inside.clone().find(|row| drawn.ruled(&lines[*row]));
+    for (row, line) in lines.iter().enumerate().take(inside.end) {
+        if row < inside.start || Some(row) == ruled {
+            continue;
+        }
         drawn.whole(line).then_some(())?;
-        large.read(row, line, &drawn, divider);
+        let shown = text(line, marker + 1, edge);
+        if shown.is_empty() {
+            continue;
+        }
+        if ruled.is_some_and(|ruled| row > ruled) {
+            large.strip = Some(shown);
+        } else {
+            let marked = line.get(marker) == Some(&'▶');
+            large.rows.push(Row::read(row, marked, &shown));
+        }
     }
     Some(large)
-}
-
-impl Large {
-    /// Reads `line`, on host row `row` under the search: the strip, or a
-    /// row left of any `divider` and the pane right of it.
-    fn read(&mut self, row: usize, line: &[char], drawn: &Drawn, divider: Option<usize>) {
-        let (marker, edge) = drawn.inside;
-        let listed = text(line, self.columns.0, self.columns.1);
-        let strip = divider.map_or_else(
-            || is_strip(&listed, line, marker),
-            |divider| line.get(divider) != Some(&'│'),
-        );
-        if strip {
-            self.strip = Some(text(line, marker, edge)).filter(|strip| !strip.is_empty());
-            return;
-        }
-        let pane = divider.map(|divider| text(line, divider + 1, edge));
-        self.pane
-            .extend(pane.map(|pane| pane.trim_start().to_owned()));
-        if !listed.is_empty() {
-            self.marked.push(line.get(marker) == Some(&'▌'));
-            self.rows.push((row, listed.trim_start().to_owned()));
-        }
-    }
 }
 
 /// A dialog titled `sessions` with a search and the rule under it.
@@ -106,11 +119,14 @@ impl Drawn {
         self.inside.1 + line - self.left
     }
 
-    /// The column of the annotations pane's divider, which starts in the
-    /// rule.
-    fn divider(&self, lines: &[Vec<char>]) -> Option<usize> {
-        let (from, to) = self.inside;
-        (from..to).find(|column| lines[self.separator][*column] == '┬')
+    /// Whether `line` is a rule across the drawer, as the one under its
+    /// search is.
+    fn ruled(&self, line: &[char]) -> bool {
+        let end = self.inside.1 - usize::from(!self.lined);
+        let sides = [[' ', ' '], ['├', '┤']][usize::from(self.lined)];
+        line.get(self.left) == Some(&sides[0])
+            && self.left + run(&line[self.left..]) == end
+            && line.get(end) == Some(&sides[1])
     }
 
     /// Whether `line` has the drawer's line at both sides, if it has one.
@@ -176,8 +192,8 @@ fn text(line: &[char], from: usize, to: usize) -> String {
 
 /// Whether `screen` shows any of a large drawer, drawn whole, between
 /// small and large, or sliding in or out (#911): its title, or a sliver of
-/// its rule from the host's first column to its `┤` edge, down to the edge
-/// alone. A sliver can start at the annotations pane's `┬` (#1002).
+/// one of its rules from the host's first column to its `┤` edge, down to the
+/// edge alone.
 pub fn any(screen: &str) -> bool {
     let lines: Vec<Vec<char>> = screen.lines().map(|line| line.chars().collect()).collect();
     lines.iter().enumerate().any(|(row, line)| {
@@ -189,7 +205,7 @@ pub fn any(screen: &str) -> bool {
 /// Whether `line` is the rule of a large drawer with chrome on sliding in
 /// or out: from the host's first column to its `┤` edge, or that alone.
 fn slides_lined(line: &[char]) -> bool {
-    let ruled = matches!(line.first(), Some('─' | '├' | '┬'));
+    let ruled = matches!(line.first(), Some('─' | '├'));
     line.first() == Some(&'┤') || ruled && line.get(run(line)) == Some(&'┤')
 }
 
@@ -205,20 +221,10 @@ fn slides_bare(lines: &[Vec<char>], row: usize) -> bool {
     line.first() == Some(&'─') && edge >= 8 && line.get(edge) == Some(&' ') && !rule
 }
 
-/// Where `line`'s run of `─` and `┬` after its first cell ends.
+/// Where `line`'s run of `─` after its first cell ends.
 fn run(line: &[char]) -> usize {
-    let rest = line
-        .iter()
-        .skip(1)
-        .position(|cell| !matches!(cell, '─' | '┬'));
+    let rest = line.iter().skip(1).position(|cell| *cell != '─');
     rest.map_or(line.len(), |at| at + 1)
-}
-
-/// Whether `line` of a drawer with no right half is its last line's strip
-/// or refusal: a strip starts with a relay's state mark, which no status
-/// does, in the marker's column.
-fn is_strip(listed: &str, line: &[char], left: usize) -> bool {
-    matches!(line.get(left), Some('●' | '○')) || listed.starts_with("earch is limited")
 }
 
 /// The large drawer on `terminal`'s screen, as [`large`] finds it.
@@ -226,50 +232,38 @@ pub fn open(terminal: &Terminal) -> Option<Large> {
     large(&terminal.screen())
 }
 
-/// The host rows of `large`'s rows that are highlighted on `terminal`:
-/// reversed in the list's last column, which no status label reaches.
-pub fn highlighted(terminal: &Terminal, large: &Large) -> Vec<usize> {
+/// `large`'s rows that are highlighted on `terminal`: reversed in the list's
+/// last column, which no status label reaches.
+fn lit<'a>(terminal: &Terminal, large: &'a Large) -> impl Iterator<Item = &'a Row> {
     let column = large.columns.1 - 1;
-    large
-        .rows
-        .iter()
-        .map(|(row, _)| *row)
-        .filter(|row| {
-            let cells = terminal.cells(*row);
-            cells.get(column).is_some_and(|cell| cell.rendition.inverse)
-        })
-        .collect()
+    large.rows.iter().filter(move |row| {
+        let cells = terminal.cells(row.at);
+        cells.get(column).is_some_and(|cell| cell.rendition.inverse)
+    })
+}
+
+/// The host rows of `large`'s highlighted rows on `terminal`.
+pub fn highlighted(terminal: &Terminal, large: &Large) -> Vec<usize> {
+    lit(terminal, large).map(|row| row.at).collect()
 }
 
 /// The text of `large`'s highlighted rows on `terminal`.
 pub fn highlighted_texts(terminal: &Terminal, large: &Large) -> Vec<String> {
-    let rows = highlighted(terminal, large);
-    large
-        .rows
-        .iter()
-        .filter(|(row, _)| rows.contains(row))
-        .map(|(_, text)| text.clone())
-        .collect()
+    lit(terminal, large).map(Row::text).collect()
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{any, large};
+    use super::{Row, any, large};
 
-    /// The large drawer sliding out with its annotations pane (#1002): the
-    /// pane's `┬` in the host's first column, the search line above it
-    /// blank up to the pane's `│`.
+    /// The large drawer sliding out: its rule from the host's first column
+    /// to its edge, down to the edge alone; a run that ends otherwise is no
+    /// drawer's.
     #[test]
-    fn a_sliver_starting_at_the_pane_divider_is_a_drawer() {
-        let screen = "top\n    │\n┬───┤\n│   │\n";
-        assert!(any(screen));
-    }
-
-    /// The pane's `┬` alone, its run not ending at the drawer's `┤`, is not
-    /// a drawer.
-    #[test]
-    fn a_divider_without_the_drawer_edge_is_no_drawer() {
-        assert!(!any("top\n┬───│\n┬───\n"));
+    fn a_sliver_of_its_rule_is_a_drawer() {
+        assert!(any("top\n    │\n────┤\n│   │\n"));
+        assert!(any("top\n│\n┤\n│\n"));
+        assert!(!any("top\n────│\n────\n"));
     }
 
     /// The small drawer's rule under the band's ` c2` heading is no large
@@ -287,30 +281,48 @@ mod tests {
         assert!(!any(" search\n─────── top\n"), "seven");
     }
 
+    fn row(at: usize, marked: bool, label: &str, status: &str) -> Row {
+        let (label, status) = (label.to_owned(), status.to_owned());
+        Row {
+            at,
+            marked,
+            label,
+            status,
+        }
+    }
+
     /// The large drawer is read inside its line, centred over the session
     /// and the small drawer (#1484): not while it is still moving to its
-    /// place, nor half drawn.
+    /// place, nor half drawn. Each row's status is parted from its label
+    /// (#1490), and what follows the second rule is the strip.
     #[test]
     fn the_large_drawer_is_read_once_it_is_centred() {
         let whole = "\
- c2                           \n\
-▄▄▄╭─ sessions ───────────╮▄▄▄\n\
-█  │ api                  │  █\n\
-█  ├───────────┬──────────┤  █\n\
-█  │▌ Idle api │ Unnamed  │  █\n\
-█  │           │ No note  │  █\n\
-█  ╰───────────┴──────────╯  █\n";
+ c2                            \n\
+▄▄▄╭─ sessions ────────────╮▄▄▄\n\
+█  │ api                   │  █\n\
+█  ├───────────────────────┤  █\n\
+█  │▶api  a b  pi   Failed │  █\n\
+█  │                On hold│  █\n\
+█  │                       │  █\n\
+█  ├───────────────────────┤  █\n\
+█  │ ● pi                  │  █\n\
+█  ╰───────────────────────╯  █\n";
         let found = large(whole).expect("drawn whole");
-        assert_eq!((found.search.as_str(), found.columns), ("api", (5, 15)));
-        assert_eq!(found.rows, [(4, "Idle api".to_owned())]);
-        assert_eq!(found.marked, [true]);
-        assert_eq!(found.pane, ["Unnamed", "No note"]);
+        assert_eq!((found.search.as_str(), found.columns), ("api", (5, 27)));
+        let rows = [
+            row(4, true, "api  a b  pi", "Failed"),
+            row(5, false, "", "On hold"),
+        ];
+        assert_eq!(found.rows, rows);
+        assert_eq!(found.texts()[0], "api  a b  pi  Failed");
+        assert_eq!(found.strip.as_deref(), Some("● pi"));
         assert!(any(whole));
         let moving: String = whole.lines().map(|line| format!("{line}    \n")).collect();
         assert_eq!(large(&moving), None, "left of its place");
         assert!(any(&moving));
         assert_eq!(large(&whole.replace('╰', " ")), None);
-        assert_eq!(large(&whole.replace("Unnamed  │", "Unnamed   ")), None);
+        assert_eq!(large(&whole.replace("Failed │", "Failed  ")), None);
     }
 
     /// With chrome off it has a heading and no line; on a host of 10 rows
@@ -322,14 +334,15 @@ mod tests {
 x sessions   x\n\
 x api        x\n\
 x ────────── x\n\
-x▌ Idle api  x\n\
-x● laptop    x\n"
+x▶api   Idle x\n\
+x ────────── x\n\
+x ● laptop   x\n"
             .to_owned();
         screen.push_str(&"x            x\n".repeat(3));
         screen.push_str("$ sessions    \n");
         let found = large(&screen).expect("drawn whole");
         assert_eq!((found.search.as_str(), found.columns), ("api", (2, 13)));
-        assert_eq!(found.texts(), ["Idle api"]);
+        assert_eq!(found.rows, [row(4, true, "api", "Idle")]);
         assert_eq!(found.strip.as_deref(), Some("● laptop"));
         assert!(any(&screen));
         assert!(!any("x sessions\n\nx no rule\n"));

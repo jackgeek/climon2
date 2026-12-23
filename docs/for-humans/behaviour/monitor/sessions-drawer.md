@@ -240,6 +240,12 @@ With no sessions, the small drawer is blank.
 
 ### The sessions list
 
+**Implemented** ([#1490](https://github.com/jackgeek/climon2/issues/1490))
+but for the annotations pane and its rule, which
+[#1491](https://github.com/jackgeek/climon2/issues/1491) adds. Until then
+the list takes the pane's rows, and a note shows only in the
+[annotations editor](annotations.md).
+
 The large drawer is drawn as a [dialog](chrome.md#dialogs): centred, never
 over the band, with the frame, backdrop and placement that page gives. Its
 width is `tui.chrome_dimensions.session_drawer.large.width`, `"80%"` by

@@ -126,17 +126,12 @@ fn monitor(package: &Package, environment: &str) -> Terminal {
 fn row_of(terminal: &Terminal, title: &str) -> Option<(usize, usize, String)> {
     let screen = terminal.screen();
     let large = support::drawer::large(&screen)?;
-    large.rows.iter().find_map(|(row, text)| {
-        let (status, _) = text.split_once(&format!(" {title}"))?;
-        let status = status.trim();
-        // An inverted label's padding cell comes before it.
-        let line: Vec<char> = screen.lines().nth(*row)?.chars().collect();
-        let first = status.chars().next()?;
-        let lead = line[large.columns.0..]
-            .iter()
-            .position(|cell| *cell == first)?;
-        Some((*row, large.columns.0 + lead, status.to_owned()))
-    })
+    let row = large.rows.into_iter().find(|row| row.label == title)?;
+    // The label is the last of the dialog's text on the row.
+    let line: Vec<char> = screen.lines().nth(row.at)?.chars().collect();
+    let line: String = line[..large.columns.1].iter().collect();
+    let before = &line[..line.rfind(&row.status)?];
+    Some((row.at, before.chars().count(), row.status))
 }
 
 /// Waits until `check` holds of `terminal`, giving up as

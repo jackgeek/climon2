@@ -207,7 +207,7 @@ fn awaits(monitor: &mut Terminal, count: usize, awaiting: usize) {
         let rows = rows(screen);
         let waiting = rows
             .iter()
-            .filter(|row| row.starts_with("Awaiting resources"));
+            .filter(|row| row.ends_with("Awaiting resources"));
         rows.len() == count && waiting.count() == awaiting
     };
     if monitor.wait_for_screen(settled).is_err() {

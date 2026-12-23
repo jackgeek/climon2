@@ -29,8 +29,8 @@ const KEYS: &str = " p Pair  f Forget  s Stop";
 /// A hub monitor's terminal: wide enough that its status bar shows the
 /// control beside a remote session's machine and long command label
 /// (#855: a bar too narrow drops its items from the end), and that its
-/// large sessions drawer's list, left of the annotations (#858), shows
-/// those labels whole.
+/// large sessions drawer is as wide as it gets, 110 cells (#1484), and
+/// shows those labels whole.
 pub const HUB_ROWS: u16 = 30;
 pub const HUB_COLS: u16 = 300;
 
@@ -197,12 +197,14 @@ pub fn strip(screen: &str) -> Option<String> {
 }
 
 /// Waits until the large drawer lists exactly one row with each of `wanted`'s
-/// texts, each row's texts in order, and no other row, and gives the rows
-/// of the screen that listed them (#1170).
+/// texts and no other row, and gives the rows of the screen that listed them
+/// (#1170). A row's texts are its status, its machine and its title, those
+/// that matter: the row draws them the other way about, from its title to
+/// its status (#1490).
 pub fn lists(terminal: &mut Terminal, wanted: &[&[&str]]) -> Vec<String> {
     let matches = |row: &str, texts: &[&str]| {
         let mut rest = row;
-        texts.iter().all(|text| match rest.find(text) {
+        texts.iter().rev().all(|text| match rest.find(text) {
             Some(at) => {
                 rest = &rest[at + text.len()..];
                 true

@@ -114,8 +114,8 @@ fn lim_09_a_full_relay_is_awaited_and_admits_once_it_has_room() {
         let rows = rows(screen);
         let awaiting = rows
             .iter()
-            .filter(|row| row.starts_with("Awaiting resources"));
-        let mut idle = rows.iter().filter(|row| row.starts_with("Idle"));
+            .filter(|row| row.ends_with("Awaiting resources"));
+        let mut idle = rows.iter().filter(|row| row.ends_with("Idle"));
         let started = idle.next().filter(|_| idle.next().is_none())?;
         (rows.len() == 2 && awaiting.count() == 1).then(|| started.clone())
     };
