@@ -356,8 +356,8 @@ impl Screen {
         self.toast_colours = colours;
     }
 
-    /// Where a toast saying `lines` would sit now: in its viewport, clear of what the last frame kept clear; nowhere while the host is
-    /// too small.
+    /// Where a toast saying `lines` would sit now: in its viewport, clear of
+    /// what the last frame kept clear; nowhere while the host is too small.
     pub(crate) fn place(&self, lines: &toast::Lines) -> Option<Rect> {
         self.desire()?;
         let room = Room {
