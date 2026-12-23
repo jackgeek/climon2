@@ -1,9 +1,14 @@
-// The page's one script. So far it draws an empty terminal that fills the
-// page: xterm.js with its fit addon, in the shipped font. Signing in,
-// sessions and everything else a web view does arrive with later tickets of
-// spec #1300.
+// The page's one script. It draws an empty terminal that fills the page,
+// xterm.js with its fit addon in the shipped font, and lists the sessions
+// above it once the page has signed in. Signing in arrives with #1336, which
+// calls `signedIn`; everything else a web view does arrives with later
+// tickets of spec #1300.
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
+import { begin } from "./connection";
+import { draw } from "./list";
+import { hello } from "./messages";
+import { Rows } from "./rows";
 
 const FONT = '"JetBrains Mono", monospace';
 
@@ -16,6 +21,26 @@ export function open(host: HTMLElement): Terminal {
   fit.fit();
   new ResizeObserver(() => fit.fit()).observe(host);
   return terminal;
+}
+
+/**
+ * Lists the sessions that the web monitor tells of on `socket`, on which the
+ * page has just answered its challenge. `lost` is called once, when the
+ * connection is over; the rows stay as they were.
+ */
+export function signedIn(socket: WebSocket, lost: () => void): void {
+  const list = document.getElementById("sessions") as HTMLElement;
+  const rows = new Rows();
+  begin(socket, hello(document.visibilityState === "visible", document.hasFocus()), {
+    told(message) {
+      if (message.type === "sessions") {
+        rows.take(message);
+        draw(list, rows.listed());
+        list.hidden = false;
+      }
+    },
+    lost,
+  });
 }
 
 const host = document.getElementById("terminal");
