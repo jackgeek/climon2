@@ -36,7 +36,7 @@ const LABEL: &[u8] = b"climon2 web sign-in\0";
 /// A signature that stands in where none could be read: `r` and `s` are
 /// both 1. The answer it stands in for is refused whatever the check says.
 const NO_SIGNATURE: [u8; SIGNATURE_BYTES] = {
-    let mut bytes = [0; SIGNATURE_BYTES];
+    let mut bytes = [u8::MIN; SIGNATURE_BYTES];
     bytes[SIGNATURE_BYTES / 2 - 1] = 1;
     bytes[SIGNATURE_BYTES - 1] = 1;
     bytes
