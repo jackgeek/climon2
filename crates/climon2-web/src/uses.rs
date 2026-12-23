@@ -16,7 +16,7 @@
 //! - A last use that cannot be saved is recorded and tried again at the
 //!   next time one is due. The pairing stays as the file has it.
 use crate::{
-    browsers::{self, Paired},
+    browsers::{self, Life, Paired},
     clock::Now,
     records,
 };
@@ -45,15 +45,25 @@ pub(crate) struct Uses {
     /// The home's `web` folder, which holds the file of paired browsers.
     folder: PathBuf,
     connected: Vec<Use>,
+    /// How long a pairing lasts without use.
+    life: Life,
+    /// The second of the date at which the pairings were last judged.
+    judged: Option<u64>,
+    /// Whether the pairings that ended could not be removed then.
+    failing: bool,
 }
 
 impl Uses {
     /// Of the web monitor whose files are in the `web` folder `folder`,
-    /// with no browser connected yet.
-    pub(crate) fn of(folder: &Path) -> Self {
+    /// with no browser connected yet. A pairing ends when it was not
+    /// used for `life`.
+    pub(crate) fn of(folder: &Path, life: Life) -> Self {
         Self {
             folder: folder.to_owned(),
             connected: Vec::new(),
+            life,
+            judged: None,
+            failing: false,
         }
     }
 
@@ -72,6 +82,28 @@ impl Uses {
         due.extend(self.stayed(now));
         due.extend(self.arrived(&there, now));
         self.save(&due);
+    }
+
+    /// Ends, at `now`, every pairing that was not used for its life and
+    /// has no web view connected as of the last [`Self::turn`]: each goes
+    /// from the file of paired browsers, and is given once. A browser
+    /// that is connected is in use whatever the file says, so its pairing
+    /// never ends, and none has a longest life. The pairings are judged
+    /// once in each second of the date, from which the bound counts.
+    pub(crate) fn expired(&mut self, now: Now) -> Vec<Paired> {
+        let second = Some(now.wall.as_secs());
+        if self.judged == second {
+            return Vec::new();
+        }
+        self.judged = second;
+        let ends = |paired: &Paired| paired.ended(self.life, now.wall) && !self.has(paired);
+        let ended = browsers::end(&self.folder, ends);
+        let failed = ended.as_ref().err();
+        if let (Some(error), false) = (failed, self.failing) {
+            records::ended_not_removed(error);
+        }
+        self.failing = failed.is_some();
+        ended.unwrap_or_default()
     }
 
     /// Lets go of each browser that has none of `there` as its web view
@@ -142,6 +174,8 @@ mod tests {
     };
     use std::fs;
 
+    const DAY: Duration = Duration::from_secs(86_400);
+
     /// When these tests' browsers were paired, and their web monitor
     /// started.
     const THEN: Duration = Duration::from_secs(1_797_498_720);
@@ -187,7 +221,7 @@ mod tests {
     #[test]
     fn wrev_04_a_last_use_is_saved_on_connecting_and_once_an_hour() {
         let (folder, [phone, _]) = folder();
-        let mut uses = Uses::of(folder.path());
+        let mut uses = Uses::of(folder.path(), Life::days(30));
         let none = Duration::ZERO;
         uses.turn([].into_iter(), at(SECOND * 30));
         assert_eq!(last(&folder), [none, none]);
@@ -223,7 +257,7 @@ mod tests {
     #[test]
     fn wrev_04_a_last_use_is_saved_when_the_last_web_view_has_left() {
         let (folder, [phone, laptop]) = folder();
-        let mut uses = Uses::of(folder.path());
+        let mut uses = Uses::of(folder.path(), Life::days(30));
         let minute = SECOND * 60;
         uses.turn([&phone, &laptop, &phone].into_iter(), at(minute));
         assert_eq!(last(&folder), [minute, minute]);
@@ -252,7 +286,7 @@ mod tests {
     #[test]
     fn the_hour_is_measured_and_the_date_is_saved() {
         let (folder, [phone, _]) = folder();
-        let mut uses = Uses::of(folder.path());
+        let mut uses = Uses::of(folder.path(), Life::days(30));
         let day = EVERY * 24;
         let turn = |uses: &mut Uses, monotonic, after| {
             let wall = THEN + after;
@@ -279,7 +313,7 @@ mod tests {
     #[test]
     fn a_last_use_that_cannot_be_saved_is_recorded_and_tried_again() {
         let (folder, [phone, _]) = folder();
-        let mut uses = Uses::of(folder.path());
+        let mut uses = Uses::of(folder.path(), Life::days(30));
         let lock = folder.path().join("browsers.lock");
         fs::remove_file(&lock).unwrap();
         fs::create_dir(&lock).unwrap();
@@ -302,5 +336,145 @@ mod tests {
         assert_eq!(last(&folder)[0], Duration::ZERO);
         uses.turn([&phone].into_iter(), at(SECOND + EVERY));
         assert_eq!(last(&folder)[0], SECOND + EVERY);
+    }
+
+    /// The names of `paired`.
+    fn names(paired: &[Paired]) -> Vec<&str> {
+        let names = paired.iter().map(|paired| paired.browser.name.text());
+        names.collect()
+    }
+
+    /// The names of the pairings that the file of `folder` holds.
+    fn kept(folder: &tempfile::TempDir) -> Vec<String> {
+        let paired = browsers::read(folder.path()).unwrap();
+        names(&paired).into_iter().map(str::to_owned).collect()
+    }
+
+    /// WREV-03 (P13, D16): a pairing that was not used for its days ends
+    /// at the bound, and not a second before: it goes from the file and
+    /// is given once. The pairing of a browser that stays connected does
+    /// not end, however long: there is no longest life. Another number of
+    /// days is another bound.
+    #[test]
+    fn wrev_03_an_unused_pairing_ends_at_the_bound_and_a_connected_one_never() {
+        for days in [30, 1, 365] {
+            let (folder, [_, laptop]) = folder();
+            let mut uses = Uses::of(folder.path(), Life::days(days));
+            let bound = DAY * u32::from(days);
+            let mut turn = |after: Duration| {
+                uses.turn([&laptop].into_iter(), at(after));
+                uses.expired(at(after))
+            };
+            assert_eq!(turn(SECOND), []);
+            assert_eq!(turn(bound - SECOND), [], "{days}");
+            assert_eq!(kept(&folder), ["Phone", "Laptop"], "{days}");
+            assert_eq!(names(&turn(bound)), ["Phone"], "{days}");
+            assert_eq!(kept(&folder), ["Laptop"], "{days}");
+            assert_eq!(turn(bound + SECOND), [], "it ended once");
+            assert_eq!(turn(bound * 20), [], "no longest life");
+            assert_eq!(kept(&folder), ["Laptop"], "{days}");
+        }
+    }
+
+    /// WREV-03 (D16): the bound counts from the last use. A browser that
+    /// left is paired for its days from the last moment it was found
+    /// connected, and the time that a web monitor stood still is no use.
+    #[test]
+    fn wrev_03_the_days_count_from_the_last_use() {
+        let (folder, [phone, laptop]) = folder();
+        let mut uses = Uses::of(folder.path(), Life::days(30));
+        let both = [&phone, &laptop];
+        uses.turn(both.into_iter(), at(DAY * 10));
+        assert_eq!(uses.expired(at(DAY * 10)), []);
+        // The laptop leaves; the phone stays, and its web monitor stands
+        // still from day 12 until day 50.
+        uses.turn([&phone].into_iter(), at(DAY * 12));
+        uses.turn([].into_iter(), at(DAY * 50));
+        assert_eq!(last(&folder), [DAY * 12, DAY * 10]);
+        assert_eq!(names(&uses.expired(at(DAY * 50))), ["Phone", "Laptop"]);
+        assert_eq!(kept(&folder), Vec::<String>::new());
+    }
+
+    /// WREV-03 (P13): a browser that is connected is in use whatever the
+    /// file says of its last use: a date that leaps ends no pairing of a
+    /// browser that has a web view. It is paired for its days from when it
+    /// left.
+    #[test]
+    fn wrev_03_a_date_that_leaps_ends_no_pairing_in_use() {
+        let (folder, [phone, _]) = folder();
+        let mut uses = Uses::of(folder.path(), Life::days(30));
+        let leapt = |monotonic, after| Now {
+            monotonic,
+            wall: THEN + after,
+        };
+        uses.turn([&phone].into_iter(), at(SECOND));
+        let now = leapt(SECOND * 2, DAY * 40);
+        uses.turn([&phone].into_iter(), now);
+        assert_eq!(last(&folder)[0], SECOND, "no hour has passed");
+        assert_eq!(names(&uses.expired(now)), ["Laptop"]);
+        let now = leapt(SECOND * 3, DAY * 40 + SECOND);
+        uses.turn([].into_iter(), now);
+        assert_eq!(uses.expired(now), []);
+        assert_eq!(last(&folder), [DAY * 40]);
+        let now = leapt(SECOND * 4, DAY * 70 - SECOND);
+        assert_eq!(uses.expired(now), []);
+        let now = leapt(SECOND * 5, DAY * 70);
+        assert_eq!(names(&uses.expired(now)), ["Phone"]);
+    }
+
+    /// The pairings are judged once in each second of the date: within a
+    /// second that was judged, the file is not looked at again.
+    #[test]
+    fn the_pairings_are_judged_once_a_second() {
+        let (folder, _) = folder();
+        let mut uses = Uses::of(folder.path(), Life::days(30));
+        let lock = folder.path().join("browsers.lock");
+        // Whoever looks at the file to change it makes its lock.
+        let mut looked = |after: Duration| {
+            fs::remove_file(&lock).ok();
+            assert_eq!(uses.expired(at(after)), []);
+            lock.exists()
+        };
+        assert!(looked(Duration::ZERO), "the first turn judges");
+        assert!(!looked(MILLI));
+        assert!(!looked(SECOND - MILLI));
+        assert!(looked(SECOND));
+        assert!(!looked(SECOND + MILLI));
+        assert!(looked(SECOND * 3));
+    }
+
+    /// A pairing that cannot be taken from the file has not ended there:
+    /// it is given to nobody, that is one record when it begins, and each
+    /// second tries again.
+    #[test]
+    fn an_ended_pairing_that_cannot_be_removed_is_recorded_once_and_tried_again() {
+        let (folder, _) = folder();
+        let mut uses = Uses::of(folder.path(), Life::days(1));
+        let lock = folder.path().join("browsers.lock");
+        let block = |blocked: bool| {
+            if blocked {
+                fs::remove_file(&lock).unwrap();
+                fs::create_dir(&lock).unwrap();
+            } else {
+                fs::remove_dir(&lock).unwrap();
+            }
+        };
+        let held = Held::with_room(usize::MAX);
+        logged(&held, |_log| {
+            block(true);
+            assert_eq!(uses.expired(at(DAY)), []);
+            assert_eq!(uses.expired(at(DAY + SECOND)), []);
+            assert_eq!(held.text().lines().count(), 1, "{}", held.text());
+            block(false);
+            assert_eq!(uses.expired(at(DAY + SECOND * 2)).len(), 2);
+            browsers::add(folder.path(), &browser(BASE_POINT, "Phone"), THEN).unwrap();
+            block(true);
+            assert_eq!(uses.expired(at(DAY + SECOND * 3)), []);
+            assert_eq!(held.text().lines().count(), 2, "it began again");
+        });
+        let log = held.text();
+        assert!(log.contains(" WARN "), "{log}");
+        assert!(log.contains("ended pairings not removed error="), "{log}");
+        assert_eq!(kept(&folder), ["Phone"]);
     }
 }

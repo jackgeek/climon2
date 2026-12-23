@@ -4,6 +4,7 @@
 //! visitor and no command holds up another or the stop.
 use crate::{
     board::Board,
+    browsers::Life,
     clock::{Clock, Now},
     control::Control,
     page,
@@ -44,6 +45,8 @@ pub(crate) struct Doors<'a> {
     pub(crate) folder: &'a Path,
     /// The public addresses its settings list.
     pub(crate) addresses: &'a [Origin],
+    /// How long a pairing lasts without use, as its settings say.
+    pub(crate) life: Life,
     /// Where the newest state of the monitor is put.
     pub(crate) board: &'a Board,
     /// What each web view is told of the configuration.
@@ -84,13 +87,13 @@ impl<'a> Hall<'a> {
             control: doors.control,
             visitors: Visitors::of(addresses.clone()),
             views: Views::default(),
-            site: Site::new(doors.folder, addresses, randomness::fill),
+            site: Site::new(doors.folder, addresses, randomness::fill, doors.life),
             passkeys: Passkeys::of(doors.folder, randomness::fill),
             board: doors.board,
             setup: doors.setup,
             preferences: doors.preferences,
             revoking: Revoking::of(doors.folder),
-            uses: Uses::of(doors.folder),
+            uses: Uses::of(doors.folder, doors.life),
             notifications: doors.notifications,
         })
     }
@@ -161,7 +164,8 @@ fn port(listeners: &[TcpListener]) -> io::Result<u16> {
 /// paired browser started is cancelled once that browser has had no web
 /// view connected for five minutes, judged after this turn's web views
 /// were attended to. The last use of each paired browser is kept as this
-/// turn's web views have it ([`crate::uses`]). For a command that asked for it, the file
+/// turn's web views have it, and a pairing that was not used for its days
+/// and has no web view ends and is recorded ([`crate::uses`]). For a command that asked for it, the file
 /// of paired browsers is read again, and the web views of every pairing
 /// that is gone from it are closed before that command is answered.
 fn turn(hall: &mut Hall<'_>, ready: &[bool], now: Now, records: &mut Records) -> io::Result<()> {
@@ -187,6 +191,9 @@ fn turn(hall: &mut Hall<'_>, ready: &[bool], now: Now, records: &mut Records) ->
     hall.views.admit(signed, now.monotonic);
     site.attended(hall.views.places(), now);
     hall.uses.turn(hall.views.paired(), now);
+    for ended in hall.uses.expired(now) {
+        records.expired(now, &ended);
+    }
     let listening = hall.listeners.iter().zip(accepting);
     for (listener, _) in listening.filter(|(_, ready)| **ready) {
         let visitors = &mut hall.visitors;
@@ -326,6 +333,9 @@ pub(crate) mod tests {
         /// The public addresses its web monitor lists: none, unless a
         /// test names some.
         addresses: Vec<Origin>,
+        /// How long a pairing lasts without use: 30 days, unless a test
+        /// sets another life.
+        pub(crate) life: Life,
     }
 
     impl Place {
@@ -341,6 +351,7 @@ pub(crate) mod tests {
                 board: Board::default(),
                 setup: Setup::of(&config),
                 addresses: Vec::new(),
+                life: Life::days(30),
             }
         }
 
@@ -355,6 +366,7 @@ pub(crate) mod tests {
                 control: &mut self.control,
                 folder: self.folder.path(),
                 addresses: &self.addresses,
+                life: self.life,
                 board: &self.board,
                 setup: &self.setup,
                 preferences: &mut self.preferences,

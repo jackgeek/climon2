@@ -448,7 +448,7 @@ mod tests {
         key::tests::{BASE_POINT, CHECK_OF_BASE, ID_OF_BASE, text as key_text},
         pairing::{CODE_LASTS, Why},
         request::{Addresses, Post, Posting},
-        site::tests::{AT, zeros},
+        site::tests::{AT, LIFE, zeros},
     };
     use climon2_test_term::give_up;
     use std::io::{BufRead, BufReader};
@@ -470,7 +470,7 @@ mod tests {
     fn desk() -> Desk {
         let folder = tempfile::tempdir().unwrap();
         let control = Control::listen(&folder.path().join("web.sock")).unwrap();
-        let site = Site::new(folder.path(), Addresses::new(7280, &[]), zeros);
+        let site = Site::new(folder.path(), Addresses::new(7280, &[]), zeros, LIFE);
         Desk {
             folder,
             control,
@@ -638,7 +638,12 @@ mod tests {
         let listed = ["https://web.example.com", "https://tunnel.example.net:8443"];
         let listed =
             listed.map(|address| climon2_core::config::web::Origin::parse(address).unwrap());
-        desk.site = Site::new(desk.folder.path(), Addresses::new(7280, &listed), zeros);
+        desk.site = Site::new(
+            desk.folder.path(),
+            Addresses::new(7280, &listed),
+            zeros,
+            LIFE,
+        );
         for (address, link) in [
             (
                 "https://web.example.com",

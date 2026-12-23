@@ -555,7 +555,7 @@ mod tests {
         push::tests::{Kept, offered},
         request::Addresses,
         signin::tests::{HERE, paired_at},
-        site::tests::zeros,
+        site::tests::{LIFE, zeros},
         socket::{
             MESSAGE_MOST,
             tests::{browser, closing, connected, framed, rest},
@@ -849,7 +849,12 @@ mod tests {
                     // The system gives no randomness for a code.
                     fails: vec![("unavailable", |hall| {
                         let dry = |_: &mut [u8]| Err(std::io::Error::other("dry"));
-                        hall.site = Site::new(hall.home.path(), Addresses::new(7280, &[]), dry);
+                        hall.site = Site::new(
+                            hall.home.path(),
+                            Addresses::new(7280, &[]),
+                            dry,
+                            crate::site::tests::LIFE,
+                        );
                     })],
                 },
                 Built {
@@ -1304,7 +1309,7 @@ mod tests {
                 notifications,
                 carried,
                 preferences: preferences_in(home.path()),
-                site: Site::new(home.path(), Addresses::new(7280, &[]), zeros),
+                site: Site::new(home.path(), Addresses::new(7280, &[]), zeros, LIFE),
                 passkeys: Passkeys::of(home.path(), counted),
                 revoking: Revoking::of(home.path()),
                 home,

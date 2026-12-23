@@ -7,6 +7,7 @@
 //! never carries to a port that another program holds.
 use crate::{
     board::Board,
+    browsers::Life,
     control::Control,
     described,
     listen::{self, Bind},
@@ -87,6 +88,7 @@ impl Serving {
             control: &mut self.control,
             folder: &self.folder,
             addresses: &self.served,
+            life: Life::days(self.config.web().pairing_days),
             board: &self.board,
             setup: &self.setup,
             preferences: &mut self.preferences,
