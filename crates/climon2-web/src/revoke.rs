@@ -449,9 +449,8 @@ pub(crate) mod tests {
             }
             told.send(lines).unwrap();
             for line in answers {
-                let mut stream = reader.get_ref();
-                stream.write_all(line.as_bytes()).unwrap();
-                stream.write_all(b"\n").unwrap();
+                // A command whose time is up has gone, and hears no more.
+                let _ = writeln!(reader.get_ref(), "{line}");
             }
             // Holds the connection until the test has seen how the command
             // ended.
