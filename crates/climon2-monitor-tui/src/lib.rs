@@ -289,7 +289,8 @@ impl Device {
     /// command (#851): the modal element open, uppermost first. While the
     /// sessions drawer has the focus, small or large, session commands act
     /// on its highlighted row (KEY-05). The links dialog's relay is added
-    /// where the relays are known ([`Interface::now`]).
+    /// where the relays are known, and whether there is a text selection
+    /// where it is held ([`Interface::now`]).
     fn context(&self) -> Context {
         let modal = if self.deleting.is_some() {
             Some(Modal::Confirmation)
@@ -303,8 +304,8 @@ impl Device {
             modal,
             drawer_focused,
             highlighted: self.drawer.highlight().filter(|_| drawer_focused).cloned(),
-            relay: None,
             too_small: self.screen.rows() < EDITOR_HOST_ROWS,
+            ..Context::default()
         }
     }
 

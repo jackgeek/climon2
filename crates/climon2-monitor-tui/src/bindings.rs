@@ -436,7 +436,7 @@ pub(crate) mod tests {
         screen.input(&UP);
         assert_eq!(
             screen.highlighted(),
-            Command::by_id("clipboard.copy").unwrap()
+            Command::by_id("selection.copy").unwrap()
         );
         screen.highlight = 0;
         highlight(&mut screen, "exit");

@@ -75,6 +75,7 @@ heading goes.
 | `sessions.previous` | Previous session | `Alt+Up`, prefix `Up` |
 | `attention.jump` | Jump to session needing attention | `Ctrl+F` |
 | `clipboard.copy` | Copy session clipboard | `Ctrl+Y` |
+| `selection.copy` | Copy selection | none |
 | `session.take_control` | Take control | `T`, on the take control screen only |
 | `session.delete` | Delete session | `Ctrl+K` |
 | `session.annotations` | Edit annotations | `Ctrl+E` |
@@ -101,8 +102,9 @@ heading goes.
 This part, to the next heading, is what
 [#1455](https://github.com/jackgeek/climon2/issues/1455) specifies. The
 default keys are built
-([#1498](https://github.com/jackgeek/climon2/issues/1498)); the new commands
-and the groups are not yet.
+([#1498](https://github.com/jackgeek/climon2/issues/1498)), and so is Copy
+selection ([#1507](https://github.com/jackgeek/climon2/issues/1507)); the
+other new commands and the groups are not yet.
 
 Each command has **one default key**, the same in both modes: Direct mode
 presses it alone where a free key exists, and Prefixed mode presses the

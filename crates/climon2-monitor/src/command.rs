@@ -72,6 +72,10 @@ pub enum ConsumerCommand {
     SendPrefix,
     /// Sends the next key to the target session unchanged.
     SendKey,
+    /// Copies the text selection its consumer holds to the user's
+    /// clipboard, as a right-click on it does (text-selection.md,
+    /// "Copying").
+    CopySelection,
     HideDrawers,
     Chrome,
     Bell,
@@ -133,7 +137,7 @@ use Scope::{AnnotationsEditor, Everywhere, LinksDialog, TakeControlScreen};
 /// macOS terminal may not send Alt with an arrow. A plain key is a prefix
 /// command; the take-control key is `client.take_control_key`'s, not a
 /// default.
-const TABLE: [Entry; 29] = [
+const TABLE: [Entry; 30] = [
     entry(
         C(K::Palette),
         "palette",
@@ -196,6 +200,13 @@ const TABLE: [Entry; 29] = [
         "Copy session clipboard",
         Everywhere,
         &["Ctrl+Y"],
+    ),
+    entry(
+        C(K::CopySelection),
+        "selection.copy",
+        "Copy selection",
+        Everywhere,
+        &[],
     ),
     entry(
         L(A::TakeControl),
@@ -434,9 +445,14 @@ impl Command {
                 Group::Annotations
             }
             L(_)
-            | C(K::SessionsDrawer | K::SessionsList | K::Delete | K::SendPrefix | K::SendKey) => {
-                Group::Sessions
-            }
+            | C(
+                K::SessionsDrawer
+                | K::SessionsList
+                | K::Delete
+                | K::SendPrefix
+                | K::SendKey
+                | K::CopySelection,
+            ) => Group::Sessions,
             C(_) => Group::General,
         }
     }
@@ -458,7 +474,8 @@ pub enum Modal {
 
 /// What a consumer tells the library of itself when it asks about a
 /// command: the modal element open, if any, whether the sessions drawer has
-/// focus, the row it highlights, and the links dialog's highlighted relay.
+/// focus, the row it highlights, the links dialog's highlighted relay, and
+/// whether it holds a text selection.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Context {
     pub modal: Option<Modal>,
@@ -470,6 +487,10 @@ pub struct Context {
     /// The host is too small for the annotations editor, under 5 rows
     /// (annotations.md, "Opening").
     pub too_small: bool,
+    /// The consumer holds a text selection, which Copy selection copies
+    /// (text-selection.md, "Copying"). Only the consumer knows: the
+    /// library holds no text selection.
+    pub text_selected: bool,
 }
 
 /// The links dialog's highlighted relay: its key, and which link actions
@@ -501,10 +522,12 @@ pub enum Unavailable {
     /// A command that opens the annotations editor, on a host under 5
     /// rows.
     HostTooSmall,
+    /// Copy selection, while its consumer holds no text selection.
+    NoTextSelected,
 }
 
 /// Each reason's text, in [`Unavailable`]'s order.
-const REASONS: [&str; 9] = [
+const REASONS: [&str; 10] = [
     "No session selected",
     "Not while this is open",
     "Only in the annotations editor",
@@ -514,6 +537,7 @@ const REASONS: [&str; 9] = [
     "The relay is not dialled",
     "The relay is already dialled",
     "Host too small",
+    "No text selected",
 ];
 
 impl fmt::Display for Unavailable {
@@ -560,7 +584,20 @@ pub(crate) fn availability(
     } else {
         target(context, situation.selected)
     };
-    targeted(command, target, situation).and(sized(command, context))
+    targeted(command, target, situation)
+        .and(sized(command, context))
+        .and(copyable(command, context))
+}
+
+/// Whether there is anything for Copy selection to copy: a text selection
+/// its consumer holds. Snapshot mode (#1508), where the command copies the
+/// whole screen with nothing selected, is to be allowed here, from a field
+/// of [`Context`] its consumer sets.
+fn copyable(command: Command, context: &Context) -> Result<(), Unavailable> {
+    failed(
+        command == C(K::CopySelection) && !context.text_selected,
+        Unavailable::NoTextSelected,
+    )
 }
 
 /// Whether the host has room for what `command` opens: the annotations
@@ -652,6 +689,56 @@ mod tests {
         }
     }
 
+    /// CLP-04 and KEY-11 (#1507): Copy selection is `selection.copy`, among
+    /// the session commands after Copy session clipboard, which keeps its
+    /// ID and name; it has no default key and can be given one. It runs
+    /// only while its consumer holds a text selection, with a session
+    /// selected or not, and otherwise says `No text selected`; under a
+    /// modal element it is covered as any other command. A text selection
+    /// makes no other command available or unavailable.
+    #[test]
+    fn clp_04_copy_selection_needs_a_text_selection() {
+        let copy = C(K::CopySelection);
+        assert_eq!(Command::by_id("selection.copy"), Some(copy));
+        assert_eq!(
+            (copy.id(), copy.name(), copy.scope()),
+            ("selection.copy", "Copy selection", Everywhere)
+        );
+        assert_eq!(copy.group(), Group::Sessions);
+        assert_eq!(copy.defaults(), &[] as &[&str]);
+        let order: Vec<_> = Command::all().collect();
+        let place = order.iter().position(|each| *each == copy).unwrap();
+        assert_eq!(order[place - 1], L(A::Copy));
+        assert_eq!(L(A::Copy).id(), "clipboard.copy");
+        assert_eq!(L(A::Copy).name(), "Copy session clipboard");
+
+        let selected = at(1);
+        let none = Context::default();
+        let some = Context {
+            text_selected: true,
+            ..Context::default()
+        };
+        for session in [None, Some(&selected)] {
+            let refused = check(copy, &none, session);
+            assert_eq!(refused, Err(Unavailable::NoTextSelected));
+            assert_eq!(check(copy, &some, session), Ok(()));
+        }
+        assert_eq!(Unavailable::NoTextSelected.to_string(), "No text selected");
+        let covered = Context {
+            text_selected: true,
+            ..open(Modal::Palette)
+        };
+        let refused = check(copy, &covered, Some(&selected));
+        assert_eq!(refused, Err(Unavailable::Covered));
+        for command in Command::all().filter(|each| *each != copy) {
+            for session in [None, Some(&selected)] {
+                let without = check(command, &none, session);
+                assert_eq!(check(command, &some, session), without, "{}", command.id());
+                assert_ne!(without, Err(Unavailable::NoTextSelected));
+            }
+        }
+    }
+
     /// KEY-04: under each modal element only exit, the jump and the
     /// element's own commands act, and the palette over the links dialog;
     /// while a pairing runs, only exit.
@@ -736,6 +823,8 @@ mod tests {
                 if command != L(A::TakeControl) {
                     assert_eq!(focused, elsewhere, "{}", command.id());
                 }
+            } else if command == C(K::CopySelection) {
+                assert_eq!(none, Err(Unavailable::NoTextSelected));
             } else if command.scope() == Everywhere {
                 assert_eq!(none, Ok(()), "{}", command.id());
             }

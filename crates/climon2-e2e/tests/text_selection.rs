@@ -1,14 +1,15 @@
-//! Text selection and its copy (#1505, #1506;
+//! Text selection and its copy (#1505, #1506, #1507;
 //! docs/for-humans/behaviour/monitor/text-selection.md) through the
-//! packaged product: a drag selects a session's text and a right-click
-//! copies it to the host, which is the test terminal and records each
-//! clipboard store it was asked for; a program that takes mouse reports
-//! keeps every press. A double click selects a word and a triple click a
-//! line, a drag held past an edge scrolls history, and a text selection
-//! ends once it means nothing (#1506). Nothing here needs a test hook, so
-//! every test also runs against a release archive: a double click is sent
-//! in one write, which the monitor reads at one time, and a drag held past
-//! an edge is waited for until history has scrolled as far as it goes.
+//! packaged product: a drag selects a session's text and a right-click or
+//! the Copy selection command copies it to the host, which is the test
+//! terminal and records each clipboard store it was asked for; a program
+//! that takes mouse reports keeps every press. A double click selects a
+//! word and a triple click a line, a drag held past an edge scrolls
+//! history, and a text selection ends once it means nothing (#1506).
+//! Nothing here needs a test hook, so every test also runs against a
+//! release archive: a double click is sent in one write, which the monitor
+//! reads at one time, and a drag held past an edge is waited for until
+//! history has scrolled as far as it goes.
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
 #[allow(dead_code)]
@@ -47,6 +48,30 @@ fn configure_with(package: &Package, more: &str, limits: &str) {
         .join("\n");
     let config = format!("{limits}[monitor.limits.deadlines]\n{deadlines}\n");
     fs::write(home.join("config.toml"), config).unwrap();
+}
+
+/// Gives Copy selection, which has no default key, the key `Ctrl+T`.
+fn bind_copy_selection(package: &Package) {
+    let saved = package.isolation.climon2_home().join("keybindings.toml");
+    let bindings = "version = 1\n[bindings]\n\"selection.copy\" = [\"Ctrl+T\"]\n";
+    fs::write(saved, bindings).unwrap();
+}
+
+/// `Ctrl+T`, the key [`bind_copy_selection`] gives Copy selection.
+const COPY_KEY: &str = "\x14";
+/// `Ctrl+P`, the palette's key.
+const PALETTE_KEY: &str = "\x10";
+const NO_TEXT: &str = "No text selected";
+
+/// Opens the palette and narrows it to Copy selection alone, which it
+/// then highlights.
+fn palette_on_copy_selection(terminal: &mut Terminal) {
+    terminal.send(PALETTE_KEY).unwrap();
+    shows(terminal, "Type a command");
+    terminal.send("copy selection").unwrap();
+    until(terminal, "Copy selection alone", |screen| {
+        screen.contains("Copy selection") && !screen.contains("Copy session clipboard")
+    });
 }
 
 /// A kept session titled `Text` that prints whatever `$HOME/print` holds,
@@ -318,6 +343,75 @@ fn clp_04_a_drag_selects_text_and_a_right_click_copies_it() {
     }
 }
 
+/// CLP-04 and KEY-11 (Monitor, against a real daemon; #1507): Copy
+/// selection has no key until the user gives it one. With no text
+/// selection its key does nothing and the palette lists it as unavailable
+/// with `No text selected`, where Enter runs nothing. With one, the
+/// command run from the palette copies what was selected before the
+/// palette opened, and run by its key copies too: each writes the text
+/// once, ends the text selection and says it was sent, as a right-click
+/// does. Nothing is sent to the session, which stays controlled.
+#[test]
+fn clp_04_copy_selection_copies_from_the_palette_and_a_bound_key() {
+    let package = Package::new();
+    configure(&package);
+    bind_copy_selection(&package);
+    let mut terminal = monitor(&package, false);
+    print(&package, &mut terminal, &text(), "READY");
+
+    terminal.send(COPY_KEY).unwrap();
+    palette_on_copy_selection(&mut terminal);
+    shows(&mut terminal, NO_TEXT);
+    terminal.send("\r").unwrap();
+    // Escape, then a focus report that nothing takes: a lone Escape waits
+    // for the byte after it.
+    terminal.send("\x1b\x1b[I").unwrap();
+    until(&terminal, "the palette to close", |screen| {
+        !screen.contains(NO_TEXT) && screen.contains("READY")
+    });
+    assert!(stores(&terminal).is_empty(), "nothing was selected");
+    assert!(!terminal.screen().contains(SENT));
+
+    drag(&mut terminal, MouseModifiers::NONE, ((1, 4), (2, 6)));
+    selects(&terminal, false, &[(1, 4, 119), (2, 0, 6)]);
+    palette_on_copy_selection(&mut terminal);
+    until(&terminal, "the command to be available", |screen| {
+        screen.contains("Ctrl+T") && !screen.contains(NO_TEXT)
+    });
+    assert!(
+        stores(&terminal).is_empty(),
+        "the palette alone copies nothing"
+    );
+    terminal.send("\r").unwrap();
+    stores_are(&terminal, &["two\nthree f"]);
+    shows(&mut terminal, SENT);
+    selects(&terminal, false, &[]);
+
+    drag(&mut terminal, MouseModifiers::NONE, ((2, 5), (2, 60)));
+    selects(&terminal, false, &[(2, 5, 60)]);
+    terminal.send(COPY_KEY).unwrap();
+    stores_are(&terminal, &["two\nthree f", " four"]);
+    selects(&terminal, false, &[]);
+    // No text selection is left for the key to copy again.
+    terminal.send(COPY_KEY).unwrap();
+
+    // The key is all the session ever received: its terminal would have
+    // echoed anything else, the command's key as `^T`.
+    terminal.send("Q").unwrap();
+    terminal
+        .wait_for_screen(|screen| screen.contains("READYQ"))
+        .unwrap_or_else(|_| panic!("the key never echoed:\n{}", terminal.screen()));
+    assert!(!terminal.screen().contains('^'), "{}", terminal.screen());
+    let top = terminal.row(0);
+    assert!(top.starts_with("Text") && top.contains("Controlling"));
+    assert_eq!(
+        stores(&terminal).len(),
+        2,
+        "each run with a text selection wrote once"
+    );
+    finish(&package);
+}
+
 /// INP-05 and FOC-02 (Monitor, against a real daemon; #1505): while the
 /// session's program takes mouse reports, every press reaches it where it
 /// was made, with Alt or Shift held as without, its drag, its release and
@@ -363,14 +457,16 @@ fn inp_05_a_program_that_takes_the_mouse_keeps_every_press() {
     finish(&package);
 }
 
-/// CLP-04 (Monitor, against a real daemon; #1505): a text selection made
-/// across history, by scrolling while the button is held, copies whole at
-/// 65,536 bytes; one byte more writes nothing, and the notice says the
-/// text selection is too large.
+/// CLP-04 (Monitor, against a real daemon; #1505, #1507): a text selection
+/// made across history, by scrolling while the button is held, copies whole
+/// at 65,536 bytes; one byte more writes nothing, and the notice says the
+/// text selection is too large, for a right-click and for the Copy
+/// selection command alike.
 #[test]
 fn clp_04_a_copy_over_64_kib_writes_nothing() {
     let package = Package::new();
     configure(&package);
+    bind_copy_selection(&package);
     let mut terminal = monitor(&package, false);
     // One line of 65,538 characters: 546 full rows and one of 18.
     let most = "x".repeat(65_536);
@@ -382,7 +478,9 @@ fn clp_04_a_copy_over_64_kib_writes_nothing() {
             .starts_with(&format!("{}B ", "x".repeat(17)))
     );
     let mut written = Vec::new();
-    for (last, copied) in [(16, true), (17, false)] {
+    for (last, copied, by_key) in [(16, true, false), (17, false, false), (17, false, true)] {
+        // An earlier refusal's notice has gone before the next is awaited.
+        until(&terminal, "no notice", |screen| !screen.contains(TOO_LARGE));
         let back = "\x1b[<64;1;2M".repeat(600);
         terminal.send(back).unwrap();
         // Whatever the history holds above it, the line's first row shows.
@@ -398,7 +496,11 @@ fn clp_04_a_copy_over_64_kib_writes_nothing() {
         terminal.mouse(Mouse::Drag(left), 28, last).unwrap();
         terminal.mouse(Mouse::Release(left), 28, last).unwrap();
         selects_through(&terminal, last);
-        right_click(&mut terminal, 5, 5);
+        if by_key {
+            terminal.send(COPY_KEY).unwrap();
+        } else {
+            right_click(&mut terminal, 5, 5);
+        }
         if copied {
             written.push(most.as_str());
             shows(&mut terminal, SENT);
@@ -406,8 +508,10 @@ fn clp_04_a_copy_over_64_kib_writes_nothing() {
             shows(&mut terminal, TOO_LARGE);
         }
         stores_are(&terminal, &written);
+        selects(&terminal, false, &[]);
     }
-    assert!(!terminal.screen().contains("[<"), "{}", terminal.screen());
+    let screen = terminal.screen();
+    assert!(!screen.contains("[<") && !screen.contains('^'), "{screen}");
     finish(&package);
 }
 

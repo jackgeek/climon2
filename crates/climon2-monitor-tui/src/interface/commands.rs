@@ -14,11 +14,13 @@ impl Interface {
     }
 
     /// What the library is told of this interface now: the device's
-    /// context, and the links dialog's highlighted relay.
+    /// context, the links dialog's highlighted relay, and whether the
+    /// selected session has a text selection.
     pub(super) fn now(&self) -> Context {
         let relay = self.device.links.relay(&self.monitor.relays());
         Context {
             relay,
+            text_selected: self.text_selected(),
             ..self.device.context()
         }
     }
@@ -125,7 +127,7 @@ type Handler = fn(&mut Interface, &Context) -> Option<Ending>;
 
 /// Each consumer command this interface offers ([`keys::offered`]), and
 /// what it does for it.
-const HANDLERS: [(ConsumerCommand, Handler); 24] = [
+const HANDLERS: [(ConsumerCommand, Handler); 25] = [
     (ConsumerCommand::Exit, |interface, _| {
         interface.finish_editor();
         Some(Ending::Exit)
@@ -223,6 +225,10 @@ const HANDLERS: [(ConsumerCommand, Handler); 24] = [
         interface.revert_field();
         None
     }),
+    (ConsumerCommand::CopySelection, |interface, _| {
+        interface.copy_selection();
+        None
+    }),
 ];
 
 #[cfg(test)]
@@ -278,6 +284,29 @@ mod tests {
         }
         interface.collected();
         interface.show().unwrap();
+    }
+
+    /// ANN-01 and CLP-04 (Monitor supplement, #1507): the library is told
+    /// the host is too small for the annotations editor under 5 rows and
+    /// not at 5, and of no relay or text selection while the links dialog
+    /// is closed and nothing is selected.
+    #[test]
+    fn ann_01_the_library_is_told_a_host_under_five_rows_is_too_small() {
+        use climon2_core::protocol::TerminalSize;
+        let directory = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(directory.path()).unwrap();
+        let runtime = Runtime::prepared(&home);
+        let mut stopping = Stopping(started(&home), runtime);
+        let interface = &mut stopping.0;
+        for (rows, too_small) in [(12, false), (5, false), (4, true)] {
+            let size = TerminalSize { cols: 60, rows };
+            interface.device.screen.resize(size);
+            let expected = super::Context {
+                too_small,
+                ..super::Context::default()
+            };
+            assert_eq!(interface.now(), expected, "{rows} rows");
+        }
     }
 
     /// CHR-03 and CHR-04 (#855): Toggle chrome switches between the status

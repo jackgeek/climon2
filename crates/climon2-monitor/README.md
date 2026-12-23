@@ -1314,6 +1314,7 @@ here as they implement them; `<…>` marks a value filled in at run time.
 | Body, or the top row's error slot with a row selected: initial collection ended with sessions still starting (#266) | `Discovery incomplete: some sessions are still starting` | `screen.rs` |
 | Host too small | `Terminal too small` | `screen.rs` |
 | Annotations editor, a command opening it on a host under 5 rows (#861) | `Host too small`, as the palette's reason and as the notice toast when the host shrinks under it | `command.rs`, `../climon2-monitor-tui/src/interface/annotations.rs` |
+| Copy selection, while its consumer holds no text selection (#1507) | `No text selected`, as the palette's reason | `command.rs` |
 | Annotations editor messages (#861) | `Names are at most 64 characters`, `Notes are at most 4096 bytes`, `Changed on another monitor`, `Not saved. Esc again discards it`, `<Name, Colour or Note> not saved: <why>`, `Not connected: changes not saved` | `../climon2-monitor-tui/src/annotations/mod.rs` |
 | Annotations editor read-only reasons (#861) | `This session's daemon cannot store a name, colour or note.`, `The session has ended`, `Not connected` | `annotations.rs` |
 | Large sessions drawer annotations pane (#861) | `Unnamed`, `No note` | `../climon2-monitor-tui/src/drawer/large/draw.rs` |
@@ -1337,7 +1338,7 @@ here as they implement them; `<…>` marks a value filled in at run time.
 | Toast standing for those a full queue left out (#115, owner wording 2026-11-16) | `More events occurred. Check sessions list` | `toast.rs` |
 | Toast for a clipboard copy (#476, owner wording 2026-11-29; no key hint since #851; ADR 0023) | `<label>: copied <size>`; `<label>: copy too large to offer (over <session's limit>)` over `the previous copy is still available` when a copy is known; `<label>: copy too large for this monitor (<size>, limit <limit>)` | `clipboard.rs` |
 | Top row's error slot, or the body with nothing selected, for 3 seconds after the copy command, `Ctrl+Y`, sent a copy (#476, #851); the second when its OSC 52 write is over 600,000 bytes (ADR 0023) | `Sent to your terminal's clipboard`; `Sent to your terminal's clipboard. Check it: some terminals cut or drop a copy this large` | `../climon2-monitor-tui/src/clipboard.rs` |
-| The same place, for 3 seconds after a right-click on a text selection (#1505): the first when its copy was written, the second when it is over 65,536 bytes and nothing was | `Sent to your terminal's clipboard`; `Selection too large to copy (over 64 KiB)` | `../climon2-monitor-tui/src/clipboard.rs`, `../climon2-monitor-tui/src/selection.rs` |
+| The same place, for 3 seconds after a right-click on a text selection (#1505) or the Copy selection command (#1507): the first when its copy was written, the second when it is over 65,536 bytes and nothing was | `Sent to your terminal's clipboard`; `Selection too large to copy (over 64 KiB)` | `../climon2-monitor-tui/src/clipboard.rs`, `../climon2-monitor-tui/src/selection.rs`, `../climon2-monitor-tui/src/interface/selecting.rs` |
 | The same slot after a run of the copy command that handed over no copy (ADR 0023) | `This session has no copy`; `The copy went with the session`; `Cannot reach the session`; `The copy did not arrive`; `Copy too large for this monitor (<size>, limit <limit>)`; `Copy too large: more arrived than its size` | `clipboard/pull.rs` |
 | The same slot while a run has been unfinished for a second (ADR 0023) | `Fetching the copy…` | `clipboard/pull.rs` |
 | Under a not-connected row's no-content state, and in the tab over its retained history, while a passive retry is scheduled or running (#116, #1483) | `Reconnecting...`; the tab: `<status> · Reconnecting... · read-only history` | `../climon2-monitor-tui/src/screen/mod.rs`, `../climon2-monitor-tui/src/screen/history.rs` |
@@ -2161,6 +2162,15 @@ the terminal interface and the planned web monitor use.
   palette keeps the target it opened on, names it: the library answers for
   that session, counting one it no longer lists as none, and lists every
   command in the palette's order with its answer (#1320).
+- **Copy selection.** A
+  [text selection](../../GLOSSARY.md#restoration-and-presentation) is its
+  consumer's: the library holds none, and the consumer does the copy. So
+  Copy selection (`selection.copy`, #1507) is a consumer command, and the
+  context's `text_selected` says whether the consumer holds a text
+  selection now. Without one the command is unavailable with
+  `No text selected` (`Unavailable::NoTextSelected`). Snapshot mode, not yet
+  built, is to make it available with nothing selected, by the same rule
+  (`copyable` in `src/command.rs`).
 - **Key checks.** A key a user binds passes the same checks whichever
   consumer captured it: inside the shared vocabulary, not the prefix, not
   kept by the terminal or the shell, and not take control's. Each refusal
@@ -2331,6 +2341,9 @@ library through its own interface.
 | DSC-05 (Monitor: completion) | `a_finished_session_keeps_its_last_screen_and_cannot_be_acquired` (e2e) |
 | CTL-02, INP-01 takeover, spec #73 placeholders (pure supplement, #110): only an uncontrolled connected row shows the take control screen and takes the key; without a view, the take control screen, the condition or nothing; the take control screen's hint only with a bound key and hints on | `only_an_uncontrolled_connected_row_shows_the_take_control_screen`, `a_selected_row_without_a_view_shows_the_take_control_screen_its_history_or_no_content` (`src/session.rs`), `the_take_control_screen_and_the_no_content_state_say_why_nothing_is_painted` (`../climon2-monitor-tui/src/screen/frame.rs`) |
 | CTL-02, SET-05 (Library, #1468): the take-control key acts only on the take control screen; elsewhere Take control is unavailable with `Only on the take control screen` | `an_elements_commands_need_it_open_and_take_control_its_screen` (`src/command.rs`) |
+| CLP-04, KEY-11 (Library, #1507): Copy selection is `selection.copy`, after Copy session clipboard, which keeps its ID, name and key; it has no default key and takes one from the saved key bindings; it is available only while its consumer says it holds a text selection, and otherwise unavailable with `No text selected`; under a modal element it is covered; a text selection changes no other command | `clp_04_copy_selection_needs_a_text_selection` (`src/command.rs`); `clp_04_copy_selection_is_available_only_with_a_text_selection`, `key_11_a_command_has_one_default_key` (`tests/keys.rs`) |
+| CLP-04 (Monitor supplement, #1507): the terminal interface offers Copy selection; with no text selection on the selected session its key writes nothing to the host and says nothing, and a text selection left on another session does not make it available | `clp_04_copy_selection_does_nothing_without_a_text_selection` (`../climon2-monitor-tui/src/interface/selecting.rs`) |
+| ANN-01, CLP-04 (Monitor supplement, #1507): the terminal interface tells the library the host is too small for the annotations editor under 5 rows and not at 5, and of no relay or text selection while there is none | `ann_01_the_library_is_told_a_host_under_five_rows_is_too_small` (`../climon2-monitor-tui/src/interface/commands.rs`) |
 | CTL-05, COM-05 (pure supplement): Ready only after the apply; applied, Ready accepted and painted distinct, input needs all three; only Ready for the applied restoration counts | `ready_applied_and_painted_stay_distinct_and_input_needs_all_three`, `only_ready_accepted_for_the_applied_restoration_opens_input` (`src/terminal.rs`) |
 | TRM-04, COM-05 (pure supplement): staged restorations replace the model whole once applied; superseded ones never become current; a cache is never shown | `a_restoration_replaces_the_model_whole_only_once_applied`, `a_cache_from_an_earlier_period_is_never_shown` (`src/terminal.rs`) |
 | Carried from #76 (owner decision 2026-11-13): a Display at a geometry the model lacks marks it stale until the next restoration | `a_display_at_a_geometry_the_model_lacks_marks_it_stale_until_restored` (`src/terminal.rs`) |
