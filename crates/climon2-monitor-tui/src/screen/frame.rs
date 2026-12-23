@@ -256,7 +256,13 @@ impl Screen {
         let name = row
             .and_then(|row| row.annotations.name.as_ref())
             .map(|name| name.as_str());
-        let lines = toast::lines(showing.toast, (machine, name));
+        let colour = row
+            .and_then(|row| row.annotations.color)
+            .map(crate::annotations::draw_colour);
+        let lines = toast::Lines {
+            name_colour: colour.and_then(|colour| scene.theme.text(colour).fg),
+            ..toast::lines(showing.toast, (machine, name))
+        };
         let rect = self.place(&lines);
         self.unplaced = rect.is_none();
         let colour = toast::border_colour(showing.toast.kind, scene.theme, &self.toast_colours);
@@ -738,7 +744,7 @@ pub(super) mod tests {
             now,
             flash,
             session: Some(session),
-            theme: Theme::new(None),
+            theme: colours.theme(),
             mode: KeyMode::Direct,
             waiting: false,
             store_notice: false,
@@ -941,6 +947,53 @@ pub(super) mod tests {
         assert!(remote.contains("│  pi  web"), "{remote}");
         let local = toasted(climon2_monitor::LOCAL);
         assert!(local.contains("│ web"), "{local}");
+    }
+
+    /// TST-05 (pure supplement, #1492): a session's toast draws its name in
+    /// its row's colour, a black one bright black to be read, and in no
+    /// colour in monochrome; the border stays in the toast's.
+    #[test]
+    fn tst_05_a_toasts_name_takes_its_rows_colour() {
+        use climon2_monitor::annotations::{Color as Session, Name};
+        let drawn = |colour, no_color: Option<&str>| {
+            let mut toasts = Toasts::new(climon2_monitor::toast::Timings {
+                border: std::time::Duration::ZERO,
+                hold: std::time::Duration::from_secs(5),
+                fade: std::time::Duration::ZERO,
+            });
+            let news = climon2_monitor::News::Final { succeeded: false };
+            toasts.announce(&id(), news, "vim".to_owned(), false);
+            let now = instant();
+            toasts.advance(now, |_| true);
+            let row = View {
+                id: id(),
+                status: "Failed".into(),
+                state: SessionState::FailedExit,
+                machine: None,
+                label: "vim".into(),
+                since: std::time::SystemTime::UNIX_EPOCH,
+                annotations: climon2_monitor::annotations::Annotations {
+                    name: Name::new("web".to_owned()),
+                    color: Some(colour),
+                    ..Default::default()
+                },
+            };
+            let mut screen = Screen::new(TerminalSize { cols: 60, rows: 10 }, &keymap("t"), true);
+            let closed = crate::drawer::SessionsDrawer::new(false, Width::Percent(20));
+            let colours = crate::theme::Colours::new(no_color.map(std::ffi::OsStr::new));
+            let shown = (&model(60, 7, b""), &closed, std::slice::from_ref(&row));
+            let frame = framed_toasting(&mut screen, shown, now, (&colours, None), &toasts);
+            let line = text(&frame.buffer, 7);
+            let start = line.find("│ web • vim │").expect("the toast");
+            let start = line[..start].chars().count() as u16;
+            [0, 2, 4, 8].map(|at| frame.buffer[(start + at, 7)].fg)
+        };
+        let (red, green) = (ratatui::style::Color::Red, ratatui::style::Color::Green);
+        assert_eq!(drawn(Session::Green, None), [red, green, green, red]);
+        let gray = ratatui::style::Color::DarkGray;
+        assert_eq!(drawn(Session::Black, None), [red, gray, gray, red]);
+        let none = ratatui::style::Color::Reset;
+        assert_eq!(drawn(Session::Green, Some("1")), [none; 4]);
     }
 
     /// TST-04 (pure supplement): a frame too narrow for the shown toast

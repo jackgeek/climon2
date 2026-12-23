@@ -587,6 +587,7 @@ fn dlg_02_one_form_edits_a_relay_and_forget_asks_first() {
 /// this hub monitor, the dialog says Pair again and asks only for a PIN.
 #[test]
 fn pair_09_the_dialog_pairs_names_and_pairs_again() {
+    use climon2_test_term::{AnsiColor, Color};
     let hub = Package::new();
     let taken = StandInRelay::advertising(vec![advertised(1, "taken-cmd")]);
     paired(&hub, &taken);
@@ -667,6 +668,18 @@ fn pair_09_the_dialog_pairs_names_and_pairs_again() {
     let own = links_file(&hub, "relays.json").unwrap();
     let own = fingerprint(own["relays"][1]["public_key"].as_str().unwrap());
     relay.forget(&own[..9]);
+    // LNK-08 (#1492): the mark's toast says so after the relay's chip, its
+    // border in that label's colour.
+    give_up::wait_for("the Pair again toast in its label's colour", || {
+        let screen = monitor.screen();
+        let found = screen.lines().enumerate().find_map(|(row, line)| {
+            let at = line.find("│  yak  Pair again │")?;
+            Some((row, line[..at].chars().count()))
+        });
+        let (row, left) = found?;
+        let side = monitor.cells(row)[left].foreground;
+        (side == Color::Ansi(AnsiColor::White)).then_some(())
+    });
     row(&mut monitor, &["yak", "Pair again", RELEASE, &address]);
     monitor.send("\x1b[B").unwrap();
     shows(&mut monitor, LINKS, &["P Pair again  E Edit"]);

@@ -36,7 +36,7 @@ const WIDTH_PERCENT: u16 = 40;
 const PADDING: u16 = 4;
 /// The border's glyphs, by row (top, middle, bottom) and column (left,
 /// middle, right).
-const GLYPHS: [[&str; 3]; 3] = [["┌", "─", "┐"], ["│", " ", "│"], ["└", "─", "┘"]];
+const GLYPHS: [[&str; 3]; 3] = [["╭", "─", "╮"], ["│", " ", "│"], ["╰", "─", "╯"]];
 
 /// What the shown toast does with a mouse report.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -70,11 +70,15 @@ impl Taken {
 /// What a toast says: the machine it names, drawn as a chip before its
 /// line (#1474), its line, and the line under it a copy too large to offer
 /// has (toasts.md, "What a toast says").
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct Lines {
     /// The relay's name, apart from the text: no text can take its place.
     pub(crate) machine: Option<String>,
     pub(crate) first: String,
+    /// How many cells `first` starts with that are its session's name.
+    pub(crate) named: usize,
+    /// The colour that name is drawn in, the toast's own without one.
+    pub(crate) name_colour: Option<Color>,
     pub(crate) second: Option<String>,
 }
 
@@ -90,6 +94,8 @@ pub(crate) fn lines(toast: &Toast, (machine, name): (Option<&str>, Option<&str>)
     Lines {
         machine: toast.machine.as_deref().or(machine).map(str::to_owned),
         first,
+        named: name.map_or(0, |name| name.width()),
+        name_colour: None,
         second: toast.detail.clone(),
     }
 }
@@ -211,9 +217,9 @@ pub(crate) fn canvas(below: Rect, geometry: Option<(u16, u16)>) -> Rect {
 }
 
 /// The colour of a toast's border by its kind (toasts.md, "Border
-/// colour"): the session state's colour for attention and final outcomes,
-/// otherwise the `theme.toast` setting; only the colour, never a state's
-/// bold or inverted style.
+/// colour"): the state's colour for attention, final outcomes and a link
+/// toast, whose label is that state's (#1492), otherwise the `theme.toast`
+/// setting; only the colour, never a state's bold, inverted or fill.
 pub(crate) fn border_colour(kind: Kind, theme: Theme, settings: &ToastColors) -> Color {
     match session_state(kind) {
         Some(state) => theme.status(state).fg.unwrap_or(Color::Reset),
@@ -221,17 +227,23 @@ pub(crate) fn border_colour(kind: Kind, theme: Theme, settings: &ToastColors) ->
     }
 }
 
-/// The session state whose colour a toast of `kind` borrows, if any.
+/// The session state whose colour each kind of session news borrows.
+const NEWS: [(Kind, SessionState); 3] = [
+    (Kind::Attention, SessionState::NeedsAttention),
+    (Kind::Failed, SessionState::FailedExit),
+    (Kind::Succeeded, SessionState::Succeeded),
+];
+
+/// The state whose colour a toast of `kind` borrows, if any.
 fn session_state(kind: Kind) -> Option<SessionState> {
-    match kind {
-        Kind::Attention => Some(SessionState::NeedsAttention),
-        Kind::Failed => Some(SessionState::FailedExit),
-        Kind::Succeeded => Some(SessionState::Succeeded),
-        _ => None,
+    if let Kind::Link(state) = kind {
+        return Some(state);
     }
+    let news = NEWS.iter().find(|(news, _)| *news == kind);
+    news.map(|(_, state)| *state)
 }
 
-/// The `theme.toast` colour of `kind`, a kind no session state colours.
+/// The `theme.toast` colour of `kind`, a kind no state colours.
 fn configured(kind: Kind, settings: &ToastColors) -> climon2_core::config::tui::Color {
     match kind {
         Kind::Copy => settings.copy,
@@ -265,7 +277,9 @@ pub(crate) fn render(
     }
     if let Some(text) = text {
         let chip = chip_style(look.text, text, colours.theme());
-        write(lines, rect, (Style::new().fg(text), chip), buffer);
+        let name = lines.name_colour.unwrap_or(colour);
+        let name = text_colour(look.text, showing, name, colours).unwrap_or(text);
+        write(lines, rect, (Style::new().fg(text), chip, name), buffer);
     }
 }
 
@@ -387,8 +401,14 @@ fn fill(rect: Rect, buffer: &mut Buffer) {
 
 /// Writes `lines` inside `rect`'s border, in `style`, each after one blank
 /// cell and truncated with `…` before the last; the first after its
-/// machine's chip, in `chip`'s style, and a space.
-fn write(lines: &Lines, rect: Rect, (style, chip): (Style, Style), buffer: &mut Buffer) {
+/// machine's chip, in `chip`'s style, and a space, any session's name it
+/// starts with in the colour `name`.
+fn write(
+    lines: &Lines,
+    rect: Rect,
+    (style, chip, name): (Style, Style, Color),
+    buffer: &mut Buffer,
+) {
     let room = usize::from(rect.width - PADDING);
     let (x, y) = (rect.x + 2, rect.y + 1);
     let (machine, taken) = lines.chip(room);
@@ -397,7 +417,10 @@ fn write(lines: &Lines, rect: Rect, (style, chip): (Style, Style), buffer: &mut 
     }
     let after = taken.min(room);
     let first = truncate(&lines.first, room - after);
-    buffer.set_string(x + after as u16, y, first, style);
+    let start = x + after as u16;
+    buffer.set_string(start, y, first, style);
+    let named = lines.named.min(room - after) as u16;
+    buffer.set_style(Rect::new(start, y, named, 1), Style::new().fg(name));
     if let Some(second) = &lines.second {
         buffer.set_stringn(x, y + 1, truncate(second, room), room, style);
     }
@@ -431,9 +454,8 @@ pub(crate) mod tests {
 
     fn said(first: &str) -> Lines {
         Lines {
-            machine: None,
             first: first.to_owned(),
-            second: None,
+            ..Lines::default()
         }
     }
 
@@ -658,6 +680,8 @@ pub(crate) mod tests {
             Lines {
                 machine: chip("yak"),
                 first: "api • a: copy too large".to_owned(),
+                named: 3,
+                name_colour: None,
                 second: Some("the previous copy is still available".to_owned()),
             }
         );
@@ -711,6 +735,49 @@ pub(crate) mod tests {
         );
     }
 
+    /// TST-08 and LNK-08 (pure supplement, #1492): a link toast's border
+    /// takes the colour of the label it says, its `theme.status` entry's,
+    /// and not the notice colour, whatever that entry's bold, inverted and
+    /// fill; none in monochrome.
+    #[test]
+    fn tst_08_a_link_toasts_border_takes_its_labels_colour() {
+        use climon2_core::config::tui::{Color as Setting, TuiSettings};
+        let links = [
+            SessionState::LinkLost,
+            SessionState::OnHold,
+            SessionState::RelayFull,
+            SessionState::Upgrade,
+            SessionState::PairAgain,
+        ];
+        let mut tui = TuiSettings::default();
+        let toasts = tui.theme.toast;
+        let of = |tui: &TuiSettings, no_color: Option<&str>| {
+            let no_color = no_color.map(std::ffi::OsStr::new);
+            let colours = Colours::with(theme::Settings::of(tui, (no_color, None)));
+            links.map(|state| border_colour(Kind::Link(state), colours.theme(), &toasts))
+        };
+        let defaults = of(&tui, None);
+        let (gray, white) = (Color::DarkGray, Color::Gray);
+        assert_eq!(defaults, [Color::Red, gray, gray, Color::Magenta, white]);
+        let status = &mut tui.theme.status;
+        for (index, label) in [
+            &mut status.link_lost,
+            &mut status.on_hold,
+            &mut status.relay_full,
+            &mut status.upgrade,
+            &mut status.pair_again,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            label.color = Setting::Rgb(1, 2, index as u8);
+            (label.bold, label.inverted) = (true, true);
+        }
+        let set = [0, 1, 2, 3, 4].map(|index| Color::Rgb(1, 2, index));
+        assert_eq!(of(&tui, None), set);
+        assert_eq!(of(&tui, Some("1")), [Color::Reset; 5]);
+    }
+
     /// The text rows of `buffer`.
     fn text(buffer: &Buffer) -> Vec<String> {
         let width = usize::from(buffer.area.width);
@@ -755,7 +822,7 @@ pub(crate) mod tests {
             early[2..],
             [
                 "xxxxxxxxxxxxxxxxxxxx",
-                "xxxxxxxxxxxx┌───xxxx",
+                "xxxxxxxxxxxx╭───xxxx",
                 "xxxxxxxxxxxxx      x",
                 "xxxxxxxxxxxxxxxxxxxx",
             ]
@@ -764,9 +831,9 @@ pub(crate) mod tests {
         assert_eq!(
             shown_text[3..],
             [
-                "xxxxxxxxxxxx┌──────┐",
+                "xxxxxxxxxxxx╭──────╮",
                 "xxxxxxxxxxxx│ Lon… │",
-                "xxxxxxxxxxxx└──────┘",
+                "xxxxxxxxxxxx╰──────╯",
             ]
         );
         assert_eq!(held[(12, 3)].fg, Color::Yellow);
@@ -781,7 +848,7 @@ pub(crate) mod tests {
             [
                 "xxxxxxxxxxxxxxxxxxxx",
                 "xxxxxxxxxxxx│xxxxxxx",
-                "xxxxxxxxxxxx└──────┘",
+                "xxxxxxxxxxxx╰──────╯",
             ]
         );
     }
@@ -849,6 +916,53 @@ pub(crate) mod tests {
         assert_eq!(drawn(&shown, 2550, &colours).1[4], "xxxxxxxxxxxx│ Bui… │");
     }
 
+    /// TST-05 (pure supplement, #1492): a session's name is drawn in its
+    /// colour after any chip, and the rest of the line in the toast's; a
+    /// name cut short keeps its colour to its `…` and no further, one
+    /// without a colour takes the toast's, and it fades from its own
+    /// colour, or with the text while its RGB value is unknown.
+    #[test]
+    fn tst_05_a_sessions_name_is_in_its_colour() {
+        let mut colours = Colours::new(None);
+        for (slot, rgb) in [(Slot::Index(3), [200, 100, 0]), (Slot::Background, [0; 3])] {
+            colours.reply(Reply { slot, rgb });
+        }
+        let named = |machine, colour, elapsed, width| {
+            let news = toast(Kind::Attention, "vim");
+            let said = Lines {
+                name_colour: colour,
+                ..lines(&news, (machine, Some("東京")))
+            };
+            let rect = Rect::new(0, 0, width, 3);
+            let mut buffer = Buffer::empty(rect);
+            let showing = showing(&news, elapsed, None, Timings::default());
+            render(
+                (&showing, &said),
+                rect,
+                (Color::Yellow, &colours),
+                &mut buffer,
+            );
+            assert_eq!(buffer[(width - 1, 1)].fg, Color::Yellow, "the border");
+            (2..width - 2)
+                .map(|x| buffer[(x, 1)].fg)
+                .collect::<Vec<_>>()
+        };
+        let line = |name, rest: Color| [vec![name; 4], vec![rest; 6]].concat();
+        let (blue, yellow) = (Color::Rgb(0, 0, 200), Color::Yellow);
+        assert_eq!(named(None, Some(blue), 400, 14), line(blue, yellow));
+        assert_eq!(named(None, None, 400, 14), line(yellow, yellow));
+        let remote = named(Some("pi"), Some(blue), 400, 19);
+        assert_eq!(remote[5..], line(blue, yellow));
+        assert!(!remote[..5].contains(&blue), "{remote:?}");
+        assert_eq!(named(None, Some(blue), 400, 7), [blue; 3]);
+        let cut = named(Some("pi"), Some(blue), 400, 11);
+        assert_eq!(cut[5..], [blue; 2], "cut after the chip");
+        let (half, fading) = (Color::Rgb(0, 0, 100), Color::Rgb(100, 50, 0));
+        assert_eq!(named(None, Some(blue), 2550, 14), line(half, fading));
+        let unknown = named(None, Some(Color::Cyan), 2550, 14);
+        assert_eq!(unknown, line(fading, fading));
+    }
+
     /// The border's cells in clockwise order from the top-left corner,
     /// each with its glyph.
     #[test]
@@ -863,15 +977,15 @@ pub(crate) mod tests {
         assert_eq!(
             cells,
             [
-                (2, 1, "┌"),
+                (2, 1, "╭"),
                 (3, 1, "─"),
                 (4, 1, "─"),
-                (5, 1, "┐"),
+                (5, 1, "╮"),
                 (5, 2, "│"),
-                (5, 3, "┘"),
+                (5, 3, "╯"),
                 (4, 3, "─"),
                 (3, 3, "─"),
-                (2, 3, "└"),
+                (2, 3, "╰"),
                 (2, 2, "│"),
             ]
         );
@@ -941,6 +1055,6 @@ pub(crate) mod tests {
         );
         assert_eq!(buffer[(11, 3)].symbol(), " ");
         assert_eq!(buffer[(11, 4)].symbol(), "a");
-        assert_eq!(buffer[(12, 3)].symbol(), "┌");
+        assert_eq!(buffer[(12, 3)].symbol(), "╭");
     }
 }
