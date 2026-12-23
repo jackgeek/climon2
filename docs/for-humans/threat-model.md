@@ -537,8 +537,9 @@ so is the text selection's copy, by a right-click
 ([#1505](https://github.com/jackgeek/climon2/issues/1505)) and by the Copy
 selection command
 ([#1507](https://github.com/jackgeek/climon2/issues/1507)), and what ends a
-text selection ([#1506](https://github.com/jackgeek/climon2/issues/1506));
-Snapshot mode is not yet. A monitor's
+text selection ([#1506](https://github.com/jackgeek/climon2/issues/1506)),
+and Snapshot mode
+([#1508](https://github.com/jackgeek/climon2/issues/1508)). A monitor's
 [host](../../GLOSSARY.md#sessions) is the terminal it runs in. The monitor
 writes the host's window title and, at the user's request, the host's
 clipboard. The web view follows the same rules for its
@@ -579,6 +580,22 @@ page's title and the browser's clipboard.
   key made afresh each run, and reads a bounded number of lines, so a
   session's output cannot hold the monitor up by it. The monitor does not
   promise to notice a cell rewritten with the same text.
+- In Snapshot mode the monitor shows one frame, the one it drew as the mode
+  turned on, until the mode ends, and a copy there holds only characters of
+  that frame: no style, no control character, and nothing a session or a
+  relay sent after it. A session cannot change the frozen screen or what a
+  copy of it holds. The frame is the whole screen, so a copy of it can hold
+  the monitor's own text beside the session's: labels, names and notes of
+  other sessions, local or remote, that the drawers showed. It reaches the
+  clipboard only by the user's own copy.
+- While Snapshot mode is on, no key, paste, mouse report or wheel notch
+  reaches a session. A key or a paste first ends the mode, and only then goes
+  on, so nothing is typed at a screen the user cannot see. The monitor does
+  not show what the session prints meanwhile, and says so only by the
+  `Snapshot` cue: a user who leaves the mode on sees a screen that may be
+  long out of date. The session is not counted as viewed, so its attention
+  still raises the bell, the host's title count and, once the mode ends, its
+  toast. With the drawers hidden nothing on the screen says the mode is on.
 - Selecting and copying send nothing to the session, and the monitor never
   reads the host's clipboard.
 - A remote session's machine is drawn as a reversed chip, and the monitor

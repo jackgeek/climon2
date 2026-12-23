@@ -20,8 +20,9 @@ amends the borders, the machine chip, link toasts' colours, and toasts behind
 dialogs and in Snapshot mode. Today's monitor draws the machine chip
 ([#1474](https://github.com/jackgeek/climon2/issues/1474)), the rounded
 borders and link toasts' colours
-([#1492](https://github.com/jackgeek/climon2/issues/1492)); the rest is
-agreed, not implemented.
+([#1492](https://github.com/jackgeek/climon2/issues/1492)), and holds toasts
+in Snapshot mode ([#1508](https://github.com/jackgeek/climon2/issues/1508));
+the rest is agreed, not implemented.
 
 ## Terms
 
@@ -157,6 +158,11 @@ toast showing when it started stays in the picture, and new toasts wait in the
 queue until the mode ends. The bell still rings, and attention can still
 arrive, meanwhile: a toast that would ring rings when it is held, and not
 again when it shows after the mode ends.
+
+As built, a toast is held from the moment it is queued in Snapshot mode, or
+from the moment the mode starts when its full title had not been written by
+then. Past the three toasts the queue holds, later ones are merged into the
+overflow toast as always, and those never ring.
 
 ## The bell
 

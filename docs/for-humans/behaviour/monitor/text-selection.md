@@ -172,20 +172,19 @@ then runs.
 
 ## What is built
 
-Built so far ([#1505](https://github.com/jackgeek/climon2/issues/1505),
+Built ([#1505](https://github.com/jackgeek/climon2/issues/1505),
 [#1506](https://github.com/jackgeek/climon2/issues/1506),
-[#1507](https://github.com/jackgeek/climon2/issues/1507)): every
+[#1507](https://github.com/jackgeek/climon2/issues/1507),
+[#1508](https://github.com/jackgeek/climon2/issues/1508)): every
 [gesture](#gestures), [who owns a press](#who-owns-a-press),
 [rows and history](#rows-and-history),
 [what ends a text selection](#what-ends-a-text-selection), the
 [drawing](#drawing), the press [from the sessions drawer](#from-the-sessions-drawer),
-and the [copy](#copying) by a right-click or by the Copy selection command,
-with its notices and its 64 KiB limit. Run from the palette, the command
+the [copy](#copying) by a right-click or by the Copy selection command,
+with its notices and its 64 KiB limit, and [Snapshot mode](#snapshot-mode). Run from the palette, the command
 copies the text selection made before the palette opened, as the session
 shows it when the command runs; a text selection that ends while the palette
-is open leaves the command unavailable there, with `No text selected`. Until
-Snapshot mode is built, the command is available only while there is a text
-selection. A text selection is its session's alone, on the screen, normal or
+is open leaves the command unavailable there, with `No text selected`. A text selection is its session's alone, on the screen, normal or
 alternate, it was made on; while the other screen shows, it waits and is
 there again on the way back. The characters that draw nothing are those
 Unicode says a display ignores by default (`Default_Ignorable_Code_Point`);
@@ -217,8 +216,40 @@ Where the specification is silent, the monitor does this:
 - **A session that stops showing its view**, as when another client takes
   control of it, ends the text selection.
 
-Not built yet:
-[Snapshot mode](#snapshot-mode).
+In Snapshot mode, where the specification is silent, the monitor does this:
+
+- **The picture** is the frame the monitor draws as the mode turns on: the
+  screen as it is then, without the palette the command may have been run
+  from and without the session's text selection, which turning the mode on
+  ends. The monitor keeps the characters of that frame and nothing else. What
+  the session prints afterwards is never drawn on the picture and is never in
+  a copy of it.
+- **Gestures.** A drag selects a run, and with Alt held at the press a
+  rectangle. A double-click and a triple-click select nothing more than a
+  press does. A press ends the text selection, and so does its copy: a second
+  right-click then copies the whole screen.
+- **Rows.** A row's copy ends at its last character that shows: the blank
+  cells after it are left out, and blank cells before more text stay. A row
+  that shows nothing copies as an empty line. A concealed cell copies as a
+  space and a character that draws nothing is left out, as in any copy.
+- **Keys.** Any key that runs no command ends the mode, and so does a paste.
+  Each then goes where it would have gone without the mode: to the session
+  when it takes input. A key typed into the open palette is the palette's and
+  leaves the mode on. A command that cannot run leaves the mode as it is.
+- **The mouse over the open palette** is the palette's, as outside the mode.
+- **The session's program** is told its window lost the focus, where it asked
+  to be told, as when a dialog covers it, and is told again when the mode
+  ends.
+- **Another client taking control** of the session, or the session's view
+  otherwise changing from live to not live, ends the mode, as the session
+  ending does.
+- **The notices.** `Sent to your terminal's clipboard` and the other notices
+  show in the band over the picture while the mode is on. With the drawers
+  hidden there is no band: every notice is a toast there, so the notice that
+  the mode is on, and a copy's, wait with the other toasts until the mode
+  ends.
+- **A toast showing when the mode starts** stays in the picture as it was
+  drawn then, and a click on it does not dismiss it.
 
 ## Out of scope
 
