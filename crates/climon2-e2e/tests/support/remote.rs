@@ -89,16 +89,22 @@ pub fn listed(package: &Package) -> Vec<String> {
 /// its daemon reading a turn clock nothing advances ([`T0`]): its status
 /// never times out, and it never loses a reader for taking no progress.
 pub fn kept(package: &Package, script: &str) -> String {
+    kept_with(package, &[], script)
+}
+
+/// [`kept`], started with `options` of `c2 exec`.
+pub fn kept_with(package: &Package, options: &[&str], script: &str) -> String {
     let clock = package.isolation.home().join("clock");
     fs::write(&clock, T0.to_string()).unwrap();
     let mut hooks = Vec::new();
     if !archive() {
         hooks.push(("CLIMON2_DAEMON_CLOCK", clock.as_path()));
     }
+    let command = ["--detached", "/bin/bash", "-c", script];
     let output = super::scripted_with(
         package,
         "c2",
-        &["exec", "--detached", "/bin/bash", "-c", script],
+        &[&["exec"], options, &command].concat(),
         std::process::Stdio::piped(),
         &hooks,
     );
