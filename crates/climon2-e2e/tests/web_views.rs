@@ -16,7 +16,7 @@ use climon2_test_term::{
 };
 use nix::sys::signal::Signal;
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, fs};
+use std::{cmp::Reverse, collections::BTreeMap, fs};
 use support::{
     Package, detach,
     library::archive,
@@ -115,9 +115,15 @@ fn wmsg_01_a_web_view_is_told_the_state_once_and_then_its_changes() {
             ]
         })
         .collect();
-    // Those that run changed at the same time, so their IDs order them.
+    // Those that run come with the newest change first, and then by ID. In
+    // a test build the daemons' clock stands still, so they changed at once.
+    let changed = |id: &str| {
+        let row = rows.iter().find(|row| row["session"] == id);
+        row.unwrap()["changed"].as_u64().unwrap()
+    };
+    assert!(archive() || changed(&beta) == changed(&gamma));
     let mut running = [(&beta, "Beta"), (&gamma, "Gamma")];
-    running.sort();
+    running.sort_by_key(|(id, _)| (Reverse(changed(id)), *id));
     let row =
         |id: &str, title, state, status| [json!(id), json!(title), json!(state), json!(status)];
     let expected = [
