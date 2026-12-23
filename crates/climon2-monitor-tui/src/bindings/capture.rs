@@ -191,7 +191,12 @@ mod tests {
         assert!(!screen.capturing());
         screen.input(&bytes(ENTER));
         screen.input(&bytes(b"\x19"));
-        screen.input(&Routed::Key(HostKey::Cursor(b'C')));
+        assert!(!screen.input(&ESCAPE), "nor does Escape");
+        assert!(!screen.capturing() && screen.is_open());
+        screen.input(&bytes(ENTER));
+        screen.input(&bytes(b"\x19"));
+        let right = Routed::Key(HostKey::Cursor(b'C'));
+        assert!(!screen.input(&right), "moving the focus changes no key");
         assert!(screen.input(&bytes(ENTER)));
         assert_eq!(
             reason(&screen, 100, 40),

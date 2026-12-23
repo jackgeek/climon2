@@ -27,8 +27,8 @@ pub(crate) struct Reply {
 /// Bright black's palette index.
 const BRIGHT_BLACK: usize = 8;
 
-/// WCAG's least contrast ratio for normal text.
-const READABLE: f64 = 4.5;
+/// The contrast ratios WCAG allows normal text.
+const READABLE: std::ops::RangeFrom<f64> = 4.5..;
 
 /// The colours the host has reported so far.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -58,7 +58,7 @@ impl Palette {
     /// either colour is unknown.
     pub(crate) fn bright_black_unreadable(&self) -> bool {
         let known = self.indexes[BRIGHT_BLACK].zip(self.background);
-        known.is_some_and(|(muted, background)| contrast(muted, background) < READABLE)
+        known.is_some_and(|(muted, background)| !READABLE.contains(&contrast(muted, background)))
     }
 }
 
