@@ -213,6 +213,7 @@ The parts:
 | File | What it holds |
 |---|---|
 | `src/browsers.rs` | Who a name or a browser ID means, the removal of a browser wherever it was paired, and the lock, `web/browsers.lock`, that every change of the file holds. |
+| `src/lock.rs` | How long a lock that another program holds is waited for: 5 seconds on a command's clock, a tenth of a second in a turn of the web monitor, and never without a limit. |
 | `src/revoke.rs` | The command, which also [removes a passkey](#passkeys): it changes the file, says what it revoked, sends [`reread`](../../docs/for-humans/protocol/web-control/reread.md) to a running web monitor and waits 5 seconds for the answer. |
 | `src/control.rs` | `reread` on the command socket, from a command of any build, and its answer once the web views are closed. |
 | `src/views/revoking.rs` | A web view's request, and the closing of the web views of a pairing that is gone. |
@@ -245,6 +246,18 @@ What it promises:
   every web view.
 - No change of the file is lost to another: the web monitor, when it saves a
   new browser, and the command each hold the lock while they read and write.
+- Nobody waits for that lock without a limit, so a program that hangs while
+  it holds one keeps nobody waiting with it. `c2 web revoke` and
+  `c2 web edit` wait 5 seconds on the command's clock, once for both locks
+  of one command. Then they leave the file as it is, name the lock and exit
+  125. `c2 web revoke` also names
+  [`c2 web revoke --all`](#revoking-everything), which needs no lock.
+- A turn of the web monitor tries a held lock 5 times more, 20 milliseconds
+  apart, and then goes on without it. What it meant to change then fails as
+  it does when the file cannot be written: a browser is not paired, a
+  request of a web view is refused, a last use is not saved, which the log
+  records, and a pairing that ended is tried again in the next second. A command
+  holds a lock only while it reads and replaces one small file.
 - A web monitor that does not answer within 5 seconds is left running. The
   command exits 125, says that a web view may still be connected, and names
   [`c2 web revoke --all`](#revoking-everything).
@@ -586,7 +599,9 @@ What it promises:
 - No change of the file is lost to another: the web monitor and the command
   each hold `web/passkeys.lock` while they read and write, and so does the
   first `passkey_begin` of a home, which draws the bytes a device knows the
-  user by. It is a lock of its own, not that of the paired browsers. Nothing
+  user by. It is waited for as `web/browsers.lock` is
+  (`src/lock.rs`, [Revoking a browser](#revoking-a-browser)): a passkey is
+  not begun, added or removed without it. It is a lock of its own, not that of the paired browsers. Nothing
   changes both files in one step, so one lock for both would only make a
   pairing wait for a passkey, and with one lock each no process ever holds
   two.
@@ -1714,6 +1729,7 @@ scenario say `supplement` there instead of a layer.
 | WPREF-03 (supplement, #1345): the choice that is held and tried again, its answer, and its one record | `wpref_03_a_choice_that_cannot_be_saved_holds_and_is_tried_again` (`src/preferences.rs`), `wpref_03_a_choice_that_cannot_be_saved_is_answered_not_saved` (`src/views.rs`), `wpref_03_a_choice_not_saved_is_one_record` (`src/records.rs`) |
 | WREV-01 Web: a browser revoked by `c2 web revoke`, by another paired browser and by itself has its every web view closed at once with 4003, one that had not said `hello` included, and its good signature is refused from then on; no other browser's web view is touched; revoked with the web monitor stopped, it is refused when the web monitor runs again. Its Page layer is in the prose above | `wrev_01_a_revoked_browser_is_closed_at_once_and_signs_in_no_more` (`climon2-e2e/tests/web_revoke.rs`) |
 | WREV-01 (supplement, #1355): the request closes that browser's web views before its `result`, a closed web view is told and gives nothing more, a browser that revokes itself gets no `result`, and reading the file again closes the web views of a pairing that is gone, before the command is answered | `wrev_01_another_browser_revokes_and_every_web_view_closes_with_4003`, `wrev_01_a_closed_web_view_is_told_nothing_and_takes_nothing`, `wrev_01_a_browser_that_revokes_itself_is_closed_as_any_other`, `wrev_01_reading_the_file_again_closes_the_web_views_of_pairings_that_are_gone` (`src/views/revoking.rs`), `wrev_01_a_reread_closes_the_web_views_of_a_gone_pairing_and_then_answers` (`src/serve.rs`) |
+| WREV-01 (supplement, #1357): a lock that another program goes on holding is waited for with a limit; `c2 web revoke` and `c2 web edit` wait 5 seconds on their clock, once for both locks, change nothing under a lock they do not have, name it and fail; a lock let go in time is had; a turn of the web monitor tries 5 times more and then fails the change, with the file as it was | `a_lock_that_is_never_let_go_fails_the_command_and_changes_nothing`, `the_locks_of_one_command_are_waited_for_5_seconds_in_all`, `a_lock_that_is_let_go_in_time_is_had` (`src/revoke.rs`), `a_lock_that_is_never_let_go_fails_the_command_and_renames_nobody` (`src/edit.rs`), `a_lock_that_is_never_let_go_fails_each_change_and_changes_nothing` (`src/browsers.rs`, `src/passkeys.rs`), the tests of `src/lock.rs` |
 | WREV-03 Web: an unused pairing is there at 30 days less a second and ends at 30 days, with one record and one terminal line, and its good signature is refused from then on; a browser with a web view connected throughout stays paired at 30 and at 400 days; with `web.pairing_days = 1` the bound is a day, and it counts from the last use. That an expiry is told to the web views comes with #1400 | `wrev_03_an_unused_pairing_ends_at_30_days_and_a_connected_browsers_never`, `wrev_03_the_days_are_those_of_the_setting_and_count_from_the_last_use` (`climon2-e2e/tests/web_expiry.rs`) |
 | WREV-03 (supplement, #1358): the rule to the second, the ending of the unused and never of the connected, a date that leaps, the judging once a second, a pairing that cannot be removed, the sign-in that refuses an ended pairing the file still holds, and the record and line | `wrev_03_a_pairing_ends_when_it_was_not_used_for_its_days`, `the_pairings_that_end_go_from_the_file_and_no_other` (`src/browsers.rs`), `wrev_03_an_unused_pairing_ends_at_the_bound_and_a_connected_one_never`, `wrev_03_the_days_count_from_the_last_use`, `wrev_03_a_date_that_leaps_ends_no_pairing_in_use`, `the_pairings_are_judged_once_a_second`, `an_ended_pairing_that_cannot_be_removed_is_recorded_once_and_tried_again` (`src/uses.rs`), `wrev_03_an_ended_pairing_signs_in_no_more_though_the_file_holds_it` (`src/site.rs`), `wrev_03_an_expiry_is_one_record_and_one_line` (`src/records.rs`), `wrev_03_a_turn_ends_the_pairing_that_was_not_used_for_its_days` (`src/serve.rs`) |
 | WREV-04 Web: last used is saved when the browser connects, at the hour and not a second before, and when its last web view leaves, not when one of two does; it is in the file after a restart, and the browser signs in again. That a notification is no use comes with #1423 | `wrev_04_last_used_is_saved_on_connecting_each_hour_and_on_leaving_and_is_kept` (`climon2-e2e/tests/web_expiry.rs`) |

@@ -637,7 +637,13 @@ mod tests {
             home.answered(Post::Passkey, HERE, &whole(&good), AT).1,
         ));
         let fresh = home.challenge();
-        assert_eq!(home.passkeys.remove(&made.passkey_id()).unwrap().len(), 1);
+        assert_eq!(
+            home.passkeys
+                .remove(&made.passkey_id(), &mut || false)
+                .unwrap()
+                .len(),
+            1
+        );
         let removed = whole(&used(&made, &fresh));
         answers.push((
             "removed",
@@ -662,7 +668,13 @@ mod tests {
         let kept = home.listed_at(HERE, "Other keys");
         let challenge = home.challenge();
         let returned = used(&made, &challenge);
-        assert_eq!(home.passkeys.remove(&made.passkey_id()).unwrap().len(), 1);
+        assert_eq!(
+            home.passkeys
+                .remove(&made.passkey_id(), &mut || false)
+                .unwrap()
+                .len(),
+            1
+        );
         assert_eq!(home.returns(&returned), REFUSED_BODY);
         assert_eq!(home.paired(), []);
         assert_eq!(home.site.events(), []);
@@ -744,7 +756,10 @@ mod tests {
         assert_eq!(home.file(), held);
 
         let gone = |paired: &Paired| paired.browser == numbered(32);
-        assert_eq!(browsers::end(&home.web, gone).unwrap().len(), 1);
+        assert_eq!(
+            browsers::end(&home.web, &mut || false, gone).unwrap().len(),
+            1
+        );
         assert_eq!(home.returns(&used(&made, &challenge)), PAIRED_BODY);
         assert_eq!(home.paired().len(), 32);
         assert_eq!(home.site.events(), [told(&made, phone())]);

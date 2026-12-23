@@ -877,6 +877,11 @@ then:
 climon2: error: the web monitor did not answer, so it may still show the old name. Nothing was stopped
 ```
 
+The command changes the list only while it holds `browsers.lock`. When
+another program goes on holding that lock for 5 seconds, the command renames
+nobody, names the lock and exits with 125. Stop that program, and run the
+command again.
+
 ### Revoking a browser
 
 `c2 web revoke <browser-or-passkey>`, or `c2 w r <browser-or-passkey>`,
@@ -921,6 +926,16 @@ The command exits with 125 then, as it does for every other failure. Run it
 again once the web monitor answers and it finishes the work. To shut every
 browser out whether or not the web monitor answers, see
 [Revoking everything](#revoking-everything).
+
+The command changes `browsers.json` only while it holds `browsers.lock`, and
+`passkeys.json` only while it holds `passkeys.lock`. When another program,
+such as a web monitor that hangs, goes on holding the lock for 5 seconds,
+the command leaves that file as it is and exits with 125. The browser is
+still paired then:
+
+```text
+climon2: error: /home/me/.climon2/web/browsers.lock: another program holds it and did not let go of it within 5 seconds, so the file it guards was not changed. To shut every browser out, run c2 web revoke --all, which needs no lock
+```
 
 ### Removing a passkey
 

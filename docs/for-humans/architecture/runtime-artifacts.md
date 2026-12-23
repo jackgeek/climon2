@@ -525,6 +525,12 @@ web monitor keeps no copy of that file and reads it whenever it is asked
 about a passkey. Every change of it is made while holding
 `web/passkeys.lock`, an empty owner-only file of its own.
 
+**Current (#1357):** no process waits for either lock without a limit. A
+command waits 5 seconds for a lock that another process holds, and a
+running web monitor a tenth of a second. A process that does not have the
+lock by then changes nothing in that file and reports a failure.
+`c2 web revoke --all` alone removes the files whoever holds a lock.
+
 **Current (#1337):** the web monitor runs a whole monitor of its own, beside
 any monitor in a terminal: it finds the sessions of its climon2 home, loads
 the client library of each session's release from the executable home it was

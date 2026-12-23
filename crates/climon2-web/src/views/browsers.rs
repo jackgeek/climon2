@@ -50,7 +50,7 @@ impl Revoking {
         let Some(name) = Supplied::name(name) else {
             return refused(Code::Invalid, Some(NO_NAME.to_owned()));
         };
-        match browsers::rename(&self.folder, id, &name) {
+        match browsers::rename(&self.folder, id, &name, &mut crate::lock::briefly()) {
             Ok(were) if were.is_empty() => refused(Code::Gone, None),
             Ok(_) => {
                 self.renamed = true;

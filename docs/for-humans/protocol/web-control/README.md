@@ -99,6 +99,11 @@ The messages of a pairing:
 
 - `edit` and `revoke` change the files themselves, so they work with no web
   monitor running, and then send `reread`.
+- They change a file only under the lock that whoever changes it holds, and
+  wait at most 5 seconds for it. Without the lock they change nothing and
+  end with the
+  [climon2 error code](../../../../GLOSSARY.md#installation): `revoke` still
+  sends `reread`, and `edit` sends nothing.
 - `revoke --all` removes its files first, and then waits 5 seconds, counted
   from its start, for `reread_done`. With no answer it stops the process.
   The other commands never do.

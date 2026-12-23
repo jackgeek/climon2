@@ -615,7 +615,7 @@ pub(crate) mod tests {
         assert!(first.contains("\"views\":1"), "{first}");
 
         let new = Supplied::name("Desk").unwrap();
-        browsers::rename(folder.path(), ID_OF_DOUBLED, &new).unwrap();
+        browsers::rename(folder.path(), ID_OF_DOUBLED, &new, &mut || false).unwrap();
         assert_eq!(listing.turn(&[], false, age().now), None);
         assert_eq!(listing.message(), first, "nobody to tell: nothing is read");
 

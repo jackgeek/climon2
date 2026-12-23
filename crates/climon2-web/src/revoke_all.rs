@@ -45,25 +45,19 @@ use crate::{
     Error, browsers,
     clock::{self, Clock},
     holder::{self, Stop},
+    lock,
     passkeys::Passkeys,
-    push,
-    question::{self, WITHIN},
+    push, question,
     revoke::failure,
     state,
 };
 use climon2_core::layout::HomeLayout;
-use climon2_platform::{
-    process, randomness,
-    waiting::{self, Watch},
-};
+use climon2_platform::{process, randomness};
 use std::{
     io::{self, Write},
     path::Path,
     time::Duration,
 };
-
-/// How long one wait for a lock lasts before it is tried again.
-const TICK: Duration = Duration::from_millis(20);
 
 /// What the command says once the files are gone.
 const REMOVED: &str = "Every paired browser is revoked. Every passkey and notification \
@@ -137,21 +131,11 @@ fn carried(
     loop {
         let web = shut(folder, clock, until, stop);
         let mut over = None;
-        let removed = removed(folder, &mut || waits(clock, &mut over));
+        let removed = removed(folder, &mut || lock::waits(clock, &mut over));
         if !again(&web, &removed) {
             return ended(web, removed, said);
         }
     }
-}
-
-/// Waits a moment for a lock that somebody holds, as one turn of `clock`.
-/// False, with nothing waited for, once `over` has come: [`WITHIN`] from
-/// the first wait, which sets it.
-fn waits(clock: &mut dyn Clock, over: &mut Option<Duration>) -> bool {
-    let now = clock.now().monotonic;
-    now < *over.get_or_insert(now + WITHIN)
-        && waiting::wait(&mut [Watch::idle()], TICK).is_ok()
-        && clock.turn_ended().is_ok()
 }
 
 /// Removes the file of paired browsers, the file of passkeys and what

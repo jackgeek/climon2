@@ -216,7 +216,7 @@ mod tests {
         let mut other = Site::new(folder.path(), Addresses::new(7280, &[]), zeros, LIFE);
         let last = browsers::read(folder.path()).unwrap()[31].clone();
         assert_eq!(
-            browsers::end(folder.path(), |paired| paired.is(&last))
+            browsers::end(folder.path(), &mut || false, |paired| paired.is(&last))
                 .unwrap()
                 .len(),
             1
