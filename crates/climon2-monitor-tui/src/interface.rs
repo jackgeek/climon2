@@ -6,6 +6,7 @@ mod annotations;
 mod commands;
 mod drawer;
 mod dropped;
+mod focus;
 mod input;
 mod modals;
 mod notices;

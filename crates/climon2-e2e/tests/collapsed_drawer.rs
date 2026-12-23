@@ -1070,3 +1070,82 @@ fn key_14_prefix_tab_gives_the_small_drawer_the_keys_whatever_it_was() {
     exited(terminal);
     finished(&package);
 }
+
+/// KEY-14, DRW-09 and DRW-13 (Monitor, #1499 with #1480 and #1481), on a
+/// host of eight rows with five sessions, the last one selected and the
+/// drawer collapsed by the user. On 89 columns, too few for the small
+/// drawer, prefix `Tab` gives the drawer the keys and clears the saved
+/// collapse, and the drawer still shows collapsed, now under `c2`, the
+/// session not resized. On 120 columns it shows small with one-line rows,
+/// the keys still in it and the last row in sight under `▲`. There `+`
+/// stops where the session keeps 60 columns, and prefix `Shift+Tab` gives
+/// the session the keys back.
+#[test]
+fn key_14_prefix_tab_on_a_narrow_and_a_short_host() {
+    const WIDEST: u16 = COLS - 60;
+    const SHORT: u16 = 8;
+    let package = Package::new();
+    let collapsed = "sessions_drawer_collapsed = true\n";
+    configure_small(&package, collapsed, &format!("width = {}", WIDEST - 1));
+    let titles = ["Alpha", "Beta", "Gamma", "Delta", "Epsilon"];
+    for title in titles {
+        session(&package, title, "working", &[]);
+    }
+    let mut terminal = monitor(&package, SHORT, &[], &[]);
+    until(&terminal, "blocks under the user's collapse", || {
+        blocks(&terminal).len() == 3 && terminal.screen().contains('≫')
+    });
+    // The last session selected, by enough steps down from any other.
+    terminal.send("\x1b[1;3B".repeat(titles.len())).unwrap();
+    let cues = |terminal: &Terminal, width: u16| look::cues(&terminal.screen(), width.into());
+    until(&terminal, "the last block marked, in sight", || {
+        blocks(&terminal).last().is_some_and(|block| block.selected)
+            && cues(&terminal, COLLAPSED) == ["▲", ""]
+    });
+    let title = *titles
+        .iter()
+        .find(|title| labelled(&terminal, title))
+        .expect("a selected session");
+    terminal.resize(SHORT, 89).unwrap();
+    sized(&package, &terminal, title, 89 - COLLAPSED - 4);
+    assert!(terminal.screen().contains('≫') && collapse_saved(&package, true));
+    let start = sizes(&package, title).len();
+
+    terminal.send("\x1d\t").unwrap();
+    until(&terminal, "the keys in a drawer the host collapses", || {
+        let screen = terminal.screen();
+        focused(&terminal)
+            && screen.starts_with(" c2  ")
+            && !screen.contains('≫')
+            && blocks(&terminal).last().is_some_and(|block| block.selected)
+            && cues(&terminal, COLLAPSED) == ["▲", ""]
+            && collapse_saved(&package, false)
+    });
+
+    terminal.resize(SHORT, COLS).unwrap();
+    sized(&package, &terminal, title, FULL - WIDEST + 1);
+    until(
+        &terminal,
+        "the small drawer with the keys, its last row in sight",
+        || {
+            let rows = look::one_line_rows(&terminal.screen(), (WIDEST - 1).into());
+            focused(&terminal) && rows.len() == 3 && cues(&terminal, WIDEST - 1) == ["▲ 2 more", ""]
+        },
+    );
+    terminal.send("++").unwrap();
+    sized(&package, &terminal, title, FULL - WIDEST);
+    let saved = format!("small_width = {WIDEST}");
+    assert!(preferences(&package).contains(&saved));
+    terminal.send("\x1d\x1b[Z").unwrap();
+    until(&terminal, "the keys in the session", || {
+        !focused(&terminal) && cues(&terminal, WIDEST) == ["▲ 2 more", ""]
+    });
+    let [small, widest] = [FULL - WIDEST + 1, FULL - WIDEST].map(|cols| cols.to_string());
+    assert_eq!(
+        widths(&package, title, start),
+        [small, widest],
+        "prefix Tab on the narrow host resized nothing"
+    );
+    exited(terminal);
+    finished(&package);
+}
