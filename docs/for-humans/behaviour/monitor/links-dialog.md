@@ -184,12 +184,19 @@ While the dialog is closed, the palette shows the relay commands as
 available, each with its key in the dialog (`P in the dialog`). Choosing one
 opens the dialog:
 
-- **Pair** opens it on the Pair form.
+- **Pair** opens it on the Pair form for a new relay, which asks for an
+  address, whatever relay the dialog would highlight.
 - **Edit, Disconnect, Reconnect and Forget** open it with the focus on that
   command's button. Up and Down choose the relay, and the focus stays on the
   command as the buttons change with the highlighted relay's state. When the
   button disappears, the focus moves to `[ Esc Close ]`. Space or Enter then
   runs the command on the highlighted relay.
+
+Choosing a command only opens the dialog: nothing runs on a relay until the
+screen has shown it highlighted and the user has pressed the button, as
+[Buttons](#buttons) says. Forget still asks first, with the focus on Cancel.
+When the highlighted relay has no button for the command as the dialog opens,
+or no relay is remembered, the focus is on `[ Esc Close ]`.
 
 ## Forms
 

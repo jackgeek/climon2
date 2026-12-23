@@ -173,6 +173,24 @@ impl Keymap {
         spelled.map(|(_, text)| text).collect()
     }
 
+    /// [`Keymap::spelled`] as a palette opened over `modal` shows them: while
+    /// the links dialog is closed a relay command's key says where it acts,
+    /// `P in the dialog` (links-dialog.md, "From the palette").
+    pub fn spelled_over(
+        &self,
+        command: Command,
+        mode: KeyMode,
+        modal: Option<Modal>,
+    ) -> Vec<String> {
+        let closed = command.scope() == Scope::LinksDialog && modal != Some(Modal::LinksDialog);
+        let spelled = self.spelled(command, mode).into_iter();
+        let shown = |key: String| match closed {
+            true => format!("{key} in the dialog"),
+            false => key,
+        };
+        spelled.map(shown).collect()
+    }
+
     /// [`Keymap::spelled`], each with the key it spells; Send prefix's
     /// doubled prefix is no key a command has.
     pub fn spelled_keys(&self, command: Command, mode: KeyMode) -> Vec<(Option<Key>, String)> {

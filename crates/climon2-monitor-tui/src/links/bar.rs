@@ -58,6 +58,16 @@ impl Bar {
         (self.relay, self.acts) = (key, acts);
     }
 
+    /// The focus is on `command`'s button among those of `relay`, or on
+    /// Close when `relay` has no such button (#1502).
+    pub(super) fn focus(&mut self, command: ConsumerCommand, relay: Option<&RelayView>) {
+        self.follow(relay);
+        let button = |act: &Act| *act == Act::Run(command);
+        let close = self.acts.len() - 1;
+        let at = self.acts.iter().position(button).unwrap_or(close);
+        self.foot.change(self.acts.len(), Some(at));
+    }
+
     /// The user highlighted `relay`: its buttons follow as they expect.
     pub(super) fn chosen(&mut self, relay: PublicKey) {
         self.relay = Some(relay);
@@ -339,6 +349,86 @@ mod tests {
             let click = click(&dialog, "Disconnect", &listed);
             assert_eq!(dialog.input(&click, changed), None);
             assert!(dialog.on_table());
+        }
+    }
+
+    /// A closed dialog that `command`, chosen in the palette, opens on
+    /// `relays`.
+    fn chosen(command: ConsumerCommand, relays: &[RelayView]) -> LinksDialog {
+        let mut dialog = LinksDialog::new(prefix(), &keymap(), true);
+        dialog.open_on(command, relays);
+        dialog
+    }
+
+    /// LNK-03 (pure supplement, #1502): a relay command chosen while the
+    /// dialog is closed opens it with the focus on that command's button,
+    /// and on Close when the highlighted relay has no such button or no
+    /// relay is remembered. No press counts until a frame has shown the
+    /// dialog. Up and Down then choose the relay with the focus kept, and
+    /// it moves to Close when the button goes. Forget still asks first, on
+    /// Cancel.
+    #[test]
+    fn lnk_03_a_command_chosen_with_the_dialog_closed_focuses_its_button() {
+        use ConsumerCommand::{Disconnect, Edit, Forget, Reconnect};
+        let listed = relays();
+        for (command, name) in [
+            (Edit, "Edit"),
+            (Disconnect, "Disconnect"),
+            (Forget, "Forget"),
+            (Reconnect, "Close"),
+        ] {
+            let mut dialog = chosen(command, &listed);
+            assert!(dialog.on_table(), "{name}");
+            assert!(inputs(&mut dialog, &presses(), &listed).is_empty());
+            assert!(dialog.on_table(), "no frame has shown {name} focused");
+            assert!(is(focused(&dialog, &listed), name), "{name}");
+        }
+        for command in [Edit, Disconnect, Reconnect, Forget] {
+            let mut dialog = chosen(command, &[]);
+            assert!(is(focused(&dialog, &[]), "Close"), "{command:?}");
+            assert_eq!(dialog.input(&enter(), &[]), None);
+            assert!(!dialog.is_open(), "Close is pressed");
+        }
+
+        let mut dialog = chosen(Reconnect, &listed[1..]);
+        assert!(is(focused(&dialog, &listed[1..]), "Reconnect"));
+        let asked = Linking::Relay(listed[1].relay, Change::Reconnect);
+        assert_eq!(dialog.input(&enter(), &listed[1..]), Some(asked));
+
+        let mut dialog = chosen(Disconnect, &listed);
+        dialog.input(&DOWN, &listed);
+        assert!(is(focused(&dialog, &listed), "Disconnect"));
+        dialog.input(&DOWN, &listed);
+        assert!(is(focused(&dialog, &listed), "Close"), "it has gone");
+
+        let mut dialog = chosen(Forget, &listed);
+        assert!(inputs(&mut dialog, &[DOWN, enter()], &listed).is_empty());
+        assert!(dialog.on_table(), "no frame has shown the dialog");
+        assert!(is(focused(&dialog, &listed), "Forget"));
+        assert_eq!(dialog.input(&enter(), &listed), None);
+        let Some(Form::Forget(asks)) = &dialog.form else {
+            panic!("{:?}", dialog.form);
+        };
+        assert_eq!(asks.relay, listed[1].relay);
+        let cancel = dialog.form.as_ref().map(|form| form.foot().button());
+        assert_eq!(cancel, Some(Some(0)), "Cancel");
+    }
+
+    /// LNK-03 (pure supplement, #1502): Pair relay chosen while the dialog
+    /// is closed opens it on the form for a new relay, which asks for an
+    /// address, whatever relay the closed dialog would highlight: its user
+    /// has not seen that one. Escape leaves the dialog open on its table.
+    #[test]
+    fn lnk_03_pair_chosen_with_the_dialog_closed_opens_its_form() {
+        let listed = relays();
+        for relays in [&listed[..], &listed[2..], &[]] {
+            let mut dialog = chosen(ConsumerCommand::Pair, relays);
+            assert!(matches!(dialog.form, Some(Form::Pair(_))));
+            let (lines, _) = rendered(&dialog, relays, 100, 30);
+            assert!(lines.iter().any(|line| line.contains("Address [")));
+            dialog.input(&ESCAPE, relays);
+            assert!(dialog.on_table());
+            assert_eq!(focused(&dialog, relays), None, "the table");
         }
     }
 

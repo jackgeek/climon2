@@ -436,6 +436,20 @@ fn keys_are_spelled_for_the_mode_and_the_prefix_as_a_digit() {
         ["Ctrl+5 then Alt+Down", "Ctrl+5 then Down"]
     );
     assert_eq!(spelled("links.forget", PREFIXED), ["Delete"]);
+    // LNK-03 and KEY-07 (#1502): a palette over a closed links dialog says
+    // where a relay command's key acts; over the open dialog, and for any
+    // other command, the key is as it is.
+    let over = |id: &str, modal| keymap.spelled_over(command(id), PREFIXED, modal);
+    for closed in [None, Some(Modal::KeyBindings)] {
+        assert_eq!(over("links.pair", closed), ["P in the dialog"]);
+        assert_eq!(over("links.forget", closed), ["Delete in the dialog"]);
+        assert_eq!(over("sessions.large", closed), ["Ctrl+5 then Ctrl+G"]);
+        assert_eq!(over("session.revert_field", closed), ["Ctrl+R"]);
+        assert_eq!(over("chrome.toggle", closed), [""; 0]);
+    }
+    let open = Some(Modal::LinksDialog);
+    assert_eq!(over("links.pair", open), ["P"]);
+    assert_eq!(over("sessions.large", open), ["Ctrl+5 then Ctrl+G"]);
     assert_eq!(
         spelled("session.send_prefix", DIRECT),
         ["Ctrl+5 then Ctrl+5"]
@@ -618,16 +632,6 @@ fn wkey_06_the_library_lists_every_command_with_why_it_cannot_run() {
         };
         [find("clipboard.copy"), find("links.pair"), find("exit")]
     };
-    assert_eq!(
-        reasons(Some(&one)),
-        [Ok(()), Err(Unavailable::InLinksDialogOnly), Ok(())]
-    );
-    assert_eq!(
-        reasons(None),
-        [
-            Err(Unavailable::NoSession),
-            Err(Unavailable::InLinksDialogOnly),
-            Ok(())
-        ]
-    );
+    assert_eq!(reasons(Some(&one)), [Ok(()), Ok(()), Ok(())]);
+    assert_eq!(reasons(None), [Err(Unavailable::NoSession), Ok(()), Ok(())]);
 }

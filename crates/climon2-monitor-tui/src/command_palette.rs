@@ -67,7 +67,9 @@ pub(crate) struct Run {
 pub(crate) struct Look<'a> {
     pub(crate) theme: Theme,
     pub(crate) available: Available<'a>,
-    pub(crate) keys: &'a dyn Fn(Command) -> Vec<String>,
+    /// A command's keys as the palette shows them over what it was opened
+    /// over: a relay command's say `in the dialog` while that is closed.
+    pub(crate) keys: &'a dyn Fn(Command, &Context) -> Vec<String>,
     /// Whether the bell is on, which "Toggle bell" names (TST-07).
     pub(crate) bell: bool,
 }
@@ -235,6 +237,7 @@ impl CommandPalette {
                 entry,
                 highlighted,
                 unavailable,
+                over: &opened.over,
             };
             drawn.render(look, row, buffer);
         }
@@ -393,6 +396,8 @@ struct Drawn<'a> {
     highlighted: bool,
     /// Why it cannot run now, if it cannot.
     unavailable: Option<Unavailable>,
+    /// What the palette was opened over.
+    over: &'a Context,
 }
 
 impl Drawn<'_> {
@@ -435,7 +440,7 @@ impl Drawn<'_> {
         self.unavailable.map_or_else(
             || {
                 let fixed = ["", " (fixed)"][usize::from(self.entry.command.fixed())];
-                (look.keys)(self.entry.command).join(", ") + fixed
+                (look.keys)(self.entry.command, self.over).join(", ") + fixed
             },
             |why| why.to_string(),
         )
@@ -481,8 +486,14 @@ mod tests {
         Ok(())
     }
 
-    fn keys(command: Command) -> Vec<String> {
+    const PAIR: Command = Command::Consumer(ConsumerCommand::Pair);
+
+    /// Pair relay's key says where it acts while what the palette was
+    /// opened over is not the links dialog.
+    fn keys(command: Command, over: &Context) -> Vec<String> {
         match command {
+            PAIR if over.modal.is_none() => vec!["P in the dialog".to_owned()],
+            PAIR => vec!["P".to_owned()],
             EXIT => vec!["Ctrl+5 then X".to_owned()],
             Command::Consumer(ConsumerCommand::FocusNext) => vec!["Ctrl+5 then Tab".to_owned()],
             Command::Consumer(ConsumerCommand::Palette) => {
@@ -728,6 +739,7 @@ mod tests {
                 entry: &entry,
                 highlighted: false,
                 unavailable: None,
+                over: &Context::default(),
             };
             drawn.render(&look, Rect::new(0, 0, cells, 1), &mut buffer);
             buffer
@@ -743,6 +755,29 @@ mod tests {
             .filter(|x| cut[(*x, 0)].fg == Color::Yellow)
             .collect();
         assert_eq!(marked, [0]);
+    }
+
+    /// KEY-07 and LNK-03 (pure supplement, #1502): a relay command's entry
+    /// shows its keys for what the palette was opened over, `P in the
+    /// dialog` while the links dialog is closed, and is not in italic.
+    #[test]
+    fn key_07_a_relay_commands_entry_shows_its_key_in_the_dialog() {
+        use climon2_monitor::command::Modal;
+        let entry = |over: Context| {
+            let mut palette = CommandPalette::new(Command::all().collect(), 64);
+            palette.open(over);
+            typed(&mut palette, "pair relay");
+            let (buffer, _) = drawn(&palette);
+            let italic = buffer[(TEXT, FIRST)].modifier.contains(Modifier::ITALIC);
+            (entries(&palette).0[0].clone(), italic)
+        };
+        let closed = (padded("Pair relay", "P in the dialog"), false);
+        assert_eq!(entry(Context::default()), closed);
+        let dialog = Context {
+            modal: Some(Modal::LinksDialog),
+            ..Context::default()
+        };
+        assert_eq!(entry(dialog), (padded("Pair relay", "P"), false));
     }
 
     fn lines_of(palette: &CommandPalette) -> Vec<String> {

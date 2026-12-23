@@ -591,7 +591,7 @@ pub(super) mod tests {
             palette_look: crate::command_palette::Look {
                 theme: Theme::new(None),
                 available: &|_, _| Ok(()),
-                keys: &|_| Vec::new(),
+                keys: &|_, _| Vec::new(),
                 bell: true,
             },
             bindings: &bindings,
@@ -734,7 +734,7 @@ pub(super) mod tests {
             palette_look: crate::command_palette::Look {
                 theme: Theme::new(None),
                 available: &|_, _| Ok(()),
-                keys: &|_| Vec::new(),
+                keys: &|_, _| Vec::new(),
                 bell: true,
             },
             links: &links,
