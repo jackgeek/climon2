@@ -9,13 +9,16 @@
 //! A notification goes only to a browser that is paired at that moment,
 //! at the address it was paired at: the paired browsers are read again
 //! for each one. A subscription whose browser is no longer paired is sent
-//! nothing, which is recorded at the most detailed level alone.
+//! nothing, which is recorded at the most detailed level alone. The same
+//! holds for a subscription whose push host is neither known nor listed
+//! at that moment ([`Hosts`]): it is kept, and sent nothing.
 //!
 //! Each send is one record: the browser's ID, the push host, the kind,
 //! the session reference and the result. It holds nothing else of the
 //! subscription: neither its address beyond the host nor its keys.
 use super::{
     BODY,
+    hosts::Hosts,
     news::Event,
     post::{Carrier, Post},
     sealed::{self, Drawn},
@@ -89,6 +92,8 @@ pub(super) struct Outbox {
     pub(super) key: Option<Key>,
     /// The number that stands for each session in its notifications.
     pub(super) tags: BTreeMap<String, u64>,
+    /// The hosts a notification may be sent to.
+    pub(super) hosts: Hosts,
 }
 
 impl Outbox {
@@ -149,8 +154,12 @@ impl Outbox {
     }
 
     /// Sends `to` one notification of `kind` about `session`, labelled
-    /// `label`, and records what it came to. It is not tried again.
+    /// `label`, and records what it came to. It is not tried again. A
+    /// subscription whose push host is not known now is sent nothing.
     fn send(&mut self, to: &Subscription, kind: Kind, session: Option<&str>, label: &str) {
+        if !self.hosts.allow(to.endpoint.host()) {
+            return withheld(to, kind, session, HOST_NOT_KNOWN);
+        }
         let made = self
             .tag(session)
             .and_then(|tag| self.post(kind, label, to, tag));
@@ -177,7 +186,7 @@ impl Outbox {
             if to.of(&paired) {
                 self.send(&to, event.kind, session, &event.label);
             } else {
-                withheld(&to, event.kind, session);
+                withheld(&to, event.kind, session, NOT_PAIRED);
             }
         }
     }
@@ -229,12 +238,18 @@ fn record(to: &Subscription, kind: Kind, session: Option<&str>, outcome: &Outcom
     }
 }
 
+/// Why a notification is withheld from a subscription whose browser is
+/// not paired.
+const NOT_PAIRED: &str = "not paired";
+/// Why a notification is withheld from a subscription whose push host is
+/// neither known nor listed.
+const HOST_NOT_KNOWN: &str = "push host not known";
+
 /// Records, at the most detailed level alone, that `to` was sent nothing
-/// of `kind` about `session` because its browser is not paired.
-fn withheld(to: &Subscription, kind: Kind, session: Option<&str>) {
+/// of `kind` about `session`, for `reason`.
+fn withheld(to: &Subscription, kind: Kind, session: Option<&str>, reason: &str) {
     let browser = to.browser.browser_id();
     let (host, kind) = (to.endpoint.host(), kind.word());
-    let reason = "not paired";
     tracing::trace!(
         browser,
         host,
@@ -251,9 +266,10 @@ mod tests {
     use crate::{
         log::tests::{Held, logged, logged_at},
         push::{
+            hosts::tests::listing,
             subscribed,
             subscriptions::tests::{HERE, entry, paired},
-            tests::{Kept, home, read, wall},
+            tests::{Kept, home, hosts, read, wall},
             token,
         },
     };
@@ -271,6 +287,7 @@ mod tests {
             wall,
             key: None,
             tags: BTreeMap::new(),
+            hosts: hosts(),
         }
     }
 
@@ -578,6 +595,59 @@ mod tests {
              session=\"a\" reason=\"not paired\""
         );
         assert!(records[1].ends_with(&record), "{log}");
+    }
+
+    /// WPUSH-03 (K14): the host is asked about again for every send. A
+    /// subscription whose host is no longer known, because the setting
+    /// no longer lists it, is kept and sent nothing, not even the test
+    /// notification, which is recorded at the most detailed level alone.
+    /// Listed again, it is sent to again.
+    #[test]
+    fn wpush_03_a_subscription_whose_host_is_no_longer_known_is_kept_and_sent_nothing() {
+        let other = "https://other.example.org/push/two";
+        let (_folder, web) = home(&[entry(HERE), sent_to(HERE, other)]);
+        let kept = Kept::answering(Some(201));
+        let mut outbox = outbox(&web, &kept, randomness::fill);
+        let both = listing(&["push.example.net", "other.example.org"]);
+        outbox.hosts = both.clone();
+        outbox.hears(news("a"));
+        assert_eq!(kept.posts().len(), 2);
+
+        outbox.hosts = listing(&["push.example.net"]);
+        let held = Held::with_room(usize::MAX);
+        logged_at("trace", &held, |_| {
+            outbox.hears(news("a"));
+            let all = outbox.subscriptions.clone();
+            let test = Some(Box::new(all[1].clone()));
+            outbox.hears(Told::Subscribed { all, test });
+        });
+        let posts = kept.posts();
+        assert_eq!(posts.len(), 3);
+        assert_eq!(
+            posts[2].endpoint.text(),
+            "https://push.example.net/push/one"
+        );
+        assert_eq!(outbox.subscriptions.len(), 2, "it is kept");
+        let log = held.text();
+        let records: Vec<&str> = log.lines().collect();
+        assert_eq!(records.len(), 3, "{log}");
+        let id = paired(HERE).browser.key.browser_id();
+        for (record, kind, session) in [
+            (records[1], "outcome", " session=\"a\""),
+            (records[2], "test", ""),
+        ] {
+            assert!(record.contains(" TRACE "), "{log}");
+            let expected = format!(
+                "notification withheld browser=\"{id}\" host=\"other.example.org\" \
+                 kind=\"{kind}\"{session} reason=\"push host not known\""
+            );
+            assert!(record.ends_with(&expected), "{log}");
+        }
+        assert!(!log.contains("push/two"), "{log}");
+
+        outbox.hosts = both;
+        outbox.hears(news("a"));
+        assert_eq!(kept.posts().len(), 5);
     }
 
     /// The thread does what it is told in the order it was told, until

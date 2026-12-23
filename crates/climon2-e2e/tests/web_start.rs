@@ -61,7 +61,7 @@ fn page_at(web: &WebMonitor, host: &str) -> String {
 
 /// The lines a web monitor printed that stopped on a termination signal,
 /// without their dates, after the line that it listens and before the
-/// line that it stopped.
+/// line of notifications and the line that it stopped.
 fn said_of_addresses(web: WebMonitor) -> Vec<String> {
     let port = web.port();
     let stopped = web.stop(Signal::SIGTERM);
@@ -73,6 +73,8 @@ fn said_of_addresses(web: WebMonitor) -> Vec<String> {
         lines.pop().as_deref(),
         Some("c2 web: stopped: a termination signal")
     );
+    // What it says of notifications follows what it says of addresses.
+    assert_eq!(lines.pop().as_deref(), Some(web::NOTIFICATIONS_LINE));
     lines
 }
 

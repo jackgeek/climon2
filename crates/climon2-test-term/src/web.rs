@@ -553,12 +553,24 @@ pub fn localhost_lines(port: u16) -> [String; 2] {
     ]
 }
 
+/// What a web monitor prints of notifications when it starts in a home
+/// where no browser has them on and the setting lists no host, without
+/// its date and time (see [`lines`]).
+pub const NOTIFICATIONS_LINE: &str = "c2 web: notifications: browsers that have them on: 0. They \
+    go only to the push services of Apple, Google, Microsoft and Mozilla.";
+
 /// Everything a web monitor on `port` with no public address prints once
 /// it listens, without the dates and times: [`start_line`], the lines of
-/// `localhost` and the advice.
+/// `localhost`, the advice and [`NOTIFICATIONS_LINE`].
 pub fn start_lines(port: u16) -> Vec<String> {
     let [address, forwarded] = localhost_lines(port);
-    vec![start_line(port), address, forwarded, ADVICE_LINE.to_owned()]
+    vec![
+        start_line(port),
+        address,
+        forwarded,
+        ADVICE_LINE.to_owned(),
+        NOTIFICATIONS_LINE.to_owned(),
+    ]
 }
 
 /// Every TCP address the process `pid` listens on, as the operating system

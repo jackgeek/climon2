@@ -58,6 +58,10 @@ serde.workspace = true
 serde_json.workspace = true
 # Writes the records of the web monitor's log.
 tracing = "0.1.44"
+# The outbound HTTPS request to a push service, with exactly the feature
+# ADR 0024 records: rustls for TLS and Mozilla's certificate authorities,
+# compiled in. No compression, cookies, JSON or platform verifier.
+ureq = { version = "3.6", default-features = false, features = ["rustls"] }
 # WebSocket after the upgrade: the frames of the socket a browser signs in
 # on, with exactly the feature ADR 0024 records.
 tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }

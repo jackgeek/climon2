@@ -525,8 +525,13 @@ fn told_of_the_log(stopped: &std::process::Output, port: u16) -> String {
     assert_eq!(stopped.status.code(), Some(143), "{stopped:?}");
     let mut lines = web::lines(&stopped.stdout);
     lines.retain(|line| !line.starts_with("c2 web: visitors refused: "));
-    let started = web::start_lines(port);
-    assert_eq!(lines[..started.len().min(lines.len())], started);
+    // What the start says of notifications comes after a log's trouble
+    // that the start already knew of, and before one found later.
+    // It names each host the setting lists, which is how one of these
+    // scenarios fills its log.
+    lines.retain(|line| !line.starts_with("c2 web: notifications: "));
+    let started = &web::start_lines(port)[..4];
+    assert_eq!(lines[..started.len().min(lines.len())], *started);
     let [told, stop] = &lines[started.len()..] else {
         panic!("not two lines after the start: {lines:?}");
     };
