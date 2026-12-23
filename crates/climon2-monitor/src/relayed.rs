@@ -49,6 +49,9 @@ const LOST: &str = "the link to the relay ended";
 const UNANSWERED: &str = "the relay did not end the session's stream";
 /// Why a stream cannot open.
 const UNLINKED: &str = "the relay is not linked";
+/// Why Yield or Retake is not submitted (ADR 0019): the monitor link
+/// carries neither until #1312.
+const UNCARRIED: &str = "the monitor link does not carry Yield or Retake";
 
 /// What a remote client's owner, its relay's link, tells the supervisor:
 /// as a local instance's owner thread does.
@@ -629,7 +632,8 @@ impl Instance for Remote {
     }
 
     fn submit(&self, request_id: u64, request: &Request) -> Result<(), Declined> {
-        self.send(record::request(request_id, request, self.generation))?;
+        let request = record::request(request_id, request, self.generation).ok_or(UNCARRIED)?;
+        self.send(request)?;
         Ok(())
     }
 
@@ -1362,6 +1366,26 @@ mod tests {
         assert!(matches!(remote.drain(&id()), Drain::Stop(Stop::Empty)));
         remote.shutdown();
         assert!(relayed.outgoing().is_empty());
+    }
+
+    /// ADR 0019: a remote instance declines Yield and Retake, which its
+    /// link does not carry yet (#1312): nothing is sent, the refusal is not
+    /// a want of room, and the stream goes on.
+    #[test]
+    fn a_remote_instance_declines_yield_and_retake() {
+        let relayed = relayed();
+        let connection = relayed.linked();
+        let told = told();
+        relayed.open(opening(&told, false)).unwrap();
+        relayed.heard(connection, 1, opened());
+        let remote = answered(&told);
+        relayed.outgoing();
+        for request in [Request::Yield, Request::Retake(4)] {
+            assert_eq!(remote.submit(5, &request), Err(UNCARRIED.into()));
+        }
+        assert!(relayed.outgoing().is_empty());
+        assert_eq!(remote.submit(5, &Request::Acquire), Ok(()));
+        assert_eq!(relayed.outgoing().len(), 1);
     }
 
     /// An ended stream is not closed, and an event drained after its end

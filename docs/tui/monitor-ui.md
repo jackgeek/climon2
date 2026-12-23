@@ -564,7 +564,7 @@ A change of presence still calls `router.retarget()`.
 
 **What the TUI owns.** `monitor-preferences.toml` and every preference in it; animation, layers, the compositor and frame pacing ([layers.md](layers.md)); when to send `Resize` while a drawer opens or closes; and the canvas origin offset a drawer causes, which today's toast code assumes is below the top row (`tui/toast.rs:103`, `obscures`). The `tui` section, `tui.theme` included, is parsed by `climon2-core` into a typed value only the TUI reads. The palette's recent list lives in memory and is never saved.
 
-**Raised for the web monitor, undecided.** The web monitor needs canonical presentation bytes and restoration on demand ([ADR 0012](../adr/0012-browser-as-disposable-renderer.md)); the library offers neither. They are recorded here as raised, not decided.
+**For the web monitor.** The library offers a restoration on demand and the canonical presentation bytes after it ([ADR 0012](../adr/0012-browser-as-disposable-renderer.md), #1317): `Monitor::restoration` and the `Presentation` and `Superseded` events. The TUI paints from views and ignores both events.
 
 ### Rules a new design must not break
 

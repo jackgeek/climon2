@@ -9,3 +9,6 @@ crates/climon2-link/tests/content/** text eol=lf
 # Known-answer files are frozen bytes written as hex text, compared byte for byte
 # with what the reference script computes.
 crates/climon2-link/tests/vectors/*.txt text eol=lf
+# The key and search cases are compared byte for byte with what the library
+# generates, and read by the router's tests on every platform.
+crates/climon2-monitor/key-and-search-cases.json text eol=lf

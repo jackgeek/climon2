@@ -19,6 +19,7 @@ mod support;
 use climon2_link_peers::{
     HubRecord, HubStream, OpenStream, RelayRecord, RelayStream, client,
     hub::{self as peers, Monitor},
+    stand_in::archive,
 };
 use climon2_test_term::{HostModel, Terminal};
 use std::cell::Cell;
@@ -26,6 +27,7 @@ use support::{
     drawer,
     hub::{Hub, LINKS, boxed, dialog_shown, escape, lists},
     pair::{RELAYED, RelayHome, fingerprint, host_name, links_file, outside, says, times},
+    still::StillLinks,
 };
 
 climon2_test_term::outside_relay!();
@@ -378,15 +380,17 @@ fn marked(relay: &mut RelayHome, status: &str, count: &str, row: &str) {
 /// open, when more than one does, and a space keeps its place otherwise. The
 /// pane counts the session once however many have it open. With one monitor
 /// linked, before the second links and after it leaves, the status bar and
-/// the row read as they always did.
+/// the row read as they always did. In a test build the relay's clock
+/// stands still with the stand-ins' ([`StillLinks`]).
 #[test]
 fn home_07_a_session_several_monitors_open_is_marked_with_how_many() {
     outside(|| {
-        let Some(mut relay) = RelayHome::start(MODEL) else {
+        let still = StillLinks::new(archive());
+        let Some(mut relay) = still.relay(MODEL) else {
             return;
         };
         let pin = relay.mint();
-        let home = peers::pair(relay.listen(), &pin).unwrap();
+        let home = peers::pair(relay.listen(), &pin, relay.link_clock()).unwrap();
         let id = relay.session().to_owned();
         let session = id.parse::<climon2_core::SessionId>().unwrap().bytes();
         let (one, several) = (" Linked with laptop", " Linked with laptop · 2 monitors");
