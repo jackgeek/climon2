@@ -14,7 +14,7 @@ mod support;
 use climon2_link::{Advertisement, Session};
 use climon2_test_term::{
     Mouse, MouseButton, Terminal,
-    dialog::{LINKS, boxed},
+    dialog::{LINKED_BUTTONS, LINKS, boxed, waiting_buttons},
     give_up,
     refusing::Refusing,
 };
@@ -24,7 +24,7 @@ use support::{
     Package, UNTIMED, kill_session,
     pair::{
         StillLinks, disconnect, fingerprint, framed_monitor, framed_monitor_in, framed_monitor_on,
-        host_name, kept, leave, links, links_file, lists, pair, pair_piped, rename,
+        host_name, hub_monitor, kept, leave, links, links_file, lists, pair, pair_piped, rename,
         second_host_name,
     },
     proxy::Proxy,
@@ -130,7 +130,7 @@ fn table_row(cells: &[&str]) -> String {
 /// Opens the links dialog with prefix+l.
 fn open(monitor: &mut Terminal) -> Vec<String> {
     monitor.send("\x1b\x1b[I\x1dl").unwrap();
-    shows(monitor, LINKS, &["P Pair"])
+    shows(monitor, LINKS, &["[ P Pair ]"])
 }
 
 /// A bare Escape, which a modal takes once the next byte arrives: here a
@@ -175,7 +175,7 @@ fn names(hub: &Package) -> Vec<String> {
 /// It lists each relay with its name, state, release, address and the day
 /// it last linked, in each of the six states; the detail strip gives the
 /// highlighted relay's fingerprint and pairing date, and why its link is
-/// down and what happens next; the key bar offers what applies. The key
+/// down and what happens next; the buttons are for what applies. The key
 /// bindings screen lists its command (#853), and Escape closes the dialog, back to what it
 /// covered.
 #[test]
@@ -193,7 +193,7 @@ fn dlg_01_the_dialog_lists_every_relay_in_its_state() {
             "To pair with one, run c2 relay on that machine and press p there",
             "for a PIN, then press P here and type the relay's address and PIN.",
             &"─".repeat(90),
-            "P Pair  Esc Close",
+            "[ P Pair ] [ Esc Close ]",
         ]
     );
     close(&mut monitor);
@@ -294,31 +294,27 @@ fn dlg_01_the_dialog_lists_every_relay_in_its_state() {
             relay_print(&hub, index)
         )
     };
-    shows(
-        &mut monitor,
-        LINKS,
-        &[&print(0), "P Pair  D Disconnect  E Edit  Del"],
-    );
+    shows(&mut monitor, LINKS, &[&print(0), LINKED_BUTTONS]);
     let cases: [(usize, &str, &str); 4] = [
         (
             1,
             "on hold; retrying every minute, next attempt in ",
-            "P Pair  D Disconnect  R Reconnect  E Edit",
+            waiting_buttons(),
         ),
         (
             2,
             "incompatible; upgrade climon2 on this machine, next attempt in ",
-            "P Pair  D Disconnect  R Reconnect  E Edit",
+            waiting_buttons(),
         ),
         (
             3,
             "disconnected; not dialling until you reconnect it",
-            "P Pair  R Reconnect  E Edit",
+            "[ P Pair ] [ E Edit ] [ R Reconnect ]",
         ),
         (
             4,
             "the relay no longer remembers this monitor; not dialling until you pair again",
-            "P Pair again  E Edit",
+            "[ P Pair again ] [ E Edit ]",
         ),
     ];
     for (index, why, keys) in cases {
@@ -554,6 +550,122 @@ fn lnk_06_a_click_presses_a_forms_buttons() {
     hub.assert_clean();
 }
 
+/// LNK-02, LNK-03 and LNK-06 (Monitor, #1487): Tab goes from the table to
+/// the buttons, Left and Right between them, and the focused one is bold on
+/// the highlight. Space, Enter or a click presses one, on the highlighted
+/// relay: Disconnect and Reconnect act at once, Forget asks first, on
+/// Cancel, and Close closes. The focus stays on its command as Down changes
+/// the relay, and moves to Close when its button goes.
+#[test]
+fn lnk_03_the_dialogs_buttons_run_the_relay_commands() {
+    let hub = Package::new();
+    let relays: Vec<_> = [(1, "pi-cmd"), (2, "yak-cmd")]
+        .map(|(id, command)| StandInRelay::advertising(vec![advertised(id, command)]))
+        .into();
+    for relay in &relays {
+        paired(&hub, relay);
+    }
+    rename(&hub, &["pi", "yak"]);
+    let mut monitor = framed_monitor(&hub);
+    lists(&mut monitor, &[&["pi", "pi-cmd"], &["yak", "yak-cmd"]]);
+    open(&mut monitor);
+    row(&mut monitor, &["pi", "Linked"]);
+    row(&mut monitor, &["yak", "Linked"]);
+    for (key, button) in [
+        ("\t", "[ P Pair ]"),
+        ("\x1b[C", "[ E Edit ]"),
+        ("\t", "[ D Disconnect ]"),
+        ("\x1b[Z", "[ E Edit ]"),
+        ("\x1b[D", "[ P Pair ]"),
+        ("\x1b[D", "[ P Pair ]"),
+    ] {
+        monitor.send(key).unwrap();
+        focused(&mut monitor, LINKS, button);
+    }
+    monitor.send(" ").unwrap();
+    shows(&mut monitor, LINKS, &["Pair with a relay"]);
+    monitor.send(ESCAPE).unwrap();
+    focused(&mut monitor, LINKS, "[ P Pair ]");
+    monitor.send("\x1b[C\x1b[C").unwrap();
+    focused(&mut monitor, LINKS, "[ D Disconnect ]");
+    monitor.send(" ").unwrap();
+    row(&mut monitor, &["pi", "Disconnected"]);
+    focused(&mut monitor, LINKS, "[ Esc Close ]");
+    let offered = "[ P Pair ] [ E Edit ] [ R Reconnect ] [ Del";
+    shows(&mut monitor, LINKS, &[offered]);
+    click_on(&mut monitor, "[ R Reconnect ]");
+    row(&mut monitor, &["pi", "Linked"]);
+    shows(&mut monitor, LINKS, &[LINKED_BUTTONS]);
+
+    // Forget keeps the focus as the relay changes, and asks of yak.
+    monitor.send("\x1b[D\x1b[B").unwrap();
+    let print = format!("Fingerprint {}", relay_print(&hub, 1));
+    shows(&mut monitor, LINKS, &[&print]);
+    monitor.send("\r").unwrap();
+    shows(&mut monitor, FORGET, &["Forget yak?"]);
+    focused(&mut monitor, FORGET, "[ Cancel ]");
+    monitor.send("\r").unwrap();
+    let cancelled = |screen: &str| !screen.contains("╭─ Forget the relay ");
+    monitor.wait_for_screen(cancelled).unwrap();
+    assert_eq!(names(&hub), ["pi", "yak"]);
+    monitor.send("\x1b[C").unwrap();
+    focused(&mut monitor, LINKS, "[ Esc Close ]");
+    monitor.send("\r").unwrap();
+    let gone = |screen: &str| !screen.contains("╭─ links ");
+    monitor.wait_for_screen(gone).unwrap();
+    open(&mut monitor);
+    click_on(&mut monitor, "[ Esc Close ]");
+    monitor.wait_for_screen(gone).unwrap();
+    leave(monitor);
+    for relay in relays {
+        relay.finish();
+    }
+    hub.assert_clean();
+}
+
+/// LNK-02 and LNK-03 (Monitor, #1487): with key hints off the buttons show
+/// without their keys. On a narrow host the row drops the keys, then whole
+/// buttons from its end, but never the focused one. The relay commands' keys
+/// work all the same, a dropped button's too.
+#[test]
+fn lnk_03_a_relay_commands_key_works_without_its_button() {
+    let hub = Package::new();
+    let pi = StandInRelay::advertising(vec![advertised(1, "pi-cmd")]);
+    paired(&hub, &pi);
+    rename(&hub, &["pi"]);
+    let shown = |monitor: &mut Terminal, wanted: &str| {
+        let holds = |screen: &str| screen.contains(wanted);
+        if monitor.wait_for_screen(holds).is_err() {
+            panic!("{wanted:?} never shown:\n{}", monitor.screen());
+        }
+    };
+    let mut monitor = hub_monitor(&hub);
+    lists(&mut monitor, &[&["pi", "pi-cmd"]]);
+    monitor.send(format!("{ESCAPE}\x1dl")).unwrap();
+    let plain = "[ Pair ] [ Edit ] [ Disconnect ] [ Forget ] [ Close ]";
+    shown(&mut monitor, plain);
+    monitor.send("e").unwrap();
+    shown(&mut monitor, "Edit the relay");
+    leave(monitor);
+
+    let mut monitor = framed_monitor_on(&hub, 40, &[]);
+    monitor.send(format!("{ESCAPE}\x1dl")).unwrap();
+    // The dialog has 36 cells inside.
+    let row = |monitor: &mut Terminal, wanted: &str| {
+        shows(monitor, LINKS, &["Fingerprint ", wanted]);
+        assert!(!monitor.screen().contains("Forget"), "dropped");
+    };
+    row(&mut monitor, "[ Pair ] [ Edit ] [ Disconnect ]");
+    monitor.send("\x1b[Z").unwrap();
+    row(&mut monitor, "[ Pair ] [ Edit ] [ Close ]");
+    focused(&mut monitor, LINKS, "[ Close ]");
+    monitor.send("\x1b[3~").unwrap();
+    focused(&mut monitor, FORGET, "[ Cancel ]");
+    leave(monitor);
+    pi.finish();
+    hub.assert_clean();
+}
+
 /// LNK-06 (Monitor, #1488): each wheel notch over the dialog moves the
 /// highlight one relay, stopping at the ends, and the detail strip and the
 /// commands follow it; over an open form, over the Forget confirmation and
@@ -579,7 +691,7 @@ fn lnk_06_the_wheel_moves_the_highlight_on_the_table_alone() {
     let over = cell_of(&monitor.screen(), &prints[0]);
     turn(&mut monitor, Mouse::WheelUp, over);
     turn(&mut monitor, Mouse::WheelDown, over);
-    shows(&mut monitor, LINKS, &[&prints[1], "P Pair  D Disconnect"]);
+    shows(&mut monitor, LINKS, &[&prints[1], LINKED_BUTTONS]);
     turn(&mut monitor, Mouse::WheelDown, over);
     turn(&mut monitor, Mouse::WheelUp, (25, 0));
 
@@ -755,7 +867,7 @@ fn pair_09_the_dialog_pairs_names_and_pairs_again() {
         types(&mut monitor, &format!("{typed}\t{pin}\r"));
         shows(&mut monitor, LINKS, &["Pair with a relay", said]);
         monitor.send(ESCAPE).unwrap();
-        shows(&mut monitor, LINKS, &["P Pair"]);
+        shows(&mut monitor, LINKS, &["[ P Pair ]"]);
     }
     let pin = relay.mint();
     let digits: String = pin.chars().filter(char::is_ascii_digit).collect();
@@ -814,7 +926,7 @@ fn pair_09_the_dialog_pairs_names_and_pairs_again() {
     });
     row(&mut monitor, &["yak", "Pair again", RELEASE, &address]);
     monitor.send("\x1b[B").unwrap();
-    shows(&mut monitor, LINKS, &["P Pair again  E Edit"]);
+    shows(&mut monitor, LINKS, &["[ P Pair again ] [ E Edit ]"]);
     monitor.send("p").unwrap();
     let again = format!("Pair again with yak at {address}");
     shows(

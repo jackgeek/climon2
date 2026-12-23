@@ -24,7 +24,11 @@ use climon2_link_peers::{
     proxy::Proxy,
     stand_in::{Defect, Script, StandInRelay, archive},
 };
-use climon2_test_term::{HostModel, HostSettings, JobShape, Options, Terminal, rerun_outside};
+use climon2_test_term::{
+    HostModel, HostSettings, JobShape, Options, Terminal,
+    dialog::{LINKED_BUTTONS, waiting_buttons},
+    rerun_outside,
+};
 use portable_pty::CommandBuilder;
 use std::{
     collections::BTreeMap,
@@ -494,7 +498,7 @@ fn dialog(screen: &str) -> Option<Vec<String>> {
 /// drawer, which the dialog does not open over (KEY-04, #851).
 fn open(monitor: &mut Terminal) -> Vec<String> {
     unmodal_then(monitor, "\x1dl");
-    in_box(monitor, LINKS, &["P Pair"])
+    in_box(monitor, LINKS, &["[ P Pair ]"])
 }
 
 /// Closes the links dialog with Escape, and waits until it has gone.
@@ -543,7 +547,7 @@ fn relay_print(hub: &Hub, index: usize) -> String {
 /// It lists each relay with its name, state, release, address and the day
 /// it last linked, in each of the six states; the detail strip gives the
 /// highlighted relay's fingerprint and pairing date, and why its link is
-/// down and what happens next; the key bar offers what applies. The key
+/// down and what happens next; the buttons are for what applies. The key
 /// bindings screen lists its command (#853), and Escape closes the
 /// dialog, back to what it covered.
 fn dlg_01_the_dialog_lists_every_relay_in_its_state(model: HostModel) {
@@ -564,7 +568,7 @@ fn dlg_01_the_dialog_lists_every_relay_in_its_state(model: HostModel) {
             "To pair with one, run c2 relay on that machine and press p there",
             "for a PIN, then press P here and type the relay's address and PIN.",
             separator.as_str(),
-            "P Pair  Esc Close",
+            "[ P Pair ] [ Esc Close ]",
         ]
     );
     close(&mut monitor);
@@ -629,31 +633,27 @@ fn dlg_01_the_dialog_lists_every_relay_in_its_state(model: HostModel) {
             relay_print(&hub, index)
         )
     };
-    in_box(
-        &mut monitor,
-        LINKS,
-        &[&print(0), "P Pair  D Disconnect  E Edit  Del"],
-    );
+    in_box(&mut monitor, LINKS, &[&print(0), LINKED_BUTTONS]);
     let cases: [(usize, &str, &str); 4] = [
         (
             1,
             "on hold; retrying every minute, next attempt in ",
-            "P Pair  D Disconnect  R Reconnect  E Edit",
+            waiting_buttons(),
         ),
         (
             2,
             "incompatible; upgrade climon2 on this machine, next attempt in ",
-            "P Pair  D Disconnect  R Reconnect  E Edit",
+            waiting_buttons(),
         ),
         (
             3,
             "disconnected; not dialling until you reconnect it",
-            "P Pair  R Reconnect  E Edit",
+            "[ P Pair ] [ E Edit ] [ R Reconnect ]",
         ),
         (
             4,
             "the relay no longer remembers this monitor; not dialling until you pair again",
-            "P Pair again  E Edit",
+            "[ P Pair again ] [ E Edit ]",
         ),
     ];
     for (index, why, keys) in cases {

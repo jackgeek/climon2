@@ -6,6 +6,22 @@
 /// The links dialog's title, set into its top edge.
 pub const LINKS: &str = " links ";
 
+/// How the links dialog's row of buttons starts, with key hints on, for a
+/// linked relay (links-dialog.md, "Buttons").
+pub const LINKED_BUTTONS: &str = "[ P Pair ] [ E Edit ] [ D Disconnect ] [ Del";
+
+/// How it starts for a relay waiting to be dialled again. That relay has
+/// every button, and where Delete's key takes two keys to press and so more
+/// cells to name, the whole row is too wide for the dialog and drops its
+/// keys.
+pub const fn waiting_buttons() -> &'static str {
+    if climon2_platform::presentation::forward_delete_needs_fn() {
+        "[ Pair ] [ Edit ] [ Disconnect ] [ Reconnect ]"
+    } else {
+        "[ P Pair ] [ E Edit ] [ D Disconnect ] [ R Reconnect ]"
+    }
+}
+
 /// The lines inside the box on `screen` whose top edge starts with
 /// `title`, without its line or the spaces that pad them, an inner rule
 /// as its `─` alone; none while it is not drawn whole.

@@ -134,9 +134,18 @@ between buttons, and Space or Enter presses the focused one. The focused
 button is bold on the highlight's fill. A relay command's key still works
 wherever the focus is.
 
+The dialog opens with the focus on the table. The focus stays on its command
+while the buttons change with the highlighted relay, and moves to
+`[ Esc Close ]` when that command's button goes. A link can change at any
+moment, so once the focus has moved that way, or the highlighted relay is
+gone, Space, Enter and a click press nothing until the screen has shown it.
+After a form or the Forget confirmation closes, the focus is
+back on the button that opened it.
+
 A row of buttons too wide for the dialog drops the key letters first, then
 whole buttons from its end, but never the focused one; the keys of the buttons
-it drops still work.
+it drops still work. On a host too short for the whole dialog the buttons
+stay, and what is between the table and them goes first.
 
 ## Relay commands
 

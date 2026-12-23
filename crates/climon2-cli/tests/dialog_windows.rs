@@ -68,7 +68,7 @@ fn open(monitor: &mut Terminal) {
     escape(monitor);
     drawer::wait_closed(monitor);
     monitor.send("\x1dl").unwrap();
-    shows(monitor, LINKS, &["P Pair"]);
+    shows(monitor, LINKS, &["[ P Pair ]"]);
 }
 
 /// The key fingerprint of the relay `hub` remembers at `index`.
@@ -136,7 +136,7 @@ fn pair_09_the_dialog_pairs_names_and_pairs_again() {
             monitor.send(format!("{typed}\t12345678\r")).unwrap();
             shows(&mut monitor, LINKS, &["Pair with a relay", said]);
             escape(&mut monitor);
-            shows(&mut monitor, LINKS, &["P Pair"]);
+            shows(&mut monitor, LINKS, &["[ P Pair ]"]);
         }
         let pin = relay.mint();
         let digits: String = pin.chars().filter(char::is_ascii_digit).collect();
@@ -180,7 +180,7 @@ fn pair_09_the_dialog_pairs_names_and_pairs_again() {
         relay.forget(&own[..9]);
         row(&mut monitor, &["yak", "Pair again", RELEASE, &address]);
         monitor.send("\x1b[B").unwrap();
-        shows(&mut monitor, LINKS, &["P Pair again  E Edit"]);
+        shows(&mut monitor, LINKS, &["[ P Pair again ] [ E Edit ]"]);
         monitor.send("p").unwrap();
         let again = format!("Pair again with yak at {address}");
         shows(
@@ -247,7 +247,7 @@ fn vs_codes_escapes_close_a_modal_each_with_a_focus_report_right_behind_them() {
             let closed = monitor.wait_for_screen(|screen| !dialog_shown(screen));
             assert!(closed.is_ok(), "{closed:?}");
             monitor.send("\x1dl").unwrap();
-            shows(&mut monitor, LINKS, &["P Pair"]);
+            shows(&mut monitor, LINKS, &["[ P Pair ]"]);
         }
         escape(&mut monitor);
         hub.leave(monitor);

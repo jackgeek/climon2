@@ -55,6 +55,11 @@ impl Button {
         }
     }
 
+    /// The button, pressed by `key` too wherever the focus is, if any.
+    pub(crate) fn keyed(self, key: Option<String>) -> Self {
+        Self { key, ..self }
+    }
+
     /// `[ Name ]`, or while it is `keyed` `[ Key Name ]`.
     fn text(&self, keyed: bool) -> String {
         let key = self.key.as_ref().filter(|_| keyed);
@@ -149,10 +154,18 @@ impl Foot {
         self.at.checked_sub(self.fields)
     }
 
-    /// Whether `button` is the last, which does what the dialog is for;
-    /// any before it cancels.
+    /// Whether `button` is the last, which in a form or a confirmation does
+    /// what the dialog is for; any before it cancels.
     pub(crate) fn confirms(&self, button: usize) -> bool {
         button + 1 == self.buttons
+    }
+
+    /// There are now `buttons` buttons, and a focus on a button is on the
+    /// one at `focused`. None is drawn yet.
+    pub(crate) fn change(&mut self, buttons: usize, focused: Option<usize>) {
+        self.buttons = buttons;
+        self.at = focused.map_or(self.at, |button| self.fields + button);
+        self.hide();
     }
 
     /// Takes a key: it moves the focus, or presses the focused button,
@@ -231,10 +244,7 @@ mod tests {
 
     /// Three buttons, the last without a key.
     fn buttons() -> [Button; 3] {
-        let keyed = |key: &str, button| Button {
-            key: Some(key.to_owned()),
-            ..button
-        };
+        let keyed = |key: &str, button: Button| button.keyed(Some(key.to_owned()));
         [
             keyed("P", Button::new("Pair")),
             keyed("Del", Button::danger("Forget")),

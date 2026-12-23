@@ -221,8 +221,9 @@ table, forms and rules and changes how you reach and use them (see the
 - Pair, edit, disconnect, reconnect and forget are commands: "Pair relay",
   "Edit relay", "Disconnect relay", "Reconnect relay" and "Forget relay". They
   act on the highlighted relay, and only while the dialog is open. Inside it
-  their keys are `P`, `E`, `D`, `R` and Del, with no escape prefix, and the
-  key bar lists the ones that apply. You can also run them from the command
+  their keys are `P`, `E`, `D`, `R` and Del, with no escape prefix, and a
+  row of buttons shows the ones that apply. Tab moves to the buttons, Left and
+  Right move between them, and Space, Enter or a click presses one. You can also run them from the command
   palette over the dialog.
 - The escape prefix then `?` opens the key bindings screen in place of
   today's help, but not over the dialog. It lists these commands under

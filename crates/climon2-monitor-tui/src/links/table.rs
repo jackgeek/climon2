@@ -1,7 +1,8 @@
 //! The links dialog's table (#863, links-dialog.md): its keys move the
 //! highlight by rows and by pages without wrapping, keeping it in view, a
 //! wheel notch moves it a row, Escape closes the dialog, and a click on a
-//! relay's row highlights it.
+//! relay's row highlights it. The buttons under it (#1487) take the keys
+//! that move the focus and press, and the clicks on them, first.
 use super::*;
 
 /// How far each key on the table moves the highlight: by rows and by
@@ -16,12 +17,31 @@ const MOVES: [(Press<'static>, isize, isize); 6] = [
 ];
 
 impl LinksDialog {
-    /// Input on the table, with no form open.
-    pub(super) fn table_input(&mut self, input: &Routed, relays: &[RelayView]) {
+    /// Input on the table and its buttons, with no form open. Returns what
+    /// to ask the monitor for.
+    pub(super) fn table_input(&mut self, input: &Routed, relays: &[RelayView]) -> Option<Linking> {
+        let relay = self.highlighted(relays);
+        let bar = self.bar.get_mut();
+        bar.follow(relay);
+        if let Some(act) = bar.input(input) {
+            return self.act(act, relay);
+        }
         if let Routed::Mouse(mouse) = input {
             self.mouse(*mouse, relays);
         } else if let Some(press) = press(input) {
             self.table_key(press, relays);
+        }
+        None
+    }
+
+    /// Does what a pressed button does, on `relay`, the highlighted one.
+    fn act(&mut self, act: Act, relay: Option<&RelayView>) -> Option<Linking> {
+        match act {
+            Act::Run(command) => self.run(command, relay),
+            Act::Close => {
+                self.close();
+                None
+            }
         }
     }
 
@@ -71,6 +91,7 @@ impl LinksDialog {
     fn highlight(&mut self, relays: &[RelayView], index: usize) {
         if let Some(relay) = relays.get(index) {
             self.highlighted = Some(relay.relay);
+            self.bar.get_mut().chosen(relay.relay);
         }
     }
 }
@@ -169,7 +190,7 @@ mod tests {
 
     /// LNK-06 (pure supplement, #1488): each wheel notch over the dialog
     /// moves the highlight one relay, stopping at the ends and asking for
-    /// nothing, and the key bar follows it; with a form open or over the
+    /// nothing, and the buttons follow it; with a form open or over the
     /// Forget confirmation it does nothing, and with no relay there is
     /// nothing to move.
     #[test]

@@ -373,7 +373,7 @@ fn loss_08_an_address_edit_and_reconnect_dial_at_once() {
         escape(&mut monitor);
         drawer::wait_closed(&mut monitor);
         monitor.send("\x1dl").unwrap();
-        in_box(&mut monitor, LINKS, &["P Pair"]);
+        in_box(&mut monitor, LINKS, &["[ P Pair ]"]);
         let proxied = proxy.address().to_string();
         row(&mut monitor, &["yak", "Linked", RELEASE, &proxied]);
         row(&mut monitor, &["held", "On hold"]);
