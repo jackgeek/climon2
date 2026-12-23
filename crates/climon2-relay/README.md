@@ -272,7 +272,15 @@ events, and boxes to pair, forget and stop (#510). All of it runs within
   client is shut down at once, which sends the daemon a deliberate Leave
   and waits at most `deadlines.leave_ms` for it, so no session ends because
   a link ended; its connection's thread waits until every stream's client
-  is cleaned up and joined.
+  is cleaned up and joined. On a link with the `yield-v1` link capability
+  in use (#1312, ADR 0019), a client whose Open selected `yield-v1` and
+  that controls its session, or has a Take control or Retake unanswered,
+  is first sent a Yield, so the Leave promotes nobody
+  (`streams/parting.rs`); it is shut down when that Yield is answered or
+  refused, or `deadlines.operation_ms` later on the relay's clock. The
+  relay's Hello lists the capability (`links.rs`), and the relay carries
+  Yield, Retake, their answers and Last screen begin only as records: it
+  decides nothing about any of them.
 - **Upgrade restart** (#509; resolution #194, items 15-19). The relay
   reads its installation's `current` every half second (`upgrade.rs`). Once
   it names a version other than the one current at the start, the relay

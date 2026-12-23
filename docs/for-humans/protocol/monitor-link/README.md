@@ -109,8 +109,8 @@ Records on a session stream:
 | [Stream ended](stream-ended.md) | `0x24` | Relay -> hub monitor | Report the client's end. Always the stream's last record. |
 | [Credit](credit.md) | `0x25` | Hub monitor -> relay | Grant more event bytes. |
 | [Request refused](request-refused.md) | `0x26` | Relay -> hub monitor | Report a request the client library did not accept. |
-| [Request](request.md) | `0x41` to `0x4d` | Hub monitor -> relay | One client interface request. |
-| [Event](event.md) | `0x81` to `0x90` | Relay -> hub monitor | One client interface event. |
+| [Request](request.md) | `0x41` to `0x4f` | Hub monitor -> relay | One client interface request. |
+| [Event](event.md) | `0x81` to `0x91` | Relay -> hub monitor | One client interface event. |
 
 ## Connection lifecycle
 
@@ -451,14 +451,31 @@ tokens the other end lists. A capability is in use when both ends list it, so
 both ends of a link hold the same set of capabilities in use. A token an end
 does not list itself means nothing to it and is ignored. Capabilities are the
 only way to add a record without a new link revision. Link revision 1 defines
-none yet, so no release lists one.
+one:
+
+| Token | What it adds | Without it in use |
+|---|---|---|
+| `yield-v1` | The Yield and Retake [requests](request.md) `0x4e` and `0x4f`, their results in a Response, and the Last screen begin [event](event.md) `0x91`. | Neither end sends any of them, and one that arrives is an unknown tag: a [protocol violation](#protocol-violations). The hub monitor does not ask for the `yield-v1` client family, so a remote session is never yielded and keeps its control in the background. |
+
+Every hub monitor and every relay lists `yield-v1`
+([#1312](https://github.com/jackgeek/climon2/issues/1312),
+[ADR 0019](../../../adr/0019-control-follows-showing.md)). A capability
+changes what a link carries and nothing about what a request is allowed to
+do: each request is still submitted to the client library unchanged, and the
+[session daemon](../../../../GLOSSARY.md#sessions) decides it as it does for
+a local monitor.
+
+When a link with `yield-v1` in use ends, the relay sends a Yield for each
+session it controls for the hub monitor, or has asked to control with no
+answer yet, before it leaves that session. It waits for the answer no
+longer than the client library's operation deadline, then leaves whatever
+came. On any other link it leaves at once, as before.
 
 Before any release, link revision 1 was changed in place so that each end
 learns the other's tokens
 ([#1311](https://github.com/jackgeek/climon2/issues/1311)). Before, a Hello
 listed none and tokens received were dropped. The bytes on the wire did not
-change. The first capability planned is the one that carries Yield and
-Retake ([ADR 0019](../../../adr/0019-control-follows-showing.md)).
+change. `yield-v1` was the first capability defined.
 
 Link capabilities are separate from the client library's capabilities, which
 [Stream opened](stream-opened.md) passes through for each session. A
@@ -491,4 +508,5 @@ Clipboard event `0x8f`
 | Keepalive and redial | [#477](https://github.com/jackgeek/climon2/issues/477) |
 | Bytes, records and layouts | [#480](https://github.com/jackgeek/climon2/issues/480) |
 | Annotations across a link | [#616](https://github.com/jackgeek/climon2/issues/616) |
+| Yield, Retake and the last screen across a link | [ADR 0019](../../../adr/0019-control-follows-showing.md), [#1312](https://github.com/jackgeek/climon2/issues/1312) |
 | A clipboard copy is held by the session daemon and pulled across a link | [ADR 0023](../../../adr/0023-clipboard-copy-is-held-by-the-session-daemon-and-pulled.md) |
