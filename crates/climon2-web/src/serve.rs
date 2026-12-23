@@ -12,7 +12,7 @@ use crate::{
     setup::Setup,
     site::Site,
     views::{News, Views},
-    visitors::{MOST, Visitors},
+    visitors::{Desk, MOST, Visitors},
 };
 use climon2_platform::{
     randomness,
@@ -133,8 +133,9 @@ fn port(listeners: &[TcpListener]) -> io::Result<u16> {
 /// One turn, at `now`, which was read after the wait that found `ready`:
 /// does what is due at `now`, attends to the visitors, the web views and
 /// the commands that sent some and admits the new connections. A visitor
-/// whose time to sign in is up at `now` is closed before anything it sent
-/// is read. What happened to a pairing meanwhile is recorded and told to
+/// whose time is up at `now` is closed before anything it sent is read.
+/// What the visitors were refused is counted, and leaves as one summary
+/// when a minute of the run is over. What happened to a pairing meanwhile is recorded and told to
 /// the command that started it.
 fn turn(hall: &mut Hall<'_>, ready: &[bool], now: Now, records: &mut Records) -> io::Result<()> {
     let (accepting, calling) = ready.split_at(hall.listeners.len());
@@ -155,11 +156,13 @@ fn turn(hall: &mut Hall<'_>, ready: &[bool], now: Now, records: &mut Records) ->
     hall.views.admit(signed, now.monotonic);
     let listening = hall.listeners.iter().zip(accepting);
     for (listener, _) in listening.filter(|(_, ready)| **ready) {
-        admit(|| waiting_on(listener), now, &mut hall.visitors);
+        let visitors = &mut hall.visitors;
+        admit(|| waiting_on(listener), now, visitors, &mut site.at(now));
     }
     for event in hall.control.turn(commanding, site, page::BUILD, now) {
         records.pairing(now, &event);
     }
+    records.visitors(now, site.refused());
     Ok(())
 }
 
@@ -213,13 +216,19 @@ fn patience(held: &[bool]) -> Duration {
 /// Admits the connections that `waiting` gives until it has none: at most
 /// as many in a turn as are held at once, so connections that keep coming
 /// cannot keep the web monitor from its visitors or from its stop. The
-/// next turn admits the rest.
-fn admit(mut waiting: impl FnMut() -> Option<TcpStream>, now: Now, visitors: &mut Visitors) {
+/// next turn admits the rest. `desk` is told of each visitor that made
+/// room for a newer one.
+fn admit(
+    mut waiting: impl FnMut() -> Option<TcpStream>,
+    now: Now,
+    visitors: &mut Visitors,
+    desk: &mut dyn Desk,
+) {
     for _ in 0..MOST {
         let Some(stream) = waiting() else {
             return;
         };
-        visitors.admit(stream, now.monotonic);
+        visitors.admit(stream, now.monotonic, desk);
     }
 }
 
@@ -228,6 +237,9 @@ fn admit(mut waiting: impl FnMut() -> Option<TcpStream>, now: Now, visitors: &mu
 fn waiting_on(listener: &TcpListener) -> Option<TcpStream> {
     listener.accept().ok().map(|(stream, _)| stream)
 }
+
+#[cfg(test)]
+mod counted;
 
 #[cfg(test)]
 pub(crate) mod tests {
@@ -656,18 +668,17 @@ pub(crate) mod tests {
         };
         let (_clients, mut waiting): (Vec<_>, Vec<_>) = (0..70).map(|_| connected()).unzip();
         let mut visitors = Visitors::of(7280);
-        admit(|| waiting.pop(), START, &mut visitors);
+        let mut desk = crate::visitors::tests::desk();
+        admit(|| waiting.pop(), START, &mut visitors, &mut desk);
         assert_eq!((waiting.len(), visitors.len()), (6, 64));
         let mut asked = 0;
-        admit(
-            || {
-                asked += 1;
-                None
-            },
-            START,
-            &mut visitors,
-        );
+        let none = || {
+            asked += 1;
+            None
+        };
+        admit(none, START, &mut visitors, &mut desk);
         assert_eq!((asked, visitors.len()), (1, 64));
+        assert_eq!(desk.1, [], "nobody made room");
     }
 
     /// The stop is checked before anything else, and a stopped web monitor
@@ -769,7 +780,12 @@ pub(crate) mod tests {
         let mut stream = TcpStream::connect(address).unwrap();
         stream.write_all(request.as_bytes()).unwrap();
         stream.set_nonblocking(true).unwrap();
-        // The connection is admitted, and its request is not read yet.
+        // The connection is admitted a second before the code's two
+        // minutes are over, and its request is not read yet.
+        time.set(Now {
+            monotonic: START.monotonic + CODE_LASTS - Duration::from_secs(1),
+            ..START
+        });
         give_up::wait_for("the visitor to be admitted", || {
             timed(&mut hall, &mut clock, &mut records).unwrap();
             (hall.visitors.len() == 1).then_some(())

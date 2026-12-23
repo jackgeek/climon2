@@ -20,14 +20,10 @@ use crate::{
 };
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde_json::Value;
-use std::{fmt, time::Duration};
+use std::fmt;
 
 /// The bytes of a challenge's nonce.
 pub(crate) const NONCE_BYTES: usize = 32;
-
-/// How long a connection has to sign in, from the moment it was accepted
-/// (resolution #1134, item 25).
-pub(crate) const WITHIN: Duration = Duration::from_secs(10);
 
 /// What begins the signed bytes, so that a signature made to sign in can
 /// be taken for nothing else.

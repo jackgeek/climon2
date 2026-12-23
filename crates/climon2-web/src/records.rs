@@ -9,6 +9,7 @@ use crate::{
     control, heartbeat,
     log::Log,
     pairing::{self, Ending, Event, Happened},
+    refused::{self, Counts, Minutes, Reason},
     request,
     running::StillRunning,
     settings,
@@ -22,6 +23,8 @@ pub(crate) struct Records {
     log: Log,
     terminal: Lines,
     running: StillRunning,
+    /// When the next summary of the visitors is due.
+    minutes: Minutes,
 }
 
 impl Records {
@@ -31,6 +34,7 @@ impl Records {
             log,
             terminal,
             running: StillRunning::since(started.monotonic),
+            minutes: Minutes::since(started.monotonic),
         }
     }
 
@@ -44,6 +48,8 @@ impl Records {
             listen = %listening,
             settings = %settings::effective(serving.config())?,
             visitors_most = visitors::MOST,
+            visitor_ms_most = visitors::WITHIN.as_millis(),
+            visitors_summary_ms = refused::EVERY.as_millis(),
             request_head_bytes_most = visitors::HEAD_MOST,
             request_headers_most = visitors::HEADERS_MOST,
             request_body_bytes_most = request::BODY_MOST,
@@ -78,6 +84,40 @@ impl Records {
     /// what is due then.
     pub(crate) fn turn(&mut self, now: Now) {
         self.running.record(now.monotonic);
+        self.tell_trouble(now);
+    }
+
+    /// A turn of the web monitor's loop ends at `now`, with `refused`
+    /// holding what its visitors were refused since the last summary (D5,
+    /// D14, M39). At each whole minute of the run, the numbers there are
+    /// leave as one record and one line, by reason, and none are left. A
+    /// minute with nothing refused leaves nothing. So there is at most one
+    /// summary a minute, whatever the visitors do.
+    pub(crate) fn visitors(&mut self, now: Now, refused: &mut Counts) {
+        if !self.minutes.due(now.monotonic) {
+            return;
+        }
+        let Some(counts) = refused.take() else {
+            return;
+        };
+        tracing::info!(
+            total = counts.total(),
+            address = counts.of(Reason::Address),
+            path = counts.of(Reason::Path),
+            origin = counts.of(Reason::Origin),
+            headers = counts.of(Reason::Headers),
+            body = counts.of(Reason::Body),
+            build = counts.of(Reason::Build),
+            request = counts.of(Reason::Request),
+            not_http = counts.of(Reason::NotHttp),
+            not_paired = counts.of(Reason::NotPaired),
+            no_pairing = counts.of(Reason::NoPairing),
+            displaced = counts.of(Reason::Displaced),
+            deadline = counts.of(Reason::Deadline),
+            "visitors refused"
+        );
+        let line = format!("visitors refused: {} ({})", counts.total(), counts.said());
+        self.say(now, &line);
         self.tell_trouble(now);
     }
 
@@ -151,6 +191,16 @@ pub(crate) fn preference_not_saved(field: &str, error: &io::Error) {
     tracing::warn!(field, %error, "web view preference not saved");
 }
 
+/// A visitor was refused for `reason` (D5, D7, D8). It is one record at the
+/// most detailed level, which holds the reason and nothing the visitor
+/// sent: no address and no description of a browser. A failed credential
+/// check has no record of its own at any level.
+pub(crate) fn visitor_refused(reason: Reason) {
+    if reason.listed() {
+        tracing::debug!(reason = reason.word(), "visitor refused");
+    }
+}
+
 /// Where a pairing is started with `c2 web pair`.
 const SERVING_MACHINE: &str = "this machine";
 /// The method of a pairing that a code started.
@@ -170,7 +220,7 @@ pub(crate) mod tests {
     use super::*;
     use crate::{
         listen::tests::any_port,
-        log::tests::{Held, logged},
+        log::tests::{Held, logged, logged_at},
         start,
         terminal::tests::Printed,
     };
@@ -214,6 +264,89 @@ pub(crate) mod tests {
         value.split(' ').next().unwrap()
     }
 
+    /// WLOG-03 (D5, D14, M39): what the visitors were refused leaves as
+    /// one record and one line at each whole minute of the run, by reason,
+    /// and not a millisecond before. Nothing is left to count twice, and a
+    /// minute with nothing refused leaves nothing.
+    #[test]
+    fn wlog_03_the_visitors_are_one_record_and_one_line_a_minute_by_reason() {
+        let milli_before = Now {
+            monotonic: Duration::from_millis(59_999),
+            ..after(59)
+        };
+        let mut refused = Counts::default();
+        let (log, printed) = recorded(usize::MAX, |records| {
+            for (times, reason) in Reason::ALL.into_iter().enumerate() {
+                (0..=times).for_each(|_| refused.count(reason));
+            }
+            records.visitors(milli_before, &mut refused);
+            assert_eq!(refused.total(), 78, "not due yet");
+            records.visitors(after(60), &mut refused);
+            assert_eq!(refused.total(), 0, "taken");
+            // Nothing was refused in the second minute.
+            records.visitors(after(120), &mut refused);
+            // Refused in the third, and told at its end.
+            refused.count(Reason::Deadline);
+            records.visitors(after(179), &mut refused);
+            records.visitors(after(180), &mut refused);
+            records.visitors(after(180), &mut refused);
+        });
+        let records: Vec<&str> = log.lines().collect();
+        assert_eq!(records.len(), 2, "{log}");
+        assert!(records[0].contains(" INFO "), "{log}");
+        assert!(
+            records[0].ends_with(
+                "visitors refused total=78 address=1 path=2 origin=3 headers=4 body=5 \
+                 build=6 request=7 not_http=8 not_paired=9 no_pairing=10 displaced=11 \
+                 deadline=12"
+            ),
+            "{log}"
+        );
+        assert!(
+            records[1].ends_with(
+                "visitors refused total=1 address=0 path=0 origin=0 headers=0 body=0 \
+                 build=0 request=0 not_http=0 not_paired=0 no_pairing=0 displaced=0 \
+                 deadline=1"
+            ),
+            "{log}"
+        );
+        assert_eq!(
+            printed,
+            "2026-12-23 00:06:09 c2 web: visitors refused: 78 (1 at an address not served, \
+             2 not found, 3 not from the page, 4 with headers too large, \
+             5 with a body too large or not allowed, 6 from another version's page, \
+             7 malformed, 8 not HTTP, 9 not paired, 10 pairing with no code outstanding, \
+             11 displaced by newer connections, 12 unfinished after 10 seconds)\n\
+             2026-12-23 00:08:09 c2 web: visitors refused: 1 (1 unfinished after 10 seconds)\n"
+        );
+    }
+
+    /// WLOG-03 (D5, D7, D8): one refusal is one record at the most detailed
+    /// level, which holds its reason and nothing else, and no record at the
+    /// normal level. A failed credential check has no record of its own at
+    /// any level.
+    #[test]
+    fn wlog_03_a_single_refusal_is_recorded_only_at_the_most_detailed_level() {
+        let refuse_all = || Reason::ALL.into_iter().for_each(visitor_refused);
+        let held = Held::with_room(usize::MAX);
+        logged_at("info", &held, |_| refuse_all());
+        assert_eq!(held.text(), "", "at the normal level");
+        let held = Held::with_room(usize::MAX);
+        logged(&held, |_| refuse_all());
+        let log = held.text();
+        let records: Vec<&str> = log.lines().collect();
+        let listed = Reason::ALL.into_iter().filter(|reason| reason.listed());
+        let expected: Vec<String> = listed
+            .map(|reason| format!("visitor refused reason=\"{}\"", reason.word()))
+            .collect();
+        assert_eq!(records.len(), expected.len(), "{log}");
+        for (record, expected) in records.iter().zip(&expected) {
+            assert!(record.contains(" DEBUG "), "{log}");
+            assert!(record.ends_with(expected.as_str()), "{log}");
+        }
+        assert!(!log.contains("not_paired"), "{log}");
+    }
+
     /// D2, M37, D14: a start leaves one record, with the version, the
     /// addresses, the effective settings and the release's limits, and one
     /// line that names the addresses.
@@ -238,6 +371,8 @@ pub(crate) mod tests {
         assert_eq!(settings["web.pairing_days"], json!(7));
         assert_eq!(settings["web.port"], json!(7280));
         assert_eq!(field(&log, "visitors_most"), "64");
+        assert_eq!(field(&log, "visitor_ms_most"), "10000");
+        assert_eq!(field(&log, "visitors_summary_ms"), "60000");
         assert_eq!(field(&log, "hello_ms_most"), "10000");
         assert_eq!(field(&log, "ping_ms"), "5000");
         assert_eq!(field(&log, "silence_ms_most").trim_end(), "15000");

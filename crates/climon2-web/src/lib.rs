@@ -37,6 +37,7 @@ mod pair;
 mod pairing;
 mod preferences;
 mod records;
+mod refused;
 mod request;
 mod run;
 mod running;

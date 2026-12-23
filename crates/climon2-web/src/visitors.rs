@@ -4,7 +4,9 @@
 //! refusal, each with the fixed headers ([`crate::answers`]).
 //!
 //! No visitor can make the web monitor wait or hold more than a bounded
-//! amount: a connection is only read when it has bytes, and for at most
+//! amount: a connection has [`WITHIN`] from the moment it was accepted,
+//! whatever it has done by then, and is then closed without a word; it is
+//! only read when it has bytes, and for at most
 //! [`TURN_MOST`] bytes before the others get their turn; a request's head
 //! is at most [`HEAD_MOST`] bytes; an answer is written only as fast as
 //! the visitor takes it, at most [`TURN_MOST`] bytes a turn, and its body
@@ -14,18 +16,22 @@
 //! [`request::BODY_MOST`] at most, and answered once those have arrived.
 //!
 //! A visitor that asks for the socket is still a visitor: it is sent a
-//! challenge, and stays one until it has signed in ([`crate::signin`]). It
-//! has [`signin::WITHIN`] from the moment its connection was accepted, and
-//! is then closed without a word. A good answer makes it a web view's
+//! challenge, and stays one until it has signed in ([`crate::signin`]),
+//! within the same [`WITHIN`]. A good answer makes it a web view's
 //! connection, which leaves this module ([`Signed`]). Any other message
 //! closes the socket with "not paired", and so does every answer that
 //! does not sign a browser in: none is told what was wrong. A page of
 //! another build is told to reload before any challenge.
+//!
+//! What a visitor is refused is told to the [`Desk`], which counts it by
+//! reason ([`crate::refused`]): each refusal, a connection that made room
+//! for a newer one and one that reached its time without its answer.
 use crate::{
     answers::{self, Answer},
     browsers::Paired,
+    refused::Reason,
     request::{Opening, Posting},
-    signin::{self, Challenge},
+    signin::Challenge,
     socket::Socket,
 };
 use climon2_platform::waiting::{Interest, Watch};
@@ -42,8 +48,11 @@ use std::{
 mod head;
 mod signing;
 
-/// The most visitors at once (resolution #1134).
+/// The most visitors at once (resolution #1134, item 30).
 pub(crate) const MOST: usize = 64;
+/// How long a visitor's connection lasts at most, from the moment it was
+/// accepted (resolution #1134, items 25 and 30).
+pub(crate) const WITHIN: Duration = Duration::from_secs(10);
 /// The most bytes of a request's first line and headers (web view
 /// protocol, HTTP paths, Refusals).
 pub(crate) const HEAD_MOST: usize = 32 * 1024;
@@ -136,6 +145,12 @@ impl Stage {
         matches!(self, Self::Upgrading(..) | Self::Signing(..))
     }
 
+    /// Whether the visitor has all of its answer, so that the end of its
+    /// connection takes nothing from it.
+    fn answered(&self) -> bool {
+        matches!(self, Self::Answered)
+    }
+
     /// Whether the connection is a socket now: frames are read from it.
     fn socket(&self) -> bool {
         matches!(self, Self::Signing(..) | Self::Closing(_))
@@ -171,15 +186,24 @@ impl Attended {
 
 impl Visitor {
     /// What a turn at `now` comes to for the visitor: over when its time
-    /// to sign in is up, attended to when it is `ready`, and otherwise as
-    /// it was.
+    /// is up, attended to when it is `ready`, and otherwise as it was.
     fn attended(&mut self, ready: bool, now: Duration, port: u16, desk: &mut dyn Desk) -> Attended {
-        if self.stage.signing_in() && now.saturating_sub(self.since) >= signin::WITHIN {
+        if now.saturating_sub(self.since) >= WITHIN {
+            self.cut(Reason::Deadline, desk);
             Attended::Over
         } else if ready {
             self.attend(port, desk)
         } else {
             Attended::Stays
+        }
+    }
+
+    /// The connection is ended for `reason`, which is none of the
+    /// visitor's own doing now. It is counted unless the visitor has all
+    /// of its answer.
+    fn cut(&self, reason: Reason, desk: &mut dyn Desk) {
+        if !self.stage.answered() {
+            desk.refused(reason);
         }
     }
 
@@ -237,6 +261,7 @@ impl Visitor {
     /// Acts on what the bytes read so far are of the request's `head`.
     fn headed(&mut self, head: Head, desk: &mut dyn Desk) -> Step {
         if matches!(head, Head::Malformed) {
+            desk.refused(Reason::NotHttp);
             return Step::Over;
         }
         self.begin(head, desk);
@@ -247,6 +272,10 @@ impl Visitor {
     fn begin(&mut self, head: Head, desk: &mut dyn Desk) {
         match head {
             Head::Complete(answer) => self.answer(answer),
+            Head::Refused(reason, answer) => {
+                desk.refused(reason);
+                self.answer(answer);
+            }
             Head::Post(posting, body) => {
                 self.stage = Stage::Posting(posting, body);
                 self.posted(desk);
@@ -355,6 +384,9 @@ pub(crate) trait Desk {
     /// The paired browser that the message `answer` signs in on the
     /// connection that was sent `challenge`.
     fn admits(&mut self, challenge: &Challenge, answer: &str) -> Option<Paired>;
+
+    /// A visitor was refused, or its connection ended, for `reason`.
+    fn refused(&mut self, reason: Reason);
 }
 
 /// One visitor's turn: takes a `step` at a time until one is not
@@ -394,13 +426,15 @@ impl Visitors {
 
     /// Takes a connection that was accepted at `now`, on the monotonic
     /// clock. With [`MOST`] already there, the oldest is closed to make
-    /// room.
-    pub(crate) fn admit(&mut self, stream: TcpStream, now: Duration) {
+    /// room, which `desk` is told unless that one had its answer.
+    pub(crate) fn admit(&mut self, stream: TcpStream, now: Duration, desk: &mut dyn Desk) {
         if stream.set_nonblocking(true).is_err() {
             return;
         }
-        if self.visitors.len() >= MOST {
-            self.visitors.pop_front();
+        if self.visitors.len() >= MOST
+            && let Some(oldest) = self.visitors.pop_front()
+        {
+            oldest.cut(Reason::Displaced, desk);
         }
         self.visitors.push_back(Visitor {
             stream,
@@ -430,9 +464,9 @@ impl Visitors {
     /// each answer to a challenge. Gives the connections that signed in,
     /// which are no visitors' any more.
     ///
-    /// First, a connection that asked for the socket and has not signed
-    /// in [`signin::WITHIN`] after it was accepted, at `now` on the
-    /// monotonic clock, is closed without a word, whatever it has sent.
+    /// First, a connection that is still a visitor's [`WITHIN`] after it
+    /// was accepted, at `now` on the monotonic clock, is closed without a
+    /// word, whatever it has sent.
     pub(crate) fn attend(
         &mut self,
         ready: &[bool],
@@ -481,7 +515,7 @@ pub(crate) mod tests {
     /// A desk whose pairing requests `posts` answers. Every challenge has
     /// the nonce [`NONCE`], and the one paired browser is the example key
     /// at [`HERE`].
-    struct Posts<F>(F);
+    pub(crate) struct Posts<F>(F, pub(crate) Vec<Reason>);
 
     impl<F: FnMut(&Posting, &[u8]) -> Answer> Desk for Posts<F> {
         fn post(&mut self, posting: &Posting, body: &[u8]) -> Answer {
@@ -495,11 +529,21 @@ pub(crate) mod tests {
         fn admits(&mut self, challenge: &Challenge, answer: &str) -> Option<Paired> {
             challenge.admits(answer, &[paired_at(HERE, "Mine")])
         }
+
+        fn refused(&mut self, reason: Reason) {
+            self.1.push(reason);
+        }
     }
 
-    /// A desk that is asked for no pairing.
-    fn desk() -> impl Desk {
-        Posts(|posting: &Posting, _: &[u8]| -> Answer { panic!("{posting:?} was posted") })
+    /// A pairing request that no test here expects.
+    fn unposted(posting: &Posting, _: &[u8]) -> Answer {
+        panic!("{posting:?} was posted")
+    }
+
+    /// A desk that is asked for no pairing, which keeps what it is told of
+    /// refusals, in order.
+    pub(crate) fn desk() -> Posts<fn(&Posting, &[u8]) -> Answer> {
+        Posts(unposted, Vec::new())
     }
 
     /// Attends to the one visitor, which sends no pairing request.
@@ -541,10 +585,11 @@ pub(crate) mod tests {
         for pieces in [request.len(), 1, 7] {
             let (mut visitor, mut visitors) = visited();
             let mut posted = Vec::new();
-            let mut posts = Posts(|posting: &Posting, body: &[u8]| {
+            let posting = |posting: &Posting, body: &[u8]| {
                 posted.push((posting.clone(), body.to_vec()));
                 Refusal::OBJECT.answer(true)
-            });
+            };
+            let mut posts = Posts(posting, Vec::new());
             for piece in request.as_bytes().chunks(pieces) {
                 visitor.write_all(piece).unwrap();
                 visitors.attend(&[true], AT, &mut posts);
@@ -564,10 +609,11 @@ pub(crate) mod tests {
         let (mut visitor, mut visitors) = visited();
         visitor.write_all(pairing(0).as_bytes()).unwrap();
         let bodies = std::cell::RefCell::new(Vec::new());
-        let mut posts = Posts(|_: &Posting, body: &[u8]| {
+        let posting = |_: &Posting, body: &[u8]| {
             bodies.borrow_mut().push(body.to_vec());
             Refusal::OBJECT.answer(true)
-        });
+        };
+        let mut posts = Posts(posting, Vec::new());
         assert!(!sent(&mut visitor, &mut visitors, &mut posts).is_empty());
         assert_eq!(*bodies.borrow(), [b""]);
 
@@ -582,6 +628,7 @@ pub(crate) mod tests {
         assert_eq!(sent(&mut visitor, &mut visitors, &mut posts), b"");
         assert_eq!(visitors.len(), 0);
         assert_eq!(bodies.borrow().len(), 1);
+        assert_eq!(posts.1, [], "the desk counts what it refuses itself");
     }
 
     /// An answer is written head first, then body, in pieces of 64 KiB at
@@ -648,7 +695,7 @@ pub(crate) mod tests {
             .set_send_buffer_size(READ_BYTES)
             .unwrap();
         let mut visitors = Visitors::of(PORT);
-        visitors.admit(stream, AT);
+        visitors.admit(stream, AT, &mut desk());
         (visitor, visitors)
     }
 
@@ -839,34 +886,69 @@ pub(crate) mod tests {
         assert!(visitor.send());
     }
 
-    /// 64 visitors are held at once and no more: the 65th closes the
-    /// oldest, and only the oldest.
+    /// M30, M39: 64 visitors are held at once and no more: the 65th closes
+    /// the oldest, and only the oldest, which is counted as displaced. One
+    /// that had all of its answer is displaced without being counted.
     #[test]
     fn at_most_64_visitors_are_held_and_the_newest_displaces_the_oldest() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let mut visitors = Visitors::of(PORT);
-        let mut connect = || {
+        let mut desk = desk();
+        let mut connect = |visitors: &mut Visitors| {
             let visitor = TcpStream::connect(address).unwrap();
             give_up::limit_tcp_reads(&visitor);
-            visitors.admit(listener.accept().unwrap().0, AT);
-            (visitor, visitors.len())
+            visitors.admit(listener.accept().unwrap().0, AT, &mut desk);
+            (visitor, visitors.len(), desk.1.clone())
         };
         let mut held: Vec<_> = (1..=MOST)
             .map(|count| {
-                let (visitor, len) = connect();
-                assert_eq!(len, count);
+                let (visitor, len, counted) = connect(&mut visitors);
+                assert_eq!((len, counted), (count, vec![]));
                 visitor
             })
             .collect();
-        let (_newest, len) = connect();
-        assert_eq!(len, MOST);
+        visitors.visitors[1].stage = Stage::Answered;
+        let (_newest, len, counted) = connect(&mut visitors);
+        assert_eq!((len, counted), (MOST, vec![Reason::Displaced]));
         // The oldest was closed: its read ends. The second oldest was not:
         // its read finds nothing yet.
         assert_eq!(held[0].read(&mut [0]).unwrap(), 0);
         held[1].set_nonblocking(true).unwrap();
         let open = held[1].read(&mut [0]).unwrap_err();
         assert_eq!(open.kind(), io::ErrorKind::WouldBlock);
+        // The second oldest has its answer, and is not counted.
+        let (_newer, len, counted) = connect(&mut visitors);
+        assert_eq!((len, counted), (MOST, vec![Reason::Displaced]));
+        held[1].set_nonblocking(false).unwrap();
+        assert_eq!(held[1].read(&mut [0]).unwrap(), 0);
+    }
+
+    /// D5: a request that is refused is counted as the check it failed,
+    /// what is no HTTP request is counted too, and a request that is
+    /// answered is counted as nothing.
+    #[test]
+    fn a_refused_request_is_counted_by_its_reason() {
+        for (request, counted) in [
+            (
+                &b"GET /nothing HTTP/1.1\r\nHost: localhost\r\n\r\n"[..],
+                vec![Reason::Path],
+            ),
+            (
+                b"GET / HTTP/1.1\r\nHost: example.com\r\n\r\n",
+                vec![Reason::Address],
+            ),
+            (b"\x16\x03\x01\x02\x00\x01\x00", vec![Reason::NotHttp]),
+            (b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n", vec![]),
+            (b"GET / HTTP/1.1\r\nHost: localhost\r\n", vec![]),
+        ] {
+            let (mut visitor, mut visitors) = visited();
+            visitor.write_all(request).unwrap();
+            visitor.shutdown(Shutdown::Write).unwrap();
+            let mut desk = desk();
+            sent(&mut visitor, &mut visitors, &mut desk);
+            assert_eq!(desk.1, counted, "{:?}", String::from_utf8_lossy(request));
+        }
     }
 
     /// A visitor that sends without end is read for a turn's worth and no
@@ -877,7 +959,7 @@ pub(crate) mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let mut sender = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
         let mut visitors = Visitors::of(PORT);
-        visitors.admit(listener.accept().unwrap().0, AT);
+        visitors.admit(listener.accept().unwrap().0, AT, &mut desk());
         sender
             .write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
             .unwrap();

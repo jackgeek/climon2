@@ -11,6 +11,7 @@
 //!
 //! A refusal is one fixed status and one fixed line. It repeats nothing
 //! from the request, and is never stored.
+use crate::refused::Reason;
 
 /// A whole answer: its status line and headers, and the body that follows
 /// them, which is none for a `HEAD`.
@@ -132,6 +133,8 @@ pub(crate) fn switching(accept: &str) -> Answer {
 pub(crate) struct Refusal {
     status: &'static str,
     line: &'static str,
+    /// What it is counted as.
+    pub(crate) reason: Reason,
 }
 
 impl Refusal {
@@ -140,27 +143,32 @@ impl Refusal {
     pub(crate) const HEADERS: Self = Self {
         status: "431 Request Header Fields Too Large",
         line: "Request headers too large\n",
+        reason: Reason::Headers,
     };
     /// The request names an address that the web monitor does not serve.
     pub(crate) const ADDRESS: Self = Self {
         status: "421 Misdirected Request",
         line: "climon2: the web monitor is not served at this address. To serve it here, add \
                the address to the web.addresses setting.\n",
+        reason: Reason::Address,
     };
     /// The method and path are not on the closed list.
     pub(crate) const PATH: Self = Self {
         status: "404 Not Found",
         line: "Not found\n",
+        reason: Reason::Path,
     };
     /// The request does not come from the web monitor's own page.
     pub(crate) const ORIGIN: Self = Self {
         status: "403 Forbidden",
         line: "Forbidden\n",
+        reason: Reason::Origin,
     };
     /// The request has a body where none is read, or one over the cap.
     pub(crate) const BODY: Self = Self {
         status: "413 Content Too Large",
         line: "Request body too large or not allowed\n",
+        reason: Reason::Body,
     };
 
     /// The page that asks is of another build than this web monitor, or
@@ -168,6 +176,7 @@ impl Refusal {
     pub(crate) const BUILD: Self = Self {
         status: "409 Conflict",
         line: "This page is from another version of climon2. Reload it.\n",
+        reason: Reason::Build,
     };
     /// The request is not what its path expects: a `POST` whose body is
     /// not the object, or a request for the socket that is no WebSocket
@@ -175,6 +184,7 @@ impl Refusal {
     pub(crate) const OBJECT: Self = Self {
         status: "400 Bad Request",
         line: "Bad request\n",
+        reason: Reason::Request,
     };
 
     /// The refusal as an answer: `whole` with its line, or its status

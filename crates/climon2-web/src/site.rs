@@ -5,7 +5,8 @@
 //! across a restart, and until the file no longer holds it. A pairing
 //! request arrives here as the body of a `POST` that passed every check
 //! ([`crate::request`]), and a command as a message of the command socket
-//! ([`crate::control`]).
+//! ([`crate::control`]). What its visitors were refused is counted here
+//! ([`crate::refused`]), by reason and never one by one.
 //!
 //! Every answer to a pairing request is one of a few fixed JSON objects
 //! with status 200, and every refusal of a code is the same one, whatever
@@ -19,6 +20,8 @@ use crate::{
     json,
     key::PublicKey,
     pairing::{Begun, Browser, Entry, Event, Pairing, Starter, Status},
+    records,
+    refused::{Counts, Reason},
     request::{Post, Posting},
     signin::{Challenge, NONCE_BYTES},
     supplied::Supplied,
@@ -58,6 +61,8 @@ pub(crate) struct Site {
     /// port.
     address: String,
     random: Random,
+    /// What visitors were refused since the last summary.
+    refused: Counts,
 }
 
 /// The text of each member of the JSON object `body` holds, when it has
@@ -90,6 +95,10 @@ impl Desk for Attending<'_> {
         self.site.post(posting, body, self.now)
     }
 
+    fn refused(&mut self, reason: Reason) {
+        self.site.refuse(reason);
+    }
+
     /// The challenge's nonce is 32 bytes of the web monitor's randomness,
     /// new each time.
     fn challenge(&mut self, address: &str) -> io::Result<Challenge> {
@@ -120,6 +129,7 @@ impl Site {
             folder: folder.to_owned(),
             address: answers::localhost(port),
             random,
+            refused: Counts::default(),
         }
     }
 
@@ -128,13 +138,31 @@ impl Site {
         self.pairing.turn(now.monotonic);
     }
 
+    /// A visitor was refused for `reason`: it is counted, and recorded by
+    /// itself only at the most detailed level.
+    fn refuse(&mut self, reason: Reason) {
+        self.refused.count(reason);
+        records::visitor_refused(reason);
+    }
+
+    /// What visitors were refused since this was last taken.
+    pub(crate) fn refused(&mut self) -> &mut Counts {
+        &mut self.refused
+    }
+
     /// The answer to the pairing request `posting` with `body`, at `now`.
+    /// A body that is not what its path expects is counted as a refusal,
+    /// and so is a code that came while none was outstanding.
     pub(crate) fn post(&mut self, posting: &Posting, body: &[u8], now: Now) -> Answer {
         let answered = match posting.post {
             Post::Pair => self.enter(&posting.address, body, now),
             Post::Status => self.status(body),
         };
-        answered.map_or_else(|| Refusal::OBJECT.answer(true), answers::object)
+        let Some(answered) = answered else {
+            self.refuse(Reason::Request);
+            return Refusal::OBJECT.answer(true);
+        };
+        answers::object(answered)
     }
 
     /// `POST /pair`: a browser enters a code. None when the body is not
@@ -147,9 +175,17 @@ impl Site {
             name: Supplied::name(&name).unwrap_or_else(|| Supplied::new(UNNAMED)),
             address: address.to_owned(),
         };
+        self.pairing.turn(now.monotonic);
+        let awaited = self.pairing.awaits_code();
         Some(match self.pairing.enter(&code, browser, now.monotonic) {
             Entry::Waiting => WAITING_FOR_APPROVAL,
-            Entry::Refused => REFUSED,
+            Entry::Refused => {
+                // A wrong code has a record of its own (D6).
+                if !awaited {
+                    self.refuse(Reason::NoPairing);
+                }
+                REFUSED
+            }
         })
     }
 
@@ -631,6 +667,60 @@ pub(crate) mod tests {
         site.start(COMMAND, HERE, AT).unwrap().unwrap();
         let (_, _, refused) = parts(&site.at(late).post(&posting, body.as_bytes()));
         assert_eq!(refused, b"{\"result\":\"refused\"}");
+    }
+
+    /// D5, D6: of what a pairing request is refused, a code that comes
+    /// while none is outstanding is counted, and so is a body that is not
+    /// its path's object. A wrong code is not: it has a record of its own.
+    /// Nothing else is counted: a code that is taken, a browser that asks
+    /// after its pairing, and what the desk is told by the visitors.
+    #[test]
+    fn a_code_with_none_outstanding_and_a_wrong_body_are_counted() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut site = site(&folder);
+        let counted = |site: &mut Site| {
+            let counts = *site.refused();
+            let by = [Reason::NoPairing, Reason::Request].map(|reason| counts.of(reason));
+            (by, counts.total())
+        };
+        assert_eq!(counted(&mut site), ([0, 0], 0));
+        pair(&mut site, "22222222", BASE_POINT, "Phone");
+        assert_eq!(counted(&mut site), ([1, 0], 1), "no code outstanding");
+        site.start(COMMAND, HERE, AT).unwrap().unwrap();
+        pair(&mut site, "22222223", BASE_POINT, "Phone");
+        assert_eq!(counted(&mut site), ([1, 0], 1), "a wrong code");
+        pair(&mut site, "22222222", BASE_POINT, "Phone");
+        status(&mut site, BASE_POINT);
+        assert_eq!(counted(&mut site), ([1, 0], 1), "the code, and a status");
+        pair(&mut site, "22222222", DOUBLED, "Other");
+        assert_eq!(counted(&mut site), ([2, 0], 2), "the code is spent");
+        assert_eq!(posted(&mut site, Post::Pair, HERE, "{}"), bad());
+        assert_eq!(counted(&mut site), ([2, 1], 3));
+        assert_eq!(posted(&mut site, Post::Status, HERE, "[]"), bad());
+        assert_eq!(counted(&mut site), ([2, 2], 4));
+        site.at(AT).refused(Reason::Deadline);
+        assert_eq!(site.refused().of(Reason::Deadline), 1);
+        assert_eq!(site.refused().take().map(|taken| taken.total()), Some(5));
+        assert_eq!(counted(&mut site), ([0, 0], 0), "taken");
+
+        // A code whose two minutes are over when the request is answered
+        // is outstanding no longer, whether or not a turn said so.
+        site.start(COMMAND, HERE, AT).unwrap().unwrap();
+        let body = serde_json::json!({
+            "code": "22222223", "key": key_text(BASE_POINT), "name": "Phone",
+        })
+        .to_string();
+        let posting = Posting {
+            post: Post::Pair,
+            address: HERE.to_owned(),
+            length: body.len(),
+        };
+        let late = Now {
+            monotonic: AT.monotonic + CODE_LASTS,
+            ..AT
+        };
+        site.post(&posting, body.as_bytes(), late);
+        assert_eq!(counted(&mut site), ([1, 0], 1));
     }
 
     /// Cancelling ends the pairing of the place that cancels, and no

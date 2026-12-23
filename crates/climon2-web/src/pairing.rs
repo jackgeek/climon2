@@ -290,6 +290,11 @@ impl Pairing {
         matches!(&self.stage, Stage::Check { code, browser, .. } if entered(code, browser))
     }
 
+    /// Whether a code is outstanding: one that a browser may still enter.
+    pub(crate) fn awaits_code(&self) -> bool {
+        self.outstanding().is_some()
+    }
+
     /// The code that is outstanding, and who started its pairing.
     fn outstanding(&self) -> Option<(Starter, Code)> {
         match &self.stage {
