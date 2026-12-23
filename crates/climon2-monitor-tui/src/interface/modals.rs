@@ -212,9 +212,9 @@ mod tests {
             interface.device.context().modal,
             Some(super::Modal::KeyBindings)
         );
-        // Exit is the ninth command; Enter captures, and Ctrl+A is
+        // Exit is the fifth command; Enter captures, and Ctrl+A is
         // captured for it.
-        interface.input(&b"\x1b[B".repeat(8)).unwrap();
+        interface.input(&b"\x1b[B".repeat(4)).unwrap();
         interface.input(b"\r").unwrap();
         assert!(interface.device.bindings.capturing());
         assert_eq!(interface.input(b"\x01").unwrap(), None);
@@ -405,7 +405,7 @@ mod tests {
             assert!(interface.device.bindings.capturing());
             interface.input(b"\x1b\x1b[I").unwrap();
             // Reset all's confirmation has the backdrop within the screen.
-            interface.input(b"R").unwrap();
+            interface.input(b"\t\t\t\t ").unwrap();
             click(interface, BACKDROP);
             assert!(interface.device.bindings.is_open(), "only cancelled");
             click(interface, BACKDROP);

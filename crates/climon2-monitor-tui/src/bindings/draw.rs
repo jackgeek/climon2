@@ -1,96 +1,234 @@
-//! Drawing the key bindings screen (#853; keys.md, "Key bindings
-//! screen"): the header, every command under its group with its keys in
-//! Direct and Prefixed mode and their source in columns, the line below
-//! the list, and a confirmation centred over the screen.
+//! Drawing the key bindings screen (#853, #1501; keys.md, "Key bindings
+//! screen"): the search, the columns' headings, every command it lists under
+//! its group with its keys in Direct and Prefixed mode and their source, the
+//! line below the list and the buttons, and a confirmation centred over the
+//! screen. The box is as high as the whole list needs, so the search stays
+//! put while it filters.
 use super::*;
-use crate::dialog::{self, Look, cells, last_row};
+use crate::{
+    annotations::wrap,
+    dialog::{self, cells},
+    highlight::lit,
+    paint::HostCursor,
+    theme::Theme,
+};
 
-/// The most cells across: the screen, and a confirmation over it.
+/// The most cells across: the screen, and a confirmation's question.
 const WIDEST: u16 = 96;
-const ASKING: u16 = 60;
+const ASKING: usize = 56;
+/// What the empty search shows after its cursor.
+const PLACEHOLDER: &str = "Search commands";
+
+/// What the screen is drawn with.
+#[derive(Clone, Copy)]
+pub(crate) struct Look {
+    pub(crate) theme: Theme,
+    /// A group's heading ([`crate::theme::Colours::heading`]).
+    pub(crate) heading: Style,
+    /// How every dialog is drawn.
+    pub(crate) dialog: dialog::Look,
+}
 
 /// What the drawn screen tells the frame: where it is, or the confirmation
-/// over it, which a click outside closes; and the capture prompt and any
-/// confirmation, which a toast keeps clear of (#859).
+/// over it, which a click outside closes; the capture prompt and any
+/// confirmation, which a toast keeps clear of (#859); and the search's
+/// cursor, while it has the keys.
 #[derive(Debug, Default)]
 pub(crate) struct Drawn {
     pub(crate) area: Option<Rect>,
     pub(crate) clear: Vec<Rect>,
+    pub(crate) cursor: Option<HostCursor>,
+}
+
+/// The screen's parts, from the top; the list takes the rows the others
+/// leave.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Part {
+    Search,
+    Rule,
+    Headings,
+    List,
+    Reason,
+    Buttons,
+}
+
+const PARTS: [Part; 6] = [
+    Part::Search,
+    Part::Rule,
+    Part::Headings,
+    Part::List,
+    Part::Reason,
+    Part::Buttons,
+];
+
+/// The parts in the order a host too short for them all keeps them, after
+/// the one that has the keys.
+const KEPT: [Part; 6] = [
+    Part::List,
+    Part::Search,
+    Part::Reason,
+    Part::Buttons,
+    Part::Headings,
+    Part::Rule,
+];
+
+/// Where each of [`PARTS`] is in `text`, `first` kept before any other; one
+/// there is no row for has no height.
+fn placed(text: Rect, first: Part) -> [Rect; 6] {
+    let mut kept = KEPT.to_vec();
+    kept.sort_by_key(|part| *part != first);
+    kept.truncate(text.height.into());
+    let spare = text.height.saturating_sub(cells(PARTS.len()));
+    let mut y = text.y;
+    PARTS.map(|part| {
+        let row = u16::from(kept.contains(&part));
+        let height = row + [0, spare][usize::from(part == Part::List)];
+        let area = Rect { y, height, ..text };
+        y = area.bottom();
+        area
+    })
+}
+
+/// A row of the list.
+enum Row {
+    Heading(Group),
+    /// A command, and its place among those listed.
+    Command(Ranked, usize),
 }
 
 impl KeyBindings {
     /// Draws the screen as every dialog is drawn, in `under`, the host
     /// below the band, while it is open: at most 80% of the host's height.
-    pub(crate) fn render(&self, under: Rect, look: Look, buffer: &mut Buffer) -> Drawn {
+    pub(crate) fn render(&self, look: Look, under: Rect, buffer: &mut Buffer) -> Drawn {
+        self.foot.hide();
         if !self.open {
             return Drawn::default();
         }
-        let width = dialog::across(under.width, WIDEST);
-        let most = u32::from(under.bottom()) * 4 / 5;
-        let tallest = dialog::tallest(under, u16::try_from(most).unwrap_or(u16::MAX));
-        let framed = dialog::frame_rows(true, look.lined);
-        let whole = Rect::new(0, 0, width, tallest);
-        let inner = usize::from(dialog::inside(whole, true, look.lined).text.width);
-        let mut lines = vec![self.header(), self.headings(inner)];
-        let list = self.list(inner);
-        // The rows less the line or heading, the header, the headings and
-        // the reason line; the highlighted row at least.
-        let visible = usize::from(tallest.saturating_sub(framed + 3)).max(1);
-        let at = list
-            .iter()
-            .take_while(|(_, index)| *index != Some(self.highlight))
-            .count();
-        let skip = (at + 1).saturating_sub(visible);
-        let shown: Vec<_> = list.into_iter().skip(skip).take(visible).collect();
-        self.page
-            .set(shown.iter().filter(|(_, index)| index.is_some()).count());
-        lines.extend(shown.into_iter().map(|(line, _)| line));
-        lines.push(Line::from(
-            truncate(&self.reason(inner), inner).into_owned(),
-        ));
-        let height = cells(lines.len()).saturating_add(framed).min(tallest);
-        let boxed = dialog::centred(under, (width, height));
-        let content = look.draw(boxed, "key bindings", buffer);
-        Paragraph::new(lines).render(content.text, buffer);
-        let capturing = matches!(self.state, State::Capturing(_));
-        let prompt = capturing.then(|| last_row(content.across));
-        let asked = self.confirmation(under, look, buffer);
+        let boxed = boxed(under, look.dialog.lined);
+        let content = look.dialog.draw(boxed, &self.title(), buffer);
+        let areas = placed(content.text, self.first());
+        let [search, rule, headings, list, reason, buttons] = areas;
+        let cursor = self.search_line(search, buffer);
+        for row in rule.rows() {
+            look.dialog.rule(boxed, row.y, buffer);
+        }
+        let inner = usize::from(content.text.width);
+        let columns = COLUMNS.map(str::to_owned);
+        let heading = Line::from(row(&columns, widths(inner))).style(Style::new().bold());
+        line(&heading, headings, buffer);
+        self.list(look, list, buffer);
+        let said = truncate(&self.reason(inner), inner).into_owned();
+        line(&Line::from(said), reason, buffer);
+        self.buttons(look.theme, buttons, buffer);
+        let prompt = Rect {
+            x: content.across.x,
+            width: content.across.width,
+            ..reason
+        };
+        let prompt = Some(prompt).filter(|prompt| self.capturing() && !prompt.is_empty());
+        let asked = self.confirmation(look, under, buffer);
         Drawn {
             area: asked.or(Some(boxed)),
             clear: prompt.into_iter().chain(asked).collect(),
+            cursor,
         }
     }
 
-    /// `Enhanced keys` or `Legacy keys`, and the prefix.
-    fn header(&self) -> Line<'static> {
+    /// The screen's name, `Enhanced keys` or `Legacy keys`, and the prefix.
+    fn title(&self) -> String {
         let keys = ["Legacy keys", "Enhanced keys"][usize::from(self.enhanced)];
-        Line::from(format!("{keys}  Prefix {}", self.keymap().prefix()))
+        format!(
+            "key bindings \u{b7} {keys} \u{b7} Prefix {}",
+            self.keymap().prefix()
+        )
     }
 
-    fn headings(&self, inner: usize) -> Line<'static> {
-        let widths = widths(inner);
-        let cells = ["Command", "Direct", "Prefixed", "Source"];
-        Line::from(row(&cells.map(str::to_owned), widths)).style(Style::new().bold())
-    }
-
-    /// Each group's bold heading and its commands' rows, with the place in
-    /// [`commands`] of each row's command.
-    fn list(&self, inner: usize) -> Vec<(Line<'static>, Option<usize>)> {
-        let widths = widths(inner);
-        let mut lines = Vec::new();
-        let mut group = None;
-        for (index, command) in commands().into_iter().enumerate() {
-            if group != Some(command.group()) {
-                group = Some(command.group());
-                let heading = Line::from(command.group().name()).style(Style::new().bold());
-                lines.push((heading, None));
-            }
-            let text = row(&self.cells(command), widths);
-            let style =
-                [Style::new(), Style::new().reversed()][usize::from(index == self.highlight)];
-            lines.push((Line::from(Span::styled(text, style)), Some(index)));
+    /// The part that has the keys, which the shortest host shows.
+    fn first(&self) -> Part {
+        if self.capturing() {
+            Part::Reason
+        } else if self.foot.button().is_some() {
+            Part::Buttons
+        } else {
+            Part::List
         }
-        lines
+    }
+
+    /// Whether the list and its buttons have the keys: no capture and no
+    /// confirmation has.
+    fn browsing(&self) -> bool {
+        matches!(self.state, State::Browsing)
+    }
+
+    /// Draws the search in `area`, if it has a row; returns its cursor while
+    /// it has the keys.
+    fn search_line(&self, area: Rect, buffer: &mut Buffer) -> Option<HostCursor> {
+        let cursor = query::draw(&self.query, PLACEHOLDER, area, buffer);
+        cursor.filter(|_| self.browsing() && self.foot.field().is_some())
+    }
+
+    /// Draws the buttons in `area`: none is focused, nor takes a click,
+    /// while a capture or a confirmation has the keys.
+    fn buttons(&self, theme: Theme, area: Rect, buffer: &mut Buffer) {
+        let idle = on_the_list();
+        let foot = [&idle, &self.foot][usize::from(self.browsing())];
+        foot.draw(&BUTTONS.map(|(_, button)| button), theme, area, buffer);
+    }
+
+    /// The commands the query lists, each group's under its heading.
+    fn rows(&self) -> Vec<Row> {
+        let mut rows = Vec::new();
+        let mut above = None;
+        for (index, entry) in self.listed().into_iter().enumerate() {
+            let group = entry.command.group();
+            if above.replace(group) != Some(group) {
+                rows.push(Row::Heading(group));
+            }
+            rows.push(Row::Command(entry, index));
+        }
+        rows
+    }
+
+    /// Draws the list in `area`, scrolled for the highlighted command to be
+    /// in view, or that nothing matches.
+    fn list(&self, look: Look, area: Rect, buffer: &mut Buffer) {
+        let rows = self.rows();
+        if rows.is_empty() {
+            let none = Line::from("No command matches").style(Style::new().italic());
+            return line(&none, area, buffer);
+        }
+        let highlighted = |row: &Row| matches!(row, Row::Command(_, at) if *at == self.highlight);
+        let at = rows.iter().position(highlighted).unwrap_or_default();
+        let skip = (at + 1).saturating_sub(area.height.into());
+        let mut commands = 0;
+        for (row, area) in rows.iter().skip(skip).zip(area.rows()) {
+            match row {
+                Row::Heading(group) => heading(*group, look.heading, area, buffer),
+                Row::Command(entry, index) => {
+                    commands += 1;
+                    self.command(entry, *index, (look.theme, area), buffer);
+                }
+            }
+        }
+        self.page.set(commands);
+    }
+
+    /// Draws the command of `entry`, the one at `index` listed, on the
+    /// one-row `area`, the letters the query matched marked.
+    fn command(
+        &self,
+        entry: &Ranked,
+        index: usize,
+        (theme, area): (Theme, Rect),
+        buffer: &mut Buffer,
+    ) {
+        let width = usize::from(area.width);
+        let text = row(&self.cells(entry.command), widths(width));
+        let highlight = (index == self.highlight).then(|| theme.palette_highlight());
+        lit(highlight, area, buffer, |buffer| {
+            line(&Line::from(text), area, buffer);
+            query::mark(&entry.letters, width, area, theme.palette_match(), buffer);
+        });
     }
 
     /// A command's name, its keys in each mode, a marked key with `*`,
@@ -116,28 +254,20 @@ impl KeyBindings {
     /// last action's message, or the highlighted command's keys in full
     /// when cut, and why each marked key is marked.
     fn reason(&self, inner: usize) -> String {
-        if let State::Capturing(refusal) = &self.state {
-            return self.prompt(refusal.as_deref());
+        if let State::Capturing(command, refusal) = &self.state {
+            return prompt(*command, refusal.as_deref());
         }
         let message = self.message.clone();
         message.unwrap_or_else(|| self.details(inner))
     }
 
-    /// The capture prompt, after the last key's refusal if it was refused.
-    fn prompt(&self, refusal: Option<&str>) -> String {
-        match refusal {
-            Some(refusal) => format!("{refusal}; press another key"),
-            None => format!(
-                "Press a key for {}; Escape cancels",
-                self.highlighted().name()
-            ),
-        }
-    }
-
     /// The highlighted command's keys in full when cut, why each marked
-    /// key is marked, and where take control's key is set.
+    /// key is marked, and where take control's key is set; nothing while
+    /// no command is listed.
     pub(super) fn details(&self, inner: usize) -> String {
-        let command = self.highlighted();
+        let Some(command) = self.highlighted() else {
+            return String::new();
+        };
         let mut parts: Vec<String> = self.cut(command, inner).into_iter().collect();
         let keys = self.keymap().keys(command);
         let only = keys.len() == 1;
@@ -156,46 +286,71 @@ impl KeyBindings {
         cut.then(|| format!("Direct: {direct}  Prefixed: {prefixed}"))
     }
 
-    /// The open confirmation, centred over the screen: where it drew it.
-    fn confirmation(&self, under: Rect, look: Look, buffer: &mut Buffer) -> Option<Rect> {
-        let (title, question, confirm, focused) = match &self.state {
-            State::Replacing(capture, replace) => (
+    /// The open confirmation, drawn as every one is: where.
+    fn confirmation(&self, look: Look, under: Rect, buffer: &mut Buffer) -> Option<Rect> {
+        let State::Asking(asked, foot) = &self.state else {
+            return None;
+        };
+        let (title, question, confirm) = match asked {
+            Asked::Replace(_, capture) => (
                 "Replace key",
                 capture.question().unwrap_or_default(),
-                "[ Replace ]",
-                *replace,
+                "Replace",
             ),
-            State::ResettingAll(reset) => (
+            Asked::ResetAll => (
                 "Reset all",
                 "Reset every command's keys to their defaults?".to_owned(),
-                "[ Reset all ]",
-                *reset,
+                "Reset all",
             ),
-            _ => return None,
         };
-        let width = dialog::across(under.width, ASKING);
-        let whole = Rect::new(0, 0, width, under.height);
-        let text = dialog::inside(whole, true, look.lined).text.width;
-        // The question, wrapped, an empty line and the buttons.
-        let rows = question.width().div_ceil(usize::from(text).max(1)) + 3;
-        let styles = [Style::new(), Style::new().reversed()];
-        let buttons = Line::from(vec![
-            Span::styled("[ Cancel ]", styles[usize::from(!focused)]),
-            Span::raw("  "),
-            Span::styled(confirm, styles[usize::from(focused)]),
-        ]);
-        let height = cells(rows).saturating_add(dialog::frame_rows(true, look.lined));
-        let boxed = dialog::centred(under, (width, height));
-        let content = look.ask(boxed, title, buffer);
-        let lines = vec![Line::from(question), Line::default(), buttons];
-        // Wrap::default() does not trim a line's leading whitespace, and
-        // none of these lines has any: trimming would change nothing.
-        Paragraph::new(lines)
-            .wrap(Wrap::default())
-            .render(content.text, buffer);
-        Some(boxed)
+        let room = look.dialog.room(under).min(ASKING);
+        let rows = wrap::rows(&question, room).into_iter();
+        let lines = rows.map(|row| Line::from(question[row].trim_end().to_owned()));
+        let buttons = [Button::new("Cancel"), Button::danger(confirm)];
+        let asked = (title, lines.collect());
+        let foot = (foot, &buttons[..], look.theme);
+        Some(look.dialog.confirm(asked, foot, under, buffer))
     }
 }
+
+/// The box of the screen in `under`: as high as every command, its group
+/// and the other parts need, and at most 80% of the host's height.
+fn boxed(under: Rect, lined: bool) -> Rect {
+    let width = dialog::across(under.width, WIDEST);
+    let most = u32::from(under.bottom()) * 4 / 5;
+    let tallest = dialog::tallest(under, u16::try_from(most).unwrap_or(u16::MAX));
+    let list = Command::all().count() + Group::ALL.len();
+    let rows = cells(list + PARTS.len() - 1) + dialog::frame_rows(true, lined);
+    dialog::centred(under, (width, rows.min(tallest)))
+}
+
+/// Draws `text` on the first row of `area`, if it has one.
+fn line(text: &Line<'_>, area: Rect, buffer: &mut Buffer) {
+    for row in area.rows().take(1) {
+        buffer.set_line(row.x, row.y, text, row.width);
+    }
+}
+
+/// Draws `group`'s heading in `style` on the one-row `area`, across which
+/// any band of it runs.
+fn heading(group: Group, style: Style, area: Rect, buffer: &mut Buffer) {
+    if style.bg.is_some() {
+        buffer.set_style(area, style);
+    }
+    buffer.set_stringn(area.x, area.y, group.name(), area.width.into(), style);
+}
+
+/// The capture prompt for `command`, after the last key's refusal if it was
+/// refused.
+fn prompt(command: Command, refusal: Option<&str>) -> String {
+    match refusal {
+        Some(refusal) => format!("{refusal}; press another key"),
+        None => format!("Press a key for {}; Escape cancels", command.name()),
+    }
+}
+
+/// The columns' headings.
+const COLUMNS: [&str; 4] = ["Command", "Direct", "Prefixed", "Source"];
 
 /// Why `key` is marked, in full; a key that needs the kitty protocol and
 /// is its command's `only` key says the palette alone reaches it elsewhere.
@@ -240,13 +395,20 @@ mod tests {
     use super::super::tests::*;
     use super::*;
     use crate::dialog::tests::BARE;
+    use ratatui::style::{Color, Modifier};
 
-    /// KEY-08: on a legacy host the header says `Legacy keys` and the
-    /// prefix as `Ctrl+5`; each row shows a command's name, its keys in
-    /// Direct and Prefixed mode, `*` on a marked key, and the source, in
-    /// columns: the command as wide as the longest name, the source 9, the
-    /// keys sharing the rest; groups under bold headings, the relay
-    /// commands under `Links dialog`.
+    /// The whole of `text` in the 92 cells inside a screen 100 wide, with
+    /// its line.
+    fn inside(text: &str) -> String {
+        format!("{:2}│ {text:92} │", "")
+    }
+
+    /// KEY-08: on a legacy host the title says `Legacy keys` and the prefix
+    /// as `Ctrl+5`; under it the empty search, a rule and the columns: each
+    /// row shows a command's name, its keys in Direct and Prefixed mode, `*`
+    /// on a marked key, and the source, the command as wide as the longest
+    /// name, the source 9, the keys sharing the rest; groups under their
+    /// headings; then the reason line and the buttons.
     #[test]
     fn key_08_the_screen_lists_every_command_by_group() {
         let home = home();
@@ -260,27 +422,24 @@ mod tests {
         let lines = drawn(&screen, 100, 40);
         // 96 cells by 32 rows, 80% of 40, centred.
         assert!(lines[..3].iter().all(String::is_empty), "{lines:#?}");
-        let title = format!("{:2}╭─ key bindings {}╮", "", "─".repeat(79));
-        assert_eq!(lines[3], title);
-        let edge = format!("{:2}╰{}╯", "", "─".repeat(94));
-        assert_eq!(lines[34], edge);
-        assert_eq!(
-            lines[4],
-            format!("{:2}│ Legacy keys  Prefix Ctrl+5{:67}│", "", "")
-        );
+        let said = "key bindings · Legacy keys · Prefix Ctrl+5";
+        assert_eq!(lines[3], format!("{:2}╭─ {said} {}╮", "", "─".repeat(49)));
+        assert_eq!(lines[34], format!("{:2}╰{}╯", "", "─".repeat(94)));
+        assert_eq!(lines[4], inside(&format!("[  {:88}]", "Search commands")));
+        assert_eq!(lines[5], format!("{:2}├{}┤", "", "─".repeat(94)));
         // 92 cells inside: the longest name 33, the source 9, three gaps,
         // and Direct 23 and Prefixed 24 sharing the rest.
         let (name, direct, prefixed) = (33, 23, 24);
         let row = |cells: [&str; 4]| {
-            format!(
-                "{:2}│ {:name$} {:direct$} {:prefixed$} {:9} │",
-                "", cells[0], cells[1], cells[2], cells[3]
-            )
+            inside(&format!(
+                "{:name$} {:direct$} {:prefixed$} {}",
+                cells[0], cells[1], cells[2], cells[3]
+            ))
         };
-        assert_eq!(lines[5], row(["Command", "Direct", "Prefixed", "Source"]));
-        assert_eq!(lines[6], format!("{:2}│ General{:86}│", "", ""));
+        assert_eq!(lines[6], row(["Command", "Direct", "Prefixed", "Source"]));
+        assert_eq!(lines[7], inside("Monitor"));
         assert_eq!(
-            lines[7],
+            lines[8],
             row(["Command palette", "Ctrl+P", "Ctrl+5 then Ctrl+P", "default"])
         );
         let next = row([
@@ -290,16 +449,21 @@ mod tests {
             "default",
         ]);
         assert!(lines.contains(&next), "{lines:#?}");
-        let lines = drawn(&screen, 100, 50);
+        assert_eq!(lines[32], inside(""));
+        let buttons = "[ Change ] [ Remove ] [ Reset ] [ Reset all ] [ Close ]";
+        assert_eq!(lines[33], inside(buttons));
+
+        // A higher host shows the whole list, and no more rows than it needs.
+        let lines = drawn(&screen, 100, 60);
         let trimmed: Vec<String> = lines.iter().map(|line| line.trim().to_owned()).collect();
-        let exit = row_of(&trimmed, "Exit the monitor");
-        assert!(exit.ends_with(" default   │"), "{exit}");
+        let height = trimmed.iter().filter(|line| !line.is_empty()).count();
+        assert_eq!(height, 42);
         let take = row_of(&trimmed, "Take control");
         assert!(take.contains(" T ") && take.contains("default"), "{take}");
         // Only take control's key comes from a setting.
         let mut set = taking(&home.layout, "Ctrl+T");
         set.open();
-        let lines: Vec<String> = drawn(&set, 100, 50);
+        let lines: Vec<String> = drawn(&set, 100, 60);
         let lines: Vec<String> = lines.iter().map(|line| line.trim().to_owned()).collect();
         let take = row_of(&lines, "Take control");
         assert!(
@@ -316,52 +480,217 @@ mod tests {
             forget.contains("Delete") && forget.contains("default"),
             "{forget}"
         );
-        let headings: Vec<&str> = trimmed
-            .iter()
-            .map(|line| line.trim_matches('│').trim())
-            .filter(|line| ["General", "Sessions", "Annotations", "Links dialog"].contains(line))
-            .collect();
-        assert_eq!(
-            headings,
-            ["General", "Sessions", "Annotations", "Links dialog"]
-        );
-        // The palette's commands sit in their groups: the palette under
-        // General, Send next key last under Sessions.
-        let at = |name: &str| {
-            let row = format!("│ {name} ");
-            trimmed
-                .iter()
-                .position(|line| line.starts_with(&row))
-                .unwrap()
-        };
-        assert!(at("General") < at("Command palette"));
-        assert!(at("Command palette") < at("Sessions"));
-        assert_eq!(at("Send next key to session") + 1, at("Annotations"));
-        let pair = trimmed
-            .iter()
-            .position(|line| line.starts_with("│ Pair relay"))
-            .unwrap();
+        // Each heading is above its group's first command.
+        let named = |line: &String| line.trim_matches('│').trim().to_owned();
+        let names: Vec<String> = trimmed.iter().map(named).collect();
+        let mut above = 0;
+        for (group, first) in [
+            ("Monitor", "Command palette"),
+            ("Sessions", "Open sessions drawer"),
+            ("Session", "Copy session clipboard"),
+            ("Screen", "Hide all drawers"),
+            ("Links", "Monitor links"),
+            ("Links dialog", "Pair relay"),
+        ] {
+            let at = names.iter().position(|name| name == group).unwrap();
+            assert!(names[at + 1].starts_with(first), "{names:#?}");
+            assert!(at > above);
+            above = at;
+        }
+        screen.enhance(true);
+        let title = &drawn(&screen, 100, 40)[3];
         assert!(
-            trimmed[pair - 1].starts_with("│ Links dialog"),
-            "{trimmed:#?}"
+            title.contains(" key bindings · Enhanced keys · Prefix Ctrl+5 "),
+            "{title}"
         );
-        // The heading is bold and the highlighted row reversed.
+    }
+
+    /// KEY-08 (#1501): a query leaves only the headings with a command under
+    /// them, the best match first, its letters bold yellow, and the box and
+    /// its search stay put; when nothing matches the list says so in italic
+    /// and the reason line nothing.
+    #[test]
+    fn key_08_the_search_filters_the_list_under_its_headings() {
+        let home = home();
+        let mut screen = closed(&home.layout);
+        screen.open();
+        for typed in b"key" {
+            screen.input(&bytes(&[*typed]));
+        }
+        let lines = drawn(&screen, 100, 40);
+        assert!(lines[3].contains("╭─ key bindings"), "{lines:#?}");
+        assert_eq!(lines[4], inside(&format!("[ {:89}]", "key")));
+        assert_eq!(lines[7], inside("Monitor"));
+        let name = |line: &str| {
+            let cells = line.trim_start().trim_start_matches("│ ").chars();
+            cells.take(33).collect::<String>().trim().to_owned()
+        };
+        let listed: Vec<String> = lines[8..13].iter().map(|line| name(line)).collect();
+        let wanted = [
+            "Key bindings",
+            "Direct keys mode",
+            "Prefixed keys mode",
+            "Session",
+            "Send next key to session",
+        ];
+        assert_eq!(listed, wanted);
+        assert!(lines[13..32].iter().all(|line| *line == inside("")));
+        assert!(lines[33].contains("[ Change ]") && lines[34].contains('╰'));
         let area = Rect::new(0, 1, 100, 39);
         let mut buffer = Buffer::empty(Rect::new(0, 0, 100, 40));
-        screen.render(area, LINED, &mut buffer);
-        let style = |x, y| buffer[(x, y)].style();
+        screen.render(look(LINED), area, &mut buffer);
+        let yellow = |y: u16| -> Vec<u16> {
+            let cells = (0..100).filter(|x| buffer[(*x, y)].fg == Color::Yellow);
+            cells.collect()
+        };
+        // The names start at cell 4, a row below the lines drawn above.
+        assert_eq!([yellow(9), yellow(10)], [vec![4, 5, 6], vec![11, 12, 13]]);
+        assert!(buffer[(11, 10)].modifier == Modifier::BOLD);
+
+        for typed in b"zz" {
+            screen.input(&bytes(&[*typed]));
+        }
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 100, 40));
+        screen.render(look(LINED), area, &mut buffer);
+        let lines = within(&buffer, Rect::new(0, 1, 100, 39));
+        assert_eq!(lines[7].trim_end(), inside("No command matches"));
+        assert!(buffer[(4, 8)].modifier.contains(Modifier::ITALIC));
         assert!(
-            style(4, 7)
-                .add_modifier
-                .contains(ratatui::style::Modifier::BOLD)
+            lines[8..33]
+                .iter()
+                .all(|line| line.trim_end() == inside(""))
         );
-        assert!(
-            style(4, 8)
-                .add_modifier
-                .contains(ratatui::style::Modifier::REVERSED)
-        );
-        screen.enhance(true);
-        assert!(drawn(&screen, 100, 40)[4].contains("Enhanced keys  Prefix Ctrl+5"));
+        let at = |id: &str| Command::by_id(id).unwrap();
+        assert_eq!(screen.highlighted(), None);
+        screen.open();
+        assert_eq!(screen.highlighted(), Some(at("palette")));
+    }
+
+    /// KEY-08 (pure supplement, #1501): a heading is bold and underlined
+    /// along its name, or on its band across the list; the highlighted row
+    /// takes the palette's highlight across the list, and no other does.
+    #[test]
+    fn key_08_a_heading_and_the_highlight_cross_the_list() {
+        use crate::theme::tests::{BRIGHT, bright};
+        let home = home();
+        let mut screen = closed(&home.layout);
+        screen.open();
+        let rows = |look: Look| {
+            let mut buffer = Buffer::empty(Rect::new(0, 0, 100, 40));
+            screen.render(look, Rect::new(0, 1, 100, 39), &mut buffer);
+            // The heading, the highlighted row and the next.
+            [8, 9, 10].map(|y| [3, 4, 10, 11, 95, 96].map(|x: u16| buffer[(x, y)].style()))
+        };
+        let [heading, first, second] = rows(look(LINED));
+        let modifier = |styles: [Style; 6]| styles.map(|style| style.add_modifier);
+        let (none, reversed) = (Modifier::empty(), Modifier::REVERSED);
+        let named = Modifier::BOLD | Modifier::UNDERLINED;
+        assert_eq!(modifier(heading), [none, named, named, none, none, none]);
+        let lit = [none, reversed, reversed, reversed, reversed, none];
+        assert_eq!(modifier(first), lit);
+        assert_eq!(modifier(second), [none; 6]);
+
+        let band = Color::Rgb(30, 30, 30);
+        let look = Look {
+            theme: bright(),
+            heading: Style::new().bold().fg(Color::White).bg(band),
+            ..look(LINED)
+        };
+        let [heading, first, second] = rows(look);
+        let behind = |styles: [Style; 6]| styles.map(|style| style.bg.unwrap());
+        let across = |colour| {
+            let mut cells = [colour; 6];
+            (cells[0], cells[5]) = (Color::Reset, Color::Reset);
+            cells
+        };
+        assert_eq!(behind(heading), across(band));
+        assert_eq!(heading[1].fg, Some(Color::White));
+        assert_eq!(behind(first), across(BRIGHT));
+        assert_eq!(behind(second), [Color::Reset; 6]);
+    }
+
+    /// KEY-08 (pure supplement, #1501): the cursor is in the search while
+    /// that has the keys: not with a button focused, a key being captured or
+    /// a confirmation open. Only while the buttons have the keys is one of
+    /// them drawn focused.
+    #[test]
+    fn key_08_the_cursor_is_in_the_search_while_it_has_the_keys() {
+        let home = home();
+        let mut screen = closed(&home.layout);
+        screen.open();
+        let seen = |screen: &KeyBindings| {
+            let mut buffer = Buffer::empty(Rect::new(0, 0, 100, 40));
+            let area = Rect::new(0, 1, 100, 39);
+            let drawn = screen.render(look(LINED), area, &mut buffer);
+            let lit = |x: &u16| buffer[(*x, 34)].modifier.contains(Modifier::REVERSED);
+            let lit = (0..100).filter(lit).map(|x| buffer[(x, 34)].symbol());
+            let cursor = drawn.cursor.map(|cursor| (cursor.column, cursor.row));
+            (cursor, lit.collect::<String>())
+        };
+        let nothing = String::new;
+        assert_eq!(seen(&screen), (Some((6, 5)), nothing()));
+        screen.input(&bytes(b"e"));
+        assert_eq!(seen(&screen), (Some((7, 5)), nothing()));
+        screen.input(&bytes(b"\t"));
+        assert_eq!(seen(&screen), (None, "[ Change ]".to_owned()));
+        screen.input(&bytes(ENTER));
+        assert_eq!(seen(&screen), (None, nothing()), "capturing");
+        screen.input(&Routed::Key(HostKey::Escape));
+        assert_eq!(seen(&screen), (None, "[ Change ]".to_owned()));
+        screen.input(&bytes(b"e"));
+        assert_eq!(seen(&screen).0, Some((8, 5)));
+        // The confirmation covers no button of the screen.
+        screen.state = asking(Asked::ResetAll);
+        assert_eq!(seen(&screen), (None, nothing()), "asking");
+    }
+
+    /// KEY-08 (pure supplement, #1501): a screen too short for all its parts
+    /// keeps the list, then the search, the reason line, the buttons, the
+    /// columns' headings and the rule, but first of all the part that has
+    /// the keys.
+    #[test]
+    fn key_08_a_short_screen_keeps_the_part_that_has_the_keys() {
+        let heights = |rows: u16, first: Part| {
+            let areas = placed(Rect::new(3, 5, 20, rows), first);
+            let mut y = 5;
+            for area in areas {
+                assert_eq!((area.x, area.y, area.width), (3, y, 20));
+                y += area.height;
+            }
+            assert_eq!(y, 5 + rows, "all of it");
+            areas.map(|area| area.height)
+        };
+        assert_eq!(heights(9, Part::List), [1, 1, 1, 4, 1, 1]);
+        assert_eq!(heights(6, Part::Buttons), [1; 6]);
+        assert_eq!(heights(5, Part::List), [1, 0, 1, 1, 1, 1]);
+        assert_eq!(heights(4, Part::List), [1, 0, 0, 1, 1, 1]);
+        assert_eq!(heights(3, Part::List), [1, 0, 0, 1, 1, 0]);
+        assert_eq!(heights(2, Part::List), [1, 0, 0, 1, 0, 0]);
+        assert_eq!(heights(1, Part::List), [0, 0, 0, 1, 0, 0]);
+        assert_eq!(heights(2, Part::Buttons), [0, 0, 0, 1, 0, 1]);
+        assert_eq!(heights(1, Part::Reason), [0, 0, 0, 0, 1, 0]);
+        assert_eq!(heights(0, Part::List), [0; 6]);
+
+        // 5 rows, 2 of them the line: the list, the search and what has the
+        // keys.
+        let home = home();
+        let mut screen = closed(&home.layout);
+        screen.open();
+        let shows = |screen: &KeyBindings, text: &str| {
+            let lines = drawn(screen, 100, 6);
+            lines.iter().any(|line| line.contains(text))
+        };
+        assert!(shows(&screen, "Command palette"));
+        assert!(!shows(&screen, "[ Change ]"));
+        screen.input(&bytes(b"\t"));
+        assert!(shows(&screen, "Command palette") && shows(&screen, "[ Change ]"));
+        screen.input(&bytes(ENTER));
+        assert!(shows(&screen, "Press a key for Command palette"));
+        // With no row for the prompt there is none for a toast to keep
+        // clear of.
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 100, 40));
+        let none = Rect::new(0, 1, 100, 2);
+        assert_eq!(screen.render(look(LINED), none, &mut buffer).clear, []);
     }
 
     /// KEY-08: only a command's one key that needs the kitty protocol says
@@ -406,18 +735,18 @@ mod tests {
         );
         // PageUp moves by the one row shown.
         screen.input(&Routed::Key(HostKey::Bytes(b"\x1b[5~".to_vec())));
-        assert_eq!(screen.highlighted(), before("exit"));
+        assert_eq!(screen.highlighted(), Some(before(&screen, "exit")));
         let area = Rect::new(0, 1, 100, 4);
         let mut buffer = Buffer::empty(Rect::new(0, 0, 100, 10));
-        screen.render(area, LINED, &mut buffer);
+        screen.render(look(LINED), area, &mut buffer);
         let blank = |y| (0..100).all(|x| buffer[(x, y)].symbol() == " ");
         assert!(!blank(4), "the box's last row is the area's");
         assert!((5..10).all(blank), "nothing below the area");
     }
 
     /// The command before `id` in the screen's order.
-    fn before(id: &str) -> Command {
-        let all = commands();
+    fn before(screen: &KeyBindings, id: &str) -> Command {
+        let all = commands(screen);
         let at = all.iter().position(|each| each.id() == id).unwrap();
         all[at - 1]
     }
@@ -462,7 +791,7 @@ mod tests {
         highlight(&mut screen, "attention.jump");
         screen.input(&bytes(ENTER));
         let mut buffer = Buffer::empty(Rect::new(0, 0, 100, 40));
-        let drawn = screen.render(Rect::new(0, 1, 100, 39), LINED, &mut buffer);
+        let drawn = screen.render(look(LINED), Rect::new(0, 1, 100, 39), &mut buffer);
         let [prompt] = drawn.clear[..] else {
             panic!("{drawn:?}")
         };
@@ -472,7 +801,7 @@ mod tests {
         assert!(rows[0].contains("Press a key for Jump"), "{rows:#?}");
         screen.input(&bytes(b"\x19"));
         let mut buffer = Buffer::empty(Rect::new(0, 0, 100, 40));
-        let drawn = screen.render(Rect::new(0, 1, 100, 39), LINED, &mut buffer);
+        let drawn = screen.render(look(LINED), Rect::new(0, 1, 100, 39), &mut buffer);
         let [dialog] = drawn.clear[..] else {
             panic!("{drawn:?}")
         };
@@ -489,13 +818,13 @@ mod tests {
         let home = home();
         let mut screen = closed(&home.layout);
         screen.open();
-        screen.input(&bytes(b"R"));
+        button(&mut screen, "Reset all");
         let area = Rect::new(0, 1, 100, 39);
-        let height = |look| {
+        let height = |dialog| {
             let mut buffer = Buffer::empty(Rect::new(0, 0, 100, 40));
-            screen.render(area, look, &mut buffer).clear[0].height
+            screen.render(look(dialog), area, &mut buffer).clear[0].height
         };
-        assert_eq!((height(BARE), height(LINED)), (5, 6));
+        assert_eq!((height(BARE), height(LINED)), (4, 5));
     }
 
     /// KEY-08: on a host too narrow for a confirmation's text, or for any,
@@ -506,11 +835,11 @@ mod tests {
         let mut screen = closed(&home.layout);
         screen.open();
         screen.input(&bytes(DELETE));
-        screen.input(&bytes(b"R"));
+        button(&mut screen, "Reset all");
         for cols in [8, 4] {
             let area = Rect::new(0, 1, cols, 11);
             let mut buffer = Buffer::empty(Rect::new(0, 0, cols, 12));
-            let drawn = screen.render(area, LINED, &mut buffer);
+            let drawn = screen.render(look(LINED), area, &mut buffer);
             let [dialog] = drawn.clear[..] else {
                 panic!("{drawn:?}")
             };

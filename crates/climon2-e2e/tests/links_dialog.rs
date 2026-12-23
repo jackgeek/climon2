@@ -198,7 +198,8 @@ fn dlg_01_the_dialog_lists_every_relay_in_its_state() {
     );
     close(&mut monitor);
     lists(&mut monitor, &[&[LOCAL_COMMAND]]);
-    monitor.send(format!("{ESCAPE}\x02")).unwrap();
+    // The search brings the line into view.
+    monitor.send(format!("{ESCAPE}\x02monitor links")).unwrap();
     let listed = |screen: &str| {
         let links = screen
             .lines()

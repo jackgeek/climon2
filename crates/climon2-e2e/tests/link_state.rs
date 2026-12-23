@@ -503,6 +503,8 @@ fn sel_09_the_sessions_drawer_has_no_link_actions() {
     // lines do, so wait for the line.
     monitor.send("\x1b\x1b[I\x02").unwrap();
     shows(&mut monitor, " key bindings ");
+    // The search brings the line into view.
+    monitor.send("monitor links").unwrap();
     let listed = |screen: &str| {
         let links = screen.lines().find(|line| line.contains("Monitor links"));
         links.is_some_and(|line| line.contains(" Ctrl+L "))

@@ -1620,7 +1620,7 @@ fn with_escape_as_the_prefix_escape_cannot_close_the_key_bindings_and_prefix_x_s
     terminal.send(b"\x02").unwrap();
     terminal.wait_for_text(" key bindings ").unwrap();
     terminal
-        .wait_for_text("Legacy keys  Prefix Ctrl+[")
+        .wait_for_text("Legacy keys · Prefix Ctrl+[")
         .unwrap();
     let monitor = monitor_process(&package).0;
     read_alone(&mut terminal, monitor, b"\x1b\x1b");

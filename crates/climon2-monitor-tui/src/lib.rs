@@ -38,6 +38,7 @@ mod palette;
 mod preferences;
 mod press;
 mod queries;
+mod query;
 mod router;
 mod screen;
 mod theme;

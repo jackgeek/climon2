@@ -489,6 +489,20 @@ impl Colours {
         }
     }
 
+    /// A heading in a dialog's list (keys.md, "Key bindings screen"): bold
+    /// bright white on a band between `tint`, the dialog's, and the
+    /// highlight, or bold and underlined in monochrome, or on a host that
+    /// has not reported its colours or takes no 24-bit colour.
+    pub(crate) fn heading(&self, tint: Option<Color>) -> Style {
+        let fills = self.settings.colour && self.settings.direct;
+        let band = tint.filter(|_| fills);
+        let band = band.and_then(|tint| self.palette.band(tint));
+        let style = Style::new().bold();
+        band.map_or(style.underlined(), |[r, g, b]| {
+            style.fg(Color::White).bg(Color::Rgb(r, g, b))
+        })
+    }
+
     /// Keeps the colour a host reply reported, whenever it arrives.
     pub(crate) fn reply(&mut self, reply: Reply) {
         self.palette.keep(reply);
@@ -628,6 +642,44 @@ pub(crate) mod tests {
         assert_eq!(inks(Settings::new(None)), [Some(black), Some(white)]);
         let exact = [Color::Rgb(0, 0, 0), Color::Rgb(255, 255, 255)];
         assert_eq!(inks(direct(StatusStyles::default())), exact.map(Some));
+    }
+
+    /// KEY-08 (pure supplement, #1501): a heading is bold bright white on
+    /// a band halfway from the dialog's tint to the highlight, whatever
+    /// made the tint, and bold and underlined where the host has not
+    /// reported its colours or takes no 24-bit colour, and in monochrome.
+    #[test]
+    fn key_08_a_heading_is_on_a_band_or_underlined() {
+        let colours = |settings, palette| Colours {
+            palette,
+            settings,
+            theme: Theme::made(settings, &palette),
+        };
+        let taking = direct(StatusStyles::default());
+        let host = colours(taking, answered());
+        let band = |level: [u8; 3]| {
+            let [r, g, b] = level;
+            Style::new().fg(Color::White).bg(Color::Rgb(r, g, b)).bold()
+        };
+        // Black moved 8% toward 200 is 16, and 22% is 44.
+        let auto = host.tint(Background::Auto);
+        assert_eq!(host.heading(auto), band([30; 3]));
+        let blue = Some(Color::Rgb(0, 0, 100));
+        assert_eq!(host.heading(blue), band([22, 22, 72]));
+        let underlined = Style::new().bold().underlined();
+        let monochrome = Settings {
+            colour: false,
+            ..taking
+        };
+        for (plain, tint) in [
+            (host.clone(), None),
+            (host, Some(Color::Red)),
+            (colours(taking, Palette::default()), blue),
+            (colours(Settings::new(None), answered()), auto),
+            (colours(monochrome, answered()), auto),
+        ] {
+            assert_eq!(plain.heading(tint), underlined);
+        }
     }
 
     /// SET-01 (pure supplement, #1477): each highlight follows its own

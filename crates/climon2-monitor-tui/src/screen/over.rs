@@ -45,7 +45,12 @@ impl Screen {
         let asking = scene.asking.as_ref();
         let asked = asking.map(|asking| asking.render(under, (scene.theme, dialog), buffer));
         let links = scene.links.render(look, under, buffer);
-        let bindings = scene.bindings.render(under, dialog, buffer);
+        let look = crate::bindings::Look {
+            theme: scene.theme,
+            heading: scene.colours.heading(scene.tint),
+            dialog,
+        };
+        let bindings = scene.bindings.render(look, under, buffer);
         let palette = (under, dialog);
         let query = scene.palette.render(&scene.palette_look, palette, buffer);
         let palette = scene.palette.places((under, lined));
@@ -58,7 +63,7 @@ impl Screen {
         let clear = asked.into_iter().chain(links.confirmation);
         let clear = clear.chain(bindings.clear);
         Over {
-            cursor: query.or(links.cursor),
+            cursor: query.or(bindings.cursor).or(links.cursor),
             topmost: drawn.into_iter().flatten().next_back(),
             clear: clear.chain(palette.map(|(_, query)| query)).collect(),
         }

@@ -21,7 +21,9 @@ use crate::{
     dialog::{self, cells},
     highlight::lit,
     paint::HostCursor,
-    router::{Begin, Key, Pasted, Routed},
+    press::{Press, press},
+    query,
+    router::{Key, Routed},
     theme::Theme,
 };
 use climon2_monitor::{
@@ -112,26 +114,14 @@ struct Room<'a> {
 /// What a palette key does.
 type Handler = fn(&mut Opened, &Room<'_>) -> Outcome;
 
-/// The cursor keys the palette takes, by their final byte.
-const CURSOR_KEYS: [(u8, Handler); 6] = [
-    (b'A', Opened::up),
-    (b'B', Opened::down),
-    (b'C', |opened, _| opened.edit(Search::right)),
-    (b'D', |opened, _| opened.edit(Search::left)),
-    (b'H', |opened, _| opened.edit(Search::home)),
-    (b'F', |opened, _| opened.edit(Search::end)),
-];
-
-/// The other keys it takes, by their bytes: Enter, Backspace (DEL or BS),
-/// PageUp, PageDown, and Home and End in their `CSI ~` forms.
-const KEYS: [(&[u8], Handler); 7] = [
-    (b"\r", Opened::enter),
-    (b"\x7f", |opened, _| opened.edit(Search::backspace)),
-    (b"\x08", |opened, _| opened.edit(Search::backspace)),
-    (b"\x1b[5~", Opened::page_up),
-    (b"\x1b[6~", Opened::page_down),
-    (b"\x1b[1~", |opened, _| opened.edit(Search::home)),
-    (b"\x1b[4~", |opened, _| opened.edit(Search::end)),
+/// The keys that move the highlight or run its entry; the others edit the
+/// query.
+const KEYS: [(Press<'static>, Handler); 5] = [
+    (Press::Up, Opened::up),
+    (Press::Down, Opened::down),
+    (Press::PageUp, Opened::page_up),
+    (Press::PageDown, Opened::page_down),
+    (Press::Enter, Opened::enter),
 ];
 
 impl CommandPalette {
@@ -238,7 +228,7 @@ impl CommandPalette {
             };
             drawn.render(look, row, buffer);
         }
-        query_line(&opened.query, layout.query, buffer)
+        query::draw(&opened.query, PLACEHOLDER, layout.query, buffer)
     }
 }
 
@@ -246,53 +236,20 @@ impl Opened {
     /// Keys, pastes and mouse reports act; any other input does nothing.
     fn input(&mut self, input: &Routed, room: &Room<'_>) -> Outcome {
         match input {
-            Routed::Key(key) => self.key(key, room),
-            Routed::Paste(pasted) => self.paste(pasted),
+            Routed::Key(Key::Escape) => Outcome::Close,
             Routed::Mouse(mouse) => self.mouse(*mouse, room),
-            _ => Outcome::Stay,
+            _ => self.key(input, room),
         }
     }
 
-    fn key(&mut self, key: &Key, room: &Room<'_>) -> Outcome {
-        match key {
-            Key::Escape => Outcome::Close,
-            Key::Cursor(last) => {
-                found(&CURSOR_KEYS, last).map_or(Outcome::Stay, |run| run(self, room))
-            }
-            Key::Bytes(bytes) => self.bytes(bytes, room),
-            Key::Keypad(_) => Outcome::Stay,
-        }
-    }
-
-    /// A key sent as `bytes`: one the palette takes, or one typed byte.
-    fn bytes(&mut self, bytes: &[u8], room: &Room<'_>) -> Outcome {
-        if let Some(run) = found(&KEYS, &bytes) {
+    /// A key the palette takes, or one or a paste for the query.
+    fn key(&mut self, input: &Routed, room: &Room<'_>) -> Outcome {
+        let pressed = press(input);
+        let key = KEYS.iter().find(|(each, _)| Some(*each) == pressed);
+        if let Some((_, run)) = key {
             return run(self, room);
         }
-        match bytes {
-            [byte] => {
-                let edit = self.query.typed(*byte);
-                self.edited(edit)
-            }
-            _ => Outcome::Stay,
-        }
-    }
-
-    /// A bracketed paste fills the query as one line once it ends.
-    fn paste(&mut self, pasted: &Pasted) -> Outcome {
-        if pasted.begin != Begin::Continued {
-            self.query.paste_start();
-        }
-        self.query.paste_data(&pasted.bytes);
-        if !pasted.ends {
-            return Outcome::Stay;
-        }
-        let edit = self.query.paste_end();
-        self.edited(edit)
-    }
-
-    fn edit(&mut self, edit: fn(&mut Search) -> Edit) -> Outcome {
-        let edit = edit(&mut self.query);
+        let edit = query::edit(&mut self.query, input);
         self.edited(edit)
     }
 
@@ -366,12 +323,6 @@ fn visible(room: &Room<'_>) -> usize {
     usize::from(rows).max(1)
 }
 
-fn found<T: PartialEq>(keys: &[(T, Handler)], key: &T) -> Option<Handler> {
-    keys.iter()
-        .find(|(each, _)| each == key)
-        .map(|(_, handler)| *handler)
-}
-
 /// Where the open palette's parts are.
 struct Layout {
     /// The whole dialog.
@@ -413,35 +364,6 @@ fn layout((under, lined): Under, count: usize) -> Layout {
         rule: (field == FIELD).then_some(inner.y + 1),
         list,
     }
-}
-
-/// The query between `[ ` and ` ]`, scrolled to keep its cursor in view,
-/// or, while it is empty, the placeholder in italic after the cursor's
-/// cell; returns the cursor, unless the line has no room.
-fn query_line(query: &Search, area: Rect, buffer: &mut Buffer) -> Option<HostCursor> {
-    let field = Rect {
-        x: area.x + 2,
-        width: area.width.saturating_sub(4),
-        ..area
-    };
-    if field.is_empty() {
-        return None;
-    }
-    let bracket = Style::new().bold();
-    buffer.set_string(area.x, area.y, "[", bracket);
-    buffer.set_string(area.right() - 1, area.y, "]", bracket);
-    let room = usize::from(field.width);
-    let (shown, cursor) = query.shown(room);
-    buffer.set_stringn(field.x, field.y, shown, room, Style::new());
-    if query.text().is_empty() {
-        let shown = truncate(PLACEHOLDER, room - 1);
-        buffer.set_string(field.x + 1, field.y, shown, Style::new().italic());
-    }
-    Some(HostCursor {
-        column: field.x + cells(cursor),
-        row: field.y,
-        style: 0,
-    })
 }
 
 /// `command`'s name in the palette: "Toggle bell" with the bell's state,
@@ -488,14 +410,7 @@ impl Drawn<'_> {
         let at = row.right() - u16::try_from(right.width()).unwrap_or(row.width);
         buffer.set_stringn(at, row.y, &right, room, style);
         let matched = style.patch(look.theme.palette_match());
-        let letters = self
-            .entry
-            .letters
-            .iter()
-            .filter(|letter| **letter < name.width());
-        for letter in letters.filter_map(|letter| u16::try_from(*letter).ok()) {
-            buffer[(row.x + letter, row.y)].set_style(matched);
-        }
+        query::mark(&self.entry.letters, name.width(), row, matched, buffer);
     }
 
     fn style(&self) -> Style {
@@ -517,7 +432,7 @@ mod tests {
     use super::*;
     use crate::{
         dialog::tests::{BARE, LINED},
-        router::Pasted,
+        router::{Begin, Pasted},
     };
     use climon2_monitor::command::{ConsumerCommand, LibraryCommand};
     use ratatui::style::Color;

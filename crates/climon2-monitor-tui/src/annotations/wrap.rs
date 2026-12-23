@@ -1,4 +1,5 @@
-//! How the note wraps to its field (annotations.md, "Layout"): each of its
+//! How the note wraps to its field (annotations.md, "Layout"), and a
+//! question to its box: each of its
 //! lines breaks after a space where one fits, otherwise inside the word,
 //! and the spaces at a break hang past the row's end. Pure.
 use std::ops::Range;
@@ -6,7 +7,7 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 /// The rows `text` takes in a field `width` cells wide, as byte ranges:
 /// one or more for each of its lines, whose line feeds are in none.
-pub(super) fn rows(text: &str, width: usize) -> Vec<Range<usize>> {
+pub(crate) fn rows(text: &str, width: usize) -> Vec<Range<usize>> {
     let mut rows = Vec::new();
     let mut start = 0;
     for line in text.split('\n') {
