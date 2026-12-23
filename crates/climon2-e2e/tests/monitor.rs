@@ -8104,12 +8104,15 @@ fn moving(
 /// Bash that titles its session `title`, keeps what it is typed in
 /// `$HOME/<title>.got`, and until `$HOME/finish` exists prints `tick <n>`
 /// lines every 20 ms, each once `n` is in `$HOME/<title>.tick`: frames
-/// keep coming, so a host that stops reading soon has a full buffer.
+/// keep coming, so a host that stops reading soon has a full buffer. Once
+/// `$HOME/<title>.ask` exists it also asks for bracketed paste after each
+/// tick, for [`applied`].
 fn flooding(title: &str) -> String {
     working(&format!(
         "printf '\\033]2;{title}\\007'; stty raw -echo; cat </dev/tty >\"$HOME/{title}.got\" & i=0; \
          until [ -e \"$HOME/finish\" ]; do \
          i=$((i+1)); echo \"$i\" > \"$HOME/{title}.tick\"; printf 'tick %d\\r\\n' \"$i\"; \
+         [ ! -e \"$HOME/{title}.ask\" ] || printf '\\033[?2004h'; \
          sleep 0.02; done; kill $!"
     ))
 }
@@ -8133,6 +8136,29 @@ fn ticked_to(package: &Package, title: &str, tick: u64) {
     let reached =
         climon2_test_term::give_up::poll_for(|| (ticked(package, title) >= tick).then_some(()));
     assert!(reached.is_some(), "{title} never reached tick {tick}");
+}
+
+/// Waits until the monitor on `terminal` has applied every tick the
+/// selected [`flooding`] session `title` has printed by now, which the
+/// session's own count does not say: a loaded machine can leave the monitor
+/// far behind it (#2017). The session asks for bracketed paste only after
+/// those ticks, and the monitor sends a paste on in brackets only once its
+/// own model of the session has that request.
+fn applied(package: &Package, terminal: &mut Terminal, title: &str) {
+    let home = package.isolation.home();
+    fs::write(home.join(format!("{title}.ask")), b"").unwrap();
+    let got = home.join(format!("{title}.got"));
+    let paste = b"\x1b[200~applied\x1b[201~";
+    climon2_test_term::give_up::retrying("the monitor to apply the ticks", |again| {
+        if again {
+            terminal.send(paste).unwrap();
+        }
+        let typed = fs::read(&got).unwrap_or_default();
+        typed
+            .windows(paste.len())
+            .any(|bytes| bytes == paste)
+            .then_some(())
+    });
 }
 
 /// Every tick number `bytes` paint, in order.
@@ -8175,6 +8201,7 @@ fn a_backed_up_host_receives_only_the_newest_frame_once_it_drains() {
     terminal.wait_for_output_blocked().unwrap();
     let blocked = ticked(&package, "Flood");
     ticked_to(&package, "Flood", blocked + 120);
+    applied(&package, &mut terminal, "Flood");
     terminal.resume_reading();
     let newest = blocked + 90;
     whole_frame_shows(&terminal, &format!("tick {newest} or later"), |_| {
