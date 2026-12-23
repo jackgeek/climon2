@@ -501,8 +501,8 @@ path.
 [monitor](monitor.md) hides the key hints it adds on its own. It never hides a
 binding or text from an app. Hints appear in the empty screen, the top row,
 the placeholder, the session list footer and toasts. False also stops the key
-introduction from opening at start-up. The escape prefix then `?` still opens
-it. Your **Don't show again** choice is stored apart from this setting, in
+introduction from opening at start-up. `Ctrl+B` still opens the key bindings
+screen. Your **Don't show again** choice is stored apart from this setting, in
 the [preferences file](../behaviour/monitor/saved-files.md), and never
 changes it.
 
@@ -799,8 +799,9 @@ terminal or the shell: `Ctrl+C`, `Ctrl+D`, `Ctrl+Z`, `Ctrl+\`, `Ctrl+H`
 nor `session.take_control`, whose key is `client.take_control_key`.
 
 No command may use the prefix, so a default that is the prefix is dropped:
-with the prefix `Ctrl+P`, the palette keeps only prefix `P`. A key you give a
-command is taken from any other command that had it.
+with the prefix `Ctrl+P`, the palette has no key until you give it one. A key
+you give a command is taken from any other command that had it, which may
+leave that command with no key; you can still run it from the palette.
 
 **The take-control key.** `client.take_control_key` defaults to `t`, in
 the monitor and in `c2 attach`, which takes control only while the session is
