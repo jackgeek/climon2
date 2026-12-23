@@ -21,7 +21,8 @@ use support::{
     forker::Forker,
     library::{VERSION, install_second_release},
     pair::{
-        RelayHome, hub_monitor, hub_size, leave, links_file, lists, pair, pair_piped, rename, runs,
+        RelayHome, StillLinks, hub_monitor, hub_monitor_in, hub_size, leave, links_file, lists,
+        pair, pair_piped, rename, runs,
     },
     remote::{self, RELAYED, VIEWED_ELSEWHERE, enter, listed, logged, ordinary, shows, watched},
 };
@@ -161,6 +162,63 @@ fn issue1256_an_upgrade_restart_starts_from_the_users_descriptor_limit() {
     relay.press_stop();
     assert_eq!(relay.exited().0, 0);
     relay.finish();
+}
+
+/// LOSS-02 at the Pair layer, the upgrade restart of a relay whose hub
+/// monitor shows a session with a local attachment (ADR 0019, #1312). The
+/// hub monitor took the session from its attachment, and controls it at
+/// the restart: the relay yields it before it leaves it, and the attachment
+/// has it back, at its own size, for as long as the hub monitor has not
+/// linked again. The links' clocks stand still, so the hub monitor dials
+/// again only when the scenario lets it; then it takes the session it
+/// shows once more.
+#[test]
+fn loss_02_the_upgrade_restart_hands_the_session_shown_back_to_its_attachment() {
+    let hub = Package::new();
+    let links = StillLinks::new(&hub);
+    let mut relay = RelayHome::start_private_with(&links.relay_hook());
+    pair(&hub, &mut relay);
+    rename(&hub, &["yak"]);
+    let mut monitor = hub_monitor_in(&hub, serde_json::json!({}), &links.monitor());
+    lists(&mut monitor, &[&["yak", RELAYED]]);
+    relay.wait_for(RELINKED);
+    let pid = relay.pid();
+    let alpha = watched(&relay.package, "Alpha");
+    let mut attach = relay.package.command("c2");
+    attach.args(["attach", &alpha]);
+    let mut attach = Terminal::spawn(attach, 24, 80).unwrap();
+    shows(&mut attach, "SIZE 24 80");
+    lists(&mut monitor, &[&["yak", "Alpha"], &["yak", RELAYED]]);
+    chosen(&mut monitor, "Alpha");
+    shows(&mut monitor, &hub_size());
+    shows(&mut attach, VIEWED_ELSEWHERE);
+
+    let mut forker = Forker::start();
+    install_second_release(&relay.package);
+    // A release archive reads no clock, so its hub monitor links again by
+    // itself, and what the gap shows may be gone before it is looked at.
+    let gap = [" Listening", RELINKED][usize::from(support::library::archive())];
+    restarted(&mut relay, pid, gap);
+    forker.stop();
+    if !support::library::archive() {
+        shows(&mut attach, "SIZE 24 80");
+    }
+    let yielded = "session yielded as its link ended";
+    assert_eq!(support::pair::times(&relay.package, "relay-", yielded), 1);
+
+    links.redial(&hub);
+    relay.wait_for(RELINKED);
+    shows(&mut attach, VIEWED_ELSEWHERE);
+    shows(&mut monitor, &hub_size());
+
+    leave(monitor);
+    shows(&mut attach, "SIZE 24 80");
+    remote::finish(&relay.package);
+    assert_eq!(attach.wait_exit().unwrap(), 0);
+    relay.press_stop();
+    assert_eq!(relay.exited().0, 0);
+    relay.finish();
+    hub.assert_clean();
 }
 
 /// Chooses the session titled `title` in the hub monitor's large drawer,
