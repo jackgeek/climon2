@@ -191,6 +191,7 @@ fn turn(hall: &mut Hall<'_>, ready: &[bool], now: Now, records: &mut Records) ->
     let mut news = News {
         now,
         shown: &hall.board.newest(),
+        lines: hall.board.lines(),
         setup: hall.setup,
         preferences: hall.preferences,
         site,

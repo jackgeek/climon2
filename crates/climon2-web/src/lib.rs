@@ -32,13 +32,6 @@ mod code;
 mod control;
 mod described;
 mod edit;
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the next change sends a session's bytes through it"
-    )
-)]
 mod filter;
 mod heartbeat;
 mod hello;
@@ -67,6 +60,7 @@ mod running;
 mod serve;
 mod settings;
 mod setup;
+mod showing;
 mod signin;
 mod site;
 mod socket;
@@ -77,6 +71,7 @@ mod supplied;
 mod telling;
 mod terminal;
 mod transport;
+mod typed;
 mod uses;
 mod views;
 mod visitors;

@@ -127,6 +127,11 @@ impl Visitor {
                 let admitted = judged(desk, challenge, &answer);
                 self.answered(admitted)
             }
+            // A binary message answers the challenge as no text does.
+            Some(Heard::Bytes(_)) => {
+                let admitted = judged(desk, challenge, "");
+                self.answered(admitted)
+            }
             Some(heard @ (Heard::Over | Heard::TooLong)) => gone(&heard, desk),
             _ => Attended::Stays,
         }

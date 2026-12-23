@@ -29,11 +29,6 @@ use std::{
     sync::Arc,
 };
 
-/// The `selection` of a web view that shows no session. Which session it
-/// shows comes with [#1339](https://github.com/jackgeek/climon2/issues/1339).
-const SELECTION: &str = "{\"type\":\"selection\",\"session\":null,\"view\":\"none\",\
-                         \"control\":null,\"message\":null,\"older_omitted\":false}";
-
 /// The parts of a `sessions` message around its rows, its session
 /// references and its last field.
 const ROWS: &str = "{\"type\":\"sessions\",\"rows\":[";
@@ -53,7 +48,8 @@ pub(crate) struct Told {
     rows: BTreeMap<String, Arc<Row>>,
     /// The state whose list the web view has whole.
     listed: Option<Arc<Shown>>,
-    selection: bool,
+    /// The last `selection` message.
+    selection: String,
     /// The last `preferences` message.
     preferences: String,
     /// The last `browsers` message.
@@ -80,13 +76,14 @@ impl Room {
 
 impl Told {
     /// The next message for the web view, given the newest state `shown`,
-    /// the newest `preferences` and `browsers` messages, how the pairing
+    /// its newest `selection` and the newest `preferences` and `browsers`
+    /// messages, how the pairing
     /// of its paired browser stands and what makes the web view's `setup`.
     /// None when it has been told everything.
     pub(crate) fn next(
         &mut self,
         shown: &Arc<Shown>,
-        [preferences, browsers]: [&str; 2],
+        [selection, preferences, browsers]: [&str; 3],
         pairing: &Standing,
         setup: impl FnOnce() -> String,
     ) -> Option<String> {
@@ -96,7 +93,7 @@ impl Told {
         }
         newer(&mut self.monitor, &shown.monitor)
             .or_else(|| self.sessions(shown))
-            .or_else(|| self.selection())
+            .or_else(|| newer(&mut self.selection, selection))
             .or_else(|| newer(&mut self.preferences, preferences))
             .or_else(|| newer(&mut self.browsers, browsers))
             .or_else(|| self.pairing(pairing))
@@ -122,13 +119,6 @@ impl Told {
             self.notice.clone_from(&standing.ended);
         }
         Some(message.unwrap_or_else(|| standing::message(None)))
-    }
-
-    /// The `selection`, once.
-    fn selection(&mut self) -> Option<String> {
-        let first = !self.selection;
-        self.selection = true;
-        first.then(|| SELECTION.to_owned())
     }
 
     /// The next part of what changed in the list since the web view was
@@ -212,7 +202,10 @@ mod tests {
     // Each expectation is written from the web view protocol's State
     // section and its pages for each message.
     use super::*;
-    use crate::board::tests::{row, shown};
+    use crate::{
+        board::tests::{row, shown},
+        showing::NO_SELECTION,
+    };
     use serde_json::json;
 
     const SETUP: &str = "{\"type\":\"setup\"}";
@@ -250,7 +243,7 @@ mod tests {
         preferences: &str,
         pairing: &Standing,
     ) -> Vec<Value> {
-        let lists = [preferences, LISTED];
+        let lists = [NO_SELECTION, preferences, LISTED];
         let mut next = || told.next(shown, lists, pairing, || SETUP.to_owned());
         let messages: Vec<_> = (0..=TOLD_MOST).map_while(|_| next()).collect();
         assert!(messages.len() <= TOLD_MOST, "it is told without end");
@@ -307,7 +300,7 @@ mod tests {
         let shown = shown(0, &[]);
         let pairing = &NO_PAIRING;
         let with = |told: &mut Told, shown: &Arc<Shown>, browsers: &str| {
-            let lists = [PREFERENCES, browsers];
+            let lists = [NO_SELECTION, PREFERENCES, browsers];
             let mut next = || told.next(shown, lists, pairing, || SETUP.to_owned());
             let messages: Vec<String> = (0..=TOLD_MOST).map_while(|_| next()).collect();
             assert!(messages.len() <= TOLD_MOST, "it is told without end");
