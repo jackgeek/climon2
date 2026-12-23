@@ -184,6 +184,16 @@ impl Mouse {
         stroke.map_or(Stroke::Other, |(_, stroke)| *stroke)
     }
 
+    /// Whether the report shows that a right-click before it is over
+    /// (#2048): its release, or, where the host never reported that, any
+    /// button going down or motion with none held.
+    pub(crate) fn ends_right_click(self) -> bool {
+        matches!(
+            (self.kind(), self.code & BUTTON),
+            (Kind::Press, _) | (Kind::Release, RIGHT) | (Kind::Motion, BUTTON)
+        )
+    }
+
     /// Whether a button went down.
     pub(crate) fn pressed(self) -> bool {
         self.kind() == Kind::Press

@@ -35,6 +35,8 @@ pub(super) struct Interface {
     gestures: Gestures<Target>,
     /// The text selection, and the press that may drag one out (#1505).
     selecting: selection::Selecting<library::SessionAt>,
+    /// The paste a host may make of a right-click that copied (#2048).
+    click_paste: crate::click_paste::ClickPaste,
     /// What received application input after the last read; a change
     /// before the next read is a target change.
     context: InputContext,
@@ -229,6 +231,7 @@ impl Interface {
             mode,
             gestures: Gestures::default(),
             selecting: selection::Selecting::default(),
+            click_paste: crate::click_paste::ClickPaste::default(),
             context: (None, Presence::Viewed, None),
             frames: Frames::new(fps),
             output: Output::default(),

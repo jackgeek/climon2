@@ -449,7 +449,11 @@ history, so a text selection can span more than a screen.
 whole screen so that every press selects, even over an application that takes
 the mouse. A copy, by right-click or Copy selection, is one
 [clipboard write](monitor-host/README.md) of the text as shown, at most
-64 KiB; nothing reaches the session.
+64 KiB; nothing reaches the session. A host may also paste its clipboard on
+that right-click: a bracketed paste that begins between the press that copied
+and its release is
+[dropped](../behaviour/monitor/text-selection.md#a-right-click-that-the-host-also-pastes-on)
+([#2048](https://github.com/jackgeek/climon2/issues/2048)).
 
 ### Session clipboard copies
 

@@ -159,6 +159,11 @@ copy and say so, where the terminal would cut or drop it silently.
 - **Ctrl+Break does nothing in the VS Code integrated terminal.** That terminal
   delivers neither an event nor a key for it. In Windows Terminal, Ctrl+Break
   reaches the session's command as it would outside climon2.
+- **A right-click in the VS Code integrated terminal also pastes.** With its
+  default settings on Windows, VS Code pastes the clipboard on every
+  right-click. When the right-click copies text you selected in the
+  [monitor](monitor.md#selecting-and-copying-text), the monitor drops that
+  paste. Any other right-click pastes into the session.
 - **Reloading the VS Code window ends a session started from a task.** VS Code
   ends a task terminal's programs on "Reload Window", so the attached client
   is lost and an ordinary session ends with it. A session in a regular

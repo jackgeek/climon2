@@ -125,6 +125,32 @@ without a drag only moves the keys.
 - *Copy session clipboard* (`clipboard.copy`), which copies what a session's
   program asked to put on the clipboard, keeps its name and its key.
 
+### A right-click that the host also pastes on
+
+Some hosts paste their clipboard on a right-click even while the monitor
+takes the mouse: VS Code on Windows does with its default settings. That
+paste reaches the monitor after the right button's press and before its
+release. So once a right button's press has copied, the monitor drops the
+first bracketed paste (text the host marks as pasted) that begins before that
+button's release ([#2048](https://github.com/jackgeek/climon2/issues/2048)):
+
+- It is dropped whole, though its end comes after the release, and wherever
+  the host's reads split it. No time limit is involved.
+- It reaches neither the session nor a dialog, does not end
+  [Snapshot mode](#snapshot-mode), and counts as typing for nothing: control,
+  viewing and attention do not change.
+- The rule holds for a text selection, in a live view or read-only history,
+  and for every right-click that copies in Snapshot mode, the copy of the
+  whole screen included. A press whose copy is too large to write counts too:
+  the user meant to copy.
+- A right-click that copies nothing, and the Copy selection command, drop no
+  paste.
+
+If the host never reports the release, anything else that shows the click to
+be over ends the wait, and a paste after it arrives as usual: any mouse
+button's press, motion with no button held, any key, or the host losing the
+focus. With none of those either, one paste at most is dropped.
+
 ## Snapshot mode
 
 **Toggle snapshot mode** (`session.snapshot`), in the Session group, has no
@@ -262,6 +288,13 @@ Where the specification is silent, the monitor does this:
   its copy is the same text either way.
 - **A paste** that reaches the session ends the text selection, as a key
   does.
+- **The paste a host makes of a right-click.** While the monitor waits for
+  that [paste](#a-right-click-that-the-host-also-pastes-on), it holds an
+  Escape that ends a read until the next byte arrives, since that Escape may
+  begin the paste. A command prefix pressed before the click is used up by
+  the dropped paste, as by any paste, and the session does not receive it.
+  If the session shown changes between the press and the paste, the paste is
+  dropped all the same.
 - **A session that stops showing its view**, as when another client takes
   control of it, ends the text selection.
 
@@ -281,8 +314,9 @@ In Snapshot mode, where the specification is silent, the monitor does this:
   cells after it are left out, and blank cells before more text stay. A row
   that shows nothing copies as an empty line. A concealed cell copies as a
   space and a character that draws nothing is left out, as in any copy.
-- **Keys.** Any key that runs no command ends the mode, and so does a paste.
-  Each then goes where it would have gone without the mode: to the session
+- **Keys.** Any key that runs no command ends the mode, and so does a paste,
+  other than [the one a host makes of a right-click that
+  copied](#a-right-click-that-the-host-also-pastes-on). Each then goes where it would have gone without the mode: to the session
   when it takes input. A key typed into the open palette is the palette's and
   leaves the mode on. A command that cannot run leaves the mode as it is.
 - **The mouse over the open palette** is the palette's, as outside the mode.

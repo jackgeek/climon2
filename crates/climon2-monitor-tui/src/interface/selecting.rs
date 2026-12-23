@@ -109,7 +109,7 @@ impl Interface {
         let screen = &self.device.screen;
         let at = (mouse, screen.session_area(), screen.bare());
         let copy = self.selecting(|selecting, session| stroke(selecting, session, at, now));
-        self.finish(copy);
+        self.clicked(copy);
         self.creep();
     }
 
@@ -188,6 +188,14 @@ impl Interface {
                 selecting.copy(home, &lines)
             }),
         };
+        self.finish(copy);
+    }
+
+    /// Finishes the copy a mouse report asked for, if it did: only a
+    /// right button's press does, and the paste a host makes of that click
+    /// is dropped, though the copy was too large to write (#2048).
+    pub(super) fn clicked(&mut self, copy: Option<Copy>) {
+        self.click_paste.clicked(copy.is_some());
         self.finish(copy);
     }
 
