@@ -795,13 +795,12 @@ For the client library and `c2 kill` (#318; library embedding, "Windows"):
 and `break_console` end a program keeping the default handler while the
 helper survives its own Ctrl+Break, that a break sent before the leader has
 joined its console reaches it once it has, and ends with a leader that never
-joins (#1788), and that a working directory over 260
-characters fails to start (`WIN-11`). Those in `src/pty.output.windows.rs`
-prove, on waits without a timeout, that output queued after a wait looked and
-before it sleeps ends it, that everything queued ends waits until it is read,
-that the output's end ends one wait only (#1921), and that nothing does after
-a hang-up. Detached `exec`'s tests in
-`climon2-cli` prove the daemon's start. `tests/notifier_windows.rs`,
+joins (#1788), and that a working directory over 260 characters fails to start
+(`WIN-11`). Those in `src/pty.output.windows.rs` prove, on waits without a
+timeout, that output queued after a wait looked and before it sleeps ends it,
+that everything queued ends waits until it is read, that the output's end ends
+one wait only (#1921), and that nothing does after a hang-up. Detached
+`exec`'s tests in `climon2-cli` prove the daemon's start. `tests/notifier_windows.rs`,
 `tests/native_path_windows.rs` and the new cases in `tests/connection_windows.rs`
 and `tests/process_windows.rs` prove the client library's seams;
 `tests/library_windows.rs` proves the loader against the client library
