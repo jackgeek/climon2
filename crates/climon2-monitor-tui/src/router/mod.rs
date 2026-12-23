@@ -15,6 +15,7 @@
 //! applications do their own Escape timing, and the rest of a sequence that
 //! follows goes after it.
 use crate::{
+    click_paste::ClickPaste,
     keys::{decode, same_byte},
     mouse::Mouse,
     palette::Reply,
@@ -142,6 +143,9 @@ pub(crate) struct Router {
     /// The host speaks the kitty keyboard protocol with the disambiguate
     /// flag the monitor pushed (#854).
     kitty: bool,
+    /// The paste a host may make of a right-click that copied (#2048),
+    /// which a lone Escape may begin.
+    pub(crate) click_paste: ClickPaste,
 }
 
 /// Where the host's bytes stand.
@@ -236,6 +240,7 @@ impl Router {
             scan: Scan::Ground,
             released: false,
             kitty: false,
+            click_paste: ClickPaste::default(),
         }
     }
 
@@ -295,10 +300,12 @@ impl Router {
     /// with is released to the application at once, unless it may be the
     /// prefix or a prefix's key, or the host speaks the kitty protocol,
     /// whose Escape key is a sequence of its own, so a lone Escape byte
-    /// always begins one. The byte after it still decides whether a
+    /// always begins one. Nor is one that may begin the paste a host makes of
+    /// a right-click (#2048). The byte after it still decides whether a
     /// sequence follows; if one does, only its rest is sent.
     pub(crate) fn release(&mut self) -> Option<Routed> {
         let lone = matches!(self.scan, Scan::Escape) && !self.released;
+        let lone = lone && !self.click_paste.awaited();
         let releasable = lone && !self.routing.pending() && self.prefix != ESC && !self.kitty;
         self.released |= releasable;
         releasable.then_some(Routed::Key(Key::Escape))

@@ -591,7 +591,8 @@ page's title and the browser's clipboard.
   clipboard only by the user's own copy.
 - While Snapshot mode is on, no key, paste, mouse report or wheel notch
   reaches a session. A key or a paste first ends the mode, and only then goes
-  on, so nothing is typed at a screen the user cannot see. The monitor does
+  on (the paste a host makes of a right-click that copied is dropped, and
+  leaves the mode on), so nothing is typed at a screen the user cannot see. The monitor does
   not show what the session prints meanwhile, and says so only by the
   `Snapshot` cue or marker: a user who leaves the mode on sees a screen that may be
   long out of date. The session is not counted as viewed, so its attention
@@ -619,7 +620,11 @@ page's title and the browser's clipboard.
   nothing. A user who needs a cue that no session's text can reach shows the
   drawers: the band's cells are never a session's.
 - Selecting and copying send nothing to the session, and the monitor never
-  reads the host's clipboard.
+  reads the host's clipboard. Where the host itself pastes on the right-click
+  that copied, as VS Code on Windows does, the monitor drops that paste
+  ([#2048](https://github.com/jackgeek/climon2/issues/2048)). It can tell
+  only a bracketed paste, and only by its arriving before the button's
+  release.
 - A remote session's machine is drawn as a reversed chip, and the monitor
   never draws text from a session or a relay reversed as a run of its own, so
   no title, name or note can pass for a machine's chip

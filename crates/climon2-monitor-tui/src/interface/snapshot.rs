@@ -130,7 +130,7 @@ impl Interface {
             return Some(routed);
         };
         let copy = snapshot.picture.report(*mouse);
-        self.finish(copy);
+        self.clicked(copy);
         None
     }
 
@@ -427,6 +427,55 @@ mod tests {
         toggle(interface);
         interface.show().unwrap();
         assert!(!interface.frozen());
+    }
+
+    /// CLP-05 and CLP-04 (Monitor supplement, #2048): a paste between a
+    /// right button's press that copied and its release reaches nothing:
+    /// Snapshot mode stays on, and an open palette does not get it, also
+    /// where the copy was too large to write. A paste after the release,
+    /// after Copy selection, or in a right-click that copied nothing is
+    /// the user's.
+    #[test]
+    fn clp_05_the_paste_a_host_makes_of_a_right_click_that_copied_reaches_nothing() {
+        let (_home, mut stopping, _clock) = quiet("");
+        let interface = &mut stopping.0;
+        toggle(interface);
+        taken(interface);
+        let picture = whole(interface);
+        let press = report(2, 9, 9, 'M');
+        let release = report(2, 9, 9, 'm');
+        let read = [&press[..], b"\x1b[200~hosts\x1b[201~"].concat();
+        assert_eq!(interface.input(&read).unwrap(), None);
+        assert_eq!(handed(interface), write(&picture));
+        assert!(interface.frozen(), "a dropped paste is no typing");
+        assert_eq!(interface.input(&release).unwrap(), None);
+        assert_eq!(interface.command(COPY), None);
+        assert!(interface.frozen());
+        interface.input(b"\x1b[200~users\x1b[201~").unwrap();
+        assert!(!interface.frozen(), "nor is Copy selection a right-click");
+
+        // The palette's search shows what was pasted into it.
+        let searched = |interface: &mut Interface, copy: Option<Copy>| {
+            taken(interface);
+            let context = interface.now();
+            interface.device.palette.open(context);
+            interface.clicked(copy);
+            interface.input(b"\x1b[200~hosts\x1b[201~").unwrap();
+            interface.input(&release).unwrap();
+            interface.input(b"\x1b[200~users\x1b[201~").unwrap();
+            interface.show().unwrap();
+            // The copy's write goes first, then the frame that waited.
+            let mut shown = handed(interface);
+            interface.output = crate::host::Output::default();
+            interface.hand_on().unwrap();
+            shown += &handed(interface);
+            interface.device.palette.close();
+            ["hosts", "users"].map(|text| shown.contains(text))
+        };
+        let copied = Some(Copy::Text("one".to_owned()));
+        assert_eq!(searched(interface, copied), [false, true]);
+        assert_eq!(searched(interface, Some(Copy::TooLarge)), [false, true]);
+        assert_eq!(searched(interface, None), [true, true]);
     }
 
     /// CLP-05 (Monitor supplement): over the frozen picture every mouse

@@ -108,8 +108,17 @@ impl Interface {
         let now = self.read;
         let screen = &self.device.screen;
         let at = (mouse, screen.session_area(), screen.bare());
-        let copy = self.selecting(|selecting, session| stroke(selecting, session, at, now));
-        self.finish(copy);
+        self.stroked(|selecting, session| stroke(selecting, session, at, now));
+    }
+
+    /// Gives the text selection the report `stroke` takes, over the session
+    /// showing, and does what it asks for.
+    fn stroked(
+        &mut self,
+        stroke: impl FnOnce(&mut Selecting<SessionAt>, Option<&Session<'_>>) -> Option<Copy>,
+    ) {
+        let copy = self.selecting(stroke);
+        self.clicked(copy);
         self.creep();
     }
 
@@ -188,6 +197,14 @@ impl Interface {
                 selecting.copy(home, &lines)
             }),
         };
+        self.finish(copy);
+    }
+
+    /// Finishes the copy a mouse report asked for, if it did: only a
+    /// right button's press does, and the paste a host makes of that click
+    /// is dropped, though the copy was too large to write (#2048).
+    pub(super) fn clicked(&mut self, copy: Option<Copy>) {
+        self.router.click_paste.clicked(copy.is_some());
         self.finish(copy);
     }
 
@@ -598,6 +615,77 @@ mod tests {
             .palette
             .input(&enter, under, &|_, _| Ok(()));
         assert!(ran.is_some(), "the entry was highlighted all along");
+    }
+
+    /// CLP-04 (Monitor supplement, #2048): over a session's live view and
+    /// its read-only history, a right button's press that copies has the
+    /// paste before its release dropped, and holds an Escape that ends a
+    /// read, which may begin that paste; the release ends both. A press
+    /// with no text selection does neither.
+    #[test]
+    fn clp_04_a_right_click_that_copies_awaits_the_paste_a_host_makes_of_it() {
+        let directory = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(directory.path()).unwrap();
+        let runtime = Runtime::prepared(&home);
+        let mut stopping = Stopping(started_with(&home, STILL), runtime);
+        let interface = &mut stopping.0;
+        let now = climon2_platform::clock::epoch();
+        let id = id(1);
+        let model = model(b"one two");
+        let canvases = [
+            Canvas::View(model.view()),
+            Canvas::Retained(model.view(), None),
+        ];
+        // Whether an Escape that ends a read goes to a session at once.
+        let escapes = |interface: &mut super::Interface| {
+            interface.input(b"\x1b").unwrap();
+            let released = interface.router.release().is_some();
+            interface.input(b"[<2;9;3m").unwrap();
+            released
+        };
+        for canvas in canvases {
+            let shown = session(&id, canvas);
+            let told = |interface: &mut super::Interface, mouse| {
+                interface.stroked(|selecting, _| {
+                    super::stroke(selecting, Some(&shown), (mouse, AREA, false), now)
+                });
+            };
+            told(interface, at(2, 9, 3));
+            assert!(escapes(interface), "nothing was selected to copy");
+            told(interface, at(0, 9, 3));
+            told(interface, at(32, 11, 3));
+            told(interface, at(2, 9, 3));
+            assert!(!escapes(interface), "it may begin the paste");
+            assert!(escapes(interface), "the release ended the wait");
+        }
+    }
+
+    /// CLP-04 (Monitor supplement, #2048): the text selection's report is
+    /// acted on as a whole, by the same path as a right-click: with a drag
+    /// held past an edge, the row of history due is taken with the report
+    /// and none is left due.
+    #[test]
+    fn clp_04_a_report_the_text_selection_takes_is_acted_on_at_once() {
+        let directory = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(directory.path()).unwrap();
+        let runtime = Runtime::prepared(&home);
+        let mut stopping = Stopping(started_with(&home, STILL), runtime);
+        let interface = &mut stopping.0;
+        let now = climon2_platform::clock::epoch();
+        interface.clock = std::sync::Arc::new(Still::at(now));
+        let id = id(1);
+        let model = model(b"one two");
+        let shown = session(&id, Canvas::View(model.view()));
+        for (reported, due) in [(false, Some(-1)), (true, None)] {
+            let selecting = &mut interface.selecting;
+            for mouse in [at(0, 9, 3), at(32, 9, 9)] {
+                super::stroke(selecting, Some(&shown), (mouse, AREA, false), now);
+            }
+            if reported {
+                interface.selected(at(32, 9, 9));
+            }
+            assert_eq!(interface.selecting.creep(now), due, "{reported}");
+        }
     }
 
     /// CLP-04 (Monitor supplement, #1505): a copy is one OSC 52 write of

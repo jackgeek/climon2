@@ -208,6 +208,52 @@ fn clp_04_a_drag_selects_text_and_a_right_click_copies_it() {
     }
 }
 
+/// CLP-04 (Monitor, against a real daemon; #2048), as VS Code on Windows
+/// sends a right-click: the right button's press, the clipboard as one
+/// bracketed paste, then the release. After a press that copied, the paste
+/// never reaches the session, whether it comes in the press's read or a
+/// later one and wherever the reads split it, its first Escape included.
+/// A paste after the release reaches the session whole, and so does one
+/// within a right-click that had no text selection to copy.
+#[test]
+fn clp_04_the_paste_a_host_makes_of_a_right_click_that_copied_is_dropped() {
+    let package = Package::new();
+    configure(&package);
+    let mut terminal = monitor(&package, false);
+    print(&package, &mut terminal, &text(), "READY");
+    let press = "\x1b[<2;5;2M";
+    let release = "\x1b[<2;5;2m";
+    // Each split comes once the monitor has acted on what was before it:
+    // the copy, which the press asked for, is written.
+    let splits = [
+        ("\x1b[200~HOST\x1b[201~", ""),
+        ("", "\x1b[200~HOST\x1b[201~"),
+        ("\x1b", "[200~HOST\x1b[201~"),
+        ("\x1b[200~HO", "ST\x1b[201~"),
+        ("\x1b[200~HOST\x1b", "[201~"),
+    ];
+    for (index, (first, second)) in splits.into_iter().enumerate() {
+        // From either end in turn, so that no press is a double click.
+        let ends = [((1, 4), (1, 6)), ((1, 6), (1, 4))][index % 2];
+        drag(&mut terminal, MouseModifiers::NONE, ends);
+        terminal.send(format!("{press}{first}")).unwrap();
+        stores_are(&terminal, &vec!["two"; index + 1]);
+        terminal.send(format!("{second}{release}")).unwrap();
+    }
+    terminal.send("\x1b[200~after\x1b[201~").unwrap();
+    shows(&mut terminal, "READYafter");
+    // Nothing is selected, so this right-click copies nothing.
+    let plain = format!("{press}\x1b[200~plain\x1b[201~{release}");
+    terminal.send(&plain).unwrap();
+    shows(&mut terminal, "READYafterplain");
+    terminal.send("Q").unwrap();
+    shows(&mut terminal, "READYafterplainQ");
+    let screen = terminal.screen();
+    assert!(!screen.contains("HO") && !screen.contains('^'), "{screen}");
+    assert_eq!(stores(&terminal).len(), splits.len());
+    finish(&package);
+}
+
 /// Chrome on and the small sessions drawer open, for the test of what lies
 /// round the session's area.
 fn configure_framed(package: &Package) {

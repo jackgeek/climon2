@@ -172,6 +172,50 @@ fn clp_05_snapshot_mode_freezes_the_screen_and_copies_from_it() {
     finish(&package);
 }
 
+/// CLP-05 (Monitor, against a real daemon; #2048), as VS Code on Windows
+/// sends a right-click, with the clipboard as one bracketed paste between
+/// the right button's press and its release: in Snapshot mode, where every
+/// right-click copies, that paste neither ends the mode nor reaches the
+/// session, for a text selection's copy and for the whole screen's. A
+/// paste after the release ends the mode and reaches the session whole.
+#[test]
+fn clp_05_the_paste_a_host_makes_of_a_right_click_leaves_snapshot_mode_on() {
+    let package = Package::new();
+    configure_with(&package, "chrome = false\n", "");
+    bind(&package);
+    let mut terminal = monitor(&package, false);
+    let printed = b"\x1b[2J\x1b[Hone two\r\nREADY";
+    print(&package, &mut terminal, printed, "READY");
+    let whole = rows(&terminal).join("\n");
+    let marked = |screen: &str| {
+        let top = screen.lines().next().unwrap_or_default();
+        top.ends_with(" Snapshot ")
+    };
+    terminal.send(TOGGLE_KEY).unwrap();
+    until(&terminal, "the marker", marked);
+
+    let click = "\x1b[<2;5;5M\x1b[200~HOST\x1b[201~";
+    let release = "\x1b[<2;5;5m";
+    drag(&mut terminal, MouseModifiers::NONE, ((1, 4), (1, 6)));
+    terminal.send(click).unwrap();
+    stores_are(&terminal, &["two"]);
+    terminal.send(release).unwrap();
+    // Only Snapshot mode copies the whole screen: it is still on, and is
+    // again after this click's own paste.
+    terminal.send(format!("{click}{release}")).unwrap();
+    stores_are(&terminal, &["two", &whole]);
+    right_click(&mut terminal, 5, 5);
+    stores_are(&terminal, &["two", &whole, &whole]);
+    assert!(marked(&terminal.screen()), "{}", terminal.screen());
+
+    terminal.send("\x1b[200~after\x1b[201~").unwrap();
+    until(&terminal, "the mode to end", |screen| {
+        !marked(screen) && screen.contains("READYafter")
+    });
+    assert!(!terminal.screen().contains("HOST"));
+    finish(&package);
+}
+
 /// CLP-05 and CHR-01 (Monitor, against a real daemon; #1508), with chrome
 /// on: in Snapshot mode the control slot reads `Snapshot`, and a drag on
 /// the band selects and copies its text as one on the session does. The

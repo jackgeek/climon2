@@ -43,7 +43,12 @@ impl Interface {
     /// monitor's own queries bypass keys. A colour answer after the wait
     /// for them is dropped, as any late answer is (#854). In Snapshot mode
     /// a mouse report is the frozen picture's and goes no further (#1508).
+    /// The paste a host makes of a right-click that copied is dropped before
+    /// anything hears of it (#2048).
     fn routed(&mut self, routed: Routed, typed: &mut Vec<u8>) -> io::Result<Option<Ending>> {
+        if self.router.click_paste.drops(&routed) {
+            return Ok(None);
+        }
         let routed = self.unanswered(routed);
         let routed = routed.and_then(|routed| self.device.reported(routed));
         let Some(routed) = routed.and_then(|routed| self.pictured(routed)) else {
