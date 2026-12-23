@@ -585,6 +585,7 @@ fn key_08_commands_are_grouped_with_the_relay_commands_under_links_dialog() {
         ("palette", Group::General),
         ("links.open", Group::General),
         ("exit", Group::General),
+        ("sessions.collapse", Group::Sessions),
         ("sessions.next", Group::Sessions),
         ("session.take_control", Group::Sessions),
         ("session.send_key", Group::Sessions),

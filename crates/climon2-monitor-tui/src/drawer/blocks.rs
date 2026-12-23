@@ -294,4 +294,50 @@ mod tests {
             (20, Shape::Lines)
         );
     }
+
+    /// DRW-12 (pure supplement, #1479): Toggle collapsed sessions drawer
+    /// swaps small and collapsed, the focus and the highlight where they
+    /// are; it opens a closed drawer collapsed, without the focus; and it
+    /// closes a large one to collapsed, over whatever it was opened, the
+    /// focus moving onto the selected session's block. It says so when the
+    /// drawer was closed.
+    #[test]
+    fn drw_12_the_toggle_ends_collapsed_from_every_state_but_collapsed() {
+        let rows = letters(3);
+        let is = |drawer: &SessionsDrawer| {
+            let state = (drawer.is_open(), drawer.is_folded(), drawer.is_large());
+            (state, drawer.is_focused())
+        };
+        let (small, collapsed) = ((true, false, false), (true, true, false));
+        for folded in [false, true] {
+            let new = |open| SessionsDrawer::new(open, Width::Cells(20)).folded(folded);
+            let mut closed = new(false);
+            assert!(closed.toggle(&rows, Some(&id(1))), "it was closed");
+            assert_eq!(is(&closed), (collapsed, false), "{folded}");
+            assert_eq!(highlighted(&closed), None);
+
+            for open in [false, true] {
+                let mut large = new(open);
+                large.enlarge(&rows, None);
+                assert_eq!(large.toggle(&rows, Some(&id(1))), !open);
+                assert_eq!(is(&large), (collapsed, true), "{folded} {open}");
+                assert_eq!(highlighted(&large), Some(id(1)));
+            }
+
+            let mut beside = new(true);
+            let swapped = [collapsed, small][usize::from(folded)];
+            assert!(!beside.toggle(&rows, None));
+            assert_eq!(is(&beside), (swapped, false));
+            beside.step(&rows, Some(&id(2)));
+            assert!(!beside.toggle(&rows, None));
+            assert_eq!(is(&beside), ((true, folded, false), true));
+            assert_eq!(highlighted(&beside), Some(id(2)));
+        }
+        let mut dragged = SessionsDrawer::new(true, Width::Cells(20));
+        let place = super::super::tests::listing(Shape::Lines, 20, 8);
+        dragged.mouse(click(19, 4), &rows, place, 120);
+        assert!(dragged.is_dragging());
+        dragged.toggle(&rows, None);
+        assert!(!dragged.is_dragging());
+    }
 }

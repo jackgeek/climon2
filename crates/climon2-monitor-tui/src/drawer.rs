@@ -204,13 +204,30 @@ impl SessionsDrawer {
         Self { collapsed, ..self }
     }
 
-    /// `≪` and `≫`: collapses the drawer, or restores it to its width, the
+    /// Collapses the drawer, or restores it to its width, open or not, the
     /// focus and the highlight where they are. Says whether it is collapsed
     /// now.
     pub(crate) fn fold(&mut self) -> bool {
         self.collapsed = !self.collapsed;
         self.dragging = None;
         self.collapsed
+    }
+
+    /// Toggle collapsed sessions drawer (#1479), with the drawers not all
+    /// hidden: small and collapsed swap, by the user's choice whatever the
+    /// host's width shows; a closed drawer opens collapsed, without the
+    /// focus; and a large one closes to collapsed, the focus moving into
+    /// it. Says whether the drawer was closed, or large over closed.
+    pub(crate) fn toggle(&mut self, rows: &[View], selected: Option<&SessionAt>) -> bool {
+        let opened = !self.open;
+        let listed = self.large.take().is_some();
+        self.collapsed = opened || listed || !self.collapsed;
+        self.dragging = None;
+        self.open = true;
+        if listed {
+            self.arrive(rows, selected);
+        }
+        opened
     }
 
     /// The drawer beside the session as the user left it, open or not.
@@ -367,14 +384,23 @@ impl SessionsDrawer {
             (true, false) => Stepped::Focused,
             (false, _) => Stepped::Opened,
         };
-        self.open = stepped != Stepped::Closed;
-        self.focused = self.open;
         self.dragging = None;
-        if self.focused {
-            let row = rows.iter().find(|row| Some(&row.id) == selected);
-            self.highlight = row.or(rows.first()).map(|row| row.id.clone());
+        if stepped == Stepped::Closed {
+            self.open = false;
+            self.focused = false;
+        } else {
+            self.arrive(rows, selected);
         }
         stepped
+    }
+
+    /// The open drawer has the focus, on the selected session's row or the
+    /// first.
+    fn arrive(&mut self, rows: &[View], selected: Option<&SessionAt>) {
+        self.open = true;
+        self.focused = true;
+        let row = rows.iter().find(|row| Some(&row.id) == selected);
+        self.highlight = row.or(rows.first()).map(|row| row.id.clone());
     }
 
     /// The focus goes back to the session, the drawer staying open.

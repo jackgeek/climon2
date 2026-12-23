@@ -20,6 +20,7 @@ pub(crate) fn offered(command: Command) -> bool {
         | ConsumerCommand::PrefixedMode
         | ConsumerCommand::SessionsList
         | ConsumerCommand::SessionsDrawer
+        | ConsumerCommand::CollapseDrawer
         | ConsumerCommand::Delete
         | ConsumerCommand::KeyBindings
         | ConsumerCommand::Links

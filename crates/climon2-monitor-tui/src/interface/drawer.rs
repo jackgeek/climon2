@@ -27,16 +27,28 @@ impl Interface {
         }
     }
 
-    /// `≪` and `≫`: collapses the drawer beside the session, or restores it
-    /// to its width (#1478). The choice is saved, the session resized once,
-    /// after the read's keys, and the keys stay where they were.
+    /// Toggle collapsed sessions drawer (#1479), which `≪` and `≫` run too:
+    /// collapses the drawer, or restores it to its width, and collapses a
+    /// closed or large one; with every drawer hidden only the saved choice
+    /// flips. What changed is saved, the session resized once, after the
+    /// read's keys, if its area changed, and the keys stay where they were,
+    /// or move from the large drawer into the collapsed one.
     pub(super) fn fold_drawer(&mut self) {
-        let collapsed = self.device.drawer.fold();
+        let rows = self.monitor.rows();
+        let hidden = self.device.chrome().hidden;
+        let drawer = &mut self.device.drawer;
+        if hidden {
+            drawer.fold();
+        } else if drawer.toggle(&rows, self.monitor.selected()) {
+            let small = preferences::SessionsDrawer::Small;
+            self.choose(preferences::Choice::SessionsDrawer(small));
+        }
         let switch = preferences::Switch::DrawerCollapsed;
+        let collapsed = self.device.drawer.is_folded();
         self.choose(preferences::Choice::Switch(switch, collapsed));
         self.device.resessioned(self.clock.now());
         self.resize = true;
-        self.reveal(&self.monitor.rows());
+        self.reveal(&rows);
     }
 
     /// "Delete session" opens the Delete confirmation on the highlighted
@@ -459,6 +471,172 @@ mod tests {
         paint(interface);
         interface.input(&report(0, 2, 0, 'M')).unwrap();
         assert_eq!(state(interface), (Some(66), viewed, false));
+    }
+
+    /// `Ctrl+T`, which [`bound`] gives Toggle collapsed sessions drawer.
+    const TOGGLE: &[u8] = b"\x14";
+
+    /// Has the interface `home` starts give [`TOGGLE`] its command.
+    fn bound(home: &std::path::Path) {
+        let bindings = "version = 1\n[bindings]\n\"sessions.collapse\" = [\"Ctrl+T\"]\n";
+        std::fs::write(home.join("keybindings.toml"), bindings).unwrap();
+    }
+
+    /// The drawer's saved state, whether it is saved collapsed, and whether
+    /// every drawer is saved hidden.
+    fn kept(interface: &Interface) -> (Saved, bool, bool) {
+        let saved = saved(interface);
+        let collapsed = saved.sessions_drawer_collapsed;
+        (saved.sessions_drawer, collapsed, saved.drawers_hidden)
+    }
+
+    /// DRW-12, DRW-01, DRW-05 and CHR-04 (Monitor supplement, #1479) on a
+    /// 100-column host: Toggle collapsed sessions drawer, by its key and in
+    /// the palette, from every state. Each step's session columns say
+    /// whether it resizes: small and collapsed swap; a closed drawer opens
+    /// collapsed; the large one closes to collapsed, over collapsed with no
+    /// resize; and with every drawer hidden only the saved choice flips.
+    /// The keys stay where they were, but move from the large drawer into
+    /// the collapsed one.
+    #[test]
+    fn drw_12_the_command_toggles_the_drawer_from_every_state() {
+        let directory = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(directory.path()).unwrap();
+        let runtime = Runtime::prepared(&home);
+        bound(&home);
+        let mut stopping = Stopping(hosted(&home, STILL), runtime);
+        let interface = &mut stopping.0;
+        let (covered, glanced, viewed) = (Presence::Covered, Presence::Glanced, Presence::Viewed);
+        let (session, drawer, list) = ((viewed, false), (glanced, true), (covered, true));
+        let palette: &[u8] = b"\x10toggle collapsed\r";
+        let escape: &[u8] = b"\x1b\x1b[I";
+        let (closed, open, folded) = (
+            (Saved::Hidden, false, false),
+            (Saved::Small, false, false),
+            (Saved::Small, true, false),
+        );
+        let away = |collapsed| (Saved::Small, collapsed, true);
+        for (step, (typed, cols, (presence, focused), saved)) in [
+            (&b""[..], 96, session, closed),
+            (TOGGLE, 91, session, folded),
+            (palette, 66, session, open),
+            (b"\x13", 66, drawer, open),
+            (TOGGLE, 91, drawer, folded),
+            (palette, 66, drawer, open),
+            // Large over the focused small drawer, then over the collapsed.
+            (b"/", 66, list, open),
+            (TOGGLE, 91, drawer, folded),
+            (b"/", 91, list, folded),
+            (TOGGLE, 91, drawer, folded),
+            (escape, 91, session, folded),
+            (b"\x07", 91, list, folded),
+            (escape, 91, session, folded),
+            (b"\x07", 91, list, folded),
+            (TOGGLE, 91, drawer, folded),
+            // Large over a closed drawer.
+            (b"\x13", 96, session, (Saved::Hidden, true, false)),
+            (b"\x07", 96, list, (Saved::Hidden, true, false)),
+            (TOGGLE, 91, drawer, folded),
+            // Every drawer hidden, each choice coming back.
+            (escape, 91, session, folded),
+            (b"\x0f", 100, session, away(true)),
+            (TOGGLE, 100, session, away(false)),
+            (palette, 100, session, away(true)),
+            (TOGGLE, 100, session, away(false)),
+            (b"\x0f", 66, session, open),
+            (b"\x0f", 100, session, away(false)),
+            (TOGGLE, 100, session, away(true)),
+            (b"\x0f", 91, session, folded),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            interface.input(typed).unwrap();
+            assert_eq!(state(interface), (Some(cols), presence, focused), "{step}");
+            assert_eq!(kept(interface), saved, "{step}");
+            assert_eq!(interface.device.drawer.is_large(), presence == covered);
+        }
+        interface.sessions_drawer();
+        interface.sessions_drawer();
+        interface.resize = false;
+        interface.fold_drawer();
+        assert!(interface.resize, "opened, once after the read");
+        interface.collected();
+        interface.show().unwrap();
+    }
+
+    /// CHR-04 and DRW-12 (Monitor supplement, #1479): a drawer closed when
+    /// every drawer was hidden stays closed as the saved choice flips.
+    #[test]
+    fn drw_12_hidden_drawers_come_back_with_a_closed_one_closed() {
+        let directory = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(directory.path()).unwrap();
+        let runtime = Runtime::prepared(&home);
+        bound(&home);
+        let mut stopping = Stopping(hosted(&home, STILL), runtime);
+        let interface = &mut stopping.0;
+        interface.input(b"\x0f\x14").unwrap();
+        assert_eq!(state(interface).0, Some(100));
+        assert_eq!(kept(interface), (Saved::Hidden, true, true));
+        interface.input(b"\x0f").unwrap();
+        assert_eq!(state(interface).0, Some(96));
+        interface.input(b"\x13").unwrap();
+        assert_eq!(state(interface).0, Some(91));
+        interface.collected();
+        interface.show().unwrap();
+    }
+
+    /// DRW-09 and DRW-12 (Monitor supplement, #1479): on a host that shows
+    /// the small drawer collapsed, the command flips the user's own choice,
+    /// resizing nothing: a wider host shows what was chosen.
+    #[test]
+    fn drw_09_on_a_narrow_host_the_command_flips_only_the_users_choice() {
+        let directory = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(directory.path()).unwrap();
+        let runtime = Runtime::prepared(&home);
+        bound(&home);
+        let mut stopping = Stopping(hosted(&home, STILL), runtime);
+        let interface = &mut stopping.0;
+        interface.input(b"\x13").unwrap();
+        for (collapsed, wide) in [(true, 91), (false, 66)] {
+            narrowed(interface, 89);
+            interface.input(TOGGLE).unwrap();
+            assert_eq!(state(interface), (Some(80), Presence::Glanced, true));
+            assert_eq!(kept(interface), (Saved::Small, collapsed, false));
+            narrowed(interface, 100);
+            assert_eq!(state(interface).0, Some(wide));
+        }
+        interface.collected();
+        interface.show().unwrap();
+    }
+
+    /// DRW-11 and DRW-12 (Monitor supplement, #1479): with animations on,
+    /// the large drawer opened from hidden closes to collapsed with the
+    /// keys at once, and the session keeps its 96 columns until the drawer
+    /// stops, then has 91; over the small drawer it has them at once.
+    #[test]
+    fn drw_12_with_animations_the_session_is_resized_once_the_drawer_stops() {
+        let directory = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(directory.path()).unwrap();
+        let runtime = Runtime::prepared(&home);
+        bound(&home);
+        let mut stopping = Stopping(hosted(&home, b""), runtime);
+        let interface = &mut stopping.0;
+        let drawer = |cols| (Some(cols), Presence::Glanced, true);
+        interface.input(b"\x07").unwrap();
+        paint(interface);
+        interface.input(TOGGLE).unwrap();
+        assert_eq!(state(interface), drawer(96));
+        paint(interface);
+        let later = interface.asked + std::time::Duration::from_secs(3600);
+        interface.settle(later);
+        assert_eq!(state(interface), drawer(91));
+        interface.input(TOGGLE).unwrap();
+        assert_eq!(state(interface), drawer(66));
+        interface.input(b"/").unwrap();
+        interface.input(TOGGLE).unwrap();
+        assert_eq!(state(interface), drawer(91));
+        paint(interface);
     }
 
     /// DRW-13 (Monitor supplement, #1481) on a 12-row host, where the small

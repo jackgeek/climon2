@@ -14,12 +14,13 @@ use std::collections::BTreeSet;
 /// command's ID never changes and is never given to another command, so one
 /// that climon2 no longer has is retired in the registry and keeps its line.
 /// Names and default keys are not listed: they may change.
-const EVER_ADDED: [&str; 29] = [
+const EVER_ADDED: [&str; 30] = [
     "palette",
     "mode.direct",
     "mode.prefixed",
     "sessions.focus",
     "sessions.large",
+    "sessions.collapse",
     "sessions.next",
     "sessions.previous",
     "attention.jump",

@@ -56,8 +56,9 @@ monitor has these commands and default keys. KEY-13 checks this table against
 the code; each ticket that changes a command or a default key changes this
 table in the same pull request.
 [#1498](https://github.com/jackgeek/climon2/issues/1498) moved the defaults to
-those of the planned table; [#1479](https://github.com/jackgeek/climon2/issues/1479),
-[#1499](https://github.com/jackgeek/climon2/issues/1499),
+those of the planned table, and
+[#1479](https://github.com/jackgeek/climon2/issues/1479) added
+`sessions.collapse`; [#1499](https://github.com/jackgeek/climon2/issues/1499),
 [#1507](https://github.com/jackgeek/climon2/issues/1507) and
 [#1508](https://github.com/jackgeek/climon2/issues/1508) add the new commands,
 and [#1501](https://github.com/jackgeek/climon2/issues/1501) the six groups.
@@ -71,6 +72,7 @@ heading goes.
 | `mode.prefixed` | Prefixed keys mode | prefix `2` |
 | `sessions.focus` | Open sessions drawer | `Ctrl+S` |
 | `sessions.large` | Open sessions list | `Ctrl+G` |
+| `sessions.collapse` | Toggle collapsed sessions drawer | none; palette only |
 | `sessions.next` | Next session | `Alt+Down`, prefix `Down` |
 | `sessions.previous` | Previous session | `Alt+Up`, prefix `Up` |
 | `attention.jump` | Jump to session needing attention | `Ctrl+F` |
@@ -101,8 +103,10 @@ heading goes.
 This part, to the next heading, is what
 [#1455](https://github.com/jackgeek/climon2/issues/1455) specifies. The
 default keys are built
-([#1498](https://github.com/jackgeek/climon2/issues/1498)); the new commands
-and the groups are not yet.
+([#1498](https://github.com/jackgeek/climon2/issues/1498)), and of the new
+commands `sessions.collapse`
+([#1479](https://github.com/jackgeek/climon2/issues/1479)); the other new
+commands and the groups are not yet.
 
 Each command has **one default key**, the same in both modes: Direct mode
 presses it alone where a free key exists, and Prefixed mode presses the

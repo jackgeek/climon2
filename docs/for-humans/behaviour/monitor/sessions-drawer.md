@@ -145,7 +145,19 @@ can bind one.
 | Every drawer hidden | Only the saved choice flips |
 
 The focus stays where it was, except that focus in the large drawer moves
-into the collapsed drawer.
+into the collapsed drawer, with the highlight on the selected session.
+
+- **Resizing.** Each change resizes the session at most once. Large opened
+  from collapsed closes to it without a resize, and with every drawer hidden
+  nothing resizes: the drawer comes back in the form chosen meanwhile, or
+  stays closed if it was closed.
+- **Over the sessions list** the command works by its key, as one of the
+  list's [own commands](keys.md#commands-while-a-modal-element-is-open). The
+  palette does not open there.
+- **On a [narrow host](#small-hosts)** that shows the small drawer collapsed,
+  the command changes the user's own choice, small or collapsed, and not the
+  form shown. The band changes between `c2` and `≫`, the session is not
+  resized, and a wider host shows what was chosen.
 
 ## Animation
 

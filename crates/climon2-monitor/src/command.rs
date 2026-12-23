@@ -61,6 +61,9 @@ pub enum ConsumerCommand {
     SessionsDrawer,
     /// Opens the sessions drawer large.
     SessionsList,
+    /// Collapses the sessions drawer, or restores it, from every state
+    /// (sessions-drawer.md, "The collapsed drawer").
+    CollapseDrawer,
     Delete,
     Annotations,
     Rename,
@@ -133,7 +136,7 @@ use Scope::{AnnotationsEditor, Everywhere, LinksDialog, TakeControlScreen};
 /// macOS terminal may not send Alt with an arrow. A plain key is a prefix
 /// command; the take-control key is `client.take_control_key`'s, not a
 /// default.
-const TABLE: [Entry; 29] = [
+const TABLE: [Entry; 30] = [
     entry(
         C(K::Palette),
         "palette",
@@ -168,6 +171,13 @@ const TABLE: [Entry; 29] = [
         "Open sessions list",
         Everywhere,
         &["Ctrl+G"],
+    ),
+    entry(
+        C(K::CollapseDrawer),
+        "sessions.collapse",
+        "Toggle collapsed sessions drawer",
+        Everywhere,
+        &[],
     ),
     entry(
         L(A::NextSession),
@@ -391,11 +401,13 @@ impl Command {
 
     /// Whether this is one of `modal`'s own commands: Revert field in the
     /// annotations editor, the relay commands and the palette in the links
-    /// dialog.
+    /// dialog, and Toggle collapsed sessions drawer in the sessions list,
+    /// which is that drawer, large.
     fn owned_by(self, modal: Modal) -> bool {
         match modal {
             Modal::AnnotationsEditor => self == C(K::RevertField),
             Modal::LinksDialog => self == C(K::Palette) || self.scope() == LinksDialog,
+            Modal::SessionsList => self == C(K::CollapseDrawer),
             _ => false,
         }
     }
@@ -434,9 +446,14 @@ impl Command {
                 Group::Annotations
             }
             L(_)
-            | C(K::SessionsDrawer | K::SessionsList | K::Delete | K::SendPrefix | K::SendKey) => {
-                Group::Sessions
-            }
+            | C(
+                K::SessionsDrawer
+                | K::SessionsList
+                | K::CollapseDrawer
+                | K::Delete
+                | K::SendPrefix
+                | K::SendKey,
+            ) => Group::Sessions,
             C(_) => Group::General,
         }
     }
@@ -673,6 +690,7 @@ mod tests {
                     Modal::LinksDialog => {
                         command == C(K::Palette) || command.scope() == LinksDialog
                     }
+                    Modal::SessionsList => command.id() == "sessions.collapse",
                     _ => false,
                 };
                 let acts = command == C(K::Exit)

@@ -2,9 +2,10 @@
 //! docs/for-humans/behaviour/monitor/sessions-drawer.md, "The collapsed
 //! drawer") through the packaged product: `≪` on the band collapses the
 //! small drawer to one block a session with its status letter and `≫`
-//! restores it, the session resized once for each; keys, clicks and the
-//! wheel act as in the small drawer; and the collapse is kept while the
-//! drawer is hidden and across a restart. A host too narrow for the small
+//! restores it, the session resized once for each, as does the command they
+//! run, Toggle collapsed sessions drawer, from every state (#1479); keys,
+//! clicks and the wheel act as in the small drawer; and the collapse is kept
+//! while the drawer is hidden and across a restart. A host too narrow for the small
 //! drawer shows it so too, saving nothing (#1480), and a short one gives each
 //! of its rows one line; in every form a cue stands for the sessions out of
 //! sight (#1481). Nothing here needs a test hook, so every test also runs
@@ -285,6 +286,128 @@ fn drw_01_the_marks_collapse_and_restore_the_drawer_and_a_restart_keeps_it() {
     });
     assert_eq!(widths().len(), resizes, "never resized at start-up");
     reaches(&package, &mut terminal, "Alpha", b'b');
+    exited(terminal);
+    finished(&package);
+}
+
+/// Waits until every drawer is hidden: `title` has the whole host.
+fn all_hidden(package: &Package, terminal: &Terminal, title: &str) {
+    until(terminal, "every drawer hidden", || {
+        let last = sizes(package, title).pop().unwrap_or_default();
+        last == format!("{ROWS} {COLS}") && terminal.screen().starts_with(&format!("size {last}"))
+    });
+}
+
+/// DRW-12, DRW-01 and CHR-04 (Monitor, #1479): Toggle collapsed sessions
+/// drawer, from the palette and by a key the user bound, from every state.
+/// Hidden opens collapsed, collapsed and small swap, and the sessions list
+/// closes to collapsed, whether it was opened from collapsed, small or
+/// hidden, each resizing the session at most once, and from collapsed never;
+/// the keys stay in the session or the drawer, and go from the list into the
+/// drawer. With every drawer hidden only the saved choice flips, no size
+/// changes, and the drawer comes back so, after a restart too.
+#[test]
+fn drw_12_the_command_toggles_the_drawer_from_every_state() {
+    const TOGGLE: &str = "\x14";
+    let package = Package::new();
+    configure(&package, "");
+    let bindings = "version = 1\n[bindings]\n\"sessions.collapse\" = [\"Ctrl+T\"]\n";
+    let home = package.isolation.climon2_home();
+    fs::write(home.join("keybindings.toml"), bindings).unwrap();
+    session(&package, "Alpha", "working", &[]);
+    let mut terminal = monitor(&package, ROWS, &[], &[]);
+    sized(&package, &terminal, "Alpha", FULL);
+    let start = sizes(&package, "Alpha").len();
+    let collapsed = |terminal: &Terminal, keys: bool| {
+        sized(&package, terminal, "Alpha", FULL - COLLAPSED);
+        until(terminal, "the drawer collapsed", || {
+            letters(terminal) == "R" && focused(terminal) == keys
+        });
+        assert!(collapse_saved(&package, true));
+    };
+    let small = |terminal: &Terminal, keys: bool| {
+        sized(&package, terminal, "Alpha", FULL - SMALL);
+        until(terminal, "the drawer small", || {
+            look::small_drawer(&terminal.screen()) == Some(SMALL.into())
+                && focused(terminal) == keys
+        });
+        assert!(collapse_saved(&package, false));
+    };
+    let list = |terminal: &mut Terminal, key: &str| {
+        terminal.send(key).unwrap();
+        until(terminal, "the sessions list", || {
+            climon2_test_term::drawer::large(&terminal.screen()).is_some()
+        });
+    };
+
+    terminal.send("\x10toggle collapsed").unwrap();
+    until(&terminal, "the command in the palette", || {
+        terminal
+            .screen()
+            .contains("Toggle collapsed sessions drawer")
+    });
+    terminal.send("\r").unwrap();
+    collapsed(&terminal, false);
+    reaches(&package, &mut terminal, "Alpha", b'a');
+    terminal.send(TOGGLE).unwrap();
+    small(&terminal, false);
+    terminal.send("\x13").unwrap();
+    until(&terminal, "the keys in the drawer", || focused(&terminal));
+    terminal.send(TOGGLE).unwrap();
+    collapsed(&terminal, true);
+    list(&mut terminal, "/");
+    terminal.send(TOGGLE).unwrap();
+    collapsed(&terminal, true);
+    terminal.send(TOGGLE).unwrap();
+    small(&terminal, true);
+    list(&mut terminal, "/");
+    terminal.send(TOGGLE).unwrap();
+    collapsed(&terminal, true);
+    terminal.send("\x13").unwrap();
+    sized(&package, &terminal, "Alpha", FULL);
+    list(&mut terminal, "\x07");
+    terminal.send(TOGGLE).unwrap();
+    collapsed(&terminal, true);
+
+    terminal.send(ESCAPE).unwrap();
+    until(&terminal, "the keys in the session", || !focused(&terminal));
+    let flipped = |to: bool| {
+        give_up::wait_for("the saved choice to flip", || {
+            collapse_saved(&package, to).then_some(())
+        });
+    };
+    terminal.send("\x0f").unwrap();
+    all_hidden(&package, &terminal, "Alpha");
+    terminal.send(TOGGLE).unwrap();
+    flipped(false);
+    terminal.send("\x0f").unwrap();
+    small(&terminal, false);
+    terminal.send("\x0f").unwrap();
+    all_hidden(&package, &terminal, "Alpha");
+    terminal.send(TOGGLE).unwrap();
+    flipped(true);
+    exited(terminal);
+
+    let mut terminal = monitor(&package, ROWS, &[], &[]);
+    all_hidden(&package, &terminal, "Alpha");
+    reaches(&package, &mut terminal, "Alpha", b'b');
+    terminal.send("\x0f").unwrap();
+    collapsed(&terminal, false);
+    let [full, blocks, rows] = [0, COLLAPSED, SMALL].map(|cells| (FULL - cells).to_string());
+    let host = COLS.to_string();
+    let expected = [
+        &blocks, &rows,   // From hidden, then collapsed, the keys in the session.
+        &blocks, // From small with the keys, and none from the list over it.
+        &rows, &blocks, // From collapsed, then from the list over small.
+        &full, &blocks, // Closed, then from the list over nothing.
+        &host, &rows, &host, &blocks, // Hidden and back, twice.
+    ];
+    let widths = widths(&package, "Alpha", start);
+    assert_eq!(
+        widths.iter().collect::<Vec<_>>(),
+        expected,
+        "once per change"
+    );
     exited(terminal);
     finished(&package);
 }

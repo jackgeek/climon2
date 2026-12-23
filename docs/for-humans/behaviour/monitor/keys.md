@@ -297,7 +297,9 @@ INP-06 covers this section.
 - `attention.jump` closes the modal element first, saving an open annotations
   field and cancelling an open confirmation, then jumps.
 - The element's own commands work: Revert field in the annotations editor,
-  and the relay commands in the links dialog.
+  the relay commands in the links dialog, and Toggle collapsed sessions drawer
+  in the sessions list, which it
+  [closes to the collapsed drawer](sessions-drawer.md#the-collapsed-drawer).
 - Over the links dialog, the palette command opens the palette, so the relay
   commands can run from it, as it opens over the key bindings screen.
 - Focus next area and Focus previous area do nothing under a dialog. From the

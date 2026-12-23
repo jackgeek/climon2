@@ -666,7 +666,7 @@ mod tests {
         let all: Vec<Command> = Command::all().collect();
         let mut expected = names(&all[..12]);
         expected[0] = padded("Command palette", "Ctrl+P, Ctrl+5 then P");
-        expected[9] = padded("Take control", "Only on the take control screen");
+        expected[10] = padded("Take control", "Only on the take control screen");
         assert_eq!(shown, expected);
         assert_eq!(highlighted, Some(0));
         let mut short = CommandPalette::new(vec![EXIT], 64);
@@ -974,18 +974,18 @@ mod tests {
         for _ in 0..3 {
             key(&mut palette, bytes(b"\x1b[6~"));
         }
-        assert_eq!(at(&palette), (17, 11), "no wrap");
+        assert_eq!(at(&palette), (18, 11), "no wrap");
         assert_eq!(
             entries(&palette).0[11],
             padded("Exit the monitor", "Ctrl+5 then X")
         );
         key(&mut palette, bytes(b"\x1b[5~"));
-        assert_eq!(at(&palette), (16, 0));
+        assert_eq!(at(&palette), (17, 0));
         key(&mut palette, Key::Cursor(b'A'));
-        assert_eq!(at(&palette), (15, 0));
+        assert_eq!(at(&palette), (16, 0));
         key(&mut palette, Key::Keypad(b'p'));
         palette.input(&Routed::Focus(true), AREA, &available);
-        assert_eq!(at(&palette), (15, 0));
+        assert_eq!(at(&palette), (16, 0));
     }
 
     /// TST-07 (pure supplement): the palette names the bell's state in

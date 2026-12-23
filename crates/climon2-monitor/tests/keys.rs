@@ -144,7 +144,8 @@ fn key_13_the_keyboard_documentation_lists_every_command() {
 
 /// KEY-11: a command has one default key at most; Next and Previous
 /// session alone have two, prefix `Down` and `Up` beside `Alt+Down` and
-/// `Alt+Up`. Toggle chrome and Toggle bell have none, nor do Send prefix
+/// `Alt+Up`. Toggle collapsed sessions drawer, Toggle chrome and Toggle
+/// bell have none, nor do Send prefix
 /// and Send next key to session, whose keys are the routing's.
 #[test]
 fn key_11_a_command_has_one_default_key() {
@@ -152,7 +153,11 @@ fn key_11_a_command_has_one_default_key() {
     for each in Command::all() {
         let expected = match each.id() {
             "sessions.next" | "sessions.previous" => 2,
-            "chrome.toggle" | "bell.toggle" | "session.send_prefix" | "session.send_key" => 0,
+            "sessions.collapse"
+            | "chrome.toggle"
+            | "bell.toggle"
+            | "session.send_prefix"
+            | "session.send_key" => 0,
             _ => 1,
         };
         assert_eq!(keymap.keys(each).len(), expected, "{}", each.id());
@@ -206,6 +211,7 @@ fn the_default_keys_are_the_keyboard_designs() {
         ("mode.prefixed", &["2"]),
         ("sessions.focus", &["Ctrl+S"]),
         ("sessions.large", &["Ctrl+G"]),
+        ("sessions.collapse", &[]),
         ("sessions.next", &["Alt+Down", "Down"]),
         ("sessions.previous", &["Alt+Up", "Up"]),
         ("attention.jump", &["Ctrl+F"]),
