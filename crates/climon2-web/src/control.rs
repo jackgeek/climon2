@@ -170,7 +170,7 @@ impl Connection {
     /// connection is over: it left, it failed, or it sent what is not in
     /// order.
     fn hear(&mut self, site: &mut Site, build: &str, now: Now) -> bool {
-        let mut buffer = [0; READ_BYTES];
+        let mut buffer = [u8::default(); READ_BYTES];
         visitors::turn(|| match self.stream.read(&mut buffer) {
             Ok(0) => Step::Over,
             Ok(read) => self.heard(&buffer[..read], site, build, now),

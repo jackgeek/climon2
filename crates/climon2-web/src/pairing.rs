@@ -300,15 +300,11 @@ impl Pairing {
     /// A wrong code came to `address`. The fifth cancels the pairing.
     fn wrong(&mut self, starter: Starter, address: String) -> Entry {
         self.happened(starter, Happened::WrongCode(address));
-        let spent = match &mut self.stage {
-            Stage::Code { wrong, .. } => {
-                *wrong += 1;
-                *wrong >= WRONG_MOST
+        if let Stage::Code { wrong, .. } = &mut self.stage {
+            *wrong += 1;
+            if *wrong >= WRONG_MOST {
+                self.end(Ending::Unpaired(Why::WRONG_CODES));
             }
-            _ => false,
-        };
-        if spent {
-            self.end(Ending::Unpaired(Why::WRONG_CODES));
         }
         Entry::Refused
     }
