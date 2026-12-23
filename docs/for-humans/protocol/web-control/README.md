@@ -77,7 +77,7 @@ The messages of a pairing:
 
 | Type | Fields |
 |---|---|
-| `code` | `code`, `expires_ms`, `link` (the text of the QR code, null at `localhost`) |
+| `code` | `code`, `expires_ms`, `link` (the text of the QR code, null at `localhost`), `replaced` (whether it took the place of a pairing under way) |
 | `check` | `check_number`, `suggested_name`, `address` (the one the new browser used) |
 | `ended` | `result`: `paired`, `expired`, `cancelled`, `replaced`, `wrong_codes`, `unanswered`, `failed` or `full`; `browser`, the new browser ID, when paired |
 
@@ -100,7 +100,7 @@ The messages of a pairing:
 <- {"type":"hello","build":"9f31c2d07a4be815","version":"0.4.0"}
 -> {"type":"pair","address":"https://buildbox.example.net"}
 <- {"type":"code","code":"7KQ2MZ4T","expires_ms":120000,
-    "link":"https://buildbox.example.net/#pair=7KQ2MZ4T"}
+    "link":"https://buildbox.example.net/#pair=7KQ2MZ4T","replaced":false}
 <- {"type":"check","check_number":"041977","suggested_name":"Safari, iPhone",
     "address":"https://buildbox.example.net"}
 -> {"type":"approve","name":"My phone"}

@@ -115,6 +115,16 @@ pub(crate) struct Event {
     pub(crate) happened: Happened,
 }
 
+/// What the place that started a pairing is told of its start.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct Begun {
+    /// How long the code is good for.
+    pub(crate) lasts: Duration,
+    /// Whether it took the place of a pairing that was under way, whose
+    /// code is good no longer.
+    pub(crate) replaced: bool,
+}
+
 /// What a browser that entered a code is answered.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Entry {
@@ -207,14 +217,16 @@ impl Pairing {
 
     /// `starter` starts a pairing for `address` with `code`, at the
     /// monotonic reading `now`. A pairing already under way is replaced,
-    /// and its place is told. Returns how long the code is good for.
+    /// and both places are told: the old one by its ending, the new one
+    /// by what this returns.
     pub(crate) fn start(
         &mut self,
         starter: Starter,
         code: Code,
         address: &str,
         now: Duration,
-    ) -> Duration {
+    ) -> Begun {
+        let replaced = self.starter().is_some();
         self.end(Ending::Unpaired(Why::REPLACED));
         self.unanswered = None;
         self.stage = Stage::Code {
@@ -224,7 +236,10 @@ impl Pairing {
             wrong: 0,
         };
         self.happened(starter, Happened::Started(address.to_owned()));
-        CODE_LASTS
+        Begun {
+            lasts: CODE_LASTS,
+            replaced,
+        }
     }
 
     /// The monotonic reading is `now`: a code that has reached its two
@@ -418,8 +433,12 @@ pub(crate) mod tests {
     /// A pairing with the code outstanding, its start already told.
     fn started() -> Pairing {
         let mut pairing = Pairing::new();
-        let lasts = pairing.start(COMMAND, code(CODE), HERE, START);
-        assert_eq!(lasts, Duration::from_secs(120));
+        let begun = pairing.start(COMMAND, code(CODE), HERE, START);
+        let fresh = Begun {
+            lasts: Duration::from_secs(120),
+            replaced: false,
+        };
+        assert_eq!(begun, fresh, "it took no other's place");
         let told = pairing.events();
         assert_eq!(told, [event(COMMAND, Happened::Started(HERE.to_owned()))]);
         pairing
@@ -633,12 +652,16 @@ pub(crate) mod tests {
     }
 
     /// M15: a newer pairing replaces the one under way, at either stage,
-    /// and its place is told. The old code is then refused, and the old
-    /// place can approve or cancel nothing.
+    /// and both places are told: the old one that its pairing ended, the
+    /// new one that its pairing took another's place. The old code is
+    /// then refused, and the old place can approve or cancel nothing. A
+    /// pairing that follows one that ended takes nobody's place.
     #[test]
     fn a_newer_pairing_replaces_the_one_under_way() {
         for mut pairing in [started(), entered()] {
-            pairing.start(OTHER, code("22223333"), HERE, START);
+            let begun = pairing.start(OTHER, code("22223333"), HERE, START);
+            assert!(begun.replaced);
+            assert_eq!(begun.lasts, CODE_LASTS);
             assert_eq!(
                 pairing.events(),
                 [
@@ -653,6 +676,10 @@ pub(crate) mod tests {
             pairing.events();
             assert_eq!(pairing.enter("22223333", phone(), START), Entry::Waiting);
         }
+        let mut pairing = started();
+        assert!(pairing.cancel(COMMAND));
+        let begun = pairing.start(OTHER, code("22223333"), HERE, START);
+        assert!(!begun.replaced, "the one before had ended");
     }
 
     /// Each ending with nobody paired has its word for a message and a

@@ -17,7 +17,7 @@ use crate::{
     code::Code,
     json,
     key::PublicKey,
-    pairing::{Browser, Entry, Event, Pairing, Starter, Status},
+    pairing::{Begun, Browser, Entry, Event, Pairing, Starter, Status},
     request::{Post, Posting},
     signin::{Challenge, NONCE_BYTES},
     supplied::Supplied,
@@ -26,7 +26,6 @@ use crate::{
 use std::{
     io,
     path::{Path, PathBuf},
-    time::Duration,
 };
 
 /// The answer to a code that was the outstanding one. `started_by` names
@@ -162,20 +161,20 @@ impl Site {
     }
 
     /// `starter` starts a pairing for `address` at `now`. Gives the code
-    /// and how long it is good for, or none when `address` is not one
-    /// this web monitor is served at: nothing is started then.
+    /// and what its place is told of the start, or none when `address`
+    /// is not one this web monitor is served at: nothing is started then.
     pub(crate) fn start(
         &mut self,
         starter: Starter,
         address: &str,
         now: Now,
-    ) -> io::Result<Option<(Code, Duration)>> {
+    ) -> io::Result<Option<(Code, Begun)>> {
         if address != self.address {
             return Ok(None);
         }
         let code = Code::draw(self.random)?;
-        let lasts = self.pairing.start(starter, code, address, now.monotonic);
-        Ok(Some((code, lasts)))
+        let begun = self.pairing.start(starter, code, address, now.monotonic);
+        Ok(Some((code, begun)))
     }
 
     /// `starter` approves the browser that waits, under `name` when that
@@ -212,7 +211,7 @@ pub(crate) mod tests {
         key::tests::{BASE_POINT, DOUBLED, text as key_text},
         pairing::{CODE_LASTS, Ending, Happened, Why},
     };
-    use std::fs;
+    use std::{fs, time::Duration};
 
     pub(crate) const AT: Now = Now {
         monotonic: Duration::from_secs(50),
@@ -311,8 +310,12 @@ pub(crate) mod tests {
     fn a_started_pairing_admits_the_browser_once_it_is_approved_and_saved() {
         let folder = tempfile::tempdir().unwrap();
         let mut site = site(&folder);
-        let (code, lasts) = site.start(COMMAND, HERE, AT).unwrap().unwrap();
-        assert_eq!((code.text().as_str(), lasts), ("22222222", CODE_LASTS));
+        let (code, begun) = site.start(COMMAND, HERE, AT).unwrap().unwrap();
+        let fresh = Begun {
+            lasts: CODE_LASTS,
+            replaced: false,
+        };
+        assert_eq!((code.text().as_str(), begun), ("22222222", fresh));
         assert_eq!(
             pair(&mut site, "2222 2222", BASE_POINT, "Safari, iPhone"),
             ok("{\"result\":\"waiting\",\"started_by\":null}")
