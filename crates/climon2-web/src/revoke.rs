@@ -213,7 +213,7 @@ fn answer(input: &Input) -> Option<bool> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::{
         clock::Now,
@@ -282,6 +282,13 @@ mod tests {
         let paired = browsers::read(folder.path()).unwrap();
         let names = paired.iter().map(|paired| paired.browser.name.text());
         names.map(str::to_owned).collect()
+    }
+
+    /// `c2 web revoke <browser>` in the `web` folder `folder`, where no
+    /// web monitor runs, for another module's test. It ends well.
+    pub(crate) fn revoked_by_the_command(folder: &Path, browser: &str) {
+        let mut clock = Stepping::by(SECOND);
+        carried(folder, browser, &mut clock, &mut Vec::new()).unwrap();
     }
 
     /// What the command did for `browser` in `folder`: how it ended, and

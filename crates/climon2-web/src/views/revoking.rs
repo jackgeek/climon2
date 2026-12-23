@@ -55,7 +55,7 @@ impl Revoking {
     /// closed. Refused with `gone` when no browser has that ID, and with
     /// `unavailable` and the reason when the file could not be changed:
     /// nobody is revoked then.
-    pub(super) fn revokes(&mut self, id: &str) -> Answer {
+    pub(crate) fn revokes(&mut self, id: &str) -> Answer {
         let refused = |code, text| Err(Refusal { code, text });
         match browsers::remove(&self.folder, id) {
             Ok(gone) if gone.is_empty() => refused(Code::Gone, None),
