@@ -10,8 +10,12 @@
 //! A paired browser signs in on a socket (`visitors.rs`) and becomes a web
 //! view (`views.rs`), which is told what the monitor shows: one thread
 //! owns the monitor library (`library.rs`, ADR 0011) and puts the newest
-//! state where the loop reads it (`board.rs`). The page itself still shows
-//! an empty terminal: it signs in with a later ticket.
+//! state where the loop reads it (`board.rs`). A web view shows the
+//! session its user selects (`library/viewers.rs`, ADR 0012, ADR 0019):
+//! what it asks and what it draws crosses between the two threads
+//! (`showing.rs`), and every byte of a session passes the browser filter
+//! first (`filter.rs`). The page itself still shows an empty terminal
+//! (#1340).
 //!
 //! When it starts it says who can read the traffic of each address it is
 //! served at (`described.rs`). A transport plugin's address would reach

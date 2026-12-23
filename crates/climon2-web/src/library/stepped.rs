@@ -91,6 +91,11 @@ impl Sessions for Stepped {
         Ok(())
     }
 
+    fn take(&mut self, holder: HolderId, views: &Viewers<HolderId>) {
+        let events = self.acts(holder, Action::Drive(Drive::TakeControl), views);
+        self.hears(events);
+    }
+
     fn resize(&mut self, holder: HolderId, views: &Viewers<HolderId>) {
         let events = self.acts(holder, Action::Drive(Drive::Resize), views);
         self.hears(events);
@@ -105,12 +110,18 @@ impl Sessions for Stepped {
         self.hears(events);
     }
 
-    /// One step, and the frame after it: no session takes input or is
-    /// viewed before the library heard that its picture is drawn.
+    /// One step, and the frame after it.
     fn step(&mut self, views: &Viewers<HolderId>) {
-        let mut events = self.monitor.step(&System, views);
+        let events = self.monitor.step(&System, views);
+        self.hears(events);
+        self.seen(views);
+    }
+
+    /// A frame as the web views present it now: no session takes input or
+    /// is viewed before the library heard that its picture is drawn.
+    fn seen(&mut self, views: &Viewers<HolderId>) {
         self.monitor.frame(System.now(), views);
-        events.extend(self.monitor.painted(views));
+        let events = self.monitor.painted(views);
         self.hears(events);
     }
 

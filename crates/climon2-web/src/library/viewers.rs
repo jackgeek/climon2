@@ -22,7 +22,9 @@
 //!   library, which keeps them until the session takes them (owner's
 //!   decision on #1339, #1937). Until the new picture is whole the web
 //!   view only glances at its session: it is not viewed. A mouse report is
-//!   never taken for another picture than the one it was made on.
+//!   never taken for another picture than the one it was made on, nor
+//!   from the moment the web view reports another size than that
+//!   picture's.
 //! - Any other new `show`, of another session, of another control period,
 //!   of the same size again or after the web view fell behind, begins
 //!   anew: input for an older `show` is dropped and reaches no session.
@@ -120,6 +122,11 @@ pub(super) trait Sessions {
         views: &Viewers<Self::Holder>,
     ) -> Answer;
 
+    /// `holder` takes control of the session it selected, which shows the
+    /// placeholder: its user chose the session, and it could not be taken
+    /// at that moment.
+    fn take(&mut self, holder: Self::Holder, views: &Viewers<Self::Holder>);
+
     /// The size that `holder` reports changed.
     fn resize(&mut self, holder: Self::Holder, views: &Viewers<Self::Holder>);
 
@@ -134,6 +141,11 @@ pub(super) trait Sessions {
 
     /// One step of the monitor.
     fn step(&mut self, views: &Viewers<Self::Holder>);
+
+    /// A web view has drawn its picture whole: the library hears how the
+    /// web views present their sessions now, so that what is typed next
+    /// is typed on a session that is seen.
+    fn seen(&mut self, views: &Viewers<Self::Holder>);
 
     /// What was said of the sessions since the last call, in order.
     fn heard(&mut self) -> Vec<Heard>;
@@ -209,6 +221,9 @@ pub(super) struct Viewer<H> {
     numbered: u32,
     /// It needs a `show`, once its session can give one.
     due: bool,
+    /// Its user chose its session, which this web monitor has not asked
+    /// for control of yet.
+    choosing: bool,
     /// The screen of its session was too large for a `show`.
     too_large: bool,
     screen: Option<Screen>,
@@ -228,6 +243,7 @@ impl<H> Viewer<H> {
             selected: None,
             numbered: 0,
             due: false,
+            choosing: false,
             too_large: false,
             screen: None,
             told: NO_SELECTION.to_owned(),
@@ -262,24 +278,44 @@ impl<H> Viewer<H> {
         self.screen = None;
         self.too_large = false;
         self.due = true;
+        self.choosing = true;
+    }
+
+    /// Whether control of its session is to be taken now, as it `stands`:
+    /// its user chose it, and it shows the placeholder because it could
+    /// not be taken when it was chosen. That is asked once for a choice.
+    /// A session that is being taken, is controlled or has ended needs
+    /// nothing more, and one that is not connected yet is waited for.
+    fn takes_control(&mut self, standing: &Standing) -> bool {
+        let takes = self.choosing && standing.view == "placeholder";
+        let waits = standing.view == "empty" || standing.control.is_none();
+        self.choosing = self.choosing && !takes && waits && standing.session.is_some();
+        takes
     }
 
     /// Whether input of `kind` made on the `show` with the number
     /// `restoration` is for the session it shows.
     fn takes(&self, restoration: u32, kind: Kind) -> bool {
         let screen = self.screen.as_ref();
-        screen.is_some_and(|screen| screen.takes(restoration, kind))
+        screen.is_some_and(|screen| {
+            // A mouse report names cells of the picture, which is at the
+            // size the web view has only until that size changes.
+            let placed = kind == Kind::Keys || Some(screen.size) == self.report.size;
+            placed && screen.takes(restoration, kind)
+        })
     }
 
     /// It has drawn the whole restoration of the `show` with the number
-    /// `restoration`.
-    fn painted(&mut self, restoration: u32) {
+    /// `restoration`. Whether that is the picture it has.
+    fn painted(&mut self, restoration: u32) -> bool {
         let screen = self.screen.as_mut();
-        if let Some(screen) = screen.filter(|screen| screen.number == restoration) {
+        let screen = screen.filter(|screen| screen.number == restoration);
+        screen.is_some_and(|screen| {
             screen.painted = true;
             // Keys count from this picture now.
             screen.since = None;
-        }
+            true
+        })
     }
 
     /// The library said `heard`. Bytes for the session its screen follows
@@ -461,7 +497,11 @@ impl<H: Copy + Eq> Viewers<H> {
                 }
                 exchange.answer(view, answer);
             }
-            Ask::Painted(restoration) => viewer.painted(restoration),
+            Ask::Painted(restoration) => {
+                if viewer.painted(restoration) {
+                    sessions.seen(self);
+                }
+            }
             Ask::Typed {
                 restoration,
                 kind,
@@ -499,6 +539,13 @@ impl<H: Copy + Eq> Viewers<H> {
         exchange: &Exchange,
     ) {
         let budget = self.budget;
+        let Some(viewer) = self.views.get_mut(&view) else {
+            return;
+        };
+        let holder = viewer.holder;
+        if viewer.takes_control(&sessions.standing(holder)) {
+            sessions.take(holder, self);
+        }
         let Some(viewer) = self.views.get_mut(&view) else {
             return;
         };

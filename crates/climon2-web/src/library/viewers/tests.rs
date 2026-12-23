@@ -28,6 +28,9 @@ struct Played {
     heard: Vec<Heard>,
     /// What the next `select` is refused with.
     refuses: Option<Code>,
+    /// How the web views presented their sessions each time the library
+    /// was told that one of them drew its picture whole.
+    seen: Vec<String>,
 }
 
 impl Played {
@@ -69,6 +72,10 @@ impl Sessions for Played {
         }
     }
 
+    fn take(&mut self, holder: u32, _: &Viewers<u32>) {
+        self.log.push(format!("take {holder}"));
+    }
+
     fn resize(&mut self, holder: u32, views: &Viewers<u32>) {
         self.log
             .push(format!("resize {holder}: {}", answered(views, holder)));
@@ -82,6 +89,11 @@ impl Sessions for Played {
     }
 
     fn step(&mut self, _: &Viewers<u32>) {}
+
+    fn seen(&mut self, views: &Viewers<u32>) {
+        let seen: Vec<_> = views.views.values().map(Viewer::presence).collect();
+        self.seen.push(format!("{seen:?}"));
+    }
 
     fn heard(&mut self) -> Vec<Heard> {
         std::mem::take(&mut self.heard)
@@ -217,6 +229,8 @@ impl Shown {
     fn painted() -> Self {
         let mut shown = Self::selected();
         assert_eq!(shown.asks([Ask::Painted(1)]), [""; 0]);
+        // The library heard at once that the session is seen.
+        assert_eq!(std::mem::take(&mut shown.played.seen), ["[Viewed]"]);
         shown
     }
 
@@ -334,6 +348,7 @@ fn wterm_04_input_is_dropped_until_the_restoration_is_drawn_whole() {
         [""; 0]
     );
     assert_eq!(shown.presence(), Presence::Covered);
+    assert_eq!(shown.played.seen, [""; 0], "nothing became whole");
     let asked = shown.asks([Ask::Painted(1), keys(1, "ls"), pointer(1, "M")]);
     let answered = "Viewed true Some((80, 24))";
     assert_eq!(
@@ -373,7 +388,9 @@ fn wterm_04_keys_typed_over_a_change_of_size_are_kept_and_mouse_reports_are_not(
     assert_eq!(asked.len(), 2, "and the restoration, still at the old size");
     assert_eq!(shown.said(), [""; 0]);
     // The picture is whole and its size is old: keys are still for it.
-    assert_eq!(shown.asks([keys(1, "a"), pointer(1, "M")]).len(), 2);
+    // A mouse report is for no cell of the size the web view has now.
+    let asked = shown.asks([keys(1, "a"), pointer(1, "M")]);
+    assert_eq!(asked, ["Keys 1 a: Viewed true Some((100, 30))"]);
 
     shown.stands(SESSION, (1, 1), (100, 30), "resized");
     assert_eq!(shown.superseded(SESSION).len(), 1);
@@ -404,6 +421,7 @@ fn wterm_04_keys_typed_over_a_change_of_size_are_kept_and_mouse_reports_are_not(
     assert_eq!(shown.presence(), Presence::Glanced);
     let asked = shown.asks([keys(1, "d"), keys(2, "e"), keys(3, "f"), pointer(3, "M")]);
     assert_eq!(asked.len(), 3, "{asked:?}");
+    assert_eq!(shown.played.seen, [""; 0]);
     // The one before is drawn too late to count.
     assert_eq!(
         shown.asks([Ask::Painted(2), pointer(2, "M"), pointer(3, "M")]),
@@ -784,6 +802,82 @@ fn wterm_04_each_web_view_is_a_holder_of_its_own() {
     let asked = shown.played.asked();
     assert_eq!(asked, ["Keys 2 last: Viewed true Some((80, 24))", "part 2"]);
     assert_eq!(shown.views.views.len(), 1);
+    assert_eq!(
+        shown.played.seen,
+        ["[Viewed, Viewed]"],
+        "before its last keys"
+    );
     shown.turn();
     assert_eq!(shown.played.asked(), [""; 0]);
+}
+
+/// A session that could not be taken when its user chose it, because it
+/// was not connected yet, is taken once it shows the placeholder, and
+/// that is asked once. A session that is already being taken, a choice
+/// that was refused, and a session that this web monitor lost later are
+/// not taken by it.
+#[test]
+fn wterm_04_a_chosen_session_that_was_not_connected_is_taken_once_it_is() {
+    let stands = |view: &'static str, control: Option<&'static str>| Standing {
+        view,
+        control,
+        ..controlled(SESSION, (1, 1))
+    };
+    let unheld = |view, control| Standing {
+        period: None,
+        ..stands(view, control)
+    };
+    let placeholder = unheld("placeholder", Some("not_controlling"));
+    // Not connected, then connected: taken, once.
+    let mut shown = Shown::new();
+    shown.played.stands.insert(1, unheld("empty", None));
+    assert_eq!(
+        shown.asks([Ask::Select(SESSION.to_owned())]),
+        ["select 1 0b7c"]
+    );
+    shown.turn();
+    assert_eq!(shown.played.asked(), [""; 0], "it is waited for");
+    shown.played.stands.insert(1, placeholder.clone());
+    shown.turn();
+    assert_eq!(shown.played.asked(), ["take 1"]);
+    shown.turn();
+    assert_eq!(shown.played.asked(), [""; 0], "once");
+
+    // The placeholder at the choice itself: taken in that turn.
+    let mut shown = Shown::new();
+    shown.played.stands.insert(1, placeholder.clone());
+    let asked = shown.asks([Ask::Select(SESSION.to_owned())]);
+    assert_eq!(asked, ["select 1 0b7c", "take 1"]);
+
+    // What needs nothing more ends the choice: a later placeholder is
+    // another's control, which only the user takes back.
+    for settled in [
+        unheld("live", Some("acquiring")),
+        unheld("live", Some("restoring")),
+        stands("live", Some("controlling")),
+        unheld("history", Some("history")),
+        Standing::default(),
+    ] {
+        let mut shown = Shown::new();
+        shown.played.stands.insert(1, settled.clone());
+        shown.asks([Ask::Select(SESSION.to_owned())]);
+        shown.played.stands.insert(1, placeholder.clone());
+        shown.turn();
+        let asked = shown.played.asked();
+        assert!(
+            !asked.contains(&"take 1".to_owned()),
+            "{settled:?}: {asked:?}"
+        );
+    }
+
+    // A refused choice takes nothing, and neither does a web view that
+    // chose nothing.
+    let mut shown = Shown::new();
+    shown.played.stands.insert(1, placeholder);
+    shown.turn();
+    shown.played.refuses = Some(Code::Unavailable);
+    assert_eq!(
+        shown.asks([Ask::Select(SESSION.to_owned())]),
+        ["select 1 0b7c"]
+    );
 }

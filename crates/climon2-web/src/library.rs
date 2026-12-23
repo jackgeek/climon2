@@ -252,7 +252,7 @@ impl Listed {
             "status": view.status,
             "changed": millis(detail.changed),
             "order": detail.order,
-            // No web view shows a session, so nothing of one is kept.
+            // No web view is shown history yet, so none is said to be kept.
             "history": false,
             // Copies come with #1411.
             "copy": null,
