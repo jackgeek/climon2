@@ -256,7 +256,7 @@ through it: the CLI's tests use it, not the link code itself.
 
 `climon2-transport-stand-in` is a crate of its own so that only the suites
 that reach a web monitor through a transport build its TLS library. The web
-monitor serves plain HTTP on loopback and links no TLS
+monitor serves plain HTTP on loopback and serves no TLS
 ([ADR 0017](../../adr/0017-web-monitor-serves-plain-http-on-loopback.md)),
 and no shipped crate may depend on the stand-in.
 
@@ -344,7 +344,8 @@ in its tests too, and to any other program. No crate depends on it. Its
 third-party crates so far are `httparse`, which reads a request's first line
 and headers, `serde` and `serde_json` for JSON, `tracing` for its log and,
 for pairing (#1332), `p256`, `sha2` and `base64`, and `tungstenite` for
-the socket a browser signs in on (#1333), all from the list of
+the socket a browser signs in on (#1333), and `ureq` for the HTTPS request
+that carries a notification (#1418), all from the list of
 [ADR 0024](../../adr/0024-web-monitor-links-a-closed-list-of-crates.md); the
 guard rejects any crate outside that list, Ratatui among them. Its
 tests consume `climon2-test-term` for the give-up limit, the emulated

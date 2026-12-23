@@ -12,9 +12,9 @@ device. See the [shared rules](README.md), the
 **Status: the payload, its encryption and the request are implemented
 ([#1418](https://github.com/jackgeek/climon2/issues/1418)), and so are the
 test notification and the record of each send
-([#1419](https://github.com/jackgeek/climon2/issues/1419)). No released
-web monitor sends one yet: it has nothing that carries a request to a push
-service, so it [offers no notifications](notifications-key.md#where-notifications-are-offered).**
+([#1419](https://github.com/jackgeek/climon2/issues/1419)). It is sent
+over HTTPS by a web monitor that
+[offers notifications](notifications-key.md#where-notifications-are-offered).**
 
 ## The web monitor sends
 
@@ -79,6 +79,14 @@ for no session.
   listed, as [`notifications_on`](notifications-on.md) says, and the host
   is checked again for each one. A subscription whose host is no longer
   listed is kept and sent nothing.
+- **The connection.** The push service's certificate is always checked,
+  against the certificate authorities compiled into the web monitor
+  ([ADR 0024](../../../adr/0024-web-monitor-links-a-closed-list-of-crates.md))
+  and for the host the subscription names. A redirect is never followed:
+  such an answer counts as a refusal. No proxy is used. A host name that
+  leads to an address of the serving machine or of a private network is
+  not contacted. A send has 10 seconds in all, and each request has a
+  connection of its own.
 - **Failure.** A request that cannot be made or sent, or that the push
   service refuses, is not sent again. No web view is told.
 - **The record.** Each send is one record on the serving machine: the
