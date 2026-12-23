@@ -258,7 +258,7 @@ fn str_09_two_monitors_editing_one_remote_session_last_save_wins() {
     local.send("\x1dr").unwrap();
     local.send("local").unwrap();
     waits(&local, "the local name typed", |screen| {
-        screen.contains("Name   local")
+        screen.contains("[ local ")
     });
     local.send(ESCAPE).unwrap();
     waits(&local, "the local name saved", |screen| {
@@ -345,7 +345,7 @@ fn loss_10_a_lost_link_keeps_the_last_values_read_only_until_it_returns() {
     });
     monitor.send("\x1dr").unwrap();
     waits(&monitor, "editable again", |screen| {
-        screen.contains("Name   gap") && !screen.contains("Not connected")
+        screen.contains("[ gap ") && !screen.contains("Not connected")
     });
     monitor.send(ESCAPE).unwrap();
 
@@ -379,7 +379,8 @@ fn lim_14_the_largest_annotations_record_crosses_at_the_least_ceilings() {
     selected(&mut monitor, "Delta");
 
     let quotes = "\"".repeat(4_096);
-    let shown = "\"".repeat(100);
+    // A row of the note, or more, on either monitor.
+    let shown = "\"".repeat(40);
     monitor.send("\x1dn").unwrap();
     waits(&monitor, "the editor on the note", |screen| {
         screen.contains("Colour")
@@ -408,8 +409,12 @@ fn lim_14_the_largest_annotations_record_crosses_at_the_least_ceilings() {
     waits(&local, "the editor on the stored note", |screen| {
         screen.contains("Colour") && screen.contains(&shown)
     });
-    // The note is at its limit: its first quote becomes `!`.
-    local.send(format!("\x1b[H\x1b[3~!{ESCAPE}")).unwrap();
+    // The note is at its limit: its first quote becomes `!`. A page is its
+    // four rows, so these reach the first of them.
+    let first = "\x1b[5~".repeat(30);
+    local
+        .send(format!("{first}\x1b[H\x1b[3~!{ESCAPE}"))
+        .unwrap();
     // With the name focused, the note updates in place when it arrives.
     monitor.send("\x1dr").unwrap();
     waits(&monitor, "the change read back over the link", |screen| {

@@ -57,7 +57,7 @@ Only one client controls a session at a time, and the last one to ask wins.
 If you attach to a session from another terminal while the monitor shows it,
 that terminal takes control. The monitor's status row then says
 `Not controlling`, and in place of the session the monitor shows only the
-same [placeholder](commands.md#sessions) that `c2 attach` shows:
+same [take control screen](commands.md#sessions) that `c2 attach` shows:
 
 ```text
                  This session is being viewed elsewhere.
@@ -67,14 +67,14 @@ same [placeholder](commands.md#sessions) that `c2 attach` shows:
 The monitor can also show a connected session that it has not taken control
 of on its current connection to that session. Unless the monitor knows that
 another terminal took the session, the status row says `Not controlling`, and
-the placeholder says only that the monitor does not control it:
+the take control screen says only that the monitor does not control it:
 
 ```text
                   This session is not controlled here.
                       Press Ctrl+T to take control
 ```
 
-For example, the monitor shows this placeholder for:
+For example, the monitor shows this take control screen for:
 
 - a session you picked in the selector while it was still starting, once it
   has started;
@@ -86,7 +86,7 @@ For example, the monitor shows this placeholder for:
 - a session the monitor reconnects to after losing its connection.
 
 A new connection does not tell the monitor who controls the session, so
-another terminal may control it even though the placeholder does not say so.
+another terminal may control it even though the take control screen does not say so.
 
 In both cases, the second line names your `client.take_control_key`.
 Pressing that key takes control, and the session's screen shows. The monitor
@@ -288,8 +288,9 @@ empty screen shows these messages instead.
 
 ## When things go wrong
 
-If the monitor loses a session, that session's view shows `Reconnecting...`
-while it tries again, waiting a little longer each time. It stops trying when
+If the monitor loses a session, that session's last output stays, labelled
+`Disconnected · Reconnecting... · read-only history` while it tries
+again, waiting a little longer each time. It stops trying when
 the session refuses for good or the config file is bad. It never resends
 typing, requests or kills that may already have arrived. The monitor stays
 open when there are no sessions, or all of them have finished.
@@ -303,8 +304,16 @@ set how much memory, time and work the monitor may use.
 The escape prefix then `x` exits. Ctrl+C is just a key, not a way out.
 SIGINT, SIGTERM and SIGHUP also exit cleanly. On the way out, the monitor
 leaves every session it was controlling running, cleans up, and puts your
-terminal back as it was, as [detaching](commands.md#sessions) does. It never
-changes your terminal's title.
+terminal back as it was, as [detaching](commands.md#sessions) does.
+
+## Your terminal's title
+
+While the monitor runs, your terminal's title is `🔗 climon2`, followed by the
+number of sessions that need attention when there are any: `🔗 climon2 (2)`.
+A session's own title never goes there. When the monitor exits, your
+terminal's earlier title comes back. A terminal that cannot save its title
+keeps `🔗 climon2` until something else changes it. There is no setting for
+this.
 
 | Status | Meaning |
 | --- | --- |

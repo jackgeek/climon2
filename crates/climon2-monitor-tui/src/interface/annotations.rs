@@ -123,8 +123,8 @@ impl Interface {
         }
     }
 
-    /// The editor closes: the status drawer or bar is back to its usual
-    /// size, and an acknowledgement the session waited for happens once it
+    /// The editor closes: the session has its rows back ([`Interface::placed`]),
+    /// and an acknowledgement the session waited for happens once it
     /// is viewed, as when the large sessions drawer closes.
     fn close_editor(&mut self) {
         if self.device.editor.take().is_some() {
@@ -193,17 +193,35 @@ impl Interface {
         }
     }
 
+    /// The screen makes room under the session for the open editor as it is
+    /// now, or takes its rows back; says whether that changed the session's
+    /// size. The caller resizes the session, once for all that changed.
+    pub(super) fn placed(&mut self) -> bool {
+        let rows = self.monitor.rows();
+        self.placed_among(&rows)
+    }
+
+    /// [`Interface::placed`], the editor's session being among `rows`.
+    fn placed_among(&mut self, rows: &[View]) -> bool {
+        let focus = self.device.editor.as_ref().map(Editor::focus);
+        let tint = self.device.colours.tint(self.device.background).is_some();
+        let shown = focus
+            .zip(self.edited(rows))
+            .map(|(focus, (_, message, _))| annotations::Shown {
+                message: message.is_some(),
+                focus,
+                tint,
+            });
+        self.device.screen.edits(shown, self.clock.now())
+    }
+
     /// What a frame shows of the open editor's session among `rows`: its
-    /// annotations, the message line and its label.
+    /// annotations, the message row and its label.
     pub(super) fn edited(&self, rows: &[View]) -> Option<(Annotations, Option<String>, String)> {
         let editor = self.device.editor.as_ref()?;
         let row = rows.iter().find(|row| row.id == *editor.id())?;
         let message = self.editor_message(&row.annotations);
-        let machine = row
-            .machine
-            .as_deref()
-            .filter(|machine| *machine != library::LOCAL);
-        let label = screen::labelled(machine, &screen::named(&row.annotations, &row.label));
+        let label = screen::named(&row.annotations, &row.label);
         Some((row.annotations.clone(), message, label))
     }
 
@@ -233,8 +251,14 @@ fn read_only(why: library::annotations::ReadOnly, edited: bool) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::super::tests::{Runtime, Stopping, started, started_with};
     use super::read_only;
-    use climon2_monitor::annotations::ReadOnly;
+    use crate::{
+        annotations::{Editor, Part},
+        host::Event,
+    };
+    use climon2_core::protocol::TerminalSize;
+    use climon2_monitor::{SessionAt, SessionState, View, annotations::ReadOnly};
 
     /// ANN-08 (pure supplement): a lost connection with a draft says it
     /// will not be saved; otherwise the reason says why.
@@ -246,5 +270,61 @@ mod tests {
         );
         assert_eq!(read_only(ReadOnly::NotConnected, false), "Not connected");
         assert_eq!(read_only(ReadOnly::Ended, true), "The session has ended");
+    }
+
+    /// ANN-01, ANN-02 and ANN-09 (Monitor supplement, #1493) on a 60x12
+    /// host: the open editor, with the message its session's lost
+    /// connection brings, takes 5 rows from the session and gives them back
+    /// when it closes, each once; a host that shrinks under 5 rows closes
+    /// it, and the session has what is left at once.
+    #[test]
+    fn ann_01_the_open_editor_takes_its_rows_from_the_session() {
+        let directory = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(directory.path()).unwrap();
+        let runtime = Runtime::prepared(&home);
+        let mut stopping = Stopping(started(&home), runtime);
+        let interface = &mut stopping.0;
+        let row = View {
+            id: SessionAt::local("00000000-0000-4000-8000-000000000001".parse().unwrap()),
+            status: "Idle".to_owned(),
+            state: SessionState::Idle,
+            machine: None,
+            label: "vim".to_owned(),
+            since: std::time::SystemTime::UNIX_EPOCH,
+            annotations: Default::default(),
+        };
+        let open = Editor::open(row.id.clone(), Part::Name, &row.annotations);
+        interface.device.editor = Some(open);
+        let rows = [row];
+        let desired = |interface: &super::Interface| interface.device.screen.desire().unwrap().rows;
+        assert!(interface.placed_among(&rows));
+        assert_eq!(desired(interface), 12 - 5 - 5);
+        assert!(!interface.placed_among(&rows), "once");
+        let shrunk = Event::Resize(TerminalSize { cols: 60, rows: 4 });
+        interface.handle(shrunk).unwrap();
+        assert!(interface.device.editor.is_none());
+        assert_eq!(desired(interface), 3);
+        assert!(!interface.placed());
+        for event in [Event::Idle, Event::Input(b"")] {
+            assert!(interface.handle(event).unwrap().is_none());
+        }
+    }
+
+    /// ANN-01 and DRW-11 (Monitor supplement, #1493): a small drawer that
+    /// stops sliding still has the session resized, once, with no editor
+    /// open.
+    #[test]
+    fn ann_01_a_drawer_that_stops_resizes_the_session_with_no_editor() {
+        let directory = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(directory.path()).unwrap();
+        let runtime = Runtime::prepared(&home);
+        let mut stopping = Stopping(started_with(&home, b""), runtime);
+        let interface = &mut stopping.0;
+        let now = interface.clock.now();
+        interface.device.screen.arrive(now);
+        interface.input(b"\x13").unwrap();
+        let later = now + std::time::Duration::from_secs(3600);
+        assert!(interface.settled(later));
+        assert!(!interface.settled(later), "once");
     }
 }

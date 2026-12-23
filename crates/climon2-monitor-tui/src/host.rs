@@ -11,7 +11,10 @@ use std::{
     time::Duration,
 };
 
-use crate::queries::{self, Asked, Attributes};
+use crate::{
+    queries::{self, Asked, Attributes},
+    title,
+};
 
 /// The monitor's own alternate screen, saving the shell's cursor, then
 /// bracketed paste, SGR mouse reporting of buttons and drags, and focus
@@ -76,13 +79,15 @@ pub(crate) struct Host {
 
 impl Host {
     /// Signals are caught before raw mode, and raw mode precedes any mode
-    /// change. The monitor's own `queries` go in the write that enters the
-    /// alternate screen (#854).
+    /// change. The host's title is saved first (#1504), and the monitor's
+    /// own `queries` go in the write that enters the alternate screen
+    /// (#854).
     pub(crate) fn enter(queries: &[u8]) -> io::Result<(Self, TerminalSize)> {
         let input = terminal::input()?;
         let size = terminal::size(&input)?;
         let mut host = Self::owning(input, size)?;
-        let mut output = Output::queued(ENTER);
+        let mut output = Output::queued(title::PUSH);
+        output.queue(ENTER);
         output.queue(queries);
         host.finish(&mut output)?;
         host.asked = Asked::now(queries::clock());
@@ -159,7 +164,8 @@ impl Host {
 
     /// Finishes what `output` holds, then returns the host to the
     /// documented normal-shell baseline, then restores termios once the
-    /// bytes are out; the caller sends the root clear after it (#114). The
+    /// bytes are out; the caller sends the root clear and restores the
+    /// title after it (#114, #1504). The
     /// baseline resets margins and origin mode, which home the cursor, so
     /// it is applied on the monitor's alternate screen and leaving that
     /// screen restores the shell's cursor.
@@ -254,14 +260,22 @@ fn dropped(read: io::Result<&[u8]>) -> io::Result<()> {
 
 /// What undoes the kitty flag and Alt-sends-Escape the monitor turned on
 /// (#854). A host dropped unreleased, as a panic unwinds, still sends it,
-/// as well as it can: no one is left to report a failure to.
+/// and its own title back with it (#1504), as well as it can: no one is left
+/// to report a failure to. With nothing turned on, nothing is sent.
 #[derive(Default)]
 struct Restore(Vec<u8>);
 
+impl Restore {
+    /// What a host dropped unreleased is sent, if anything.
+    fn unreleased(&self) -> Option<Vec<u8>> {
+        (!self.0.is_empty()).then(|| [&self.0, title::POP].concat())
+    }
+}
+
 impl Drop for Restore {
     fn drop(&mut self) {
-        if !self.0.is_empty() {
-            let _ = write_host(&self.0);
+        if let Some(bytes) = self.unreleased() {
+            let _ = write_host(&bytes);
         }
     }
 }
@@ -279,7 +293,12 @@ fn interrupted<T: Default>(error: io::Error) -> io::Result<T> {
 }
 
 /// Bytes on their way to the host, in order: once queued, they are written
-/// whole, however long the host takes (#285).
+/// whole, however long the host takes (#285). Nothing here limits them, so
+/// each caller of [`Output::queue`] says what bounds what it queues while a
+/// host takes nothing (#1905): entering and releasing the host queue a fixed
+/// set of writes once each, and the interface queues frames, attention
+/// states, bells, clipboard writes and what its own queries' answers turn
+/// on.
 #[derive(Default)]
 pub(crate) struct Output {
     bytes: Vec<u8>,
@@ -322,7 +341,7 @@ impl Output {
 
     /// Writes until everything is written or `to` takes no more now. A
     /// write to a terminal of a nonempty buffer never returns 0.
-    fn write(&mut self, to: &mut impl Write) -> io::Result<()> {
+    pub(crate) fn write(&mut self, to: &mut impl Write) -> io::Result<()> {
         while !self.idle() {
             match to.write(&self.bytes[self.written..]) {
                 Ok(count) => self.written += count,
@@ -343,8 +362,9 @@ fn later(error: &io::Error) -> bool {
     )
 }
 
-/// Only the root clear, once the host is released, is written to stdout
-/// directly: nothing else writes to it.
+/// Only the root clear and the title's restoration, once the host is
+/// released, and what an unreleased host is sent ([`Restore`]) are written
+/// to stdout directly: nothing else writes to it.
 pub(crate) fn write_host(bytes: &[u8]) -> io::Result<()> {
     let mut output = io::stdout().lock();
     output.write_all(bytes)?;
@@ -417,6 +437,17 @@ mod tests {
             assert_eq!(host.taken, b"frame-1BELframe-2");
             assert!(output.idle());
         }
+    }
+
+    /// #854, #1504 (pure supplement): a host dropped unreleased is sent
+    /// what undoes the modes turned on, then its own title back; nothing
+    /// when none was turned on or the release already sent it.
+    #[test]
+    fn an_unreleased_host_gets_its_keyboard_and_title_back() {
+        let mut restore = Restore(b"\x1b[<u".to_vec());
+        assert_eq!(restore.unreleased().unwrap(), b"\x1b[<u\x1b[23;0t");
+        restore.0.clear();
+        assert_eq!(restore.unreleased(), None);
     }
 
     /// #1044 (pure supplement): host input read while waiting out the

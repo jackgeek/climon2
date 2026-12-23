@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use std::{fs, net::TcpListener, process::Output};
 use support::{
     drawer,
-    hub::{Hub, LINKS, escape, in_box, lists, strip_says},
+    hub::{Hub, LINKS, escape, in_box, lists, strip_says, table_row},
     pair::{RELAYED, RelayHome, fingerprint, host_name, links_file, outside, says, times},
     processes,
 };
@@ -103,8 +103,7 @@ fn open(monitor: &mut Terminal) {
 /// title, no form so headed.
 fn closed(monitor: &mut Terminal, title: &str) {
     let top = match title {
-        LINKS => format!("╭─{title}"),
-        " Forget the relay " => format!("┌{title}"),
+        LINKS | " Forget the relay " => format!("╭─{title}"),
         form => form.trim().to_owned(),
     };
     let gone = |screen: &str| !screen.contains(&top);
@@ -118,19 +117,6 @@ fn closed(monitor: &mut Terminal, title: &str) {
 fn close(monitor: &mut Terminal, title: &str) {
     escape(monitor);
     closed(monitor, title);
-}
-
-/// The table row whose cells are `cells`, padded as the dialog pads them
-/// on a hub monitor's host 300 wide: the dialog takes 80% of it, and its
-/// ADDRESS column what the others leave.
-fn table_row(cells: &[&str]) -> String {
-    let widths = [20, 12, 14, 171, 11];
-    let padded: Vec<_> = cells
-        .iter()
-        .zip(widths)
-        .map(|(cell, width)| format!("{cell:width$}"))
-        .collect();
-    padded.join("  ").trim_end().to_owned()
 }
 
 /// Waits until `monitor`'s links dialog lists a relay whose row reads

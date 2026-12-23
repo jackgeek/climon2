@@ -90,7 +90,7 @@ mod tests {
         let listed = relays();
         for input in [
             Routed::Focus(true),
-            Routed::Unknown(0x1d, Key::Bytes(b"q".to_vec())),
+            Routed::Unknown(0x1d, Key::Bytes(b"q".to_vec()), None),
             Routed::Key(Key::Keypad(b'p')),
             key(b"\x1b[3~"),
         ] {

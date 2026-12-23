@@ -32,9 +32,24 @@ pub fn hub_size() -> String {
 }
 
 /// The cells inside a framed hub monitor's links dialog, between the
-/// spaces that pad its border: the box is 80% of the host's width (#863).
+/// spaces beside its line: at most 92 cells wide (#1484).
 pub fn dialog_room() -> usize {
-    usize::from(COLS) * 4 / 5 - 4
+    usize::from(COLS - 2).min(92) - 4
+}
+
+/// A links table row whose cells are `cells`, padded as a framed hub
+/// monitor's dialog pads them: NAME takes 20 cells, STATE 14, VERSION 14
+/// and LAST LINKED 11, two apart, and ADDRESS the rest. Every state but
+/// `Linked` is a status label, padded one space each side (#1473).
+pub fn table_row(cells: &[&str]) -> String {
+    let widths = [20, 14, 14, dialog_room() - (20 + 14 + 14 + 11 + 4 * 2), 11];
+    let shown = |(at, (cell, width)): (usize, (&&str, usize))| {
+        let label = at == 1 && !["Linked", "STATE"].contains(cell);
+        let pad = ["", " "][usize::from(label)];
+        format!("{:width$}", format!("{pad}{cell}{pad}"))
+    };
+    let padded: Vec<_> = cells.iter().zip(widths).enumerate().map(shown).collect();
+    padded.join("  ").trim_end().to_owned()
 }
 
 /// The preference file a release writes once Don't show again is checked,

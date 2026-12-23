@@ -306,6 +306,8 @@ Linux and macOS print; Windows prints one of its own.
 # toast_hold = 2000
 # Milliseconds a toast takes to fade; 0 is immediate. 0 to 5000.
 # toast_fade = 300
+# Milliseconds a key that goes nowhere flashes the reason on screen, with animations off too; 0 turns the flash off. 0 to 5000.
+# key_dropped = 350
 
 [tui.toast]
 # Where toasts sit: top, center or bottom, then -left, -middle or -right. "top-left", "top-middle", "top-right", "center-left", "center-middle", "center-right", "bottom-left", "bottom-middle" or "bottom-right".
@@ -324,15 +326,15 @@ Linux and macOS print; Windows prints one of its own.
 # width = "50%"
 
 [tui.theme.status]
-# A style is { color, bold, inverted, italic }. A member left out keeps its default.
+# A style is { color, bold, inverted, italic, fill }. A member left out keeps its default.
 # How a session that needs attention is drawn.
 # needs_attention = { color = "yellow", bold = true, inverted = true }
 # How a session whose attention was acknowledged is drawn.
-# acknowledged = { color = "cyan", inverted = true }
+# acknowledged = { color = "cyan" }
 # How a running session is drawn.
-# running = { color = "blue", inverted = true }
+# running = { color = "green", fill = true }
 # How an idle session is drawn.
-# idle = { color = "default", inverted = true }
+# idle = { color = "white" }
 # How a session whose command failed is drawn.
 # failed = { color = "red" }
 # How a session whose command succeeded is drawn.
@@ -344,7 +346,7 @@ Linux and macOS print; Windows prints one of its own.
 # How a session the monitor cannot show is drawn.
 # unavailable = { color = "red" }
 # How a session whose daemon is not connected is drawn.
-# disconnected = { color = "bright-black" }
+# disconnected = { color = "white" }
 # How a session whose link was lost is drawn.
 # link_lost = { color = "red" }
 # How a session on hold is drawn.
@@ -352,9 +354,9 @@ Linux and macOS print; Windows prints one of its own.
 # How a session that needs a newer monitor is drawn.
 # upgrade = { color = "magenta" }
 # How a session whose link is disconnected is drawn.
-# link_disconnected = { color = "bright-black" }
+# link_disconnected = { color = "white" }
 # How a session whose link is dialling is drawn.
-# dialling = { color = "cyan" }
+# dialling = { color = "white" }
 # How a session being ended is drawn.
 # terminating = { color = "red" }
 # How a session being removed is drawn.
@@ -362,7 +364,7 @@ Linux and macOS print; Windows prints one of its own.
 # How a session a full relay cannot carry is drawn.
 # relay_full = { color = "bright-black" }
 # How a session whose link must be paired again is drawn.
-# pair_again = { color = "bright-black" }
+# pair_again = { color = "white" }
 
 [tui.theme.toast]
 # The border of a toast about a copy. Its color: a colour name, "color(N)" or "#rrggbb".
@@ -703,7 +705,9 @@ file.
 
 **Animations.** `animations` (true or false) turns every animation on or off.
 Each `animation_ms` value is a whole number from 0 to 5000 milliseconds; 0
-makes that step immediate.
+makes that step immediate. `key_dropped` is how long a key that goes nowhere
+flashes the reason on screen: it applies even with `animations` off, and 0
+turns the flash off.
 
 **Toasts.** `toast.position` is one of nine places: `top`, `center` or
 `bottom`, then `-left`, `-middle` or `-right`. `toast.margin` keeps toasts
@@ -713,8 +717,9 @@ away from the edges: `rows` and `columns` are whole numbers from 0 to 10.
 environment variable to anything nonempty is the same as `"never"`, though a
 `color` that is neither value is still an error. Without colour the monitor
 sends no colour queries, ignores every `color` in `theme` and
-`drawer.background`, and keeps `bold`, `inverted` and `italic`; drawers then
-show their edges with lines and the status bar is reversed.
+`drawer.background`, draws no `fill`, and keeps `bold`, `inverted` and
+`italic`; drawers then show their edges with lines and the status bar is
+reversed.
 
 A colour is one of:
 
@@ -727,10 +732,14 @@ A colour is one of:
 ANSI names follow your terminal's theme; the others do not.
 
 **Theme.** Each status under `theme.status`, and every other element under
-`theme`, takes `color` and the true-or-false styles `bold`, `inverted` and
-`italic`: the session list's highlighted row, selected session, titles and
-separators (`drawer`), the command palette (`palette`) and the status bar's
-slots (`bar`). A missing field takes the default above. A
+`theme`, takes `color` and the true-or-false styles `bold`, `inverted`,
+`italic` and `fill`: the session list's highlighted row, selected session,
+titles and separators (`drawer`), the command palette (`palette`) and the
+status bar's slots (`bar`). A missing field takes the default above. `fill`
+draws the text on its colour mixed 30% into your terminal's background, a
+quiet fill, but only where the terminal answered the colour queries and
+takes 24-bit colour (`COLORTERM` is `truecolor` or `24bit`); `inverted` wins over
+it. Only the status labels draw it so far. A
 toast border under `theme.toast` reads only `color`. Borders follow the
 session's own colour and have no setting. `drawer.background` colours the
 drawers with chrome off: `"auto"` blends your terminal's own background
@@ -795,7 +804,7 @@ character other than a space, `Shift` and a letter, or one of the `Ctrl`
 keys above; it travels to the session as one byte, so no `Alt` or named key
 can be it, and it cannot be turned off. A plain character or `Shift` and a
 letter never clashes with anything, because typed keys reach no session
-while the placeholder shows. With `Ctrl` it cannot be the prefix or any
+while the take control screen shows. With `Ctrl` it cannot be the prefix or any
 command's key, nor a key that cannot be bound.
 
 **Error messages.** Each starts `config.toml is invalid:` and names the

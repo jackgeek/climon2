@@ -71,6 +71,8 @@ impl Interface {
     /// and the key bindings screen saying so, or Alt-sends-Escape.
     fn answered(&mut self, answer: queries::Answer) {
         let waiting = self.queries.waiting();
+        // The kitty push and the mode set are each given once a run, so
+        // answers queue two short writes at most (#1905).
         self.output.queue(self.queries.heard(answer));
         let enhanced = self.queries.enhanced();
         self.device.bindings.enhance(enhanced);
@@ -121,6 +123,7 @@ impl Interface {
         }
         if starts {
             typed.extend(pasted.begin.prefix());
+            self.pasted();
         }
         self.submit(typed);
         let part = library::Paste {
@@ -142,12 +145,14 @@ impl Interface {
     fn mouse(&mut self, mouse: Mouse, typed: &mut Vec<u8>) -> io::Result<Option<Ending>> {
         let taking = self.taking();
         let toasted = self.toasted(mouse);
+        let session = self.device.screen.session_area();
         let target = taking.as_ref().map(|taking| {
+            // Chrome round the session's area keeps its cells (CHR-06).
             let area = Area {
-                cols: taking.cols,
-                rows: taking.rows,
-                top: self.device.screen.origin(),
-                left: self.device.screen.left(),
+                cols: taking.cols.min(session.width),
+                rows: taking.rows.min(session.height),
+                top: session.y,
+                left: session.x,
             };
             (&taking.target, area)
         });
@@ -226,11 +231,16 @@ impl Interface {
     }
 
     /// Runs a command, or gives other input to the open modal element;
-    /// keys nothing claims do nothing.
-    fn unencoded(&mut self, routed: Routed) -> io::Result<Option<Ending>> {
+    /// keys nothing claims flash why they went nowhere, or, after the
+    /// prefix, say so ([`super::dropped`]).
+    pub(super) fn unencoded(&mut self, routed: Routed) -> io::Result<Option<Ending>> {
         match routed {
             Routed::Command(command) => Ok(self.command(command)),
-            Routed::Unknown(..) | Routed::Rest(_) => Ok(None),
+            Routed::Unknown(_, key, named) => {
+                self.unbound(&key, named);
+                Ok(None)
+            }
+            Routed::Rest(_) => Ok(None),
             input => self.modal(&input),
         }
     }
@@ -252,7 +262,7 @@ impl Interface {
     /// The target taking application input, as the library says, unless
     /// the small sessions drawer has the focus: then keys, pastes and the
     /// mouse reach no session (#857).
-    fn taking(&self) -> Option<library::Taking> {
+    pub(super) fn taking(&self) -> Option<library::Taking> {
         let taking = self.monitor.taking(&self.device);
         taking.filter(|_| !self.device.drawer.is_focused())
     }
@@ -261,9 +271,11 @@ impl Interface {
     /// read's keys and pastes are submitted: the restoration a resize
     /// brings would refuse keys sent after it (#929). Every command that
     /// changes the session's area sets [`Interface::resize`] instead of
-    /// resizing at once.
+    /// resizing at once, and the annotations editor is placed as the read
+    /// left it.
     fn read_resized(&mut self) {
-        if mem::take(&mut self.resize) {
+        let placed = self.placed();
+        if mem::take(&mut self.resize) || placed {
             self.ask(library::Action::Drive(Drive::Resize));
         }
     }
@@ -299,9 +311,9 @@ mod tests {
     use super::super::tests::{Runtime, Stopping, started};
     use super::{Mouse, inspected};
 
-    /// CHR-06 (Monitor supplement, #855): a click on the status drawer's
-    /// palette hint opens the command palette; a wheel notch there, or a
-    /// click on the drawer's border, does nothing.
+    /// CHR-06 (Monitor supplement, #855): a click on the band's palette
+    /// hint opens the command palette; a wheel notch there, or a click on
+    /// the session frame, does nothing.
     #[test]
     fn chr_06_a_click_on_the_drawers_hint_opens_the_palette() {
         use crate::screen::Spot;
@@ -310,9 +322,17 @@ mod tests {
         let runtime = Runtime::prepared(&home);
         let mut stopping = Stopping(started(&home), runtime);
         let interface = &mut stopping.0;
+        // The host has taken what start-up queued, so a frame is drawn.
+        interface.output = crate::host::Output::default();
+        // Wide enough for the band's hint.
+        let wide = climon2_core::protocol::TerminalSize {
+            cols: 120,
+            rows: 12,
+        };
+        interface.handle(super::super::Event::Resize(wide)).unwrap();
         interface.show().unwrap();
         let screen = &interface.device.screen;
-        let cols = screen.desire().unwrap().cols;
+        let cols = screen.overlay().width;
         let hint = (0..cols)
             .find(|&column| screen.on_status((column, 0)) == Some(Some(Spot::Hint)))
             .unwrap();

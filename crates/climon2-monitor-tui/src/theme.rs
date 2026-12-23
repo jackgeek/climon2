@@ -1,11 +1,16 @@
 //! How the TUI colours what it draws itself (#848; docs/tui/colours.md):
-//! each session state's label in its colour and style, never dim; bright
-//! black labels in the default foreground once the host's colours show
-//! bright black unreadable against the background; and no colour at all in
-//! monochrome, when `NO_COLOR` is set and not empty, where bold and
-//! inverted still apply. Pure.
+//! each session state's label in the colour and style its
+//! `tui.theme.status` setting gives it, padded one space each side, never
+//! dim; a filled label on its colour mixed into the host's background where
+//! the host reported its colours and takes 24-bit colour (#1473); bright
+//! black labels left at their default in the default foreground once the
+//! host's colours show bright black unreadable against the background; and
+//! no colour at all in monochrome, `tui.color = "never"` or `NO_COLOR` set
+//! and not empty, where bold and inverted still apply. Pure.
 use crate::palette::{Ground, Palette, Reply};
-use climon2_core::config::tui::{Background, Color as Setting};
+use climon2_core::config::tui::{
+    Background, Color as Setting, StatusStyles, Style as Styled, TuiSettings,
+};
 use climon2_monitor::SessionState;
 use ratatui::{
     buffer::Buffer,
@@ -18,6 +23,53 @@ use std::ffi::OsStr;
 /// Bright black, palette index 8 (SGR 90).
 const BRIGHT_BLACK: Color = Color::DarkGray;
 
+/// What the theme is made of besides the host's colours: whether colour is
+/// drawn, whether the host takes 24-bit colour, and the state labels'
+/// settings.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct Settings {
+    /// Whether anything has a colour: false in monochrome.
+    colour: bool,
+    /// Whether the host takes 24-bit colour, so a fill or a blended line
+    /// can be drawn.
+    direct: bool,
+    status: StatusStyles,
+}
+
+impl Settings {
+    /// The default labels, in monochrome when `no_color`, the `NO_COLOR`
+    /// environment variable, is set and not empty, on a host not known to
+    /// take 24-bit colour.
+    #[cfg(test)]
+    pub(crate) fn new(no_color: Option<&OsStr>) -> Self {
+        Self {
+            colour: no_color.is_none_or(OsStr::is_empty),
+            direct: false,
+            status: StatusStyles::default(),
+        }
+    }
+
+    /// The labels `tui` sets, in monochrome as its `color` and `no_color`
+    /// say, on a host that takes 24-bit colour as `colorterm`, the
+    /// `COLORTERM` environment variable, says.
+    pub(crate) fn of(
+        tui: &TuiSettings,
+        (no_color, colorterm): (Option<&OsStr>, Option<&OsStr>),
+    ) -> Self {
+        Self {
+            colour: tui.color.colours(no_color),
+            direct: direct(colorterm),
+            status: tui.theme.status,
+        }
+    }
+}
+
+/// Whether `colorterm`, the `COLORTERM` environment variable, says the
+/// host takes 24-bit colour: `truecolor` or `24bit`.
+fn direct(colorterm: Option<&OsStr>) -> bool {
+    colorterm.is_some_and(|value| value == "truecolor" || value == "24bit")
+}
+
 /// How the TUI colours its own cells.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct Theme {
@@ -27,25 +79,34 @@ pub(crate) struct Theme {
     /// background, so the labels left bright black take the default
     /// foreground.
     muted: bool,
+    /// Each state's label style as drawn, in the order of their IDs.
+    labels: [Style; 20],
 }
 
 impl Theme {
-    /// The theme before any host colour is known, in monochrome when
-    /// `no_color`, the `NO_COLOR` environment variable, is set and not
-    /// empty.
+    /// The theme of the default labels before any host colour is known,
+    /// in monochrome when `no_color`, the `NO_COLOR` environment variable,
+    /// is set and not empty.
+    #[cfg(test)]
     pub(crate) fn new(no_color: Option<&OsStr>) -> Self {
-        Self {
-            colour: no_color.is_none_or(OsStr::is_empty),
-            muted: false,
-        }
+        Self::made(Settings::new(no_color), &Palette::default())
     }
 
-    /// Checks bright black's contrast against the background now that the
-    /// host reported `palette`. The first frame never waits for it: a
-    /// change shows in the next frame, which then differs, so the screen
-    /// repaints once.
-    fn check(&mut self, palette: &Palette) {
-        self.muted = palette.bright_black_unreadable();
+    /// The theme `settings` make on a host that reported `palette`. The
+    /// first frame never waits for the host: a change shows in the next
+    /// frame, which then differs, so the screen repaints once.
+    fn made(settings: Settings, palette: &Palette) -> Self {
+        let mut theme = Self {
+            colour: settings.colour,
+            muted: palette.bright_black_unreadable(),
+            labels: [Style::new(); 20],
+        };
+        // A fill needs colour and a host that takes 24-bit colour.
+        let fills = Some(palette).filter(|_| settings.colour && settings.direct);
+        let set = ordered(settings.status);
+        let defaults = ordered(StatusStyles::default());
+        theme.labels = std::array::from_fn(|at| theme.drawn((set[at], defaults[at]), fills));
+        theme
     }
 
     /// `colour` as drawn: none in monochrome.
@@ -71,13 +132,33 @@ impl Theme {
         [Style::new(), text][usize::from(self.colour)]
     }
 
-    /// The style of `state`'s label: its colour, bold and inverted as the
-    /// state table gives them.
+    /// A label drawn as `set` says, its setting, whose default is
+    /// `default`: the contrast check covers its colour only when left at
+    /// the default (chrome.md, "The contrast check"); a fill shows only
+    /// where `fills`, the host's colours, may be drawn, and only when not
+    /// inverted.
+    fn drawn(self, (set, default): (Styled, Styled), fills: Option<&Palette>) -> Style {
+        let colour = converted(set.color);
+        let checked = set.color == default.color;
+        let fg = [self.colour(colour), self.readable(colour)][usize::from(checked)];
+        let styles = [
+            (set.bold, Modifier::BOLD),
+            (set.inverted, Modifier::REVERSED),
+            (set.italic, Modifier::ITALIC),
+        ];
+        let on = styles.into_iter().filter(|(on, _)| *on);
+        let modifier = on.fold(Modifier::empty(), |all, (_, one)| all | one);
+        let style = Style::new().fg(fg).add_modifier(modifier);
+        let fill = fills
+            .filter(|_| set.fills())
+            .and_then(|palette| palette.fill(fg));
+        fill.map_or(style, |[r, g, b]| style.bg(Color::Rgb(r, g, b)))
+    }
+
+    /// The style of `state`'s label: its colour and style as its setting
+    /// gives them.
     pub(crate) fn status(self, state: SessionState) -> Style {
-        let (colour, modifier) = drawn(state);
-        Style::new()
-            .fg(self.readable(colour))
-            .add_modifier(modifier)
+        self.labels[state as usize]
     }
 
     /// A separator line, `drawer.separator`: bright black, or the default
@@ -96,21 +177,75 @@ impl Theme {
             .add_modifier(Modifier::BOLD)
     }
 
-    /// `text`, the label of `state`, in its style: an inverted label with
-    /// one space on each side in the same style.
+    /// `text`, the label of `state`, in its style, padded one space each
+    /// side in the same style.
     pub(crate) fn label(self, state: SessionState, text: &str) -> Span<'static> {
-        let style = self.status(state);
-        let inverted = style.add_modifier.contains(Modifier::REVERSED);
-        let pad = ["", " "][usize::from(inverted)];
-        Span::styled(format!("{pad}{text}{pad}"), style)
+        Span::styled(padded(text), self.status(state))
     }
+}
+
+/// A status label's text as drawn: one space each side.
+pub(crate) fn padded(text: &str) -> String {
+    format!(" {text} ")
+}
+
+/// Each state's setting, in the order of their IDs: `failed` serves
+/// both ST-05 and ST-06.
+fn ordered(status: StatusStyles) -> [Styled; 20] {
+    let StatusStyles {
+        needs_attention,
+        acknowledged,
+        running,
+        idle,
+        failed,
+        succeeded,
+        starting,
+        awaiting_resources,
+        unavailable,
+        disconnected,
+        link_lost,
+        on_hold,
+        upgrade,
+        link_disconnected,
+        dialling,
+        terminating,
+        removing,
+        relay_full,
+        pair_again,
+    } = status;
+    [
+        needs_attention,
+        acknowledged,
+        running,
+        idle,
+        failed,
+        failed,
+        succeeded,
+        starting,
+        awaiting_resources,
+        unavailable,
+        disconnected,
+        link_lost,
+        on_hold,
+        upgrade,
+        link_disconnected,
+        dialling,
+        terminating,
+        removing,
+        relay_full,
+        pair_again,
+    ]
 }
 
 /// Draws the cells of `area` in `style` alone, whatever style they had: a
 /// status label's cells take only its state's style, even on a reversed
-/// row.
+/// row. A tint behind them stays.
 pub(crate) fn restyle(buffer: &mut Buffer, area: Rect, style: Style) {
-    buffer.set_style(area, Style::reset());
+    let plain = Style {
+        bg: None,
+        ..Style::reset()
+    };
+    buffer.set_style(area, plain);
     buffer.set_style(area, style);
 }
 
@@ -118,22 +253,45 @@ pub(crate) fn restyle(buffer: &mut Buffer, area: Rect, style: Style) {
 #[derive(Clone, Debug)]
 pub(crate) struct Colours {
     palette: Palette,
+    settings: Settings,
     theme: Theme,
 }
 
+/// How far a dialog's line is from the foreground toward the background.
+const LINE: f64 = 0.35;
+
 impl Colours {
-    /// No host colour known yet, in monochrome as `no_color` says.
+    /// No host colour known yet, with the default labels, in monochrome as
+    /// `no_color` says.
+    #[cfg(test)]
     pub(crate) fn new(no_color: Option<&OsStr>) -> Self {
+        Self::with(Settings::new(no_color))
+    }
+
+    /// No host colour known yet, with the labels `settings` give.
+    pub(crate) fn with(settings: Settings) -> Self {
         Self {
             palette: Palette::default(),
-            theme: Theme::new(no_color),
+            settings,
+            theme: Theme::made(settings, &Palette::default()),
         }
+    }
+
+    /// The gray of every dialog's line (chrome.md, "Dialogs"): the default
+    /// foreground moved 35% toward the background where the host reported
+    /// both and takes 24-bit colour, bright black otherwise, and no colour
+    /// in monochrome. Never a session's colour.
+    pub(crate) fn dialog_line(&self) -> Color {
+        let gray = self
+            .faded(Color::Reset, LINE)
+            .filter(|_| self.settings.direct);
+        gray.unwrap_or_else(|| self.theme.colour(BRIGHT_BLACK))
     }
 
     /// Keeps the colour a host reply reported, whenever it arrives.
     pub(crate) fn reply(&mut self, reply: Reply) {
         self.palette.keep(reply);
-        self.theme.check(&self.palette);
+        self.theme = Theme::made(self.settings, &self.palette);
     }
 
     pub(crate) fn theme(&self) -> Theme {
@@ -205,40 +363,6 @@ pub(crate) fn converted(colour: Setting) -> Color {
     }
 }
 
-/// Each state's colour and style by default (docs/tui/colours.md,
-/// "Session state colours"): the live daemon statuses inverted, the rest
-/// plain text in their colour.
-fn drawn(state: SessionState) -> (Color, Modifier) {
-    DRAWN[state as usize]
-}
-
-const INVERTED: Modifier = Modifier::REVERSED;
-const PLAIN: Modifier = Modifier::empty();
-
-/// Each state's colour and style, in the order of their IDs.
-const DRAWN: [(Color, Modifier); 20] = [
-    (Color::Yellow, Modifier::BOLD.union(INVERTED)),
-    (Color::Cyan, INVERTED),
-    (Color::Blue, INVERTED),
-    (Color::Reset, INVERTED),
-    (Color::Red, PLAIN),
-    (Color::Red, PLAIN),
-    (Color::Green, PLAIN),
-    (BRIGHT_BLACK, PLAIN),
-    (BRIGHT_BLACK, PLAIN),
-    (Color::Red, PLAIN),
-    (BRIGHT_BLACK, PLAIN),
-    (Color::Red, PLAIN),
-    (BRIGHT_BLACK, PLAIN),
-    (Color::Magenta, PLAIN),
-    (BRIGHT_BLACK, PLAIN),
-    (Color::Cyan, PLAIN),
-    (Color::Red, PLAIN),
-    (BRIGHT_BLACK, PLAIN),
-    (BRIGHT_BLACK, PLAIN),
-    (BRIGHT_BLACK, PLAIN),
-];
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -263,36 +387,89 @@ mod tests {
         palette
     }
 
-    /// STA-09 (pure supplement): each state's label takes the colour and
-    /// style of the state table, an inverted one padded with one space on
-    /// each side, and nothing is dim.
+    /// CHR-11 (pure supplement; chrome.md, "Dialogs"): a dialog's line is
+    /// the default foreground moved 35% into the background on a host that
+    /// reported both and takes 24-bit colour, bright black on any other,
+    /// and the default foreground in monochrome.
+    #[test]
+    fn chr_11_a_dialogs_line_is_the_foreground_35_percent_into_the_background() {
+        let line = |no_color: Option<&str>, colorterm: Option<&str>, slots: &[Slot]| {
+            let host = (no_color.map(OsStr::new), colorterm.map(OsStr::new));
+            let mut colours = Colours::with(Settings::of(&TuiSettings::default(), host));
+            for slot in slots {
+                let rgb = match slot {
+                    Slot::Foreground => [200, 220, 240],
+                    _ => [0, 20, 100],
+                };
+                colours.reply(Reply { slot: *slot, rgb });
+            }
+            colours.dialog_line()
+        };
+        let both = [Slot::Foreground, Slot::Background];
+        for direct in ["truecolor", "24bit"] {
+            let wanted = Color::Rgb(130, 150, 191);
+            assert_eq!(line(None, Some(direct), &both), wanted, "{direct}");
+        }
+        for (colorterm, slots) in [
+            (None, &both[..]),
+            (Some(""), &both),
+            (Some("yes"), &both),
+            (Some("truecolor"), &both[..1]),
+            (Some("truecolor"), &both[1..]),
+            (Some("truecolor"), &[]),
+        ] {
+            let shown = line(None, colorterm, slots);
+            assert_eq!(shown, Color::DarkGray, "{colorterm:?} {slots:?}");
+        }
+        assert_eq!(line(Some("1"), Some("truecolor"), &both), Color::Reset);
+    }
+
+    /// STA-09 (pure supplement): restyling a label leaves the tint behind
+    /// it and takes only the new style's colour and modifiers.
+    #[test]
+    fn sta_09_a_restyled_label_keeps_the_tint_behind_it() {
+        let area = Rect::new(0, 0, 2, 1);
+        let mut buffer = Buffer::empty(area);
+        let tint = Color::Rgb(1, 2, 3);
+        buffer.set_style(area, Style::new().fg(Color::Blue).bg(tint).reversed());
+        restyle(&mut buffer, area, style(Color::Red, Modifier::BOLD));
+        let cell = &buffer[(1, 0)];
+        assert_eq!((cell.fg, cell.bg), (Color::Red, tint));
+        assert_eq!(cell.modifier, Modifier::BOLD);
+    }
+
+    /// STA-09 (pure supplement, #1473): each state's label takes the
+    /// colour and style of the state table: only `Needs attention` is
+    /// solid, `Running` green (its fill needs the host), `Idle`, both
+    /// `Disconnected` labels, `Dialling` and `Pair again` white; every
+    /// label is padded with one space on each side; nothing is dim.
     #[test]
     fn sta_09_each_state_has_its_colour_and_style() {
         let theme = Theme::new(None);
         let bold = Modifier::BOLD | Modifier::REVERSED;
-        let inverted = Modifier::REVERSED;
         let plain = Modifier::empty();
+        let white = Color::Gray;
         let wanted = [
             (Color::Yellow, bold),
-            (Color::Cyan, inverted),
-            (Color::Blue, inverted),
-            (Color::Reset, inverted),
+            (Color::Cyan, plain),
+            (Color::Green, plain),
+            (white, plain),
             (Color::Red, plain),
             (Color::Red, plain),
             (Color::Green, plain),
             (Color::DarkGray, plain),
             (Color::DarkGray, plain),
             (Color::Red, plain),
-            (Color::DarkGray, plain),
+            (white, plain),
             (Color::Red, plain),
             (Color::DarkGray, plain),
             (Color::Magenta, plain),
-            (Color::DarkGray, plain),
-            (Color::Cyan, plain),
+            (white, plain),
+            (white, plain),
             (Color::Red, plain),
             (Color::DarkGray, plain),
             (Color::DarkGray, plain),
-            (Color::DarkGray, plain),
+            (white, plain),
         ];
         for (state, (colour, modifier)) in SessionState::ALL.into_iter().zip(wanted) {
             assert_eq!(theme.status(state), style(colour, modifier), "{state:?}");
@@ -300,13 +477,131 @@ mod tests {
         let running = theme.label(SessionState::Running, "Running");
         assert_eq!(
             running,
-            Span::styled(" Running ", style(Color::Blue, inverted))
+            Span::styled(" Running ", style(Color::Green, plain))
         );
         let failed = theme.label(SessionState::FailedExit, "Failed (exit 2)");
         assert_eq!(
             failed,
-            Span::styled("Failed (exit 2)", style(Color::Red, plain))
+            Span::styled(" Failed (exit 2) ", style(Color::Red, plain))
         );
+    }
+
+    /// A host that takes 24-bit colour, with `status` as the labels'
+    /// settings.
+    fn direct(status: StatusStyles) -> Settings {
+        Settings {
+            direct: true,
+            status,
+            ..Settings::new(None)
+        }
+    }
+
+    /// A host that reported a black background, green as `#00c864` and
+    /// bright black as `#303030`, unreadable on it.
+    fn reported() -> Palette {
+        let mut palette = palette(0x30);
+        palette.keep(Reply {
+            slot: Slot::Index(2),
+            rgb: [0, 200, 100],
+        });
+        palette
+    }
+
+    /// STA-09 (pure supplement, #1473): `Running` is green on its colour
+    /// mixed 30% into the background where the host reported both and takes
+    /// 24-bit colour; without the replies, without 24-bit colour, or in
+    /// monochrome it has no fill; an inverted label never has one.
+    #[test]
+    fn sta_09_running_is_filled_only_where_the_host_allows() {
+        let running = |settings, palette: &Palette| {
+            Theme::made(settings, palette).status(SessionState::Running)
+        };
+        let green = Style::new().fg(Color::Green);
+        let filled = green.bg(Color::Rgb(0, 60, 30));
+        let defaults = StatusStyles::default();
+        assert_eq!(running(direct(defaults), &reported()), filled);
+        assert_eq!(running(direct(defaults), &Palette::default()), green);
+        assert_eq!(running(Settings::new(None), &reported()), green);
+        let mono = Settings {
+            colour: false,
+            ..direct(defaults)
+        };
+        assert_eq!(running(mono, &reported()), Style::new().fg(Color::Reset));
+        let mut inverted = defaults;
+        inverted.running.inverted = true;
+        assert_eq!(
+            running(direct(inverted), &reported()),
+            green.add_modifier(Modifier::REVERSED)
+        );
+    }
+
+    /// STA-09 (pure supplement, #1473): each label takes its setting's
+    /// colour, bold, inverted, italic and fill, a missing field its
+    /// default; a fill on a colour whose RGB value the host gave none is
+    /// left out.
+    #[test]
+    fn sta_09_the_settings_change_each_label() {
+        let mut status = StatusStyles {
+            failed: Styled {
+                color: Setting::Rgb(200, 0, 0),
+                bold: true,
+                inverted: false,
+                italic: true,
+                fill: true,
+            },
+            ..StatusStyles::default()
+        };
+        status.idle.fill = true;
+        status.needs_attention.inverted = false;
+        let theme = Theme::made(direct(status), &reported());
+        let failed = Style::new()
+            .fg(Color::Rgb(200, 0, 0))
+            .bg(Color::Rgb(60, 0, 0))
+            .add_modifier(Modifier::BOLD | Modifier::ITALIC);
+        assert_eq!(theme.status(SessionState::FailedExit), failed);
+        assert_eq!(theme.status(SessionState::FailedSignal), failed);
+        assert_eq!(
+            theme.status(SessionState::Idle),
+            style(Color::Gray, Modifier::empty()),
+            "white is unknown"
+        );
+        assert_eq!(
+            theme.status(SessionState::NeedsAttention),
+            style(Color::Yellow, Modifier::BOLD)
+        );
+        let label = theme.label(SessionState::FailedExit, "Failed (exit 2)");
+        assert_eq!(label, Span::styled(" Failed (exit 2) ", failed));
+    }
+
+    /// COLORTERM says the host takes 24-bit colour only as `truecolor` or
+    /// `24bit`; `tui.color = "never"` is monochrome as `NO_COLOR` is.
+    #[test]
+    fn the_settings_read_colorterm_and_the_color_setting() {
+        let tui = TuiSettings::default();
+        for (colorterm, wanted) in [
+            (Some("truecolor"), true),
+            (Some("24bit"), true),
+            (Some("TRUECOLOR"), false),
+            (Some("256"), false),
+            (Some(""), false),
+            (None, false),
+        ] {
+            let settings = Settings::of(&tui, (None, colorterm.map(OsStr::new)));
+            assert_eq!(settings.direct, wanted, "{colorterm:?}");
+            assert!(settings.colour);
+        }
+        let never = TuiSettings {
+            color: climon2_core::config::tui::ColorSetting::Never,
+            ..TuiSettings::default()
+        };
+        assert!(!Settings::of(&never, (None, None)).colour);
+        let no_color = Settings::of(&tui, (Some(OsStr::new("1")), None));
+        assert!(!no_color.colour);
+        let mut status = StatusStyles::default();
+        status.running.bold = true;
+        let mut bold = TuiSettings::default();
+        bold.theme.status = status;
+        assert_eq!(Settings::of(&bold, (None, None)).status, status);
     }
 
     /// CHR-09 (pure supplement): once the host reported both bright
@@ -327,15 +622,38 @@ mod tests {
             slot: Slot::Background,
             rgb: [0; 3],
         });
-        for state in [SessionState::Starting, SessionState::PairAgain] {
+        for state in [SessionState::Starting, SessionState::RelayFull] {
             let fg = colours.theme().status(state).fg;
             assert_eq!(fg, Some(Color::Reset), "{state:?}");
         }
         let theme = colours.theme();
         assert_eq!(theme.status(SessionState::LinkLost).fg, Some(Color::Red));
-        assert_eq!(theme.status(SessionState::Idle).fg, Some(Color::Reset));
+        for white in [
+            SessionState::Idle,
+            SessionState::Disconnected,
+            SessionState::LinkDisconnected,
+            SessionState::PairAgain,
+        ] {
+            assert_eq!(theme.status(white).fg, Some(Color::Gray), "{white:?}");
+        }
         colours.reply(index([0x80; 3]));
         assert_eq!(starting(&colours), Some(Color::DarkGray), "readable");
+    }
+
+    /// CHR-09 (pure supplement, #1473): the contrast check covers a label
+    /// only while its colour is its default: `disconnected` set to bright
+    /// black stays bright black on a host where bright black is unreadable,
+    /// while `starting`, bright black by default, takes the default
+    /// foreground.
+    #[test]
+    fn chr_09_a_label_set_to_bright_black_is_not_checked() {
+        let mut status = StatusStyles::default();
+        status.disconnected.color = Setting::Ansi(8);
+        status.starting.bold = true;
+        let theme = Theme::made(direct(status), &reported());
+        let fg = |state| theme.status(state).fg;
+        assert_eq!(fg(SessionState::Disconnected), Some(Color::DarkGray));
+        assert_eq!(fg(SessionState::Starting), Some(Color::Reset));
     }
 
     /// CHR-08 (pure supplement): `"auto"` is the host's blend once its
@@ -427,7 +745,7 @@ mod tests {
             attention,
             style(Color::Reset, Modifier::BOLD | Modifier::REVERSED)
         );
-        mono.check(&palette(0x30));
+        mono = Theme::made(Settings::new(Some(OsStr::new("1"))), &palette(0x30));
         assert_eq!(mono.status(SessionState::Starting).fg, Some(Color::Reset));
         let empty = Theme::new(Some(OsStr::new("")));
         assert_eq!(empty.colour(Color::Yellow), Color::Yellow);

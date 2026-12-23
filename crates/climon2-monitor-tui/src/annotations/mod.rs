@@ -1,6 +1,6 @@
 //! The annotations editor (#861; docs/for-humans/behaviour/monitor/
-//! annotations.md): the status drawer, or the status bar, grown downward
-//! to edit one session's name, colour and note. The name and note are saved
+//! annotations.md): the panel under the session that edits one session's
+//! name, colour and note. The name and note are saved
 //! when the focus leaves them and when the editor closes, sending only that
 //! field and only when it differs from the value stored; a failed save
 //! keeps its draft and the focus, and Escape then warns before it discards.
@@ -8,10 +8,13 @@
 //! Keys and clicks change the editor; what it asks the library to save
 //! comes back as changes. Pure.
 mod draw;
+mod layout;
 mod picker;
 mod text;
+mod wrap;
 
-pub(crate) use draw::{Layout, Look, drawn as draw_colour};
+pub(crate) use draw::{Look, drawn as draw_colour};
+pub(crate) use layout::{Layout, Shown};
 
 use crate::router::{Key, Routed};
 use climon2_monitor::{
@@ -230,9 +233,11 @@ pub(crate) struct Editor {
     waiting: Option<Option<Color>>,
     /// Escape asked to close once the saves are answered.
     closing: bool,
-    /// The first note line shown, and how many show, as last drawn.
+    /// The first row shown of the wrapped note, how many show and how wide
+    /// they are, as last drawn.
     note_top: Cell<usize>,
     note_rows: Cell<usize>,
+    note_width: Cell<usize>,
 }
 
 impl Editor {
@@ -251,6 +256,7 @@ impl Editor {
             closing: false,
             note_top: Cell::new(0),
             note_rows: Cell::new(1),
+            note_width: Cell::new(usize::MAX),
         }
     }
 
@@ -441,8 +447,8 @@ impl Editor {
             Draft::Name(name) => self.message = named(name, press),
             Draft::Colour => return Step::saving(self.cycle(press, values)),
             Draft::Note(note) => {
-                let page = self.note_rows.get();
-                self.message = noted(note, press, page);
+                let shown = (self.note_rows.get(), self.note_width.get());
+                self.message = noted(note, press, shown);
             }
         }
         Step::default()
@@ -457,6 +463,7 @@ fn named(name: &mut Text, press: Press<'_>) -> Option<String> {
         Press::Pasted(bytes) => line(bytes, true),
         press => {
             moved(name, press);
+            along(name, press, usize::MAX);
             return None;
         }
     };
@@ -465,16 +472,17 @@ fn named(name: &mut Text, press: Press<'_>) -> Option<String> {
 }
 
 /// A key in the note: text within the limit, Enter's line feed,
-/// Backspace, Delete and the cursor keys, the page keys `page` lines;
-/// returns the limit's message for text past it.
-fn noted(note: &mut Text, press: Press<'_>, page: usize) -> Option<String> {
+/// Backspace, Delete and the cursor keys, as the field shows `page` rows
+/// `width` cells wide; returns the limit's message for text past it.
+fn noted(note: &mut Text, press: Press<'_>, (page, width): (usize, usize)) -> Option<String> {
     let text = match press {
         Press::Typed(bytes) => line(bytes, false),
         Press::Pasted(bytes) => lines(bytes),
         Press::Enter => "\n".to_owned(),
         press => {
             moved(note, press);
-            paged(note, press, page);
+            along(note, press, width);
+            paged(note, press, (page, width));
             return None;
         }
     };
@@ -496,13 +504,11 @@ fn within(field: &mut Text, text: &str, fits: bool, limit: &str) -> Option<Strin
 type Motion = fn(&mut Text);
 
 /// The keys that move a field's cursor or delete at it.
-const MOTIONS: [(Press<'static>, Motion); 6] = [
+const MOTIONS: [(Press<'static>, Motion); 4] = [
     (Press::Back, Text::back),
     (Press::Delete, Text::delete),
     (Press::Left, Text::left),
     (Press::Right, Text::right),
-    (Press::Home, Text::home),
-    (Press::End, Text::end),
 ];
 
 /// What a key of [`MOTIONS`] does to a field's text.
@@ -512,17 +518,28 @@ fn moved(text: &mut Text, press: Press<'_>) {
     }
 }
 
-/// Up and Down move a line in the note, and the page keys `page` lines.
-fn paged(text: &mut Text, press: Press<'_>, page: usize) {
+/// Home and End go to the start and end of the cursor's row, in a field
+/// `width` cells wide.
+fn along(text: &mut Text, press: Press<'_>, width: usize) {
+    match press {
+        Press::Home => text.home(width),
+        Press::End => text.end(width),
+        _ => {}
+    }
+}
+
+/// Up and Down move a row in the note, `width` cells wide, and the page
+/// keys `page` rows.
+fn paged(text: &mut Text, press: Press<'_>, (page, width): (usize, usize)) {
     let page = isize::try_from(page).unwrap_or(isize::MAX);
-    let lines = [
+    let rows = [
         (Press::Up, 1),
         (Press::Down, -1),
         (Press::PageUp, page),
         (Press::PageDown, -page),
     ];
-    if let Some((_, lines)) = lines.iter().find(|(each, _)| *each == press) {
-        text.lines(*lines);
+    if let Some((_, rows)) = rows.iter().find(|(each, _)| *each == press) {
+        text.rows(*rows, width);
     }
 }
 
@@ -687,7 +704,6 @@ mod tests {
         key(&mut editor, Press::Right, &stored);
         key(&mut editor, Press::Back, &stored);
         assert_eq!(draft(&editor), "one!\n>two\nthr");
-        assert_eq!(editor.note_lines(&stored), 3);
         let note = Note::new("one!\n>two\nthr".to_owned());
         let change = Change::new(None, None, Some(note)).unwrap();
         assert_eq!(key(&mut editor, Press::Tab, &stored), saves(Some(change)));

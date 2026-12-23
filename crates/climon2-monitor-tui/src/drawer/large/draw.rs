@@ -1,16 +1,16 @@
 //! How the large sessions drawer is drawn (sessions-drawer.md, "Large
-//! layout"): the search on the first line inside, a bright black line
-//! under it, one line per matching row with the status column, the machine
+//! layout"): a [dialog](crate::dialog), the search on the first line
+//! inside, a rule under it, one line per matching row with the status column, the machine
 //! column while a relay is remembered and `name • title`, the name in the
 //! session's colour; the highlighted row reversed but for its status
 //! label, a `▌` marking the selected session;
 //! the highlighted row's annotations in the right half, split off by a
-//! bright black `│` while there are 60 cells inside; and a hub monitor's
+//! `│` in the dialog's line while there are 60 cells inside; and a hub monitor's
 //! status strip, or why the search refused an edit, on the last line.
 //! Pure.
 use super::{Large, Parts};
 use crate::{
-    drawer::{BRIGHT_BLACK, Look, Place, coloured, frame, marker},
+    drawer::{Edge, Look, Place, coloured, frame, marker},
     paint::HostCursor,
     screen, theme,
 };
@@ -38,12 +38,10 @@ impl Large {
         Clear.render(place.area, buffer);
         frame(look, place, buffer);
         let parts = self.parts(place);
-        let line = Style::new().fg(look.theme.colour(BRIGHT_BLACK));
-        let edged = place.bordered || look.tint.is_none();
-        separator((place, edged), parts, line, buffer);
+        separator(look, place, parts, buffer);
         self.list(look, parts.list, place, buffer);
         if let Some(pane) = parts.pane {
-            divider(pane, line, buffer);
+            divider(look, place, pane, buffer);
             self.pane(look, pane, buffer);
         }
         let bottom = self.bottom(look.strip);
@@ -61,19 +59,19 @@ impl Large {
     }
 
     /// The matching rows in view, each after the marker's column: a status
-    /// column as wide as the widest status label, an inverted one padded
-    /// with a space each side, then a space, a machine column as wide as
+    /// column as wide as the widest status label, each padded with a space
+    /// each side, then a space, a machine column as wide as
     /// the widest machine and a space while there is one, then
     /// `name • title`, or an unnamed session's title alone.
     fn list(&self, look: &Look<'_>, list: Rect, place: Place, buffer: &mut Buffer) {
         let rows = look.rows;
-        let labels: Vec<String> = rows.iter().map(|row| label(look, row)).collect();
+        let labels: Vec<String> = rows.iter().map(label).collect();
         let status = widest(labels.iter().map(String::as_str));
         let machine = widest(rows.iter().filter_map(|row| row.machine.as_deref()));
         let matching = self.matching(rows);
         let first = self.first(matching.len(), place);
         for (line, row) in list.rows().zip(matching.into_iter().skip(first)) {
-            let label = label(look, row);
+            let label = label(row);
             let machine = row.machine.as_deref().map(|name| padded(name, machine));
             let columns = padded(&label, status) + &machine.unwrap_or_default();
             self.row(look, row, (line, &columns, label.width()), buffer);
@@ -168,44 +166,39 @@ impl Large {
     }
 }
 
-/// The bright black line under the search, joined to the drawer's edge
-/// with `┤` while it has one (a border, or with chrome off the edge
-/// against the session), to a border with `├`, and to the divider with
-/// `┬`.
-fn separator((place, edged): (Place, bool), parts: Parts, line: Style, buffer: &mut Buffer) {
+/// The rule under the search, joined to the dialog's line while it has one
+/// and to the divider with `┬`.
+fn separator(look: &Look<'_>, place: Place, parts: Parts, buffer: &mut Buffer) {
     let area = parts.separator;
     if area.is_empty() {
         return;
     }
-    let cells = usize::from(area.width);
-    buffer.set_stringn(area.x, area.y, "─".repeat(cells), cells, line);
-    if place.bordered {
-        buffer.set_string(place.area.x, area.y, "├", line);
-    }
-    if edged {
-        buffer.set_string(place.area.right() - 1, area.y, "┤", line);
-    }
+    let dialog = look.dialog(lined(place));
+    dialog.rule(place.area, area.y, buffer);
     if let Some(pane) = parts.pane {
-        buffer.set_string(pane.x - 1, area.y, "┬", line);
+        buffer.set_string(pane.x - 1, area.y, "┬", dialog.line());
     }
 }
 
-/// The bright black `│` left of `pane`, down the list.
-fn divider(pane: Rect, line: Style, buffer: &mut Buffer) {
+/// The `│` left of `pane`, down the list, joined to the dialog's bottom
+/// line with `┴` where it meets it.
+fn divider(look: &Look<'_>, place: Place, pane: Rect, buffer: &mut Buffer) {
+    let line = look.dialog(lined(place)).line();
     for y in pane.y..pane.bottom() {
         buffer.set_string(pane.x - 1, y, "│", line);
     }
+    if lined(place) && pane.bottom() + 1 == place.area.bottom() {
+        buffer.set_string(pane.x - 1, pane.bottom(), "┴", line);
+    }
 }
 
-/// `row`'s status label as the list shows it: an inverted one with a space
-/// each side.
-fn label(look: &Look<'_>, row: &View) -> String {
-    let style = look.theme.status(row.state);
-    if style.add_modifier.contains(Modifier::REVERSED) {
-        format!(" {} ", row.status)
-    } else {
-        row.status.clone()
-    }
+fn lined(place: Place) -> bool {
+    matches!(place.edge, Edge::Dialog { lined: true })
+}
+
+/// `row`'s status label as the list shows it: with a space each side.
+fn label(row: &View) -> String {
+    theme::padded(&row.status)
 }
 
 /// The `count` cells of the one-row `line` from its cell `from`, as far as
@@ -338,12 +331,13 @@ mod tests {
         let height = u16::try_from(rows.len()).unwrap() + 4;
         let place = Place {
             area: Rect::new(0, 0, width, height),
-            bordered: true,
+            edge: crate::drawer::Edge::Dialog { lined: true },
         };
         let look = Look {
             rows,
             theme: Theme::new(no_color.map(OsStr::new)),
             tint: None,
+            line: ratatui::style::Color::DarkGray,
             selected: Some(&selected),
             strip: None,
         };
@@ -358,7 +352,7 @@ mod tests {
         let shown = lines(buffer);
         let labels = shown[3..3 + count].iter().map(|line| {
             let line = line.split('│').nth(1).unwrap();
-            line.chars().skip(13).collect::<String>().trim_end().into()
+            line.chars().skip(15).collect::<String>().trim_end().into()
         });
         labels.collect()
     }
@@ -366,7 +360,7 @@ mod tests {
     /// The text of the list's row `row`, after its marker and status
     /// label, in the cells `kept` keeps.
     fn kept(buffer: &Buffer, row: u16, kept: impl Fn(&Cell) -> bool) -> String {
-        let cells = (6..buffer.area.width - 1).map(|x| &buffer[(x, row + 3)]);
+        let cells = (8..buffer.area.width - 1).map(|x| &buffer[(x, row + 3)]);
         cells
             .filter(|cell| kept(cell))
             .map(|cell| cell.symbol())
@@ -393,13 +387,13 @@ mod tests {
         assert_eq!(
             shown(WIDE),
             [
-                "api • vim notes…",
+                "api • vim not…",
                 "make test",
-                "web • npm run d…",
-                "a title too lon…",
-                "a-very-long-ses…",
-                "日本語 • 東京タ…",
-                "日本語日本語日…",
+                "web • npm run…",
+                "a title too l…",
+                "a-very-long-s…",
+                "日本語 • 東京…",
+                "日本語日本語…",
             ]
         );
         assert_eq!(
@@ -408,16 +402,16 @@ mod tests {
                 "api • vim notes.txt",
                 "make test",
                 "web • npm run dev",
-                "a title too long for the…",
-                "a-very-long-session-name…",
+                "a title too long for t…",
+                "a-very-long-session-na…",
                 "日本語 • 東京タワー",
-                "日本語日本語日本語 • 東…",
+                "日本語日本語日本語 • …",
             ]
         );
         let whole = lines(&drawn(&rows, 0, NARROW, None));
         assert_eq!(
             whole[5],
-            format!("│ Idle laptop web • npm run dev{:8}│", "")
+            format!("│  Idle  laptop web • npm run dev{:6}│", "")
         );
     }
 
@@ -443,7 +437,7 @@ mod tests {
             (1, Color::Green, "web"),
             (3, Color::DarkGray, "db"),
             (4, Color::Green, "日 本 "),
-            (5, Color::Green, "a-very-long-session-name…"),
+            (5, Color::Green, "a-very-long-session-na…"),
         ];
         let buffer = drawn(&rows, 1, NARROW, None);
         for (row, colour, name) in names {
@@ -451,9 +445,9 @@ mod tests {
             assert_eq!(kept(&buffer, row, coloured), name);
         }
         let label = |cell: &Cell| cell.fg == Color::Reset;
-        assert!(kept(&buffer, 0, label).ends_with(" local   • vim notes.txt and …"));
+        assert!(kept(&buffer, 0, label).ends_with(" local   • vim notes.txt an…"));
         assert!(kept(&buffer, 2, label).contains("make test"));
-        assert_eq!(buffer[(NARROW - 1, 8)].fg, Color::Cyan, "the border's own");
+        assert_eq!(buffer[(NARROW - 1, 8)].fg, Color::DarkGray, "the line");
         let mono = drawn(&rows, 1, NARROW, Some("1"));
         for row in 0..6 {
             assert_eq!(
@@ -465,11 +459,11 @@ mod tests {
         for buffer in [buffer, mono] {
             let has = |modifier| move |cell: &Cell| cell.modifier.contains(modifier);
             let bold = |row| kept(&buffer, row, has(Modifier::BOLD));
-            assert_eq!(bold(0), "vim notes.txt and …");
+            assert_eq!(bold(0), "vim notes.txt an…");
             assert_eq!(bold(1), "");
             let reversed = |row| kept(&buffer, row, has(Modifier::REVERSED));
             assert_eq!(reversed(0), "");
-            assert_eq!(reversed(1), format!(" laptop web • top{:16}", ""));
+            assert_eq!(reversed(1), format!(" laptop web • top{:14}", ""));
             let status = &buffer[(2, 4)];
             assert!(!has(Modifier::REVERSED)(status), "its status label");
         }
@@ -482,6 +476,7 @@ mod tests {
             rows,
             theme: Theme::new(None),
             tint: None,
+            line: ratatui::style::Color::DarkGray,
             selected: None,
             strip: None,
         };
@@ -497,15 +492,15 @@ mod tests {
     fn a_note_cut_only_when_more_follows_its_last_row() {
         use climon2_monitor::annotations::Note;
         let place = Place {
-            area: Rect::new(0, 0, 61, 5),
-            bordered: false,
+            area: Rect::new(0, 0, 61, 6),
+            edge: crate::drawer::Edge::Dialog { lined: false },
         };
         let note_rows = |note: String| {
             let mut rows = rows(&[("Running", None, "Alpha")]);
             rows[0].annotations.note = Note::new(note);
             let large = Large::new((4096, false), &rows, None);
             let (shown, _) = shown(&large, &rows, place);
-            [3, 4].map(|row| shown[row].split('│').nth(1).unwrap().to_owned())
+            [4, 5].map(|row| shown[row].split('│').nth(1).unwrap().to_owned())
         };
         let full = format!(" {}", "x".repeat(29));
         assert_eq!(note_rows("x".repeat(58)), [full.clone(), full.clone()]);
@@ -523,7 +518,7 @@ mod tests {
         typed(&mut large, "abcdefghijklmnopqrstuvwxyz", &rows);
         let place = Place {
             area: Rect::new(0, 1, 20, 7),
-            bordered: true,
+            edge: crate::drawer::Edge::Dialog { lined: true },
         };
         let (shown, cursor) = shown(&large, &rows, place);
         assert_eq!(shown[1], "│ klmnopqrstuvwxyz │");

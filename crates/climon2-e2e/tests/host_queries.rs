@@ -12,7 +12,7 @@
 #[allow(dead_code)]
 mod support;
 
-use climon2_test_term::{Options, Terminal, give_up};
+use climon2_test_term::{HostSignal, Options, Terminal, give_up};
 use nix::{
     sys::signal::{Signal, kill},
     unistd::Pid,
@@ -303,6 +303,9 @@ fn left_by(package: &Package, options: Options, exit: Exit) -> Vec<u8> {
     };
     if matches!(exit, Exit::Panic) {
         terminal.wait_for_text("OUTER-DONE=101").unwrap();
+        // The unwinding host also puts the title back (#1504).
+        let last = terminal.host_signals().pop();
+        assert_eq!(last, Some(HostSignal::TitlePop(b"\x1b[23;0t".to_vec())));
         return terminal.received();
     }
     assert_released(package, &mut terminal, status);

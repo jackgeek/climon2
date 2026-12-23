@@ -3,22 +3,32 @@
 //! Direct and Prefixed mode and their source in columns, the line below
 //! the list, and a confirmation centred over the screen.
 use super::*;
+use crate::dialog::{self, Look, cells};
+
+/// The most cells across: the screen, and a confirmation over it.
+const WIDEST: u16 = 96;
+const ASKING: u16 = 60;
 
 impl KeyBindings {
-    /// Draws the screen in `area`, below the top row, while it is open.
+    /// Draws the screen as every dialog is drawn, in `under`, the host
+    /// below the band, while it is open: at most 80% of the host's height.
     /// Returns where it drew the capture prompt and any confirmation, which
     /// a toast keeps clear of (#859).
-    pub(crate) fn render(&self, area: Rect, buffer: &mut Buffer) -> Vec<Rect> {
+    pub(crate) fn render(&self, under: Rect, look: Look, buffer: &mut Buffer) -> Vec<Rect> {
         if !self.open {
             return Vec::new();
         }
-        let width = u16::try_from(u32::from(area.width) * 4 / 5).unwrap_or(area.width);
-        let inner = usize::from(width.saturating_sub(4));
+        let width = dialog::across(under.width, WIDEST);
+        let most = u32::from(under.bottom()) * 4 / 5;
+        let tallest = dialog::tallest(under, u16::try_from(most).unwrap_or(u16::MAX));
+        let framed = dialog::frame_rows(true, look.lined);
+        let whole = Rect::new(0, 0, width, tallest);
+        let inner = usize::from(dialog::inside(whole, true, look.lined).text.width);
         let mut lines = vec![self.header(), self.headings(inner)];
         let list = self.list(inner);
-        // The rows below the top row, less the borders, the header, the
-        // headings and the reason line; the highlighted row at least.
-        let visible = usize::from(area.height.saturating_sub(8)).max(1);
+        // The rows less the line or heading, the header, the headings and
+        // the reason line; the highlighted row at least.
+        let visible = usize::from(tallest.saturating_sub(framed + 3)).max(1);
         let at = list
             .iter()
             .take_while(|(_, index)| *index != Some(self.highlight))
@@ -31,36 +41,15 @@ impl KeyBindings {
         lines.push(Line::from(
             truncate(&self.reason(inner), inner).into_owned(),
         ));
-        let height = lines.len() + 2;
-        let screen = Rect {
-            y: area.y + 1,
-            height: area.height.saturating_sub(1),
-            ..area
-        };
-        let boxed = screen
-            .centered_horizontally(Constraint::Length(width))
-            .intersection(Rect {
-                height: length(height),
-                ..screen
-            });
-        Clear.render(boxed, buffer);
-        Paragraph::new(lines)
-            .block(
-                Block::bordered()
-                    .title(" key bindings ")
-                    .padding(Padding::horizontal(1)),
-            )
-            .render(boxed, buffer);
+        let height = cells(lines.len()).saturating_add(framed).min(tallest);
+        let boxed = dialog::centred(under, (width, height));
+        let content = look.draw(boxed, "key bindings", buffer);
+        Paragraph::new(lines).render(content.text, buffer);
         let capturing = matches!(self.state, State::Capturing(_));
-        let prompt = Rect {
-            y: boxed.bottom().saturating_sub(2),
-            height: 1,
-            ..boxed
-        };
-        let prompt = capturing.then_some(prompt.intersection(boxed));
+        let prompt = capturing.then(|| last_row(content.across));
         prompt
             .into_iter()
-            .chain(self.confirmation(area, buffer))
+            .chain(self.confirmation(under, look, buffer))
             .collect()
     }
 
@@ -139,7 +128,7 @@ impl KeyBindings {
 
     /// The highlighted command's keys in full when cut, why each marked
     /// key is marked, and where take control's key is set.
-    fn details(&self, inner: usize) -> String {
+    pub(super) fn details(&self, inner: usize) -> String {
         let command = self.highlighted();
         let mut parts: Vec<String> = self.cut(command, inner).into_iter().collect();
         let keys = self.keymap().keys(command);
@@ -160,48 +149,43 @@ impl KeyBindings {
     }
 
     /// The open confirmation, centred over the screen: where it drew it.
-    fn confirmation(&self, area: Rect, buffer: &mut Buffer) -> Option<Rect> {
+    fn confirmation(&self, under: Rect, look: Look, buffer: &mut Buffer) -> Option<Rect> {
         let (title, question, confirm, focused) = match &self.state {
             State::Replacing(capture, replace) => (
-                " Replace key ",
+                "Replace key",
                 capture.question().unwrap_or_default(),
                 "[ Replace ]",
                 *replace,
             ),
             State::ResettingAll(reset) => (
-                " Reset all ",
+                "Reset all",
                 "Reset every command's keys to their defaults?".to_owned(),
                 "[ Reset all ]",
                 *reset,
             ),
             _ => return None,
         };
-        let width = area.width.saturating_sub(4).min(60);
-        let text_width = usize::from(width.saturating_sub(4)).max(1);
-        let rows = question.width().div_ceil(text_width) + 3;
+        let width = dialog::across(under.width, ASKING);
+        let whole = Rect::new(0, 0, width, under.height);
+        let text = dialog::inside(whole, true, look.lined).text.width;
+        // The question, wrapped, an empty line and the buttons.
+        let rows = question.width().div_ceil(usize::from(text).max(1)) + 3;
         let styles = [Style::new(), Style::new().reversed()];
         let buttons = Line::from(vec![
             Span::styled("[ Cancel ]", styles[usize::from(!focused)]),
             Span::raw("  "),
             Span::styled(confirm, styles[usize::from(focused)]),
         ]);
-        let dialog = area.centered(
-            Constraint::Length(width),
-            Constraint::Length(length(rows + 2)),
-        );
-        Clear.render(dialog, buffer);
+        let height = cells(rows).saturating_add(dialog::frame_rows(true, look.lined));
+        let boxed = dialog::centred(under, (width, height));
+        let content = look.draw(boxed, title, buffer);
         let lines = vec![Line::from(question), Line::default(), buttons];
         // Wrap::default() does not trim a line's leading whitespace, and
         // none of these lines has any: trimming would change nothing.
         Paragraph::new(lines)
             .wrap(Wrap::default())
-            .block(
-                Block::bordered()
-                    .title(title)
-                    .padding(Padding::horizontal(1)),
-            )
-            .render(dialog, buffer);
-        Some(dialog)
+            .render(content.text, buffer);
+        Some(boxed)
     }
 }
 
@@ -243,14 +227,21 @@ fn row(cells: &[String; 4], widths: [usize; 4]) -> String {
     cut.join(" ")
 }
 
-fn length(cells: usize) -> u16 {
-    u16::try_from(cells).unwrap_or(u16::MAX)
+/// The last row of `area`, if it has one.
+fn last_row(area: Rect) -> Rect {
+    let height = area.height.min(1);
+    Rect {
+        y: area.bottom() - height,
+        height,
+        ..area
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::super::tests::*;
     use super::*;
+    use crate::dialog::tests::BARE;
 
     /// KEY-08: on a legacy host the header says `Legacy keys` and the
     /// prefix as `Ctrl+5`; each row shows a command's name, its keys in
@@ -269,33 +260,33 @@ mod tests {
         assert!(drawn(&screen, 100, 40).iter().all(String::is_empty));
         screen.open();
         let lines = drawn(&screen, 100, 40);
-        // 80 cells wide, centred, one row below the top row.
-        assert_eq!(lines[0], "");
+        // 96 cells by 32 rows, 80% of 40, centred.
+        assert!(lines[..3].iter().all(String::is_empty), "{lines:#?}");
+        let title = format!("{:2}╭─ key bindings {}╮", "", "─".repeat(79));
+        assert_eq!(lines[3], title);
+        let edge = format!("{:2}╰{}╯", "", "─".repeat(94));
+        assert_eq!(lines[34], edge);
         assert_eq!(
-            lines[1],
-            format!("{:10}┌ key bindings {}┐", "", "─".repeat(64))
+            lines[4],
+            format!("{:2}│ Legacy keys  Prefix Ctrl+5{:67}│", "", "")
         );
-        assert_eq!(
-            lines[2],
-            format!("{:10}│ Legacy keys  Prefix Ctrl+5{:51}│", "", "")
-        );
-        // 76 cells inside: the longest name 33, the source 9, three gaps,
-        // and Direct 15 and Prefixed 16 sharing the rest.
-        let (name, direct, prefixed) = (33, 15, 16);
+        // 92 cells inside: the longest name 33, the source 9, three gaps,
+        // and Direct 23 and Prefixed 24 sharing the rest.
+        let (name, direct, prefixed) = (33, 23, 24);
         let row = |cells: [&str; 4]| {
             format!(
-                "{:10}│ {:name$} {:direct$} {:prefixed$} {:9} │",
+                "{:2}│ {:name$} {:direct$} {:prefixed$} {:9} │",
                 "", cells[0], cells[1], cells[2], cells[3]
             )
         };
-        assert_eq!(lines[3], row(["Command", "Direct", "Prefixed", "Source"]));
-        assert_eq!(lines[4], format!("{:10}│ General{:70}│", "", ""));
+        assert_eq!(lines[5], row(["Command", "Direct", "Prefixed", "Source"]));
+        assert_eq!(lines[6], format!("{:2}│ General{:86}│", "", ""));
         assert_eq!(
-            lines[5],
+            lines[7],
             row([
                 "Command palette",
-                "Ctrl+P, Ctrl+5…",
-                "Ctrl+5 then P, …",
+                "Ctrl+P, Ctrl+5 then P",
+                "Ctrl+5 then P, Ctrl+5 t…",
                 "default"
             ])
         );
@@ -357,20 +348,20 @@ mod tests {
         // The heading is bold and the highlighted row reversed.
         let area = Rect::new(0, 1, 100, 39);
         let mut buffer = Buffer::empty(Rect::new(0, 0, 100, 40));
-        screen.render(area, &mut buffer);
+        screen.render(area, LINED, &mut buffer);
         let style = |x, y| buffer[(x, y)].style();
         assert!(
-            style(12, 5)
+            style(4, 7)
                 .add_modifier
                 .contains(ratatui::style::Modifier::BOLD)
         );
         assert!(
-            style(12, 6)
+            style(4, 8)
                 .add_modifier
                 .contains(ratatui::style::Modifier::REVERSED)
         );
         screen.enhance(true);
-        assert!(drawn(&screen, 100, 40)[2].contains("Enhanced keys  Prefix Ctrl+5"));
+        assert!(drawn(&screen, 100, 40)[4].contains("Enhanced keys  Prefix Ctrl+5"));
     }
 
     /// KEY-08: only a command's one key that needs the kitty protocol says
@@ -388,7 +379,7 @@ mod tests {
         screen.open();
         highlight(&mut screen, "clipboard.copy");
         assert_eq!(
-            reason(&screen, 200, 20),
+            screen.details(200),
             "Ctrl+Shift+Y: Needs the kitty keyboard protocol"
         );
         screen.highlight = 0;
@@ -407,7 +398,7 @@ mod tests {
         let mut screen = closed(&home.layout);
         screen.open();
         highlight(&mut screen, "exit");
-        let lines = drawn(&screen, 100, 8);
+        let lines = drawn(&screen, 100, 7);
         let rows: Vec<&String> = lines.iter().filter(|line| line.contains("│ ")).collect();
         assert!(
             rows.iter().any(|line| line.contains("Exit the monitor")),
@@ -418,7 +409,7 @@ mod tests {
         assert_eq!(screen.highlighted(), before("exit"));
         let area = Rect::new(0, 1, 100, 4);
         let mut buffer = Buffer::empty(Rect::new(0, 0, 100, 10));
-        screen.render(area, &mut buffer);
+        screen.render(area, LINED, &mut buffer);
         let blank = |y| (0..100).all(|x| buffer[(x, y)].symbol() == " ");
         assert!(!blank(4), "the box's last row is the area's");
         assert!((5..10).all(blank), "nothing below the area");
@@ -439,12 +430,12 @@ mod tests {
         let mut screen = closed(&home.layout);
         screen.open();
         highlight(&mut screen, "attention.jump");
-        // 94 columns: Direct and Prefixed are 13 cells each, as wide as
+        // 77 columns: Direct and Prefixed are 13 cells each, as wide as
         // `Ctrl+5 then J`.
-        assert_eq!(reason(&screen, 94, 40), "");
-        // 93 columns: Direct is 12 cells, Prefixed still 13.
+        assert_eq!(reason(&screen, 77, 40), "");
+        // 76 columns: Direct is 12 cells, Prefixed still 13.
         assert_eq!(
-            reason(&screen, 93, 40),
+            reason(&screen, 76, 40),
             "Direct: Ctrl+5 then J  Prefixed: Ctrl+5 then J"
         );
     }
@@ -471,7 +462,7 @@ mod tests {
         highlight(&mut screen, "attention.jump");
         screen.input(&bytes(ENTER));
         let mut buffer = Buffer::empty(Rect::new(0, 0, 100, 40));
-        let drawn = screen.render(Rect::new(0, 1, 100, 39), &mut buffer);
+        let drawn = screen.render(Rect::new(0, 1, 100, 39), LINED, &mut buffer);
         let [prompt] = drawn[..] else {
             panic!("{drawn:?}")
         };
@@ -480,17 +471,33 @@ mod tests {
         assert!(rows[0].contains("Press a key for Jump"), "{rows:#?}");
         screen.input(&bytes(b"\x19"));
         let mut buffer = Buffer::empty(Rect::new(0, 0, 100, 40));
-        let drawn = screen.render(Rect::new(0, 1, 100, 39), &mut buffer);
+        let drawn = screen.render(Rect::new(0, 1, 100, 39), LINED, &mut buffer);
         let [dialog] = drawn[..] else {
             panic!("{drawn:?}")
         };
         let rows = within(&buffer, dialog);
-        assert!(rows[0].starts_with("┌ Replace key "), "{rows:#?}");
-        assert!(rows[rows.len() - 1].starts_with('└'), "{rows:#?}");
+        assert!(rows[0].starts_with("╭─ Replace key "), "{rows:#?}");
+        assert!(rows[rows.len() - 1].starts_with('╰'), "{rows:#?}");
     }
 
-    /// KEY-08: on a host too narrow for a confirmation's text, the dialog
-    /// is still drawn, within the host.
+    /// KEY-08 and CHR-11 (pure supplement): a confirmation takes a heading's
+    /// row with chrome off, where its line takes two with chrome on.
+    #[test]
+    fn key_08_a_confirmation_with_chrome_off_has_a_heading_row() {
+        let home = home();
+        let mut screen = closed(&home.layout);
+        screen.open();
+        screen.input(&bytes(b"R"));
+        let area = Rect::new(0, 1, 100, 39);
+        let height = |look| {
+            let mut buffer = Buffer::empty(Rect::new(0, 0, 100, 40));
+            screen.render(area, look, &mut buffer)[0].height
+        };
+        assert_eq!((height(BARE), height(LINED)), (5, 6));
+    }
+
+    /// KEY-08: on a host too narrow for a confirmation's text, or for any,
+    /// the dialog is still drawn, within the host.
     #[test]
     fn key_08_a_confirmation_on_a_narrow_host_still_draws() {
         let home = home();
@@ -498,14 +505,16 @@ mod tests {
         screen.open();
         screen.input(&bytes(DELETE));
         screen.input(&bytes(b"R"));
-        let area = Rect::new(0, 1, 8, 11);
-        let mut buffer = Buffer::empty(Rect::new(0, 0, 8, 12));
-        let drawn = screen.render(area, &mut buffer);
-        let [dialog] = drawn[..] else {
-            panic!("{drawn:?}")
-        };
-        assert_eq!(dialog.intersection(area), dialog);
-        let rows = within(&buffer, dialog);
-        assert!(rows[0].starts_with('┌'), "{rows:#?}");
+        for cols in [8, 4] {
+            let area = Rect::new(0, 1, cols, 11);
+            let mut buffer = Buffer::empty(Rect::new(0, 0, cols, 12));
+            let drawn = screen.render(area, LINED, &mut buffer);
+            let [dialog] = drawn[..] else {
+                panic!("{drawn:?}")
+            };
+            assert_eq!(dialog.intersection(area), dialog);
+            let rows = within(&buffer, dialog);
+            assert!(rows[0].starts_with('╭'), "{rows:#?}");
+        }
     }
 }

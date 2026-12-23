@@ -38,7 +38,7 @@ use std::{
 };
 use support::{
     drawer,
-    hub::{Hub, LINKS, dialog_shown, escape, hub_size, in_box, lists, names, rows},
+    hub::{Hub, LINKS, dialog_shown, escape, hub_size, in_box, lists, names, rows, table_row},
     pair::{RELAYED, RelayHome, fingerprint, host_name, links_file, logged, outside, says, times},
     processes,
     release::{SECOND, install_second_release, make_current},
@@ -179,7 +179,7 @@ fn close_dialog(monitor: &mut Terminal) {
 /// lists the relay `name` in `state`, with `offered` in its key bar.
 fn dialog_says(monitor: &mut Terminal, name: &str, state: &str, offered: &str) {
     open_dialog(monitor);
-    let row = format!("{name:20}  {state}");
+    let row = table_row(&[name, state]);
     in_box(monitor, LINKS, &[&row, offered]);
     close_dialog(monitor);
 }

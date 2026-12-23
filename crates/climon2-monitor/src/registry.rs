@@ -1000,12 +1000,22 @@ impl Registry {
     /// first row needing attention in row order, so the connected one whose
     /// daemon change is newest, the lower full session ID on a tie. Only a
     /// connected row that is not final shows its status, so acknowledged,
-    /// final, disconnected and not-connected rows never qualify. Whether
-    /// there is one is the host attention state.
+    /// final, disconnected and not-connected rows never qualify.
     pub(crate) fn attention(&self) -> Option<SessionAt> {
+        self.attentive().next()
+    }
+
+    /// The host attention count (#1504): how many rows qualify as that jump
+    /// target. Whether any does is the host attention state.
+    pub(crate) fn needing_attention(&self) -> usize {
+        self.attentive().count()
+    }
+
+    /// Every row that needs attention, in row order.
+    fn attentive(&self) -> impl Iterator<Item = SessionAt> + use<> {
         self.ordered()
             .into_iter()
-            .find(|(group, _)| *group == Group::Status(State::NeedsAttention))
+            .filter(|(group, _)| *group == Group::Status(State::NeedsAttention))
             .map(|(_, view)| view.id)
     }
 
@@ -1321,13 +1331,16 @@ mod tests {
         let starting = metadata(&id(8), "2026-11-13T12:00:00.000Z", "starting", &[]);
         registry.discovered(starting, Found::Live, at(4));
         assert_eq!(registry.attention().as_ref(), Some(&keys["tied low"]));
+        assert_eq!(registry.needing_attention(), 3);
         let acknowledged = status(State::Acknowledged, 300);
         registry.client(&keys["tied low"], acknowledged.clone(), at(5));
         assert_eq!(registry.attention().as_ref(), Some(&keys["tied high"]));
         registry.client(&keys["tied high"], acknowledged, at(6));
         assert_eq!(registry.attention().as_ref(), Some(&keys["older"]));
+        assert_eq!(registry.needing_attention(), 1);
         registry.client(&keys["older"], ended(Outcome::Signal(9), None), at(7));
         assert_eq!(registry.attention(), None);
+        assert_eq!(registry.needing_attention(), 0);
     }
 
     /// NOT-01 (pure supplement; owner decision on #115): each status needing

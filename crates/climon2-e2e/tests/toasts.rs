@@ -10,7 +10,7 @@
 #[allow(dead_code)]
 mod support;
 
-use climon2_test_term::{AnsiColor, Color, Terminal, give_up};
+use climon2_test_term::{AnsiColor, Color, Terminal, dialog::palette as open_palette, give_up};
 use std::fs;
 use support::Package;
 
@@ -89,10 +89,12 @@ fn shown(terminal: &Terminal, text: &str) {
 /// Runs the command named `name` from the command palette.
 fn palette(terminal: &mut Terminal, name: &str) {
     terminal.send("\x10").unwrap();
-    shown(terminal, "┌ commands ");
+    give_up::wait_for("the command palette", || {
+        open_palette(&terminal.screen()).map(|_| ())
+    });
     terminal.send(format!("{name}\r")).unwrap();
     give_up::wait_for("the command palette to close", || {
-        (!terminal.screen().contains("┌ commands ")).then_some(())
+        open_palette(&terminal.screen()).is_none().then_some(())
     });
 }
 

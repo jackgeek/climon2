@@ -298,7 +298,7 @@ fn a_recorded_clipboard_copy_never_writes_the_hub_monitors_clipboard() {
 }
 
 /// Ending: the session's last output stays shown, and it is listed as
-/// failed with its exit status 3; its control slot is blank (#855).
+/// failed with its exit status 3; its control slot reads `Read-only` (#1483).
 #[test]
 fn a_recorded_sessions_end_shows_its_status() {
     replayed("ending", |shown| {
@@ -307,6 +307,6 @@ fn a_recorded_sessions_end_shows_its_status() {
         // Windows' 0xC000013A, an NTSTATUS, shows in hexadecimal, and its
         // status slot widens to show it whole (#658).
         let failed = ["Failed (exit 3)", "Failed (0xC000013A)"][usize::from(shown.windows())];
-        shown.row(0, &[failed]);
+        shown.row(0, &[failed, "Read-only"]);
     });
 }

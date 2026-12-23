@@ -5,10 +5,12 @@ use super::*;
 mod annotations;
 mod commands;
 mod drawer;
+mod dropped;
 mod input;
 mod modals;
 mod notices;
 mod relays;
+mod reports;
 
 pub(crate) use annotations::EDITOR_HOST_ROWS;
 use modals::asking;
@@ -34,6 +36,8 @@ pub(super) struct Interface {
     frames: Frames,
     /// What the host has been handed and not yet taken (#285).
     output: Output,
+    /// The attention state and title the host has yet to be handed (#1905).
+    reports: attention::Reports,
     /// What the answers to the monitor's own host queries turned on (#854).
     queries: queries::Queries,
     /// The clock the wait for those answers runs on, and when they were
@@ -46,6 +50,8 @@ pub(super) struct Interface {
     /// The error slot's notice last raised as a toast while the drawers
     /// are hidden (CHR-05).
     said: Option<String>,
+    /// The flash of a key that goes nowhere (#1503).
+    flash: dropped::Flash,
     /// The relays and the store notice as the link toasts last heard them
     /// (LNK-08).
     watch: links::Watch,
@@ -75,9 +81,10 @@ impl Device {
         (size, prefix, bindings): (TerminalSize, climon2_core::keys::ControlKey, KeyBindings),
         preferences: preferences::Preferences,
         (hints, search): (bool, usize),
-        (background, widths): (
+        (background, widths, colours): (
             climon2_core::config::tui::Background,
             climon2_core::config::tui::DrawerWidths,
+            theme::Settings,
         ),
     ) -> Self {
         let keymap = &bindings.keymap().clone();
@@ -95,7 +102,7 @@ impl Device {
             drawer,
             deleting: None,
             host_focused: true,
-            colours: theme::Colours::new(std::env::var_os("NO_COLOR").as_deref()),
+            colours: theme::Colours::with(colours),
             background,
             machines: Vec::new(),
             editor: None,
@@ -164,11 +171,16 @@ impl Interface {
         let search = usize::try_from(limits.search_bytes()).unwrap_or(usize::MAX);
         let fps = limits.cadence().fps;
         let background = config.tui().theme.drawer.background;
+        let environment = |name| std::env::var_os(name);
+        let (no_color, colorterm) = (environment("NO_COLOR"), environment("COLORTERM"));
+        let colours =
+            theme::Settings::of(config.tui(), (no_color.as_deref(), colorterm.as_deref()));
         let widths = config.tui().session_drawer;
         let (toast_settings, toast_colours) = (config.tui().toast, config.tui().theme.toast);
         let timings = timings(config.tui());
         let slide = slide_time(config.tui());
         let fades = text_fades(config.tui());
+        let beat = Duration::from_millis(config.tui().animation_ms.key_dropped.into());
         let items = config.tui().status_bar.clone();
         let monitor = Monitor::start(Inputs {
             load: library::load::loader(startup.executable),
@@ -189,7 +201,7 @@ impl Interface {
                 (size, prefix, bindings),
                 preferences,
                 (hints, search),
-                (background, widths),
+                (background, widths, colours),
             ),
             router: Router::new(prefix, keymap.clone(), mode),
             keymap,
@@ -199,11 +211,13 @@ impl Interface {
             context: (None, Presence::Viewed, None),
             frames: Frames::new(fps),
             output: Output::default(),
+            reports: attention::Reports::default(),
             queries: queries::Queries::default(),
             query_clock,
             asked,
             clock: interface_clock(),
             said: None,
+            flash: dropped::Flash::new(beat),
             watch: links::Watch::default(),
             // Nothing to resize yet. Spelled without a literal, as `true`
             // is equivalent: the first read's extra Resize asks for the size
@@ -232,7 +246,7 @@ impl Interface {
         (
             ending.and_then(|ending| hosted.map(|()| ending)),
             verdict,
-            self.output,
+            self.owed(),
         )
     }
 
@@ -342,19 +356,25 @@ impl Interface {
     }
 
     /// Delivers the library's `events` to the host and to what the
-    /// interface shows: attention reports and the bell go to the host, a
+    /// interface shows: attention reports, the title and the bell go to the host, a
     /// selection closes every modal over it, and a removed row moves the
     /// sessions drawer's highlight.
     fn deliver(&mut self, events: Vec<library::Event>) {
+        let taken = self.output.idle();
         for event in events {
             self.delivered(event);
+        }
+        if taken {
+            self.report();
         }
         self.unlisted();
     }
 
     fn delivered(&mut self, event: library::Event) {
+        if self.reports.note(&event) {
+            return;
+        }
         match event {
-            library::Event::Attention(pending) => self.output.queue(attention::report(pending)),
             library::Event::Bell => self.ring(),
             library::Event::Clipboard(text) => self.copied(&text),
             event => self.shown_event(event),
@@ -372,7 +392,9 @@ impl Interface {
     }
 
     /// Rings the host's bell for a toast, unless the saved `bell` choice is
-    /// off (#849).
+    /// off (#849). The library reports a bell only for a toast whose frame
+    /// the host has taken ([`Interface::hand_on`]), so at most one waits
+    /// for each frame handed on (#1905).
     fn ring(&mut self) {
         if self.device.preferences.choices().bell {
             self.output.queue(BEL);
@@ -397,12 +419,25 @@ impl Interface {
         self.context = context;
     }
 
-    /// A drawer that stopped sliding by `now` resizes the session, once,
-    /// to the room it leaves (#860).
+    /// Whether the prefix waits for its key, which the band says (KEY-15):
+    /// not once a target change has it discarded at the next read.
+    fn waiting(&self) -> bool {
+        self.router.waiting() && self.context() == self.context
+    }
+
+    /// A drawer that stopped sliding by `now`, or the annotations editor
+    /// opening, closing or showing or clearing its message, resizes the
+    /// session, once, to the room it leaves (#860, #1493).
     fn settle(&mut self, now: Instant) {
-        if self.device.screen.settle(now) {
+        if self.settled(now) {
             self.ask(library::Action::Drive(Drive::Resize));
         }
+    }
+
+    /// Whether what settles by `now` changes the session's size.
+    fn settled(&mut self, now: Instant) -> bool {
+        let stopped = self.device.screen.settle(now);
+        self.placed() || stopped
     }
 
     fn context(&self) -> InputContext {
@@ -415,8 +450,9 @@ impl Interface {
             Event::End(ending) => Ok(Some(ending)),
             Event::Resize(size) => {
                 self.device.screen.resize(size);
-                self.ask(library::Action::Drive(Drive::Resize));
                 self.shrunk();
+                self.placed();
+                self.ask(library::Action::Drive(Drive::Resize));
                 self.show().map(|()| None)
             }
             Event::Input(bytes) => self.input(bytes),
@@ -462,6 +498,7 @@ impl Interface {
         let relays = self.monitor.relays();
         let slot = self.slot(now, &rows);
         let edited = self.edited(&rows);
+        let waiting = self.waiting();
         let device = &mut self.device;
         device.links.notice(self.monitor.store_notice());
         // A hub monitor, which remembers a relay, has a status strip
@@ -481,7 +518,6 @@ impl Interface {
                 available: &available,
                 keys: &keys,
                 bell: device.preferences.choices().bell,
-                border: selected_colour(&rows, self.monitor.selected()),
             },
             bindings: &device.bindings,
             links: &device.links,
@@ -498,10 +534,11 @@ impl Interface {
             toasts: self.monitor.toasts(),
             colours: &device.colours,
             now,
+            flash: self.flash.shows(now),
             session: self.monitor.session(&rows),
             theme: device.colours.theme(),
             mode: self.mode,
-            machine: machine(&rows, self.monitor.selected()),
+            waiting,
             store_notice: self.monitor.store_notice().is_some(),
             tint: device.colours.tint(device.background),
             editing: device
@@ -555,6 +592,7 @@ impl Interface {
         // leave the host with something to take again, and before the toast
         // is taken, so a failed draw loses neither.
         self.redraw()?;
+        self.report();
         if let Some(toast) = self.device.screen.written() {
             let events = self.monitor.titled(toast, self.clock.now());
             self.deliver(events);
@@ -615,22 +653,6 @@ fn text_fades(tui: &climon2_core::config::tui::TuiSettings) -> (Duration, Durati
         ms(animation.drawer_text_fade_out),
         ms(animation.drawer_text_fade_in),
     )
-}
-
-/// The selected session's colour as drawn, which the palette's and the
-/// links dialog's borders take (#861).
-fn selected_colour(
-    rows: &[View],
-    selected: Option<&library::SessionAt>,
-) -> Option<ratatui::style::Color> {
-    let row = rows.iter().find(|row| Some(&row.id) == selected)?;
-    row.annotations.color.map(crate::annotations::draw_colour)
-}
-
-/// The machine of the selected session, `selected`, as `rows` show it,
-/// while it is remote: a local session's label names no machine.
-fn machine<'a>(rows: &'a [View], selected: Option<&library::SessionAt>) -> Option<&'a str> {
-    remote(rows.iter().find(|row| Some(&row.id) == selected)?)
 }
 
 /// The machine of the session `row` shows, while it is remote.
@@ -747,6 +769,19 @@ mod tests {
         super::Interface::start(size, started).unwrap()
     }
 
+    /// NOT-04 (pure supplement, #1504): an interface that started has
+    /// already told the host the attention state and titled it, so exactly
+    /// a host whose interface started has them to clear.
+    #[test]
+    fn not_04_a_started_interface_has_told_the_host_its_attention_and_title() {
+        let directory = tempfile::tempdir().unwrap();
+        let home = directory.path().canonicalize().unwrap();
+        let runtime = Runtime::prepared(&home);
+        let stopping = Stopping(started(&home), runtime);
+        let told = [super::attention::WORKING, &super::title::set(0)].concat();
+        assert_eq!(stopping.0.output.pending(), told);
+    }
+
     /// The runtime directory prepared for a home, removed when dropped
     /// unless kept.
     pub(super) struct Runtime {
@@ -836,67 +871,25 @@ mod tests {
         assert_eq!(fades(STILL), (0, 0));
     }
 
-    /// CHR-01 (pure supplement): with the local sessions' rows naming this
-    /// machine, as they do beside remote ones, the selected session's label
-    /// is given its own row's machine while that is remote, and none while
-    /// it is this machine or nothing is selected.
+    /// TST-01 (pure supplement, #859): a toast names a session's machine
+    /// only while it is remote, whose rows name it, never this machine.
     #[test]
-    fn chr_01_only_a_remote_sessions_label_is_given_its_machine() {
+    fn only_a_remote_rows_machine_is_named() {
         use climon2_monitor::{LOCAL, PublicKey, SessionAt, SessionState, View};
         let local = SessionAt::local("00000000-0000-4000-8000-000000000001".parse().unwrap());
-        let [laptop, pi] = [1, 2]
-            .map(|byte| SessionAt::remote(PublicKey::from_bytes([byte; 32]), local.id.clone()));
-        let row = |id: &SessionAt, machine: &str| View {
+        let laptop = SessionAt::remote(PublicKey::from_bytes([1; 32]), local.id.clone());
+        let row = |id: &SessionAt, machine: Option<&str>| View {
             id: id.clone(),
             status: "Idle".to_owned(),
             state: SessionState::Idle,
-            machine: Some(machine.to_owned()),
+            machine: machine.map(str::to_owned),
             label: "vim".to_owned(),
             since: std::time::SystemTime::UNIX_EPOCH,
             annotations: Default::default(),
         };
-        let rows = [row(&local, LOCAL), row(&laptop, "laptop"), row(&pi, "pi")];
-        assert_eq!(super::machine(&rows, Some(&local)), None);
-        assert_eq!(super::machine(&rows, Some(&laptop)), Some("laptop"));
-        assert_eq!(super::machine(&rows, Some(&pi)), Some("pi"));
-        assert_eq!(super::machine(&rows, None), None);
-    }
-
-    /// #861 (pure supplement): the palette's and the links dialog's borders
-    /// take the selected session's colour, not another row's, and none
-    /// while nothing is selected.
-    #[test]
-    fn the_borders_take_the_selected_sessions_colour() {
-        use climon2_monitor::{SessionAt, SessionState, View, annotations::Color as Colour};
-        let [first, second] = [
-            "00000000-0000-4000-8000-000000000001",
-            "00000000-0000-4000-8000-000000000002",
-        ]
-        .map(|id| SessionAt::local(id.parse().unwrap()));
-        let row = |id: &SessionAt, colour| {
-            let mut view = View {
-                id: id.clone(),
-                status: "Idle".to_owned(),
-                state: SessionState::Idle,
-                machine: None,
-                label: "vim".to_owned(),
-                since: std::time::SystemTime::UNIX_EPOCH,
-                annotations: Default::default(),
-            };
-            view.annotations.color = Some(colour);
-            view
-        };
-        let rows = [row(&first, Colour::Cyan), row(&second, Colour::Red)];
-        let colour = |colour| Some(crate::annotations::draw_colour(colour));
-        assert_eq!(
-            super::selected_colour(&rows, Some(&second)),
-            colour(Colour::Red)
-        );
-        assert_eq!(
-            super::selected_colour(&rows, Some(&first)),
-            colour(Colour::Cyan)
-        );
-        assert_eq!(super::selected_colour(&rows, None), None);
+        assert_eq!(super::remote(&row(&local, Some(LOCAL))), None);
+        assert_eq!(super::remote(&row(&local, None)), None);
+        assert_eq!(super::remote(&row(&laptop, Some("laptop"))), Some("laptop"));
     }
 
     /// #419 (Monitor supplement): while the host has yet to take what it
@@ -974,7 +967,18 @@ mod tests {
 
     /// The interface's clock in a test: it stands still at what the test
     /// sets.
-    struct Still(std::sync::Mutex<std::time::Instant>);
+    pub(super) struct Still(std::sync::Mutex<std::time::Instant>);
+
+    impl Still {
+        pub(super) fn at(now: std::time::Instant) -> Self {
+            Self(std::sync::Mutex::new(now))
+        }
+
+        /// The clock is `on` further on.
+        pub(super) fn moved(&self, on: std::time::Duration) {
+            *self.0.lock().unwrap() += on;
+        }
+    }
 
     impl climon2_monitor::Clock for Still {
         fn now(&self) -> std::time::Instant {
@@ -1033,6 +1037,28 @@ mod tests {
         assert!(device.host_focused);
         let escape = Routed::Key(crate::router::Key::Escape);
         assert_eq!(device.reported(escape.clone()), Some(escape));
+    }
+
+    /// KEY-15 (Monitor supplement; keys.md, "The prefix"): the prefix waits
+    /// from its press until the next key; a target change, here the links
+    /// dialog covering the session, ends the wait at once, though the
+    /// router learns of it at the next read.
+    #[test]
+    fn key_15_a_target_change_ends_the_wait_for_the_prefixs_key() {
+        let directory = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(directory.path()).unwrap();
+        let runtime = Runtime::prepared(&home);
+        let mut stopping = Stopping(started(&home), runtime);
+        let interface = &mut stopping.0;
+        assert!(!interface.waiting());
+        interface.input(b"\x1d").unwrap();
+        assert!(interface.waiting());
+        interface.device.links.open();
+        assert!(!interface.waiting(), "what covers the session changed");
+        interface.device.links.close();
+        assert!(interface.waiting());
+        interface.input(b"\x1d").unwrap();
+        assert!(!interface.waiting(), "the prefix twice");
     }
 
     /// TRM-07 (Monitor supplement, #854): the monitor's log says the host

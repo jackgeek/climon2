@@ -9,6 +9,7 @@
 //! nothing else it receives, pastes and mouse reports included, does
 //! anything, so no input reaches a session.
 use crate::{
+    dialog,
     router::{Key, Routed},
     theme::Theme,
 };
@@ -16,10 +17,9 @@ use climon2_monitor::SessionAt;
 use climon2_monitor::{Offer, View, truncate};
 use ratatui::{
     buffer::Buffer,
-    layout::{Constraint, Rect},
+    layout::Rect,
     style::Style,
     text::{Line, Span},
-    widgets::{Block, Clear, Padding, Paragraph, Widget},
 };
 
 /// What closing the confirmation decided.
@@ -103,19 +103,19 @@ impl Confirmation {
         [Decision::Cancel, confirm][usize::from(self.confirming)].clone()
     }
 
-    /// Draws the confirmation for `row` with `offer`, centred in `area`
-    /// over whatever `buffer` holds there, its status label in its state's
-    /// style as `theme` draws it (#848). Returns where it drew it, which a
-    /// toast keeps clear of (#859).
+    /// Draws the confirmation for `row` with `offer` as every dialog is
+    /// drawn, centred on the host, whose rows below the band are `under`,
+    /// over whatever `buffer` holds, its status label in its state's style
+    /// as `theme` draws it (#848). Returns where it drew it, which a toast
+    /// keeps clear of (#859).
     pub(crate) fn render(
         &self,
         (row, offer): (&View, Offer),
-        area: Rect,
-        theme: Theme,
+        under: Rect,
+        (theme, look): (Theme, dialog::Look),
         buffer: &mut Buffer,
     ) -> Rect {
-        // Each side has a border and a column of space.
-        let room = usize::from(area.width.saturating_sub(4));
+        let room = look.room(under);
         let status = theme.label(row.state, &row.status);
         let status = Span::styled(truncate(&status.content, room).into_owned(), status.style);
         let lines = vec![
@@ -124,17 +124,7 @@ impl Confirmation {
             Line::default(),
             self.buttons(offer),
         ];
-        let width = lines.iter().map(Line::width).max().unwrap_or_default() + 4;
-        let dialog = area.centered(length(width), length(lines.len() + 2));
-        Clear.render(dialog, buffer);
-        Paragraph::new(lines)
-            .block(
-                Block::bordered()
-                    .title(" Delete session ")
-                    .padding(Padding::horizontal(1)),
-            )
-            .render(dialog, buffer);
-        dialog
+        look.confirm(("Delete session", lines), under, buffer)
     }
 
     /// Cancel, then the offer, the focused one reversed.
@@ -177,20 +167,21 @@ pub(crate) struct Asking<'a> {
 }
 
 impl Asking<'_> {
-    pub(crate) fn render(&self, area: Rect, theme: Theme, buffer: &mut Buffer) -> Rect {
+    pub(crate) fn render(
+        &self,
+        under: Rect,
+        drawing: (Theme, dialog::Look),
+        buffer: &mut Buffer,
+    ) -> Rect {
         let asked = (self.row, self.offer);
-        self.confirmation.render(asked, area, theme, buffer)
+        self.confirmation.render(asked, under, drawing, buffer)
     }
-}
-
-fn length(cells: usize) -> Constraint {
-    Constraint::Length(u16::try_from(cells).unwrap_or(u16::MAX))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{mouse::Mouse, router::Pasted};
+    use crate::{dialog::tests::LINED, mouse::Mouse, router::Pasted};
     use climon2_monitor::SessionState;
     use ratatui::style::Modifier;
     use std::time::SystemTime;
@@ -250,7 +241,7 @@ mod tests {
         area: Rect,
     ) -> (Vec<String>, String) {
         let mut buffer = Buffer::empty(area);
-        confirmation.render((row, offer), area, Theme::new(None), &mut buffer);
+        confirmation.render((row, offer), area, (Theme::new(None), LINED), &mut buffer);
         drawn(&buffer)
     }
 
@@ -295,7 +286,7 @@ mod tests {
                 row: 1,
                 released: false,
             }),
-            Routed::Unknown(0x1d, Key::Bytes(b"\r".to_vec())),
+            Routed::Unknown(0x1d, Key::Bytes(b"\r".to_vec()), None),
             Routed::Rest(Key::Bytes(b"\r".to_vec())),
             Routed::Focus(true),
         ];
@@ -323,8 +314,8 @@ mod tests {
     /// and centred, showing the row's label and status, then Cancel,
     /// focused first, and the offer: Terminate and remove, or Remove; the
     /// focus is reversed. A label too long for the host ends in `…`.
-    /// STA-09 (pure supplement, #848): the status is drawn in its state's
-    /// style, an inverted one with a space on each side.
+    /// STA-09 (pure supplement, #848, #1473): the status is drawn in its
+    /// state's style with a space on each side.
     #[test]
     fn the_confirmation_shows_the_label_status_and_offer_with_cancel_focused() {
         let mut confirmation = Confirmation::new(id());
@@ -339,24 +330,24 @@ mod tests {
             lines,
             [
                 "",
-                "┌ Delete session ──────────────────────┐",
+                "╭─ Delete session ─────────────────────╮",
                 "│ Build                                │",
                 "│  Running                             │",
                 "│                                      │",
                 "│ [ Cancel ]  [ Terminate and remove ] │",
-                "└──────────────────────────────────────┘",
+                "╰──────────────────────────────────────╯",
                 "",
             ]
             .map(|line| format!("{line:<40}"))
         );
-        assert_eq!(reversed, " Running [ Cancel ]");
+        assert_eq!(reversed, "[ Cancel ]");
         let mut buffer = Buffer::empty(area);
         let running = row(("Running", SessionState::Running), "Build");
         let asked = (&running, Offer::TerminateAndRemove);
-        confirmation.render(asked, area, Theme::new(None), &mut buffer);
-        let blue = |x| buffer[(x, 3)].fg == ratatui::style::Color::Blue;
+        confirmation.render(asked, area, (Theme::new(None), LINED), &mut buffer);
+        let green = |x| buffer[(x, 3)].fg == ratatui::style::Color::Green;
         assert_eq!(
-            (1..12).filter(|x| blue(*x)).collect::<Vec<_>>(),
+            (1..12).filter(|x| green(*x)).collect::<Vec<_>>(),
             (2..11).collect::<Vec<_>>()
         );
         confirmation.input(&key(b"\t"));
@@ -367,7 +358,7 @@ mod tests {
         let (lines, reversed) =
             rendered(&confirmation, &row, Offer::Remove, Rect::new(0, 0, 30, 8));
         assert_eq!(reversed, "[ Remove ]");
-        assert_eq!(lines[2].trim_end(), " │ 日本語のとても長いラベル… │");
-        assert_eq!(lines[5].trim_end(), " │ [ Cancel ]  [ Remove ]    │");
+        assert_eq!(lines[2].trim_end(), "│ 日本語のとても長いラベル… │");
+        assert_eq!(lines[5].trim_end(), "│ [ Cancel ]  [ Remove ]    │");
     }
 }

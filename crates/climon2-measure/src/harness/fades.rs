@@ -68,14 +68,13 @@ impl Host {
     }
 }
 
-/// The small sessions drawer's width on `screen`, while its top border
-/// shows whole below the status drawer, its title set into it: the column
-/// of its top-right corner.
+/// The small sessions drawer's width on `screen`, while its rule shows
+/// under the band's ` c2` heading (#1475), up to the session frame.
 fn small(screen: &str) -> Option<usize> {
-    let row = screen.lines().nth(3)?;
-    let border = row.strip_prefix("╭─ sessions ─")?;
-    let corner = border.chars().position(|cell| cell == '╮')?;
-    Some("╭─ sessions ─".chars().count() + corner)
+    let mut rows = screen.lines();
+    rows.next().filter(|band| band.starts_with(" c2"))?;
+    let rule = rows.next()?.chars().take_while(|cell| *cell == '─');
+    Some(rule.count()).filter(|width| *width > 0)
 }
 
 /// Where a change heads.
@@ -98,7 +97,7 @@ fn faded(cells: &[Cell]) -> bool {
 /// Whether `screen` shows the end state a change heads for: the large
 /// drawer drawn whole, or the small one at rest and no large one. Without
 /// the colour replies, the large drawer's frame moves with its text
-/// clipped inside, so the small drawer's title shows before it is at rest.
+/// clipped inside, so the small drawer's rule shows before it is at rest.
 fn ended(toward: Toward, screen: &str) -> bool {
     match toward {
         Toward::Large => large(screen).is_some(),
@@ -231,13 +230,15 @@ mod tests {
     /// no large one, the end of Escape.
     #[test]
     fn each_change_ends_where_its_key_heads() {
-        let sessions = format!("x\nx\nx\n╭─ sessions ─{}╮ session", "─".repeat(10));
+        let sessions = format!(" c2     ⌕ ≪  s001\n{}▄▄▄▄\n", "─".repeat(23));
         assert_eq!(small(&sessions), Some(23));
         assert!(ended(Toward::Small(23), &sessions));
         assert!(!ended(Toward::Small(30), &sessions));
         assert!(!ended(Toward::Large, &sessions));
-        assert_eq!(small("╭─ sessions ─╮"), None);
-        assert_eq!(small("x\nx\nx\n─ sessions ─╮"), None);
+        assert_eq!(small(" s001   Running\n▄▄▄▄\n"), None);
+        assert_eq!(small("x\n────\n"), None);
+        let moving = format!("{sessions}╭─ sessions ─╮\n");
+        assert!(!ended(Toward::Small(23), &moving), "still moving");
     }
 
     /// Only a direct colour is a fade: the default, ANSI and palette

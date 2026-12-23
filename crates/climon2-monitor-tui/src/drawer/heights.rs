@@ -59,13 +59,15 @@ mod tests {
     use ratatui::{buffer::Buffer, layout::Rect, style::Color};
 
     /// CHR-09 and CHR-10 (pure supplement, #1210): a black session's name
-    /// and the drawer's title are bright black, to be read, and its border
-    /// and marker are black; a bright black session has bright black for
-    /// all four. On a host whose bright black is unreadable the text of
-    /// both takes the default foreground, and the lines do not change.
+    /// is bright black, to be read, and its marker black; a bright black
+    /// session has bright black for both. On a host whose bright black is
+    /// unreadable the name takes the default foreground, and the marker
+    /// does not change. The large drawer's line and title take no
+    /// session's colour.
     #[test]
     fn chr_10_a_black_sessions_text_is_bright_black_and_its_lines_black() {
         use climon2_monitor::annotations::{Color as Colour, Name};
+        const GRAY: Color = Color::Rgb(7, 7, 7);
         let mut rows = letters(1);
         rows[0].annotations.name = Name::new("api".to_owned());
         let drawer = SessionsDrawer::new(true, Width::Cells(20));
@@ -87,6 +89,7 @@ mod tests {
                     rows: &rows,
                     theme: colours.theme(),
                     tint: None,
+                    line: GRAY,
                     selected: Some(&rows[0].id),
                     strip: None,
                 };
@@ -94,19 +97,17 @@ mod tests {
                 drawer.render(&look, PLACE, &mut buffer);
                 let cell = |x, y| (buffer[(x, y)].symbol(), buffer[(x, y)].fg);
                 assert_eq!(cell(2, 3), ("a", text), "the name");
-                assert_eq!(cell(3, 1), ("s", text), "the drawer's title");
+                assert_eq!(cell(3, 1), ("s", Color::Reset), "the title");
                 assert_eq!(cell(1, 2), ("▌", line), "the marker");
-                assert_eq!(cell(0, 1), ("╭", line), "the border's corner");
-                assert_eq!(cell(1, 1), ("─", line), "the border before the title");
-                assert_eq!(cell(12, 1), ("─", line), "the border after the title");
+                assert_eq!(cell(0, 1), ("╭", GRAY), "the line");
             }
         }
     }
 
     /// DRW-02 (pure supplement, #861): a named session's row adds its name
     /// in its colour, cut with `…`, between its status and its title, so it
-    /// takes four lines; the selected session's marker and the drawer's
-    /// border take its colour; clicks, scrolling and keeping the highlight
+    /// takes four lines; the selected session's marker takes its colour and
+    /// the dialog's line does not; clicks, scrolling and keeping the highlight
     /// in view count each row's own lines.
     #[test]
     fn drw_02_a_named_row_adds_its_name_in_its_colour() {
@@ -131,10 +132,10 @@ mod tests {
         );
         assert_eq!(buffer[(2, 3)].fg, Color::Cyan, "the name");
         assert_eq!(buffer[(1, 2)].fg, Color::Cyan, "the marker");
-        assert_eq!(buffer[(0, 1)].fg, Color::Cyan, "the border");
+        assert_eq!(buffer[(0, 1)].fg, Color::DarkGray, "the line");
         let narrow = Place {
             area: Rect::new(0, 1, 10, 8),
-            bordered: true,
+            edge: crate::drawer::Edge::Dialog { lined: true },
         };
         let buffer = drawn(&drawer, &rows, narrow, (None, None));
         assert_eq!(lines(&buffer)[2], "│ a long…│");
@@ -166,7 +167,7 @@ mod tests {
         let rows = letters(3);
         let short = Place {
             area: Rect::new(0, 1, 20, 3),
-            bordered: true,
+            edge: crate::drawer::Edge::Dialog { lined: true },
         };
         assert_eq!(short.list().height, 1);
         assert_eq!(short.visible(&rows, 0), 1);

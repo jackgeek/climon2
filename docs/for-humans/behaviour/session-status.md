@@ -544,15 +544,19 @@ link is down, unless the row has a final outcome.
 | ST-17 | `Terminating` | Now | Unchanged | A confirmed [Delete](monitor/selector.md#delete-terminate-and-remove) is ending the session. The row keeps the group and place it had. |
 | ST-18 | `Removing` | Now | Unchanged | A confirmed Delete is removing a final or gone row. The row keeps the group and place it had. |
 
-The `<code>` and `<number>` placeholders are the exact exit code and signal
+`<code>` and `<number>` stand for the exact exit code and signal
 number, in decimal. The one exception is an exit code with its high bit set
 (2147483648 or more). Only Windows gives one: it is an NTSTATUS, a Windows
 status code such as `0xC000013A` for a console closed by Ctrl+C, and it shows
 as Windows documents it, in hexadecimal with eight upper-case digits:
-`Failed (0xC000013A)`. Every Unix exit status, 0 to 255, stays decimal. Recovery of a lost row adds an overlay to its view, not another label:
+`Failed (0xC000013A)`. Every Unix exit status, 0 to 255, stays decimal.
+Recovery of a lost row adds words to its view, not another label:
 `Reconnecting...` while a retry is scheduled or running,
 `Not reconnecting: <reason>` once a permanent rejection stops recovery, and
-`Session no longer exists` once discovery proves its daemon gone.
+`Session no longer exists` once discovery proves its daemon gone. Over
+retained history the
+[read-only history](monitor/chrome.md#read-only-history) tab holds this
+wording.
 
 Initial choice remains pinned while it starts. The later
 [lifecycle amendment](monitor/lifecycle.md#monitor-and-selection-lifetime)
@@ -570,52 +574,87 @@ revised status-based row ordering and initial selection.
 ### How the labels are drawn
 
 **Agreed for the redesigned monitor interface**
-([#619](https://github.com/jackgeek/climon2/issues/619)); built with the
-defaults below for the selector's list, the top row, the Delete
+([#619](https://github.com/jackgeek/climon2/issues/619)), and amended by
+[Give the TUI the web view's look](https://github.com/jackgeek/climon2/issues/1455).
+The labels were built for the selector's list, the top row, the Delete
 confirmation and the links dialog
-([#848](https://github.com/jackgeek/climon2/issues/848)), while the drawers
+([#848](https://github.com/jackgeek/climon2/issues/848)) with the earlier
+defaults in [the changed defaults](#the-changed-defaults), while the drawers
 and the settings are not built yet. The selector's list and the top row,
-which the drawers replace, keep each label's text without the spaces an
-inverted label otherwise has. Each label has a
-colour from the terminal's own palette, and may be bold or **inverted**:
-drawn in reverse video, the colour behind the text, with one space on each
-side in the same style (` Running `). Only the label's own cells take them,
-wherever the label appears: the sessions drawer, the status drawer or status
-bar, the Delete confirmation, and the links dialog's STATE column. A session's own colour never changes its
-status label. Live daemon statuses are inverted, so a live session, and above
-all one that needs attention, stands out.
+which the drawers replace, keep each label's text without padding.
 
-| ID | Colour | Style | Setting under `tui.theme.status` |
-|---|---|---|---|
-| ST-01 | yellow | bold, inverted | `needs_attention` |
-| ST-02 | cyan | inverted | `acknowledged` |
-| ST-03 | blue | inverted | `running` |
-| ST-04 | default | inverted | `idle` |
-| ST-05, ST-06 | red | | `failed` |
-| ST-07 | green | | `succeeded` |
-| ST-08 | bright black | | `starting` |
-| ST-09 | bright black | | `awaiting_resources` |
-| ST-10 | red | | `unavailable` |
-| ST-11 | bright black | | `disconnected` |
-| ST-12 | red | | `link_lost` |
-| ST-13 | bright black | | `on_hold` |
-| ST-14 | magenta | | `upgrade` |
-| ST-15 | bright black | | `link_disconnected` |
-| ST-16 | cyan | | `dialling` |
-| ST-17 | red | | `terminating` |
-| ST-18 | bright black | | `removing` |
-| ST-19 | bright black | | `relay_full` |
-| ST-20 | bright black | | `pair_again` |
+Each label has a colour from the terminal's own palette, and may be bold,
+**inverted** (drawn in reverse video, the colour behind the text) or
+**filled** (drawn in its colour on a quiet fill of that colour, as the
+monitor's [chrome](monitor/chrome.md#colour) describes). Every label is
+padded with one space on each side in its own style (` Running `), wherever
+it is drawn: the sessions drawer, the [band](monitor/chrome.md#the-band) or status bar, the Delete
+confirmation, and the links dialog's STATE column. Only the label's own cells
+take its style. A session's own colour never changes its status label. Only
+`Needs attention` is solid, so a session that needs attention is the one
+thing that stands out; `Running` is green on a quiet fill, and every other
+label is coloured text.
 
-Each setting takes `color`, `bold`, `inverted` and `italic`, and a missing
-one keeps the default above. ST-19 is the `Relay full` link-down label, drawn
-as `On hold` is; ST-20 is `Pair again`, shown only in the
-[links dialog](monitor/links-dialog.md)'s STATE column and drawn as
-`Disconnected` is
-([#838](https://github.com/jackgeek/climon2/issues/838)). A bright black label is drawn in the default
-foreground instead when its contrast with the background is too low, as the
-monitor's [chrome](monitor/chrome.md#colour) describes. Acceptance scenario
-STA-09 covers this table.
+The **letter** is what the
+[collapsed sessions drawer](monitor/sessions-drawer.md#the-collapsed-drawer)
+shows for the state in the session's block, in black or white, whichever
+contrasts better with the block's colour. The full label shows only in the
+band.
+
+| ID | Colour | Style | Letter | Setting under `tui.theme.status` |
+|---|---|---|---|---|
+| ST-01 | yellow | bold, inverted | `N` | `needs_attention` |
+| ST-02 | cyan | | `A` | `acknowledged` |
+| ST-03 | green | fill | `R` | `running` |
+| ST-04 | white | | `I` | `idle` |
+| ST-05, ST-06 | red | | `F` | `failed` |
+| ST-07 | green | | `S` | `succeeded` |
+| ST-08 | bright black | | `B` | `starting` |
+| ST-09 | bright black | | `W` | `awaiting_resources` |
+| ST-10 | red | | `U` | `unavailable` |
+| ST-11 | white | | `D` | `disconnected` |
+| ST-12 | red | | `L` | `link_lost` |
+| ST-13 | bright black | | `H` | `on_hold` |
+| ST-14 | magenta | | `G` | `upgrade` |
+| ST-15 | white | | `D` | `link_disconnected` |
+| ST-16 | white | | `L` | `dialling` |
+| ST-17 | red | | `T` | `terminating` |
+| ST-18 | bright black | | `X` | `removing` |
+| ST-19 | bright black | | `Q` | `relay_full` |
+| ST-20 | white | | None | `pair_again` |
+
+Each setting takes `color`, `bold`, `inverted`, `italic`, `fill` and
+`brighten`, and a missing one keeps the default above; `inverted` wins over
+`fill`, and is ignored while a `brighten` fill is drawn. ST-19 is
+the `Relay full` link-down label, drawn as `On hold` is; ST-20 is
+`Pair again`, shown only in the [links dialog](monitor/links-dialog.md)'s
+STATE column and drawn as `Disconnected` is
+([#838](https://github.com/jackgeek/climon2/issues/838)), so it never shows
+on a row and has no letter. `Link lost` and `Dialling` share `L`. A bright
+black label is drawn in the default foreground instead when its contrast
+with the background is too low, as the monitor's
+[chrome](monitor/chrome.md#colour) describes; since both `Disconnected`
+labels and `Pair again` are white by default, that check no longer covers
+them. In
+monochrome, with no colours, only `Needs attention` stands out. Acceptance
+scenario STA-09 covers this table, and STA-10 the
+[machine chip](monitor/chrome.md#the-machine-chip) drawn beside a remote
+session's label.
+
+#### The changed defaults
+
+Seven defaults changed; the rest are as they were. Both `Disconnected`
+labels, the session's and the link's, are now white.
+
+| Status | Old default | New default |
+|---|---|---|
+| `running` | `{ color = "blue", inverted = true }` | `{ color = "green", fill = true }` |
+| `acknowledged` | `{ color = "cyan", inverted = true }` | `{ color = "cyan" }` |
+| `idle` | `{ color = "default", inverted = true }` | `{ color = "white" }` |
+| `disconnected` | `{ color = "bright-black" }` | `{ color = "white" }` |
+| `link_disconnected` | `{ color = "bright-black" }` | `{ color = "white" }` |
+| `dialling` | `{ color = "cyan" }` | `{ color = "white" }` |
+| `pair_again` | `{ color = "bright-black" }` | `{ color = "white" }` |
 
 ### Global attention jump and hints
 
@@ -625,7 +664,7 @@ attention time and the existing ascending GUID tie-breaker.
 Exclude acknowledged, completed/failed, and stale/disconnected rows.
 Choose dynamically, never from an old toast target; ordinary sorting still
 preserves selected/highlighted identity.
-The command works in selector, stale cache inspection, placeholder, or empty UI.
+The command works in selector, stale cache inspection, the take control screen, or empty UI.
 Close overlays, explicitly select/acquire only if needed, then apply/paint and
 acknowledge once unobstructed/ready, cancelling deferred acknowledgement if target
 context changes. With none eligible keep selection and visibly report
@@ -685,13 +724,14 @@ passive recovery may still establish an indeterminate Kill's outcome.
 Every fresh authoritative restoration replaces the whole model/history
 transactionally, not union/dedup; absent older local history may be discarded.
 Partial/superseded models never become current. Disconnected cache is read-only;
-selector Enter explicitly opens it without Acquire or acknowledgement. Overlay
-exactly `Reconnecting...` while recovery is scheduled or active,
+selector Enter explicitly opens it without Acquire or acknowledgement. The
+[read-only history](monitor/chrome.md#read-only-history) tab over it says
+`Reconnecting...` while recovery is scheduled or active,
 `Not reconnecting: <reason>` when permanent rejection stops recovery, or
 `Session no longer exists` when discovery proves the daemon gone. Connected
-revoked selection shows the takeover placeholder: no revoked-cache inspection
-route exists. Remove the reconnect overlay on recovery; a non-controller still
-shows the placeholder until explicit acquisition. Completed/failed content may
+revoked selection shows the take control screen: no revoked-cache inspection
+route exists. Remove the tab on recovery; a non-controller still
+shows the take control screen until explicit acquisition. Completed/failed content may
 display retained output directly read-only. Passive without a cache says none
 available. No prefix+h/prefix+r or extra history/retry binding is added.
 See the [history and replacement contract](../protocol/terminal-integration.md#normal-history-alternate-screen-and-stale-inspection).
@@ -737,7 +777,9 @@ The monitor's permanent top row shows the title/fallback as a label only,
 truncating overflowing label text statically, ending with `…` at a
 [display-cell](../protocol/TERMS.md#display-cell)-safe width (nothing
 marquees); status/control/error remain stationary. Full details
-stay in the selector. Never change the host title.
+stay in the selector. A session's title never reaches the host's title: the
+monitor sets the host's title only to its own
+attention count, as [chrome](monitor/chrome.md#the-hosts-title) describes.
 
 Users do not set terminal titles through climon2. A user-assigned
 [session name](../../../GLOSSARY.md#annotations) is separate and appears

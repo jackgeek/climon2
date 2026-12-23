@@ -7,7 +7,7 @@
 #[allow(dead_code)]
 mod support;
 
-use climon2_test_term::Terminal;
+use climon2_test_term::{Terminal, dialog::palette as open_palette};
 use std::{fs, process::Stdio};
 use support::{Package, scripted_to};
 
@@ -30,13 +30,17 @@ fn configure(package: &Package) {
     fs::write(home.join("config.toml"), config).unwrap();
 }
 
-/// A kept session titled `Alpha`, held at Running, its terminal raw and
-/// silent, that appends every byte it receives to `$HOME/got` until
+/// A kept session titled `Alpha`, held at Running, its terminal raw, that
+/// shows `RAW` and its terminal's rows and columns, again each time they
+/// change, and appends every byte it receives to `$HOME/got` until
 /// `$HOME/finish` exists.
 fn recording(package: &Package) {
     let script = "printf '\\033]7501;state=working\\033\\\\'; printf '\\033]2;Alpha\\007'; \
-         stty raw -echo; cat </dev/tty >\"$HOME/got\" & printf RAW; \
-         until [ -e \"$HOME/finish\" ]; do sleep 0.05; done; kill $!";
+         stty raw -echo; cat </dev/tty >\"$HOME/got\" & p=; \
+         until [ -e \"$HOME/finish\" ]; do \
+         s=$(stty size </dev/tty); if [ \"$s\" != \"$p\" ]; then \
+         printf '\\033[H\\033[2JRAW %s' \"$s\"; p=$s; fi; \
+         sleep 0.05; done; kill $!";
     let args = ["exec", "--detached", "/bin/bash", "-c", script];
     let output = scripted_to(package, "c2", &args, Stdio::piped());
     assert_eq!(output.status.code(), Some(0), "{output:?}");
@@ -68,15 +72,34 @@ fn monitor(package: &Package, mode: &str, hint: &str) -> Terminal {
     terminal
 }
 
-/// Waits until the top row shows Alpha controlled in `mode` with `hint`.
+/// Waits until the top row shows Alpha controlled in `mode` with `hint`,
+/// and Alpha shows its size under it, as [`resized`] says.
 fn top_row(terminal: &mut Terminal, mode: &str, hint: &str) {
     let fields = ["Running", "Controlling", mode];
     let expected = support::status_bar(usize::from(COLS), "Alpha", fields, None, Some(hint));
+    let size = shown_size(ROWS - 1, COLS);
     terminal
         .wait_for_screen(|screen| {
-            screen.lines().next() == Some(expected.as_str()) && screen.contains("RAW")
+            screen.lines().next() == Some(expected.as_str()) && screen.contains(&size)
         })
         .unwrap_or_else(|_| panic!("never showed {expected:?}:\n{}", terminal.screen()));
+}
+
+/// What Alpha shows once its terminal is `rows` by `cols`.
+fn shown_size(rows: u16, cols: u16) -> String {
+    format!("RAW {rows} {cols} ")
+}
+
+/// Waits until Alpha shows that its terminal is `rows` by `cols`. The host
+/// shows that only as part of the restoration the resize brought, or after
+/// it, so that restoration can no longer have a waiting prefix forgotten
+/// (#1919). A key typed for the session also needs `Controlling` in the top
+/// row after it, which says that the restoration takes input.
+fn resized(terminal: &Terminal, rows: u16, cols: u16) {
+    let size = shown_size(rows, cols);
+    climon2_test_term::give_up::wait_for(&format!("{size:?}"), || {
+        terminal.screen().contains(&size).then_some(())
+    });
 }
 
 /// Waits until the open session list shows Alpha, then closes it.
@@ -119,9 +142,9 @@ fn key_06_the_key_mode_switches_at_once_and_is_kept_across_a_restart() {
     let package = Package::new();
     configure(&package);
     recording(&package);
-    let mut terminal = monitor(&package, "Direct", "Ctrl+P: commands");
+    let mut terminal = monitor(&package, "Direct", "Ctrl+P: Commands");
     terminal.send("\x1d2").unwrap();
-    let prefixed = "Ctrl+5 then P: commands";
+    let prefixed = "Ctrl+5 then P: Commands";
     top_row(&mut terminal, "Prefixed", prefixed);
     terminal.send("\x07").unwrap();
     received(&package, b"\x07");
@@ -136,7 +159,7 @@ fn key_06_the_key_mode_switches_at_once_and_is_kept_across_a_restart() {
     received(&package, b"\x07a");
     top_row(&mut terminal, "Prefixed", prefixed);
     terminal.send("\x1d1").unwrap();
-    top_row(&mut terminal, "Direct", "Ctrl+P: commands");
+    top_row(&mut terminal, "Direct", "Ctrl+P: Commands");
     terminal.send("\x07").unwrap();
     listed_then_closed(&mut terminal);
     terminal.send("\x1d\x07").unwrap();
@@ -147,44 +170,18 @@ fn key_06_the_key_mode_switches_at_once_and_is_kept_across_a_restart() {
     finished(&package);
 }
 
-/// The left border's column of the command palette: 60% of the host's
-/// width, centred.
-const PALETTE_LEFT: usize = 24;
-
-/// The palette's entries on `screen`, trimmed: each row below the query
-/// line inside its border.
-fn palette_entries(screen: &str) -> Vec<String> {
-    let inner = usize::from(COLS) * 3 / 5 - 2;
-    screen
-        .lines()
-        .skip(3)
-        .map(|line| line.chars().skip(PALETTE_LEFT).collect::<Vec<_>>())
-        .take_while(|cells| cells.first() == Some(&'│'))
-        .map(|cells| {
-            cells[1..=inner]
-                .iter()
-                .collect::<String>()
-                .trim()
-                .to_owned()
-        })
-        .collect()
-}
-
 /// Waits until the palette is open with `query` and its first entries are
 /// `first`.
 fn palette_shows(terminal: &mut Terminal, query: &str, first: &[&str]) {
     terminal
         .wait_for_screen(|screen| {
-            let lines: Vec<&str> = screen.lines().collect();
-            let titled = lines
-                .get(1)
-                .is_some_and(|line| line.contains("┌ commands "));
-            let typed = lines.get(2).is_some_and(|line| {
-                let cells: String = line.chars().skip(PALETTE_LEFT + 1).collect();
-                cells.trim_end_matches([' ', '│']) == query
-            });
-            let entries = palette_entries(screen);
-            titled && typed && entries.len() >= first.len() && entries[..first.len()] == *first
+            let Some(palette) = open_palette(screen) else {
+                return false;
+            };
+            let entries: Vec<_> = palette.entries.iter().map(|(_, text)| text).collect();
+            palette.query == query
+                && entries.len() >= first.len()
+                && entries[..first.len()] == *first
         })
         .unwrap_or_else(|_| panic!("never showed {query:?} {first:?}:\n{}", terminal.screen()));
 }
@@ -192,20 +189,21 @@ fn palette_shows(terminal: &mut Terminal, query: &str, first: &[&str]) {
 /// Waits until the palette is gone.
 fn palette_closed(terminal: &mut Terminal) {
     terminal
-        .wait_for_screen(|screen| !screen.contains("┌ commands "))
+        .wait_for_screen(|screen| open_palette(screen).is_none())
         .unwrap_or_else(|_| panic!("the palette stayed:\n{}", terminal.screen()));
 }
 
+/// The palette's text cells with chrome off: 72 less a cell each side.
+const PALETTE: usize = 70;
+
 fn entry(name: &str, keys: &str) -> String {
-    let inner = usize::from(COLS) * 3 / 5 - 2;
-    format!(
-        "{name}{}{keys}",
-        " ".repeat(inner - name.len() - keys.len())
-    )
+    let gap = " ".repeat(PALETTE - name.len() - keys.len());
+    format!("{name}{gap}{keys}")
 }
 
-/// KEY-07 (Monitor): Ctrl+P opens the palette below the top row, every
-/// command in table order with its keys. A typed query lists the names it
+/// KEY-07 (Monitor): Ctrl+P opens the palette, untitled and centred, its
+/// field `[  Type a command ]` over a rule, then every command in table
+/// order with its keys. A typed query lists the names it
 /// matches; Enter on Take control, which cannot run while the monitor
 /// controls the session, does nothing. A pasted query is one line; Enter
 /// runs the highlighted entry as its key does, here switching the mode.
@@ -218,7 +216,7 @@ fn key_07_the_palette_finds_and_runs_commands() {
     let package = Package::new();
     configure(&package);
     recording(&package);
-    let mut terminal = monitor(&package, "Direct", "Ctrl+P: commands");
+    let mut terminal = monitor(&package, "Direct", "Ctrl+P: Commands");
     terminal.send("\x10").unwrap();
     let palette = entry("Command palette", "Ctrl+P, Ctrl+5 then P");
     let direct = entry("Direct keys mode", "Ctrl+5 then 1");
@@ -233,7 +231,7 @@ fn key_07_the_palette_finds_and_runs_commands() {
     palette_shows(&mut terminal, "keys mode", &[&direct, &prefixed]);
     terminal.send("\x1b[B\r").unwrap();
     palette_closed(&mut terminal);
-    let hint = "Ctrl+5 then P: commands";
+    let hint = "Ctrl+5 then P: Commands";
     top_row(&mut terminal, "Prefixed", hint);
 
     terminal.send("\x1dp").unwrap();
@@ -242,9 +240,12 @@ fn key_07_the_palette_finds_and_runs_commands() {
     let direct = entry("Direct keys mode", "Ctrl+5 then 1");
     palette_shows(&mut terminal, "", &[&prefixed, &palette, &direct]);
     terminal.send("\x1b[<0;2;26M\x1b[<0;2;26m").unwrap();
-    terminal.send("\x1b[<0;40;6M\x1b[<0;40;6m").unwrap();
+    let row = open_palette(&terminal.screen()).unwrap().entries[2].0 + 1;
+    terminal
+        .send(format!("\x1b[<0;40;{row}M\x1b[<0;40;{row}m"))
+        .unwrap();
     palette_closed(&mut terminal);
-    top_row(&mut terminal, "Direct", "Ctrl+P: commands");
+    top_row(&mut terminal, "Direct", "Ctrl+P: Commands");
 
     terminal.send("\x10send next").unwrap();
     palette_shows(&mut terminal, "send next", &["Send next key to session"]);
@@ -338,4 +339,102 @@ fn key_08_a_rebinding_survives_a_restart() {
     terminal.send("\x0f").unwrap();
     assert_eq!(terminal.wait_exit().unwrap(), 0);
     package.assert_clean();
+}
+
+/// Waits until the host's top row holds `cue` in bold, and no other
+/// `prefix…`.
+fn cued(terminal: &Terminal, cue: &str) {
+    climon2_test_term::give_up::wait_for(&format!("the cue {cue:?}"), || {
+        let cells = terminal.cells(0);
+        let bold = cells.iter().filter(|cell| cell.rendition.bold);
+        let bold: String = bold.map(|cell| cell.text.as_str()).collect();
+        let row = terminal.row(0);
+        (bold == cue && row.matches("prefix…").count() == 1).then_some(())
+    });
+}
+
+/// Waits until the host's top row says `mode` in its slot and no cue.
+fn uncued(terminal: &Terminal, mode: &str) {
+    climon2_test_term::give_up::wait_for(&format!("{mode} with no cue"), || {
+        let row = terminal.row(0);
+        (row.contains(&format!("   {mode}  ")) && !row.contains("prefix…")).then_some(())
+    });
+}
+
+/// KEY-15 and CHR-02 (Monitor, #1482): with chrome on and off, in both key
+/// modes, the key mode's slot says `Direct · prefix…` or `Prefixed ·
+/// prefix…` in bold from the prefix's press until a command's key runs it,
+/// an unbound key goes to the session with the prefix, or the prefix again
+/// sends one; on a narrow host the header drops its other items and the
+/// cue is `prefix…`, beside the label; and with every drawer hidden
+/// nothing says it.
+#[test]
+fn key_15_the_band_says_the_prefix_waits_for_its_key() {
+    let package = Package::new();
+    configure(&package);
+    recording(&package);
+    let preferences = package
+        .isolation
+        .climon2_home()
+        .join("monitor-preferences.toml");
+    let mut got = Vec::new();
+    // The rows and columns the band and frame, or the status bar, take.
+    for (chrome, (over, beside)) in [(true, (5, 4)), (false, (1, 0))] {
+        let set = format!("version = 1\nfirst_run_hint_shown = true\nchrome = {chrome}\n");
+        fs::write(&preferences, set).unwrap();
+        let mut command = package.command("c2");
+        command.arg("monitor");
+        let mut terminal = Terminal::spawn(command, ROWS, COLS).unwrap();
+        resized(&terminal, ROWS - over, COLS - beside);
+        waits_for(&mut terminal, "Controlling");
+        for (mode, key) in [("Direct", "2"), ("Prefixed", "1")] {
+            uncued(&terminal, mode);
+            let cue = format!("{mode} · prefix…");
+            for (next, sent) in [("f", &b"\x1df"[..]), ("\x1d", b"\x1d")] {
+                terminal.send("\x1d").unwrap();
+                cued(&terminal, &cue);
+                terminal.send(next).unwrap();
+                uncued(&terminal, mode);
+                got.extend_from_slice(sent);
+                received(&package, &got);
+            }
+            terminal.send("\x1d").unwrap();
+            cued(&terminal, &cue);
+            terminal.send(key).unwrap();
+        }
+        uncued(&terminal, "Direct");
+
+        // A session being resized takes no input, so from here the prefix's
+        // key is a command that changes nothing.
+        terminal.resize(ROWS, 24).unwrap();
+        climon2_test_term::give_up::wait_for("the narrow header", || {
+            (terminal.row(0).trim() == "Alpha").then_some(())
+        });
+        resized(&terminal, ROWS - over, 24 - beside);
+        terminal.send("\x1d").unwrap();
+        cued(&terminal, "prefix…");
+        assert_eq!(terminal.row(0).trim(), "Alpha   prefix…");
+        terminal.send("1").unwrap();
+        climon2_test_term::give_up::wait_for("the cue gone", || {
+            (terminal.row(0).trim() == "Alpha").then_some(())
+        });
+
+        terminal.send("\x1dh").unwrap();
+        climon2_test_term::give_up::wait_for("no band", || {
+            (!terminal.row(0).contains("Alpha")).then_some(())
+        });
+        resized(&terminal, ROWS, 24);
+        let before = terminal.received_total();
+        terminal.send("\x1d").unwrap();
+        terminal.send("1").unwrap();
+        terminal.send("\x1dh").unwrap();
+        waits_for(&mut terminal, "Alpha");
+        let painted = usize::try_from(terminal.received_total() - before).unwrap();
+        let painted = terminal.received_tail(painted);
+        let painted = String::from_utf8_lossy(&painted).into_owned();
+        assert!(!painted.contains("prefix"), "{painted:?}");
+        terminal.send("\x1dx").unwrap();
+        assert_eq!(terminal.wait_exit().unwrap(), 0);
+    }
+    finished(&package);
 }

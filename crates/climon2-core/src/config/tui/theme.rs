@@ -1,6 +1,6 @@
-//! `tui.theme`: a colour and the true-or-false styles `bold`, `inverted`
-//! and `italic` for each session status and each element, a border colour
-//! for each toast kind, and the drawers' background with chrome off. A
+//! `tui.theme`: a colour and the true-or-false styles `bold`, `inverted`,
+//! `italic` and `fill` for each session status and each element, a border
+//! colour for each toast kind, and the drawers' background with chrome off. A
 //! missing field takes its default, field by field.
 use super::{Section, built};
 use serde_json::{Map, json};
@@ -109,6 +109,10 @@ pub struct Style {
     pub bold: bool,
     pub inverted: bool,
     pub italic: bool,
+    /// The text on its colour mixed into the terminal's background: a
+    /// quiet fill. `inverted` wins over it (docs/tui/colours.md, "Fill and
+    /// brighten").
+    pub fill: bool,
 }
 
 impl Style {
@@ -118,6 +122,7 @@ impl Style {
             bold: false,
             inverted: false,
             italic: false,
+            fill: false,
         }
     }
 
@@ -128,14 +133,34 @@ impl Style {
         }
     }
 
+    /// Whether the quiet fill is drawn where the host allows it: `fill`
+    /// is on and `inverted`, which wins over it, is off.
+    pub const fn fills(self) -> bool {
+        self.fill && !self.inverted
+    }
+
+    const fn filled(color: Color) -> Self {
+        Self {
+            fill: true,
+            ..Self::plain(color)
+        }
+    }
+
     fn report(self) -> serde_json::Value {
         let Self {
             color,
             bold,
             inverted,
             italic,
+            fill,
         } = self;
-        json!({ "color": color.name(), "bold": bold, "inverted": inverted, "italic": italic })
+        json!({
+            "color": color.name(),
+            "bold": bold,
+            "inverted": inverted,
+            "italic": italic,
+            "fill": fill,
+        })
     }
 
     /// The style at `name` in `section`, each missing field from `default`.
@@ -150,6 +175,7 @@ impl Style {
                     &|s| flag("bold", &mut s.bold),
                     &|s| flag("inverted", &mut s.inverted),
                     &|s| flag("italic", &mut s.italic),
+                    &|s| flag("fill", &mut s.fill),
                 ],
             )
         })
@@ -201,33 +227,33 @@ macro_rules! styles {
 const YELLOW: Color = Color::Ansi(3);
 const RED: Color = Color::Ansi(1);
 const GREEN: Color = Color::Ansi(2);
-const BLUE: Color = Color::Ansi(4);
 const MAGENTA: Color = Color::Ansi(5);
 const CYAN: Color = Color::Ansi(6);
+const WHITE: Color = Color::Ansi(7);
 const BRIGHT_BLACK: Color = Color::Ansi(8);
 
 styles!(
     /// `theme.status`: each session status's style.
     StatusStyles {
         needs_attention: Style { bold: true, ..Style::inverted(YELLOW) },
-        acknowledged: Style::inverted(CYAN),
-        running: Style::inverted(BLUE),
-        idle: Style::inverted(Color::Default),
+        acknowledged: Style::plain(CYAN),
+        running: Style::filled(GREEN),
+        idle: Style::plain(WHITE),
         failed: Style::plain(RED),
         succeeded: Style::plain(GREEN),
         starting: Style::plain(BRIGHT_BLACK),
         awaiting_resources: Style::plain(BRIGHT_BLACK),
         unavailable: Style::plain(RED),
-        disconnected: Style::plain(BRIGHT_BLACK),
+        disconnected: Style::plain(WHITE),
         link_lost: Style::plain(RED),
         on_hold: Style::plain(BRIGHT_BLACK),
         upgrade: Style::plain(MAGENTA),
-        link_disconnected: Style::plain(BRIGHT_BLACK),
-        dialling: Style::plain(CYAN),
+        link_disconnected: Style::plain(WHITE),
+        dialling: Style::plain(WHITE),
         terminating: Style::plain(RED),
         removing: Style::plain(BRIGHT_BLACK),
         relay_full: Style::plain(BRIGHT_BLACK),
-        pair_again: Style::plain(BRIGHT_BLACK),
+        pair_again: Style::plain(WHITE),
     }
 );
 

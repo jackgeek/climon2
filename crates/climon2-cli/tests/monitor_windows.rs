@@ -94,6 +94,28 @@ const WORKING: &[u8] = b"\x1b]7501;state=working:app=climon2-monitor\x1b\\";
 const BLOCKED: &[u8] = b"\x1b]7501;state=blocked:kind=question:app=climon2-monitor\x1b\\";
 const CLEAR: &[u8] = b"\x1b]7501;state=clear\x1b\\";
 
+/// Whether `bytes` set exactly the monitor's own title (#1504), `🔗 climon2`
+/// or `🔗 climon2 (n)` with n at least 1, ended by BEL or ST.
+fn own_title(bytes: &[u8]) -> bool {
+    let text = str::from_utf8(bytes).unwrap_or_default();
+    let Some(title) = text.strip_prefix("\x1b]2;").and_then(|text| {
+        text.strip_suffix('\x07')
+            .or_else(|| text.strip_suffix("\x1b\\"))
+    }) else {
+        return false;
+    };
+    let count = title
+        .strip_prefix("\u{1f517} climon2 (")
+        .and_then(|rest| rest.strip_suffix(')'))
+        .and_then(|count| count.parse::<usize>().ok())
+        .filter(|count| *count > 0);
+    let expected = match count {
+        Some(count) => format!("\u{1f517} climon2 ({count})"),
+        None => "\u{1f517} climon2".to_owned(),
+    };
+    title == expected
+}
+
 /// The host model's settings, with no job around the shell.
 fn hosted(model: HostModel) -> HostSettings {
     HostSettings {
@@ -485,7 +507,7 @@ fn resizing_redraws_the_monitor_and_resizes_the_selected_session(model: HostMode
     terminal
         .wait_for_screen(|screen| {
             screen.lines().next().is_some_and(|row| {
-                row.starts_with("Alpha") && row.trim_end().ends_with("Ctrl+P: commands")
+                row.starts_with("Alpha") && row.trim_end().ends_with("Ctrl+P: Commands")
             })
         })
         .unwrap();
@@ -553,7 +575,15 @@ fn attention_toasts_ring_the_bell_tell_the_host_and_prefix_j_jumps(model: HostMo
         .unwrap();
     exit_monitor(&mut terminal, &home);
     let mut signals = terminal.host_signals();
-    signals.retain(|signal| *signal != HostSignal::Bell);
+    // The monitor's own titles, and its push and pop, may reach the host
+    // through the console (#1504); no other title does.
+    signals.retain(|signal| match signal {
+        HostSignal::Bell => false,
+        HostSignal::TitlePush(bytes) => bytes != b"\x1b[22;0t",
+        HostSignal::TitlePop(bytes) => bytes != b"\x1b[23;0t",
+        HostSignal::Title(bytes) => !own_title(bytes),
+        HostSignal::Osc7501(_) => true,
+    });
     assert_eq!(signals.last(), Some(&HostSignal::Osc7501(CLEAR.to_vec())));
     let reports = [WORKING, BLOCKED, CLEAR].map(|report| HostSignal::Osc7501(report.to_vec()));
     assert!(

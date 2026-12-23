@@ -62,7 +62,8 @@ pub const HELD_UNREAD: usize = 1022;
 pub struct Untimed {
     /// The command and its arguments, for `c2 exec`.
     pub argv: [&'static str; 5],
-    /// The command line the sessions drawer shows.
+    /// The start of the command line, which the sessions drawer shows
+    /// however it cuts the rest.
     pub command: &'static str,
     /// Text that finds this command's row alone, typed into the drawer's
     /// search.
@@ -74,7 +75,7 @@ macro_rules! untimed {
     ($lines:literal) => {
         Untimed {
             argv: ["/usr/bin/tail", "-n", $lines, "-f", "/dev/null"],
-            command: concat!("/usr/bin/tail -n ", $lines, " -f /dev/null"),
+            command: concat!("/usr/bin/tail -n ", $lines),
             search: concat!("-n ", $lines),
         }
     };
@@ -147,13 +148,11 @@ pub fn found<T>(terminal: &mut Terminal, find: impl Fn(&str) -> Option<T>) -> st
 
 /// The palette's hint in Direct mode, on the right of the status bar.
 #[allow(dead_code)]
-pub const PALETTE_HINT: &str = "Ctrl+P: commands";
-
-/// The statuses drawn inverted, which take a space on each side.
-const INVERTED: [&str; 4] = ["Needs attention", "Acknowledged", "Running", "Idle"];
+pub const PALETTE_HINT: &str = "Ctrl+P: Commands";
 
 /// The status bar `cols` wide as #855 lays it out (chrome.md, "The status
-/// bar"): the label, then the status in 18 cells, the control in 15 and
+/// bar"): the label, then the status, padded one space each side, in 18
+/// cells or its own width when wider (#1473), the control in 15 and
 /// the key mode in 8, three spaces apart, then any error in what is left
 /// and the `hint` against the right edge. Items are dropped from the end
 /// while the rest do not fit; the error never makes the row too narrow.
@@ -165,15 +164,11 @@ pub fn status_bar(
     error: Option<&str>,
     hint: Option<&str>,
 ) -> String {
-    let status = if INVERTED.contains(&status) {
-        format!(" {status} ")
-    } else {
-        status.to_owned()
-    };
+    let status = format!(" {status} ");
     let width = |text: &str| text.chars().count();
     let items = [
         (label.to_owned(), width(label)),
-        (status, 18),
+        (status.clone(), width(&status).max(18)),
         (control.to_owned(), 15),
         (mode.to_owned(), 8),
     ];

@@ -271,7 +271,7 @@ mod tests {
     /// A bordered drawer 20 wide whose list shows three rows.
     pub(super) const PLACE: Place = Place {
         area: Rect::new(0, 1, 20, 7),
-        bordered: true,
+        edge: crate::drawer::Edge::Dialog { lined: true },
     };
 
     pub(super) fn opened(rows: &[View], selected: Option<usize>) -> Large {
@@ -331,6 +331,7 @@ mod tests {
             rows,
             theme: Theme::new(None),
             tint: None,
+            line: ratatui::style::Color::DarkGray,
             selected,
             strip,
         };
@@ -439,7 +440,7 @@ mod tests {
         let rows = letters(3);
         let inside = |height: u16| Place {
             area: Rect::new(0, 0, 20, height + 2),
-            bordered: true,
+            edge: crate::drawer::Edge::Dialog { lined: true },
         };
         let mut large = opened(&rows, None);
         let none = large.parts(inside(0));
@@ -454,7 +455,8 @@ mod tests {
     /// DRW-02 (pure supplement, large layout, chrome on, under 60 cells
     /// inside): the search first, with its cursor; a bright black line
     /// under it joined to the border; one line per row with the status
-    /// and machine columns and the title, cut with `…`; the highlighted
+    /// and machine columns, each label padded, and the title, cut with
+    /// `…`; the highlighted
     /// row reversed but for its status label, the selected one marked;
     /// a hub monitor's strip last, or why the search refused an edit.
     #[test]
@@ -468,7 +470,7 @@ mod tests {
         typed(&mut large, "l", &rows);
         let place = Place {
             area: Rect::new(0, 0, 26, 7),
-            bordered: true,
+            edge: crate::drawer::Edge::Dialog { lined: true },
         };
         let (buffer, cursor) = drawn(&large, &rows, place, (Some(&id(0)), Some("● laptop")));
         assert_eq!(
@@ -478,7 +480,7 @@ mod tests {
                 format!("│ l{:22}│", ""),
                 format!("├{}┤", "─".repeat(24)),
                 "│▌ Running  laptop Alpha │".to_owned(),
-                "│ Idle      local  日本… │".to_owned(),
+                "│  Idle     local  日本… │".to_owned(),
                 format!("│● laptop{:16}│", ""),
                 format!("╰{}╯", "─".repeat(24)),
             ]
@@ -493,7 +495,8 @@ mod tests {
         );
         let reversed = |x: u16, y: u16| buffer[(x, y)].modifier.contains(Modifier::REVERSED);
         assert!(reversed(15, 4) && !reversed(2, 4), "all but the label");
-        assert!(!reversed(15, 3) && reversed(2, 3), "an inverted label");
+        assert!(!reversed(15, 3) && !reversed(2, 3), "not highlighted");
+        assert_eq!(buffer[(2, 3)].fg, ratatui::style::Color::Green, "Running");
         assert!(buffer[(20, 3)].modifier.contains(Modifier::BOLD));
         typed(&mut large, "abcd", &rows);
         let (buffer, _) = drawn(&large, &rows, place, (None, None));
@@ -563,7 +566,7 @@ mod tests {
         let large = opened(&rows, None);
         let place = Place {
             area: Rect::new(0, 0, 20, 3),
-            bordered: true,
+            edge: crate::drawer::Edge::Dialog { lined: true },
         };
         let (buffer, cursor) = drawn(&large, &rows, place, (None, None));
         assert_eq!(
@@ -584,54 +587,51 @@ mod tests {
         );
     }
 
-    /// DRW-02 (pure supplement, large layout, chrome off, 60 cells or
-    /// more inside): the list takes the left half, a bright black `│`
+    /// DRW-02 and CHR-08 (pure supplement, large layout, 60 cells or more
+    /// inside): the list takes the left half, a `│` in the dialog's line
     /// splits off the right, which shows the highlighted row's name and
     /// note, `Unnamed` and `No note` in italic; the search spans both
-    /// halves, its line ending in `┤` at the edge, which the tint has
-    /// not; without a highlight the right half is empty.
+    /// halves, and the rule under it and, with chrome on, the bottom line
+    /// join the split. With chrome off the bold heading stands over them
+    /// and nothing edges the box; without a highlight the right half is
+    /// empty.
     #[test]
     fn sixty_cells_split_off_the_highlighted_rows_annotations() {
         let rows = rows(&[("Running", None, "Alpha"), ("Idle", None, "Beta")]);
         let large = opened(&rows, Some(1));
-        let place = Place {
-            area: Rect::new(0, 0, 61, 5),
-            bordered: false,
+        let place = |(width, height), lined| Place {
+            area: Rect::new(0, 0, width, height),
+            edge: crate::drawer::Edge::Dialog { lined },
         };
-        let (buffer, _) = drawn(&large, &rows, place, (None, None));
+        let bare = place((61, 5), false);
+        let (buffer, _) = drawn(&large, &rows, bare, (None, None));
         let shown = lines(&buffer);
-        assert_eq!(shown[0], format!("{:60}│", ""));
-        assert_eq!(shown[1], format!("{}┬{}┤", "─".repeat(29), "─".repeat(30)));
-        assert_eq!(
-            shown[2],
-            format!("{:29}│ {:29}│", " Running Alpha", "Unnamed")
-        );
-        assert_eq!(
-            shown[3],
-            format!("{:29}│ {:29}│", " Idle    Beta", "No note")
-        );
-        assert!(buffer[(31, 2)].modifier.contains(Modifier::ITALIC));
-        let mut buffer = Buffer::empty(place.area);
-        let tinted = Look {
-            rows: &rows,
-            theme: Theme::new(None),
-            tint: Some(ratatui::style::Color::Rgb(9, 9, 9)),
-            selected: None,
-            strip: None,
-        };
-        large.render(&tinted, place, &mut buffer);
-        let edge = format!("{}┬{}", "─".repeat(29), "─".repeat(30));
-        assert_eq!(lines(&buffer)[1], format!("{edge} "), "no edge on the tint");
-        let narrow = Place {
-            area: Rect::new(0, 0, 60, 5),
-            bordered: false,
-        };
+        let split = |left: &str, right: &str| format!("{left:30}│ {right:29}");
+        assert_eq!(shown[0], format!("{:61}", " sessions"));
+        assert_eq!(shown[1].trim(), "");
+        let rule = format!(" {}┬{} ", "─".repeat(29), "─".repeat(29));
+        assert_eq!(shown[2], rule);
+        assert_eq!(shown[3], split("  Running  Alpha", "Unnamed"));
+        assert_eq!(shown[4], split("  Idle     Beta", "No note"));
+        assert!(buffer[(32, 3)].modifier.contains(Modifier::ITALIC));
+        let (buffer, _) = drawn(&large, &rows, place((63, 6), true), (None, None));
+        let shown = lines(&buffer);
+        let line = |cells| "─".repeat(cells);
+        assert_eq!(shown[0], format!("╭─ sessions {}╮", line(50)));
+        assert_eq!(shown[2], format!("├{}┬{}┤", line(30), line(30)));
+        let row = split("  Running  Alpha", "Unnamed");
+        assert_eq!(shown[3], format!("│{row}│"));
+        assert_eq!(shown[5], format!("╰{}┴{}╯", line(30), line(30)));
+        for cell in [(0, 0), (31, 2), (31, 3), (31, 5)] {
+            assert_eq!(buffer[cell].fg, ratatui::style::Color::DarkGray);
+        }
+        let narrow = place((59, 5), false);
         let (buffer, _) = drawn(&large, &rows, narrow, (None, None));
-        assert_eq!(lines(&buffer)[2], format!("{:59}│", " Running Alpha"));
+        assert_eq!(lines(&buffer)[3], format!("{:59}", "  Running  Alpha"));
         let mut large = opened(&rows, Some(1));
         typed(&mut large, "zz", &rows);
-        let (buffer, _) = drawn(&large, &rows, place, (None, None));
-        assert_eq!(lines(&buffer)[2], format!("{:29}│{:30}│", "", ""));
+        let (buffer, _) = drawn(&large, &rows, bare, (None, None));
+        assert_eq!(lines(&buffer)[3], split("", ""));
     }
 
     /// DRW-02 (pure supplement, #861): a named row's name shows in its
@@ -647,21 +647,21 @@ mod tests {
         rows[0].annotations.note = Note::new(note);
         let large = opened(&rows, Some(1));
         let place = Place {
-            area: Rect::new(0, 0, 61, 5),
-            bordered: false,
+            area: Rect::new(0, 0, 61, 6),
+            edge: crate::drawer::Edge::Dialog { lined: false },
         };
         let (buffer, _) = drawn(&large, &rows, place, (None, None));
         let shown = lines(&buffer);
         assert_eq!(
-            shown[2],
-            format!("{:29}│ {:29}│", " Running api • Alpha", "api")
+            shown[3],
+            format!("{:30}│ {:29}", "  Running  api • Alpha", "api")
         );
-        assert_eq!(shown[3], format!("{:29}│ {:29}│", "", "x".repeat(29)));
+        assert_eq!(shown[4], format!("{:30}│ {:29}", "", "x".repeat(29)));
         assert_eq!(
-            shown[4],
-            format!("{:29}│ {:29}│", "", format!("{}…", "x".repeat(11)))
+            shown[5],
+            format!("{:30}│ {:29}", "", format!("{}…", "x".repeat(11)))
         );
-        let name = &buffer[(31, 2)];
+        let name = &buffer[(32, 3)];
         assert_eq!(name.fg, ratatui::style::Color::Cyan);
         assert!(name.modifier.contains(Modifier::BOLD));
     }

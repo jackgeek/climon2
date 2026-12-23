@@ -1,15 +1,21 @@
-# Monitor chrome: the status drawer, the status bar and hiding drawers
+# Monitor chrome: the band, frames, dialogs and hiding drawers
 
 **Agreed specification, not implemented**, from
 [Specify chrome, the status drawer and hiding drawers](https://github.com/jackgeek/climon2/issues/609),
 part of the redesigned monitor interface whose design record is
 [`docs/tui/`](../../../tui/README.md). It replaces today's permanent top row.
-The [owner decision on #861](https://github.com/jackgeek/climon2/issues/861#issuecomment-7622684574) amended it: the status
-drawer or the status bar grows downward to edit annotations, and there is no
+The [owner decision on #861](https://github.com/jackgeek/climon2/issues/861#issuecomment-7622684574) amended it: there is no
 drawer at the bottom. The owner's decision of 2026-12-17 on
 [#1211](https://github.com/jackgeek/climon2/issues/1211) reopened
 [the links slot](#the-links-slot): it shows where the selected session comes
 from, where it showed which relays were linked.
+[Give the TUI the web view's look](https://github.com/jackgeek/climon2/issues/1455),
+which gathers the map
+[#1284](https://github.com/jackgeek/climon2/issues/1284), amended it again:
+the three-row status drawer became the one-row [band](#the-band), the
+session gained a [frame](#the-session-frame), dialogs share
+[one look](#dialogs), a remote machine is a [chip](#the-machine-chip), and the
+monitor sets [the host's title](#the-hosts-title).
 
 ## Terms
 
@@ -17,39 +23,46 @@ The **selected session** is the one session the monitor presents.
 **Chrome** is everything the monitor draws that is not the selected session's
 own content. A **drawer** is a panel that slides in from an edge of the
 [host](../../../../GLOSSARY.md#sessions) and either shrinks the session's
-area or covers it. The **status drawer** is the drawer at the top that shows
-the selected session's label, status, control and key mode. The
-**status bar** is the single row that shows the same when chrome is off or
-the status drawer does not fit. **Chrome on** and **chrome off** are the two
-ways the monitor draws its drawers, described below. The **key mode** is Direct or Prefixed: whether
-a command's Ctrl or Alt keys run it directly or only after the
+area or covers it. The one drawer is the [sessions drawer](sessions-drawer.md)
+on the left. The **band** is the monitor's top row: the sessions drawer's
+heading and the **header**, which shows the selected session's label, status,
+control and key mode. The **status bar** is the band as chrome off draws it.
+**Chrome on** and **chrome off** are the two ways the monitor draws its
+chrome, described below. The **session frame** is the line chrome on draws
+round the session. A **dialog** is a box drawn over everything else that
+takes every key while it is open: the [command palette](keys.md#command-palette),
+the sessions list (the large sessions drawer), the
+[key bindings screen](keys.md#key-bindings-screen), the
+[links dialog](links-dialog.md) and confirmations. The **key mode** is Direct
+or Prefixed: whether a command's keys run it directly or only after the
 [client escape prefix](../../../../GLOSSARY.md#attachment-and-control). The
-other drawer, the sessions drawer, is specified in its own page. So is the
-[annotations editor](annotations.md), which is not a drawer of its own: it is
-the status drawer, or the status bar, grown downward over the session to edit
-a session's name, colour and note.
+[annotations editor](annotations.md), where a session's name, colour and note
+are edited, is neither a drawer nor a dialog: it sits under the session frame,
+beside the sessions drawer, and resizes the session.
 
 ## Chrome on and off
 
-**Chrome on** draws each drawer with a rounded border (`╭─╮│╰╯`) in the
-selected session's colour, or bright black when it has none, and its title set
-into the top border. The status drawer shows as the three-row drawer.
+**Chrome on** draws the [session frame](#the-session-frame) round the session
+in the selected session's colour, and each [dialog](#dialogs) with one gray
+rounded line (`╭─╮│╰╯`), its title set into the top edge. The band is a
+plain row above the frame. A host under 8 rows draws neither frame nor
+padding, as chrome off does, and shows the [status bar](#the-status-bar).
 
-**Chrome off** draws no drawer borders, for the sessions drawer, the
-annotations editor and the command palette too, and shows the status bar in
-place of the status drawer. Each drawer, the status bar included, is set apart
-from the session by its background instead: a **tint** that blends the
-terminal's background 8% toward its foreground, from the colours the monitor
+**Chrome off** draws no session frame and no dialog line: a dialog shows a
+bold heading inside its box instead. The band shows as the status bar. Each
+drawer, the status bar and every dialog are set apart from the session by
+their background instead: a **tint** that blends the terminal's background 8%
+toward its foreground, from the colours the monitor
 [queries at start-up](../../../tui/terminal-queries.md). Toasts keep their
 borders either way. The tint is themed as `tui.theme.drawer.background`:
 `"auto"`, the default, is the blend, and any other
 [colour](../../../tui/colours.md#other-elements) is used as given. When
 `"auto"` cannot be made, because the terminal did not report its colours or
-colour is off, each side drawer draws a one-cell `│` edge in bright black where
-it meets the session, the annotations editor's fields a `─` edge along their
-bottom, and the status bar is drawn in reverse video. The tint
-is computed once per run: a later change of the terminal's theme leaves it
-stale until the monitor restarts.
+colour is off, the sessions drawer draws a one-cell `│` edge in bright black
+where it meets the session, the annotations editor a `─` edge along its top,
+and the status bar is drawn in reverse video. The tint is computed once per
+run: a later change of the terminal's theme leaves it stale until the monitor
+restarts.
 
 The command "Toggle chrome", in the command palette and with no default key,
 switches between them. The choice is saved in
@@ -61,110 +74,156 @@ with chrome on. There is no configuration setting for it.
 The monitor draws in the terminal's own colours, so it follows the user's
 theme. Its colours and styles are themed under `tui.theme` in the
 [configuration](../../guide/configuration.md#the-terminal-interface-tui):
-each element takes its setting, and a missing field its default. Drawer
-borders and their titles have no setting: they take the selected session's
-colour, or bright black when it has none. The exception is
-[a black session](annotations.md#a-black-or-bright-black-session): its borders
-are black, but the titles set into them are bright black, so that they can be
-read.
+each element takes its setting, and a missing field its default. The session
+frame, the selected drawer row's frame and the band's label take the selected
+session's colour. A session with no colour takes `tui.theme.drawer.selected`,
+whose default is `{ color = "bright-black", bold = true }` (it was magenta,
+the colour of an earlier marker). Dialog lines never take a session's colour:
+see [Dialogs](#dialogs). The exception is
+[a black session](annotations.md#a-black-or-bright-black-session): its frames
+are black, but its label and name are bright black, so that they can be read.
 
 - **No dim.** The monitor never draws text dim (SGR 2), which can make it
   unreadable.
 - **Bright black is for lines.** Bright black is too dark on many dark themes
-  and too pale on many light ones, so it draws only lines: separators, the
-  borders of a drawer whose session has no colour, the chrome-off edge, and
-  the borders of the overflow and notice toasts. Text the user reads uses the
-  default foreground. The two exceptions are the status labels whose
-  [state](../session-status.md#how-the-labels-are-drawn) is bright black, and
-  the name and titles of a
+  and too pale on many light ones, so it draws only lines: rules, the frames
+  of a session with no colour, the chrome-off edge, the dialog line and the
+  scroll bar track where their RGB mixes cannot be made, and the borders of
+  the overflow and notice toasts. Text the user reads uses the default
+  foreground. The exceptions are the status labels whose
+  [state](../session-status.md#how-the-labels-are-drawn) is bright black, the
+  machine on a [small drawer row](sessions-drawer.md#what-a-row-shows), and
+  the name and label of a
   [black or bright black session](annotations.md#a-black-or-bright-black-session).
 - **The contrast check.** When the terminal reports the colours of bright
   black and the background, and their contrast is below 4.5:1 (the WCAG
   ratio for normal text), the bright black status labels, the text of a black
   or bright black session and the `drawer.separator` lines are drawn in the
   default foreground instead. For the labels and the separators this applies
-  only where their colour is left at its default. The first frame
-  never waits for the reply, so the screen repaints once when it changes
-  them.
+  only where their colour is left at its default; `Disconnected` and
+  `Pair again` are no longer bright black by default, so it no longer covers
+  them. The first frame never waits for the reply, so the screen repaints once
+  when it changes them.
 - **Monochrome.** With `tui.color` set to `"never"`, or the `NO_COLOR`
-  environment variable set and not empty, nothing has a colour. Bold and
-  inverted still apply, so live statuses stay inverted.
+  environment variable set and not empty, nothing has a colour and nothing is
+  filled, brightened or darkened. Bold and inverted still apply, so of the
+  status labels only `Needs attention` stands out, and the
+  [machine chip](#the-machine-chip) and the highlight stay reversed.
+
+**Fill and brighten.** Every themed element of the
+`{ color, bold, inverted, italic }` shape also takes two boolean keys,
+`false` unless its default sets them:
+
+- `fill` draws the text in its colour on that colour mixed 30% into the
+  terminal's background: a quiet fill, as the default `Running` label has.
+  `inverted` wins over `fill`.
+- `brighten` draws the cells on the terminal's background moved 22% toward
+  its foreground, every character keeping its own colour: the **brightened
+  fill**. While it is drawn, `inverted` is ignored; where it cannot be drawn,
+  `inverted` is used instead.
+
+Both are drawn only where the host reported its colours and takes 24-bit
+colour, and never in monochrome. The **highlight**, the mark on the row the
+keys would act on, takes the brightened fill: `tui.theme.drawer.highlight`
+and `tui.theme.palette.highlight` default to
+`{ brighten = true, inverted = true }` (they were `{ inverted = true }`), so a
+host without the fill shows the highlight reversed, as before. Under the
+brightened highlight a `Needs attention` label, and a label with `fill`,
+brighten with the row. The focused [button](#dialogs) and a
+[text selection](text-selection.md#text-selection) take the same fill. A
+settings file without the new keys keeps working. The 22% and 30% may be
+tuned when the monitor is built.
 
 ## What covers what
 
-From the bottom up: the session; the drawers; the full panels, which are the
-key bindings screen and the links dialog; the
+From the bottom up: the session, with the band, the session frame, a small
+or collapsed sessions drawer and the
+[annotations editor](annotations.md#layout) round it, none of which overlap; the dialogs that are full panels, which are the sessions list,
+the key bindings screen and the links dialog; the
 [command palette](keys.md#command-palette); confirmations, such as Delete's;
-toasts. So the palette can
-open over the key bindings screen, a confirmation shows over whatever opened
-it, the palette included, and toasts show over all of them, kept clear of a
-confirmation's buttons as [toasts](toasts.md#keeping-clear) say. The
-too-small screen and the exit screen replace everything, toasts included.
+toasts. So the palette can open over the key bindings screen, a confirmation
+shows over whatever opened it, the palette included, and toasts show over all
+of them, kept clear of a confirmation's buttons as
+[toasts](toasts.md#keeping-clear) say. A dialog darkens everything below it,
+toasts excepted, as [the backdrop](#the-backdrop) says. The too-small screen
+and the exit screen replace everything, toasts included.
 
-A click or wheel event goes to the topmost element under the pointer. While a
-modal element is open (one that takes every key and click: the large
-sessions drawer, the annotations editor, a full panel, the palette or a
-confirmation), a click below it is ignored, except on a toast, which
-the click dismisses. A click outside a modal element does not close it.
+A click or wheel event goes to the topmost element under the pointer. While
+a dialog is open it is **modal**: it takes every key and click. A click
+outside the topmost dialog closes it and does nothing else; for a
+confirmation it is Cancel, and a form (a links form, or a key being captured
+on the key bindings screen) stays open. A click on a toast dismisses it,
+whatever is open. The wheel over the darkened backdrop does nothing. The
+annotations editor is modal only while it holds the keys: a click in the
+session or on a drawer row then saves the focused field and gives the keys
+back, as [annotations](annotations.md) says.
 
-## Status drawer or status bar
+## The band
 
-Chrome on shows the status drawer; chrome off shows the status bar. A host
-under 8 rows shows the status bar with chrome on too, at once and without
-sliding, until it has 8 rows again. A host under 4 rows or 5
-columns shows only the too-small screen, and the exit screen replaces
-everything during shutdown; neither shows the drawer or the bar. While the
-[annotations editor](annotations.md#layout) is open, the drawer or the bar
-grows downward over the session to hold it, and hides its command-palette
-hint until the editor closes; on a host under 5 rows the editor cannot open,
-and one that shrinks under 5 rows closes it, unless it holds a draft whose
-save failed, which keeps it open.
+<a id="status-drawer-or-status-bar"></a><a id="the-status-drawer"></a>
+The band is the top row whenever a drawer shows; while every drawer is
+[hidden](#hiding-every-drawer) there is none. It puts two things on one line,
+with a rule under it:
 
-### The status drawer
+- **The drawer's heading**, over the small or collapsed sessions drawer and
+  as wide as it: `c2` at the left, then `⌕` and `≪` at its right. `⌕` opens
+  the sessions list. `≪` runs Toggle collapsed sessions drawer, which folds
+  the drawer into the [collapsed drawer](sessions-drawer.md#the-collapsed-drawer);
+  there the heading is `≫` alone, which restores it. A drawer shown collapsed
+  only because the host is narrow has nothing to restore, and its heading is
+  `c2` ([small hosts](sessions-drawer.md#small-hosts)). While the sessions
+  drawer is hidden, the header takes the whole row.
+- **The header**, beside it.
 
-Three rows: a top border, one inside row and a bottom border, drawn as
-[chrome on](#chrome-on-and-off) draws every drawer.
+Under the drawer's heading runs the sessions drawer's bright black `─` rule;
+with chrome on, the session frame's top edge runs under the header.
 
 ```text
-╭─ api • vim notes.txt ──────────────────────────────── Ctrl+P: commands ─╮
-│ Running              Controlling       Direct     <error, if any>       │
-╰─────────────────────────────────────────────────────────────────────────╯
+ c2                       ⌕ ≪  api • vim notes.txt   Needs attention   Controlling   Direct        ○○●○ laptop   Ctrl+P: Commands
 ```
 
-**The top border.** The label is set into it on the left: the session's name,
-` • ` (U+2022) and its title, in the session's colour. A session with no name
-shows only the title; with no title, the command and arguments, as today. A
-remote session's label starts with its machine, the name of the relay it is
-reached through, and `: `, as its toasts' labels do
-(`laptop: web • npm run dev`); a local session's has no machine. The only
-other part of the drawer that names the machine is the
-[links slot](#the-links-slot). With
-no session selected the label is `No session selected`. The command-palette
-hint is set into it on the right, naming the shorter key for the key mode
-(`Ctrl+P: commands` in Direct mode, `Ctrl+5 then P: commands` in Prefixed
-mode, for the actual prefix), while key hints are on. While the
-[annotations editor](annotations.md#layout) is open, the border shows only its
-` annotations: <label> ` title, without the hint, which returns when the
-editor closes. When the border cannot fit both, [too narrow](#too-narrow) says
-what goes.
+A host under 4 rows or 5 columns shows only the too-small screen, and the
+exit screen replaces everything during shutdown; neither shows the band.
 
-**The inside row**, left to right, with three spaces between slots, unless
-the [status bar items](#choosing-the-items) are set:
+### The header
+
+The header holds the label, then the slots below with three spaces between
+them, unless the [status bar items](#choosing-the-items) are set, and the
+command-palette hint against the right edge.
+
+**The label** is the session's name, ` • ` (U+2022) and its title, in the
+session's colour. A session with no name shows only the title; with no title,
+the command and arguments, as today. The label carries no machine: the
+[links slot](#the-links-slot) says where the selected session comes from.
+With no session selected the label is `No session selected`. While the
+annotations editor picks a colour, the label
+[previews it](#the-session-frame).
 
 | Slot | Width | Shows |
 |---|---|---|
-| Status | 18 cells, or the label's width when wider | The session's status label in its state's colour and style, an inverted label padded as in [colours](../../../tui/colours.md#session-state-colours). Only a Windows status code shown in hexadecimal, such as `Failed (0xC000013A)`, is wider than 18 cells; it shows whole, and the error slot gives up the cell it takes |
-| Control | 15 cells | `Controlling`, `Not controlling`, `Acquiring`, `Restoring` or `History`, as today |
-| Key mode | 8 cells | `Direct` or `Prefixed`, always |
+| Status | 18 cells, or the label's width when wider | The session's status label in its state's colour and style, padded one space each side as [every label](../session-status.md#how-the-labels-are-drawn) is. Only a Windows status code shown in hexadecimal, such as `Failed (0xC000013A)`, is wider than 18 cells; it shows whole, and the error slot gives up the cell it takes |
+| Control | 15 cells | `Controlling`, `Not controlling`, `Acquiring` or `Restoring`, as today; `History` over a live session scrolled back; `Read-only` over [retained history](#read-only-history); `Snapshot` in [Snapshot mode](text-selection.md#snapshot-mode), which wins over both |
+| Key mode | 8 cells, or the cue's width | `Direct` or `Prefixed`, always; while the prefix waits, the [pending-prefix cue](#the-pending-prefix-cue) |
 | Error | The rest | Today's notices and errors, in today's priority (the jump notice, then the session's error, then late discovery), clipped |
-| Links | Its content | The [links slot](#the-links-slot), against the right edge, only while a relay is remembered |
+| Links | Its content | The [links slot](#the-links-slot), only while a relay is remembered |
+
+**The palette hint**, while key hints are on, names the command palette's
+key for the key mode: `Ctrl+P: Commands` in Direct mode,
+`Ctrl+5 then Ctrl+P: Commands` in Prefixed mode, spelled for the actual
+prefix. While the [annotations editor](annotations.md#layout) is open the
+hint is hidden; it returns when the editor closes. The links slot sits just
+before the hint, against the right edge with it.
+
+With chrome off, turning Snapshot mode on shows the notice
+`Snapshot: select and right-click to copy, type to return` instead of the
+`Snapshot` control slot.
 
 ### The links slot
 
 While the [climon2 home](../../../../GLOSSARY.md#installation) remembers at
 least one [relay](../../../../GLOSSARY.md#monitor-links), a program that
-offers another machine's sessions to this monitor over a link, the inside row
-ends with the links slot. It shows where the selected session comes from, in
+offers another machine's sessions to this monitor over a link, the header
+holds the links slot. It shows where the selected session comes from, in
 the default foreground:
 
 - one mark for this machine, then one per relay, in the
@@ -178,8 +237,8 @@ the default foreground:
 With no session selected every mark is `○` and no name follows.
 
 ```text
-│ Running              Controlling       Direct     <error>     ○○●○ laptop │
-│ Running              Controlling       Direct     <error>      ●○○○ local │
+ api • vim notes.txt   Running   Controlling   Direct   <error>    ○○●○ laptop   Ctrl+P: Commands
+ logs • tail -f server.log   Idle   Controlling   Direct   <error>  ●○○○ local   Ctrl+P: Commands
 ```
 
 A relay whose link is down, for whatever reason, has its mark in the colour
@@ -195,29 +254,27 @@ dialog tell of the loss, with colour or without.
 
 The error slot takes what the links slot leaves. When the row is too narrow,
 [too narrow](#too-narrow) says what goes. A click on the slot opens the links
-dialog, unless a modal element is open.
+dialog, unless a dialog is open.
 
 ### In each monitor state
 
-| State | Label | Status and control | Below the drawer |
+| State | Label | Status and control | Under the band |
 |---|---|---|---|
 | Starting up | `No session selected` | Blank | `Connecting to N sessions (M ready)`, as today |
 | No sessions | `No session selected` | Blank | `No sessions to show.` and any discovery-incomplete lines; no exit hint |
 | Rows, none selected | `No session selected` | Blank | `No session selected.` |
 | Selected, not connected (Starting, Awaiting resources, Unavailable, Disconnected before history) | The label | The status label; control blank | `No terminal content is available.`, as today |
-| The placeholder | The label | Status; `Not controlling` | The placeholder text, without a take-control hint |
-| Acquiring, restoring, controlling, scrolled back | The label | Status; control as today | The session |
-| A final or disconnected session's retained history | The label | The outcome or label; control blank | The read-only history, as today |
+| The take control screen | The label | Status; `Not controlling` | The take control screen's text, without a take-control hint |
+| Acquiring, restoring, controlling, scrolled back | The label | Status; control as today, `History` when scrolled back | The session |
+| A final, disconnected or link-lost session's retained history | The label | The outcome or label; `Read-only` | The history, with the [read-only history](#read-only-history) tab |
+| Snapshot mode | As it was | As it was; `Snapshot` | The frozen picture |
 
 ### The status bar
 
-One row on the drawer [tint](#chrome-on-and-off), or in reverse video where
-the tint cannot be made: the label in the session's colour on the left,
-then the status, control and key-mode slots, the error slot and the links
-slot as in the status drawer, and the palette hint on the right. While the
-[annotations editor](annotations.md#layout) is open the bar hides the hint,
-because the palette cannot open from inside it; the hint returns when the
-editor closes.
+With chrome off, or on a host under 8 rows, the band is the status bar: the
+same row on the drawer [tint](#chrome-on-and-off), or in reverse video where
+the tint cannot be made. Under 8 rows it replaces the chrome-on band at once,
+without sliding, until the host has 8 rows again.
 
 On a bar in reverse video, the cells of a coloured session's label are not in
 reverse video: they take the session's colour alone, as a status label's cells
@@ -228,8 +285,8 @@ reverse video with the rest of the bar.
 
 The setting `tui.status_bar.items` in the
 [configuration](../../guide/configuration.md#the-status-bar-items) chooses
-what the status drawer's inside row and the status bar show, in what order and
-how wide. One list drives both. Its **items** are:
+what the header shows, in what order and how wide, on the band and the status
+bar alike. Its **items** are:
 
 | Item | Shows |
 |---|---|
@@ -238,31 +295,24 @@ how wide. One list drives both. Its **items** are:
 | `key_mode` | The key-mode slot |
 | `error` | The error slot |
 | `links` | The [links slot](#the-links-slot) |
-| `label` | The label: name and title, with any machine |
+| `label` | The label: name and title |
 | `palette_hint` | The command-palette hint |
 
-**With no setting**, the drawer and the bar are exactly as above: the label
-and the hint in the drawer's top border, the inside row's slots at their
-widths, and the bar's order of label, slots, links and hint. That layout
-counts as two lists for [too narrow](#too-narrow): the top border's `label`,
-`palette_hint`, and the inside row's `status`, `control`, `key_mode`,
-`error`, `links`; the bar's list is `label`, `status`, `control`, `key_mode`,
-`error`, `links`, `palette_hint`.
+**With no setting**, the header is exactly as above: the label, the slots at
+their widths, then the links slot and the hint against the right edge. That
+layout counts as the list `label`, `status`, `control`, `key_mode`, `error`,
+`links`, `palette_hint`.
 
 **With the setting**, the list order is the display order, left to right,
-three spaces apart, and an item left out of the list is hidden. In the status
-drawer, `label` and `palette_hint` stay set into the top border, on the left
-and the right, and the other items fill the inside row in the list's order;
-in the status bar every item is in the one row. An empty list hides every
-item.
+three spaces apart, and an item left out of the list is hidden. An empty list
+hides every item.
 
 **Widths.** An item's `width` is a number of cells, or a percentage such as
-`"20%"` of the row it is in: the inside row, or the whole bar. A set width
-reserves exactly that space: shorter content is padded with spaces, longer
-content is cut with `…` at a cell-safe width. With no width an item takes its
-natural width, the width of what it shows now: so an item without a width
-moves the ones after it as its content changes. A percentage rounds down, and
-is at least 1 cell.
+`"20%"` of the header. A set width reserves exactly that space: shorter
+content is padded with spaces, longer content is cut with `…` at a cell-safe
+width. With no width an item takes its natural width, the width of what it
+shows now: so an item without a width moves the ones after it as its content
+changes. A percentage rounds down, and is at least 1 cell.
 
 The setting is read once at start-up, as every `tui` setting is; there is no
 command to change it while the monitor runs. An unknown item, an item listed
@@ -272,30 +322,204 @@ monitor does not read it.
 
 ### Too narrow
 
-When a row cannot fit its items, items are dropped from the end of its list
-first, one at a time, until the rest fit, with or without the setting. When
-it is the [links slot's](#the-links-slot) turn and the setting gives it no
-width, what follows its marks goes first, the name and
+**With no setting**, when the header cannot fit its items, the palette hint
+goes first, then the error slot, then the links slot, then the key-mode,
+control and status slots in turn. Last, the label is cut with `…` from its
+end: the title first, then the name.
+
+**With the setting**, items are dropped from the end of the list first, one
+at a time, until the rest fit. When the first item alone does not fit, it is
+cut with `…`, a label from its end as above.
+
+Either way, when it is the [links slot's](#the-links-slot) turn and the
+setting gives it no width, what follows its marks goes first, the name and
 `changes not followed` together; the marks go only when they do not fit
-either. There are no other cut rules. When the first item alone does not fit,
-it is cut with `…`. The label is cut from its end: the title first, then the name, and
-the machine last. Nothing marquees.
+either. The [pending-prefix cue](#the-pending-prefix-cue) is never dropped
+while it shows. There are no other cut rules, and nothing marquees.
+
+## The session frame
+
+With chrome on, on a host of at least 8 rows, half blocks frame the session in
+the selected session's colour, or in `tui.theme.drawer.selected` without one:
+`▄` along the top edge, `▀` along the bottom edge and `█` at each side. One
+cell of padding sits inside it, so the frame and padding cost the session four
+rows and four columns. The selected row of the small sessions drawer is
+framed the same way and joins the session frame like a tab, as
+[the sessions drawer](sessions-drawer.md#what-a-row-shows) shows. With chrome
+off, or under 8 rows, there is no frame and no padding, and the drawer keeps
+its tint or its bright black `│` edge.
+
+**The drawer focus cue.** While the sessions drawer has the keys,
+`Keys go to the sessions drawer · Esc returns to the session` sits in the
+frame's bottom edge, so it covers no output. Without the frame it is drawn
+reversed on the session's last line. It goes when the keys leave the drawer.
+
+**Colour preview.** While a colour is being picked in the
+[annotations editor](annotations.md), the session frame, the selected row's
+frame and name, and the band's label all show it.
+
+The [read-only history](#read-only-history) tab sits in the frame's top edge.
+
+## The machine chip
+
+A remote session's machine, the name of the relay it is reached through, is
+drawn as a **chip**: reversed in the default colours, padded one space each
+side (` laptop `). It appears:
+
+- in the sessions list's machine column;
+- in toasts about a session: the chip, a space, then the label, where
+  `laptop: ` used to start the label, and where a copy toast names the relay;
+- in the Delete confirmation;
+- in [link toasts](toasts.md#link-toasts): the relay's chip, then what
+  happened, such as ` buildbox ` then `Link lost`.
+
+The small drawer's rows keep the machine as plain text, the collapsed drawer
+shows no machine, and a local session has no chip. The sessions search still
+matches a machine's text. The chip's style is `tui.theme.machine`, whose
+default is `{ inverted = true }`; a user may set it quieter.
+
+Text that comes from a session or a relay, such as a title, a name or a
+note, is never drawn reversed in the chrome as a run of its own, so nothing a
+session writes can pass for a chip: a title or name that holds a machine's
+name and `: ` draws no chip (STA-10). A reversed highlight across a whole row
+is not such a run.
+
+## The pending-prefix cue
+
+From the moment the prefix is pressed until the next key is taken, or until
+a second prefix sends one prefix through, the key-mode slot reads
+`Direct · prefix…` or `Prefixed · prefix…` in bold, so the user knows the
+next key is a command. Where the header is too narrow the cue is `prefix…`
+alone. It is never dropped while it shows: the header drops its other items
+first. The status bar shows the same cue. With every drawer hidden there is
+no header, and so no cue. KEY-15 covers it.
+
+## Read-only history
+
+Over the retained history of a final, disconnected or link-lost session, a
+tab is set into the session frame's top edge, two cells in, bold and reversed
+in the frame's colour. With chrome off, or under 8 rows, it takes the
+history's top row at the left instead. It is cut with `…` at the frame's
+width. It reads:
+
+| State | Tab |
+|---|---|
+| Succeeded | `Succeeded · read-only history` |
+| Failed | `Failed (exit 2) · read-only history` |
+| Disconnected | `Disconnected · Reconnecting... · read-only history` |
+| A relay's link lost | `Link lost · Reconnecting... · read-only history` |
+| While dialled | `Dialling · Reconnecting... · read-only history` |
+| Recovery stopped | `<label> · Not reconnecting: <why> · read-only history` |
+| Proven gone | `Session no longer exists` |
+
+`Failed` shows its label as the status slot does, signal or hexadecimal code
+included. `<label>` is the session's status label, and `<why>` is the reason
+recovery stopped. The tab replaces the banner that was drawn reversed over the
+history's top row with `Reconnecting...`, `Not reconnecting: <reason>` or
+`Session no longer exists`, the wording
+[ADR 0007](../../../adr/0007-daemon-owned-virtual-terminal.md) records.
+`Older history is not shown` is unchanged. The tab has no theme element of
+its own.
+
+While the tab shows, the control slot reads `Read-only`. `History` stays for
+a live session scrolled back, and `Snapshot` wins over both. A key meant for
+the session flashes the tab, which turns plain for a beat, as
+[dropped keys](keys.md#dropped-keys) says.
+
+## Dialogs
+
+The dialogs are the command palette, the sessions list, the key bindings
+screen, the links dialog and confirmations. They share one look.
+
+- **The line.** With chrome on, one rounded line (`╭─╮│╰╯`) runs round a box
+  on the drawer tint, with the dialog's title set into its top edge. Rules
+  inside the box join the line (`├─┤`). The line is gray: the default
+  foreground moved 35% toward the background where the host reported its
+  colours and takes 24-bit colour, and bright black otherwise. It never takes
+  the session's colour. With chrome off there is no line, only a bold heading
+  inside, on the tint.
+- **Placement.** A dialog is centred, and never drawn over the band. It is at
+  most 72 cells wide for the palette, 92 for the links dialog, 96 for the key
+  bindings screen, which is also at most 80% of the host's height, and 110
+  for the sessions list. Below its cap a dialog takes the screen less one
+  cell on each side. On a host too small even for that, it fills the area
+  under the band. Its lists scroll and its text is cut with `…`. The links
+  dialog's table keeps its own narrowing (LNK-07).
+- **The palette** has no title: its `[ Type a command ]` field is its first
+  row. It is centred on its full height, so the field stays put while the
+  list filters.
+
+### The backdrop
+
+Behind a dialog, every cell, at the colours the host would draw it in, moves
+50% toward black, or 40% behind a confirmation. A dialog over a dialog darkens
+the first one again. Toasts are not darkened. This happens only where the
+host reported its colours and takes 24-bit colour; otherwise nothing is
+darkened.
+
+### Closing with a click
+
+A click outside a dialog closes it and does nothing else. For a confirmation
+it is Cancel. A form, a links form or a key being captured, stays open.
+
+### Placeholders
+
+An empty field in a dialog shows a
+[placeholder](../../../../GLOSSARY.md#attachment-and-control): italic text in
+the default foreground, inside the brackets after the cursor cell, saying what
+the field is for. It shows whether or not key hints are on and goes at the
+first character typed. The sessions list's search shows `Search sessions`,
+with no `Search ` label before it; the palette `Type a command`; the key
+bindings screen `Search commands`; the links forms `8 digits` and
+`host:port`. The annotations editor's fields have none.
+
+### Buttons
+
+Buttons take the focus. The links dialog's commands are always-shown buttons
+(`[ P Pair ] [ E Edit ] … [ Esc Close ]`, the key letters only while key
+hints are on); a form ends with `[ Cancel ] [ Pair ]`, `[ Cancel ] [ Save ]`
+or `[ Keep name ]`; a confirmation ends with
+`[ Cancel ] [ Terminate and remove ]`, the second in red.
+
+- Tab and Shift+Tab walk the list or the fields, then the buttons.
+- Left and Right move between buttons, and Space or Enter presses the
+  focused one. A click presses one too.
+- Enter in a field still does the form's default, and a relay command's
+  letter still works.
+- The focused button is bold on the highlight's [brightened fill](#colour),
+  or reversed where that cannot be drawn.
+- A row of buttons too wide for its dialog drops its key letters first, then
+  whole buttons, whose keys still work.
+
+## Scroll bars
+
+Every scroll bar, in the annotations editor's note, the sessions list, the
+palette, the links table, the key bindings screen and a session scrolled into
+its history, draws its thumb with the eighth blocks `▁▂▃▄▅▆▇█`, so each end
+of the thumb can stop at an eighth of a cell. The track is quiet: an RGB mix
+where the colours are known, bright black otherwise. The thumb is the default
+foreground, and at least one cell tall. With nothing to scroll only the track
+shows.
 
 ## The session's area
 
-The session's area is the host minus the status drawer's 3 rows, or the status
-bar's 1 row, or nothing while drawers are hidden, and minus a small sessions
-drawer's width. Drawers that cover the session, the annotations editor, the
-command palette and toasts never change it. Only a change of the host's size, of chrome, or of a drawer
-that shrinks the session resizes the selected controlled session.
+The session's area is the host minus the band's row, or nothing while every
+drawer is hidden; minus, with the session frame, the frame's and padding's
+four rows and four columns; minus a small or collapsed sessions drawer's
+width; and minus the [annotations editor's](annotations.md#layout) rows
+while it is open, since the editor resizes the session and never covers it.
+Dialogs and toasts never change it. Only a change of the host's size, of chrome, of a
+drawer that shrinks the session, or of the annotations editor opening,
+closing or showing or clearing its message row resizes the selected
+controlled session.
 
 ## Hiding every drawer
 
-The command "Hide all drawers" (prefix `H` by default) hides the status drawer
-or status bar and a small sessions drawer, and gives the session the whole
-host. While the large sessions drawer or the annotations editor is open the
-command is unavailable, and the command palette says
-why.
+The command "Hide all drawers" (`Ctrl+O` in Direct mode, the prefix then
+`Ctrl+O` in Prefixed mode, by default) hides the band, the session frame and
+a small or collapsed sessions drawer, and gives the session the whole host.
+While the sessions list or the annotations editor is open the command is
+unavailable, and the command palette says why.
 
 Running it again, or any command that opens a drawer, brings every hidden
 drawer back as it was.
@@ -312,31 +536,67 @@ While hidden, each notice the error slot would have shown appears as a toast
 instead, with a bright black border (`tui.theme.toast.notice`). Other toasts
 appear as usual.
 
+## The host's title
+
+**Implemented** ([#1504](https://github.com/jackgeek/climon2/issues/1504)).
+The monitor sets the host's window title to `🔗 climon2 (n)` while n sessions
+need attention, and to `🔗 climon2` while none do. n counts
+[host attention](../../../../GLOSSARY.md#status-and-attention) as the
+monitor's attention report does: every connected session the monitor shows,
+local or remote, whose status is `Needs attention`. The search, chrome, a
+text selection, toasts and the bell do not change it. The title is separate
+from that [attention report](../../protocol/monitor-host/README.md).
+
+The title is written once after the terminal is set up, then only when n
+changes. A session's own title never reaches the host's title. At start the
+monitor pushes the host's title on the host's title stack, and at orderly
+exit it pops it, as it clears its attention report; a host without a title
+stack keeps `🔗 climon2` after exit. There is no setting
+for the title, and the bell setting does not affect it. The bytes are in the
+[monitor-to-host title](../../protocol/monitor-host/title.md) page.
+
 ## Mouse
 
-A click on the palette hint opens the command palette. A click on the label
-opens the annotations editor. A click on the links slot opens the links
-dialog. Any other click or wheel event on the status
-drawer or status bar does nothing and never reaches the session.
+On the band:
+
+- a click on the palette hint opens the command palette;
+- a click on the label opens the annotations editor;
+- a click on the links slot opens the links dialog;
+- a click on `⌕` opens the sessions list, and on `≪` or `≫` runs Toggle
+  collapsed sessions drawer.
+
+Any other click or wheel event on the band or the session frame does nothing
+and never reaches the session. A click outside a dialog closes it, as
+[Dialogs](#closing-with-a-click) says. The wheel anywhere over the palette,
+the sessions list, the key bindings screen or the links dialog moves the
+highlight one row a notch, without wrapping and without acting; it does
+nothing while a key is being captured, while a links form is open, over a
+confirmation, or over the backdrop. A drag in the session selects text, as
+[text selection](text-selection.md#text-selection) says, and in
+[Snapshot mode](text-selection.md#snapshot-mode) every press anywhere on the
+screen selects text.
 
 ## Animation
 
 `tui.animations` turns animations on (the default) or off. With animations
-on, the status drawer slides down at start-up and when the drawers come back
-from hidden, and slides up when they are hidden. Switching between drawer and
-bar at the 8-row threshold, and exit, never animate.
+on, the band slides down at start-up and when the drawers come back from
+hidden, and slides up when they are hidden. Switching between the chrome-on
+band and the status bar at the 8-row threshold, and exit, never animate.
 
-A drawer that covers the session, and the annotations editor, fade the cells
-they cover as they reach them, and closing reverses it. When the terminal did
-not report its colours, nothing fades: the cells are simply covered. An animation never blocks input,
+The sessions list, which covers the session, fades the cells it covers as it
+reaches them, and closing reverses it. When the terminal did not report its colours,
+nothing fades: the cells are simply covered. An animation never blocks input,
 switching, resize or exit, and input during one acts on its end state at
 once: a key pressed while a drawer opens goes to the drawer. The session is
-resized once per change, never once per frame. With animations off every
+resized once per change, never once per frame. The annotations editor neither slides nor fades. With animations off every
 change is immediate.
 
 ## Acceptance
 
 CHR-01 to CHR-12 in the
-[acceptance matrix](acceptance.md#chrome-redesigned-interface), STA-09
-for the status labels' colours, and LNK-07 and LNK-09 for the links slot and
-the machine in the label, and CHR-13 to CHR-16 for the status bar items.
+[acceptance matrix](acceptance.md#chrome-redesigned-interface); STA-09 for
+the status labels' colours and STA-10 for the machine chip; KEY-15 for the
+pending-prefix cue; LNK-07 and LNK-09 for the links slot and a remote
+session's label; CHR-13 to CHR-16 for the status bar items; CLP-05 for
+Snapshot mode's cue; INP-06 for the read-only history tab's flash; and NOT-04
+for the host's title.

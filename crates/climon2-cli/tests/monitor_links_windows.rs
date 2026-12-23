@@ -35,7 +35,10 @@ use std::{
 };
 use support::{
     Home, Package, drawer,
-    hub::{Hub, LINKS, boxed, dialog_room, dialog_shown, escape, in_box, lists, shows, strip_says},
+    hub::{
+        Hub, LINKS, boxed, dialog_room, dialog_shown, escape, in_box, lists, rows, shows,
+        strip_says, table_row,
+    },
     requests::{Baseline, untouched},
     wait,
 };
@@ -492,20 +495,6 @@ fn close(monitor: &mut Terminal) {
     }
 }
 
-/// The table row whose cells are `cells`, padded as the dialog pads them
-/// on a hub monitor's host: NAME takes up to 20 cells, STATE 12, VERSION
-/// 14 and LAST LINKED 11, two apart, and ADDRESS the rest.
-fn table_row(cells: &[&str]) -> String {
-    let address = dialog_room() - (20 + 12 + 14 + 11 + 4 * 2);
-    let widths = [20, 12, 14, address, 11];
-    let padded: Vec<_> = cells
-        .iter()
-        .zip(widths)
-        .map(|(cell, width)| format!("{cell:width$}"))
-        .collect();
-    padded.join("  ").trim_end().to_owned()
-}
-
 /// Waits until the links dialog's table row reads `cells`.
 fn row(monitor: &mut Terminal, cells: &[&str]) {
     in_box(monitor, LINKS, &[&table_row(cells)]);
@@ -555,7 +544,7 @@ fn dlg_01_the_dialog_lists_every_relay_in_its_state(model: HostModel) {
     // With no relay remembered, the drawer has no machine column.
     lists(&mut monitor, &[&["Running", "Alpha"]]);
     let empty = open(&mut monitor);
-    let separator = "─".repeat(dialog_room());
+    let separator = "─".repeat(dialog_room() + 2);
     assert_eq!(
         empty,
         [
@@ -777,7 +766,7 @@ fn dlg_02_one_form_edits_a_relay_and_forget_asks_first(model: HostModel) {
         ]
     );
     monitor.send("\r").unwrap();
-    let cancelled = |screen: &str| !screen.contains("┌ Forget the relay ");
+    let cancelled = |screen: &str| !screen.contains("╭─ Forget the relay ");
     assert!(monitor.wait_for_screen(cancelled).is_ok());
     assert_eq!(names(&hub), ["box", "pi"], "Cancel forgets nothing");
     monitor.send("\x1b[3~").unwrap();
@@ -885,18 +874,36 @@ fn hos_01_a_hostile_relays_text_reaches_the_hub_monitor_as_inert_text(model: Hos
     let mut monitor = hub.framed_with(model, &[("CLIMON2_LOG", "trace")]);
     let baseline = Baseline::of(&monitor);
     toasted(&hub, [first, second]);
-    lists(
-        &mut monitor,
-        &[
-            &["local", "Alpha"],
-            &["Needs attention", NAME_SHOWN, TITLES_SHOWN[0]],
-            &["Needs attention", NAME_SHOWN, TITLES_SHOWN[1]],
-            &[
-                NAME_SHOWN,
-                "refused-cmd \\u{1b}[6nARG-SECRET \\u{9b}14tmore",
-            ],
-        ],
-    );
+    let all = |screen: &str| {
+        let rows = rows(screen).unwrap_or_default();
+        rows.len() == 4 && rows.iter().any(|row| row.contains("Alpha"))
+    };
+    if monitor.wait_for_screen(all).is_err() {
+        panic!("not the four sessions:\n{}", monitor.screen());
+    }
+    // The list cuts a long title (#1484): a search finds each row, and the
+    // band names it whole once it is selected.
+    for (search, status, whole) in [
+        ("1049lA", "Needs attention", TITLES_SHOWN[0]),
+        ("1049lB", "Needs attention", TITLES_SHOWN[1]),
+        (
+            "refused",
+            "Unavailable",
+            "refused-cmd \\u{1b}[6nARG-SECRET \\u{9b}14tmore",
+        ),
+    ] {
+        drawer::wait_open(&mut monitor);
+        monitor.send(search).unwrap();
+        lists(&mut monitor, &[&[status, NAME_SHOWN]]);
+        monitor.send("\r").unwrap();
+        drawer::wait_closed(&mut monitor);
+        let named = |screen: &str| screen.lines().next().is_some_and(|top| top.contains(whole));
+        if monitor.wait_for_screen(named).is_err() {
+            panic!("{whole:?} not in the band:\n{}", monitor.screen());
+        }
+        monitor.send("\x1dg").unwrap();
+    }
+    drawer::wait_open(&mut monitor);
     escape(&mut monitor);
     untouched(&monitor, &baseline, &hub.home);
 
@@ -906,7 +913,7 @@ fn hos_01_a_hostile_relays_text_reaches_the_hub_monitor_as_inert_text(model: Hos
     unmodal_then(&mut monitor, "\x1dl");
     shows(
         &mut monitor,
-        "evil]2;PWNED-NAME[2…  Linked        ]2;PWNED-RELE…",
+        "evil]2;PWNED-NAME[2…  Linked          ]2;PWNED-RELE…",
     );
     monitor.send("\x1b[3~").unwrap();
     shows(&mut monitor, &format!("Forget {NAME_SHOWN}?"));

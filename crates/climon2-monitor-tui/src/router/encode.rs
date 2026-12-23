@@ -48,7 +48,7 @@ impl Routed {
             | Self::Answer(_)
             | Self::Captured(..) => {}
             Self::Key(key) => key.encode(modes, out),
-            Self::Unknown(prefix, key) => {
+            Self::Unknown(prefix, key, _) => {
                 out.push(*prefix);
                 key.encode(modes, out);
             }

@@ -1,10 +1,11 @@
 //! How the small sessions drawer is drawn (sessions-drawer.md, "What a row
 //! shows"): each row a status line, its title and a separator; the
 //! highlighted row reversed but for its status label; a `▌` marking the
-//! selected session; a rounded border titled ` sessions ` with chrome on,
-//! the tint or an edge with it off. Pure.
-use super::{Place, SessionsDrawer, lines};
+//! selected session; a rule along its top, and the tint or an edge where
+//! no session frame sets it apart. Pure.
+use super::{Edge, Place, SessionsDrawer, lines};
 use crate::{
+    dialog,
     paint::HostCursor,
     theme::{self, Theme},
 };
@@ -13,12 +14,12 @@ use ratatui::{
     buffer::Buffer,
     layout::Rect,
     style::{Color, Modifier, Style},
-    widgets::{Block, BorderType, Clear, Widget},
+    widgets::{Clear, Widget},
 };
 use unicode_width::UnicodeWidthStr;
 
 /// Bright black, palette index 8 (SGR 90).
-pub(super) const BRIGHT_BLACK: Color = Color::DarkGray;
+const BRIGHT_BLACK: Color = Color::DarkGray;
 /// The selected session's marker.
 const MARKER: &str = "▌";
 /// The marker's colour while sessions have no colour of their own.
@@ -30,6 +31,8 @@ pub(crate) struct Look<'a> {
     pub(crate) rows: &'a [View],
     pub(crate) theme: Theme,
     pub(crate) tint: Option<Color>,
+    /// The line of every dialog, the large drawer's included.
+    pub(crate) line: Color,
     pub(crate) selected: Option<&'a SessionAt>,
     /// A hub monitor's status strip for the large drawer's highlight.
     pub(crate) strip: Option<&'a str>,
@@ -41,6 +44,15 @@ impl Look<'_> {
         let selected = self.selected?;
         let row = self.rows.iter().find(|row| row.id == *selected)?;
         row.annotations.color.map(crate::annotations::draw_colour)
+    }
+
+    /// How the large drawer is drawn as a dialog, `lined` or not.
+    pub(super) fn dialog(&self, lined: bool) -> dialog::Look {
+        dialog::Look {
+            lined,
+            line: self.line,
+            tint: self.tint,
+        }
     }
 }
 
@@ -111,7 +123,7 @@ impl SessionsDrawer {
             let style = coloured(look.theme, &row.annotations);
             (truncate(name.as_str(), cells).into_owned(), style)
         });
-        let separator = Style::new().fg(look.theme.colour(BRIGHT_BLACK));
+        let separator = look.theme.separator();
         let below = [
             name,
             Some((truncate(&row.label, cells).into_owned(), title)),
@@ -151,28 +163,26 @@ pub(super) fn marker(look: &Look<'_>, lines: Rect, buffer: &mut Buffer) {
 }
 
 /// The status line in `area`: the label on the left in its state's style
-/// alone, and for a remote session its machine on the right with one space
-/// after it, at least one space between. The machine is cut first, then
-/// the label, each with `…`.
+/// alone, padded one space each side, and for a remote session its machine
+/// on the right with one space after it, at least one space between. The
+/// machine is cut first, then the label, each with `…`.
 fn status(theme: Theme, row: &View, area: Rect, buffer: &mut Buffer) {
     let style = theme.status(row.state);
-    let pad = usize::from(style.add_modifier.contains(Modifier::REVERSED));
     let cells = usize::from(area.width);
-    let label = row.status.width() + 2 * pad;
+    let label = row.status.width() + 2;
     let machine = row
         .machine
         .as_deref()
         .filter(|machine| *machine != LOCAL)
         .map(|machine| (machine, cells.saturating_sub(label + 2)))
-        .filter(|(_, room)| *room > 0);
+        .filter(|(_, room)| *room != 0);
     if let Some((machine, room)) = machine {
         let shown = truncate(machine, room);
         let x = area.right() - 1 - shown.width() as u16;
         buffer.set_stringn(x, area.y, shown, room, Style::new());
     }
-    let room = cells.saturating_sub(2 * pad);
-    let text = truncate(&row.status, room);
-    let padded = format!("{0}{text}{0}", " ".repeat(pad));
+    let text = truncate(&row.status, cells.saturating_sub(2));
+    let padded = theme::padded(&text);
     let width = padded.width().min(cells) as u16;
     buffer.set_stringn(area.x, area.y, padded, cells, Style::new());
     theme::restyle(buffer, Rect { width, ..area }, style);
@@ -185,24 +195,32 @@ pub(crate) fn empty(look: &Look<'_>, place: Place, buffer: &mut Buffer) {
     frame(look, place, buffer);
 }
 
-/// The drawer's frame in `place`: with chrome on, a rounded border in the
-/// selected session's colour, bright black without one (#861), with
-/// ` sessions ` set into its top as text in the same colour; with it off,
-/// the tint, or a bright black `│` edge against the session where there is
-/// none.
+/// The drawer's frame in `place`: the large drawer's is a dialog's, titled
+/// `sessions`; the small drawer has a bright black `─` rule along its top
+/// under the band's heading, and with chrome off, or under 8 rows, the
+/// tint as well, or a bright black `│` edge against the session where there
+/// is none.
 pub(super) fn frame(look: &Look<'_>, place: Place, buffer: &mut Buffer) {
     let area = place.area;
-    let border = look.colour().unwrap_or(BRIGHT_BLACK);
-    let line = Style::new().fg(look.theme.colour(border));
-    if place.bordered {
-        Block::bordered()
-            .border_type(BorderType::Rounded)
-            .border_style(line)
-            .render(area, buffer);
-        let title = look.colour().map_or(line, |colour| look.theme.text(colour));
-        retitle(area, (line, title), buffer);
-        return;
+    let line = Style::new().fg(look.theme.colour(BRIGHT_BLACK));
+    match place.edge {
+        Edge::Dialog { lined } => {
+            look.dialog(lined).draw(area, "sessions", buffer);
+        }
+        Edge::Ruled { framed } => {
+            if !framed {
+                set_apart(look, area, line, buffer);
+            }
+            let width = usize::from(area.width);
+            let rule = look.theme.separator();
+            buffer.set_stringn(area.x, area.y, "─".repeat(width), width, rule);
+        }
     }
+}
+
+/// The tint over `area`, or a `│` edge in `line` down its right where
+/// there is none: chrome off.
+fn set_apart(look: &Look<'_>, area: Rect, line: Style, buffer: &mut Buffer) {
     match look.tint {
         Some(tint) => buffer.set_style(area, Style::new().bg(tint)),
         None => {
@@ -212,13 +230,4 @@ pub(super) fn frame(look: &Look<'_>, place: Place, buffer: &mut Buffer) {
             }
         }
     }
-}
-
-/// Moves the border's title one cell right, after `╭─`, as the status
-/// drawer sets its label, in the border's `line` style, its text in `title`.
-fn retitle(area: Rect, (line, title): (Style, Style), buffer: &mut Buffer) {
-    let width = usize::from(area.width.saturating_sub(2));
-    let (x, _) = buffer.set_stringn(area.x + 1, area.y, "─", width, line);
-    let room = width.saturating_sub(1);
-    buffer.set_stringn(x, area.y, " sessions ", room, title);
 }
