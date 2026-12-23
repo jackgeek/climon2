@@ -98,7 +98,8 @@ impl Told {
             self.listed = Some(Arc::clone(shown));
         }
         let changed = !(rows.is_empty() && gone.is_empty());
-        (first || changed).then(|| message(&rows, &gone, all || !first))
+        // Complete from the message that ends the first list on.
+        (first || changed).then(|| message(&rows, &gone, self.listed.is_some()))
     }
 
     /// The rows that are new or changed in `shown` and the references that

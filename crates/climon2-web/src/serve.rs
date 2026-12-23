@@ -72,8 +72,8 @@ impl<'a> Hall<'a> {
 
 /// Serves behind `doors` until `stopped` names the signal that stops the
 /// web monitor, and returns that signal, or until the monitor library's
-/// thread ends by itself, which is a failure. Each turn reads `clock` once, after
-/// its wait, and `records` records what is due then.
+/// thread ends by itself, which is a failure. Each turn reads `clock` once,
+/// after its wait, and `records` records what is due then.
 pub(crate) fn until_stopped(
     doors: Doors<'_>,
     clock: &mut dyn Clock,
@@ -85,16 +85,16 @@ pub(crate) fn until_stopped(
         if let Some(signal) = stopped() {
             return Ok(signal);
         }
-        if hall.board.is_left() {
-            return Err(io::Error::other("the monitor ended by itself"));
-        }
         timed(&mut hall, clock, records)?;
     }
 }
 
 /// One turn at the time `clock` reads once its wait is over, which is told
-/// when the turn has ended.
+/// when the turn has ended. There is none once the monitor has ended.
 fn timed(hall: &mut Hall<'_>, clock: &mut dyn Clock, records: &mut Records) -> io::Result<()> {
+    if hall.board.is_left() {
+        return Err(io::Error::other("the monitor ended by itself"));
+    }
     timed_after(ready, hall, clock, records)
 }
 
@@ -277,7 +277,7 @@ pub(crate) mod tests {
                 folder,
                 control,
                 board: Board::default(),
-                setup: Setup::of(&config).unwrap(),
+                setup: Setup::of(&config),
             }
         }
 

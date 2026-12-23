@@ -30,7 +30,7 @@ use crate::{
     visitors::Signed,
 };
 use climon2_platform::waiting::{Interest, Watch};
-use std::{net::TcpStream, sync::Arc, time::Duration};
+use std::{iter::repeat_n, net::TcpStream, sync::Arc, time::Duration};
 
 /// The most messages read from one web view, and the most written to it,
 /// before the others get their turn.
@@ -170,16 +170,18 @@ impl View {
     }
 
     /// A turn: lets a late one go, reads what it sent when it is `ready`,
-    /// and says what there is to say. One that seems silent is read first,
-    /// so that a web monitor that stood still for a while finds what came
-    /// meanwhile. False when its connection is over.
+    /// and says what there is to say. False when its connection is over.
     fn attended(&mut self, ready: bool, news: &News<'_>) -> bool {
-        let now = news.now;
-        if self.stage.late(now) {
-            return false;
-        }
+        !self.stage.late(news.now) && self.is_there(ready, news.now) && self.speaks(news)
+    }
+
+    /// Reads what it sent when it is `ready`. False when its connection is
+    /// over or was silent for too long. One that seems silent is read
+    /// first, so that a web monitor that stood still for a while finds what
+    /// came meanwhile.
+    fn is_there(&mut self, ready: bool, now: Duration) -> bool {
         let read = ready || self.stage.silent(now);
-        (!read || self.listens(now)) && !self.stage.silent(now) && self.speaks(news)
+        (!read || self.listens(now)) && !self.stage.silent(now)
     }
 
     /// Reads what it sent, a turn's worth at most. False when its
@@ -212,7 +214,7 @@ impl View {
     /// and no more than the browser takes. False when its connection is
     /// over.
     fn speaks(&mut self, news: &News<'_>) -> bool {
-        self.socket.flush(&self.stream) && (0..TURN_MESSAGES).all(|_| self.says(news))
+        self.socket.flush(&self.stream) && repeat_n((), TURN_MESSAGES).all(|()| self.says(news))
     }
 
     /// Says the next message, if there is one and the one before it is
@@ -273,7 +275,7 @@ impl Views {
     pub(crate) fn attend(&mut self, ready: &[bool], news: &News<'_>) {
         let mut ready = ready.iter().copied();
         self.views
-            .retain_mut(|view| view.attended(ready.next().unwrap_or(false), news));
+            .retain_mut(|view| view.attended(ready.next().unwrap_or_default(), news));
     }
 
     /// How many web views are connected.
@@ -318,7 +320,7 @@ mod tests {
             Self {
                 views: Views::default(),
                 shown: shown(0, &[]),
-                setup: Setup::of(&WebConfig::parse(b"").unwrap()).unwrap(),
+                setup: Setup::of(&WebConfig::parse(b"").unwrap()),
             }
         }
 
@@ -650,6 +652,21 @@ mod tests {
         // The one that stays is the third.
         drop(hall);
         assert_eq!(rest(&third), b"");
+    }
+
+    /// A web view that sends what is no WebSocket is let go: here a frame
+    /// of a kind that does not exist.
+    #[test]
+    fn a_web_view_that_sends_no_websocket_is_let_go() {
+        let mut hall = Hall::new();
+        let mut browser = hall.opened();
+        browser
+            .get_mut()
+            .write_all(&[0x83, 0x80, 0, 0, 0, 0])
+            .unwrap();
+        give_up::wait_for("the frame to arrive", || hall.arrived(0).then_some(()));
+        hall.turn(&[true], AT);
+        assert_eq!(hall.views.len(), 0);
     }
 
     /// A web view whose browser is gone is over at the next thing said to

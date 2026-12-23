@@ -118,7 +118,7 @@ impl Serving {
         running: &Running,
         bind: Bind<'_>,
     ) -> io::Result<Self> {
-        let setup = Setup::of(&config)?;
+        let setup = Setup::of(&config);
         let lock = locked(folder, running)?;
         let listeners = listen::loopback(running.port, bind)?;
         let control = Control::listen(Path::new(&running.socket))?;

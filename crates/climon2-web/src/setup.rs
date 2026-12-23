@@ -12,11 +12,11 @@ pub(crate) struct Setup(Value);
 
 impl Setup {
     /// What `config` sets.
-    pub(crate) fn of(config: &WebConfig) -> serde_json::Result<Self> {
-        let web = serde_json::to_value(config.web())?;
+    pub(crate) fn of(config: &WebConfig) -> Self {
+        let web = json!(config.web());
         let monitor = config.monitor();
         let clipboard = monitor.settings().limits.clipboard().bytes();
-        Ok(Self(json!({
+        Self(json!({
             "type": "setup",
             "wide_from_px": web["wide_from_px"],
             "header_items": web["header"]["items"],
@@ -25,7 +25,7 @@ impl Setup {
             "limits": { "clipboard_bytes": clipboard },
             // There is no push key yet: notifications come with #1418.
             "notifications": null,
-        })))
+        }))
     }
 
     /// The message for a web view of `paired`.
@@ -44,7 +44,7 @@ mod tests {
 
     fn message(config: &str) -> Value {
         let config = WebConfig::parse(config.as_bytes()).unwrap();
-        let setup = Setup::of(&config).unwrap();
+        let setup = Setup::of(&config);
         serde_json::from_str(&setup.message(&paired_at(HERE, "Phone"))).unwrap()
     }
 

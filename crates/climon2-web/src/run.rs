@@ -1,6 +1,8 @@
 //! The web monitor's run: its log, its start and how it stops.
 use crate::{
-    Error, clock, control,
+    Error,
+    clock::{self, Clock, Now},
+    control,
     library::{self, Library, Verdict},
     log::{self, Log},
     pair,
@@ -76,19 +78,40 @@ fn web(home: &Path, log: Log) -> io::Result<u32> {
     let mut clock = clock::web_clock();
     let started = clock.now();
     let mut records = Records::since(started, log, printed()?);
-    let listen = |family: Loopback, port| family.listen(port);
     let signal = library::executables()
         .and_then(|executables| {
-            let serving = start::start(home, &listen, started.wall)?;
-            records.started(started, &serving)?;
-            served(serving, monitor(home, executables), |doors| {
-                let stopped = || signals.termination_signal();
-                serve::until_stopped(doors, clock.as_mut(), &mut records, stopped)
-            })
+            let begun = Begun { started, signals };
+            begun.serve(home, executables, clock.as_mut(), &mut records)
         })
         .inspect_err(|error| tracing::error!(%error, "web monitor failed"))?;
     records.stopped(clock.now(), signal);
     Ok(128 + signal)
+}
+
+/// A run that has begun: when it did, and the signals that stop it.
+struct Begun {
+    started: Now,
+    signals: Signals,
+}
+
+impl Begun {
+    /// Starts the web monitor of the home `home`, says so, and serves until
+    /// a signal stops it, which it returns.
+    fn serve(
+        &self,
+        home: &Path,
+        executables: ExecutableHome,
+        clock: &mut dyn Clock,
+        records: &mut Records,
+    ) -> io::Result<u32> {
+        let listen = |family: Loopback, port| family.listen(port);
+        let serving = start::start(home, &listen, self.started.wall)?;
+        records.started(self.started, &serving)?;
+        served(serving, monitor(home, executables), |doors| {
+            let stopped = || self.signals.termination_signal();
+            serve::until_stopped(doors, clock, records, stopped)
+        })
+    }
 }
 
 /// The connections a web monitor has room for beside its monitor's: its

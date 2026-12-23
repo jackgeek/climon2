@@ -177,6 +177,44 @@ fn wmsg_01_a_web_view_is_told_the_state_once_and_then_its_changes() {
     package.assert_clean();
 }
 
+/// #1337: the web monitor takes control of no session by starting, and a
+/// web view that connects takes none. The one session here is what a
+/// monitor in a terminal would take at its start; the terminal that is in
+/// control of it still is while the web monitor runs. (It would take the
+/// session back once the web monitor left.)
+#[test]
+fn starting_the_web_monitor_takes_control_from_no_terminal() {
+    let package = Package::new();
+    let id = watched(&package, "Alpha");
+    let mut attach = package.command("c2");
+    attach.args(["attach", &id]);
+    let mut terminal = Terminal::spawn(attach, 24, 80).unwrap();
+    terminal.wait_for_text("SIZE 24 80").unwrap();
+    let (web, _clock) = stopped_clock(&package, "");
+    let browser = pair(&package, &web, "Phone");
+    let mut view = browser.view();
+    told(&mut view, 0, &[(&id, "running")]);
+    // A change that the session's daemon tells the web monitor of now comes
+    // after anything the web monitor asked of it at its start.
+    report_state(&package, "Alpha", "idle");
+    while !matches!(view.message()["rows"][0]["state"].as_str(), Some(state) if state != "running")
+    {
+    }
+
+    terminal.send("k").unwrap();
+    let got = package.isolation.home().join("Alpha.got");
+    give_up::wait_for("Alpha to get the key", || {
+        let got = fs::read_to_string(&got).ok();
+        let taken = terminal.screen().contains(VIEWED_ELSEWHERE);
+        assert!(!taken, "the web monitor took control");
+        got.filter(|got| got.contains('k'))
+    });
+    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    detach(&mut terminal, &id);
+    finish(&package);
+    package.assert_clean();
+}
+
 /// WMSG-01 (M25): a web view has 10 seconds from its sign-in to say
 /// `hello`, and not a millisecond less, on the test's clock. Each message
 /// out of turn closes the socket with 4007. A release archive has no clock
