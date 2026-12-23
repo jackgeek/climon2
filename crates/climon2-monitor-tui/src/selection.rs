@@ -132,16 +132,24 @@ impl Span<'_> {
 /// nothing; nothing for a mark that draws nothing, or for the second column
 /// of a wide character.
 fn shown(cell: &vt::Cell<'_>) -> String {
-    let (glyph, columns) = match cell.content {
-        Content::Narrow(glyph) => (glyph, 1),
-        Content::Wide(glyph) => (glyph, 2),
-        Content::Spacer => return String::new(),
+    let Some((glyph, columns)) = glyph(cell.content) else {
+        return String::new();
     };
     if cell.rendition.hidden || !draws(glyph.character) {
         return " ".repeat(columns);
     }
     let marks = glyph.combining.iter().copied().filter(|mark| draws(*mark));
     std::iter::once(glyph.character).chain(marks).collect()
+}
+
+/// The character `content` holds and the columns it covers, unless it is
+/// the second column of a wide one.
+fn glyph(content: Content<'_>) -> Option<(vt::Glyph<'_>, usize)> {
+    match content {
+        Content::Narrow(glyph) => Some((glyph, 1)),
+        Content::Wide(glyph) => Some((glyph, 2)),
+        Content::Spacer => None,
+    }
 }
 
 /// The characters that draw nothing: those Unicode says a display ignores
@@ -326,15 +334,26 @@ impl<T: Clone + PartialEq> Selecting<T> {
                 self.selection = None;
                 self.pressed = Some((home.clone(), pressed));
             }
-            Stroke::Drag => self.drag(home, point),
-            Stroke::Release => self.pressed = None,
-            Stroke::Copy => {
-                let (on, selection) = self.selection.take()?;
-                return selection.copy(lines).filter(|_| on == *home);
-            }
-            Stroke::Other => {}
+            Stroke::Copy => return self.copy(home, lines),
+            held => self.held(held, home, point),
         }
         None
+    }
+
+    /// What follows a press: its drag reaches `point`, or its release ends
+    /// it.
+    fn held(&mut self, stroke: Stroke, home: &T, point: Point) {
+        match stroke {
+            Stroke::Drag => self.drag(home, point),
+            Stroke::Release => self.pressed = None,
+            _ => {}
+        }
+    }
+
+    /// Ends the text selection, and returns its copy if it is on `home`.
+    fn copy(&mut self, home: &T, lines: &Lines<'_>) -> Option<Copy> {
+        let (on, selection) = self.selection.take()?;
+        selection.copy(lines).filter(|_| on == *home)
     }
 
     /// The drag of a press on `home` reaches `point`.

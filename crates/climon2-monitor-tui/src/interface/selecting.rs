@@ -28,10 +28,9 @@ impl Interface {
     /// session's view, and returns the copy it asks for, if any.
     fn stroke(&mut self, mouse: Mouse, cell: mouse::Cell) -> Option<Copy> {
         let rows = self.monitor.rows();
-        let home = self.monitor.selected()?;
         let session = self.monitor.session(&rows)?;
         let lines = selection::Lines::of(session.canvas.view()?);
-        self.selecting.report(mouse, cell, (home, &lines))
+        self.selecting.report(mouse, cell, (session.id, &lines))
     }
 
     /// Writes a copy the user's right-click asked for to the host, as one

@@ -164,19 +164,24 @@ pub(crate) enum Stroke {
 
 const ALT: u16 = 8;
 const RIGHT: u16 = 2;
+/// The strokes besides the left button's press, each by what a report is
+/// and its button.
+const STROKES: [((Kind, u16), Stroke); 3] = [
+    ((Kind::Motion, 0), Stroke::Drag),
+    ((Kind::Release, 0), Stroke::Release),
+    ((Kind::Press, RIGHT), Stroke::Copy),
+];
 
 impl Mouse {
     /// The stroke, whatever other modifiers were held.
     pub(crate) fn stroke(self) -> Stroke {
-        match (self.kind(), self.code & BUTTON) {
-            (Kind::Press, 0) => Stroke::Press {
-                alt: self.code & ALT != 0,
-            },
-            (Kind::Motion, 0) => Stroke::Drag,
-            (Kind::Release, 0) => Stroke::Release,
-            (Kind::Press, RIGHT) => Stroke::Copy,
-            _ => Stroke::Other,
+        let made = (self.kind(), self.code & BUTTON);
+        if made == (Kind::Press, 0) {
+            let alt = self.code & ALT != 0;
+            return Stroke::Press { alt };
         }
+        let stroke = STROKES.iter().find(|(by, _)| *by == made);
+        stroke.map_or(Stroke::Other, |(_, stroke)| *stroke)
     }
 
     /// Whether a button went down.
