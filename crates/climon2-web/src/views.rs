@@ -209,37 +209,105 @@ impl Open {
     /// violation: then nothing is changed. Every request is answered
     /// through [`Requests::answers`], which holds what all requests share.
     fn takes(&mut self, message: Message, browser: &Member, news: &mut News<'_>) -> bool {
-        let told = &mut self.told;
+        let requested = self.requested(message, browser, news);
+        requested.map_or_else(|taken| taken, |other| self.heard(&other))
+    }
+
+    /// Takes `message` when it is a request, of whichever family: gives
+    /// whether it was taken, as an error, and otherwise the message back.
+    fn requested(
+        &mut self,
+        message: Message,
+        browser: &Member,
+        news: &mut News<'_>,
+    ) -> Result<Message, bool> {
+        let message = self.settles(message, news)?;
+        let message = self.pairs(message, browser, news)?;
+        let message = self.gives_key(message, news)?;
+        self.notifies(message, browser, news)
+    }
+
+    /// Takes `message` when it is no request: a `ping` is to be answered,
+    /// a `pong` says nothing more, and anything else is not allowed after
+    /// `hello`.
+    fn heard(&mut self, message: &Message) -> bool {
         match message {
-            Message::Ping {} => self.asked = true,
-            Message::Pong {} => {}
-            Message::Hello(_) => return false,
+            Message::Ping {} => {
+                self.asked = true;
+                true
+            }
+            Message::Pong {} => true,
+            _ => false,
+        }
+    }
+
+    /// Takes `message` when it changes what all web views share: a
+    /// preference, or who is paired. Gives whether it was taken, as an
+    /// error, and otherwise the message back.
+    fn settles(&mut self, message: Message, news: &mut News<'_>) -> Result<Message, bool> {
+        match message {
             Message::PreferenceSet(PreferenceSet { id, name, value }) => {
                 let chooses = || chooses(&name, value, news.preferences);
-                return self.requests.answers(id, chooses);
-            }
-            Message::PairingStart { id, address } => {
-                let starts = || starts(&address, browser, news, told);
-                return self.requests.answers(id, starts);
-            }
-            Message::PairingApprove { id, name } => {
-                let approves = || Some(approves(&name, browser, news));
-                return self.requests.answers(id, approves);
-            }
-            // With none of its own under way it is as the request wants.
-            Message::PairingCancel { id } => {
-                return self.requests.answers(id, || {
-                    news.site.cancel(&browser.place);
-                    Some(Ok(()))
-                });
+                Err(self.requests.answers(id, chooses))
             }
             Message::BrowserRevoke { id, browser } => {
                 let revokes = || Some(news.revoking.revokes(&browser));
-                return self.requests.answers(id, revokes);
+                Err(self.requests.answers(id, revokes))
             }
+            other => Ok(other),
+        }
+    }
+
+    /// Takes `message` when it is a request of a pairing that the web
+    /// view's `browser` starts. Gives whether it was taken, as an error,
+    /// and otherwise the message back.
+    fn pairs(
+        &mut self,
+        message: Message,
+        browser: &Member,
+        news: &mut News<'_>,
+    ) -> Result<Message, bool> {
+        let told = &mut self.told;
+        match message {
+            Message::PairingStart { id, address } => {
+                let starts = || starts(&address, browser, news, told);
+                Err(self.requests.answers(id, starts))
+            }
+            Message::PairingApprove { id, name } => {
+                let approves = || Some(approves(&name, browser, news));
+                Err(self.requests.answers(id, approves))
+            }
+            // With none of its own under way it is as the request wants.
+            Message::PairingCancel { id } => Err(self.requests.answers(id, || {
+                news.site.cancel(&browser.place);
+                Some(Ok(()))
+            })),
+            other => Ok(other),
+        }
+    }
+
+    /// Takes `message` when it asks for the key that a browser subscribes
+    /// to notifications with. Gives whether it was taken, as an error, and
+    /// otherwise the message back.
+    fn gives_key(&mut self, message: Message, news: &mut News<'_>) -> Result<Message, bool> {
+        match message {
             Message::NotificationsKey { id } => {
-                return self.requests.gives(id, || Some(notifications::key(news)));
+                Err(self.requests.gives(id, || Some(notifications::key(news))))
             }
+            other => Ok(other),
+        }
+    }
+
+    /// Takes `message` when it is a request that changes the notifications
+    /// of the web view's `browser`. Gives whether it was taken, as an
+    /// error, and otherwise the message back.
+    fn notifies(
+        &mut self,
+        message: Message,
+        browser: &Member,
+        news: &mut News<'_>,
+    ) -> Result<Message, bool> {
+        match message {
             Message::NotificationsOn {
                 id,
                 endpoint,
@@ -247,18 +315,18 @@ impl Open {
                 secret,
             } => {
                 let turns_on = || notifications::turns_on(&endpoint, &key, &secret, browser, news);
-                return self.requests.answers(id, turns_on);
+                Err(self.requests.answers(id, turns_on))
             }
             Message::NotificationsOff { id } => {
                 let turns_off = || Some(notifications::turns_off(browser, news));
-                return self.requests.answers(id, turns_off);
+                Err(self.requests.answers(id, turns_off))
             }
             Message::NotificationsHideNames { id, hide } => {
                 let hides = || Some(notifications::hides(hide, browser, news));
-                return self.requests.answers(id, hides);
+                Err(self.requests.answers(id, hides))
             }
+            other => Ok(other),
         }
-        true
     }
 
     /// The next message for the web view of `browser`. None when there is
