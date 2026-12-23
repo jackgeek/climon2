@@ -125,27 +125,25 @@ pub enum Offer {
     Remove,
 }
 
-/// A confirmed Delete under way, as its row shows it.
+/// A confirmed Delete under way, as its row shows it: the row keeps the
+/// ordering group it had then and the time it sorted by, whatever becomes
+/// of its session, until it goes or the Delete fails (ST-17, ST-18; #2078).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Deleting {
-    Terminating,
-    Removing,
+struct Deleting {
+    state: SessionState,
+    group: Group,
+    at: SystemTime,
 }
 
 impl Deleting {
-    /// The Delete under way once `offer` is confirmed.
-    fn of(offer: Offer) -> Self {
-        match offer {
-            Offer::TerminateAndRemove => Deleting::Terminating,
-            Offer::Remove => Deleting::Removing,
-        }
-    }
-
-    fn state(self) -> SessionState {
-        match self {
-            Self::Terminating => SessionState::Terminating,
-            Self::Removing => SessionState::Removing,
-        }
+    /// The Delete under way once `offer` is confirmed on a row that sorts
+    /// by `at` in `group`.
+    fn of(offer: Offer, group: Group, at: SystemTime) -> Self {
+        let state = match offer {
+            Offer::TerminateAndRemove => SessionState::Terminating,
+            Offer::Remove => SessionState::Removing,
+        };
+        Self { state, group, at }
     }
 }
 
@@ -434,25 +432,22 @@ impl Row {
     }
 
     /// The row's ordering group, the time it sorts by within it, and its
-    /// display status, which a confirmed Delete under way replaces (#117).
-    fn standing(&self) -> (Group, SystemTime, Labelled) {
-        self.standing_while(None)
-    }
-
-    /// [`Row::standing`], while the row's relay may be down: what its rows
-    /// say, and since when, if it is.
+    /// display status, while its relay may be down: what its rows say, and
+    /// since when, if it is. A confirmed Delete under way holds all three
+    /// (#117, #2078).
     fn standing_while(&self, down: Option<(Label, SystemTime)>) -> (Group, SystemTime, Labelled) {
-        let (group, at, status) = self.undeleted(down);
-        let deleting = self.deleting.map(|deleting| deleting.state().into());
-        (group, at, deleting.unwrap_or(status))
+        match self.deleting {
+            Some(held) => (held.group, held.at, held.state.into()),
+            None => self.undeleted(down),
+        }
     }
 
     /// The row's ordering group, the time it sorts by within it, and its
-    /// status: a final outcome first, then the label of its relay's link
-    /// being down, since `down`, then a connected row's current status,
-    /// otherwise its not-connected condition since the monitor recorded
-    /// entering it. A down relay's rows sort where Disconnected rows sort
-    /// (#199, item 2).
+    /// status, whatever Delete is under way: a final outcome first, then
+    /// the label of its relay's link being down, since `down`, then a
+    /// connected row's current status, otherwise its not-connected condition
+    /// since the monitor recorded entering it. A down relay's rows sort
+    /// where Disconnected rows sort (#199, item 2).
     fn undeleted(&self, down: Option<(Label, SystemTime)>) -> (Group, SystemTime, Labelled) {
         let connected = matches!(self.connection, Connection::Connected { .. });
         match (self.ended, down, self.status.filter(|_| connected)) {
@@ -472,6 +467,16 @@ impl Row {
                 self.connection.state().into(),
             ),
         }
+    }
+
+    /// When its daemon's change to needing attention was, while the row is
+    /// connected, not final and needs attention now. The place a Delete
+    /// under way holds never counts: the attention jump, and whatever counts
+    /// as it does, goes by this and not by the group the row sorts in
+    /// (#2078).
+    fn needing_since(&self, down: Option<(Label, SystemTime)>) -> Option<SystemTime> {
+        let (group, at, _) = self.undeleted(down);
+        (group == Group::Status(State::NeedsAttention)).then_some(at)
     }
 
     /// The latest nonempty title, otherwise command plus arguments.
@@ -529,7 +534,7 @@ impl Row {
                 | Connection::LoadingSlowly
                 | Connection::Connected { status: true }
         );
-        waiting && self.recovery.is_none() && self.standing().0 == Group::Disconnected
+        waiting && self.recovery.is_none() && self.undeleted(None).0 == Group::Disconnected
     }
 
     /// What Enter does on this row, and what its canvas shows without a view.
@@ -951,10 +956,12 @@ impl Registry {
     /// shows the Delete under way. Returns what its client is for and the
     /// offer confirmed, unless nothing was offered.
     pub(crate) fn confirm(&mut self, id: &SessionAt) -> Option<(Subject, Offer)> {
+        let down = self.down_since(id.machine);
         let row = self.rows.get_mut(id)?;
         let offer = row.offer()?;
         let subject = row.listing.subject(id.machine);
-        row.deleting = Some(Deleting::of(offer));
+        let (group, at, _) = row.undeleted(down);
+        row.deleting = Some(Deleting::of(offer, group, at));
         row.kill_error = None;
         Some((subject, offer))
     }
@@ -988,7 +995,7 @@ impl Registry {
 
     /// The first row in row order that initial selection may take (spec
     /// #73, "Initial selection"): connected, its status known and not
-    /// final. The own session has no row.
+    /// final, whatever place its Delete holds. The own session has no row.
     pub(crate) fn eligible(&self) -> Option<SessionAt> {
         self.ordered()
             .into_iter()
@@ -997,10 +1004,10 @@ impl Registry {
     }
 
     /// The attention jump target (spec #73, "Attention jump target"): the
-    /// first row needing attention in row order, so the connected one whose
-    /// daemon change is newest, the lower full session ID on a tie. Only a
-    /// connected row that is not final shows its status, so acknowledged,
-    /// final, disconnected and not-connected rows never qualify.
+    /// connected row needing attention whose daemon change is newest, the
+    /// lower full session ID on a tie. Acknowledged, final, disconnected and
+    /// not-connected rows never qualify, nor does one for the place its
+    /// Delete holds ([`Row::needing_since`]).
     pub(crate) fn attention(&self) -> Option<SessionAt> {
         self.attentive().next()
     }
@@ -1011,12 +1018,16 @@ impl Registry {
         self.attentive().count()
     }
 
-    /// Every row that needs attention, in row order.
+    /// Every row that needs attention, the newest daemon change first, then
+    /// by ascending full session ID.
     fn attentive(&self) -> impl Iterator<Item = SessionAt> + use<> {
-        self.ordered()
-            .into_iter()
-            .filter(|(group, _)| *group == Group::Status(State::NeedsAttention))
-            .map(|(_, view)| view.id)
+        let needing = self.rows.iter().filter_map(|(id, row)| {
+            let since = row.needing_since(self.down_since(id.machine))?;
+            Some((Reverse(since), id.clone()))
+        });
+        let mut needing: Vec<_> = needing.collect();
+        needing.sort();
+        needing.into_iter().map(|(_, id)| id)
     }
 
     /// Whether `id`'s row still awaits its client: Starting, also once
@@ -1025,13 +1036,16 @@ impl Registry {
         self.rows.get(id).is_some_and(Row::starting)
     }
 
-    /// Every row as shown, with its ordering group, in row order.
+    /// Every row as shown, in row order, with the ordering group of its
+    /// status now: the one it sorts in, unless a Delete holds its place.
     fn ordered(&self) -> Vec<(Group, View)> {
         let mut rows: Vec<_> = self
             .rows
             .iter()
             .map(|(id, row)| {
-                let (group, at, status) = row.standing_while(self.down_since(id.machine));
+                let down = self.down_since(id.machine);
+                let (group, at, status) = row.standing_while(down);
+                let (now, changed, _) = row.undeleted(down);
                 let view = View {
                     id: id.clone(),
                     status: status.text,
@@ -1040,16 +1054,14 @@ impl Registry {
                     label: row.label(),
                     // A not-connected row's status holds since it sorts by:
                     // its relay's link going down, when that names it.
-                    since: [row.since, at][usize::from(group == Group::Disconnected)],
+                    since: [row.since, changed][usize::from(now == Group::Disconnected)],
                     annotations: crate::annotations::Annotations::default(),
                 };
-                ((group, Reverse(at)), view)
+                ((group, Reverse(at)), now, view)
             })
             .collect();
-        rows.sort_by(|(left, a), (right, b)| (left, &a.id).cmp(&(right, &b.id)));
-        rows.into_iter()
-            .map(|((group, _), view)| (group, view))
-            .collect()
+        rows.sort_by(|(left, _, a), (right, _, b)| (left, &a.id).cmp(&(right, &b.id)));
+        rows.into_iter().map(|(_, now, view)| (now, view)).collect()
     }
 }
 
@@ -1141,6 +1153,8 @@ mod tests {
     use super::*;
     use crate::state::labels;
     use std::time::Duration;
+
+    mod held;
 
     const OWN: &str = "00000000-0000-4000-8000-0000000000aa";
 
