@@ -533,9 +533,11 @@ in the browser and in the keyboard's settings.
 Decided on
 [Give the TUI the web view's look](https://github.com/jackgeek/climon2/issues/1455).
 The title is built ([#1504](https://github.com/jackgeek/climon2/issues/1504));
-so is the text selection's copy by a right-click
-([#1505](https://github.com/jackgeek/climon2/issues/1505)); the Copy
-selection command and Snapshot mode are not yet. A monitor's
+so is the text selection's copy, by a right-click
+([#1505](https://github.com/jackgeek/climon2/issues/1505)) and by the Copy
+selection command
+([#1507](https://github.com/jackgeek/climon2/issues/1507)); Snapshot mode is
+not yet. A monitor's
 [host](../../GLOSSARY.md#sessions) is the terminal it runs in. The monitor
 writes the host's window title and, at the user's request, the host's
 clipboard. The web view follows the same rules for its

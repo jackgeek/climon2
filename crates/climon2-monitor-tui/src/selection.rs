@@ -352,8 +352,9 @@ impl<T: Clone + PartialEq> Selecting<T> {
         }
     }
 
-    /// Ends the text selection, and returns its copy if it is on `home`.
-    fn copy(&mut self, home: &T, lines: &Lines<'_>) -> Option<Copy> {
+    /// Ends the text selection, and returns its copy if it is on `home`:
+    /// what a right-click asks for, and the Copy selection command (#1507).
+    pub(crate) fn copy(&mut self, home: &T, lines: &Lines<'_>) -> Option<Copy> {
         let (on, selection) = self.selection.take()?;
         selection.copy(lines).filter(|_| on == *home)
     }

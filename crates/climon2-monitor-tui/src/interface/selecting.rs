@@ -1,9 +1,10 @@
-//! Text selection in the session (#1505; text-selection.md): a press and
-//! its drag select, and a right-click copies. A program that takes mouse
-//! reports keeps every press; nothing here is sent to a session, and the
-//! host's clipboard is written only for a right-click on a text selection.
+//! Text selection in the session (#1505, #1507; text-selection.md): a
+//! press and its drag select, and a right-click or the Copy selection
+//! command copies. A program that takes mouse reports keeps every press;
+//! nothing here is sent to a session, and the host's clipboard is written
+//! only when the user asks for a text selection's copy, by either.
 use super::*;
-use selection::Copy;
+use selection::{Copy, Lines, Selecting};
 
 impl Interface {
     /// A report in the area of the session taking input, in `modes`, that
@@ -28,13 +29,42 @@ impl Interface {
     /// Gives the text selection its report at `cell` of the selected
     /// session's view, and returns the copy it asks for, if any.
     fn stroke(&mut self, mouse: Mouse, cell: mouse::Cell) -> Option<Copy> {
-        let rows = self.monitor.rows();
-        let session = self.monitor.session(&rows)?;
-        let lines = selection::Lines::of(session.canvas.view()?);
-        self.selecting.report(mouse, cell, (session.id, &lines))
+        self.selected(|selecting, on| selecting.report(mouse, cell, on))
     }
 
-    /// Writes a copy the user's right-click asked for to the host, as one
+    /// What `act` asks of the text selection, on the selected session and
+    /// the lines its view shows now; nothing while no session shows one.
+    fn selected(
+        &mut self,
+        act: impl FnOnce(&mut Selection, On<'_>) -> Option<Copy>,
+    ) -> Option<Copy> {
+        let rows = self.monitor.rows();
+        let session = self.monitor.session(&rows)?;
+        let lines = Lines::of(session.canvas.view()?);
+        act(&mut self.selecting, (session.id, &lines))
+    }
+
+    /// Whether the selected session has a text selection, which is when
+    /// Copy selection can run. Snapshot mode (#1508) is to make the command
+    /// available with none: the library's `copyable` rule and its
+    /// `Context` are where that goes.
+    pub(super) fn text_selected(&self) -> bool {
+        self.selecting.shown(self.monitor.selected()).is_some()
+    }
+
+    /// The Copy selection command (#1507): what a right-click on the text
+    /// selection does, by the same path. The text selection ends, and its
+    /// copy, as the selected session shows it now, is written or refused
+    /// with the same notice. It asks the library for no action and sends the
+    /// session nothing. In Snapshot mode (#1508) the command is to copy
+    /// the whole screen while nothing is selected; that copy starts here.
+    pub(super) fn copy_selection(&mut self) {
+        let copy = self.selected(|selecting, (home, lines)| selecting.copy(home, lines));
+        self.finish(copy);
+    }
+
+    /// Writes a copy the user asked for, by a right-click or by the Copy
+    /// selection command, to the host, as one
     /// clipboard write, and the notice says it was sent; one too large is
     /// not written, and the notice says that. The write is queued whole,
     /// and never dropped for a host that has yet to take its output.
@@ -50,6 +80,11 @@ impl Interface {
         }
     }
 }
+
+/// The text selection, each session's by its place.
+type Selection = Selecting<library::SessionAt>;
+/// The session a report or a copy is on, and the lines it shows.
+type On<'a> = (&'a library::SessionAt, &'a Lines<'a>);
 
 #[cfg(test)]
 mod tests {
@@ -95,6 +130,65 @@ mod tests {
             assert_eq!(sent(held, true, &plain), "");
             assert_eq!(sent(held + 2, false, &plain), "");
         }
+    }
+
+    /// CLP-04 (Monitor supplement, #1507): this interface offers Copy
+    /// selection, and without a text selection on the selected session the
+    /// command is unavailable with `No text selected`: its key writes
+    /// nothing to the host and says nothing. A
+    /// text selection left on a session that is not the selected one does
+    /// not make it available, and a run told there is one, as from a
+    /// palette opened before it ended, still writes and says nothing.
+    #[test]
+    fn clp_04_copy_selection_does_nothing_without_a_text_selection() {
+        use climon2_monitor::command::{Command, ConsumerCommand, Context, Unavailable};
+        let directory = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(directory.path()).unwrap();
+        let runtime = Runtime::prepared(&home);
+        let mut stopping = Stopping(started_with(&home, STILL), runtime);
+        let interface = &mut stopping.0;
+        let clock = std::sync::Arc::new(Still::at(climon2_platform::clock::epoch()));
+        interface.clock = clock.clone();
+        let copy = Command::Consumer(ConsumerCommand::CopySelection);
+        assert!(crate::keys::offered(copy));
+        let before = interface.output.pending().to_vec();
+        let unavailable = |interface: &mut super::Interface| {
+            let now = interface.now();
+            assert!(!now.text_selected);
+            let refused = interface.monitor.available(copy, &now);
+            assert_eq!(refused, Err(Unavailable::NoTextSelected));
+            assert_eq!(interface.command(copy), None);
+            let told = Context {
+                text_selected: true,
+                ..now
+            };
+            assert_eq!(interface.run(copy, &told), None);
+            assert_eq!(interface.output.pending(), before);
+            assert_eq!(interface.monitor.notice(clock.now()), None);
+        };
+        unavailable(interface);
+
+        let elsewhere = climon2_monitor::SessionAt::local(
+            "00000000-0000-4000-8000-000000000001".parse().unwrap(),
+        );
+        let model = crate::selection::tests::model(9, 2, b"one two");
+        let view = model.view();
+        let on = (&elsewhere, &super::Lines::of(&view));
+        let report = |code, released| Mouse {
+            code,
+            column: 1,
+            row: 1,
+            released,
+        };
+        let cell = |column| Cell { column, row: 1 };
+        let selecting = &mut interface.selecting;
+        selecting.report(report(0, false), cell(1), on);
+        selecting.report(report(32, false), cell(3), on);
+        selecting.report(report(0, true), cell(3), on);
+        assert!(selecting.shown(Some(&elsewhere)).is_some());
+        unavailable(interface);
+        let kept = interface.selecting.shown(Some(&elsewhere));
+        assert!(kept.is_some(), "no session shows it, so nothing ended it");
     }
 
     /// CLP-04 (Monitor supplement, #1505): a copy is one OSC 52 write of

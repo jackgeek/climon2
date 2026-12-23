@@ -14,11 +14,13 @@ impl Interface {
     }
 
     /// What the library is told of this interface now: the device's
-    /// context, and the links dialog's highlighted relay.
+    /// context, the links dialog's highlighted relay, and whether the
+    /// selected session has a text selection.
     pub(super) fn now(&self) -> Context {
         let relay = self.device.links.relay(&self.monitor.relays());
         Context {
             relay,
+            text_selected: self.text_selected(),
             ..self.device.context()
         }
     }
@@ -125,7 +127,7 @@ type Handler = fn(&mut Interface, &Context) -> Option<Ending>;
 
 /// Each consumer command this interface offers ([`keys::offered`]), and
 /// what it does for it.
-const HANDLERS: [(ConsumerCommand, Handler); 24] = [
+const HANDLERS: [(ConsumerCommand, Handler); 25] = [
     (ConsumerCommand::Exit, |interface, _| {
         interface.finish_editor();
         Some(Ending::Exit)
@@ -221,6 +223,10 @@ const HANDLERS: [(ConsumerCommand, Handler); 24] = [
     }),
     (ConsumerCommand::RevertField, |interface, _| {
         interface.revert_field();
+        None
+    }),
+    (ConsumerCommand::CopySelection, |interface, _| {
+        interface.copy_selection();
         None
     }),
 ];

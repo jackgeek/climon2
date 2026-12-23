@@ -172,10 +172,14 @@ then runs.
 
 ## What is built
 
-Built so far ([#1505](https://github.com/jackgeek/climon2/issues/1505)): the
+Built so far ([#1505](https://github.com/jackgeek/climon2/issues/1505),
+[#1507](https://github.com/jackgeek/climon2/issues/1507)): the
 drag and the Alt-drag, [who owns a press](#who-owns-a-press), the
-[drawing](#drawing), and the right-click's [copy](#copying) with its notices
-and its 64 KiB limit. A text selection is its session's alone, on the screen,
+[drawing](#drawing), and the [copy](#copying) by a right-click or by the
+Copy selection command, with its notices and its 64 KiB limit. Run from the
+palette, the command copies the text selection made before the palette
+opened, as the session shows it when the command runs. Until Snapshot mode
+is built, the command is available only while there is a text selection. A text selection is its session's alone, on the screen,
 normal or alternate, it was made on. The characters that draw nothing are
 those Unicode says a display ignores by default
 (`Default_Ignorable_Code_Point`); one that fills a cell of its own copies as
@@ -183,8 +187,8 @@ a space, as a concealed cell does. A copy with no text in it writes nothing.
 
 Not built yet: the double and triple click, the drag past an edge, read-only
 history, the rest of [what ends a text selection](#what-ends-a-text-selection)
-beyond a left click and a copy, the press from the sessions drawer, the Copy
-selection command and [Snapshot mode](#snapshot-mode).
+beyond a left click and a copy, the press from the sessions drawer and
+[Snapshot mode](#snapshot-mode).
 
 ## Out of scope
 
