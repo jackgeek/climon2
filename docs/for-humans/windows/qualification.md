@@ -513,12 +513,38 @@ the probe in `probes/terminal-look`:
 - whether a 64 KiB OSC 52 copy arrives whole;
 - how the half and eighth blocks draw in the host's default font.
 
-**None of these is measured on Windows yet.** Until they are, the limits the
-specification already states for any host apply: without the colour replies
-or 24-bit colour, highlights are reversed and nothing behind a dialog is
-darkened; without a title stack, the host keeps `🔗 climon2` after the
-monitor exits. The facts, and what is expected of each host, are in
-`docs/research/windows-terminal-look.md`.
+They were measured on 2026-12-23 in Windows Terminal 1.25 and VS Code 1.147,
+both with default settings. The limits that follow:
+
+- **Colour.** Both hosts answer the colour queries and draw 24-bit colour,
+  so highlights are brightened and the screen behind a dialog is darkened,
+  as on any host that does. In VS Code, text whose colour has too little
+  contrast with its background is drawn lighter than the monitor wrote it:
+  VS Code's `terminal.integrated.minimumContrastRatio` is 4.5 by default.
+  Backgrounds, frames and block characters keep their colour.
+- **The title.** Windows Terminal shows `🔗 climon2` and the count in the
+  tab and the window title. It keeps no title stack, so the monitor cannot
+  restore the earlier title itself. Started from `cmd` or PowerShell, the
+  tab shows the shell's own title again as soon as the monitor exits. VS
+  Code shows no title, and so no count, unless
+  `terminal.integrated.tabs.title` includes `${sequence}`; with that
+  setting it behaves as Windows Terminal does.
+- **The mouse.** Both hosts report Alt with a click or a drag. Neither
+  reports Shift: Shift with the mouse makes the host's own selection, which
+  Windows Terminal copies with Ctrl+C. In VS Code, Ctrl+C after such a
+  selection was seen to reach the program running in the terminal and to
+  copy nothing. A right-click reaches the monitor in
+  both. **VS Code also pastes the clipboard into the terminal on a
+  right-click**, as `terminal.integrated.rightClickBehavior` is `copyPaste`
+  by default on Windows, so the monitor receives the clipboard's text
+  between the right button's press and its release, as a bracketed paste.
+- **Copying.** An OSC 52 copy of 64 KiB, the monitor's largest, reaches the
+  clipboard whole in both hosts while the terminal has the focus.
+- **Half and eighth blocks.** Both hosts draw them without gaps at their
+  default font and size.
+
+The measurements, what was expected of each host, and what is still open
+are in `docs/research/windows-terminal-look.md`.
 
 ## Monitor link scenarios
 

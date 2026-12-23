@@ -17,7 +17,7 @@
 param(
   [Parameter(Mandatory)][ValidateSet('wt', 'vscode', 'other')][string]$HostName,
   [switch]$ByHand,
-  [string[]]$Steps = @('env', 'queries', 'colours', 'glyphs', 'title', 'mouse', 'clipboard')
+  [string[]]$Steps = @('env', 'queries', 'colours', 'glyphs', 'title', 'mouse', 'paste', 'clipboard')
 )
 . (Join-Path $PSScriptRoot 'lib.ps1')
 if (-not (Test-Path $ProbeExe)) { throw "build the probe first: cargo build --release --locked in $ProbeRoot" }
