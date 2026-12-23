@@ -150,12 +150,19 @@ test("a browser with no workers or no page cache has nothing of them to remove",
 test("what the browser refuses to remove does not keep the rest, and the page goes on", async () => {
   const refuses = () => Promise.reject(new Error("refused"));
   const did: Did = [];
-  // The browser lists neither.
+  // The browser lists neither: there is nothing to remove.
   await removed({
     address: ADDRESS,
     workers: { getRegistrations: refuses },
-    caches: { keys: refuses, delete: refuses },
+    caches: {
+      keys: refuses,
+      async delete(name: string) {
+        did.push(`delete ${name}`);
+        return true;
+      },
+    },
   });
+  expect(did).toEqual([]);
   // It lists no workers: the caches go all the same, and the other way round.
   await removed({
     address: ADDRESS,

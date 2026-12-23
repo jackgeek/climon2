@@ -32,14 +32,20 @@ export type Registration = {
   unregister(): Promise<boolean>;
 };
 
+/** The browser's workers: `navigator.serviceWorker`. */
+type Workers = { getRegistrations(): Promise<readonly Registration[]> };
+
+/** The browser's page cache: `caches`. */
+type Caches = { keys(): Promise<string[]>; delete(name: string): Promise<boolean> };
+
 /** What of the browser the removal uses. */
 export type Browser = {
   /** The address the page was loaded from, as the browser states it. */
   address: string;
-  /** Its workers, where it has any: `navigator.serviceWorker`. */
-  workers: { getRegistrations(): Promise<readonly Registration[]> } | undefined;
-  /** Its page cache, where it has one: `caches`. */
-  caches: { keys(): Promise<string[]>; delete(name: string): Promise<boolean> } | undefined;
+  /** Its workers, where it has any. */
+  workers: Workers | undefined;
+  /** Its page cache, where it has one. */
+  caches: Caches | undefined;
 };
 
 /**
@@ -55,23 +61,26 @@ export function own(registration: Registration, address: string): boolean {
   );
 }
 
-/** Unregisters every worker of `browser` but the web monitor's own. */
-async function unregistered({ address, workers }: Browser): Promise<void> {
-  const registrations = (await workers?.getRegistrations()) ?? [];
+/** Unregisters every worker of `workers` but the web monitor's own at `address`. */
+async function unregistered(address: string, workers: Workers): Promise<void> {
+  const registrations = await workers.getRegistrations().catch(() => []);
   const foreign = registrations.filter((registration) => !own(registration, address));
   await Promise.allSettled(foreign.map((registration) => registration.unregister()));
 }
 
-/** Deletes every cache of `browser`. */
-async function emptied({ caches }: Browser): Promise<void> {
-  const names = (await caches?.keys()) ?? [];
-  await Promise.allSettled(names.map((name) => caches?.delete(name)));
+/** Deletes every cache of `caches`. */
+async function emptied(caches: Caches): Promise<void> {
+  const names = await caches.keys().catch(() => []);
+  await Promise.allSettled(names.map((name) => caches.delete(name)));
 }
 
 /**
- * Removes from `browser` every worker but the web monitor's own, and every
- * cache. It is over when the browser has done all of it, or refused.
+ * Removes from the browser every worker but the web monitor's own, and
+ * every cache. It is over when the browser has done all of it, or refused.
  */
-export async function removed(browser: Browser): Promise<void> {
-  await Promise.allSettled([unregistered(browser), emptied(browser)]);
+export async function removed({ address, workers, caches }: Browser): Promise<void> {
+  await Promise.all([
+    workers ? unregistered(address, workers) : undefined,
+    caches ? emptied(caches) : undefined,
+  ]);
 }
