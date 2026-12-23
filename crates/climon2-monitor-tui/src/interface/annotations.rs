@@ -3,7 +3,7 @@
 //! library for, what the library says of them, and a host that shrinks
 //! under it.
 use super::*;
-use crate::annotations::{self, Editor, Part, Step};
+use crate::annotations::{self, Editor, Leave, Part, Step};
 use library::annotations::{Annotated, Annotations, ReadOnly};
 
 /// The notice raised when a host too small closes the editor.
@@ -15,7 +15,7 @@ impl Interface {
     /// Edit annotations, Rename, Colour or Note: opens the editor on
     /// `part`, on the highlighted row while the sessions drawer has the
     /// focus, otherwise on the selected session (KEY-05), bringing back
-    /// hidden drawers first.
+    /// hidden drawers first. An editor open without the keys has them back.
     pub(super) fn annotate(&mut self, part: Part, context: &Context) {
         let target = if context.drawer_focused {
             context.highlighted.clone()
@@ -55,8 +55,8 @@ impl Interface {
     }
 
     /// What the open editor makes of `input`, with its session's `values`:
-    /// a click focuses a field or chooses a swatch, and keys and pastes
-    /// edit.
+    /// a click may move the keys, any other mouse report does nothing, and
+    /// keys and pastes edit.
     fn editor_step(
         &mut self,
         input: &Routed,
@@ -64,7 +64,8 @@ impl Interface {
         writable: bool,
     ) -> Option<Step> {
         if let Routed::Mouse(mouse) = input {
-            return self.editor_click(*mouse, values, writable);
+            let click = mouse.gesture() == mouse::Gesture::Click;
+            return click.then(|| self.editor_click(*mouse, values, writable))?;
         }
         let press = annotations::press(input)?;
         let editor = self.device.editor.as_mut()?;
@@ -80,20 +81,44 @@ impl Interface {
         self.keymap.local(Scope::AnnotationsEditor, key)
     }
 
-    /// A click on a field focuses it, and on a swatch chooses it; a click
-    /// anywhere else does nothing.
+    /// A click on the editor is its own ([`Editor::pressed`]); one in the
+    /// session or on a row of the small sessions drawer gives the keys
+    /// back; one anywhere else does nothing.
     fn editor_click(&mut self, mouse: Mouse, values: &Annotations, writable: bool) -> Option<Step> {
-        let click = mouse.gesture() == mouse::Gesture::Click;
-        let (part, swatch) = self
-            .device
-            .screen
-            .on_editor(mouse.host_cell())
-            .filter(|_| click)?;
+        let screen = &self.device.screen;
+        let cell = mouse.host_cell();
+        if screen.over_editor(cell) {
+            let at = screen.on_editor(cell);
+            let editor = self.device.editor.as_mut()?;
+            return Some(editor.pressed(at, values, writable));
+        }
+        let leave = self.leaving_to(mouse)?;
         let editor = self.device.editor.as_mut()?;
-        Some(match swatch {
-            Some(swatch) => editor.swatch(swatch, values, writable),
-            None => editor.clicked(part, values, writable),
-        })
+        Some(editor.release(leave, values, writable))
+    }
+
+    /// Where a click outside the editor has the keys go: to the session it
+    /// is in, or to the one whose row in the small sessions drawer it is on.
+    fn leaving_to(&self, mouse: Mouse) -> Option<Leave> {
+        if self.in_session(mouse) {
+            return Some(Leave::Session);
+        }
+        let rows = self.monitor.rows();
+        let place = self.drawer_place()?;
+        let row = self.device.drawer.row_at(mouse, &rows, place);
+        row.map(Leave::Row)
+    }
+
+    /// A mouse report on the editor while it is open without the keys, and
+    /// nothing covers it: a click gives it the keys, and any other report
+    /// goes no further. Says whether it took it.
+    pub(super) fn editor_mouse(&mut self, mouse: Mouse) -> bool {
+        let screen = &self.device.screen;
+        let taken = !self.device.covered() && screen.over_editor(mouse.host_cell());
+        if taken {
+            self.editor_input(&Routed::Mouse(mouse));
+        }
+        taken
     }
 
     /// Revert field: the focused field's value from when it was focused.
@@ -105,13 +130,23 @@ impl Interface {
         self.stepped(step.unwrap_or_default());
     }
 
-    /// Does what the editor asked: saves its changes, and closes.
+    /// The keys have left the editor for `leave`.
+    fn left_for(&mut self, leave: Leave) {
+        match leave {
+            Leave::Closed => self.close_editor(),
+            Leave::Session => self.keys_to_session(),
+            Leave::Row(id) => self.keys_to_row(id),
+        }
+    }
+
+    /// Does what the editor asked: saves its changes, and has the keys
+    /// leave it.
     fn stepped(&mut self, step: Step) {
         for change in step.saves {
             self.save(change);
         }
-        if step.close {
-            self.close_editor();
+        if let Some(leave) = step.leave {
+            self.left_for(leave);
         }
     }
 
@@ -141,8 +176,25 @@ impl Interface {
         });
         self.stepped(Step {
             saves: saves.unwrap_or_default(),
-            close: true,
+            leave: Some(Leave::Closed),
         });
+    }
+
+    /// The attention jump closes an editor that holds the keys, saving its
+    /// field first; one without them stays, and follows the jump.
+    pub(super) fn jumping(&mut self) {
+        if self.device.editing() {
+            self.finish_editor();
+        }
+    }
+
+    /// An editor without the keys is on the session selected now, whatever
+    /// selected it.
+    pub(super) fn follow_selected(&mut self) {
+        let selected = self.monitor.selected();
+        if let Some((editor, id)) = self.device.editor.as_mut().zip(selected) {
+            editor.follow(id);
+        }
     }
 
     /// What the library said of `id`'s annotations, while the editor is
@@ -258,7 +310,7 @@ fn read_only(why: ReadOnly, edited: bool) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{Runtime, Stopping, started, started_with};
+    use super::super::tests::{Runtime, STILL, Stopping, started, started_on, started_with};
     use super::{HOST_TOO_SMALL, read_only, unsupported};
     use crate::router::Routed;
     use crate::{
@@ -471,5 +523,175 @@ mod tests {
         let later = now + std::time::Duration::from_secs(3600);
         assert!(interface.settled(later));
         assert!(!interface.settled(later), "once");
+    }
+
+    /// An interface on a 100x30 host with the small drawer open and two
+    /// sessions listed, which this machine cannot judge and so never
+    /// connects to: the ids of its rows, in order, the first selected.
+    fn listing(home: &std::path::Path) -> (super::Interface, [SessionAt; 2]) {
+        let sessions = home.join("sessions");
+        std::fs::create_dir_all(&sessions).unwrap();
+        // Unix cannot judge pid 0; Windows cannot prove this process dead.
+        let own = std::process::id();
+        let start = climon2_platform::process::start_time(own).unwrap();
+        let (pid, start) = [(own, start.unwrap()), (0, 0)][usize::from(cfg!(unix))];
+        let place = home.to_str().unwrap().replace('\\', "\\\\");
+        for last in [1, 2] {
+            let id = format!("00000000-0000-4000-8000-00000000000{last}");
+            let metadata = format!(
+                r#"{{"format_version":1,"session_id":"{id}","socket_path":"{place}",
+                "daemon_pid":{pid},"daemon_start_time":{start},"command":"vim","args":[],
+                "cwd":"{place}","depth":1,"created_at":"2026-11-28T10:00:00.000Z",
+                "climon2_version":"0.1.0"}}"#
+            );
+            std::fs::write(sessions.join(format!("{id}.pty")), metadata).unwrap();
+        }
+        let size = TerminalSize {
+            cols: 100,
+            rows: 30,
+        };
+        let mut interface = started_on(home, STILL, size);
+        crate::give_up::wait_for("both sessions listed", || {
+            let events = interface.monitor.step(&super::System, &interface.device);
+            interface.deliver(events);
+            (interface.monitor.rows().len() == 2).then_some(())
+        });
+        interface.sessions_drawer();
+        interface.device.drawer.unfocus();
+        let rows = interface.monitor.rows();
+        let ids = [0, 1].map(|row: usize| rows[row].id.clone());
+        let first = super::Choice::Select(ids[0].clone());
+        interface.ask(super::library::Action::Choose(first));
+        painted(&mut interface);
+        (interface, ids)
+    }
+
+    /// Places the editor and draws a frame, the host having taken all that
+    /// came before.
+    fn painted(interface: &mut super::Interface) {
+        interface.placed();
+        interface.output = crate::host::Output::default();
+        interface.show().unwrap();
+    }
+
+    /// The field with the keys, and whether the session is covered.
+    fn keys(interface: &super::Interface) -> (Option<Part>, bool) {
+        let editor = interface.device.editor.as_ref().expect("open");
+        let covered = super::Consumer::presence(&interface.device) == super::Presence::Covered;
+        (editor.focused(), covered)
+    }
+
+    /// The mouse report `code` at host cell `(column, row)`, from 0.
+    fn report(interface: &mut super::Interface, code: u8, (column, row): (u16, u16)) {
+        let report = format!("\x1b[<{code};{};{}M", column + 1, row + 1);
+        interface.input(report.as_bytes()).unwrap();
+        painted(interface);
+    }
+
+    const NOTE: (u16, u16) = (70, 27);
+    const HEADING: (u16, u16) = (35, 24);
+    const SESSION: (u16, u16) = (60, 10);
+    /// Between the session's area and the editor: the session frame.
+    const FRAME: (u16, u16) = (60, 23);
+
+    /// ANN-04 (Monitor supplement, #1495): a click in the session, not one
+    /// on its frame nor the wheel, gives it the keys, from a drawer focused
+    /// under the editor too; the editor stays, the session no longer
+    /// covered. On the editor a click takes them, on the field clicked or
+    /// the one that last had them, and the wheel does not; a click on a
+    /// drawer row switches, the editor following; under a dialog the editor
+    /// gets nothing.
+    #[test]
+    fn ann_04_clicks_move_the_keys_and_the_editor_follows_the_selection() {
+        let directory = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(directory.path()).unwrap();
+        let runtime = Runtime::prepared(&home);
+        let (interface, [first, second]) = listing(&home);
+        let mut stopping = Stopping(interface, runtime);
+        let interface = &mut stopping.0;
+        let on =
+            |interface: &super::Interface| interface.device.editor.as_ref().unwrap().id().clone();
+        // Opened from the drawer, on the row it highlights.
+        interface.input(b"\x13\x1b[B\x12").unwrap();
+        painted(interface);
+        assert_eq!(
+            (on(interface), keys(interface)),
+            (second.clone(), (Some(Part::Name), true))
+        );
+        for (code, cell) in [(0, FRAME), (64, SESSION), (0, HEADING)] {
+            report(interface, code, cell);
+            assert_eq!(keys(interface), (Some(Part::Name), true), "{code} {cell:?}");
+        }
+        report(interface, 0, SESSION);
+        assert_eq!(
+            (on(interface), keys(interface)),
+            (first.clone(), (None, false))
+        );
+        assert!(!interface.device.drawer.is_focused());
+
+        report(interface, 65, NOTE);
+        assert_eq!(keys(interface), (None, false));
+        interface.input(b"\x10").unwrap();
+        assert!(!interface.editor_mouse(super::Mouse {
+            code: 0,
+            column: 71,
+            row: 28,
+            released: false
+        }));
+        interface.input(b"\x1b\x1b[I").unwrap();
+        for (cell, part) in [(NOTE, Part::Note), (HEADING, Part::Note)] {
+            report(interface, 0, cell);
+            assert_eq!(keys(interface), (Some(part), true));
+            report(interface, 0, SESSION);
+            assert_eq!(keys(interface), (None, false));
+        }
+
+        report(interface, 0, NOTE);
+        let rows = interface.monitor.rows();
+        let place = interface.drawer_place().unwrap();
+        let row = (0..30).find(|&row| {
+            let mouse = super::Mouse {
+                code: 0,
+                column: 4,
+                row: row + 1,
+                released: false,
+            };
+            interface.device.drawer.row_at(mouse, &rows, place) == Some(second.clone())
+        });
+        report(interface, 0, (3, row.unwrap()));
+        assert_eq!(interface.monitor.selected(), Some(&second));
+        assert_eq!(interface.device.drawer.highlight(), Some(&second));
+        assert_eq!((on(interface), keys(interface)), (second, (None, false)));
+    }
+
+    /// ANN-08, KEY-04 and KEY-14 (Monitor supplement, #1495): without the
+    /// keys the editor stays through the attention jump and lets the focus
+    /// commands act, and `Ctrl+R` is Rename, which gives it the keys; with
+    /// them the jump closes it.
+    #[test]
+    fn ann_08_commands_act_past_an_editor_without_the_keys() {
+        let directory = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(directory.path()).unwrap();
+        let runtime = Runtime::prepared(&home);
+        let (interface, _) = listing(&home);
+        let mut stopping = Stopping(interface, runtime);
+        let interface = &mut stopping.0;
+        interface.input(b"\x1dn").unwrap();
+        painted(interface);
+        assert_eq!(keys(interface), (Some(Part::Note), true));
+        report(interface, 0, SESSION);
+        interface.input(b"\x06").unwrap();
+        assert_eq!(keys(interface), (None, false), "the jump leaves it");
+        interface.input(b"\x1d\t").unwrap();
+        assert!(interface.device.drawer.is_focused());
+        interface.input(b"\x1d\t").unwrap();
+        assert!(!interface.device.drawer.is_focused());
+        let key = Routed::Key(crate::router::Key::Bytes(b"\x12".to_vec()));
+        assert_eq!(interface.local_command(&key), None);
+        interface.input(b"\x12").unwrap();
+        assert_eq!(keys(interface), (Some(Part::Name), true));
+        assert!(interface.local_command(&key).is_some());
+        interface.input(b"\x06").unwrap();
+        assert!(interface.device.editor.is_none(), "the jump closes it");
     }
 }

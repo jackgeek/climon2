@@ -26,6 +26,15 @@ impl Characters {
         Some(Cow::Owned(Routed::Key(Key::Bytes(character))))
     }
 
+    /// What goes on for `input`, whatever takes it: `input` itself unless
+    /// a character is begun, and otherwise as [`Characters::whole`] says.
+    pub(crate) fn resumed(&mut self, input: Routed) -> Option<Routed> {
+        if self.0.is_empty() {
+            return Some(input);
+        }
+        self.whole(&input).map(Cow::into_owned)
+    }
+
     /// The character `byte` completes, if any. A byte that cannot follow
     /// those before it discards them, and may itself begin a character.
     fn pushed(&mut self, byte: u8) -> Option<Vec<u8>> {
@@ -114,5 +123,21 @@ mod tests {
         assert_eq!(characters.whole(&focus).as_deref(), Some(&focus));
         let ends = characters.whole(&key(b"\xa9")).map(Cow::into_owned);
         assert_eq!(ends, Some(key("é".as_bytes())));
+    }
+
+    /// ANN-04 (pure supplement, #1495): what takes the keys next gets a
+    /// character begun before it whole, or the key that ended it; with none
+    /// begun every key goes on as it came, a lone byte too.
+    #[test]
+    fn ann_04_a_character_begun_goes_on_whole() {
+        let mut characters = Characters::default();
+        assert_eq!(characters.resumed(key(b"\xc3")), Some(key(b"\xc3")));
+        assert_eq!(characters.whole(&key(b"\xe7")), None);
+        assert_eq!(characters.resumed(key(b"\x95")), None);
+        assert_eq!(characters.resumed(key(b"\x8c")), Some(key("界".as_bytes())));
+        assert_eq!(characters.resumed(key(b"\x8c")), Some(key(b"\x8c")));
+        assert_eq!(characters.whole(&key(b"\xe7")), None);
+        assert_eq!(characters.resumed(key(b"a")), Some(key(b"a")));
+        assert_eq!(characters.resumed(key(b"\x95")), Some(key(b"\x95")));
     }
 }

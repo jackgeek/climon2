@@ -8,10 +8,10 @@ impl Interface {
     /// Focus next area and Focus previous area (#1499; keys.md, "Areas and
     /// Tab"): from the session both give the small drawer the focus, and
     /// from it both give it back, as Escape does. Drawers all hidden come
-    /// back first. While the annotations editor is open it keeps the keys:
-    /// moving on from it is #1500's.
+    /// back first. While the annotations editor holds the keys it keeps them:
+    /// moving on from it, and to it, is #1500's.
     pub(super) fn focus_area(&mut self) {
-        if self.device.editor.is_some() {
+        if self.device.editing() {
             return;
         }
         if self.device.drawer.is_focused() && !self.device.chrome().hidden {

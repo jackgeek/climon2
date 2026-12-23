@@ -17,7 +17,7 @@ use crate::{
 };
 use climon2_core::{config::tui::Width, protocol::TerminalSize};
 use climon2_monitor::{SessionAt, View};
-use ratatui::layout::{Position, Rect};
+use ratatui::layout::Rect;
 
 mod beside;
 mod blocks;

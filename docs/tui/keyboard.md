@@ -186,10 +186,9 @@ annotations editor they move the keys on.
 the drawer. The keys specification has the full rules.
 
 Not built yet: jumping between areas inside the interface and plain `Tab`
-walking on from one area to the next ([#1500](https://github.com/jackgeek/climon2/issues/1500)), and the annotations editor
-giving up the keys while it stays open ([#1495](https://github.com/jackgeek/climon2/issues/1495)). Today the focus commands
-move the keys between the session and the drawer, and do nothing from an open
-editor, whose `Tab` wraps among its own fields.
+walking on from one area to the next ([#1500](https://github.com/jackgeek/climon2/issues/1500)). Today the focus commands
+move the keys between the session and the drawer, and do nothing while the
+annotations editor holds the keys; its `Tab` wraps among its own fields.
 
 ### Keys in one place
 

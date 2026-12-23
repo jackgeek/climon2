@@ -390,7 +390,8 @@ impl Interface {
     /// Delivers the library's `events` to the host and to what the
     /// interface shows: attention reports, the title and the bell go to the host, a
     /// selection closes every modal over it, and a removed row moves the
-    /// sessions drawer's highlight.
+    /// sessions drawer's highlight. An annotations editor without the keys
+    /// follows whatever that selected.
     fn deliver(&mut self, events: Vec<library::Event>) {
         let taken = self.output.idle();
         for event in events {
@@ -399,6 +400,7 @@ impl Interface {
         if taken {
             self.report();
         }
+        self.follow_selected();
         self.unlisted();
     }
 

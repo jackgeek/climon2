@@ -55,7 +55,7 @@ impl Interface {
     /// jump closes every modal element first (KEY-04).
     fn library_command(&mut self, command: LibraryCommand, context: &Context) {
         if command == LibraryCommand::Jump {
-            self.finish_editor();
+            self.jumping();
             self.device.close_modals();
         }
         if let Some(action) = self.monitor.command(command, context) {

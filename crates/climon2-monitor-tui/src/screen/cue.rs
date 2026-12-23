@@ -10,7 +10,7 @@ const CUE: &str = "Keys go to the sessions drawer · Esc returns to the session"
 
 impl Scene<'_> {
     /// Whether the keys go to the small sessions drawer: it has the focus,
-    /// and no dialog, confirmation or annotations editor takes them.
+    /// and no dialog, confirmation or annotations editor has them.
     pub(super) fn drawer_has_keys(&self) -> bool {
         self.drawer.is_focused() && !self.covered() && self.asking.is_none()
     }
@@ -44,7 +44,7 @@ impl Screen {
         }
         Rect {
             x: left + FRAME,
-            y: self.size.rows - 1,
+            y: self.size.rows.saturating_sub(self.editor_rows() + 1),
             width: self.size.cols.saturating_sub(left + 2 * FRAME),
             height: 1,
         }

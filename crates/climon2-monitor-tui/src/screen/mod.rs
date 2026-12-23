@@ -221,7 +221,7 @@ pub(crate) fn covered(
 impl Scene<'_> {
     fn covered(&self) -> bool {
         let covering = (self.drawer.is_large(), self.links, self.bindings);
-        self.palette.is_open() || self.editing.is_some() || covered(covering)
+        self.palette.is_open() || self.edits() || covered(covering)
     }
 }
 

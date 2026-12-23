@@ -64,8 +64,7 @@ meant for a button cannot land on the toast and dismiss it instead. See
 - The wheel over the backdrop does nothing and does not close the dialog.
 - The annotations editor is modal only while it holds the keys: a click in
   the session or on a drawer row saves the focused field and gives the keys
-  back, and the editor stays open. Not built yet ([#1495](https://github.com/jackgeek/climon2/issues/1495)): today it is
-  modal until it closes.
+  back, and the editor stays open.
 
 ## Animation
 

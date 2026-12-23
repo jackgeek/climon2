@@ -90,7 +90,8 @@ impl Editor {
     }
 
     /// Draws the editor in the rows `layout` places it on, over whatever
-    /// they hold; returns the focused field's cursor.
+    /// they hold; returns the focused field's cursor, none while the editor
+    /// does not hold the keys.
     pub(crate) fn render(
         &self,
         look: &Look<'_>,
@@ -110,7 +111,7 @@ impl Editor {
         }
         for part in Part::ALL {
             if let Some((x, y)) = layout.caption(part) {
-                buffer.set_string(x, y, part.label(), bold(part == self.focus));
+                buffer.set_string(x, y, part.label(), bold(self.focused() == Some(part)));
             }
         }
         self.colours(look, layout, buffer);
@@ -123,10 +124,10 @@ impl Editor {
     /// focus.
     fn name(&self, look: &Look<'_>, layout: &Layout, buffer: &mut Buffer) -> Option<HostCursor> {
         let area = layout.field(Part::Name)?;
-        let style = bracket(look.theme, self.focus == Part::Name);
+        let style = bracket(look.theme, self.focused() == Some(Part::Name));
         let inside = bracketed(area, style, buffer);
         match &self.draft {
-            Draft::Name(name) => Some(cursor(shown(name, inside.width), inside, buffer)),
+            Some(Draft::Name(name)) => Some(cursor(shown(name, inside.width), inside, buffer)),
             _ => {
                 let name = look.values.name.as_ref().map_or("", |name| name.as_str());
                 line(name, inside, Style::new(), buffer);
@@ -142,7 +143,7 @@ impl Editor {
         };
         let choice = self.choice(look.values);
         let chosen = index(choice);
-        let mark = bold(self.focus == Part::Colour);
+        let mark = bold(self.focused() == Some(Part::Colour));
         for index in 0..COLOURS {
             let bracket = (index == chosen).then_some(mark);
             swatch(index, bracket, (look.theme, area), buffer);
@@ -156,7 +157,7 @@ impl Editor {
     /// The note's text, and its draft while it has the focus.
     fn note_text<'a>(&'a self, values: &'a Annotations) -> (&'a str, Option<&'a Text>) {
         match &self.draft {
-            Draft::Note(note) => (note.as_str(), Some(note)),
+            Some(Draft::Note(note)) => (note.as_str(), Some(note)),
             _ => (values.note.as_ref().map_or("", |note| note.as_str()), None),
         }
     }
@@ -179,7 +180,8 @@ impl Editor {
     /// cell is in the space before the bracket.
     fn note(&self, look: &Look<'_>, layout: &Layout, buffer: &mut Buffer) -> Option<HostCursor> {
         let area = layout.field(Part::Note)?;
-        let inside = bracketed(area, bracket(look.theme, self.focus == Part::Note), buffer);
+        let style = bracket(look.theme, self.focused() == Some(Part::Note));
+        let inside = bracketed(area, style, buffer);
         let width = usize::from(inside.width);
         self.note_rows.set(usize::from(inside.height));
         self.note_width.set(width);
@@ -589,5 +591,30 @@ mod tests {
         assert_eq!(drawn(Colour::BrightWhite), Color::White);
         let choices = [None, Some(Colour::Cyan), Some(Colour::BrightBlack)];
         assert_eq!(choices.map(named), ["none", "cyan", "bright black"]);
+    }
+
+    /// ANN-04 (pure supplement, #1495): without the keys the editor shows
+    /// the stored values with no cursor, no caption or bracket of a focused
+    /// field, and the note from its first row.
+    #[test]
+    fn ann_04_without_the_keys_no_field_is_focused() {
+        let values = values("api", "1\n2\n3\n4\n5", Some(Colour::Red));
+        for part in Part::ALL {
+            let mut editor = opened(part, &values);
+            let release = super::super::Leave::Session;
+            editor.release(release, &values, true);
+            let (_, buffer, cursor) = drawn_on((70, 20), &editor, (&values, None), true);
+            assert_eq!(cursor, None);
+            assert!(rows(&buffer, 16)[0].contains("[ api "));
+            assert!(rows(&buffer, 16)[0].contains("[ 1 "));
+            let bold = |x, y| buffer[(x, y)].modifier.contains(Modifier::BOLD);
+            assert!(bold(6, 14), "the heading");
+            let captions = [(6, 15), (6, 17), (32, 15)];
+            let brackets = [(6, 16), (32, 16), (12, 18)];
+            for (x, y) in captions.into_iter().chain(brackets) {
+                assert!(!bold(x, y), "{part:?} {x} {y}");
+            }
+            assert_eq!(buffer[(12, 18)].symbol(), "]", "red is chosen");
+        }
     }
 }

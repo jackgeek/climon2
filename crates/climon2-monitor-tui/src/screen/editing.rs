@@ -16,6 +16,14 @@ pub(crate) struct Editing<'a> {
     pub(crate) label: String,
 }
 
+impl Scene<'_> {
+    /// Whether the annotations editor holds the keys.
+    pub(super) fn edits(&self) -> bool {
+        let editor = self.editing.as_ref().map(|editing| editing.editor);
+        editor.is_some_and(|editor| editor.focused().is_some())
+    }
+}
+
 impl Screen {
     /// The next frames make room for what the open editor shows, `shown`,
     /// none while it is closed; says whether that changed the session's
@@ -57,17 +65,25 @@ impl Screen {
         self.edited.as_ref()?.at(cell)
     }
 
+    /// Whether the last frame drew the open editor at host cell `cell`.
+    pub(crate) fn over_editor(&self, cell: (u16, u16)) -> bool {
+        let edited = self.edited.as_ref();
+        edited.is_some_and(|layout| layout.area.contains(cell.into()))
+    }
+
     /// The host's rows.
     pub(crate) fn rows(&self) -> u16 {
         self.size.rows
     }
 
     /// Draws the open editor in its rows, keeping toasts clear of its
-    /// focused field; returns its cursor.
+    /// focused field, if one is; returns its cursor.
     pub(super) fn editor(&mut self, scene: &Scene<'_>, buffer: &mut Buffer) -> Option<HostCursor> {
         self.edited = self.editor_layout().filter(|_| scene.editing.is_some());
         let (editing, layout) = scene.editing.as_ref().zip(self.edited)?;
-        self.clear.extend(layout.field(editing.editor.focus()));
+        let focused = editing.editor.focused();
+        self.clear
+            .extend(focused.and_then(|part| layout.field(part)));
         let look = annotations::Look {
             values: editing.values,
             label: &editing.label,
@@ -127,13 +143,23 @@ mod tests {
     }
 
     /// The frame of `screen` with the editor open on `values`, or closed,
-    /// and `message` showing.
+    /// and `message` showing, the session's cursor under rows out of sight.
     fn frame(
+        host: &mut (Screen, SessionsDrawer),
+        editing: Option<(&Editor, &Annotations)>,
+        message: Option<&str>,
+    ) -> Frame {
+        frame_over(&b"x\r\n".repeat(60), host, editing, message)
+    }
+
+    /// [`frame`], the session having written `output`.
+    fn frame_over(
+        output: &[u8],
         (screen, drawer): &mut (Screen, SessionsDrawer),
         editing: Option<(&Editor, &Annotations)>,
         message: Option<&str>,
     ) -> Frame {
-        let session = model(80, 40, &b"x\r\n".repeat(60));
+        let session = model(80, 40, output);
         let editing = editing.map(|(editor, values)| Editing {
             editor,
             values,
@@ -382,5 +408,50 @@ mod tests {
         assert_eq!(session(&screen).0, 24, "the band has yet to stop");
         assert!(screen.settle(instant() + Duration::from_millis(150)));
         assert_eq!(session(&screen).0, 19);
+    }
+
+    /// ANN-04 (pure supplement, #1495): the whole of the editor drawn, its
+    /// rows and nothing beside or above them, is where a click gives it the
+    /// keys; nowhere is while it is closed. The host's cursor is the
+    /// session's while the editor does not hold the keys, and only while it
+    /// does is its field kept clear of toasts.
+    #[test]
+    fn ann_04_the_cursor_is_the_sessions_without_the_keys() {
+        let values = Annotations::default();
+        let mut editor = Editor::open(id(), Part::Name, &values);
+        let mut host = host((100, 30), true, 30);
+        frame_over(b"x", &mut host, None, None);
+        assert!(!host.0.over_editor((60, 26)));
+        let held = frame_over(b"x", &mut host, Some((&editor, &values)), None);
+        assert_eq!(held.cursor.unwrap().row, 26);
+        assert_eq!(host.0.clear.len(), 1);
+        editor.release(annotations::Leave::Session, &values, true);
+        let released = frame_over(b"x", &mut host, Some((&editor, &values)), None);
+        let session = host.0.session_area();
+        let cursor = released.cursor.map(|cursor| (cursor.column, cursor.row));
+        assert_eq!(cursor, Some((session.x + 1, session.y)));
+        assert!(host.0.clear.is_empty());
+        let over = [(30, 24), (99, 29), (29, 24), (60, 23)];
+        let over = over.map(|cell| host.0.over_editor(cell));
+        assert_eq!(over, [true, true, false, false]);
+    }
+
+    /// KEY-04 and DRW-02 (pure supplement, #1495): the small drawer with the
+    /// keys has its cue in the session frame's bottom edge, over an editor
+    /// open without them; none while the editor has them.
+    #[test]
+    fn key_04_the_drawers_cue_is_above_an_editor_without_the_keys() {
+        let values = Annotations::default();
+        let mut editor = Editor::open(id(), Part::Name, &values);
+        let mut host = host((100, 30), true, 30);
+        host.1.step(&crate::drawer::tests::letters(1), None);
+        let mut cued = |editor: &Editor| {
+            let buffer = frame(&mut host, Some((editor, &values)), None).buffer;
+            let cued = |row: &u16| text(&buffer, *row).contains("Keys go to");
+            Vec::from_iter((0..30_u16).filter(cued))
+        };
+        assert_eq!(cued(&editor), [0_u16; 0]);
+        editor.release(annotations::Leave::Session, &values, true);
+        assert_eq!(cued(&editor), [23]);
     }
 }

@@ -21,8 +21,6 @@ monitor sets [the host's title](#the-hosts-title).
 
 - **The colour preview** ([#1496](https://github.com/jackgeek/climon2/issues/1496)): while a colour is picked in the
   annotations editor, the frames and the label keep the stored colour.
-- **A click outside the annotations editor** giving the keys back
-  ([#1495](https://github.com/jackgeek/climon2/issues/1495)): today the editor is modal until it closes.
 
 ## Terms
 
@@ -607,8 +605,9 @@ row, and it returns when the session is made as wide again.
 The command "Hide all drawers" (`Ctrl+O` in Direct mode, the prefix then
 `Ctrl+O` in Prefixed mode, by default) hides the band, the session frame and
 a small or collapsed sessions drawer, and gives the session the whole host.
-While the sessions list or the annotations editor is open the command is
-unavailable, and the command palette says why.
+While the sessions list is open, or the annotations editor holds the keys, the
+command is unavailable, and the command palette says why. An annotations editor
+that is open without the keys stays open, under the session.
 
 Running it again, or any command that opens a drawer, brings every hidden
 drawer back as it was.

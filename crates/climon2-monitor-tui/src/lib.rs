@@ -331,7 +331,7 @@ impl Device {
     /// The dialog open under any palette or Delete confirmation, if any; the
     /// key bindings screen's own confirmation is one like any other.
     fn dialog(&self) -> Option<Modal> {
-        if self.editor.is_some() {
+        if self.editing() {
             Some(Modal::AnnotationsEditor)
         } else if self.bindings.is_open() {
             Some([Modal::KeyBindings, Modal::Confirmation][usize::from(self.bindings.asking())])
@@ -340,6 +340,13 @@ impl Device {
         } else {
             self.drawer.is_large().then_some(Modal::SessionsList)
         }
+    }
+
+    /// Whether the annotations editor holds the keys: only then is it modal
+    /// (annotations.md, "Focus").
+    fn editing(&self) -> bool {
+        let editor = self.editor.as_ref();
+        editor.is_some_and(|editor| editor.focused().is_some())
     }
 
     /// Whether a click on the backdrop closes the topmost dialog, or
@@ -375,11 +382,11 @@ impl Device {
     }
 
     /// Whether the palette, the large sessions drawer, the Delete
-    /// confirmation, the links dialog or the key bindings screen covers
-    /// the canvas.
+    /// confirmation, the links dialog, the key bindings screen or the
+    /// annotations editor holding the keys covers the canvas.
     fn covered(&self) -> bool {
         let covering = (self.drawer.is_large(), &self.links, &self.bindings);
-        let open = self.palette.is_open() || self.deleting.is_some() || self.editor.is_some();
+        let open = self.palette.is_open() || self.deleting.is_some() || self.editing();
         open || screen::covered(covering)
     }
 
@@ -426,7 +433,7 @@ impl Device {
 impl Consumer for Device {
     /// The selected session is covered while the palette, the large
     /// sessions drawer, the links dialog or the key bindings screen is
-    /// open, and in Snapshot mode, whose frozen frame is no view of it
+    /// open, while the annotations editor holds the keys, and in Snapshot mode, whose frozen frame is no view of it
     /// (#1508): it takes no input and is not viewed, so attention still
     /// arrives for it. It is glanced at while the small sessions drawer
     /// beside it has the focus (#857), and viewed otherwise.

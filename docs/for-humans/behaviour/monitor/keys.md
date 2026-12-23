@@ -20,11 +20,10 @@ palette, and a cue for keys that go nowhere.
 
 - **Moving between areas inside the interface** ([#1500](https://github.com/jackgeek/climon2/issues/1500)). Today prefix `Tab`
   and prefix `Shift+Tab` move the keys from the session into the small drawer,
-  and from the drawer back to the session. From an open annotations editor they
-  do nothing. Plain `Tab` does nothing in the drawer, and in the editor it
-  wraps among the editor's own three fields.
-- **The annotations editor without the keys** ([#1495](https://github.com/jackgeek/climon2/issues/1495)). Today the editor is
-  modal from opening to closing.
+  and from the drawer back to the session. While the annotations editor holds
+  the keys they do nothing, and they never give it the keys. Plain `Tab` does
+  nothing in the drawer, and in the editor it wraps among the editor's own
+  three fields.
 - **The `Ctrl+R: Revert field` cue** ([#1496](https://github.com/jackgeek/climon2/issues/1496)). Today `Ctrl+R` reverts the
   field, with no cue on screen.
 

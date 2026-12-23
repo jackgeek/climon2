@@ -12,7 +12,7 @@
 mod support;
 
 use climon2_fixtures::second_release::VERSION as SECOND;
-use climon2_test_term::{Terminal, give_up};
+use climon2_test_term::{Mouse, MouseButton, Terminal, give_up, look};
 use nix::{
     sys::signal::{Signal, kill},
     unistd::Pid,
@@ -377,6 +377,19 @@ fn save_fails(monitor: &mut Terminal, relay: &mut RelayHome, name: &str) {
     waits(monitor, "the draft", |screen| {
         row(screen, 1).contains(&named)
     });
+    stopped(relay);
+    monitor.send("\t").unwrap();
+    give_up::wait_for("the picker focused, the save sent", || {
+        monitor.cells(2)[2].rendition.bold.then_some(())
+    });
+    relay.kill();
+    waits(monitor, "the save failed", |screen| {
+        row(screen, 1).contains(&named) && row(screen, 4).starts_with("  Name not saved: ")
+    });
+}
+
+/// Stops the relay's process, which answers nothing from then on.
+fn stopped(relay: &RelayHome) {
     let process = Pid::from_raw(relay.pid());
     kill(process, Signal::SIGSTOP).unwrap();
     give_up::wait_for("the relay stopped", || {
@@ -387,14 +400,69 @@ fn save_fails(monitor: &mut Terminal, relay: &mut RelayHome, name: &str) {
             .unwrap();
         output.stdout.trim_ascii().starts_with(b"T").then_some(())
     });
-    monitor.send("\t").unwrap();
-    give_up::wait_for("the picker focused, the save sent", || {
-        monitor.cells(2)[2].rendition.bold.then_some(())
+}
+
+/// ANN-04, ANN-06 and ANN-08 (Monitor, Pair, Fault, #1495): a click in the
+/// session while a remote session's name is edited sends its save; until
+/// the answer the editor has the keys, and what is typed goes nowhere. The
+/// link is lost instead, so the save fails: the draft, the keys and an error
+/// stay. Not connected, a click on another session's drawer row and one in
+/// the session keep them too, switching nothing and saying why. The first
+/// Escape then warns, and the second discards the draft.
+#[test]
+fn ann_04_a_field_that_cannot_be_saved_keeps_the_keys() {
+    let (hub, mut relay) = linked(&["yak"]);
+    titled(&relay.package, "Alpha");
+    titled(&relay.package, "Beta");
+    let mut monitor = hub_monitor(&hub);
+    enter(&mut monitor, "Alpha");
+    monitor.send(format!("\x13{ESCAPE}")).unwrap();
+    // The small drawer is 15% of the host.
+    let columns = usize::from(HUB_COLS) * 15 / 100;
+    let beta = |screen: &str| {
+        let rows = look::small_rows(screen, columns);
+        let row = rows.into_iter().find(|row| row.label == "Beta")?;
+        Some(row.at)
+    };
+    waits(&monitor, "Beta in the small drawer", |screen| {
+        beta(screen).is_some()
     });
+    monitor.send("\x12doomed").unwrap();
+    let editing = |terminal: &Terminal, says: &str| {
+        waits(terminal, says, |screen| {
+            let drafts = screen.contains("[ doomed ") && look::names(screen, "Alpha");
+            drafts && screen.contains(says) && terminal.cursor().visible
+        });
+    };
+    editing(&monitor, "Colour");
+    let click = |terminal: &mut Terminal, row: usize, column: usize| {
+        let left = MouseButton::Left;
+        terminal.mouse(Mouse::Press(left), row, column).unwrap();
+        terminal.mouse(Mouse::Release(left), row, column).unwrap();
+        terminal.wait_for_unread_input(0).unwrap();
+    };
+    stopped(&relay);
+    click(&mut monitor, 4, columns + 10);
+    monitor.send("zz\t").unwrap();
+    monitor.wait_for_unread_input(0).unwrap();
     relay.kill();
-    waits(monitor, "the save failed", |screen| {
-        row(screen, 1).contains(&named) && row(screen, 4).starts_with("  Name not saved: ")
+    editing(&monitor, "Name not saved: ");
+    let row = beta(&monitor.screen()).unwrap();
+    click(&mut monitor, row, 3);
+    editing(&monitor, "Not connected: changes not saved");
+    click(&mut monitor, 4, columns + 10);
+    monitor.send(ESCAPE).unwrap();
+    editing(&monitor, "Not saved. Esc again discards it");
+    monitor.send(ESCAPE).unwrap();
+    waits(&monitor, "discarded", |screen| {
+        look::names(screen, "Alpha") && !screen.contains("doomed")
     });
+
+    relay.start_again();
+    leave(monitor);
+    finish(&relay.package);
+    relay.stop();
+    hub.assert_clean();
 }
 
 /// ANN-10 (Monitor, Pair, Fault, #1494): on a 5-row host a save of a remote

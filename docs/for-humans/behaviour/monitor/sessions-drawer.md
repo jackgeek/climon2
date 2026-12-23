@@ -16,10 +16,10 @@ and rules for small hosts.
 
 ## Not built yet
 
-While the [annotations editor](annotations.md) is open it holds every key
-([#1495](https://github.com/jackgeek/climon2/issues/1495)), so nothing moves between it and the drawer: plain `Tab` and
-`Shift+Tab` do nothing in the drawer, and prefix `Tab` from the drawer always
-goes back to the session ([#1500](https://github.com/jackgeek/climon2/issues/1500)).
+No key moves the focus between the drawer and the
+[annotations editor](annotations.md) yet: plain `Tab` and `Shift+Tab` do
+nothing in the drawer, and prefix `Tab` from the drawer always goes back to the
+session ([#1500](https://github.com/jackgeek/climon2/issues/1500)).
 
 ## Terms
 

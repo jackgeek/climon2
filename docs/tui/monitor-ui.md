@@ -567,7 +567,7 @@ No surface of that interface reported `Glanced`. The redesign reports:
 | What is on screen | Presence |
 |---|---|
 | The small sessions drawer has focus | `Glanced` |
-| The large sessions drawer, the command palette, the annotations editor ([#861](https://github.com/jackgeek/climon2/issues/861#issuecomment-7622684574); [#1455](https://github.com/jackgeek/climon2/issues/1455) agreed, not built until #1495: only while it holds the keys), the key bindings screen, or a confirmation is open | `Covered` |
+| The large sessions drawer, the command palette, the annotations editor ([#861](https://github.com/jackgeek/climon2/issues/861#issuecomment-7622684574)) while it holds the keys, the key bindings screen, or a confirmation is open | `Covered` |
 | Anything else, including chrome off and every drawer hidden | `Viewed` |
 
 A change of presence still calls `router.retarget()`.

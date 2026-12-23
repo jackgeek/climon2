@@ -285,12 +285,12 @@ impl Screen {
 /// confirmation covers them.
 /// Whether a modal element that shows its own cursor is open: the large
 /// sessions drawer, the palette, the links dialog or the annotations
-/// editor.
+/// editor while it holds the keys.
 fn takes_cursor(scene: &Scene<'_>) -> bool {
     let open = [
         scene.palette.is_open(),
         scene.links.is_open(),
-        scene.editing.is_some(),
+        scene.edits(),
     ];
     scene.drawer.is_large() || open.contains(&true)
 }

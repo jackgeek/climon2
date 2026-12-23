@@ -280,10 +280,9 @@ default key; the placeholder became the take control screen. It added DRW-12
 and DRW-13 (the collapsed drawer and the out-of-sight cue), KEY-14 and KEY-15
 (areas and the pending-prefix cue), CLP-04 and CLP-05 (text selection and
 Snapshot mode), INP-06 (dropped keys) and STA-10 (the machine chip cannot be
-imitated). It is built, except for what [#1495](https://github.com/jackgeek/climon2/issues/1495), [#1496](https://github.com/jackgeek/climon2/issues/1496) and [#1500](https://github.com/jackgeek/climon2/issues/1500)
-bring: the annotations editor holding the keys only while focused, its Revert
-cue, colour preview and silent limits, and moving between areas inside the
-interface. The parts of ANN-01, ANN-03 to ANN-05, ANN-07, ANN-08, KEY-04 and
+imitated). It is built, except for what [#1496](https://github.com/jackgeek/climon2/issues/1496) and [#1500](https://github.com/jackgeek/climon2/issues/1500)
+bring: the annotations editor's Revert cue, colour preview and silent limits,
+and moving between areas inside the interface. The parts of ANN-01, ANN-03 to ANN-05, ANN-07, KEY-04 and
 KEY-14 that need them are not executed yet. Windows is proven by
 [#1471](https://github.com/jackgeek/climon2/issues/1471) and [#1509](https://github.com/jackgeek/climon2/issues/1509).
 

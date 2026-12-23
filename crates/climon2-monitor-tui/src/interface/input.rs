@@ -241,7 +241,8 @@ impl Interface {
     /// own, never selecting, acquiring or acknowledging; the text selection
     /// and the small sessions drawer keep theirs
     /// ([`Interface::aside`]); with no modal open,
-    /// one on the status drawer or bar is its own (CHR-06), and any other
+    /// one on the status drawer or bar is its own (CHR-06), one on the
+    /// annotations editor open without the keys the editor's, and any other
     /// scrolls a selected read-only history (#116); otherwise it goes to the
     /// open modal.
     fn local(&mut self, mouse: Mouse, toasted: bool) -> io::Result<Option<Ending>> {
@@ -251,6 +252,9 @@ impl Interface {
         let status = self.device.screen.on_status(mouse.host_cell());
         if let Some(spot) = status.filter(|_| !self.device.covered()) {
             return Ok(self.status_click(mouse, spot));
+        }
+        if self.editor_mouse(mouse) {
+            return Ok(None);
         }
         self.inspect(mouse);
         self.modal(&Routed::Mouse(mouse))
@@ -274,7 +278,13 @@ impl Interface {
         }
     }
 
+    /// A key goes to the session taking input, or else to what holds the
+    /// keys, a command it runs, or nowhere. A character begun in an element
+    /// that no longer holds them goes whole to what does (#1495).
     fn keyed(&mut self, routed: Routed, typed: &mut Gathered) -> io::Result<Option<Ending>> {
+        let Some(routed) = self.characters.resumed(routed) else {
+            return Ok(None);
+        };
         self.typing(snapshot::typed(&routed));
         match self.application(&routed) {
             Some(modes) => {

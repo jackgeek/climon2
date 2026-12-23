@@ -79,7 +79,7 @@ impl Interface {
 
     /// Input for what is open below the key bindings screen, if anything.
     fn below_bindings(&mut self, input: &Routed) -> Option<Ending> {
-        if self.device.editor.is_some() {
+        if self.device.editing() {
             self.editor_input(input);
         } else if self.device.links.is_open() {
             return self.links_input(input);
@@ -105,14 +105,14 @@ impl Interface {
     }
 
     /// The command `input` runs as a key of the element that holds the keys
-    /// now, which comes before one that acts everywhere: the open
+    /// now, which comes before one that acts everywhere: the
     /// annotations editor's, the links dialog's, or, with nothing open, the
     /// take control screen's.
     pub(super) fn local_command(&self, input: &Routed) -> Option<Command> {
         if self.device.palette.is_open() || self.device.bindings.is_open() {
             return None;
         }
-        if self.device.editor.is_some() {
+        if self.device.editing() {
             return self.editor_command(input);
         }
         self.relay_command(input).or_else(|| {

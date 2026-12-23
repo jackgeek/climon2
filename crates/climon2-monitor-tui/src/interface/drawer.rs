@@ -149,18 +149,32 @@ impl Interface {
     /// drag from it selects text where the session's program takes no
     /// mouse reports (#1506).
     fn session_clicked(&mut self, mouse: Mouse) -> bool {
-        let (column, row) = mouse.host_cell();
-        let area = self.device.screen.session_area();
         let click = mouse.gesture() == mouse::Gesture::Click;
-        let taken = self.device.drawer.is_focused()
-            && click
-            && area.contains(ratatui::layout::Position::new(column, row));
+        let taken = self.device.drawer.is_focused() && click && self.in_session(mouse);
         if taken {
-            self.device.drawer.unfocus();
-            self.drawer_asked(Asked::Returned);
+            self.keys_to_session();
             self.press_aside(mouse);
         }
         taken
+    }
+
+    /// Whether `mouse` is in the session's area.
+    pub(super) fn in_session(&self, mouse: Mouse) -> bool {
+        let area = self.device.screen.session_area();
+        area.contains(mouse.host_cell().into())
+    }
+
+    /// The session gets the keys, whatever had them.
+    pub(super) fn keys_to_session(&mut self) {
+        self.device.drawer.unfocus();
+        self.drawer_asked(Asked::Returned);
+    }
+
+    /// The keys go to the session `id`, whose row in the small drawer was
+    /// clicked, and which is switched to.
+    pub(super) fn keys_to_row(&mut self, id: library::SessionAt) {
+        let asked = self.device.drawer.chosen(id);
+        self.drawer_asked(asked);
     }
 
     /// Does what the drawer asked: switch to a row, or acknowledge the

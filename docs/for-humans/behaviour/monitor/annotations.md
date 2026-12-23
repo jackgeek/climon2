@@ -26,11 +26,9 @@ names and colours show.
 
 ## Not built yet
 
-- **Holding the keys only while focused** ([#1495](https://github.com/jackgeek/climon2/issues/1495)). Today the editor is
-  modal from opening to closing: a click outside it does nothing, and it does
-  not follow the selected session.
 - **Moving on to the sessions drawer** ([#1500](https://github.com/jackgeek/climon2/issues/1500)). Today `Tab` and
-  `Shift+Tab` wrap among the three fields, and prefix `Tab` does nothing.
+  `Shift+Tab` wrap among the three fields. Prefix `Tab` does nothing while the
+  editor holds the keys, and never gives them to it.
 - **What [#1496](https://github.com/jackgeek/climon2/issues/1496) changes.** Today there is no Revert cue and no colour
   preview outside the picker. A key past a limit shows
   `Names are at most 64 characters` or `Notes are at most 4096 bytes`. When
@@ -319,7 +317,13 @@ sessions drawer, saves the focused field and gives the keys back; a click on
 a row also switches to that session. A field that cannot be saved keeps the
 keys and shows its message, and the click does nothing more. Moving to another
 area with prefix `Tab` or `Shift+Tab`, or with Tab from the note, does the
-same. The editor stays open, with no focused field and no cursor.
+same. The editor stays open, with no focused field and no cursor. A click in
+the session that gives the keys back does only that: the session's program
+does not receive it.
+
+The keys leave once the session daemon has answered the save, so that a save
+that fails can keep them. Until then, as after Escape, the editor ignores what
+is typed. With nothing to save they leave at once.
 
 **While it does not hold the keys**, the editor is not modal: keys and
 commands go where they would without it, Escape included, and the session is

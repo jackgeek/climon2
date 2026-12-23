@@ -5,15 +5,19 @@
 //! field and only when it differs from the value stored; a failed save
 //! keeps its draft and the focus, and Escape then warns before it discards.
 //! A colour is saved the moment it is chosen, one save at a time (#1203).
+//! The editor stays open without the keys, with no draft, on whichever
+//! session is selected (#1495).
 //! Keys and clicks change the editor; what it asks the library to save
 //! comes back as changes. Pure.
 mod draw;
+mod keys;
 mod layout;
 mod picker;
 mod text;
 pub(crate) mod wrap;
 
 pub(crate) use draw::{Look, drawn as draw_colour, named as colour_name};
+pub(crate) use keys::Leave;
 pub(crate) use layout::{Layout, Shown};
 
 use crate::router::{Key, Routed};
@@ -195,29 +199,33 @@ fn found<T: PartialEq>(keys: &[(T, Press<'static>)], key: &T) -> Option<Press<'s
 }
 
 /// What the editor asks for after a key, a click or a save's answer: the
-/// changes to save, in order, and whether it closes.
+/// changes to save, in order, and where the keys go now, if they leave it.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct Step {
     pub(crate) saves: Vec<Change>,
-    pub(crate) close: bool,
+    pub(crate) leave: Option<Leave>,
 }
 
 impl Step {
-    /// Saves `changes`, if any, and stays open.
+    /// Saves `changes`, if any, and keeps the keys.
     fn saving(changes: impl IntoIterator<Item = Change>) -> Self {
         Self {
             saves: changes.into_iter().collect(),
-            close: false,
+            leave: None,
         }
     }
 }
 
-/// The annotations editor, open on one session.
+/// The annotations editor, open on one session: the one it was opened on
+/// while it holds the keys, otherwise the selected one.
 #[derive(Debug)]
 pub(crate) struct Editor {
     id: SessionAt,
+    /// The field that has the keys, or last had them.
     focus: Part,
-    draft: Draft,
+    /// The focused field's draft: none while the editor does not hold the
+    /// keys.
+    draft: Option<Draft>,
     /// The values when the focused field was focused, whose own Revert
     /// field restores; a change from another monitor to the name or note
     /// being edited replaces them.
@@ -231,8 +239,9 @@ pub(crate) struct Editor {
     /// The latest colour chosen while an earlier one's save is unanswered:
     /// it is sent once that is.
     waiting: Option<Option<Color>>,
-    /// Escape asked to close once the saves are answered.
-    closing: bool,
+    /// Where the keys go once the saves are answered; meanwhile it takes
+    /// no key.
+    leaving: Option<Leave>,
     /// The first row shown of the wrapped note, how many show and how wide
     /// they are, as last drawn.
     note_top: Cell<usize>,
@@ -247,13 +256,13 @@ impl Editor {
         Self {
             id,
             focus: part,
-            draft: Draft::of(part, values),
+            draft: Some(Draft::of(part, values)),
             revert: values.clone(),
             message: None,
             failed: None,
             saving: Vec::new(),
             waiting: None,
-            closing: false,
+            leaving: None,
             note_top: Cell::new(0),
             note_rows: Cell::new(1),
             note_width: Cell::new(usize::MAX),
@@ -265,6 +274,7 @@ impl Editor {
         &self.id
     }
 
+    /// The field that has the keys, or last had them.
     pub(crate) fn focus(&self) -> Part {
         self.focus
     }
@@ -275,8 +285,12 @@ impl Editor {
     }
 
     /// A key, with the session's stored `values`, which can be saved when
-    /// `writable`: any message goes first.
+    /// `writable`: any message goes first. Once the keys are to leave, none
+    /// acts: what is typed next was not meant for the field.
     pub(crate) fn key(&mut self, press: Press<'_>, values: &Annotations, writable: bool) -> Step {
+        if self.leaving.is_some() {
+            return Step::default();
+        }
         self.message = None;
         match press {
             Press::Escape => self.escape(values, writable),
@@ -297,10 +311,12 @@ impl Editor {
         Step::default()
     }
 
-    /// A click on `part` focuses it, saving the field it leaves.
+    /// A click on `part` focuses it, saving the field it leaves; the keys
+    /// stay, if they were to leave.
     pub(crate) fn clicked(&mut self, part: Part, values: &Annotations, writable: bool) -> Step {
         self.message = None;
-        if part == self.focus {
+        self.leaving = None;
+        if self.focused() == Some(part) {
             return Step::default();
         }
         let left = self.leave(values, writable);
@@ -311,8 +327,11 @@ impl Editor {
     /// Revert field: the focused field's value from when it was focused,
     /// which for the colour is a choice like any other.
     pub(crate) fn revert(&mut self, values: &Annotations, writable: bool) -> Step {
+        if self.leaving.is_some() {
+            return Step::default();
+        }
         self.message = None;
-        self.draft = Draft::of(self.focus, &self.revert);
+        self.draft = Some(Draft::of(self.focus, &self.revert));
         if writable && self.focus == Part::Colour {
             return Step::saving(self.choose(self.revert.color, values));
         }
@@ -330,8 +349,8 @@ impl Editor {
 
     /// A save the editor asked for came to `result`, the session's values
     /// now `values`: a colour chosen meanwhile is saved in its turn, and
-    /// the editor closes once its last save is done after Escape. A
-    /// failure keeps it open and says why.
+    /// keys that are to leave go once the last save is done. A failure
+    /// keeps them in the editor and says why.
     pub(crate) fn saved(
         &mut self,
         change: &Change,
@@ -345,12 +364,12 @@ impl Editor {
         if let Err(why) = result {
             self.unsaved(part, &change, values);
             self.message = Some(format!("{} not saved: {why}", part.label()));
-            self.closing = false;
+            self.leaving = None;
             return Step::default();
         }
         let saves = Vec::from_iter(self.turn(part, values));
-        let close = self.closing && self.saving.is_empty();
-        Step { saves, close }
+        let leave = self.left();
+        Step { saves, leave }
     }
 
     /// The save of `part` as `change` failed: the focus comes back to the
@@ -364,7 +383,7 @@ impl Editor {
         self.refocus(part, values);
         let mut kept = values.clone();
         kept.apply(change);
-        self.draft = Draft::of(part, &kept);
+        self.draft = Some(Draft::of(part, &kept));
         self.failed = Some(false);
     }
 
@@ -372,7 +391,8 @@ impl Editor {
     /// being edited keeps its draft, says so, and Revert field restores the
     /// new value. The picker shows a new colour in place.
     pub(crate) fn elsewhere(&mut self, fields: Fields, values: &Annotations) {
-        if self.focus != Part::Colour && self.focus.among(fields) {
+        let text = self.focused().filter(|part| *part != Part::Colour);
+        if text.is_some_and(|part| part.among(fields)) {
             self.message = Some(CHANGED.to_owned());
             self.revert = values.clone();
         }
@@ -387,13 +407,16 @@ impl Editor {
             self.message = (!warned).then(|| DISCARD.to_owned());
             return Step {
                 saves: Vec::new(),
-                close: warned,
+                leave: warned.then_some(Leave::Closed),
             };
         }
-        let saves = Vec::from_iter(self.leave(values, writable));
-        self.closing = true;
-        let close = !writable || self.saving.is_empty();
-        Step { saves, close }
+        if !writable {
+            return Step {
+                saves: Vec::new(),
+                leave: Some(Leave::Closed),
+            };
+        }
+        self.release(Leave::Closed, values, writable)
     }
 
     /// Tab, Shift+Tab, or Enter in the name or colour: saves the field
@@ -408,16 +431,16 @@ impl Editor {
     fn refocus(&mut self, part: Part, values: &Annotations) {
         self.focus = part;
         self.revert = self.shown(values);
-        self.draft = Draft::of(part, &self.revert);
+        self.draft = Some(Draft::of(part, &self.revert));
         self.note_top.set(0);
     }
 
     /// The focused field's change, when it can be saved and its draft
-    /// differs from the value stored: it is awaited from now on, and a
-    /// failed save's draft is pending no longer.
+    /// differs from the value stored or being saved: it is awaited from now
+    /// on, and a failed save's draft is pending no longer.
     fn leave(&mut self, values: &Annotations, writable: bool) -> Option<Change> {
-        let differs = !self.draft.same(&Draft::of(self.focus, values));
-        let change = self.draft.change().filter(|_| writable && differs)?;
+        let changed = writable && self.edited(values);
+        let change = self.draft.as_ref()?.change().filter(|_| changed)?;
         self.saving.push((self.focus, change.clone()));
         self.failed = None;
         Some(change)
@@ -436,7 +459,9 @@ impl Editor {
 
     /// Whether the focused field's draft differs from what it would show.
     pub(crate) fn edited(&self, values: &Annotations) -> bool {
-        !self.draft.same(&Draft::of(self.focus, &self.shown(values)))
+        let shown = Draft::of(self.focus, &self.shown(values));
+        let draft = self.draft.as_ref();
+        draft.is_some_and(|draft| !draft.same(&shown))
     }
 }
 
@@ -444,12 +469,13 @@ impl Editor {
     /// A key that edits the focused field, which in the picker chooses.
     fn edit(&mut self, press: Press<'_>, values: &Annotations) -> Step {
         match &mut self.draft {
-            Draft::Name(name) => self.message = named(name, press),
-            Draft::Colour => return Step::saving(self.cycle(press, values)),
-            Draft::Note(note) => {
+            Some(Draft::Name(name)) => self.message = named(name, press),
+            Some(Draft::Colour) => return Step::saving(self.cycle(press, values)),
+            Some(Draft::Note(note)) => {
                 let shown = (self.note_rows.get(), self.note_width.get());
                 self.message = noted(note, press, shown);
             }
+            None => {}
         }
         Step::default()
     }
@@ -599,8 +625,8 @@ mod tests {
 
     pub(super) fn draft(editor: &Editor) -> String {
         match &editor.draft {
-            Draft::Name(text) | Draft::Note(text) => text.as_str().to_owned(),
-            Draft::Colour => String::new(),
+            Some(Draft::Name(text) | Draft::Note(text)) => text.as_str().to_owned(),
+            Some(Draft::Colour) | None => String::new(),
         }
     }
 
@@ -610,7 +636,7 @@ mod tests {
 
     pub(super) const CLOSED: Step = Step {
         saves: Vec::new(),
-        close: true,
+        leave: Some(Leave::Closed),
     };
 
     /// The keys a host sends, and pastes, as the editor takes them.

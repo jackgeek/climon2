@@ -715,8 +715,10 @@ fn ann_09_a_host_too_small_closes_the_editor() {
 /// band's label opens the editor on the name; a click on the
 /// note saves the name typed and focuses the note; a click on the picker's
 /// red swatch focuses the picker and saves red, which the frame then
-/// takes; a click outside the editor does nothing; prefix+x with the note
-/// unsaved saves it first, as a second monitor then shows.
+/// takes; a click in the session gives it the keys (#1495), and what is
+/// typed next, until a click on the note gives the editor the keys back;
+/// prefix+x with the note unsaved saves it first, as a second monitor then
+/// shows.
 #[test]
 fn ann_04_clicks_focus_and_choose_and_exit_saves_first() {
     let package = Package::new();
@@ -741,7 +743,16 @@ fn ann_04_clicks_focus_and_choose_and_exit_saves_first() {
         terminal.cells(1)[0].foreground == Color::Ansi(AnsiColor::Red)
     });
     click(&mut terminal, 10, 10);
-    terminal.send("\rnoted\x1dx").unwrap();
+    // The picker's caption is bold only while it has the keys.
+    shows(&terminal, "the keys back", |_| {
+        !terminal.cells(27)[2].rendition.bold
+    });
+    terminal.send("\r").unwrap();
+    give_up::wait_for("the key in the session", || {
+        (got(&package, "clicked") == b"\r").then_some(())
+    });
+    click(&mut terminal, 27, 40);
+    terminal.send("noted\x1dx").unwrap();
     assert_eq!(terminal.wait_exit().unwrap(), 0);
     let mut other = monitor(&package, ROWS);
     started(&other, "web • clicked");
@@ -758,6 +769,7 @@ fn ann_04_clicks_focus_and_choose_and_exit_saves_first() {
     shows(&other, "the second editor closed", |screen| {
         labelled(screen, "web • clicked")
     });
+    assert_eq!(got(&package, "clicked"), b"\r", "nothing else reached it");
     exited(other);
     finished(&package);
 }

@@ -45,22 +45,30 @@ impl SessionsDrawer {
     /// still that row's; one whose name and status it covers cannot be
     /// clicked.
     fn click(&mut self, mouse: Mouse, rows: &[View], place: Place) -> Asked {
-        let (column, line) = mouse.host_cell();
+        let (column, _) = mouse.host_cell();
         let border = place.shape() != Shape::Blocks;
         if border && column + 1 == place.area.right() {
             self.dragging = Some(place.area.width);
             return Asked::Nothing;
         }
-        let first = self.first(rows, place);
-        let shown = &rows[first..];
+        let row = self.row_at(mouse, rows, place);
+        row.map_or(Asked::Nothing, |id| self.chosen(id))
+    }
+
+    /// The session whose row `mouse` is on in `place`, if any.
+    pub(crate) fn row_at(&self, mouse: Mouse, rows: &[View], place: Place) -> Option<SessionAt> {
+        let shown = &rows[self.first(rows, place)..];
         let shown = &shown[..place.in_sight(shown.len())];
-        let slot = place.slot_at(Position::new(column, line));
-        let Some(row) = slot.and_then(|slot| shown.get(slot)) else {
-            return Asked::Nothing;
-        };
-        self.highlight = Some(row.id.clone());
+        let slot = place.slot_at(mouse.host_cell().into())?;
+        shown.get(slot).map(|row| row.id.clone())
+    }
+
+    /// The row of `id` was clicked: it is highlighted and switched to, and
+    /// the drawer does not have the focus.
+    pub(crate) fn chosen(&mut self, id: SessionAt) -> Asked {
+        self.highlight = Some(id.clone());
         self.focused = false;
-        Asked::Switch(row.id.clone())
+        Asked::Switch(id)
     }
 
     /// Scrolls the list a row `by`, as far as it goes, leaving the
