@@ -34,18 +34,18 @@ pub struct Row {
 }
 
 impl Row {
-    /// The row on host row `at` whose cells after its mark say `text`. Its
-    /// status is what follows the last two blanks: the gap between columns
+    /// The row on host row `at` whose cells after its mark say `text`, none
+    /// where they are blank. Its status is what follows the last two blanks: the gap between columns
     /// and the label's padding part it from the rest, and no label has two.
-    fn read(at: usize, marked: bool, text: &str) -> Self {
+    fn read(at: usize, marked: bool, text: &str) -> Option<Self> {
         let text = text.trim();
         let (label, status) = text.rsplit_once("  ").unwrap_or(("", text));
-        Self {
+        (!text.is_empty()).then(|| Self {
             at,
             marked,
             label: label.trim_end().to_owned(),
             status: status.to_owned(),
-        }
+        })
     }
 
     /// The row as drawn: its label, then its status.
@@ -67,31 +67,22 @@ pub fn large(screen: &str) -> Option<Large> {
     let lines: Vec<Vec<char>> = screen.lines().map(|line| line.chars().collect()).collect();
     let drawn = Drawn::centred(&lines)?;
     let (marker, edge) = drawn.inside;
-    let mut large = Large {
-        search: text(&lines[drawn.separator - 1], marker + 1, edge),
-        rows: Vec::new(),
-        strip: None,
+    let said = |row: usize| text(&lines[row], marker + 1, edge);
+    let end = drawn.last(&lines)?;
+    let mut inside = drawn.separator + 1..end;
+    let rule = inside.clone().find(|row| drawn.ruled(&lines[*row]));
+    let rule = rule.unwrap_or(end);
+    let whole = inside.all(|row| row == rule || drawn.whole(&lines[row]));
+    let marked = |row: usize| lines[row].get(marker) == Some(&'▶');
+    let rows = drawn.separator + 1..rule;
+    whole.then(|| Large {
+        search: said(drawn.separator - 1),
+        rows: rows
+            .filter_map(|row| Row::read(row, marked(row), &said(row)))
+            .collect(),
+        strip: (rule + 1..end).map(said).find(|said| !said.is_empty()),
         columns: (marker + 1, edge),
-    };
-    let inside = drawn.separator + 1..drawn.last(&lines)?;
-    let ruled = inside.clone().find(|row| drawn.ruled(&lines[*row]));
-    for (row, line) in lines.iter().enumerate().take(inside.end) {
-        if row < inside.start || Some(row) == ruled {
-            continue;
-        }
-        drawn.whole(line).then_some(())?;
-        let shown = text(line, marker + 1, edge);
-        if shown.is_empty() {
-            continue;
-        }
-        if ruled.is_some_and(|ruled| row > ruled) {
-            large.strip = Some(shown);
-        } else {
-            let marked = line.get(marker) == Some(&'▶');
-            large.rows.push(Row::read(row, marked, &shown));
-        }
-    }
-    Some(large)
+    })
 }
 
 /// A dialog titled `sessions` with a search and the rule under it.

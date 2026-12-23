@@ -156,6 +156,7 @@ mod tests {
         let wide = row("日本語", Some("日本"));
         assert_eq!(widths(&wide, 100), ([6, 74, 6, 6], 2));
         assert_eq!(widths(&row("", Some(LOCAL)), 100), ([0, 90, 0, 6], 2));
+        assert_eq!(widths(&row("x", None), 100), ([1, 87, 0, 6], 2));
         assert_eq!(widths(&[], 100), ([0, 98, 0, 0], 2));
     }
 
@@ -198,6 +199,8 @@ mod tests {
         };
         let named = row("api", Some("laptop"));
         assert_eq!(spans(&named, 80), [(4, 7), (9, 64), (66, 74), (76, 82)]);
+        let one = row("x", None);
+        assert_eq!(spans(&one, 32), [(4, 5), (6, 27), (28, 28), (28, 34)]);
         assert_eq!(spans(&named, 32), [(4, 7), (8, 18), (19, 27), (28, 34)]);
         assert_eq!(spans(&named, 31), [(4, 7), (8, 26), (27, 27), (27, 33)]);
         assert_eq!(spans(&named, 22), [(4, 4), (4, 17), (18, 18), (18, 24)]);

@@ -402,7 +402,7 @@ mod tests {
                 assert_eq!(coloured, "", "{row}");
             }
             for buffer in [buffer, mono] {
-                let bold = |row| kept(&buffer, row, has(Modifier::BOLD)).replace(' ', "");
+                let bold = |row| kept(&buffer, row, has(Modifier::BOLD));
                 assert_eq!(bold(0), "apivim");
                 assert_eq!([bold(1), bold(2), bold(4)], ["web", "", "日本"]);
                 let reversed = |row| kept(&buffer, row, has(Modifier::REVERSED));
