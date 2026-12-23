@@ -137,6 +137,18 @@ mod tests {
         assert!(!local("Ctrl+E"));
     }
 
+    /// KEY-08 (pure supplement): a key's holder is another command, never the
+    /// one asked for.
+    #[test]
+    fn a_command_does_not_lose_a_key_to_itself() {
+        let routing = routing(KeyMode::Direct);
+        let palette = Command::Consumer(ConsumerCommand::Palette);
+        let next = Command::Library(LibraryCommand::NextSession);
+        let ctrl_p = Key::parse("Ctrl+P").unwrap();
+        assert_eq!(routing.keymap.holder(palette, ctrl_p), None);
+        assert_eq!(routing.keymap.holder(next, ctrl_p), Some(palette));
+    }
+
     /// INP-01 (pure supplement): a lone prefix waits, with no timer, and
     /// the key after it decides: a command's key runs it, the prefix sends
     /// one prefix, and a key bound to nothing or none the registry names

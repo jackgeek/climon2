@@ -335,17 +335,20 @@ impl Router {
         if self.capturing {
             return Some(Routed::Captured(key, decoded));
         }
+        let (resolved, completed, sent) = self.press(decoded);
+        let routed = self.routed(resolved, completed, (key, decoded))?;
+        Some(if sent { routed.sent_on() } else { routed })
+    }
+
+    /// What the library's routing makes of the key `decoded`, whether it
+    /// followed a prefix, and whether the user sent it on to the session:
+    /// after a prefix, or as the key Send next key awaited, which leaves a
+    /// pending prefix pending.
+    fn press(&mut self, decoded: Option<climon2_monitor::command::Key>) -> (Resolved, bool, bool) {
         let (pending, awaited) = (self.routing.pending(), self.routing.sending());
         let resolved = self.routing.press(decoded);
-        // A key Send next key awaits leaves a pending prefix pending, and
-        // goes as it is.
         let completed = pending && !self.routing.pending();
-        let routed = self.routed(resolved, completed, (key, decoded))?;
-        Some(if completed || awaited {
-            routed.sent_on()
-        } else {
-            routed
-        })
+        (resolved, completed, completed || awaited)
     }
 
     /// `command` as `key`, named `decoded`, runs it: a key pressed alone may
