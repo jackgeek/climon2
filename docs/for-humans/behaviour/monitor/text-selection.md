@@ -1,6 +1,6 @@
 # Monitor text selection, copying and Snapshot mode
 
-**Agreed specification, not implemented**, from
+**Agreed specification, partly implemented** ([what is built](#what-is-built)), from
 [Give the TUI the web view's look](https://github.com/jackgeek/climon2/issues/1455),
 which gathers the decisions of
 [Chart the TUI improvements drawn from the web view prototype](https://github.com/jackgeek/climon2/issues/1284);
@@ -169,6 +169,22 @@ then runs.
 - Switching session.
 - A resize.
 - The session ending or losing its link.
+
+## What is built
+
+Built so far ([#1505](https://github.com/jackgeek/climon2/issues/1505)): the
+drag and the Alt-drag, [who owns a press](#who-owns-a-press), the
+[drawing](#drawing), and the right-click's [copy](#copying) with its notices
+and its 64 KiB limit. A text selection is its session's alone, on the screen,
+normal or alternate, it was made on. The characters that draw nothing are
+those Unicode says a display ignores by default
+(`Default_Ignorable_Code_Point`); one that fills a cell of its own copies as
+a space, as a concealed cell does. A copy with no text in it writes nothing.
+
+Not built yet: the double and triple click, the drag past an edge, read-only
+history, the rest of [what ends a text selection](#what-ends-a-text-selection)
+beyond a left click and a copy, the press from the sessions drawer, the Copy
+selection command and [Snapshot mode](#snapshot-mode).
 
 ## Out of scope
 

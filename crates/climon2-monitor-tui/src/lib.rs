@@ -42,6 +42,7 @@ mod queries;
 mod query;
 mod router;
 mod screen;
+mod selection;
 mod theme;
 mod title;
 mod toast;

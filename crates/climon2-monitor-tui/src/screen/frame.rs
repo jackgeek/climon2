@@ -66,7 +66,9 @@ impl Screen {
         let cursor = match &scene.session {
             Some(session) => {
                 let canvas = (&session.canvas, scene.flash);
-                self.canvas(session.id, canvas, (buffer, underlines), below)
+                let cursor = self.canvas(session.id, canvas, (buffer, underlines), below);
+                selected::draw(scene, buffer, below);
+                cursor
             }
             None => {
                 self.body(scene, buffer, below);
@@ -371,7 +373,7 @@ pub(super) fn centred(lines: Vec<Line<'_>>, buffer: &mut Buffer, area: Rect) {
 pub(super) mod tests {
     use super::super::tests::{below, id, keymap, model};
     use super::*;
-    const EMPTY: climon2_monitor::annotations::Annotations =
+    pub(in crate::screen) const EMPTY: climon2_monitor::annotations::Annotations =
         climon2_monitor::annotations::Annotations {
             name: None,
             color: None,
@@ -606,6 +608,7 @@ pub(super) mod tests {
             colours: &colours,
             now: instant(),
             flash: false,
+            selection: None,
             session: Some(Session {
                 id: &id,
                 label: "Paint",
@@ -701,17 +704,18 @@ pub(super) mod tests {
             (session, drawer, rows),
             (now, false),
             (colours, editing),
-            toasts,
+            (toasts, None),
         )
     }
 
-    /// The frame `screen` draws of `session`, as [`framed_toasting`] does.
-    fn framed_session(
+    /// The frame `screen` draws of `session`, as [`framed_toasting`] does,
+    /// with any text selection on it.
+    pub(in crate::screen) fn framed_session(
         screen: &mut Screen,
         (session, drawer, rows): (Session<'_>, &crate::drawer::SessionsDrawer, &[View]),
         (now, flash): (Instant, bool),
         (colours, editing): (&crate::theme::Colours, Option<Editing<'_>>),
-        toasts: &Toasts,
+        (toasts, selection): (&Toasts, Option<&crate::selection::TextSelection>),
     ) -> Frame {
         screen.edits(editing.as_ref().map(Editing::shown), now);
         let prefix = ControlKey::from_byte(0x1d).unwrap();
@@ -747,6 +751,7 @@ pub(super) mod tests {
             now,
             flash,
             session: Some(session),
+            selection,
             theme: colours.theme(),
             mode: KeyMode::Direct,
             waiting: false,
@@ -794,7 +799,7 @@ pub(super) mod tests {
                 shown,
                 (instant(), false),
                 look,
-                &Toasts::default(),
+                (&Toasts::default(), None),
             )
             .buffer
         };
@@ -859,7 +864,7 @@ pub(super) mod tests {
             let shown = (session, &drawer, &[][..]);
             let look = (&crate::theme::Colours::new(None), None);
             let at = (instant(), flash);
-            framed_session(&mut screen, shown, at, look, &Toasts::default()).buffer
+            framed_session(&mut screen, shown, at, look, (&Toasts::default(), None)).buffer
         }
         let model = model(56, 5, b"one");
         let retrying = Recovery::Retrying("link lost".into());

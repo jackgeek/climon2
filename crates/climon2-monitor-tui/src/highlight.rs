@@ -43,6 +43,31 @@ impl Highlight {
             brighten(&host, &mut buffer[position], rest);
         }
     }
+
+    /// Marks the cells of `area` as selected text (#1505;
+    /// text-selection.md, "Drawing"): each takes the highlight's fill, the
+    /// terminal's background brightened, behind its character, which keeps
+    /// its colour; where the highlight is not brightened, each is reversed.
+    pub(crate) fn select(self, area: Rect, buffer: &mut Buffer) {
+        for position in area.intersection(buffer.area).positions() {
+            let cell = &mut buffer[position];
+            match self.host {
+                Some(host) => fill(&host, cell),
+                None => cell.modifier.toggle(Modifier::REVERSED),
+            }
+        }
+    }
+}
+
+/// Puts the brightened fill behind the character of `cell`: a reversed
+/// cell's fill is its foreground.
+fn fill(host: &Palette, cell: &mut Cell) {
+    let fill = brighter(host, Color::Reset, Ground::Back);
+    if cell.modifier.contains(Modifier::REVERSED) {
+        cell.fg = fill;
+    } else {
+        cell.bg = fill;
+    }
 }
 
 /// Draws a row with `draw`, highlighted over `area` with `highlight`, if
@@ -177,5 +202,46 @@ mod tests {
         let mut nothing = Buffer::empty(Rect::ZERO);
         lit(Some(reversed), Rect::ZERO, &mut nothing, |_| {});
         assert_eq!(nothing, Buffer::empty(Rect::ZERO));
+    }
+
+    /// CLP-04 (pure supplement, #1505): selected text takes the brightened
+    /// fill behind each character, whatever fill the cell had, and every
+    /// character keeps its colour, a reversed one too; where the highlight
+    /// cannot brighten, each cell is reversed, a reversed one back. Nothing
+    /// outside the cells changes.
+    #[test]
+    fn clp_04_selected_text_takes_the_fill_and_keeps_its_colours() {
+        let look = |buffer: &Buffer, x: u16| {
+            let cell = &buffer[(x, 1)];
+            let reversed = cell.modifier.contains(Modifier::REVERSED);
+            (cell.symbol().to_owned(), cell.fg, cell.bg, reversed)
+        };
+        let plain = drawn(None, Color::Reset);
+        let cells = Rect::new(1, 1, 4, 1);
+        let mut bright = plain.clone();
+        Highlight::new(Style::new(), Some(host())).select(cells, &mut bright);
+        let cell = |x| look(&bright, x);
+        assert_eq!(cell(1), ("a".to_owned(), Color::Cyan, FILL, false));
+        assert_eq!(cell(2), ("R".to_owned(), FILL, Color::Reset, true));
+        assert_eq!(cell(3), ("Y".to_owned(), FILL, Color::Reset, true));
+        assert_eq!(cell(4), ("F".to_owned(), Color::Red, FILL, false));
+        let mut reversed = plain.clone();
+        Highlight::new(Style::new(), None).select(cells, &mut reversed);
+        for x in 0..9 {
+            let (symbol, fg, bg, was) = look(&plain, x);
+            let now = was != (1..5).contains(&x);
+            assert_eq!(look(&reversed, x), (symbol, fg, bg, now), "{x}");
+            if !(1..5).contains(&x) {
+                assert_eq!(look(&bright, x), look(&plain, x), "{x}");
+            }
+        }
+        for y in [0, 2] {
+            assert_eq!(bright[(1, y)], plain[(1, y)]);
+            assert_eq!(reversed[(1, y)], plain[(1, y)]);
+        }
+        // Cells the buffer does not have are not marked.
+        let outside = Rect::new(7, 2, 9, 9);
+        Highlight::new(Style::new(), None).select(outside, &mut reversed);
+        assert!(reversed[(8, 2)].modifier.contains(Modifier::REVERSED));
     }
 }

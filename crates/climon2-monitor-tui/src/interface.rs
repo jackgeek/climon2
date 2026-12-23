@@ -11,6 +11,7 @@ mod modals;
 mod notices;
 mod relays;
 mod reports;
+mod selecting;
 
 pub(crate) use annotations::EDITOR_HOST_ROWS;
 use modals::asking;
@@ -29,6 +30,8 @@ pub(super) struct Interface {
     mode: KeyMode,
     /// The mouse gesture under way and its owner.
     gestures: Gestures<Target>,
+    /// The text selection, and the press that may drag one out (#1505).
+    selecting: selection::Selecting<library::SessionAt>,
     /// What received application input after the last read; a change
     /// before the next read is a target change.
     context: InputContext,
@@ -211,6 +214,7 @@ impl Interface {
             prefix: prefix.byte(),
             mode,
             gestures: Gestures::default(),
+            selecting: selection::Selecting::default(),
             context: (None, Presence::Viewed, None),
             frames: Frames::new(fps),
             output: Output::default(),
@@ -544,6 +548,7 @@ impl Interface {
             now,
             flash: self.flash.shows(now),
             session: self.monitor.session(&rows),
+            selection: self.selecting.shown(self.monitor.selected()),
             theme: device.colours.theme(),
             mode: self.mode,
             waiting,
