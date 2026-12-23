@@ -78,7 +78,8 @@ fn log_of_a_start_with(stand_in: Option<&str>, settings: &str) -> String {
     if settings.is_empty() {
         give_up::wait_for("the log to say what became of notifications", || {
             let log = web.log();
-            let said = log.contains("notifications on") || log.contains("notifications not sent");
+            let said =
+                log.contains("notifications offered") || log.contains("notifications not sent");
             said.then_some(())
         });
     }
@@ -97,13 +98,13 @@ const NOT_SENT: &str = "notifications not sent: this build cannot reach a push s
 #[test]
 fn a_test_build_sends_through_the_stand_in_it_is_told_of_and_nothing_else() {
     let log = log_of_a_start(Some("127.0.0.1:9"));
-    assert!(log.contains("notifications on"), "{log}");
+    assert!(log.contains("notifications offered"), "{log}");
     assert!(log.contains("the push service stand-in"), "{log}");
     assert!(!log.contains(NOT_SENT), "{log}");
 
     let log = log_of_a_start(None);
     assert_eq!(log.matches(NOT_SENT).count(), 1, "{log}");
-    assert!(!log.contains("notifications on"), "{log}");
+    assert!(!log.contains("notifications offered"), "{log}");
 }
 
 /// The stand-in is at a loopback address or nowhere: a test build that is
@@ -113,7 +114,7 @@ fn an_address_that_is_not_loopback_is_no_stand_in() {
     for address in ["192.0.2.7:443", "push.example.net:443", "0.0.0.0:80"] {
         let log = log_of_a_start(Some(address));
         assert_eq!(log.matches(NOT_SENT).count(), 1, "{address}: {log}");
-        assert!(!log.contains("notifications on"), "{address}: {log}");
+        assert!(!log.contains("notifications offered"), "{address}: {log}");
     }
 }
 
@@ -125,6 +126,6 @@ fn with_the_setting_off_nothing_is_said_or_sent() {
     let off = "[web.notifications]\nenabled = false\n";
     let log = log_of_a_start_with(Some("127.0.0.1:9"), off);
     assert!(log.contains("web monitor stopped"), "{log}");
-    assert!(!log.contains("notifications on"), "{log}");
+    assert!(!log.contains("notifications offered"), "{log}");
     assert!(!log.contains(NOT_SENT), "{log}");
 }

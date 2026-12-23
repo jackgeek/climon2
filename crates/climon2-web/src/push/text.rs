@@ -16,6 +16,8 @@ use serde_json::json;
 pub(crate) const TITLE_MOST: usize = 100;
 /// The title of a notification that names no session.
 const NAMELESS: &str = "climon2";
+/// What the test notification says.
+const TEST: &str = "Notifications are on";
 /// The format's own number, which says that a payload is declarative.
 const DECLARATIVE: u64 = 8030;
 
@@ -25,6 +27,9 @@ pub(crate) enum Kind {
     Attention,
     Succeeded,
     Failed,
+    /// Nothing: a browser turned notifications on, and is shown that they
+    /// arrive (resolution #927, item 14).
+    Test,
 }
 
 impl Kind {
@@ -34,6 +39,7 @@ impl Kind {
             Self::Attention => "Needs attention",
             Self::Succeeded => "Succeeded",
             Self::Failed => "Failed",
+            Self::Test => TEST,
         }
     }
 
@@ -43,6 +49,16 @@ impl Kind {
             Self::Attention => "A session needs attention",
             Self::Succeeded => "A session succeeded",
             Self::Failed => "A session failed",
+            Self::Test => TEST,
+        }
+    }
+
+    /// The kind a record of a send names (resolution #1132, item 11).
+    pub(crate) fn word(self) -> &'static str {
+        match self {
+            Self::Attention => "attention",
+            Self::Succeeded | Self::Failed => "outcome",
+            Self::Test => "test",
         }
     }
 }
@@ -77,12 +93,14 @@ fn title(label: &str) -> String {
 /// `kind`: JSON in the declarative format. A tap goes to `navigate`, and
 /// `tag` asks the device to replace the older notification that has the
 /// same one. With `hidden`, it holds fixed words and nothing of `label`.
+/// The test notification is about no session, and names none either way.
 pub(crate) fn payload(kind: Kind, label: &str, hidden: bool, navigate: &str, tag: &str) -> String {
-    let (title, body) = if hidden {
-        (NAMELESS.to_owned(), kind.fixed())
+    let title = if hidden || kind == Kind::Test {
+        NAMELESS.to_owned()
     } else {
-        (title(label), kind.status())
+        title(label)
     };
+    let body = if hidden { kind.fixed() } else { kind.status() };
     let notification = json!({ "title": title, "body": body, "navigate": navigate, "tag": tag });
     json!({ "web_push": DECLARATIVE, "notification": notification }).to_string()
 }
@@ -138,6 +156,40 @@ mod tests {
             assert_eq!(payload["notification"]["body"], words);
             assert_eq!(payload["notification"]["navigate"], HERE);
             assert_eq!(payload["notification"]["tag"], "41");
+        }
+    }
+
+    /// N14: the test notification says that notifications are on, and
+    /// nothing of any session, whether or not its browser hides names.
+    #[test]
+    fn wpush_01_the_test_notification_says_that_notifications_are_on() {
+        for hidden in [false, true] {
+            let payload = read(&payload(Kind::Test, "secret-project", hidden, HERE, "41"));
+            let expected = json!({
+                "web_push": 8030,
+                "notification": {
+                    "title": "climon2",
+                    "body": "Notifications are on",
+                    "navigate": HERE,
+                    "tag": "41",
+                },
+            });
+            assert_eq!(payload, expected);
+        }
+    }
+
+    /// D11: a record of a send names the kind: attention, an outcome or
+    /// the test.
+    #[test]
+    fn wlog_07_each_kind_has_its_word_in_a_record() {
+        let words = [
+            (Kind::Attention, "attention"),
+            (Kind::Succeeded, "outcome"),
+            (Kind::Failed, "outcome"),
+            (Kind::Test, "test"),
+        ];
+        for (kind, word) in words {
+            assert_eq!(kind.word(), word);
         }
     }
 

@@ -298,9 +298,10 @@ never sent again.
 | `browser_mute` | `browser` | Turn another browser's notifications off. |
 | `passkey_begin`, `passkey_add` | see [sign-in](sign-in.md#adding-a-passkey) | Add a passkey. |
 | `passkey_revoke` | `passkey` | Remove a passkey. |
-| `notifications_on` | `endpoint`, `key`, `secret` | Subscribe this browser. |
-| `notifications_off` | | Unsubscribe this browser. |
-| `notifications_hide_names` | `hide` | Use fixed words in this browser's notifications. |
+| [`notifications_key`](notifications-key.md) | | Ask for the key this browser subscribes with. The home's notification key is made by the first such request. |
+| [`notifications_on`](notifications-on.md) | `endpoint`, `key`, `secret` | Subscribe this browser. |
+| [`notifications_off`](notifications-off.md) | | Unsubscribe this browser. |
+| [`notifications_hide_names`](notifications-hide-names.md) | `hide` | Use fixed words in this browser's notifications. |
 
 The web view's own `part` is `{id, number, text, last}`, for a paste.
 

@@ -23,14 +23,14 @@ impl Setup {
             "strip_items": web["strip"]["items"],
             "show_key_hints": monitor.tui().show_key_hints,
             "limits": { "clipboard_bytes": clipboard },
-            // There is no push key yet: notifications come with #1418.
-            "notifications": null,
         }))
     }
 
-    /// The message for a web view of `paired`.
-    pub(crate) fn message(&self, paired: &Paired) -> String {
+    /// The message for a web view of `paired`, which says whether
+    /// notifications are `offered`: whether a browser can turn them on.
+    pub(crate) fn message(&self, paired: &Paired, offered: bool) -> String {
         let mut message = self.0.clone();
+        message["notifications"] = json!(offered);
         message["browser"] = json!(paired.browser.key.browser_id());
         message["address"] = json!(paired.browser.address);
         message.to_string()
@@ -45,7 +45,7 @@ mod tests {
     fn message(config: &str) -> Value {
         let config = WebConfig::parse(config.as_bytes()).unwrap();
         let setup = Setup::of(&config);
-        serde_json::from_str(&setup.message(&paired_at(HERE, "Phone"))).unwrap()
+        serde_json::from_str(&setup.message(&paired_at(HERE, "Phone"), false)).unwrap()
     }
 
     /// `setup` names the paired browser and its address and gives what the
@@ -57,7 +57,7 @@ mod tests {
             "type": "setup", "browser": browser, "address": HERE,
             "wide_from_px": 700, "header_items": null, "strip_items": null,
             "show_key_hints": true, "limits": { "clipboard_bytes": 1_048_576 },
-            "notifications": null,
+            "notifications": false,
         });
         assert_eq!(message(""), expected);
         expected["wide_from_px"] = json!(900);
@@ -71,5 +71,18 @@ mod tests {
                    tui.show_key_hints = false\n\
                    monitor.limits.payload.clipboard_kib = 64\n";
         assert_eq!(message(set), expected);
+    }
+
+    /// WPUSH-01 (N33, C19): `setup` says whether notifications are
+    /// offered, and nothing else of them.
+    #[test]
+    fn wpush_01_setup_says_whether_notifications_are_offered() {
+        let setup = Setup::of(&WebConfig::parse(b"").unwrap());
+        let said = |offered| -> Value {
+            serde_json::from_str(&setup.message(&paired_at(HERE, "Phone"), offered)).unwrap()
+        };
+        assert_eq!(said(true)["notifications"], true);
+        assert_eq!(said(false)["notifications"], false);
+        assert_eq!(said(true).as_object().unwrap().len(), 9);
     }
 }

@@ -29,7 +29,7 @@ use std::{
     net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream},
     sync::{
         Arc, Mutex, PoisonError,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU16, Ordering},
     },
     thread,
 };
@@ -251,11 +251,14 @@ pub struct PushService {
     address: SocketAddr,
     received: Arc<Mutex<Vec<Received>>>,
     stopped: Arc<AtomicBool>,
+    /// The status it answers with.
+    status: Arc<AtomicU16>,
 }
 
 impl PushService {
     /// Starts a stand-in on a loopback port of its own, which answers
-    /// every request as a push service that took the notification.
+    /// every request as a push service that took the notification, until
+    /// [`Self::answer_with`] has it answer otherwise.
     ///
     /// # Panics
     ///
@@ -267,6 +270,8 @@ impl PushService {
         let received = Arc::new(Mutex::new(Vec::new()));
         let stopped = Arc::new(AtomicBool::new(false));
         let (kept, stop) = (Arc::clone(&received), Arc::clone(&stopped));
+        let status = Arc::new(AtomicU16::new(201));
+        let answered = Arc::clone(&status);
         thread::spawn(move || {
             for stream in listener.incoming() {
                 if stop.load(Ordering::Acquire) {
@@ -277,7 +282,9 @@ impl PushService {
                     kept.lock()
                         .unwrap_or_else(PoisonError::into_inner)
                         .push(request);
-                    let _ = stream.write_all(b"HTTP/1.1 201 Created\r\nContent-Length: 0\r\n\r\n");
+                    let status = answered.load(Ordering::Acquire);
+                    let answer = format!("HTTP/1.1 {status} Answered\r\nContent-Length: 0\r\n\r\n");
+                    let _ = stream.write_all(answer.as_bytes());
                 }
             }
         });
@@ -285,7 +292,14 @@ impl PushService {
             address,
             received,
             stopped,
+            status,
         }
+    }
+
+    /// Has it answer every request from now on with `status`, such as 410
+    /// for a subscription that is gone. It still keeps what it receives.
+    pub fn answer_with(&self, status: u16) {
+        self.status.store(status, Ordering::Release);
     }
 
     /// Where it listens: what [`VARIABLE`] is set to.

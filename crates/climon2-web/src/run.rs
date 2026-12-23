@@ -5,7 +5,8 @@ use crate::{
     control,
     library::{self, Library, Verdict},
     log::{self, Log},
-    pair, push,
+    pair,
+    push::{self, Subscribers},
     records::Records,
     serve::{self, Doors},
     start::{self, Serving},
@@ -123,7 +124,7 @@ const CONNECTIONS: usize = 2 * visitors::MOST + control::MOST;
 fn monitor(
     home: &Path,
     executables: ExecutableHome,
-) -> impl FnOnce(&Serving) -> io::Result<Library> {
+) -> impl FnOnce(&Serving) -> io::Result<(Library, Subscribers)> {
     let home = HomeLayout::at(home);
     move |serving| {
         let config = serving.config();
@@ -131,8 +132,10 @@ fn monitor(
         descriptor_limit::raise(library::descriptors(limits, CONNECTIONS));
         let home = home.map_err(io::Error::other)?;
         let allowed = config.web().notifications.enabled;
-        let notifier = push::start(&home.web(), allowed)?;
-        Library::start(home, executables, config, serving.board().clone(), notifier)
+        let (notifier, subscribers) = push::start(&home.web(), allowed)?;
+        let board = serving.board().clone();
+        let library = Library::start(home, executables, config, board, notifier)?;
+        Ok((library, subscribers))
     }
 }
 
@@ -141,11 +144,11 @@ fn monitor(
 /// web monitor, unless its sessions could not all be left.
 fn served(
     mut serving: Serving,
-    monitor: impl FnOnce(&Serving) -> io::Result<Library>,
+    monitor: impl FnOnce(&Serving) -> io::Result<(Library, Subscribers)>,
     serve: impl FnOnce(Doors<'_>) -> io::Result<u32>,
 ) -> io::Result<u32> {
-    let library = monitor(&serving)?;
-    let served = serve(serving.doors());
+    let (library, mut subscribers) = monitor(&serving)?;
+    let served = serve(serving.doors(&mut subscribers));
     let verdict = library.stop();
     // The state file, the socket and the lock go first: a fail-stop runs
     // nothing after it.

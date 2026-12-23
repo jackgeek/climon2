@@ -1,12 +1,11 @@
 //! The subscriptions a web monitor holds (resolution #927, item 21): what
 //! each paired browser gave so that it can be sent notifications. They
-//! are in one owner-only file in the home's `web` folder, read through
-//! the platform's key storage when the web monitor starts.
+//! are in one owner-only file in the home's `web` folder, read and
+//! written through the platform's key storage.
 //!
-//! Nothing writes the file yet: a browser turns notifications on with
-//! [#1419](https://github.com/jackgeek/climon2/issues/1419), which writes
-//! it and may change what it holds. A subscription counts only for a
-//! browser that is paired, at the address it was paired at.
+//! A browser has at most one, for the address it was paired at. A
+//! subscription counts only while its browser is paired at that address:
+//! who is paired is asked each time one is to be used ([`Subscription::of`]).
 //!
 //! A file that is missing means that no browser subscribed. One that is
 //! not a whole, valid file is damage: an error, never read as empty and
@@ -14,7 +13,7 @@
 use super::{post::Endpoint, sealed::Receiver};
 use crate::{browsers::Paired, json, key::PublicKey};
 use climon2_platform::key_storage::KeyStore;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::io;
 
 /// The file of subscriptions.
@@ -25,6 +24,8 @@ const VERSION: u64 = 1;
 /// One browser's subscription.
 #[derive(Clone)]
 pub(crate) struct Subscription {
+    /// The key of its browser.
+    pub(crate) browser: PublicKey,
     /// The address its browser was paired at, such as
     /// `http://localhost:7280`: where a tap on a notification goes.
     pub(crate) address: String,
@@ -36,17 +37,45 @@ pub(crate) struct Subscription {
     pub(crate) hide_names: bool,
 }
 
-/// The subscription `entry` holds, and the key of its browser.
-fn subscription(entry: &Value) -> Option<(PublicKey, Subscription)> {
+impl Subscription {
+    /// Whether it is the one of the browser with the key `browser` that
+    /// was paired at `address`.
+    pub(crate) fn is_of(&self, browser: &PublicKey, address: &str) -> bool {
+        (&self.browser, self.address.as_str()) == (browser, address)
+    }
+
+    /// Whether its browser is among `paired`, at the address it was
+    /// paired at.
+    pub(crate) fn of(&self, paired: &[Paired]) -> bool {
+        let same = |paired: &Paired| self.is_of(&paired.browser.key, &paired.browser.address);
+        paired.iter().any(same)
+    }
+
+    /// It as the file holds it.
+    fn written(&self) -> Value {
+        let (key, secret) = self.to.texts();
+        json!({
+            "browser": self.browser.text(),
+            "address": self.address,
+            "endpoint": self.endpoint.text(),
+            "key": key,
+            "secret": secret,
+            "hide_names": self.hide_names,
+        })
+    }
+}
+
+/// The subscription `entry` holds.
+fn subscription(entry: &Value) -> Option<Subscription> {
     let (browser, address) = browser(entry)?;
     let (endpoint, to) = sent(entry)?;
-    let subscription = Subscription {
+    Some(Subscription {
+        browser,
         address,
         endpoint,
         to,
         hide_names: entry.get("hide_names").and_then(Value::as_bool)?,
-    };
-    Some((browser, subscription))
+    })
 }
 
 /// The key of the browser `entry` is for, and the address it was paired
@@ -64,7 +93,7 @@ fn sent(entry: &Value) -> Option<(Endpoint, Receiver)> {
 }
 
 /// The subscriptions that the file's `bytes` hold.
-fn parsed(bytes: &[u8]) -> Option<Vec<(PublicKey, Subscription)>> {
+fn parsed(bytes: &[u8]) -> Option<Vec<Subscription>> {
     let file = json::object(bytes)?;
     let known = json::number(&file, "version") == Some(VERSION);
     let entries = file.get("subscriptions")?.as_array()?;
@@ -78,20 +107,21 @@ fn damaged() -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
 }
 
-/// The subscriptions of the home whose key files `store` keeps, of the
-/// browsers in `paired` alone, in the file's order.
-pub(crate) fn read(store: &KeyStore, paired: &[Paired]) -> io::Result<Vec<Subscription>> {
+/// Every subscription of the home whose key files `store` keeps, in the
+/// file's order, whether or not its browser is still paired.
+pub(crate) fn read(store: &KeyStore) -> io::Result<Vec<Subscription>> {
     let Some(bytes) = store.load(FILE)? else {
         return Ok(Vec::new());
     };
-    let mut subscriptions = parsed(&bytes).ok_or_else(damaged)?;
-    subscriptions.retain(|(key, subscription)| {
-        let same = |paired: &Paired| {
-            (&paired.browser.key, &paired.browser.address) == (key, &subscription.address)
-        };
-        paired.iter().any(same)
-    });
-    Ok(subscriptions.into_iter().map(|entry| entry.1).collect())
+    parsed(&bytes).ok_or_else(damaged)
+}
+
+/// Makes `subscriptions` the subscriptions of the home whose key files
+/// `store` keeps: the file is replaced whole, owner-only.
+pub(crate) fn write(store: &KeyStore, subscriptions: &[Subscription]) -> io::Result<()> {
+    let entries: Vec<Value> = subscriptions.iter().map(Subscription::written).collect();
+    let file = json!({ "version": VERSION, "subscriptions": entries });
+    store.store(FILE, file.to_string().as_bytes())
 }
 
 #[cfg(test)]
@@ -141,18 +171,19 @@ pub(crate) mod tests {
     #[test]
     fn a_home_with_no_file_has_no_subscription() {
         let (_folder, store) = store();
-        assert!(read(&store, &[paired(HERE)]).unwrap().is_empty());
+        assert!(read(&store).unwrap().is_empty());
     }
 
     #[test]
-    fn a_subscription_is_read_with_its_address_keys_and_switch() {
+    fn a_subscription_is_read_with_its_browser_address_keys_and_switch() {
         let (_folder, store) = store();
         let mut hidden = entry("https://c2.example.org");
         hidden["hide_names"] = json!(true);
         hidden["endpoint"] = json!("https://push.example.net/push/two");
         store.store(FILE, &file(&[entry(HERE), hidden])).unwrap();
-        let read = read(&store, &[paired(HERE), paired("https://c2.example.org")]).unwrap();
+        let read = read(&store).unwrap();
         assert_eq!(read.len(), 2);
+        assert!(read[0].browser == PublicKey::nobody());
         assert_eq!(read[0].address, HERE);
         assert_eq!(read[0].endpoint, Endpoint::read(ENDPOINT).unwrap());
         assert!(!read[0].hide_names);
@@ -164,18 +195,48 @@ pub(crate) mod tests {
     /// A subscription counts only for a browser that is paired, at the
     /// address it was paired at.
     #[test]
-    fn a_subscription_of_no_paired_browser_is_not_used() {
+    fn a_subscription_counts_only_for_its_browser_paired_at_its_address() {
         let (_folder, store) = store();
         store
             .store(FILE, &file(&[entry(HERE), entry("http://localhost:1")]))
             .unwrap();
-        assert!(read(&store, &[]).unwrap().is_empty());
-        let read = read(&store, &[paired(HERE)]).unwrap();
-        assert_eq!(read.len(), 1);
-        assert_eq!(read[0].address, HERE);
+        let read = read(&store).unwrap();
+        assert_eq!(read.len(), 2, "kept, whoever is paired");
+        assert!(!read[0].of(&[]));
+        assert!(read[0].of(&[paired("http://localhost:1"), paired(HERE)]));
+        assert!(!read[1].of(&[paired(HERE)]));
+        assert!(read[1].of(&[paired("http://localhost:1")]));
         let mut other = paired(HERE);
         other.browser.key = PublicKey::read(BROWSER_PUBLIC).unwrap();
-        assert!(super::read(&store, &[other]).unwrap().is_empty());
+        assert!(!read[0].of(&[other.clone()]));
+        assert!(read[0].is_of(&PublicKey::nobody(), HERE));
+        assert!(!read[0].is_of(&other.browser.key, HERE));
+        assert!(!read[0].is_of(&PublicKey::nobody(), "http://localhost:1"));
+    }
+
+    /// What is written is what was read: the file is replaced whole,
+    /// owner-only, with every subscription as it was given.
+    #[test]
+    fn subscriptions_are_written_as_they_are_read() {
+        let (_folder, store) = store();
+        let mut hidden = entry("https://c2.example.org");
+        hidden["hide_names"] = json!(true);
+        hidden["endpoint"] = json!("https://push.example.net:8443/push/two?a=b");
+        let entries = [entry(HERE), hidden];
+        store.store(FILE, &file(&entries)).unwrap();
+        let held = read(&store).unwrap();
+        std::fs::remove_file(store.directory().join(FILE)).unwrap();
+        write(&store, &held).unwrap();
+        crate::key_files::assert_owner_only_file(&store.directory().join(FILE));
+        let written = std::fs::read(store.directory().join(FILE)).unwrap();
+        let written: Value = serde_json::from_slice(&written).unwrap();
+        assert_eq!(written, json!({ "version": 1, "subscriptions": entries }));
+        write(&store, &held[1..]).unwrap();
+        let left = read(&store).unwrap();
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].address, "https://c2.example.org");
+        write(&store, &[]).unwrap();
+        assert!(read(&store).unwrap().is_empty());
     }
 
     /// Anything that is not a whole, valid file is damage, with every
@@ -220,7 +281,7 @@ pub(crate) mod tests {
         ];
         for damage in damages {
             store.store(FILE, &damage).unwrap();
-            let error = read(&store, &[paired(HERE)]).err().unwrap();
+            let error = read(&store).err().unwrap();
             assert_eq!(error.kind(), io::ErrorKind::InvalidData);
             assert_eq!(
                 error.to_string(),
@@ -231,6 +292,6 @@ pub(crate) mod tests {
             assert_eq!(std::fs::read(store.directory().join(FILE)).unwrap(), damage);
         }
         store.store(FILE, &file(&[])).unwrap();
-        assert!(read(&store, &[paired(HERE)]).unwrap().is_empty());
+        assert!(read(&store).unwrap().is_empty());
     }
 }
