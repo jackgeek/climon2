@@ -18,13 +18,19 @@
 //!   returns once the web monitor has done what was due at that time.
 //!   [`WebMonitor::log`] reads the log of its run.
 //!
+//! - The blanket checks of every Web scenario (spec #1300, Testing
+//!   Decisions) are made as a web monitor ends, by the harness and not by
+//!   the test: [`WebMonitor::check_contacts`] before each signal, and the
+//!   search of what it printed ([`blanket::web`]). The search of its home
+//!   is made when the test's [`Isolation`] is dropped.
+//!
 //! Every wait is for an effect, with the give-up limit ([`give_up`]): no
 //! helper here waits for time to pass. The harness knows the web monitor
 //! only by what it leaves on disk and on the network: its state file in the
 //! home's `web` folder, and its listeners. It runs on macOS and Linux; the
 //! Windows web monitor comes with
 //! [#1433](https://github.com/jackgeek/climon2/issues/1433).
-use crate::{Isolation, give_up, process_command};
+use crate::{Isolation, blanket, give_up, process_command};
 use nix::{
     sys::signal::{self, Signal},
     unistd::Pid,
@@ -36,15 +42,19 @@ use std::{
     net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream},
     path::{Path, PathBuf},
     process::{Child, Output, Stdio},
+    sync::Mutex,
     thread::{self, JoinHandle},
 };
 
+mod contacts;
 #[cfg(target_os = "linux")]
 #[path = "web/linux.rs"]
 mod native;
 #[cfg(target_os = "macos")]
 #[path = "web/macos.rs"]
 mod native;
+
+pub use contacts::{Held, beyond};
 
 /// How often a start on a free port is tried again when another program
 /// took the port between the harness finding it free and the web monitor
@@ -129,7 +139,9 @@ fn free_port() -> u16 {
 pub struct WebMonitor {
     /// The process the test started: the web monitor itself, because the
     /// launcher and the CLI become it without starting a new process.
-    child: Child,
+    /// Locked, so that a check can ask whether it has ended while the
+    /// test only borrows the web monitor.
+    child: Mutex<Child>,
     stdout: JoinHandle<Vec<u8>>,
     stderr: JoinHandle<Vec<u8>>,
     state: State,
@@ -181,18 +193,22 @@ impl WebMonitor {
         });
         match started {
             Ok(state) => Ok(Self {
-                child,
+                child: Mutex::new(child),
                 stdout,
                 stderr,
                 state,
                 state_file,
                 home,
             }),
-            Err(status) => Err(Output {
-                status,
-                stdout: stdout.join().expect("stdout reader"),
-                stderr: stderr.join().expect("stderr reader"),
-            }),
+            Err(status) => {
+                let refused = Output {
+                    status,
+                    stdout: stdout.join().expect("stdout reader"),
+                    stderr: stderr.join().expect("stderr reader"),
+                };
+                check_printed(&home, &refused.stdout, &refused.stderr);
+                Err(refused)
+            }
         }
     }
 
@@ -227,7 +243,7 @@ impl WebMonitor {
     }
 
     pub fn pid(&self) -> u32 {
-        self.child.id()
+        self.child.lock().expect("the web monitor's process").id()
     }
 
     /// The port its state file names.
@@ -257,7 +273,7 @@ impl WebMonitor {
 
     /// Whether the process still runs.
     pub fn runs(&mut self) -> bool {
-        self.child
+        self.process_mut()
             .try_wait()
             .expect("poll the web monitor")
             .is_none()
@@ -279,7 +295,7 @@ impl WebMonitor {
             if clock.acknowledged().as_deref() == Some(at.as_str()) {
                 return Some(None);
             }
-            let ended = self.child.try_wait().expect("poll the web monitor");
+            let ended = self.process_mut().try_wait().expect("poll the web monitor");
             ended.map(Some)
         });
         if let Some(status) = ended {
@@ -320,10 +336,54 @@ impl WebMonitor {
         log.clone()
     }
 
-    /// Sends it `signal`.
+    /// Sends it `signal`, after the blanket check of what it has contacted
+    /// ([`Self::check_contacts`]).
     pub fn signal(&self, signal: Signal) {
-        let pid = Pid::from_raw(i32::try_from(self.pid()).expect("a process ID"));
-        signal::kill(pid, signal).expect("signal the web monitor");
+        self.check_contacts();
+        signal::kill(self.process(), signal).expect("signal the web monitor");
+    }
+
+    fn process_mut(&mut self) -> &mut Child {
+        self.child.get_mut().expect("the web monitor's process")
+    }
+
+    fn process(&self) -> Pid {
+        Pid::from_raw(i32::try_from(self.pid()).expect("a process ID"))
+    }
+
+    /// Whether the process has ended.
+    fn has_ended(&self) -> bool {
+        let mut child = self.child.lock().expect("the web monitor's process");
+        child.try_wait().expect("poll the web monitor").is_some()
+    }
+
+    /// The blanket check that the web monitor contacted nothing outside the
+    /// machine (spec #1300, Testing Decisions): every internet socket its
+    /// process holds now is bound to a loopback address, and connected to
+    /// none but a loopback address. The harness makes it before each signal
+    /// it sends and when it ends a web monitor that its test left running,
+    /// so no scenario makes it itself. One that has ended holds nothing.
+    /// The module's own page says what the check does not show.
+    ///
+    /// # Panics
+    ///
+    /// When a socket reaches beyond the machine, naming its address.
+    pub fn check_contacts(&self) {
+        if let Some(beyond) = reaches_beyond(self.pid(), || self.has_ended()) {
+            panic!("the web monitor {beyond}");
+        }
+    }
+
+    /// Everything it has printed, once it has ended: its stdout and its
+    /// stderr.
+    fn printed(&mut self) -> (Vec<u8>, Vec<u8>) {
+        let empty = || thread::spawn(Vec::new);
+        let stdout = std::mem::replace(&mut self.stdout, empty());
+        let stderr = std::mem::replace(&mut self.stderr, empty());
+        (
+            stdout.join().expect("stdout reader"),
+            stderr.join().expect("stderr reader"),
+        )
     }
 
     /// Sends it `signal` and waits for it to end: its status, and all it
@@ -333,27 +393,65 @@ impl WebMonitor {
         self.ended()
     }
 
-    /// Waits for it to end by itself: its status, and all it printed.
+    /// Waits for it to end by itself: its status, and all it printed, after
+    /// the blanket check of what it printed.
     pub fn ended(mut self) -> Output {
         let status = give_up::wait_for("the web monitor to end", || {
-            self.child.try_wait().expect("poll the web monitor")
+            self.process_mut().try_wait().expect("poll the web monitor")
         });
-        let empty = || thread::spawn(Vec::new);
-        let stdout = std::mem::replace(&mut self.stdout, empty());
-        let stderr = std::mem::replace(&mut self.stderr, empty());
+        let (stdout, stderr) = self.printed();
+        check_printed(&self.home, &stdout, &stderr);
         Output {
             status,
-            stdout: stdout.join().expect("stdout reader"),
-            stderr: stderr.join().expect("stderr reader"),
+            stdout,
+            stderr,
         }
     }
 }
 
 impl Drop for WebMonitor {
-    /// Kills and reaps a web monitor its test left running.
+    /// Kills and reaps a web monitor its test left running. Unless the test
+    /// has already failed, it first makes the blanket check of what the web
+    /// monitor contacted, and then that of what it printed.
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        let failed = thread::panicking();
+        if !failed {
+            self.check_contacts();
+        }
+        let _ = self.process_mut().kill();
+        let _ = self.process_mut().wait();
+        if !failed {
+            let (stdout, stderr) = self.printed();
+            check_printed(&self.home, &stdout, &stderr);
+        }
+    }
+}
+
+/// How the process `pid` reaches beyond the machine, said in words as
+/// [`beyond`] says it, or `None` when every internet socket it holds stays
+/// inside, or when `ended` says that it has ended. It asks the operating
+/// system until each socket the process holds is one the system lists.
+///
+/// # Panics
+///
+/// When the process goes on holding a socket of a kind that is neither an
+/// internet socket nor a Unix socket, at the give-up limit.
+pub fn reaches_beyond(pid: u32, ended: impl Fn() -> bool) -> Option<String> {
+    let what = "the web monitor to hold only sockets that its system lists";
+    give_up::wait_for(what, || {
+        if ended() {
+            return Some(None);
+        }
+        let held = native::held(pid).ok()??;
+        Some(beyond(&held))
+    })
+}
+
+/// The blanket check of what a web monitor of the climon2 home `home`
+/// printed: neither a secret nor session text that the run used is in it.
+fn check_printed(home: &Path, stdout: &[u8], stderr: &[u8]) {
+    for printed in [stdout, stderr] {
+        blanket::web::check_held(home, printed, "the web monitor's terminal output");
     }
 }
 
@@ -634,6 +732,43 @@ mod tests {
         let closed = held[0];
         drop(fourth);
         assert!(!listeners(std::process::id()).contains(&closed));
+    }
+
+    /// The operating system's list names this process's sockets with what
+    /// each is bound and connected to, and the check says which of them
+    /// reaches beyond the machine.
+    #[test]
+    fn the_sockets_of_a_process_are_listed_with_what_they_reach() {
+        let inside = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let listens = inside.local_addr().unwrap();
+        let connection = TcpStream::connect(listens).unwrap();
+        let dials = connection.local_addr().unwrap();
+        let datagrams = std::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let listed = || {
+            give_up::wait_for("this process's sockets", || {
+                native::held(std::process::id()).expect("this process runs")
+            })
+        };
+        let held = listed();
+        let socket = |local, remote| Held { local, remote };
+        for expected in [
+            socket(listens, None),
+            socket(dials, Some(listens)),
+            socket(datagrams.local_addr().unwrap(), None),
+        ] {
+            assert!(held.contains(&expected), "{expected:?} is not in {held:?}");
+            assert_eq!(beyond(&[expected]), None);
+        }
+        let every = TcpListener::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap();
+        let every = socket(every.local_addr().unwrap(), None);
+        assert!(listed().contains(&every), "{every:?}");
+        let said = format!(
+            "holds a socket at {}, which is not a loopback address",
+            every.local
+        );
+        assert_eq!(beyond(&[every]), Some(said));
+        // One that has ended holds nothing, whatever the system lists.
+        assert_eq!(reaches_beyond(std::process::id(), || true), None);
     }
 
     #[test]

@@ -166,6 +166,12 @@ such as `0xC000013A`
 
 For workspace crate consumption, see the [crate diagram](crate-relationships.md).
 
+`climon2-test-term` also builds `climon2-blanket` as test tooling on Linux
+and macOS, never as a release payload. It makes the
+[blanket checks](../behaviour/web-monitor/README.md) of the web monitor's
+scenarios for the page tests, whose harness is not written in Rust, and
+poses as a web monitor for the tests of those checks.
+
 `climon2-test-term` builds `climon2-test-owned` as test tooling on Linux and
 macOS, never as a release payload. It opens one test-owned file descriptor
 before execing the requested terminal root. Forked descendants inherit that

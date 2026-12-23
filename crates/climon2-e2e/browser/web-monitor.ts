@@ -68,12 +68,16 @@ async function freePort(): Promise<number> {
 }
 
 export class WebMonitor {
+  private stopped = false;
+
   private constructor(
     /** Its climon2 home. */
     readonly home: string,
-    private readonly folder: string,
+    /** The test's own folder, which holds the home and is no part of it. */
+    readonly folder: string,
     private readonly process: ChildProcess,
-    private readonly printed: () => string,
+    /** All it has printed so far, on stdout and stderr. */
+    readonly printed: () => string,
     private readonly port: number,
   ) {}
 
@@ -141,6 +145,21 @@ export class WebMonitor {
     return `http://localhost:${this.port}/`;
   }
 
+  /** The names a browser has for it: each host with the port. */
+  get hosts(): string[] {
+    return ["localhost", "127.0.0.1", "[::1]"].map((host) => `${host}:${this.port}`);
+  }
+
+  /** Its process. */
+  get pid(): number {
+    return this.process.pid as number;
+  }
+
+  /** Whether it still runs. */
+  runs(): boolean {
+    return !this.ended();
+  }
+
   /**
    * Moves its clock to `millis` past its start, and returns once it has done
    * what was due by then.
@@ -167,8 +186,15 @@ export class WebMonitor {
     return readFile(join(folder, logs[0]), "utf8");
   }
 
-  /** Stops it, and fails if it had already ended or ends otherwise than told to. */
+  /**
+   * Stops it, and fails if it had already ended or ends otherwise than told
+   * to. A second call does nothing. Its folder stays until `remove`.
+   */
   async stop(): Promise<void> {
+    if (this.stopped) {
+      return;
+    }
+    this.stopped = true;
     if (!this.ended()) {
       this.process.kill("SIGTERM");
     }
@@ -177,6 +203,10 @@ export class WebMonitor {
     if (exitCode !== TERMINATED) {
       throw new Error(`the web monitor ended with ${exitCode ?? signalCode}: ${this.printed()}`);
     }
+  }
+
+  /** Removes the test's folder, with the home, once it is stopped. */
+  async remove(): Promise<void> {
     await rm(this.folder, { recursive: true });
   }
 

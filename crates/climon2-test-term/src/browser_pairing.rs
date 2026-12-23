@@ -80,6 +80,15 @@ pub fn dialog_reads_keys(terminal: &mut Terminal) {
     }
 }
 
+/// Registers `code`, which a browser is about to send, for the blanket
+/// check of secrets, when it has the eight characters of a pairing code:
+/// the right code, or one mistyped. Anything else is no code.
+fn typed(code: &str) {
+    if code.chars().filter(char::is_ascii_alphanumeric).count() == 8 {
+        crate::blanket::web::pairing_code(code);
+    }
+}
+
 /// A browser with a key of its own, at the page of one web monitor.
 pub struct Browser {
     visitor: Visitor,
@@ -104,11 +113,14 @@ impl Browser {
         let page = visitor.ask(&Request::new("GET", "/").host(&local));
         assert_eq!(page.status, "200 OK", "the page of {address}");
         let build = stated_build(page.text()).expect("the page states its build");
+        let key = SigningKey::try_generate().expect("a new key");
+        // The blanket check looks for it wherever the run wrote.
+        crate::blanket::key(&key.to_bytes());
         Self {
             visitor,
             build: build.to_owned(),
             local,
-            key: SigningKey::try_generate().expect("a new key"),
+            key,
         }
     }
 
@@ -190,6 +202,7 @@ impl Browser {
     /// answers are compared by when they must be the same answer.
     #[must_use]
     pub fn enter_bytes(&self, code: &str, name: &str) -> Vec<u8> {
+        typed(code);
         let body = serde_json::json!({ "code": code, "key": self.key_text(), "name": name });
         let request = self.request("/pair", &body.to_string());
         self.visitor.send(&request.bytes())
@@ -203,6 +216,7 @@ impl Browser {
     /// When the answer is not 200 with a JSON object.
     #[must_use]
     pub fn enter(&self, code: &str, name: &str) -> serde_json::Value {
+        typed(code);
         let body = serde_json::json!({ "code": code, "key": self.key_text(), "name": name });
         self.answered("/pair", &body)
     }

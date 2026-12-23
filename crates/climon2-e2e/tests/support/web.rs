@@ -109,6 +109,8 @@ pub fn shown_code(terminal: &mut Terminal) -> String {
         assert_eq!(group.len(), 4, "{code:?}");
         assert!(group.chars().all(|one| ALPHABET.contains(one)), "{code:?}");
     }
+    // The blanket check looks for it wherever the run wrote.
+    climon2_test_term::blanket::web::pairing_code(&code);
     code
 }
 

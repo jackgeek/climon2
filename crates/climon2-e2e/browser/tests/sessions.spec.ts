@@ -3,7 +3,12 @@
 // its own and sends on it what the web monitor would.
 import { expect, test } from "../harness";
 
-test("a session's text is listed as text and never as markup @all", async ({ page, web }) => {
+test("a session's text is listed as text and never as markup @all", async ({
+  page,
+  web,
+  used,
+}) => {
+  used.sessionText("<b id=markup>bold</b>");
   await page.goto(web.address);
   const script = await page.locator("script[type=module]").getAttribute("src");
   await expect(page.locator("#sessions")).toBeHidden();

@@ -568,6 +568,12 @@ in `pins/THIRD-PARTY-NOTICES.txt`.
   `crates/climon2-e2e/tests/web_preferences.rs` (WPREF-01 to WPREF-03).
   A page test, `crates/climon2-e2e/browser/tests/sessions.spec.ts`, holds in
   three browsers that a session's text is listed as text.
+- Every one of those scenarios ends with the two
+  [blanket checks](../../docs/for-humans/behaviour/web-monitor/acceptance.md#blanket-checks),
+  which the harness makes. `crates/climon2-e2e/tests/web_checks.rs` and
+  `crates/climon2-e2e/browser/tests/blanket.spec.ts` hold that each check
+  fails a scenario that leaves a secret, session text, a stored value or a
+  request to another address where it may not be.
 
 They use the Web harness, `climon2_test_term::web`: it starts the program,
 waits for its state file, asks the operating system what it listens on,
