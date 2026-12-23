@@ -12,17 +12,38 @@
 
 /// The header on the band, or the whole status bar with chrome off: the
 /// top row after any small drawer's heading, ` c2 … ⌕ ≪ `, or the collapsed
-/// one's, `  ≫  `, without the blank cells before it.
+/// one's, `  ≫  ` or on a narrow host ` c2  `, without the blank cells
+/// before it.
 pub fn header(screen: &str) -> &str {
     let band = screen.lines().next().unwrap_or_default();
     let heading = band.strip_prefix(" c2").map(str::trim_start);
     let small = heading.and_then(|marks| marks.strip_prefix("⌕ ≪"));
-    let header = small.or_else(|| band.strip_prefix(RESTORE));
+    let header = small
+        .or_else(|| band.strip_prefix(RESTORE))
+        .or_else(|| narrowed(screen));
     header.unwrap_or(band).trim_start()
 }
 
 /// The collapsed sessions drawer's heading, up to its mark.
 const RESTORE: &str = "  ≫";
+/// Its heading where only a narrow host collapsed it (#1480).
+const NARROWED: &str = " c2  ";
+
+/// The band after the heading of a drawer that only a narrow host
+/// collapsed. A session may be labelled `c2` too, so the drawer's rule
+/// under it tells them apart.
+fn narrowed(screen: &str) -> Option<&str> {
+    let mut rows = screen.lines();
+    let after = rows.next()?.strip_prefix(NARROWED)?;
+    ruled(rows.next()?).then_some(after)
+}
+
+/// Whether `row` starts with the collapsed drawer's rule, five cells and
+/// no more.
+fn ruled(row: &str) -> bool {
+    let after = row.strip_prefix("─────");
+    after.is_some_and(|after| !after.starts_with('─'))
+}
 
 /// Whether the header names the session labelled `label`, a remote one too:
 /// the band shows no machine (#1474).
@@ -111,7 +132,8 @@ pub struct Block {
 /// or off. None unless its heading and its rule show.
 pub fn blocks(screen: &str) -> Option<Vec<Block>> {
     let lines: Vec<&str> = screen.lines().collect();
-    let shows = lines.first()?.starts_with(RESTORE) && lines.get(1)?.starts_with("─────");
+    let folded = lines.first()?.starts_with(RESTORE) && ruled(lines.get(1)?);
+    let shows = folded || narrowed(screen).is_some();
     let rows = lines.iter().enumerate().skip(2).step_by(2);
     let read = rows.map_while(|(at, line)| {
         let [mark, ' ', letter, ' '] = line.chars().take(4).collect::<Vec<_>>()[..] else {
@@ -248,6 +270,30 @@ mod tests {
         assert_eq!(blocks("  ≫   api\n▄▄▄▄▄▄▄▄\n  N  \n"), None);
         assert_eq!(blocks(" c2 ⌕ ≪ api\n─────▄▄▄\n  N  \n"), None);
         assert_eq!(blocks(""), None);
+    }
+
+    /// A drawer that only a narrow host collapsed is read under its `c2`,
+    /// and so is the header beside it; a session labelled `c2` with no
+    /// drawer, or beside a wider rule, is not one.
+    #[test]
+    fn a_narrow_hosts_drawer_is_read_under_its_name() {
+        let shown = " c2   api  Idle\n─────▄▄▄\n▶ I ◀█\n";
+        let block = Block {
+            selected: true,
+            letter: 'I',
+            at: 2,
+        };
+        assert_eq!(blocks(shown), Some(vec![block]));
+        assert!(names(shown, "api") && header(shown) == "api  Idle");
+        assert_eq!(header(" c2  api  Idle\n─────$ ls\n"), "api  Idle");
+        for label in [
+            " c2   Idle\n▄▄▄▄▄▄▄▄\n",
+            " c2   Idle\n──────▄▄\n",
+            " c2   Idle",
+        ] {
+            assert!(names(label, "c2"), "{label}");
+            assert_eq!(blocks(label), None, "{label}");
+        }
     }
 
     /// A toast has begun with its first corner, before it says anything;

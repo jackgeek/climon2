@@ -105,7 +105,7 @@ impl Screen {
             framed,
             theme: scene.theme,
             tint: scene.tint,
-            shape: scene.drawer.shape(),
+            folded: scene.drawer.is_folded(),
         };
         let row = Rect { height: 1, ..area };
         let spots = band::band(status, &mut drawn, (row, left), form);
@@ -636,17 +636,17 @@ pub(super) mod tests {
     /// with a relay remembered, on a host 60 by `rows` with `chrome`.
     pub(in crate::screen) fn chromed(rows: u16, chrome: Chrome, model: &Model) -> (Screen, Frame) {
         let closed = crate::drawer::SessionsDrawer::new(false, Width::Percent(20));
-        drawered(rows, chrome, model, &closed)
+        drawered((60, rows), chrome, model, &closed)
     }
 
-    /// [`chromed`], with the small sessions `drawer`.
+    /// [`chromed`], on a host of any size with the small sessions `drawer`.
     pub(in crate::screen) fn drawered(
-        rows: u16,
+        (cols, rows): (u16, u16),
         chrome: Chrome,
         model: &Model,
         drawer: &crate::drawer::SessionsDrawer,
     ) -> (Screen, Frame) {
-        let mut screen = Screen::new(TerminalSize { cols: 60, rows }, &keymap("t"), true);
+        let mut screen = Screen::new(TerminalSize { cols, rows }, &keymap("t"), true);
         screen.chrome(chrome);
         screen.sessions(drawer.committed());
         let frame = framed(&mut screen, model, drawer, instant());
@@ -758,7 +758,7 @@ pub(super) mod tests {
     /// REC-02 and CHR-01 (pure supplement; chrome.md, "Read-only history"):
     /// over retained history the control slot reads `Read-only` and the tab
     /// sits in the session frame's top edge in its colour, right of the
-    /// small drawer, covering none of the history; with chrome off it takes
+    /// collapsed drawer, covering none of the history; with chrome off it takes
     /// the history's top row. A live session has neither.
     #[test]
     fn rec_02_retained_history_shows_its_tab_and_reads_read_only() {
@@ -770,7 +770,7 @@ pub(super) mod tests {
         };
         let off = Chrome { on: false, ..on };
         let drawn = |chrome, canvas| {
-            let mut screen = Screen::new(TerminalSize { cols: 60, rows: 10 }, &keymap("t"), true);
+            let mut screen = Screen::new(TerminalSize { cols: 53, rows: 10 }, &keymap("t"), true);
             screen.chrome(chrome);
             let drawer = crate::drawer::SessionsDrawer::new(true, Width::Cells(12));
             screen.sessions(drawer.committed());
@@ -805,14 +805,14 @@ pub(super) mod tests {
         );
         let edge = format!(
             "{}▄▄ Link lost · Reconnecting... · read-only hi…▄▄",
-            "─".repeat(12)
+            "─".repeat(5)
         );
         assert_eq!(text(&framed, 1), edge);
         let bold = Modifier::BOLD | Modifier::REVERSED;
         let look = |x: u16| (framed[(x, 1)].fg, framed[(x, 1)].modifier);
-        assert_eq!(look(14), (Color::DarkGray, bold));
-        assert_eq!(look(57), (Color::DarkGray, bold));
-        assert_eq!(look(13), (Color::DarkGray, Modifier::empty()));
+        assert_eq!(look(7), (Color::DarkGray, bold));
+        assert_eq!(look(50), (Color::DarkGray, bold));
+        assert_eq!(look(6), (Color::DarkGray, Modifier::empty()));
         assert!(text(&framed, 3).contains("█ one "), "{}", text(&framed, 3));
         let bare = drawn(off, retained());
         let row = text(&bare, 1);
@@ -824,7 +824,7 @@ pub(super) mod tests {
         let live = drawn(on, Canvas::View(model.view()));
         assert_eq!(
             text(&live, 1),
-            format!("{}{}", "─".repeat(12), "▄".repeat(48))
+            format!("{}{}", "─".repeat(5), "▄".repeat(48))
         );
         assert!(!text(&live, 0).contains("Read-only"));
     }

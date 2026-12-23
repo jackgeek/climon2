@@ -274,15 +274,15 @@ mod tests {
         assert_eq!(highlighted(&drawer), Some(id(2)));
         assert_eq!((drawer.cells(120), drawer.shown(120)), (5, 5));
         assert_eq!(drawer.step(&rows, None), Stepped::Closed);
-        assert_eq!((drawer.cells(120), drawer.shape()), (0, Shape::Blocks));
+        assert_eq!((drawer.cells(120), drawer.shape(120)), (0, Shape::Blocks));
         assert_eq!(drawer.committed(), None);
         assert_eq!(drawer.step(&rows, None), Stepped::Opened);
         assert_eq!(drawer.cells(120), 5);
         drawer.enlarge(&rows, None);
         assert_eq!((drawer.cells(120), drawer.shown(120)), (5, 96));
         drawer.close_large();
-        assert_eq!((drawer.cells(120), drawer.shape()), (5, Shape::Blocks));
+        assert_eq!((drawer.cells(120), drawer.shape(120)), (5, Shape::Blocks));
         assert!(!drawer.fold());
-        assert_eq!((drawer.cells(120), drawer.shape()), (20, Shape::Lines));
+        assert_eq!((drawer.cells(120), drawer.shape(120)), (20, Shape::Lines));
     }
 }

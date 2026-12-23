@@ -289,7 +289,9 @@ Linux and macOS print; Windows prints one of its own.
 
 [tui.chrome_dimensions.session_drawer]
 # Width of the small sessions drawer: cells, or a percentage of the terminal. At least 8 cells, or "1%" to "100%".
-# small.width = "20%"
+# small.width = "15%"
+# Fewest cells a percentage small.width gives; a width in cells may be under it. 8 to 65535.
+# small.min_width = 30
 # Width of the large sessions drawer: cells, or a percentage of the terminal. At least 8 cells, or "1%" to "100%".
 # large.width = "80%"
 
@@ -707,6 +709,12 @@ small one. You can change the small width in the monitor; your choice is
 remembered and replaces the setting until you remove it from the preferences
 file.
 
+`small.min_width`, a whole number of cells from 8 to 65535, is the least a
+percentage gives the small drawer. It never raises a width in cells, whether
+set here or chosen in the monitor. While the small drawer would leave the
+session fewer than 60 columns, the drawer shrinks to one letter for each
+session; it comes back when the terminal is wide enough.
+
 **Animations.** `animations` (true or false) turns every animation on or off.
 Each `animation_ms` value is a whole number from 0 to 5000 milliseconds; 0
 makes that step immediate. `key_dropped` is how long a key that goes nowhere
@@ -821,6 +829,7 @@ setting by its full path. The first error found is reported:
 
 - `tui.animation_ms.toast_hold must be an integer from 0 to 5000`
 - `tui.chrome_dimensions.session_drawer.small.width must be 8 to 65535 cells or "1%" to "100%"`
+- `tui.chrome_dimensions.session_drawer.small.min_width must be an integer from 8 to 65535`
 - `tui.toast.position must be one of top-left, top-middle, top-right, center-left, center-middle, center-right, bottom-left, bottom-middle, bottom-right`
 - `tui.color must be "auto" or "never"`
 - `tui.theme.status.running.color is not a colour: "blu"`

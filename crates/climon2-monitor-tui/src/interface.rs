@@ -90,7 +90,7 @@ impl Device {
         let keymap = &bindings.keymap().clone();
         let mut screen = Screen::new(size, keymap, hints);
         screen.chrome(chrome(&preferences));
-        let drawer = sessions_drawer(&preferences, widths.small).with_large(widths.large, search);
+        let drawer = sessions_drawer(&preferences, widths).with_large(widths.large, search);
         screen.sessions(drawer.committed());
         let offered = Command::all().filter(|command| keys::offered(*command));
         Self {
@@ -119,17 +119,19 @@ impl Device {
 
 /// The small sessions drawer as `preferences` saved it, hidden unless they
 /// say small, collapsed if they say so, at the width they saved, otherwise
-/// the `small` setting's.
+/// the small one `widths` sets.
 fn sessions_drawer(
     preferences: &preferences::Preferences,
-    small: climon2_core::config::tui::Width,
+    widths: climon2_core::config::tui::DrawerWidths,
 ) -> crate::drawer::SessionsDrawer {
     let choices = preferences.choices();
     let open = choices.sessions_drawer == preferences::SessionsDrawer::Small;
     let width = choices
         .small_width
-        .map_or(small, climon2_core::config::tui::Width::Cells);
-    crate::drawer::SessionsDrawer::new(open, width).folded(choices.sessions_drawer_collapsed)
+        .map_or(widths.small, climon2_core::config::tui::Width::Cells);
+    crate::drawer::SessionsDrawer::new(open, width)
+        .at_least(widths.small_min)
+        .folded(choices.sessions_drawer_collapsed)
 }
 
 /// The chrome `preferences` saved: on, and the drawers shown, unless they
@@ -453,6 +455,8 @@ impl Interface {
                 self.device.screen.resize(size);
                 self.shrunk();
                 self.placed();
+                // The drawer may show another form, with other room for rows.
+                self.reveal();
                 self.ask(library::Action::Drive(Drive::Resize));
                 self.show().map(|()| None)
             }
@@ -748,6 +752,16 @@ mod tests {
 
     /// An interface started on `directory` with the settings `config`.
     pub(super) fn started_with(directory: &std::path::Path, config: &[u8]) -> super::Interface {
+        let size = climon2_core::protocol::TerminalSize { cols: 60, rows: 12 };
+        started_on(directory, config, size)
+    }
+
+    /// [`started_with`], on a host of `size`.
+    pub(super) fn started_on(
+        directory: &std::path::Path,
+        config: &[u8],
+        size: climon2_core::protocol::TerminalSize,
+    ) -> super::Interface {
         let layout = climon2_core::layout::HomeLayout::at(directory).unwrap();
         let log = climon2_platform::logging::LogFile::monitor(directory).unwrap();
         let dispatch = log.dispatch(Some("info")).unwrap();
@@ -766,7 +780,6 @@ mod tests {
             dispatch,
             filter: "info".to_owned(),
         };
-        let size = climon2_core::protocol::TerminalSize { cols: 60, rows: 12 };
         super::Interface::start(size, started).unwrap()
     }
 

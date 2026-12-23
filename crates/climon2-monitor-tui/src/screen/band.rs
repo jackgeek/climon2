@@ -4,7 +4,6 @@
 //! cell of padding inside them. Pure.
 use super::status::{Spot, Status};
 use super::*;
-use crate::drawer::Shape;
 
 /// The drawer's heading's name, at its left after one blank cell.
 const NAME: &str = " c2";
@@ -30,8 +29,8 @@ pub(super) struct Form {
     pub(super) framed: bool,
     pub(super) theme: Theme,
     pub(super) tint: Option<Color>,
-    /// How the drawer under the heading shows its rows.
-    pub(super) shape: Shape,
+    /// Whether the user collapsed the drawer under the heading.
+    pub(super) folded: bool,
 }
 
 /// The band on the row `area`: the drawer's heading over its first `left`
@@ -63,10 +62,8 @@ pub(super) fn band(
         width: left,
         ..area
     };
-    spots.extend(match form.shape {
-        Shape::Lines => heading(buffer, over),
-        Shape::Blocks => restore(buffer, over),
-    });
+    let heading = [heading, restore][usize::from(form.folded)];
+    spots.extend(heading(buffer, over));
     spots
 }
 
@@ -82,7 +79,8 @@ fn restore(buffer: &mut Buffer, area: Rect) -> Vec<(Spot, Rect)> {
 }
 
 /// The small drawer's heading in `area`: `c2` at its left and, while there
-/// is room, `⌕` and `≪` at its right. Returns where those were drawn.
+/// is room, `⌕` and `≪` at its right. A drawer that only a narrow host
+/// collapsed has room for the name alone, and nothing to restore (#1480). Returns where those were drawn.
 fn heading(buffer: &mut Buffer, area: Rect) -> Vec<(Spot, Rect)> {
     buffer.set_stringn(area.x, area.y, NAME, area.width.into(), Style::new());
     if area.width < MARKED {
@@ -186,12 +184,12 @@ mod tests {
     /// `status`'s band `width` wide over a small drawer `left` wide, as
     /// `form` draws it, and where its parts were drawn.
     fn drawn(width: u16, left: u16, form: (bool, Option<Color>)) -> (Buffer, Vec<(Spot, Rect)>) {
-        over(Shape::Lines, (width, left), form)
+        over(false, (width, left), form)
     }
 
-    /// [`drawn`] over a drawer of `shape`.
+    /// [`drawn`] over a drawer the user collapsed, if `folded`.
     fn over(
-        shape: Shape,
+        folded: bool,
         (width, left): (u16, u16),
         (framed, tint): (bool, Option<Color>),
     ) -> (Buffer, Vec<(Spot, Rect)>) {
@@ -201,7 +199,7 @@ mod tests {
             framed,
             theme: Theme::new(None),
             tint,
-            shape,
+            folded,
         };
         let spots = band(&running(), &mut buffer, (area, left), form);
         (buffer, spots)
@@ -291,7 +289,7 @@ mod tests {
     fn chr_06_the_collapsed_drawers_heading_is_its_mark_alone() {
         for framed in [true, false] {
             let shown = |left| {
-                let (buffer, spots) = over(Shape::Blocks, (60, left), (framed, None));
+                let (buffer, spots) = over(true, (60, left), (framed, None));
                 let mark = |(spot, at): &(Spot, Rect)| (*spot == Spot::Fold).then_some(*at);
                 let heading: String = row(&buffer, 0).chars().take(5).collect();
                 (heading, spots.iter().find_map(mark), spots.len())
@@ -307,6 +305,18 @@ mod tests {
         let spots = restore(&mut offset, Rect::new(4, 1, 5, 1));
         assert_eq!(spots, [(Spot::Fold, Rect::new(6, 1, 1, 1))]);
         assert_eq!(offset[(6, 1)].symbol(), "≫");
+    }
+
+    /// CHR-02 and DRW-09 (pure supplement, #1480): over a drawer only a
+    /// narrow host collapsed the heading is `c2`, with nothing to click.
+    #[test]
+    fn drw_09_a_narrow_hosts_heading_is_the_name_alone() {
+        for framed in [true, false] {
+            let (buffer, spots) = over(false, (60, 5), (framed, None));
+            assert!(row(&buffer, 0).starts_with(" c2  "), "{}", row(&buffer, 0));
+            let marks = [Spot::Search, Spot::Fold];
+            assert!(spots.iter().all(|(spot, _)| !marks.contains(spot)));
+        }
     }
 
     /// CHR-03 and TRM-01 (pure supplement; chrome.md, "The session
@@ -500,14 +510,14 @@ mod tests {
             hidden: false,
         };
         let drawer = crate::drawer::SessionsDrawer::new(true, Width::Cells(12));
-        let session = model(44, 7, b"top\r\nnext");
-        let (screen, frame) = drawered(10, on, &session, &drawer);
-        assert_eq!(screen.desire().map(|size| size.cols), Some(44));
+        let session = model(56, 7, b"top\r\nnext");
+        let (screen, frame) = drawered((72, 10), on, &session, &drawer);
+        assert_eq!(screen.desire().map(|size| size.cols), Some(56));
         let row = |y| text(&frame.buffer, y);
         assert!(row(0).starts_with(" c2     ⌕ ≪  Paint"), "{}", row(0));
-        assert_eq!(row(1), format!("{}{}", "─".repeat(12), "▄".repeat(48)));
+        assert_eq!(row(1), format!("{}{}", "─".repeat(12), "▄".repeat(60)));
         assert_eq!(frame.buffer[(5, 1)].fg, Color::DarkGray, "the rule");
-        assert_eq!(row(3), format!("{:12}█ {:44} █", "", "top"));
+        assert_eq!(row(3), format!("{:12}█ {:56} █", "", "top"));
         // The suites and the measurement harness find both by these (#1920).
         let seen = shown(&frame.buffer);
         assert_eq!(look::small_drawer(&seen), Some(12));
@@ -519,22 +529,22 @@ mod tests {
         assert_eq!(screen.on_status((10, 0)), Some(Some(Spot::Fold)));
         assert_eq!(screen.on_status((9, 0)), Some(None));
         let off = Chrome { on: false, ..on };
-        let (_, frame) = drawered(10, off, &session, &drawer);
+        let (_, frame) = drawered((72, 10), off, &session, &drawer);
         assert_eq!(text(&frame.buffer, 1).trim_end(), "────────────top");
         assert!(look::names(&shown(&frame.buffer), "Paint"), "chrome off");
         assert_eq!(text(&frame.buffer, 2).trim_end(), "           │next");
         let hidden = Chrome { hidden: true, ..on };
-        let (screen, frame) = drawered(10, hidden, &session, &drawer);
-        assert_eq!(screen.desire().map(|size| size.cols), Some(60));
+        let (screen, frame) = drawered((72, 10), hidden, &session, &drawer);
+        assert_eq!(screen.desire().map(|size| size.cols), Some(72));
         assert_eq!(text(&frame.buffer, 0).trim_end(), "top");
         // DRW-04: the session's mouse tracking and cursor reach the host
         // only while the drawer does not have the focus.
-        let clicks = model(48, 7, b"\x1b[?1000h");
-        let (_, frame) = drawered(10, on, &clicks, &drawer);
+        let clicks = model(60, 7, b"\x1b[?1000h");
+        let (_, frame) = drawered((72, 10), on, &clicks, &drawer);
         assert_eq!(frame.tracking, Some(1000));
         let mut focused = crate::drawer::SessionsDrawer::new(true, Width::Cells(12));
         focused.step(&[], None);
-        let (_, frame) = drawered(10, on, &clicks, &focused);
+        let (_, frame) = drawered((72, 10), on, &clicks, &focused);
         assert_eq!((frame.tracking, frame.cursor), (None, None));
     }
 }

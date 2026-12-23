@@ -33,6 +33,8 @@ const KEYS: &str = " p Pair  f Forget  s Stop";
 /// those labels whole.
 pub const HUB_ROWS: u16 = 30;
 pub const HUB_COLS: u16 = 300;
+/// Its small sessions drawer's default width, 15% of the host.
+pub const HUB_SMALL: usize = 45;
 
 /// The line a [`super::remote`] session prints once sized to a hub
 /// monitor's whole host but its status bar.

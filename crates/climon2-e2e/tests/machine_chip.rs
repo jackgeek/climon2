@@ -20,7 +20,7 @@ use climon2_test_term::{AnsiColor, Cell, Color, Terminal, drawer, give_up, look}
 use std::fs;
 use support::{
     Package,
-    pair::{HUB_COLS, framed_monitor, hub_monitor, leave, lists, themed_monitor},
+    pair::{HUB_SMALL, framed_monitor, hub_monitor, leave, lists, themed_monitor},
     remote::*,
 };
 
@@ -223,7 +223,7 @@ fn text_of(cells: &[Cell], kept: impl Fn(&Cell) -> bool) -> String {
 /// session, which is not the selected one, once the drawer has slid in
 /// whole: `None` until then.
 fn small_machine(terminal: &Terminal) -> Option<Vec<Cell>> {
-    let columns = usize::from(HUB_COLS) / 5;
+    let columns = HUB_SMALL;
     let screen = terminal.screen();
     (look::small_drawer(&screen) == Some(columns)).then_some(())?;
     let rows = look::small_rows(&screen, columns);

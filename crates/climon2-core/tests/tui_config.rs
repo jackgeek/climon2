@@ -80,8 +80,9 @@ fn set02_every_default_is_the_documented_one() {
     assert_eq!(defaults.color, ColorSetting::Auto);
     assert_eq!(
         (defaults.session_drawer.small, defaults.session_drawer.large),
-        (Width::Percent(20), Width::Percent(80))
+        (Width::Percent(15), Width::Percent(80))
     );
+    assert_eq!(defaults.session_drawer.small_min, 30);
     let ms = defaults.animation_ms;
     assert_eq!(
         [
@@ -212,7 +213,7 @@ fn set01_every_setting_accepts_its_limits() {
         animations = false
         color = "never"
         [tui.chrome_dimensions.session_drawer]
-        small = { width = 8 }
+        small = { width = 8, min_width = 8 }
         large = { width = 65535 }
         [tui.animation_ms]
         drawer_slide = 0
@@ -247,6 +248,7 @@ fn set01_every_setting_accepts_its_limits() {
         (settings.session_drawer.small, settings.session_drawer.large),
         (Width::Cells(8), Width::Cells(65535))
     );
+    assert_eq!(settings.session_drawer.small_min, 8);
     let ms = settings.animation_ms;
     assert_eq!(
         [
@@ -286,12 +288,13 @@ fn set01_every_setting_accepts_its_limits() {
     );
     assert_eq!(settings.keys.mode, KeyMode::Prefixed);
     let widths = tui(
-        "[tui.chrome_dimensions.session_drawer]\nsmall = { width = \"1%\" }\nlarge = { width = \"100%\" }",
+        "[tui.chrome_dimensions.session_drawer]\nsmall = { width = \"1%\", min_width = 65535 }\nlarge = { width = \"100%\" }",
     );
     assert_eq!(
         (widths.session_drawer.small, widths.session_drawer.large),
         (Width::Percent(1), Width::Percent(100))
     );
+    assert_eq!(widths.session_drawer.small_min, 65535);
     for (name, expected) in [
         ("top-left", (Vertical::Top, Horizontal::Left)),
         ("top-middle", (Vertical::Top, Horizontal::Middle)),
@@ -435,6 +438,11 @@ fn set01_each_fault_is_refused_with_the_listed_message() {
             ));
         }
     }
+    let floor = "tui.chrome_dimensions.session_drawer.small.min_width";
+    for wrong in ["7", "65536", "0", "-1", "\"15%\"", "30.5", "true"] {
+        let expected = format!("{floor} must be an integer from 8 to 65535");
+        cases.push((format!("{floor} = {wrong}"), expected));
+    }
     for size in ["small", "large"] {
         let expected = format!("tui.chrome_dimensions.session_drawer.{size}.width {drawer}");
         for wrong in [
@@ -450,6 +458,28 @@ fn set01_each_fault_is_refused_with_the_listed_message() {
     for (text, expected) in cases {
         assert_eq!(refusal(&text), expected, "{text}");
     }
+}
+
+/// SET-01 and DRW-09 (#1480): a file from before `small.min_width` keeps
+/// its width and takes the default floor; no pair of widths is refused; and
+/// the large drawer has no floor to set.
+#[test]
+fn set01_the_small_drawers_floor_may_be_left_out_and_fits_any_width() {
+    let widths = |text: &str| {
+        let text = format!("[tui.chrome_dimensions.session_drawer]\n{text}");
+        let widths = tui(&text).session_drawer;
+        (widths.small, widths.small_min, widths.large)
+    };
+    let large = Width::Percent(80);
+    assert_eq!(widths("small.width = 20"), (Width::Cells(20), 30, large));
+    assert_eq!(
+        widths("small.min_width = 90"),
+        (Width::Percent(15), 90, large)
+    );
+    assert_eq!(
+        widths("small = { width = 9, min_width = 65535 }\nlarge = { width = 8, min_width = 1 }"),
+        (Width::Cells(9), 65535, Width::Cells(8))
+    );
 }
 
 /// SET-01: only the first error is reported.

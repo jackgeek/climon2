@@ -23,7 +23,7 @@ use support::{
     Package, UNTIMED, kill_session,
     library::archive,
     pair::{
-        HUB_COLS, RelayHome, StillLinks, hub_monitor, hub_monitor_in, kept, leave, lists, pair,
+        HUB_SMALL, RelayHome, StillLinks, hub_monitor, hub_monitor_in, kept, leave, lists, pair,
         pair_piped, rename, says,
     },
     stand_in::StandInRelay,
@@ -115,7 +115,7 @@ fn adv_01_two_relays_sessions_join_the_hub_monitors_list_by_machine() {
         })
         .collect();
     monitor.send("\x1b\x1b[I\x13").unwrap();
-    let columns = usize::from(HUB_COLS) / 5;
+    let columns = HUB_SMALL;
     let small = |screen: &str| {
         let rows = look::small_rows(screen, columns);
         let machines: Vec<&str> = rows.iter().map(|row| row.third.as_str()).collect();

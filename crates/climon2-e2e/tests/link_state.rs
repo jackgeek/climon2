@@ -29,7 +29,7 @@ use std::{
 use support::{
     Package, UNTIMED, kill_session,
     pair::{
-        HUB_COLS, RelayHome, StillLinks, chip, disconnect, framed_monitor, framed_monitor_in,
+        HUB_SMALL, RelayHome, StillLinks, chip, disconnect, framed_monitor, framed_monitor_in,
         host_name, hub_monitor, hub_monitor_in, kept, leave, links, links_file, lists, pair,
         pair_piped, rename, strip,
     },
@@ -203,7 +203,7 @@ fn sel_05_to_sel_07_each_down_relay_says_why_in_its_rows_strip_and_chrome() {
         ("gone-cmd", "Disconnected", "gone"),
     ];
     let small = |screen: &str| {
-        let rows = look::small_rows(screen, usize::from(HUB_COLS) / 5);
+        let rows = look::small_rows(screen, HUB_SMALL);
         let whole = |(label, status, machine): &(&str, &str, &str)| {
             rows.iter().any(|row| {
                 row.status == *status && row.third == *machine && row.label.contains(*label)

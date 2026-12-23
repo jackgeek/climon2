@@ -124,6 +124,7 @@ tui.animation_ms.toast_fade: integer 0 to 5000
 tui.animation_ms.toast_hold: integer 0 to 5000
 tui.animations: boolean
 tui.chrome_dimensions.session_drawer.large.width: width of at least 8 cells or a percentage
+tui.chrome_dimensions.session_drawer.small.min_width: integer 8 to 65535
 tui.chrome_dimensions.session_drawer.small.width: width of at least 8 cells or a percentage
 tui.color: one of auto never
 tui.keys.mode: one of direct prefixed

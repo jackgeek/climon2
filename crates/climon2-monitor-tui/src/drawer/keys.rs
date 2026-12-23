@@ -61,7 +61,7 @@ impl SessionsDrawer {
         if place.shape() == Shape::Blocks {
             return Asked::Nothing;
         }
-        let cells = clamped(self.width, cols);
+        let cells = self.small.cells(cols);
         let wanted = u16::try_from(i32::from(cells) + by).unwrap_or_default();
         self.resized(clamped(Width::Cells(wanted), cols), cells)
     }

@@ -312,7 +312,10 @@ The host's size picks only how the drawer is shown. The saved state and width
 never change, and when the shown form changes, the session is resized once.
 
 - **Narrow.** While the session would get under 60 cells beside a small
-  drawer, the drawer shows collapsed. The band shows `c2` above it instead of
+  drawer, the drawer shows collapsed. The 60 count the session frame and its
+  padding, so the default 30-cell drawer shows collapsed under 90 columns,
+  with chrome on or off. A width set wider than the host has room for shows
+  collapsed too, until the host is wider or `small_width` is removed. The band shows `c2` above it instead of
   `≫`, and `+` and `-` do nothing. A host under 15 columns shows no collapsed
   drawer.
 - **Short.** On a host under 14 rows, each row is one line, the name or title

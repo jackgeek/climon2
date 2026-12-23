@@ -58,10 +58,11 @@ the monitor's reader and writer to it.
 kept within the drawer's limits each time the drawer is drawn. There is no
 command to forget it: removing the line from the file brings back the setting.
 
-The new setting `tui.chrome_dimensions.session_drawer.small.min_width`, agreed
-in [#1455](https://github.com/jackgeek/climon2/issues/1455) and not yet
-implemented, floors only a percentage width, so a `small_width` saved in cells
-may be under it.
+The setting `tui.chrome_dimensions.session_drawer.small.min_width` floors only
+a percentage width, so a `small_width` saved in cells may be under it. A host
+too narrow for the small drawer shows it
+[collapsed](sessions-drawer.md#small-hosts) and changes neither `small_width`
+nor `sessions_drawer_collapsed`.
 
 `sessions_drawer_collapsed` is kept apart from `sessions_drawer`, as
 `drawers_hidden` is, so the drawer's state and whether it is collapsed are

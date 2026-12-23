@@ -71,12 +71,16 @@ impl Host {
 }
 
 /// The small sessions drawer's width at rest on a host `cols` wide: the
-/// default setting's. Its rule shows from the slide's first frames, so
+/// default settings', on a host wide enough not to show it collapsed. Its rule shows from the slide's first frames, so
 /// that it shows at all does not say that it has stopped (#1920).
 fn resting(cols: u16) -> usize {
-    match DrawerWidths::default().small {
+    let widths = DrawerWidths::default();
+    match widths.small {
         Width::Cells(cells) => cells.into(),
-        Width::Percent(percent) => usize::from(cols) * usize::from(percent) / 100,
+        Width::Percent(percent) => {
+            let wanted = usize::from(cols) * usize::from(percent) / 100;
+            wanted.max(widths.small_min.into())
+        }
     }
 }
 
@@ -249,12 +253,12 @@ mod tests {
         assert!(!ended(Toward::Small(23), &moving), "still moving");
     }
 
-    /// The small drawer is waited for at the width it rests at, a fifth of
-    /// the host, not at one it slides through (#1920).
+    /// The small drawer is waited for at the width it rests at, 15% of
+    /// the host and at least 30 cells, not at one it slides through (#1920).
     #[test]
     fn the_small_drawer_rests_at_its_default_width() {
-        assert_eq!(resting(500), 100);
-        assert!(ended(Toward::Small(resting(500)), &small(100)));
+        assert_eq!([120, 500].map(resting), [30, 75]);
+        assert!(ended(Toward::Small(resting(500)), &small(75)));
         assert!(!ended(Toward::Small(resting(500)), &small(22)), "sliding");
     }
 

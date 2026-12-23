@@ -297,8 +297,8 @@ takes small's width. The sessions list is capped at 110 cells.
 
 The host's size picks only how the drawer is shown; the saved state and width
 never change ([#1306](https://github.com/jackgeek/climon2/issues/1306)).
-While the session would get under 60 cells beside a small drawer, the drawer
-shows collapsed, the band reads `c2` instead of `≫`, and `+` and `-` do
+While the session would get under 60 cells beside a small drawer, its frame
+and padding counted, the drawer shows collapsed, the band reads `c2` instead of `≫`, and `+` and `-` do
 nothing; under 15 columns there is no collapsed drawer. Under 14 rows each
 row is one line, name or title then status, and the selected row keeps its
 tab frame.

@@ -132,7 +132,8 @@ fn finished(package: &Package) {
     package.assert_clean();
 }
 
-/// ANN-02 (Monitor, #1494): beside the small drawer the full form needs 60
+/// ANN-02 (Monitor, #1494): beside the drawer, which these narrow
+/// hosts show collapsed, the full form needs 60
 /// cells; with 59 each field has a row of its own beside its label, the
 /// colour's name after the name; with 39 the editor takes the host's whole
 /// width and the drawer ends above it, with the session's frame. A message
@@ -145,38 +146,37 @@ fn ann_02_a_narrow_host_shows_a_row_a_field_then_the_whole_width() {
     let note = "first words of a note that one row of its field cannot show whole";
     let options = ["--name", "api", "--color", "cyan", "--note", note];
     session(&package, "narrow", &options);
-    // The drawer takes 20% of the host's columns, rounded down.
-    let mut terminal = monitor(&package, (30, 74), &[], &[]);
-    sized(&package, "narrow", 25, 74 - 14 - 4);
+    let mut terminal = monitor(&package, (30, 65), &[], &[]);
+    sized(&package, "narrow", 25, 65 - 5 - 4);
     terminal.send("\x1dr").unwrap();
     shows(&terminal, "the full form in 60 cells", |screen| {
-        from(screen, 24, 14).starts_with("  Annotations  api • narrow")
+        from(screen, 24, 5).starts_with("  Annotations  api • narrow")
     });
-    sized(&package, "narrow", 25 - 6, 74 - 14 - 4);
-    terminal.resize(30, 73).unwrap();
+    sized(&package, "narrow", 25 - 6, 65 - 5 - 4);
+    terminal.resize(30, 64).unwrap();
     shows(&terminal, "a row a field in 59 cells", |screen| {
-        compact(screen, (26, 14), true)
-            && from(screen, 26, 14).starts_with("  Name   [ api                ]  cyan")
-            && from(screen, 25, 14).starts_with("▀▀▀▀")
+        compact(screen, (26, 5), true)
+            && from(screen, 26, 5).starts_with("  Name   [ api                ]  cyan")
+            && from(screen, 25, 5).starts_with("▀▀▀▀")
             && !from(screen, 29, 0).starts_with("  Note")
     });
-    sized(&package, "narrow", 25 - EDITOR, 73 - 14 - 4);
-    terminal.resize(30, 48).unwrap();
+    sized(&package, "narrow", 25 - EDITOR, 64 - 5 - 4);
+    terminal.resize(30, 44).unwrap();
     let whole = |screen: &[&str]| {
         compact(screen, (26, 0), true)
             && from(screen, 26, 0).starts_with("  Name   [ api                ]  cyan")
-            && from(screen, 25, 9) == "▀".repeat(39)
+            && from(screen, 25, 5) == "▀".repeat(39)
             && from(screen, 29, 0).trim_end().ends_with(']')
     };
     shows(&terminal, "the whole width in 39 cells", whole);
-    let cols = 48 - 9 - 4;
+    let cols = 44 - 5 - 4;
     sized(&package, "narrow", 25 - EDITOR, cols);
     let before = sizes(&package, "narrow").len();
     terminal.send(&LONG[3..]).unwrap();
     terminal.send("n").unwrap();
     shows(&terminal, "the message on its own row", |screen| {
         compact(screen, (25, 0), true)
-            && from(screen, 24, 9) == "▀".repeat(39)
+            && from(screen, 24, 5) == "▀".repeat(39)
             && from(screen, 29, 0).starts_with(LIMIT)
     });
     sized(&package, "narrow", 25 - EDITOR - 1, cols);
@@ -193,7 +193,7 @@ fn ann_02_a_narrow_host_shows_a_row_a_field_then_the_whole_width() {
     });
     terminal.send(ESCAPE).unwrap();
     shows(&terminal, "the editor closed", |screen| {
-        from(screen, 29, 9) == "▀".repeat(39) && !screen.iter().any(|row| row.contains("Colour"))
+        from(screen, 29, 5) == "▀".repeat(39) && !screen.iter().any(|row| row.contains("Colour"))
     });
     sized(&package, "narrow", 25, cols);
     let rows = [25 - EDITOR - 1, 25 - EDITOR, 25].map(|rows| format!("{rows} {cols}"));
@@ -308,22 +308,22 @@ fn chr_08_without_chrome_the_editor_is_on_the_tint_or_under_an_edge() {
     ] {
         let package = configured("chrome = false\nsessions_drawer = \"small\"\n", config);
         session(&package, "bare", &["--color", "cyan"]);
-        // The full form beside the drawer's 20 columns, then the whole
-        // width under its 9.
+        // The full form beside the drawer's 30 columns, then the whole
+        // width under the collapsed one's 5.
         let mut terminal = monitor(&package, (20, 100), colours, env);
-        sized(&package, "bare", 19, 80);
+        sized(&package, "bare", 19, 70);
         terminal.send("\x1dr").unwrap();
         let edge = u16::from(tint.is_none());
         for (cols, editor, left, first) in [
-            (100, 6, 20, "  Annotations  bare"),
-            (48, EDITOR, 0, "  Name   [ "),
+            (100, 6, 30, "  Annotations  bare"),
+            (44, EDITOR, 0, "  Name   [ "),
         ] {
             terminal.resize(20, cols).unwrap();
             let top = usize::from(20 - editor);
             shows(&terminal, "the editor", |screen| {
                 from(screen, top, left).starts_with(first)
             });
-            let drawer = cols / 5;
+            let drawer = [5, 30][usize::from(cols == 100)];
             sized(&package, "bare", 19 - editor - edge, cols - drawer);
             let background = tint.unwrap_or(Color::Default);
             give_up::wait_for("the tint or the edge", || {
@@ -342,7 +342,7 @@ fn chr_08_without_chrome_the_editor_is_on_the_tint_or_under_an_edge() {
             assert_eq!(beside.text == "│", tint.is_none(), "{beside:?}");
         }
         terminal.send(ESCAPE).unwrap();
-        sized(&package, "bare", 19, 48 - 9);
+        sized(&package, "bare", 19, 44 - 5);
         exited(terminal);
         finished(&package);
     }

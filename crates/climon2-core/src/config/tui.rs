@@ -184,17 +184,21 @@ fn percent(text: &str) -> Option<u8> {
     (1..=100).contains(&number).then_some(number)
 }
 
-/// `chrome_dimensions.session_drawer`: the sessions drawer's two widths.
+/// `chrome_dimensions.session_drawer`: the sessions drawer's two widths,
+/// and the least cells a percentage gives the small one.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct DrawerWidths {
     pub small: Width,
+    /// `small.min_width`: it never raises a width in cells.
+    pub small_min: u16,
     pub large: Width,
 }
 
 impl Default for DrawerWidths {
     fn default() -> Self {
         Self {
-            small: Width::Percent(20),
+            small: Width::Percent(15),
+            small_min: 30,
             large: Width::Percent(80),
         }
     }
@@ -214,6 +218,12 @@ impl DrawerWidths {
             Self::default(),
             &[
                 &|s| width("small", s.small).map(|small| s.small = small),
+                &|s| {
+                    let least = drawer.within("small", |size| {
+                        size.integer("min_width", s.small_min, (DRAWER_CELLS, u16::MAX))
+                    });
+                    least.map(|least| s.small_min = least)
+                },
                 &|s| width("large", s.large).map(|large| s.large = large),
             ],
         )
@@ -254,7 +264,7 @@ impl AnimationMs {
     fn read(section: &Section<'_>) -> Result<Self, String> {
         let ms = |name, field: &mut u16| {
             section
-                .integer(name, *field, MOST_MS)
+                .integer(name, *field, (0, MOST_MS))
                 .map(|value| *field = value)
         };
         built(
@@ -327,7 +337,7 @@ impl ToastSettings {
         let refusal = format!("must be one of {}", names.join(", "));
         let margin = |name, field: &mut u16| {
             toast.within("margin", |margin| {
-                let value = margin.integer(name, *field, MOST_MARGIN);
+                let value = margin.integer(name, *field, (0, MOST_MARGIN));
                 value.map(|value| *field = value)
             })
         };
@@ -397,14 +407,17 @@ impl<'a> Section<'a> {
         })
     }
 
-    /// A whole number from 0 to `most`.
-    fn integer(&self, name: &str, default: u16, most: u16) -> Result<u16, String> {
+    /// A whole number from `least` to `most`.
+    fn integer(&self, name: &str, default: u16, (least, most): (u16, u16)) -> Result<u16, String> {
         self.get(name).map_or(Ok(default), |value| {
             value
                 .as_integer()
                 .and_then(|number| u16::try_from(number).ok())
-                .filter(|number| *number <= most)
-                .ok_or_else(|| format!("{} must be an integer from 0 to {most}", self.path(name)))
+                .filter(|number| (least..=most).contains(number))
+                .ok_or_else(|| {
+                    let path = self.path(name);
+                    format!("{path} must be an integer from {least} to {most}")
+                })
         })
     }
 

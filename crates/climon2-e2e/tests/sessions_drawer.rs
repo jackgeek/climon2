@@ -34,8 +34,9 @@ const SESSION_ROWS: u16 = ROWS - 5;
 /// The session's columns inside the session frame and its padding, with
 /// no drawer beside it.
 const FULL: u16 = COLS - 4;
-/// The drawer's default width, 20% of the host.
-const SMALL: u16 = 24;
+/// The drawer's default width: 15% of the host is under the 30 cells it
+/// takes at least.
+const SMALL: u16 = 30;
 
 /// Saves Don't show again and `more` preferences, and gives a loaded host
 /// patient deadlines.
@@ -185,7 +186,7 @@ fn finished(package: &Package) {
 }
 
 /// DRW-01, DRW-03 and DRW-05 (Monitor, #857): `Ctrl+S` opens the drawer
-/// beside the session, which is resized once to the host less 20%, and
+/// beside the session, which is resized once to the host less 30, and
 /// focuses it: the session's program gets a focus-out and nothing typed or
 /// pasted. Escape gives the focus back with a focus-in, and typing reaches
 /// the session again; `Ctrl+S` focuses the open drawer, then closes it,
@@ -420,10 +421,10 @@ fn drw_09_the_width_changes_with_plus_minus_and_a_drag_and_is_kept() {
     terminal.send("-").unwrap();
     sized(&package, &terminal, "Alpha", FULL - SMALL + 1);
     let before = sizes(&package, "Alpha").len();
-    // The border is the drawer's last column, 23 cells wide now.
+    // The border is the drawer's last column, 29 cells wide now.
     let left = MouseButton::Left;
-    terminal.mouse(Mouse::Press(left), 10, 22).unwrap();
-    terminal.mouse(Mouse::Drag(left), 10, 30).unwrap();
+    terminal.mouse(Mouse::Press(left), 10, 28).unwrap();
+    terminal.mouse(Mouse::Drag(left), 10, 35).unwrap();
     terminal.mouse(Mouse::Drag(left), 10, 40).unwrap();
     terminal.mouse(Mouse::Release(left), 10, 40).unwrap();
     sized(&package, &terminal, "Alpha", FULL - 41);
@@ -550,7 +551,7 @@ fn drw_02_the_selected_small_row_is_framed_with_chrome_on_and_off() {
     let package = Package::new();
     session_with(&package, "Alpha", &["--name", "api", "--color", "cyan"]);
     session(&package, "Beta");
-    for (chrome, width) in [(true, 24), (false, 23)] {
+    for (chrome, width) in [(true, 30), (false, 29)] {
         configure(
             &package,
             &format!("chrome = {chrome}\nsessions_drawer = \"small\"\n"),

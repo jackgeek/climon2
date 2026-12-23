@@ -228,11 +228,11 @@ mod tests {
         let cut = drawn((92, OFF), &drawer(true), cyan, Over::Nothing);
         let row: String = (12..92).map(|x| cut[(x, 9)].symbol()).collect();
         assert_eq!(row, format!("{} {said}{}", wide(8), wide(10)));
-        let narrow = drawn((40, ON), &drawer(true), None, Over::Nothing);
-        let line = format!("{:12}▀▀ Keys go to the session…▀▀", "");
+        let narrow = drawn((33, ON), &drawer(true), None, Over::Nothing);
+        let line = format!("{:5}▀▀ Keys go to the session…▀▀", "");
         assert_eq!(text(&narrow, 9), line);
         // No room at all for it, nor for the frame's edge.
-        let least = drawn((15, ON), &drawer(true), None, Over::Nothing);
+        let least = drawn((14, ON), &drawer(true), None, Over::Nothing);
         assert!(!text(&least, 9).contains('K'), "{}", text(&least, 9));
     }
 

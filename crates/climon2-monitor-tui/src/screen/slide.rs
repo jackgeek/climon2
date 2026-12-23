@@ -258,7 +258,7 @@ impl super::Screen {
         } else {
             open.unwrap_or(0)
         };
-        self.small_place((width, drawer.shape()), top)
+        self.small_place((width, drawer.shape(self.size.cols)), top)
     }
 
     /// Where the drawer beside the session is drawn `width` columns wide
@@ -396,9 +396,9 @@ mod tests {
         hidden: true,
     };
 
-    /// A 60x10 host whose drawers slide over 150 ms, with `chrome`.
+    /// A 72x10 host whose drawers slide over 150 ms, with `chrome`.
     fn screen(chrome: Chrome) -> Screen {
-        let mut screen = Screen::new(TerminalSize { cols: 60, rows: 10 }, &keymap("t"), true);
+        let mut screen = Screen::new(TerminalSize { cols: 72, rows: 10 }, &keymap("t"), true);
         screen.chrome(chrome);
         screen.slide_time(SLIDE);
         screen
@@ -413,7 +413,7 @@ mod tests {
         row: u16,
     ) -> ((u16, u16), String, bool) {
         let now = ms(start, at);
-        let session = model(60, 7, b"top\r\nnext");
+        let session = model(72, 7, b"top\r\nnext");
         let frame = framed(screen, &session, drawer, now);
         let resized = screen.settle(now);
         let desire = screen.desire().unwrap();
@@ -441,8 +441,8 @@ mod tests {
     /// DRW-11 (pure supplement, #860): the small drawer slides in from the
     /// left, its right part first, its rule beside the session frame's
     /// top edge, while the framed session's text slides right with it,
-    /// clipped at the host's edge; the session keeps its 56 columns until
-    /// the drawer stops, and is then resized once, to 44.
+    /// clipped at the host's edge; the session keeps its 68 columns until
+    /// the drawer stops, and is then resized once, to 56.
     #[test]
     fn the_small_drawer_slides_in_and_the_session_is_resized_when_it_stops() {
         let start = epoch();
@@ -457,19 +457,19 @@ mod tests {
         assert_eq!(
             frames,
             [
-                ((56, 5), "▄".to_owned(), Some(0), false),
-                ((56, 5), "────▄".to_owned(), Some(4), false),
-                ((56, 5), "──────▄".to_owned(), Some(6), false),
-                ((56, 5), "───────────▄".to_owned(), Some(11), false),
+                ((68, 5), "▄".to_owned(), Some(0), false),
+                ((68, 5), "────▄".to_owned(), Some(4), false),
+                ((68, 5), "──────▄".to_owned(), Some(6), false),
+                ((68, 5), "───────────▄".to_owned(), Some(11), false),
             ]
         );
         let stopped = at(&mut screen, &open, (start, 150), 3);
         let framed = format!("{:12}█ top", "");
-        assert_eq!(stopped.0, (44, 5));
+        assert_eq!(stopped.0, (56, 5));
         assert!(stopped.1.starts_with(&framed), "{}", stopped.1);
         assert!(stopped.2);
         let after = at(&mut screen, &open, (start, 200), 3);
-        assert_eq!((after.0, after.2), ((44, 5), false));
+        assert_eq!((after.0, after.2), ((56, 5), false));
     }
 
     /// DRW-11 (pure supplement, #858, #911): the large drawer opened
@@ -486,10 +486,10 @@ mod tests {
         open.enlarge(&[], None);
         let (_, row, _) = at(&mut screen, &open, (start, 50), 1);
         let at = |corner| row.chars().position(|cell| cell == corner);
-        assert_eq!((at('╭'), at('╮')), (Some(10), Some(49)), "{row}");
+        assert_eq!((at('╭'), at('╮')), (Some(16), Some(55)), "{row}");
     }
 
-    /// DRW-11 (pure supplement, #860): closing gives the session all 60
+    /// DRW-11 (pure supplement, #860): closing gives the session all 72
     /// columns at once, then slides the drawer out, its text clipped at
     /// the host's left edge, while the session's text slides left.
     #[test]
@@ -498,7 +498,7 @@ mod tests {
         let mut screen = screen(ON);
         let open = crate::drawer::SessionsDrawer::new(true, Width::Cells(12));
         screen.sessions(open.committed());
-        assert_eq!(screen.desire().map(|size| size.cols), Some(44));
+        assert_eq!(screen.desire().map(|size| size.cols), Some(56));
         let closed = crate::drawer::SessionsDrawer::new(false, Width::Cells(12));
         screen.sessions_at(closed.committed(), start);
         let frames = [0, 75, 150].map(|ms| {
@@ -508,9 +508,9 @@ mod tests {
         assert_eq!(
             frames,
             [
-                ((56, 5), "────────────▄".to_owned(), false),
-                ((56, 5), "──────▄".to_owned(), false),
-                ((56, 5), "▄".to_owned(), false),
+                ((68, 5), "────────────▄".to_owned(), false),
+                ((68, 5), "──────▄".to_owned(), false),
+                ((68, 5), "▄".to_owned(), false),
             ]
         );
     }
@@ -527,7 +527,7 @@ mod tests {
         drawer.fold();
         screen.sessions_at(drawer.committed(), start);
         let (desire, rule, resized) = at(&mut screen, &drawer, (start, 0), 1);
-        assert_eq!((desire, resized), ((51, 5), false));
+        assert_eq!((desire, resized), ((63, 5), false));
         assert!(rule.starts_with("─────▄"), "{rule}");
         let (_, band, _) = at(&mut screen, &drawer, (start, 0), 0);
         assert!(band.starts_with("  ≫   Paint"), "{band}");
@@ -535,7 +535,7 @@ mod tests {
         drawer.step(&[], None);
         screen.sessions_at(drawer.committed(), start);
         let (desire, rule, _) = at(&mut screen, &drawer, (start, 60), 1);
-        assert_eq!(desire, (56, 5));
+        assert_eq!(desire, (68, 5));
         assert!(rule.starts_with("───▄"), "{rule}");
         let place = screen.drawer_place(&drawer, true, 1).unwrap();
         assert_eq!(
@@ -551,7 +551,7 @@ mod tests {
         let mut screen = screen(Chrome { on: false, ..ON });
         let drawer = crate::drawer::SessionsDrawer::new(true, Width::Cells(12)).folded(true);
         screen.sessions(drawer.committed());
-        let session = model(60, 9, b"top");
+        let session = model(72, 9, b"top");
         let frame = framed(&mut screen, &session, &drawer, epoch());
         let reversed = |y| {
             let is = |x| {
@@ -568,7 +568,7 @@ mod tests {
     /// hidden the band slides down with the session frame's top, its
     /// padding row first, the session's text sliding down with it; the
     /// session keeps the whole host until the band stops, and is then
-    /// resized once, to the frame's 56 by 5.
+    /// resized once, to the frame's 68 by 5.
     #[test]
     fn the_band_slides_down_on_restore_and_resizes_when_it_stops() {
         let start = epoch();
@@ -578,16 +578,16 @@ mod tests {
         let (desire, row, resized) = at(&mut screen, &closed, (start, 50), 0);
         assert_eq!(
             (desire, first(&row), resized),
-            ((60, 10), "█  ".to_owned(), false)
+            ((72, 10), "█  ".to_owned(), false)
         );
         let below = at(&mut screen, &closed, (start, 50), 1).1;
         assert!(below.starts_with("█ top"), "{below}");
         let (desire, row, resized) = at(&mut screen, &closed, (start, 150), 0);
         assert_eq!(
             (desire, first(&row), resized),
-            ((56, 5), " Pa".to_owned(), true)
+            ((68, 5), " Pa".to_owned(), true)
         );
-        assert_eq!(at(&mut screen, &closed, (start, 150), 1).1, "▄".repeat(60));
+        assert_eq!(at(&mut screen, &closed, (start, 150), 1).1, "▄".repeat(72));
         let below = at(&mut screen, &closed, (start, 150), 3).1;
         assert!(below.starts_with("█ top"), "{below}");
     }
@@ -604,7 +604,7 @@ mod tests {
         screen.chrome_at(HIDDEN, start);
         assert_eq!(
             screen.desire().map(|size| (size.cols, size.rows)),
-            Some((60, 10))
+            Some((72, 10))
         );
         let (_, row, _) = at(&mut screen, &open, (start, 50), 0);
         assert_eq!(squeezed(&row), "────────▄".to_owned());
@@ -612,7 +612,7 @@ mod tests {
         assert!(row.starts_with("        █ "), "{row}");
         assert_eq!(screen.on_status((5, 0)), None);
         let (desire, row, resized) = at(&mut screen, &open, (start, 150), 0);
-        assert_eq!((desire, row, resized), ((60, 10), "top".to_owned(), false));
+        assert_eq!((desire, row, resized), ((72, 10), "top".to_owned(), false));
     }
 
     /// CHR-07 (pure supplement, #860): at start-up the drawers slide in
@@ -627,22 +627,23 @@ mod tests {
         screen.sessions(open.committed());
         screen.arrive(start);
         let (desire, row, resized) = at(&mut screen, &open, (start, 50), 0);
-        assert_eq!((desire, resized), ((44, 5), false));
+        assert_eq!((desire, resized), ((56, 5), false));
         assert!(row.starts_with("────█"), "{row}");
         assert!(!at(&mut screen, &open, (start, 150), 3).2);
         let off = Chrome { on: false, ..ON };
         screen.chrome_at(off, start);
         assert_eq!(screen.slid(start), (1, 12));
-        screen.sessions_at(Some(crate::drawer::Beside::Small(Width::Cells(20))), start);
-        assert_eq!(screen.slid(start), (1, 20));
-        screen.resize(TerminalSize { cols: 60, rows: 5 });
+        let narrower = crate::drawer::SessionsDrawer::new(true, Width::Cells(8));
+        screen.sessions_at(narrower.committed(), start);
+        assert_eq!(screen.slid(start), (1, 8));
+        screen.resize(TerminalSize { cols: 72, rows: 5 });
         screen.chrome_at(HIDDEN, start);
-        screen.resize(TerminalSize { cols: 60, rows: 10 });
+        screen.resize(TerminalSize { cols: 72, rows: 10 });
         assert_eq!(screen.slid(start), (0, 0));
         screen.slide_time(Duration::ZERO);
         screen.chrome_at(ON, start);
-        assert_eq!(screen.slid(start), (3, 20));
-        assert_eq!(screen.desire().map(|size| size.cols), Some(36));
+        assert_eq!(screen.slid(start), (3, 8));
+        assert_eq!(screen.desire().map(|size| size.cols), Some(60));
     }
 
     /// CHR-07 (pure supplement, #860): only appearing and leaving slide;

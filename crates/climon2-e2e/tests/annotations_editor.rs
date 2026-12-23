@@ -338,14 +338,14 @@ fn chr_10_a_black_session_is_named_in_bright_black() {
     shows(&terminal, "named", |screen| labelled(screen, "api • night"));
     terminal.send("\x13").unwrap();
     for lines in [black, gray] {
-        // The band's label after the drawer's 24 columns and a cell, the
+        // The band's label after the drawer's 30 columns and a cell, the
         // session frame beside the drawer, and the drawer's row in
         // its own frame.
         let cells = [
-            (1, 24, "▄", lines),
-            (2, 24, "█", lines),
-            (0, 25, "a", gray),
-            (0, 31, "n", gray),
+            (1, 30, "▄", lines),
+            (2, 30, "█", lines),
+            (0, 31, "a", gray),
+            (0, 37, "n", gray),
             (2, 0, "█", lines),
             (3, 1, "▶", lines),
             (2, 2, "a", gray),
@@ -622,14 +622,14 @@ fn ann_02_the_editor_resizes_the_session_and_its_note_scrolls() {
     let mut terminal = monitor(&package, ROWS);
     started(&terminal, "beside");
     terminal.send("\x13\x1b\x1b[I").unwrap();
-    // The drawer takes 20% of 120 cells, 24.
-    let cols = COLS - 24 - 4;
+    // The drawer takes its least, 30 cells: 15% of 120 is fewer.
+    let cols = COLS - 30 - 4;
     sized(&package, "beside", ROWS - 5, cols);
     let before = sizes(&package, "beside").len();
     terminal.send("\x1dr").unwrap();
     let beside = |screen: &str, row: usize| -> String {
         let line = screen.lines().nth(row).unwrap_or_default();
-        line.chars().skip(24).collect()
+        line.chars().skip(30).collect()
     };
     let opens = |screen: &str, top: usize, label: &str| {
         beside(screen, top - 1).starts_with("▀▀▀▀")

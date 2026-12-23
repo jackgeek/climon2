@@ -243,21 +243,21 @@ mod tests {
     }
 
     /// ANN-02 (pure supplement, #1494): with under 40 cells beside the
-    /// small drawer the editor takes the host's whole width, and the drawer
+    /// collapsed drawer the editor takes the host's whole width, and the drawer
     /// ends above it, with the session's frame; clicks land where each was
     /// drawn. With 40 cells the drawer runs to the bottom of the host.
     #[test]
     fn ann_02_the_drawer_ends_above_an_editor_of_the_whole_width() {
         let values = Annotations::default();
         let editor = Editor::open(id(), Part::Name, &values);
-        let mut host = host((51, 20), true, 12);
+        let mut host = host((44, 20), true, 12);
         let closed = frame(&mut host, None, None);
         assert_eq!(host.0.drawer(&host.1).unwrap().area.height, 19);
         assert!(text(&closed.buffer, 15).starts_with("   "), "the drawer");
         let open = frame(&mut host, Some((&editor, &values)), Some("Why"));
         let row = |y| text(&open.buffer, y);
         assert_eq!(
-            &row(14).chars().skip(12).collect::<String>(),
+            &row(14).chars().skip(5).collect::<String>(),
             &"▀".repeat(39)
         );
         assert!(row(15).starts_with("  Name   [ "), "{}", row(15));
@@ -265,24 +265,24 @@ mod tests {
         assert!(row(18).starts_with("  Note   [ "), "{}", row(18));
         assert!(row(19).starts_with("  Why"), "{}", row(19));
         let drawer = host.0.drawer(&host.1).unwrap().area;
-        assert_eq!(drawer, Rect::new(0, 1, 12, 14));
-        assert_eq!(host.0.session_area(), Rect::new(14, 3, 35, 10));
+        assert_eq!(drawer, Rect::new(0, 1, 5, 14));
+        assert_eq!(host.0.session_area(), Rect::new(7, 3, 35, 10));
         assert_eq!(host.0.on_editor((9, 15)), Some((Part::Name, None)));
-        host.0.resize(TerminalSize { cols: 52, rows: 20 });
+        host.0.resize(TerminalSize { cols: 45, rows: 20 });
         frame(&mut host, Some((&editor, &values)), Some("Why"));
         let drawer = host.0.drawer(&host.1).unwrap().area;
-        assert_eq!(drawer, Rect::new(0, 1, 12, 19));
+        assert_eq!(drawer, Rect::new(0, 1, 5, 19));
         assert_eq!(host.0.on_editor((9, 15)), None);
     }
 
     /// ANN-02 and DRW-11 (pure supplement, #1494): on a 5-row host an
-    /// editor of the whole width leaves the small drawer no row, as the
+    /// editor of the whole width leaves the collapsed drawer no row, as the
     /// drawer comes back from large and at rest.
     #[test]
     fn ann_02_an_editor_may_leave_the_drawer_no_row() {
         let values = Annotations::default();
         let editor = Editor::open(id(), Part::Name, &values);
-        let mut host = host((45, 5), true, 12);
+        let mut host = host((44, 5), true, 12);
         frame(&mut host, None, None);
         host.1.enlarge(&[], None);
         frame(&mut host, None, None);

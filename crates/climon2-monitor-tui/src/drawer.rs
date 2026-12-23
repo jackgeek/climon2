@@ -8,7 +8,7 @@
 //! change. A click on a row switches to it, and the wheel scrolls the list
 //! without moving the highlight. Collapsed (#1478), it shows each session
 //! as one block with its status letter, and does all of that but change its
-//! width. Pure.
+//! width; a narrow host shows it so too (#1480). Pure.
 use crate::{
     dialog,
     mouse::{Gesture, Mouse},
@@ -26,6 +26,7 @@ mod large;
 mod mouse;
 mod rows;
 
+use beside::Small;
 pub(crate) use beside::{Beside, Shape};
 pub(crate) use draw::{Look, empty};
 use draw::{coloured, frame};
@@ -130,8 +131,8 @@ impl Place {
 pub(crate) struct SessionsDrawer {
     /// Small or collapsed, or, while large, whether it came from there.
     open: bool,
-    /// Whether the user collapsed it, kept while it is hidden or large.
-    /// What is drawn is [`Beside::shape`]'s.
+    /// Whether the user collapsed it, kept while it is hidden or large and
+    /// whatever the host's width. What is drawn is [`Beside::shape`]'s.
     collapsed: bool,
     /// The small drawer has the focus, or, while large, had it before.
     focused: bool,
@@ -148,7 +149,7 @@ pub(crate) struct SessionsDrawer {
     /// The first row in view.
     top: usize,
     /// The small width: the setting's until the user changes it.
-    width: Width,
+    small: Small,
     /// The width the drawer follows while its border is dragged.
     dragging: Option<u16>,
 }
@@ -167,9 +168,19 @@ impl SessionsDrawer {
             strip: false,
             highlight: None,
             top: 0,
-            width,
+            small: Small {
+                width,
+                least: LEAST,
+            },
             dragging: None,
         }
+    }
+
+    /// This drawer, a percentage of the host giving its small width at
+    /// `least` cells: `small.min_width`.
+    pub(crate) fn at_least(mut self, least: u16) -> Self {
+        self.small.least = least;
+        self
     }
 
     /// This drawer, opening large at the `large` width setting with a
@@ -198,12 +209,21 @@ impl SessionsDrawer {
 
     /// The drawer beside the session as the user left it, open or not.
     fn beside(&self) -> Beside {
-        [Beside::Small(self.width), Beside::Collapsed][usize::from(self.collapsed)]
+        Beside {
+            small: self.small,
+            collapsed: self.collapsed,
+        }
     }
 
-    /// How it shows its rows beside the session, open or not.
-    pub(crate) fn shape(&self) -> Shape {
-        self.beside().shape()
+    /// Whether the user collapsed it, so that `≫` restores it.
+    pub(crate) fn is_folded(&self) -> bool {
+        self.collapsed
+    }
+
+    /// How it shows its rows beside the session on a host `cols` wide, open
+    /// or not.
+    pub(crate) fn shape(&self, cols: u16) -> Shape {
+        self.beside().shape(cols)
     }
 
     /// Whether the large drawer is open.
@@ -300,7 +320,8 @@ impl SessionsDrawer {
         [0, self.beside().cells(cols)][usize::from(self.narrows())]
     }
 
-    /// The columns it is drawn across: the dragged width during a drag;
+    /// The columns it is drawn across: the dragged width during a drag,
+    /// unless the host narrowed so far meanwhile that it shows collapsed;
     /// while large, the sessions list's width: the large setting's, never
     /// less than the small one, opened from hidden too, and at most 110, or
     /// the whole host on one too small for a cell free on each side.
@@ -311,7 +332,7 @@ impl SessionsDrawer {
             return dialog::across(cols, wanted.min(WIDEST));
         }
         self.dragging
-            .filter(|_| self.narrows())
+            .filter(|_| self.narrows() && self.shape(cols) == Shape::Lines)
             .map_or(cells, |width| clamped(Width::Cells(width), cols))
     }
 
@@ -365,7 +386,7 @@ impl SessionsDrawer {
         if cells == was || cells == 0 {
             return Asked::Nothing;
         }
-        self.width = Width::Cells(cells);
+        self.small.width = Width::Cells(cells);
         Asked::Width(cells)
     }
 
@@ -417,19 +438,28 @@ impl SessionsDrawer {
     }
 }
 
-/// `width` on a host `cols` wide: a percentage of it rounded down, then at
-/// least 8 cells and at most the host less 10; none when that leaves no
-/// room.
-pub(crate) fn clamped(width: Width, cols: u16) -> u16 {
-    let wanted = match width {
+/// The cells `width` asks for on a host `cols` wide: a percentage of it is
+/// rounded down.
+fn wanted(width: Width, cols: u16) -> u16 {
+    match width {
         Width::Cells(cells) => cells,
         Width::Percent(percent) => (u32::from(cols) * u32::from(percent) / 100) as u16,
-    };
+    }
+}
+
+/// `width` on a host `cols` wide, within a drawer's limits.
+fn clamped(width: Width, cols: u16) -> u16 {
+    limited(wanted(width, cols), cols)
+}
+
+/// `cells` on a host `cols` wide: at least 8 and at most the host less 10;
+/// none when that leaves no room.
+fn limited(cells: u16, cols: u16) -> u16 {
     let most = cols.saturating_sub(KEPT);
     if most < LEAST {
         return 0;
     }
-    wanted.clamp(LEAST, most)
+    cells.clamp(LEAST, most)
 }
 
 #[cfg(test)]
@@ -520,10 +550,14 @@ pub(super) mod tests {
         assert_eq!((drawer.cells(120), drawer.shown(120)), (0, 96));
         assert_eq!(drawer.committed(), None);
         drawer.close_large();
-        let mut small = SessionsDrawer::new(true, Width::Cells(100));
+        let mut small =
+            SessionsDrawer::new(true, Width::Cells(60)).with_large(Width::Cells(20), 64);
         small.enlarge(&rows, None);
-        assert_eq!((small.cells(120), small.shown(120)), (100, 100));
-        assert_eq!(small.committed(), Some(Beside::Small(Width::Cells(100))));
+        assert_eq!((small.cells(120), small.shown(120)), (60, 60));
+        assert_eq!(
+            small.committed(),
+            SessionsDrawer::new(true, Width::Cells(60)).committed()
+        );
     }
 
     /// DRW-02 (pure supplement, #511): a new drawer opened large lists rows
@@ -1076,9 +1110,15 @@ pub(super) mod tests {
         let mut drawer = SessionsDrawer::new(true, Width::Cells(20));
         assert_eq!(drawer.resized(20, 20), Asked::Nothing);
         assert_eq!(drawer.resized(0, 20), Asked::Nothing);
-        assert_eq!(drawer.committed(), Some(Beside::Small(Width::Cells(20))));
+        assert_eq!(
+            drawer.committed(),
+            SessionsDrawer::new(true, Width::Cells(20)).committed()
+        );
         assert_eq!(drawer.resized(1, 20), Asked::Width(1));
-        assert_eq!(drawer.committed(), Some(Beside::Small(Width::Cells(1))));
+        assert_eq!(
+            drawer.committed(),
+            SessionsDrawer::new(true, Width::Cells(1)).committed()
+        );
     }
 
     /// DRW-02 and DSC-05 (pure supplement): the list scrolls to keep the

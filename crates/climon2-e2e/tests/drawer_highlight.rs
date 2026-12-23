@@ -20,8 +20,9 @@ use support::{Package, scripted_to};
 
 const ROWS: u16 = 30;
 const COLS: u16 = 120;
-/// The drawer's default width, 20% of the host.
-const SMALL: usize = 24;
+/// The drawer's default width: 15% of the host is under the 30 cells it
+/// takes at least.
+const SMALL: usize = 30;
 /// Escape, then a focus report that nothing takes: a lone Escape waits for
 /// the byte after it.
 const ESCAPE: &str = "\x1b\x1b[I";

@@ -163,7 +163,8 @@ impl Interface {
     }
 
     /// The drawer is `cells` wide: saved, and the session resized after
-    /// the read's keys.
+    /// the read's keys. A width that leaves the session too few columns
+    /// shows the drawer collapsed.
     fn rewidened(&mut self, cells: u16) {
         let choice = preferences::Choice::SmallWidth(cells);
         self.choose(choice);
@@ -202,9 +203,19 @@ fn stepped_asks(stepped: Stepped) -> (Option<preferences::SessionsDrawer>, bool)
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{Runtime, Stopping, started, started_with};
+    use super::super::tests::{Runtime, STILL, Stopping, started_on};
     use super::*;
     use crate::preferences::{Choices, SessionsDrawer as Saved};
+
+    /// An interface started on `home` with the settings `config`, on a
+    /// 100-column host: the default small drawer takes 30 of them.
+    fn hosted(home: &std::path::Path, config: &[u8]) -> Interface {
+        let size = climon2_core::protocol::TerminalSize {
+            cols: 100,
+            rows: 12,
+        };
+        started_on(home, config, size)
+    }
 
     /// DRW-01 and DRW-09 (Monitor supplement, #857): opening or closing
     /// the drawer, and a new width, leave the session to be resized once
@@ -215,7 +226,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let home = std::fs::canonicalize(directory.path()).unwrap();
         let runtime = Runtime::prepared(&home);
-        let mut stopping = Stopping(started(&home), runtime);
+        let mut stopping = Stopping(hosted(&home, STILL), runtime);
         let interface = &mut stopping.0;
         // What the read's end takes to ask one resize.
         let resized = |interface: &mut Interface, act: &dyn Fn(&mut Interface)| {
@@ -232,7 +243,7 @@ mod tests {
             "focused"
         );
         assert!(
-            resized(interface, &|interface| interface.rewidened(13)),
+            resized(interface, &|interface| interface.rewidened(31)),
             "widened"
         );
         assert!(
@@ -263,44 +274,44 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let home = std::fs::canonicalize(directory.path()).unwrap();
         let runtime = Runtime::prepared(&home);
-        let mut stopping = Stopping(started_with(&home, b""), runtime);
+        let mut stopping = Stopping(hosted(&home, b""), runtime);
         let interface = &mut stopping.0;
         let highlighted = |interface: &Interface| {
             let rows = interface.monitor.rows();
             library::Consumer::highlighted(&interface.device, &rows)
         };
         interface.input(b"\x1dg").unwrap();
-        assert_eq!(state(interface), (Some(56), Presence::Covered, true));
+        assert_eq!(state(interface), (Some(96), Presence::Covered, true));
         assert_eq!(highlighted(interface), Some(None));
         interface.input(b"\x1b\x1b[I").unwrap();
-        assert_eq!(state(interface), (Some(56), Presence::Viewed, false));
+        assert_eq!(state(interface), (Some(96), Presence::Viewed, false));
         assert_eq!(highlighted(interface), None);
     }
 
     /// DRW-11 (Monitor supplement, #860): with animations on, `Ctrl+S`
     /// puts the focus in the drawer at once, so keys go to it, while the
-    /// session keeps its 60 columns until the drawer stops; it is then
-    /// resized once, to 48. Closing gives the 60 columns back at once.
+    /// session keeps its 100 columns until the drawer stops; it is then
+    /// resized once, to 70. Closing gives the 100 columns back at once.
     #[test]
     fn with_animations_on_the_focus_moves_at_once_and_the_resize_waits_for_the_drawer() {
         let directory = tempfile::tempdir().unwrap();
         let home = std::fs::canonicalize(directory.path()).unwrap();
         let runtime = Runtime::prepared(&home);
-        let mut stopping = Stopping(started_with(&home, b""), runtime);
+        let mut stopping = Stopping(hosted(&home, b""), runtime);
         let interface = &mut stopping.0;
         interface.input(b"\x13").unwrap();
-        assert_eq!(state(interface), (Some(56), Presence::Glanced, true));
+        assert_eq!(state(interface), (Some(96), Presence::Glanced, true));
         // Long after the drawer stopped, on no real clock: the interface
         // started before the drawer opened.
         let later = interface.asked + std::time::Duration::from_secs(3600);
         interface.settle(later);
-        assert_eq!(state(interface), (Some(44), Presence::Glanced, true));
+        assert_eq!(state(interface), (Some(66), Presence::Glanced, true));
         interface.input(b"\x13").unwrap();
-        assert_eq!(state(interface), (Some(56), Presence::Viewed, false));
+        assert_eq!(state(interface), (Some(96), Presence::Viewed, false));
     }
 
     /// DRW-01, DRW-03, DRW-05 and DRW-09 (Monitor supplement, #857) on a
-    /// 60-column host: `Ctrl+S` opens the drawer at 20%, 12 columns, with
+    /// 100-column host: `Ctrl+S` opens the drawer 30 columns wide, with
     /// the focus in it and the session glanced at, Escape gives the focus
     /// back, `Ctrl+S` moves it in again and then closes the drawer; typed
     /// characters and a paste reach nothing; `+` widens it a cell; each
@@ -311,22 +322,22 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let home = std::fs::canonicalize(directory.path()).unwrap();
         let runtime = Runtime::prepared(&home);
-        let mut stopping = Stopping(started(&home), runtime);
+        let mut stopping = Stopping(hosted(&home, STILL), runtime);
         let interface = &mut stopping.0;
         let (glanced, viewed) = (Presence::Glanced, Presence::Viewed);
-        assert_eq!(state(interface), (Some(56), viewed, false));
+        assert_eq!(state(interface), (Some(96), viewed, false));
         interface.input(b"\x13").unwrap();
-        assert_eq!(state(interface), (Some(44), glanced, true));
+        assert_eq!(state(interface), (Some(66), glanced, true));
         assert_eq!(saved(interface).sessions_drawer, Saved::Small);
         interface.input(b"ab\x1b[200~cd\x1b[201~\t").unwrap();
-        assert_eq!(state(interface), (Some(44), glanced, true));
+        assert_eq!(state(interface), (Some(66), glanced, true));
         interface.input(b"\x1b\x1b[I").unwrap();
-        assert_eq!(state(interface), (Some(44), viewed, false));
+        assert_eq!(state(interface), (Some(66), viewed, false));
         interface.input(b"\x13+").unwrap();
-        assert_eq!(state(interface), (Some(43), glanced, true));
-        assert_eq!(saved(interface).small_width, Some(13));
+        assert_eq!(state(interface), (Some(65), glanced, true));
+        assert_eq!(saved(interface).small_width, Some(31));
         interface.input(b"\x13").unwrap();
-        assert_eq!(state(interface), (Some(56), viewed, false));
+        assert_eq!(state(interface), (Some(96), viewed, false));
         assert_eq!(saved(interface).sessions_drawer, Saved::Hidden);
         interface.input(b"\x13\x1b\x1b[I").unwrap();
         interface.collected();
@@ -334,9 +345,9 @@ mod tests {
         drop(stopping);
 
         let runtime = Runtime::prepared(&home);
-        let mut stopping = Stopping(started(&home), runtime);
+        let mut stopping = Stopping(hosted(&home, STILL), runtime);
         let interface = &mut stopping.0;
-        assert_eq!(state(interface), (Some(43), viewed, false));
+        assert_eq!(state(interface), (Some(65), viewed, false));
         interface.collected();
         interface.show().unwrap();
     }
@@ -359,7 +370,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let home = std::fs::canonicalize(directory.path()).unwrap();
         let runtime = Runtime::prepared(&home);
-        let mut stopping = Stopping(started(&home), runtime);
+        let mut stopping = Stopping(hosted(&home, STILL), runtime);
         let interface = &mut stopping.0;
         let step = |interface: &mut Interface| {
             interface.sessions_drawer();
@@ -378,18 +389,18 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let home = std::fs::canonicalize(directory.path()).unwrap();
         let runtime = Runtime::prepared(&home);
-        let mut stopping = Stopping(started(&home), runtime);
+        let mut stopping = Stopping(hosted(&home, STILL), runtime);
         let interface = &mut stopping.0;
         interface.sessions_drawer();
         interface.resize = false;
         interface.drawer_key(&Routed::Key(crate::router::Key::Bytes(b"+".to_vec())));
         assert!(interface.resize);
-        assert_eq!(saved(interface).small_width, Some(13));
+        assert_eq!(saved(interface).small_width, Some(31));
     }
 
-    /// CHR-06, DRW-01 and SET-06 (Monitor supplement, #1478) on a 60-column
+    /// CHR-06, DRW-01 and SET-06 (Monitor supplement, #1478) on a 100-column
     /// host: a click on `≪` collapses the drawer to 5 columns, the keys
-    /// staying in it, and one on `≫` restores its 12, each saved and
+    /// staying in it, and one on `≫` restores its 30, each saved and
     /// resizing the session once, after the read; a release or a click under
     /// a dialog does neither. Hidden with `Ctrl+S` it comes back collapsed,
     /// `+` changes nothing, the large drawer over it does not resize the
@@ -399,25 +410,25 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let home = std::fs::canonicalize(directory.path()).unwrap();
         let runtime = Runtime::prepared(&home);
-        let mut stopping = Stopping(started(&home), runtime);
+        let mut stopping = Stopping(hosted(&home, STILL), runtime);
         let interface = &mut stopping.0;
         let (glanced, viewed) = (Presence::Glanced, Presence::Viewed);
         let collapsed = |interface: &Interface| saved(interface).sessions_drawer_collapsed;
         interface.input(b"\x13").unwrap();
         paint(interface);
-        interface.input(&report(0, 10, 0, 'm')).unwrap();
+        interface.input(&report(0, 28, 0, 'm')).unwrap();
         assert!(!collapsed(interface), "a release");
-        interface.input(&report(0, 10, 0, 'M')).unwrap();
-        assert_eq!(state(interface), (Some(51), glanced, true));
+        interface.input(&report(0, 28, 0, 'M')).unwrap();
+        assert_eq!(state(interface), (Some(91), glanced, true));
         assert!(collapsed(interface));
         interface.input(b"+").unwrap();
-        assert_eq!(state(interface), (Some(51), glanced, true));
+        assert_eq!(state(interface), (Some(91), glanced, true));
         assert_eq!(saved(interface).small_width, None);
         interface.input(b"\x13").unwrap();
-        assert_eq!(state(interface), (Some(56), viewed, false));
+        assert_eq!(state(interface), (Some(96), viewed, false));
         assert!(collapsed(interface), "hidden, still collapsed");
         interface.input(b"\x13/").unwrap();
-        assert_eq!(state(interface).0, Some(51), "under the large drawer");
+        assert_eq!(state(interface).0, Some(91), "under the large drawer");
         paint(interface);
         interface.input(&report(0, 2, 0, 'M')).unwrap();
         assert!(collapsed(interface), "a click under a dialog");
@@ -426,19 +437,76 @@ mod tests {
         interface.resize = false;
         interface.fold_drawer();
         assert!(interface.resize, "once, after the read");
-        assert_eq!(state(interface).0, Some(44));
+        assert_eq!(state(interface).0, Some(66));
         assert!(!collapsed(interface));
         paint(interface);
-        interface.input(&report(0, 10, 0, 'M')).unwrap();
+        interface.input(&report(0, 28, 0, 'M')).unwrap();
         drop(stopping);
 
         let runtime = Runtime::prepared(&home);
-        let mut stopping = Stopping(started(&home), runtime);
+        let mut stopping = Stopping(hosted(&home, STILL), runtime);
         let interface = &mut stopping.0;
-        assert_eq!(state(interface), (Some(51), viewed, false));
+        assert_eq!(state(interface), (Some(91), viewed, false));
         paint(interface);
         interface.input(&report(0, 2, 0, 'M')).unwrap();
-        assert_eq!(state(interface), (Some(44), viewed, false));
+        assert_eq!(state(interface), (Some(66), viewed, false));
+    }
+
+    /// Resizes `interface`'s host to `cols` columns.
+    fn narrowed(interface: &mut Interface, cols: u16) {
+        let size = climon2_core::protocol::TerminalSize { cols, rows: 12 };
+        interface.handle(crate::host::Event::Resize(size)).unwrap();
+    }
+
+    /// DRW-01, DRW-09 and TRM-03 (Monitor supplement, #1480): the default
+    /// small drawer shows at 90 columns, collapsed at 89 and not at all at
+    /// 14, and comes back as the host widens; meanwhile `+` and `-` do
+    /// nothing, the focus stays, and nothing is saved.
+    #[test]
+    fn drw_09_a_narrow_host_shows_the_drawer_collapsed_and_saves_nothing() {
+        let directory = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(directory.path()).unwrap();
+        let runtime = Runtime::prepared(&home);
+        let mut stopping = Stopping(hosted(&home, STILL), runtime);
+        let interface = &mut stopping.0;
+        interface.input(b"\x13").unwrap();
+        let before = saved(interface);
+        for (cols, session) in [(90, 56), (89, 80), (15, 6), (14, 10), (89, 80), (90, 56)] {
+            narrowed(interface, cols);
+            assert_eq!(state(interface).0, Some(session), "{cols}");
+            if cols < 90 {
+                interface.input(b"+-").unwrap();
+                assert_eq!(state(interface).0, Some(session), "{cols}");
+            }
+        }
+        assert!(state(interface).2, "the focus stayed");
+        assert_eq!(saved(interface), before);
+    }
+
+    /// DRW-09 (Monitor supplement, #1480): a width that leaves the session
+    /// under 60 columns is saved, and shows the drawer collapsed until the
+    /// host is wider, the session resized once.
+    #[test]
+    fn drw_09_a_width_too_great_for_the_host_shows_the_drawer_collapsed() {
+        let directory = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(directory.path()).unwrap();
+        let runtime = Runtime::prepared(&home);
+        let config = b"[tui]\nanimations = false\n\
+            [tui.chrome_dimensions.session_drawer]\nsmall = { width = \"10%\", min_width = 39 }\n";
+        let mut stopping = Stopping(hosted(&home, config), runtime);
+        let interface = &mut stopping.0;
+        interface.input(b"\x13").unwrap();
+        assert_eq!(state(interface).0, Some(57), "the floor set");
+        interface.input(b"+").unwrap();
+        assert_eq!(state(interface).0, Some(56));
+        interface.resize = false;
+        interface.drawer_key(&Routed::Key(crate::router::Key::Bytes(b"+".to_vec())));
+        assert!(interface.resize, "once, after the read");
+        assert_eq!(state(interface).0, Some(91));
+        assert_eq!(saved(interface).small_width, Some(41));
+        assert!(!saved(interface).sessions_drawer_collapsed);
+        narrowed(interface, 101);
+        assert_eq!(state(interface).0, Some(56));
     }
 
     /// Draws a frame: the host has taken all that came before it.
@@ -462,30 +530,30 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let home = std::fs::canonicalize(directory.path()).unwrap();
         let runtime = Runtime::prepared(&home);
-        let mut stopping = Stopping(started(&home), runtime);
+        let mut stopping = Stopping(hosted(&home, STILL), runtime);
         let interface = &mut stopping.0;
         interface.input(b"\x13").unwrap();
         // A wheel notch on the session, and a click on its frame, leave
         // the focus in the drawer.
-        interface.input(&report(64, 30, 6, 'M')).unwrap();
-        interface.input(&report(0, 30, 1, 'M')).unwrap();
-        interface.input(&report(0, 30, 1, 'm')).unwrap();
-        assert_eq!(state(interface), (Some(44), Presence::Glanced, true));
-        interface.input(&report(0, 30, 6, 'M')).unwrap();
-        interface.input(&report(0, 30, 6, 'm')).unwrap();
-        assert_eq!(state(interface), (Some(44), Presence::Viewed, false));
-        interface.input(&report(0, 11, 6, 'M')).unwrap();
-        interface.input(&report(32, 20, 6, 'M')).unwrap();
-        assert_eq!(state(interface).0, Some(44), "not during the drag");
+        interface.input(&report(64, 50, 6, 'M')).unwrap();
+        interface.input(&report(0, 50, 1, 'M')).unwrap();
+        interface.input(&report(0, 50, 1, 'm')).unwrap();
+        assert_eq!(state(interface), (Some(66), Presence::Glanced, true));
+        interface.input(&report(0, 50, 6, 'M')).unwrap();
+        interface.input(&report(0, 50, 6, 'm')).unwrap();
+        assert_eq!(state(interface), (Some(66), Presence::Viewed, false));
+        interface.input(&report(0, 29, 6, 'M')).unwrap();
+        interface.input(&report(32, 32, 6, 'M')).unwrap();
+        assert_eq!(state(interface).0, Some(66), "not during the drag");
         interface.show().unwrap();
-        interface.input(&report(32, 30, 2, 'M')).unwrap();
-        interface.input(&report(0, 30, 2, 'm')).unwrap();
-        assert_eq!(state(interface).0, Some(25));
-        assert_eq!(saved(interface).small_width, Some(31));
+        interface.input(&report(32, 34, 2, 'M')).unwrap();
+        interface.input(&report(0, 34, 2, 'm')).unwrap();
+        assert_eq!(state(interface).0, Some(61));
+        assert_eq!(saved(interface).small_width, Some(35));
         interface.input(b"\x1dh").unwrap();
-        assert_eq!(state(interface).0, Some(60));
+        assert_eq!(state(interface).0, Some(100));
         interface.input(b"\x13").unwrap();
-        assert_eq!(state(interface), (Some(25), Presence::Glanced, true));
+        assert_eq!(state(interface), (Some(61), Presence::Glanced, true));
         assert!(!saved(interface).drawers_hidden);
         interface.collected();
         interface.show().unwrap();
@@ -501,7 +569,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let home = std::fs::canonicalize(directory.path()).unwrap();
         let runtime = Runtime::prepared(&home);
-        let mut stopping = Stopping(started(&home), runtime);
+        let mut stopping = Stopping(hosted(&home, STILL), runtime);
         let interface = &mut stopping.0;
         interface.input(b"\x13\x1dk\x1b[3~").unwrap();
         assert!(interface.device.deleting.is_none());
@@ -510,7 +578,7 @@ mod tests {
         interface.input(b"\x10").unwrap();
         assert!(interface.device.palette.is_open());
         interface.input(b"\x1b\x1b[I\x1dj").unwrap();
-        assert_eq!(state(interface), (Some(44), Presence::Viewed, false));
+        assert_eq!(state(interface), (Some(66), Presence::Viewed, false));
         interface.collected();
         interface.show().unwrap();
     }
@@ -523,7 +591,7 @@ mod tests {
         (open, cols, presence, saved(interface).sessions_drawer)
     }
 
-    /// DRW-01, DRW-03 and DRW-10 (Monitor supplement, #858) on a 60-column
+    /// DRW-01, DRW-03 and DRW-10 (Monitor supplement, #858) on a 100-column
     /// host: `Ctrl+G` from hidden covers the full-width session and Escape
     /// returns it to hidden, neither resizing it (owner decision of
     /// 2026-12-12), and nothing is saved as large. From the focused small drawer `/` opens
@@ -536,11 +604,11 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let home = std::fs::canonicalize(directory.path()).unwrap();
         let runtime = Runtime::prepared(&home);
-        let mut stopping = Stopping(started(&home), runtime);
+        let mut stopping = Stopping(hosted(&home, STILL), runtime);
         let interface = &mut stopping.0;
         let (covered, glanced, viewed) = (Presence::Covered, Presence::Glanced, Presence::Viewed);
         interface.input(b"\x07").unwrap();
-        assert_eq!(large(interface), (true, Some(56), covered, Saved::Hidden));
+        assert_eq!(large(interface), (true, Some(96), covered, Saved::Hidden));
         let context = interface.device.context();
         assert_eq!(
             context.modal,
@@ -548,15 +616,15 @@ mod tests {
         );
         interface.input(b"ab\x1b[200~cd\x1b[201~").unwrap();
         interface.input(b"\x1b\x1b[I").unwrap();
-        assert_eq!(large(interface), (false, Some(56), viewed, Saved::Hidden));
+        assert_eq!(large(interface), (false, Some(96), viewed, Saved::Hidden));
         interface.input(b"\x13/").unwrap();
-        assert_eq!(large(interface), (true, Some(44), covered, Saved::Small));
+        assert_eq!(large(interface), (true, Some(66), covered, Saved::Small));
         interface.input(b"\x1b\x1b[I").unwrap();
-        assert_eq!(large(interface), (false, Some(44), glanced, Saved::Small));
+        assert_eq!(large(interface), (false, Some(66), glanced, Saved::Small));
         interface.input(b"\x1dg").unwrap();
-        assert_eq!(large(interface), (true, Some(44), covered, Saved::Small));
+        assert_eq!(large(interface), (true, Some(66), covered, Saved::Small));
         interface.input(b"\x1dj").unwrap();
-        assert_eq!(large(interface), (false, Some(44), viewed, Saved::Small));
+        assert_eq!(large(interface), (false, Some(66), viewed, Saved::Small));
         interface.input(b"\x07").unwrap();
         interface.input(b"\x13").unwrap();
         assert!(

@@ -4,7 +4,8 @@
 //! small drawer to one block a session with its status letter and `≫`
 //! restores it, the session resized once for each; keys, clicks and the
 //! wheel act as in the small drawer; and the collapse is kept while the
-//! drawer is hidden and across a restart. Nothing here needs a test hook, so
+//! drawer is hidden and across a restart. A host too narrow for the small
+//! drawer shows it so too, saving nothing (#1480). Nothing here needs a test hook, so
 //! every test also runs against a release archive.
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
@@ -23,9 +24,9 @@ const COLS: u16 = 120;
 /// The session's columns inside the session frame and its padding, with no
 /// drawer beside it.
 const FULL: u16 = COLS - 4;
-/// The small drawer's default width, 20% of the host, and the collapsed
-/// one's.
-const SMALL: u16 = 24;
+/// The small drawer's default width, where 15% of the host is under the 30
+/// cells it takes at least, and the collapsed one's.
+const SMALL: u16 = 30;
 const COLLAPSED: u16 = 5;
 /// Where `≪` and `≫` are on the band.
 const COLLAPSE: (usize, usize) = (0, SMALL as usize - 2);
@@ -282,6 +283,160 @@ fn drw_01_the_marks_collapse_and_restore_the_drawer_and_a_restart_keeps_it() {
     });
     assert_eq!(widths().len(), resizes, "never resized at start-up");
     reaches(&package, &mut terminal, "Alpha", b'b');
+    exited(terminal);
+    finished(&package);
+}
+
+/// The columns `title` had after its first `start` sizes, in order.
+fn widths(package: &Package, title: &str, start: usize) -> Vec<String> {
+    let sizes = sizes(package, title);
+    let width = |size: &String| size.rsplit(' ').next().unwrap().to_owned();
+    sizes[start..].iter().map(width).collect()
+}
+
+/// Whether the drawer shows collapsed only for the host's sake: its blocks
+/// under `c2`, with no mark to restore it.
+fn narrowed(terminal: &Terminal) -> bool {
+    let screen = terminal.screen();
+    letters(terminal) == "R" && screen.starts_with(" c2  ") && !screen.contains('≫')
+}
+
+/// DRW-01, DRW-09 and TRM-03 (Monitor, #1480): the small drawer's 30
+/// default columns leave a 90-column host 60, and at 89 it shows collapsed
+/// under `c2`, with `+` and `-` doing nothing; under 15 columns it is not
+/// shown, and as the host widens it comes back small. Each change of the
+/// host resizes the session once and none changes the saved file. A narrow
+/// host starts so too.
+#[test]
+fn drw_09_a_narrow_host_shows_the_drawer_collapsed_and_a_wider_one_restores_it() {
+    let package = Package::new();
+    configure(&package, "sessions_drawer = \"small\"\n");
+    session(&package, "Alpha", "working", &[]);
+    let mut terminal = monitor(&package, ROWS, &[], &[]);
+    sized(&package, &terminal, "Alpha", FULL - SMALL);
+    terminal.send("\x13").unwrap();
+    until(&terminal, "the keys in the drawer", || focused(&terminal));
+    let saved = preferences(&package);
+    let start = sizes(&package, "Alpha").len();
+    let small = |terminal: &Terminal| look::small_drawer(&terminal.screen()) == Some(SMALL.into());
+
+    terminal.resize(ROWS, 90).unwrap();
+    sized(&package, &terminal, "Alpha", 90 - SMALL - 4);
+    until(&terminal, "small at 90 columns", || small(&terminal));
+    terminal.resize(ROWS, 89).unwrap();
+    sized(&package, &terminal, "Alpha", 89 - COLLAPSED - 4);
+    until(&terminal, "collapsed at 89 columns", || {
+        narrowed(&terminal) && focused(&terminal)
+    });
+    terminal.send("+-+").unwrap();
+    terminal.resize(ROWS, 14).unwrap();
+    until(&terminal, "no drawer at 14 columns", || {
+        widths(&package, "Alpha", start).len() == 3 && blocks(&terminal).is_empty()
+    });
+    terminal.resize(ROWS, COLS).unwrap();
+    sized(&package, &terminal, "Alpha", FULL - SMALL);
+    until(&terminal, "small again", || {
+        small(&terminal) && focused(&terminal)
+    });
+    assert_eq!(
+        widths(&package, "Alpha", start),
+        ["56", "80", "10", "86"],
+        "once per change"
+    );
+    assert_eq!(preferences(&package), saved);
+    exited(terminal);
+
+    let mut command = package.command("c2");
+    command.arg("monitor");
+    let mut terminal = Terminal::spawn(command, ROWS, 89).unwrap();
+    sized(&package, &terminal, "Alpha", 80);
+    until(&terminal, "collapsed at start-up", || narrowed(&terminal));
+    terminal.resize(ROWS, COLS).unwrap();
+    sized(&package, &terminal, "Alpha", FULL - SMALL);
+    let resized = widths(&package, "Alpha", start + 4);
+    assert_eq!(resized, ["80", "86"], "sized once at start-up");
+    assert_eq!(preferences(&package), saved);
+    exited(terminal);
+    finished(&package);
+}
+
+/// DRW-09 (Monitor, #1480): `small.min_width` floors a percentage, and
+/// neither a width in cells nor one the user sets; a drag that leaves the
+/// session under 60 columns shows the drawer collapsed at the release, its
+/// width saved, and a wider host shows it small at that width.
+#[test]
+fn drw_09_min_width_floors_a_percentage_and_a_wide_drag_shows_collapsed() {
+    let package = Package::new();
+    let small = "sessions_drawer = \"small\"\n";
+    let set = |width: &str| {
+        configure(&package, small);
+        let path = package.isolation.climon2_home().join("config.toml");
+        let config = fs::read_to_string(&path).unwrap();
+        let widths = format!("[tui.chrome_dimensions.session_drawer]\nsmall = {{ {width} }}\n");
+        fs::write(&path, config + &widths).unwrap();
+    };
+    set("width = 12");
+    session(&package, "Alpha", "working", &[]);
+    let terminal = monitor(&package, ROWS, &[], &[]);
+    sized(&package, &terminal, "Alpha", FULL - 12);
+    exited(terminal);
+    set("width = \"10%\", min_width = 20");
+    let mut terminal = monitor(&package, ROWS, &[], &[]);
+    sized(&package, &terminal, "Alpha", FULL - 20);
+    terminal.send("\x13-").unwrap();
+    sized(&package, &terminal, "Alpha", FULL - 19);
+    assert!(preferences(&package).contains(&"small_width = 19".to_owned()));
+    let start = sizes(&package, "Alpha").len();
+    let left = MouseButton::Left;
+    terminal.mouse(Mouse::Press(left), 10, 18).unwrap();
+    terminal.mouse(Mouse::Drag(left), 10, 60).unwrap();
+    until(&terminal, "the drawer following the mouse", || {
+        // The selected row's frame ends at the mouse.
+        let row = terminal.cells(3);
+        row[59].text == "◀" && row[60].text == "█"
+    });
+    terminal.mouse(Mouse::Release(left), 10, 60).unwrap();
+    sized(&package, &terminal, "Alpha", FULL - COLLAPSED);
+    until(&terminal, "collapsed after the drag", || {
+        narrowed(&terminal)
+    });
+    assert_eq!(widths(&package, "Alpha", start), ["111"], "at the release");
+    assert!(preferences(&package).contains(&"small_width = 61".to_owned()));
+    assert!(!collapse_saved(&package, true));
+    terminal.resize(ROWS, COLS + 1).unwrap();
+    sized(&package, &terminal, "Alpha", FULL + 1 - 61);
+    exited(terminal);
+    finished(&package);
+}
+
+/// DRW-02 and DRW-09 (Monitor, #1480): the last of three sessions,
+/// highlighted while a narrow host shows them all as blocks, is still in
+/// sight once a wider one shows two three-line rows.
+#[test]
+fn drw_09_the_highlight_stays_in_sight_as_the_drawer_changes_form() {
+    let package = Package::new();
+    configure(&package, "sessions_drawer = \"small\"\n");
+    for title in ["Alpha", "Beta", "Gamma"] {
+        session(&package, title, "working", &[]);
+    }
+    let mut terminal = monitor(&package, 10, &[], &[]);
+    terminal.resize(10, 80).unwrap();
+    until(&terminal, "three blocks", || blocks(&terminal).len() == 3);
+    let rows = |terminal: &Terminal| look::small_rows(&terminal.screen(), SMALL.into());
+    // The topmost session selected, then the last one highlighted.
+    terminal.send("\x1b[1;3A\x1b[1;3A").unwrap();
+    until(&terminal, "the topmost block marked", || {
+        blocks(&terminal)
+            .first()
+            .is_some_and(|block| block.selected)
+    });
+    terminal.send("\x13\x1b[F").unwrap();
+    until(&terminal, "the keys in the drawer", || focused(&terminal));
+    terminal.resize(10, COLS).unwrap();
+    until(&terminal, "the last two rows", || {
+        let rows = rows(&terminal);
+        rows.len() == 2 && rows.iter().all(|row| !row.selected)
+    });
     exited(terminal);
     finished(&package);
 }

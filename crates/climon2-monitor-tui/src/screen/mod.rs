@@ -635,7 +635,7 @@ mod tests {
         screen.present(mirrored, None).unwrap();
         screen.commit().unwrap();
         let width = climon2_core::config::tui::Width::Cells(12);
-        screen.sessions(Some(crate::drawer::Beside::Small(width)));
+        screen.sessions(crate::drawer::SessionsDrawer::new(true, width).committed());
         screen.resize(TerminalSize { cols: 40, rows: 9 });
         screen.present(screen.exit_frame(1), None).unwrap();
         let painted = painted_text(&screen.commit().unwrap());
@@ -700,8 +700,9 @@ mod tests {
     /// DRW-01, CHR-03 and TRM-03 (pure supplement, #857): the open small
     /// sessions drawer lies left of the session frame, from under the band
     /// to the bottom, and the session's area inside the frame and its
-    /// padding; shut, hidden or with no room for it on a narrow host, it
-    /// lies nowhere and the frame has every column. With chrome off there
+    /// padding; on a narrow host it is the collapsed one's width; shut,
+    /// hidden or with no room for that either, it lies nowhere and the frame
+    /// has every column. With chrome off there
     /// is no frame. On a host too small for a session even the large
     /// drawer lies nowhere.
     #[test]
@@ -719,20 +720,22 @@ mod tests {
             let drawer = screen.drawer(drawer).map(|place| place.area);
             (drawer, screen.session_area())
         };
-        let host = (60, 12);
-        let beside = (Some(Rect::new(0, 1, 12, 11)), Rect::new(14, 3, 44, 7));
+        let host = (72, 12);
+        let beside = (Some(Rect::new(0, 1, 12, 11)), Rect::new(14, 3, 56, 7));
         assert_eq!(placed(host, ON, &small), beside);
-        let unframed = (Some(Rect::new(0, 1, 12, 11)), Rect::new(12, 1, 48, 11));
+        let unframed = (Some(Rect::new(0, 1, 12, 11)), Rect::new(12, 1, 60, 11));
         assert_eq!(placed(host, OFF, &small), unframed);
-        let alone = (None, Rect::new(2, 3, 56, 7));
+        let alone = (None, Rect::new(2, 3, 68, 7));
         assert_eq!(placed(host, ON, &shut), alone);
-        let whole = (None, Rect::new(0, 0, 60, 12));
+        let whole = (None, Rect::new(0, 0, 72, 12));
         assert_eq!(placed(host, HIDDEN, &small), whole);
-        let narrow = (None, Rect::new(2, 3, 13, 7));
-        assert_eq!(placed((17, 12), ON, &small), narrow);
-        let large = (Some(Rect::new(5, 1, 50, 10)), Rect::new(2, 3, 56, 7));
+        let narrow = (Some(Rect::new(0, 1, 5, 11)), Rect::new(7, 3, 62, 7));
+        assert_eq!(placed((71, 12), ON, &small), narrow, "collapsed");
+        let least = (None, Rect::new(2, 3, 10, 7));
+        assert_eq!(placed((14, 12), ON, &small), least);
+        let large = (Some(Rect::new(11, 1, 50, 10)), Rect::new(2, 3, 68, 7));
         assert_eq!(placed(host, ON, &list), large);
-        let bare = (Some(Rect::new(5, 1, 50, 10)), Rect::new(0, 0, 60, 12));
+        let bare = (Some(Rect::new(11, 1, 50, 10)), Rect::new(0, 0, 72, 12));
         assert_eq!(placed(host, HIDDEN, &list), bare, "no band");
         for size in [(60, 3), (4, 12)] {
             assert_eq!(placed(size, ON, &list).0, None, "{size:?}");

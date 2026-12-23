@@ -164,7 +164,7 @@ impl Screen {
             colours: scene.colours,
             fading,
             under: self
-                .small_place((self.left(), scene.drawer.shape()), top)
+                .small_place((self.left(), scene.drawer.shape(self.size.cols)), top)
                 .map(|place| (place, left)),
             backdrop: [Backdrop::NONE, scene.colours.backdrop()]
                 [usize::from(scene.drawer.is_large())],
@@ -489,10 +489,10 @@ mod tests {
         colours
     }
 
-    /// A 60x10 host whose drawers slide over 150 ms, their text fading
+    /// A 72x10 host whose drawers slide over 150 ms, their text fading
     /// over 100 ms each way.
     fn screen() -> Screen {
-        let mut screen = Screen::new(TerminalSize { cols: 60, rows: 10 }, &keymap("t"), true);
+        let mut screen = Screen::new(TerminalSize { cols: 72, rows: 10 }, &keymap("t"), true);
         screen.chrome(ON);
         screen.slide_time(TIMES.slide);
         screen.text_fades((TIMES.out, TIMES.into));
@@ -527,7 +527,7 @@ mod tests {
         colours: &Colours,
     ) -> Shot {
         let now = start + Duration::from_millis(at);
-        let session = model(60, 7, b"top                           far\r\nnext");
+        let session = model(72, 7, b"top                           far\r\nnext");
         let frame = framed_in(screen, (&session, drawer, &rows()), now, (colours, None));
         let resized = screen.settle(now);
         let cols = screen.desire().unwrap().cols;
@@ -571,7 +571,7 @@ mod tests {
         let (mut screen, mut drawer) = (screen(), drawer(true));
         screen.sessions(drawer.committed());
         let rest = shot(&mut screen, &drawer, (start, 0), &colours);
-        assert_eq!((rest.cols, rest.fg((1, 4))), (44, Color::Reset));
+        assert_eq!((rest.cols, rest.fg((1, 4))), (56, Color::Reset));
         assert_eq!(rest.row(4).chars().nth(1), Some('a'));
         drawer.enlarge(&rows(), None);
         shot(&mut screen, &drawer, (start, 0), &colours);
@@ -580,18 +580,18 @@ mod tests {
         assert_eq!(out.fg((1, 4)), Color::Rgb(100, 100, 100));
         assert_eq!(out.edge(), Some(11));
         let moving = shot(&mut screen, &drawer, (start, 100 + 50), &colours);
-        assert_eq!(moving.edge(), Some(23), "{}", moving.row(3));
-        let inside: String = moving.row(5).chars().take(24).collect();
-        assert_eq!(inside, "   │                   │", "text faded out");
-        // To column 37 the edge has come 12 of its 25 columns.
-        assert_eq!(moving.fg((37, 3)), Color::Rgb(104, 104, 104));
-        assert_eq!(moving.fg((50, 3)), Color::Reset, "beside the list");
+        assert_eq!(moving.edge(), Some(25), "{}", moving.row(3));
+        let inside: String = moving.row(5).chars().take(26).collect();
+        assert_eq!(inside, "     │                   │", "text faded out");
+        // To column 37 the edge has come 14 of its 25 columns.
+        assert_eq!(moving.fg((37, 3)), Color::Rgb(88, 88, 88));
+        assert_eq!(moving.fg((58, 3)), Color::Reset, "beside the list");
         let fading_in = shot(&mut screen, &drawer, (start, 300), &colours);
-        assert_eq!(fading_in.edge(), Some(49));
+        assert_eq!(fading_in.edge(), Some(55));
         let done = shot(&mut screen, &drawer, (start, 350), &colours);
-        assert_eq!(done.edge(), Some(49));
+        assert_eq!(done.edge(), Some(55));
         for frame in [&out, &moving, &fading_in, &done] {
-            assert_eq!((frame.cols, frame.resized), (44, false));
+            assert_eq!((frame.cols, frame.resized), (56, false));
         }
         let faded_in = |shot: &Shot| {
             let row = |y| (12..40).map(move |x| (x, y));
@@ -621,24 +621,24 @@ mod tests {
         screen.sessions(drawer.committed());
         drawer.enlarge(&rows(), None);
         let large = shot(&mut screen, &drawer, (start, 0), &colours);
-        assert_eq!(large.edge(), Some(49));
+        assert_eq!(large.edge(), Some(55));
         drawer.close_large();
         shot(&mut screen, &drawer, (start, 0), &colours);
         let moving = shot(&mut screen, &drawer, (start, 75), &colours);
-        assert_eq!(moving.edge(), Some(30));
+        assert_eq!(moving.edge(), Some(33));
         let inside = |shot: &Shot, left| {
             let row = shot.row(4);
             row.chars().skip(left).take(24).collect::<String>()
         };
-        assert_eq!(inside(&moving, 6), inside(&large, 11), "clipped, not faded");
-        assert!(inside(&moving, 6).contains('a'), "{}", moving.row(4));
+        assert_eq!(inside(&moving, 9), inside(&large, 17), "clipped, not faded");
+        assert!(inside(&moving, 9).contains('a'), "{}", moving.row(4));
         let done = shot(&mut screen, &drawer, (start, 150), &colours);
         assert_eq!(done.edge(), Some(11));
         assert_eq!(done.row(4).chars().nth(1), Some('a'));
         assert!(
             [&moving, &done]
                 .iter()
-                .all(|shot| shot.cols == 44 && !shot.resized)
+                .all(|shot| shot.cols == 56 && !shot.resized)
         );
     }
 
@@ -662,18 +662,18 @@ mod tests {
         drawer.enlarge(&rows(), None);
         shot(&mut screen, &drawer, (start, 0), &colours);
         let opening = shot(&mut screen, &drawer, (start, 75), &colours);
-        assert_eq!(opening.edge(), Some(24));
-        // To column 30 the edge has come 25 of its 30 columns; the list
-        // will not cover column 52.
-        assert_eq!(opening.fg((30, 3)), Color::Rgb(33, 33, 33));
-        assert_eq!(opening.fg((52, 3)), Color::Reset);
+        assert_eq!(opening.edge(), Some(27));
+        // To column 30 the edge has come 28 of its 30 columns; the list
+        // will not cover column 58.
+        assert_eq!(opening.fg((30, 3)), Color::Rgb(13, 13, 13));
+        assert_eq!(opening.fg((58, 3)), Color::Reset);
         let open = shot(&mut screen, &drawer, (start, 150), &colours);
-        assert_eq!(open.edge(), Some(49));
+        assert_eq!(open.edge(), Some(55));
         drawer.close_large();
         shot(&mut screen, &drawer, (start, 150), &colours);
         let closing = shot(&mut screen, &drawer, (start, 225), &colours);
-        assert_eq!(closing.edge(), Some(24));
-        assert_eq!(closing.fg((30, 3)), Color::Rgb(33, 33, 33));
+        assert_eq!(closing.edge(), Some(27));
+        assert_eq!(closing.fg((30, 3)), Color::Rgb(13, 13, 13));
         let closed = shot(&mut screen, &drawer, (start, 300), &colours);
         assert!(
             closed
@@ -682,16 +682,16 @@ mod tests {
         );
         assert_eq!(closed.fg((30, 3)), Color::Reset);
         for shot in [&opening, &open, &closing, &closed] {
-            assert_eq!((shot.cols, shot.resized), (56, false));
+            assert_eq!((shot.cols, shot.resized), (68, false));
         }
         drawer.enlarge(&rows(), None);
         shot(&mut screen, &drawer, (start, 400), &colours);
         drawer.close_large();
         shot(&mut screen, &drawer, (start, 475), &colours);
         let turned = shot(&mut screen, &drawer, (start, 475), &colours);
-        assert_eq!(turned.edge(), Some(24), "closing from 25 columns");
+        assert_eq!(turned.edge(), Some(27), "closing from 28 columns");
         let back = shot(&mut screen, &drawer, (start, 550), &colours);
-        assert_eq!(back.edge(), Some(11));
+        assert_eq!(back.edge(), Some(13));
     }
 
     /// DRW-11 (pure supplement, #860, #911): the small drawer sliding out
@@ -727,7 +727,7 @@ mod tests {
         drawer.enlarge(&rows(), None);
         shot(&mut screen, &drawer, (start, 0), &colours);
         let moving = shot(&mut screen, &drawer, (start, 150), &colours);
-        assert_eq!(moving.edge(), Some(23));
+        assert_eq!(moving.edge(), Some(25));
         drawer.close_large();
         let back = shot(&mut screen, &drawer, (start, 150), &colours);
         assert_eq!(back.edge(), Some(11));
@@ -745,10 +745,10 @@ mod tests {
         shot(&mut screen, &drawer, (start, 0), &colours);
         drawer.enlarge(&rows(), None);
         shot(&mut screen, &drawer, (start, 0), &colours);
-        screen.resize(TerminalSize { cols: 60, rows: 10 });
+        screen.resize(TerminalSize { cols: 72, rows: 10 });
         let resized = shot(&mut screen, &drawer, (start, 75), &colours);
-        assert_eq!(resized.edge(), Some(49));
-        assert_eq!(resized.fg((50, 3)), Color::Reset);
+        assert_eq!(resized.edge(), Some(55));
+        assert_eq!(resized.fg((58, 3)), Color::Reset);
     }
 
     /// CHR-12 and #860's Measure case (pure supplement, #911): once a frame
@@ -770,20 +770,20 @@ mod tests {
         assert_ne!(opening.fg((30, 3)), Color::Reset, "no change was under way");
         screen.overran(Duration::from_millis(40));
         let opening = shot(&mut screen, &drawer, (start, 75), &colours);
-        assert_eq!(opening.edge(), Some(24));
+        assert_eq!(opening.edge(), Some(27));
         assert_eq!(opening.fg((30, 3)), Color::Reset);
         shot(&mut screen, &drawer, (start, 150), &colours);
         drawer.close_large();
         shot(&mut screen, &drawer, (start, 150), &colours);
         let closing = shot(&mut screen, &drawer, (start, 225), &colours);
-        assert_eq!(closing.fg((30, 3)), Color::Rgb(33, 33, 33), "fades again");
+        assert_eq!(closing.fg((30, 3)), Color::Rgb(13, 13, 13), "fades again");
         shot(&mut screen, &drawer, (start, 300), &colours);
         screen.slide_time(Duration::ZERO);
         screen.text_fades((Duration::ZERO, Duration::ZERO));
         drawer.enlarge(&rows(), None);
         let at_once = shot(&mut screen, &drawer, (start, 300), &colours);
-        assert_eq!(at_once.edge(), Some(49));
-        assert_eq!(at_once.fg((50, 3)), Color::Reset);
+        assert_eq!(at_once.edge(), Some(55));
+        assert_eq!(at_once.fg((58, 3)), Color::Reset);
     }
 
     /// #860's Measure case (#946): the monitor's log says when an overrun

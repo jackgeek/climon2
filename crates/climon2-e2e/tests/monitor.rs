@@ -6861,7 +6861,8 @@ fn killed_and_ended_sessions_stay_read_only_and_are_never_retried() {
     // was read.
     terminal.send("\x13").unwrap();
     whole_frame_shows(&terminal, "the small drawer beside the history", |screen| {
-        let rows = climon2_test_term::look::small_rows(screen, usize::from(COLS) / 5);
+        // The drawer's default width: its least, as 15% of 120 is fewer.
+        let rows = climon2_test_term::look::small_rows(screen, 30);
         rows.iter().any(|row| row.selected && row.label == "Lost")
             && screen
                 .lines()

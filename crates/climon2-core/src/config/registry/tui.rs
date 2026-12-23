@@ -15,6 +15,10 @@ const MARGIN: Range = Range {
     min: 0,
     max: MOST_MARGIN as u64,
 };
+const CELLS: Range = Range {
+    min: DRAWER_CELLS as u64,
+    max: u16::MAX as u64,
+};
 const DRAWER: Kind = Kind::Width {
     least: DRAWER_CELLS,
 };
@@ -38,7 +42,7 @@ const fn animation(path: &'static str, default: u64, description: &'static str) 
 }
 
 /// Everything under `tui` before the theme.
-pub(super) const TUI: [Setting; 16] = [
+pub(super) const TUI: [Setting; 17] = [
     Setting::new(
         "tui.show_key_hints",
         Kind::Boolean,
@@ -63,8 +67,15 @@ pub(super) const TUI: [Setting; 16] = [
     Setting::new(
         "tui.chrome_dimensions.session_drawer.small.width",
         DRAWER,
-        Value::Text("20%"),
+        Value::Text("15%"),
         "Width of the small sessions drawer: cells, or a percentage of the terminal.",
+    )
+    .to(MONITOR),
+    Setting::integer(
+        "tui.chrome_dimensions.session_drawer.small.min_width",
+        CELLS,
+        30,
+        "Fewest cells a percentage small.width gives; a width in cells may be under it.",
     )
     .to(MONITOR),
     Setting::new(

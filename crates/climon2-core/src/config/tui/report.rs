@@ -70,9 +70,13 @@ impl Width {
 
 impl DrawerWidths {
     fn report(self) -> Value {
-        let Self { small, large } = self;
+        let Self {
+            small,
+            small_min,
+            large,
+        } = self;
         json!({
-            "small": { "width": small.report() },
+            "small": { "width": small.report(), "min_width": small_min },
             "large": { "width": large.report() },
         })
     }

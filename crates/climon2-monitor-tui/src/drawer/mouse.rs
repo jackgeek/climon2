@@ -10,7 +10,7 @@ impl SessionsDrawer {
     /// that ends with a width, and the wheel scrolls the list.
     pub(crate) fn mouse(&mut self, mouse: Mouse, rows: &[View], place: Place, cols: u16) -> Asked {
         if self.dragging.is_some() {
-            return self.drag(mouse, cols);
+            return self.drag(mouse, place, cols);
         }
         if mouse.gesture() == Gesture::Click {
             return self.click(mouse, rows, place);
@@ -20,15 +20,20 @@ impl SessionsDrawer {
     }
 
     /// A report within a drag of the border: the drawer follows the mouse,
-    /// and the release ends the drag with the width it came to.
-    fn drag(&mut self, mouse: Mouse, cols: u16) -> Asked {
+    /// and the release ends the drag with the width it came to. A host that
+    /// narrowed until the drawer shows collapsed ends it with no change.
+    fn drag(&mut self, mouse: Mouse, place: Place, cols: u16) -> Asked {
+        if place.shape() == Shape::Blocks {
+            self.dragging = None;
+            return Asked::Nothing;
+        }
         let wanted = clamped(Width::Cells(mouse.column), cols);
         if !mouse.released {
             self.dragging = Some(wanted);
             return Asked::Nothing;
         }
         self.dragging = None;
-        let was = clamped(self.width, cols);
+        let was = self.small.cells(cols);
         self.resized(wanted, was)
     }
 
@@ -150,5 +155,27 @@ mod tests {
             Asked::Nothing
         );
         assert!(!drawer.is_focused());
+    }
+
+    /// DRW-09 (pure supplement, #1480): a host that narrows during a drag
+    /// until the drawer shows collapsed draws the collapsed drawer, and the
+    /// next report gives the drag up, the width as it was.
+    #[test]
+    fn drw_09_a_host_too_narrow_gives_a_drag_up() {
+        let rows = letters(1);
+        let mut drawer = SessionsDrawer::new(true, Width::Cells(20));
+        drawer.mouse(click(19, 4), &rows, PLACE, 120);
+        drawer.mouse(report(32, 29, 4, false), &rows, PLACE, 120);
+        assert_eq!((drawer.shown(120), drawer.shown(79)), (30, 5));
+        let blocks = Place {
+            area: Rect::new(0, 1, 5, 9),
+            edge: Edge::Ruled {
+                framed: true,
+                shape: drawer.shape(79),
+            },
+        };
+        let asked = drawer.mouse(report(32, 35, 4, false), &rows, blocks, 79);
+        assert_eq!((asked, drawer.is_dragging()), (Asked::Nothing, false));
+        assert_eq!((drawer.shown(120), drawer.cells(120)), (20, 20));
     }
 }
