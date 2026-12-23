@@ -19,7 +19,7 @@
 //! - **Whole files only.** A new file that only the user can read is
 //!   written beside the old one, then renamed over it, so it is never seen
 //!   half written.
-use climon2_core::config::edit;
+use climon2_core::{config::edit, preferences::Field};
 use climon2_platform::{patience::Patience, private, process};
 use std::{
     ffi::{OsStr, OsString},
@@ -28,6 +28,9 @@ use std::{
     path::{Path, PathBuf},
 };
 use toml_edit::{DocumentMut, Item};
+
+/// A value of a saved file, and a list of them.
+pub use toml_edit::{Array, Value};
 
 const VERSION: &str = "version";
 
@@ -40,6 +43,42 @@ pub struct Saved {
     /// printed, it does not keep every byte (#965).
     pub document: DocumentMut,
     version: i64,
+}
+
+impl Saved {
+    /// Gives `take` the value of each of `fields` that the file holds, and
+    /// returns the problem of the first one that `take` says is wrong. Any
+    /// other field is ignored: one a later release added, or one climon2 no
+    /// longer uses.
+    pub fn read<'a>(
+        &self,
+        fields: &'a [Field],
+        mut take: impl FnMut(&'a Field, &Value) -> bool,
+    ) -> Option<String> {
+        let mut problem = None;
+        for field in fields {
+            let Some(item) = self.document.get(field.name) else {
+                continue;
+            };
+            if !item.as_value().is_some_and(|value| take(field, value)) {
+                problem.get_or_insert_with(|| format!("{} must be {}", field.name, field.kind));
+            }
+        }
+        problem
+    }
+}
+
+/// The file `text` with the field `name` now `value`, a TOML literal, and
+/// every other byte as it was. A field written as a table, as only a
+/// mistake by hand can, is first taken out; that alone may change the
+/// layout around it.
+pub fn with_field(text: &str, name: &str, value: &str) -> Option<String> {
+    let put = |text: &str| edit::put(text, &[name], value);
+    put(text).or_else(|| {
+        let mut document: DocumentMut = text.parse().ok()?;
+        document.remove(name)?;
+        put(&document.to_string())
+    })
 }
 
 /// Why a saved file that is there cannot be used.
@@ -78,6 +117,7 @@ pub fn open(path: PathBuf, patience: &mut Patience) -> Opened {
 }
 
 /// A saved file for the rest of the run that read it at start-up.
+#[derive(Debug)]
 pub struct SavedFile {
     path: PathBuf,
     /// It was there and could not be read, so this run knows nothing of
@@ -326,6 +366,48 @@ mod tests {
         let path = folder.path().join(NAME);
         fs::write(&path, text).unwrap();
         (folder, path)
+    }
+
+    /// SET-06: each known field is given to its reader, the first wrong one
+    /// is the problem whatever comes after it, and a field no release here
+    /// knows is no problem. A field that is a table is wrong unseen.
+    #[test]
+    fn set06_the_first_wrong_field_is_the_problem() {
+        use climon2_core::preferences::fields;
+        let read = |text: &str| {
+            let saved = parsed(text.as_bytes().to_vec()).unwrap();
+            let mut seen = Vec::new();
+            let problem = saved.read(fields(), |field, value| {
+                seen.push(field.name);
+                value.as_bool().is_some()
+            });
+            (seen, problem)
+        };
+        assert_eq!(read("version = 1\nlater = 3\n"), (vec![], None));
+        let good = "version = 1\nbell = true\nchrome = false\n";
+        assert_eq!(read(good), (vec!["chrome", "bell"], None));
+        let bell = Some("bell must be true or false".to_owned());
+        let wrong = "version = 1\nfirst_run_hint_shown = 2\nbell = 1\nchrome = true\n";
+        let seen = vec!["chrome", "bell", "first_run_hint_shown"];
+        assert_eq!(read(wrong), (seen, bell.clone()));
+        assert_eq!(read("version = 1\n[bell]\non = true\n"), (vec![], bell));
+    }
+
+    /// SET-07: one field is changed or added and every other byte stays; a
+    /// field that is a table gives way to its value.
+    #[test]
+    fn set07_a_field_is_changed_where_it_stands() {
+        let put = |text| with_field(text, "bell", "true");
+        assert_eq!(
+            put("bell = false # b\r\nx=1").unwrap(),
+            "bell = true # b\r\nx=1"
+        );
+        assert_eq!(put("x = 1\n").unwrap(), "x = 1\nbell = true\n");
+        assert_eq!(
+            put("x = 1\n[bell]\non = 1\n").unwrap(),
+            "x = 1\nbell = true\n"
+        );
+        assert_eq!(put("bell = "), None);
     }
 
     /// Every name in `folder`, sorted.

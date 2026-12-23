@@ -11,14 +11,14 @@
 //! #974); how a file is read and replaced, what is kept of one that cannot
 //! be used and the rule for `version` are [`climon2_monitor::saved`]'s.
 use climon2_core::{
-    config::{edit, tui::KeyMode},
+    config::tui::KeyMode,
     layout::HomeLayout,
     preferences::{self, Field, Kind},
 };
 use climon2_monitor::saved::{self, Saved, SavedFile};
 use climon2_platform::patience::Patience;
 use std::{io, ops::RangeInclusive};
-use toml_edit::{DocumentMut, Value};
+use toml_edit::Value;
 
 /// Whether the sessions drawer is open small.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -232,22 +232,14 @@ impl Preferences {
 }
 
 /// Each of `fields` that `saved` holds, its default where it is wrong, with
-/// the first wrong field's problem. Any other field is ignored: one a later
-/// release added, or one climon2 no longer uses.
+/// the first wrong field's problem.
 fn read(saved: &Saved, fields: &[Field]) -> (Choices, Option<String>) {
     let mut choices = Choices::default();
-    let mut problem = None;
-    for field in fields {
-        let Some(item) = saved.document.get(field.name) else {
-            continue;
-        };
-        match item.as_value().and_then(|value| chosen(field, value)) {
-            Some(read) => choices = choices.with(read),
-            None => {
-                problem.get_or_insert_with(|| format!("{} must be {}", field.name, field.kind));
-            }
-        }
-    }
+    let problem = saved.read(fields, |field, value| {
+        let read = chosen(field, value);
+        choices = read.map_or(choices, |read| choices.with(read));
+        read.is_some()
+    });
     (choices, problem)
 }
 
@@ -256,7 +248,8 @@ fn chosen(field: &Field, value: &Value) -> Option<Choice> {
     match field.kind {
         Kind::Choice(_) => value.as_str().and_then(|text| named(field.name, text)),
         Kind::Integer { min, max } => value.as_integer().and_then(|n| width(min..=max, n)),
-        Kind::Boolean => value.as_bool().and_then(|on| switched(field.name, on)),
+        // A key row is a web view's alone, and is no switch.
+        Kind::Boolean | Kind::KeyRow => value.as_bool().and_then(|on| switched(field.name, on)),
     }
 }
 
@@ -283,7 +276,8 @@ fn switched(name: &str, on: bool) -> Option<Choice> {
 /// Writes the file with `choice` changed in it, or a new file with every
 /// one of `choices` when it is missing or counts as missing.
 fn save(file: &SavedFile, choice: Choice, choices: Choices) -> io::Result<()> {
-    let change = |text: &str| changed(text, choice);
+    let value = choice.value().to_string();
+    let change = |text: &str| saved::with_field(text, choice.field(), &value);
     file.save(preferences::VERSION, change, || fresh(choices))
 }
 
@@ -291,18 +285,6 @@ fn save(file: &SavedFile, choice: Choice, choices: Choices) -> io::Result<()> {
 fn fresh(choices: Choices) -> String {
     let line = |choice: Choice| format!("{} = {}\n", choice.field(), choice.value());
     choices.all().into_iter().map(line).collect()
-}
-
-/// The file `text` with `choice` changed in it and every other byte as it
-/// was. A field written as a table, as only a mistake by hand can, is first
-/// taken out; that alone may change the layout around it.
-fn changed(text: &str, choice: Choice) -> Option<String> {
-    let put = |text: &str| edit::put(text, &[choice.field()], &choice.value().to_string());
-    put(text).or_else(|| {
-        let mut document: DocumentMut = text.parse().ok()?;
-        document.remove(choice.field())?;
-        put(&document.to_string())
-    })
 }
 
 #[cfg(all(test, unix))]
@@ -811,6 +793,9 @@ mod tests {
                     FieldDefault::Text(text) => Some(format!("\"{text}\"")),
                     FieldDefault::Boolean(on) => Some(on.to_string()),
                     FieldDefault::Setting(_) => None,
+                    FieldDefault::Integer(_) | FieldDefault::KeyRow => {
+                        unreachable!("a web view's alone")
+                    }
                 };
                 (field.name, default)
             })
@@ -824,6 +809,7 @@ mod tests {
             Kind::Choice(names) => names.iter().map(|name| format!("\"{name}\"")).collect(),
             Kind::Integer { min, max } => vec![min.to_string(), max.to_string()],
             Kind::Boolean => vec!["true".to_owned(), "false".to_owned()],
+            Kind::KeyRow => unreachable!("a web view's alone"),
         }
     }
 
@@ -853,7 +839,7 @@ mod tests {
         let listed = preferences::fields().iter().flat_map(|field| {
             let names = match field.kind {
                 Kind::Choice(names) => names,
-                Kind::Integer { .. } | Kind::Boolean => &[],
+                Kind::Integer { .. } | Kind::Boolean | Kind::KeyRow => &[],
             };
             names.iter().map(|name| (field.name, *name))
         });

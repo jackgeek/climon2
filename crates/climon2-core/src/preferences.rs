@@ -43,13 +43,19 @@ pub enum Kind {
         max: i64,
     },
     Boolean,
+    /// A list of the names of a key row
+    /// ([`crate::web_preferences::key_row`]). Only a web view has one.
+    KeyRow,
 }
 
 /// What a field is when the file leaves it out or holds a wrong value.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FieldDefault {
     Text(&'static str),
+    Integer(i64),
     Boolean(bool),
+    /// [`crate::web_preferences::default_key_row`].
+    KeyRow,
     /// The `config.toml` setting at this path.
     Setting(&'static str),
 }
@@ -76,6 +82,7 @@ impl fmt::Display for Kind {
             }
             Self::Integer { min, max } => write!(formatter, "a whole number from {min} to {max}"),
             Self::Boolean => formatter.write_str("true or false"),
+            Self::KeyRow => formatter.write_str("a list of key names"),
         }
     }
 }

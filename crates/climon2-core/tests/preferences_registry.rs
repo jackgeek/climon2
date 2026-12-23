@@ -1,15 +1,20 @@
-//! The preferences registry (#974) held to its own past, to itself, to the
-//! config registry it names settings of, and to the table in
-//! docs/for-humans/behaviour/monitor/saved-files.md, which is generated
-//! from it. Rewrite the table with
+//! The two registries of preferences, the TUI monitor's (#974) and the web
+//! views' (#1345), held each to its own past, to itself, to the config
+//! registry it names settings of, and to its table, which is generated from
+//! it: in docs/for-humans/behaviour/monitor/saved-files.md and in
+//! docs/for-humans/behaviour/web-monitor/preferences.md. Rewrite the tables
+//! with
 //! `CLIMON2_SAVED_FILES=write cargo test -p climon2-core --test preferences_registry`
 //! and commit the diff.
 //!
 //! That the terminal interface reads and writes exactly these fields is
-//! proven beside its reader (`crates/climon2-monitor-tui/src/preferences.rs`).
+//! proven beside its reader (`crates/climon2-monitor-tui/src/preferences.rs`),
+//! and that the web monitor does beside its own
+//! (`crates/climon2-web/src/preferences.rs`).
 use climon2_core::{
     config::registry,
-    preferences::{Field, FieldDefault, Kind, Retired, VERSION, fields, retired},
+    preferences::{self, Field, FieldDefault, Kind, Retired, fields, retired},
+    web_preferences,
 };
 use std::{collections::BTreeSet, env, fs, path::PathBuf};
 
@@ -31,6 +36,69 @@ const EVER_ADDED: [(&str, Kind); 7] = [
     ("first_run_hint_shown", Kind::Boolean),
 ];
 
+/// Every field ever added to the web preferences file, under the same rule.
+const EVER_ADDED_TO_THE_WEB: [(&str, Kind); 14] = [
+    ("key_mode", Kind::Choice(&["direct", "prefixed"])),
+    (
+        "sidebar",
+        Kind::Choice(&["expanded", "collapsed", "closed"]),
+    ),
+    ("sidebar_width", Kind::Integer { min: 1, max: 65535 }),
+    ("annotations_height", Kind::Integer { min: 1, max: 65535 }),
+    ("drawers_hidden", Kind::Boolean),
+    ("font_size_wide", Kind::Integer { min: 8, max: 40 }),
+    ("font_size_phone", Kind::Integer { min: 8, max: 40 }),
+    ("key_row", Kind::KeyRow),
+    ("bell", Kind::Boolean),
+    ("first_run_hint_shown", Kind::Boolean),
+    ("strip_decorations", Kind::Boolean),
+    ("screen_reader_mode", Kind::Boolean),
+    ("minimum_contrast", Kind::Boolean),
+    ("phone_zoom", Kind::Boolean),
+];
+
+/// Every name a key row could ever hold: a list like the ones above.
+const EVER_IN_A_KEY_ROW: [&str; 38] = [
+    "sessions.large",
+    "Esc",
+    "Tab",
+    "Ctrl",
+    "Alt",
+    "Shift",
+    "Left",
+    "Down",
+    "Up",
+    "Right",
+    "PageUp",
+    "PageDown",
+    "Home",
+    "End",
+    "Delete",
+    "prefix",
+    "web.compose",
+    "web.copy",
+    "web.font_smaller",
+    "web.font_larger",
+    "web.settings",
+    "F1",
+    "F2",
+    "F3",
+    "F4",
+    "F5",
+    "F6",
+    "F7",
+    "F8",
+    "F9",
+    "F10",
+    "F11",
+    "F12",
+    "|",
+    "/",
+    "-",
+    "~",
+    ":",
+];
+
 /// Whether `now` accepts every value `then` did.
 fn accepts_at_least(then: Kind, now: Kind) -> bool {
     match (then, now) {
@@ -46,13 +114,19 @@ fn accepts_at_least(then: Kind, now: Kind) -> bool {
     }
 }
 
-/// How the registry's `live` and `gone` fields break the past's rules.
+/// How the TUI registry's `live` and `gone` fields break the past's rules.
 fn faults(live: &[Field], gone: &[Retired]) -> Vec<String> {
+    faults_since(&EVER_ADDED, live, gone)
+}
+
+/// How the `live` and `gone` fields of a registry break the rules of its
+/// past, `ever`.
+fn faults_since(ever: &[(&str, Kind)], live: &[Field], gone: &[Retired]) -> Vec<String> {
     let live = live.iter().map(|field| (field.name, field.kind));
     let gone = gone.iter().map(|field| (field.name, field.kind));
     let now: Vec<(&str, Kind)> = live.chain(gone).collect();
     let mut faults = Vec::new();
-    for (name, then) in EVER_ADDED {
+    for &(name, then) in ever {
         match now.iter().find(|(each, _)| *each == name) {
             None => faults.push(format!("{name} was dropped")),
             Some((_, kind)) if !accepts_at_least(then, *kind) => {
@@ -63,7 +137,7 @@ fn faults(live: &[Field], gone: &[Retired]) -> Vec<String> {
     }
     let mut seen = BTreeSet::new();
     for (name, kind) in now {
-        if !EVER_ADDED.iter().any(|(each, _)| *each == name) {
+        if !ever.iter().any(|(each, _)| *each == name) {
             faults.push(format!("{name}, {kind}, is not in EVER_ADDED; add it"));
         }
         if !seen.insert(name) {
@@ -76,6 +150,12 @@ fn faults(live: &[Field], gone: &[Retired]) -> Vec<String> {
 #[test]
 fn every_field_ever_added_is_kept_with_its_type_and_values() {
     assert_eq!(faults(fields(), retired()), Vec::<String>::new());
+    let (live, gone) = (web_preferences::fields(), web_preferences::retired());
+    let faults = faults_since(&EVER_ADDED_TO_THE_WEB, live, gone);
+    assert_eq!(faults, Vec::<String>::new());
+    // Its names are closed too: a new one is listed here as well.
+    let names: Vec<_> = web_preferences::key_row_names().collect();
+    assert_eq!(names, EVER_IN_A_KEY_ROW);
 }
 
 /// A field may be retired and may widen; it may not go, change type, narrow
@@ -123,10 +203,14 @@ fn a_field_dropped_changed_narrowed_or_reused_is_a_fault() {
 /// and a retired field's replacement is a live one.
 #[test]
 fn every_default_and_replacement_is_one_there_is() {
-    for field in fields() {
+    for field in fields().iter().chain(web_preferences::fields()) {
         let fits = match (field.default, field.kind) {
             (FieldDefault::Text(text), Kind::Choice(names)) => names.contains(&text),
             (FieldDefault::Boolean(_), Kind::Boolean) => true,
+            (FieldDefault::KeyRow, Kind::KeyRow) => true,
+            (FieldDefault::Integer(number), Kind::Integer { min, max }) => {
+                (min..=max).contains(&number)
+            }
             (FieldDefault::Setting(path), _) => registry::find(path).is_some(),
             _ => false,
         };
@@ -138,19 +222,20 @@ fn every_default_and_replacement_is_one_there_is() {
     }
 }
 
-const TABLE: (&str, &str) = (
-    "<!-- The table below is generated from the preferences registry. -->",
-    "<!-- End of the generated table. -->",
-);
+/// The marker before each table, and the one after it.
+const TABLE: &str = "<!-- The table below is generated from the preferences registry. -->";
+const WEB_TABLE: &str =
+    "<!-- The table below is generated from the registry of web view preferences. -->";
+const TABLE_ENDS: &str = "<!-- End of the generated table. -->";
 
-/// The specification's table: `version`, then every field.
-fn table() -> String {
+/// A specification's table: `version`, then each of `fields`.
+fn table(version: i64, fields: &[Field]) -> String {
     let mut table = format!(
         "| Field | Values | When missing | Changed by |\n|---|---|---|---|\n\
          | `version` | A whole number, at least 1 | The file counts as missing | \
-         A write, which raises it to {VERSION}, this release's version, and never lowers it |\n"
+         A write, which raises it to {version}, this release's version, and never lowers it |\n"
     );
-    for field in fields() {
+    for field in fields {
         let values = match field.kind {
             Kind::Choice(names) => {
                 let names: Vec<_> = names.iter().map(|name| format!("`\"{name}\"`")).collect();
@@ -158,10 +243,13 @@ fn table() -> String {
             }
             Kind::Integer { min, max } => format!("A whole number, {min} to {max}"),
             Kind::Boolean => "`true` or `false`".to_owned(),
+            Kind::KeyRow => "A list of [key row names](#the-key-row)".to_owned(),
         };
         let missing = match field.default {
             FieldDefault::Text(text) => format!("`\"{text}\"`"),
             FieldDefault::Boolean(on) => format!("`{on}`"),
+            FieldDefault::Integer(number) => format!("{number}"),
+            FieldDefault::KeyRow => "[The default row](#the-key-row)".to_owned(),
             FieldDefault::Setting(path) => format!("The setting `{path}`"),
         };
         let (name, changed_by) = (field.name, field.changed_by);
@@ -172,21 +260,33 @@ fn table() -> String {
     table
 }
 
-#[test]
-fn the_specifications_table_is_the_registrys() {
+/// Holds the specification at `page`, under docs/for-humans/behaviour, to
+/// `table`, which follows the marker `begins`, or writes it there.
+fn holds(page: &str, begins: &str, table: &str) {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../docs/for-humans/behaviour/monitor/saved-files.md");
-    let page = fs::read_to_string(&path).unwrap().replace("\r\n", "\n");
-    let (before, rest) = page.split_once(TABLE.0).expect("the table's first marker");
-    let (_, after) = rest.split_once(TABLE.1).expect("the table's last marker");
-    let generated = format!("{before}{}\n\n{}\n{}{after}", TABLE.0, table(), TABLE.1);
+        .join("../../docs/for-humans/behaviour")
+        .join(page);
+    let text = fs::read_to_string(&path).unwrap().replace("\r\n", "\n");
+    let (before, rest) = text.split_once(begins).expect("the table's first marker");
+    let (_, after) = rest
+        .split_once(TABLE_ENDS)
+        .expect("the table's last marker");
+    let generated = format!("{before}{begins}\n\n{table}\n{TABLE_ENDS}{after}");
     if env::var_os("CLIMON2_SAVED_FILES").is_some_and(|mode| mode == "write") {
         fs::write(&path, generated).unwrap();
         return;
     }
     assert!(
-        page == generated,
-        "saved-files.md does not show the preferences registry; run \
+        text == generated,
+        "{page} does not show its registry; run \
          CLIMON2_SAVED_FILES=write cargo test -p climon2-core --test preferences_registry"
     );
+}
+
+#[test]
+fn the_specifications_table_is_the_registrys() {
+    let monitor = table(preferences::VERSION, fields());
+    holds("monitor/saved-files.md", TABLE, &monitor);
+    let web = table(web_preferences::VERSION, web_preferences::fields());
+    holds("web-monitor/preferences.md", WEB_TABLE, &web);
 }
