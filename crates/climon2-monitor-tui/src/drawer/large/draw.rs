@@ -43,9 +43,6 @@ impl Large {
         place: Place,
         buffer: &mut Buffer,
     ) -> Option<HostCursor> {
-        if place.area.is_empty() {
-            return None;
-        }
         Clear.render(place.area, buffer);
         frame(look, place, buffer);
         let parts = self.parts(place);

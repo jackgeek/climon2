@@ -634,6 +634,11 @@ mod tests {
         typed(&mut large, "z", &[]);
         let (said, _, italic) = shown(&large, &[]);
         assert_eq!((&said[1], italic), (&nothing, String::new()));
+        // A host with no line or no column shows nothing.
+        for area in [Rect::ZERO, Rect::new(0, 0, 40, 0), Rect::new(0, 0, 0, 9)] {
+            let nowhere = Place { area, ..WIDE };
+            assert_eq!(drawn(&large, &rows, nowhere, (None, None)).1, None);
+        }
     }
 
     /// DRW-02 (pure supplement, large layout): with one row inside its
