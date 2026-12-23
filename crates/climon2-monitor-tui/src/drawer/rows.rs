@@ -1,7 +1,8 @@
 //! Where the small sessions drawer's rows go (sessions-drawer.md, "The small
 //! drawer"): every row takes [`LINES`] lines, then a rule, whatever it holds,
-//! so what is drawn, clicked and scrolled all count rows alike. In the
-//! collapsed drawer a row is one line, then a blank one (#1478). Pure.
+//! so what is drawn, clicked and scrolled all count rows alike. On a short
+//! host a row is one line, then a rule (#1481), and in the collapsed drawer
+//! one line, then a blank one (#1478). Pure.
 use super::{Place, Shape};
 use ratatui::layout::{Position, Rect};
 
@@ -14,7 +15,7 @@ impl Shape {
     fn lines(self) -> u16 {
         match self {
             Self::Lines => LINES,
-            Self::Blocks => 1,
+            Self::OneLine | Self::Blocks => 1,
         }
     }
 
@@ -29,7 +30,7 @@ impl Shape {
     /// blank line after a block is not.
     fn whole(self) -> u16 {
         match self {
-            Self::Lines => self.pitch(),
+            Self::Lines | Self::OneLine => self.pitch(),
             Self::Blocks => self.lines(),
         }
     }
@@ -50,7 +51,7 @@ impl Slot {
     /// What the highlight fills: the row's lines but for a cell at each
     /// side, where the selected row's frame is; a block's whole line.
     pub(super) fn inside(self) -> Rect {
-        within(self.lines, u16::from(self.shape == Shape::Lines))
+        within(self.lines, u16::from(self.shape != Shape::Blocks))
     }
 
     /// Where the row's line `line`, from 0, holds text, while the list shows
@@ -126,11 +127,64 @@ impl Place {
         self.slots().position(|slot| slot.lines.contains(at))
     }
 
-    /// How many rows the list shows whole, at least one.
+    /// The rule over the first row, which `▲` is drawn on.
+    pub(super) fn first_line(self) -> Rect {
+        Rect {
+            y: self.area.y,
+            height: 1,
+            ..self.list()
+        }
+    }
+
+    /// The list's last line, which `▼` is drawn on: a list of one line
+    /// keeps that for its row and leaves `▼` the rule over it.
+    pub(super) fn last_line(self) -> Rect {
+        let list = self.list();
+        let past_first = [list.height, 0][usize::from(list.height == 1)];
+        Rect {
+            y: self.area.y + past_first,
+            ..self.first_line()
+        }
+    }
+
+    /// Where rows are drawn, `count` of them left from the first in view:
+    /// the whole place, but without the list's last line while more are left
+    /// than it shows, as that line is then `▼`'s. A rule there, or the blank
+    /// line after a block, stays, the cue drawn over it.
+    pub(super) fn clear(self, count: usize) -> Place {
+        let height = self.list().height;
+        let over_row = height > 1 && !height.is_multiple_of(self.shape().pitch());
+        let taken = over_row && count > self.slots().count();
+        let area = Rect {
+            height: self.area.height - u16::from(taken),
+            ..self.area
+        };
+        Place { area, ..self }
+    }
+
+    /// How many of `count` rows, from the first in view, are in sight: those
+    /// whose first line shows, with their name and status.
+    pub(super) fn in_sight(self, count: usize) -> usize {
+        self.clear(count).slots().count().min(count)
+    }
+
+    /// How many rows the list shows whole, at least one, with no session
+    /// below them.
     pub(super) fn visible(self) -> usize {
-        let shape = self.shape();
-        let past_first = self.list().height.saturating_sub(shape.whole());
-        usize::from(past_first / shape.pitch()) + 1
+        self.fitting(self.shape().whole())
+    }
+
+    /// How many rows the list shows whole, at least one, clear of a `▼`
+    /// under them: a page.
+    pub(super) fn page(self) -> usize {
+        self.fitting(self.shape().pitch())
+    }
+
+    /// How many rows the list shows, at least one, the last of them in
+    /// `last` lines.
+    fn fitting(self, last: u16) -> usize {
+        let past_first = self.list().height.saturating_sub(last);
+        usize::from(past_first / self.shape().pitch()) + 1
     }
 
     /// The first of `count` rows in view with the list scrolled to its end.
@@ -141,7 +195,7 @@ impl Place {
 
 #[cfg(test)]
 mod tests {
-    use super::super::Edge;
+    use super::super::{Edge, tests::listing};
     use super::*;
 
     fn place(framed: bool, height: u16) -> Place {
@@ -234,6 +288,61 @@ mod tests {
             assert_eq!(place(height).visible(), visible, "{height}");
         }
         assert_eq!(place(6).last_top(5), 2);
+    }
+
+    /// DRW-09 (pure supplement, #1481): on a short host rows go one line and
+    /// a rule apart, their text and highlight inside the same margins as on
+    /// a taller one, and one shows whole with its rule.
+    #[test]
+    fn drw_09_a_one_line_row_takes_a_line_and_a_rule() {
+        let place = |list| listing(Shape::OneLine, 20, list);
+        let slots: Vec<_> = place(5).slots().collect();
+        let lines: Vec<_> = slots.iter().map(|slot| slot.lines).collect();
+        assert_eq!(lines, [2, 4, 6].map(|y| Rect::new(0, y, 20, 1)));
+        assert_eq!(slots[0].rule(), Some(Rect::new(0, 3, 20, 1)));
+        assert_eq!(slots[2].rule(), None);
+        assert_eq!(slots[1].inside(), Rect::new(1, 4, 18, 1));
+        assert_eq!(slots[1].text(0, true), Some(Rect::new(2, 4, 16, 1)));
+        for (list, whole) in [(1, 1), (2, 1), (3, 1), (4, 2), (5, 2), (6, 3)] {
+            let place = place(list);
+            assert_eq!((place.visible(), place.page()), (whole, whole), "{list}");
+        }
+    }
+
+    /// DRW-13 (pure supplement, #1481): rows in sight are those whose first
+    /// line shows. While more are left than that, the list's last line is
+    /// the cue's, over a rule or in a row's place, and a list of one line
+    /// keeps it for its row.
+    #[test]
+    fn drw_13_rows_are_in_sight_down_to_the_cue() {
+        use Shape::{Blocks, Lines, OneLine};
+        for (shape, list, count, sight, height) in [
+            (Lines, 8, 2, 2, 8),
+            (Lines, 8, 3, 2, 8),
+            (Lines, 9, 3, 3, 9),
+            (Lines, 9, 4, 2, 8),
+            (Lines, 10, 4, 3, 9),
+            (Lines, 11, 4, 3, 10),
+            (OneLine, 6, 9, 3, 6),
+            (OneLine, 7, 4, 4, 7),
+            (OneLine, 7, 5, 3, 6),
+            (Blocks, 5, 3, 3, 5),
+            (Blocks, 5, 4, 2, 4),
+            (Lines, 2, 9, 1, 1),
+            (OneLine, 1, 9, 1, 1),
+            (OneLine, 1, 0, 0, 1),
+            (OneLine, 0, 9, 0, 0),
+        ] {
+            let place = listing(shape, 20, list);
+            let case = format!("{shape:?} {list} {count}");
+            assert_eq!(place.in_sight(count), sight, "{case}");
+            assert_eq!(place.clear(count).list().height, height, "{case}");
+            assert_eq!(place.first_line(), Rect::new(0, 1, 20, 1));
+            let last = 1 + [list, 0][usize::from(list < 2)];
+            assert_eq!(place.last_line(), Rect::new(0, last, 20, 1), "{case}");
+        }
+        let pages = [4, 5, 6, 7].map(|list| listing(Blocks, 5, list).page());
+        assert_eq!(pages, [2, 2, 3, 3], "clear of a cue");
     }
 
     /// DRW-02 (pure supplement): two texts share a line with a blank cell

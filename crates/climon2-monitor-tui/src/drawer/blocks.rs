@@ -38,7 +38,7 @@ pub(super) fn block(
 mod tests {
     use super::super::{
         Asked, Edge, Place, SessionsDrawer, Shape, Stepped,
-        tests::{bytes, click, highlighted, id, letters, lines, report},
+        tests::{bytes, click, highlighted, host, id, letters, lines, report},
     };
     use super::*;
     use crate::{
@@ -199,7 +199,7 @@ mod tests {
     }
 
     /// DRW-03 (pure supplement, #1478): the collapsed drawer's keys are the
-    /// small one's, a page being the blocks in view, but `+` and `-` do
+    /// small one's, a page being the blocks in view over a `▼`, but `+` and `-` do
     /// nothing and leave the small width alone.
     #[test]
     fn drw_03_the_keys_act_on_blocks_and_plus_and_minus_do_nothing() {
@@ -208,10 +208,10 @@ mod tests {
         let place = place(true, 6);
         for (pressed, at) in [
             (Key::Cursor(b'B'), 1),
-            (bytes(b"\x1b[6~"), 4),
-            (Key::Cursor(b'A'), 3),
+            (bytes(b"\x1b[6~"), 3),
+            (Key::Cursor(b'A'), 2),
             (Key::Cursor(b'F'), 8),
-            (bytes(b"\x1b[5~"), 5),
+            (bytes(b"\x1b[5~"), 6),
             (Key::Cursor(b'H'), 0),
             (bytes(b"+"), 0),
             (bytes(b"-"), 0),
@@ -236,7 +236,7 @@ mod tests {
     fn drw_04_a_click_on_a_block_switches_and_the_wheel_scrolls_one() {
         let rows = letters(4);
         let mut drawer = focused(&rows, 0);
-        let mut mouse = |mouse| drawer.mouse(mouse, &rows, place(true, 4), 120);
+        let mut mouse = |mouse| drawer.mouse(mouse, &rows, place(true, 5), 120);
         assert_eq!(mouse(report(65, 2, 2, false)), Asked::Nothing);
         for column in [0, 2, 4] {
             assert_eq!(mouse(click(column, 2)), Asked::Switch(id(1)), "{column}");
@@ -274,15 +274,24 @@ mod tests {
         assert_eq!(highlighted(&drawer), Some(id(2)));
         assert_eq!((drawer.cells(120), drawer.shown(120)), (5, 5));
         assert_eq!(drawer.step(&rows, None), Stepped::Closed);
-        assert_eq!((drawer.cells(120), drawer.shape(120)), (0, Shape::Blocks));
+        assert_eq!(
+            (drawer.cells(120), drawer.shape(host(120))),
+            (0, Shape::Blocks)
+        );
         assert_eq!(drawer.committed(), None);
         assert_eq!(drawer.step(&rows, None), Stepped::Opened);
         assert_eq!(drawer.cells(120), 5);
         drawer.enlarge(&rows, None);
         assert_eq!((drawer.cells(120), drawer.shown(120)), (5, 96));
         drawer.close_large();
-        assert_eq!((drawer.cells(120), drawer.shape(120)), (5, Shape::Blocks));
+        assert_eq!(
+            (drawer.cells(120), drawer.shape(host(120))),
+            (5, Shape::Blocks)
+        );
         assert!(!drawer.fold());
-        assert_eq!((drawer.cells(120), drawer.shape(120)), (20, Shape::Lines));
+        assert_eq!(
+            (drawer.cells(120), drawer.shape(host(120))),
+            (20, Shape::Lines)
+        );
     }
 }

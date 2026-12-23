@@ -111,7 +111,7 @@ impl Interface {
         let rows = self.monitor.rows();
         let selected = self.monitor.selected().cloned();
         self.device.drawer.enlarge(&rows, selected.as_ref());
-        self.reveal();
+        self.reveal(&rows);
     }
 
     /// Sends one prefix to the selected session.

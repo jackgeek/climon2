@@ -27,8 +27,7 @@ impl SessionsDrawer {
     /// Up, Down, Page Up and Page Down move the highlight `pages` pages,
     /// or `by` rows, without wrapping.
     fn moved(&mut self, pressed: Pressed, by: isize, pages: isize) -> Asked {
-        let shown = pressed.place.visible();
-        let page = isize::try_from(shown).unwrap_or(isize::MAX);
+        let page = isize::try_from(pressed.place.page()).unwrap_or(isize::MAX);
         let moved = Move::By(by.saturating_add(pages.saturating_mul(page)));
         self.navigate(moved, pressed.rows, pressed.place);
         Asked::Nothing
@@ -79,7 +78,7 @@ impl SessionsDrawer {
             (Some(_), Move::To(to)) => to,
         };
         self.highlight = Some(rows[target].id.clone());
-        self.reveal(rows, place);
+        self.scroll_to(target, rows.len(), place);
     }
 }
 

@@ -164,7 +164,7 @@ impl Screen {
             colours: scene.colours,
             fading,
             under: self
-                .small_place((self.left(), scene.drawer.shape(self.size.cols)), top)
+                .small_place((self.left(), scene.drawer.shape(self.size)), top)
                 .map(|place| (place, left)),
             backdrop: [Backdrop::NONE, scene.colours.backdrop()]
                 [usize::from(scene.drawer.is_large())],
@@ -489,10 +489,10 @@ mod tests {
         colours
     }
 
-    /// A 72x10 host whose drawers slide over 150 ms, their text fading
+    /// A 72x14 host whose drawers slide over 150 ms, their text fading
     /// over 100 ms each way.
     fn screen() -> Screen {
-        let mut screen = Screen::new(TerminalSize { cols: 72, rows: 10 }, &keymap("t"), true);
+        let mut screen = Screen::new(TerminalSize { cols: 72, rows: 14 }, &keymap("t"), true);
         screen.chrome(ON);
         screen.slide_time(TIMES.slide);
         screen.text_fades((TIMES.out, TIMES.into));
@@ -745,7 +745,7 @@ mod tests {
         shot(&mut screen, &drawer, (start, 0), &colours);
         drawer.enlarge(&rows(), None);
         shot(&mut screen, &drawer, (start, 0), &colours);
-        screen.resize(TerminalSize { cols: 72, rows: 10 });
+        screen.resize(TerminalSize { cols: 72, rows: 14 });
         let resized = shot(&mut screen, &drawer, (start, 75), &colours);
         assert_eq!(resized.edge(), Some(55));
         assert_eq!(resized.fg((58, 3)), Color::Reset);

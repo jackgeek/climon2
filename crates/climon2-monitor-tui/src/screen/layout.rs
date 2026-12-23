@@ -28,7 +28,7 @@ impl Screen {
         if drawer.is_large() {
             return Some(self.listed(under, shown));
         }
-        (self.left() != 0).then(|| self.small_in(under, (shown, drawer.shape(self.size.cols))))
+        (self.left() != 0).then(|| self.small_in(under, (shown, drawer.shape(self.size))))
     }
 
     /// The sessions list `shown` columns wide in `under`, the host below

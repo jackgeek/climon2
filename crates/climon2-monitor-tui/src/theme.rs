@@ -299,6 +299,15 @@ impl Theme {
         Style::new().fg(self.readable(BRIGHT_BLACK))
     }
 
+    /// The small drawer's cue for sessions out of sight: bright black as
+    /// [`Theme::machine_text`] is, or red and bold while one of them needs
+    /// attention.
+    pub(crate) fn cue(self, attention: bool) -> Style {
+        let red = Style::new().fg(self.colour(Color::Red));
+        let red = red.add_modifier(Modifier::BOLD);
+        [self.machine_text(), red][usize::from(attention)]
+    }
+
     /// The command palette's matched letters, `palette.match`: yellow and
     /// bold (docs/tui/colours.md, "Theme settings").
     pub(crate) fn palette_match(self) -> Style {
@@ -970,6 +979,7 @@ pub(crate) mod tests {
         assert_eq!(plain(Theme::new(None)), Style::new().fg(Color::DarkGray));
         let muted = Theme::made(Settings::new(None), &palette(0x30));
         assert_eq!(plain(muted), Style::new().fg(Color::Reset));
+        assert_eq!(muted.cue(false), Style::new().fg(Color::Reset));
         let mono = Theme::new(Some(OsStr::new("1")));
         assert_eq!(plain(mono), Style::new().fg(Color::Reset));
     }

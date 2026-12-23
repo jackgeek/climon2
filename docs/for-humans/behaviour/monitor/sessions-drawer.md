@@ -333,6 +333,37 @@ arrow alone. The cue is bright black, or red and bold while a session it
 stands for needs attention. The drawer still scrolls to keep the highlighted
 row in sight, or the selected row when none is highlighted.
 
+A host 8 rows tall, showing the second to the fourth of six sessions, the
+third one selected:
+
+```text
+ c2                       ⌕ ≪  api   Needs attention
+────────── ▲ 1 more ──────────▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+ web                 Running  █
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄█ $ ls
+█ api       Needs attention  ██ src  docs
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀█ $
+ cargo test --work…  Running  █
+────────── ▼ 2 more ──────────▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+```
+
+- **Where it is drawn.** `▲` is in the middle of the rule over the first row,
+  and `▼` in the middle of the drawer's last line. Each breaks a rule, or the
+  selected row's frame where that is there. A last line that is neither
+  becomes a rule while `▼` shows. Rules and frames run from the drawer's
+  edge, where no name, title or machine is ever drawn, so no session's text
+  can look like a cue.
+- **What is in sight.** A row is in sight while its first line shows, as that
+  holds its name and status. A row cut off below that line is in sight, and
+  the cue does not count it; a row whose first line `▼` takes is not, and the
+  cue counts it.
+- **When the drawer scrolls back.** It does so when the highlighted or
+  selected row is another one, moves in the list, or has less or more room, so
+  the wheel can still scroll that row out of sight.
+- **A drawer with one line for its rows** gives that line to a row and shows
+  `▼` on the rule. With rows out of sight both ways it then shows one cue: the
+  one that needs attention, or else `▲`.
+
 ## Keys
 
 Configured prefix handling runs first, as in the selector. These keys act
@@ -373,7 +404,10 @@ stays. Prefix `X` still exits and `Ctrl+F` still jumps (see
 
 ## Mouse
 
-- A click on any line of a row, in any form, switches to it, as Enter does.
+- A click on any line of a row, in any form, switches to it, as Enter does,
+  also on the line of a row in sight that
+  [the out-of-sight cue](#the-out-of-sight-cue) takes. A click on a cue
+  elsewhere does nothing.
 - A press on the session while the small or collapsed drawer has focus moves
   focus to the session. While the session's program takes no mouse reports,
   a drag from that press starts a

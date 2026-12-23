@@ -21,7 +21,7 @@ impl Interface {
             self.device.resessioned(self.clock.now());
             self.resize = true;
         }
-        self.reveal();
+        self.reveal(&rows);
         if returned {
             self.ask(library::Action::Look(Look::Acknowledge));
         }
@@ -36,7 +36,7 @@ impl Interface {
         self.choose(preferences::Choice::Switch(switch, collapsed));
         self.device.resessioned(self.clock.now());
         self.resize = true;
-        self.reveal();
+        self.reveal(&self.monitor.rows());
     }
 
     /// "Delete session" opens the Delete confirmation on the highlighted
@@ -52,11 +52,21 @@ impl Interface {
         self.confirm_delete(target);
     }
 
-    /// Scrolls the drawer to its highlighted row where it is drawn now.
-    pub(super) fn reveal(&mut self) {
+    /// Scrolls the drawer of `rows` to its highlighted row, or else the
+    /// selected one, where it is drawn now.
+    pub(super) fn reveal(&mut self, rows: &[View]) {
         if let Some(place) = self.drawer_place() {
-            let rows = self.monitor.rows();
-            self.device.drawer.reveal(&rows, place);
+            let selected = self.monitor.selected();
+            self.device.drawer.reveal(rows, selected, place);
+        }
+    }
+
+    /// Before a frame of `rows`: scrolls the small drawer back to that row
+    /// once it is another one or `rows` moved it (#1481).
+    pub(super) fn follow(&mut self, rows: &[View]) {
+        if let Some(place) = self.drawer_place() {
+            let selected = self.monitor.selected();
+            self.device.drawer.follow(rows, selected, place);
         }
     }
 
@@ -450,6 +460,45 @@ mod tests {
         paint(interface);
         interface.input(&report(0, 2, 0, 'M')).unwrap();
         assert_eq!(state(interface), (Some(66), viewed, false));
+    }
+
+    /// DRW-13 (Monitor supplement, #1481) on a 12-row host, where the small
+    /// drawer shows five one-line rows: it scrolls to the highlighted row,
+    /// and before a frame does so only once that row is another one, so that
+    /// the wheel may scroll it out of sight.
+    #[test]
+    fn drw_13_the_drawer_scrolls_to_its_highlight_before_a_frame() {
+        let directory = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(directory.path()).unwrap();
+        let runtime = Runtime::prepared(&home);
+        let mut stopping = Stopping(hosted(&home, STILL), runtime);
+        let interface = &mut stopping.0;
+        interface.input(b"\x13").unwrap();
+        let rows = crate::drawer::tests::letters(9);
+        let top = |interface: &Interface| interface.device.drawer.top();
+        let highlight = |interface: &mut Interface, at: usize| {
+            interface.device.drawer.unfocus();
+            interface.device.drawer.step(&rows, Some(&rows[at].id));
+        };
+        highlight(interface, 8);
+        assert_eq!(top(interface), 0);
+        interface.follow(&rows);
+        assert_eq!(top(interface), 4);
+        let place = interface.drawer_place().unwrap();
+        let notch = Mouse {
+            code: 64,
+            column: 3,
+            row: 5,
+            released: false,
+        };
+        interface.device.drawer.mouse(notch, &rows, place, 100);
+        interface.follow(&rows);
+        assert_eq!(top(interface), 3, "the wheel's");
+        interface.reveal(&rows);
+        assert_eq!(top(interface), 4);
+        highlight(interface, 0);
+        interface.reveal(&rows);
+        assert_eq!(top(interface), 0);
     }
 
     /// Resizes `interface`'s host to `cols` columns.

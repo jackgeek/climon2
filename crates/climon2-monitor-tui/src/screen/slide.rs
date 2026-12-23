@@ -258,7 +258,7 @@ impl super::Screen {
         } else {
             open.unwrap_or(0)
         };
-        self.small_place((width, drawer.shape(self.size.cols)), top)
+        self.small_place((width, drawer.shape(self.size)), top)
     }
 
     /// Where the drawer beside the session is drawn `width` columns wide

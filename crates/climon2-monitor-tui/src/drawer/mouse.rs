@@ -40,17 +40,21 @@ impl SessionsDrawer {
     /// A click on the small drawer's last column starts a drag of its
     /// border, which the collapsed one, of one width, does not have; a
     /// click on any line of a row switches to it, and one on the rule
-    /// between two does nothing.
+    /// between two does nothing. The line `▼` takes from a row in sight is
+    /// still that row's; one whose name and status it covers cannot be
+    /// clicked.
     fn click(&mut self, mouse: Mouse, rows: &[View], place: Place) -> Asked {
         let (column, line) = mouse.host_cell();
-        let border = place.shape() == Shape::Lines;
+        let border = place.shape() != Shape::Blocks;
         if border && column + 1 == place.area.right() {
             self.dragging = Some(place.area.width);
             return Asked::Nothing;
         }
         let first = self.first(rows, place);
+        let shown = &rows[first..];
+        let shown = &shown[..place.in_sight(shown.len())];
         let slot = place.slot_at(Position::new(column, line));
-        let Some(row) = slot.and_then(|slot| rows.get(first + slot)) else {
+        let Some(row) = slot.and_then(|slot| shown.get(slot)) else {
             return Asked::Nothing;
         };
         self.highlight = Some(row.id.clone());
@@ -69,7 +73,7 @@ impl SessionsDrawer {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{PLACE, click, highlighted, id, letters, report};
+    use super::super::tests::{PLACE, click, highlighted, host, id, letters, listing, report};
     use super::*;
 
     /// DRW-04 (pure supplement): a click on any line of a row switches to
@@ -118,6 +122,32 @@ mod tests {
             few.mouse(click(3, 6), &rows[..1], PLACE, 120),
             Asked::Nothing
         );
+    }
+
+    /// DRW-04 and DRW-13 (pure supplement, #1481): on a short host a click
+    /// on a row's one line switches, its last column still being the border;
+    /// a click on `▼` switches to the row whose name shows over it, and does
+    /// nothing where the cue covers all that a row would show, nor on `▲`.
+    #[test]
+    fn drw_13_a_click_on_the_cue_is_one_on_the_row_it_shares() {
+        let rows = letters(6);
+        let click = |shape, list, line, top| {
+            let mut drawer = SessionsDrawer::new(true, Width::Cells(20));
+            drawer.top = top;
+            drawer.mouse(click(3, line), &rows, listing(shape, 20, list), 120)
+        };
+        let one = Shape::OneLine;
+        assert_eq!(click(one, 6, 4, 0), Asked::Switch(id(1)));
+        assert_eq!(click(one, 6, 7, 0), Asked::Nothing, "the cue on a rule");
+        assert_eq!(click(one, 7, 8, 0), Asked::Nothing, "the cue on a row");
+        assert_eq!(click(one, 7, 8, 2), Asked::Switch(id(5)), "no cue");
+        // The second row's third line, then its first, is the last.
+        assert_eq!(click(Shape::Lines, 7, 8, 0), Asked::Switch(id(1)));
+        assert_eq!(click(Shape::Lines, 5, 6, 0), Asked::Nothing);
+        assert_eq!(click(Shape::Lines, 7, 1, 2), Asked::Nothing, "above");
+        let mut drawer = SessionsDrawer::new(true, Width::Cells(20));
+        drawer.mouse(report(0, 19, 4, false), &rows, listing(one, 20, 6), 120);
+        assert!(drawer.is_dragging());
     }
 
     /// DRW-09 (pure supplement): a drag of the right border moves the
@@ -171,7 +201,7 @@ mod tests {
             area: Rect::new(0, 1, 5, 9),
             edge: Edge::Ruled {
                 framed: true,
-                shape: drawer.shape(79),
+                shape: drawer.shape(host(79)),
             },
         };
         let asked = drawer.mouse(report(32, 35, 4, false), &rows, blocks, 79);

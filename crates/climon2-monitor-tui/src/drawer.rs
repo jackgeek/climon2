@@ -8,13 +8,14 @@
 //! change. A click on a row switches to it, and the wheel scrolls the list
 //! without moving the highlight. Collapsed (#1478), it shows each session
 //! as one block with its status letter, and does all of that but change its
-//! width; a narrow host shows it so too (#1480). Pure.
+//! width; a narrow host shows it so too (#1480), and a short one gives each
+//! row one line (#1481). Pure.
 use crate::{
     dialog,
     mouse::{Gesture, Mouse},
     router::{Key, Routed},
 };
-use climon2_core::config::tui::Width;
+use climon2_core::{config::tui::Width, protocol::TerminalSize};
 use climon2_monitor::{SessionAt, View};
 use ratatui::layout::{Position, Rect};
 
@@ -24,6 +25,7 @@ mod draw;
 mod keys;
 mod large;
 mod mouse;
+mod out_of_sight;
 mod rows;
 
 use beside::Small;
@@ -148,6 +150,9 @@ pub(crate) struct SessionsDrawer {
     highlight: Option<SessionAt>,
     /// The first row in view.
     top: usize,
+    /// The row last kept in sight, its index and the room it had, so that
+    /// only a change of them scrolls the list back to it.
+    followed: Option<(SessionAt, usize, usize)>,
     /// The small width: the setting's until the user changes it.
     small: Small,
     /// The width the drawer follows while its border is dragged.
@@ -168,6 +173,7 @@ impl SessionsDrawer {
             strip: false,
             highlight: None,
             top: 0,
+            followed: None,
             small: Small {
                 width,
                 least: LEAST,
@@ -220,10 +226,10 @@ impl SessionsDrawer {
         self.collapsed
     }
 
-    /// How it shows its rows beside the session on a host `cols` wide, open
+    /// How it shows its rows beside the session on a host of `size`, open
     /// or not.
-    pub(crate) fn shape(&self, cols: u16) -> Shape {
-        self.beside().shape(cols)
+    pub(crate) fn shape(&self, size: TerminalSize) -> Shape {
+        self.beside().shape(size)
     }
 
     /// Whether the large drawer is open.
@@ -290,6 +296,11 @@ impl SessionsDrawer {
     }
 
     #[cfg(test)]
+    pub(crate) fn top(&self) -> usize {
+        self.top
+    }
+
+    #[cfg(test)]
     pub(crate) fn is_open(&self) -> bool {
         self.open
     }
@@ -332,7 +343,7 @@ impl SessionsDrawer {
             return dialog::across(cols, wanted.min(WIDEST));
         }
         self.dragging
-            .filter(|_| self.narrows() && self.shape(cols) == Shape::Lines)
+            .filter(|_| self.narrows() && !self.beside().collapses(cols))
             .map_or(cells, |width| clamped(Width::Cells(width), cols))
     }
 
@@ -395,15 +406,45 @@ impl SessionsDrawer {
         rows.iter().position(|row| &row.id == id)
     }
 
-    /// Scrolls the list so the highlighted row is in view.
-    pub(crate) fn reveal(&mut self, rows: &[View], place: Place) {
+    /// The row the small drawer keeps in sight: the highlighted one, which
+    /// there is only while the drawer has the focus, or else the `selected`
+    /// one.
+    fn target(&self, rows: &[View], selected: Option<&SessionAt>) -> Option<usize> {
+        let highlighted = self.index(rows).filter(|_| self.focused);
+        highlighted.or_else(|| rows.iter().position(|row| Some(&row.id) == selected))
+    }
+
+    /// Scrolls the list so the highlighted row, or else the `selected` one,
+    /// is in view.
+    pub(crate) fn reveal(&mut self, rows: &[View], selected: Option<&SessionAt>, place: Place) {
         if let Some(large) = &mut self.large {
             return large.reveal(rows, place);
         }
-        if let Some(index) = self.index(rows) {
-            let least = (index + 1).saturating_sub(place.visible());
-            self.top = self.top.min(index).max(least);
+        if let Some(index) = self.target(rows, selected) {
+            self.scroll_to(index, rows.len(), place);
         }
+    }
+
+    /// As [`SessionsDrawer::reveal`] for the small drawer in `place`, but
+    /// only once that row is another one, or has moved in the list, or has
+    /// other room: the wheel may scroll it out of sight meanwhile.
+    pub(crate) fn follow(&mut self, rows: &[View], selected: Option<&SessionAt>, place: Place) {
+        if place.is_large() {
+            return;
+        }
+        let target = self.target(rows, selected);
+        let target = target.map(|at| (rows[at].id.clone(), at, room(at, rows.len(), place)));
+        if target != self.followed {
+            self.reveal(rows, selected, place);
+            self.followed = target;
+        }
+    }
+
+    /// Scrolls the list so row `index` of `count` is in view, clear of a
+    /// `▼`.
+    fn scroll_to(&mut self, index: usize, count: usize, place: Place) {
+        let least = (index + 1).saturating_sub(room(index, count, place));
+        self.top = self.top.min(index).max(least);
     }
 
     /// The first row in view: never so far down that rows could show and
@@ -438,6 +479,13 @@ impl SessionsDrawer {
     }
 }
 
+/// How many rows the list in `place` shows with row `index` of `count` as
+/// its last whole one: a `▼` is under it, unless it is the last of them all.
+fn room(index: usize, count: usize, place: Place) -> usize {
+    let last = index + 1 == count;
+    [place.page(), place.visible()][usize::from(last)]
+}
+
 /// The cells `width` asks for on a host `cols` wide: a percentage of it is
 /// rounded down.
 fn wanted(width: Width, cols: u16) -> u16 {
@@ -463,7 +511,7 @@ fn limited(cells: u16, cols: u16) -> u16 {
 }
 
 #[cfg(test)]
-pub(super) mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::theme::Theme;
     use climon2_monitor::{
@@ -496,6 +544,23 @@ pub(super) mod tests {
                 annotations: Default::default(),
             })
             .collect()
+    }
+
+    /// A host `cols` wide with just enough rows for three-line rows.
+    pub(super) fn host(cols: u16) -> TerminalSize {
+        TerminalSize { cols, rows: 14 }
+    }
+
+    /// A drawer `width` wide beside the session frame, whose list of rows
+    /// shown as `shape` has `list` lines.
+    pub(super) fn listing(shape: Shape, width: u16, list: u16) -> Place {
+        Place {
+            area: Rect::new(0, 1, width, 1 + list),
+            edge: Edge::Ruled {
+                framed: true,
+                shape,
+            },
+        }
     }
 
     /// `count` running rows titled a, b, c and so on.
@@ -897,7 +962,7 @@ pub(super) mod tests {
 
     /// DRW-02 (pure supplement, #1476): a selected row the list cuts off
     /// keeps what shows of its frame, and one scrolled out above leaves the
-    /// top rule alone.
+    /// top rule to its cue.
     #[test]
     fn drw_02_a_selected_row_cut_off_keeps_the_frame_that_shows() {
         let rows = letters(3);
@@ -912,12 +977,13 @@ pub(super) mod tests {
         let shown = |drawer: &SessionsDrawer, selected| {
             lines(&drawn(drawer, &rows, place, (None, Some(&id(selected)))))
         };
-        let cut = shown(&drawer, 1);
+        let two = Some(&id(1));
+        let cut = lines(&drawn(&drawer, &rows[..2], place, (None, two)));
         let frame = ["▄".repeat(16), "█ b   Running  █".to_owned()];
         assert_eq!(cut[4..6], frame);
         assert_eq!(cut[6], format!("█▶{:12}◀█", ""));
         drawer.top = 1;
-        assert_eq!(shown(&drawer, 0)[0], "─".repeat(16));
+        assert_eq!(shown(&drawer, 0)[0], "─── ▲ 1 more ───");
     }
 
     /// CHR-02, CHR-03 and CHR-08 (pure supplement; chrome.md, "The band"):
@@ -1121,6 +1187,55 @@ pub(super) mod tests {
         );
     }
 
+    /// DRW-13 (pure supplement, #1481): the list keeps the highlighted row
+    /// in sight while the drawer has the focus, and otherwise, or with none
+    /// highlighted, the selected one.
+    #[test]
+    fn drw_13_the_list_keeps_the_highlighted_or_else_the_selected_row_in_sight() {
+        let rows = letters(6);
+        let mut drawer = SessionsDrawer::new(true, Width::Cells(20));
+        let top = |drawer: &mut SessionsDrawer, selected: usize| {
+            drawer.reveal(&rows, Some(&id(selected)), PLACE);
+            drawer.top()
+        };
+        assert_eq!(top(&mut drawer, 3), 2);
+        drawer.step(&rows, Some(&id(5)));
+        assert_eq!(top(&mut drawer, 0), 4, "the highlight");
+        drawer.unfocus();
+        assert_eq!(top(&mut drawer, 0), 0, "the highlight is not shown");
+        drawer.step(&rows, Some(&id(5)));
+        drawer.update(&rows[..5]);
+        assert_eq!(top(&mut drawer, 2), 1, "none highlighted");
+        drawer.reveal(&rows, None, PLACE);
+        assert_eq!(drawer.top(), 1, "nor selected");
+    }
+
+    /// DRW-13 and DRW-04 (pure supplement, #1481): before a frame the list
+    /// goes back to that row only once it is another one, has moved or has
+    /// other room, so the wheel may scroll it out of sight; a large drawer
+    /// leaves the list as it is.
+    #[test]
+    fn drw_13_the_list_goes_back_to_its_row_once_that_changes() {
+        let rows = letters(6);
+        let mut drawer = SessionsDrawer::new(true, Width::Cells(20));
+        let followed = |drawer: &mut SessionsDrawer, rows: &[View], selected, place| {
+            drawer.top = 0;
+            drawer.follow(rows, Some(&id(selected)), place);
+            drawer.top()
+        };
+        assert_eq!(followed(&mut drawer, &rows, 5, LARGE), 0);
+        assert_eq!(followed(&mut drawer, &rows, 5, PLACE), 4);
+        assert_eq!(followed(&mut drawer, &rows, 5, PLACE), 0, "scrolled away");
+        let shorter = listing(Shape::Lines, 20, 4);
+        assert_eq!(followed(&mut drawer, &rows, 5, shorter), 5, "less room");
+        assert_eq!(followed(&mut drawer, &rows, 3, shorter), 3, "another row");
+        assert_eq!(followed(&mut drawer, &rows[1..], 3, shorter), 2, "it moved");
+        // The last block needs no line after it until another follows it.
+        let blocks = listing(Shape::Blocks, 5, 5);
+        assert_eq!(followed(&mut drawer, &rows[..3], 2, blocks), 0);
+        assert_eq!(followed(&mut drawer, &rows[..4], 2, blocks), 1);
+    }
+
     /// DRW-02 and DSC-05 (pure supplement): the list scrolls to keep the
     /// highlight in view, and a confirmed Delete of the highlighted row
     /// moves the highlight to the row now at its place.
@@ -1129,7 +1244,7 @@ pub(super) mod tests {
         let rows = letters(4);
         let mut drawer = SessionsDrawer::new(false, Width::Cells(20));
         drawer.step(&rows, Some(&id(3)));
-        drawer.reveal(&rows, PLACE);
+        drawer.reveal(&rows, None, PLACE);
         let shown = lines(&drawn(&drawer, &rows, PLACE, (None, None)));
         assert!(shown[1].starts_with(" c "), "{shown:?}");
         assert!(shown[5].starts_with(" d "), "{shown:?}");

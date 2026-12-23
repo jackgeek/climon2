@@ -1,12 +1,14 @@
 //! How the small sessions drawer is drawn (sessions-drawer.md, "What a row
 //! shows"): each row its name and status, a blank line, and its title and
-//! machine, then a rule; the highlighted row [highlighted](crate::highlight)
+//! machine, then a rule, or on a short host its name and status alone; the
+//! highlighted row [highlighted](crate::highlight)
 //! while the drawer has the keys; the selected row framed in half blocks like a tab; a rule along
 //! the top, and the tint or an edge where no session frame sets the drawer
 //! apart. Where each row goes is [`super::rows`]'s. Pure.
 use super::{
     Edge, Place, SessionsDrawer, Shape,
     blocks::block,
+    out_of_sight::cues,
     rows::{Slot, ends},
 };
 use crate::{
@@ -101,13 +103,15 @@ impl SessionsDrawer {
         Clear.render(area, buffer);
         frame(look, place, buffer);
         let first = self.first(look.rows, place);
-        for (row, slot) in look.rows.iter().skip(first).zip(place.slots()) {
+        let rows = &look.rows[first..];
+        for (row, slot) in rows.iter().zip(place.clear(rows.len()).slots()) {
             self.row(look, row, slot, buffer);
         }
+        cues(look, (first, place), buffer);
     }
 
-    /// One row in `slot`, as its shape says: its first line, a blank line,
-    /// its third line and its rule, or its block. The highlight fills its
+    /// One row in `slot`, as its shape says: its lines and its rule, or its
+    /// block. The highlight fills its
     /// lines inside the margins, or the block's whole line, while the drawer
     /// has the keys; the selected row is framed like a tab, over the rules
     /// above and below it, or its block marked.
@@ -118,8 +122,10 @@ impl SessionsDrawer {
         let reversed = highlight.is_some_and(Highlight::reverses);
         lit(highlight, slot.inside(), buffer, |buffer| {
             match slot.shape {
-                Shape::Lines => lines((look, reversed), row, (slot, selected), buffer),
                 Shape::Blocks => block(look, row, (slot, selected), buffer),
+                Shape::Lines | Shape::OneLine => {
+                    lines((look, reversed), row, (slot, selected), buffer)
+                }
             };
         });
     }
@@ -207,7 +213,8 @@ fn put(buffer: &mut Buffer, area: Rect, text: &str, style: Style) {
 
 /// The selected row's frame round `slot`, in `line`: `▄` over the rule above
 /// it, `▀` over its own, `█` at each side, and `▶ ◀` just inside on its
-/// middle line. Beside the session frame it joins that like a tab.
+/// middle line, which a row of one line has not. Beside the session frame it
+/// joins that like a tab.
 fn tab(line: Style, slot: Slot, buffer: &mut Buffer) {
     let Rect { x, y, width, .. } = slot.lines;
     let across = usize::from(width);
@@ -227,7 +234,7 @@ fn tab(line: Style, slot: Slot, buffer: &mut Buffer) {
 }
 
 /// A `─` rule across the top row of `area`, `drawer.separator`.
-fn ruled(theme: Theme, area: Rect, buffer: &mut Buffer) {
+pub(super) fn ruled(theme: Theme, area: Rect, buffer: &mut Buffer) {
     let width = usize::from(area.width);
     let rule = "─".repeat(width);
     buffer.set_stringn(area.x, area.y, rule, width, theme.separator());

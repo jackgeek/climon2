@@ -456,7 +456,7 @@ impl Interface {
                 self.shrunk();
                 self.placed();
                 // The drawer may show another form, with other room for rows.
-                self.reveal();
+                self.reveal(&self.monitor.rows());
                 self.ask(library::Action::Drive(Drive::Resize));
                 self.show().map(|()| None)
             }
@@ -504,6 +504,7 @@ impl Interface {
         let slot = self.slot(now, &rows);
         let edited = self.edited(&rows);
         let waiting = self.waiting();
+        self.follow(&rows);
         let device = &mut self.device;
         device.links.notice(self.monitor.store_notice());
         // A hub monitor, which remembers a relay, has a status strip

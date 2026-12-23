@@ -1,9 +1,9 @@
 //! What the drawer beside the session is, as the user left it, and how it is
 //! drawn (sessions-drawer.md, "The collapsed drawer" and "Small hosts"). The
 //! two are kept apart: only [`Beside`] turns the one into the other, by the
-//! host's width, which so never changes what is saved. Pure.
+//! host's size, which so never changes what is saved. Pure.
 use super::{KEPT, limited, wanted};
-use climon2_core::config::tui::Width;
+use climon2_core::{config::tui::Width, protocol::TerminalSize};
 
 /// The collapsed drawer's cells: a block of three, and the selected
 /// session's mark at each side.
@@ -13,6 +13,11 @@ const COLLAPSED: u16 = 5;
 /// and its padding among them; with fewer, the drawer shows collapsed
 /// (sessions-drawer.md, "Small hosts").
 const ROOM: u16 = 60;
+
+/// The fewest rows of a host with three lines for each of the small
+/// drawer's rows; with fewer, each has one (sessions-drawer.md, "Small
+/// hosts").
+const TALL: u16 = 14;
 
 /// The small drawer's width, as it was set.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -46,30 +51,41 @@ pub(crate) enum Shape {
     /// Three lines a session: the small drawer.
     #[default]
     Lines,
+    /// One line a session: the small drawer on a short host (#1481).
+    OneLine,
     /// One block a session: the collapsed drawer.
     Blocks,
 }
 
 impl Beside {
-    /// How a host `cols` wide shows it: as the user left it, but collapsed
-    /// while the small drawer would leave the session too few columns.
-    pub(crate) fn shape(self, cols: u16) -> Shape {
-        let narrow = cols - self.small.cells(cols) < ROOM;
-        [Shape::Lines, Shape::Blocks][usize::from(self.collapsed || narrow)]
+    /// Whether a host `cols` wide shows it collapsed: as the user left it,
+    /// or while the small drawer would leave the session too few columns.
+    pub(super) fn collapses(self, cols: u16) -> bool {
+        self.collapsed || cols - self.small.cells(cols) < ROOM
+    }
+
+    /// How a host of `size` shows it: collapsed, or small, with one line a
+    /// session on a short host.
+    pub(crate) fn shape(self, size: TerminalSize) -> Shape {
+        if self.collapses(size.cols) {
+            return Shape::Blocks;
+        }
+        [Shape::Lines, Shape::OneLine][usize::from(size.rows < TALL)]
     }
 
     /// The columns it takes on a host `cols` wide: none where even the
     /// collapsed drawer leaves the session too few.
     pub(crate) fn cells(self, cols: u16) -> u16 {
-        match self.shape(cols) {
-            Shape::Lines => self.small.cells(cols),
-            Shape::Blocks => COLLAPSED * u16::from(cols >= COLLAPSED + KEPT),
+        if self.collapses(cols) {
+            return COLLAPSED * u16::from(cols >= COLLAPSED + KEPT);
         }
+        self.small.cells(cols)
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::tests::host;
     use super::*;
 
     fn small(width: Width) -> Beside {
@@ -91,9 +107,12 @@ mod tests {
         };
         let cells = |cols| collapsed.cells(cols);
         assert_eq!([0, 14, 15, 16, 200].map(cells), [0, 0, 5, 5, 5]);
-        assert_eq!(collapsed.shape(200), Shape::Blocks);
+        assert_eq!(collapsed.shape(host(200)), Shape::Blocks);
         let small = small(Width::Cells(20));
-        assert_eq!((small.cells(120), small.shape(120)), (20, Shape::Lines));
+        assert_eq!(
+            (small.cells(120), small.shape(host(120))),
+            (20, Shape::Lines)
+        );
     }
 
     /// DRW-09 (pure supplement, #1480): a percentage of the host gives at
@@ -122,14 +141,34 @@ mod tests {
             (Width::Percent(50), 119),
         ] {
             let small = small(width);
-            let at = |cols| (small.shape(cols), small.cells(cols) == COLLAPSED);
+            let at = |cols| (small.shape(host(cols)), small.cells(cols) == COLLAPSED);
             assert_eq!(at(least - 1), (Shape::Blocks, true), "{width:?}");
             assert_eq!(at(least), (Shape::Lines, false), "{width:?}");
-            let forms = (0..400).map(|cols| small.shape(cols));
+            let forms = (0..400).map(|cols| small.shape(host(cols)));
             let lines = forms.filter(|shape| *shape == Shape::Lines).count();
             assert_eq!(lines, usize::from(400 - least), "{width:?}");
         }
         let cells = |cols| small(Width::Percent(15)).cells(cols);
         assert_eq!([0, 14, 15, 89, 90].map(cells), [0, 0, 5, 5, 30]);
+    }
+
+    /// DRW-09 (pure supplement, #1481): a host under 14 rows shows the small
+    /// drawer with one line a session, as wide as on a taller one; one that
+    /// shows it collapsed does so at any height.
+    #[test]
+    fn drw_09_a_short_host_gives_the_small_drawer_one_line_a_row() {
+        let shape = |beside: Beside, cols, rows| beside.shape(TerminalSize { cols, rows });
+        let small = small(Width::Percent(15));
+        let shapes = [0, 13, 14, 60].map(|rows| shape(small, 90, rows));
+        let (one, three) = (Shape::OneLine, Shape::Lines);
+        assert_eq!(shapes, [one, one, three, three]);
+        let collapsed = Beside {
+            collapsed: true,
+            ..small
+        };
+        for rows in [13, 14] {
+            assert_eq!(shape(small, 89, rows), Shape::Blocks);
+            assert_eq!(shape(collapsed, 90, rows), Shape::Blocks);
+        }
     }
 }

@@ -5,8 +5,10 @@
 //! restores it, the session resized once for each; keys, clicks and the
 //! wheel act as in the small drawer; and the collapse is kept while the
 //! drawer is hidden and across a restart. A host too narrow for the small
-//! drawer shows it so too, saving nothing (#1480). Nothing here needs a test hook, so
-//! every test also runs against a release archive.
+//! drawer shows it so too, saving nothing (#1480), and a short one gives each
+//! of its rows one line; in every form a cue stands for the sessions out of
+//! sight (#1481). Nothing here needs a test hook, so every test also runs
+//! against a release archive.
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
 #[allow(dead_code)]
@@ -409,19 +411,20 @@ fn drw_09_min_width_floors_a_percentage_and_a_wide_drag_shows_collapsed() {
     finished(&package);
 }
 
-/// DRW-02 and DRW-09 (Monitor, #1480): the last of three sessions,
-/// highlighted while a narrow host shows them all as blocks, is still in
-/// sight once a wider one shows two three-line rows.
+/// DRW-02, DRW-09 and DRW-13 (Monitor, #1480, #1481): the last of four
+/// sessions, highlighted while a narrow host shows them all as blocks, is
+/// still in sight once a wider one shows three three-line rows, and `▲`
+/// stands for the first.
 #[test]
 fn drw_09_the_highlight_stays_in_sight_as_the_drawer_changes_form() {
     let package = Package::new();
     configure(&package, "sessions_drawer = \"small\"\n");
-    for title in ["Alpha", "Beta", "Gamma"] {
+    for title in ["Alpha", "Beta", "Gamma", "Delta"] {
         session(&package, title, "working", &[]);
     }
-    let mut terminal = monitor(&package, 10, &[], &[]);
-    terminal.resize(10, 80).unwrap();
-    until(&terminal, "three blocks", || blocks(&terminal).len() == 3);
+    let mut terminal = monitor(&package, 14, &[], &[]);
+    terminal.resize(14, 80).unwrap();
+    until(&terminal, "four blocks", || blocks(&terminal).len() == 4);
     let rows = |terminal: &Terminal| look::small_rows(&terminal.screen(), SMALL.into());
     // The topmost session selected, then the last one highlighted.
     terminal.send("\x1b[1;3A\x1b[1;3A").unwrap();
@@ -432,10 +435,129 @@ fn drw_09_the_highlight_stays_in_sight_as_the_drawer_changes_form() {
     });
     terminal.send("\x13\x1b[F").unwrap();
     until(&terminal, "the keys in the drawer", || focused(&terminal));
-    terminal.resize(10, COLS).unwrap();
-    until(&terminal, "the last two rows", || {
+    terminal.resize(14, COLS).unwrap();
+    until(&terminal, "the last three rows", || {
         let rows = rows(&terminal);
-        rows.len() == 2 && rows.iter().all(|row| !row.selected)
+        let cues = look::cues(&terminal.screen(), SMALL.into());
+        rows.len() == 3 && rows.iter().all(|row| !row.selected) && cues == ["▲ 1 more", ""]
+    });
+    exited(terminal);
+    finished(&package);
+}
+
+/// The host row and column of `arrow` in the drawer, and whether it is red
+/// and bold, or else bright black and not.
+fn cue(terminal: &Terminal, arrow: &str, row: usize) -> Option<bool> {
+    let cells = terminal.cells(row);
+    let cell = cells.iter().find(|cell| cell.text == arrow)?;
+    let red = cell.foreground == Color::Ansi(AnsiColor::Red);
+    let quiet = cell.foreground == Color::Ansi(AnsiColor::BrightBlack);
+    assert!(red || quiet, "{cell:?}");
+    assert_eq!(cell.rendition.bold, red, "{cell:?}");
+    Some(red)
+}
+
+/// DRW-09, DRW-13 and TRM-03 (Monitor, #1481): with 14 rows the drawer's
+/// rows take three lines, and with 13 one, the selected one still framed
+/// but without `▶ ◀`, nothing saved and the session's columns as they were.
+/// `▼` and `▲` say how many sessions are out of sight as the highlight moves
+/// from the first to the last, and the drawer goes back to the selected one
+/// as the keys leave it. A session out of sight that needs attention makes
+/// its cue red and bold, in the collapsed drawer too, where it is the arrow
+/// alone.
+#[test]
+fn drw_13_a_short_host_shows_one_line_rows_and_what_is_out_of_sight() {
+    let package = Package::new();
+    configure(&package, "sessions_drawer = \"small\"\n");
+    let titles = ["Alpha", "Beta", "Gamma", "Delta", "Epsilon"];
+    for title in titles {
+        session(
+            &package,
+            title,
+            "working",
+            &["--name", &title.to_lowercase()],
+        );
+    }
+    let mut terminal = monitor(&package, 14, &[], &[]);
+    let cues = |terminal: &Terminal| look::cues(&terminal.screen(), SMALL.into());
+    let tall = |terminal: &Terminal| look::small_rows(&terminal.screen(), SMALL.into());
+    let short = |terminal: &Terminal| look::one_line_rows(&terminal.screen(), SMALL.into());
+    until(&terminal, "three of five rows of three lines", || {
+        let rows = tall(&terminal);
+        rows.len() == 3 && rows.iter().all(|row| titles.contains(&row.third.as_str()))
+    });
+    // The topmost session selected, by enough steps up from any other.
+    terminal.send("\x1b[1;3A".repeat(titles.len())).unwrap();
+    until(&terminal, "the first row framed", || {
+        let marked = terminal
+            .screen()
+            .lines()
+            .nth(3)
+            .is_some_and(|row| row.starts_with("█▶"));
+        tall(&terminal).first().is_some_and(|row| row.selected)
+            && marked
+            && cues(&terminal) == ["", "▼ 2 more"]
+    });
+    let saved = preferences(&package);
+
+    terminal.resize(13, COLS).unwrap();
+    until(&terminal, "every session on one line", || {
+        let rows = short(&terminal);
+        let selected: Vec<_> = rows.iter().map(|row| row.selected).collect();
+        let screen = terminal.screen();
+        let lines: Vec<_> = screen
+            .lines()
+            .map(|line| line.chars().take(30).collect::<String>())
+            .collect();
+        selected == [true, false, false, false, false]
+            && rows
+                .iter()
+                .all(|row| row.status == "Running" && row.label.starts_with(char::is_lowercase))
+            && lines[1] == "▄".repeat(30)
+            && lines[3] == "▀".repeat(30)
+            && lines[5] == "─".repeat(30)
+            && !lines.join("").contains('▶')
+            && !titles.iter().any(|title| lines.join("").contains(title))
+            && look::small_drawer(&screen) == Some(SMALL.into())
+            && cues(&terminal) == ["", ""]
+    });
+    terminal.resize(8, COLS).unwrap();
+    until(&terminal, "three of five rows of one line", || {
+        short(&terminal).len() == 3 && cues(&terminal) == ["", "▼ 2 more"]
+    });
+    assert_eq!(cue(&terminal, "▼", 7), Some(false));
+    assert_eq!(preferences(&package), saved);
+
+    terminal.send("\x13\x1b[B\x1b[B\x1b[B").unwrap();
+    until(&terminal, "the fourth row highlighted, in sight", || {
+        focused(&terminal) && cues(&terminal) == ["▲ 1 more", "▼ 1 more"]
+    });
+    terminal.send(ESCAPE).unwrap();
+    until(&terminal, "back at the selected row", || {
+        !focused(&terminal) && cues(&terminal) == ["", "▼ 2 more"]
+    });
+    terminal.send("\x13\x1b[F").unwrap();
+    until(&terminal, "the last row highlighted", || {
+        focused(&terminal) && cues(&terminal) == ["▲ 2 more", ""]
+    });
+    assert_eq!(cue(&terminal, "▲", 1), Some(false));
+
+    // One that needs attention is listed above every running one.
+    session(&package, "asks", "blocked", &[]);
+    until(&terminal, "a red cue for three above", || {
+        cues(&terminal) == ["▲ 3 more", ""] && cue(&terminal, "▲", 1) == Some(true)
+    });
+    click(&mut terminal, COLLAPSE);
+    until(&terminal, "a red arrow alone over the blocks", || {
+        let cues = look::cues(&terminal.screen(), COLLAPSED.into());
+        blocks(&terminal).len() == 3 && cues == ["▲", ""] && cue(&terminal, "▲", 1) == Some(true)
+    });
+    terminal.send("\x1b[H").unwrap();
+    until(&terminal, "a quiet arrow under the blocks", || {
+        let cues = look::cues(&terminal.screen(), COLLAPSED.into());
+        letters(&terminal).starts_with('N')
+            && cues == ["", "▼"]
+            && cue(&terminal, "▼", 7) == Some(false)
     });
     exited(terminal);
     finished(&package);

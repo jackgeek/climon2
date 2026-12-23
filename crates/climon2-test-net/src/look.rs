@@ -39,9 +39,10 @@ fn narrowed(screen: &str) -> Option<&str> {
 }
 
 /// Whether `row` starts with the collapsed drawer's rule, five cells and
-/// no more.
+/// no more, with a cue for sessions out of sight on it or not.
 fn ruled(row: &str) -> bool {
-    let after = row.strip_prefix("─────");
+    let rules = ["─────", "─ ▲ ─", "─ ▼ ─"];
+    let after = rules.iter().find_map(|rule| row.strip_prefix(rule));
     after.is_some_and(|after| !after.starts_with('─'))
 }
 
@@ -71,11 +72,34 @@ fn heading(band: &str) -> Option<usize> {
     before.starts_with(" c2").then_some(columns)
 }
 
-/// Whether `cells` are all of the rule, or all of the top of a frame.
+/// Whether `cells` are all of the rule, or all of the top of a frame, but
+/// for a cue on it.
 fn one_line(cells: &[char]) -> bool {
-    ['─', '▄']
-        .iter()
-        .any(|line| cells.iter().all(|cell| cell == line))
+    let arrow = cells.iter().position(|cell| ['▲', '▼'].contains(cell));
+    let (before, cue) = cells.split_at(arrow.unwrap_or(cells.len()));
+    let before = before.strip_suffix(&[' ']).unwrap_or(before);
+    ['─', '▄'].iter().any(|line| {
+        let mut after = cue.iter().skip_while(|cell| *cell != line);
+        let ends = cells.last().is_none_or(|cell| cell == line);
+        ends && before.iter().all(|cell| cell == line) && after.all(|cell| cell == line)
+    })
+}
+
+/// The cues for sessions out of sight that the drawer beside the session
+/// shows in the first `columns` host columns, small or collapsed: `▲` on
+/// the rule under the band, and `▼` on the host's last row; each as it
+/// reads, `▼ 5 more` or the arrow alone, or empty without one.
+pub fn cues(screen: &str, columns: usize) -> [String; 2] {
+    let read = |line: Option<&str>, arrow: char| {
+        let cells: String = line.unwrap_or_default().chars().take(columns).collect();
+        let text = cells.trim_matches(['─', '▄', '▀', '█', '│', ' ']);
+        let cue = text.starts_with(arrow).then(|| text.to_owned());
+        cue.unwrap_or_default()
+    };
+    [
+        read(screen.lines().nth(1), '▲'),
+        read(screen.lines().last(), '▼'),
+    ]
 }
 
 /// A row of the small sessions drawer, as [`small_rows`] reads it.
@@ -88,6 +112,7 @@ pub struct SmallRow {
     /// The status at the right of the first line.
     pub status: String,
     /// The third line: a named session's title and a remote one's machine.
+    /// Empty for a row of one line.
     pub third: String,
     /// The host row of its first line.
     pub at: usize,
@@ -97,19 +122,33 @@ pub struct SmallRow {
 /// host columns, from under its top rule on the second host row, with
 /// chrome on or off.
 pub fn small_rows(screen: &str, columns: usize) -> Vec<SmallRow> {
+    rows(screen, columns, 3)
+}
+
+/// The rows the small sessions drawer shows on a host under 14 rows, one
+/// line and a rule each, as [`small_rows`] reads them on a taller one.
+pub fn one_line_rows(screen: &str, columns: usize) -> Vec<SmallRow> {
+    rows(screen, columns, 1)
+}
+
+/// The rows of `tall` lines and a rule in the first `columns` columns. One
+/// whose last line a cue for sessions out of sight takes is not whole.
+fn rows(screen: &str, columns: usize, tall: usize) -> Vec<SmallRow> {
     let left = |line: &str| -> String { line.chars().take(columns).collect() };
     let lines: Vec<String> = screen.lines().skip(2).map(left).collect();
-    let slots = lines.chunks(4).enumerate();
+    let slots = lines.chunks(tall + 1).enumerate();
     let read = slots.map_while(|(slot, lines)| {
         let text = |line: usize| Some(lines.get(line)?.trim_matches(['│', '█', ' ']).to_owned());
+        lines.get(tall - 1).filter(|last| !last.starts_with('─'))?;
         let first = text(0)?;
         let (label, status) = first.rsplit_once("  ")?;
+        let third = text(2).unwrap_or_default();
         Some(SmallRow {
             selected: lines[0].starts_with('█'),
             label: label.trim_end().to_owned(),
             status: status.to_owned(),
-            third: text(2)?,
-            at: 2 + 4 * slot,
+            third,
+            at: 2 + (tall + 1) * slot,
         })
     });
     read.collect()
@@ -205,6 +244,20 @@ mod tests {
         assert_eq!(small_drawer(shown), Some(12));
         let selected = " c2     ⌕ ≪  api\n▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄\n█ api  Running  █\n";
         assert_eq!(small_drawer(selected), Some(12), "its first row selected");
+        for over in ["─ ▲ 9 more ─", "▄▄▄▄ ▲ ▄▄▄▄▄", "─── ▼ ──────"]
+        {
+            let cued = format!(" c2     ⌕ ≪  api\n{over}▄▄▄▄\n");
+            assert_eq!(small_drawer(&cued), Some(12), "{over}");
+        }
+        for over in [
+            "─ ▲ 9 more ▄",
+            "▄▄▄▄ ▲ ─────",
+            "─── ▲ ──x───",
+            " ── ▲ ──────",
+        ] {
+            let other = format!(" c2     ⌕ ≪  api\n{over}▄▄▄▄\n");
+            assert_eq!(small_drawer(&other), None, "{over}");
+        }
         assert_eq!(small_drawer(" c2\n───▄▄▄\n"), None, "no marks");
         let covered = " c2     ⌕ ≪  api\n──╭─────╮───▄▄▄▄\n";
         assert_eq!(small_drawer(covered), None);
@@ -249,6 +302,38 @@ mod tests {
             ]
         );
         assert_eq!(small_rows(" c2\n───\n   \n   \n   \n", 3), []);
+        let cued = " c2      ⌕ ≪\n────────────\n api   Idle \n\n─ ▼ 5 more ─\n";
+        assert_eq!(small_rows(cued, 12), [], "its third line is the cue's");
+    }
+
+    /// A short host's rows are a line and a rule each, down to the cue.
+    #[test]
+    fn a_one_line_row_is_read_with_no_third_line() {
+        let screen = " c2      ⌕ ≪ x\n▄▄▄▄▄▄▄▄▄▄▄▄▄\n█ api  Idle █\n▀▀▀▀▀▀▀▀▀▀▀▀▀\n \
+                      web   Idle █\n─ ▼ 5 more ─█";
+        let row = |selected, label: &str, at| SmallRow {
+            selected,
+            label: label.to_owned(),
+            status: "Idle".to_owned(),
+            third: String::new(),
+            at,
+        };
+        let read = [row(true, "api", 2), row(false, "web", 4)];
+        assert_eq!(one_line_rows(screen, 12), read);
+        let odd = " c2\n────────────\n─ ▼ 5 more ─";
+        assert_eq!(one_line_rows(odd, 12), [], "the cue is no row");
+    }
+
+    /// The cues are read from the rule under the band and the last row,
+    /// over a rule or a frame; a session's text there is none.
+    #[test]
+    fn a_cue_is_read_from_its_line() {
+        let shown = " c2\n▄ ▲ 2 more ▄▄ ▲\n api   Idle  █\n▀ ▼ 5 more ▀█▼\n";
+        assert_eq!(cues(shown, 12), ["▲ 2 more", "▼ 5 more"]);
+        assert_eq!(cues("  ≫\n─ ▲ ─▄\n  R  █\n─ ▼ ─█", 5), ["▲", "▼"]);
+        assert_eq!(cues("  ≫\n─────▄\n  R  █", 5), ["", ""]);
+        assert_eq!(cues(" c2\n─ ▼ ─\n ▲ 1 ", 5), ["", ""], "the other's");
+        assert_eq!(cues("", 5), ["", ""]);
     }
 
     /// Each block is its letter, its row and whether it is marked, from
@@ -267,6 +352,9 @@ mod tests {
         let edged = "  ≫  api\n─────$ ls\n  F │a\n    │b";
         assert_eq!(blocks(edged), Some(vec![block(false, 'F', 2)]));
         assert_eq!(blocks("  ≫   api\n─────▄▄▄\n"), Some(vec![]));
+        let cued = "  ≫   api\n─ ▲ ─▄▄▄\n  N  █ X\n─ ▼ ─█\n";
+        assert_eq!(blocks(cued), Some(vec![block(false, 'N', 2)]));
+        assert_eq!(blocks("  ≫   api\n─ ▼ ─▄▄▄\n"), Some(vec![]));
         assert_eq!(blocks("  ≫   api\n▄▄▄▄▄▄▄▄\n  N  \n"), None);
         assert_eq!(blocks(" c2 ⌕ ≪ api\n─────▄▄▄\n  N  \n"), None);
         assert_eq!(blocks(""), None);

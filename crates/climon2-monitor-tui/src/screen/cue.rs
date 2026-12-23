@@ -245,7 +245,7 @@ mod tests {
         let shows = |chrome, focused, over| {
             let buffer = drawn((90, chrome), &drawer(focused), None, over);
             let cue = text(&buffer, 9).contains("Keys go");
-            let lit = buffer[(1, 3)].modifier.contains(Modifier::REVERSED);
+            let lit = buffer[(1, 2)].modifier.contains(Modifier::REVERSED);
             (cue, lit)
         };
         assert_eq!(shows(ON, true, Over::Nothing), (true, true));
