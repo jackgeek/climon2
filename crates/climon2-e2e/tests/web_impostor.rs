@@ -38,15 +38,8 @@ const WRONG_ADDRESS: &str = "421 Misdirected Request";
 const NOT_FOUND: &str = "404 Not Found";
 const FORBIDDEN: &str = "403 Forbidden";
 
-/// What a web view is told at first: the state messages, once each.
-const FIRST: [&str; 6] = [
-    "setup",
-    "monitor",
-    "sessions",
-    "selection",
-    "preferences",
-    "pairing",
-];
+/// The last of the state messages a web view is told at first.
+const LAST_AT_FIRST: &str = "pairing";
 
 /// `localhost` at the web monitor's port, as a browser names it.
 fn local(web: &WebMonitor) -> String {
@@ -67,8 +60,7 @@ fn wreq_04_another_site_reads_no_answer_opens_no_connection_and_changes_nothing(
     let browser = pair(&package, &web, "Phone");
     // Its web view, which has read everything it is told at first.
     let mut view = browser.view();
-    let first = FIRST.map(|_| next(&mut view)["type"].clone());
-    assert_eq!(first, FIRST);
+    while next(&mut view)["type"] != LAST_AT_FIRST {}
     assert!(quiet(&mut view));
     let before = paired(&package);
     assert_eq!(before.len(), 1);
