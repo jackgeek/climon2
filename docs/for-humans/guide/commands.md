@@ -757,18 +757,29 @@ web monitor from the moment the command has changed `passkeys.json`. No web
 view is closed and no browser's pairing ends: a browser that was paired
 stays paired until you revoke the browser.
 
-The command never guesses between a browser and a passkey. When the text is
-a passkey ID and also names a paired browser, it revokes neither and says
-so:
+When the text is a passkey ID and also the name of a paired browser, the
+command revokes neither and says so:
 
 ```text
 climon2: error: "1fe5bd18" is the passkey ID of the passkey "Phone's key", and names a paired browser as well (browser ID 5f2c91ab). Nothing was revoked. A browser is also named by its browser ID
 ```
 
 Revoke the browser by its browser ID first, if that is what you want; the
-text then means the passkey. A browser ID and a passkey ID can be the same
-by accident. The command cannot tell the two apart then and revokes
-neither.
+text then means the passkey.
+
+A browser ID always revokes its browser. A browser ID and a passkey ID have
+the same form, and when the text is both, the command revokes the browser
+and removes the passkey too, with a line for each:
+
+```console
+$ c2 web revoke 5a0f34de
+Revoked "Tablet" (browser ID 5a0f34de).
+Removed the passkey "Tablet's key" (passkey ID 5a0f34de).
+```
+
+Add the passkey again if you still want it. If one of the two cannot be
+removed, the other is removed all the same, and the command exits with 125
+and says what failed.
 
 A web monitor that does not answer within 5 seconds is left running here
 too, and the command exits with 125. The passkey is out of the file all the

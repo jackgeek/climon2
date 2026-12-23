@@ -3,9 +3,13 @@
 //! name or its browser ID, or removes one passkey, named by its passkey
 //! ID, and asks nothing first.
 //!
-//! - Text that names a browser and is a passkey ID as well revokes
-//!   nothing: the command lists both and fails. It never guesses which
-//!   was meant.
+//! - Text that is a paired browser's ID always revokes that browser.
+//!   When it is a passkey ID as well, the passkey is removed too: the
+//!   command says a line for each. Each removal stands for itself, so
+//!   one that fails does not keep the other from being done.
+//! - Text that is a browser's name and a passkey ID as well revokes
+//!   nothing: the command lists both and fails, and the browser can be
+//!   named by its browser ID.
 //! - A file that cannot be read names nobody, as it admits nobody: it
 //!   does not stand in the way of what the other file names. When the
 //!   text names nothing at all, the failure of the file is what is said.
@@ -65,17 +69,51 @@ fn failure(message: impl std::fmt::Display) -> Error {
     Error::new(exit::CLIMON2_ERROR, message)
 }
 
-/// What the command removed.
+/// What the command did: what it removed, and what kept it from more.
 #[derive(Debug)]
-enum Gone {
-    /// One paired browser: an entry for each address it was paired at.
-    Browser(Vec<Paired>),
-    /// The passkeys with one passkey ID.
-    Passkeys(Vec<Passkey>),
+struct Revoked {
+    /// The entries of one paired browser that went: one for each address
+    /// it was paired at.
+    browsers: Vec<Paired>,
+    /// The passkeys that went.
+    passkeys: Vec<Passkey>,
+    /// Why nothing, or not everything that was meant, was removed.
+    failed: Option<Error>,
 }
 
-impl Gone {
-    /// What the command says of it: a line for each entry that went.
+/// What `removed` took, and its failure when it took nothing.
+fn taken<T>(removed: io::Result<Vec<T>>) -> (Vec<T>, Option<io::Error>) {
+    match removed {
+        Ok(gone) => (gone, None),
+        Err(error) => (Vec::new(), Some(error)),
+    }
+}
+
+impl Revoked {
+    /// Nothing was removed, for `refusal`.
+    fn refused(refusal: Error) -> Self {
+        Self {
+            browsers: Vec::new(),
+            passkeys: Vec::new(),
+            failed: Some(refusal),
+        }
+    }
+
+    /// What the two removals came to. Each stands for itself: one that
+    /// failed takes nothing from what the other removed, and the first
+    /// failure, the browser's before the passkey's, is the command's.
+    fn of(browsers: io::Result<Vec<Paired>>, passkeys: io::Result<Vec<Passkey>>) -> Self {
+        let (browsers, first) = taken(browsers);
+        let (passkeys, second) = taken(passkeys);
+        Self {
+            browsers,
+            passkeys,
+            failed: first.or(second).map(Error::from),
+        }
+    }
+
+    /// What the command says of it: a line for each entry that went, the
+    /// browser's first.
     fn lines(&self) -> Vec<String> {
         let browser = |gone: &Paired| {
             let name = &gone.browser.name;
@@ -85,18 +123,29 @@ impl Gone {
             let name = &gone.name;
             format!("Removed the passkey {name} (passkey ID {}).", gone.id())
         };
-        match self {
-            Self::Browser(gone) => gone.iter().map(browser).collect(),
-            Self::Passkeys(gone) => gone.iter().map(passkey).collect(),
-        }
+        let browsers = self.browsers.iter().map(browser);
+        browsers.chain(self.passkeys.iter().map(passkey)).collect()
     }
 
     /// Why the command fails when a web monitor that may run did not say
-    /// that it acted on this.
+    /// that it acted on this: a browser's web views may still be
+    /// connected, and a passkey alone leaves none.
     fn unconfirmed(&self) -> &'static str {
-        match self {
-            Self::Browser(_) => UNCONFIRMED,
-            Self::Passkeys(_) => UNCONFIRMED_PASSKEY,
+        if self.browsers.is_empty() {
+            UNCONFIRMED_PASSKEY
+        } else {
+            UNCONFIRMED
+        }
+    }
+
+    /// How the command ends: with what failed, and else with 0 when
+    /// `read_again` says that a web monitor that runs acted on it.
+    fn ended(self, read_again: bool) -> Result<u32, Error> {
+        let unconfirmed = self.unconfirmed();
+        match self.failed {
+            Some(failed) => Err(failed),
+            None if read_again => Ok(0),
+            None => Err(failure(unconfirmed)),
         }
     }
 }
@@ -122,16 +171,11 @@ fn carried(
     said: &mut dyn Write,
 ) -> Result<u32, Error> {
     let revoked = revoked(folder, named);
-    for line in revoked.iter().flat_map(Gone::lines) {
+    for line in revoked.lines() {
         writeln!(said, "{line}")?;
     }
     let read_again = read_again(folder, clock);
-    let gone = revoked?;
-    if read_again {
-        Ok(0)
-    } else {
-        Err(failure(gone.unconfirmed()))
-    }
+    revoked.ended(read_again)
 }
 
 /// The browser IDs of the browsers of `paired` that `named` names: one,
@@ -154,21 +198,43 @@ fn passkeys_named(kept: &io::Result<Vec<Passkey>>, named: &str) -> Vec<Passkey> 
     held.cloned().collect()
 }
 
-/// Removes what `named` names from the files of `folder`, and gives what
-/// was removed: one paired browser, or the passkeys with that passkey
-/// ID. Nothing is removed when it names nothing, browsers that share a
-/// name, or a browser and a passkey both.
-fn revoked(folder: &Path, named: &str) -> Result<Gone, Error> {
+/// What `named` means, when the browsers with the browser IDs `ids` have
+/// it as their ID or name and `held` says whether a passkey has it as its
+/// passkey ID: the browser to revoke, if any, and whether the passkeys
+/// with that ID go.
+///
+/// - A passkey ID that names no browser means the passkey.
+/// - What names one browser and is no passkey ID means the browser.
+/// - A paired browser's own ID always means that browser. When it is a
+///   passkey ID as well it means both.
+/// - Anything else means nothing: no match at all, a name that browsers
+///   share, and a browser's name that is a passkey ID as well.
+fn meant<'a>(named: &str, ids: &'a [String], held: bool) -> Option<(Option<&'a String>, bool)> {
+    match (ids, held) {
+        ([], true) => Some((None, true)),
+        ([id], false) => Some((Some(id), false)),
+        ([id], true) if id == named => Some((Some(id), true)),
+        _ => None,
+    }
+}
+
+/// Removes what `named` means from the files of `folder`, the browser
+/// before the passkeys, and gives what was removed. Nothing is removed
+/// when it means nothing ([`meant`]).
+fn revoked(folder: &Path, named: &str) -> Revoked {
     let passkeys = Passkeys::of(folder, randomness::fill);
     let (paired, kept) = (browsers::read(folder), passkeys.all());
     let ids = browsers_named(&paired, named);
     let held = passkeys_named(&kept, named);
-    let gone = match (ids.as_slice(), held.is_empty()) {
-        ([], false) => passkeys.remove(named).map(Gone::Passkeys),
-        ([id], true) => browsers::remove(folder, id).map(Gone::Browser),
-        (ids, _) => return Err(unnamed(named, ids, &held, paired.and(kept))),
+    let Some((browser, passkey)) = meant(named, &ids, !held.is_empty()) else {
+        return Revoked::refused(unnamed(named, &ids, &held, paired.and(kept)));
     };
-    Ok(gone?)
+    let browsers = browser.map(|id| browsers::remove(folder, id));
+    let removed = passkey.then(|| passkeys.remove(named));
+    Revoked::of(
+        browsers.unwrap_or_else(|| Ok(Vec::new())),
+        removed.unwrap_or_else(|| Ok(Vec::new())),
+    )
 }
 
 /// The refusal of `named`, which names no one thing: nothing at all, in
@@ -206,22 +272,17 @@ fn shared(named: &str, ids: &[String]) -> Error {
     ))
 }
 
-/// The refusal of `named`, which names the paired browsers with the
-/// browser IDs `ids` and is the passkey ID of `held` as well.
+/// The refusal of `named`, the name of the paired browsers with the
+/// browser IDs `ids` and the passkey ID of `held` as well.
 fn both(named: &str, ids: &[String], held: &[Passkey]) -> Error {
     let typed = Supplied::new(named);
     let names: Vec<_> = held
         .iter()
         .map(|passkey| passkey.name.to_string())
         .collect();
-    let way = if ids == [named] {
-        "This command cannot tell the two apart"
-    } else {
-        "A browser is also named by its browser ID"
-    };
     failure(format!(
         "{typed} is the passkey ID of the passkey {}, and names a paired browser as well \
-         (browser ID {}). Nothing was revoked. {way}",
+         (browser ID {}). Nothing was revoked. A browser is also named by its browser ID",
         names.join(" and "),
         ids.join(" and ")
     ))
@@ -339,7 +400,10 @@ pub(crate) mod tests {
     use super::*;
     use crate::{
         clock::Now,
-        key::tests::{BASE_POINT, DOUBLED, ID_OF_BASE, ID_OF_DOUBLED, PASSKEY_OF_DOUBLED},
+        key::tests::{
+            BASE_POINT, BROWSER_OF_SAME, DOUBLED, ID_OF_BASE, ID_OF_DOUBLED, PASSKEY_OF_DOUBLED,
+            PASSKEY_OF_SAME, SAME_ID, key,
+        },
         pairing::{Browser, tests::browser},
         passkeys::tests::{counted, passkey},
         state::{Running, StateFile},
@@ -664,7 +728,7 @@ pub(crate) mod tests {
         assert_eq!(clock.read, 0, "nothing is waited for");
     }
 
-    /// Text that names a paired browser and is a passkey ID as well
+    /// Text that is a paired browser's name and a passkey ID as well
     /// revokes nothing: the command fails and lists both, whether one
     /// browser has it as its name or two share it.
     #[test]
@@ -711,20 +775,106 @@ pub(crate) mod tests {
         );
     }
 
-    /// A browser ID that is a passkey ID as well cannot be told from it
-    /// by this command, which says so; passkeys that share a passkey ID
-    /// are all named.
+    /// Passkeys that share a passkey ID are all named in the refusal of
+    /// text that is their ID and a browser's name.
     #[test]
-    fn a_browser_id_that_is_a_passkey_id_is_said_to_be_both() {
+    fn the_refusal_names_every_passkey_with_that_id() {
         let (key, twin) = (passkey(&[1], "Key"), passkey(&[2], "Twin"));
-        let refusal = both("1fe5bd18", &["1fe5bd18".to_owned()], &[key, twin]);
+        let refusal = both("1fe5bd18", &["5f2c91ab".to_owned()], &[key, twin]);
         assert_eq!(
             refusal.to_string(),
             "\"1fe5bd18\" is the passkey ID of the passkey \"Key\" and \"Twin\", and names a \
-             paired browser as well (browser ID 1fe5bd18). Nothing was revoked. This command \
-             cannot tell the two apart"
+             paired browser as well (browser ID 5f2c91ab). Nothing was revoked. A browser is \
+             also named by its browser ID"
         );
         assert_eq!(refusal.code, 125);
+    }
+
+    /// A `web` folder with the paired browsers "Phone", "Laptop" and
+    /// "Tablet" and the passkeys "Key" and "Twin key", where the browser
+    /// ID of "Tablet" is the passkey ID of "Twin key": [`SAME_ID`].
+    fn same() -> Folder {
+        let folder = paired();
+        browsers::add(folder.path(), &browser(BROWSER_OF_SAME, "Tablet"), THEN).unwrap();
+        keyed(&folder);
+        let twin = Passkey {
+            key: key(PASSKEY_OF_SAME),
+            ..passkey(&[2], "Twin key")
+        };
+        passkeys(&folder).add(twin).unwrap();
+        folder
+    }
+
+    fn tablet_line() -> String {
+        format!("Revoked \"Tablet\" (browser ID {SAME_ID}).\n")
+    }
+
+    fn twin_line() -> String {
+        format!("Removed the passkey \"Twin key\" (passkey ID {SAME_ID}).\n")
+    }
+
+    /// Text that is a paired browser's ID always cuts that browser off.
+    /// When it is a passkey ID as well, the browser is revoked and the
+    /// passkey is removed, the command says a line for each, and nothing
+    /// else goes.
+    #[test]
+    fn a_browser_id_that_is_a_passkey_id_revokes_the_browser_and_removes_the_passkey() {
+        let folder = same();
+        let mut clock = Stepping::by(SECOND);
+        assert_eq!(
+            run(&folder, SAME_ID, &mut clock),
+            (Ok(0), tablet_line() + &twin_line())
+        );
+        assert_eq!(names(&folder), ["Phone", "Laptop"]);
+        assert_eq!(kept(&folder), ["Key"]);
+    }
+
+    /// When one of the two cannot be removed the other goes all the same,
+    /// the browser first, and the command fails with what failed. A web
+    /// monitor that runs is asked to read again either way.
+    #[test]
+    fn a_removal_that_fails_does_not_keep_the_other_from_being_done() {
+        let block = |folder: &Folder, lock: &str| {
+            let lock = folder.path().join(lock);
+            let _ = fs::remove_file(&lock);
+            fs::create_dir(lock).unwrap();
+        };
+        let mut clock = Stepping::by(Duration::ZERO);
+
+        let folder = same();
+        block(&folder, "passkeys.lock");
+        let web = monitor(&folder, &[HELLO, DONE]);
+        let (ended, said) = run(&folder, SAME_ID, &mut clock);
+        assert!(ended.is_err(), "{ended:?}");
+        assert_eq!(said, tablet_line());
+        assert_eq!(names(&folder), ["Phone", "Laptop"]);
+        assert!(web.asked().ends_with("{\"type\":\"reread\"}\n"));
+        fs::remove_dir(folder.path().join("passkeys.lock")).unwrap();
+        assert_eq!(kept(&folder), ["Key", "Twin key"]);
+
+        let folder = same();
+        block(&folder, "browsers.lock");
+        let web = monitor(&folder, &[HELLO, DONE]);
+        let (ended, said) = run(&folder, SAME_ID, &mut clock);
+        assert!(ended.is_err(), "{ended:?}");
+        assert_eq!(said, twin_line());
+        assert_eq!(names(&folder), ["Phone", "Laptop", "Tablet"]);
+        assert_eq!(kept(&folder), ["Key"]);
+        assert!(web.asked().ends_with("{\"type\":\"reread\"}\n"));
+    }
+
+    /// A web monitor that does not answer after both went fails the
+    /// command with what it says of a browser, whose web views may still
+    /// be connected.
+    #[test]
+    fn a_web_monitor_that_does_not_answer_after_both_went_is_said_of_the_browser() {
+        let folder = same();
+        let mut clock = Stepping::by(SECOND);
+        let web = monitor(&folder, &[HELLO]);
+        let (ended, said) = run(&folder, SAME_ID, &mut clock);
+        assert_eq!(ended, Err(UNCONFIRMED.to_owned()));
+        assert_eq!(said, tablet_line() + &twin_line());
+        web.asked();
     }
 
     /// A file that cannot be read names nobody and does not stand in the

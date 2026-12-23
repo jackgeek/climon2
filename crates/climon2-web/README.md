@@ -383,10 +383,15 @@ What it promises:
   changes both files in one step, so one lock for both would only make a
   pairing wait for a passkey, and with one lock each no process ever holds
   two.
-- `c2 web revoke` never guesses. Text that names a paired browser, by its
-  browser ID or its name, and is a passkey ID as well revokes neither: the
-  command fails and lists both. The browser can then be revoked by its
-  browser ID, after which the text means the passkey alone.
+- Text that is a paired browser's ID always revokes that browser. When it
+  is a passkey ID as well, the command revokes the browser and removes the
+  passkey, and says a line for each. Each of the two stands for itself: if
+  one cannot be removed the other goes all the same, the browser first, and
+  the command exits 125 with what failed.
+- Text that is a browser's name, one browser's or several's, and a passkey
+  ID as well revokes neither: the command fails and lists both. The browser
+  can then be revoked by its browser ID, after which the text means the
+  passkey alone.
 - A file that cannot be read does not stand in the way of the other. With a
   damaged `passkeys.json` the command still revokes a browser, and with a
   damaged `browsers.json` it still removes a passkey. When the text then
@@ -398,13 +403,13 @@ What it promises:
 What it does not promise: it asks for no attestation, so it does not know
 which make of device holds a passkey, and it relies on the device's own
 statement that it verified its user. A passkey that a password manager
-syncs is accepted. A browser ID and a passkey ID are both 8 digits, and
-`c2 web revoke` cannot tell a browser from a passkey when the two IDs are
-the same: it revokes neither then, every time. A web view's requests can,
-since [`browser_revoke`](../../docs/for-humans/protocol/web-view/browser-revoke.md)
-and `passkey_revoke` each name one kind. A browser whose name is a passkey's
-ID keeps the command from removing that passkey until the browser is
-revoked.
+syncs is accepted. A browser ID and a passkey ID are both 8 digits. When a
+browser's ID is a passkey's ID too, `c2 web revoke` removes both and cannot
+remove one alone: the passkey can be added again, and a web view's requests
+name one kind each
+([`browser_revoke`](../../docs/for-humans/protocol/web-view/browser-revoke.md),
+`passkey_revoke`). A browser whose name is a passkey's ID keeps the command
+from removing that passkey until the browser is revoked.
 
 The JSON is read by `serde_json`, the attestation object by `ciborium`, the
 public key by `coset` and the point by `p256`. Only the authenticator data,

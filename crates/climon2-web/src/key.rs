@@ -318,4 +318,23 @@ pub(crate) mod tests {
     /// The passkey IDs of the same two keys.
     pub(crate) const PASSKEY_OF_BASE: &str = "69061b90";
     pub(crate) const PASSKEY_OF_DOUBLED: &str = "1fe5bd18";
+    /// Two keys of small private numbers, of which the first has as its
+    /// browser ID what the second has as its passkey ID: [`SAME_ID`].
+    pub(crate) const BROWSER_OF_SAME: &str = "04\
+        5d548b9dc709dc542028b2fa6061c6dc5a07501e214a59964a554b54cefeda9c\
+        257f17ff0dbc322c042b9fdcf1197c649a5463042e6e72fb9b7e63e0471e861a";
+    pub(crate) const PASSKEY_OF_SAME: &str = "04\
+        2fe37148aea6b13bf87381cf219bf4a16755ac881e907d13f224d4fb4594eebc\
+        ea197a4930121d2b2790f5dd3c6011d2316a93a23a711fa36336c5c7fc4c309c";
+    pub(crate) const SAME_ID: &str = "5a0f34de";
+
+    /// A browser ID and a passkey ID are of one form, so two keys can
+    /// have the same 8 digits as the one's browser ID and the other's
+    /// passkey ID.
+    #[test]
+    fn a_browser_id_can_be_another_keys_passkey_id() {
+        assert_eq!(key(BROWSER_OF_SAME).browser_id(), SAME_ID);
+        assert_eq!(key(PASSKEY_OF_SAME).passkey_id(), SAME_ID);
+        assert_ne!(key(BROWSER_OF_SAME).passkey_id(), SAME_ID);
+    }
 }

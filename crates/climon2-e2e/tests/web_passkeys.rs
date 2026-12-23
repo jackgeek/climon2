@@ -302,7 +302,7 @@ fn removed(view: &mut Socket, id: u64, made: &Created) -> Value {
 /// passkey alone goes, nothing is asked first, and the web monitor that
 /// runs knows it no longer from that moment: the next passkey that is
 /// begun is not told of it, and it cannot be removed again. No web view
-/// is closed. Text that names a paired browser and is a passkey ID as
+/// is closed. Text that is a paired browser's name and a passkey ID as
 /// well revokes neither, and a passkey's name is no way to name it.
 #[test]
 fn a_passkey_is_removed_by_a_web_view_and_by_the_command_at_once() {
