@@ -7,6 +7,7 @@ use crate::{
     clock::{Clock, Now},
     control::Control,
     page,
+    passkeys::Passkeys,
     preferences::Preferences,
     push::Subscribers,
     records::Records,
@@ -57,6 +58,8 @@ struct Hall<'a> {
     /// The connections that signed in.
     views: Views,
     site: Site,
+    /// The passkeys, to which a web view may add one.
+    passkeys: Passkeys,
     board: &'a Board,
     setup: &'a Setup,
     preferences: &'a mut Preferences,
@@ -73,6 +76,7 @@ impl<'a> Hall<'a> {
             visitors: Visitors::of(port),
             views: Views::default(),
             site: Site::new(doors.folder, port, randomness::fill),
+            passkeys: Passkeys::of(doors.folder, randomness::fill),
             board: doors.board,
             setup: doors.setup,
             preferences: doors.preferences,
@@ -159,6 +163,7 @@ fn turn(hall: &mut Hall<'_>, ready: &[bool], now: Now, records: &mut Records) ->
         preferences: hall.preferences,
         site,
         notifications: hall.notifications,
+        passkeys: &hall.passkeys,
     };
     hall.views.attend(viewing, &mut news);
     let signed = hall

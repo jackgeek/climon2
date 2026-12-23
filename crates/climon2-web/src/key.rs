@@ -24,9 +24,20 @@ impl PublicKey {
     /// anything else, so one key has one text.
     pub(crate) fn read(text: &str) -> Option<Self> {
         let bytes = URL_SAFE_NO_PAD.decode(text).ok()?;
-        let bytes = <[u8; BYTES]>::try_from(bytes).ok()?;
+        Self::of(<[u8; BYTES]>::try_from(bytes).ok()?)
+    }
+
+    /// The key `bytes` are: an uncompressed point that is on the curve.
+    fn of(bytes: [u8; BYTES]) -> Option<Self> {
         let point = bytes[0] == UNCOMPRESSED && p256::PublicKey::from_sec1_bytes(&bytes).is_ok();
         point.then_some(Self(bytes))
+    }
+
+    /// The key whose point has the coordinates `x` and `y`, as a passkey
+    /// names its own. None when no point of the curve has them.
+    pub(crate) fn at(x: &[u8; 32], y: &[u8; 32]) -> Option<Self> {
+        let bytes = [&[UNCOMPRESSED][..], x, y].concat();
+        Self::of(bytes.try_into().expect("1 and 32 and 32 bytes"))
     }
 
     /// A key that stands in where none could be read, so that the same
@@ -80,7 +91,20 @@ impl PublicKey {
     /// The browser ID: the first 8 hexadecimal digits of a hash of the
     /// key, fixed for the life of the pairing.
     pub(crate) fn browser_id(&self) -> String {
-        let hash = self.hash("climon2 web browser ID");
+        self.id("climon2 web browser ID")
+    }
+
+    /// The ID of the passkey that has this key: the first 8 hexadecimal
+    /// digits of a hash of the key, of the form of a browser ID and under
+    /// a label of its own, so that it names a passkey where a browser ID
+    /// names a browser.
+    pub(crate) fn passkey_id(&self) -> String {
+        self.id("climon2 web passkey ID")
+    }
+
+    /// The first 8 hexadecimal digits of the key's hash under `label`.
+    fn id(&self, label: &str) -> String {
+        let hash = self.hash(label);
         hash[..4].iter().map(|byte| format!("{byte:02x}")).collect()
     }
 }
@@ -206,6 +230,29 @@ pub(crate) mod tests {
             format!("{:?}", key(BASE_POINT)),
             format!("PublicKey({ID_OF_BASE})")
         );
+    }
+
+    /// The passkey ID is the first 8 hexadecimal digits of the agreed
+    /// hash, which is not the browser ID's: computed with sha256sum for
+    /// each key.
+    #[test]
+    fn the_passkey_id_is_8_digits_of_the_agreed_hash() {
+        for (hex, id) in [(BASE_POINT, "69061b90"), (DOUBLED, "1fe5bd18")] {
+            assert_eq!(key(hex).passkey_id(), id, "{hex}");
+        }
+    }
+
+    /// A key is the same from its two coordinates as from its text, and
+    /// coordinates of no point of the curve are no key.
+    #[test]
+    fn a_key_is_read_from_its_two_coordinates() {
+        let point = bytes(DOUBLED);
+        let x: [u8; 32] = point[1..33].try_into().unwrap();
+        let mut y: [u8; 32] = point[33..].try_into().unwrap();
+        assert_eq!(PublicKey::at(&x, &y), Some(key(DOUBLED)));
+        y[31] ^= 1;
+        assert_eq!(PublicKey::at(&x, &y), None);
+        assert_eq!(PublicKey::at(&y, &x), None);
     }
 
     /// The public key of RFC 6979's worked example for P-256 (appendix

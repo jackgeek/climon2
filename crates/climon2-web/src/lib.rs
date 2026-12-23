@@ -35,6 +35,7 @@ mod log;
 mod page;
 mod pair;
 mod pairing;
+mod passkeys;
 mod preferences;
 mod push;
 mod records;
