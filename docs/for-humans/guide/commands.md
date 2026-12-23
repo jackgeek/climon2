@@ -574,6 +574,26 @@ code. After that the pairing ends by itself with nobody paired, and the
 command and the browser both say that the time ran out. Run `c2 web pair`
 again for a new code.
 
+Only one pairing is under way at a time. Running `c2 web pair` while another
+one waits ends the older one with nobody paired, and both say so. The older
+command ends with:
+
+```text
+climon2: error: a newer pairing took this one's place; no browser was paired
+```
+
+The newer one shows this line with its code:
+
+```text
+This pairing took the place of one that was under way, whose code no longer works.
+```
+
+A code that nobody entered within its two minutes, and a code after five
+wrong ones were entered, end the command the same way, each with its
+reason. A web monitor that restarts keeps its paired browsers and no code:
+a pairing that was under way is gone, and the command says that the web
+monitor went away.
+
 Approve can be pressed, by a key or by a click, only while the terminal
 shows the address, the check number and both buttons whole. A terminal too
 small for that shows this in the dialog's place:

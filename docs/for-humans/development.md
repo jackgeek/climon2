@@ -139,6 +139,13 @@ To write a page test, import `test` from `crates/climon2-e2e/browser/harness.ts`
 - `clocks` holds the page's clock and the web monitor's. Both stand still
   from the start, and `clocks.advance` moves them together. A page test uses
   no other time, and [the quality gate](#the-quality-gate) checks that.
+- `used` records each secret and each piece of session text that the test
+  makes up, with `used.pairingCode`, `used.key` and `used.sessionText`. Every
+  test ends with the two
+  [blanket checks](behaviour/web-monitor/acceptance.md#blanket-checks), which
+  the harness makes without being asked: a test that leaves what it used in
+  a log, in the climon2 home, in the browser's storage or in a request to
+  another address fails.
 - A test runs in Chromium. With `@all` in its title it runs in all three
   browsers: use it for a scenario of the layer `Page, all`.
 

@@ -134,16 +134,17 @@ impl Connection {
     fn pair(&mut self, message: &Value, site: &mut Site, now: Now) -> bool {
         let address = json::exactly(message, ["type", "address"]).map(|[_, address]| address);
         let started = address.map(|address| site.start(self.starter, address, now));
-        let Some(Ok(Some((code, lasts)))) = started else {
+        let Some(Ok(Some((code, begun)))) = started else {
             return false;
         };
         self.stage = Stage::Pairing;
         self.say(&json!({
             "type": "code",
             "code": code.text(),
-            "expires_ms": u64::try_from(lasts.as_millis()).unwrap_or(u64::MAX),
+            "expires_ms": u64::try_from(begun.lasts.as_millis()).unwrap_or(u64::MAX),
             // The text of a QR code, which only a public address has.
             "link": null,
+            "replaced": begun.replaced,
         }));
         true
     }
@@ -170,7 +171,7 @@ impl Connection {
     /// connection is over: it left, it failed, or it sent what is not in
     /// order.
     fn hear(&mut self, site: &mut Site, build: &str, now: Now) -> bool {
-        let mut buffer = [0; READ_BYTES];
+        let mut buffer = [u8::default(); READ_BYTES];
         visitors::turn(|| match self.stream.read(&mut buffer) {
             Ok(0) => Step::Over,
             Ok(read) => self.heard(&buffer[..read], site, build, now),
@@ -502,8 +503,20 @@ mod tests {
         json!({ "type": "hello", "build": BUILD, "version": env!("CARGO_PKG_VERSION") })
     }
 
+    /// The `code` message of a pairing that took the place of one under
+    /// way, when `replaced`.
+    fn code_of(replaced: bool) -> Value {
+        json!({
+            "type": "code",
+            "code": "22222222",
+            "expires_ms": 120_000,
+            "link": null,
+            "replaced": replaced,
+        })
+    }
+
     fn code() -> Value {
-        json!({ "type": "code", "code": "22222222", "expires_ms": 120_000, "link": null })
+        code_of(false)
     }
 
     fn ended(result: &str) -> Value {
@@ -619,7 +632,8 @@ mod tests {
 
     /// A pairing that ends by itself is told to its command, whose
     /// connection ends: a code that expired, and a pairing that a newer
-    /// one replaced.
+    /// one replaced. M15: the command of the newer one is told that its
+    /// pairing took another's place.
     #[test]
     fn a_pairing_that_ends_by_itself_is_told_to_its_command() {
         let mut desk = desk();
@@ -630,7 +644,7 @@ mod tests {
         assert_eq!(first.heard(), Some(ended("replaced")));
         assert_eq!(first.heard(), None);
         assert_eq!(second.heard(), Some(hello()));
-        assert_eq!(second.heard(), Some(code()));
+        assert_eq!(second.heard(), Some(code_of(true)));
         assert!(second.waits());
         desk.now.monotonic += CODE_LASTS;
         desk.turn();

@@ -39,6 +39,10 @@ Status 200 with `Cache-Control: no-store` and one JSON object,
   [paired browsers](../../../../GLOSSARY.md#web-monitor): only the key of the latest
   approval is told `paired`, and a paired browser proves itself by signing in.
 - The request changes nothing. It can be repeated and lost freely.
+- The answer comes at once and the connection then closes. The web monitor
+  holds nothing open for a browser that waits, and keeps no count of its
+  requests: a browser that stops asking and comes back is answered as if it
+  had never stopped.
 - A body that is not this object, that gives a field twice, or whose `key`
   is not a public key, gets the 400 of [HTTP paths](http.md).
 

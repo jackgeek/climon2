@@ -10,6 +10,9 @@ use serde_json::{Value, json};
 
 pub(crate) const NOT_UNDERSTOOD: &str =
     "the web monitor sent something this command does not understand; no browser was paired";
+/// What the place of a newer pairing is told of the one it replaced.
+const REPLACED_ANOTHER: &str =
+    "This pairing took the place of one that was under way, whose code no longer works.\n";
 pub(crate) const WENT_AWAY: &str = "the web monitor went away before the pairing ended";
 
 /// How the command ends.
@@ -68,6 +71,20 @@ pub(crate) struct Dialogue {
 /// The text of the member `name` of `message`.
 fn text<'a>(message: &'a Value, name: &str) -> Option<&'a str> {
     message.get(name)?.as_str()
+}
+
+/// The whole minutes the `code` message `message` says its code is good
+/// for. None when it does not say.
+fn good_for_minutes(message: &Value) -> Option<u64> {
+    Some(message.get("expires_ms")?.as_u64()? / 60_000)
+}
+
+/// What the `code` message `message` has its command say of a pairing it
+/// replaced: a line when it took another's place, and nothing when it took
+/// none. None when the message does not say which.
+fn replaced_another(message: &Value) -> Option<&'static str> {
+    let replaced = message.get("replaced")?.as_bool()?;
+    Some(if replaced { REPLACED_ANOTHER } else { "" })
 }
 
 /// `digits` in two groups, when it is `length` characters that `allowed`
@@ -149,16 +166,18 @@ impl Dialogue {
         Some(vec![Step::Send(pair)])
     }
 
-    /// The pairing is started: the code is shown.
+    /// The pairing is started: the code is shown, and that the pairing
+    /// took another's place, when it did.
     fn coded(&mut self, message: &Value) -> Option<Vec<Step>> {
         let code = grouped(text(message, "code")?, 8, char::is_ascii_alphanumeric)?;
-        let minutes = message.get("expires_ms")?.as_u64()? / 60_000;
+        let minutes = good_for_minutes(message)?;
+        let replaced = replaced_another(message)?;
         self.stage = Stage::Waiting;
         Some(vec![Step::Say(format!(
             "Pairing code: {code}\n\n\
              Open {} in the browser to pair, and enter the code there.\n\
              The code is good for {minutes} minutes and for one browser. Ctrl+C cancels.\n\
-             Waiting for the browser...\n",
+             {replaced}Waiting for the browser...\n",
             self.address
         ))])
     }
@@ -306,8 +325,18 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn code() -> Input {
+        code_of(false)
+    }
+
+    /// The `code` message of a pairing that took the place of one under
+    /// way, when `replaced`.
+    fn code_of(replaced: bool) -> Input {
         Input::Told(json!({
-            "type": "code", "code": "7KQ2M4XP", "expires_ms": 120_000, "link": null,
+            "type": "code",
+            "code": "7KQ2M4XP",
+            "expires_ms": 120_000,
+            "link": null,
+            "replaced": replaced,
         }))
     }
 
@@ -648,6 +677,29 @@ pub(crate) mod tests {
         }
     }
 
+    /// M15: a pairing that took the place of one under way says so where
+    /// it was started, beside its code; one that took no other's place
+    /// says nothing of it.
+    #[test]
+    fn a_pairing_that_took_anothers_place_says_so() {
+        let mut dialogue = after([hello(BUILD)]);
+        assert_eq!(
+            dialogue.take(code_of(true), WIDE),
+            [say("Pairing code: 7KQ2 M4XP\n\n\
+                 Open http://localhost:7280 in the browser to pair, and enter the code there.\n\
+                 The code is good for 2 minutes and for one browser. Ctrl+C cancels.\n\
+                 This pairing took the place of one that was under way, whose code no longer \
+                 works.\n\
+                 Waiting for the browser...\n")]
+        );
+        let opened = dialogue.take(check("Safari"), WIDE);
+        assert_eq!(
+            frame(&opened),
+            &approval("Safari").frame(WIDE),
+            "it goes on"
+        );
+    }
+
     /// A message that is out of order, or not shaped as this command
     /// expects, ends the command: it pairs nobody and says so. The browser
     /// is reported as paired only after an approval was sent.
@@ -660,7 +712,14 @@ pub(crate) mod tests {
                 "type": "check", "check_number": number, "suggested_name": name, "address": address,
             }))
         };
-        let coded = |code: &str| told(json!({ "type": "code", "code": code, "expires_ms": 1 }));
+        let coded = |code: &str| {
+            told(json!({ "type": "code", "code": code, "expires_ms": 1, "replaced": false }))
+        };
+        let replaced = |replaced: Value| {
+            told(json!({
+                "type": "code", "code": "7KQ2M4XP", "expires_ms": 1, "replaced": replaced,
+            }))
+        };
         let cases = [
             (vec![], code()),
             (vec![], ended("expired")),
@@ -676,16 +735,25 @@ pub(crate) mod tests {
             (vec![hello(BUILD)], check("Safari")),
             (
                 vec![hello(BUILD)],
-                told(json!({ "type": "code", "expires_ms": 1 })),
+                told(json!({ "type": "code", "expires_ms": 1, "replaced": false })),
             ),
             (
                 vec![hello(BUILD)],
-                told(json!({ "type": "code", "code": "7KQ2M4XP" })),
+                told(json!({ "type": "code", "code": "7KQ2M4XP", "replaced": false })),
             ),
             (
                 vec![hello(BUILD)],
-                told(json!({ "type": "code", "code": "7KQ2M4XP", "expires_ms": "1" })),
+                told(json!({
+                    "type": "code", "code": "7KQ2M4XP", "expires_ms": "1", "replaced": false,
+                })),
             ),
+            (
+                vec![hello(BUILD)],
+                told(json!({ "type": "code", "code": "7KQ2M4XP", "expires_ms": 1 })),
+            ),
+            (vec![hello(BUILD)], replaced(json!("true"))),
+            (vec![hello(BUILD)], replaced(json!(1))),
+            (vec![hello(BUILD)], replaced(Value::Null)),
             (vec![hello(BUILD)], coded("7KQ2M4X")),
             (vec![hello(BUILD)], coded("7KQ2M4XPQ")),
             (vec![hello(BUILD)], coded("7KQ2\u{1b}4XP")),

@@ -9,6 +9,7 @@ use climon2_test_term::{
     web::{WebClock, WebMonitor},
 };
 use portable_pty::CommandBuilder;
+use serde_json::Value;
 use std::{fs, process::Output};
 
 /// `c2 <args>` of the package's executable home, for its test home.
@@ -108,6 +109,8 @@ pub fn shown_code(terminal: &mut Terminal) -> String {
         assert_eq!(group.len(), 4, "{code:?}");
         assert!(group.chars().all(|one| ALPHABET.contains(one)), "{code:?}");
     }
+    // The blanket check looks for it wherever the run wrote.
+    climon2_test_term::blanket::web::pairing_code(&code);
     code
 }
 
@@ -135,4 +138,19 @@ pub fn pair(package: &Package, web: &WebMonitor, name: &str) -> Browser {
     assert_eq!(command.wait_exit().expect("the command ends"), 0);
     assert_eq!(browser.status(), "paired");
     browser
+}
+
+/// The paired browsers the package's home holds in its file: none while
+/// there is no file.
+///
+/// # Panics
+///
+/// When the file is not the JSON object with `browsers`.
+pub fn paired(package: &Package) -> Vec<Value> {
+    let file = package.isolation.climon2_home().join("web/browsers.json");
+    let Ok(text) = fs::read_to_string(file) else {
+        return Vec::new();
+    };
+    let file: Value = serde_json::from_str(&text).expect("JSON");
+    file["browsers"].as_array().expect("browsers").clone()
 }

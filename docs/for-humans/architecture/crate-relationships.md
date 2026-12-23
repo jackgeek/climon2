@@ -231,7 +231,7 @@ flowchart TB
 
 | Crate | Purpose |
 | --- | --- |
-| `climon2-test-term` | The real-terminal test harness. It runs shipped executables in isolated real terminals at the process boundary and proves which processes the test owns. It also holds the Web harness, which runs the web monitor in a test home with no terminal, lists what it listens on and sends it requests. |
+| `climon2-test-term` | The real-terminal test harness. It runs shipped executables in isolated real terminals at the process boundary and proves which processes the test owns. It also holds the Web harness, which runs the web monitor in a test home with no terminal, lists what it listens on and sends it requests, and the blanket checks that end every scenario of the monitor links and of the web monitor. |
 | `climon2-test-net` | Network stand-ins for tests: a loopback address that refuses every dial, held so no other test's listener can take it. It depends on no workspace crate, so the monitor library's and its terminal interface's tests can use it, though `climon2-test-term` depends on them. |
 | `climon2-link-peers` | The [link peer stand-in](../../../GLOSSARY.md#testing), a stand-in hub monitor, a hostile relay and the [on-path proxy](../../../GLOSSARY.md#testing), which speak or carry the monitor link's bytes on loopback on every platform. |
 | `climon2-e2e` | Packaged acceptance: it builds and installs a release with the real installer, then drives it in a real terminal. |

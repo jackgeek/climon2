@@ -110,6 +110,31 @@ scenario was about:
   monitor's, and the web monitor contacted nothing but the push service
   stand-in.
 
+No scenario calls the checks. The harness makes them as it ends a scenario's
+web monitor, its climon2 home and its browser, so a scenario cannot leave
+them out. A scenario that has already failed is not checked.
+
+- **What a run used** is recorded by the harness as it learns it: a pairing
+  code when it reads or enters one, a browser stand-in's private key when it
+  makes one, and a session's text when it starts the session. A scenario
+  records what it makes up itself.
+- **Where session text may be.** Under `sessions/` in the climon2 home,
+  where each session daemon keeps its own session, and nowhere else. A
+  private key may be in a key file of `links/`. A pairing code may be in no
+  file: `c2 web pair` shows it in its own terminal, which is not searched.
+- **The page's requests** are every request and every socket that Playwright
+  reports for the scenario's browser.
+- **The web monitor's contacts** are the internet sockets that the operating
+  system lists for its process when the harness signals it or ends it. Each
+  must be bound to a loopback address, and connected to none but a loopback
+  address. Every stand-in listens on a loopback address. This shows what the
+  process holds at those moments: a connection that it opened and closed
+  before then is not seen.
+
+Each check has tests of its own at each layer, which leave a secret, a stored
+value or a request where the check must find it, and pass only when the
+scenario's ending fails.
+
 ### What runs where
 
 | Where | What runs |

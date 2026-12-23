@@ -7,7 +7,8 @@ What the new browser sends meanwhile is in
 [web-view](../web-view/README.md).
 
 **Status: implemented for `localhost`
-([#1332](https://github.com/jackgeek/climon2/issues/1332)).
+([#1332](https://github.com/jackgeek/climon2/issues/1332),
+[#1350](https://github.com/jackgeek/climon2/issues/1350)).
 [Public addresses](../../../../GLOSSARY.md#web-monitor), `link` and the
 result `full` are agreed and not implemented.**
 
@@ -38,6 +39,7 @@ Sent at once.
 | `code` | text | The [pairing code](../../../../GLOSSARY.md#web-monitor): 8 characters, without the space it is shown with. |
 | `expires_ms` | number | How long the code is good for, in milliseconds from now: 120000. |
 | `link` | text or null | The text of a QR code. Null at `localhost`, which has none. |
+| `replaced` | true or false | True when this pairing took the place of one that was under way. That one's code is good no longer, and its place was sent `ended` with `replaced`. |
 
 ### check
 
@@ -80,6 +82,10 @@ connection.
 ## Rules
 
 - A browser is paired only by `approve`. Entering the code admits nobody.
+- Only one pairing is under way at a time. A `pair` while another is under
+  way replaces it, whether or not a browser entered its code, and both
+  places are told: the older one with `ended`, the newer one with `replaced`
+  in its `code`.
 - A connection that closes before `ended` cancels its pairing, so a command
   that ends leaves no code behind.
 - The code is in this message and on the user's terminal, and nowhere else:
@@ -89,7 +95,8 @@ connection.
 
 ```text
 -> {"type":"pair","address":"http://localhost:7280"}
-<- {"type":"code","code":"7KQ2MZ4T","expires_ms":120000,"link":null}
+<- {"type":"code","code":"7KQ2MZ4T","expires_ms":120000,"link":null,
+    "replaced":false}
 <- {"type":"check","check_number":"041977","suggested_name":"Safari, iPhone",
     "address":"http://localhost:7280"}
 -> {"type":"approve","name":"My phone"}
