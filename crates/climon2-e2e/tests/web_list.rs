@@ -161,6 +161,11 @@ fn table(printed: &str, header: &[&str]) -> Vec<Vec<String>> {
         .collect()
 }
 
+/// When the file's `entry` says its browser was paired.
+fn file_entry_date(entry: &Value) -> u64 {
+    entry["paired"].as_u64().expect("a pairing date")
+}
+
 const BROWSERS: [&str; 6] = ["BROWSER", "ID", "STATE", "LAST USED", "PAIRED", "ADDRESS"];
 const PASSKEYS: [&str; 4] = ["PASSKEY", "ID", "ADDED", "LAST USED"];
 
@@ -320,6 +325,30 @@ fn wcmd_04_list_and_edit_work_with_the_web_monitor_running_and_stopped() {
         ["\"Laptop\"".to_owned(), id.clone(), "-".to_owned()],
     );
     assert_eq!(shown, [&pocket[..], &laptop_row[..]]);
+
+    // Stopped, a pairing whose days without use are over is not listed,
+    // though nothing has removed it from the file. The days are a setting,
+    // so a config.toml that cannot be used fails the command.
+    let file = package.isolation.climon2_home().join("web/browsers.json");
+    let kept = std::fs::read_to_string(&file).expect("the file of paired browsers");
+    let mut old: Value = serde_json::from_str(&kept).expect("JSON");
+    let long_ago = file_entry_date(&old["browsers"][0]) - 31 * 86_400;
+    old["browsers"][0]["paired"] = json!(long_ago);
+    old["browsers"][0]["used"] = json!(long_ago);
+    std::fs::write(&file, old.to_string()).expect("write the file");
+    let listed = json_list(&package);
+    let rows = listed["browsers"].as_array().expect("browsers");
+    assert_eq!(rows.len(), 1, "{listed}");
+    assert_eq!(rows[0]["name"], "Laptop");
+    assert_eq!(paired(&package).len(), 2, "the command removes nothing");
+    let config = package.isolation.climon2_home().join("config.toml");
+    let good = std::fs::read_to_string(&config).expect("config.toml");
+    std::fs::write(&config, "web.pairing_days = 0\n").expect("write config.toml");
+    let unusable = web(&package, &["list"]);
+    assert_eq!(unusable.status.code(), Some(125), "{unusable:?}");
+    assert!(unusable.stdout.is_empty(), "{unusable:?}");
+    std::fs::write(&config, good).expect("write config.toml");
+    std::fs::write(&file, kept).expect("write the file");
 
     // The web monitor that starts again has the names.
     let monitor = WebMonitor::start(&package.isolation, &c2(&package, &["web"]))

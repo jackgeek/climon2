@@ -38,7 +38,9 @@ One message, and ends the connection:
   with no web monitor running. It takes from the answer only `views` and
   `since` of each browser, which the web monitor alone knows. It finds a
   browser's object by `id` and `address`.
-- With no web monitor running, no browser is connected.
+- With no web monitor running, no browser is connected. A pairing that was
+  not used for its days has ended and is not listed, by the command or by
+  the answer, though the file may still hold it.
 - `c2 web list` waits 5 seconds for the answer. With no answer, and with a
   web monitor of another build, it lists what the files hold, says that who
   is connected is not known, stops nothing and ends with the

@@ -16,13 +16,26 @@
 //!   says that it is not known, and never that nobody is connected.
 //! - A browser's last use is the one its file holds ([`crate::uses`]),
 //!   which is up to an hour old while the browser is connected.
+//! - A pairing that was not used for its days has ended, though its file
+//!   may hold it until a web monitor removes it ([`crate::uses`]). It is
+//!   not listed, unless it has a web view or what it has is not known: a
+//!   browser that is connected is in use whatever the file says.
 use crate::{
-    browsers::{self, Paired},
+    browsers::{self, Life, Paired},
     passkeys::{Passkey, Passkeys},
 };
 use climon2_platform::randomness;
 use serde_json::{Value, json};
-use std::{io, path::Path};
+use std::{io, path::Path, time::Duration};
+
+/// What a pairing's end is judged by: how long one lasts without use, and
+/// the date now.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Age {
+    pub(crate) life: Life,
+    /// Since the Unix epoch.
+    pub(crate) now: Duration,
+}
 
 /// A web view that is connected: its paired browser, and when its
 /// connection was accepted, in seconds since the Unix epoch.
@@ -122,24 +135,50 @@ fn passkey(passkey: &Passkey) -> Value {
 pub(crate) struct Stored {
     pub(crate) browsers: io::Result<Vec<Paired>>,
     pub(crate) passkeys: io::Result<Vec<Passkey>>,
+    /// What the end of a pairing is judged by.
+    pub(crate) age: Age,
 }
 
 impl Stored {
-    /// What the files of the `web` folder `folder` hold now. Nothing is
-    /// made or changed for the asking.
-    pub(crate) fn read(folder: &Path) -> Self {
+    /// What the files of the `web` folder `folder` hold now, judged by
+    /// `age`. Nothing is made or changed for the asking.
+    pub(crate) fn read(folder: &Path, age: Age) -> Self {
         Self {
             browsers: browsers::read(folder),
             passkeys: Passkeys::of(folder, randomness::fill).all(),
+            age,
         }
     }
 
-    /// The rows of the browsers, in the order they were paired, each with
-    /// what `live` says of its web views. None for a file that could not
-    /// be read.
-    pub(crate) fn browsers(&self, live: impl Fn(&Paired) -> Live) -> Option<Vec<Value>> {
+    /// The browsers that are listed, in the order they were paired, each
+    /// with what `live` says of its web views. A pairing that has ended
+    /// and has no web view is left out. None for a file that could not be
+    /// read.
+    pub(crate) fn listed(&self, live: impl Fn(&Paired) -> Live) -> Option<Vec<(&Paired, Live)>> {
         let paired = self.browsers.as_ref().ok()?;
-        Some(paired.iter().map(|one| browser(one, live(one))).collect())
+        let each = paired.iter().map(|one| (one, live(one)));
+        Some(each.filter(|(one, live)| self.lists(one, *live)).collect())
+    }
+
+    /// Whether `paired`, whose web views are `live`, is listed: not when
+    /// it has ended and has no web view.
+    fn lists(&self, paired: &Paired, live: Live) -> bool {
+        match live {
+            Live::Away => !paired.ended(self.age.life, self.age.now),
+            Live::Unknown | Live::Here { .. } => true,
+        }
+    }
+
+    /// The rows of the browsers that are listed ([`Self::listed`]). None
+    /// for a file that could not be read.
+    pub(crate) fn browsers(&self, live: impl Fn(&Paired) -> Live) -> Option<Vec<Value>> {
+        let listed = self.listed(live)?;
+        Some(
+            listed
+                .iter()
+                .map(|(one, live)| browser(one, *live))
+                .collect(),
+        )
     }
 
     /// The rows of the passkeys, in the order they were added. None for a
@@ -170,15 +209,19 @@ impl Stored {
 pub(crate) struct Listing {
     /// The home's `web` folder, which holds the two files.
     folder: std::path::PathBuf,
+    /// How long a pairing lasts without use.
+    life: Life,
     /// The newest `browsers` message.
     message: String,
 }
 
 impl Listing {
-    /// Of the web monitor whose files are in the `web` folder `folder`.
-    pub(crate) fn of(folder: &Path) -> Self {
+    /// Of the web monitor whose files are in the `web` folder `folder`,
+    /// and whose pairings last `life` without use.
+    pub(crate) fn of(folder: &Path, life: Life) -> Self {
         Self {
             folder: folder.to_owned(),
+            life,
             message: String::new(),
         }
     }
@@ -189,16 +232,25 @@ impl Listing {
         &self.message
     }
 
-    /// The end of a turn, in which `viewing` is every web view that is
-    /// connected: reads the files and makes the `browsers` message of
-    /// what they hold now, and the `list` answer when a command `asked`
-    /// for it. The files are read only while there is somebody to tell: a
-    /// web view, or such a command.
-    pub(crate) fn turn(&mut self, viewing: &[Viewing<'_>], asked: bool) -> Option<String> {
+    /// The end of a turn at the date `now`, in which `viewing` is every
+    /// web view that is connected: reads the files and makes the
+    /// `browsers` message of what they hold now, and the `list` answer
+    /// when a command `asked` for it. The files are read only while there
+    /// is somebody to tell: a web view, or such a command.
+    pub(crate) fn turn(
+        &mut self,
+        viewing: &[Viewing<'_>],
+        asked: bool,
+        now: Duration,
+    ) -> Option<String> {
         if viewing.is_empty() && !asked {
             return None;
         }
-        let stored = Stored::read(&self.folder);
+        let age = Age {
+            life: self.life,
+            now,
+        };
+        let stored = Stored::read(&self.folder, age);
         self.message = stored.message("browsers", viewing);
         asked.then(|| stored.message("list", viewing))
     }
@@ -256,6 +308,71 @@ pub(crate) mod tests {
         passkeys.begin().unwrap();
         passkeys.add(passkey(&[1], "Key")).unwrap();
         folder
+    }
+
+    /// Four days after the first pairing of [`home`], where a pairing
+    /// lasts 30 days without use: none has ended.
+    pub(crate) fn age() -> Age {
+        Age {
+            life: Life::days(30),
+            now: THEN + 4 * DAY,
+        }
+    }
+
+    /// P13: a pairing that was not used for its days is not listed,
+    /// though the file holds it, from the second its days are over and
+    /// not before. One that has a web view is in use and is listed, and
+    /// so is one whose web views are not known.
+    #[test]
+    fn a_pairing_that_ended_is_not_listed_unless_it_may_be_connected() {
+        let folder = home();
+        let [phone, laptop, away] = pairings();
+        browsers::used(folder.path(), &[(&away, THEN + 3 * DAY)]).unwrap();
+        // Phone was last used at its pairing, Laptop a day later.
+        let at = |now: Duration, live: fn(&Paired) -> Live| {
+            let age = Age {
+                life: Life::days(2),
+                now,
+            };
+            let stored = Stored::read(folder.path(), age);
+            let listed = stored.listed(live).unwrap();
+            assert_eq!(stored.browsers(live).unwrap().len(), listed.len());
+            let names = listed
+                .iter()
+                .map(|(one, _)| one.browser.name.text().to_owned());
+            names.collect::<Vec<_>>()
+        };
+        let second = Duration::from_secs(1);
+        let away_all = |_: &Paired| Live::Away;
+        assert_eq!(
+            at(THEN + 2 * DAY - second, away_all),
+            ["Phone", "Laptop", "Phone, away"]
+        );
+        assert_eq!(at(THEN + 2 * DAY, away_all), ["Laptop", "Phone, away"]);
+        assert_eq!(at(THEN + 3 * DAY, away_all), ["Phone, away"]);
+        assert_eq!(at(THEN + 5 * DAY - second, away_all), ["Phone, away"]);
+        assert_eq!(at(THEN + 5 * DAY, away_all), [""; 0]);
+        let here = |_: &Paired| Live::Here { views: 1, since: 0 };
+        assert_eq!(at(THEN + 9 * DAY, here), ["Phone", "Laptop", "Phone, away"]);
+        let unknown = |_: &Paired| Live::Unknown;
+        assert_eq!(
+            at(THEN + 9 * DAY, unknown),
+            ["Phone", "Laptop", "Phone, away"]
+        );
+        assert_eq!(names_of(&phone, &laptop), ["Phone", "Laptop"]);
+
+        // A web monitor's own list, of a turn at that date.
+        let mut listing = Listing::of(folder.path(), Life::days(2));
+        let connected = [viewing(&laptop, 9)];
+        let list = listing.turn(&connected, true, THEN + 9 * DAY).unwrap();
+        let list: Value = serde_json::from_str(&list).unwrap();
+        let rows = list["browsers"].as_array().unwrap();
+        assert_eq!(rows.len(), 1, "{list}");
+        assert_eq!(rows[0]["name"], "Laptop");
+    }
+
+    fn names_of<'a>(phone: &'a Paired, laptop: &'a Paired) -> [&'a str; 2] {
+        [phone.browser.name.text(), laptop.browser.name.text()]
     }
 
     fn viewing(browser: &Paired, since: u64) -> Viewing<'_> {
@@ -338,7 +455,7 @@ pub(crate) mod tests {
         let [phone, _, away] = pairings();
         let used = THEN + 3 * DAY;
         browsers::used(folder.path(), &[(&away, used)]).unwrap();
-        let stored = Stored::read(folder.path());
+        let stored = Stored::read(folder.path(), age());
         let live = |paired: &Paired| match paired.browser.name.text() {
             "Phone" => Live::Here {
                 views: 2,
@@ -395,6 +512,7 @@ pub(crate) mod tests {
         let stored = Stored {
             browsers: Ok(vec![pairing(BASE_POINT, name, HERE, THEN)]),
             passkeys: Ok(vec![passkey(&[1], name)]),
+            age: age(),
         };
         let text = stored.message("browsers", &[]);
         assert_eq!(text.lines().count(), 1);
@@ -412,18 +530,21 @@ pub(crate) mod tests {
     fn a_file_that_cannot_be_read_takes_nothing_from_the_other() {
         let parent = tempfile::tempdir().unwrap();
         let missing = parent.path().join("web");
-        let stored = Stored::read(&missing);
+        let stored = Stored::read(&missing, age());
         assert_eq!(stored.browsers(|_| Live::Away), Some(Vec::new()));
         assert_eq!(stored.passkeys(), Some(Vec::new()));
         assert!(!missing.exists(), "no folder is made for the asking");
         let empty = Folder::new();
         let nobody = "{\"browsers\":[],\"passkeys\":[],\"type\":\"list\"}";
-        assert_eq!(Stored::read(empty.path()).message("list", &[]), nobody);
+        assert_eq!(
+            Stored::read(empty.path(), age()).message("list", &[]),
+            nobody
+        );
         assert_eq!(fs::read_dir(empty.path()).unwrap().count(), 0);
 
         let folder = home();
         fs::write(folder.path().join("browsers.json"), "{").unwrap();
-        let stored = Stored::read(folder.path());
+        let stored = Stored::read(folder.path(), age());
         assert_eq!(stored.browsers(|_| Live::Away), None);
         assert_eq!(stored.passkeys().unwrap().len(), 1);
         let message: Value = serde_json::from_str(&stored.message("browsers", &[])).unwrap();
@@ -433,7 +554,7 @@ pub(crate) mod tests {
         let folder = home();
         let store = climon2_platform::key_storage::KeyStore::open(folder.path()).unwrap();
         store.store("passkeys.json", b"{").unwrap();
-        let stored = Stored::read(folder.path());
+        let stored = Stored::read(folder.path(), age());
         assert_eq!(stored.browsers(|_| Live::Away).unwrap().len(), 3);
         assert_eq!(stored.passkeys(), None);
         let message: Value = serde_json::from_str(&stored.message("browsers", &[])).unwrap();
@@ -458,6 +579,7 @@ pub(crate) mod tests {
         let stored = Stored {
             browsers: Ok(vec![longest.clone(); 32]),
             passkeys: Ok(vec![passkey(&[1], &name); crate::passkeys::MOST]),
+            age: age(),
         };
         let connected = vec![viewing(&longest, u64::MAX); 64];
         let message = stored.message("browsers", &connected);
@@ -476,32 +598,36 @@ pub(crate) mod tests {
     fn a_web_monitor_makes_the_list_while_there_is_somebody_to_tell() {
         let folder = home();
         let [phone, laptop, _] = pairings();
-        let mut listing = Listing::of(folder.path());
+        let mut listing = Listing::of(folder.path(), age().life);
         assert_eq!(listing.message(), "");
-        assert_eq!(listing.turn(&[], false), None);
+        assert_eq!(listing.turn(&[], false, age().now), None);
         assert_eq!(listing.message(), "", "nobody to tell");
 
         let connected = [viewing(&laptop, 9)];
-        assert_eq!(listing.turn(&connected, false), None, "no command asked");
-        let stored = Stored::read(folder.path());
+        assert_eq!(
+            listing.turn(&connected, false, age().now),
+            None,
+            "no command asked"
+        );
+        let stored = Stored::read(folder.path(), age());
         let first = stored.message("browsers", &connected);
         assert_eq!(listing.message(), first);
         assert!(first.contains("\"views\":1"), "{first}");
 
         let new = Supplied::name("Desk").unwrap();
         browsers::rename(folder.path(), ID_OF_DOUBLED, &new).unwrap();
-        assert_eq!(listing.turn(&[], false), None);
+        assert_eq!(listing.turn(&[], false, age().now), None);
         assert_eq!(listing.message(), first, "nobody to tell: nothing is read");
 
-        let asked = listing.turn(&[], true).unwrap();
-        let stored = Stored::read(folder.path());
+        let asked = listing.turn(&[], true, age().now).unwrap();
+        let stored = Stored::read(folder.path(), age());
         assert_eq!(asked, stored.message("list", &[]));
         assert_eq!(listing.message(), stored.message("browsers", &[]));
         assert!(asked.contains("\"name\":\"Desk\""), "{asked}");
         assert!(!asked.contains("\"views\":1"), "{asked}");
 
         let both = [viewing(&phone, 3), viewing(&laptop, 9)];
-        let asked = listing.turn(&both, true).unwrap();
+        let asked = listing.turn(&both, true, age().now).unwrap();
         assert_eq!(asked, stored.message("list", &both));
         assert_eq!(listing.message(), stored.message("browsers", &both));
     }

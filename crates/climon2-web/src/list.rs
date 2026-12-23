@@ -11,6 +11,10 @@
 //!   code: it never says that nobody is connected without knowing so.
 //! - A file that cannot be read fails the command, which still lists
 //!   what the other file holds.
+//! - A pairing whose days without use are over has ended, though no web
+//!   monitor ran to remove it: it is not listed ([`crate::listing`]). The
+//!   days are the setting `web.pairing_days`, so a `config.toml` that
+//!   cannot be used fails the command before it lists anything.
 //! - A name is text that a browser supplied. In the table it is shown
 //!   cleaned, cut and in quotes, as is an address; with `-j` both are
 //!   plain data.
@@ -18,12 +22,13 @@
 //!   is under `BROWSER`, a passkey's under `PASSKEY`.
 use crate::{
     Error,
-    browsers::Paired,
+    browsers::{Life, Paired},
     clock::{self, Clock},
-    listing::{self, Live, Stored},
+    listing::{self, Age, Live, Stored},
     passkeys::Passkey,
     question::{self, Reply},
     revoke::failure,
+    start,
     supplied::Supplied,
 };
 use climon2_core::{calendar, layout::HomeLayout};
@@ -42,24 +47,31 @@ const NO_PASSKEYS: &str = "No passkey was added.\n";
 const NOTHING: &str = "-";
 
 /// How the list is written: as one line of JSON, or as a table with its
-/// dates in local time, which `offset` gives for a date.
+/// dates in local time, which `offset` gives for a date. `age` is what
+/// the end of a pairing is judged by.
 #[derive(Clone, Copy)]
 struct Form {
     json: bool,
     offset: fn(u64) -> i64,
+    age: Age,
 }
 
 /// Runs `c2 web list` in the canonical climon2 home `home`, as JSON when
 /// `json` is set. Returns 0 once everything is listed; every other
 /// ending is a failure with the climon2 error code and its reason.
 pub(crate) fn list(home: &Path, json: bool) -> Result<u32, Error> {
-    let folder = HomeLayout::at(home).map_err(failure)?.web();
+    let home = HomeLayout::at(home).map_err(failure)?;
+    let days = start::configuration(&home)?.web().pairing_days;
     let mut clock = clock::web_clock();
     let form = Form {
         json,
         offset: presentation::utc_offset,
+        age: Age {
+            life: Life::days(days),
+            now: clock.now().wall,
+        },
     };
-    carried(&folder, form, clock.as_mut(), &mut io::stdout())
+    carried(&home.web(), form, clock.as_mut(), &mut io::stdout())
 }
 
 /// Lists on `said`, in the form `form`, what the files of the `web`
@@ -72,7 +84,7 @@ fn carried(
     said: &mut dyn Write,
 ) -> Result<u32, Error> {
     let connected = connected(question::put(folder, question::LIST, clock));
-    let stored = Stored::read(folder);
+    let stored = Stored::read(folder, form.age);
     let live = |paired: &Paired| match &connected {
         Ok(None) => Live::Away,
         Ok(Some(rows)) => listing::answered(rows, paired),
@@ -84,7 +96,9 @@ fn carried(
         tables(&stored, live, form.offset)
     };
     said.write_all(text.as_bytes())?;
-    let Stored { browsers, passkeys } = stored;
+    let Stored {
+        browsers, passkeys, ..
+    } = stored;
     browsers?;
     passkeys?;
     connected.map(|_| 0)
@@ -130,19 +144,20 @@ fn line(stored: &Stored, live: impl Fn(&Paired) -> Live) -> String {
 /// The list as text: the table of the browsers, an empty line, and the
 /// table of the passkeys. A file that could not be read has no table.
 fn tables(stored: &Stored, live: impl Fn(&Paired) -> Live, offset: fn(u64) -> i64) -> String {
-    let paired = stored.browsers.as_ref().ok();
-    let browsers = paired.map(|paired| browsers(paired, live, offset));
+    let listed = stored.listed(live);
+    let browsers = listed.map(|listed| browsers(&listed, offset));
     let kept = stored.passkeys.as_ref().ok();
     let passkeys = kept.map(|kept| passkeys(kept, offset));
     let tables: Vec<String> = browsers.into_iter().chain(passkeys).collect();
     tables.join("\n")
 }
 
-/// The table of the browsers `paired`, or that there are none.
-fn browsers(paired: &[Paired], live: impl Fn(&Paired) -> Live, offset: fn(u64) -> i64) -> String {
+/// The table of the browsers `listed`, each with what is known of its
+/// web views, or that there are none.
+fn browsers(listed: &[(&Paired, Live)], offset: fn(u64) -> i64) -> String {
     let header = ["BROWSER", "ID", "STATE", "LAST USED", "PAIRED", "ADDRESS"];
-    let row = |one: &Paired| {
-        let live = live(one);
+    let row = |(one, live): &(&Paired, Live)| {
+        let (one, live) = (*one, *live);
         vec![
             one.browser.name.to_string(),
             one.id(),
@@ -152,7 +167,7 @@ fn browsers(paired: &[Paired], live: impl Fn(&Paired) -> Live, offset: fn(u64) -
             Supplied::new(&one.browser.address).to_string(),
         ]
     };
-    table(&header, paired.iter().map(row).collect(), NO_BROWSERS)
+    table(&header, listed.iter().map(row).collect(), NO_BROWSERS)
 }
 
 /// The table of the passkeys `kept`, or that there are none. Nothing
@@ -243,7 +258,7 @@ mod tests {
     use crate::{
         browsers,
         key::tests::{BASE_POINT, ID_OF_BASE, ID_OF_DOUBLED, PASSKEY_OF_DOUBLED},
-        listing::tests::{HERE, THERE, home, pairings},
+        listing::tests::{HERE, THERE, age, home, pairings},
         page,
         revoke::tests::{Folder, HELLO, Monitor, SECOND, Stepping, THEN, monitor},
     };
@@ -260,6 +275,7 @@ mod tests {
         let form = Form {
             json,
             offset: ahead,
+            age: age(),
         };
         let mut said = Vec::new();
         let ended = carried(folder.path(), form, clock, &mut said);
@@ -574,6 +590,53 @@ PASSKEY  ID        ADDED       LAST USED
         assert_eq!(
             (&row["name"], &row["address"]),
             (&json!(name), &json!(hostile.address))
+        );
+    }
+
+    /// P13: a pairing whose days without use are over is not listed, with
+    /// no web monitor running to remove it, and the file keeps it.
+    #[test]
+    fn a_pairing_that_ended_is_not_listed() {
+        let folder = used();
+        let before = fs::read(folder.path().join("browsers.json")).unwrap();
+        let day = Duration::from_secs(86_400);
+        let list = |now: Duration, json: bool| {
+            let age = Age {
+                life: Life::days(2),
+                now,
+            };
+            let form = Form {
+                json,
+                offset: ahead,
+                age,
+            };
+            let mut said = Vec::new();
+            let ended = carried(folder.path(), form, &mut Stepping::by(SECOND), &mut said);
+            assert_eq!(ended.unwrap(), 0);
+            String::from_utf8(said).unwrap()
+        };
+        let names = |now: Duration| -> Vec<Value> {
+            let listed = read(&list(now, true));
+            let rows = listed["browsers"].as_array().unwrap();
+            rows.iter().map(|row| row["name"].clone()).collect()
+        };
+        assert_eq!(
+            names(THEN + 2 * day - SECOND),
+            ["Phone", "Laptop", "Phone, away"]
+        );
+        assert_eq!(names(THEN + 2 * day), ["Laptop", "Phone, away"]);
+        let table = list(THEN + 3 * day, false);
+        let (browsers, _) = table.split_once("\n\n").unwrap();
+        assert_eq!(browsers.lines().count(), 2, "{table}");
+        assert!(browsers.contains("\"Phone, away\""), "{table}");
+        let none = list(THEN + 5 * day, false);
+        assert!(
+            none.starts_with("No browser is paired.\n\nPASSKEY"),
+            "{none}"
+        );
+        assert_eq!(
+            fs::read(folder.path().join("browsers.json")).unwrap(),
+            before
         );
     }
 

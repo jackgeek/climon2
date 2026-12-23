@@ -61,6 +61,8 @@ A passkey:
   change: a web view, a `c2 web` command, or a browser that connects or
   leaves. A web view that asked for the change gets its
   [`result`](result.md) first.
+- A pairing that ended because it was not used for its days is not in the
+  list, from the moment it ended.
 - A file that cannot be read gives an empty list. The message does not say
   so.
 - The message says who is connected now and nothing of the past: there is no
