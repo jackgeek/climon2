@@ -176,8 +176,8 @@ fn cut_first(items: &mut [Item], width: u16) {
 
 /// The cells `items` need for all their text, a `Rest` item's too.
 fn wanted(items: &[Item]) -> u16 {
-    let rest = items.iter().find(|item| item.width == Width::Rest);
-    let text = rest.map_or(0, |item| cells(&item.text));
+    let rest = items.iter().filter(|item| item.width == Width::Rest);
+    let text = rest.map(|item| cells(&item.text)).sum();
     let gap = [0, GAP][usize::from(text > 0)];
     needs(items).saturating_add(text).saturating_add(gap)
 }

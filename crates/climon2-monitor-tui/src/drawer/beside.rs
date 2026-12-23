@@ -30,11 +30,12 @@ pub(crate) struct Small {
 impl Small {
     /// Its cells on a host `cols` wide, within the drawer's limits.
     pub(super) fn cells(self, cols: u16) -> u16 {
-        let floor = match self.width {
-            Width::Percent(_) => self.least,
-            Width::Cells(_) => 0,
+        let asked = wanted(self.width, cols);
+        let cells = match self.width {
+            Width::Percent(_) => asked.max(self.least),
+            Width::Cells(_) => asked,
         };
-        limited(wanted(self.width, cols).max(floor), cols)
+        limited(cells, cols)
     }
 }
 

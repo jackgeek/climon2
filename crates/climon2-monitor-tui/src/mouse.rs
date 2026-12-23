@@ -103,9 +103,8 @@ impl Mouse {
     /// application owns that strays outside its area.
     pub(crate) fn clamped(self, area: Area) -> Cell {
         Cell {
-            column: (self.column.saturating_sub(1).saturating_sub(area.left) + 1)
-                .clamp(1, area.cols),
-            row: (self.row.saturating_sub(1).saturating_sub(area.top) + 1).clamp(1, area.rows),
+            column: (self.column.saturating_sub(1).saturating_sub(area.left) + 1).min(area.cols),
+            row: (self.row.saturating_sub(1).saturating_sub(area.top) + 1).min(area.rows),
         }
     }
 }

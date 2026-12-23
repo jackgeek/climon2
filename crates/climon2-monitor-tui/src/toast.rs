@@ -668,6 +668,7 @@ pub(crate) mod tests {
             (chip("laptop"), "npm run dev".to_owned())
         );
         assert_eq!(said(&news, None, None), (None, "npm run dev".to_owned()));
+        assert_eq!(lines(&news, (None, None)).named, 0, "no name to colour");
         assert_eq!(
             said(&news, Some("laptop"), Some("web")),
             (chip("laptop"), "web • npm run dev".to_owned())

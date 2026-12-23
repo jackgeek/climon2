@@ -1069,6 +1069,21 @@ mod tests {
         }
     }
 
+    /// KEY-07 (pure supplement): on a host too short to show any entry,
+    /// PageDown still moves by one, and Enter runs the entry it reached.
+    #[test]
+    fn key_07_page_down_moves_by_one_when_no_entry_fits() {
+        let mut palette = opened();
+        let short = Rect::new(0, 1, 80, 3);
+        let mut press = |bytes: &[u8]| {
+            let key = Routed::Key(Key::Bytes(bytes.to_vec()));
+            palette.input(&key, (short, true), &available)
+        };
+        assert_eq!(press(b"\x1b[6~"), None);
+        let ran = press(b"\r").map(|run| run.command);
+        assert_eq!(ran, Command::all().nth(1));
+    }
+
     /// TST-07 (pure supplement): the palette names the bell's state in
     /// "Toggle bell", and every other command as it is.
     #[test]

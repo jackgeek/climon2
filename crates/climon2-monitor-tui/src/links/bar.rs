@@ -21,24 +21,30 @@ pub(super) struct Bar {
     relay: Option<PublicKey>,
     acts: Vec<Act>,
     foot: Foot,
-    /// No frame has shown the relay yet, or none since it changed from the
+    seen: Seen,
+}
+
+/// What the user knows of the buttons from the frames so far.
+#[derive(Default)]
+struct Seen {
+    /// A frame has shown the relay, and it has not changed since from the
     /// one its user left highlighted.
-    relay_unseen: bool,
-    /// No frame has shown the focus since it moved from where its user left
-    /// it.
-    focus_unseen: bool,
+    relay: bool,
+    /// The focus has moved from where its user left it, and no frame has
+    /// shown that.
+    focus_moved: bool,
 }
 
 impl Bar {
     /// The focus is on the table; there are no buttons until
     /// [`Bar::follow`] is told of a relay.
     pub(super) fn new() -> Self {
+        let acts = Vec::new();
         Self {
             relay: None,
-            acts: Vec::new(),
-            foot: Foot::new(1, 0),
-            relay_unseen: true,
-            focus_unseen: false,
+            foot: Foot::new(1, acts.len()),
+            acts,
+            seen: Seen::default(),
         }
     }
 
@@ -50,8 +56,8 @@ impl Bar {
         }
         let place = |at: usize| acts.iter().position(|act| *act == self.acts[at]);
         let focused = self.foot.button().map(place);
-        self.relay_unseen |= key != self.relay;
-        self.focus_unseen |= focused == Some(None);
+        self.seen.relay &= key == self.relay;
+        self.seen.focus_moved |= focused == Some(None);
         let close = acts.len() - 1;
         let focused = focused.map(|at| at.unwrap_or(close));
         self.foot.change(acts.len(), focused);
@@ -76,21 +82,23 @@ impl Bar {
     /// A frame shows `relay`'s buttons.
     pub(super) fn shown(&mut self, relay: Option<&RelayView>) {
         self.follow(relay);
-        self.relay_unseen = false;
-        self.focus_unseen = false;
+        self.seen = Seen {
+            relay: true,
+            focus_moved: false,
+        };
     }
 
     /// Whether the user knows `relay` is the highlighted one: a frame has
     /// shown it so, or they highlighted it themselves.
     pub(super) fn knows(&self, relay: &RelayView) -> bool {
-        !self.relay_unseen && self.relay == Some(relay.relay)
+        self.seen.relay && self.relay == Some(relay.relay)
     }
 
     /// Takes a key or a mouse report: what the button it presses does.
     pub(super) fn input(&mut self, input: &Routed) -> Option<Act> {
         let at = self.foot.input(input)?;
-        let unseen = self.relay_unseen || self.focus_unseen;
-        (!unseen).then(|| self.acts[at])
+        let seen = self.seen.relay && !self.seen.focus_moved;
+        seen.then(|| self.acts[at])
     }
 
     pub(super) fn foot(&self) -> &Foot {
