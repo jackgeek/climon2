@@ -18,6 +18,7 @@ use climon2_core::config::tui::{
     Background, Color as Setting, StatusStyles, Style as Styled, TuiSettings,
 };
 use climon2_monitor::SessionState;
+use elements::Elements;
 use ratatui::{
     buffer::Buffer,
     layout::Rect,
@@ -25,6 +26,10 @@ use ratatui::{
     text::Span,
 };
 use std::ffi::OsStr;
+
+mod elements;
+
+pub(crate) use elements::lay;
 
 /// Bright black, palette index 8 (SGR 90).
 const BRIGHT_BLACK: Color = Color::DarkGray;
@@ -46,6 +51,7 @@ pub(crate) struct Settings {
     highlights: Highlights<Styled>,
     /// `tui.theme.machine`, the machine chip's setting (#1474).
     machine: Styled,
+    elements: Elements<Styled>,
 }
 
 /// How each list draws its highlighted row.
@@ -80,6 +86,7 @@ impl Settings {
             selected: TuiSettings::default().theme.drawer.styles.selected,
             highlights: Highlights::of(&TuiSettings::default()),
             machine: TuiSettings::default().theme.machine,
+            elements: Elements::of(&TuiSettings::default()),
         }
     }
 
@@ -97,6 +104,7 @@ impl Settings {
             selected: tui.theme.drawer.styles.selected,
             highlights: Highlights::of(tui),
             machine: tui.theme.machine,
+            elements: Elements::of(tui),
         }
     }
 }
@@ -125,6 +133,7 @@ pub(crate) struct Theme {
     highlights: Highlights<Highlight>,
     /// The machine chip's style as drawn.
     machine: Style,
+    elements: Elements<Style>,
     /// The host's colours, by which a block's letter is black or white.
     palette: Palette,
     /// That black and white: in 24-bit colour where the host takes it, as a
@@ -167,6 +176,7 @@ impl Theme {
                 palette: Highlight::new(Style::new(), None),
             },
             machine: Style::new(),
+            elements: Elements::default(),
             palette: *palette,
             inks: inks(settings.direct),
         };
@@ -185,6 +195,7 @@ impl Theme {
         };
         let chip = TuiSettings::default().theme.machine;
         theme.machine = theme.drawn((settings.machine, chip), fills);
+        theme.elements = settings.elements.drawn(theme, fills);
         theme
     }
 
@@ -284,14 +295,6 @@ impl Theme {
         Style::new().fg(self.inks[usize::from(white)]).bg(fill)
     }
 
-    /// A separator line, `drawer.separator`: bright black, or the default
-    /// foreground once the host shows bright black unreadable
-    /// (chrome.md, "The contrast check").
-    pub(crate) fn separator(self) -> Style {
-        let colour = [BRIGHT_BLACK, Color::Reset][usize::from(self.muted)];
-        Style::new().fg(self.colour(colour))
-    }
-
     /// A remote session's machine where it is plain text, in the small
     /// drawer's rows: bright black, or the default foreground once the host
     /// shows bright black unreadable, and no colour in monochrome.
@@ -306,14 +309,6 @@ impl Theme {
         let red = Style::new().fg(self.colour(Color::Red));
         let red = red.add_modifier(Modifier::BOLD);
         [self.machine_text(), red][usize::from(attention)]
-    }
-
-    /// The command palette's matched letters, `palette.match`: yellow and
-    /// bold (docs/tui/colours.md, "Theme settings").
-    pub(crate) fn palette_match(self) -> Style {
-        Style::new()
-            .fg(self.colour(Color::Yellow))
-            .add_modifier(Modifier::BOLD)
     }
 
     /// The machine chip's style, `tui.theme.machine`: reversed in the
@@ -620,6 +615,38 @@ pub(crate) mod tests {
     /// `Running`, `#003c1e`.
     pub(crate) const BRIGHT: Color = Color::Rgb(44, 44, 44);
     pub(crate) const BRIGHT_RUNNING: Color = Color::Rgb(44, 91, 67);
+
+    /// A host to draw a theme on.
+    #[derive(Clone, Copy, Debug)]
+    pub(crate) enum Host {
+        /// It has said nothing of its colours, nor that it takes 24-bit
+        /// colour.
+        Silent,
+        /// [`bright`]'s.
+        Bright,
+        /// [`Host::Bright`] with a bright black unreadable on its
+        /// background.
+        Unreadable,
+        /// [`Host::Bright`] with `NO_COLOR` set.
+        Monochrome,
+    }
+
+    /// The theme `config`, the text of a `config.toml`, makes on `host`.
+    pub(crate) fn themed(config: &str, host: Host) -> Theme {
+        let config = climon2_core::config::MonitorConfig::parse(config.as_bytes()).unwrap();
+        let mono = matches!(host, Host::Monochrome).then_some(OsStr::new("1"));
+        let direct = !matches!(host, Host::Silent);
+        let direct = direct.then_some(OsStr::new("truecolor"));
+        let mut palette = [Palette::default(), answered()][usize::from(direct.is_some())];
+        if matches!(host, Host::Unreadable) {
+            let slot = Slot::Index(8);
+            palette.keep(Reply {
+                slot,
+                rgb: [0x30; 3],
+            });
+        }
+        Theme::made(Settings::of(config.tui(), (mono, direct)), &palette)
+    }
 
     fn answered() -> Palette {
         let mut palette = Palette::default();

@@ -932,4 +932,37 @@ mod tests {
             assert!(rows[0].starts_with('╭'), "{rows:#?}");
         }
     }
+
+    /// KEY-08 and SET-01 (pure supplement, #2054): `palette.match` styles
+    /// the matched letters here too, on the highlighted row the other way
+    /// about where that is reversed and the letters are inverted.
+    #[test]
+    fn key_08_the_matched_letters_take_their_setting() {
+        use crate::theme::tests::{Host, themed};
+        let config = "[tui.theme.palette]\nmatch = { color = \"cyan\", inverted = true }\n";
+        let home = home();
+        let mut screen = closed(&home.layout);
+        screen.open();
+        for typed in b"key" {
+            screen.input(&bytes(&[*typed]));
+        }
+        for (host, highlighted) in [(Host::Silent, false), (Host::Bright, true)] {
+            let mut buffer = Buffer::empty(Rect::new(0, 0, 100, 40));
+            let look = Look {
+                theme: themed(config, host),
+                ..look(LINED)
+            };
+            screen.render(look, Rect::new(0, 1, 100, 39), &mut buffer);
+            let marked = |y: u16| -> Vec<(u16, bool)> {
+                let cells = (0..100).map(|x| (x, &buffer[(x, y)]));
+                let cells = cells.filter(|(_, cell)| cell.fg == Color::Cyan);
+                cells
+                    .map(|(x, cell)| (x, cell.modifier.contains(Modifier::REVERSED)))
+                    .collect()
+            };
+            // "Key bindings", highlighted, and "Direct keys mode".
+            assert_eq!(marked(9), [4, 5, 6].map(|x| (x, highlighted)), "{host:?}");
+            assert_eq!(marked(10), [11, 12, 13].map(|x| (x, true)), "{host:?}");
+        }
+    }
 }

@@ -618,3 +618,86 @@ fn drw_08_deletes_buttons_take_the_focus_on_a_host_without() {
         answers: false,
     });
 }
+
+/// Whether every letter of `text`, where `terminal` first shows it, is in
+/// `ink`, bold if `bold` and not reversed.
+fn inked(terminal: &Terminal, text: &str, ink: AnsiColor, bold: bool) -> bool {
+    let screen = terminal.screen();
+    let mut lines = screen.lines().enumerate();
+    let found = lines.find_map(|(row, line)| line.find(text).map(|at| (row, &line[..at])));
+    let Some((row, before)) = found else {
+        return false;
+    };
+    let cells = terminal.cells(row);
+    let cells = cells.iter().skip(before.chars().count());
+    let mut cells = cells.take(text.chars().count());
+    cells.all(|cell| {
+        (drawn(cell), cell.rendition.bold) == ((Color::Default, Color::Ansi(ink), false), bold)
+    })
+}
+
+/// SET-01, CHR-02, DRW-02, KEY-07 and CHR-11 (Monitor, #2054): with each
+/// set in `config.toml`, `bar.control` styles the band's control slot,
+/// `drawer.separator` the small drawer's rules, `palette.match`, `.keys`
+/// and `.unavailable` what they name in the command palette, and
+/// `drawer.title` the sessions list's title.
+#[test]
+fn set_01_the_theme_settings_style_the_elements_they_name() {
+    let package = Package::new();
+    let config = "[tui.theme.bar]\ncontrol = { color = \"magenta\", bold = true }\n\
+         [tui.theme.drawer]\nseparator = { color = \"blue\" }\n\
+         title = { color = \"cyan\", bold = false }\n\
+         [tui.theme.palette]\nmatch = { color = \"red\", bold = false }\n\
+         keys = { color = \"green\", bold = true }\n\
+         unavailable = { color = \"blue\" }\n\
+         highlight = { inverted = false, brighten = false }\n";
+    configure(&package, true, config);
+    // One row's rule stays clear of the other's frame.
+    session(&package, "Alpha", &[]);
+    session(&package, "B", &[]);
+    let host = Host {
+        chrome: true,
+        answers: false,
+    };
+    let mut terminal = monitor(&package, host);
+    select(&mut terminal, "Alpha");
+    let rule = "─".repeat(SMALL);
+    until(&terminal, "the control slot and the rule", || {
+        inked(&terminal, "Controlling", AnsiColor::Magenta, true)
+            && inked(&terminal, &rule, AnsiColor::Blue, false)
+    });
+    terminal.send("\x10").unwrap();
+    until(&terminal, "the palette", || {
+        terminal.screen().contains("Type a command")
+    });
+    terminal.send("exit").unwrap();
+    until(&terminal, "the matched letters and the keys", || {
+        inked(&terminal, "Exit", AnsiColor::Red, false)
+            && inked(&terminal, "Ctrl+5 then X", AnsiColor::Green, true)
+    });
+    terminal.send("\x7f\x7f\x7f\x7ftake").unwrap();
+    until(&terminal, "a command that cannot run", || {
+        inked(&terminal, "Take", AnsiColor::Red, false)
+            && inked(&terminal, "control  ", AnsiColor::Blue, false)
+            && inked(
+                &terminal,
+                "Only on the take control screen",
+                AnsiColor::Blue,
+                false,
+            )
+    });
+    terminal.send(ESCAPE).unwrap();
+    until(&terminal, "the palette closed", || {
+        !terminal.screen().contains("Take control")
+    });
+    terminal.send("\x07").unwrap();
+    until(&terminal, "the sessions list's title", || {
+        inked(&terminal, " sessions ", AnsiColor::Cyan, false)
+    });
+    terminal.send(ESCAPE).unwrap();
+    until(&terminal, "the sessions list closed", || {
+        climon2_test_term::drawer::large(&terminal.screen()).is_none()
+    });
+    exited(terminal);
+    finished(&package);
+}

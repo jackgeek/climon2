@@ -760,12 +760,16 @@ title. A toast border under `theme.toast` reads only `color`. The frame of a
 session with a colour follows that colour, and the line round a box such as the
 palette is gray; neither has a setting.
 
-The monitor checks these settings but does not act on them yet, and draws those
-elements at their defaults: `drawer.title`, `drawer.separator`,
-`palette.match`, `palette.keys`, `palette.unavailable`, and everything under
-`bar`.
+`drawer.title` styles the title of the sessions list, and `drawer.separator`
+the lines between the rows of the sessions drawer. `palette.match` styles the
+letters a search matched on the key bindings screen too.
 
- `drawer.background` colours the drawers with chrome
+`bar.control` styles who controls the session, `bar.mode` the key mode, cyan
+unless you set it, and `bar.error` an error of the session, red unless you set
+it. A notice in the same place, such as that a copy was sent, keeps your
+terminal's text colour.
+
+`drawer.background` colours the drawers with chrome
 off: `"auto"` blends your terminal's own background slightly toward its text
 colour, `"default"` draws no tint, and any colour paints it.
 

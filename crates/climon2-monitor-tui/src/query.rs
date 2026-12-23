@@ -9,6 +9,7 @@ use crate::{
     field,
     paint::HostCursor,
     router::{Begin, Key, Pasted, Routed},
+    theme,
 };
 use climon2_monitor::search::{Edit, Search};
 use ratatui::{buffer::Buffer, layout::Rect, style::Style};
@@ -95,7 +96,8 @@ pub(crate) fn draw(
 pub(crate) fn mark(letters: &[usize], shown: usize, row: Rect, style: Style, buffer: &mut Buffer) {
     let letters = letters.iter().filter(|letter| **letter < shown);
     for letter in letters {
-        buffer[(row.x + cells(*letter), row.y)].set_style(style);
+        let cell = Rect::new(row.x + cells(*letter), row.y, 1, 1);
+        theme::lay(buffer, cell, style);
     }
 }
 

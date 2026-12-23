@@ -9,8 +9,9 @@ use super::{
     Place,
     draw::{Look, ruled},
 };
+use crate::theme;
 use climon2_monitor::{SessionState, View};
-use ratatui::{buffer::Buffer, layout::Rect};
+use ratatui::{buffer::Buffer, layout::Rect, style::Style};
 use unicode_width::UnicodeWidthStr;
 
 /// The cells of a line a cue leaves at its ends, for the selected row's
@@ -58,8 +59,11 @@ fn cue(look: &Look<'_>, (arrow, hidden): (&str, &[View]), line: Rect, buffer: &m
     let fits = counted.width() + ENDS <= cells;
     let text = [format!(" {arrow} "), counted][usize::from(fits)].clone();
     let before = cells.saturating_sub(text.width()) / 2;
-    let style = look.theme.cue(asks(hidden));
-    buffer.set_stringn(line.x + before as u16, line.y, text, cells, style);
+    let x = line.x + before as u16;
+    let (end, _) = buffer.set_stringn(x, line.y, text, cells, Style::new());
+    let drawn = Rect::new(x, line.y, end - x, 1);
+    // In its own style alone, whatever `drawer.separator` gives the rule.
+    theme::restyle(buffer, drawn, look.theme.cue(asks(hidden)));
 }
 
 #[cfg(test)]
@@ -69,7 +73,10 @@ mod tests {
         tests::{id, letters, lines, listing},
     };
     use super::*;
-    use crate::theme::Theme;
+    use crate::theme::{
+        Theme,
+        tests::{Host, themed},
+    };
     use climon2_core::config::tui::Width;
     use climon2_monitor::annotations::Name;
     use ratatui::style::{Color, Modifier};
@@ -286,6 +293,34 @@ mod tests {
                     "{shape:?} {width} {list} {at}: {line}"
                 );
             }
+        }
+    }
+
+    /// DRW-13 and SET-01 (pure supplement, #2054): a cue keeps its own
+    /// style on a rule `drawer.separator` styles, so one that stands for a
+    /// session needing attention is still told from one that does not; the
+    /// rule either side is as set, where it takes a row's place too.
+    #[test]
+    fn drw_13_the_cue_keeps_its_style_on_a_styled_rule() {
+        let config = "[tui.theme.drawer]\n\
+             separator = { color = \"green\", bold = true, inverted = true }\n";
+        let mut rows = letters(6);
+        rows[0].state = SessionState::NeedsAttention;
+        let place = listing(Shape::OneLine, 20, 5);
+        for (host, rule, gray, red) in [
+            (Host::Silent, Color::Green, Color::DarkGray, Color::Red),
+            (Host::Monochrome, Color::Reset, Color::Reset, Color::Reset),
+        ] {
+            let buffer = drawn(themed(config, host), &rows, (2, place));
+            let shown = |x, y| (buffer[(x, y)].fg, buffer[(x, y)].modifier);
+            let styled = (rule, Modifier::BOLD | Modifier::REVERSED);
+            for y in [1, 6] {
+                assert_eq!([shown(0, y), shown(19, y)], [styled; 2], "{host:?} {y}");
+            }
+            let above = (red, Modifier::BOLD);
+            assert_eq!([shown(6, 1), shown(13, 1)], [above; 2], "{host:?}");
+            let below = (gray, Modifier::empty());
+            assert_eq!([shown(6, 6), shown(13, 6)], [below; 2], "{host:?}");
         }
     }
 }

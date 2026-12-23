@@ -17,7 +17,7 @@ use climon2_monitor::truncate;
 use ratatui::{
     buffer::Buffer,
     layout::{Margin, Rect},
-    style::{Color, Style},
+    style::{Color, Modifier, Style},
     symbols::border::ROUNDED,
     text::Line,
     widgets::{Block, Clear, Paragraph, Widget},
@@ -28,6 +28,10 @@ use unicode_width::UnicodeWidthStr;
 /// dialog: smaller, the dialog fills the area under the band.
 const ROOMY_COLS: u16 = 42;
 const ROOMY_ROWS: u16 = 10;
+
+/// How a dialog's title is drawn unless a setting styles it: bold, in the
+/// default foreground.
+pub(crate) const TITLE: Style = Style::new().fg(Color::Reset).add_modifier(Modifier::BOLD);
 
 /// How wide a dialog capped at `cap` cells is on a host `cols` wide.
 pub(crate) fn across(cols: u16, cap: u16) -> u16 {
@@ -95,6 +99,9 @@ pub(crate) struct Look {
     pub(crate) lined: bool,
     /// The line's gray ([`crate::theme::Colours::dialog_line`]).
     pub(crate) line: Color,
+    /// Its title: [`TITLE`], but for the sessions list's, which is a
+    /// drawer's ([`Theme::drawer_title`]).
+    pub(crate) title: Style,
     /// The drawers' background, if it can be made.
     pub(crate) tint: Option<Color>,
     /// What darkens the cells behind it.
@@ -156,7 +163,7 @@ impl Look {
         inside(area, !title.is_empty(), self.lined)
     }
 
-    /// The bold `title`: in the top edge after `╭─`, a space each side, or
+    /// The `title`: in the top edge after `╭─`, a space each side, or
     /// on the first row a cell in without a line.
     fn title(self, area: Rect, title: &str, buffer: &mut Buffer) {
         let (lead, pad) = [(1, ""), (2, " ")][usize::from(self.lined)];
@@ -164,10 +171,9 @@ impl Look {
         if title.is_empty() || area.height == 0 || room == 0 {
             return;
         }
-        let plain = Style::new().fg(Color::Reset).bold();
         let title = format!("{pad}{title}{pad}");
         let title = truncate(&title, room);
-        buffer.set_string(area.x + lead, area.y, title, plain);
+        buffer.set_string(area.x + lead, area.y, title, self.title);
     }
 
     /// A rule across the dialog in `area` on host row `y`, joined to its
@@ -238,13 +244,13 @@ pub(crate) fn cells(count: usize) -> u16 {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use ratatui::style::Modifier;
 
     /// How a dialog is drawn with chrome on, and with it off, on a host
     /// that reported no colours.
     pub(crate) const LINED: Look = Look {
         lined: true,
         line: Color::DarkGray,
+        title: TITLE,
         tint: None,
         backdrop: Backdrop::NONE,
         track: Color::DarkGray,

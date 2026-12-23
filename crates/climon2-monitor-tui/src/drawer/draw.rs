@@ -72,6 +72,7 @@ impl Look<'_> {
         dialog::Look {
             lined,
             line: self.line,
+            title: self.theme.drawer_title(),
             tint: self.tint,
             // The screen darkens what lies behind this one, which slides
             // and is drawn on its own.
@@ -223,6 +224,20 @@ fn put(buffer: &mut Buffer, area: Rect, text: &str, style: Style) {
 /// joins that like a tab.
 fn tab(line: Style, slot: Slot, buffer: &mut Buffer) {
     let Rect { x, y, width, .. } = slot.lines;
+    // It lies over the rules, of whose style nothing shows through: the
+    // drawer's background is that of the cell at the row's edge.
+    let bare = Style::reset().bg(buffer[(x, y)].bg);
+    let rules = [
+        Some(Rect {
+            y: y - 1,
+            height: 1,
+            ..slot.lines
+        }),
+        slot.rule(),
+    ];
+    for rule in rules.into_iter().flatten() {
+        buffer.set_style(rule, bare);
+    }
     let across = usize::from(width);
     let last = slot.lines.right() - 1;
     buffer.set_stringn(x, y - 1, "▄".repeat(across), across, line);
@@ -302,7 +317,7 @@ fn set_apart(look: &Look<'_>, area: Rect, line: Style, buffer: &mut Buffer) {
 mod tests {
     use super::super::tests::{id, letters};
     use super::*;
-    use crate::theme::tests::{BRIGHT, BRIGHT_RUNNING, bright};
+    use crate::theme::tests::{BRIGHT, BRIGHT_RUNNING, Host, bright, themed};
     use climon2_core::config::tui::Width;
 
     /// The focused drawer 20 wide, with chrome off, on the tint `tint`: two
@@ -443,5 +458,96 @@ mod tests {
             (resting(1), resting(10)),
             (Color::Reset, Color::Rgb(0, 60, 30))
         );
+    }
+
+    /// DRW-02 and SET-01 (pure supplement, #2054): `drawer.separator`
+    /// styles the rule along the drawer's top and the one after each row,
+    /// on the tint or without one, and nothing else: the selected row's
+    /// frame lies over the rules in its own style, on the drawer's own
+    /// background.
+    #[test]
+    fn drw_02_the_separator_setting_styles_every_rule_and_not_the_frame() {
+        let config = "[tui.theme.drawer]\n\
+             separator = { color = \"green\", bold = true, italic = true, fill = true }\n\
+             title = { color = \"red\" }\n";
+        let rows = letters(3);
+        let drawer = SessionsDrawer::new(true, Width::Cells(20));
+        for tint in [None, Some(Color::Rgb(16, 16, 16))] {
+            let look = Look {
+                rows: &rows,
+                theme: themed(config, Host::Bright),
+                tint,
+                line: Color::DarkGray,
+                track: Color::DarkGray,
+                selected: Some(&id(1)),
+                keys: false,
+                strip: None,
+                unsupported: false,
+            };
+            let place = Place {
+                area: Rect::new(0, 0, 20, 13),
+                edge: Edge::Ruled {
+                    framed: tint.is_none(),
+                    shape: Shape::Lines,
+                },
+            };
+            let mut buffer = Buffer::empty(place.area);
+            drawer.render(&look, place, &mut buffer);
+            let shown = |y| {
+                let cell = &buffer[(5, y)];
+                (cell.symbol(), cell.fg, cell.bg, cell.modifier)
+            };
+            let bold = Modifier::BOLD | Modifier::ITALIC;
+            let rule = ("─", Color::Green, Color::Rgb(0, 60, 30), bold);
+            assert_eq!([shown(0), shown(12)], [rule; 2]);
+            let resting = tint.unwrap_or_default();
+            let edge = |symbol| (symbol, Color::DarkGray, resting, Modifier::empty());
+            assert_eq!([shown(4), shown(8)], [edge("▄"), edge("▀")]);
+            let green = buffer.content.iter().filter(|cell| cell.symbol() != "─");
+            assert!(green.clone().all(|cell| cell.modifier & bold != bold));
+            assert!(green.clone().all(|cell| cell.fg != Color::Red));
+        }
+    }
+
+    /// CHR-11 and SET-01 (pure supplement, #2054): `drawer.title` styles
+    /// the sessions list's title, in the dialog's line or without one; its
+    /// line and rules stay the dialog's.
+    #[test]
+    fn chr_11_the_title_setting_styles_the_sessions_lists_title() {
+        let config = "[tui.theme.drawer]\nseparator = { color = \"red\" }\n\
+             title = { color = \"green\", bold = false, inverted = true }\n";
+        for (lined, plain) in [(true, "─"), (false, " ")] {
+            let look = Look {
+                rows: &[],
+                theme: themed(config, Host::Silent),
+                tint: None,
+                line: Color::DarkGray,
+                track: Color::DarkGray,
+                selected: None,
+                keys: true,
+                strip: None,
+                unsupported: false,
+            };
+            let place = Place {
+                area: Rect::new(0, 0, 30, 9),
+                edge: Edge::Dialog { lined },
+            };
+            let mut buffer = Buffer::empty(place.area);
+            empty(&look, place, &mut buffer);
+            let row = (0..30).map(|x| &buffer[(x, 0)]);
+            let titled = |cell: &&&ratatui::buffer::Cell| {
+                (cell.fg, cell.modifier) == (Color::Green, Modifier::REVERSED)
+            };
+            let row: Vec<_> = row.collect();
+            let title: String = row
+                .iter()
+                .filter(titled)
+                .map(|cell| cell.symbol())
+                .collect();
+            assert_eq!(title.trim(), "sessions");
+            assert_eq!(row[20].symbol(), plain);
+            assert_eq!(row[20].modifier, Modifier::empty());
+            assert!(buffer.content.iter().all(|cell| cell.fg != Color::Red));
+        }
     }
 }

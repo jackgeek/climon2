@@ -14,6 +14,12 @@ pub(crate) fn error<'a>(
     notice.or(own).or(late.then_some(LATE_INCOMPLETE))
 }
 
+/// Whether [`error`] says the session's `own` error: the `notice` wins over
+/// it.
+pub(super) fn failed(notice: Option<&str>, own: Option<&str>) -> bool {
+    notice.is_none() && own.is_some()
+}
+
 /// The host's top row reversed, or plain during a dropped key's `flash`
 /// (#1503): `text` from the left, clipped by display cell.
 pub(super) fn top_row(buffer: &mut Buffer, text: &str, flash: bool) {
@@ -192,5 +198,16 @@ mod tests {
         assert_eq!(slot(&model), "Controlling");
         model.scroll(1);
         assert_eq!(slot(&model), "History");
+    }
+
+    /// CHR-02 (pure supplement, #2054): only the session's own error, with
+    /// no notice over it, is an error; that discovery is incomplete is not.
+    #[test]
+    fn chr_02_only_the_sessions_own_error_is_one() {
+        let (notice, own) = (Some("copied"), Some("timed out"));
+        assert!(failed(None, own));
+        for (notice, own) in [(None, None), (notice, None), (notice, own)] {
+            assert!(!failed(notice, own), "{notice:?} {own:?}");
+        }
     }
 }
