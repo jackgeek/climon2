@@ -137,14 +137,30 @@ impl Browser {
     /// As [`Visitor::ask`].
     #[must_use]
     pub fn post(&self, path: &str, body: &str) -> Answer {
+        self.visitor.ask(&self.request(path, body))
+    }
+
+    /// The `POST` of `body` to `path` as its page sends it, stating the
+    /// page's build.
+    fn request(&self, path: &str, body: &str) -> Request {
         let target = format!("{path}?build={}", self.build);
-        let request = Request::new("POST", &target)
+        Request::new("POST", &target)
             .host(&self.local)
             .origin(&format!("http://{}", self.local))
             .header("Content-Type: application/json")
             .header(&format!("Content-Length: {}", body.len()))
-            .body(body.as_bytes());
-        self.visitor.ask(&request)
+            .body(body.as_bytes())
+    }
+
+    /// Enters the pairing code `code` as [`Self::enter`] does, and
+    /// returns every byte the web monitor sent back until it ended the
+    /// connection, status line and headers included, unchecked: what two
+    /// answers are compared by when they must be the same answer.
+    #[must_use]
+    pub fn enter_bytes(&self, code: &str, name: &str) -> Vec<u8> {
+        let body = serde_json::json!({ "code": code, "key": self.key_text(), "name": name });
+        let request = self.request("/pair", &body.to_string());
+        self.visitor.send(&request.bytes())
     }
 
     /// Enters the pairing code `code` as the user typed it, under the
