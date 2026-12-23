@@ -1,7 +1,7 @@
 //! How the small sessions drawer is drawn (sessions-drawer.md, "What a row
 //! shows"): each row its name and status, a blank line, and its title and
-//! machine, then a rule; the highlighted row reversed but for its status
-//! label; the selected row framed in half blocks like a tab; a rule along
+//! machine, then a rule; the highlighted row [highlighted](crate::highlight)
+//! while the drawer has the keys; the selected row framed in half blocks like a tab; a rule along
 //! the top, and the tint or an edge where no session frame sets the drawer
 //! apart. Where each row goes is [`super::rows`]'s. Pure.
 use super::{
@@ -10,6 +10,7 @@ use super::{
 };
 use crate::{
     dialog,
+    highlight::lit,
     paint::HostCursor,
     theme::{self, Theme},
 };
@@ -36,6 +37,9 @@ pub(crate) struct Look<'a> {
     /// The line of every dialog, the large drawer's included.
     pub(crate) line: Color,
     pub(crate) selected: Option<&'a SessionAt>,
+    /// Whether the keys go to the small drawer, which only then shows its
+    /// highlight.
+    pub(crate) keys: bool,
     /// A hub monitor's status strip for the large drawer's highlight.
     pub(crate) strip: Option<&'a str>,
 }
@@ -98,21 +102,22 @@ impl SessionsDrawer {
     }
 
     /// One row in `slot`: its first line, a blank line, its third line and
-    /// its rule. The highlight reverses its lines inside the margins, but
-    /// for the status label; the selected row is framed like a tab, over
+    /// its rule. The highlight fills its lines inside the margins, while
+    /// the drawer has the keys; the selected row is framed like a tab, over
     /// the rules above and below it.
     fn row(&self, look: &Look<'_>, row: &View, slot: Slot, buffer: &mut Buffer) {
-        if self.highlight.as_ref() == Some(&row.id) {
-            buffer.set_style(slot.inside(), Style::new().reversed());
-        }
+        let highlighted = look.keys && self.highlight.as_ref() == Some(&row.id);
+        let highlight = highlighted.then(|| look.theme.drawer_highlight());
         let selected = look.selected == Some(&row.id);
-        texts(look.theme, row, (slot, selected), buffer);
-        if let Some(rule) = slot.rule() {
-            ruled(look.theme, rule, buffer);
-        }
-        if selected {
-            tab(look.frame(), slot, buffer);
-        }
+        lit(highlight, slot.inside(), buffer, |buffer| {
+            texts(look.theme, row, (slot, selected), buffer);
+            if let Some(rule) = slot.rule() {
+                ruled(look.theme, rule, buffer);
+            }
+            if selected {
+                tab(look.frame(), slot, buffer);
+            }
+        });
     }
 }
 
@@ -243,5 +248,78 @@ fn set_apart(look: &Look<'_>, area: Rect, line: Style, buffer: &mut Buffer) {
                 buffer.set_string(x, y, "│", line);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{id, letters};
+    use super::*;
+    use crate::theme::tests::{BRIGHT, BRIGHT_RUNNING, bright};
+    use climon2_core::config::tui::Width;
+
+    /// The focused drawer 20 wide, with chrome off, on the tint `tint`: two
+    /// `Running` rows, the second highlighted and the `selected`th framed;
+    /// it has the `keys` or not.
+    fn drawn(selected: usize, tint: Option<Color>, keys: bool) -> Buffer {
+        let rows = letters(2);
+        let mut drawer = SessionsDrawer::new(false, Width::Cells(20));
+        drawer.step(&rows, Some(&id(1)));
+        let look = Look {
+            rows: &rows,
+            theme: bright(),
+            tint,
+            line: Color::DarkGray,
+            selected: Some(&id(selected)),
+            keys,
+            strip: None,
+        };
+        let place = Place {
+            area: Rect::new(0, 0, 20, 9),
+            edge: Edge::Ruled { framed: false },
+        };
+        let mut buffer = Buffer::empty(place.area);
+        drawer.render(&look, place, &mut buffer);
+        buffer
+    }
+
+    /// DRW-02 (pure supplement, #1477): where the host allows, the
+    /// highlighted row's three lines are brightened inside the margins,
+    /// `▶ ◀` on the selected row too, never a rule, the frame or another
+    /// row; every character keeps its colour and `Running`'s fill brightens
+    /// with the row, on a tint as well.
+    #[test]
+    fn drw_02_the_highlighted_row_brightens_inside_its_margins() {
+        for tint in [None, Some(Color::Rgb(16, 16, 16))] {
+            for selected in [0, 1] {
+                let buffer = drawn(selected, tint, true);
+                let plain = drawn(selected, tint, false);
+                // The label ends a cell sooner inside the frame.
+                let label = 9 - selected as u16..18 - selected as u16;
+                for (y, x) in (0..9).flat_map(|y| (0..20).map(move |x| (y, x))) {
+                    let (now, was) = (&buffer[(x, y)], &plain[(x, y)]);
+                    let inside = (5..8).contains(&y) && (1..18).contains(&x);
+                    let fill = [BRIGHT, BRIGHT_RUNNING];
+                    let fill = fill[usize::from(y == 5 && label.contains(&x))];
+                    let wanted = [was.bg, fill][usize::from(inside)];
+                    assert_eq!(now.bg, wanted, "{x},{y} {selected} {tint:?}");
+                    let kept = (now.symbol(), now.fg, now.modifier);
+                    assert_eq!(kept, (was.symbol(), was.fg, was.modifier), "{x},{y}");
+                }
+            }
+        }
+    }
+
+    /// DRW-02 (pure supplement, #1477): without the keys the drawer shows
+    /// no highlight, though it remembers the row.
+    #[test]
+    fn drw_02_no_highlight_shows_without_the_keys() {
+        let buffer = drawn(0, None, false);
+        assert!(buffer.content.iter().all(|cell| cell.bg != BRIGHT));
+        let resting = |x| buffer[(x, 5)].bg;
+        assert_eq!(
+            (resting(1), resting(10)),
+            (Color::Reset, Color::Rgb(0, 60, 30))
+        );
     }
 }

@@ -350,9 +350,12 @@ off, or under 8 rows, there is no frame and no padding, and the drawer keeps
 its tint or its bright black `│` edge.
 
 **The drawer focus cue.** While the sessions drawer has the keys,
-`Keys go to the sessions drawer · Esc returns to the session` sits in the
-frame's bottom edge, so it covers no output. Without the frame it is drawn
-reversed on the session's last line. It goes when the keys leave the drawer.
+`Keys go to the sessions drawer · Esc returns to the session` sits centred in
+the frame's bottom edge, so it covers no output, reversed in the colour the
+session's name is drawn in, or in the default colours without one. Without
+the frame it is drawn reversed in the default colours on the session's last
+line. It is cut with `…` where it does not fit. It goes when the keys leave
+the drawer, to a dialog or a confirmation too.
 
 **Colour preview.** While a colour is being picked in the
 [annotations editor](annotations.md), the session frame, the selected row's

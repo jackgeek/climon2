@@ -81,7 +81,7 @@ impl Screen {
             return None;
         }
         let status = self.shown(scene);
-        let line = band::line(&status, scene.theme);
+        let (line, colour) = (band::line(&status, scene.theme), status.colour);
         let spots = self.status(scene, &status, buffer, slid);
         self.spots = spots;
         let below = self.canvas_area(slid);
@@ -102,6 +102,7 @@ impl Screen {
         let tab = scene.session.as_ref().and_then(history::tab);
         let area = self.tab_area(slid, below);
         history::draw(tab, buffer, area, (line, scene.flash));
+        self.cue(scene, (slid.1, below), colour, buffer);
         let shows = |cursor: &HostCursor| below.contains((cursor.column, cursor.row).into());
         cursor.filter(shows)
     }

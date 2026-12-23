@@ -609,6 +609,7 @@ pub(super) mod tests {
             tint,
             line: ratatui::style::Color::DarkGray,
             selected,
+            keys: true,
             strip: None,
         };
         drawer.render(&look, place, &mut buffer);
@@ -949,6 +950,7 @@ pub(super) mod tests {
                     tint: None,
                     line: Color::Rgb(7, 7, 7),
                     selected: Some(&rows[0].id),
+                    keys: true,
                     strip: None,
                 };
                 let mut buffer = Buffer::empty(PLACE.area);

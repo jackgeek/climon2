@@ -333,6 +333,7 @@ mod tests {
             tint: None,
             line: ratatui::style::Color::DarkGray,
             selected,
+            keys: true,
             strip,
         };
         let cursor = large.render(&look, place, &mut buffer);

@@ -22,6 +22,7 @@ mod frames;
 #[cfg(test)]
 #[path = "../tests/support/give_up.rs"]
 mod give_up;
+mod highlight;
 mod host;
 mod interface;
 mod keys;

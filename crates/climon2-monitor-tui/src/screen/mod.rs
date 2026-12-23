@@ -25,6 +25,7 @@ use unicode_width::UnicodeWidthStr;
 mod band;
 mod canvas;
 mod covering;
+mod cue;
 mod editing;
 mod fade;
 mod frame;

@@ -2,12 +2,16 @@
 //! each session state's label in the colour and style its
 //! `tui.theme.status` setting gives it, padded one space each side, never
 //! dim; a filled label on its colour mixed into the host's background where
-//! the host reported its colours and takes 24-bit colour (#1473); bright
+//! the host reported its colours and takes 24-bit colour (#1473), and so
+//! the highlight on the brightened background (#1477); bright
 //! black labels left at their default in the default foreground once the
 //! host's colours show bright black unreadable against the background; and
 //! no colour at all in monochrome, `tui.color = "never"` or `NO_COLOR` set
 //! and not empty, where bold and inverted still apply. Pure.
-use crate::palette::{Ground, Palette, Reply};
+use crate::{
+    highlight::Highlight,
+    palette::{Ground, Palette, Reply},
+};
 use climon2_core::config::tui::{
     Background, Color as Setting, StatusStyles, Style as Styled, TuiSettings,
 };
@@ -37,6 +41,26 @@ pub(crate) struct Settings {
     /// `drawer.selected`: the frame of a session without a colour, and the
     /// selected row's title.
     selected: Styled,
+    highlights: Highlights<Styled>,
+}
+
+/// How each list draws its highlighted row.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct Highlights<T> {
+    /// `drawer.highlight`: the sessions drawer's and the links dialog's.
+    drawer: T,
+    /// `palette.highlight`: the command palette's.
+    palette: T,
+}
+
+impl Highlights<Styled> {
+    /// The highlights `tui` sets.
+    fn of(tui: &TuiSettings) -> Self {
+        Self {
+            drawer: tui.theme.drawer.styles.highlight,
+            palette: tui.theme.palette.highlight,
+        }
+    }
 }
 
 impl Settings {
@@ -50,6 +74,7 @@ impl Settings {
             direct: false,
             status: StatusStyles::default(),
             selected: TuiSettings::default().theme.drawer.styles.selected,
+            highlights: Highlights::of(&TuiSettings::default()),
         }
     }
 
@@ -65,6 +90,7 @@ impl Settings {
             direct: direct(colorterm),
             status: tui.theme.status,
             selected: tui.theme.drawer.styles.selected,
+            highlights: Highlights::of(tui),
         }
     }
 }
@@ -90,6 +116,7 @@ pub(crate) struct Theme {
     /// (`drawer.selected`).
     line: Color,
     title: Style,
+    highlights: Highlights<Highlight>,
 }
 
 impl Theme {
@@ -111,6 +138,10 @@ impl Theme {
             labels: [Style::new(); 20],
             line: Color::Reset,
             title: Style::new(),
+            highlights: Highlights {
+                drawer: Highlight::new(Style::new(), None),
+                palette: Highlight::new(Style::new(), None),
+            },
         };
         theme.line = theme.colour(converted(settings.selected.color));
         // A fill needs colour and a host that takes 24-bit colour.
@@ -121,6 +152,12 @@ impl Theme {
         theme.title = Style {
             fg: None,
             ..theme.drawn((settings.selected, settings.selected), fills)
+        };
+        let default = Highlights::of(&TuiSettings::default());
+        let set = settings.highlights;
+        theme.highlights = Highlights {
+            drawer: theme.highlight((set.drawer, default.drawer), fills),
+            palette: theme.highlight((set.palette, default.palette), fills),
         };
         theme
     }
@@ -152,14 +189,16 @@ impl Theme {
     /// `default`: the contrast check covers its colour only when left at
     /// the default (chrome.md, "The contrast check"); a fill shows only
     /// where `fills`, the host's colours, may be drawn, and only when not
-    /// inverted.
+    /// inverted; the brightened fill, drawn there too, is never inverted.
     fn drawn(self, (set, default): (Styled, Styled), fills: Option<&Palette>) -> Style {
         let colour = converted(set.color);
         let checked = set.color == default.color;
         let fg = [self.colour(colour), self.readable(colour)][usize::from(checked)];
+        let bright = fills.filter(|_| set.brighten);
+        let bright = bright.and_then(|palette| palette.brightened(Color::Reset, Ground::Back));
         let styles = [
             (set.bold, Modifier::BOLD),
-            (set.inverted, Modifier::REVERSED),
+            (set.inverted && bright.is_none(), Modifier::REVERSED),
             (set.italic, Modifier::ITALIC),
         ];
         let on = styles.into_iter().filter(|(on, _)| *on);
@@ -168,7 +207,29 @@ impl Theme {
         let fill = fills
             .filter(|_| set.fills())
             .and_then(|palette| palette.fill(fg));
-        fill.map_or(style, |[r, g, b]| style.bg(Color::Rgb(r, g, b)))
+        bright
+            .or(fill)
+            .map_or(style, |[r, g, b]| style.bg(Color::Rgb(r, g, b)))
+    }
+
+    /// The highlight drawn as `set` says, its setting, whose default is
+    /// `default`: brightened where `fills` allows, over the row's own text.
+    fn highlight(self, (set, default): (Styled, Styled), fills: Option<&Palette>) -> Highlight {
+        let style = self.drawn((set, default), fills);
+        let host = fills.filter(|host| set.brighten && host.defaults());
+        let under = host.map_or(style, |_| Style { bg: None, ..style });
+        Highlight::new(under, host.copied())
+    }
+
+    /// The highlighted row of the sessions drawer, small or large, and of
+    /// the links dialog's table.
+    pub(crate) fn drawer_highlight(self) -> Highlight {
+        self.highlights.drawer
+    }
+
+    /// The command palette's highlighted entry.
+    pub(crate) fn palette_highlight(self) -> Highlight {
+        self.highlights.palette
     }
 
     /// The style of `state`'s label: its colour and style as its setting
@@ -393,12 +454,113 @@ pub(crate) fn converted(colour: Setting) -> Color {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::palette::Slot;
 
     fn style(colour: Color, modifier: Modifier) -> Style {
         Style::new().fg(colour).add_modifier(modifier)
+    }
+
+    /// A host that takes 24-bit colour and reported a foreground of 200 on
+    /// black, green as `#00c864` and yellow as `#c86400`, with the default
+    /// settings: its highlight is [`BRIGHT`].
+    pub(crate) fn bright() -> Theme {
+        Theme::made(direct(StatusStyles::default()), &answered())
+    }
+
+    /// Black moved 22% toward 200, and so [`bright`]'s fill behind
+    /// `Running`, `#003c1e`.
+    pub(crate) const BRIGHT: Color = Color::Rgb(44, 44, 44);
+    pub(crate) const BRIGHT_RUNNING: Color = Color::Rgb(44, 91, 67);
+
+    fn answered() -> Palette {
+        let mut palette = Palette::default();
+        for (slot, rgb) in [
+            (Slot::Foreground, [200; 3]),
+            (Slot::Background, [0; 3]),
+            (Slot::Index(2), [0, 200, 100]),
+            (Slot::Index(3), [200, 100, 0]),
+        ] {
+            palette.keep(Reply { slot, rgb });
+        }
+        palette
+    }
+
+    /// SET-01 (pure supplement, #1477): each highlight follows its own
+    /// setting: brightened, `inverted` and `fill` ignored, where the host
+    /// reported both default colours and takes 24-bit colour, and otherwise
+    /// inverted, as it is with `brighten` off, over `fill` too; its other
+    /// styles apply in both.
+    #[test]
+    fn set_01_the_highlights_brighten_where_the_host_allows_and_else_invert() {
+        let mut tui = TuiSettings::default();
+        let truecolor = Some(OsStr::new("truecolor"));
+        let of = |tui: &TuiSettings, no_color, colorterm, palette: &Palette| {
+            let settings = Settings::of(tui, (no_color, colorterm));
+            let theme = Theme::made(settings, palette);
+            (theme.drawer_highlight(), theme.palette_highlight())
+        };
+        let bright = Highlight::new(style(Color::Reset, Modifier::empty()), Some(answered()));
+        let inverted = Highlight::new(style(Color::Reset, Modifier::REVERSED), None);
+        let all = (bright, bright);
+        assert_eq!(of(&tui, None, truecolor, &answered()), all);
+        let mut half = Palette::default();
+        half.keep(Reply {
+            slot: Slot::Background,
+            rgb: [0; 3],
+        });
+        let mono = Some(OsStr::new("1"));
+        for (no_color, colorterm, palette) in [
+            (None, None, answered()),
+            (mono, truecolor, answered()),
+            (None, truecolor, half),
+            (None, truecolor, Palette::default()),
+        ] {
+            let shown = of(&tui, no_color, colorterm, &palette);
+            assert_eq!(shown, (inverted, inverted), "{no_color:?} {colorterm:?}");
+        }
+        tui.theme.drawer.styles.highlight.brighten = false;
+        tui.theme.drawer.styles.highlight.fill = true;
+        tui.theme.palette.highlight = Styled {
+            color: Setting::Ansi(8),
+            bold: true,
+            fill: true,
+            ..tui.theme.palette.highlight
+        };
+        let gray = style(Color::DarkGray, Modifier::BOLD);
+        let set = Highlight::new(gray, Some(answered()));
+        let shown = of(&tui, None, truecolor, &answered());
+        assert_eq!(shown, (inverted, set));
+        // Bright black the host shows unreadable stays, as it is set.
+        let mut unreadable = answered();
+        unreadable.keep(Reply {
+            slot: Slot::Index(8),
+            rgb: [0x30; 3],
+        });
+        let set = Highlight::new(gray, Some(unreadable));
+        let shown = of(&tui, None, truecolor, &unreadable);
+        assert_eq!(shown, (inverted, set));
+    }
+
+    /// SET-01 (pure supplement, #1477): `brighten` on any style, here a
+    /// label's, draws it on the brightened background in its colour, over
+    /// `fill` and `inverted`; where that cannot be drawn `inverted` is used.
+    #[test]
+    fn set_01_a_label_set_to_brighten_is_not_inverted_while_it_is_drawn() {
+        let mut status = StatusStyles::default();
+        status.running.brighten = true;
+        status.running.inverted = true;
+        let running = |settings, palette: &Palette| {
+            Theme::made(settings, palette).status(SessionState::Running)
+        };
+        let green = Style::new().fg(Color::Green);
+        assert_eq!(running(direct(status), &answered()), green.bg(BRIGHT));
+        let inverted = green.add_modifier(Modifier::REVERSED);
+        assert_eq!(running(direct(status), &Palette::default()), inverted);
+        status.running.inverted = false;
+        assert_eq!(running(direct(status), &answered()), green.bg(BRIGHT));
+        assert_eq!(running(direct(status), &Palette::default()), green);
     }
 
     /// A palette whose bright black and background have the contrast ratio
@@ -608,6 +770,7 @@ mod tests {
                 inverted: false,
                 italic: true,
                 fill: true,
+                brighten: false,
             },
             ..StatusStyles::default()
         };

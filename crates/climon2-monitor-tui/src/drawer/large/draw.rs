@@ -2,8 +2,7 @@
 //! layout"): a [dialog](crate::dialog), the search on the first line
 //! inside, a rule under it, one line per matching row with the status column, the machine
 //! column while a relay is remembered and `name • title`, the name in the
-//! session's colour; the highlighted row reversed but for its status
-//! label, a `▌` marking the selected session;
+//! session's colour; the highlighted row [highlighted](crate::highlight), a `▌` marking the selected session;
 //! the highlighted row's annotations in the right half, split off by a
 //! `│` in the dialog's line while there are 60 cells inside; and a hub monitor's
 //! status strip, or why the search refused an edit, on the last line.
@@ -11,6 +10,7 @@
 use super::{Large, Parts};
 use crate::{
     drawer::{Edge, Look, Place, coloured, frame},
+    highlight::lit,
     paint::HostCursor,
     screen, theme,
 };
@@ -79,9 +79,9 @@ impl Large {
     }
 
     /// One row on `line`, its status and machine `columns` before its
-    /// label, the whole cut at its end: reversed while highlighted but for
-    /// its status label, its first `status` cells, which take its state's
-    /// style alone; any name in the session's colour; marked and its title
+    /// label, the whole cut at its end: highlighted across `line`; its
+    /// status label, its first `status` cells, in its state's style alone;
+    /// any name in the session's colour; marked and its title
     /// bold while selected.
     fn row(
         &self,
@@ -92,28 +92,29 @@ impl Large {
     ) {
         let highlighted = self.highlight.as_ref() == Some(&row.id);
         let selected = look.selected == Some(&row.id);
-        let style = [Style::new(), Style::new().reversed()][usize::from(highlighted)];
+        let highlight = highlighted.then(|| look.theme.drawer_highlight());
         let bold = [Modifier::empty(), Modifier::BOLD][usize::from(selected)];
-        buffer.set_style(line, style);
         let after = Rect {
             x: line.x + 1,
             width: line.width.saturating_sub(1),
             ..line
         };
         let text = format!("{columns}{}", screen::named(&row.annotations, &row.label));
-        text_at(buffer, after, &text, style);
         let name = row.annotations.name.as_ref();
         let name = name.map_or(0, |name| name.as_str().width());
         let name = cells(after, columns.width(), name);
-        buffer.set_style(name, coloured(look.theme, &row.annotations));
         let title = row.label.width();
         let title = cells(after, text.width().saturating_sub(title), title);
-        buffer.set_style(title, Style::new().add_modifier(bold));
         let status = cells(after, 0, status);
-        theme::restyle(buffer, status, look.theme.status(row.state));
-        if selected {
-            marker(look, line, buffer);
-        }
+        lit(highlight, line, buffer, |buffer| {
+            text_at(buffer, after, &text, Style::new());
+            buffer.set_style(name, coloured(look.theme, &row.annotations));
+            buffer.set_style(title, Style::new().add_modifier(bold));
+            theme::restyle(buffer, status, look.theme.status(row.state));
+            if selected {
+                marker(look, line, buffer);
+            }
+        });
     }
 
     /// The highlighted row's annotations, read-only, one cell in from the
@@ -347,6 +348,7 @@ mod tests {
             tint: None,
             line: ratatui::style::Color::DarkGray,
             selected: Some(&selected),
+            keys: true,
             strip: None,
         };
         let mut buffer = Buffer::empty(place.area);
@@ -477,6 +479,45 @@ mod tests {
         }
     }
 
+    /// DRW-02 (pure supplement, large layout, #1477): where the host allows,
+    /// the highlighted row is brightened across the list, the selected
+    /// row's mark and its status label's fill with it, every character
+    /// keeping its colour; no other row changes.
+    #[test]
+    fn the_highlighted_row_brightens_across_the_list() {
+        use crate::theme::tests::{BRIGHT, BRIGHT_RUNNING, bright};
+        let mut rows = annotated(&[
+            ("local", "api", Some(Colour::Cyan), "vim"),
+            ("local", "web", None, "top"),
+        ]);
+        rows[0].state = climon2_monitor::SessionState::Running;
+        let large = Large::new((4096, false), &rows, Some(&id(0)));
+        let place = Place {
+            area: Rect::new(0, 0, 40, 6),
+            edge: crate::drawer::Edge::Dialog { lined: true },
+        };
+        let look = Look {
+            rows: &rows,
+            theme: bright(),
+            tint: Some(Color::Rgb(16, 16, 16)),
+            line: Color::DarkGray,
+            selected: Some(&id(0)),
+            keys: false,
+            strip: None,
+        };
+        let mut buffer = Buffer::empty(place.area);
+        large.render(&look, place, &mut buffer);
+        // The label's text is `Idle`, a space each side.
+        for x in 1..39 {
+            let wanted = [BRIGHT, BRIGHT_RUNNING][usize::from((2..8).contains(&x))];
+            assert_eq!(buffer[(x, 3)].bg, wanted, "{x}");
+            assert_eq!(buffer[(x, 4)].bg, Color::Rgb(16, 16, 16), "{x}");
+        }
+        assert_eq!(buffer[(0, 3)].bg, Color::Rgb(16, 16, 16), "the line");
+        assert!(kept(&buffer, 0, |cell| cell.fg == Color::Cyan).contains("api"));
+        assert!(!buffer[(30, 3)].modifier.contains(Modifier::REVERSED));
+    }
+
     /// What `large` draws in `place` over `rows`, none selected, and the
     /// search's cursor.
     fn shown(large: &Large, rows: &[View], place: Place) -> (Vec<String>, Option<HostCursor>) {
@@ -486,6 +527,7 @@ mod tests {
             tint: None,
             line: ratatui::style::Color::DarkGray,
             selected: None,
+            keys: true,
             strip: None,
         };
         let mut buffer = Buffer::empty(place.area);

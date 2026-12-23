@@ -151,6 +151,7 @@ impl Screen {
             tint: scene.tint,
             line: scene.colours.dialog_line(),
             selected: scene.selected,
+            keys: scene.drawer_has_keys(),
             strip: scene.strip.as_deref(),
         };
         let drawing = Drawing {

@@ -359,7 +359,7 @@ fn glyph(rect: Rect, x: u16, y: u16) -> &'static str {
 
 /// Blanks each wide character that `rect`'s left edge would cut, so the
 /// host never covers the border with it.
-fn unwiden(rect: Rect, buffer: &mut Buffer) {
+pub(crate) fn unwiden(rect: Rect, buffer: &mut Buffer) {
     let Some(x) = rect.x.checked_sub(1) else {
         return;
     };
