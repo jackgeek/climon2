@@ -434,7 +434,8 @@ mod tests {
 
         // The file was read again: the web view's browser is gone from it.
         let place = starts_a_pairing(&mut hall, &desk);
-        hall.views.keep(&[phone.clone()], AT, &mut hall.site);
+        hall.views
+            .keep(std::slice::from_ref(&phone), AT, &mut hall.site);
         assert!(!hall.site.cancel(&place), "it was cancelled already");
         let place = starts_a_pairing(&mut hall, &phone);
         hall.views.keep(&[phone, laptop], AT, &mut hall.site);
