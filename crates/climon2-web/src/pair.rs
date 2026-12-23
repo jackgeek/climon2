@@ -1,24 +1,27 @@
 //! `c2 web pair` (resolution #1142, items 8 to 10): pairs a browser with
 //! the web monitor that runs for the climon2 home, over its command socket
-//! ([`crate::control`]). It shows the pairing code, then a dialog with
-//! the check number of the browser that entered it, the address that
-//! browser used and its name, and approves only when the user presses
-//! Approve there ([`approval`]).
+//! ([`crate::control`]). It settles the address to pair at ([`choice`]),
+//! shows the pairing code, with a QR code for a public address
+//! ([`invitation`]), then a dialog with the check number of the browser
+//! that entered the code, the address that browser used and its name, and
+//! approves only when the user presses Approve there ([`approval`]).
 //!
 //! - It needs a web monitor that runs and a terminal, and says so with
 //!   the climon2 error code when either is missing. Nothing is started
 //!   then.
 //! - What is typed or clicked before the dialog is drawn is dropped, and
-//!   never presses a button.
+//!   never presses a button. The one thing read before it is the line
+//!   that answers which public address to pair at, when there are
+//!   several: it chooses an address and approves nothing.
 //! - Ending the command closes its connection, which cancels the pairing:
 //!   no code is left behind.
 //! - Text that came from a browser is cleaned again before it is shown,
 //!   and shown in quotes.
 //! - The terminal is given back as it was however the command ends
 //!   ([`console`]).
-use crate::{Error, answers, control::LINE_MOST, page, state};
+use crate::{Error, control::LINE_MOST, page, state};
 use approval::{Frame, Size};
-use climon2_core::{exit, layout::HomeLayout};
+use climon2_core::{config::web::Origin, exit, layout::HomeLayout};
 use climon2_platform::{connection, peer, runtime::SocketStream};
 use dialogue::{Dialogue, Outcome, Step};
 use serde_json::Value;
@@ -28,8 +31,10 @@ use std::{
 };
 
 mod approval;
+mod choice;
 mod console;
 mod dialogue;
+mod invitation;
 mod keys;
 
 const NO_WEB_MONITOR: &str = "no web monitor is running; start one with c2 web";
@@ -40,27 +45,37 @@ fn failure(message: impl std::fmt::Display) -> Error {
     Error::new(exit::CLIMON2_ERROR, message)
 }
 
-/// Runs `c2 web pair` in the canonical climon2 home `home`. Returns 0 once
-/// a browser is paired, and 128 more than the signal that stopped it, as
-/// a shell reports it; every other ending is a failure with the climon2
-/// error code and its reason.
-pub(crate) fn pair(home: &Path) -> Result<u32, Error> {
+/// Runs `c2 web pair` in the canonical climon2 home `home`, at the public
+/// address `named`, when `--address` named one. Returns 0 once a browser
+/// is paired, and 128 more than the signal that stopped it, as a shell
+/// reports it; every other ending is a failure with the climon2 error
+/// code and its reason.
+pub(crate) fn pair(home: &Path, named: Option<&Origin>) -> Result<u32, Error> {
     let home = HomeLayout::at(home).map_err(failure)?;
-    let (stream, port) = connected(&home.web())?;
-    needs_terminal(io::stdin().is_terminal(), io::stdout().is_terminal())?;
+    let (stream, choice) = ready(&home.web(), named)?;
     let mut console = console::Console::open(stream)?;
-    let dialogue = Dialogue::at(answers::localhost(port), page::BUILD);
-    converse(dialogue, &mut console)
+    converse(Dialogue::at(choice, page::BUILD), &mut console)
+}
+
+/// What the command needs before it says anything: a connection to the
+/// web monitor that runs, a terminal, and what is known of the address
+/// when `--address` named `named`.
+fn ready(folder: &Path, named: Option<&Origin>) -> Result<(SocketStream, choice::Choice), Error> {
+    let (stream, found) = connected(folder)?;
+    needs_terminal(io::stdin().is_terminal(), io::stdout().is_terminal())?;
+    let choice = choice::choice(named, &found.addresses, found.port).map_err(failure)?;
+    Ok((stream, choice))
 }
 
 /// A connection to the command socket of the web monitor that the `web`
-/// folder `folder` says is running, and that web monitor's port. No state
-/// file, no socket and nobody listening all mean that none runs.
-fn connected(folder: &Path) -> Result<(SocketStream, u16), Error> {
+/// folder `folder` says is running, and what that web monitor's state
+/// file says of it. No state file, no socket and nobody listening all
+/// mean that none runs.
+fn connected(folder: &Path) -> Result<(SocketStream, state::Found), Error> {
     let found = state::found(folder)?.ok_or_else(|| failure(NO_WEB_MONITOR))?;
     let stream = SocketStream::connect(&found.socket).map_err(|error| unreached(&error))?;
     peer::authenticate(&stream).map_err(|error| foreign(&error))?;
-    Ok((stream, found.port))
+    Ok((stream, found))
 }
 
 /// Why the socket that the state file names could not be connected to.
@@ -96,8 +111,8 @@ pub(crate) enum Input {
     Told(Value),
     /// The web monitor's connection ended, or what it sent is no message.
     Lost,
-    /// What the user typed or clicked while the dialog is open, as the
-    /// terminal sent it.
+    /// What the user typed or clicked while the dialog is open, or the
+    /// line that answers a question, as the terminal sent it.
     Keys(Vec<u8>),
     /// The terminal's input ended.
     Left,
@@ -146,6 +161,9 @@ pub(crate) trait Place {
     /// What happens next, waited for.
     fn next(&mut self) -> io::Result<Input>;
     fn say(&mut self, text: &str) -> io::Result<()>;
+    /// Shows the question `text`, and reads the line that answers it:
+    /// what was typed before is dropped.
+    fn ask(&mut self, text: &str) -> io::Result<()>;
     fn send(&mut self, message: &Value) -> io::Result<()>;
     fn draw(&mut self, frame: &Frame) -> io::Result<()>;
     fn close(&mut self) -> io::Result<()>;
@@ -192,9 +210,17 @@ fn all_taken(steps: Vec<Step>, place: &mut dyn Place) -> io::Result<Option<Outco
 fn taken(step: Step, place: &mut dyn Place) -> io::Result<Option<Outcome>> {
     match step {
         Step::End(outcome) => Ok(Some(outcome)),
-        Step::Say(text) => place.say(&text).map(|()| None),
-        Step::Send(message) => place.send(&message).map(|()| None),
-        other => drawn(other, place).map(|()| None),
+        other => done(other, place).map(|()| None),
+    }
+}
+
+/// Carries out a step that does not end the command.
+fn done(step: Step, place: &mut dyn Place) -> io::Result<()> {
+    match step {
+        Step::Say(text) => place.say(&text),
+        Step::Ask(text) => place.ask(&text),
+        Step::Send(message) => place.send(&message),
+        other => drawn(other, place),
     }
 }
 
@@ -262,6 +288,11 @@ mod tests {
         fn say(&mut self, text: &str) -> io::Result<()> {
             assert!(!self.open, "said over the dialog: {text:?}");
             self.did(format!("say {text}"))
+        }
+
+        fn ask(&mut self, text: &str) -> io::Result<()> {
+            assert!(!self.open, "asked over the dialog: {text:?}");
+            self.did(format!("ask {text}"))
         }
 
         fn send(&mut self, message: &Value) -> io::Result<()> {
@@ -355,6 +386,22 @@ mod tests {
         let (status, done) = run(vec![hello(BUILD)]);
         assert_eq!(status, Err((125, WENT_AWAY.to_owned())));
         assert_eq!(done.len(), 3);
+
+        // With several public addresses the question is asked at the
+        // terminal, and its answer starts the pairing.
+        let served = choice::tests::origins(&["https://a.example", "https://b.example"]);
+        let mut place = Fake::with(vec![hello(BUILD), keys(b"x\n"), keys(b"2\n")]);
+        let asking = Dialogue::at(choice::Choice::Among(served.clone()), BUILD);
+        let ended = converse(asking, &mut place).unwrap_err();
+        assert_eq!(ended.to_string(), WENT_AWAY);
+        assert_eq!(
+            place.done[1..4],
+            [
+                format!("ask {}", choice::question(&served)),
+                format!("ask {}", choice::again(&served)),
+                "send {\"address\":\"https://b.example\",\"type\":\"pair\"}".to_owned(),
+            ]
+        );
         let (status, done) = run(vec![]);
         assert_eq!(status, Err((125, WENT_AWAY.to_owned())));
         assert_eq!(done.len(), 2);
@@ -431,7 +478,8 @@ mod tests {
         assert_eq!(refused(folder.path()), none);
         let state = |socket: &Path| {
             let text = format!(
-                "{{\"pid\":1,\"port\":7280,\"since\":1,\"socket\":{:?},\"version\":\"1\"}}\n",
+                "{{\"addresses\":[\"https://web.example.com\"],\"pid\":1,\"port\":7280,\
+                 \"since\":1,\"socket\":{:?},\"version\":\"1\"}}\n",
                 socket.to_str().unwrap()
             );
             std::fs::write(folder.path().join("state.json"), text).unwrap();
@@ -441,8 +489,10 @@ mod tests {
         let socket = folder.path().join("web.sock");
         let control = crate::control::Control::listen(&socket).unwrap();
         state(&socket);
-        let (_stream, port) = connected(folder.path()).expect("a web monitor runs");
-        assert_eq!(port, 7280);
+        let (_stream, found) = connected(folder.path()).expect("a web monitor runs");
+        assert_eq!(found.port, 7280);
+        let served: Vec<String> = found.addresses.iter().map(Origin::to_string).collect();
+        assert_eq!(served, ["https://web.example.com"]);
         drop(control);
         assert_eq!(refused(folder.path()), none);
         state(&folder.path().join("state.json/web.sock"));

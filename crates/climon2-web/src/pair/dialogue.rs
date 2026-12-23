@@ -4,8 +4,11 @@
 use super::{
     Input,
     approval::{Approval, Frame, Size, Verdict},
+    choice::{self, Choice},
+    invitation::Invitation,
 };
 use crate::{json, supplied::Supplied};
+use climon2_core::config::web::Origin;
 use serde_json::{Value, json};
 
 pub(crate) const NOT_UNDERSTOOD: &str =
@@ -14,6 +17,9 @@ pub(crate) const NOT_UNDERSTOOD: &str =
 const REPLACED_ANOTHER: &str =
     "This pairing took the place of one that was under way, whose code no longer works.\n";
 pub(crate) const WENT_AWAY: &str = "the web monitor went away before the pairing ended";
+/// Why nothing was started when the terminal's input ended at the
+/// question.
+pub(crate) const NOT_CHOSEN: &str = "no address was chosen, so no pairing was started";
 
 /// How the command ends.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -31,6 +37,9 @@ pub(crate) enum Outcome {
 pub(crate) enum Step {
     /// Shows text on the terminal.
     Say(String),
+    /// Shows a question on the terminal, and reads the line that answers
+    /// it. What was typed before the question was shown is dropped.
+    Ask(String),
     /// Sends a message to the web monitor.
     Send(Value),
     /// Draws the approval dialog, opening it first when it is not open.
@@ -45,10 +54,13 @@ pub(crate) enum Step {
 /// How far the dialogue has come.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum Stage {
-    /// The opening was sent.
-    Opening,
-    /// `pair` was sent.
-    Starting,
+    /// The opening was sent. The address is the one held, or is still to
+    /// be chosen.
+    Opening(Choice),
+    /// The user is asked which of these public addresses to pair at.
+    Choosing(Vec<Origin>),
+    /// `pair` was sent, for this address.
+    Starting(String),
     /// The code is shown: a browser is waited for.
     Waiting,
     /// The approval dialog is open.
@@ -62,8 +74,6 @@ pub(crate) enum Stage {
 #[derive(Debug)]
 pub(crate) struct Dialogue {
     stage: Stage,
-    /// The address the pairing is started for.
-    address: String,
     /// This command's build.
     build: &'static str,
 }
@@ -77,6 +87,32 @@ fn text<'a>(message: &'a Value, name: &str) -> Option<&'a str> {
 /// for. None when it does not say.
 fn good_for_minutes(message: &Value) -> Option<u64> {
     Some(message.get("expires_ms")?.as_u64()? / 60_000)
+}
+
+/// The text of the QR code that the `code` message `message` holds: none
+/// at `localhost`. None when the message does not say.
+fn link(message: &Value) -> Option<Option<&str>> {
+    match message.get("link")? {
+        Value::Null => Some(None),
+        link => link.as_str().map(Some),
+    }
+}
+
+/// The pairing code of the `code` message `message`, in its two groups.
+fn code(message: &Value) -> Option<String> {
+    grouped(text(message, "code")?, 8, char::is_ascii_alphanumeric)
+}
+
+/// What the `code` message `message` has its command show for a pairing
+/// at `address`. None when the message is not understood.
+fn invitation<'a>(message: &'a Value, address: &'a str) -> Option<Invitation<'a>> {
+    Some(Invitation {
+        code: code(message)?,
+        address,
+        minutes: good_for_minutes(message)?,
+        replaced: replaced_another(message)?,
+        link: link(message)?,
+    })
 }
 
 /// What the `code` message `message` has its command say of a pairing it
@@ -96,10 +132,11 @@ fn grouped(digits: &str, length: usize, allowed: fn(&char) -> bool) -> Option<St
 }
 
 impl Dialogue {
-    pub(crate) fn at(address: String, build: &'static str) -> Self {
+    /// The dialogue of a command of `build`, for the address that
+    /// `choice` holds or leaves to the user.
+    pub(crate) fn at(choice: Choice, build: &'static str) -> Self {
         Self {
-            stage: Stage::Opening,
-            address,
+            stage: Stage::Opening(choice),
             build,
         }
     }
@@ -127,17 +164,29 @@ impl Dialogue {
     fn at_terminal(&mut self, input: Input, size: Size) -> Vec<Step> {
         match input {
             Input::Keys(bytes) => self.keyed(&bytes, size),
-            Input::Left => self.decided(Verdict::Cancel),
+            Input::Left => self.left(),
             _ => self.drawn(size),
+        }
+    }
+
+    /// The terminal's input ended. At the question nothing is started,
+    /// and at the dialog the pairing is cancelled.
+    fn left(&mut self) -> Vec<Step> {
+        match self.stage {
+            Stage::Choosing(_) => ended(NOT_CHOSEN),
+            _ => self.decided(Verdict::Cancel),
         }
     }
 
     /// What a message of the web monitor leads to. None when it is not
     /// one that is in order.
     fn told(&mut self, message: &Value, size: Size) -> Option<Vec<Step>> {
-        match (&self.stage, text(message, "type").unwrap_or_default()) {
-            (Stage::Opening, "hello") => self.greeted(message),
-            (Stage::Starting, "code") => self.coded(message),
+        match (
+            self.stage.clone(),
+            text(message, "type").unwrap_or_default(),
+        ) {
+            (Stage::Opening(choice), "hello") => self.greeted(message, choice),
+            (Stage::Starting(address), "code") => self.coded(message, &address, size),
             (Stage::Waiting, "check") => self.checked(message, size),
             (_, kind) => self.over(kind, message),
         }
@@ -146,13 +195,15 @@ impl Dialogue {
     /// What any other message leads to: once the opening is done, `ended`
     /// ends the pairing as it says. Nothing else is in order.
     fn over(&mut self, kind: &str, message: &Value) -> Option<Vec<Step>> {
-        let ended = kind == "ended" && self.stage != Stage::Opening;
-        ended.then(|| self.ended(message)).flatten()
+        if let Stage::Opening(_) = self.stage {
+            return None;
+        }
+        (kind == "ended").then(|| self.ended(message)).flatten()
     }
 
     /// The web monitor answered the opening. One of another build is not
     /// asked for anything: its messages may mean something else.
-    fn greeted(&mut self, message: &Value) -> Option<Vec<Step>> {
+    fn greeted(&mut self, message: &Value, choice: Choice) -> Option<Vec<Step>> {
         let version = Supplied::new(text(message, "version")?);
         if text(message, "build")? != self.build {
             return Some(ended(&format!(
@@ -161,25 +212,46 @@ impl Dialogue {
                 env!("CARGO_PKG_VERSION")
             )));
         }
-        self.stage = Stage::Starting;
-        let pair = json!({ "type": "pair", "address": self.address });
-        Some(vec![Step::Send(pair)])
+        Some(self.settled(choice))
     }
 
-    /// The pairing is started: the code is shown, and that the pairing
-    /// took another's place, when it did.
-    fn coded(&mut self, message: &Value) -> Option<Vec<Step>> {
-        let code = grouped(text(message, "code")?, 8, char::is_ascii_alphanumeric)?;
-        let minutes = good_for_minutes(message)?;
-        let replaced = replaced_another(message)?;
+    /// What follows the opening: the pairing is started for the address
+    /// that is settled, or the user is asked which of several.
+    fn settled(&mut self, choice: Choice) -> Vec<Step> {
+        match choice {
+            Choice::At(address) => self.started(address),
+            Choice::Among(served) => {
+                let question = choice::question(&served);
+                self.stage = Stage::Choosing(served);
+                vec![Step::Ask(question)]
+            }
+        }
+    }
+
+    /// The address is settled: the pairing is started for it.
+    fn started(&mut self, address: String) -> Vec<Step> {
+        let pair = json!({ "type": "pair", "address": address });
+        self.stage = Stage::Starting(address);
+        vec![Step::Send(pair)]
+    }
+
+    /// The user answered the question with `line`: a number of the list
+    /// starts the pairing for its address, and anything else is asked
+    /// again.
+    fn chose(&mut self, line: &[u8], served: &[Origin]) -> Vec<Step> {
+        match choice::answered(line, served) {
+            Some(address) => self.started(address.to_string()),
+            None => vec![Step::Ask(choice::again(served))],
+        }
+    }
+
+    /// The pairing is started for `address`: the code is shown as a
+    /// terminal of `size` can show it, with the QR code of a public
+    /// address, and that the pairing took another's place, when it did.
+    fn coded(&mut self, message: &Value, address: &str, size: Size) -> Option<Vec<Step>> {
+        let said = invitation(message, address)?.text(size);
         self.stage = Stage::Waiting;
-        Some(vec![Step::Say(format!(
-            "Pairing code: {code}\n\n\
-             Open {} in the browser to pair, and enter the code there.\n\
-             The code is good for {minutes} minutes and for one browser. Ctrl+C cancels.\n\
-             {replaced}Waiting for the browser...\n",
-            self.address
-        ))])
+        Some(vec![Step::Say(said)])
     }
 
     /// A browser entered the code: the approval dialog opens with its
@@ -203,9 +275,18 @@ impl Dialogue {
     }
 
     /// What the user typed or clicked, in a terminal of `size`. Only the
-    /// open dialog takes it: anything else is dropped. The first key that
-    /// decides ends the dialog, and what follows it is dropped too.
+    /// question and the open dialog take it: anything else is dropped.
     fn keyed(&mut self, bytes: &[u8], size: Size) -> Vec<Step> {
+        match &self.stage {
+            Stage::Choosing(served) => self.chose(bytes, &served.clone()),
+            Stage::Deciding(_) => self.pressed(bytes, size),
+            _ => Vec::new(),
+        }
+    }
+
+    /// What the user typed or clicked at the open dialog. The first key
+    /// that decides ends the dialog, and what follows it is dropped too.
+    fn pressed(&mut self, bytes: &[u8], size: Size) -> Vec<Step> {
         let Stage::Deciding(approval) = &mut self.stage else {
             return Vec::new();
         };
@@ -317,7 +398,7 @@ pub(crate) mod tests {
     const HERE: &str = "http://localhost:7280";
 
     pub(crate) fn dialogue() -> Dialogue {
-        Dialogue::at(HERE.to_owned(), BUILD)
+        Dialogue::at(Choice::At(HERE.to_owned()), BUILD)
     }
 
     pub(crate) fn hello(build: &str) -> Input {
@@ -361,12 +442,12 @@ pub(crate) mod tests {
         Input::Keys(bytes.to_vec())
     }
 
-    fn say(text: &str) -> Step {
+    pub(crate) fn say(text: &str) -> Step {
         Step::Say(text.to_owned())
     }
 
     /// The steps that end the command as failed for `reason`.
-    fn failed(reason: &str) -> Vec<Step> {
+    pub(crate) fn failed(reason: &str) -> Vec<Step> {
         vec![
             Step::Close,
             say("\n"),
@@ -375,7 +456,7 @@ pub(crate) mod tests {
     }
 
     /// The steps that end the command as stopped by `signal`.
-    fn stopped_by(signal: u32) -> Vec<Step> {
+    pub(crate) fn stopped_by(signal: u32) -> Vec<Step> {
         vec![Step::Close, say("\n"), Step::End(Outcome::Stopped(signal))]
     }
 
@@ -713,11 +794,20 @@ pub(crate) mod tests {
             }))
         };
         let coded = |code: &str| {
-            told(json!({ "type": "code", "code": code, "expires_ms": 1, "replaced": false }))
+            told(
+                json!({ "type": "code", "code": code, "expires_ms": 1, "link": null, "replaced": false }),
+            )
         };
         let replaced = |replaced: Value| {
             told(json!({
-                "type": "code", "code": "7KQ2M4XP", "expires_ms": 1, "replaced": replaced,
+                "type": "code", "code": "7KQ2M4XP", "expires_ms": 1, "link": null,
+                "replaced": replaced,
+            }))
+        };
+        let linked = |link: Value| {
+            told(json!({
+                "type": "code", "code": "7KQ2M4XP", "expires_ms": 1, "link": link,
+                "replaced": false,
             }))
         };
         let cases = [
@@ -735,21 +825,36 @@ pub(crate) mod tests {
             (vec![hello(BUILD)], check("Safari")),
             (
                 vec![hello(BUILD)],
-                told(json!({ "type": "code", "expires_ms": 1, "replaced": false })),
+                told(json!({ "type": "code", "expires_ms": 1, "link": null, "replaced": false })),
             ),
             (
                 vec![hello(BUILD)],
-                told(json!({ "type": "code", "code": "7KQ2M4XP", "replaced": false })),
+                told(
+                    json!({ "type": "code", "code": "7KQ2M4XP", "link": null, "replaced": false }),
+                ),
             ),
             (
                 vec![hello(BUILD)],
                 told(json!({
-                    "type": "code", "code": "7KQ2M4XP", "expires_ms": "1", "replaced": false,
+                    "type": "code", "code": "7KQ2M4XP", "expires_ms": "1", "link": null,
+                    "replaced": false,
                 })),
             ),
             (
                 vec![hello(BUILD)],
-                told(json!({ "type": "code", "code": "7KQ2M4XP", "expires_ms": 1 })),
+                told(json!({ "type": "code", "code": "7KQ2M4XP", "expires_ms": 1, "link": null })),
+            ),
+            (
+                vec![hello(BUILD)],
+                told(json!({
+                    "type": "code", "code": "7KQ2M4XP", "expires_ms": 1, "replaced": false,
+                })),
+            ),
+            (vec![hello(BUILD)], linked(json!(7))),
+            (vec![hello(BUILD)], linked(json!(false))),
+            (
+                vec![hello(BUILD)],
+                linked(json!(["https://web.example.com"])),
             ),
             (vec![hello(BUILD)], replaced(json!("true"))),
             (vec![hello(BUILD)], replaced(json!(1))),

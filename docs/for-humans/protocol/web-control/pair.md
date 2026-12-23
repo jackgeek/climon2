@@ -11,8 +11,9 @@ What the new browser sends meanwhile is in
 [#1350](https://github.com/jackgeek/climon2/issues/1350)), and for a listed
 [public address](../../../../GLOSSARY.md#web-monitor) with
 [#1351](https://github.com/jackgeek/climon2/issues/1351). `c2 web pair`
-itself still asks for `localhost` alone. `link` and the result `full` are
-agreed and not implemented.**
+chooses the address and draws the QR code of `link` with
+[#1354](https://github.com/jackgeek/climon2/issues/1354). The result `full`
+is agreed and not implemented.**
 
 ## The command sends
 
@@ -40,7 +41,7 @@ Sent at once.
 | `type` | text | `code` |
 | `code` | text | The [pairing code](../../../../GLOSSARY.md#web-monitor): 8 characters, without the space it is shown with. |
 | `expires_ms` | number | How long the code is good for, in milliseconds from now: 120000. |
-| `link` | text or null | The text of a QR code. Null at `localhost`, which has none. |
+| `link` | text or null | The text of a QR code: `address`, then `/#pair=`, then `code`, such as `https://buildbox.example.net/#pair=7KQ2MZ4T`. Null at `localhost`, which has none. |
 | `replaced` | true or false | True when this pairing took the place of one that was under way. That one's code is good no longer, and its place was sent `ended` with `replaced`. |
 
 ### check
@@ -91,7 +92,17 @@ connection.
 - A connection that closes before `ended` cancels its pairing, so a command
   that ends leaves no code behind.
 - The code is in this message and on the user's terminal, and nowhere else:
-  the web monitor writes it to no file and no log.
+  the web monitor writes it to no file and no log. `link` holds the code
+  too, and is kept as the code is: the command draws it as a QR code on the
+  terminal and writes it nowhere.
+- `c2 web pair` reads the public addresses it may name from the web
+  monitor's state file, `web/state.json`, whose `addresses` member lists
+  them for the run. With none it names `localhost`, with one that one, and
+  with several the one its user chooses or `--address` names. The web
+  monitor checks the address whatever the command read.
+- The code after the `#` of `link` is no part of any request: a browser
+  sends nothing after a `#`. The page takes it out of its address before it
+  does anything else ([web-view](../web-view/README.md)).
 
 ## Example
 

@@ -556,7 +556,7 @@ pub(crate) mod tests {
             since: THEN.as_secs(),
             socket: socket.to_str().unwrap().to_owned(),
         };
-        let state = StateFile::write(folder.path(), &running).unwrap();
+        let state = StateFile::write(folder.path(), &running, &[]).unwrap();
         let (told, sent) = mpsc::channel();
         let (release, released) = mpsc::channel::<()>();
         let thread = thread::spawn(move || {
@@ -632,7 +632,7 @@ pub(crate) mod tests {
             since: 5,
             socket: socket.to_str().unwrap().to_owned(),
         };
-        let _left = StateFile::write(folder.path(), &running).unwrap();
+        let _left = StateFile::write(folder.path(), &running, &[]).unwrap();
         let said = format!("Revoked \"Laptop\" (browser ID {ID_OF_DOUBLED}).\n");
         assert_eq!(run(&folder, ID_OF_DOUBLED, &mut clock), (Ok(0), said));
         assert_eq!(names(&folder), [] as [&str; 0]);

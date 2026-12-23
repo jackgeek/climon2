@@ -212,6 +212,26 @@ pub fn listing(addresses: &[String]) -> String {
     format!("web.addresses = [{}]", quoted.join(", "))
 }
 
+/// `c2 web pair` in a terminal, with its pairing started for a browser
+/// that uses the address `used`: a public address is named with
+/// `--address`. For `localhost` nothing is named, and a command that asks
+/// which of several public addresses is answered with the first: the code
+/// is good at every address the web monitor serves.
+fn pairing_for(package: &Package, used: &str) -> Terminal {
+    if used.starts_with("https://") {
+        return terminal(package, &["web", "pair", "--address", used]);
+    }
+    let mut command = terminal(package, &["web", "pair"]);
+    let asked = found(&mut command, |screen| {
+        let asked = screen.contains("Pair at which one?");
+        (asked || screen.contains("Waiting for the browser...")).then_some(asked)
+    });
+    if asked.expect("the command asks or shows a code") {
+        command.send("1\n").expect("answer the question");
+    }
+    command
+}
+
 /// `c2 web pair` pairs `browser`, which has its page open, under `name`:
 /// the code is entered, the dialog names `used` as the address the
 /// browser used, and the terminal's user chooses Approve and presses
@@ -221,7 +241,7 @@ pub fn listing(addresses: &[String]) -> String {
 ///
 /// When the pairing does not go as WSIGN-04 has it.
 pub fn pair_at(package: &Package, browser: &Browser, name: &str, used: &str) {
-    let mut command = terminal(package, &["web", "pair"]);
+    let mut command = pairing_for(package, used);
     let code = shown_code(&mut command);
     assert_eq!(browser.enter(&code, name)["result"], "waiting");
     command.wait_for_text("[> Cancel <]").expect("the dialog");

@@ -122,6 +122,7 @@ mod unix {
         let file = web::state_file(Path::new(&home));
         fs::create_dir_all(file.parent().expect("the web folder")).expect("the web folder");
         let state = serde_json::json!({
+            "addresses": [],
             "pid": std::process::id(),
             "port": listener.local_addr().expect("its address").port(),
             "since": 0,

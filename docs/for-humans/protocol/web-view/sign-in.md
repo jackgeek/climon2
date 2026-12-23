@@ -63,8 +63,26 @@ browser that it reached the web monitor.
 A [pairing code](../../../../GLOSSARY.md#web-monitor) is 8 characters from
 `23456789ABCDEFGHJKMNPQRSTUVWXYZ`, shown as two groups of four. Case, spaces
 and hyphens are ignored. It is started by `pairing_start` in a paired web view
-or by `c2 web pair`. A QR code holds `<address>/#pair=<code>`, and the page
-removes the code from the address bar at once.
+or by `c2 web pair`. A QR code holds `<address>/#pair=<code>`. A page that
+is opened with such an address:
+
+- puts the address without the `#` and what follows it in place of its own,
+  in the same entry of the tab's history, before it reads its storage, opens
+  a socket or sends a request. The code is then in the address bar no
+  longer and in no history entry, and no reload or step back brings it
+  back;
+- then enters the code once, as if it had been typed, when the browser is
+  not paired. A paired browser signs in and the code is dropped;
+- enters nothing when what follows `#pair=` is not exactly the 8 characters
+  of a code, and takes it out of the address all the same;
+- does not use a code that it could not take out of its address.
+
+A browser gives a page a secure context at an `https://` address and at
+`localhost`, and nowhere else. A page without one does not run, so it does
+none of this: it leaves its address as it was opened and enters nothing.
+
+No request carries the code in its address: a browser sends nothing after a
+`#`, and the code goes only in the body of [`POST /pair`](post-pair.md).
 
 1. The new browser makes its key and sends [`POST /pair`](post-pair.md) with
    `code`, `key` and `name`, a suggestion such as `Safari, iPhone`.

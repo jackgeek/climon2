@@ -74,6 +74,18 @@ struct Connection {
     unsent: Vec<u8>,
 }
 
+/// What begins a public address, which alone has a QR code.
+const SECURE: &str = "https://";
+
+/// The text of the QR code of a pairing for `address` whose code is
+/// `code`: the address with the code after a `#`, where no request
+/// carries it. None at `localhost`, which has no QR code. The web monitor
+/// keeps the text nowhere: it is in the `code` message alone.
+fn link(address: &str, code: &str) -> Option<String> {
+    let public = address.starts_with(SECURE);
+    public.then(|| format!("{address}/#pair={code}"))
+}
+
 /// The message `line` holds: its `type` and the whole object. None for
 /// anything but an object that names no member twice and whose `type` is
 /// text.
@@ -136,17 +148,18 @@ impl Connection {
     /// its code.
     fn pair(&mut self, message: &Value, site: &mut Site, now: Now) -> bool {
         let address = json::exactly(message, ["type", "address"]).map(|[_, address]| address);
-        let started = address.map(|address| site.start(self.starter.clone(), None, address, now));
-        let Some(Ok(Some((code, begun)))) = started else {
+        let address = address.unwrap_or_default();
+        let started = site.start(self.starter.clone(), None, address, now);
+        let Ok(Some((code, begun))) = started else {
             return false;
         };
         self.stage = Stage::Pairing;
+        let code = code.text();
         self.say(&json!({
             "type": "code",
-            "code": code.text(),
+            "link": link(address, &code),
+            "code": code,
             "expires_ms": u64::try_from(begun.lasts.as_millis()).unwrap_or(u64::MAX),
-            // The text of a QR code, which only a public address has.
-            "link": null,
             "replaced": begun.replaced,
         }));
         true
@@ -614,6 +627,38 @@ mod tests {
         assert_eq!(desk.control.len(), 0);
         let saved = browsers::read(desk.folder.path()).unwrap();
         assert_eq!(saved[0].browser.name.text(), "My phone");
+    }
+
+    /// WCMD-03: a pairing for a listed public address is told the text
+    /// of its QR code, which is that address with the code after a `#`.
+    /// A pairing at `localhost` has none.
+    #[test]
+    fn a_pairing_for_a_public_address_is_told_the_text_of_its_qr_code() {
+        let mut desk = desk();
+        let listed = ["https://web.example.com", "https://tunnel.example.net:8443"];
+        let listed =
+            listed.map(|address| climon2_core::config::web::Origin::parse(address).unwrap());
+        desk.site = Site::new(desk.folder.path(), Addresses::new(7280, &listed), zeros);
+        for (address, link) in [
+            (
+                "https://web.example.com",
+                json!("https://web.example.com/#pair=22222222"),
+            ),
+            (
+                "https://tunnel.example.net:8443",
+                json!("https://tunnel.example.net:8443/#pair=22222222"),
+            ),
+            (HERE, Value::Null),
+        ] {
+            let pair = json!({ "type": "pair", "address": address }).to_string();
+            let mut command = desk.sent(&[HELLO, &pair]);
+            assert_eq!(command.heard(), Some(hello()));
+            let code = command.heard().unwrap();
+            assert_eq!(code["link"], link, "{address}");
+            assert_eq!(code["code"], json!("22222222"));
+        }
+        assert_eq!(link("http://localhost:7280", "22222222"), None);
+        assert_eq!(link("https", "22222222"), None);
     }
 
     /// Messages that arrive together are taken in order, and so are those

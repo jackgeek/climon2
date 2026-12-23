@@ -6,7 +6,7 @@
 use crate::{
     cli::{
         Syntax, UsageError,
-        flags::{PORT, TRANSPORT, WEB_ADDRESS},
+        flags::{PAIR_ADDRESS, PORT, TRANSPORT, WEB_ADDRESS},
     },
     config::web::{self, Origin, Transport, WebConfig, WebSettings},
 };
@@ -21,10 +21,11 @@ const REVOKE: &str = "revoke";
 pub enum WebArgs {
     /// `c2 web` and its flags: the web monitor itself.
     Run(Replaced),
-    /// `c2 web pair`: pair a browser with the web monitor that runs
-    /// (resolution #1142, items 8 to 10). It takes nothing yet: the choice
-    /// of a public address comes with those addresses.
-    Pair,
+    /// `c2 web pair [-a <address>]`: pair a browser with the web monitor
+    /// that runs (resolution #1142, items 8 to 10), at the public address
+    /// named, when one is. Whether the web monitor serves that address is
+    /// for the command to find out.
+    Pair(Option<Origin>),
     /// `c2 web revoke <browser-or-passkey>`: revoke the paired browser
     /// that the text names, by its name or its browser ID, or the passkey
     /// with that passkey ID, as the user typed it (resolution #1142,
@@ -147,7 +148,7 @@ static VERBS: [Syntax; 2] = [
         shortcut: "p",
         operands: "",
         summary: "Pair a browser with the running web monitor",
-        flags: &[],
+        flags: &[PAIR_ADDRESS],
     },
     Syntax {
         name: REVOKE,
@@ -177,14 +178,28 @@ pub fn verbs() -> Vec<&'static Syntax> {
     VERBS.iter().collect()
 }
 
+/// What follows the verb `pair`: nothing, or `--address` and one `https`
+/// origin. Anything else is a usage error.
+fn pair(rest: &[OsString]) -> Result<WebArgs, UsageError> {
+    match rest {
+        [] => Ok(WebArgs::Pair(None)),
+        [flag, value] if flag == PAIR_ADDRESS.long => {
+            let address = value.to_str().and_then(Origin::parse);
+            address.map(Some).map(WebArgs::Pair).ok_or(UsageError)
+        }
+        _ => Err(UsageError),
+    }
+}
+
 impl WebArgs {
-    /// `pair` by its name or its shortcut alone, `revoke` by either with the
-    /// one browser or passkey it takes, or the flags of the web monitor
-    /// itself, which may be none. Anything else is a usage error.
+    /// `pair` by its name or its shortcut, with the address it may name
+    /// after it, `revoke` by either with the one browser or passkey it
+    /// takes, or the flags of the web monitor itself, which may be none.
+    /// Anything else is a usage error.
     pub fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Self, UsageError> {
         let arguments: Vec<_> = arguments.into_iter().collect();
         match arguments.as_slice() {
-            [verb] if names(&VERBS[0], verb) => Ok(Self::Pair),
+            [verb, rest @ ..] if names(&VERBS[0], verb) => pair(rest),
             [verb, named] if names(&VERBS[1], verb) => {
                 browser(named).map(Self::Revoke).ok_or(UsageError)
             }
@@ -196,7 +211,12 @@ impl WebArgs {
     pub fn arguments(&self) -> Vec<OsString> {
         match self {
             Self::Run(replaced) => replaced.arguments(),
-            Self::Pair => vec![OsString::from(PAIR)],
+            Self::Pair(None) => vec![OsString::from(PAIR)],
+            Self::Pair(Some(address)) => vec![
+                OsString::from(PAIR),
+                PAIR_ADDRESS.long.into(),
+                address.to_string().into(),
+            ],
             Self::Revoke(browser) => vec![OsString::from(REVOKE), OsString::from(browser)],
         }
     }
