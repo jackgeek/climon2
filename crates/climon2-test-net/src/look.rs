@@ -40,12 +40,17 @@ pub fn names(screen: &str, label: &str) -> bool {
 /// drawer too narrow for the heading's marks.
 pub fn small_drawer(screen: &str) -> Option<usize> {
     let mut rows = screen.lines();
-    let band = rows.next().filter(|band| band.starts_with(" c2"))?;
-    let (heading, _) = band.split_once("⌕ ≪")?;
-    let columns = heading.chars().count() + "⌕ ≪ ".chars().count();
+    let columns = rows.next().and_then(heading)?;
     let below: Vec<char> = rows.next()?.chars().collect();
     let (over, beside) = below.split_at_checked(columns)?;
     (one_line(over) && beside.first() == Some(&'▄')).then_some(columns)
+}
+
+/// How many columns the drawer's heading, ` c2 … ⌕ ≪ `, takes on `band`.
+fn heading(band: &str) -> Option<usize> {
+    let (before, _) = band.split_once("⌕ ≪")?;
+    let columns = before.chars().count() + "⌕ ≪ ".chars().count();
+    before.starts_with(" c2").then_some(columns)
 }
 
 /// Whether `cells` are all of the rule, or all of the top of a frame.

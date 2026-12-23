@@ -163,9 +163,7 @@ fn third(theme: Theme, row: &View, (line, selected): (Rect, bool), buffer: &mut 
 /// `text` on the one-row `area`, cut with `…` where it does not fit.
 fn put(buffer: &mut Buffer, area: Rect, text: &str, style: Style) {
     let cells = usize::from(area.width);
-    if cells > 0 {
-        buffer.set_stringn(area.x, area.y, truncate(text, cells), cells, style);
-    }
+    buffer.set_stringn(area.x, area.y, truncate(text, cells), cells, style);
 }
 
 /// The selected row's frame round `slot`, in `line`: `▄` over the rule above
@@ -180,7 +178,7 @@ fn tab(line: Style, slot: Slot, buffer: &mut Buffer) {
         buffer.set_string(x, side.y, "█", line);
         buffer.set_string(last, side.y, "█", line);
     }
-    if let Some(middle) = slot.text(1, false).filter(|middle| middle.width > 1) {
+    if let Some(middle) = slot.text(1, false) {
         buffer.set_string(middle.x, middle.y, "▶", line);
         buffer.set_string(middle.right() - 1, middle.y, "◀", line);
     }
@@ -189,7 +187,7 @@ fn tab(line: Style, slot: Slot, buffer: &mut Buffer) {
     }
 }
 
-/// A `─` rule across the one-row `area`, `drawer.separator`.
+/// A `─` rule across the top row of `area`, `drawer.separator`.
 fn ruled(theme: Theme, area: Rect, buffer: &mut Buffer) {
     let width = usize::from(area.width);
     let rule = "─".repeat(width);
@@ -229,7 +227,7 @@ pub(super) fn frame(look: &Look<'_>, place: Place, buffer: &mut Buffer) {
             if !framed {
                 set_apart(look, area, line, buffer);
             }
-            ruled(look.theme, Rect { height: 1, ..area }, buffer);
+            ruled(look.theme, area, buffer);
         }
     }
 }

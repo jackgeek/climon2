@@ -81,12 +81,15 @@ mod tests {
     #[test]
     fn a_click_switches_and_the_wheel_scrolls_without_moving_the_highlight() {
         let rows = letters(4);
-        let mut drawer = SessionsDrawer::new(true, Width::Cells(20));
+        let mut drawer = SessionsDrawer::new(false, Width::Cells(20));
+        drawer.step(&rows, None);
+        assert!(drawer.is_focused());
         let mouse = |drawer: &mut SessionsDrawer, mouse| drawer.mouse(mouse, &rows, PLACE, 120);
         // Row b's three lines are host rows 6 to 8, between two rules.
         for line in 6..9 {
             assert_eq!(mouse(&mut drawer, click(3, line)), Asked::Switch(id(1)));
         }
+        assert!(!drawer.is_focused(), "the focus goes to the session");
         for line in [5, 9] {
             assert_eq!(mouse(&mut drawer, click(3, line)), Asked::Nothing, "rule");
         }
