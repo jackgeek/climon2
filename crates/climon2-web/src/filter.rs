@@ -3,7 +3,9 @@
 //!
 //! The page draws those bytes with a terminal emulator that acts on more
 //! than the session's grid needs. So only this passes: C0 controls, text,
-//! and an Escape with what follows it, unless that begins a string. What
+//! and an Escape with the byte that finishes its escape, unless that
+//! begins a string. An Escape never passes alone: it is held until that
+//! byte comes, and the controls that come before it pass first. What
 //! never passes:
 //!
 //! - A C1 control, a character from U+0080 to U+009F, which that emulator
@@ -82,21 +84,35 @@ impl Filter {
         }
     }
 
-    /// The byte after an Escape. One that begins a string sequence begins
-    /// it, and nothing of it passes. Before another Escape the first
-    /// passes, and the second is held in its turn. Before any other ASCII
-    /// byte the Escape passes with that byte. An Escape before anything
-    /// else begins nothing and is dropped, so that no Escape ever passes
-    /// beside a byte that was not judged with it.
+    /// The byte after an Escape, which is still held. A control does not
+    /// finish the escape. One that begins a string sequence begins it,
+    /// and nothing of it passes. Before any other ASCII byte the Escape
+    /// passes with that byte. An Escape before anything else begins
+    /// nothing and is dropped, so that no Escape ever passes beside a
+    /// byte that was not judged with it.
     fn escaped(&mut self, byte: u8, passed: &mut Vec<u8>) {
-        match (byte, length(byte)) {
-            (ESCAPE, _) => {
-                passed.push(ESCAPE);
-                self.state = State::Escaped;
-            }
-            (_, Some(1)) if begins_string(byte) => self.state = State::String,
-            (_, Some(1)) => passed.extend([ESCAPE, byte]),
+        if byte.is_ascii_control() {
+            return self.interrupted(byte, passed);
+        }
+        match length(byte) {
+            Some(1) if begins_string(byte) => self.state = State::String,
+            Some(1) => passed.extend([ESCAPE, byte]),
             _ => self.text(byte, passed),
+        }
+    }
+
+    /// A C0 control or a delete after an Escape. A cancel and a
+    /// substitute pass and end the escape, so the Escape that was held is
+    /// dropped. After any other the terminal still waits for the byte
+    /// that finishes the escape, so one Escape stays held and that byte
+    /// is judged with it: another Escape takes the place of the first,
+    /// and any other control passes at once.
+    fn interrupted(&mut self, control: u8, passed: &mut Vec<u8>) {
+        if control != ESCAPE {
+            passed.push(control);
+        }
+        if ![CANCEL, SUBSTITUTE].contains(&control) {
+            self.state = State::Escaped;
         }
     }
 
@@ -261,13 +277,46 @@ pub(crate) mod tests {
     fn wterm_02_an_escape_in_a_string_begins_something_new() {
         assert_eq!(kept("\u{1b}]0;t\u{1b}[1mbold"), "\u{1b}[1mbold");
         assert_eq!(kept("\u{1b}]0;t\u{1b}]2;u\u{7}x"), "x");
-        assert_eq!(kept("\u{1b}]0;t\u{1b}\u{1b}\\x"), "\u{1b}\u{1b}\\x");
+        assert_eq!(kept("\u{1b}]0;t\u{1b}\u{1b}\\x"), "\u{1b}\\x");
         assert_eq!(kept("\u{1b}]0;t\u{1b}Px\u{1b}\\y"), "y");
         // After its end a backslash is text again.
         assert_eq!(kept("\u{1b}]0;t\u{1b}\\\\x"), "\\x");
-        // An Escape before an Escape passes, and the second is read anew.
-        assert_eq!(kept("\u{1b}\u{1b}]0;t\u{7}x"), "\u{1b}x");
-        assert_eq!(kept("\u{1b}\u{1b}[m"), "\u{1b}\u{1b}[m");
+        // An Escape before an Escape is dropped, and the second is read
+        // anew: no Escape passes without the byte that finishes it.
+        assert_eq!(kept("\u{1b}\u{1b}]0;t\u{7}x"), "x");
+        assert_eq!(kept("\u{1b}\u{1b}[m"), "\u{1b}[m");
+        assert_eq!(kept("\u{1b}\u{1b}]0;t\u{7}P_\\x"), "P_\\x");
+    }
+
+    /// A control between an Escape and the byte that finishes the
+    /// escape passes at once, and the Escape stays held for that byte: a
+    /// string that begins so passes no more than any other. A cancel and
+    /// a substitute end the escape, and what follows them is text.
+    #[test]
+    fn wterm_02_a_control_does_not_finish_an_escape() {
+        for control in (0..0x20).chain([0x7f]) {
+            let passes = match control {
+                CANCEL | SUBSTITUTE => vec![b'a', control, b']', b'x', BELL, b'b'],
+                ESCAPE => vec![b'a', b'b'],
+                _ => vec![b'a', control, b'b'],
+            };
+            let string = [b'a', ESCAPE, control, b']', b'x', BELL, b'b'];
+            assert_eq!(passed(&string), passes, "{control:x}");
+            // The same after an Escape in a string.
+            let nested = [&b"\x1b]0;t"[..], &string[1..]].concat();
+            assert_eq!(passed(&nested), passes[1..], "{control:x}");
+        }
+        // The Escape passes with the byte that finishes it, after the
+        // controls that came between.
+        assert_eq!(kept("\u{1b}\r\n[1mbold"), "\r\n\u{1b}[1mbold");
+        assert_eq!(kept("\u{1b}\u{7f}\u{0}7"), "\u{7f}\u{0}\u{1b}7");
+        assert_eq!(kept("\u{1b}\u{7}\u{8}P1$r\u{1b}\\x"), "\u{7}\u{8}x");
+        assert_eq!(kept("\u{1b}\u{18}[m"), "\u{18}[m");
+        // Cut anywhere, it is the same.
+        let mut filter = Filter::default();
+        let pieces = [&b"\x1b"[..], b"\x07", b"\x7f", b"_G1", b"\x1b", b"\\x"];
+        let all: Vec<u8> = pieces.iter().flat_map(|piece| filter.pass(piece)).collect();
+        assert_eq!(all, b"\x07\x7fx");
     }
 
     /// Bytes that are no well-formed UTF-8 do not pass: a byte that
@@ -342,29 +391,101 @@ pub(crate) mod tests {
         assert_eq!(filter.pass(b"[m"), b"\x1b[m");
     }
 
-    /// Whatever bytes it is given, what passes holds no C1 control, no
-    /// byte that is no UTF-8 and no Escape that begins a string: here
-    /// every pair of bytes after each of a few beginnings.
+    /// Whether a terminal that is given `text` comes to read a string
+    /// sequence or a one-byte control, by the rules a terminal reads an
+    /// escape with: after an Escape it waits for the byte that finishes
+    /// the escape. A cancel or a substitute ends the wait, another Escape
+    /// begins it again, and any other control leaves it waiting.
+    pub(crate) fn asks_outside_the_grid(text: &str) -> bool {
+        let mut waiting = false;
+        for character in text.chars() {
+            if ('\u{80}'..='\u{9f}').contains(&character)
+                || (waiting && "]PX^_".contains(character))
+            {
+                return true;
+            }
+            waiting = match character {
+                '\u{1b}' => true,
+                '\u{18}' | '\u{1a}' => false,
+                control if control < ' ' || control == '\u{7f}' => waiting,
+                _ => false,
+            };
+        }
+        false
+    }
+
+    /// The model itself: what begins a string for a terminal, and what
+    /// does not.
+    #[test]
+    fn a_terminal_waits_for_the_end_of_an_escape_through_controls() {
+        for asks in [
+            "\u{1b}]",
+            "a\u{1b}P",
+            "\u{1b}\u{1b}_",
+            "\u{1b}\u{7}]",
+            "\u{1b}\n\u{0}\u{7f}^",
+            "\u{1b}\u{18}\u{1b}X",
+            "\u{9b}",
+        ] {
+            assert!(asks_outside_the_grid(asks), "{asks:?}");
+        }
+        for plain in [
+            "]PX^_",
+            "\u{1b}[]",
+            "\u{1b} ]",
+            "\u{1b}\u{18}]",
+            "\u{1b}\u{7}\u{1a}P",
+            "\u{1b}a]",
+            "\u{1b}é]",
+        ] {
+            assert!(!asks_outside_the_grid(plain), "{plain:?}");
+        }
+    }
+
+    /// Bytes of every kind that a terminal reads differently after an
+    /// Escape, and bytes that begin and end strings and characters.
+    const KINDS: &[u8] = b"\x00\x07\x08\x0a\x0d\x0e\x18\x1a\x1b\x1c\x1f\x7f !#/0;?@AP[\\]X^_`am~\
+                           \x80\x90\x9b\x9c\x9d\xa0\xc2\xe2\xf0\xff";
+
+    /// Whatever bytes it is given, what passes is text that leads no
+    /// terminal to read a string sequence or a one-byte control: every
+    /// pair of bytes after each of a few beginnings, and every run of
+    /// up to four bytes of each kind, each followed by what would be a
+    /// string if an Escape were still waiting.
     #[test]
     fn wterm_02_nothing_that_passes_begins_a_string_or_is_a_one_byte_control() {
-        let beginnings: [&[u8]; 5] = [b"", b"\x1b", b"\x1b]", b"\xe2", b"\xf0\x9f"];
+        let holds = |bytes: &[u8]| {
+            let mut filter = Filter::default();
+            let mut all = Vec::new();
+            for part in [bytes, b"]0;t\x07P_\\x"] {
+                all.extend(filter.pass(part));
+            }
+            let text = String::from_utf8(all).expect("UTF-8 passes alone");
+            assert!(!asks_outside_the_grid(&text), "{bytes:x?}: {text:?}");
+        };
+        let beginnings: [&[u8]; 7] = [
+            b"",
+            b"\x1b",
+            b"\x1b]",
+            b"\xe2",
+            b"\xf0\x9f",
+            b"\x1b[1",
+            b"\x1b ",
+        ];
         for beginning in beginnings {
             for first in 0..=u8::MAX {
                 for second in 0..=u8::MAX {
-                    let mut filter = Filter::default();
-                    let mut all = filter.pass(beginning);
-                    all.extend(filter.pass(&[first, second, b'\\', b'x']));
-                    let text = String::from_utf8(all).expect("UTF-8 passes alone");
-                    let mut after_escape = false;
-                    for character in text.chars() {
-                        let begins = after_escape && "]PX^_".contains(character);
-                        assert!(!begins, "{beginning:x?} {first:x} {second:x}: {text:?}");
-                        let control = ('\u{80}'..='\u{9f}').contains(&character);
-                        assert!(!control, "{beginning:x?} {first:x} {second:x}: {text:?}");
-                        after_escape = character == '\u{1b}';
-                    }
+                    holds(&[beginning, &[first, second]].concat());
                 }
             }
+        }
+        let mut runs: Vec<Vec<u8>> = vec![Vec::new()];
+        for _ in 0..4 {
+            let longer = runs
+                .iter()
+                .flat_map(|run| KINDS.iter().map(move |kind| [&run[..], &[*kind]].concat()));
+            runs = longer.collect();
+            runs.iter().for_each(|run| holds(run));
         }
     }
 }

@@ -355,6 +355,12 @@ fn hostile(mark: &str) -> String {
         r"\033Pq#0;2;0;0;0#0~~IMAGE-OUT\033\\",
         r"\033_Gf=100;SU1BR0UtT1VU\033\\",
         r"\033^PRIVATE-OUT\033\\\033XSTRING-OUT\033\\",
+        // The same with a control between the Escape and what it begins,
+        // and after an Escape that began nothing.
+        r"\033\001]0;TITLE-OUT\007",
+        r"\033\177]52;c;Q0xJUC1PVVQ=\007",
+        r"\033\012\010PqIMAGE-OUT\033\\",
+        r"\033\033_Gf=100;SU1BR0UtT1VU\033\\",
         // Window operations and questions to the terminal.
         r"\033[8;10;10t\033[14t\033[18t\033[c\033[>c\033[6n\033[5n",
         // The same in their one-byte forms, raw and as characters. A
@@ -385,14 +391,19 @@ fn permitted(bytes: &[u8]) {
         .chars()
         .find(|character| ('\u{80}'..='\u{9f}').contains(character));
     assert_eq!(control, None, "a one-byte control passed");
-    for (at, _) in text.match_indices('\u{1b}') {
-        let next = text[at + 1..].chars().next();
-        let opens = next.is_some_and(|next| "]PX^_".contains(next));
-        assert!(
-            !opens,
-            "a string passed: {:?}",
-            &text[at..text.len().min(at + 24)]
-        );
+    // A terminal waits after an Escape for the byte that finishes the
+    // escape: a cancel or a substitute ends the wait, another Escape
+    // begins it again, and any other control leaves it waiting.
+    let mut waiting = false;
+    for (at, character) in text.char_indices() {
+        let opens = waiting && "]PX^_".contains(character);
+        assert!(!opens, "a string passed: {:?}", &text[..at + 1]);
+        waiting = match character {
+            '\u{1b}' => true,
+            '\u{18}' | '\u{1a}' => false,
+            control if control < ' ' || control == '\u{7f}' => waiting,
+            _ => false,
+        };
     }
     for payload in ["OUT", "link.invalid", "Q0xJUC1PVVQ", "SU1BR0UtT1VU"] {
         assert!(!text.contains(payload), "{payload} passed");
