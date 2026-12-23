@@ -190,7 +190,7 @@ impl Records {
             Happened::WrongCode(address) => tracing::info!(%address, "wrong pairing code"),
             // It is told to the place that approves, and admits nobody.
             Happened::Entered(_) => {}
-            Happened::Ended(ending) => self.pairing_ended(now, ending),
+            Happened::Ended(ending) => self.pairing_ended(now, &event.starter, ending),
         }
         self.tell_trouble(now);
     }
@@ -214,14 +214,17 @@ impl Records {
     }
 
     /// A pairing ended. A completed one names the browser, its browser
-    /// ID, the address it was paired at and the method (P9).
-    fn pairing_ended(&mut self, now: Now, ending: &Ending) {
+    /// ID, the address it was paired at and the method (P9): a pairing
+    /// code, or the passkey that was used, by its name and passkey ID
+    /// (D2, D14).
+    fn pairing_ended(&mut self, now: Now, with: &Starter, ending: &Ending) {
         match ending {
             Ending::Paired(browser) => {
                 let id = browser.key.browser_id();
                 let (name, address) = (&browser.name, &browser.address);
-                tracing::info!(browser = %name, %id, %address, method = CODE, "browser paired");
-                let line = format!("paired {name} ({id}) at {address}, with {CODE}");
+                let method = method(with);
+                tracing::info!(browser = %name, %id, %address, method, "browser paired");
+                let line = format!("paired {name} ({id}) at {address}, with {method}");
                 self.say(now, &line);
             }
             Ending::Unpaired(why) => {
@@ -298,6 +301,18 @@ pub(crate) fn last_use_not_saved(error: &io::Error) {
     tracing::warn!(%error, "last use of paired browsers not saved");
 }
 
+/// A pairing for `address` was not started or not completed, because as
+/// many browsers are paired as may be (P13, M13). Its place is told so.
+pub(crate) fn pairing_full(address: &str) {
+    tracing::info!(%address, "pairing refused: 32 browsers are paired");
+}
+
+/// No challenge could be given for a pairing with a passkey: the system
+/// gave no random bytes.
+pub(crate) fn no_challenge(error: &io::Error) {
+    tracing::error!(%error, "no passkey challenge was given");
+}
+
 /// A visitor was refused for `reason` (D5, D7, D8). It is one record at the
 /// most detailed level, which holds the reason and nothing the visitor
 /// sent: no address and no description of a browser. A failed credential
@@ -312,6 +327,15 @@ pub(crate) fn visitor_refused(reason: Reason) {
 const SERVING_MACHINE: &str = "this machine";
 /// The method of a pairing that a code started.
 const CODE: &str = "a pairing code";
+
+/// The method of the pairing that `with` started: the passkey that was
+/// used, by its name and its passkey ID, or a pairing code.
+fn method(with: &Starter) -> String {
+    match with {
+        Starter::Passkey { id, name } => format!("the passkey {name} ({id})"),
+        Starter::Command(_) | Starter::Browser { .. } => CODE.to_owned(),
+    }
+}
 
 /// What stopped a web monitor that ended on `signal`.
 fn cause(signal: u32) -> &'static str {
@@ -845,6 +869,34 @@ pub(crate) mod tests {
                 )
             );
         }
+        assert_eq!(
+            pairing_recorded(Happened::Ended(Ending::Unpaired(Why::FULL))),
+            (
+                "pairing ended result=\"full\"\n".to_owned(),
+                "pairing ended: 32 browsers are paired already; revoke one first\n".to_owned()
+            )
+        );
+        // WSIGN-11 (P9, P10; D2, D14): a pairing that a passkey made is
+        // recorded and printed as one that a code made, and names the
+        // passkey that was used, by its name and its passkey ID, as its
+        // method.
+        let passkey = Starter::Passkey {
+            id: "1fe5bd18".to_owned(),
+            name: Supplied::new("Keys\u{1b}[2J"),
+        };
+        assert_eq!(
+            event_recorded(&from(passkey, Happened::Ended(Ending::Paired(phone())))),
+            (
+                format!(
+                    "browser paired browser={named} id=9ce2277e address={address} \
+                     method=\"the passkey \\\"Keys[2J\\\" (1fe5bd18)\"\n"
+                ),
+                format!(
+                    "paired {named} (9ce2277e) at {address}, with the passkey \"Keys[2J\" \
+                     (1fe5bd18)\n"
+                )
+            )
+        );
         let failed = Ending::Failed("no room".to_owned());
         assert_eq!(
             pairing_recorded(Happened::Ended(failed)),
@@ -888,7 +940,7 @@ pub(crate) mod tests {
         post(&mut site, "33333333");
         post(&mut site, &code.text());
         let approved = site.approve(&Starter::Command(1), "Phone", after(0));
-        assert_eq!(approved, Some(true));
+        assert_eq!(approved, Some(crate::site::Approved::Paired));
         let events = site.events();
         assert_eq!(events.len(), 4);
         let (log, printed) = recorded(usize::MAX, |records| {

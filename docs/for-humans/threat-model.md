@@ -302,6 +302,31 @@ and recorded in
   passkey for the address that browser was paired at. Anything else the
   browser returns is refused: another algorithm than ES256, an attestation,
   an extension, and bytes after what the protocol names.
+- A browser that holds no pairing pairs again with a listed passkey, with
+  no code and nobody's approval
+  ([#1362](https://github.com/jackgeek/climon2/issues/1362)). It is paired
+  only when the passkey's device signed a challenge that this run of the
+  web monitor gave, for that browser's key, at that address, in the last
+  two minutes, and says that it verified its user; and only with a passkey
+  that is listed at that moment and was added at that address. The web
+  monitor stores no challenge: it recognises its own when one returns.
+  Every refusal is the same answer in every byte, whatever was wrong.
+- **Stated limit:** because no challenge is stored, none is spent. A
+  challenge that returns twice within its two minutes pairs the same key at
+  the same address and no other, and a browser that is paired already is
+  left as it is.
+- **Stated limit:** the answers are the same and the time they take is not
+  held the same. The web monitor does not read a passkey's use counter, as
+  a passkey that is synced has none, so it does not tell a copy of a
+  passkey from the passkey.
+- **Stated limit:** a passkey admits whoever holds it and can make its
+  device verify them, for as long as it is listed. Revoking a browser that
+  a passkey paired does not remove the passkey; remove it as well.
+- At most 32 browsers are paired. The limit is judged when a pairing is
+  started and again, with the file of paired browsers held, when a browser
+  is saved, so pairings that run together do not exceed it. Nothing is
+  removed to make room, and a pairing that ended without use does not
+  count.
 - A passkey is removed from the serving machine and from any paired
   browser's web view, and nothing is asked first. The web monitor keeps no
   copy of its file of passkeys, so a removed passkey is known to it no

@@ -39,6 +39,9 @@ const FRESH: &str = "browsers.json.new";
 const LOCK: &str = "browsers.lock";
 /// The one version of the file so far.
 const VERSION: u64 = 1;
+/// The most browsers that are paired (resolution #236, item 13; #1134,
+/// item 13).
+pub(crate) const MOST: usize = 32;
 /// The most bytes of the file that are read: far more than the browsers a
 /// web monitor may pair take.
 const FILE_MOST: u64 = 1024 * 1024;
@@ -204,9 +207,83 @@ fn save(folder: &Path, browsers: &[Paired]) -> io::Result<()> {
     fs::rename(&fresh, folder.join(FILE))
 }
 
+/// What became of a browser that was to be paired.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Pairs {
+    /// It was added to the file.
+    Anew,
+    /// It was paired at that address already, and its pairing has not
+    /// ended: nothing was changed.
+    Already,
+    /// As many browsers are paired as may be: nothing was changed.
+    Full,
+}
+
+/// Whether as many of `browsers` are paired as may be, at the wall-clock
+/// time `now`. A pairing that was not used for `life` has ended and does
+/// not count, whether or not the file still holds it.
+fn full<'a>(browsers: impl Iterator<Item = &'a Paired>, life: Life, now: Duration) -> bool {
+    let live = browsers.filter(|paired| !paired.ended(life, now));
+    live.count() >= MOST
+}
+
+/// Whether as many browsers are paired in `folder` as may be, at the
+/// wall-clock time `now`: one more pairing is not started then.
+pub(crate) fn filled(folder: &Path, life: Life, now: Duration) -> io::Result<bool> {
+    Ok(full(read(folder)?.iter(), life, now))
+}
+
+/// Puts `anew` among `browsers` at the wall-clock time `now`, where a
+/// pairing lasts `life` without use. Its own earlier entry is none of
+/// the others: while that has not ended and `renews` is false, the
+/// browser is paired already and nothing changes; otherwise `anew` takes
+/// its place, when the others leave room. Nothing is removed to make
+/// room.
+fn placed(
+    browsers: &mut Vec<Paired>,
+    anew: Paired,
+    renews: bool,
+    life: Life,
+    now: Duration,
+) -> Pairs {
+    let own = browsers.iter().filter(|paired| paired.is(&anew));
+    let lives = own.filter(|paired| !paired.ended(life, now)).count() != 0;
+    if lives && !renews {
+        return Pairs::Already;
+    }
+    let others = browsers.iter().filter(|paired| !paired.is(&anew));
+    if full(others, life, now) {
+        return Pairs::Full;
+    }
+    browsers.retain(|paired| !paired.is(&anew));
+    browsers.push(anew);
+    Pairs::Anew
+}
+
+/// Pairs `browser` at the wall-clock time `now`, where a pairing lasts
+/// `life` without use: it is added to the paired browsers of `folder`
+/// when fewer than [`MOST`] others are paired, judged on the file as it
+/// is under its lock, so that no two pairings at once make one more.
+///
+/// A browser that was already paired at that address is paired anew when
+/// `renews`, and its earlier entry goes: a pairing that was approved.
+/// Without `renews` such a browser is left as it is, with its dates.
+pub(crate) fn pair(
+    folder: &Path,
+    browser: &Browser,
+    renews: bool,
+    life: Life,
+    now: Duration,
+) -> io::Result<Pairs> {
+    changed(folder, |browsers| {
+        let anew = Paired::at(browser.clone(), now.as_secs());
+        placed(browsers, anew, renews, life, now)
+    })
+}
+
 /// Adds `browser`, paired at the wall-clock time `now`, to the paired
-/// browsers of `folder`. A browser that was already paired at that
-/// address is paired anew: its earlier entry goes.
+/// browsers of `folder`, however many it holds: what a test begins with.
+#[cfg(test)]
 pub(crate) fn add(folder: &Path, browser: &Browser, now: Duration) -> io::Result<()> {
     changed(folder, |browsers| {
         let anew = Paired::at(browser.clone(), now.as_secs());
@@ -362,6 +439,135 @@ pub(crate) mod tests {
             "its pairing is its first use"
         );
         assert_eq!(read(folder.path()).unwrap(), [paired]);
+    }
+
+    /// A browser at the address of the port `7000 + number`: each is a
+    /// paired browser of its own (P12).
+    pub(crate) fn numbered(number: u16) -> Browser {
+        Browser {
+            address: format!("http://localhost:{}", 7000 + number),
+            ..browser(BASE_POINT, &format!("Browser {number}"))
+        }
+    }
+
+    /// Pairs the browsers `numbered` from 1 to `count` in `folder`, at
+    /// `at`.
+    pub(crate) fn fill(folder: &Path, count: u16, at: Duration) {
+        for number in 1..=count {
+            add(folder, &numbered(number), at).unwrap();
+        }
+    }
+
+    const LIFE: Life = Life::days(30);
+
+    /// WLIM-03 (P13, M13): the 32nd browser is paired and a 33rd is not,
+    /// whether or not its pairing was approved. The file is left as it
+    /// was, to its last byte: nothing is removed to make room.
+    #[test]
+    fn wlim_03_a_33rd_browser_is_not_paired_and_nothing_is_removed() {
+        let folder = tempfile::tempdir().unwrap();
+        fill(folder.path(), 31, THEN);
+        assert!(!filled(folder.path(), LIFE, THEN).unwrap(), "31 paired");
+        let last = numbered(32);
+        assert_eq!(
+            pair(folder.path(), &last, false, LIFE, THEN).unwrap(),
+            Pairs::Anew
+        );
+        assert!(filled(folder.path(), LIFE, THEN).unwrap(), "32 paired");
+        let held = written(&folder);
+        for renews in [false, true] {
+            let over = pair(folder.path(), &numbered(33), renews, LIFE, THEN);
+            assert_eq!(over.unwrap(), Pairs::Full);
+        }
+        assert_eq!(written(&folder), held);
+        assert_eq!(read(folder.path()).unwrap().len(), 32);
+    }
+
+    /// With 32 paired, one of them is still paired anew at its own
+    /// address when its pairing was approved: it takes its own place and
+    /// nobody else's. Without an approval it is left as it is, with its
+    /// dates and its place in the file.
+    #[test]
+    fn a_paired_browser_takes_its_own_place_among_32() {
+        let folder = tempfile::tempdir().unwrap();
+        fill(folder.path(), 32, THEN);
+        let later = THEN + Duration::from_secs(60);
+        let held = written(&folder);
+        let fifth = numbered(5);
+        assert_eq!(
+            pair(folder.path(), &fifth, false, LIFE, later).unwrap(),
+            Pairs::Already
+        );
+        assert_eq!(written(&folder), held, "nothing changed");
+        assert_eq!(
+            pair(folder.path(), &fifth, true, LIFE, later).unwrap(),
+            Pairs::Anew
+        );
+        let kept = read(folder.path()).unwrap();
+        assert_eq!(kept.len(), 32);
+        assert_eq!(kept[31], Paired::at(fifth, later.as_secs()));
+        assert_eq!(kept[4].browser, numbered(6), "the others moved up");
+    }
+
+    /// A pairing that ended without use does not count against the 32,
+    /// from its bound on and not a second before, though the file holds
+    /// it still. It is not removed here either. A browser whose own
+    /// pairing ended is paired anew, approved or not.
+    #[test]
+    fn a_pairing_that_ended_does_not_count_against_the_32() {
+        let folder = tempfile::tempdir().unwrap();
+        let day = Duration::from_secs(86_400);
+        add(folder.path(), &numbered(1), THEN).unwrap();
+        for number in 2..=32 {
+            add(folder.path(), &numbered(number), THEN + day).unwrap();
+        }
+        let bound = THEN + 30 * day;
+        let before = bound - Duration::from_secs(1);
+        assert!(filled(folder.path(), LIFE, before).unwrap());
+        assert_eq!(
+            pair(folder.path(), &numbered(33), false, LIFE, before).unwrap(),
+            Pairs::Full
+        );
+        assert!(!filled(folder.path(), LIFE, bound).unwrap());
+        assert_eq!(
+            pair(folder.path(), &numbered(33), false, LIFE, bound).unwrap(),
+            Pairs::Anew
+        );
+        assert_eq!(
+            read(folder.path()).unwrap().len(),
+            33,
+            "the ended one stays"
+        );
+        assert!(filled(folder.path(), LIFE, bound).unwrap());
+        assert_eq!(
+            pair(folder.path(), &numbered(34), false, LIFE, bound).unwrap(),
+            Pairs::Full
+        );
+        // The first one's pairing ended: it pairs again only once another
+        // has ended too, and then in its own entry's place.
+        assert_eq!(
+            pair(folder.path(), &numbered(1), false, LIFE, bound).unwrap(),
+            Pairs::Full
+        );
+        let next = bound + day;
+        assert_eq!(
+            pair(folder.path(), &numbered(1), false, LIFE, next).unwrap(),
+            Pairs::Anew
+        );
+        let kept = read(folder.path()).unwrap();
+        assert_eq!(kept.len(), 33);
+        assert_eq!(kept[32], Paired::at(numbered(1), next.as_secs()));
+    }
+
+    /// A file that cannot be read pairs nobody and is not judged full or
+    /// not: it is a failure, and is left as it was.
+    #[test]
+    fn a_damaged_file_pairs_nobody() {
+        let folder = tempfile::tempdir().unwrap();
+        fs::write(file(&folder), "damaged").unwrap();
+        assert!(filled(folder.path(), LIFE, THEN).is_err());
+        assert!(pair(folder.path(), &numbered(1), true, LIFE, THEN).is_err());
+        assert_eq!(written(&folder), "damaged");
     }
 
     /// Browsers are kept in the order they were paired. One paired again

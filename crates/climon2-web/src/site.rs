@@ -16,10 +16,10 @@ use crate::{
     answers::{self, Answer, Refusal},
     browsers::{self, Life, Paired},
     clock::Now,
-    code::Code,
     json,
     key::PublicKey,
-    pairing::{Begun, Browser, Entry, Event, Pairing, Starter, Status},
+    pairing::{Browser, Entry, Event, Pairing, Starter, Status},
+    passkeys::challenge::Mint,
     records,
     refused::{Counts, Reason},
     request::{Addresses, Post, Posting},
@@ -34,7 +34,13 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// The answer to every other code.
+mod limit;
+mod passkey;
+
+pub(crate) use limit::{Approved, Unstarted};
+
+/// The answer to every other code, and to every passkey that pairs
+/// nobody.
 const REFUSED: &str = "{\"result\":\"refused\"}";
 const WAITING: &str = "{\"result\":\"waiting\"}";
 const PAIRED: &str = "{\"result\":\"paired\"}";
@@ -62,6 +68,9 @@ pub(crate) struct Site {
     life: Life,
     /// What visitors were refused since the last summary.
     refused: Counts,
+    /// What makes and recognises the challenges of pairings with a
+    /// passkey: none until the first is asked for.
+    mint: Option<Mint>,
 }
 
 /// The text of each member of the JSON object `body` holds, when it has
@@ -151,6 +160,7 @@ impl Site {
             random,
             life,
             refused: Counts::default(),
+            mint: None,
         }
     }
 
@@ -178,6 +188,8 @@ impl Site {
         let answered = match posting.post {
             Post::Pair => self.enter(&posting.address, body, now),
             Post::Status => self.status(body),
+            Post::Challenge => self.challenges(&posting.address, body, now),
+            Post::Passkey => self.pairs_again(&posting.address, body, now),
         };
         let Some(answered) = answered else {
             self.refuse(Reason::Request);
@@ -223,40 +235,6 @@ impl Site {
         Some(answers::object(said(self.pairing.status(&key))))
     }
 
-    /// `starter` starts a pairing for `address` at `now`. `by` is its
-    /// name when it is a paired browser. Gives the code and what its
-    /// place is told of the start, or none when `address` is not one
-    /// this web monitor is served at: nothing is started then.
-    pub(crate) fn start(
-        &mut self,
-        starter: Starter,
-        by: Option<Supplied>,
-        address: &str,
-        now: Now,
-    ) -> io::Result<Option<(Code, Begun)>> {
-        if !self.addresses.serves(address) {
-            return Ok(None);
-        }
-        let code = Code::draw(self.random)?;
-        let now = now.monotonic;
-        let begun = self.pairing.start(starter, by, code, address, now);
-        Ok(Some((code, begun)))
-    }
-
-    /// `starter` approves the browser that waits, under `name` when that
-    /// names anything, at `now`: the browser is saved to the file of
-    /// paired browsers and only then admitted. None when no browser
-    /// waits for this place's approval; otherwise whether the browser
-    /// was saved, and so is paired.
-    pub(crate) fn approve(&mut self, starter: &Starter, name: &str, now: Now) -> Option<bool> {
-        let browser = self.pairing.approve(starter, Supplied::name(name))?;
-        let saved = browsers::add(&self.folder, &browser, now.wall);
-        let paired = saved.is_ok();
-        self.pairing
-            .saved(browser, saved.map_err(|error| error.to_string()));
-        Some(paired)
-    }
-
     /// `starter` cancels its pairing, or went away. False when it has
     /// none under way.
     pub(crate) fn cancel(&mut self, starter: &Starter) -> bool {
@@ -300,7 +278,7 @@ pub(crate) mod tests {
     use crate::{
         answers::tests::parts,
         key::tests::{BASE_POINT, DOUBLED, text as key_text},
-        pairing::{CODE_LASTS, Ending, Happened, Why},
+        pairing::{Begun, CODE_LASTS, Ending, Happened, Why},
     };
     use climon2_core::config::web::Origin;
     use std::{fs, time::Duration};
@@ -309,8 +287,9 @@ pub(crate) mod tests {
         monotonic: Duration::from_secs(50),
         wall: Duration::from_secs(1_797_498_720),
     };
-    const HERE: &str = "http://localhost:7280";
-    const COMMAND: Starter = Starter::Command(1);
+    pub(super) const HERE: &str = "http://localhost:7280";
+    pub(super) const COMMAND: Starter = Starter::Command(1);
+    const PAIRS: Approved = Approved::Paired;
     /// The life of a pairing where the configuration is the default.
     pub(crate) const LIFE: Life = Life::days(30);
 
@@ -320,13 +299,18 @@ pub(crate) mod tests {
         Ok(())
     }
 
-    fn site(folder: &tempfile::TempDir) -> Site {
+    pub(super) fn site(folder: &tempfile::TempDir) -> Site {
         Site::new(folder.path(), Addresses::new(7280, &[]), zeros, LIFE)
     }
 
     /// The status and the body of the answer to `post` with `body`, as if
     /// it came to `address`.
-    fn posted(site: &mut Site, post: Post, address: &str, body: &str) -> (String, String) {
+    pub(super) fn posted(
+        site: &mut Site,
+        post: Post,
+        address: &str,
+        body: &str,
+    ) -> (String, String) {
         let posting = Posting {
             post,
             address: address.to_owned(),
@@ -343,23 +327,23 @@ pub(crate) mod tests {
         (status, String::from_utf8(sent.to_vec()).unwrap())
     }
 
-    fn pair(site: &mut Site, code: &str, key: &str, name: &str) -> (String, String) {
+    pub(super) fn pair(site: &mut Site, code: &str, key: &str, name: &str) -> (String, String) {
         let body = serde_json::json!({ "code": code, "key": key_text(key), "name": name });
         posted(site, Post::Pair, HERE, &body.to_string())
     }
 
-    fn status(site: &mut Site, key: &str) -> String {
+    pub(super) fn status(site: &mut Site, key: &str) -> String {
         let body = serde_json::json!({ "key": key_text(key) });
         let (status, body) = posted(site, Post::Status, HERE, &body.to_string());
         assert_eq!(status, "HTTP/1.1 200 OK");
         body
     }
 
-    fn ok(body: &str) -> (String, String) {
+    pub(super) fn ok(body: &str) -> (String, String) {
         ("HTTP/1.1 200 OK".to_owned(), body.to_owned())
     }
 
-    fn bad() -> (String, String) {
+    pub(super) fn bad() -> (String, String) {
         (
             "HTTP/1.1 400 Bad Request".to_owned(),
             "Bad request\n".to_owned(),
@@ -423,7 +407,7 @@ pub(crate) mod tests {
         );
         assert_eq!(status(&mut site, BASE_POINT), "{\"result\":\"waiting\"}");
 
-        assert_eq!(site.approve(&COMMAND, " My phone ", AT), Some(true));
+        assert_eq!(site.approve(&COMMAND, " My phone ", AT), Some(PAIRS));
         assert_eq!(status(&mut site, BASE_POINT), "{\"result\":\"paired\"}");
         assert_eq!(status(&mut site, DOUBLED), "{\"result\":\"ended\"}");
         let paired = browsers::read(folder.path()).unwrap();
@@ -465,7 +449,7 @@ pub(crate) mod tests {
         let forwarded = "http://localhost:9000";
         let answered = posted(&mut site, Post::Pair, forwarded, &body.to_string());
         assert_eq!(answered.0, "HTTP/1.1 200 OK");
-        assert_eq!(site.approve(&COMMAND, "", AT), Some(true));
+        assert_eq!(site.approve(&COMMAND, "", AT), Some(PAIRS));
         let paired = browsers::read(folder.path()).unwrap();
         assert_eq!(paired[0].browser.address, forwarded);
         assert_eq!(paired[0].browser.name.text(), "Browser", "it gave no name");
@@ -494,9 +478,10 @@ pub(crate) mod tests {
         assert_eq!(site.events(), []);
         let dry = |_: &mut [u8]| Err(io::Error::other("dry"));
         let mut dry = Site::new(folder.path(), Addresses::new(7280, &[]), dry, LIFE);
-        assert_eq!(
-            dry.start(COMMAND, None, HERE, AT).unwrap_err().to_string(),
-            "dry"
+        let unstarted = dry.start(COMMAND, None, HERE, AT).unwrap_err();
+        assert!(
+            matches!(&unstarted, Unstarted::Failed(error) if error.to_string() == "dry"),
+            "{unstarted:?}"
         );
         assert_eq!(dry.events(), []);
     }
@@ -649,7 +634,10 @@ pub(crate) mod tests {
         pair(&mut site, "22222222", BASE_POINT, "Phone");
         fs::write(folder.path().join("browsers.json"), "damaged").unwrap();
         site.events();
-        assert_eq!(site.approve(&COMMAND, "Phone", AT), Some(false));
+        assert_eq!(
+            site.approve(&COMMAND, "Phone", AT),
+            Some(Approved::NotSaved)
+        );
         assert_eq!(status(&mut site, BASE_POINT), "{\"result\":\"ended\"}");
         let reason = "browsers.json is damaged: no browser was added or removed";
         let events = site.events();

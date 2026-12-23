@@ -83,8 +83,22 @@ impl PublicKey {
     /// is no number of the curve is nobody's. All of it is `p256`'s work
     /// (ADR 0024): nothing here reads a signature.
     pub(crate) fn signed(&self, message: &[u8], signature: &[u8; SIGNATURE_BYTES]) -> bool {
+        self.checks(message, Signature::from_slice(signature))
+    }
+
+    /// Whether `signature`, in the encoding a passkey's device gives it
+    /// (ASN.1 DER: `r` and `s` as two integers of one sequence), is this
+    /// key's ECDSA signature over SHA-256 of `message`. `p256` reads the
+    /// encoding too (ADR 0024), and bytes that are not exactly one such
+    /// signature are nobody's.
+    pub(crate) fn signed_by_device(&self, message: &[u8], signature: &[u8]) -> bool {
+        self.checks(message, Signature::from_der(signature))
+    }
+
+    /// Whether `signature` was read and is this key's over SHA-256 of
+    /// `message`.
+    fn checks<E>(&self, message: &[u8], signature: Result<Signature, E>) -> bool {
         let key = VerifyingKey::from_sec1_bytes(&self.0).expect("a point, checked when read");
-        let signature = Signature::from_slice(signature);
         signature.is_ok_and(|signature| key.verify(message, &signature).is_ok())
     }
 
@@ -308,6 +322,66 @@ pub(crate) mod tests {
         for (r, s) in [(zero.as_str(), s), (r, &zero), (ORDER, s), (r, ORDER)] {
             let unreal = signature(&format!("{r}{s}"));
             assert!(!key.signed(b"sample", &unreal), "{r} {s}");
+        }
+    }
+
+    /// `r` and `s`, 32 bytes each as hexadecimal digits, as a passkey's
+    /// device encodes a signature: a sequence of two integers, each with
+    /// a zero byte before it when its first bit is set.
+    pub(crate) fn encoded(hex: &str) -> Vec<u8> {
+        let integer = |number: &[u8]| {
+            let sign: &[u8] = if number[0] >= 0x80 { &[0] } else { &[] };
+            let length = (sign.len() + number.len()) as u8;
+            [&[2, length][..], sign, number].concat()
+        };
+        let raw = bytes(hex);
+        let both = [integer(&raw[..32]), integer(&raw[32..])].concat();
+        [&[0x30, both.len() as u8][..], &both].concat()
+    }
+
+    /// WSIGN-11: the same two published signatures check in the encoding
+    /// a passkey's device gives them, each under its key and over its own
+    /// message alone.
+    #[test]
+    fn a_published_signature_checks_in_a_devices_encoding() {
+        let key = key(RFC_6979);
+        let (sample, test) = (encoded(RFC_6979_SAMPLE), encoded(RFC_6979_TEST));
+        assert_eq!((sample.len(), test.len()), (72, 71));
+        assert!(key.signed_by_device(b"sample", &sample));
+        assert!(key.signed_by_device(b"test", &test));
+        assert!(!key.signed_by_device(b"test", &sample), "another message");
+        assert!(!super::tests::key(BASE_POINT).signed_by_device(b"sample", &sample));
+    }
+
+    /// Bytes that are not exactly one signature in that encoding check
+    /// nothing: the 64 bytes of the other encoding, a byte more or less,
+    /// a changed bit, nothing at all, and an `r` or `s` that is zero or
+    /// reaches the curve's order.
+    #[test]
+    fn what_is_not_one_encoded_signature_checks_nothing() {
+        let key = key(RFC_6979);
+        let good = encoded(RFC_6979_SAMPLE);
+        let mut longer = good.clone();
+        longer.push(0);
+        let refused = [
+            bytes(RFC_6979_SAMPLE),
+            longer,
+            good[..good.len() - 1].to_vec(),
+            Vec::new(),
+        ];
+        for refused in refused {
+            assert!(!key.signed_by_device(b"sample", &refused), "{refused:?}");
+        }
+        for bit in (0..good.len() * 8).step_by(37) {
+            let mut damaged = good.clone();
+            damaged[bit / 8] ^= 1 << (bit % 8);
+            assert!(!key.signed_by_device(b"sample", &damaged), "bit {bit}");
+        }
+        let (r, s) = (&RFC_6979_SAMPLE[..64], &RFC_6979_SAMPLE[64..]);
+        let zero = "0".repeat(64);
+        for (r, s) in [(zero.as_str(), s), (r, &zero), (ORDER, s), (r, ORDER)] {
+            let unreal = encoded(&format!("{r}{s}"));
+            assert!(!key.signed_by_device(b"sample", &unreal), "{r} {s}");
         }
     }
 

@@ -356,7 +356,12 @@ fn stopped(signal: u32) -> Vec<Step> {
 }
 
 /// Why a pairing paired nobody, for each result that says so.
-const UNPAIRED: [(&str, &str); 6] = [
+const UNPAIRED: [(&str, &str); 7] = [
+    (
+        "full",
+        "32 browsers are paired already, and no more can be; no browser was paired. Revoke \
+         one first: c2 web revoke <browser>",
+    ),
     (
         "unanswered",
         "nobody approved the browser within five minutes, so the pairing ended; no browser \
@@ -739,7 +744,12 @@ pub(crate) mod tests {
                 "the browser could not be saved, so it was not paired; the web monitor's log \
                  says why",
             ),
-            ("full", "the pairing ended; no browser was paired"),
+            (
+                "full",
+                "32 browsers are paired already, and no more can be; no browser was paired. \
+                 Revoke one first: c2 web revoke <browser>",
+            ),
+            ("later", "the pairing ended; no browser was paired"),
         ] {
             let stages = [
                 vec![hello(BUILD)],

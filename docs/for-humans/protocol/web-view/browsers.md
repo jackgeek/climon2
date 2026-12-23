@@ -43,7 +43,7 @@ A passkey:
 | `id` | text | Its [passkey ID](sign-in.md#the-passkey-id). |
 | `name` | text | Its name. |
 | `added` | whole number | When it was added, in seconds since the Unix epoch. |
-| `last_used` | null | Nothing uses a passkey yet. |
+| `last_used` | null | The web monitor does not keep when a passkey was last used. |
 
 ## Rules
 

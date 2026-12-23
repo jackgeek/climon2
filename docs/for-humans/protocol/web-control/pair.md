@@ -13,7 +13,7 @@ What the new browser sends meanwhile is in
 [#1351](https://github.com/jackgeek/climon2/issues/1351). `c2 web pair`
 chooses the address and draws the QR code of `link` with
 [#1354](https://github.com/jackgeek/climon2/issues/1354). The result `full`
-is agreed and not implemented.**
+with [#1362](https://github.com/jackgeek/climon2/issues/1362).**
 
 ## The command sends
 
@@ -30,7 +30,9 @@ nothing is started.
 ## The web monitor answers
 
 Three messages, in this order. The second and third come when their event
-happens, which may be minutes later or never.
+happens, which may be minutes later or never. With 32 browsers paired
+already, nothing is started: the only message is [ended](#ended) with
+`full`, sent at once.
 
 ### code
 
@@ -81,6 +83,7 @@ connection.
 | `wrong_codes` | Five wrong codes were entered. |
 | `unanswered` | A browser entered the code, and neither `approve` nor `cancel` came within five minutes of `check`. Nobody was paired. |
 | `failed` | The browser was approved and could not be saved, so it was not paired. The web monitor's log says why. |
+| `full` | 32 browsers are paired already, so nobody was paired: when `pair` came, in place of `code`, or when the browser was approved, because another pairing took the last place meanwhile. Nothing is removed to make room. One must be revoked first. |
 
 ## Rules
 

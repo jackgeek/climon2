@@ -181,7 +181,7 @@ fn browsers(listed: &[(&Paired, Live)], offset: fn(u64) -> i64) -> String {
 }
 
 /// The table of the passkeys `kept`, or that there are none. Nothing
-/// uses a passkey yet, so none has a last use.
+/// keeps when a passkey was last used, so none has a last use.
 fn passkeys(kept: &[Passkey], offset: fn(u64) -> i64) -> String {
     let header = ["PASSKEY", "ID", "ADDED", "LAST USED"];
     let row = |one: &Passkey| {

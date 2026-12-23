@@ -52,6 +52,8 @@ Use the [overview](../README.md), the
 | [sign-in.md](sign-in.md) | How a browser signs in, pairs with a code and pairs with a passkey: the exact bytes signed and derived. |
 | [post-pair.md](post-pair.md) | `POST /pair`: a new browser enters a pairing code. |
 | [post-pair-status.md](post-pair-status.md) | `POST /pair/status`: that browser asks what became of its pairing. |
+| [post-passkey-challenge.md](post-passkey-challenge.md) | `POST /passkey/challenge`: a new browser asks for the challenge of a pairing with a passkey. |
+| [post-passkey.md](post-passkey.md) | `POST /passkey`: that browser returns the challenge with the passkey that was used for it. |
 | [challenge.md](challenge.md) | `challenge`: the web monitor asks a browser to prove its key. |
 | [sign-in-message.md](sign-in-message.md) | `sign_in`: the browser's answer, and the one refusal. |
 | [hello.md](hello.md) | `hello`: a signed-in web view starts. |
@@ -424,7 +426,7 @@ the monitor library, a relay or the serving machine.
 | `busy` | One is already under way. | `relay_pair`, `snapshot_take` |
 | `not_saved` | It applies now but could not be saved; `text` says why. | Bindings, preferences |
 | `no_room` | The web monitor has no memory for it. | `snapshot_take` |
-| `full` | 32 browsers or 32 passkeys already. | `pairing_start`, `passkey_begin`, `passkey_add` |
+| `full` | 32 browsers or 32 passkeys already. | `pairing_start`, `pairing_approve`, `passkey_begin`, `passkey_add` |
 | `push_host` | This browser's push service is not allowed. The serving machine names it. | `notifications_on` |
 | `no_copy` | The session has no copy. | `clipboard_pull` |
 | `ended` | The copy went with the session. | `clipboard_pull` |

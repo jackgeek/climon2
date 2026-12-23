@@ -17,8 +17,9 @@
 use crate::{
     clock::Now,
     json,
-    pairing::{Ending, Event, Happened, Starter},
+    pairing::{Ending, Event, Happened, Starter, Why},
     site::Site,
+    site::Unstarted,
     state,
     visitors::{self, Step},
 };
@@ -152,9 +153,10 @@ impl Connection {
     fn pair(&mut self, message: &Value, site: &mut Site, now: Now) -> bool {
         let address = json::exactly(message, ["type", "address"]).map(|[_, address]| address);
         let address = address.unwrap_or_default();
-        let started = site.start(self.starter.clone(), None, address, now);
-        let Ok(Some((code, begun))) = started else {
-            return false;
+        let (code, begun) = match site.start(self.starter.clone(), None, address, now) {
+            Ok(Some(started)) => started,
+            Err(Unstarted::Full) => return self.full(),
+            Ok(None) | Err(Unstarted::Failed(_)) => return false,
         };
         self.stage = Stage::Pairing;
         let code = code.text();
@@ -165,6 +167,14 @@ impl Connection {
             "expires_ms": u64::try_from(begun.lasts.as_millis()).unwrap_or(u64::MAX),
             "replaced": begun.replaced,
         }));
+        true
+    }
+
+    /// No pairing was started, because as many browsers are paired as
+    /// may be: the command is told so, as the ending of its pairing.
+    fn full(&mut self) -> bool {
+        self.stage = Stage::Done;
+        self.say(&json!({ "type": "ended", "result": Why::FULL.word() }));
         true
     }
 
@@ -811,6 +821,34 @@ mod tests {
         desk.turn();
         let heard: Vec<_> = std::iter::from_fn(|| command.heard()).collect();
         assert_eq!(heard.last(), Some(&ended("failed")), "{heard:?}");
+    }
+
+    /// WLIM-03 (P13, M13): with 32 browsers paired, `pair` starts
+    /// nothing. The command is told `ended` with `full` and its
+    /// connection ends; the file holds the same 32. With one fewer, a
+    /// pairing starts.
+    #[test]
+    fn wlim_03_a_33rd_pairing_is_ended_as_full_when_a_command_starts_it() {
+        let mut desk = desk();
+        browsers::tests::fill(desk.folder.path(), 32, AT.wall);
+        let held = browsers::read(desk.folder.path()).unwrap();
+        let mut command = desk.sent(&[HELLO]);
+        assert_eq!(command.heard(), Some(hello()));
+        command.say(PAIR);
+        assert_eq!(desk.turn(), [], "nothing was started");
+        assert_eq!(command.heard(), Some(ended("full")));
+        desk.turn();
+        assert_eq!(command.heard(), None, "its connection ended");
+        assert_eq!(desk.control.len(), 0);
+        assert_eq!(browsers::read(desk.folder.path()).unwrap(), held);
+        assert!(desk.enter("22222222").contains("refused"));
+
+        let folder = desk.folder.path().to_owned();
+        let own = |paired: &browsers::Paired| paired.browser == browsers::tests::numbered(32);
+        assert_eq!(browsers::end(&folder, own).unwrap().len(), 1);
+        let mut command = desk.sent(&[HELLO, PAIR]);
+        assert_eq!(command.heard(), Some(hello()));
+        assert_eq!(command.heard(), Some(code()));
     }
 
     /// A command of another build is told this build and version, and

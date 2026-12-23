@@ -22,9 +22,12 @@ At any time after [`hello`](hello.md). It is one text message that holds a
 ## The web monitor answers
 
 One [`result`](result.md). Its `error` is null when the pairing was started.
-Otherwise its `code` is `unavailable`: the web monitor could not make a
-[pairing code](../../../../GLOSSARY.md#web-monitor), and `text` says why.
-Nothing was started then.
+Otherwise nothing was started, and its `code` is:
+
+| `code` | When | `text` |
+|---|---|---|
+| `full` | 32 browsers are paired already. One must be revoked first. | null |
+| `unavailable` | The web monitor could not read its file of paired browsers or make a [pairing code](../../../../GLOSSARY.md#web-monitor). | Why. |
 
 Then every web view of this
 [paired browser](../../../../GLOSSARY.md#web-monitor) gets a
@@ -51,9 +54,12 @@ Then every web view of this
 - An `address` the web monitor is not served at, an `id` that does not rise,
   and a field that is missing, unknown or given twice close the socket with
   code 4007. Nothing is started.
-- The code `full`, for a web monitor that has 32 paired browsers already, is
-  agreed and not implemented
-  ([#1362](https://github.com/jackgeek/climon2/issues/1362)).
+- **The limit is judged here**
+  ([#1362](https://github.com/jackgeek/climon2/issues/1362)), and again
+  when the browser is approved ([`pairing_approve`](pairing-approve.md)). A
+  pairing that is refused with `full` takes nobody's place: one that is
+  under way goes on. Nothing is removed to make room, and a pairing that
+  ended without use does not count against the 32.
 
 ## Example
 

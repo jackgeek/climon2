@@ -117,8 +117,8 @@ fn browser(paired: &Paired, live: Live) -> Value {
     })
 }
 
-/// The row of `passkey`. Nothing uses a passkey yet, so none has a last
-/// use.
+/// The row of `passkey`. When one was last used is not kept, so none has
+/// a last use.
 fn passkey(passkey: &Passkey) -> Value {
     json!({
         "id": passkey.id(),

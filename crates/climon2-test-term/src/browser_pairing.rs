@@ -10,6 +10,7 @@
 use crate::{
     Terminal,
     browser::{Answer, Request, Visitor},
+    browser_passkey::Used,
 };
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use p256::{ecdsa::SigningKey, elliptic_curve::Generate as _};
@@ -288,6 +289,55 @@ impl Browser {
         let object = answer.as_object().expect("an object");
         assert_eq!(object.len(), 1, "{answer}");
         answer["result"].as_str().expect("a result").to_owned()
+    }
+
+    /// Asks for the challenge of a pairing with a passkey, as the page
+    /// does for its key, and returns its bytes.
+    ///
+    /// # Panics
+    ///
+    /// When the answer is not 200 with a JSON object that holds
+    /// `result`, which is `challenge`, and `challenge`, base64url text,
+    /// and nothing else.
+    #[must_use]
+    pub fn passkey_challenge(&self) -> Vec<u8> {
+        let asked = serde_json::json!({ "key": self.key_text() });
+        let answer = self.answered("/passkey/challenge", &asked);
+        let object = answer.as_object().expect("an object");
+        assert_eq!(object.len(), 2, "{answer}");
+        assert_eq!(answer["result"], "challenge", "{answer}");
+        let challenge = answer["challenge"].as_str().expect("a challenge");
+        let challenge = URL_SAFE_NO_PAD.decode(challenge).expect("base64url");
+        // The blanket check looks for it wherever the run wrote.
+        crate::blanket::key(&challenge);
+        challenge
+    }
+
+    /// Returns `used`, a passkey that a device used for a challenge, to
+    /// pair under the name `name`, and gives the result: `paired`,
+    /// `refused` or `full`.
+    ///
+    /// # Panics
+    ///
+    /// When the answer is not 200 with a JSON object that has only a
+    /// `result`.
+    #[must_use]
+    pub fn passkey(&self, used: &Used, name: &str) -> String {
+        let answer = self.answered("/passkey", &used.request(&self.key_text(), name));
+        let object = answer.as_object().expect("an object");
+        assert_eq!(object.len(), 1, "{answer}");
+        answer["result"].as_str().expect("a result").to_owned()
+    }
+
+    /// Returns `used` as [`Self::passkey`] does, and gives every byte
+    /// the web monitor sent back until it ended the connection, status
+    /// line and headers included, unchecked: what two answers are
+    /// compared by when they must be the same answer.
+    #[must_use]
+    pub fn passkey_bytes(&self, used: &Used, name: &str) -> Vec<u8> {
+        let body = used.request(&self.key_text(), name);
+        let request = self.request("/passkey", &body.to_string());
+        self.visitor.send(&request.bytes())
     }
 
     fn answered(&self, path: &str, body: &serde_json::Value) -> serde_json::Value {

@@ -15,9 +15,10 @@ and the refusals 409 and 400 on those two. With
 upgrade to a WebSocket, and the 10 seconds a connection has to
 [sign in](sign-in.md) on it. With
 [#1364](https://github.com/jackgeek/climon2/issues/1364): the 10 seconds of
-every connection without a credential, whatever it asked for. A request for a passkey path that passes the
-checks of its address, origin and body gets the 404 until that path is
-built. With [#1351](https://github.com/jackgeek/climon2/issues/1351): the
+every connection without a credential, whatever it asked for. With
+[#1362](https://github.com/jackgeek/climon2/issues/1362):
+[`POST /passkey/challenge`](post-passkey-challenge.md) and
+[`POST /passkey`](post-passkey.md). With [#1351](https://github.com/jackgeek/climon2/issues/1351): the
 listed public addresses, beside `localhost`. With
 [#1366](https://github.com/jackgeek/climon2/issues/1366): the answer to a
 request for a foreign worker's script. Nothing more of this page is
@@ -41,8 +42,8 @@ after it has [signed in](sign-in.md).
 | `GET /socket?build=<build>` | The WebSocket upgrade. | |
 | `POST /pair?build=<build>` | Enter a [pairing code](sign-in.md#pairing-with-a-code). | `no-store` |
 | `POST /pair/status?build=<build>` | Ask whether the pairing was approved. | `no-store` |
-| `POST /passkey/challenge?build=<build>` | Ask for a [passkey challenge](sign-in.md#pairing-with-a-passkey). | `no-store` |
-| `POST /passkey?build=<build>` | Pair with a passkey. | `no-store` |
+| [`POST /passkey/challenge?build=<build>`](post-passkey-challenge.md) | Ask for a [passkey challenge](sign-in.md#pairing-with-a-passkey). | `no-store` |
+| [`POST /passkey?build=<build>`](post-passkey.md) | Pair with a passkey. | `no-store` |
 
 `HEAD` is answered wherever `GET` is, except on `/socket`. A `POST` body and
 its answer are one [JSON](../TERMS.md#json) object. An answer has status 200
