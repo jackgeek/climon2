@@ -671,6 +671,13 @@ mod tests {
         assert_eq!(heights(1, Part::Reason), [0, 0, 0, 0, 1, 0]);
         assert_eq!(heights(0, Part::List), [0; 6]);
 
+        // A tall host has room for every command, with a heading's row in
+        // place of the line's two when there is no line.
+        let tall = Rect::new(0, 1, 100, 99);
+        let content = cells(Command::all().count() + Group::ALL.len() + 5);
+        assert_eq!(boxed(tall, true).height, content + 2);
+        assert_eq!(boxed(tall, false).height, content + 1);
+
         // 5 rows, 2 of them the line: the list, the search and what has the
         // keys.
         let home = home();

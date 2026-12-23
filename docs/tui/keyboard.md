@@ -399,7 +399,7 @@ To remap:
    refusal.
 3. If another command has that key, a box asks first: "`Ctrl+Y` is bound to
    Copy session clipboard. Replace it? Copy session clipboard will lose this
-   key." with `[ Cancel ]  [ Replace ]`, Cancel focused. If that leaves the
+   key." with `[ Cancel ] [ Replace ]`, Cancel focused. If that leaves the
    other command with no key, it adds "It will then be reachable only from the
    command palette."
 4. Delete or Remove removes a key. Reset restores one command's keys;

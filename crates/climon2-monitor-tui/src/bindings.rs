@@ -213,7 +213,8 @@ impl KeyBindings {
         if let Some(act) = self.asked(input) {
             return self.act(act);
         }
-        if !beside && !self.moved(input) {
+        if !beside {
+            self.moved(input);
             self.search(input);
         }
         false
@@ -241,17 +242,16 @@ impl KeyBindings {
     }
 
     /// Moves the highlight, if `input` is a key that does.
-    fn moved(&mut self, input: &Routed) -> bool {
+    fn moved(&mut self, input: &Routed) {
         let pressed = press(input);
         let found = MOVES.iter().find(|(each, ..)| Some(*each) == pressed);
         let Some((_, by, pages)) = found else {
-            return false;
+            return;
         };
         // A page is the commands last drawn, which always have the
         // highlighted one among them.
         let page = isize::try_from(self.page.get()).unwrap_or(isize::MAX);
         self.step(page.saturating_mul(*pages).saturating_add(*by));
-        true
     }
 
     /// Moves the highlight `by` commands, within the list.
@@ -535,6 +535,7 @@ pub(crate) mod tests {
     fn key_08_what_is_typed_searches() {
         let home = home();
         let mut screen = closed(&home.layout);
+        assert_eq!(screen.highlighted(), Command::by_id("palette"));
         screen.open();
         let ids = |screen: &KeyBindings| -> Vec<&str> {
             let listed = screen.listed().into_iter();
