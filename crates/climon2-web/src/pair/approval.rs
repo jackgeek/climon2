@@ -771,6 +771,7 @@ pub(crate) mod tests {
             let mut expected: Vec<String> = TOO_SMALL.iter().map(cut).collect();
             expected.resize(size.rows.into(), String::new());
             assert_eq!(screen(&frame.text, size), expected, "{size:?}");
+            assert!(frame.text.ends_with("\u{1b}[1;1H"), "the cursor: {size:?}");
             let clicked = click(5, 11);
             let pasted = b"\x1b[200~pasted\x1b[201~";
             let tried: [&[u8]; 6] = [b"\t\r", b"\x1b[D\r", b"\r", b"yes\r", &clicked, pasted];

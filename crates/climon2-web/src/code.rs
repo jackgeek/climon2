@@ -24,7 +24,7 @@ impl Code {
         let mut code = [0; LENGTH];
         let mut drawn = 0;
         while drawn < LENGTH {
-            let mut bytes = [0; 2 * LENGTH];
+            let mut bytes = [u8::default(); 2 * LENGTH];
             fill(&mut bytes)?;
             for byte in bytes.into_iter().filter(|byte| *byte < FAIR) {
                 if drawn < LENGTH {
