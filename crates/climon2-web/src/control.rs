@@ -269,6 +269,10 @@ pub(crate) struct Control {
     connections: Vec<Connection>,
     /// The number the next connection gets.
     next: u64,
+    /// Whether a command asked for the file of paired browsers to be read
+    /// again and that is still to be done. It is done for a command that
+    /// has gone since, too: its file is changed all the same.
+    rereads: bool,
 }
 
 impl Control {
@@ -287,6 +291,7 @@ impl Control {
             connections: Vec::new(),
             // Any numbers do, as long as no two connections share one.
             next: u64::default(),
+            rereads: false,
         })
     }
 
@@ -355,8 +360,12 @@ impl Control {
     /// cancels that pairing.
     fn attend(&mut self, ready: &[bool], site: &mut Site, build: &str, now: Now) {
         let mut ready = ready.iter().copied();
+        let rereads = &mut self.rereads;
         self.connections.retain_mut(|connection| {
             let kept = !ready.next().unwrap_or(false) || connection.hear(site, build, now);
+            if connection.stage == Stage::Rereading {
+                *rereads = true;
+            }
             if !kept {
                 site.cancel(connection.starter);
             }
@@ -390,14 +399,14 @@ impl Control {
     /// paired browsers to be read again: has `read_again` do that, once
     /// however many asked, and then answers each of them `reread_done`,
     /// which ends its command. So whatever `read_again` does is done
-    /// before any of them is answered.
+    /// before any of them is answered, and it is done for a command that
+    /// did not wait for its answer too.
     pub(crate) fn reread(&mut self, read_again: impl FnOnce()) {
-        let asking = |connection: &&mut Connection| connection.stage == Stage::Rereading;
-        let mut asked = self.connections.iter_mut().filter(asking).peekable();
-        if asked.peek().is_some() {
+        if std::mem::take(&mut self.rereads) {
             read_again();
         }
-        for connection in asked {
+        let asking = |connection: &&mut Connection| connection.stage == Stage::Rereading;
+        for connection in self.connections.iter_mut().filter(asking) {
             connection.stage = Stage::Done;
             connection.say(&json!({ "type": "reread_done" }));
         }
@@ -743,6 +752,19 @@ mod tests {
         assert_eq!(desk.control.len(), 0);
         desk.control.reread(|| read_again += 1);
         assert_eq!(read_again, 1, "each asks once");
+
+        // A command that asked and did not wait for its answer.
+        let mut left = desk.connect();
+        left.say(HELLO);
+        left.say(REREAD);
+        drop(left);
+        desk.turn();
+        desk.turn();
+        assert_eq!(desk.control.len(), 0);
+        desk.control.reread(|| read_again += 1);
+        assert_eq!(read_again, 2, "the file is read again all the same");
+        desk.control.reread(|| read_again += 1);
+        assert_eq!(read_again, 2);
     }
 
     /// A `reread` before the opening, one with a member it should not
