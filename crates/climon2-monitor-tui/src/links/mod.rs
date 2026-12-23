@@ -33,14 +33,14 @@ use forms::{Editing, Forgetting, Form, Naming, Pairing};
 use ratatui::layout::{Position, Rect};
 use std::cell::{Cell, RefCell};
 
-/// The relay commands, in their buttons' order (links-dialog.md, "Relay
-/// commands").
-pub(crate) const RELAY_COMMANDS: [ConsumerCommand; 5] = [
-    ConsumerCommand::Pair,
-    ConsumerCommand::Edit,
-    ConsumerCommand::Disconnect,
-    ConsumerCommand::Reconnect,
-    ConsumerCommand::Forget,
+/// The relay commands and their buttons' names, in the buttons' order
+/// (links-dialog.md, "Relay commands").
+const RELAY_COMMANDS: [(ConsumerCommand, &str); 5] = [
+    (ConsumerCommand::Pair, "Pair"),
+    (ConsumerCommand::Edit, "Edit"),
+    (ConsumerCommand::Disconnect, "Disconnect"),
+    (ConsumerCommand::Reconnect, "Reconnect"),
+    (ConsumerCommand::Forget, "Forget"),
 ];
 
 /// The links dialog: open or closed, the highlighted relay, the open form
@@ -92,7 +92,7 @@ impl LinksDialog {
     /// now on (#853): Delete as the Delete confirmation names it, `Del`,
     /// and on macOS with the key most keyboards send it with (#117).
     pub(crate) fn rehint(&mut self, keymap: &Keymap) {
-        let first = |command| {
+        let first = |(command, _)| {
             let spelled = keymap.spelled(Command::Consumer(command), KeyMode::Direct);
             let key = spelled.into_iter().next()?;
             let key = if key == "Delete" {

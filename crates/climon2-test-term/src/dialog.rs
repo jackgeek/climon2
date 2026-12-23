@@ -110,7 +110,23 @@ fn closes(rule: &[char]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{LINKS, boxed, palette};
+    use super::{LINKED_BUTTONS, LINKS, boxed, palette, waiting_buttons};
+
+    /// The dialog's inside is 88 cells: a waiting relay's whole row fits
+    /// them with its keys, or is expected without (#1487).
+    #[test]
+    fn a_waiting_relays_buttons_show_their_keys_where_they_fit() {
+        let delete = ["Del", "Del (fn+⌫)"]
+            [usize::from(climon2_platform::presentation::forward_delete_needs_fn())];
+        let row = format!(
+            "[ P Pair ] [ E Edit ] [ D Disconnect ] [ R Reconnect ] [ {delete} Forget ] [ Esc Close ]"
+        );
+        assert!(row.starts_with(LINKED_BUTTONS.trim_end_matches(" [ Del")));
+        assert_eq!(
+            row.starts_with(waiting_buttons()),
+            row.chars().count() <= 88
+        );
+    }
 
     /// A dialog's lines are read inside its line, its rule among them;
     /// half drawn, it is not read (#1484).

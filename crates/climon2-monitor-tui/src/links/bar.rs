@@ -20,8 +20,8 @@ pub(super) struct Bar {
     relay: Option<PublicKey>,
     acts: Vec<Act>,
     foot: Foot,
-    /// The relay, or the focus, is not where its user left it, and no frame
-    /// has shown that yet.
+    /// No frame has shown the buttons yet, or none since the relay or the
+    /// focus moved from where its user left it.
     unseen: bool,
 }
 
@@ -33,7 +33,7 @@ impl Bar {
             relay: None,
             acts: Vec::new(),
             foot: Foot::new(1, 0),
-            unseen: false,
+            unseen: true,
         }
     }
 
@@ -93,21 +93,20 @@ fn offered(relay: Option<&RelayView>) -> Vec<Act> {
         ConsumerCommand::Reconnect => offers.reconnect,
         _ => relay.is_some(),
     };
-    let commands = RELAY_COMMANDS.into_iter().filter(applies);
+    let commands = RELAY_COMMANDS.map(|(command, _)| command);
+    let commands = commands.into_iter().filter(applies);
     commands.map(Act::Run).chain([Act::Close]).collect()
 }
 
 /// The name of the button that does `act`, for a relay to pair with again
 /// or not.
 fn name(act: Act, pair_again: bool) -> &'static str {
-    match act {
-        Act::Run(ConsumerCommand::Pair) => ["Pair", "Pair again"][usize::from(pair_again)],
-        Act::Run(ConsumerCommand::Edit) => "Edit",
-        Act::Run(ConsumerCommand::Disconnect) => "Disconnect",
-        Act::Run(ConsumerCommand::Reconnect) => "Reconnect",
-        Act::Run(_) => "Forget",
-        Act::Close => "Close",
+    if pair_again && act == Act::Run(ConsumerCommand::Pair) {
+        return "Pair again";
     }
+    let mut commands = RELAY_COMMANDS.into_iter();
+    let command = commands.find(|(command, _)| Act::Run(*command) == act);
+    command.map_or("Close", |(_, name)| name)
 }
 
 #[cfg(test)]
@@ -275,6 +274,9 @@ mod tests {
             dialog.input(&ESCAPE, &listed);
             assert!(is(focused(&dialog, &listed), "Forget"));
         }
+        let mut dialog = on(1, "Disconnect", &listed);
+        dialog.input(&DOWN, &listed);
+        assert!(is(focused(&dialog, &listed), "Close"));
         for press in presses() {
             let mut dialog = on(1, "Disconnect", &listed);
             assert!(inputs(&mut dialog, &[DOWN, press.clone()], &listed).is_empty());
@@ -313,6 +315,10 @@ mod tests {
             dialog.input(&press, &cut);
             assert!(matches!(dialog.form, Some(Form::Forget(_))));
         }
+        // Neither before the first frame.
+        let mut dialog = opened();
+        assert!(inputs(&mut dialog, &[key(b"\t"), enter()], &[]).is_empty());
+        assert!(dialog.on_table());
         for changed in [&cut[..], &gone] {
             let mut dialog = opened();
             dialog.input(&DOWN, &listed);
@@ -392,6 +398,17 @@ mod tests {
         assert_eq!(none(12), ["No", "A r", "To", "for", rule, "[ P"]);
         assert_eq!(none(6), ["No", "A r", rule, "[ P"]);
         assert_eq!(none(4), ["No", "[ P"]);
+
+        // With chrome off the heading takes a row and there is no line.
+        let mut buffer = ratatui::buffer::Buffer::empty(Rect::new(0, 0, 100, 5));
+        let look = Look {
+            relays: &listed,
+            theme: crate::theme::Theme::new(None),
+            dialog: crate::dialog::tests::BARE,
+        };
+        dialog.render(look, buffer.area, &mut buffer);
+        let (lines, _) = drawn(&buffer);
+        assert!(lines[4].contains("[ P Pair ]"), "{lines:#?}");
 
         let at = |row: u16| {
             Routed::Mouse(Mouse {
