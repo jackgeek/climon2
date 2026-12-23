@@ -23,6 +23,9 @@
 //!   the test: [`WebMonitor::check_contacts`] before each signal, and the
 //!   search of what it printed ([`blanket::web`]). The search of its home
 //!   is made when the test's [`Isolation`] is dropped.
+//!   [`WebMonitor::check_kept`] is made with them, before each signal: all
+//!   that the web monitor keeps is its user's alone (the `kept` module's
+//!   page).
 //!
 //! Every wait is for an effect, with the give-up limit ([`give_up`]): no
 //! helper here waits for time to pass. The harness knows the web monitor
@@ -47,6 +50,7 @@ use std::{
 };
 
 mod contacts;
+mod kept;
 #[cfg(target_os = "linux")]
 #[path = "web/linux.rs"]
 mod native;
@@ -55,6 +59,7 @@ mod native;
 mod native;
 
 pub use contacts::{Held, beyond};
+pub use kept::{Kept, Kind, exposed, kept};
 
 /// How often a start on a free port is tried again when another program
 /// took the port between the harness finding it free and the web monitor
@@ -341,10 +346,12 @@ impl WebMonitor {
         log.clone()
     }
 
-    /// Sends it `signal`, after the blanket check of what it has contacted
-    /// ([`Self::check_contacts`]).
+    /// Sends it `signal`, after the blanket checks of what it has contacted
+    /// ([`Self::check_contacts`]) and of what it keeps
+    /// ([`Self::check_kept`]).
     pub fn signal(&self, signal: Signal) {
         self.check_contacts();
+        self.check_kept();
         signal::kill(self.process(), signal).expect("signal the web monitor");
     }
 
@@ -377,6 +384,39 @@ impl WebMonitor {
         if let Some(beyond) = reaches_beyond(self.pid(), || self.has_ended()) {
             panic!("the web monitor {beyond}");
         }
+    }
+
+    /// Everything it keeps now, found by listing ([`kept`]): its home's
+    /// `web` folder, the folder of its command socket and its logs, each
+    /// with all that is in it.
+    #[must_use]
+    pub fn kept(&self) -> Vec<Kept> {
+        kept(&self.home, &self.state.socket)
+    }
+
+    /// The blanket check that all the web monitor keeps is its user's
+    /// alone (spec #1300, "owner-only files"): each file, folder and
+    /// socket of [`Self::kept`] is owned by the user the test runs as, and
+    /// the group and everyone else have no permission on it. The harness
+    /// makes it before each signal it sends and when it ends a web monitor
+    /// that its test left running, so no scenario makes it itself.
+    ///
+    /// # Panics
+    ///
+    /// When one is not, naming each and what is wrong with it.
+    pub fn check_kept(&self) {
+        if let Some(exposed) = self.exposed() {
+            panic!("{exposed}");
+        }
+    }
+
+    /// What [`Self::check_kept`] fails with, when it fails.
+    fn exposed(&self) -> Option<String> {
+        let user = nix::unistd::geteuid().as_raw();
+        let exposed = exposed(&self.kept(), user);
+        let all = exposed.join("; ");
+        (!exposed.is_empty())
+            .then(|| format!("the web monitor keeps what is not its user's alone: {all}"))
     }
 
     /// Everything it has printed, once it has ended: its stdout and its
@@ -416,15 +456,21 @@ impl WebMonitor {
 
 impl Drop for WebMonitor {
     /// Kills and reaps a web monitor its test left running. Unless the test
-    /// has already failed, it first makes the blanket check of what the web
-    /// monitor contacted, and then that of what it printed.
+    /// has already failed, it first makes the blanket checks of what the web
+    /// monitor contacted and of what it keeps, and then that of what it
+    /// printed.
     fn drop(&mut self) {
         let failed = thread::panicking();
         if !failed {
             self.check_contacts();
         }
+        // Looked at while it runs, and said once it is ended.
+        let exposed = self.exposed().filter(|_| !failed);
         let _ = self.process_mut().kill();
         let _ = self.process_mut().wait();
+        if let Some(exposed) = exposed {
+            panic!("{exposed}");
+        }
         if !failed {
             let (stdout, stderr) = self.printed();
             check_printed(&self.home, &stdout, &stderr);

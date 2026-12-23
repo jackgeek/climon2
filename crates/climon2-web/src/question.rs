@@ -31,7 +31,7 @@ use std::{
 };
 
 /// How long a web monitor has to answer.
-const WITHIN: Duration = Duration::from_secs(5);
+pub(crate) const WITHIN: Duration = Duration::from_secs(5);
 /// How long one wait for its answer lasts before the clock is read again.
 const TICK: Duration = Duration::from_millis(20);
 const READ_BYTES: usize = 4096;

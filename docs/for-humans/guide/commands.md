@@ -1023,6 +1023,11 @@ The files are gone by then, so no browser can connect again. Only a web
 view that was already connected may still be open, until you stop that web
 monitor yourself.
 
+The command also exits with 125 when another program goes on holding the
+lock of one of the files for 5 seconds. The files are removed then too, but
+that program may write one back. The message names the lock. Stop the
+program, and run the command again.
+
 The command is safe to run again, at any time and after any failure: what is
 gone stays gone, and it finishes what is left. It also works when the web
 monitor that runs is another version of climon2 than this `c2`, and does not

@@ -1,9 +1,11 @@
 //! #1335 (spec #1300, Testing Decisions): the two blanket checks that the
-//! harness makes after every Web scenario, whatever it was about. No
-//! scenario calls them: a web monitor's ending and its home's ending make
-//! them. Each test here leaves a secret, a piece of session text or a
-//! socket that reaches beyond the machine where the check must find it,
-//! and the scenario's ending must fail, saying where it was.
+//! harness makes after every Web scenario, whatever it was about, and the
+//! third, which #1365 added at this layer: all that a web monitor keeps is
+//! its user's alone. No scenario calls them: a web monitor's ending and
+//! its home's ending make them. Each test here leaves a secret, a piece of
+//! session text, a socket that reaches beyond the machine or a file that
+//! others may open where the check must find it, and the scenario's
+//! ending must fail, saying where it was.
 //!
 //! What the packaged web monitor cannot be made to do, a stand-in does
 //! that poses as one (`climon2-blanket pose`).
@@ -16,13 +18,14 @@ use climon2_test_term::{bin_path, blanket, web::WebMonitor};
 use nix::sys::signal::Signal;
 use std::{
     fs,
+    os::unix::fs::PermissionsExt,
     panic::{AssertUnwindSafe, catch_unwind},
     path::{Path, PathBuf},
 };
 use support::{
     Package,
     remote::{finish, watched},
-    web::{pair, started},
+    web::{c2, pair, started},
 };
 
 /// What the ending `end` of a scenario fails with.
@@ -119,6 +122,8 @@ fn session_text_in_a_file_of_the_home_fails_the_scenario() {
     let web = started(&package, "");
     let file = package.isolation.climon2_home().join("web/recent.json");
     fs::write(&file, format!("{{\"title\":\"{title}\"}}")).unwrap();
+    // As the web monitor keeps a file, which the harness checks first.
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
     drop(web);
     finish(&package);
 
@@ -174,4 +179,65 @@ fn a_web_monitor_that_reaches_beyond_the_machine_fails_the_scenario() {
         let port = left.port();
         assert_eq!(fails(|| drop(left)), said(port));
     }
+}
+
+/// The user's alone (#1365; WREV-07, WCMD-07): a web monitor that keeps a
+/// file, a folder or its command socket's folder with any permission for
+/// others than its user fails the scenario, when it is stopped and when
+/// the test leaves it running, and the failure names what it was. The
+/// file is found by listing, so one that no scenario knows of fails it
+/// too.
+#[test]
+fn what_others_than_the_user_may_open_fails_the_scenario() {
+    let package = Package::new();
+    let home = package.isolation.climon2_home();
+    let set = |path: &Path, mode: u32| {
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    };
+    let said = |path: &Path, mode: u32| {
+        format!(
+            "the web monitor keeps what is not its user's alone: {} has mode {mode:o}, which \
+             lets others than its user in",
+            path.display()
+        )
+    };
+    let web = started(&package, "");
+    pair(&package, &web, "Phone");
+    let socket = web.state().socket.clone();
+    let log = web.log_file();
+    // A file that the web monitor is not known to keep, made as it makes
+    // its own: nothing is wrong with it yet.
+    let later = home.join("web/later.json");
+    fs::write(&later, "{}").unwrap();
+    set(&later, 0o600);
+    web.check_kept();
+    web.stop(Signal::SIGTERM);
+
+    for (place, was, loose) in [
+        (home.join("web"), 0o700, 0o750),
+        (home.join("web/browsers.json"), 0o600, 0o604),
+        (home.join("web/browsers.lock"), 0o600, 0o620),
+        (home.join("web/web.lock"), 0o600, 0o640),
+        (later, 0o600, 0o644),
+        (log, 0o600, 0o640),
+        (socket.parent().unwrap().to_owned(), 0o700, 0o701),
+    ] {
+        // The folder is as it must be while the web monitor starts.
+        let stopped = WebMonitor::start(&package.isolation, &c2(&package, &["web"])).unwrap();
+        set(&place, loose);
+        assert_eq!(
+            fails(|| drop(stopped.stop(Signal::SIGTERM))),
+            said(&place, loose)
+        );
+        set(&place, was);
+        let left = WebMonitor::start(&package.isolation, &c2(&package, &["web"])).unwrap();
+        set(&place, loose);
+        assert_eq!(fails(|| drop(left)), said(&place, loose));
+        set(&place, was);
+    }
+    // The socket itself, while its web monitor runs.
+    let web = WebMonitor::start(&package.isolation, &c2(&package, &["web"])).unwrap();
+    let socket = web.state().socket.clone();
+    set(&socket, 0o770);
+    assert_eq!(fails(|| drop(web)), said(&socket, 0o770));
 }

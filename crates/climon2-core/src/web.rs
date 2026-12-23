@@ -285,11 +285,7 @@ fn list(rest: &[OsString]) -> Result<WebArgs, UsageError> {
 /// changes nothing without its option.
 fn edit(rest: &[OsString]) -> Result<WebArgs, UsageError> {
     let (name, named) = match rest {
-        [flag, name, named] | [named, flag, name]
-            if flag == BROWSER_NAME.long && browser(named).is_some() =>
-        {
-            (name, named)
-        }
+        [flag, name, named] | [named, flag, name] if flag == BROWSER_NAME.long => (name, named),
         _ => return Err(UsageError),
     };
     let name = name.to_str().ok_or(UsageError)?.to_owned();

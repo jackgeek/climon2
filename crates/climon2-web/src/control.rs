@@ -1142,6 +1142,67 @@ mod tests {
         }
     }
 
+    /// WCMD-07 (W12): a message that is not of the protocol closes the
+    /// connection it came on, with no answer, and that connection alone.
+    /// A pairing that another connection started is not cancelled, a
+    /// connection that has said nothing and one that has only opened are
+    /// still held and told nothing, and each then goes on as if nothing
+    /// had come: the pairing pairs its browser, and the others are
+    /// answered.
+    #[test]
+    fn wcmd_07_an_unknown_message_closes_its_own_connection_alone() {
+        let mut desk = desk();
+        let mut pairing = desk.sent(&[HELLO, PAIR]);
+        assert_eq!(pairing.heard(), Some(hello()));
+        assert_eq!(pairing.heard(), Some(code()));
+        let mut silent = desk.command();
+        let mut opened = desk.sent(&[HELLO]);
+        assert_eq!(opened.heard(), Some(hello()));
+
+        let unknown = [
+            "{\"type\":\"launch\"}",
+            "{\"type\":\"revoke_everything\",\"now\":true}",
+            "{\"type\":7}",
+            "{\"kind\":\"hello\"}",
+            "[\"hello\"]",
+            "launch",
+            "",
+        ];
+        for line in unknown {
+            for opening in [&[][..], &[HELLO][..]] {
+                let mut command = desk.sent(opening);
+                assert_eq!(desk.control.len(), 4, "{line}");
+                command.say(line);
+                assert_eq!(desk.turn(), [], "{line}: nothing happened to a pairing");
+                let heard: Vec<_> = std::iter::from_fn(|| command.heard()).collect();
+                let answered: Vec<_> = opening.iter().map(|_| hello()).collect();
+                assert_eq!(heard, answered, "{line}: no answer, and the end");
+                assert_eq!(desk.control.len(), 3, "{line}");
+                for other in [&mut pairing, &mut silent, &mut opened] {
+                    assert!(other.waits(), "{line}");
+                }
+            }
+        }
+
+        // The pairing goes on and pairs its browser.
+        assert!(desk.enter("22222222").contains("waiting"));
+        desk.turn();
+        assert_eq!(pairing.heard().unwrap()["type"], "check");
+        pairing.say("{\"type\":\"approve\",\"name\":\"Mine\"}");
+        desk.turn();
+        let paired = json!({ "type": "ended", "result": "paired", "browser": ID_OF_BASE });
+        assert_eq!(pairing.heard(), Some(paired));
+        assert_eq!(browsers::read(desk.folder.path()).unwrap().len(), 1);
+        // The other two are served: one opens, and one asks.
+        silent.say(HELLO);
+        opened.say("{\"type\":\"reread\"}");
+        desk.turn();
+        assert_eq!(silent.heard(), Some(hello()));
+        desk.control.reread(|| {});
+        desk.turn();
+        assert_eq!(opened.heard(), Some(json!({ "type": "reread_done" })));
+    }
+
     /// A message of 65,536 bytes with its line end is taken, and one byte
     /// more closes the connection, whole or not.
     #[test]

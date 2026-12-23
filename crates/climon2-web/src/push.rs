@@ -338,6 +338,108 @@ pub(crate) mod tests {
         assert!(!subscriptions.exists());
     }
 
+    /// What is at `folder` and in it, at any depth, in order: each name
+    /// below `folder`, and whether it is a file. The log of a run is named
+    /// `web.log`, whatever its date and its process. Each file and each
+    /// folder is judged as it is found: it is its user's alone. A socket
+    /// is listed and not judged: what holds for it differs by platform,
+    /// and the Web layer shows it.
+    fn listed(folder: &std::path::Path, below: &str) -> Vec<(String, bool)> {
+        let mut entries: Vec<_> = std::fs::read_dir(folder)
+            .unwrap()
+            .map(|entry| entry.unwrap())
+            .collect();
+        entries.sort_by_key(std::fs::DirEntry::file_name);
+        let mut found = Vec::new();
+        for entry in entries {
+            let (path, kind) = (entry.path(), entry.file_type().unwrap());
+            let name = entry.file_name().into_string().unwrap();
+            let log = below == "logs/general/" && name.starts_with("web-");
+            let name = if log { "web.log".to_owned() } else { name };
+            let name = format!("{below}{name}");
+            if kind.is_file() {
+                key_files::assert_owner_only_file(&path);
+            }
+            if kind.is_dir() {
+                key_files::assert_owner_only_folder(&path);
+            }
+            found.push((name.clone(), kind.is_file()));
+            if kind.is_dir() {
+                found.extend(listed(&path, &format!("{name}/")));
+            }
+        }
+        found
+    }
+
+    /// WREV-07 (P1, P14; "owner-only files"): a web monitor that started,
+    /// paired a browser, added a passkey, made its notification key, took
+    /// a subscription, saved a preference and opened its log keeps each
+    /// in a file that is its user's alone, in folders that are its user's
+    /// alone, beside its locks and its state file, and its command socket
+    /// is in such a folder. The home and the socket's folder are listed:
+    /// what is there is exactly this, so a file that is kept later is
+    /// judged here too.
+    #[test]
+    fn wrev_07_everything_a_web_monitor_keeps_is_its_users_alone() {
+        use crate::{
+            log,
+            passkeys::{self, Passkeys},
+            preferences::{Choice, tests::preferences_in},
+            start::tests::{home, plain},
+        };
+        let home = home();
+        let serving = plain(home.path());
+        let web = home.path().join("web");
+        let browser = paired(HERE).browser;
+        browsers::add(&web, &browser, NOW).unwrap();
+        let passkey = passkeys::tests::passkey(b"credential", "Key");
+        let passkeys = Passkeys::of(&web, passkeys::tests::counted);
+        passkeys.begin().unwrap();
+        passkeys.add(passkey).unwrap();
+        let kept = Kept::answering(Some(201));
+        let (_notifier, mut subscribers) =
+            started(&web, kept.carrier(), randomness::fill, wall, hosts()).unwrap();
+        subscribers.key().unwrap();
+        let [endpoint, key, secret] = SUBSCRIPTION;
+        let turned_on = subscribers.turn_on(&browser, endpoint, key, secret);
+        turned_on.expect("a subscription").expect("kept");
+        let bell = Choice::of("bell", json!(true)).unwrap();
+        preferences_in(home.path()).choose(bell).unwrap();
+        let (_records, _log) = log::open(home.path(), None);
+
+        let files = [
+            "logs/general/web.log",
+            "web-preferences.toml",
+            "web/browsers.json",
+            "web/browsers.lock",
+            "web/notification.key",
+            "web/passkeys.json",
+            "web/passkeys.lock",
+            "web/state.json",
+            "web/subscriptions.json",
+            "web/web.lock",
+        ];
+        let folders = ["logs", "logs/general", "web"];
+        let mut expected: Vec<(String, bool)> = files
+            .into_iter()
+            .map(|file| (file.to_owned(), true))
+            .chain(folders.into_iter().map(|folder| (folder.to_owned(), false)))
+            .collect();
+        expected.sort();
+        let mut found = listed(home.path(), "");
+        found.sort();
+        assert_eq!(found, expected);
+
+        // The command socket, alone in a folder that is its user's alone.
+        let state = std::fs::read(web.join("state.json")).unwrap();
+        let state: Value = serde_json::from_slice(&state).unwrap();
+        let socket = std::path::PathBuf::from(state["socket"].as_str().unwrap());
+        let runtime = socket.parent().unwrap();
+        key_files::assert_owner_only_folder(runtime);
+        assert_eq!(listed(runtime, ""), [("web.sock".to_owned(), false)]);
+        drop(serving);
+    }
+
     pub(crate) fn sighting(session: &str, standing: Standing, label: &str) -> Sighting {
         Sighting {
             session: session.to_owned(),

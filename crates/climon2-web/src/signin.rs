@@ -380,6 +380,49 @@ pub(crate) mod tests {
         assert!(here().judged(&whole, &others()[1..], &mut any).is_none());
     }
 
+    /// WREV-07 (P1, P14; THR-15): the file of paired browsers holds what
+    /// checks a browser and nothing that signs in as one. The stand-in
+    /// that holds the whole file, and no browser's private key, presents
+    /// each value of it as a signature and signs with each as a key, for
+    /// each browser the file names: none of its answers is admitted. The
+    /// browser's own answer to the same challenge is.
+    #[test]
+    fn wrev_07_what_the_file_of_paired_browsers_holds_signs_nobody_in() {
+        use crate::browsers;
+        use climon2_test_term::sign_in::posed_from_file;
+        let folder = tempfile::tempdir().unwrap();
+        let mine = paired_at(HERE, "Mine");
+        let stored = [mine.clone(), paired_at(ELSEWHERE, "Away")]
+            .into_iter()
+            .chain(others());
+        for one in stored {
+            let at = std::time::Duration::from_secs(5);
+            browsers::add(folder.path(), &one.browser, at).unwrap();
+        }
+        let file = std::fs::read(folder.path().join("browsers.json")).unwrap();
+        let paired = browsers::read(folder.path()).unwrap();
+        assert_eq!(paired.len(), 4);
+        // Each browser holds its key, its name, its address and two
+        // dates, and nothing else.
+        let read: Value = serde_json::from_slice(&file).unwrap();
+        for entry in read["browsers"].as_array().unwrap() {
+            let members: Vec<_> = entry.as_object().unwrap().keys().collect();
+            assert_eq!(members, ["address", "key", "name", "paired", "used"]);
+        }
+
+        let posed = posed_from_file(&file, &NONCE, HERE);
+        // Four keys, each with every value: the whole file, the version,
+        // and of each browser its key as text and as bytes, its name, its
+        // address, its two dates and its whole entry.
+        assert!(posed.len() >= 4 * (2 + 4 * 7) * 2, "{}", posed.len());
+        for posed in &posed {
+            let admitted = here().admits(&posed.answer, &paired);
+            assert_eq!(admitted, None, "{}", posed.how);
+        }
+        let admitted = here().admits(&answer(&NONCE, HERE), &paired);
+        assert_eq!(admitted.map(|one| one.browser), Some(mine.browser));
+    }
+
     /// The check is given the answer's key, the agreed bytes and the
     /// answer's signature.
     #[test]
