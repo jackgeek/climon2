@@ -14,6 +14,7 @@ use crate::{
     request::Addresses,
     setup::Setup,
     site::Site,
+    uses::Uses,
     views::{News, Revoking, Views},
     visitors::{Desk, MOST, Visitors},
 };
@@ -69,6 +70,8 @@ struct Hall<'a> {
     preferences: &'a mut Preferences,
     /// The paired browsers, for what revokes one.
     revoking: Revoking,
+    /// When each paired browser that is connected was last used.
+    uses: Uses,
     notifications: &'a mut Subscribers,
 }
 
@@ -87,6 +90,7 @@ impl<'a> Hall<'a> {
             setup: doors.setup,
             preferences: doors.preferences,
             revoking: Revoking::of(doors.folder),
+            uses: Uses::of(doors.folder),
             notifications: doors.notifications,
         })
     }
@@ -156,7 +160,8 @@ fn port(listeners: &[TcpListener]) -> io::Result<u16> {
 /// is recorded and told to the command that started it. A pairing that a
 /// paired browser started is cancelled once that browser has had no web
 /// view connected for five minutes, judged after this turn's web views
-/// were attended to. For a command that asked for it, the file
+/// were attended to. The last use of each paired browser is kept as this
+/// turn's web views have it ([`crate::uses`]). For a command that asked for it, the file
 /// of paired browsers is read again, and the web views of every pairing
 /// that is gone from it are closed before that command is answered.
 fn turn(hall: &mut Hall<'_>, ready: &[bool], now: Now, records: &mut Records) -> io::Result<()> {
@@ -181,6 +186,7 @@ fn turn(hall: &mut Hall<'_>, ready: &[bool], now: Now, records: &mut Records) ->
         .attend(visiting, now.monotonic, &mut site.at(now));
     hall.views.admit(signed, now.monotonic);
     site.attended(hall.views.places(), now);
+    hall.uses.turn(hall.views.paired(), now);
     let listening = hall.listeners.iter().zip(accepting);
     for (listener, _) in listening.filter(|(_, ready)| **ready) {
         let visitors = &mut hall.visitors;
@@ -269,6 +275,9 @@ fn waiting_on(listener: &TcpListener) -> Option<TcpStream> {
 }
 
 #[cfg(test)]
+mod lasting;
+
+#[cfg(test)]
 pub(crate) mod tests {
     use super::*;
     use crate::{
@@ -333,6 +342,11 @@ pub(crate) mod tests {
                 setup: Setup::of(&config),
                 addresses: Vec::new(),
             }
+        }
+
+        /// Its `web` folder.
+        pub(crate) fn folder(&self) -> &Path {
+            self.folder.path()
         }
 
         pub(crate) fn doors<'a>(&'a mut self, listeners: &'a [TcpListener]) -> Doors<'a> {

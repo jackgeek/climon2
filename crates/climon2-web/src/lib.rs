@@ -63,6 +63,7 @@ mod supplied;
 mod telling;
 mod terminal;
 mod transport;
+mod uses;
 mod views;
 mod visitors;
 

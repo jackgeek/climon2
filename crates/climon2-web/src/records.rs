@@ -245,6 +245,12 @@ pub(crate) fn preference_not_saved(field: &str, error: &io::Error) {
     tracing::warn!(field, %error, "web view preference not saved");
 }
 
+/// The last use of paired browsers could not be saved (D16). The file
+/// keeps the last use it had, and the next save that is due tries again.
+pub(crate) fn last_use_not_saved(error: &io::Error) {
+    tracing::warn!(%error, "last use of paired browsers not saved");
+}
+
 /// A visitor was refused for `reason` (D5, D7, D8). It is one record at the
 /// most detailed level, which holds the reason and nothing the visitor
 /// sent: no address and no description of a browser. A failed credential

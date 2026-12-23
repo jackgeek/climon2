@@ -151,10 +151,7 @@ mod tests {
 
     /// The pairing of the key `hex` under `name`, at this address.
     fn pairing(hex: &str, name: &str) -> Paired {
-        Paired {
-            browser: named(hex, name),
-            paired: PAIRED.as_secs(),
-        }
+        Paired::at(named(hex, name), PAIRED.as_secs())
     }
 
     /// A hall whose file holds the pairings of "Phone", "Laptop" and

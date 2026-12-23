@@ -165,10 +165,7 @@ mod tests {
 
     /// Another paired browser than the one of [`Hall::opened`].
     fn laptop() -> Paired {
-        Paired {
-            browser: named(DOUBLED, "Laptop"),
-            paired: 5,
-        }
+        Paired::at(named(DOUBLED, "Laptop"), 5)
     }
 
     /// The browser with the key [`BASE_POINT`] enters `typed` as the code,

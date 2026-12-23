@@ -529,6 +529,12 @@ impl Views {
         self.views.len()
     }
 
+    /// The paired browser of each connection: one that signed in uses
+    /// its pairing, whatever it said since.
+    pub(crate) fn paired(&self) -> impl Iterator<Item = &Paired> {
+        self.views.iter().map(|view| &view.browser.paired)
+    }
+
     /// The paired browser of each connection, as the place that starts
     /// a pairing: one that signed in is there, whatever it said since.
     pub(crate) fn places(&self) -> impl Iterator<Item = &Starter> {
