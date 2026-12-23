@@ -7,7 +7,10 @@
 //! ([#1339](https://github.com/jackgeek/climon2/issues/1339)), so the
 //! monitor has nothing selected, controls nothing and views nothing: the
 //! web monitor takes no session from anyone by starting.
-use crate::board::{Board, Row, Shown, fitted};
+use crate::{
+    board::{Board, Row, Shown, fitted},
+    push::{Notifier, Sighting, Standing},
+};
 use climon2_core::{
     config::{Limits, web::WebConfig},
     layout::{ExecutableHome, HomeLayout, VersionBinary},
@@ -97,6 +100,7 @@ impl Library {
         executables: ExecutableHome,
         config: &WebConfig,
         board: Board,
+        notifier: Notifier,
     ) -> io::Result<Self> {
         let dispatch = tracing::dispatcher::get_default(Clone::clone);
         let inputs = inputs(home, executables, config, dispatch.clone());
@@ -106,7 +110,8 @@ impl Library {
         let stopped = Arc::clone(&stop);
         let owned = move || {
             let left = Left(board);
-            tracing::dispatcher::with_default(&dispatch, || owned(monitor, &left.0, &stopped))
+            let step = || owned(monitor, &left.0, notifier, &stopped);
+            tracing::dispatcher::with_default(&dispatch, step)
         };
         let thread = thread::Builder::new().name("monitor".into()).spawn(owned)?;
         Ok(Self { stop, thread })
@@ -153,7 +158,12 @@ fn inputs(
 }
 
 /// Steps `monitor` until it is `stopped`, and shuts it down.
-fn owned(mut monitor: Monitor, board: &Board, stopped: &AtomicBool) -> Verdict {
+fn owned(
+    mut monitor: Monitor,
+    board: &Board,
+    mut notifier: Notifier,
+    stopped: &AtomicBool,
+) -> Verdict {
     let mut last = None;
     while !stopped.load(Ordering::Acquire) {
         // What the events are about, a selection, a toast or a copy, no
@@ -161,6 +171,7 @@ fn owned(mut monitor: Monitor, board: &Board, stopped: &AtomicBool) -> Verdict {
         monitor.step(&System, &Nobody);
         let seen = Seen::of(&monitor);
         if last.as_ref() != Some(&seen) {
+            notifier.saw(|| seen.rows.iter().map(Listed::sighting).collect());
             board.put(seen.shown());
             last = Some(seen);
         }
@@ -222,6 +233,32 @@ impl Seen {
 }
 
 impl Listed {
+    /// It as notifications are told of it (resolution #927, items 8 and
+    /// 11): how it stands, and its label as a toast about it has it, after
+    /// its machine when that is another one and after its name when it has
+    /// one (`laptop: web • npm run dev`).
+    fn sighting(&self) -> Sighting {
+        let Self { view, detail, .. } = self;
+        let standing = match view.state {
+            SessionState::Succeeded => Standing::Succeeded,
+            SessionState::FailedExit | SessionState::FailedSignal => Standing::Failed,
+            _ if detail.needs_attention => Standing::NeedsAttention,
+            _ => Standing::Unremarkable,
+        };
+        // The library's own text of a row is its status, a space and
+        // that label.
+        let text = library::search::text(view);
+        let label = text
+            .strip_prefix(&view.status)
+            .unwrap_or(&text)
+            .trim_start();
+        Sighting {
+            session: reference(&view.id),
+            standing,
+            label: label.to_owned(),
+        }
+    }
+
     fn row(&self) -> Row {
         let Self { view, detail, .. } = self;
         let session = reference(&view.id);
@@ -624,6 +661,48 @@ pub(crate) mod tests {
         assert_eq!(rows, [&full(), &full(), &other].map(|row| row.row().json));
     }
 
+    /// N8, N11: notifications are told how a session stands, and its label
+    /// as a toast about it has it: its machine first when that is another
+    /// one, then its name when it has one, then its title or command.
+    #[test]
+    fn wpush_02_notifications_are_told_how_a_session_stands_and_its_toast_label() {
+        let told = full().sighting();
+        assert_eq!(told.session, LOCAL);
+        assert_eq!(told.standing, Standing::NeedsAttention);
+        assert_eq!(told.label, "api \u{2022} Build");
+        let mut row = bare();
+        row.view.status = "Running".to_owned();
+        assert_eq!(row.sighting().label, "Build");
+        assert_eq!(row.sighting().standing, Standing::Unremarkable);
+        row.view.machine = Some(library::LOCAL.to_owned());
+        assert_eq!(row.sighting().label, "Build");
+        let mut remote = full();
+        remote.view.id = SessionAt::remote(library::PublicKey::from_bytes([7; 32]), id());
+        remote.view.machine = Some("laptop".to_owned());
+        assert_eq!(remote.sighting().label, "laptop: api \u{2022} Build");
+        assert_eq!(remote.sighting().session, reference(&remote.view.id));
+        // A label that begins as its status does is still whole.
+        remote.view.label = "Needs attention now".to_owned();
+        remote.view.annotations = Annotations::default();
+        remote.view.machine = None;
+        assert_eq!(remote.sighting().label, "Needs attention now");
+        for (state, needs_attention, standing) in [
+            (SessionState::Succeeded, false, Standing::Succeeded),
+            (SessionState::Succeeded, true, Standing::Succeeded),
+            (SessionState::FailedExit, false, Standing::Failed),
+            (SessionState::FailedSignal, true, Standing::Failed),
+            (SessionState::NeedsAttention, true, Standing::NeedsAttention),
+            (SessionState::Running, false, Standing::Unremarkable),
+            (SessionState::Acknowledged, false, Standing::Unremarkable),
+            (SessionState::Disconnected, false, Standing::Unremarkable),
+        ] {
+            let mut row = full();
+            row.view.state = state;
+            row.detail.needs_attention = needs_attention;
+            assert_eq!(row.sighting().standing, standing, "{state:?}");
+        }
+    }
+
     /// Nothing is painted, focused or placed for a monitor whose sessions
     /// no web view shows.
     #[test]
@@ -680,6 +759,7 @@ pub(crate) mod tests {
             ExecutableHome::new(&executables).unwrap(),
             &WebConfig::parse(b"").unwrap(),
             board.clone(),
+            Notifier::silent(),
         )
         .unwrap();
         (folder, board, library)

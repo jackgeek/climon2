@@ -36,6 +36,7 @@ mod page;
 mod pair;
 mod pairing;
 mod preferences;
+mod push;
 mod records;
 mod request;
 mod run;

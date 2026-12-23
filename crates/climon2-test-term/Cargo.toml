@@ -27,6 +27,14 @@ climon2-test-net = { path = "../climon2-test-net" }
 base64 = "0.22.1"
 p256 = { version = "0.14", default-features = false, features = ["ecdsa", "ecdh", "getrandom"] }
 sha2 = "0.10"
+# The push service stand-in opens a notification with its own code (#1418):
+# AES-128-GCM, the key derivations, and the SHA-256 they are made with.
+aes-gcm = { version = "0.11.1", default-features = false, features = ["aes"] }
+hkdf = { version = "=0.13.0", default-features = false }
+sha2-current = { package = "sha2", version = "=0.11.3", default-features = false }
+# Reads the first line and the headers of what a web monitor sends the
+# push service stand-in.
+httparse = "1.10"
 
 # The product crates with their test hooks, for the Unix PTY host and its
 # suites. The Windows host (src/windows.rs) needs only the CLI's, below.
