@@ -69,7 +69,7 @@ pub use delete::fallback;
 pub use greeting::Greeting;
 pub use machine::{Machine, SessionAt};
 pub use monitor::{Clock, Event, Inputs, LinkNews, Monitor, System, TICK, Taking, Target};
-pub use registry::{LOCAL, News, Offer, Recovery, View, truncate};
+pub use registry::{Detail, LOCAL, News, Offer, Recovery, View, truncate};
 pub use relays::{Offers, Paired, RelayView};
 pub use remote::LinkState;
 pub use session::{Canvas, GONE, Placeholder, Session, diagnostic};

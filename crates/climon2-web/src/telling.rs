@@ -1,0 +1,351 @@
+//! What one web view has been told of the monitor, and so what it is told
+//! next (web view protocol, State). After `hello` a web view gets each
+//! state message once, and then what changes.
+//!
+//! Nothing is queued for a web view. When its connection takes a message,
+//! that message is made from the newest state and what the web view was
+//! told before, so a browser that takes little skips what was replaced
+//! meanwhile. What is kept for it is a pointer for each row it was told
+//! of, shared with every other web view unless that row changed since.
+use crate::{
+    board::{Row, Shown},
+    socket::MESSAGE_MOST,
+};
+use serde_json::Value;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
+
+/// The `selection` of a web view that shows no session. Which session it
+/// shows comes with [#1339](https://github.com/jackgeek/climon2/issues/1339).
+const SELECTION: &str = "{\"type\":\"selection\",\"session\":null,\"view\":\"none\",\
+                         \"control\":null,\"message\":null,\"older_omitted\":false}";
+
+/// The parts of a `sessions` message around its rows, its session
+/// references and its last field.
+const ROWS: &str = "{\"type\":\"sessions\",\"rows\":[";
+const GONE: &str = "],\"gone\":[";
+const COMPLETE: &str = "],\"complete\":";
+
+/// More than [`ROWS`], [`GONE`], [`COMPLETE`] and its value take.
+const AROUND: usize = 80;
+
+/// What one web view has been told.
+#[derive(Debug, Default)]
+pub(crate) struct Told {
+    setup: bool,
+    /// The last `monitor` message.
+    monitor: String,
+    /// Each row the web view has, by its session reference.
+    rows: BTreeMap<String, Arc<Row>>,
+    /// The state whose list the web view has whole.
+    listed: Option<Arc<Shown>>,
+    selection: bool,
+    /// The last `preferences` message.
+    preferences: String,
+}
+
+/// The room left in a message.
+struct Room(usize);
+
+impl Room {
+    /// Takes `bytes` and a comma from the room, when they fit. What does
+    /// not fit ends the message: it and all after it wait for the next.
+    fn takes(&mut self, bytes: usize) -> bool {
+        let left = self.0.checked_sub(bytes + 1);
+        self.0 = left.unwrap_or_default();
+        left.is_some()
+    }
+}
+
+impl Told {
+    /// The next message for the web view, given the newest state `shown`,
+    /// the newest `preferences` message and what makes the web view's
+    /// `setup`. None when it has been told everything.
+    pub(crate) fn next(
+        &mut self,
+        shown: &Arc<Shown>,
+        preferences: &str,
+        setup: impl FnOnce() -> String,
+    ) -> Option<String> {
+        if !self.setup {
+            self.setup = true;
+            return Some(setup());
+        }
+        newer(&mut self.monitor, &shown.monitor)
+            .or_else(|| self.sessions(shown))
+            .or_else(|| self.selection())
+            .or_else(|| newer(&mut self.preferences, preferences))
+    }
+
+    /// The `selection`, once.
+    fn selection(&mut self) -> Option<String> {
+        let first = !self.selection;
+        self.selection = true;
+        first.then(|| SELECTION.to_owned())
+    }
+
+    /// The next part of what changed in the list since the web view was
+    /// told of it, if anything did. The first list is told even when it
+    /// is empty.
+    fn sessions(&mut self, shown: &Arc<Shown>) -> Option<String> {
+        let had = self.listed.as_ref();
+        if had.is_some_and(|had| Arc::ptr_eq(had, shown)) {
+            return None;
+        }
+        let first = had.is_none();
+        let (rows, gone, all) = self.changes(shown);
+        if all {
+            self.listed = Some(Arc::clone(shown));
+        }
+        let changed = !(rows.is_empty() && gone.is_empty());
+        // Complete from the message that ends the first list on.
+        (first || changed).then(|| message(&rows, &gone, self.listed.is_some()))
+    }
+
+    /// The rows that are new or changed in `shown` and the references that
+    /// are no longer listed, as many as one message holds, and whether
+    /// they are all. The web view has been told of them from now on.
+    fn changes(&mut self, shown: &Shown) -> (Vec<Arc<Row>>, Vec<String>, bool) {
+        let mut room = Room(MESSAGE_MOST - AROUND);
+        let listed: BTreeSet<&str> = shown.rows.iter().map(|row| row.session.as_str()).collect();
+        let gone = self.rows.keys();
+        let gone = gone.filter(|session| !listed.contains(session.as_str()));
+        let mut gone = gone.peekable();
+        let mut told_gone = Vec::new();
+        while let Some(session) = gone.next_if(|session| room.takes(quoted(session).len())) {
+            told_gone.push(session.clone());
+        }
+        let changed = shown.rows.iter();
+        let changed = changed.filter(|row| self.rows.get(&row.session) != Some(row));
+        let mut changed = changed.peekable();
+        let mut told = Vec::new();
+        while let Some(row) = changed.next_if(|row| room.takes(row.json.len())) {
+            told.push(Arc::clone(row));
+        }
+        let all = gone.peek().is_none() && changed.peek().is_none();
+        self.tell(&told, &told_gone);
+        (told, told_gone, all)
+    }
+
+    /// The web view was told `rows`, and that `gone` are gone.
+    fn tell(&mut self, rows: &[Arc<Row>], gone: &[String]) {
+        for session in gone {
+            self.rows.remove(session);
+        }
+        let told = rows.iter();
+        let told = told.map(|row| (row.session.clone(), Arc::clone(row)));
+        self.rows.extend(told);
+    }
+}
+
+/// The message `newest`, when it is another than `told`, the last of its
+/// kind that the web view was told. It has been told it from now on.
+fn newer(told: &mut String, newest: &str) -> Option<String> {
+    (told != newest).then(|| {
+        newest.clone_into(told);
+        newest.to_owned()
+    })
+}
+
+/// `session` as JSON.
+fn quoted(session: &str) -> String {
+    Value::from(session).to_string()
+}
+
+/// The `sessions` message with `rows` and `gone`.
+fn message(rows: &[Arc<Row>], gone: &[String], complete: bool) -> String {
+    let rows: Vec<_> = rows.iter().map(|row| row.json.as_str()).collect();
+    let gone: Vec<_> = gone.iter().map(|session| quoted(session)).collect();
+    let (rows, gone) = (rows.join(","), gone.join(","));
+    format!("{ROWS}{rows}{GONE}{gone}{COMPLETE}{complete}}}")
+}
+
+#[cfg(test)]
+mod tests {
+    // Each expectation is written from the web view protocol's State
+    // section and its pages for each message.
+    use super::*;
+    use crate::board::tests::{row, shown};
+    use serde_json::json;
+
+    const SETUP: &str = "{\"type\":\"setup\"}";
+
+    const PREFERENCES: &str = "{\"type\":\"preferences\"}";
+
+    /// Everything `told` is told next, given `shown`.
+    fn all(told: &mut Told, shown: &Arc<Shown>) -> Vec<Value> {
+        every(told, shown, PREFERENCES)
+    }
+
+    /// Everything `told` is told next, given `shown` and `preferences`.
+    fn every(told: &mut Told, shown: &Arc<Shown>, preferences: &str) -> Vec<Value> {
+        std::iter::from_fn(|| told.next(shown, preferences, || SETUP.to_owned()))
+            .inspect(|message| assert!(message.len() <= MESSAGE_MOST, "{}", message.len()))
+            .map(|message| serde_json::from_str(&message).unwrap())
+            .collect()
+    }
+
+    fn sessions(rows: &[&Arc<Row>], gone: &[&str], complete: bool) -> Value {
+        let rows = rows.iter().map(|row| serde_json::from_str(&row.json));
+        let rows: Vec<Value> = rows.collect::<Result<_, _>>().unwrap();
+        json!({ "type": "sessions", "rows": rows, "gone": gone, "complete": complete })
+    }
+
+    /// WMSG-01 (B): a web view is told `setup`, `monitor`, `sessions`,
+    /// `selection` and `preferences`, once each and in that order, and nothing more until
+    /// something changes. With no session its list is empty and complete.
+    #[test]
+    fn wmsg_01_every_state_message_comes_once() {
+        let mut told = Told::default();
+        let empty = shown(0, &[]);
+        let monitor = json!({
+            "type": "monitor", "starting": null, "discovery_error": null, "attention": 0,
+        });
+        let selection = json!({
+            "type": "selection", "session": null, "view": "none", "control": null,
+            "message": null, "older_omitted": false,
+        });
+        assert_eq!(
+            all(&mut told, &empty),
+            [
+                json!({ "type": "setup" }),
+                monitor,
+                sessions(&[], &[], true),
+                selection,
+                json!({ "type": "preferences" }),
+            ]
+        );
+        assert_eq!(all(&mut told, &empty), [Value::Null; 0]);
+    }
+
+    /// After that only what changed is told: a new count alone, a row that
+    /// changed, one that is new and one that is gone, in one message, in
+    /// the monitor's order. A state that differs in nothing the web view
+    /// is told of says nothing.
+    #[test]
+    fn wmsg_01_then_only_what_changes_is_told() {
+        let mut told = Told::default();
+        let [a, b, c] = ["a", "b", "c"].map(|session| row(session, "first"));
+        let first = all(&mut told, &shown(1, &[b.clone(), a.clone(), c.clone()]));
+        assert_eq!(first[2], sessions(&[&b, &a, &c], &[], true));
+
+        let count = all(&mut told, &shown(2, &[b.clone(), a.clone(), c.clone()]));
+        assert_eq!(count.len(), 1);
+        assert_eq!(
+            (&count[0]["type"], &count[0]["attention"]),
+            (&json!("monitor"), &json!(2))
+        );
+
+        let (d, again) = (row("d", "new"), row("a", "second"));
+        let next = shown(2, &[d.clone(), row("b", "first"), again.clone()]);
+        assert_eq!(
+            all(&mut told, &next),
+            [sessions(&[&d, &again], &["c"], true)]
+        );
+        assert_eq!(all(&mut told, &next), [Value::Null; 0]);
+        // A session that comes back is a new row.
+        let back = shown(2, &[d, row("b", "first"), again, c.clone()]);
+        assert_eq!(all(&mut told, &back), [sessions(&[&c], &[], true)]);
+    }
+
+    /// WPREF-01: changed preferences are told alone, the newest of them, and
+    /// after what changed in the list.
+    #[test]
+    fn wpref_01_changed_preferences_are_told_once() {
+        let mut told = Told::default();
+        let empty = shown(0, &[]);
+        all(&mut told, &empty);
+        let bell = "{\"type\":\"preferences\",\"bell\":true}";
+        let changed = json!({ "type": "preferences", "bell": true });
+        assert_eq!(every(&mut told, &empty, bell), [changed]);
+        assert_eq!(every(&mut told, &empty, bell), [Value::Null; 0]);
+        let types: Vec<_> = every(&mut told, &shown(1, &[row("a", "A")]), PREFERENCES)
+            .iter()
+            .map(|message| message["type"].clone())
+            .collect();
+        assert_eq!(types, ["monitor", "sessions", "preferences"]);
+    }
+
+    /// What a web view was not told in time is skipped: it is told of the
+    /// newest state alone, and never of a session that came and went.
+    #[test]
+    fn a_web_view_that_is_behind_is_told_the_newest_alone() {
+        let mut told = Told::default();
+        all(&mut told, &shown(0, &[row("a", "1")]));
+        let _replaced = shown(5, &[row("a", "2"), row("b", "2")]);
+        let newest = row("a", "3");
+        let next = all(&mut told, &shown(1, std::slice::from_ref(&newest)));
+        assert_eq!(next.len(), 2);
+        assert_eq!(next[0]["attention"], 1);
+        assert_eq!(next[1], sessions(&[&newest], &[], true));
+    }
+
+    /// A list that one message does not hold is told in several, each as
+    /// full as it may be, and only the one that ends it is complete. From
+    /// then on every message is, also one that is not all of a change.
+    #[test]
+    fn a_long_list_is_told_in_several_messages() {
+        let long = "x".repeat(30_000);
+        let rows: Vec<_> = (0..5).map(|at| row(&format!("s{at}"), &long)).collect();
+        let mut told = Told::default();
+        let first = all(&mut told, &shown(0, &rows));
+        let parts: Vec<_> = first
+            .iter()
+            .filter(|part| part["type"] == "sessions")
+            .collect();
+        let expected = [
+            sessions(&[&rows[0], &rows[1]], &[], false),
+            sessions(&[&rows[2], &rows[3]], &[], false),
+            sessions(&[&rows[4]], &[], true),
+        ];
+        assert_eq!(parts, expected.iter().collect::<Vec<_>>());
+
+        let other = "y".repeat(30_000);
+        let rows: Vec<_> = (0..3).map(|at| row(&format!("s{at}"), &other)).collect();
+        assert_eq!(
+            all(&mut told, &shown(0, &rows)),
+            [
+                sessions(&[&rows[0], &rows[1]], &["s3", "s4"], true),
+                sessions(&[&rows[2]], &[], true),
+            ]
+        );
+    }
+
+    /// References that are gone fill a message as rows do, and rows wait
+    /// for the message that has room for them.
+    #[test]
+    fn many_sessions_gone_at_once_are_told_in_several_messages() {
+        let name = |at: usize| format!("{at:0>1000}");
+        let rows: Vec<_> = (0..100).map(|at| row(&name(at), "")).collect();
+        let mut told = Told::default();
+        all(&mut told, &shown(0, &rows));
+        let new = row("new", "row");
+        let next = all(&mut told, &shown(0, std::slice::from_ref(&new)));
+        // 1,003 bytes each, in 65,456.
+        let names: Vec<_> = (0..100).map(name).collect();
+        let names: Vec<_> = names.iter().map(String::as_str).collect();
+        let expected = [
+            sessions(&[], &names[..65], true),
+            sessions(&[&new], &names[65..], true),
+        ];
+        assert_eq!(next, expected);
+    }
+
+    /// A message filled to the last byte is within the limit, and one
+    /// byte more goes into the next.
+    #[test]
+    fn a_message_holds_rows_to_its_last_byte() {
+        let rest = r#"{"name":"","session":"s"}"#.len() + 1;
+        let most = MESSAGE_MOST - AROUND - rest;
+        for (bytes, messages) in [(most, 1), (most + 1, 0)] {
+            let one = row("s", &"x".repeat(bytes));
+            let mut told = Told::default();
+            let (rows, _, all) = told.changes(&shown(0, &[one]));
+            assert_eq!((rows.len(), all), (messages, messages == 1), "{bytes}");
+        }
+        let around = message(&[], &[], false).len();
+        assert!(around <= AROUND, "{around}");
+    }
+}

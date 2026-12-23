@@ -3,9 +3,13 @@
 //! socket and the state file. A web monitor that started holds the lock,
 //! the bound listeners and the socket until it ends.
 use crate::{
+    board::Board,
     control::Control,
     listen::{self, Bind},
+    preferences::Preferences,
     serve::Doors,
+    settings,
+    setup::Setup,
     state::{self, LOCK, Running, StateFile},
 };
 use climon2_core::{
@@ -17,6 +21,7 @@ use climon2_platform::{
     private,
     runtime::RuntimeDirectory,
 };
+use serde_json::Value;
 use std::{
     io,
     net::TcpListener,
@@ -41,6 +46,12 @@ pub(crate) struct Serving {
     config: WebConfig,
     /// The home's `web` folder.
     folder: PathBuf,
+    /// Where the monitor library's thread puts its newest state.
+    board: Board,
+    /// What each web view is told of the configuration.
+    setup: Setup,
+    /// The web view preferences, read once the lock was held.
+    preferences: Preferences,
     _state: StateFile,
     /// One web monitor per climon2 home.
     _lock: Held,
@@ -59,7 +70,14 @@ impl Serving {
             listeners: &self.listeners,
             control: &mut self.control,
             folder: &self.folder,
+            board: &self.board,
+            setup: &self.setup,
+            preferences: &mut self.preferences,
         }
+    }
+
+    pub(crate) fn board(&self) -> &Board {
+        &self.board
     }
 
     /// The addresses listened on, as text.
@@ -69,6 +87,10 @@ impl Serving {
 
     pub(crate) fn config(&self) -> &WebConfig {
         &self.config
+    }
+
+    pub(crate) fn preferences(&self) -> &Preferences {
+        &self.preferences
     }
 }
 
@@ -83,7 +105,8 @@ pub(crate) fn start(home: &Path, bind: Bind<'_>, now: Duration) -> io::Result<Se
         since: now.as_secs(),
         socket: socket(&home, &config)?,
     };
-    Serving::begin(&home.web(), config, &running, bind)
+    let settings = settings::effective(&config)?;
+    Serving::begin(&home, config, &settings, &running, bind)
 }
 
 /// Where the command socket goes: in the runtime directory that the
@@ -97,24 +120,31 @@ fn socket(home: &HomeLayout, config: &WebConfig) -> io::Result<String> {
 }
 
 impl Serving {
-    /// Takes what a web monitor holds while it runs, in the home's `web`
-    /// folder `folder`: the lock, then the listeners, then the command
-    /// socket, then the state file, which names that socket.
+    /// Takes what a web monitor holds while it runs, in the `web` folder of
+    /// `home`: the lock, then the listeners, then the command socket, then
+    /// the state file, which names that socket. `settings` are the
+    /// effective ones of `config`.
     fn begin(
-        folder: &Path,
+        home: &HomeLayout,
         config: WebConfig,
+        settings: &Value,
         running: &Running,
         bind: Bind<'_>,
     ) -> io::Result<Self> {
-        let lock = locked(folder, running)?;
+        let folder = home.web();
+        let setup = Setup::of(&config);
+        let lock = locked(&folder, running)?;
         let listeners = listen::loopback(running.port, bind)?;
         let control = Control::listen(Path::new(&running.socket))?;
-        let state = StateFile::write(folder, running)?;
+        let state = StateFile::write(&folder, running)?;
         Ok(Self {
             listeners,
             control,
             config,
-            folder: folder.to_owned(),
+            folder,
+            board: Board::default(),
+            setup,
+            preferences: Preferences::read(home, settings),
             _state: state,
             _lock: lock,
         })

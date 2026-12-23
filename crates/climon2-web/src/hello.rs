@@ -1,0 +1,207 @@
+//! What a web view that has signed in may send so far (web view protocol,
+//! Messages from the web view): `hello` once, and `ping`, `pong` and
+//! `preference_set` after it. A message that is none of these, or that is not exactly what the
+//! protocol says of its fields, is a protocol violation.
+//!
+//! What a `hello` says is read and checked here and acted on by the
+//! tickets that show a session, from
+//! [#1339](https://github.com/jackgeek/climon2/issues/1339) on.
+use serde::Deserialize;
+use serde_json::Value;
+use std::num::NonZeroU16;
+
+/// A message of a web view.
+#[derive(Debug, Deserialize, Eq, PartialEq)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub(crate) enum Message {
+    Hello(Hello),
+    // With braces: a unit variant would let unknown fields pass.
+    Ping {},
+    Pong {},
+    PreferenceSet(PreferenceSet),
+}
+
+/// A request to change one web view preference. Whether there is one of
+/// that name that may have that value is [`crate::preferences`]'s to say.
+#[derive(Debug, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct PreferenceSet {
+    pub(crate) id: u64,
+    pub(crate) name: String,
+    pub(crate) value: Value,
+}
+
+/// Why and how a web view connected.
+#[derive(Debug, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Hello {
+    opened: Opened,
+    /// The session it showed last. A field that may be null must still be
+    /// there, here and below.
+    #[serde(deserialize_with = "Option::deserialize")]
+    session: Option<String>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    notification: Option<u64>,
+    report: Report,
+}
+
+/// Why the page connected.
+#[derive(Debug, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "snake_case")]
+enum Opened {
+    User,
+    Notification,
+    Itself,
+}
+
+/// How the web view presents its session.
+#[derive(Debug, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct Report {
+    visible: bool,
+    focused: bool,
+    presence: Presence,
+    #[serde(deserialize_with = "Option::deserialize")]
+    size: Option<Size>,
+    scrolled: bool,
+    #[serde(deserialize_with = "Option::deserialize")]
+    highlighted: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "snake_case")]
+enum Presence {
+    Covered,
+    Glanced,
+    Viewed,
+}
+
+#[derive(Debug, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct Size {
+    columns: NonZeroU16,
+    rows: NonZeroU16,
+}
+
+/// The message `text` holds. None for a protocol violation.
+pub(crate) fn read(text: &str) -> Option<Message> {
+    serde_json::from_str(text).ok()
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+
+    /// The `hello` of the protocol's example.
+    pub(crate) const HELLO: &str = r#"{"type":"hello","opened":"user","session":null,"notification":null,"report":{"visible":true,"focused":true,"presence":"viewed","size":{"columns":120,"rows":40},"scrolled":false,"highlighted":null}}"#;
+
+    /// The protocol's own example of a `hello` is read as it says, and so
+    /// is each other value its fields may have.
+    #[test]
+    fn a_hello_is_read_as_the_protocol_says() {
+        let report = |presence, size, highlighted: Option<&str>| Report {
+            visible: true,
+            focused: true,
+            presence,
+            size,
+            scrolled: false,
+            highlighted: highlighted.map(str::to_owned),
+        };
+        let size = |columns, rows| Size {
+            columns: NonZeroU16::new(columns).unwrap(),
+            rows: NonZeroU16::new(rows).unwrap(),
+        };
+        let user = Hello {
+            opened: Opened::User,
+            session: None,
+            notification: None,
+            report: report(Presence::Viewed, Some(size(120, 40)), None),
+        };
+        assert_eq!(read(HELLO), Some(Message::Hello(user)));
+        let other = HELLO
+            .replace("\"user\"", "\"notification\"")
+            .replace("\"session\":null", "\"session\":\"0b7c\"")
+            .replace("\"notification\":null", "\"notification\":7")
+            .replace("viewed", "covered")
+            .replace("{\"columns\":120,\"rows\":40}", "null")
+            .replace("\"highlighted\":null", "\"highlighted\":\"1c\"");
+        let notified = Hello {
+            opened: Opened::Notification,
+            session: Some("0b7c".to_owned()),
+            notification: Some(7),
+            report: report(Presence::Covered, None, Some("1c")),
+        };
+        assert_eq!(read(&other), Some(Message::Hello(notified)));
+        let itself = HELLO.replace("\"user\"", "\"itself\"");
+        assert!(read(&itself.replace("viewed", "glanced")).is_some());
+    }
+
+    /// `ping` and `pong` have no field but their type.
+    #[test]
+    fn a_ping_and_a_pong_have_no_fields() {
+        assert_eq!(read("{\"type\":\"ping\"}"), Some(Message::Ping {}));
+        assert_eq!(read(" {\"type\": \"pong\"} "), Some(Message::Pong {}));
+        assert_eq!(read("{\"type\":\"ping\",\"id\":1}"), None);
+        assert_eq!(read("{\"type\":\"pong\",\"type\":\"pong\"}"), None);
+    }
+
+    /// A request to change a preference has a number, a name and a value,
+    /// each once and nothing else.
+    #[test]
+    fn a_preference_set_is_read_as_the_protocol_says() {
+        let text = r#"{"type":"preference_set","id":7,"name":"bell","value":true}"#;
+        let set = PreferenceSet {
+            id: 7,
+            name: "bell".to_owned(),
+            value: Value::Bool(true),
+        };
+        assert_eq!(read(text), Some(Message::PreferenceSet(set)));
+        for (part, wrong) in [
+            ("\"id\":7,", ""),
+            ("\"name\":\"bell\",", ""),
+            (",\"value\":true", ""),
+            ("\"id\":7", "\"id\":-1"),
+            ("\"id\":7", "\"id\":\"7\""),
+            ("\"bell\"", "null"),
+            ("true", "true,\"value\":true"),
+            ("true", "true,\"other\":1"),
+        ] {
+            let changed = text.replacen(part, wrong, 1);
+            assert_ne!(changed, text);
+            assert_eq!(read(&changed), None, "{changed}");
+        }
+    }
+
+    /// Anything else is a violation: no JSON, no object, another type or
+    /// none, and a `hello` with a field that is missing, unknown, given
+    /// twice or out of range.
+    #[test]
+    fn anything_else_is_a_violation() {
+        for other in ["", "hello", "[]", "{}", "{\"type\":\"sign_in\"}", "null"] {
+            assert_eq!(read(other), None, "{other}");
+        }
+        for (part, wrong) in [
+            ("\"session\":null,", ""),
+            ("\"notification\":null,", ""),
+            ("\"opened\":\"user\",", ""),
+            ("\"size\":{\"columns\":120,\"rows\":40},", ""),
+            (",\"highlighted\":null", ""),
+            ("\"scrolled\":false,", ""),
+            ("\"session\":null,", "\"session\":null,\"session\":null,"),
+            ("\"visible\":true,", "\"visible\":true,\"visible\":true,"),
+            ("\"session\":null,", "\"session\":null,\"other\":1,"),
+            ("\"visible\":true,", "\"visible\":true,\"other\":1,"),
+            ("\"rows\":40", "\"rows\":40,\"other\":1"),
+            ("\"user\"", "\"nobody\""),
+            ("viewed", "seen"),
+            ("\"rows\":40", "\"rows\":0"),
+            ("\"columns\":120", "\"columns\":65536"),
+            ("\"notification\":null", "\"notification\":-1"),
+            ("\"session\":null", "\"session\":1"),
+        ] {
+            assert!(HELLO.contains(part), "{part}");
+            let changed = HELLO.replacen(part, wrong, 1);
+            assert_eq!(read(&changed), None, "{changed}");
+        }
+    }
+}

@@ -98,6 +98,8 @@ fn issue105_the_monitor_preference_file_is_in_the_climon2_home() {
         layout.monitor_preferences(),
         home.join("monitor-preferences.toml")
     );
+    // #1345: the web view preferences are a file of their own beside it.
+    assert_eq!(layout.web_preferences(), home.join("web-preferences.toml"));
 }
 
 /// #74: the monitor finds its executable home and version folder from its own

@@ -610,6 +610,7 @@ dependencies = [
  "base64",
  "climon2-config",
  "climon2-core",
+ "climon2-monitor",
  "climon2-platform",
  "climon2-test-term",
  "climon2-web",

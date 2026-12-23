@@ -3,8 +3,8 @@
 Agreed specifications of the
 [web monitor](../../../../GLOSSARY.md#web-monitor): the planned program, run
 by `c2 web`, that shows the user's sessions in their browsers. Today the
-folder holds the evidence a release needs before it ships one. Nothing here is
-implemented.
+folder holds the evidence a release needs before it ships one, and what is
+agreed of the parts that are being built. No release ships `c2 web` yet.
 
 **Builds on:** [monitor](../monitor/README.md)
 
@@ -41,6 +41,7 @@ account that is not an administrator.
 
 | Document | Purpose |
 |---|---|
+| [preferences.md](preferences.md) | The web view preferences: each choice with its values and default, and the file that keeps them. |
 | [acceptance.md](acceptance.md) | The rules of evidence, the security goals with their scenarios, the test tools, the check by hand and the stated limits. |
 | [acceptance-access.md](acceptance-access.md) | Scenarios: requests, signing in, pairing, revoking, limits and records. |
 | [acceptance-sessions.md](acceptance-sessions.md) | Scenarios: messages, the terminal, control, clipboard copies and a lost connection. |

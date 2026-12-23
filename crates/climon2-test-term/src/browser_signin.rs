@@ -39,6 +39,17 @@ pub const PONG: u8 = 0xa;
 /// The close codes of the web view protocol.
 pub const RELOAD: u16 = 4000;
 pub const NOT_PAIRED: u16 = 4003;
+pub const VIOLATION: u16 = 4007;
+
+/// The `hello` of a page that the user opened and that shows no session,
+/// from the web view protocol's Hello section.
+pub const HELLO: &str = "{\"type\":\"hello\",\"opened\":\"user\",\"session\":null,\
+                         \"notification\":null,\"report\":{\"visible\":true,\"focused\":true,\
+                         \"presence\":\"covered\",\"size\":null,\"scrolled\":false,\
+                         \"highlighted\":null}}";
+pub const PONG_MESSAGE: &str = "{\"type\":\"pong\"}";
+/// No message of the protocol is larger, in either direction.
+const MESSAGE_MOST: u64 = 65_536;
 
 /// What begins the bytes a browser signs to sign in.
 const SIGN_IN: &[u8] = b"climon2 web sign-in\0";
@@ -197,7 +208,13 @@ impl Socket {
                 self.read(&mut length, &mut bytes)?;
                 usize::from(u16::from_be_bytes(length))
             }
-            127 => panic!("a frame over 65,535 bytes"),
+            127 => {
+                let mut length = [0; 8];
+                self.read(&mut length, &mut bytes)?;
+                let length = u64::from_be_bytes(length);
+                assert!(length <= MESSAGE_MOST, "a message of {length} bytes");
+                length as usize
+            }
             short => usize::from(short),
         };
         let mut payload = vec![0; length];
@@ -257,6 +274,22 @@ impl Socket {
         assert!(self.send(TEXT, text.as_bytes()), "the socket took no text");
     }
 
+    /// The message the web monitor sent next.
+    ///
+    /// # Panics
+    ///
+    /// When what comes next is not a text message of a JSON object.
+    pub fn message(&mut self) -> serde_json::Value {
+        let heard = self.hear();
+        let Heard::Frame(frame) = &heard else {
+            panic!("no message came: {heard:?}");
+        };
+        let text = frame.text().unwrap_or_else(|| panic!("no text: {frame:?}"));
+        let message: serde_json::Value = serde_json::from_str(text).expect("JSON");
+        assert!(message["type"].is_string(), "{message}");
+        message
+    }
+
     /// The nonce of the challenge the web monitor sends first: its 32
     /// bytes.
     ///
@@ -264,12 +297,7 @@ impl Socket {
     ///
     /// When what comes next is not a challenge as the protocol has it.
     pub fn challenge(&mut self) -> Vec<u8> {
-        let heard = self.hear();
-        let Heard::Frame(frame) = &heard else {
-            panic!("no challenge came: {heard:?}");
-        };
-        let text = frame.text().unwrap_or_else(|| panic!("no text: {frame:?}"));
-        let message: serde_json::Value = serde_json::from_str(text).expect("JSON");
+        let message = self.message();
         let members = message.as_object().expect("an object");
         assert_eq!(members.len(), 2, "{message}");
         assert_eq!(message["type"], "challenge");
@@ -377,6 +405,18 @@ impl Browser {
         let mut socket = self.socket();
         let nonce = socket.challenge();
         socket.say(&self.answer(&socket, &nonce, Answering::Rightly));
+        socket
+    }
+
+    /// Signs in and says `hello`: a web view's socket.
+    ///
+    /// # Panics
+    ///
+    /// As [`Self::sign_in`] does.
+    #[must_use]
+    pub fn view(&self) -> Socket {
+        let mut socket = self.sign_in();
+        socket.say(HELLO);
         socket
     }
 }

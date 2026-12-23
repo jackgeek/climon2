@@ -14,7 +14,7 @@ mod support;
 
 use climon2_test_term::{
     Mouse, MouseButton, Terminal,
-    browser_pairing::Browser,
+    browser_pairing::{Browser, dialog_reads_keys},
     give_up,
     web::{WebClock, WebMonitor},
 };
@@ -144,6 +144,7 @@ fn pair(package: &Package, web: &WebMonitor, typed: Typed, named: &str, name: &s
     assert_eq!(browser.status(), "waiting");
     assert_eq!(paired(package), before);
 
+    dialog_reads_keys(&mut command);
     if !named.is_empty() {
         command.send([0x7f; "Safari, iPhone".len()]).unwrap();
         command.send(named).unwrap();
@@ -286,6 +287,7 @@ fn wsign_04_a_browser_that_is_not_approved_is_not_paired() {
     assert_eq!(entered, json!({ "result": "waiting", "started_by": null }));
     command.wait_for_text("[> Cancel <]").unwrap();
     assert_eq!(browser.status(), "waiting");
+    dialog_reads_keys(&mut command);
     command.send("yes\r").unwrap();
     command
         .wait_for_text("climon2: error: the pairing was cancelled; no browser was paired")

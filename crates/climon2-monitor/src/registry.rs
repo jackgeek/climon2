@@ -23,6 +23,9 @@ use std::{
 };
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
+mod detail;
+pub use detail::Detail;
+
 /// What one discovery probe found about a session with valid metadata.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum Found {

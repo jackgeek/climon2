@@ -1,17 +1,26 @@
 //! The web monitor's run: its log, its start and how it stops.
 use crate::{
-    Error, clock,
+    Error,
+    clock::{self, Clock, Now},
+    control,
+    library::{self, Library, Verdict},
     log::{self, Log},
     pair,
     records::Records,
-    serve, start,
+    serve::{self, Doors},
+    start::{self, Serving},
     terminal::Lines,
+    visitors,
 };
-use climon2_core::{cli::Usage, web::WebArgs};
+use climon2_core::{
+    cli::Usage,
+    layout::{ExecutableHome, HomeLayout},
+    web::WebArgs,
+};
 use climon2_platform::{
-    home,
+    descriptor_limit, home,
     loopback::{self, Loopback},
-    presentation,
+    presentation, process,
     terminal::{self, Signals},
 };
 use std::{ffi::OsString, io, path::Path};
@@ -62,23 +71,115 @@ fn logged(home: &Path, work: impl FnOnce(Log) -> io::Result<u32>) -> io::Result<
 
 /// Starts, says so, and serves until a signal stops it. The signals are
 /// caught before anything is written to the home, so a web monitor that is
-/// stopped at any moment after that removes its state file.
+/// stopped at any moment after that removes its state file. Where it was
+/// started from is checked first: without that it could reach no session.
 fn web(home: &Path, log: Log) -> io::Result<u32> {
     let signals = Signals::client()?;
     let mut clock = clock::web_clock();
     let started = clock.now();
     let mut records = Records::since(started, log, printed()?);
-    let listen = |family: Loopback, port| family.listen(port);
-    let signal = start::start(home, &listen, started.wall)
-        .and_then(|mut serving| {
-            records.started(started, &serving)?;
-            serve::until_stopped(serving.doors(), clock.as_mut(), &mut records, || {
-                signals.termination_signal()
-            })
+    let signal = library::executables()
+        .and_then(|executables| {
+            let begun = Begun { started, signals };
+            begun.serve(home, executables, clock.as_mut(), &mut records)
         })
         .inspect_err(|error| tracing::error!(%error, "web monitor failed"))?;
     records.stopped(clock.now(), signal);
     Ok(128 + signal)
+}
+
+/// A run that has begun: when it did, and the signals that stop it.
+struct Begun {
+    started: Now,
+    signals: Signals,
+}
+
+impl Begun {
+    /// Starts the web monitor of the home `home`, says so, and serves until
+    /// a signal stops it, which it returns.
+    fn serve(
+        &self,
+        home: &Path,
+        executables: ExecutableHome,
+        clock: &mut dyn Clock,
+        records: &mut Records,
+    ) -> io::Result<u32> {
+        let listen = |family: Loopback, port| family.listen(port);
+        let serving = start::start(home, &listen, self.started.wall)?;
+        records.started(self.started, &serving)?;
+        served(serving, monitor(home, executables), |doors| {
+            let stopped = || self.signals.termination_signal();
+            serve::until_stopped(doors, clock, records, stopped)
+        })
+    }
+}
+
+/// The connections a web monitor has room for beside its monitor's: its
+/// visitors, as many web views again, and its commands.
+const CONNECTIONS: usize = 2 * visitors::MOST + control::MOST;
+
+/// What starts the monitor library's thread for the home `home`, once the
+/// web monitor holds its lock.
+fn monitor(
+    home: &Path,
+    executables: ExecutableHome,
+) -> impl FnOnce(&Serving) -> io::Result<Library> {
+    let home = HomeLayout::at(home);
+    move |serving| {
+        let config = serving.config();
+        let limits = &config.monitor().settings().limits;
+        descriptor_limit::raise(library::descriptors(limits, CONNECTIONS));
+        let home = home.map_err(io::Error::other)?;
+        Library::start(home, executables, config, serving.board().clone())
+    }
+}
+
+/// Serves with `serve` beside the monitor that `monitor` starts, and then
+/// stops that monitor, however serving ended. The signal that stopped the
+/// web monitor, unless its sessions could not all be left.
+fn served(
+    mut serving: Serving,
+    monitor: impl FnOnce(&Serving) -> io::Result<Library>,
+    serve: impl FnOnce(Doors<'_>) -> io::Result<u32>,
+) -> io::Result<u32> {
+    let library = monitor(&serving)?;
+    let served = serve(serving.doors());
+    let verdict = library.stop();
+    // The state file, the socket and the lock go first: a fail-stop runs
+    // nothing after it.
+    drop(serving);
+    judged(served, verdict, fail_stop)
+}
+
+/// What a web monitor ends with that was `served` and whose monitor's
+/// shutdown came to `verdict`: a departure that is not confirmed fails it,
+/// and a cleanup that is not calls `stop`, which ends the process. Either
+/// way what failed before is said first.
+fn judged(
+    served: io::Result<u32>,
+    verdict: Verdict,
+    stop: impl FnOnce(io::Error) -> io::Error,
+) -> io::Result<u32> {
+    match verdict {
+        Verdict::Clean => served,
+        Verdict::Failed(why) => Err(also(served, &why)),
+        Verdict::FailStop(why) => Err(stop(also(served, &why))),
+    }
+}
+
+/// `why`, after the failure `served` holds, if any.
+fn also(served: io::Result<u32>, why: &str) -> io::Error {
+    let earlier = served.err().map(|error| format!("{error}; "));
+    io::Error::other(format!("{}{why}", earlier.unwrap_or_default()))
+}
+
+/// Ends the whole process at once, as the TUI monitor does when a client
+/// may still run (ADR 0011): no exit handler and no library's destructor
+/// runs under it. Says `error` as the thin main would.
+fn fail_stop(error: io::Error) -> io::Error {
+    tracing::error!(%error, "web monitor failed");
+    eprintln!("climon2: error: {error}");
+    process::exit_immediately(climon2_core::exit::CLIMON2_ERROR as i32)
 }
 
 /// The lines printed on standard output.
@@ -91,6 +192,29 @@ fn printed() -> io::Result<Lines> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::library::Verdict::{Clean, FailStop, Failed};
+
+    /// What failed is all said, the serving's failure first, and only a
+    /// cleanup that is not confirmed ends the process.
+    #[test]
+    fn a_shutdown_that_is_not_confirmed_fails_the_run() {
+        let failed = || Err(io::Error::other("no turn"));
+        let said = |served, verdict| {
+            let mut stopped = false;
+            let ended = judged(served, verdict, |error| {
+                stopped = true;
+                error
+            });
+            (ended.map_err(|error| error.to_string()), stopped)
+        };
+        let left = || Failed("not left".to_owned());
+        let runs = || FailStop("still runs".to_owned());
+        assert_eq!(said(Ok(2), Clean), (Ok(2), false));
+        assert_eq!(said(failed(), Clean), (Err("no turn".to_owned()), false));
+        assert_eq!(said(Ok(2), left()), (Err("not left".to_owned()), false));
+        let both = "no turn; still runs".to_owned();
+        assert_eq!(said(failed(), runs()), (Err(both), true));
+    }
 
     /// Where climon2 does not serve yet, the run is refused before
     /// anything else.
