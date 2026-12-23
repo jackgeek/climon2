@@ -38,15 +38,22 @@ pub(crate) struct Subscription {
 
 /// The subscription `entry` holds, and the key of its browser.
 fn subscription(entry: &Value) -> Option<(PublicKey, Subscription)> {
-    let [browser, address] = json::texts(entry, ["browser", "address"])?;
+    let (browser, address) = browser(entry)?;
     let (endpoint, to) = sent(entry)?;
     let subscription = Subscription {
-        address: address.to_owned(),
+        address,
         endpoint,
         to,
         hide_names: entry.get("hide_names").and_then(Value::as_bool)?,
     };
-    Some((PublicKey::read(browser)?, subscription))
+    Some((browser, subscription))
+}
+
+/// The key of the browser `entry` is for, and the address it was paired
+/// at.
+fn browser(entry: &Value) -> Option<(PublicKey, String)> {
+    let [browser, address] = json::texts(entry, ["browser", "address"])?;
+    Some((PublicKey::read(browser)?, address.to_owned()))
 }
 
 /// Where the notifications of `entry` are sent and the keys they are

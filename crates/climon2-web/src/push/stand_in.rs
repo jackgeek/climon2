@@ -66,23 +66,23 @@ fn whole(read: &[u8]) -> io::Result<Option<u16>> {
 fn status(answer: &mut dyn Read) -> io::Result<u16> {
     let mut read = Vec::new();
     loop {
-        if let Some(status) = whole(&read)? {
+        if let Some(status) = more(answer, &mut read)? {
             return Ok(status);
         }
-        more(answer, &mut read)?;
     }
 }
 
-/// Reads more of `answer` onto `read`. An answer that has ended, or that
-/// is longer than an answer's beginning may be, is an error.
-fn more(answer: &mut dyn Read, read: &mut Vec<u8>) -> io::Result<()> {
+/// Reads more of `answer` onto `read`, and gives the status once the
+/// answer's beginning is whole. An answer that has ended, or that is
+/// longer than an answer's beginning may be, is an error.
+fn more(answer: &mut dyn Read, read: &mut Vec<u8>) -> io::Result<Option<u16>> {
     let mut buffer = [u8::default(); 1024];
     let count = answer.read(&mut buffer)?;
     read.extend_from_slice(&buffer[..count]);
     if count == 0 || read.len() > ANSWER_MOST {
         return Err(io::Error::other("the push service gave no whole answer"));
     }
-    Ok(())
+    whole(read)
 }
 
 impl Carrier for StandIn {
