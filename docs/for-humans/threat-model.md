@@ -592,21 +592,26 @@ page's title and the browser's clipboard.
   reaches a session. A key or a paste first ends the mode, and only then goes
   on, so nothing is typed at a screen the user cannot see. The monitor does
   not show what the session prints meanwhile, and says so only by the
-  `Snapshot` cue: a user who leaves the mode on sees a screen that may be
+  `Snapshot` cue or marker: a user who leaves the mode on sees a screen that may be
   long out of date. The session is not counted as viewed, so its attention
   still raises the bell, the host's title count and, once the mode ends, its
   toast.
-- Where the band does not show, as with the drawers hidden, Snapshot mode
-  says it is on with a marker of the monitor's own at the right end of the
-  host's first row ([#2030](https://github.com/jackgeek/climon2/issues/2030)).
-  The monitor draws it over every frame of the mode, after everything else,
-  so nothing a session or a relay sends can remove it, cover it or change
-  it, and no copy holds it. So a frozen screen always shows the marker. One
-  limit is stated: the reverse is not promised. With the drawers hidden every
+- Wherever the screen does not show `Snapshot` whole in the band's control
+  slot, Snapshot mode says it is on with a marker of the monitor's own at
+  the right end of the host's first row
+  ([#2030](https://github.com/jackgeek/climon2/issues/2030)): with chrome
+  off, with the drawers hidden, and where a setting or a narrow host leaves
+  the slot's word out. The monitor decides this from the frame it draws, and
+  draws the marker over every frame of the mode, after everything else, so
+  nothing a session or a relay sends can remove it, cover it or change it,
+  and no copy holds it. So a frozen screen always says so, in the slot or in
+  the marker. Where the band or the status bar shows, the marker's cells are
+  on its row, which is never a session's. One limit is stated: with the
+  drawers hidden the reverse is not promised. There every
   cell of the host is the session's while the mode is off, the marker's
   place included, so a session can show the same word there in the same
   style, before the mode is turned on or after it ends. The marker showing
-  is therefore not proof that the screen is frozen, any more than a band
+  there is therefore not proof that the screen is frozen, any more than a band
   drawn by a session there would be proof of anything. What such a session
   gains is small: a key typed at a screen taken for frozen reaches the
   session, as it would after ending the mode, and a right-click there copies

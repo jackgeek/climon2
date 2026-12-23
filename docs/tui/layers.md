@@ -42,8 +42,8 @@ confirmation, where the host reported its colours and takes 24-bit colour. A
 dialog over a dialog darkens the first again. Toasts, above, are not
 darkened. [Snapshot mode](../for-humans/behaviour/monitor/text-selection.md#snapshot-mode)
 freezes the picture of every layer as it was; toasts raised meanwhile wait
-until it ends. Where the band does not show, its marker is drawn over that
-picture last, above every layer.
+until it ends. Wherever the control slot does not show `Snapshot` whole, its
+marker is drawn over that picture last, above every layer.
 
 The palette sits above the panels so it can always be opened over them. A
 confirmation sits above whatever opened it, the palette included. Nothing is
