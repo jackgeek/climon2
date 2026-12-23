@@ -6,15 +6,13 @@ use screen::Spot;
 
 impl Interface {
     /// Routes one host read; a lone Escape that ends it then goes at once
-    /// to a session taking input, while a modal waits for the next byte, as
-    /// does one that may begin the paste of a right-click (#2048).
+    /// to a session taking input, while a modal waits for the next byte.
     /// A resize the read caused goes after everything typed (#929).
     pub(super) fn input(&mut self, bytes: &[u8]) -> io::Result<Option<Ending>> {
         self.read = self.clock.now();
         let routed = self.router.read(bytes);
         let ending = self.route(routed)?;
-        let held = self.click_paste.awaited();
-        if ending.is_none() && !held && self.accepting().is_some() {
+        if ending.is_none() && self.accepting().is_some() {
             let released = self.router.release();
             self.route(released.into_iter().collect())?;
         }
@@ -48,7 +46,7 @@ impl Interface {
     /// The paste a host makes of a right-click that copied is dropped before
     /// anything hears of it (#2048).
     fn routed(&mut self, routed: Routed, typed: &mut Vec<u8>) -> io::Result<Option<Ending>> {
-        if self.click_paste.drops(&routed) {
+        if self.router.click_paste.drops(&routed) {
             return Ok(None);
         }
         let routed = self.unanswered(routed);
