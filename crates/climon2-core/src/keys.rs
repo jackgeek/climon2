@@ -17,11 +17,22 @@ impl ControlKey {
         (byte < 0x20).then_some(Self(byte))
     }
 
-    /// Accepts only the exact spellings; `Ctrl+@` is not an alias of Space.
+    /// Accepts only the exact spellings; `Ctrl+@` is not an alias of Space,
+    /// but `Ctrl+5`, `Ctrl+6` and `Ctrl+7` are `Ctrl+]`, `Ctrl+^` and
+    /// `Ctrl+_`, as the monitor shows them (KEY-12).
     pub fn from_name(name: &str) -> Option<Self> {
         match name.strip_prefix("Ctrl+")?.as_bytes() {
             b"Space" => Some(Self(0x00)),
-            [caret @ b'A'..=b'_'] => Some(Self(caret - 0x40)),
+            [key] => Self::from_key(*key),
+            _ => None,
+        }
+    }
+
+    /// The control key that Ctrl and the key `key` send.
+    fn from_key(key: u8) -> Option<Self> {
+        match key {
+            b'A'..=b'_' => Some(Self(key - 0x40)),
+            b'5'..=b'7' => Some(Self(key - b'5' + 0x1D)),
             _ => None,
         }
     }

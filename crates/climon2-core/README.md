@@ -369,7 +369,8 @@ filesystem access is `config::ConfigSource::read`, one read of `config.toml`.
 - `keys`: `Key` (`key.rs`) is a device-neutral key with Ctrl, Alt and Shift,
   parsed from strings such as `Ctrl+G`, `Shift+Tab` or `Ctrl+Up` and shown
   in one canonical spelling; `KeyError` says why a string is no key or a key
-  cannot be bound. `ControlKey` is one C0 control byte named in the `Ctrl+` vocabulary.
+  cannot be bound. `ControlKey` is one C0 control byte named in the `Ctrl+` vocabulary, where
+  `Ctrl+5`, `Ctrl+6` and `Ctrl+7` also name `Ctrl+]`, `Ctrl+^` and `Ctrl+_`.
   `ClientSettings` holds the escape prefix (default `Ctrl+]`) and take-control
   key (default `Ctrl+T`); either may be disabled, take-control may not be
   `Ctrl+[` (Escape), and enabled bindings may not share a byte.
@@ -485,6 +486,7 @@ Integration tests call only these public boundaries:
 | SET-01 and DRW-09 (Contract, #1480): `small.min_width` at its limits and beyond, refused with its message; a file without it takes 30 and keeps its width; no pair of drawer widths is refused | `set01_every_setting_accepts_its_limits`, `set01_each_fault_is_refused_with_the_listed_message`, `set01_the_small_drawers_floor_may_be_left_out_and_fits_any_width` |
 | SET-01 (Contract, #1474): `tui.theme.machine` is a style, `{ inverted = true }` unless set; a file without it keeps working; a part of the wrong type is refused with its message | `set01_the_machine_chip_is_inverted_unless_set`, `set01_each_fault_is_refused_with_the_listed_message` |
 | SET-02 (Contract and Docs, #849): every default is the documented one and the guide's settings block spells them out; unknown names, a `tui.keys.bindings` table included, are ignored and styles merge field by field; `NO_COLOR` means never but an invalid `color` still fails | `set02_every_default_is_the_documented_one`, `set02_the_guide_documents_every_tui_default`, `set02_unknown_names_are_ignored_and_styles_merge_field_by_field`, `set02_no_color_means_never_but_an_invalid_color_still_fails` |
+| KEY-12 (Contract supplement, #2071): `client.escape_prefix` takes `Ctrl+5`, `Ctrl+6` and `Ctrl+7` as `Ctrl+]`, `Ctrl+^` and `Ctrl+_`, the same key as the take-control key in either spelling | `key_12_a_digit_names_the_control_key_that_it_sends` (`tests/keys.rs`), `missing_tables_and_fields_mean_defaults`, `known_tables_reject_wrong_types_bad_keys_and_conflicts` (`tests/config.rs`) |
 | #29 recovered argv/environment/depth/ordinal rules | `issue29_exec_list_attach_and_kill_parse_exact_arguments_and_reject_usage_errors`, `issue29_help_and_version_flags_take_no_arguments`, `issue29_top_level_ignores_stray_depth_and_sets_session_vars_and_terminal_identity`, `projected_environment_replaces_term_and_colorterm_and_drops_startup_envelope`, `issue29_a_nested_session_is_one_deeper_and_replaces_empty_term`, `enclosing::tests::a_missing_or_malformed_depth_is_one`, `issue29_nested_ordinals_include_teens_centuries_and_explicit_depth_overflow` |
 | #681 a process is inside the session its environment names only on that session's terminal; the inherited depth counts the others | `src/enclosing.rs` unit tests, `only_the_inherited_depth_counts_a_session_the_process_is_outside` |
 | #139 `--nested`/`-n` beside `--keep` and `--detached`; the nested-start notice; the prompt's answer and exit statuses | `exec_nested_option_is_a_leading_option_beside_keep_and_detached`, `only_a_warned_nested_start_warns_and_only_one_that_attaches_asks`, `the_prompt_answers_on_the_first_enter_or_ctrl_c_and_maps_to_exit_statuses` |

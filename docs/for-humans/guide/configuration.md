@@ -449,7 +449,9 @@ default. Fields climon2 does not know are ignored. TOML has no null, so no
 setting can be turned off by leaving it empty.
 
 **Keys.** `escape_prefix` can be `Ctrl+A` to `Ctrl+Z`, `Ctrl+[`, `Ctrl+\`,
-`Ctrl+]`, `Ctrl+^`, `Ctrl+_` or `Ctrl+Space`; `take_control_key` can be any
+`Ctrl+]`, `Ctrl+^`, `Ctrl+_` or `Ctrl+Space`. `Ctrl+5`, `Ctrl+6` and `Ctrl+7`,
+as the monitor shows them, are the same keys as `Ctrl+]`, `Ctrl+^` and
+`Ctrl+_`. `take_control_key` can be any
 of those or one of the keys under **The take-control key** below. Both keys
 always exist: leave one out to get its default. `take_control_key` cannot be `Ctrl+[` (that is
 Escape), and the two bindings cannot be the same key. Think twice before
