@@ -49,12 +49,23 @@ impl Key {
     /// before it is used. A file that holds no key is damage, and is
     /// neither used nor replaced.
     pub(crate) fn of(store: &KeyStore, random: Random) -> io::Result<Self> {
-        if let Some(kept) = store.load(FILE)? {
-            // Exactly the bytes that are written: a shorter file is no key.
-            let whole = <[u8; PRIVATE]>::try_from(kept).map_err(|_| damaged())?;
-            let key = SigningKey::from_slice(&whole).map_err(|_| damaged())?;
-            return Ok(Self(key));
+        match store.load(FILE)? {
+            Some(kept) => Self::kept(kept),
+            None => Self::made(store, random),
         }
+    }
+
+    /// The key that the file's contents `kept` are: exactly the bytes
+    /// that are written, so a shorter file is no key.
+    fn kept(kept: Vec<u8>) -> io::Result<Self> {
+        let whole = <[u8; PRIVATE]>::try_from(kept).map_err(|_| damaged())?;
+        let key = SigningKey::from_slice(&whole).map_err(|_| damaged())?;
+        Ok(Self(key))
+    }
+
+    /// A new key of bytes from `random`, written to `store` before it is
+    /// used.
+    fn made(store: &KeyStore, random: Random) -> io::Result<Self> {
         let mut private = [u8::default(); PRIVATE];
         random(&mut private)?;
         let key = SigningKey::from_slice(&private)

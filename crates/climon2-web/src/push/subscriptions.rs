@@ -38,16 +38,22 @@ pub(crate) struct Subscription {
 
 /// The subscription `entry` holds, and the key of its browser.
 fn subscription(entry: &Value) -> Option<(PublicKey, Subscription)> {
-    // The last three are named as the message that subscribes names them.
-    let names = ["browser", "address", "endpoint", "key", "secret"];
-    let [browser, address, endpoint, key, secret] = json::texts(entry, names)?;
+    let [browser, address] = json::texts(entry, ["browser", "address"])?;
+    let (endpoint, to) = sent(entry)?;
     let subscription = Subscription {
         address: address.to_owned(),
-        endpoint: Endpoint::read(endpoint)?,
-        to: Receiver::read(key, secret)?,
-        hide_names: entry.get("hide_names")?.as_bool()?,
+        endpoint,
+        to,
+        hide_names: entry.get("hide_names").and_then(Value::as_bool)?,
     };
     Some((PublicKey::read(browser)?, subscription))
+}
+
+/// Where the notifications of `entry` are sent and the keys they are
+/// sealed for, named as the message that subscribes names them.
+fn sent(entry: &Value) -> Option<(Endpoint, Receiver)> {
+    let [endpoint, key, secret] = json::texts(entry, ["endpoint", "key", "secret"])?;
+    Some((Endpoint::read(endpoint)?, Receiver::read(key, secret)?))
 }
 
 /// The subscriptions that the file's `bytes` hold.

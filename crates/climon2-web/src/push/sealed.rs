@@ -48,13 +48,16 @@ impl Receiver {
     /// padding: an uncompressed point that is on the curve, and 16 bytes.
     /// None for anything else.
     pub(crate) fn read(p256dh: &str, auth: &str) -> Option<Self> {
-        let point = URL_SAFE_NO_PAD.decode(p256dh).ok()?;
-        let point = <[u8; POINT]>::try_from(point).ok()?;
-        let auth = URL_SAFE_NO_PAD.decode(auth).ok()?;
-        let auth = <[u8; AUTH]>::try_from(auth).ok()?;
+        let point: [u8; POINT] = decoded(p256dh)?;
+        let auth = decoded(auth)?;
         let key = PublicKey::from_sec1_bytes(&point).ok()?;
         Some(Self { key, point, auth })
     }
+}
+
+/// The `N` bytes that `text` holds as base64url without padding.
+fn decoded<const N: usize>(text: &str) -> Option<[u8; N]> {
+    URL_SAFE_NO_PAD.decode(text).ok()?.try_into().ok()
 }
 
 /// The random bytes one notification takes: the private key it is sent
@@ -72,6 +75,38 @@ fn expand<const N: usize>(prk: &Hkdf<Sha256>, info: &[u8]) -> [u8; N] {
     derived
 }
 
+/// RFC 8188, sections 2.2 and 2.3: seals `text` in place as the one
+/// record of a body, with the key and the nonce derived from `secret` and
+/// `salt`. The record's tag.
+fn seal(secret: &[u8], salt: &[u8; SALT], text: &mut [u8]) -> Option<[u8; TAG]> {
+    let prk = Hkdf::<Sha256>::new(Some(salt), secret);
+    let key: [u8; 16] = expand(&prk, b"Content-Encoding: aes128gcm\0");
+    let nonce: [u8; 12] = expand(&prk, b"Content-Encoding: nonce\0");
+    let cipher = Aes128Gcm::new_from_slice(&key).expect("16 bytes are a key");
+    let tag = cipher.encrypt_inout_detached(&nonce.into(), b"", text.into());
+    Some(tag.ok()?.into())
+}
+
+/// RFC 8188, section 2.1: the header of a body whose one record is sealed
+/// with `salt` and the key named `key_id`. None when the name is longer
+/// than its one byte of length can say.
+fn header(salt: &[u8; SALT], key_id: &[u8]) -> Option<Vec<u8>> {
+    let mut header = salt.to_vec();
+    header.extend_from_slice(&RECORD_MOST.to_be_bytes());
+    header.push(u8::try_from(key_id.len()).ok()?);
+    header.extend_from_slice(key_id);
+    Some(header)
+}
+
+/// How many zeros follow a clear text of `clear` bytes in a body of `size`
+/// bytes whose header takes `header` of them. None when the clear text
+/// does not fit, or the record would be longer than a record may be.
+fn padding(size: usize, header: usize, clear: usize) -> Option<usize> {
+    let record = size.checked_sub(header)?;
+    let fits = record <= RECORD_MOST as usize;
+    record.checked_sub(clear + 1 + TAG).filter(|_| fits)
+}
+
 /// RFC 8188: a body of exactly `size` bytes that is one record, sealed
 /// with keys derived from `secret` and `salt`. It holds `clear`, padded
 /// with zeros, and names the key `key_id`. None when `clear` does not fit
@@ -83,27 +118,13 @@ fn record(
     clear: &[u8],
     size: usize,
 ) -> Option<Vec<u8>> {
-    let header = SALT + size_of::<u32>() + 1 + key_id.len();
-    let sealed = size.checked_sub(header)?;
-    let padding = sealed.checked_sub(clear.len() + 1 + TAG)?;
-    if sealed > RECORD_MOST as usize {
-        return None;
-    }
-    let prk = Hkdf::<Sha256>::new(Some(salt), secret);
-    let key: [u8; 16] = expand(&prk, b"Content-Encoding: aes128gcm\0");
-    let nonce: [u8; 12] = expand(&prk, b"Content-Encoding: nonce\0");
-    let mut body = Vec::with_capacity(size);
-    body.extend_from_slice(salt);
-    body.extend_from_slice(&RECORD_MOST.to_be_bytes());
-    body.push(u8::try_from(key_id.len()).ok()?);
-    body.extend_from_slice(key_id);
+    let mut body = header(salt, key_id)?;
+    let start = body.len();
+    let padding = padding(size, start, clear.len())?;
     body.extend_from_slice(clear);
     body.push(LAST);
     body.resize(body.len() + padding, u8::default());
-    let cipher = Aes128Gcm::new_from_slice(&key).expect("16 bytes are a key");
-    let tag = cipher
-        .encrypt_inout_detached(&nonce.into(), b"", (&mut body[header..]).into())
-        .ok()?;
+    let tag = seal(secret, salt, &mut body[start..])?;
     body.extend_from_slice(&tag);
     Some(body)
 }

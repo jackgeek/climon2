@@ -46,17 +46,29 @@ impl Endpoint {
         let (authority, _) = rest.split_once('/')?;
         let path = &rest[authority.len()..];
         let (host, port) = authority.split_once(':').unwrap_or((authority, "0"));
-        let named =
-            |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit() || b".-".contains(&byte);
-        let host_fits =
-            !host.is_empty() && host.len() <= Self::HOST_MOST && host.bytes().all(named);
-        let port_fits =
-            port.bytes().all(|byte| byte.is_ascii_digit()) && port.parse::<u16>().is_ok();
-        let path_fits = path.bytes().all(|byte| byte.is_ascii_graphic());
-        (host_fits && port_fits && path_fits).then(|| Self {
+        let fits = Self::is_host(host) && Self::is_port(port) && Self::is_path(path);
+        fits.then(|| Self {
             authority: authority.to_owned(),
             path: path.to_owned(),
         })
+    }
+
+    /// Whether `host` is a host name: lower-case letters, digits, dots and
+    /// hyphens, and not too many.
+    fn is_host(host: &str) -> bool {
+        let named =
+            |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit() || b".-".contains(&byte);
+        !host.is_empty() && host.len() <= Self::HOST_MOST && host.bytes().all(named)
+    }
+
+    /// Whether `port` is a port: digits that make a number of 16 bits.
+    fn is_port(port: &str) -> bool {
+        port.bytes().all(|byte| byte.is_ascii_digit()) && port.parse::<u16>().is_ok()
+    }
+
+    /// Whether `path` is visible ASCII alone.
+    fn is_path(path: &str) -> bool {
+        path.bytes().all(|byte| byte.is_ascii_graphic())
     }
 
     /// The path and the query a request names.

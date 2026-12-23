@@ -51,25 +51,38 @@ fn bytes(post: &Post) -> Vec<u8> {
     bytes
 }
 
+/// The status that the beginning `read` of an answer gives, once its
+/// first line and headers are whole. `httparse` reads them.
+fn whole(read: &[u8]) -> io::Result<Option<u16>> {
+    let mut headers = [httparse::EMPTY_HEADER; HEADERS_MOST];
+    let mut response = httparse::Response::new(&mut headers);
+    let parsed = response.parse(read).map_err(io::Error::other)?;
+    Ok(response.code.filter(|_| parsed.is_complete()))
+}
+
 /// The status of the answer that `answer` gives: its first line and
-/// headers are read, by `httparse`, and nothing after them. An answer
-/// that ends early, is no HTTP or is too long is an error.
-fn status(mut answer: impl Read) -> io::Result<u16> {
+/// headers are read, and nothing after them. An answer that ends early,
+/// is no HTTP or is too long is an error.
+fn status(answer: &mut dyn Read) -> io::Result<u16> {
     let mut read = Vec::new();
-    let mut buffer = [u8::default(); 1024];
     loop {
-        let mut headers = [httparse::EMPTY_HEADER; HEADERS_MOST];
-        let mut response = httparse::Response::new(&mut headers);
-        let parsed = response.parse(&read).map_err(io::Error::other)?;
-        if let (true, Some(status)) = (parsed.is_complete(), response.code) {
+        if let Some(status) = whole(&read)? {
             return Ok(status);
         }
-        let count = answer.read(&mut buffer)?;
-        read.extend_from_slice(&buffer[..count]);
-        if count == 0 || read.len() > ANSWER_MOST {
-            return Err(io::Error::other("the push service gave no whole answer"));
-        }
+        more(answer, &mut read)?;
     }
+}
+
+/// Reads more of `answer` onto `read`. An answer that has ended, or that
+/// is longer than an answer's beginning may be, is an error.
+fn more(answer: &mut dyn Read, read: &mut Vec<u8>) -> io::Result<()> {
+    let mut buffer = [u8::default(); 1024];
+    let count = answer.read(&mut buffer)?;
+    read.extend_from_slice(&buffer[..count]);
+    if count == 0 || read.len() > ANSWER_MOST {
+        return Err(io::Error::other("the push service gave no whole answer"));
+    }
+    Ok(())
 }
 
 impl Carrier for StandIn {
@@ -180,7 +193,7 @@ mod tests {
 
     #[test]
     fn the_status_of_an_answer_is_read_from_its_first_line() {
-        let whole = |text: &str| status(text.as_bytes());
+        let whole = |text: &str| status(&mut text.as_bytes());
         assert_eq!(
             whole("HTTP/1.1 201 Created\r\nLocation: https://a/b\r\n\r\n").unwrap(),
             201
