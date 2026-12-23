@@ -60,7 +60,7 @@ clipboard, and clicks and drags in it. `probe scan` reads the pictures.
 | --- | --- | --- | --- |
 | 1. OSC 10, 11 and 4 are answered | Yes, through ConPTY | Yes, through ConPTY | Both: **yes**, all 18 replies |
 | 2. 24-bit colour is drawn exactly (the brightened highlight, `fill`, the gray line, the backdrop) | Yes | Backgrounds and block glyphs yes; **text** foregrounds no where contrast is under 4.5 | Both **as expected**: Windows Terminal all exact; VS Code all exact but the low-contrast text |
-| 3. A title stack for `CSI 22 ; 0 t` and `CSI 23 ; 0 t` | **No**: both are ignored | **No**: both are ignored | Windows Terminal: **no stack, but the shell's title is back after exit**. VS Code: **not measurable**, it shows no title |
+| 3. A title stack for `CSI 22 ; 0 t` and `CSI 23 ; 0 t` | **No**: both are ignored | **No**: both are ignored | Windows Terminal: **no stack, but the shell's title is back after exit**. VS Code: **no stack**, seen with the tab label set to `${sequence}` |
 | 4. `🔗` in an OSC 2 title is shown | Yes, in the tab and the window title | The title is **not shown** by default | Both **as expected**; the tab draws `🔗` |
 | 5. SGR mouse reports carry Alt and Shift | Alt yes; Shift never | Alt yes; Shift never | Both **as expected**, by hand and synthetic |
 | 6. A right-click reaches the monitor while it takes the mouse | Yes, and the host does nothing else | Yes, **and VS Code also pastes the clipboard** | Both **as expected**; VS Code's paste is bracketed, between press and release |
@@ -95,6 +95,7 @@ The runs:
 | `vscode-20261223-131829` | VS Code | Every step, synthetic input |
 | `vscode-20261223-134106` | VS Code | The mouse step, gestures made by a person |
 | `wt-20261223-134310` | Windows Terminal | The mouse step by hand again, with Shift held for the whole of its Shift steps |
+| `vscode-20261223-140240` | VS Code | The title step, with `terminal.integrated.tabs.title` set to `${sequence}` for this run only; the pictures are cropped to the panel's header |
 | `vscode-20261223-133331` | VS Code | The paste step, synthetic input (`-Steps paste`) |
 | `wt-20261223-133429` | Windows Terminal | The paste step, synthetic input |
 | `wt-title-after-exit-20261223.txt` | Windows Terminal | The title step under `cmd` and under PowerShell 7, each in a new window, with the window's title read every 100 ms |
@@ -222,8 +223,13 @@ again after the probe exits.
   console puts the title back, and a monitor started with no shell, as a
   tab's own command line, was not measured.
 - **Result, VS Code:** not measurable with default settings, because
-  nothing in the window shows the title (see fact 4). To measure it, the
-  terminal tab's label would have to be set to `${sequence}`.
+  nothing in the window shows the title (see fact 4). One more run had the
+  terminal tab's label set to `${sequence}`, the only setting changed in
+  any run, and reset afterwards. The label then read `c2probe title A`,
+  `🔗 climon2 (2)` and `🔗 climon2`, and stayed `🔗 climon2` after each
+  pop: no title stack. Two seconds after the probe exited the label read
+  `Administrator: C:\Program Files\PowerShell\7\pwsh.exe`, the shell's
+  title, as in Windows Terminal.
 
 ## 4. `🔗` in the title
 
@@ -379,8 +385,6 @@ Open after these runs:
 
 - **Whether the shell or the console puts Windows Terminal's title back**,
   and what the tab shows after a monitor started with no shell exits.
-- **VS Code's title stack**, which cannot be seen while VS Code shows no
-  title.
 - **Why Ctrl+C did not copy after a Shift-drag in VS Code**: whether the
   selection was there, and what does copy it.
 
@@ -399,7 +403,9 @@ is the owner's to decide:
    restores nothing there. Started from `cmd` or PowerShell, the tab shows
    the shell's title again as soon as the monitor exits, so the stated
    limit ("the host keeps `🔗 climon2`") does not show in those cases.
-   #1509 asserts only that the push and the pop are written.
+   VS Code keeps no stack either, and with its label set to `${sequence}`
+   it too shows the shell's title after exit. #1509 asserts only that the
+   push and the pop are written.
 2. **VS Code does not show the title**, measured. With default settings the count is
    invisible there (user story 109). Either the Windows pages state it, or
    the guide tells VS Code users to set `terminal.integrated.tabs.title` to

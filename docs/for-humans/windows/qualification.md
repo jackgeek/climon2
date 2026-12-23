@@ -519,7 +519,8 @@ both with default settings. The limits that follow:
   restore the earlier title itself. Started from `cmd` or PowerShell, the
   tab shows the shell's own title again as soon as the monitor exits. VS
   Code shows no title, and so no count, unless
-  `terminal.integrated.tabs.title` includes `${sequence}`.
+  `terminal.integrated.tabs.title` includes `${sequence}`; with that
+  setting it behaves as Windows Terminal does.
 - **The mouse.** Both hosts report Alt with a click or a drag. Neither
   reports Shift: Shift with the mouse makes the host's own selection, which
   Windows Terminal copies with Ctrl+C. In VS Code, Ctrl+C after such a
