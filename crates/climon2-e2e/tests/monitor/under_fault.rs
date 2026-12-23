@@ -227,8 +227,8 @@ fn canvas(screen: &[String]) -> Vec<String> {
     rows.map(|row| row.trim_end().to_owned()).collect()
 }
 
-/// Every frame the monitor has painted on `terminal`, a host [`ROWS`] by
-/// [`COLS`], as the host's whole screen once it was painted, each after the
+/// Every frame the monitor has painted on `terminal`, whose size never
+/// changed, as the host's whole screen once it was painted, each after the
 /// number of bytes that ended it: the output replayed frame by frame. Each
 /// frame begins by hiding the host cursor ([`frames_painted`]).
 fn painted(terminal: &Terminal) -> Vec<(usize, Vec<String>)> {
@@ -239,7 +239,9 @@ fn painted(terminal: &Terminal) -> Vec<(usize, Vec<String>)> {
         bytes: 64 << 20,
         history_rows: 0,
     };
-    let mut host = Model::new(Geometry::for_host(COLS, ROWS).unwrap(), limits).unwrap();
+    let cols = u16::try_from(terminal.cells(0).len()).unwrap();
+    let rows = u16::try_from(terminal.screen().split('\n').count()).unwrap();
+    let mut host = Model::new(Geometry::for_host(cols, rows).unwrap(), limits).unwrap();
     let mut parser = Parser::new();
     let hides = received.windows(6).enumerate();
     let begins = hides.filter_map(|(at, window)| (window == b"\x1b[?25l").then_some(at));
@@ -538,6 +540,36 @@ impl Beside {
             }
         });
     }
+
+    /// Checks every frame painted after the first `from` bytes, up to and
+    /// with the first without the row just [`removed`](Self::removed): until
+    /// then one row, and only one, shows `status`. It is accepted in any
+    /// place, as its command's end moves it: #2078 is to keep it in place,
+    /// and this can then ask for the row it had.
+    fn showed_until_gone(&self, from: usize, (status, letter): (&str, char)) {
+        let left = self.labels.len();
+        let frames = painted(&self.terminal);
+        let mut frames = frames.iter().filter(|(end, _)| *end > from);
+        let gone = frames.any(|(_, screen)| {
+            let screen = screen.join("\n");
+            let shown: Vec<_> = match self.form {
+                Form::Small => {
+                    let rows = look::small_rows(&screen, self.columns);
+                    rows.iter().map(|row| row.status == status).collect()
+                }
+                Form::Collapsed => {
+                    let blocks = look::blocks(&screen).unwrap_or_default();
+                    blocks.iter().map(|block| block.letter == letter).collect()
+                }
+            };
+            let pending = shown.iter().filter(|shown| **shown).count();
+            let gone = shown.len() == left;
+            assert!(gone || shown.len() == left + 1, "{screen}");
+            assert_eq!(pending, usize::from(!gone), "{status}:\n{screen}");
+            gone
+        });
+        assert!(gone, "no frame without the row");
+    }
 }
 
 /// Waits until a whole frame shows the Delete confirmation for `label`
@@ -674,11 +706,19 @@ fn deletes_beside_the_session(form: Form, machine: Machine) {
         look::header(screen).contains("Termination not confirmed")
     });
     drawer.shows("Lost", TERMINATING);
+    let from = drawer.terminal.received().len();
     fs::write(home.join("final"), b"").unwrap();
     until_heard(&ear, LOST_KILL, Heard::Request(LEAVE), 1);
-    drawer.shows("Lost", TERMINATING);
+    // The monitor knows of the end by now, and answers these keys with
+    // frames that say so. The first row is asked about, as Lost's may have
+    // moved above the others (#2078).
+    let first = drawer.labels[0].clone();
+    drawer.ask(&first, TERMINATE);
+    drawer.terminal.send(ESCAPE).unwrap();
+    drawer.has_keys();
     fs::write(home.join("lost.leave"), b"").unwrap();
     drawer.removed("Lost");
+    drawer.showed_until_gone(from, TERMINATING);
     drawer.has_keys();
 
     drawer.ask("Over", REMOVE);
