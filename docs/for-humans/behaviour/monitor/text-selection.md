@@ -245,9 +245,9 @@ In Snapshot mode, where the specification is silent, the monitor does this:
   ending does.
 - **The notices.** `Sent to your terminal's clipboard` and the other notices
   show in the band over the picture while the mode is on. With the drawers
-  hidden there is no band: every notice is a toast there, so the notice that
-  the mode is on, and a copy's, wait with the other toasts until the mode
-  ends.
+  hidden there is no band, and nothing on the screen says the mode is on.
+  Every notice is a toast there, so a copy's notice waits with the other
+  toasts until the mode ends.
 - **A toast showing when the mode starts** stays in the picture as it was
   drawn then, and a click on it does not dismiss it.
 

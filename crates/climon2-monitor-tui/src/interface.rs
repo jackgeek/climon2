@@ -605,9 +605,7 @@ impl Interface {
             )));
         }
         self.slot_notice(slot);
-        if froze {
-            self.froze();
-        }
+        self.froze(froze);
         let events = self.monitor.painted(&self.device);
         self.deliver(events);
         Ok(())

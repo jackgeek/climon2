@@ -41,10 +41,12 @@ impl Interface {
 
     /// Pastes, mouse reports, host focus reports and the answers to the
     /// monitor's own queries bypass keys. A colour answer after the wait
-    /// for them is dropped, as any late answer is (#854).
+    /// for them is dropped, as any late answer is (#854). In Snapshot mode
+    /// a mouse report is the frozen picture's and goes no further (#1508).
     fn routed(&mut self, routed: Routed, typed: &mut Vec<u8>) -> io::Result<Option<Ending>> {
         let routed = self.unanswered(routed);
-        let Some(routed) = routed.and_then(|routed| self.device.reported(routed)) else {
+        let routed = routed.and_then(|routed| self.device.reported(routed));
+        let Some(routed) = routed.and_then(|routed| self.pictured(routed)) else {
             return Ok(None);
         };
         match routed {
@@ -149,9 +151,6 @@ impl Interface {
     /// (#1506). In Snapshot mode every report is the frozen picture's
     /// instead, and none gets this far (#1508).
     fn mouse(&mut self, mouse: Mouse, typed: &mut Vec<u8>) -> io::Result<Option<Ending>> {
-        if self.picture_mouse(mouse) {
-            return Ok(None);
-        }
         self.selecting.pressing(mouse);
         let taking = self.taking();
         let toasted = self.toasted(mouse);
@@ -267,16 +266,20 @@ impl Interface {
         }
     }
 
+    /// Runs `command` as its key asks, and draws at once the frame it
+    /// asked Snapshot mode to freeze, if it did (#1508).
+    fn commanded(&mut self, command: Command) -> io::Result<Option<Ending>> {
+        let ending = self.command(command);
+        self.freeze()?;
+        Ok(ending)
+    }
+
     /// Runs a command, or gives other input to the open modal element;
     /// keys nothing claims flash why they went nowhere, or, after the
     /// prefix, say so ([`super::dropped`]).
     pub(super) fn unencoded(&mut self, routed: Routed) -> io::Result<Option<Ending>> {
         match routed {
-            Routed::Command(command) => {
-                let ending = self.command(command);
-                self.freeze()?;
-                Ok(ending)
-            }
+            Routed::Command(command) => self.commanded(command),
             Routed::Unknown(_, key, named) => {
                 self.unbound(&key, named);
                 Ok(None)

@@ -76,11 +76,14 @@ impl Interface {
         froze
     }
 
-    /// Snapshot mode came on with the frame just drawn: the library learns
-    /// at once that the session no longer shows, and where the frozen
-    /// frame has the status bar, with no control slot to say `Snapshot`
-    /// in, a notice says it.
-    pub(super) fn froze(&mut self) {
+    /// After a frame: if Snapshot mode came on with it, `froze`, the
+    /// library learns at once that the session no longer shows, and where
+    /// the frozen frame has the status bar, with no control slot to say
+    /// `Snapshot` in, a notice says it.
+    pub(super) fn froze(&mut self, froze: bool) {
+        if !froze {
+            return;
+        }
         let now = self.clock.now();
         self.monitor.frame(now, &self.device);
         let snapshot = self.device.snapshot.as_ref();
@@ -116,28 +119,25 @@ impl Interface {
         }
     }
 
-    /// Gives the frozen picture `mouse`, while it shows with nothing over
-    /// it: every report is its own, the copy a right-click asks for is
-    /// written, and nothing else hears of the report. Says whether the
-    /// picture took it.
-    pub(super) fn picture_mouse(&mut self, mouse: Mouse) -> bool {
+    /// Gives the frozen picture a mouse report, while it shows with
+    /// nothing over it: every report is its own, the copy a right-click
+    /// asks for is written, and nothing else hears of the report. Gives
+    /// back anything it did not take.
+    pub(super) fn pictured(&mut self, routed: Routed) -> Option<Routed> {
         let exposed = self.exposed();
         let snapshot = self.device.snapshot.as_mut().filter(|_| exposed);
-        let Some(snapshot) = snapshot else {
-            return false;
+        let (Routed::Mouse(mouse), Some(snapshot)) = (&routed, snapshot) else {
+            return Some(routed);
         };
-        let copy = snapshot.picture.report(mouse);
+        let copy = snapshot.picture.report(*mouse);
         self.finish(copy);
-        true
+        None
     }
 
     /// Each turn: Snapshot mode ends once the selected session is no
     /// longer the one the picture was taken of, or stopped showing its
     /// live view, as when it ends or loses its link, or started to.
     pub(super) fn outlive(&mut self) {
-        if !self.frozen() {
-            return;
-        }
         let rows = self.monitor.rows();
         let subject = Subject::of(self.monitor.session(&rows).as_ref());
         let snapshot = self.device.snapshot.as_ref();
@@ -299,11 +299,59 @@ mod tests {
         let size = TerminalSize { cols: 90, rows: 12 };
         interface.handle(Event::Resize(size)).unwrap();
         off(interface);
+        // The picture is of what was selected: once that is something
+        // else, the mode ends.
+        toggle(interface);
+        interface.outlive();
+        on(interface);
+        let other = climon2_monitor::SessionAt::local(
+            "00000000-0000-4000-8000-000000000001".parse().unwrap(),
+        );
+        let session = climon2_monitor::Session {
+            id: &other,
+            label: "Text",
+            annotations: &climon2_monitor::annotations::Annotations::default(),
+            status: "Idle",
+            state: climon2_monitor::SessionState::Idle,
+            control: "Controlling",
+            error: None,
+            canvas: climon2_monitor::Canvas::Nothing,
+        };
+        let snapshot = interface.device.snapshot.as_mut().unwrap();
+        snapshot.subject = crate::screen::Subject::of(Some(&session));
+        interface.outlive();
+        off(interface);
         // A toggle asked for and not yet drawn is ended the same way.
         assert_eq!(interface.command(TOGGLE), None);
         interface.thaw();
         interface.show().unwrap();
         off(interface);
+    }
+
+    /// CLP-05 (Monitor supplement): turning the mode on says how to use it
+    /// in a notice only where the status bar shows: with chrome on the
+    /// control slot says the mode, and with the drawers hidden there is no
+    /// slot for a notice.
+    #[test]
+    fn clp_05_turning_the_mode_on_shows_its_notice_with_chrome_off() {
+        let cue = Some("Snapshot: select and right-click to copy, type to return");
+        let cases = [
+            ("", None),
+            ("chrome = false\n", cue),
+            ("drawers_hidden = true\n", None),
+            ("chrome = false\ndrawers_hidden = true\n", None),
+        ];
+        for (preferences, said) in cases {
+            let (_home, mut stopping, clock) = quiet(preferences);
+            let interface = &mut stopping.0;
+            assert_eq!(interface.monitor.notice(clock.now()), None);
+            toggle(interface);
+            assert!(interface.frozen());
+            assert_eq!(interface.monitor.notice(clock.now()), said, "{preferences}");
+            clock.moved(Duration::from_secs(3));
+            interface.show().unwrap();
+            assert_eq!(interface.monitor.notice(clock.now()), None, "once");
+        }
     }
 
     /// CLP-05 (Monitor supplement): the frozen frame is what the host is

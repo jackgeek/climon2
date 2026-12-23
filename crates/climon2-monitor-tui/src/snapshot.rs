@@ -139,15 +139,12 @@ impl Picture {
         let cells = self.rows.get(usize::from(row))?;
         let last = u16::try_from(cells.len().checked_sub(1)?).unwrap_or(u16::MAX);
         let (from, to) = marked.columns(row);
-        let (mut from, mut to) = (from.min(last), to.min(last));
+        let (from, to) = (from.min(last), to.min(last));
         // A row's first cell is never a wide character's second column.
-        while cells[usize::from(from)].is_none() {
-            from -= 1;
-        }
-        while to < last && cells[usize::from(to) + 1].is_none() {
-            to += 1;
-        }
-        Some((row, from, to))
+        let covered = |column: &u16| cells[usize::from(*column)].is_none();
+        let from = (0..=from).rev().find(|column| !covered(column))?;
+        let to = (to + 1..=last).find(|column| !covered(column));
+        Some((row, from, to.map_or(last, |next| next - 1)))
     }
 
     /// The cells `marked` selects: each row with its first and last
@@ -185,7 +182,17 @@ impl Picture {
     /// nothing.
     pub(crate) fn report(&mut self, mouse: Mouse) -> Option<Copy> {
         let at = self.at(mouse.host_cell())?;
-        match mouse.stroke() {
+        let stroke = mouse.stroke();
+        if stroke == Stroke::Copy {
+            return self.copy();
+        }
+        self.stroke(stroke, at);
+        None
+    }
+
+    /// The left button's `stroke` at cell `at`; any other does nothing.
+    fn stroke(&mut self, stroke: Stroke, at: At) {
+        match stroke {
             Stroke::Press { alt } => {
                 self.marked = None;
                 self.pressed = Some(Marked {
@@ -202,10 +209,8 @@ impl Picture {
                 self.marked = dragged.or(self.marked);
             }
             Stroke::Release => self.pressed = None,
-            Stroke::Copy => return self.copy(),
-            Stroke::Other => {}
+            Stroke::Copy | Stroke::Other => {}
         }
-        None
     }
 
     /// Ends the text selection and returns its copy, or, with none, the
@@ -235,7 +240,7 @@ impl Picture {
 pub(crate) struct Snapshot {
     frozen: Frozen,
     pub(crate) picture: Picture,
-    subject: Subject,
+    pub(crate) subject: Subject,
 }
 
 impl Snapshot {
