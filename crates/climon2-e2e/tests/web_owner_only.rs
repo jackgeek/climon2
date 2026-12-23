@@ -46,7 +46,7 @@ use support::{
     Package,
     library::archive,
     scripted,
-    web::{c2, config, next, pair, paired, quiet, shown_code, terminal, unhurried},
+    web::{c2, config, next, pair, paired, pairings, quiet, shown_code, terminal, unhurried},
 };
 
 /// A device that verifies its user.
@@ -300,6 +300,7 @@ fn wrev_07_what_the_file_of_paired_browsers_holds_signs_no_browser_in() {
     assert!(phone.sign_in().is_open_and_quiet());
 
     // All of the file.
+    let before = pairings(&package);
     let file = fs::read(browsers_file(&package)).expect("the file");
     let read: Value = serde_json::from_slice(&file).expect("JSON");
     let top: Vec<_> = read.as_object().expect("an object").keys().collect();
@@ -345,7 +346,7 @@ fn wrev_07_what_the_file_of_paired_browsers_holds_signs_no_browser_in() {
     assert!(count >= 2 * (2 + 2 * 7) * 2, "{count}");
 
     // Nobody was signed in, removed or added, and the browsers sign in.
-    assert_eq!(fs::read(browsers_file(&package)).expect("the file"), file);
+    assert_eq!(pairings(&package), before);
     assert!(phone.sign_in().is_open_and_quiet());
     assert!(laptop.sign_in().is_open_and_quiet());
     web.stop(Signal::SIGTERM);
@@ -469,10 +470,10 @@ fn wcmd_07_no_request_of_a_browser_reaches_the_command_socket() {
     let package = Package::new();
     let web = unhurried(&package, "");
     let phone = pair(&package, &web, "Phone");
-    let before = fs::read(browsers_file(&package)).expect("the file");
+    let before = pairings(&package);
     let started = |web: &WebMonitor| web.log().matches("pairing started").count();
-    let pairings = started(&web);
-    assert_eq!(pairings, 1, "the one that paired the phone");
+    let begun = started(&web);
+    assert_eq!(begun, 1, "the one that paired the phone");
     let host = format!("localhost:{}", web.port());
     let origin = format!("http://{host}");
     let path = web.state().socket.clone();
@@ -529,8 +530,8 @@ fn wcmd_07_no_request_of_a_browser_reaches_the_command_socket() {
     }
 
     // No command's work was done.
-    assert_eq!(started(&web), pairings, "{}", web.log());
-    assert_eq!(fs::read(browsers_file(&package)).expect("the file"), before);
+    assert_eq!(started(&web), begun, "{}", web.log());
+    assert_eq!(pairings(&package), before);
     assert!(phone.sign_in().is_open_and_quiet());
     let list = c2_web(&package, &["list", "-j"]);
     let list: Value = serde_json::from_slice(&list.stdout).expect("JSON");
