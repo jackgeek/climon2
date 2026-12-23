@@ -47,8 +47,8 @@ different same-version contents replace the whole version atomically using
 Darwin `renamex_np(RENAME_SWAP)` or Linux `renameat2(RENAME_EXCHANGE)`.
 Linux requires a filesystem supporting atomic directory exchange; an unsupported
 filesystem fails installation rather than falling back to non-atomic clobbering.
-The syscall adapters live in `src/platform/{macos,linux}.rs`, separately
-registered for native quality analysis; argument validation and publication
+The syscall adapters live in `src/platform/{macos,linux}.rs`, each
+listed in `xtask/src/native-sources.txt` for its own system's quality gate; argument validation and publication
 remain shared.
 The launcher is always replaced atomically,
 including on an identical reinstall, per #21.19. Other versions are retained.
@@ -90,7 +90,7 @@ cargo test -p climon2-launcher -p climon2-install --features climon2-install/tes
 `install.exe [--dir <directory>] [--no-modify-path]` installs the release
 beside it into `%LOCALAPPDATA%\climon2` or the `--dir` home, as
 [Windows packaging and upgrades](../../docs/for-humans/windows/distribution.md) specifies.
-Its code is in two registered Windows files, which the Windows quality gate
+Its code is in two Windows files listed in `xtask/src/native-sources.txt`, which the Windows quality gate
 holds to CRAP 5 and zero surviving mutants: `src/windows.rs` (options, the
 lock, staging, the version folder, the launcher and `current`) and
 `src/user_path/windows.rs` (the user `PATH` and its record in the registry).

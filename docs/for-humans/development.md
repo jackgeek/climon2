@@ -102,8 +102,9 @@ The [quality runners](quality-runners.md) run two more checks:
   **survivor**.
 
 Linux checks shared and Linux-only source. Windows and macOS check their
-own registered files with `cargo xtask mutate --native-only`. A push that
-changes only shared source needs neither native mutation runner.
+own [platform files](architecture/platform-files.md), and the launcher's and
+the installer's files for that system, with `cargo xtask mutate --native-only`.
+A push that changes only shared source needs neither native mutation runner.
 `tools/affected.py` holds the rules for which machines a push needs and for
 when a change affects macOS or Windows
 ([Quality runners](quality-runners.md)). This does
@@ -347,8 +348,11 @@ not pull in its own changes. For committed work, set it to the target branch
 or the merge base, for example
 `CLIMON2_MUTATION_BASE=origin/main cargo xtask check --full`.
 
-Code for one platform must live in source files registered for that platform.
-Shared files must not hide macOS-only code that Linux cannot check.
+Code for one platform must live in a [platform
+file](architecture/platform-files.md), which the gate knows by its suffix, such
+as `.macos.rs`. The launcher and the installer keep their own layout:
+`xtask/src/native-sources.txt` lists their files for one platform. Shared files
+must not hide macOS-only code that Linux cannot check.
 
 ## Building release archives
 
