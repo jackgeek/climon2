@@ -52,11 +52,19 @@ fn failure(message: impl std::fmt::Display) -> Error {
 /// code and its reason.
 pub(crate) fn pair(home: &Path, named: Option<&Origin>) -> Result<u32, Error> {
     let home = HomeLayout::at(home).map_err(failure)?;
-    let (stream, found) = connected(&home.web())?;
-    needs_terminal(io::stdin().is_terminal(), io::stdout().is_terminal())?;
-    let choice = choice::choice(named, &found.addresses, found.port).map_err(failure)?;
+    let (stream, choice) = ready(&home.web(), named)?;
     let mut console = console::Console::open(stream)?;
     converse(Dialogue::at(choice, page::BUILD), &mut console)
+}
+
+/// What the command needs before it says anything: a connection to the
+/// web monitor that runs, a terminal, and what is known of the address
+/// when `--address` named `named`.
+fn ready(folder: &Path, named: Option<&Origin>) -> Result<(SocketStream, choice::Choice), Error> {
+    let (stream, found) = connected(folder)?;
+    needs_terminal(io::stdin().is_terminal(), io::stdout().is_terminal())?;
+    let choice = choice::choice(named, &found.addresses, found.port).map_err(failure)?;
+    Ok((stream, choice))
 }
 
 /// A connection to the command socket of the web monitor that the `web`

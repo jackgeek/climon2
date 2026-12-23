@@ -25,12 +25,20 @@ pub(crate) fn choice(
     served: &[Origin],
     port: u16,
 ) -> Result<Choice, String> {
-    match (named, served) {
-        (Some(named), served) if served.contains(named) => Ok(Choice::At(named.to_string())),
-        (Some(named), served) => Err(unserved(named, served)),
-        (None, []) => Ok(Choice::At(answers::localhost(port))),
-        (None, [only]) => Ok(Choice::At(only.to_string())),
-        (None, several) => Ok(Choice::Among(several.to_vec())),
+    match named {
+        Some(named) if served.contains(named) => Ok(Choice::At(named.to_string())),
+        Some(named) => Err(unserved(named, served)),
+        None => Ok(offered(served, port)),
+    }
+}
+
+/// The choice when no address was named: `localhost` with no public
+/// address, the only one, or one of several.
+fn offered(served: &[Origin], port: u16) -> Choice {
+    match served {
+        [] => Choice::At(answers::localhost(port)),
+        [only] => Choice::At(only.to_string()),
+        several => Choice::Among(several.to_vec()),
     }
 }
 

@@ -447,7 +447,8 @@ fn web_has_help() {
     assert!(help.contains("Shortcut: c2 w\n"), "{help}");
     assert!(
         help.contains(
-            "\nVerbs:\n  pair, p    Pair a browser with the running web monitor\n  \
+            "\nVerbs:\n  pair, p    Pair a browser with the running web monitor\n             \
+             [-a <https origin>]\n  \
              revoke, r  Revoke a paired browser, named by its name or its browser ID\n             \
              <browser>\n"
         ),

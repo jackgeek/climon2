@@ -774,7 +774,9 @@ as if it had been typed, when the pairing page is shown; a browser that is
 paired signs in and the code is dropped. What follows `#pair=` and is not
 exactly a code's 8 characters is taken out and not entered, and a code that
 could not be taken out of the address is not used. No request carries the
-code in its address: a browser sends nothing after a `#`.
+code in its address: a browser sends nothing after a `#`. A page that
+[does not run](#a-page-with-no-secure-context) comes before this: it leaves
+its address as it was opened and enters nothing.
 
 The key pair is one record of one IndexedDB database, `climon2`, and it is
 all the page keeps in the browser: no cookie, nothing in local storage, no
@@ -813,8 +815,9 @@ anywhere else it does not run
 ([#1353](https://github.com/jackgeek/climon2/issues/1353)). The script asks
 the browser first, before it makes any other part of the page. Told no, or
 told nothing, it shows one card and does nothing more: it opens no database,
-reads and keeps nothing, makes no key, opens no socket and sends no pairing
-request. The card says:
+reads and keeps nothing, makes no key, opens no socket, sends no pairing
+request and leaves its address as it was opened, with whatever a link put
+there. The card says:
 
 > **climon2 cannot run at this address.**
 > The browser lets climon2 keep this browser's key only at a secure address,
@@ -1116,7 +1119,9 @@ in `pins/THIRD-PARTY-NOTICES.txt`.
   find the address without the code and enter nothing: one `POST /pair` was
   sent in all. No request's address and no referrer held the code. A link
   whose code is not accepted, and one that holds no code, leave the address
-  too, and the boxes take a typed code.
+  too, and the boxes take a typed code. `secure-context.spec.ts` holds the
+  other side: a page with no secure context that is opened with such a link
+  never replaces its address and sends no pairing request.
 - `crates/climon2-e2e/browser/tests/load-screen.spec.ts` holds WUI-10 in
   Chromium. With the script held back, the load screen covers the page for a
   second, fades and uncovers the document's text, which goes when the script

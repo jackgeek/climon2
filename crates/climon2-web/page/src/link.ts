@@ -1,7 +1,7 @@
 // The pairing code that the link of a QR code carries (web view protocol,
 // HTTP paths; resolution #236, item 6): `c2 web pair` draws a QR code of
 // the web monitor's public address with the code after a `#`, where no
-// request carries it. A page opened by such a link takes the code out of
+// request carries it. A page that runs, opened by such a link, takes the code out of
 // its address before it does anything else, in place of the address's
 // entry in the tab's history, so that the code is in the address bar no
 // longer, in no history entry, and comes back with no reload and no step

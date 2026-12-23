@@ -73,6 +73,10 @@ is opened with such an address:
   of a code, and takes it out of the address all the same;
 - does not use a code that it could not take out of its address.
 
+A browser gives a page a secure context at an `https://` address and at
+`localhost`, and nowhere else. A page without one does not run, so it does
+none of this: it leaves its address as it was opened and enters nothing.
+
 No request carries the code in its address: a browser sends nothing after a
 `#`, and the code goes only in the body of [`POST /pair`](post-pair.md).
 

@@ -98,6 +98,18 @@ fn link(message: &Value) -> Option<Option<&str>> {
     }
 }
 
+/// What the `code` message `message` has its command show for a pairing
+/// at `address`. None when the message is not understood.
+fn invitation<'a>(message: &'a Value, address: &'a str) -> Option<Invitation<'a>> {
+    Some(Invitation {
+        code: grouped(text(message, "code")?, 8, char::is_ascii_alphanumeric)?,
+        address,
+        minutes: good_for_minutes(message)?,
+        replaced: replaced_another(message)?,
+        link: link(message)?,
+    })
+}
+
 /// What the `code` message `message` has its command say of a pairing it
 /// replaced: a line when it took another's place, and nothing when it took
 /// none. None when the message does not say which.
@@ -197,14 +209,20 @@ impl Dialogue {
                 env!("CARGO_PKG_VERSION")
             )));
         }
-        Some(match choice {
+        Some(self.settled(choice))
+    }
+
+    /// What follows the opening: the pairing is started for the address
+    /// that is settled, or the user is asked which of several.
+    fn settled(&mut self, choice: Choice) -> Vec<Step> {
+        match choice {
             Choice::At(address) => self.started(address),
             Choice::Among(served) => {
                 let question = choice::question(&served);
                 self.stage = Stage::Choosing(served);
                 vec![Step::Ask(question)]
             }
-        })
+        }
     }
 
     /// The address is settled: the pairing is started for it.
@@ -228,15 +246,9 @@ impl Dialogue {
     /// terminal of `size` can show it, with the QR code of a public
     /// address, and that the pairing took another's place, when it did.
     fn coded(&mut self, message: &Value, address: &str, size: Size) -> Option<Vec<Step>> {
-        let invitation = Invitation {
-            code: grouped(text(message, "code")?, 8, char::is_ascii_alphanumeric)?,
-            address,
-            minutes: good_for_minutes(message)?,
-            replaced: replaced_another(message)?,
-            link: link(message)?,
-        };
+        let said = invitation(message, address)?.text(size);
         self.stage = Stage::Waiting;
-        Some(vec![Step::Say(invitation.text(size))])
+        Some(vec![Step::Say(said)])
     }
 
     /// A browser entered the code: the approval dialog opens with its

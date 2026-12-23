@@ -24,16 +24,6 @@ import { type Page, enter, start } from "./signin";
 import { keep, kept } from "./store";
 import { Versions } from "./versions";
 
-// Before anything else: the pairing code that a QR code's link carries
-// leaves the address, and the tab's history with it.
-const linked = new Once(
-  scanned({
-    hash: location.hash,
-    path: location.pathname + location.search,
-    replace: (path) => history.replaceState(history.state, "", path),
-  }),
-);
-
 const FONT = '"JetBrains Mono", monospace';
 
 /**
@@ -106,6 +96,16 @@ function stop(): void {
 
 /** The page as the browser has it. */
 function page(): Page {
+  // Before anything else of a page that runs: the pairing code that a QR
+  // code's link carries leaves the address, and the tab's history with it.
+  // A page that refuses to run does not come here, and changes nothing.
+  const linked = new Once(
+    scanned({
+      hash: location.hash,
+      path: location.pathname + location.search,
+      replace: (path) => history.replaceState(history.state, "", path),
+    }),
+  );
   const build = document.documentElement.dataset.build;
   const section = element("pairing");
   const reload = () => location.reload();
