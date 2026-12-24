@@ -93,20 +93,7 @@ impl AnnotationsSet {
     /// value.
     pub(crate) fn save(self) -> Result<(u64, Save), (u64, Refusal)> {
         let Self { id, session, field } = self;
-        let (name, color, note) = match field {
-            Field::Name(name) => (Some(name), None, None),
-            Field::Colour(colour) => (None, Some(colour), None),
-            Field::Note(note) => (None, None, Some(note)),
-        };
-        // The number is a session daemon's own to count requests by: it
-        // takes no part in the check.
-        let asked = SetAnnotations {
-            request_id: Counter::from(NonZeroU64::MIN),
-            name,
-            color,
-            note,
-        };
-        match asked.change() {
+        match field.asked().change() {
             Ok(change) => Ok((id, Save { session, change })),
             Err(invalid) => Err((
                 id,
@@ -115,6 +102,25 @@ impl AnnotationsSet {
                     text: Some(invalid.message().to_owned()),
                 },
             )),
+        }
+    }
+}
+
+impl Field {
+    /// The field as a session daemon is asked to set it, alone.
+    fn asked(self) -> SetAnnotations {
+        let (name, color, note) = match self {
+            Self::Name(name) => (Some(name), None, None),
+            Self::Colour(colour) => (None, Some(colour), None),
+            Self::Note(note) => (None, None, Some(note)),
+        };
+        // The number is a session daemon's own to count requests by: it
+        // takes no part in the check.
+        SetAnnotations {
+            request_id: Counter::from(NonZeroU64::MIN),
+            name,
+            color,
+            note,
         }
     }
 }

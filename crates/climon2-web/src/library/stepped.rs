@@ -44,18 +44,12 @@ impl Stepped {
     /// to a save of annotations. The other events are about what no web
     /// view has yet: a toast, a bell, a copy.
     fn hears(&mut self, events: Vec<Event>) {
-        let saves = &mut self.saves;
-        let heard = events.into_iter().filter_map(|event| match event {
-            Event::Presentation(id, bytes) => Some(Heard::Bytes(reference(&id), bytes)),
-            Event::Superseded(id) => Some(Heard::Superseded(reference(&id))),
-            Event::Unsent(id) => Some(Heard::Unsent(reference(&id))),
-            Event::Annotations(id, annotated) => {
-                saves.heard(&id, annotated);
-                None
+        for event in events {
+            match event {
+                Event::Annotations(id, annotated) => self.saves.heard(&id, annotated),
+                other => self.heard.extend(of_bytes(other)),
             }
-            _ => None,
-        });
-        self.heard.extend(heard);
+        }
     }
 
     /// The listed session with the session reference `session`.
@@ -67,6 +61,16 @@ impl Stepped {
     /// Asks `action` of the monitor for `holder`.
     fn acts(&mut self, holder: HolderId, action: Action, views: &Viewers<HolderId>) -> Vec<Event> {
         self.monitor.act_for(holder, action, System.now(), views)
+    }
+}
+
+/// What `event` says of a session's bytes, if it is about them.
+fn of_bytes(event: Event) -> Option<Heard> {
+    match event {
+        Event::Presentation(id, bytes) => Some(Heard::Bytes(reference(&id), bytes)),
+        Event::Superseded(id) => Some(Heard::Superseded(reference(&id))),
+        Event::Unsent(id) => Some(Heard::Unsent(reference(&id))),
+        _ => None,
     }
 }
 
