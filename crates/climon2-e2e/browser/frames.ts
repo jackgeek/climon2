@@ -23,6 +23,10 @@ export class Frames {
   presence: string | undefined;
   /** Whether the page last said that it is scrolled back. */
   scrolled: boolean | undefined;
+  /** The type of each request about a session that the page sent, in order. */
+  readonly requests: string[] = [];
+  /** The status of each session that the page was told of, by its session reference. */
+  readonly states: Record<string, string> = {};
   /** The latest acknowledgement: how many bytes of which `show` are drawn. */
   private acknowledged = { restoration: 0, bytes: 0 };
 
@@ -44,6 +48,9 @@ export class Frames {
     if (type === "ack") {
       this.acknowledged = { restoration, bytes };
     }
+    if (type.startsWith("session_")) {
+      this.requests.push(type);
+    }
     if (type === "report") {
       this.presence = presence;
       this.scrolled = scrolled;
@@ -62,6 +69,11 @@ export class Frames {
     const message = JSON.parse(payload);
     if (message.type === "show") {
       this.shows.push({ ...message, bytes: "" });
+    }
+    if (message.type === "sessions") {
+      for (const { session, state } of message.rows) {
+        this.states[session] = state;
+      }
     }
   }
 

@@ -43,8 +43,11 @@ pub(crate) const LIVE_MOST: usize = 1 << 20;
 /// How a web view presents its session, from least to most.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(crate) enum Presence {
-    /// Nothing of it is seen.
+    /// Something hides it.
     Covered,
+    /// Nothing hides it, and its picture is not drawn yet. The web monitor
+    /// finds this: no web view reports it.
+    Undrawn,
     /// It is seen, and the user's focus is elsewhere.
     Glanced,
     /// It has the user's focus.
@@ -100,13 +103,23 @@ pub(crate) struct Pasted {
     pub(crate) bytes: Vec<u8>,
 }
 
+/// What a web view asks of the session it selected.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Act {
+    /// `session_take_control`.
+    TakeControl,
+    /// `session_acknowledge`: its user came back to the session.
+    Acknowledge,
+}
+
 /// A request of a web view that the library's thread answers.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum Request {
     /// `session_select` for this session reference.
     Select(String),
-    /// `session_take_control` for this session reference.
-    TakeControl(String),
+    /// What it asks of the session it selected, by this session reference.
+    /// Of any other session it is not available.
+    OfSelected(Act, String),
     /// `paste`: its user pasted this.
     Paste(Pasted),
     /// `annotations_set`: its user saves this. It is answered once its

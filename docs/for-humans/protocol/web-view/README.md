@@ -64,6 +64,7 @@ Use the [overview](../README.md), the
 | [sessions.md](sessions.md) | `sessions`: the rows that changed and the sessions no longer listed. |
 | [selection.md](selection.md) | `selection`: what this web view shows. |
 | [session-select.md](session-select.md) | `session_select`: a web view selects a session and takes it. |
+| [session-acknowledge.md](session-acknowledge.md) | `session_acknowledge`: a web view says that its user came back to its session. |
 | [session-take-control.md](session-take-control.md) | `session_take_control`: a web view takes control from its take control screen. |
 | [annotations-set.md](annotations-set.md) | `annotations_set`: a web view saves a session's name, colour or note. |
 | [paste.md](paste.md) | `paste`: a web view begins a paste into its session. |
@@ -393,7 +394,7 @@ never sent again.
 | [`session_select`](session-select.md) | `session` | Select a session and take it. Every deliberate choice is this one message: a row, Next, Previous, a toast or a swipe. |
 | `attention_jump` | | Select the newest session needing attention. |
 | [`session_take_control`](session-take-control.md) | `session` | Take control from the placeholder. |
-| `session_acknowledge` | `session` | Acknowledge attention once the session is viewed, after an explicit return to it. |
+| [`session_acknowledge`](session-acknowledge.md) | `session` | Acknowledge attention once the session is viewed, after an explicit return to it. |
 | `session_delete` | `session`, `offer` | A confirmed Delete. `offer` is what the dialog offered, `terminate` or `remove`. A changed offer is refused. |
 | [`annotations_set`](annotations-set.md) | `session`, one of `name`, `colour`, `note` | Save one field. Null unsets it. |
 | [`paste`](paste.md) | `session`, `restoration` | Begin a paste. Its [`part`](part.md) messages follow. |

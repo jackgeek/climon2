@@ -45,6 +45,7 @@ import { Showing } from "./showing";
 import { type Page, enter, start } from "./signin";
 import { keep, kept } from "./store";
 import { Versions } from "./versions";
+import { presence } from "./viewing";
 import { type Told, View } from "./view";
 import { Violations } from "./violations";
 
@@ -107,7 +108,8 @@ export function signedIn(wire: Wire, lost: () => void): void {
     reported({
       visible: document.visibilityState === "visible",
       focused: document.hasFocus(),
-      presence: shown?.view.presence ?? "covered",
+      // What else comes to lie over the session joins what is said over it.
+      presence: shown ? presence({ ...shown.view.between, over: said.shown }) : "covered",
       size,
       scrolled: told.back,
     });
@@ -127,7 +129,7 @@ export function signedIn(wire: Wire, lost: () => void): void {
   });
   const pane = new HistoryPane(element("terminal"), emulator);
   const history = new HistoryView(element("terminal"), emulator, pane);
-  const said = new Said(element("said"));
+  const said = new Said(element("said"), says);
   const pasting = new Pasting(send, () => requests.number(), (text) => said.say(text));
   const showing = new Showing(send, emulator, pasting);
   const rows = new Rows();
@@ -155,6 +157,7 @@ export function signedIn(wire: Wire, lost: () => void): void {
         return asked;
       },
       take: (session: string) => requests.make("session_take_control", { session }),
+      acknowledge: (session: string) => void requests.make("session_acknowledge", { session }),
       focus: () => emulator.terminal.focus(),
       presents: says,
       sizes(pixels: number) {

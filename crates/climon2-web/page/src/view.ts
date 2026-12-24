@@ -12,7 +12,7 @@ import { command } from "./keys";
 import { type Layout, type Place, STEP } from "./layout";
 import { LargeList, inSight } from "./large-list";
 import { draw, enter } from "./list";
-import type { Report, Row, Selection, Setup } from "./messages";
+import type { Row, Selection, Setup } from "./messages";
 import type { Panel } from "./panels";
 import { lines } from "./rows";
 import { settings } from "./settings";
@@ -22,6 +22,7 @@ import { Strip } from "./strip";
 import { TakeControl } from "./take";
 import { tooLarge } from "./too-large";
 import { uncovered } from "./uncovered";
+import { type Between, returned } from "./viewing";
 
 const element = (id: string) => document.getElementById(id) as HTMLElement;
 
@@ -31,6 +32,8 @@ export type Page = {
   choose(session: string): boolean;
   /** The user asked for control of `session` on its take control screen: the request's number. */
   take(session: string): number;
+  /** The user came back to `session` from browsing the sessions. */
+  acknowledge(session: string): void;
   /** Gives the session the keyboard. */
   focus(): void;
   /** What covers the session, or where the keyboard is, may have changed. */
@@ -76,7 +79,7 @@ export class View {
     {
       sheet: () => this.layout.panels.sheet,
       tab: (panel) => this.turns(panel),
-      close: () => this.moved(this.layout.close()),
+      close: () => this.closes(),
     },
     this.heard.signal,
   );
@@ -137,12 +140,9 @@ export class View {
     this.draw();
   }
 
-  /** How much of the session shows, when the page has room for one. */
-  get presence(): Report["presence"] {
-    if (this.layout.panel) {
-      return "covered";
-    }
-    return this.within() ? "glanced" : "viewed";
+  /** What of the view is between the user and the session. */
+  get between(): Omit<Between, "over"> {
+    return { panel: this.layout.panel !== undefined, sidebar: this.within() };
   }
 
   /** Discards what it holds of the user's sessions, and hears nothing more. */
@@ -282,6 +282,29 @@ export class View {
     this.page.presents();
   }
 
+  /**
+   * The user came back from the sessions list or the sidebar, and the
+   * keyboard goes to `place`. The page has said what it shows by then.
+   */
+  private returns(place?: Place | Spot): void {
+    this.moved(place);
+    const session = returned(this.told.selection);
+    if (session !== undefined) {
+      this.page.acknowledge(session);
+    }
+  }
+
+  /** The user closes the top panel. */
+  private closes(): void {
+    const browsed = this.layout.panel === "sessions";
+    const place = this.layout.close();
+    if (browsed) {
+      this.returns(place);
+    } else {
+      this.moved(place);
+    }
+  }
+
   /** The window or the device may ask for another layout. What had the keyboard may be gone with it. */
   private arranges(): void {
     const { layout } = this;
@@ -334,7 +357,14 @@ export class View {
     const { layout, page } = this;
     const { signal } = this.heard;
     const commands = {
-      "sessions.focus": () => this.goes(layout.sessions(this.within(), this.spot)),
+      "sessions.focus": () => {
+        const place = layout.sessions(this.within(), this.spot);
+        if (place === "session") {
+          this.returns(place);
+        } else {
+          this.goes(place);
+        }
+      },
       "sessions.large": () => this.opens("sessions"),
       "drawers.toggle": () => this.moved(layout.drawers()),
     };
@@ -349,6 +379,19 @@ export class View {
           if (!event.repeat) {
             commands[run]();
           }
+        }
+      },
+      { capture: true, signal },
+    );
+    // A press on the session while the keyboard is in the sidebar brings it
+    // back, and is used up by that: the program hears nothing of it.
+    document.addEventListener(
+      "mousedown",
+      (event) => {
+        if (this.within() && (event.target as Element).closest("#terminal")) {
+          event.preventDefault();
+          event.stopPropagation();
+          this.returns("session");
         }
       },
       { capture: true, signal },
@@ -445,7 +488,7 @@ export class View {
     if (ctrlKey || metaKey) {
       // The browser's own, such as its zoom.
     } else if (key === "Escape") {
-      this.moved("session");
+      this.returns("session");
     } else if (key === "+" || key === "-") {
       this.layout.widen(key === "+" ? STEP : -STEP, innerWidth);
       this.draw();

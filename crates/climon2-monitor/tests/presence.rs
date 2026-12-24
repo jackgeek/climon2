@@ -207,9 +207,9 @@ fn needs_attention(monitor: &mut Monitor, consumer: &Presenting, served: &Served
     });
 }
 
-/// Glanced (acknowledgement): an acknowledgement asked while the session
-/// is covered is cancelled; one asked while it is glanced waits, and is
-/// submitted once the session is viewed.
+/// Glanced and Undrawn (acknowledgement): an acknowledgement asked while
+/// the session is covered is cancelled; one asked while it is not drawn yet
+/// or is glanced waits, and is submitted once the session is viewed.
 #[test]
 fn an_acknowledgement_waits_while_glanced_and_is_cancelled_while_covered() {
     let (_directory, mut monitor, consumer, served) = playing();
@@ -226,8 +226,12 @@ fn an_acknowledgement_waits_while_glanced_and_is_cancelled_while_covered() {
     settle(&mut monitor, &consumer);
     assert!(!acknowledged(&served.heard()), "covered: cancelled");
 
-    consumer.0.set(Presence::Glanced);
+    consumer.0.set(Presence::Undrawn);
     monitor.act(acknowledge, now(), &consumer);
+    settle(&mut monitor, &consumer);
+    assert_eq!(flags(&served.heard()), (Some(0), Some(0)));
+    assert!(monitor.taking(&consumer).is_none(), "it takes no input");
+    consumer.0.set(Presence::Glanced);
     settle(&mut monitor, &consumer);
     assert!(!acknowledged(&served.heard()), "glanced: not viewed yet");
     consumer.0.set(Presence::Viewed);

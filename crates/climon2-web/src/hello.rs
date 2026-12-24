@@ -1,6 +1,6 @@
 //! What a web view that has signed in may send so far (web view protocol,
 //! Messages from the web view): `hello` once, and after it `ping`, `pong`,
-//! `report`, `ack`, `policy_violation`, `session_select`, `session_take_control`, `paste` with its `part`,
+//! `report`, `ack`, `policy_violation`, `session_select`, `session_take_control`, `session_acknowledge`, `paste` with its `part`,
 //! `annotations_set`,
 //! `preference_set`, `pairing_start`, `pairing_approve`, `pairing_cancel`, `browser_rename`, `browser_revoke`, `notifications_key`,
 //! `notifications_on`, `notifications_off`, `notifications_hide_names`,
@@ -50,6 +50,13 @@ pub(crate) enum Message {
     /// A request to take control of the session with the session
     /// reference `session`, made on its take control screen.
     SessionTakeControl {
+        id: u64,
+        session: String,
+    },
+    /// A request to acknowledge the attention of the session with the
+    /// session reference `session`, to which its user came back, once it is
+    /// viewed.
+    SessionAcknowledge {
         id: u64,
         session: String,
     },
@@ -327,6 +334,7 @@ pub(crate) mod tests {
             "pairing_cancel",
             "browser_rename",
             "browser_revoke",
+            "session_acknowledge",
             "notifications_key",
             "notifications_on",
             "notifications_off",
@@ -338,7 +346,7 @@ pub(crate) mod tests {
         for kind in read {
             assert!(knows(kind), "{kind}");
         }
-        for kind in ["sign_in", "session_acknowledge", "show", "result", ""] {
+        for kind in ["sign_in", "session_delete", "show", "result", ""] {
             assert!(!knows(kind), "{kind}");
         }
     }
@@ -787,8 +795,8 @@ pub(crate) mod tests {
     }
 
     /// An `ack` names a restoration and a count of bytes, and a
-    /// `session_select` and a `session_take_control` have a number and a
-    /// session reference, each once and nothing else.
+    /// `session_select`, a `session_take_control` and a
+    /// `session_acknowledge` have a number and a session reference, each once and nothing else.
     #[test]
     fn an_ack_and_a_session_select_are_read_as_the_protocol_says() {
         let ack = r#"{"type":"ack","restoration":4294967295,"bytes":18211}"#;
@@ -809,6 +817,12 @@ pub(crate) mod tests {
             session: "0b7c".to_owned(),
         };
         assert_eq!(read(take), Some(taken));
+        let back = r#"{"type":"session_acknowledge","id":9,"session":"0b7c"}"#;
+        let acknowledged = Message::SessionAcknowledge {
+            id: 9,
+            session: "0b7c".to_owned(),
+        };
+        assert_eq!(read(back), Some(acknowledged));
         for (whole, part, wrong) in [
             (take, "\"id\":8,", ""),
             (take, ",\"session\":\"0b7c\"", ""),
@@ -816,6 +830,10 @@ pub(crate) mod tests {
             (take, "\"id\":8", "\"id\":-8"),
             (take, "}", ",\"session\":\"0b7c\"}"),
             (take, "}", ",\"restoration\":1}"),
+            (back, "\"id\":9,", ""),
+            (back, ",\"session\":\"0b7c\"", ""),
+            (back, "\"0b7c\"", "null"),
+            (back, "}", ",\"restoration\":1}"),
             (ack, "\"restoration\":4294967295,", ""),
             (ack, ",\"bytes\":18211", ""),
             (ack, "4294967295", "4294967296"),

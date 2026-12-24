@@ -1,6 +1,6 @@
 //! What a web view asks and is told of the session it shows (web view
-//! protocol, `session_select`, `session_take_control`, `report`, `ack`,
-//! `show` and Terminal bytes). What it asks goes to the thread that owns the monitor library,
+//! protocol, `session_select`, `session_take_control`, `session_acknowledge`,
+//! `report`, `ack`, `show` and Terminal bytes). What it asks goes to the thread that owns the monitor library,
 //! and what that thread answers is said here ([`crate::showing`]).
 //!
 //! Here a message is only held to what the web view can know. It can have
@@ -11,7 +11,7 @@
 use super::{Member, News, Open, window::Window};
 use crate::{
     hello::Message,
-    showing::{Ask, Drew, Line, Request, Said, Typed},
+    showing::{Act, Ask, Drew, Line, Request, Said, Typed},
     typed,
 };
 
@@ -122,18 +122,28 @@ impl Open {
         }
     }
 
-    /// Takes `message` when it is a `session_select` or a
-    /// `session_take_control`, whose `result` comes once the library's
-    /// thread has answered. Gives whether it was taken, as an error, and
-    /// otherwise the message back.
+    /// Takes `message` when it is a `session_select`, a
+    /// `session_take_control` or a `session_acknowledge`, whose `result`
+    /// comes once the library's thread has answered. The first two choose
+    /// the session, and the last one does not. Gives whether it was taken,
+    /// as an error, and otherwise the message back.
     fn asked_of_a_session(&mut self, message: Message) -> Result<Message, bool> {
-        let (id, session, request): (_, _, fn(String) -> Request) = match message {
-            Message::SessionSelect { id, session } => (id, session, Request::Select),
-            Message::SessionTakeControl { id, session } => (id, session, Request::TakeControl),
+        let (id, session, request) = match message {
+            Message::SessionSelect { id, session } => {
+                (id, session.clone(), Request::Select(session))
+            }
+            Message::SessionTakeControl { id, session } => {
+                let takes = Request::OfSelected(Act::TakeControl, session.clone());
+                (id, session, takes)
+            }
+            Message::SessionAcknowledge { id, session } => {
+                let back = Request::OfSelected(Act::Acknowledge, session);
+                return Err(self.asks(id, Ask::Request(back)));
+            }
             other => return Ok(other),
         };
-        self.shows.chosen = Some(session.clone());
-        Err(self.asks(id, Ask::Request(request(session))))
+        self.shows.chosen = Some(session);
+        Err(self.asks(id, Ask::Request(request)))
     }
 
     /// Takes the request with the number `id` that asks `ask` about a
@@ -619,7 +629,10 @@ mod tests {
         sends(&mut hall, &browser, text(&take));
         assert_eq!(
             asked(&hall).asks,
-            [Ask::Request(Request::TakeControl("0b7c".to_owned()))]
+            [Ask::Request(Request::OfSelected(
+                Act::TakeControl,
+                "0b7c".to_owned()
+            ))]
         );
         hall.turn(&[false], AT);
         assert!(
@@ -631,6 +644,22 @@ mod tests {
         assert_eq!(
             told(&mut browser),
             json!({ "type": "result", "id": 5, "error": null })
+        );
+        // So is `session_acknowledge`.
+        let back = json!({ "type": "session_acknowledge", "id": 6, "session": "0b7c" });
+        sends(&mut hall, &browser, text(&back));
+        assert_eq!(
+            asked(&hall).asks,
+            [Ask::Request(Request::OfSelected(
+                Act::Acknowledge,
+                "0b7c".to_owned()
+            ))]
+        );
+        hall.lines.answer(view, Ok(()));
+        hall.turn(&[false], AT);
+        assert_eq!(
+            told(&mut browser),
+            json!({ "type": "result", "id": 6, "error": null })
         );
         // A number that does not rise is a violation, and asks nothing.
         asked(&hall);

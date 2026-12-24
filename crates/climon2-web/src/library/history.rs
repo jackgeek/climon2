@@ -387,7 +387,7 @@ mod tests {
         assert_eq!(shown.played.asked(), [""; 0]);
         assert_eq!(said(&shown.line), [""; 0]);
         // It is seen once it is drawn, as any picture is.
-        assert_eq!(shown.presence(), Presence::Covered);
+        assert_eq!(shown.presence(), Presence::Undrawn);
         shown.asks([Ask::Drew(Drew::Whole(1))]);
         assert_eq!(shown.presence(), Presence::Viewed);
     }
@@ -539,7 +539,7 @@ mod tests {
         shown.played.restores.remove(&1);
         assert_eq!(shown.asks([select(SESSION)])[0], "select 1 0b7c");
         assert_eq!(shown.asks([keys(1, "a")]), [""; 0]);
-        assert_eq!(shown.presence(), Presence::Covered);
+        assert_eq!(shown.presence(), Presence::Undrawn);
     }
 
     /// WSEL-08: once the session is connected again nothing of its history
@@ -589,7 +589,7 @@ mod tests {
         shown.turn();
         assert_eq!(shown.line.selection(), crate::showing::NO_SELECTION);
         assert_eq!(said(&shown.line), [""; 0]);
-        assert_eq!(shown.presence(), Presence::Covered);
+        assert_eq!(shown.presence(), Presence::Undrawn);
         // Before that it was sent what ends the picture.
         let mut shown = Shown::painted();
         ends(&mut shown);

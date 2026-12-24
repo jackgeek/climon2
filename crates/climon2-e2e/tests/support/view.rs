@@ -1,6 +1,6 @@
 //! A browser stand-in's page, as far as it shows a session (web view
-//! protocol, `session_select`, `session_take_control`, `paste`, `show`,
-//! `ack`, `report` and Terminal bytes),
+//! protocol, `session_select`, `session_take_control`, `session_acknowledge`, `paste`,
+//! `show`, `ack`, `report` and Terminal bytes),
 //! and the [`watched`](super::remote::watched) session it shows. It draws
 //! what it is sent into a terminal model of its own.
 use super::Package;
@@ -91,12 +91,29 @@ impl Page {
 
     /// Reports that the page is seen, focused and `columns` by `rows`.
     pub fn reports(&mut self, columns: u16, rows: u16) {
-        let report = json!({
+        self.presents(columns, rows, &json!({}));
+    }
+
+    /// As [`Self::reports`], but for the fields that `but` has, which the
+    /// report has as they are there.
+    pub fn presents(&mut self, columns: u16, rows: u16, but: &Value) {
+        let mut report = json!({
             "type": "report", "visible": true, "focused": true, "presence": "viewed",
             "size": { "columns": columns, "rows": rows }, "scrolled": false,
             "highlighted": null,
         });
+        for (field, value) in but.as_object().unwrap() {
+            report[field] = value.clone();
+        }
         self.view.say(&report.to_string());
+    }
+
+    /// Says with the request number `id` that its user came back to
+    /// `session` from browsing the sessions, and gives the error of its
+    /// one `result`.
+    pub fn acknowledges(&mut self, id: u64, session: &str) -> Value {
+        let back = json!({ "type": "session_acknowledge", "id": id, "session": session });
+        self.answered(id, &[back])
     }
 
     /// Takes the next frame: a `show` begins a blank picture of its size,

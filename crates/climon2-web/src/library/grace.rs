@@ -251,7 +251,7 @@ mod tests {
             shown.played.asked(),
             [
                 "part 2",
-                "resize 1: Covered true Some((80, 24))",
+                "resize 1: Undrawn true Some((80, 24))",
                 &format!("restoration 1 {BUDGET}")
             ]
         );
