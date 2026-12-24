@@ -8,7 +8,7 @@ use std::ptr;
 type AnswerBuilder = fn(&Answer, &[Bytes]) -> Option<(u32, native::ResponseResult)>;
 
 /// How each answer becomes the result its tag selects.
-const ANSWERS: [AnswerBuilder; 15] = [
+const ANSWERS: [AnswerBuilder; 18] = [
     |answer, _| matches!(answer, Answer::None).then(|| (native::RESULT_NONE, zero())),
     |answer, selected| {
         let Answer::Opened(opened) = answer else {
@@ -116,6 +116,21 @@ const ANSWERS: [AnswerBuilder; 15] = [
         };
         Some((native::CLIPBOARD_RESULT, native::ResponseResult { copy }))
     },
+    // Yield's and Retake's answers (ADR 0019, #1312).
+    |answer, _| {
+        let Answer::Yielded(changed) = answer else {
+            return None;
+        };
+        let changed = *changed;
+        Some((native::YIELDED, native::ResponseResult { changed }))
+    },
+    |answer, _| {
+        let Answer::Retaken(authority) = answer else {
+            return None;
+        };
+        Some((native::RETAKEN, authority_result(authority)))
+    },
+    |answer, _| matches!(answer, Answer::RetakeDeclined).then(|| (native::RETAKE_DECLINED, zero())),
 ];
 
 /// The result tag that selects `answer`, and the result member it
@@ -179,6 +194,7 @@ mod tests {
             value: 0,
             accepted_bytes: 99,
         };
+        let retaken = authority.clone();
         let cases = [
             (Answer::None, "0 2/0/timeout/no answer []"),
             (
@@ -240,6 +256,13 @@ mod tests {
                 }),
                 "14 2/0/timeout/no answer [1/[0, 0, 0, 0, 0, 0, 0]/4/9]",
             ),
+            // ADR 0019, #1312: Yield's and Retake's answers.
+            (Answer::Yielded(1), "15 2/0/timeout/no answer [1]"),
+            (
+                Answer::Retaken(retaken),
+                "16 2/0/timeout/no answer [1/[0, 0, 0, 0, 0, 0, 0]/2/3]",
+            ),
+            (Answer::RetakeDeclined, "17 2/0/timeout/no answer []"),
         ];
         for (answer, expected) in cases {
             let data = Data::Response(Response {

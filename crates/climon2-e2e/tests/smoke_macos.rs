@@ -5,8 +5,8 @@
 //! find each other under a real shell, through a session, a list and an exit
 //! status carried back.
 //!
-//! It runs beside its twin in `packaged.rs` until the macOS switch, when
-//! `packaged.rs` becomes Linux-only and this file is macOS's smoke test.
+//! Its twin in `packaged.rs` runs on Linux, and on macOS only where macOS
+//! runs its full tests.
 
 #![cfg(target_os = "macos")]
 

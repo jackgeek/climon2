@@ -251,6 +251,7 @@ fn wcmd_03_pair_asks_which_of_several_public_addresses() {
     command
         .wait_for_text("The terminal is too small to approve here.")
         .unwrap();
+    dialog_reads_keys(&mut command);
     let mark = command.received_total();
     command.send("\t\r").unwrap();
     command

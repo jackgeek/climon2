@@ -206,8 +206,8 @@ fn pull_requests_never_qualify() {
 
 /// #319, #1663: the Windows Dist job builds the zip on `windows-2025`. It is
 /// one of Windows's always jobs: only a run whose Windows tier is `off`, a
-/// feature pull request that does not affect Windows or a TUI redo one (#488,
-/// #544, #845, #1612 point 11), skips it.
+/// pull request into a feature branch that does not affect Windows or into a
+/// TUI look ticket branch (#544, #1455, #1612 point 11), skips it.
 #[test]
 fn the_windows_dist_job_runs_on_windows_2025_whatever_the_switch_says() {
     let check = workflow("check.yml");
@@ -239,18 +239,15 @@ fn the_platforms_job_asks_the_platforms_script() {
         "          fetch-depth: 0",
         "          EVENT: ${{ github.event_name }}",
         "          BASE_REF: ${{ github.base_ref }}",
-        "          HEAD_REF: ${{ github.head_ref }}",
         "          BASE: ${{ github.event.pull_request.base.sha }}",
         "        run: bash tools/check-platforms.sh | tee -a \"$GITHUB_OUTPUT\"",
     ] {
         assert!(platforms.contains(&line), "{line}: {platforms:#?}");
     }
-    for feature in ["monitor-links", "monitor-ui-redo", "tui-look"] {
-        assert!(
-            !check.contains(feature),
-            "the script alone names the {feature} feature's branches"
-        );
-    }
+    assert!(
+        !check.contains("tui-look"),
+        "the script alone names the TUI look feature's branches"
+    );
     // Windows's always jobs skip only when Windows is `off` (#1663).
     for name in ["windows-dist", "windows-smoke"] {
         let lines = job(&check, name);
@@ -848,7 +845,7 @@ fn a_final_tag_takes_its_latest_release_candidate() {
 }
 
 /// #330: the release gate requires the Windows Test, Test hooks (#1827) and Archive jobs and
-/// the native-only gate over every registered Windows file, after its
+/// the native-only gate over every Windows platform file, after its
 /// probes: Release calls the checks with `mutate_all`, which runs the
 /// Windows Quality job whatever `CLIMON2_WINDOWS_QUALITY` says, and a tag or
 /// a release call, being no pull request, runs Windows's `full` tier (#1663)
@@ -1037,12 +1034,10 @@ fn the_base_job_asks_the_scope_script() {
     ] {
         assert!(base.contains(&line), "{line}: {base:#?}");
     }
-    for feature in ["monitor-links", "monitor-ui-redo", "tui-look"] {
-        assert!(
-            !quality.contains(feature),
-            "the script alone names the {feature} feature's branches"
-        );
-    }
+    assert!(
+        !quality.contains("tui-look"),
+        "the script alone names the TUI look feature's branches"
+    );
 }
 
 /// #442: the look-up requires every gate job by the name quality.yml gives it,

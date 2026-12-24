@@ -41,11 +41,13 @@ impl HolderId {
 
 /// What a holder does about control of a session it comes to show without
 /// its user choosing it: one its selection falls to, and the selected one
-/// it controlled when its connection was lost, once that is back.
+/// once its client opens.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Returning {
     /// Takes control, whoever has it: the terminal interface's rule (owner
-    /// decision, 2026-12-22).
+    /// decision, 2026-12-22). As a client opens it does not where another
+    /// client took the session from this monitor, or the monitor dropped
+    /// the client itself, until its user asks for the session (#1963).
     TakeControl,
     /// Takes nothing from anyone: a session whose connection was lost is
     /// retaken by its control period, only if nobody has controlled it
@@ -236,9 +238,9 @@ impl Holders {
         }
     }
 
-    /// `id`'s new client is open: how its holder takes it back now, once,
-    /// if it does. What it kept of its history gives way to a restoration,
-    /// so whoever reads it is back at its newest row.
+    /// `id`'s new client is open: how its holder takes it now, if it does.
+    /// What it kept of its history gives way to a restoration, so whoever
+    /// reads it is back at its newest row.
     pub(crate) fn opened(&mut self, id: &SessionAt) -> Option<Returning> {
         for holder in self.records.values_mut() {
             holder.read_at(id, 0);
@@ -255,7 +257,7 @@ pub(crate) struct Holder {
     /// The session it selected: none until initial selection or its user
     /// selects one, and no arrival ever moves it.
     selected: Option<Selected>,
-    /// The session taken back for it after a reconnect, if one is (#505).
+    /// The session retaken for it after a reconnect, if one is (#505).
     reacquire: Reacquire,
     /// The paste under way and the target it goes to, while that target
     /// takes input; none while none is, or once its target changed.
@@ -488,7 +490,8 @@ impl Holder {
     }
 }
 
-/// The session waiting to be taken back after a reconnect ([`Reacquire`]).
+/// The session waiting to be retaken after a reconnect ([`Reacquire`]):
+/// only a holder that retakes ([`Returning::Retake`]) asks for it.
 impl Holder {
     /// A link ended, and the clients of `open` went with it.
     pub(crate) fn unlinked(&mut self, open: Vec<SessionAt>) {
@@ -511,9 +514,14 @@ impl Holder {
         self.reacquire.found(id);
     }
 
-    /// `id`'s new client is open: whether to take control of it now, once.
+    /// `id`'s new client is open: whether this holder takes it by itself.
+    /// One that takes control of what it shows does while it holds the
+    /// session; one that retakes does so once, after a reconnect.
     pub(crate) fn opened(&mut self, id: &SessionAt) -> bool {
-        self.reacquire.opened(id)
+        match self.returning {
+            Returning::TakeControl => self.holds(id),
+            Returning::Retake => self.reacquire.opened(id),
+        }
     }
 }
 
@@ -599,7 +607,7 @@ mod tests {
     }
 
     fn blank() -> Holder {
-        Holder::new(Returning::TakeControl, Reacquire::default())
+        Holder::new(Returning::Retake, Reacquire::default())
     }
 
     /// Two holders, the sole one showing session 1 and the other 2.
@@ -742,6 +750,7 @@ mod tests {
         assert_eq!(holders.opened(&second), Some(Returning::Retake));
         assert_eq!(holders.opened(&second), None, "once");
         assert_eq!(holders.opened(&first), Some(Returning::TakeControl));
+        assert_eq!(holders.opened(&at(3)), None, "nobody holds it");
     }
 
     /// LOSS-06 (#737): a holder that joins after a link ended, and selects
@@ -995,17 +1004,19 @@ mod tests {
         }
     }
 
-    /// LOSS-06: a session its holder selected and the monitor controlled as
-    /// its client ended is taken back for that holder, once; not for a
-    /// holder that shows another session, nor one never controlled, nor
-    /// after a change of the selection.
+    /// LOSS-06: a session a holder that retakes selected, and the monitor
+    /// controlled as its client ended, is retaken for that holder, once;
+    /// not for a holder that shows another session, nor one never
+    /// controlled, nor after a change of the selection.
     #[test]
-    fn a_session_lost_while_selected_is_taken_back_for_its_holder() {
-        let mut holders = two();
-        holders.at(HolderId::SOLE).lost(&at(1), true);
-        holders.at(OTHER).lost(&at(1), true);
-        assert!(!holders.at(OTHER).opened(&at(1)));
-        let holder = holders.at(HolderId::SOLE);
+    fn a_session_lost_while_selected_is_retaken_for_its_holder() {
+        let mut other = blank();
+        other.select(Some(at(2)));
+        other.lost(&at(1), true);
+        assert!(!other.opened(&at(1)));
+        let mut holder = blank();
+        holder.select(Some(at(1)));
+        holder.lost(&at(1), true);
         assert!(holder.opened(&at(1)));
         assert!(!holder.opened(&at(1)), "once");
         holder.lost(&at(1), false);

@@ -74,24 +74,23 @@ the placeholder says only that the monitor does not control it:
                       Press Ctrl+T to take control
 ```
 
-For example, the monitor shows this placeholder for:
+The monitor takes control by itself of every session it comes to show, also
+one you picked while it was still starting, unavailable or waiting for
+resources, once it connects. So it shows this placeholder only for:
 
-- a session you picked in the selector while it was still starting, once it
-  has started;
-- a session that was unavailable, once the monitor connects to it on a later
-  try;
-- a session that was waiting for resources, once the monitor has room for it;
-- the session the monitor shows next after you delete one, or after one is
-  killed;
-- a session the monitor reconnects to after losing its connection.
+- a session another terminal took from the monitor, once the monitor
+  reconnects to it after losing its connection;
+- a session the monitor disconnected from because its screen and history
+  were over the monitor's memory limit, once it reconnects;
+- a session that refused the monitor's request for control.
 
 A new connection does not tell the monitor who controls the session, so
 another terminal may control it even though the placeholder does not say so.
 
 In both cases, the second line names your `client.take_control_key`.
-Pressing that key takes control, and the session's screen shows. The monitor
-never takes control by itself, and nothing else you type reaches the session
-until it does. With `tui.show_key_hints` false, only the first line
+Pressing that key takes control, and the session's screen shows. While a
+placeholder shows, the monitor does not take control by itself, and nothing
+else you type reaches the session. With `tui.show_key_hints` false, only the first line
 shows. Picking the
 session again in the selector also takes control.
 

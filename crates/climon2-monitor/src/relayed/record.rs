@@ -43,7 +43,7 @@ fn selected(answer: &Answer) -> Vec<Bytes> {
 type DataBuilder = fn(&Data, &[Bytes]) -> Option<(u32, native::RecordData)>;
 
 /// How each record kind becomes its native record.
-const DATA: [DataBuilder; 16] = [
+const DATA: [DataBuilder; 17] = [
     |data, selected| {
         let Data::Response(response) = data else {
             return None;
@@ -216,6 +216,22 @@ const DATA: [DataBuilder; 16] = [
             note: annotation_text(&values.note),
         };
         Some((native::ANNOTATIONS, native::RecordData { annotations }))
+    },
+    // The beginning of a last screen (#1913, #1312) has a restoration's
+    // layout.
+    |data, _| {
+        let Data::LastScreenStart(restoration) = data else {
+            return None;
+        };
+        let restoration = native::Restoration {
+            period: restoration.period,
+            restoration_id: restoration.restoration_id,
+            geometry: geometry(&restoration.geometry),
+        };
+        Some((
+            native::LAST_SCREEN_BEGIN,
+            native::RecordData { restoration },
+        ))
     },
 ];
 
@@ -474,7 +490,7 @@ mod tests {
                         revoked.period, revoked.restoration_id, revoked.reason, revoked.reserved
                     )
                 }
-                native::RESTORATION_BEGIN => {
+                native::RESTORATION_BEGIN | native::LAST_SCREEN_BEGIN => {
                     let begun = data.restoration;
                     format!(
                         "{}/{} {}",
@@ -553,7 +569,7 @@ mod tests {
                     format!("{:?} {selected:?}", opened.connection_id.bytes)
                 }
                 native::INPUT_ACCEPTED => result.accepted_bytes.to_string(),
-                native::ACQUIRED | native::READY_RESULT => {
+                native::ACQUIRED | native::READY_RESULT | native::RETAKEN => {
                     let authority = result.authority;
                     format!(
                         "{}/{:?}/{}/{}",
@@ -570,7 +586,9 @@ mod tests {
                         flag.changed, flag.value, flag.reserved, flag.accepted_bytes
                     )
                 }
-                native::ACKNOWLEDGEMENT | native::ANNOTATIONS_RESULT => result.changed.to_string(),
+                native::ACKNOWLEDGEMENT | native::ANNOTATIONS_RESULT | native::YIELDED => {
+                    result.changed.to_string()
+                }
                 native::CLIPBOARD_RESULT => {
                     let copy = result.copy;
                     format!(
@@ -742,6 +760,18 @@ mod tests {
                     geometry,
                 }),
                 "9 gen 41 res 0: 6/7 80x24",
+            ),
+            (
+                // #1913, #1312: a last screen begins under its own tag.
+                Data::LastScreenStart(Restoration {
+                    period: 16,
+                    restoration_id: 17,
+                    geometry: Geometry {
+                        columns: 132,
+                        rows: 43,
+                    },
+                }),
+                "17 gen 41 res 0: 16/17 132x43",
             ),
             (
                 Data::Display(Display {

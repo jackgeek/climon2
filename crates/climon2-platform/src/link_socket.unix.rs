@@ -104,6 +104,15 @@ mod tests {
         assert_eq!(value, 16_384);
     }
 
+    /// #1992: what a connection had received is still read once the
+    /// connection is reset and a send on it has failed, so a link's end
+    /// can read the Close the other end sent before it left.
+    #[test]
+    fn what_had_arrived_is_still_read_after_a_reset() {
+        let read = crate::link_socket::tests::read_after_a_failed_send();
+        assert_eq!(read.unwrap(), b"bye");
+    }
+
     /// A handed socket is named by its descriptor.
     #[test]
     fn a_handed_socket_is_named_by_its_descriptor() {

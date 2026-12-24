@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # Which of check.yml's macOS and Windows jobs one run has
 # (docs/for-humans/quality-runners.md, "Which macOS and Windows jobs a run
-# has", "Feature branches", "The monitor links feature's branches", "The TUI
-# redo feature's branches" and "The TUI look feature's branches"), and which
+# has", "Feature branches" and "The TUI look feature's branches"), and which
 # hosted machine each attempt of its macOS jobs asks for ("When GitHub has no
 # macOS runner"). Prints `linux=`, `macos=`, `windows=` and `macos_runners=`
 # lines for $GITHUB_OUTPUT.
@@ -18,7 +17,10 @@
 #             base
 #   full      also the full test job and the final archive's end-to-end run:
 #             every run that is not a pull request, which is a push to main,
-#             a tag or a release
+#             a tag or a release; and a pull request, into any branch but a
+#             feature's, that changes a test file only that system compiles
+#             and no job of the platform tier runs, as tools/affected.py
+#             decides (#2009)
 #
 # A pull request into a feature branch, feature/*, runs Windows's platform
 # tier when its change affects Windows, and no macOS job: it does not wait for
@@ -29,7 +31,6 @@
 #
 #   EVENT     the run's event (github.event_name)
 #   BASE_REF  a pull request's base branch (github.base_ref), or empty
-#   HEAD_REF  a pull request's head branch (github.head_ref), or empty
 #   BASE      a pull request's base commit (github.event.pull_request.base.sha)
 #   REF       the run's ref (github.ref)
 #   BEFORE    the commit a push replaced (github.event.before), or empty
@@ -51,6 +52,8 @@ if [[ "$EVENT" == pull_request ]]; then
   fi
   if [[ "$affected" == *macos=true* ]]; then macos=platform; fi
   if [[ "$affected" == *windows=true* ]]; then windows=platform; fi
+  if [[ "$affected" == *macos_full=true* ]]; then macos=full; fi
+  if [[ "$affected" == *windows_full=true* && "$BASE_REF" != feature/* ]]; then windows=full; fi
   # A pull request into a feature branch never waits for macOS (#1940).
   if [[ "$BASE_REF" == feature/* ]]; then macos=off; fi
 fi
@@ -68,27 +71,6 @@ if [[ "$EVENT" == push && "${REF:-}" == refs/heads/feature/* ]]; then
     affected="$(python3 "$(dirname "$0")/affected.py" "$BEFORE")"
     if [[ "$affected" != *macos=true* ]]; then macos=off; fi
   fi
-fi
-# A pull request into the monitor links feature branch (#488), or into one of
-# its ticket branches, skips macOS (owner decision, 2026-11-27). It runs
-# Windows's platform tier from a Stack W ticket branch, monitor-links/win-*,
-# or when it changes what affects Windows (tools/affected.py), and no Windows
-# job otherwise (owner decision, 2026-11-28).
-if [[ "$EVENT" == pull_request \
-  && ("$BASE_REF" == feature/monitor-links || "$BASE_REF" == monitor-links/*) ]]; then
-  macos=off
-  windows=off
-  if [[ "$HEAD_REF" == monitor-links/win-* || "$affected" == *windows=true* ]]; then
-    windows=platform
-  fi
-fi
-# A pull request into the TUI redo feature branch (#845), or into one of its
-# ticket branches, is tested on Linux only: it skips macOS and Windows
-# whatever it changes (owner decision, 2026-12-11).
-if [[ "$EVENT" == pull_request \
-  && ("$BASE_REF" == feature/monitor-ui-redo || "$BASE_REF" == monitor-ui-redo/*) ]]; then
-  macos=off
-  windows=off
 fi
 # A pull request into one of the TUI look feature's ticket branches (#1455)
 # skips Windows whatever it changes (owner decision, 2026-12-18), and macOS as

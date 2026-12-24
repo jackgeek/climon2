@@ -1865,8 +1865,10 @@ impl State {
         let attempt = self.attempts.get(&id).copied().unwrap_or_default();
         let delay = backoff::delay(self.context.retry, attempt, backoff::random());
         self.attempts.insert(id.clone(), attempt.saturating_add(1));
+        // Read before the record: a clock moved after it makes the retry due.
+        let due = self.now() + delay;
         tracing::info!(session = %id, delay_ms = delay.as_millis(), "client retry scheduled");
-        self.retrying.insert(id, (self.now() + delay, subject));
+        self.retrying.insert(id, (due, subject));
     }
 
     /// Each retry whose backoff has passed starts again: a fresh client

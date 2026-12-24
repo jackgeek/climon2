@@ -362,28 +362,59 @@ mod tests {
     }
 
     /// WSEL-01 with a full queue: a web view that fell behind loses its
-    /// session. When it acknowledges again it is sent nothing of the
-    /// session, and is told the take control screen.
+    /// session. While it is behind and holds the session its keys reach
+    /// it (owner's decision, 2026-12-24); from the moment another web view
+    /// has the session they reach none, whatever picture they name. When it
+    /// acknowledges again it is sent nothing of the session, and is told
+    /// the take control screen. A restoration of the session that is
+    /// superseded for the web view that holds it brings that one its new
+    /// `show`, and the one that lost it none.
     #[test]
     fn wsel_01_a_web_view_that_is_behind_loses_its_session_and_is_sent_nothing() {
         let (mut shown, second) = held_by_the_second();
         let much = Heard::Bytes(SESSION.to_owned(), vec![b'x'; LIVE_MOST + 1]);
         shown.played.heard.push(much);
         shown.turn();
+        second.ask(keys(1, "behind"));
+        shown.turn();
+        assert_eq!(shown.played.asked().len(), 1, "keys of one that is behind");
+
         shown
             .line
             .ask(Ask::Request(Request::Select(SESSION.to_owned())));
         passes(&mut shown, 2, 1, "mine");
+        second.ask(keys(1, "late"));
         shown.turn();
+        assert_eq!(
+            shown.played.asked(),
+            ["select 1 0b7c", &format!("restoration 1 {BUDGET}")]
+        );
+        second.ask(keys(1, "later"));
         second.resumes();
         shown.played.heard.push(live("after"));
         shown.turn();
+        second.ask(keys(1, "last"));
         shown.turn();
+        assert_eq!(shown.played.asked(), [""; 0]);
         assert_eq!(said(&second), [""; 0]);
         assert_eq!(told(&second), taken());
         assert_eq!(
             shown.said(),
             [show(1, SESSION, SIZE), "mine".into(), "after".into()]
         );
+
+        // Superseded for the holder: its `show`, and none for the other.
+        shown.played.restores.insert(1, restored(SIZE, b"again"));
+        assert_eq!(
+            shown.superseded(SESSION),
+            [format!("restoration 1 {BUDGET}")]
+        );
+        shown.turn();
+        assert_eq!(shown.said(), [show(2, SESSION, SIZE), "again".into()]);
+        second.ask(keys(1, "still"));
+        shown.turn();
+        assert_eq!(shown.played.asked(), [""; 0]);
+        assert_eq!(said(&second), [""; 0]);
+        assert_eq!(told(&second), taken());
     }
 }
