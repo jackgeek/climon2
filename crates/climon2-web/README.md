@@ -939,7 +939,7 @@ times of every climon2 log. So far it holds, at the normal level:
 
 | Record | Fields |
 |---|---|
-| `web monitor started` | `version`; `listen`, the addresses; `settings`; and the release's own limits: `visitors_most`, `visitor_ms_most`, `visitors_summary_ms`, `request_head_bytes_most`, `request_headers_most`, `request_body_bytes_most`, `pairing_code_ms_most`, `pairing_wrong_codes_most`, `pairing_approval_ms_most`, `commands_most`, `command_message_bytes_most`, `hello_ms_most`, `ping_ms` and `silence_ms_most` |
+| `web monitor started` | `version`; `listen`, the addresses; `settings`; and the release's own limits: `visitors_most`, `visitor_ms_most`, `visitors_summary_ms`, `request_head_bytes_most`, `request_headers_most`, `request_body_bytes_most`, `pairing_code_ms_most`, `pairing_wrong_codes_most`, `pairing_approval_ms_most`, `commands_most`, `command_message_bytes_most`, `policy_cases_most`, `policy_records_minute_most`, `hello_ms_most`, `ping_ms` and `silence_ms_most` |
 | `transport reported an address` | `transport`, the plugin's name; `address`, as the web monitor read it; `reads`: `your devices only`, the provider's name as it is shown, or `not known`; `reach`: `gated`, `open` or `not known`. One for each address, after the start record. No shipped build writes it yet: see [Addresses, transports and flags](#addresses-transports-and-flags) |
 | `transport reported what is no address` | `transport`. At the warning level, and it repeats nothing the plugin sent |
 | `web monitor still running` | `hours` |
@@ -949,6 +949,8 @@ times of every climon2 log. So far it holds, at the normal level:
 | `pairing ended` | `result`: `expired`, `cancelled`, `replaced`, `wrong_codes` or `unanswered` |
 | `pairing failed: the browser could not be saved` | `error`. This one is at the error level. |
 | `visitors refused` | `total`, and one number for each reason: `address`, `path`, `origin`, `headers`, `body`, `build`, `request`, `not_http`, `not_paired`, `no_pairing`, `displaced` and `deadline` |
+| `policy violation reported` | `browser`, the browser ID of the paired browser whose web view reported it; `directive`, the rule of the content security policy that was broken; `blocked`, the origin that what the browser refused would have come from. See [What a page reports of its policy](#what-a-page-reports-of-its-policy) |
+| `policy violations counted` | `count`: the reports of the last minute that had no record of their own |
 | `web monitor stopped` | `status`, and `cause`: `Ctrl+C`, `a termination signal` or `its terminal closed` |
 
 `settings` is one JSON object with the effective value of each setting that
@@ -1021,6 +1023,36 @@ reaches a record or a line. Control characters are removed, and it is cut to
 64 bytes. It is shown in quotes, and a character that would not be seen is
 written as an escape. A browser's name is the first such text. The name the
 terminal's user types for it goes the same way.
+
+### What a page reports of its policy
+
+A browser tells the page when it refuses the page something under the
+content security policy, and the page reports it to the web monitor with
+[`policy_violation`](../../docs/for-humans/protocol/web-view/policy-violation.md),
+on the connection it has signed in on. The policy names no address for
+reports, and no path of the web monitor takes one. A report is shown in no
+web view and on no terminal. It is a record of the log, or one more in a
+number.
+
+A report comes from a browser, so the web monitor trusts nothing of it
+(`src/policy.rs`):
+
+- **What is kept.** Each of the two texts is cleaned and cut as any text a
+  browser supplied. Of the rule's name a word of lower-case letters and
+  hyphens is kept. Of the blocked address a scheme, host and port are kept,
+  without the path and whatever follows it, or one such word. Any other
+  text is recorded as `other`. So a record holds no path, no query and no
+  text that a page chose freely.
+- **How many records.** A connection's first report of each distinct pair of
+  rule and origin is one record. A connection has a record for 8 pairs at
+  most, and all connections together have 16 such records a minute.
+- **The count.** Every other report adds one to a number. At each whole
+  minute that the web monitor has run, the number leaves as one
+  `policy violations counted` record, and a minute without such a report
+  leaves none.
+
+The record names the paired browser by its browser ID alone, which the
+`web view connected` record of the same connection gives beside its name.
 
 ## The request checks
 
@@ -1125,7 +1157,7 @@ Its sources are in `page/`. The built page is nine files:
 
 | Path | File | Stored by a browser |
 |---|---|---|
-| `/` | The document. It states the build in `data-build`. | Never (`no-store`) |
+| `/` | The document. It states the build in `data-build`, and the hash of the script and of the stylesheet. | Never (`no-store`) |
 | `/manifest.webmanifest` | The web app manifest. | Never (`no-store`) |
 | `/assets/main.<hash>.js` | The one script, with xterm.js bundled in. | One year, `immutable` |
 | `/assets/main.<hash>.css` | The one stylesheet, with xterm.js's. | One year, `immutable` |
@@ -1137,6 +1169,13 @@ Its sources are in `page/`. The built page is nine files:
 changed file has a new name. The **build** is 16 hexadecimal digits of a
 SHA-256 over every built file: the same sources give the same build, and a
 change to any file gives another. `climon2_web::BUILD` holds it.
+
+The document states a SHA-384 hash of the script and of the stylesheet
+beside the path of each (Subresource Integrity), which the build works out
+from the bytes it serves. A browser that gets other bytes for either file
+refuses the file, so the page runs only the script and the styles that the
+web monitor's own document vouches for. A document that does not load both
+fails the build.
 
 `GET` and `HEAD` are answered, and only for a path that is one of these
 byte for byte: no path is decoded, shortened or completed, and a path
@@ -1377,6 +1416,13 @@ Two things need no script
   starts. A script that takes longer to arrive than the load screen lasts
   leaves the text in sight until then.
 
+The text also stays when the browser refuses the script or the stylesheet,
+because its bytes are not those whose hash the document states
+([#1367](https://github.com/jackgeek/climon2/issues/1367)). A refused script
+never runs. A script whose stylesheet was refused starts nothing
+(`page/src/secure.ts`): it removes no text, makes no key, opens no
+connection and asks the web monitor for nothing.
+
 The manifest names the page `climon2` and opens it as an app of its own, with
 no browser bars (`standalone`), on the page's dark background. Its icon is
 one design, at 192 and 512 pixels, and the larger is also the icon that a
@@ -1557,10 +1603,26 @@ yet.
   ([#1333](https://github.com/jackgeek/climon2/issues/1333)).
 - The content security policy forbids the page's script to turn text into
   markup or script, in browsers that support that rule. A page test
-  (`crates/climon2-e2e/browser/tests/policy.spec.ts`) loads the page in
-  Chromium, Firefox and WebKit, types into it and resizes it: the page
-  breaks none of its policy, and the browser refuses text turned into
-  markup.
+  (`crates/climon2-e2e/browser/tests/policy.spec.ts`, WREQ-11) loads the
+  page in Chromium, Firefox and WebKit, at `localhost` and through the
+  transport stand-in, pairs, shows a session and uses the page: every
+  request goes to the web monitor's own address, the page breaks none of
+  its policy, and the browser refuses text turned into markup.
+- The page runs only the script and the stylesheet whose hashes its
+  document states. This holds for a file changed on its way to the browser.
+  It does not hold against whoever can change the document itself: a
+  transport that reads the traffic can, and so can a program that answers
+  at the web monitor's address
+  ([threat model](../../docs/for-humans/threat-model.md)).
+- The policy allows styles that a script writes into the page, because
+  xterm.js writes some and has no option not to
+  ([ADR 0021](../../docs/adr/0021-web-view-runs-only-its-own-code-and-xterm-js.md)).
+  A page test (WREQ-12) runs the page without that permission and fails
+  once xterm.js draws correctly without it, so that the policy can then be
+  tightened.
+- A report of a policy violation changes nothing but the log, whatever it
+  holds, and the log grows by at most 17 records a minute for all of them.
+  The web monitor cannot tell whether a report is true: a browser said it.
 - The permissions policy names only features that a browser has on some
   platform. Chromium on Linux has no Web Bluetooth and no Web Share, and
   says in its console that it does not know those two names. They stay

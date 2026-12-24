@@ -69,6 +69,7 @@ Use the [overview](../README.md), the
 | [show.md](show.md) | `show`: the web monitor tells a web view to draw a session from the start. |
 | [ack.md](ack.md) | `ack`: a web view says how much it has drawn. |
 | [report.md](report.md) | `report`: a web view says how it presents its session. |
+| [policy-violation.md](policy-violation.md) | `policy_violation`: a web view says that its browser refused the page something under the content security policy. |
 | [preferences.md](preferences.md) | `preferences`: the web view preferences that every web view shares. |
 | [preference-set.md](preference-set.md) | `preference_set`: a web view changes one of them. |
 | [browsers.md](browsers.md) | `browsers`: every paired browser and passkey, and who is connected. |
@@ -364,7 +365,7 @@ Reports have no answer.
 | `toast_shown` | `toast` | The toast is fully drawn and visible. |
 | `toast_blocked` | `toast` | The toast has no room or no clear spot. |
 | `toast_dismissed` | `toast` | The user dismissed it. |
-| `policy_violation` | `directive`, `blocked` | The browser refused something under the content security policy. |
+| [`policy_violation`](policy-violation.md) | `directive`, `blocked` | The browser refused something under the content security policy. |
 
 ### Requests
 
