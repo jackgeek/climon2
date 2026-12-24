@@ -30,7 +30,13 @@ export const PREFERENCES = {
 };
 
 /** What the web monitor says first, with the least width of the wide layout as it is unless set. */
-export const SETUP = { type: "setup", wide_from_px: 700 };
+export const SETUP = {
+  type: "setup",
+  browser: "5f2c91ab",
+  address: "http://localhost:7280",
+  wide_from_px: 700,
+  notifications: true,
+};
 
 /** A row of `sessions` for `session`, with `rest` in place of what a plain one has. */
 export function row(session: string, rest: object = {}): object {

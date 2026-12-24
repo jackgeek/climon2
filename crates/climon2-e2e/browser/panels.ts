@@ -1,12 +1,50 @@
 // The panels of the page, for the tests that go through all of them.
+import { type Page, expect } from "@playwright/test";
+import { PHONE } from "./phone";
+import { resizeWindow } from "./room";
 
-/** A panel by its name, which is its title in the wide layout and its tab in the phone layout, and what it `shows`. */
-export type Panel = { name: string; shows: string };
+/** A panel, which is a tab of its sheet. */
+export type Panel = {
+  /** The name of its tab, and its title in the wide layout unless its sheet has a title. */
+  name: string;
+  /** The title of its sheet, if that has one. Its tabs show in both layouts then. */
+  title?: string;
+  /** The dialog that it is in. */
+  dialog: string;
+  tab: string;
+  /** What it holds. */
+  shows: string;
+};
 
 /** The panels there are. A ticket that adds a panel or fills one changes this list. */
 export const PANELS: readonly Panel[] = [
-  { name: "Sessions", shows: "#search" },
+  { name: "Sessions", dialog: "#list", tab: "tab-sessions", shows: "#search" },
   // The palette is #1396's, and the key bindings screen #1395's.
-  { name: "Commands", shows: "text=Commands cannot be run from this page yet." },
-  { name: "Keys", shows: "text=The key bindings are not shown on this page yet." },
+  { name: "Commands", dialog: "#list", tab: "tab-commands", shows: "text=Commands cannot be run from this page yet." },
+  { name: "Keys", dialog: "#list", tab: "tab-keys", shows: "text=The key bindings are not shown on this page yet." },
+  ...[
+    { name: "This browser", tab: "tab-this-browser", shows: "#browser-id" },
+    // Each of these four is filled by the ticket named beside its part in the document.
+    { name: "Notifications", tab: "tab-notifications", shows: "#notifications-later" },
+    { name: "Key row", tab: "tab-key-row", shows: "text=The key row cannot be changed on this page yet." },
+    { name: "Paired browsers", tab: "tab-paired-browsers", shows: "text=The paired browsers are not shown on this page yet." },
+    { name: "Passkeys", tab: "tab-passkeys", shows: "text=Passkeys cannot be added on this page yet." },
+  ].map((panel) => ({ ...panel, title: "Settings", dialog: "#settings-panel" })),
 ];
+
+/** The tabs of Settings, in their order. */
+export const SETTINGS = PANELS.filter(({ title }) => title === "Settings");
+
+/**
+ * Opens `panel` with the mouse and has it in a window `width` wide. Each
+ * sheet is opened in the layout that has a button for it without a touch
+ * screen: the sessions sheet as a phone's, and Settings from the toolbar.
+ */
+export async function opens(page: Page, panel: Panel, { width, height }: { width: number; height: number }): Promise<void> {
+  const [from, button] = panel.title ? [{ width: 1280, height: 720 }, "#settings"] : [PHONE, "#strip-sessions"];
+  await resizeWindow(page, from.width, from.height);
+  await page.locator(button).click();
+  await page.getByRole("tab", { name: panel.name, exact: true }).click();
+  await resizeWindow(page, width, height);
+  await expect(page.getByRole("dialog", { name: panel.title ?? panel.name }).locator(panel.shows)).toBeVisible();
+}

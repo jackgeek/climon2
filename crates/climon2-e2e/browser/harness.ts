@@ -19,20 +19,32 @@ export const START = Date.UTC(2030, 0, 1, 12);
  */
 export class Clocks {
   private passed = 0;
+  private readonly pages: Page[];
 
   constructor(
-    private readonly page: Page,
+    page: Page,
     private readonly web: WebMonitor,
-  ) {}
+  ) {
+    this.pages = [page];
+  }
+
+  /**
+   * Stops the clock of `page` too, which is of another browser and has
+   * loaded nothing yet, where the others stand, and moves it with them.
+   */
+  async join(page: Page): Promise<void> {
+    await page.clock.pauseAt(START + this.passed);
+    this.pages.push(page);
+  }
 
   /**
    * Lets `millis` pass on both clocks: first on the web monitor's, then on
-   * the page's. Returns once each has done what was due by then.
+   * each page's. Returns once each has done what was due by then.
    */
   async advance(millis: number): Promise<void> {
     this.passed += millis;
     await this.web.moveClock(this.passed);
-    await this.page.clock.runFor(millis);
+    await Promise.all(this.pages.map((page) => page.clock.runFor(millis)));
   }
 }
 

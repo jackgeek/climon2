@@ -10,8 +10,8 @@ import { Frames } from "../frames";
 import { given, input } from "../given";
 import { expect, test } from "../harness";
 import { does } from "../input-method";
-import { PANELS, type Panel } from "../panels";
-import { PHONE, Touch, middle, takesText } from "../phone";
+import { PANELS, type Panel, opens } from "../panels";
+import { PHONE, type Point, Touch, middle, takesText } from "../phone";
 import { Program } from "../program";
 import { resizeWindow } from "../room";
 import { seen } from "../scrolling";
@@ -19,33 +19,29 @@ import { shown } from "../shown";
 
 const PANEL = "#list";
 
-/** Both layouts, each with a point of the page that no panel covers in it and that the session does. */
+/** Both layouts, each with a point of the page that the session covers and that no panel does but, in the wide one, Settings. */
 const LAYOUTS = [
   { name: "wide", width: 1280, height: 720, outside: { x: 1240, y: 600 } },
   { name: "phone", ...PHONE, outside: { x: 100, y: 60 } },
 ] as const;
 type Layout = (typeof LAYOUTS)[number];
 
+/** A point of the session in `layout` that `panel` does not cover. */
+function beside(panel: Panel, { name, outside }: Layout): Point {
+  return panel.title && name === "wide" ? { x: 320, y: 600 } : outside;
+}
+
 /** The ways to close a panel. */
-const WAYS: Record<string, (page: Page, layout: Layout) => Promise<void>> = {
+const WAYS: Record<string, (page: Page, panel: Panel, outside: Point) => Promise<void>> = {
   "its button": (page) => page.getByRole("button", { name: "Close", exact: true }).click(),
   Escape: (page) => page.keyboard.press("Escape"),
-  async "a tap outside"(page, { outside }) {
+  async "a tap outside"(page, { dialog }, outside) {
     await page.mouse.move(outside.x, outside.y);
     await page.mouse.wheel(0, 200);
-    await expect(page.locator(PANEL)).toBeVisible();
+    await expect(page.locator(dialog)).toBeVisible();
     await page.mouse.click(outside.x, outside.y);
   },
 };
-
-/** Opens `panel` and has it in `layout`. The wide layout has no button for each yet, so it is opened as a tab. */
-async function opens(page: Page, panel: Panel, layout: Layout): Promise<void> {
-  await resizeWindow(page, PHONE.width, PHONE.height);
-  await page.locator("#strip-sessions").click();
-  await page.getByRole("tab", { name: panel.name }).click();
-  await resizeWindow(page, layout.width, layout.height);
-  await expect(page.getByRole("dialog", { name: panel.name }).locator(panel.shows)).toBeVisible();
-}
 
 /** The keyboard focus of `page`, as the ID of what has it or of the nearest part with one. */
 function focus(page: Page): Promise<string | undefined> {
@@ -76,7 +72,7 @@ for (const layout of LAYOUTS) {
       for (const [way, closes] of Object.entries(WAYS)) {
         await test.step(`${panel.name} by ${way}`, async () => {
           await opens(page, panel, layout);
-          const dialog = page.getByRole("dialog", { name: panel.name });
+          const dialog = page.getByRole("dialog", { name: panel.title ?? panel.name });
           await expect(dialog).toHaveAttribute("aria-modal", "true");
           await expect.poll(() => frames.presence).toBe("covered");
           // One close button, at the top right, and no other that only closes.
@@ -92,8 +88,8 @@ for (const layout of LAYOUTS) {
           expect(around.y + around.height).toBeLessThanOrEqual(layout.height);
           await page.screenshot({ path: test.info().outputPath(`${panel.name}.png`) });
 
-          await closes(page, layout);
-          await expect(page.locator(PANEL)).toBeHidden();
+          await closes(page, panel, beside(panel, layout));
+          await expect(page.locator(panel.dialog)).toBeHidden();
           await expect(page.locator("#scrim")).toBeHidden();
           await sessionHasKeyboard(page);
           await expect.poll(() => frames.presence).toBe("viewed");
@@ -282,8 +278,10 @@ for (const layout of LAYOUTS) {
     const rows = ["row-alpha", "row-beta", "row-gamma"];
     for (const panel of PANELS) {
       await opens(page, panel, layout);
-      const tab = wide ? [] : [`tab-${panel.name.toLowerCase()}`];
-      const all = [...tab, "close-list", ...(panel.name === "Sessions" ? ["search", ...rows] : [])];
+      const tab = wide ? [] : [panel.tab];
+      const all = panel.title
+        ? ["close-settings", panel.tab]
+        : [...tab, "close-list", ...(panel.name === "Sessions" ? ["search", ...rows] : [])];
       await page.locator(`#${all[0]}`).focus();
       const walk = async (key: string) => {
         const seen: (string | undefined)[] = [];
@@ -298,7 +296,7 @@ for (const layout of LAYOUTS) {
       expect(await walk("Shift+Tab"), panel.name).toEqual([all[0], ...[...all].reverse()]);
       // A click on what is no control of the panel leaves the keyboard in it, and so does what takes it from everything.
       for (const lose of [
-        () => page.locator(`${PANEL} .heading`).click({ position: { x: 2, y: 20 } }),
+        () => page.locator(`${panel.dialog} .heading`).click({ position: { x: 2, y: 20 } }),
         () => page.evaluate(() => (document.activeElement as HTMLElement).blur()),
       ]) {
         await lose();
@@ -307,7 +305,7 @@ for (const layout of LAYOUTS) {
       }
       await page.evaluate(() => (document.activeElement as HTMLElement).blur());
       await page.keyboard.press("Escape");
-      await expect(page.locator(PANEL)).toBeHidden();
+      await expect(page.locator(panel.dialog)).toBeHidden();
     }
   });
 }
