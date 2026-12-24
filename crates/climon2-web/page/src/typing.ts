@@ -60,7 +60,12 @@ export class Typing {
       this.dead = false;
       return false;
     }
-    return !isTaken(key) && key.key !== "AltGraph" && (this.mac || !pastes(key));
+    return !this.elsewhere(key);
+  }
+
+  /** Whether `key` is an input method's, a modifier alone, or the browser's to paste by. */
+  private elsewhere(key: Key): boolean {
+    return isTaken(key) || key.key === "AltGraph" || (!this.mac && pastes(key));
   }
 
   /**

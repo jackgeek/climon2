@@ -19,6 +19,7 @@ import { Emulator } from "./emulator";
 import { forget, removed } from "./foreign";
 import { Layout } from "./layout";
 import { Once, scanned } from "./link";
+import { HistoryView } from "./history";
 import { type Preferences, type Size, hello } from "./messages";
 import { suggested } from "./name";
 import { Pairing } from "./pairing";
@@ -55,9 +56,8 @@ export function signedIn(wire: Wire, lost: () => void): void {
 
   const send = (message: string | Bytes) => wire.send(message);
   const requests = new Requests(send);
-  const told: Told = { rows: undefined, selection: undefined, incomplete: null };
+  const told: Told = { rows: undefined, selection: undefined, back: false, incomplete: null };
   let size: Size | null = null;
-  let scrolled = false;
   let shown: { view: View; layout: Layout; choices: Choices } | undefined;
   const report = () =>
     reported({
@@ -65,7 +65,7 @@ export function signedIn(wire: Wire, lost: () => void): void {
       focused: document.hasFocus(),
       presence: shown?.view.presence ?? "covered",
       size,
-      scrolled,
+      scrolled: told.back,
     });
   const first = report();
   const reports = new Reports(first, send);
@@ -74,11 +74,14 @@ export function signedIn(wire: Wire, lost: () => void): void {
   const emulator = new Emulator({
     typed: (kind, input) => showing.typed(kind, input),
     pasted: (text) => showing.pasted(text),
-    scrolled(back) {
-      scrolled = back;
+    reads(place) {
+      told.back = place.back;
+      history.shows(place);
+      shown?.view.draw();
       says();
     },
   });
+  const history = new HistoryView(element("terminal"), emulator);
   const said = new Said(element("said"));
   const pasting = new Pasting(send, () => requests.number(), (text) => said.say(text));
   const showing = new Showing(send, emulator, pasting);
@@ -114,6 +117,7 @@ export function signedIn(wire: Wire, lost: () => void): void {
           break;
         case "selection":
           told.selection = message;
+          emulator.reading.omits(message.older_omitted);
           showing.told(message);
           break;
         case "show":
@@ -167,6 +171,7 @@ export function signedIn(wire: Wire, lost: () => void): void {
   discard = () => {
     heard.abort();
     settled.stop();
+    history.close();
     said.clear();
     close();
     shown?.view.close();

@@ -21,6 +21,7 @@ how to write one.
 | `drawn.ts` | What the page draws of a session: its cells and its cursor, read from the browser and never from xterm.js. |
 | `shown.ts` | A paired browser that shows a session, and one clear screen of it at a time. |
 | `given.ts` | A page that is given a session's bytes directly, on a socket of the test's: bytes that the web monitor would never let pass. |
+| `scrolling.ts` | The wheel and the fingers of a user who reads back in a session's history. |
 | `frames.ts` | What the page and the web monitor sent each other of a session. |
 | `fed.ts` | A web view that a test feeds with what a web monitor would tell it. |
 | `room.ts` | The room that the page has for its session, and when a change of it has come to the page. |

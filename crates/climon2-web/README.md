@@ -1261,11 +1261,59 @@ What it does not do yet:
   ([#1379](https://github.com/jackgeek/climon2/issues/1379)).
 - While the terminal has the keyboard, every key it knows goes to the
   session, `Tab` too, but for the three keys of
-  [the wide layout](#the-wide-layout).
+  [the wide layout](#the-wide-layout) and the two that
+  [scroll by a page](#reading-back-in-the-history).
 - A browser may draw a character wider or narrower than its cells: letters
   that join, such as Arabic, and marks that stand beside a letter. What
   follows it on the row is then drawn beside its cell. The session's own
   cells are not affected.
+
+### Reading back in the history
+
+The wheel, or one finger drawn over the session, scrolls back in its
+history, and `Shift+PageUp` and `Shift+PageDown` do by a page
+([#1377](https://github.com/jackgeek/climon2/issues/1377)). While the user is
+scrolled back a `↓ Live` button lies over the last rows of the session, and
+the header's control state reads `History`.
+
+What it promises:
+
+- **The rows stay.** Output that arrives leaves the user on the rows they
+  read. A row stays until it is lost to a full history. Then the oldest row
+  there is comes in its place, and never the newest output.
+- **The way back.** `↓ Live` and typing return to the newest output, and what
+  was typed is sent. The button is reached with `Tab` from the header, and the
+  session has the keyboard once it is pressed so.
+- **The alternate screen has no history.** It uncovers none of the normal
+  screen's, and after it the normal screen is where the user left it. If they
+  typed meanwhile, it is at its newest output. Over the alternate screen the
+  wheel and a finger are cursor keys, one a row for the finger, and only for a
+  program that asked for that (alternate scroll, mode 1007), as in the TUI
+  monitor.
+- **One finger scrolls whatever has the mouse.** A program that asked for the
+  mouse gets the wheel, and is told nothing of a finger that scrolls. A tap
+  is a click, and goes to the program. Two fingers are the browser's.
+- **A cut history says so.** At the oldest row the page says
+  `Older history is not shown` if older rows were lost: the web monitor left
+  them out, or the page's own 100,000 rows are full.
+- **It takes no room.** The session keeps its size through all of this.
+
+The page's own xterm.js holds the place. `page/src/reading.ts` puts it right
+in two cases: a program that clears its history under a user who is back in
+it, and typing over the alternate screen. The commands of
+[#1391](https://github.com/jackgeek/climon2/issues/1391) are to call its
+`by(rows)` and `latest()`.
+
+What it does not do yet:
+
+- A new `show` begins at the newest output. So a user who is scrolled back
+  loses the place when the session takes another size, and when the page falls
+  so far behind the output that the web monitor sends the session anew. The
+  protocol does not say which rows of the new picture are those of the old.
+- The rows stop when the finger does, and do not glide on.
+- With none of a session's history in the page there is nothing to scroll to,
+  and the page does not say that older history was left out
+  ([#1381](https://github.com/jackgeek/climon2/issues/1381)).
 
 ### The wide layout
 
@@ -1785,6 +1833,17 @@ The licences of the packages, the font and the icons are in
   [#1393](https://github.com/jackgeek/climon2/issues/1393), and the test
   fills the links slot itself until
   [#1408](https://github.com/jackgeek/climon2/issues/1408).
+- `crates/climon2-e2e/browser/tests/scroll-back.spec.ts` holds WTERM-07, at
+  the Page layer in Chromium. A real session writes numbered rows while the
+  browser's wheel, scroll bar, keyboard and fingers read back in them, and the
+  rows that the browser shows are compared with those numbers. The wheel is
+  turned over the button too. A program takes the alternate screen, the mouse
+  and alternate scroll, and what it was sent is read from the program. A page
+  that is given 100,100 rows directly loses its oldest in sight of the user,
+  and one that is told that older history was left out says so. The fingers
+  are simulated: Chromium's DevTools protocol puts touches in where a touch
+  screen's come in, and the browser makes its own events of them. No test runs
+  on a touch screen, or in a phone's browser.
 - `crates/climon2-e2e/browser/tests/typing.spec.ts` holds the Page layer of
   WTERM-05 in Chromium, Firefox and WebKit. A program in a real session keeps
   every byte it reads, and is typed keys, held keys, dead keys, emoji, an
