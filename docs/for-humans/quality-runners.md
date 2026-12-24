@@ -964,7 +964,13 @@ gate, and starts again when `Cargo.lock` or `rust-toolchain.toml` changes, or
 when it has passed [its limit](#the-builds-a-gate-keeps).
 Deleting `target/mutation-kept` is always safe.
 
-A kept build that starts again takes minutes, and the mutator's timeout covers
+A worker's folder lies inside the checkout, so Cargo reads `.cargo/config.toml`
+in both and joins their lists of compiler flags. On Windows, the only system
+with flags there, that made the worker's flags differ from the gate's, and
+Cargo built every crate of the copy again. The gate now names the flags in
+`RUSTFLAGS`, which replaces both lists, so a worker uses what it copied.
+
+A kept build that starts again can take minutes on a busy PC, and the mutator's timeout covers
 a mutant's build as well as its tests. That timeout is 10 times a run in a
 build that was already made, so on a busy PC a worker's first mutant could
 reach it while still building. One Windows gate lost all 8 of its mutants that
@@ -974,7 +980,7 @@ the mutator starts, under no timeout, and a mutant's own build makes only what
 that mutant changed. The log says how long each took:
 
 ```text
-Made the build of worker-0 warm: 41.0s to copy or clean, 95.3s to build.
+Made the build of worker-0 warm: 1.8s to copy or clean, 104.6s to build.
 ```
 
 When a stage ends, whether it passed, failed or timed out, the script ends

@@ -729,6 +729,12 @@ fn cargo_test_at_once(root: &Path, jobs: Option<OsString>) -> io::Result<Command
     Ok(command)
 }
 
+/// The flags `.cargo/config.toml` gives Windows builds. A worker's folder lies inside the
+/// workspace, so Cargo finds that file there and again in the workspace itself, and joins
+/// the two lists. To Cargo the doubled flags are others, so it built every crate of a copied
+/// build again (#2168). `RUSTFLAGS` replaces both lists, in the warm build and the workers.
+const WINDOWS_RUSTFLAGS: &str = "-C target-feature=+crt-static";
+
 /// Names the suite of `os` to the quality scripts when it is only part of the workspace;
 /// without it they test the whole workspace. It also applies the worker job limit, and
 /// says how many test programs a worker runs at once.
@@ -744,6 +750,9 @@ fn suite_environment<'a>(command: &'a mut Command, os: &str, workers: &str) -> &
             "CLIMON2_MUTATION_SUITE",
             serde_json::to_string(suite).expect("the suite serializes"),
         );
+    }
+    if os == "windows" {
+        command.env("RUSTFLAGS", WINDOWS_RUSTFLAGS);
     }
     worker_limits(command, env::var_os(WORKER_JOBS_VARIABLE))
 }
@@ -3662,6 +3671,34 @@ No selected line holds a mutation site; nothing to mutate.
                 measures.then(|| MUTATION_TIMEOUT_FACTOR.into()),
                 "{os} {scope:?}"
             );
+        }
+    }
+
+    /// #2168: the warm build and the workers' copies of it are made with the same flags, those
+    /// of every other Windows build.
+    #[test]
+    fn windows_workers_build_with_the_configured_flags_once() {
+        let config =
+            fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.cargo/config.toml"))
+                .unwrap();
+        let (_, windows) = config
+            .split_once("[target.x86_64-pc-windows-msvc]\nrustflags = ")
+            .unwrap();
+        let configured: Vec<String> =
+            serde_json::from_str(windows.lines().next().unwrap()).unwrap();
+        assert_eq!(WINDOWS_RUSTFLAGS, configured.join(" "));
+        for (os, flags) in [
+            ("windows", Some(WINDOWS_RUSTFLAGS)),
+            ("linux", None),
+            ("macos", None),
+        ] {
+            let mut command = Command::new("check");
+            suite_environment(&mut command, os, "8");
+            let given = command
+                .get_envs()
+                .find(|(name, _)| *name == "RUSTFLAGS")
+                .and_then(|(_, value)| value);
+            assert_eq!(given, flags.map(OsStr::new), "{os}");
         }
     }
 
