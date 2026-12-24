@@ -71,7 +71,15 @@ export function signedIn(wire: Wire, lost: () => void): void {
   const told: Told = { rows: undefined, selection: undefined, back: false, incomplete: null };
   let size: Size | null = null;
   // The web monitor says it before anything else.
-  let setup: Setup = { type: "setup", browser: "", address: "", wide_from_px: 0, notifications: false };
+  let setup: Setup = {
+    type: "setup",
+    browser: "",
+    address: "",
+    wide_from_px: 0,
+    header_items: null,
+    strip_items: null,
+    notifications: false,
+  };
   let shown: { view: View; layout: Layout; choices: Choices } | undefined;
   const report = () =>
     reported({

@@ -10,21 +10,26 @@ function selection(rest: Partial<Selection> = {}): Selection {
 
 const NOTHING: Facts = { row: undefined, selection: undefined, back: false, mode: "direct", incomplete: null };
 
+/** The two items that say nothing until #1408 and #1396. */
+const NONE = { links: "", palette_hint: "" };
+
 test("the header says what is selected, how it stands and how keys work", () => {
   expect(header(NOTHING)).toEqual({
     label: "No session selected",
     status: "",
     control: "",
-    mode: "Direct",
+    key_mode: "Direct",
     error: "",
+    ...NONE,
   });
   const selected = row("1", { name: "api", title: "vim", status: "Failed (exit 3)" });
   expect(header({ ...NOTHING, row: selected, selection: selection(), mode: "prefixed" })).toEqual({
     label: "api • vim",
     status: "Failed (exit 3)",
     control: "Controlling",
-    mode: "Prefixed",
+    key_mode: "Prefixed",
     error: "",
+    ...NONE,
   });
 });
 
@@ -79,8 +84,9 @@ test("WSEL-01: what the take control screen says is not said in the header as so
     label: "No session selected",
     status: "",
     control: "Not controlling",
-    mode: "Direct",
+    key_mode: "Direct",
     error: "",
+    ...NONE,
   });
   expect(header({ ...NOTHING, selection: taken, incomplete }).error).toBe(incomplete);
 });
@@ -97,9 +103,10 @@ test("WSEL-08: history is read-only, and what its banner says is not said in the
 
 test("the strip says the same, but not that the web view controls the session", () => {
   const selected = row("1", { name: "api", title: "vim", status: "Idle" });
-  const said = (rest: Partial<Facts>) => strip({ ...NOTHING, row: selected, selection: selection(), ...rest });
-  expect(said({ incomplete: "late" })).toEqual({ label: "api • vim", status: "Idle", control: "" });
-  expect(said({ back: true }).control).toBe("History");
-  expect(said({ selection: selection({ control: "acquiring" }) }).control).toBe("Acquiring");
-  expect(strip(NOTHING)).toEqual({ label: "No session selected", status: "", control: "" });
+  const facts: Facts = { ...NOTHING, row: selected, selection: selection(), incomplete: "late" };
+  expect(strip(facts)).toEqual({ ...header(facts), control: "" });
+  const said = (rest: Partial<Facts>) => strip({ ...facts, ...rest }).control;
+  expect(said({ back: true })).toBe("History");
+  expect(said({ selection: selection({ control: "acquiring" }) })).toBe("Acquiring");
+  expect(strip(NOTHING)).toEqual(header(NOTHING));
 });

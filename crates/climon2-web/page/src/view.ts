@@ -5,7 +5,9 @@
 // layout is decided in layout.ts, and what the header says in header.ts.
 import { beside, step, stepped } from "./browsing";
 import type { Choices } from "./choices";
+import { type Entry, HEADER } from "./fit";
 import { type Facts, header, strip } from "./header";
+import { Items } from "./items";
 import { command } from "./keys";
 import { type Layout, type Place, STEP } from "./layout";
 import { LargeList, inSight } from "./large-list";
@@ -68,7 +70,8 @@ export class View {
     },
     this.heard.signal,
   );
-  private readonly strip = new Strip((by) => this.swiped(by), this.heard.signal);
+  private readonly items: Items;
+  private readonly strip: Strip;
 
   constructor(
     private readonly layout: Layout,
@@ -78,6 +81,8 @@ export class View {
     setup: Setup,
   ) {
     this.wide = matchMedia(`(min-width: ${setup.wide_from_px}px)`);
+    this.items = this.headed(setup.header_items ?? HEADER);
+    this.strip = new Strip((by) => this.swiped(by), setup.strip_items, this.heard.signal);
     settings(setup);
     this.take = new TakeControl((session) => page.take(session));
     this.hears();
@@ -120,6 +125,17 @@ export class View {
     this.draw();
     settings(undefined);
     element("view").hidden = true;
+  }
+
+  /**
+   * The items of the header, in the order of `entries`. The links slot is
+   * not among them: it has its place beside the toolbar, with which it folds
+   * (resolution #1139, item 16), and shows if `entries` has it.
+   */
+  private headed(entries: Entry[]): Items {
+    const row = entries.filter(({ item }) => item !== "links");
+    element("links").hidden = row.length === entries.length;
+    return new Items(element("header-items"), "", row);
   }
 
   private get rows(): Row[] {
@@ -177,9 +193,7 @@ export class View {
     }
     const row = this.rows.find((row) => row.session === selected);
     const facts: Facts = { row, selection, back, mode: this.choices.now.key_mode, incomplete };
-    for (const [item, text] of Object.entries(header(facts))) {
-      element(item).textContent = text;
-    }
+    this.items.draw(header(facts), row);
     this.strip.draw(strip(facts), row);
     const screen = this.take.screen(selection);
     element("take-control").hidden = !screen;

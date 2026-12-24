@@ -304,36 +304,49 @@ body {
   flex: 9999 1 480px;
   gap: 12px;
   min-width: 0;
-  white-space: nowrap;
 }
 
 #header .tools {
   flex: 1 0 auto;
   gap: 12px;
-  justify-content: space-between;
 }
 
-#header .items > * {
+/* The status items of the header or of the strip. The script gives each its
+   width and hides those with no room (fit.ts): the space between them is
+   read from here. A text that is cut has its beginning in sight, whichever
+   way it is written. */
+.status-items {
+  display: flex;
+  flex: 1;
+  gap: 12px;
+  align-items: center;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.status-items > * {
   flex: none;
 }
 
-#header .items > :empty {
-  display: none;
-}
-
-#header #label,
-#header #error {
-  flex: 0 1 auto;
-  min-width: 0;
+.status-items bdi {
+  display: block;
+  box-sizing: border-box;
+  width: fit-content;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-#label {
+.status-items bdi:empty {
+  display: none;
+}
+
+.status-items .label {
   font-weight: 600;
 }
 
-#error {
+.status-items .error {
   color: #d58b91;
 }
 
@@ -342,8 +355,10 @@ body {
   height: 36px;
 }
 
+/* At the right, whether or not the links slot shows. */
 #toolbar {
   display: flex;
+  margin-inline-start: auto;
 }
 
 /* The terminal is as large as its session, which may be more than there is

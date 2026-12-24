@@ -13,28 +13,18 @@
   padding: 0 4px 0 12px;
   border-top: 2px solid var(--edge, #3a3f4b);
   background: #1c1f26;
-  white-space: nowrap;
   user-select: none;
   -webkit-user-select: none;
   touch-action: pinch-zoom;
 }
 
+#strip-items {
+  gap: 8px;
+}
+
+/* What follows the label is at the right, beside the button. */
 #strip-label {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  font-weight: 600;
-  text-overflow: ellipsis;
-}
-
-#strip-status,
-#strip-control {
-  flex: none;
-}
-
-#strip-status:empty,
-#strip-control:empty {
-  display: none;
+  margin-inline-end: auto;
 }
 
 #strip button {
