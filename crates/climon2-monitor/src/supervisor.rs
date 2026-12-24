@@ -87,7 +87,7 @@ use queue::{Condition, Entry, Lane, Queue};
 use std::{
     cell::Cell,
     collections::{BTreeMap, BTreeSet},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
@@ -340,6 +340,8 @@ pub(crate) struct Supervisor {
     shutdown: Duration,
     /// The clock the shutdown deadline runs on.
     deadlines: Deadlines,
+    /// The runtime directory every client's socket is in.
+    runtime: PathBuf,
     /// How many rounds the supervisor thread has finished: the tests'
     /// barrier.
     #[cfg(test)]
@@ -353,6 +355,7 @@ impl Supervisor {
         let (report, reports) = mpsc::channel();
         let (waits, waiting) = mpsc::channel();
         let (shutdown, deadlines) = (context.shutdown, Arc::clone(&context.deadlines));
+        let runtime = context.runtime.clone();
         let backlog = Arc::new(Backlog::<SessionAt>::default());
         let reserved = Arc::new(AtomicU64::new(0));
         let rounds = Arc::new(Rounds::default());
@@ -379,6 +382,7 @@ impl Supervisor {
             waiting,
             shutdown,
             deadlines,
+            runtime,
             #[cfg(test)]
             rounds,
             thread: Some(thread),
@@ -401,6 +405,11 @@ impl Supervisor {
     /// ([`footprint`]): its client may be drained into them again.
     pub(crate) fn processed(&self, id: &SessionAt, bytes: usize) {
         self.backlog.release(id, bytes);
+    }
+
+    /// The runtime directory every client's socket is in.
+    pub(crate) fn runtime(&self) -> &Path {
+        &self.runtime
     }
 
     /// Asks for a passive client for `subject`'s session.
@@ -1856,8 +1865,10 @@ impl State {
         let attempt = self.attempts.get(&id).copied().unwrap_or_default();
         let delay = backoff::delay(self.context.retry, attempt, backoff::random());
         self.attempts.insert(id.clone(), attempt.saturating_add(1));
+        // Read before the record: a clock moved after it makes the retry due.
+        let due = self.now() + delay;
         tracing::info!(session = %id, delay_ms = delay.as_millis(), "client retry scheduled");
-        self.retrying.insert(id, (self.now() + delay, subject));
+        self.retrying.insert(id, (due, subject));
     }
 
     /// Each retry whose backoff has passed starts again: a fresh client

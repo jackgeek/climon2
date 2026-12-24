@@ -3,8 +3,8 @@
 This document says how Windows code is checked: which CI jobs run, how
 Windows-only source meets the same quality thresholds as the rest of climon2,
 and what a release needs from Windows before it is published. It is for
-contributors. The Test job (see [Pull request jobs](#pull-request-jobs)), its change trigger, the
-registry's Windows arm and the source check are built
+contributors. The Test job (see [Pull request jobs](#pull-request-jobs)), its
+change trigger and the source check are built
 ([#313](https://github.com/jackgeek/climon2/issues/313)), and so is the
 Quality job with everything [the native-only gate on Windows](#the-native-only-gate-on-windows)
 needs ([#314](https://github.com/jackgeek/climon2/issues/314)), and the
@@ -14,10 +14,9 @@ harness's Windows host, whose own tests the Test job runs
 ([#329](https://github.com/jackgeek/climon2/issues/329)), which so far tests
 the installer and the download script on the zip. The Test job runs the
 tests that build on Windows, the Windows forms of the session suites among
-them ([#328](https://github.com/jackgeek/climon2/issues/328)); since the
-Windows switch ([#1663](https://github.com/jackgeek/climon2/issues/1663)) it
+them ([#328](https://github.com/jackgeek/climon2/issues/328)). It
 runs on `main`, tags and releases, and a pull request runs the Smoke,
-Platform and Scenarios jobs instead. The Quality job runs the Platform job's
+Platform and Scenarios jobs instead ([#1663](https://github.com/jackgeek/climon2/issues/1663)). The Quality job runs the Platform job's
 packages, listed as `PLATFORM_SUITE` in `xtask/src/quality.rs`. The
 session suites in `climon2-e2e` and the monitor acceptance matrix's own
 suites do not build there yet, and the Archive job
@@ -39,33 +38,24 @@ matter most:
 
 - **Shared source** is compiled on every platform. **Windows-only source** is
   compiled only on Windows.
-- A **registered native file** is a source file listed in xtask's native-source
-  registry as belonging to one operating system. Today the registry lists
-  `linux.rs` and `macos.rs` files, and twenty-three `windows.rs` files:
-  `crates/climon2-platform/src/pty.windows.rs`, which hosts the
-  session's command in the bundled ConPTY and its session job;
-  `crates/climon2-platform/src/peer.windows.rs`, the daemon's
-  connections ([#317](https://github.com/jackgeek/climon2/issues/317));
-  `crates/climon2-platform/src/handoff.windows.rs`, the CLI's spawn-and-wait
-  hand-off to the client ([#321](https://github.com/jackgeek/climon2/issues/321),
-  which also gave the Windows wait, now the platform file
-  `crates/climon2-platform/src/waiting.windows.rs`, its waits on events);
-  `crates/climon2-launcher/src/handoff/windows.rs`, the launcher's
-  hand-off; `crates/climon2-install/src/windows.rs` and
+- A **platform file** is a source file compiled for one operating system, or
+  for Linux and macOS. Its name says which by a suffix, so a **Windows platform
+  file** is a `.windows.rs` file
+  ([Platform files](../architecture/platform-files.md)). The launcher and the
+  installer keep their own layout, so their files for one system carry no
+  suffix and are listed in `xtask/src/native-sources.txt`. This document
+  counts their three Windows files as Windows platform files too:
+  `crates/climon2-launcher/src/handoff/windows.rs`, the launcher's hand-off,
+  and `crates/climon2-install/src/windows.rs` and
   `crates/climon2-install/src/user_path/windows.rs`, the installer and its
-  user PATH edit ([#329](https://github.com/jackgeek/climon2/issues/329)); and
-  `crates/climon2-platform/src/handover.windows.rs`, which hands the relay's
-  listener and home lock to the relay of the new version and waits for it
-  ([#551](https://github.com/jackgeek/climon2/issues/551),
-  [#1763](https://github.com/jackgeek/climon2/issues/1763)).
+  user PATH edit ([#329](https://github.com/jackgeek/climon2/issues/329)).
 - **CRAP** is a score combining a function's complexity with how little of it
   tests cover; climon2 requires 5 or less. **Mutation testing** changes the
   code in small ways (each change is a **mutant**) and reruns the tests: a
   mutant the tests catch is **killed**, one they miss is a **survivor**.
   climon2 requires zero survivors.
 - The **native-only gate** is `cargo xtask mutate --native-only`: CRAP and
-  mutation over the registered native files of the machine it runs on. macOS
-  CI runs it today.
+  mutation over the platform files of the machine it runs on.
 - A [release gate](../../../GLOSSARY.md) is a check that must pass before a version
   is released. [Release qualification](../../../GLOSSARY.md) is the release gate
   that runs every scenario on the exact archives about to be published and
@@ -93,18 +83,21 @@ Windows has four kinds of job, as macOS has
 ([#1612](https://github.com/jackgeek/climon2/issues/1612),
 [#1663](https://github.com/jackgeek/climon2/issues/1663)). Two always run;
 two run only when the change affects Windows (see
-[When a change affects Windows](#when-a-change-affects-windows)):
+[When a change affects Windows](#when-a-change-affects-windows)). The full
+tests, in the Test and Test hooks jobs, run on `main`, and on a pull request that
+changes a **Windows-only test file**: a test file no other system compiles, such
+as `exec_windows.rs`:
 
 | Job | When | What it does |
 | --- | --- | --- |
-| Dist | Always | Builds the release zip with `cargo xtask dist`, after testing that command's own checks and `cargo xtask install` |
+| Dist | Always | Builds the release zip with `cargo xtask dist`, after testing that command's own checks and `cargo xtask install`; also the mutation runner's Windows tests, `xtask/tests/mutation_runner_windows.rs` ([#2043](https://github.com/jackgeek/climon2/issues/2043)) |
 | Smoke | Always | The smoke test, `smoke_windows.rs`, against that exact zip |
 | Platform | When affected | The whole `climon2-platform` package, the launcher's and the installer's tests, and clippy over those three packages |
 | Scenarios | When affected | The platform scenarios, `scenarios_windows.rs` and `scenarios_windows_relays.rs`, against that exact zip |
 | Archive | When affected and packaging changed | The installer's archive tests and an `install.ps1` smoke test on that exact zip, under Windows PowerShell 5.1 and PowerShell 7 |
 | Quality | When affected | The native-only gate over Windows platform files; during development, only when its own switch is on (see [The Quality job during development](#the-quality-job-during-development)) |
-| Test | `main`, tags and releases | The full Windows tests: every workspace test that builds on Windows, the CLI's Windows suites and the harness's host-model scenarios among them, the smoke test against the zip ([#321](https://github.com/jackgeek/climon2/issues/321)) |
-| Test hooks | `main`, tags and releases | The CLI's Windows suites that check more in a test build than against the zip, run against a test build's programs ([#1827](https://github.com/jackgeek/climon2/issues/1827)) |
+| Test | `main`, tags and releases; a changed Windows-only test file | The full Windows tests: every workspace test that builds on Windows, the CLI's Windows suites and the harness's host-model scenarios among them, the smoke test against the zip ([#321](https://github.com/jackgeek/climon2/issues/321)) |
+| Test hooks | `main`, tags and releases; a changed Windows-only test file | The CLI's Windows suites that check more in a test build than against the zip, run against a test build's programs ([#1827](https://github.com/jackgeek/climon2/issues/1827)) |
 
 The Test job runs the CLI's Windows suites against the release zip, whose
 programs have no **test hooks**: code, compiled only into test builds, that a
@@ -118,8 +111,13 @@ zip, so it runs beside the Test and Dist jobs
 suites in `check.yml`, and `xtask/tests/workflows/windows.rs` fails when a suite
 that asks whether it runs against a zip is missing from that list.
 
-A test that runs only in the Test or Test hooks job is not run on Windows for a
-pull request. A push to `main` runs it within the hour, so a difference that
+A pull request that changes a Windows-only test file runs the Test and Test
+hooks jobs, unless Platform, Smoke or Scenarios already runs that file, and has
+Platform and Scenarios beside them
+([#2009](https://github.com/jackgeek/climon2/issues/2009);
+[Quality runners](../quality-runners.md#one-systems-test-files) says how such a
+file is recognised). For any other pull request, a test that runs only in the
+Test or Test hooks job is not run on Windows. A push to `main` runs it within the hour, so a difference that
 shows only on Windows is caught there; a failure on `main` gets its own ticket,
 ahead of other work (owner decision on
 [#1663](https://github.com/jackgeek/climon2/issues/1663), 2026-12-21). The
@@ -140,22 +138,14 @@ against, they run.
 A pull request into a feature branch, `feature/*`, runs Platform and
 Scenarios (with Dist and Smoke, whose zip Scenarios tests) only when its
 change affects Windows, and no Windows job otherwise. Quality never runs on
-such a pull request: the owner's machines gate a feature's stack (see
-[Quality runners](../quality-runners.md#feature-branches)). A pull request
-into one of the monitor links feature's `monitor-links/*` ticket branches
-also runs Windows's Platform and Scenarios when its head is a branch of
-Stack W, the feature's Windows work, whose branches are named
-`monitor-links/win-*`; a manual run of `quality.yml` on the top of a stack of
-Stack W branches runs the Linux gate and then, if it passed, the native-only
-gate on the owner's Windows machine, each against
-`origin/feature/monitor-links` (see
-[Quality runners](../quality-runners.md#the-monitor-links-features-branches)).
+such a pull request (see
+[Quality runners](../quality-runners.md#feature-branches)).
 
 ### When a change affects Windows
 
 A change affects Windows when it changes any of:
 
-- a Windows platform file: a `.windows.rs` file, or a registered Windows file;
+- a Windows platform file;
 - anything else in `crates/climon2-platform/`, or a workspace package it
   depends on;
 - the launcher or the installer;
@@ -177,7 +167,7 @@ The Quality job is off for pull requests and pushes to `main`. It was turned
 off while Windows support was built. A run takes 25 to 50 minutes, and each round
 of fixes waited for one. The gate runs on the Windows development VM instead
 (see [Running the gate locally](#running-the-gate-locally)), and each pull
-request that changes a registered Windows file reports its result. This was
+request that changes a Windows platform file reports its result. This was
 the owner's decision on 2026-11-22.
 
 A second repository variable, `CLIMON2_WINDOWS_QUALITY`, turns the job back
@@ -204,7 +194,7 @@ cargo xtask mutate --native-only
 ```
 
 - `CLIMON2_MUTATION_BASE` makes the gate mutate the functions changed since
-  `main` in the registered Windows files, as the job does on a pull request.
+  `main` in the Windows platform files, as the job does on a pull request.
 - `CLIMON2_NATIVE_MUTATION_WORKERS` caps the workers. Without it the gate uses
   one per CPU, up to 16. The gate's job uses 8, which left 18 GB of the VM's
   30 GB free. Use 2 when another build or gate is running.
@@ -243,8 +233,7 @@ these tests cover.
 
 ## Source ownership
 
-Windows-only code lives only in registered `windows.rs` files, listed
-explicitly as the Linux and macOS files are, or in `.windows.rs` platform files.
+Windows-only code lives only in Windows platform files.
 The `platform_files` workspace test, which runs on Linux as part of the
 [ticket gate](../../../GLOSSARY.md), fails on a platform condition anywhere
 else, because such code would be compiled only on Windows and mutated nowhere.
@@ -253,7 +242,7 @@ else, because such code would be compiled only on Windows and mutated nowhere.
 | Source | Tests must pass on | CRAP and mutation run on |
 | --- | --- | --- |
 | Shared | Linux, macOS, Windows | the Linux development host |
-| Registered Windows files | Windows | Windows CI, by the native-only gate |
+| Windows platform files | Windows | Windows CI, by the native-only gate |
 | The harness's Windows host (`climon2-test-term`) | Windows | nowhere: it is test code, as on every platform |
 
 A test of shared source that fails only on Windows blocks the pull request.
@@ -262,7 +251,7 @@ Ownership of that source does not move.
 ## The native-only gate on Windows
 
 The gate needs three changes before its result means anything on Windows.
-Since the Windows switch it covers and judges with what the Platform job
+The gate covers and judges with what the Platform job
 runs: the installer's, the launcher's and the `climon2-platform` package's
 tests, each run on its own
 ([#1613](https://github.com/jackgeek/climon2/issues/1613),
@@ -299,13 +288,11 @@ gate fails unless both come out exactly so.
 process ended by `TerminateProcess` keeps its coverage counters, and fails if
 it does not; the daemon is often ended that way in tests.
 
-**Uncovered mutants.** A `.windows.rs` file is Windows's own by its suffix,
-as a `windows.rs` file is by its registry line. A mutant of a `.windows.rs`
-file on a line the gate's coverage run shows no test reaching fails the gate,
-as a survivor does
-([#1613](https://github.com/jackgeek/climon2/issues/1613)). Registered files
-without the suffix keep the old rule, where such a mutant is skipped. On
-Windows the coverage run is the `PLATFORM_SUITE` runs. `cargo xtask
+**Uncovered mutants.** A mutant of a `.windows.rs` file on a line the
+gate's coverage run shows no test reaching fails the gate, as a survivor does
+([#1613](https://github.com/jackgeek/climon2/issues/1613)). In the launcher's
+and the installer's listed files such a mutant is skipped. On Windows the
+coverage run is the `PLATFORM_SUITE` runs. `cargo xtask
 uncovered-platform-mutants` prints the mutants that the `climon2-platform`
 package's tests alone leave uncovered.
 
@@ -346,11 +333,11 @@ by name, so another user who can write in the same folder could swap `c2t` for
 a junction between a check and its use. `CLIMON2_TEST_SHORT_ROOT` must
 therefore name a folder only you can write to.
 
-**Cost.** When no registered Windows file changed, the gate exits before doing
-any mutation work. A release mutates every registered Windows file. That run
+**Cost.** When no Windows platform file changed, the gate exits before doing
+any mutation work. A release mutates every Windows platform file. That run
 is measured in the first implementation slice against a budget of 90 minutes;
 over budget, the files are split across parallel jobs. Its first measurement,
-on [#343](https://github.com/jackgeek/climon2/pull/343) with one registered
+on [#343](https://github.com/jackgeek/climon2/pull/343) with one
 Windows file and no mutation sites in it, took 8.5 minutes on `windows-2025`
 (11 minutes for the whole job). Every run of the Quality job writes its time
 to the job summary, and a release run compares it with the budget there.
@@ -397,7 +384,7 @@ of these from Windows:
 1. Test, Test hooks, Archive, Smoke, Platform and Scenarios pass. The Release workflow
    calls the checks for its tag, which always run every Windows job: a tag
    and a release are no pull request, so Windows runs in full.
-2. The native-only gate passes over every registered Windows file, after the
+2. The native-only gate passes over every Windows platform file, after the
    sentinel and coverage probes: Release calls the checks with `mutate_all`,
    which runs the Quality job's `cargo xtask mutate --native-only
    --mutate-all` on `windows-2025` whatever `CLIMON2_WINDOWS_QUALITY` says.

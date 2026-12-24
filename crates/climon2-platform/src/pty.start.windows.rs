@@ -124,9 +124,10 @@ pub(in crate::pty) fn exec_helper(_arguments: &[OsString]) -> u8 {
     125
 }
 
-/// The Ctrl+Break helper: `arguments` is the leader's PID alone. It exits 0
-/// once the event was generated, and 125, as an invalid invocation does,
-/// when it was not.
+/// The Ctrl+Break helper: `arguments` is the leader's PID alone. It waits for
+/// a leader that has still to join its console (#1788). It exits 0 once the
+/// event was generated, and 125, as an invalid invocation does, when it was
+/// not.
 pub(in crate::pty) fn break_helper(arguments: &[OsString]) -> u8 {
     let [leader] = arguments else {
         return 125;

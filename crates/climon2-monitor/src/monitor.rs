@@ -478,6 +478,12 @@ impl Monitor {
         answered.then(|| self.supervisor.given())
     }
 
+    /// The runtime directory this monitor uses: the one `runtime.directory`
+    /// names, else climon2's own for its home (#134).
+    pub fn runtime(&self) -> &std::path::Path {
+        self.supervisor.runtime()
+    }
+
     /// Every remembered relay, as the links dialog lists it (#512).
     pub fn relays(&self) -> Vec<RelayView> {
         self.remote.listed()
@@ -645,8 +651,12 @@ impl Monitor {
 
     /// Resize goes only to a selected controller, at the size its own
     /// holder's view can show it, and only while that has room for one.
+    /// Control owed since the session's client opened is asked for first
+    /// ([`Terminal::due`], #1963).
     fn resize(&mut self, consumer: &dyn Consumer) {
         for (id, desire) in self.holders.sizes(consumer) {
+            let due = self.terminal(&id).due();
+            self.request(&id, due);
             let request = self.terminal(&id).resize(desire);
             self.request(&id, request);
         }

@@ -7,8 +7,8 @@ it.
 A change **affects** a system when it touches any of:
 
 - a platform file of that system: one whose name carries the suffix
-  `.macos.rs` or `.unix.rs` (macOS) or `.windows.rs` (Windows), or one still
-  listed for that system in the registry, `xtask/src/native-sources.txt`.
+  `.macos.rs` or `.unix.rs` (macOS) or `.windows.rs` (Windows), or a launcher or
+  installer file listed for that system in `xtask/src/native-sources.txt`.
   A platform file affects only its own systems, wherever it lives;
 - anything else in `crates/climon2-platform/`, or in a workspace package it
   depends on (its normal and build dependencies, followed through);
@@ -16,19 +16,38 @@ A change **affects** a system when it touches any of:
 - that system's smoke test, platform scenarios or their support code;
 - the build and gate machinery.
 
+A pull request that affects a system runs its Platform and Scenarios jobs, which
+leave out most of the test files only that system compiles. So a change to such
+a file **needs the full tests** of its system (#2009) when none of those jobs
+runs the file. It is recognised by its path, because merge-ready knows only the
+paths a pull request changes:
+
+- a file in a package's `tests/` folder with `windows` or `macos` as a word of
+  its own name or of a folder's below `tests/`: `exec_windows.rs`,
+  `shared_home_windows/faults.rs`;
+- a unit test file with that system's suffix: `running.windows.tests.rs`;
+- a helper that only such files include, listed in `ONE_SYSTEM_HELPERS`.
+
+`xtask/tests/one_system_tests.rs` reads what each test file is compiled for and
+what each job runs, and fails when a file breaks this convention. A file that
+Linux compiles too, a `cfg(unix)` one included, needs no full tests: the pull
+request's Linux job runs it.
+
 With no diff to judge (no base, a base of zeros, a base git cannot read),
-every system is affected.
+every system is affected and needs its full tests.
 
 The developer's own machines (point 14) **mutate** a push when it touches a
-platform file of their own system alone: a `.macos.rs` file or a registered
-macOS file for the MacBook, a `.windows.rs` file or a registered Windows file
+platform file of their own system alone: a `.macos.rs` file or a listed
+macOS file for the MacBook, a `.windows.rs` file or a listed Windows file
 for the Windows machine. A `.unix.rs` file is mutated by the Linux gate only.
 
 Usage:
     python3 tools/affected.py [--machines] [<base>]
     python3 tools/affected.py [--machines] --paths < paths
 
-Prints `macos=true|false` and `windows=true|false`. With a base, the paths are
+Prints `macos=true|false` and `windows=true|false`, and without `--machines` also
+`macos_full=true|false` and `windows_full=true|false`: whether the change needs
+that system's full tests. With a base, the paths are
 those changed since the merge base of <base> and HEAD.
 """
 
@@ -37,6 +56,7 @@ from functools import lru_cache
 from pathlib import Path, PurePosixPath
 import subprocess
 import json
+import re
 import sys
 
 try:
@@ -73,18 +93,26 @@ BOTH = (
     "install.ps1",
 )
 
-# Each system's smoke test, platform scenarios and their support code.
-TESTS = {
+# Each system's smoke test and platform scenarios, which its Smoke and Scenarios
+# jobs run.
+ARCHIVE_TESTS = {
     "macos": (
         "crates/climon2-e2e/tests/smoke_macos.rs",
         "crates/climon2-e2e/tests/scenarios_macos.rs",
-        "crates/climon2-e2e/tests/support/",
     ),
     "windows": (
         "crates/climon2-cli/tests/smoke_windows.rs",
         "crates/climon2-cli/tests/scenarios_windows.rs",
         # The scenarios split by topic: relay and hub monitor (#1661).
         "crates/climon2-cli/tests/scenarios_windows_relays.rs",
+    ),
+}
+
+# Those tests and their support code.
+TESTS = {
+    "macos": ARCHIVE_TESTS["macos"] + ("crates/climon2-e2e/tests/support/",),
+    "windows": ARCHIVE_TESTS["windows"]
+    + (
         "crates/climon2-cli/tests/support/",
         # The harness's Windows host, which the Windows tests drive.
         "crates/climon2-test-term/src/windows.rs",
@@ -94,6 +122,15 @@ TESTS = {
         # with (WIN-14).
         "crates/climon2-link-peers/",
     ),
+}
+
+# The packages whose tests each system's Platform job runs whole.
+PLATFORM_JOB = (PLATFORM + "/", "crates/climon2-launcher/", "crates/climon2-install/")
+
+# Helpers that only one system's test files include, though no name says so.
+ONE_SYSTEM_HELPERS = {
+    "macos": (),
+    "windows": ("crates/climon2-cli/tests/support/",),
 }
 
 
@@ -110,7 +147,7 @@ def suffix_systems(path):
 
 @lru_cache(maxsize=None)
 def registry():
-    """Each registered native file's system."""
+    """The system of each launcher or installer file the list names."""
     text = (ROOT / REGISTRY).read_text(encoding="utf-8")
     return dict(reversed(line.split(" ", 1)) for line in text.splitlines() if line)
 
@@ -211,6 +248,25 @@ def affects(path):
     return {system for system in SYSTEMS if any(_matches(path, p) for p in TESTS[system])}
 
 
+def one_system_tests(path):
+    """The systems among `SYSTEMS` that alone compile the test file `path`."""
+    systems = {s for s in SYSTEMS if any(_matches(path, p) for p in ONE_SYSTEM_HELPERS[s])}
+    within = re.fullmatch(r"crates/[^/]+/tests/(.+)\.rs", path)
+    if within:
+        systems |= set(SYSTEMS) & set(re.split(r"[/_.]", within[1]))
+    elif path.endswith(".tests.rs"):
+        systems |= suffix_systems(path) or set()
+    return set(SYSTEMS) & systems if len(systems) == 1 else set()
+
+
+def needs_full_tests(path):
+    """The systems whose full tests a change to `path` needs: it is a test file
+    only that system compiles, and no smaller job of that system runs it."""
+    if path.startswith(PLATFORM_JOB):
+        return set()
+    return {system for system in one_system_tests(path) if path not in ARCHIVE_TESTS[system]}
+
+
 def mutates(path):
     """The developer's own macOS and Windows machines a change to `path` mutates on."""
     systems = platform_file(path) or set()
@@ -242,16 +298,17 @@ def changed(base):
 
 
 def main(args):
-    rule = affects
+    rules = {"": affects, "_full": needs_full_tests}
     if args[:1] == ["--machines"]:
-        rule, args = mutates, args[1:]
+        rules, args = {"": mutates}, args[1:]
     if args == ["--paths"]:
         paths = sys.stdin.read().splitlines()
     else:
         paths = changed(args[0] if args else "")
-    systems = affected(paths, rule)
-    for system in SYSTEMS:
-        print(f"{system}={'true' if system in systems else 'false'}")
+    for suffix, rule in rules.items():
+        systems = affected(paths, rule)
+        for system in SYSTEMS:
+            print(f"{system}{suffix}={'true' if system in systems else 'false'}")
 
 
 if __name__ == "__main__":

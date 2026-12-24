@@ -78,6 +78,27 @@ pub(crate) fn verify(folder: &Path, log: &str) -> io::Result<()> {
     Err(io::Error::other(report))
 }
 
+/// What to say of the mutants whose tests were stopped for the memory they held, of the runs
+/// recorded in `folder`: each mutant, and what held it. None where there is none. They count
+/// as killed, but a test that takes memory without end is worth finding (#2037).
+pub(crate) fn stopped_for_memory(folder: &Path) -> io::Result<Option<String>> {
+    let mut stopped = Vec::new();
+    for entry in fs::read_dir(folder)? {
+        let text = String::from_utf8_lossy(&fs::read(entry?.path())?).into_owned();
+        let mutant = text.lines().next().unwrap_or_default();
+        let held = text.lines().filter_map(|line| line.strip_prefix("memory "));
+        stopped.extend(held.map(|held| format!("\n  {mutant}: {held}")));
+    }
+    stopped.sort();
+    Ok((!stopped.is_empty()).then(|| {
+        format!(
+            "{} mutants were stopped for memory, and count as killed:{}",
+            stopped.len(),
+            stopped.concat()
+        )
+    }))
+}
+
 /// The files of which `log` reports more mutants killed than `kills` holds.
 fn unproven(log: &str, kills: &BTreeMap<String, usize>) -> Vec<String> {
     let mut reported: BTreeMap<String, usize> = BTreeMap::new();
@@ -165,6 +186,28 @@ mod tests {
         assert!(
             error.contains("crates/a/src/lib.rs: 2 mutants reported killed, 1 by a build or test"),
             "{error}"
+        );
+    }
+
+    /// #2037: such a run is a kill like any other, and the log names its mutant.
+    #[test]
+    fn mutants_stopped_for_memory_are_kills_and_are_named() {
+        let folder = tempfile::tempdir().unwrap();
+        fs::write(folder.path().join("failed"), "").unwrap();
+        fs::write(folder.path().join("1.run"), BUILD).unwrap();
+        assert_eq!(stopped_for_memory(folder.path()).unwrap(), None);
+
+        let stopped = "crates/a/src/lib.rs:9\nrunning test --lib\nmemory its tests held 9 MiB\n\
+                       killed test --lib exit 137\n";
+        verdict(&[BUILD, stopped, SURVIVOR]).unwrap();
+        fs::write(folder.path().join("2.run"), stopped).unwrap();
+        let earlier = stopped.replace(":9", ":3");
+        fs::write(folder.path().join("3.run"), earlier).unwrap();
+        assert_eq!(
+            stopped_for_memory(folder.path()).unwrap().unwrap(),
+            "2 mutants were stopped for memory, and count as killed:\n  \
+             crates/a/src/lib.rs:3: its tests held 9 MiB\n  \
+             crates/a/src/lib.rs:9: its tests held 9 MiB"
         );
     }
 

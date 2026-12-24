@@ -228,6 +228,12 @@ const REPEATS: &[Case] = &[
         "\x1b[3b",
     ),
     case(
+        "a character erased since, below a full row",
+        (4, 2),
+        "abcdz\x1b[2;1H\x1b[K\x1b[1;1H",
+        "\x1b[3b",
+    ),
+    case(
         "a character erased since, over a coloured screen",
         (4, 2),
         "\x1b[44m\x1b[2Jz\r\x1b[K",

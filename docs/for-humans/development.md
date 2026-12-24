@@ -67,7 +67,10 @@ has; macOS has one, Apple's vim and `less` in a session, and Windows's are the
 console, shell, relay and hub monitor scenarios in its two scenario files
 ([Windows quality](windows/quality.md)). `tools/affected.py` decides when a
 change affects macOS or Windows ([Quality runners](quality-runners.md)). A
-push to `main`, a tag and a release also run the full test suite on both
+pull request that changes a test file only one of them compiles, such as
+`exec_windows.rs`, also runs that system's full test suite
+([One system's test files](quality-runners.md#one-systems-test-files)). A
+push to `main`, a tag and a release run the full test suite on both
 systems, and the end-to-end tests against their final archives, so a
 difference that shows only on one of them is found on `main`.
 
@@ -99,8 +102,9 @@ The [quality runners](quality-runners.md) run two more checks:
   **survivor**.
 
 Linux checks shared and Linux-only source. Windows and macOS check their
-own registered files with `cargo xtask mutate --native-only`. A push that
-changes only shared source needs neither native mutation runner.
+own [platform files](architecture/platform-files.md), and the launcher's and
+the installer's files for that system, with `cargo xtask mutate --native-only`.
+A push that changes only shared source needs neither native mutation runner.
 `tools/affected.py` holds the rules for which machines a push needs and for
 when a change affects macOS or Windows
 ([Quality runners](quality-runners.md)). This does
@@ -270,7 +274,8 @@ It comes in two levels:
 
 `--mutate-all` mutates every shipped file whole, at either level.
 `cargo xtask mutate`, which the [quality runners](quality-runners.md) run,
-chooses as the ticket gate does, and does not measure load.
+chooses as the ticket gate does, and also chooses the functions that a file's
+changed tests name. It does not measure load.
 
 **Platform files.** A **platform file** holds code for one kind of operating
 system and is named by its suffix: `.unix.rs`, `.linux.rs`, `.macos.rs` or
@@ -343,8 +348,11 @@ not pull in its own changes. For committed work, set it to the target branch
 or the merge base, for example
 `CLIMON2_MUTATION_BASE=origin/main cargo xtask check --full`.
 
-Code for one platform must live in source files registered for that platform.
-Shared files must not hide macOS-only code that Linux cannot check.
+Code for one platform must live in a [platform
+file](architecture/platform-files.md), which the gate knows by its suffix, such
+as `.macos.rs`. The launcher and the installer keep their own layout:
+`xtask/src/native-sources.txt` lists their files for one platform. Shared files
+must not hide macOS-only code that Linux cannot check.
 
 ## Building release archives
 

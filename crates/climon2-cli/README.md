@@ -177,7 +177,8 @@ by its scenario ID, in the Scenarios job of a pull request whose change
 affects Windows. Both run against the zip `CLIMON2_E2E_ARCHIVE` names. The
 files they were cut from, and the CLI's other Windows tests, run in the full
 Windows Test job on a push to `main`, a tag and a release (owner decision on
-#1663, 2026-12-21). Those that check more in a test build than against the zip
+#1663, 2026-12-21), and on a pull request that changes one of them or
+`tests/support/` (#2009). Those that check more in a test build than against the zip
 run again beside it on programs built with their test hooks, in the Windows
 Test hooks job (#1827). The smoke test also judges a mutant of the launcher's or
 the installer's listed Windows file; the platform scenarios stay out of each
@@ -361,8 +362,8 @@ clock of their own past the product's:
 - `a_resize_while_the_prompt_waits_is_the_size_the_session_starts_at`
   (#437; uses `CLIMON2_CLI_HOLD`). `tests/exec_windows.rs` has a test of the
   same name, and also
-  `a_nested_session_is_released_only_once_its_client_has_attached` (uses
-  `CLIMON2_CLI_HOLD`) and
+  `a_held_cli_leaves_its_session_without_a_client_until_it_goes_on`, which
+  shows what `CLIMON2_CLI_HOLD` holds back, and
   `the_tests_start_exec_outside_the_session_they_run_in`, which runs again
   with `CLIMON2_SESSION_ID` and `CLIMON2_SESSION_DEPTH` set and shows the
   tests' builders clear them.

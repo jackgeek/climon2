@@ -329,7 +329,7 @@ reach it and only the session's job can end it:
   it but its socket, carries the private descriptor and is no reparse point.
 
 These run in the Windows Test job only. None is the only test covering a
-registered Windows file, so they stay out of each mutant's test run
+Windows platform file, so they stay out of each mutant's test run
 (owner decision on #328, 2026-11-22).
 
 #### Scenarios with no Windows form

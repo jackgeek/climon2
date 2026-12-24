@@ -17,9 +17,8 @@ name: Quality
 # load it together; a test that fails under that load gets its own ticket.
 #
 # The base job asks tools/quality-scope.sh which gates a run has. A push to one
-# of the monitor links, TUI redo or TUI look feature's branches has none; a
-# manual run there gates a stack of ticket branches from its top (#488, #845,
-# #1455).
+# of the TUI look feature's branches has none; a manual run there gates a stack
+# of ticket branches from its top (#1455).
 #
 # Hold by default (#1733): a push to any other branch but main has gates only
 # while an open pull request that is not a draft has that branch as its head.
@@ -93,7 +92,7 @@ jobs:
             --jq 'if length == 0 then "none" elif any(.[]; .draft | not) then "ready" else "draft" end')
           echo "pr=$state" >> "$GITHUB_OUTPUT"
       # Which gates this run has and the commit they mutate against. A push to
-      # one of the monitor links feature's branches has none (#488).
+      # one of the TUI look feature's branches has none (#1455).
       - id: base
         env:
           EVENT: ${{ github.event_name }}

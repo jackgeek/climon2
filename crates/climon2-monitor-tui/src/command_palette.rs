@@ -839,6 +839,63 @@ mod tests {
         assert!(!palette.is_open());
     }
 
+    /// The palette drawn on a host `cols` wide, whose box is 60% of it.
+    fn narrow(palette: &CommandPalette, cols: u16) -> Buffer {
+        let mut buffer = Buffer::empty(Rect::new(0, 0, cols, 21));
+        let look = Look {
+            theme: Theme::new(None),
+            available: &available,
+            keys: &keys,
+            bell: true,
+            border: None,
+        };
+        palette.render(&look, Rect::new(0, 1, cols, 20), &mut buffer);
+        buffer
+    }
+
+    /// KEY-07 (pure supplement): on a narrow host an entry's keys are cut
+    /// to leave a space after its name.
+    #[test]
+    fn key_07_keys_cut_on_a_narrow_host_stay_a_space_from_the_name() {
+        let mut palette = CommandPalette::new(vec![EXIT], 64);
+        palette.open(Context::default());
+        // A box of 22 cells, 20 inside: the name's 16, a space and 3.
+        let lines = lines(&narrow(&palette, 37));
+        assert_eq!(lines[3].trim(), "│Exit the monitor Ct…│");
+    }
+
+    /// KEY-07 (pure supplement): the matched letters a cut name loses are
+    /// marked nowhere, not on the box's border beside it.
+    #[test]
+    fn key_07_letters_cut_off_a_name_do_not_mark_the_border() {
+        let mut palette = CommandPalette::new(vec![EXIT], 64);
+        palette.open(Context::default());
+        typed(&mut palette, "exit the mo");
+        // A box of 12 cells, 10 inside: the name's eleventh letter, the
+        // last one typed, would be on the border.
+        let buffer = narrow(&palette, 20);
+        let lines = lines(&buffer);
+        assert_eq!(lines[3].trim(), "│Exit the …│");
+        assert_eq!(buffer[(5, 3)].fg, Color::Yellow, "a letter in view");
+        assert_eq!(buffer[(15, 3)].symbol(), "│");
+        assert_eq!(buffer[(15, 3)].fg, Color::DarkGray, "the border's own");
+    }
+
+    /// KEY-07 (pure supplement): on a host too short to show any entry,
+    /// PageDown still moves by one, and Enter runs the entry it reached.
+    #[test]
+    fn key_07_page_down_moves_by_one_when_no_entry_fits() {
+        let mut palette = opened();
+        let short = Rect::new(0, 1, 80, 3);
+        let mut press = |bytes: &[u8]| {
+            let key = Routed::Key(Key::Bytes(bytes.to_vec()));
+            palette.input(&key, short, &available)
+        };
+        assert_eq!(press(b"\x1b[6~"), None);
+        let ran = press(b"\r").map(|run| run.command);
+        assert_eq!(ran, Command::all().nth(1));
+    }
+
     /// TST-07 (pure supplement): the palette names the bell's state in
     /// "Toggle bell", and every other command as it is.
     #[test]

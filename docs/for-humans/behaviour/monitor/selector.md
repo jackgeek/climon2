@@ -51,7 +51,9 @@ without a connected client is selected without acquiring
 ([#110](https://github.com/jackgeek/climon2/issues/110)), as is an Awaiting
 resources row (#120); disconnected and
 final rows are selected read-only
-([#116](https://github.com/jackgeek/climon2/issues/116)). The full selector of
+([#116](https://github.com/jackgeek/climon2/issues/116)). One of these whose
+client opens while it is still selected is acquired then
+([#1963](https://github.com/jackgeek/climon2/issues/1963)). The full selector of
 [#113](https://github.com/jackgeek/climon2/issues/113) is implemented: the
 always-focused search with its separator, `SkimMatcherV2` ordered-subsequence
 matching in row order, typed and pasted search text within `ui.search_bytes`,

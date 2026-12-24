@@ -62,6 +62,29 @@ fn a_quiet_sessions_daemon_takes_one_turn_per_clock_step_and_none_between() {
     end_by_kill(session);
 }
 
+/// #1461: a session that still waits for its first client sleeps between
+/// turns as any quiet session does. Its wait ends at a deadline on the
+/// session's clock, which a turn reads when the clock moves: over four of
+/// that wait's five seconds, in 250 ms steps, each step costs the one turn
+/// that read it. A daemon that looked every tick while it waited would
+/// take no such sleep.
+#[test]
+fn a_session_waiting_for_its_first_client_sleeps_between_turns() {
+    let (session, timers) = crate::timed_with("silent", |command, home| {
+        stand_status_clock(command, home);
+    });
+    advance(&session, 1);
+    advance(&session, 2);
+    let (turned, slept) = turns(&session);
+    for step in 1..=16 {
+        timers.set(step * 250);
+        advance(&session, 2 + step * 250);
+        let expected = (turned + step, slept + step);
+        assert_eq!(turns(&session), expected, "turns and sleeps by step {step}");
+    }
+    end_by_kill(session);
+}
+
 /// Has the command of `closes-terminal` do `word`.
 fn tell(session: &Session, word: &str) {
     std::fs::write(session.directory.path().join("go"), format!("{word}\n")).unwrap();

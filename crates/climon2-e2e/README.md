@@ -270,9 +270,9 @@ macOS and run against the final archive by the archive job:
   and `less` in a session: `installed_real_vim_edits_and_saves` and
   `installed_real_less_navigates_and_resizes`.
 
-Until the macOS switch, their twins in `tests/packaged.rs` run too, on
-Linux and macOS. At the switch `packaged.rs` becomes Linux-only and these
-two files are all macOS runs of this crate.
+They are all a pull request runs of this crate on macOS, unless it changes a
+test file only macOS compiles. A push to `main`, a tag and a release also run
+their twins in `tests/packaged.rs` there, with the rest of the crate's tests.
 
 ## Specification mapping
 
@@ -705,6 +705,11 @@ macOS. The monitor-link scenarios are
 | SEC-06 Pair: only the pinned key links, wherever the relay is; an impostor at the remembered address changes nothing | `tests/security.rs`: `sec_06_only_the_pinned_key_links_wherever_the_relay_is` |
 | ADV-02 Pair: each advertised session carries what it ran and nothing private, read by a stand-in hub monitor on a clock that stands still | `tests/advertisement.rs`: `adv_02_each_advertised_session_carries_what_it_ran_and_nothing_private` |
 | LOSS-02 and AUTH-04 Pair: the upgrade restart leaves each session to its succession, and the hub monitor links again without a PIN | `tests/upgrade.rs`: `loss_02_the_upgrade_restart_leaves_each_session_to_its_succession` |
+| LOSS-02 Pair and Fault (ADR 0019, #1312): a relay yields the session it controls for the hub monitor, once, before it leaves it at a lost link, and the session has no controller through the gap | `tests/loss.rs`: `loss_02_a_relay_yields_the_session_it_controls_before_it_leaves_it` |
+| LOSS-02 Pair, the upgrade restart (ADR 0019, #1312): a session the hub monitor shows and controls at the restart is yielded and goes back to its local attachment, which keeps it until the hub monitor links again and takes it once more | `tests/upgrade.rs`: `loss_02_the_upgrade_restart_hands_the_session_shown_back_to_its_attachment`; Windows: `climon2-cli`'s `tests/upgrade_windows.rs`, the same name |
+| STR-11 Pair (ADR 0019, #1312): the hub monitor yields a remote session it stops showing, keys reach only the session shown, and choosing it again takes control | `tests/yielding_link.rs`: `a_remote_session_the_hub_monitor_stops_showing_is_yielded` |
+| STR-12 Pair (#1913, #1312): a remote session that ends while yielded shows its outcome and its last screen | `tests/yielding_link.rs`: `a_remote_session_that_ends_while_yielded_shows_its_last_screen` |
+| STR-11 and LOSS-02 Relay (ADR 0019, #1312), a packaged relay, a real session daemon and stand-in hub monitors: without the link capability the relay sends no Yield; with it a Retake by the period held is granted, also after a link lost while controlling and while a local monitor holds a passive connection that a Leave alone would promote, and one by a period no longer the latest is declined | `tests/relay_limits.rs`: `a_retake_across_a_link_is_granted_only_while_no_period_started_since` |
 | PAIR-07 Pair: a hub monitor stopped by Ctrl+C before its first link never says paired and remembers nothing; the relay consumed the invitation and keeps it | `tests/pair.rs`: `pair_07_a_hub_monitor_stopped_before_its_first_link_is_kept_by_the_relay` |
 
 ### Deliberately reused preceding boundary evidence

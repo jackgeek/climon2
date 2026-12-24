@@ -785,6 +785,23 @@ mod tests {
         }
     }
 
+    /// LNK-02 (pure supplement): PageDown moves the highlight by one relay
+    /// when no row of the table shows: before it is first drawn, and on a
+    /// host too short for a row.
+    #[test]
+    fn lnk_02_page_down_moves_by_one_relay_when_no_row_shows() {
+        let listed = relays();
+        let mut dialog = opened();
+        let mut next = |wanted: usize, why: &str| {
+            inputs(&mut dialog, &[key(b"\x1b[6~")], &listed);
+            let relay = dialog.relay(&listed).unwrap().relay;
+            assert_eq!(relay, listed[wanted].relay, "{why}");
+            rendered(&dialog, &listed, 100, 6);
+        };
+        next(1, "not drawn yet");
+        next(2, "too short for a row");
+    }
+
     /// STA-09 and LNK-02 (pure supplement, #848): the STATE column draws
     /// each state but `Linked` in its state's colour and style, and only
     /// its own cells, on the highlighted row too.

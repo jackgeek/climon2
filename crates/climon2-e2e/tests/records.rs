@@ -374,8 +374,8 @@ fn top(monitor: &mut Terminal, what: &str, done: impl Fn(&str) -> bool) {
 /// That choice is the new monitor's to keep only while every link stays
 /// up: after a lost link, a monitor that controlled Alpha takes it back
 /// once its relay finds Alpha with no controller, and the new monitor's
-/// own take can fall between the two (#1312 replaces that test by a
-/// Retake). So no link here runs on real time (#1715).
+/// own take can fall between the two. So no link here runs on real time
+/// (#1715).
 fn started(hub: &Package, links: &StillLinks, known: &mut Vec<String>) -> (Terminal, String) {
     let mut monitor = hub_monitor_in(hub, json!({}), &links.monitor());
     lists(&mut monitor, &[&["Alpha"], &[RELAYED]]);
