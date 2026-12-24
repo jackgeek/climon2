@@ -8,7 +8,7 @@
 #lost {
   display: flex;
   position: relative;
-  z-index: 3;
+  z-index: 4;
   box-sizing: border-box;
   grid-area: 1 / 1 / -1 / -1;
   flex-wrap: wrap;

@@ -195,6 +195,9 @@ export class BrowsersPanel {
       (name) => asks.ask("browser_rename", { browser: setup().browser, name }, `The browser is now named ${name}.`),
     );
     const forget = button("Forget this browser", () => asks.forget(), "danger");
+    // By these names the two are found in the tab This browser.
+    this.renaming.parts[0].id = "browser-rename";
+    forget.id = "browser-forget";
     element("browser-acts").replaceChildren(...this.renaming.parts, forget);
     const start = () => asks.ask("pairing_start", { address: setup().address });
     element("pair-browser").addEventListener("click", start, { signal });

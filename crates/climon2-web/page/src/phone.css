@@ -56,7 +56,8 @@
   min-height: 48px;
 }
 
-#view.phone .acts button {
+#view.phone .acts button,
+#view.phone :is(.renaming input, #pair-name) {
   min-height: 44px;
 }
 

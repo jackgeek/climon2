@@ -343,7 +343,7 @@ for (const layout of LAYOUTS) {
       await opens(page, panel, layout);
       const tab = wide ? [] : [panel.tab];
       const all = panel.title
-        ? ["close-settings", panel.tab]
+        ? ["close-settings", panel.tab, ...(panel.controls ?? [])]
         : [...tab, "close-list", ...(panel.name === "Sessions" ? ["search", ...rows] : [])];
       await page.locator(`#${all[0]}`).focus();
       const walk = async (key: string) => {
