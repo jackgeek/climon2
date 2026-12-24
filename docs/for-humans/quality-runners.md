@@ -936,8 +936,12 @@ entry builds, as the CLI's tests start the daemon. Before any mutant runs,
 `tools/test-mutation.py` times each stage once, unloaded. On Windows that
 timing is not a run of its own: the mutator runs the unchanged suite once
 itself before it starts any mutant, and that run is the one timed. Each earlier stage
-then gets 10 times its run, and the mutant's whole run gets 10 times one run
-of the suite, which keeps it inside the mutator's own timeout. On Windows each
+then gets 10 times its run, and all of the mutant's tests together get 10
+times one run of the suite. Builds do not count: a slow one once left the tests
+after it no time, and they were ended at once and passed for hung
+([#2174](https://github.com/jackgeek/climon2/issues/2174)). The mutator's own
+timeout covers the builds too, and is 20 times its unmutated run, so that a
+hung test is ended by the script first. On Windows each
 entry of the suite also gets 10 times its own run, and at least a minute, so a
 mutant that makes one crate's tests hang ends after that entry's time, not
 after the whole suite's. A mutant that outlives a timeout counts as killed, as
@@ -960,8 +964,28 @@ several gigabytes and building every crate again, about a minute and a half
 for each file. Before any mutant runs, the gate builds and tests the unchanged
 source in one worker, to tell a broken worker from a killed mutant; that
 check has a kept build of the same kind. A kept build stays for the next
-gate, and starts again when `Cargo.lock` or `rust-toolchain.toml` changes.
+gate, and starts again when `Cargo.lock` or `rust-toolchain.toml` changes, or
+when it has passed [its limit](#the-builds-a-gate-keeps).
 Deleting `target/mutation-kept` is always safe.
+
+A worker's folder lies inside the checkout, so Cargo reads `.cargo/config.toml`
+in both and joins their lists of compiler flags. On Windows, the only system
+with flags there, that made the worker's flags differ from the gate's, and
+Cargo built every crate of the copy again. The gate now names the flags in
+`RUSTFLAGS`, which replaces both lists, so a worker uses what it copied.
+
+A kept build that starts again can take minutes on a busy PC, and the mutator's timeout covers
+a mutant's build as well as its tests. That timeout was 10 times a run in a
+build that was already made, so on a busy PC a worker's first mutant could
+reach it while still building. One Windows gate lost all 8 of its mutants that
+way ([#2168](https://github.com/jackgeek/climon2/issues/2168)). So on Windows
+the gate now builds the unchanged source in each worker's kept build before
+the mutator starts, under no timeout, and a mutant's own build makes only what
+that mutant changed. The log says how long each took:
+
+```text
+Made the build of worker-0 warm: 1.8s to copy or clean, 17.1s to build.
+```
 
 When a stage ends, whether it passed, failed or timed out, the script ends
 every process its tests started. That includes a `climon2-daemon` that left
@@ -1362,7 +1386,7 @@ The gate whose command that was had taken 80 minutes over the same 491
 mutants, also with 8 workers
 ([#1878](https://github.com/jackgeek/climon2/issues/1878)). The mutator prints
 its results only when it ends, so the log could not say why. Now each Linux
-gate and slice notes every build and test its workers run. Passed or failed,
+or Windows gate and slice notes every build and test its workers run. Passed or failed,
 it ends its step with a summary by `tools/mutation-timings.py`:
 
 - the mutants killed in each 5 minutes;
@@ -1372,7 +1396,7 @@ it ends its step with a summary by `tools/mutation-timings.py`:
 - the ten slowest builds and tests.
 
 The noted times are kept with the run, in the artifact
-`mutation-timings-linux`, or with a slice's log.
+`mutation-timings-linux` or `mutation-timings-windows`, or with a slice's log.
 
 **Copying the build.** Each worker starts from a copy of the gate's own build
 in `target/mutation-tests`. A copy leaves out the build's `tmp`, where tests
@@ -1444,8 +1468,10 @@ fails when a file vanishes while it copies.
 So on every platform the gate now asks for proof of each kill. Each mutant's
 run writes a file in `target/mutation-record` that says how it ended, and
 `cargo xtask` compares those files with the mutator's results. A kill needs a
-build or test of that mutant that failed, tests stopped for their
-[memory](#memory), or a test still running at the mutator's time limit. If anything else ended a run, such as a failed copy, the
+build in which one of its crates did not compile, a test that failed, tests
+stopped for their [memory](#memory), or a test still running at the mutator's
+time limit after all the time it was given. A build that fails for another
+reason, such as a command Cargo refuses, kills nothing. If anything else ended a run, such as a failed copy, the
 gate fails and gives the reason:
 
 ```text
@@ -1454,7 +1480,15 @@ gate fails and gives the reason:
 12 later mutants were not run
 ```
 
-The mutants after the first such failure are not run. The mutator's results
+A run the mutator's timeout ended during a build is no kill either. The report
+then also says how long that build had taken and what the timeout was:
+
+```text
+  crates/climon2-platform/src/process.windows.rs:62: its run was ended while `running build -p climon2-platform`, which began 45 s into the run and had taken about 334 s at the mutator's limit of 379 s for the whole run
+```
+
+After a run that failed by itself, such as in a copy, the later mutants are not
+run. The mutator's results
 are not shown, and its saved ones are deleted, so no later run reuses them.
 
 ## The Mac's test threads

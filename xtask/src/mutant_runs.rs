@@ -117,7 +117,7 @@ fn told<'a>(paths: impl IntoIterator<Item = &'a Path>, os: &str) -> Option<Strin
 }
 
 /// `path` with `/` between its parts on every system, as the worker names its source.
-fn slashed(path: &Path) -> String {
+pub(crate) fn slashed(path: &Path) -> String {
     let parts: Vec<_> = path
         .components()
         .map(|part| part.as_os_str().to_string_lossy())

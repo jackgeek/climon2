@@ -345,6 +345,8 @@ fn installed_library_reports_a_lost_leave_to_a_stopped_daemon_as_unconfirmed() {
     let daemon = package.metadata().daemon_pid;
     let mut startup = session.startup(&package, 8);
     startup["limits"] = json!({ "leave_ms": 300 });
+    let log = root.join("lost-leave.log");
+    startup["diagnostics"] = logged_to(&log);
     let steps = json!([
         { "do": "create", "startup": startup },
         { "do": "submit", "request": open(1, &REQUIRED, &["title-v1"]) },
@@ -352,11 +354,15 @@ fn installed_library_reports_a_lost_leave_to_a_stopped_daemon_as_unconfirmed() {
         { "do": "drain", "until": { "tag": INITIAL_METADATA } },
         { "do": "signal", "pid": daemon, "signal": "stop" },
         { "do": "shutdown" },
+        // The Leave's deadline is the only one left to keep.
+        kept_at(1, &log),
+        clock_at(301),
         { "do": "wait_run" },
         { "do": "finish" },
         { "do": "signal", "pid": daemon, "signal": "continue" },
     ]);
-    let report = script(&package, &root, steps);
+    let report = script(&package, &root, steps.clone());
+    assert_clock_moved(&report, &steps);
     assert_opened(
         step(&report, 3)["records"].as_array().unwrap(),
         1,
@@ -365,7 +371,7 @@ fn installed_library_reports_a_lost_leave_to_a_stopped_daemon_as_unconfirmed() {
     );
     assert_eq!(step(&report, 4), "signalled");
     assert_success(step(&report, 5));
-    let (records, terminal) = finished(step(&report, 7));
+    let (records, terminal) = finished(step(&report, 9));
     assert_eq!(records.len(), 1, "{records:#?}");
     assert_diagnostic(&records[0], 8, ORIGIN_LIBRARY, "timeout");
     assert_terminal(
@@ -374,7 +380,7 @@ fn installed_library_reports_a_lost_leave_to_a_stopped_daemon_as_unconfirmed() {
         (CLIENT_FAILED, RETRY_NONE, LEAVE_INDETERMINATE),
         Some((ORIGIN_LIBRARY, "timeout")),
     );
-    assert_eq!(step(&report, 8), "signalled");
+    assert_eq!(step(&report, 10), "signalled");
     assert_all_released(&report["ledger"]);
     session.end();
     package.assert_clean();
