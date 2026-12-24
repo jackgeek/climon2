@@ -14,8 +14,22 @@ interface Process {
   command: string;
 }
 
-/** The process `id` and all that it started, itself first. */
+/**
+ * The process `id` and all that it started, itself first. A browser also
+ * starts processes that soon end: one that is gone by now is left out.
+ */
 async function family(id: number): Promise<Process[]> {
+  try {
+    return await living(id);
+  } catch (error) {
+    if (["ENOENT", "ESRCH"].includes((error as NodeJS.ErrnoException).code ?? "")) {
+      return [];
+    }
+    throw error;
+  }
+}
+
+async function living(id: number): Promise<Process[]> {
   const command = (await readFile(`/proc/${id}/cmdline`, "utf8")).split("\0").join(" ").trim();
   const threads = await readdir(`/proc/${id}/task`);
   const started = await Promise.all(
