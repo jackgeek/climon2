@@ -32,6 +32,13 @@ impl Terminal {
         held.is_some_and(|held| held.reached)
     }
 
+    /// The connection is ending: whether keys were kept for the control
+    /// period held, which now never go (#2114).
+    pub(crate) fn forsakes_keys(&mut self) -> bool {
+        let kept = self.kept.take().zip(self.held);
+        kept.is_some_and(|(kept, held)| kept.period.same_period(held.authority))
+    }
+
     /// Keys the user typed for this session while [`Terminal::typing`]: the
     /// Input to submit now, or none while they wait for a restoration.
     pub(crate) fn typed(&mut self, bytes: &[u8]) -> Option<Request> {
@@ -66,13 +73,6 @@ impl Terminal {
         if refused && replaced && self.typing() {
             self.keep(bytes, |kept| &mut kept.refused);
         }
-    }
-
-    /// The connection is ending: whether keys were kept for the control
-    /// period held, which now never go (#2114).
-    pub(crate) fn forsakes_keys(&mut self) -> bool {
-        let kept = self.kept.take().zip(self.held);
-        kept.is_some_and(|(kept, held)| kept.period.same_period(held.authority))
     }
 
     /// Adds `bytes` to one end of what is kept for the control period held.

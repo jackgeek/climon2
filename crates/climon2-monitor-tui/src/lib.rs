@@ -367,11 +367,11 @@ impl Device {
             library::Event::Attention(_)
             | library::Event::Bell
             | library::Event::Clipboard(_)
+            // Said by a toast once #1511's toasts have landed (#2114).
+            | library::Event::Unconfirmed(_)
             | library::Event::Annotations(..)
             | library::Event::Presentation(..)
             | library::Event::Superseded(_)
-            // Said by a toast once #1511's toasts have landed (#2114).
-            | library::Event::Unconfirmed(_)
             // Only a consumer with several holders hears this (#1314).
             | library::Event::Refused { .. } => {}
         }
