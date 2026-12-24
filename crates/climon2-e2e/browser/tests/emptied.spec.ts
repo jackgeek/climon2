@@ -11,10 +11,11 @@
 // the page holds something at a moment the test knows. A sleeping page is
 // one whose clock jumps, and a page that is seen again is told so by the
 // test: no headless browser hides a page. There are no toasts and no
-// drafts yet (#1399, #1398, #1407).
+// unsaved annotations yet (#1399, #1407).
 import type { BrowserContext, Page } from "@playwright/test";
 import { connected, cut, lastHeard, waits, watched } from "../attempts";
 import type { Used } from "../blanket";
+import { composer, composes, field, press } from "../composing";
 import { FRAME, shows } from "../drawn";
 import { row, sessions, tell } from "../fed";
 import { given } from "../given";
@@ -165,6 +166,43 @@ test("WLOSS-05: ten minutes after it was last told something a page holds nothin
   await returns(page, context, clocks);
   await shows(page, clocks, newest);
   expect(said[2]).toEqual(said[1]);
+});
+
+test("WLOSS-05, WLOSS-04: the user's draft and earlier inserts outlive the ten minutes, unseen, and are there once the page is connected @all", async ({ page, context, web, clocks, used, browserName }) => {
+  const [draft, insert] = ["a draft of the user's", "an insert of the user's"];
+  used.sessionText(draft);
+  used.sessionText(insert);
+  await watched(page);
+  await page.setViewportSize(WIDE);
+  const program = await shown(page, web, clocks, used);
+  await composes(page);
+  await field(page).fill(insert);
+  await press(page, "Insert").click();
+  await program.gets(insert);
+  await composes(page);
+  await field(page).fill(draft);
+
+  const heard = await loses(page, context);
+  await passesUntil(page, clocks, heard + KEPT);
+  await emptied(page, UNCERTAIN);
+  // The page shows nothing but the bar, and its document does not hold the text either.
+  expect(await written(page, [draft, insert])).toEqual([]);
+  if (browserName === "chromium") {
+    expect(await remembered(page, [draft, insert])).toEqual([draft, insert]);
+  }
+
+  await returns(page, context, clocks);
+  await shows(page, clocks, "ready");
+  // No panel is open, and nothing was inserted by itself.
+  await expect(composer(page)).toBeHidden();
+  expect(await program.got()).toBe(insert);
+  await composes(page);
+  await expect(field(page)).toHaveValue(draft);
+  await press(page, "Back").click();
+  await expect(field(page)).toHaveValue(insert);
+  await press(page, "Forward").click();
+  await press(page, "Insert").click();
+  await program.gets(`${insert}${draft}`);
 });
 
 /** A browser that the web monitor lists as paired. */

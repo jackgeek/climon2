@@ -311,8 +311,8 @@ test("WLOSS-03: nothing typed, pasted or chosen while the connection is lost rea
     await flashes(page);
     await expect(page.locator('#sessions [aria-current="true"]')).toContainText("Fixture");
     // The buttons that ask the web monitor for something are disabled.
-    // Settings, the size of the text and full screen ask it for nothing, and work.
-    const works = "#settings, #smaller-font, #larger-font, #full-screen";
+    // The composer, Settings, the size of the text and full screen ask it for nothing, and work.
+    const works = "#compose, #settings, #smaller-font, #larger-font, #full-screen";
     for (const button of await page.locator(`#toolbar button:not(${works})`).all()) {
       await expect(button).toBeDisabled();
     }

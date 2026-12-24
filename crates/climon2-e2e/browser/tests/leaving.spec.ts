@@ -14,6 +14,7 @@
 // from the memory of its script (memory.ts).
 import type { Page } from "@playwright/test";
 import { made, watched } from "../attempts";
+import { composes, field, press } from "../composing";
 import { shows } from "../drawn";
 import { expect, test } from "../harness";
 import { remembered, written } from "../memory";
@@ -106,9 +107,20 @@ test("WLOSS-12: a page that is left closes its socket and keeps nothing, and a c
   const program = await shown(page, web, clocks, used);
   await program.writes(numbered(1, 300));
   await shows(page, clocks, newest);
-  const memory = async () => (browserName === "chromium" ? remembered(page, [newest, oldest]) : "not asked");
-  expect(await written(page, [newest, "Fixture"])).toEqual([newest, "Fixture"]);
-  expect(await memory()).toEqual(browserName === "chromium" ? [newest, oldest] : "not asked");
+  // The user's own text goes with the page too: what they inserted, and what they are writing.
+  const [draft, insert] = ["a draft left behind", "an insert left behind"];
+  used.sessionText(draft);
+  used.sessionText(insert);
+  await composes(page);
+  await field(page).fill(insert);
+  await press(page, "Insert").click();
+  await program.gets(insert);
+  await composes(page);
+  await field(page).fill(draft);
+  const texts = [newest, oldest, draft, insert];
+  const memory = async () => (browserName === "chromium" ? remembered(page, texts) : "not asked");
+  expect(await written(page, [newest, "Fixture", draft])).toEqual([newest, "Fixture", draft]);
+  expect(await memory()).toEqual(browserName === "chromium" ? texts : "not asked");
 
   await page.evaluate(() => {
     globalThis.before = true;
@@ -118,7 +130,7 @@ test("WLOSS-12: a page that is left closes its socket and keeps nothing, and a c
   expect(await page.evaluate(() => attempts[0].socket.readyState)).toBeGreaterThanOrEqual(2);
   // Nothing is left of the document, and nothing of the session in the script.
   expect(await page.evaluate(() => document.body.childNodes.length)).toBe(0);
-  expect(await written(page, [newest, "Fixture"])).toEqual([]);
+  expect(await written(page, [newest, "Fixture", draft, insert])).toEqual([]);
   expect(await memory()).toEqual(browserName === "chromium" ? [] : "not asked");
   // It connects no more.
   await page.clock.runFor(120_000);
@@ -128,5 +140,8 @@ test("WLOSS-12: a page that is left closes its socket and keeps nothing, and a c
   await page.evaluate(() => void window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
   await afresh(page, said);
   await shows(page, clocks, newest);
+  await composes(page);
+  await expect(field(page)).toHaveValue("");
+  await expect(press(page, "Back")).toHaveAttribute("aria-disabled", "true");
   expect(await kept(page)).toEqual({ cookies: 0, records: 1, local: 0, session: 0, caches: 0 });
 });
