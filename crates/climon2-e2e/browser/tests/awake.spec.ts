@@ -8,7 +8,7 @@
 // page: that it is hidden is said by the test in the browser's place.
 import type { Page } from "@playwright/test";
 import { shows } from "../drawn";
-import { feed, tell } from "../fed";
+import { tell } from "../fed";
 import { given } from "../given";
 import { type Clocks, expect, test } from "../harness";
 import { shown } from "../shown";
@@ -140,10 +140,12 @@ test("#1934: what is stale does not keep the screen awake, nor does a web view t
   await page.locator("#terminal").click();
   await holds(page, 1, false);
 
-  // Another web view of the page, in whose place comes one with no session.
+  // The page is there again, and then its user leaves it: its web view goes
+  // while the session is live.
   await live(page, web, clocks);
   await holds(page, 1, true);
-  await feed(page, []);
+  await page.evaluate(() => dispatchEvent(new Event("pagehide")));
+  await expect(page.locator("#view")).toHaveCount(0);
   await holds(page, 1, false);
 });
 
