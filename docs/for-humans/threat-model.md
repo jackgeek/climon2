@@ -561,6 +561,11 @@ view connects again by itself.
   the session reference of the session it showed last. Neither says anything
   of a session, and a browser that is no longer paired gets nothing for
   them.
+- It also keeps the user's own text in the memory of its script, so that a
+  long loss costs them no work: what they wrote in the composer, the page's
+  field for text of several lines, and what they inserted from it, by session
+  reference. The page shows none of it until it is connected again. Whoever
+  can read the memory of the user's browser can read it.
 - A page that was asleep measures those ten minutes by the clock when it
   wakes, before it shows anything else. The browser decides when a page that
   wakes first runs its script, so the picture that the browser itself kept

@@ -39,15 +39,24 @@ export class Pasting {
     return !under;
   }
 
+  /** Whether `text` can be pasted now. When not, the user is told why. */
+  takes(text: string): boolean {
+    if (this.under()) {
+      this.say("Paste not sent: another paste is under way");
+      return false;
+    }
+    const fits = bytes(text) <= PASTE_MOST;
+    if (!fits) {
+      this.say("Paste not sent: it is over the limit of 1 MiB");
+    }
+    return fits;
+  }
+
   /** The user pasted `text` into the picture `seen`. */
   pastes(seen: Seen, text: string): void {
     // Half a character of the browser's text is no text to anyone else.
     const whole = text.toWellFormed();
-    if (this.under()) {
-      this.say("Paste not sent: another paste is under way");
-    } else if (bytes(whole) > PASTE_MOST) {
-      this.say("Paste not sent: it is over the limit of 1 MiB");
-    } else {
+    if (this.takes(whole)) {
       const id = this.number();
       this.asked.add(id);
       this.send(JSON.stringify({ type: "paste", id, ...seen }));
