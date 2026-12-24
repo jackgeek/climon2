@@ -59,7 +59,7 @@ function selection(session: string | null, view: Selection["view"] = "live"): Se
 const input = Uint8Array.of(0x61);
 
 test("a chosen session is asked for with a number that rises", () => {
-  const { showing, sent } = view();
+  const { showing, sent, asked } = view();
   showing.select("a");
   showing.select("b/a");
   showing.told({ type: "result", id: 1, error: { code: "gone", text: null } });
@@ -67,6 +67,7 @@ test("a chosen session is asked for with a number that rises", () => {
     { type: "session_select", id: 1, session: "a" },
     { type: "session_select", id: 2, session: "b/a" },
   ]);
+  expect(asked()).toEqual([]);
 });
 
 test("each part is acknowledged once it is drawn, with all that came before it", () => {

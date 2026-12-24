@@ -68,7 +68,7 @@ You do not install Bun. The crate's build script does this instead:
    `CLIMON2_BUN_CACHE` names another folder.
 3. It checks the program's hash again before every use. A program that
    differs is never run.
-4. It has Bun install the page's two packages, at the versions and hashes
+4. It has Bun install the page's three packages, at the versions and hashes
    that `crates/climon2-web/page/bun.lock` holds, into a copy of the page
    under Cargo's output folder. No package's install script runs, and the
    source tree is never written.
@@ -165,6 +165,16 @@ To write a page test, import `test` from `crates/climon2-e2e/browser/harness.ts`
   the command's dialog. `web.terminal` runs any other `c2` command of the
   test's climon2 home in a terminal. A key is sent to the approval dialog
   only after `dialogReadsKeys`, which waits as the Rust tests do.
+- `Program.start` from `crates/climon2-e2e/browser/program.ts` starts a
+  session of the test's climon2 home whose program writes what the test
+  gives it and keeps what is typed into it. `shown` from `shown.ts` also
+  pairs the browser and selects that session.
+- `drawn` from `crates/climon2-e2e/browser/drawn.ts` reads the cells and the
+  cursor that the browser shows of a session. Compare them with cells you
+  write by hand, and never read xterm.js. The page draws only as its clock
+  moves, so wait with `shows` or `drawing`, which move it. Until then what
+  came for the page is not drawn, and `Frames` from `frames.ts` says what
+  came.
 - A test runs in Chromium. With `@all` in its title it runs in all three
   browsers: use it for a scenario of the layer `Page, all`.
 

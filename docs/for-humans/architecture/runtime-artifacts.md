@@ -29,7 +29,7 @@ flowchart TB
             library[["libclimon2_client.dylib / .so<br/>Rust cdylib; C ABI bootstrap"]]
         end
         command(["Session command<br/>external executable"])
-        browser(["Browser with xterm.js<br/>future external consumer"])
+        browser(["Browser with xterm.js<br/>external consumer"])
 
         launcher -->|"execs current version"| cli
         cli -->|"starts for every exec"| daemon
@@ -52,10 +52,9 @@ flowchart TB
         web -->|"loads session-version library, as the monitor does"| library
         relay -->|"hello probes for discovery on its own machine, only while linked"| daemon
         relay -->|"loads session-version library through the shared loader, on its own machine; one owner thread per session stream's client"| library
-        browser -.->|"web view over WebSocket; planned"| web
+        browser -->|"web view over WebSocket"| web
     end
 
-    style browser stroke-dasharray: 5 5
 ```
 
 `v` represents a [session](../../../GLOSSARY.md#sessions)'s installed version, not necessarily the current
@@ -453,8 +452,7 @@ same-[UID](../protocol/TERMS.md#uid)/private-directory local checks do not defin
 them. Of the web monitor its start, its page's files, the checks on every
 request, pairing, signing in and the list of sessions are built (#1325,
 #1329, #1331, #1332, #1333 and #1337, below), and a web view is sent the
-session its user selects (#1339). The page does not draw one yet, so the
-dashed arrow from the browser is still planned.
+session its user selects (#1339), which its page draws (#1340).
 
 **Current (#1325):** every version folder on macOS and x86-64 GNU/Linux ships
 the `climon2-web` executable. `c2 web` and `c2 w` reach it through the

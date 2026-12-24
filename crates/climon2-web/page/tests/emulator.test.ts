@@ -5,7 +5,7 @@
 // works in turns of its own, which come when the test moves the clock.
 import { afterEach, beforeEach, expect, jest, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { Emulator } from "../src/emulator";
+import { Emulator, FONT, FONT_SIZE } from "../src/emulator";
 
 beforeEach(() => {
   jest.useFakeTimers();
@@ -102,10 +102,22 @@ test("what comes before a picture begins is drawn before it, and what comes afte
   expect(rows()).toEqual(["new", "", "", ""]);
 });
 
+test("it is set up to draw cells as the program chose them, in the page's font", () => {
+  expect([FONT, FONT_SIZE]).toEqual(['"JetBrains Mono"', 15]);
+  expect(started().terminal.options).toMatchObject({
+    // A click is no key, and bold text keeps its colour.
+    altClickMovesCursor: false,
+    drawBoldTextInBrightColors: false,
+    fontFamily: '"JetBrains Mono", monospace',
+    fontSize: 15,
+    theme: { background: "#14161b" },
+  });
+});
+
 test("a blank screen has the size it had, and nothing in it", () => {
   const { emulator, begins, draws, rows, said } = started();
   begins(20, 3);
-  draws("text\r\n\n\n\n");
+  draws("text");
   emulator.blank();
   jest.runAllTimers();
   expect(rows()).toEqual(["", "", ""]);

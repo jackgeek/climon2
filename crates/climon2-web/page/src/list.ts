@@ -63,9 +63,9 @@ function placed(host: HTMLElement, items: HTMLElement[]): void {
   if (items.length === host.children.length && items.every((item, at) => item === host.children[at])) {
     return;
   }
-  const focused = host.ownerDocument.activeElement as HTMLElement | null;
+  const focused = host.ownerDocument.activeElement;
   host.replaceChildren(...items);
   if (host.contains(focused)) {
-    focused?.focus();
+    (focused as HTMLElement).focus();
   }
 }

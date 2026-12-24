@@ -2,7 +2,7 @@
 
 A [web view](../../GLOSSARY.md#web-monitor) holds a signing key that any script on its page can use ([ADR 0018](0018-web-credential-is-a-non-exportable-signing-key.md)), so every line that runs there is trusted with a shell as the user. We decided to keep that code as small and as fixed as we can. The page's HTML, script and styles are compiled into the `climon2-web` executable and served from memory. The only code in the page that climon2 did not write is xterm.js, the terminal emulator that draws session content: the unmodified upstream release, pinned, with its DOM renderer and a closed list of two addons (`fit`, and one for Unicode character widths). Everything else is TypeScript written here, with no UI framework. Bun builds the page: it bundles and runs the page's unit tests, and the TypeScript compiler checks types. Decided on [#1014](https://github.com/jackgeek/climon2/issues/1014).
 
-Built so far ([#1329](https://github.com/jackgeek/climon2/issues/1329)): the page's build by a pinned Bun, and the web monitor serving the built page from memory. The page holds xterm.js and its fit addon, and shows an empty terminal. The rest is a plan.
+Built so far ([#1329](https://github.com/jackgeek/climon2/issues/1329)): the page's build by a pinned Bun, and the web monitor serving the built page from memory. The page holds xterm.js with its fit and unicode11 addons, and draws the session its user selects ([#1340](https://github.com/jackgeek/climon2/issues/1340)). The comparison of character widths chose the unicode11 addon: it differs from the monitor library's model on 6,197 code points, xterm.js's own table on 15,883 and the grapheme addon on 147,152. The rest is a plan.
 
 ## Considered options
 

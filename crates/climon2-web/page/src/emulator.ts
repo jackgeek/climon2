@@ -116,7 +116,6 @@ export class Emulator implements Screen {
       terminal.options.convertEol = false;
       terminal.options.cursorBlink = false;
       terminal.reset();
-      this.follows();
       begun();
     });
   }

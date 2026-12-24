@@ -14,7 +14,8 @@ of its start, its stop and each day it runs
 files of its page, which are compiled into it
 ([#1329](https://github.com/jackgeek/climon2/issues/1329)). The page shows
 [the pairing page](#the-pairing-page) to a browser that is not paired, and
-the list of sessions above an empty terminal to one that is. It checks every request before it answers, and every answer
+the list of sessions above a terminal to one that is, which draws the
+session its user selects. It checks every request before it answers, and every answer
 carries the fixed headers
 ([#1331](https://github.com/jackgeek/climon2/issues/1331)). `c2 web pair`
 pairs a browser with it
@@ -31,9 +32,11 @@ setting lists, beside `localhost`
 ([#1351](https://github.com/jackgeek/climon2/issues/1351)). A web view shows
 the session its user selects
 ([#1339](https://github.com/jackgeek/climon2/issues/1339)): see
-[Showing a session](#showing-a-session). What the page draws of it, the rest
-of the web monitor's records and its limits arrive with later tickets of the
-specification.
+[Showing a session](#showing-a-session). The page draws it and sends what is
+typed into it
+([#1340](https://github.com/jackgeek/climon2/issues/1340)): see
+[What the page draws](#what-the-page-draws). The rest of the web monitor's
+records and its limits arrive with later tickets of the specification.
 
 ## What it does
 
@@ -1092,8 +1095,8 @@ arrives or changes after the start, and the states of a plugin.
 
 ## The page
 
-The page is the web view's own TypeScript, with xterm.js 6.0.0 and its fit
-addon 0.11.0, unmodified
+The page is the web view's own TypeScript, with xterm.js 6.0.0, its fit
+addon 0.11.0 and its unicode11 addon 0.9.0, all unmodified
 ([ADR 0021](../../docs/adr/0021-web-view-runs-only-its-own-code-and-xterm-js.md)).
 Its sources are in `page/`. The built page is nine files:
 
@@ -1149,6 +1152,51 @@ built file is in the repository.
    includes. A file of a kind with no agreed content type fails the build.
 
 Two builds of the same sources give the same files, byte for byte.
+
+### What the page draws
+
+The terminal shows the session whose row the user chose in the list, by a
+click or by the keyboard
+([#1340](https://github.com/jackgeek/climon2/issues/1340)).
+
+What it promises:
+
+- It draws what the web monitor sends of the session and nothing else. When
+  the web view shows no live session any more, the terminal is blank.
+- Each `show` begins a blank picture of the stated size. Nothing the last
+  one drew, no mode it set and no sequence it left half written is in it.
+- The page acknowledges bytes once xterm.js has read them all. The browser
+  shows them with its next frame.
+- Input names the `show` whose picture the user saw when typing it, not the
+  latest that came.
+- The page sends what the user typed and what the mouse reported, and never
+  an answer of the terminal's own. The session's daemon answers a program's
+  questions, so the page drops each question unanswered. Whether the
+  keyboard focus is on the terminal goes in a `report` alone.
+- Each character has the cells that the unicode11 addon gives it. Of the
+  tables xterm.js offers, that one is nearest to the monitor library's model
+  of a terminal. `crates/climon2-e2e/browser/widths.ts` names each character
+  on which the two differ.
+- Letters stay in the order of their cells, right-to-left ones too, as in a
+  terminal that leaves their order to the program.
+
+What it does not do yet:
+
+- Bold text keeps the colour its program chose, and a click with `Alt` does
+  not move the cursor.
+- A paste is ignored until
+  [#1376](https://github.com/jackgeek/climon2/issues/1376).
+- A choice the web monitor refuses changes nothing, and the page does not
+  say so ([#1368](https://github.com/jackgeek/climon2/issues/1368)).
+- With less room than five columns by three rows the page reports no size,
+  and says nothing about it
+  ([#1379](https://github.com/jackgeek/climon2/issues/1379)).
+- While the terminal has the keyboard, every key it knows goes to the
+  session, `Tab` too: only the mouse leads back to the list.
+- A browser may draw a character wider or narrower than its cells: letters
+  that join, such as Arabic, and marks that stand beside a letter. What
+  follows it on the row is then drawn beside its cell. The session's own
+  cells are not affected.
 
 ### What the document shows by itself
 
@@ -1487,8 +1535,8 @@ seam. It never depends on the virtual terminal
 crate, Ratatui or the relay. The architecture guard
 (`xtask/tests/architecture.rs`) holds all of it.
 
-The page's own packages are `@xterm/xterm` and `@xterm/addon-fit`, and
-`page/package.json` lists nothing else. Their licences, and the font's, are
+The page's own packages are `@xterm/xterm`, `@xterm/addon-fit` and
+`@xterm/addon-unicode11`, and `page/package.json` lists nothing else. Their licences, and the font's, are
 in `pins/THIRD-PARTY-NOTICES.txt`.
 
 ## Tests
@@ -1509,7 +1557,7 @@ in `pins/THIRD-PARTY-NOTICES.txt`.
   program is fetched once, and one whose hash differs is refused wherever it
   came from. The second builds the page with the pinned Bun, for the
   Contract part of WREQ-18: two builds agree and a changed file gives
-  another build and name; only xterm.js and its fit addon are bundled; a
+  another build and name; only xterm.js and its two addons are bundled; a
   packaged file that is not the pinned one fails the build; no install
   script runs; the source map is built and not served; the notices hold the
   licences; and the running executable answers every file and compressed
@@ -1582,6 +1630,34 @@ in `pins/THIRD-PARTY-NOTICES.txt`.
   web monitor takes. No test contacts a real push service.
   A page test, `crates/climon2-e2e/browser/tests/sessions.spec.ts`, holds in
   three browsers that a session's text is listed as text.
+- `crates/climon2-e2e/browser/tests/terminal.spec.ts` holds the Page layer
+  of WTERM-01 in Chromium, Firefox and WebKit. A program in a real session
+  writes colours and renditions, wide, combined and right-to-left
+  characters, scroll regions, the alternate screen and each cursor shape,
+  and is given another size. Every cell, colour and cursor that the browser
+  then shows is compared with cells written by hand. They are read from the
+  document's text, places and computed styles, never from xterm.js. The same
+  file holds WTERM-04 in Chromium for a switch and a resize: with the page's
+  clock stopped, the next picture has come and is not drawn, and keys are
+  typed. Those of a switch reach no session, those of a resize reach it once
+  and in order, and nothing of the picture before is left. Reconnecting and
+  falling behind come with
+  [#1369](https://github.com/jackgeek/climon2/issues/1369) and
+  [#1382](https://github.com/jackgeek/climon2/issues/1382).
+- `crates/climon2-e2e/browser/tests/widths.spec.ts` holds the Page layer of
+  WREQ-19 in Chromium. The page and the monitor library's model, run by the
+  test tool `climon2-page-model`, are given one table of characters. The
+  cursor is after each in the same column in both, except for the characters
+  that `browser/widths.ts` names. Of each range named there the table has the
+  ends and the middle, and the characters beside it.
+- `crates/climon2-e2e/browser/tests/replies.spec.ts` holds in the three
+  browsers that no question to the terminal is answered with input, given
+  questions that the browser filter would never pass.
+  `page/tests/emulator.test.ts` holds it for every control sequence of one
+  prefix, eleven parameters, one intermediate and any final byte. It also
+  has the page's own xterm.js read what the browser filter passes of 1,331
+  short runs (`page/tests/filtered.txt`), and holds that it never comes to
+  read a string.
 - `crates/climon2-e2e/browser/tests/revoked.spec.ts` holds the Page layer
   of WREV-01 in Chromium, Firefox and WebKit, as far as the page is built. A
   real browser pairs and lists a session; `c2 web revoke` then revokes it
@@ -1755,7 +1831,7 @@ scenario say `supplement` there instead of a layer.
 | WREQ-15 Web, except the notification worker's script, which does not exist yet: the document and the manifest are never stored, every other file is kept for a year under a name that holds the hash of its content, and each text file comes plain or as a compressed copy that decodes to it, as the request accepts. A build compiles in the copies it made: `climon2-web`'s supplement | `wreq_15_the_document_and_the_manifest_are_never_stored_and_named_files_are_kept_a_year`, `wreq_15_each_file_comes_plain_or_as_a_compressed_copy_that_decodes_to_it` (`climon2-e2e/tests/web_page.rs`); supplement: `wreq_18_the_program_answers_with_the_page_that_was_built` (`climon2-web/tests/page.rs`) |
 | WREQ-16 Web: a `GET` that a browser marks as fetching a worker's script, at any path but the notification worker's own, at `localhost` and at a listed public address, gets the one worker that removes itself and reloads its pages, never stored, with every fixed header and no wider scope; a request without the mark, with another method, for another address or with a body is answered as ever | `wreq_16_a_request_for_a_foreign_workers_script_gets_a_worker_that_removes_itself` (`climon2-e2e/tests/web_impostor.rs`) |
 | WREQ-16 (supplement, #1366): the same on the request checks themselves, the mark as a browser sends it, and the script | `a_request_for_a_foreign_workers_script_gets_the_worker_that_removes_itself`, `the_worker_removes_itself_and_reloads_its_pages`, `the_web_monitors_own_worker_path_is_the_one_exception`, `only_a_marked_get_is_a_request_for_a_workers_script`, `a_request_for_a_workers_script_passes_the_checks_of_a_file` (`src/request/remover.rs`) |
-| WREQ-18 Contract: two builds of the same files give the same build identifier and the same bytes, and a changed file gives another; only xterm.js 6.0.0 and its fit addon are bundled beside climon2's own code, with their licences in the notices; the source map is built and is not among the served files; the running executable answers with the files of a fresh build | `wreq_18_the_same_files_give_the_same_build_and_a_changed_file_gives_another`, `wreq_18_only_xterm_js_and_its_fit_addon_are_in_the_bundle`, `wreq_18_the_source_map_is_built_and_not_served`, `wreq_18_the_notices_hold_the_licences_of_what_the_page_includes`, `wreq_18_the_program_answers_with_the_page_that_was_built` (`climon2-web/tests/page.rs`) |
+| WREQ-18 Contract: two builds of the same files give the same build identifier and the same bytes, and a changed file gives another; only xterm.js 6.0.0 and its fit and unicode11 addons are bundled beside climon2's own code, with their licences in the notices; the source map is built and is not among the served files; the running executable answers with the files of a fresh build | `wreq_18_the_same_files_give_the_same_build_and_a_changed_file_gives_another`, `wreq_18_only_xterm_js_and_its_two_addons_are_in_the_bundle`, `wreq_18_the_source_map_is_built_and_not_served`, `wreq_18_the_notices_hold_the_licences_of_what_the_page_includes`, `wreq_18_the_program_answers_with_the_page_that_was_built` (`climon2-web/tests/page.rs`) |
 | WREQ-18 Web: no source map is served and no file names one; the page is inside the packaged executable, and page files put on disk where a program might look change no answer | `wreq_18_no_source_map_is_served_and_no_file_names_one`, `wreq_18_the_page_is_inside_the_executable_and_no_file_on_disk_changes_it` (`climon2-e2e/tests/web_page.rs`) |
 | WLIM-05 Web: request headers of exactly 32 KiB are accepted and one byte over is refused; a pairing body of 16 KiB is read whole and one byte over is refused for its size; a body where none is allowed is refused; thousands of page loads in a row are each answered | `wlim_05_exactly_the_cap_is_accepted_one_over_is_refused_and_none_for_arriving_too_often` (`climon2-e2e/tests/web_requests.rs`) |
 | WSIGN-04 Web, for a pairing that `c2 web pair` starts: the code is 8 characters of the alphabet and is accepted with a space, with a hyphen, in lower case and pasted; both sides show the same six-digit check number, each by its own reckoning, and the command shows the address the new browser used; only the approval admits, under the name the user chose; the pairing is in an owner-only file that holds the public key only; the browser ID is the one the stand-in works out from its key | `wsign_04_a_browser_is_paired_once_the_command_approves_it` (`climon2-e2e/tests/web_pairing.rs`) |
@@ -1786,9 +1862,9 @@ scenario say `supplement` there instead of a layer.
 | WMSG-02 Contract, the web monitor's side: a message of 65,536 bytes is taken and one byte over is not, in either direction; that, an unknown type, an unknown, a missing and a repeated field, a value out of range, invalid JSON and a request number that does not rise each close with 4007, change nothing and leave the other web view answered as before. The page's own check of what it is sent is not built yet | `wmsg_02_a_message_over_65_536_bytes_is_too_long_and_nothing_after_it_is_read`, `wmsg_02_no_message_over_65_536_bytes_is_sent` (`src/socket.rs`), `wmsg_02_a_request_number_that_does_not_rise_is_a_violation`, `wmsg_02_a_request_that_asks_what_is_not_allowed_is_a_violation` (`src/asked.rs`), `wmsg_02_bytes_are_sent_as_one_binary_message_of_65_536_bytes_at_most` (`src/socket.rs`), `wmsg_02_a_message_at_the_limit_is_accepted`, `wmsg_02_each_violation_closes_with_4007_takes_no_effect_and_leaves_others_alone`, `wmsg_02_a_browser_that_stays_after_a_message_too_long_is_let_go_at_10_seconds` (`src/views.rs`), `a_browser_that_sends_a_message_too_long_before_signing_in_holds_no_place` (`src/visitors/signing.rs`) |
 | WMSG-02 Web, the web monitor's side: the same request at 65,536 bytes is done; each violation closes its socket with 4007, sets nothing, writes no file and leaves a web view of the same browser and one of another untold and open. Every message the stand-in is sent is within the limit | `wmsg_02_a_violation_closes_its_socket_with_4007_and_takes_no_effect` (`climon2-e2e/tests/web_messages.rs`) |
 | WMSG-03 Contract: each action of the monitor library has exactly one message, but scrolling and a change of size, keys and mouse reports, which are both the bytes of a binary message that says which, and a notice and the return to a session, which only the web monitor asks for; the test does not build for an action with none and holds the list of messages still to come. Every request that is read gets exactly one `result`, with an error that is null or of the closed list, and a report gets none. Its Web layer comes with the requests | `wmsg_03_every_action_of_the_monitor_library_has_exactly_one_message` (`src/library.rs`), `wmsg_03_every_message_of_an_action_is_read_or_still_to_come`, `wmsg_03_every_request_has_exactly_one_result` (`src/views.rs`), `wmsg_03_a_session_select_has_its_result_once_the_librarys_thread_answered` (`src/views/showing.rs`), `wmsg_03_a_session_is_chosen_by_its_reference_by_one_web_view` (`src/library/stepped.rs`), `wmsg_03_a_refused_choice_changes_nothing` (`src/library/viewers.rs`), `wmsg_03_a_request_has_exactly_one_result`, `wmsg_03_a_request_that_is_answered_later_has_exactly_one_result`, `wmsg_03_a_refusal_names_a_code_of_the_closed_list`, `the_codes_are_those_of_the_protocols_errors_table` (`src/asked.rs`) |
-| WTERM-02 Web: a session writes titles, links, clipboard writes, images, private strings, window operations and questions, in their escaped and their one-byte forms, before it is shown and while it is; the stand-in holds every byte it is sent, in the restoration and after it, to its own list of what may pass: well-formed text, no one-byte control in either form, no operating-system command and no other string, and none of the text those carried; the text around them is drawn. Its Page layer comes with the page's terminal (#1340) | `wterm_02_nothing_but_permitted_text_and_cell_control_reaches_a_browser` (`climon2-e2e/tests/web_show.rs`) |
-| WTERM-02 (supplement, #1339), in the crate: the filter over every kind of string, every one-byte control in both forms, malformed and cut-off characters, an escape with controls before the byte that finishes it, and any cut of the stream into parts; a restoration and the bytes after it are one stream | `wterm_02_text_and_cell_control_pass_unchanged`, `wterm_02_no_one_byte_control_passes`, `wterm_02_no_operating_system_command_or_other_string_passes`, `wterm_02_an_escape_in_a_string_begins_something_new`, `wterm_02_a_control_does_not_finish_an_escape`, `wterm_02_bytes_that_are_no_text_do_not_pass`, `wterm_02_what_passes_does_not_depend_on_how_the_bytes_are_cut`, `wterm_02_nothing_that_passes_begins_a_string_or_is_a_one_byte_control` (`src/filter.rs`), `wterm_02_everything_a_web_view_draws_passed_the_filter` (`src/library/viewers.rs`) |
-| WTERM-04 Web, a choice, a change of size and a switch, with each acknowledgement delayed and keys typed throughout: each is one `show` with a higher number at exactly the reported size, at the smallest and the largest size a session has too, and nothing of the picture before is in the one after; what is typed before a restoration is acknowledged, and for the `show` of another session, reaches no session; keys typed over a change of size reach the session in order and once, and a mouse report made then does not; a session another web view shows is refused, one not listed is gone, and input for a `show` that was never sent closes the socket. Reconnecting and falling behind come with #1369 and #1382, and its Page layer with #1340 | `wterm_04_each_change_is_one_show_and_only_current_input_reaches_a_session` (`climon2-e2e/tests/web_show.rs`) |
+| WTERM-02 Web: a session writes titles, links, clipboard writes, images, private strings, window operations and questions, in their escaped and their one-byte forms, before it is shown and while it is; the stand-in holds every byte it is sent, in the restoration and after it, to its own list of what may pass: well-formed text, no one-byte control in either form, no operating-system command and no other string, and none of the text those carried; the text around them is drawn. That the page's terminal answers nothing is held already (#1340); the rest of its Page layer comes with #1378 | `wterm_02_nothing_but_permitted_text_and_cell_control_reaches_a_browser` (`climon2-e2e/tests/web_show.rs`) |
+| WTERM-02 (supplement, #1339), in the crate: the filter over every kind of string, every one-byte control in both forms, malformed and cut-off characters, an escape with controls before the byte that finishes it, and any cut of the stream into parts; a restoration and the bytes after it are one stream | `wterm_02_text_and_cell_control_pass_unchanged`, `wterm_02_no_one_byte_control_passes`, `wterm_02_no_operating_system_command_or_other_string_passes`, `wterm_02_an_escape_in_a_string_begins_something_new`, `wterm_02_a_control_does_not_finish_an_escape`, `wterm_02_bytes_that_are_no_text_do_not_pass`, `wterm_02_what_passes_does_not_depend_on_how_the_bytes_are_cut`, `wterm_02_nothing_that_passes_begins_a_string_or_is_a_one_byte_control` (`src/filter.rs`), `wterm_02_everything_a_web_view_draws_passed_the_filter` (`src/library/viewers.rs`), `wterm_02_the_pages_tests_have_what_the_filter_passes` (`src/filtered.rs`) |
+| WTERM-04 Web, a choice, a change of size and a switch, with each acknowledgement delayed and keys typed throughout: each is one `show` with a higher number at exactly the reported size, at the smallest and the largest size a session has too, and nothing of the picture before is in the one after; what is typed before a restoration is acknowledged, and for the `show` of another session, reaches no session; keys typed over a change of size reach the session in order and once, and a mouse report made then does not; a session another web view shows is refused, one not listed is gone, and input for a `show` that was never sent closes the socket. Reconnecting and falling behind come with #1369 and #1382. Its Page layer is held for a switch and a resize (`browser/tests/terminal.spec.ts`, above) | `wterm_04_each_change_is_one_show_and_only_current_input_reaches_a_session` (`climon2-e2e/tests/web_show.rs`) |
 | WTERM-04 (supplement, #1339), in the crate, against a monitor library the test plays: a `show` only at the reported size and only of a controlled session; input dropped until the restoration is whole; keys and mouse reports over a change of size; every case that begins anew; a session too large; each web view a holder of its own; a chosen session that could not be taken at once; what an `ack` and a binary message may say | `wterm_04_a_show_is_at_exactly_the_reported_size`, `wterm_04_a_web_view_without_a_size_is_shown_nothing`, `wterm_04_input_is_dropped_until_the_restoration_is_drawn_whole`, `wterm_04_keys_typed_over_a_change_of_size_are_kept_and_mouse_reports_are_not`, `wterm_04_a_change_of_size_never_shows_more_than_was_reported`, `wterm_04_nothing_is_kept_over_a_change_of_size_of_a_picture_that_was_never_whole`, `wterm_04_input_for_an_older_restoration_reaches_no_session`, `wterm_04_a_session_that_is_not_controlled_takes_nothing`, `wterm_04_a_selection_is_told_as_the_session_stands`, `wterm_04_a_session_too_large_for_a_show_is_said_to_be`, `wterm_04_each_web_view_is_a_holder_of_its_own`, `wterm_04_a_chosen_session_that_was_not_connected_is_taken_once_it_is` (`src/library/viewers.rs`), `wterm_04_only_a_controlled_session_has_a_period_to_draw_in`, `a_sessions_shape_is_what_its_canvas_shows`, `what_the_library_answers_is_handed_on_as_it_is`, `a_web_view_answers_for_its_own_holder_and_nobody_for_any_other`, `what_the_monitor_says_of_a_sessions_bytes_is_heard_once` (`src/library/stepped.rs`), `wterm_04_a_restoration_is_painted_once_all_of_it_is_acknowledged`, `wterm_04_an_ack_of_what_was_not_sent_is_a_violation`, `wterm_04_input_is_passed_on_with_its_restoration_number`, `wterm_04_a_selection_is_told_when_it_changes_and_a_show_after_the_state` (`src/views/showing.rs`) |
 | WMSG-04 Web: the page of a paired browser that is one build behind gets close code 4000 as the first thing on its socket, and again when it connects just after its reload; its pairing requests get 409, which neither spends the code nor changes the pairing under way; the page of the web monitor's own build is served all the while | `wmsg_04_a_page_one_build_behind_is_told_before_any_challenge` (`climon2-e2e/tests/web_messages.rs`) |
 | WLOSS-01 Contract: a ping is due at 5 seconds and not a millisecond before; 14.999 seconds of silence keep a connection and 15 end it, on each side | `wloss_01_a_ping_is_due_every_5_seconds`, `wloss_01_a_connection_is_lost_at_15_seconds_of_silence` (`src/heartbeat.rs`), `wloss_01_a_web_view_is_pinged_every_5_seconds_and_stays_while_it_answers`, `wloss_01_a_web_view_is_given_up_at_15_seconds_of_silence` (`src/views.rs`); the page's side: `page/tests/connection.test.ts` |

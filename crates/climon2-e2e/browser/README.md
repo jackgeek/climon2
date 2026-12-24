@@ -16,4 +16,9 @@ how to write one.
 | `plain-transport.ts` | A transport that supplies no HTTPS: the browser's proxy, which brings it to the web monitor at a public address over plain HTTP, where the page has no secure context. |
 | `impostor.ts` | The impostor stand-in, run by the test tool `climon2-page-impostor`: a hostile site at an address of its own, or a program at the web monitor's address while that one is stopped. |
 | `pairing.ts` | A pairing as a user makes it, and `pair`, which gives a test a browser that is paired and has signed in. |
+| `program.ts` | A program in a session of the test's climon2 home, which writes what the test gives it and keeps what is typed into it. |
+| `drawn.ts` | What the page draws of a session: its cells and its cursor, read from the browser and never from xterm.js. |
+| `shown.ts` | A paired browser that shows a session, and one clear screen of it at a time. |
+| `frames.ts` | What the page and the web monitor sent each other of a session. |
+| `widths.ts` | The characters that the page and the monitor library's model give another number of cells. |
 | `playwright.config.ts` | The three browsers, which tests run in each, and the limits that end a hung test: the one place that names real time. |
