@@ -80,6 +80,11 @@ pub enum Drive {
     Pointer(Vec<u8>),
     /// One part of a paste, for the target that took input when it began.
     Paste(Paste),
+    /// A whole paste, however large, for the target taking input now. It
+    /// is dropped if the target takes none. It goes as the session takes
+    /// it, and what is typed before all of it went is refused
+    /// ([`crate::Event::Unsent`]).
+    PasteWhole(Vec<u8>),
     /// The size its consumer can show changed: the selected controller is
     /// resized to it.
     Resize,

@@ -180,6 +180,11 @@ pub enum Event {
     /// part-way. The presentation since its last restoration stops, and a
     /// consumer that keeps a copy asks for a new one (#1317).
     Superseded(SessionAt),
+    /// This session was not sent some of what the user typed, pasted or did
+    /// with the mouse: its client had no room for it, or a paste was cut
+    /// short. It is lost, and never sent later. [`Session::error`] says why,
+    /// which a consumer that shows it always needs nothing else for.
+    Unsent(SessionAt),
 }
 
 /// What a link action came to, as the links dialog tells its user.
@@ -437,9 +442,19 @@ impl Monitor {
     fn drive(&mut self, holder: HolderId, drive: Drive, consumer: &dyn Consumer) {
         match drive {
             Drive::TakeControl => self.take_control(holder, consumer),
-            Drive::Resize => self.resize(consumer),
             Drive::Paste(part) => self.paste(holder, part, consumer),
+            Drive::PasteWhole(bytes) => self.paste_whole(holder, bytes, consumer),
             typed => self.give(holder, typed, consumer),
+        }
+    }
+
+    /// Gives the selected session the user's keys or mouse report, or the
+    /// size it is shown at.
+    fn give(&mut self, holder: HolderId, drive: Drive, consumer: &dyn Consumer) {
+        match drive {
+            Drive::Input(bytes) => self.submit(holder, bytes, consumer),
+            Drive::Pointer(bytes) => self.point(holder, bytes, consumer),
+            _ => self.resize(consumer),
         }
     }
 
@@ -508,6 +523,12 @@ impl Monitor {
 
     /// What its consumer has yet to deliver, taken.
     fn events(&mut self) -> Vec<Event> {
+        let terminals = self.terminals.iter_mut();
+        let unsent = terminals.filter_map(|(id, terminal)| {
+            let unsent = terminal.take_unsent();
+            unsent.then(|| Event::Unsent(id.clone()))
+        });
+        self.events.extend(unsent);
         mem::take(&mut self.events)
     }
 
@@ -617,6 +638,7 @@ impl Monitor {
     fn synchronise(&mut self, consumer: &dyn Consumer) {
         for (id, terminal) in &mut self.terminals {
             let desired = self.holders.focuses(id, consumer);
+            terminal.paste_lapses();
             let owed = [
                 terminal.paste_end(),
                 terminal.kept_input(),

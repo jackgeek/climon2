@@ -90,6 +90,9 @@ export type Result = {
   error: { code: string; text: string | null } | null;
 };
 
+/** The part `number` of the request `id` came, and every one before it. */
+export type PartAck = { type: "part_ack"; id: number; number: number };
+
 /** What the web monitor sends after `hello`. */
 export type Message =
   | { type: "setup" }
@@ -98,6 +101,8 @@ export type Message =
   | Selection
   | Show
   | Result
+  | PartAck
+  | { type: "input_discarded" }
   | Preferences
   // What the page does with these three comes with the Settings panel (#1360).
   | { type: "browsers" }

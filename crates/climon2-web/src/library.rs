@@ -373,7 +373,9 @@ pub(crate) mod tests {
                 Action::Choose(Choice::Copy) => Asked::Request("clipboard_pull"),
                 Action::Drive(Drive::TakeControl) => Asked::Request("session_take_control"),
                 Action::Drive(Drive::Input(_) | Drive::Pointer(_)) => Asked::Bytes,
-                Action::Drive(Drive::Paste(_)) => Asked::Request("paste"),
+                Action::Drive(Drive::PasteWhole(_)) => Asked::Request("paste"),
+                // A web view's paste is whole before it is asked for.
+                Action::Drive(Drive::Paste(_)) => Asked::Never,
                 // The protocol's two exceptions: a change of size and scrolling
                 // are part of a report.
                 Action::Drive(Drive::Resize) | Action::Look(Look::Scroll(_)) => {
@@ -434,6 +436,7 @@ pub(crate) mod tests {
                 Drive::Input(Vec::new()),
                 Drive::Pointer(Vec::new()),
                 Drive::Paste(paste),
+                Drive::PasteWhole(Vec::new()),
                 Drive::Resize,
             ];
             let unset = annotations::Change::new(Some(None), None, None).unwrap();
@@ -472,17 +475,24 @@ pub(crate) mod tests {
         /// and a change of size, which are part of `report`, and keys and mouse
         /// reports, which are both the session's own bytes. A notice and the
         /// return to a session are asked for by no message: the web monitor
-        /// asks for them itself.
+        /// asks for them itself. Nor is one part of a paste: the library is
+        /// given a paste whole.
         #[test]
         fn wmsg_03_every_action_of_the_monitor_library_has_exactly_one_message() {
             let carried = carried();
-            assert_eq!(carried.values().map(Vec::len).sum::<usize>(), 21);
+            assert_eq!(carried.values().map(Vec::len).sum::<usize>(), 22);
             let scrolling = vec![Action::Drive(Drive::Resize), Action::Look(Look::Scroll(1))];
             let notice = Toasting::Notice(Kind::Notice, String::new());
             let returned =
                 SessionAt::local("0d5c0000-0000-4000-8000-000000000000".parse().unwrap());
+            let part = Paste {
+                starts: true,
+                bytes: Vec::new(),
+                ends: true,
+            };
             let never = vec![
                 Action::Choose(Choice::Return(returned)),
+                Action::Drive(Drive::Paste(part)),
                 Action::Look(Look::Toast(notice)),
             ];
             let typed = [Drive::Input(Vec::new()), Drive::Pointer(Vec::new())].map(Action::Drive);
