@@ -12,6 +12,11 @@ pub mod drawer;
 /// Only the suites that write or install executables use it (#1594).
 #[allow(dead_code)]
 pub mod forker;
+/// A session whose daemon is stopped: only the web monitor's suites of
+/// input that a session does not take use it (#1376, #1414, #1385).
+#[cfg(unix)]
+#[allow(dead_code)]
+pub mod frozen;
 /// Only the Library-layer suites use it.
 #[allow(dead_code)]
 pub mod library;
