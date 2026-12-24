@@ -1527,6 +1527,26 @@ fn record_lines() -> ! {
     std::process::exit(1);
 }
 
+/// Floods the terminal while the fixture's other thread goes on reading its
+/// input (#2114): once the test writes `flood-<n>`, `n` counting from 1,
+/// prints as many MiB of `x` as the file says and `fixture-ready` again,
+/// then creates `flooded-<n>`.
+fn flood_when_asked() {
+    thread::spawn(|| {
+        for flood in 1.. {
+            let asked = format!("flood-{flood}");
+            wait_file(Path::new(&asked));
+            let mib: usize = fs::read_to_string(&asked).unwrap().parse().unwrap();
+            let bytes = vec![b'x'; 1024 * 1024];
+            for _ in 0..mib {
+                io::stdout().write_all(&bytes).unwrap();
+            }
+            println!("\nfixture-ready");
+            fs::write(format!("flooded-{flood}"), b"").unwrap();
+        }
+    });
+}
+
 /// The `bytes` bytes the fixture's `copy` command copies: every byte
 /// value, in a run that no chunk boundary repeats.
 fn patterned(bytes: usize) -> Vec<u8> {
@@ -1875,6 +1895,10 @@ fn fixture_child() {
     print!("fixture-ready");
     io::stdout().flush().unwrap();
     if mode == "lines" {
+        record_lines();
+    }
+    if mode == "behind" {
+        flood_when_asked();
         record_lines();
     }
     if mode == "ignore-hup" {
