@@ -5,6 +5,7 @@
 //! owner thread's join. None stands in for another.
 
 use crate::{machine::SessionAt, relayed};
+use climon2_core::native;
 use std::time::Instant;
 
 pub(crate) use climon2_embed::instance::{Leave, Terminal};
@@ -53,11 +54,25 @@ fn problem(terminal: &Terminal) -> Option<&'static str> {
     }
 }
 
+/// Whether `terminal` proves that the instance's connection to its session
+/// daemon had ended before any Leave was sent: an earlier loss, which the
+/// monitor only had not heard of (#2143). The registration went with the
+/// connection, so the client holds nothing. It proves nothing of a Kill,
+/// which goes on a connection of its own. A client that gave up by itself,
+/// such as on a late answer, is none.
+pub(crate) fn dropped(terminal: &Terminal) -> bool {
+    let error = &terminal.error;
+    let lost = matches!(error.code.as_str(), "io_error" | "truncated_frame");
+    let unsent = terminal.leave == Leave::NotRequired && terminal.closed;
+    unsent && lost && error.origin == native::ORIGIN_TRANSPORT
+}
+
 /// What is known of one instance, each kind of evidence on its own.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct Evidence {
     /// It had not ended when shutdown began: its connection may have been
-    /// active, so its departure is judged.
+    /// active, so its departure is judged. One that proves to have been
+    /// [`dropped`] was not.
     pub(crate) current: bool,
     /// Its owner created it and published its handles.
     pub(crate) published: bool,
@@ -365,6 +380,36 @@ mod tests {
                 "monitor shutdown unconfirmed: session {at}: thread not joined"
             ))
         );
+    }
+
+    /// EXT-04 (pure supplement; #2143): only a closed connection whose
+    /// transport ended with no Leave sent was dropped: not one whose Leave
+    /// was sent or whose closure is unconfirmed, nor a client that gave up
+    /// by itself, that the daemon refused or whose peer broke the wire.
+    #[test]
+    fn only_a_transport_that_ended_before_any_leave_was_dropped() {
+        let ended = |leave, closed, origin, code: &str| {
+            let mut terminal = left(leave, Some("lost")).terminal.unwrap();
+            terminal.closed = closed;
+            terminal.error.origin = origin;
+            terminal.error.code = code.to_owned();
+            dropped(&terminal)
+        };
+        let transport = native::ORIGIN_TRANSPORT;
+        for code in ["io_error", "truncated_frame"] {
+            assert!(ended(Leave::NotRequired, true, transport, code), "{code}");
+            assert!(!ended(Leave::Indeterminate, true, transport, code));
+            assert!(!ended(Leave::NotRequired, false, transport, code));
+            for origin in [native::ORIGIN_LIBRARY, native::ORIGIN_DAEMON] {
+                assert!(!ended(Leave::NotRequired, true, origin, code));
+            }
+        }
+        assert!(!ended(
+            Leave::NotRequired,
+            true,
+            transport,
+            "invalid_record"
+        ));
     }
 
     /// EXT-01 (#118; #947): each instance's evidence is logged, content
