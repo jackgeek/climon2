@@ -101,16 +101,18 @@ test("WSEL-09: Take control takes the session back once, however often it is pre
   await takeControlScreen(page, clocks, true);
 
   // Pressed three times at once: the page asks once, and the button says so.
-  const button = page.getByRole("button", { name: "Take control" });
   await page.bringToFront();
   const pictures = frames.shows.length;
-  await page.evaluate(() => {
+  // The button is read in the same turn of the page: the session may be the
+  // page's again, and the screen gone, before the test looks next.
+  const disabled = await page.evaluate(() => {
     const button = document.getElementById("take-control-button") as HTMLButtonElement;
     for (let pressed = 0; pressed < 3; pressed += 1) {
       button.click();
     }
+    return button.disabled;
   });
-  await expect(button).toBeDisabled();
+  expect(disabled).toBe(true);
   await shows(page, clocks, "ready");
   await takeControlScreen(page, clocks, false);
   await takeControlScreen(other, clocks, true);
