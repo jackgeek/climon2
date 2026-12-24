@@ -124,7 +124,7 @@ pub(crate) struct Streams<'a> {
     monitor: Arc<OnceLock<MonitorInstance>>,
     /// Whether the link has the `yield-v1` link capability in use: a
     /// client that controls its session then yields it before it leaves
-    /// when the link ends (#1312).
+    /// when the link ends (#1312) or its stream falls behind (#2127).
     yields: bool,
 }
 
@@ -159,7 +159,8 @@ struct Stream {
     /// Whether the client controls its session: it was granted control
     /// and has neither had it revoked nor yielded it since.
     controls: bool,
-    /// What decides how the client parts when the link ends (#1312).
+    /// What decides how the client parts when the relay leaves its
+    /// stream (#1312, #2127).
     parting: parting::Parting,
     /// The first 8 digits of the monitor instance whose stream it is, as
     /// each of its records in the log names it (spec #705, G2).
@@ -425,7 +426,8 @@ impl<'a> Streams<'a> {
     }
 
     /// Submits a request on `stream` as the hub monitor sent it; a refusal
-    /// goes back as Request refused.
+    /// goes back as Request refused. On a stream the relay is leaving,
+    /// nothing more is submitted or answered ([`Stream::submitting`]).
     fn request(
         &mut self,
         stream: u32,
@@ -435,7 +437,7 @@ impl<'a> Streams<'a> {
         let Some(live) = self.live.get_mut(&stream) else {
             return;
         };
-        let Some(client) = live.client else {
+        let Some(client) = live.submitting() else {
             return;
         };
         if matches!(request.arguments, Arguments::Kill(_)) {
@@ -461,12 +463,13 @@ impl<'a> Streams<'a> {
     }
 
     /// `stream` ends for `reason`: its client is asked to stop, now or as
-    /// soon as it is published.
+    /// soon as it is published. One that already waits for the answer to
+    /// its own Yield leaves by that ([`Stream::leave`]).
     fn end(&mut self, stream: u32, reason: EndReason) {
         self.loads.end(stream, reason);
         if let Some(live) = self.live.get_mut(&stream) {
             live.reason.get_or_insert(reason);
-            live.shut_down();
+            live.leave();
         }
     }
 
@@ -510,7 +513,8 @@ impl<'a> Streams<'a> {
     /// each client's events within its credit, and each stream that is
     /// over ended. Whether that gave the link something to send.
     /// A stream whose events have waited for credit for three quarters of
-    /// `deadlines.delivery_stall_ms` by `now` falls behind (#514; L4, LM11).
+    /// `deadlines.delivery_stall_ms` by `now` falls behind (#514; L4, LM11),
+    /// and its client yields its session first if it owes that (#2127).
     pub(crate) fn serve(&mut self, outbox: &mut dyn Outbox, now: Instant) -> bool {
         let mut sent = self.loaded(outbox);
         while let Ok((stream, signal)) = self.told.try_recv() {
@@ -524,7 +528,7 @@ impl<'a> Streams<'a> {
         for stream in turns::order(self.live.keys().copied(), self.next) {
             let live = self.live.get_mut(&stream).expect("a live stream");
             sent |= live.serve(stream, outbox, now, &mut room);
-            live.fall_behind(stream, now, behind);
+            live.fall_behind(stream, now, behind, self.yields);
             live.parted(stream, now, answer);
             if room == 0 && !ran_out {
                 ran_out = true;
@@ -607,12 +611,34 @@ impl Stream {
         }
     }
 
-    /// The link has ended: the client yields its session if it owes that
+    /// Asks the client to stop, unless it waits for the answer to the
+    /// relay's own Yield: then it leaves by that answer, or once it is
+    /// overdue ([`Stream::parted`]).
+    fn leave(&self) {
+        if !self.parting.waits() {
+            self.shut_down();
+        }
+    }
+
+    /// The client to submit the hub monitor's next request to: none once
+    /// the relay is leaving the stream. A request that arrives while the
+    /// relay's own Yield is on its way could otherwise take control back,
+    /// or use the Yield's ID (#2127).
+    fn submitting(&self) -> Option<Local<Event>> {
+        self.client.filter(|_| self.reason.is_none())
+    }
+
+    /// The relay leaves the stream, because its link has ended or it fell
+    /// behind (#2127): the client yields its session if it owes that
     /// ([`parting::Parting::owed`]) and leaves once the Yield is answered
     /// ([`Stream::drain`]) or overdue ([`Stream::parted`]). Any other
     /// client, and one whose Yield the library does not accept, is asked
-    /// to stop at once.
+    /// to stop at once. One that already waits for its Yield's answer
+    /// goes on waiting: no second Yield is asked.
     fn part(&mut self, stream: u32, carries: bool) {
+        if self.parting.waits() {
+            return;
+        }
         let owed = self.parting.owed(carries, self.controls);
         let (Some(client), Some(id)) = (self.client, owed) else {
             return self.shut_down();
@@ -627,12 +653,13 @@ impl Stream {
             return self.shut_down();
         }
         let monitor = &self.monitor;
-        tracing::info!(session = %self.id, monitor, stream, "session yielded as its link ended");
+        let said = behind::said(self.reason);
+        tracing::info!(session = %self.id, monitor, stream, "{said}");
         self.parting.asked(id);
     }
 
-    /// Asks a client to stop whose Yield at the link's end has waited
-    /// `limit` for its answer by `now`.
+    /// Asks a client to stop whose Yield, as the relay leaves its stream,
+    /// has waited `limit` for its answer by `now`.
     fn parted(&mut self, stream: u32, now: Instant, limit: Duration) {
         if self.parting.overdue(now, limit) {
             let monitor = &self.monitor;
@@ -670,11 +697,13 @@ impl Stream {
     }
 
     /// Leaves a stream whose events have waited, for credit or room, for
-    /// `behind` by `now`: its client is shut down, which attempts a deliberate
-    /// Leave, and the stream ends as fallen behind, its session running.
-    /// A stream it keeps is logged as kept in a test build
-    /// (`hooks::stream_kept`).
-    fn fall_behind(&mut self, stream: u32, now: Instant, behind: Duration) {
+    /// `behind` by `now`: its client parts as at a link's end
+    /// ([`Stream::part`]), yielding its session first on a link that
+    /// `carries` Yield if it controls it (#2127). It is then shut down,
+    /// which attempts a deliberate Leave, and the stream ends as fallen
+    /// behind, its session running. A stream it keeps is logged as kept in
+    /// a test build (`hooks::stream_kept`).
+    fn fall_behind(&mut self, stream: u32, now: Instant, behind: Duration, carries: bool) {
         let waited = self
             .starved
             .map(|since| now.saturating_duration_since(since));
@@ -685,7 +714,7 @@ impl Stream {
             let monitor = &self.monitor;
             tracing::warn!(session = %self.id, monitor, stream, "session stream fell behind");
             self.reason = Some(EndReason::FellBehind);
-            self.shut_down();
+            self.part(stream, carries);
             return;
         }
         #[cfg(feature = "test-hooks")]
@@ -999,7 +1028,7 @@ pub(crate) mod tests {
         /// Streams of a link with `yield-v1` in use or not, with stream 1 open
         /// to session `last`, whose monitor Open, request 1, went in and was
         /// answered selecting `tokens`.
-        fn streaming<'a>(
+        pub(super) fn streaming<'a>(
             relay: &'a Relay,
             link: &mut Link,
             last: u8,
@@ -1019,7 +1048,12 @@ pub(crate) mod tests {
 
         /// The client of session `last` delivers `records`, and the streams take
         /// them.
-        fn deliver(streams: &mut Streams<'_>, link: &mut Link, last: u8, records: Vec<Record>) {
+        pub(super) fn deliver(
+            streams: &mut Streams<'_>,
+            link: &mut Link,
+            last: u8,
+            records: Vec<Record>,
+        ) {
             let fake = the_fake(last);
             fake.deliver(records);
             served(streams, link, |_, _| fake.state().queue.is_empty());
@@ -1028,7 +1062,7 @@ pub(crate) mod tests {
         pub(crate) const YIELD: &[&[u8]] = &[b"status-v1", b"yield-v1"];
 
         /// The Yield the relay submits itself as request `id`.
-        fn relays_yield(id: u64) -> String {
+        pub(super) fn relays_yield(id: u64) -> String {
             format!("submit tag {} id {id}", native::YIELD)
         }
 
@@ -1194,6 +1228,8 @@ pub(crate) mod tests {
             });
         }
     }
+
+    mod falling;
 
     mod several {
         //! The session streams of several linked monitors of one hub home (#708;

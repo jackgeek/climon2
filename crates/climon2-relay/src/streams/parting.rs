@@ -1,5 +1,6 @@
-//! How a stream's client parts from its session when its link ends
-//! (#1312; ADR 0019): pure. A client that controls its session, or may be
+//! How a stream's client parts from its session when the relay leaves
+//! its stream, because its link ends (#1312; ADR 0019) or the stream fell
+//! behind (#2127): pure. A client that controls its session, or may be
 //! about to, yields it first, so that the session daemon promotes nobody
 //! and the control period the hub monitor held stays the latest. The
 //! client leaves once its Yield is answered, or once the answer has taken
@@ -70,8 +71,8 @@ impl Parting {
         self.asked.take_if(answered).is_some()
     }
 
-    /// The ID of the Yield a client parts with when its link ends, if it
-    /// yields first: on a link that `carries` the capability, when its
+    /// The ID of the Yield a client parts with when the relay leaves its
+    /// stream, if it yields first: on a link that `carries` the capability, when its
     /// Open selected the family and it `controls` its session, was
     /// answered a grant it has not lost since, or awaits the answer to a
     /// Take control or a Retake. The ID is the one after
@@ -86,6 +87,11 @@ impl Parting {
     /// The library accepted the relay's own Yield as request `id`.
     pub(super) fn asked(&mut self, id: u64) {
         self.asked = Some(Asked { id, since: None });
+    }
+
+    /// Whether the relay's own Yield still awaits its answer.
+    pub(super) fn waits(&self) -> bool {
+        self.asked.is_some()
     }
 
     /// Whether the relay's own Yield has gone unanswered for `limit` by
@@ -238,7 +244,9 @@ mod tests {
     fn only_the_answer_to_its_own_yield_lets_the_client_leave() {
         let mut parting = selected();
         assert!(!parting.heard(&answer(2, Answer::Yielded(1))), "not asked");
+        assert!(!parting.waits());
         parting.asked(2);
+        assert!(parting.waits());
         assert!(!parting.heard(&answer(3, Answer::Yielded(1))));
         let other = Event {
             generation: 3,
@@ -250,6 +258,7 @@ mod tests {
         };
         assert!(!parting.heard(&other));
         assert!(parting.heard(&answer(2, Answer::None)), "however answered");
+        assert!(!parting.waits());
         assert!(!parting.heard(&answer(2, Answer::Yielded(1))), "once");
     }
 
@@ -266,7 +275,9 @@ mod tests {
         let later = start + Duration::from_secs(60);
         assert!(!parting.overdue(later, limit), "the wait starts here");
         assert!(!parting.overdue(later + limit - Duration::from_millis(1), limit));
+        assert!(parting.waits());
         assert!(parting.overdue(later + limit, limit));
+        assert!(!parting.waits(), "given up");
         assert!(!parting.overdue(later + limit * 2, limit), "once");
 
         parting.asked(3);

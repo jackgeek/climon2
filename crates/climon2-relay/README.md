@@ -259,7 +259,8 @@ events, and boxes to pair, forget and stop (#510). All of it runs within
   streams taking turns. The client is not drained while one waits. Other
   records need no room and go ahead. A stream that has waited, for credit
   or room, for three quarters of `deadlines.delivery_stall_ms` ends as
-  fallen behind,
+  fallen behind, after the Yield a client that controls its session owes
+  (below),
   its Stream ended asking for a passive retry in place of the no retry its
   shut-down client reports, so the hub monitor reopens it;
   a session that floods its daemon's 16 MiB live queue first is dropped by
@@ -280,7 +281,12 @@ events, and boxes to pair, forget and stop (#510). All of it runs within
   refused, or `deadlines.operation_ms` later on the relay's clock. The
   clients are asked to part before the link's socket is given its time to
   send what waits (`links.rs`), so a Yield is never held up by a hub
-  monitor that reads nothing. The
+  monitor that reads nothing. A stream that falls behind parts the same
+  way (#2127, LIM-15): its client is sent the Yield it owes before it is
+  shut down, while every other stream is served as before. From then on
+  nothing more the hub monitor sends on that stream is submitted or
+  answered, a Close stream does not cut the wait short, and a link that
+  ends meanwhile asks for no second Yield. The
   relay's Hello lists the capability (`links.rs`), and the relay carries
   Yield, Retake, their answers and Last screen begin only as records: it
   decides nothing about any of them.
@@ -428,6 +434,7 @@ Windows forms are `climon2-cli`'s `tests/relay_windows.rs`.
 | LIM-08 Relay: `relay.limits` is read once at the start and logged, and invalid limits are a start failure | `lim_08_relay_limits_are_read_once_at_the_start_and_logged`, `lim_08_invalid_relay_limits_are_a_start_failure` |
 | LOSS-01, the relay's part: a library slow to load does not silence the link, and a silence of the link is recorded once with what its thread was doing | `links::tests::slow::loss_01_a_slow_library_load_does_not_silence_the_link`, `links::tests::slow::a_silence_is_recorded_once_with_what_the_thread_was_doing`, the tests of `streams::tests::loading` (unit) |
 | LOSS-03 Relay: when the link ends every client is asked to leave at once, so a slow one delays no other | `streams::tests::loss_03_a_slow_leave_delays_no_other` (unit) |
+| LIM-15 Relay (#2127, ADR 0019): a controlled stream that falls behind is sent a Yield before its client is shut down, and leaves on the answer or `deadlines.operation_ms` later; another stream is served meanwhile; without the link capability, the family or control it leaves at once; nothing more the hub monitor asks on it is submitted; a link that ends meanwhile asks for no second Yield | `streams::tests::falling::lim_15_*` (unit); with a real session daemon in `climon2-e2e/tests/behind_yields.rs` |
 | LOG-02 Relay: the events pane keeps 200 local lines and the log stays UTC; a line from an earlier day shows its date, which the unit tests prove because no packaged test can wait for a midnight | `log_02_the_events_pane_keeps_200_local_lines_and_the_log_stays_utc`; `links::tests::log_02_an_event_line_of_an_earlier_day_shows_its_date`, `authority::shown::tests::event_lines_are_stamped_in_local_time_when_shown`, `moments::tests::an_event_line_shows_its_local_time_and_its_date_once_a_day_has_passed` (unit) |
 | LOG-04 Relay: unauthenticated connections are counted, not recorded | `log_04_unauthenticated_connections_are_counted_not_recorded` |
 | #1275: one limit for a whole stop or restart, what the warning counts, and how a relay that gave up ends | `stop::tests`, `links::tests::slow::{a_load_that_never_returns_holds_up_no_stop, clients_that_never_leave_hold_up_no_restart, an_acceptor_that_never_stops_holds_up_no_restart}` (unit); `climon2-e2e`'s `relay_stop.rs` |
