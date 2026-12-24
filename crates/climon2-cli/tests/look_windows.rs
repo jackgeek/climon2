@@ -561,11 +561,14 @@ fn chr_11_each_hosts_own_defaults_draw_the_24_bit_look(model: HostModel) {
         filled && named
     });
     // The highlighted row's fill is brighter than the list's own tint,
-    // which is the background moved 8% toward the foreground.
+    // which is the background moved 8% toward the foreground, once the
+    // list's text has faded in.
     let brighter = |cell: &climon2_test_term::Cell| matches!(cell.background, Color::Rgb(r, g, b) if r > 16 && g > 16 && b > 16);
-    let highlighted = (1..usize::from(ROWS))
-        .any(|row| cells_of(&terminal, row, "Alpha").is_some_and(|name| name.iter().all(brighter)));
-    assert!(highlighted, "no brightened row:\n{}", terminal.screen());
+    look.until(&terminal, "brightened row", |terminal| {
+        (1..usize::from(ROWS)).any(|row| {
+            cells_of(terminal, row, "Alpha").is_some_and(|name| name.iter().all(brighter))
+        })
+    });
     terminal.send("\r").unwrap();
     support::drawer::wait_closed(&mut terminal);
     look.leave(&mut terminal);
