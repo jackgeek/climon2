@@ -372,21 +372,24 @@ mod tests {
 
     /// What has the keys: the editor's field, or whether the small drawer
     /// does; and how the selected session is seen.
-    fn held(interface: &Interface) -> (Option<Part>, bool, Presence) {
+    type Held = (Option<Part>, bool, Presence);
+
+    /// What has the keys now.
+    fn held(interface: &Interface) -> Held {
         let drawer = interface.device.drawer.is_focused();
         let presence = interface.device.presence();
         (keys(interface).0, drawer, presence)
     }
 
-    const SESSION: (Option<Part>, bool, Presence) = (None, false, Presence::Viewed);
-    const DRAWER: (Option<Part>, bool, Presence) = (None, true, Presence::Glanced);
+    const SESSION: Held = (None, false, Presence::Viewed);
+    const DRAWER: Held = (None, true, Presence::Glanced);
 
-    fn on(part: Part) -> (Option<Part>, bool, Presence) {
+    fn on(part: Part) -> Held {
         (Some(part), false, Presence::Covered)
     }
 
     /// Reads each of `reads` in turn; after it the keys are where it says.
-    fn walks(interface: &mut Interface, reads: &[(&[u8], (Option<Part>, bool, Presence))]) {
+    fn walks(interface: &mut Interface, reads: &[(&[u8], Held)]) {
         for (at, (read, wanted)) in reads.iter().enumerate() {
             interface.input(read).unwrap();
             painted(interface);
@@ -475,9 +478,14 @@ mod tests {
         assert_eq!(held(interface), DRAWER);
         assert_eq!(interface.device.drawer.highlight(), Some(&second));
         assert_eq!(edited(interface), first, "the selected session's");
-        interface.input(b"\x12\x1b[Z\t").unwrap();
-        assert_eq!(held(interface), on(Part::Name));
-        assert_eq!(edited(interface), first, "in one read");
+        for back in [&b"\x12\x1b[Z\t"[..], b"\x12\x1d\x1b[Z\t"] {
+            interface.input(b"\x1b\x1b[I\x13\x1b[B").unwrap();
+            interface.input(back).unwrap();
+            assert_eq!(held(interface), on(Part::Name));
+            assert_eq!(edited(interface), first, "in one read");
+            interface.input(BACK_TAB).unwrap();
+        }
+        interface.input(TAB).unwrap();
         interface.input(BACK_TAB).unwrap();
         assert_eq!(interface.device.drawer.highlight(), Some(&first));
 
@@ -540,6 +548,32 @@ mod tests {
         painted(interface);
         assert_eq!(interface.drawer_place().map(|at| at.area.height), Some(0));
         passes(interface);
+    }
+
+    /// KEY-14 and DRW-13 (Monitor supplement, #1500), where the drawer has
+    /// room for one row: the wheel turned it to the second session, and the
+    /// keys coming from the editor bring the first, edited, back in sight.
+    #[test]
+    fn key_14_the_drawer_brings_the_session_edited_in_sight() {
+        let directory = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(directory.path()).unwrap();
+        let runtime = Runtime::prepared(&home);
+        let (interface, _) = listing(&home);
+        let mut stopping = Stopping(interface, runtime);
+        let interface = &mut stopping.0;
+        let size = climon2_core::protocol::TerminalSize { cols: 44, rows: 9 };
+        interface.handle(crate::host::Event::Resize(size)).unwrap();
+        interface.input(b"\x12\x1d\t").unwrap();
+        painted(interface);
+        assert_eq!(held(interface), SESSION);
+        assert_eq!(interface.drawer_place().map(|at| at.area.height), Some(2));
+        interface.input(b"\x1b[<65;2;3M").unwrap();
+        painted(interface);
+        assert_eq!(interface.device.drawer.top(), 1);
+        interface.keys_to_editor(Some(Part::Name));
+        interface.input(BACK_TAB).unwrap();
+        assert_eq!(held(interface), DRAWER);
+        assert_eq!(interface.device.drawer.top(), 0);
     }
 
     /// KEY-14 and ANN-04 (Monitor supplement, #1500): a field that cannot

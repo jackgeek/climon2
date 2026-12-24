@@ -387,8 +387,8 @@ fn ann_08_the_session_is_viewed_while_the_editor_does_not_hold_the_keys() {
     finished(&package);
 }
 
-/// ANN-04 (Monitor, #1495, #1919): what is typed in the same burst as a
-/// click that gives the session the keys, and in and right after the one of
+/// ANN-04 (Monitor, #1495, #1500, #1919): what is typed in the same burst as
+/// a click or prefix `Tab` that gives the session the keys, and in and right after the one of
 /// an Escape that closes the editor and so resizes the session, reaches it.
 #[test]
 fn ann_04_keys_typed_right_after_the_keys_leave_reach_the_session() {
@@ -407,6 +407,9 @@ fn ann_04_keys_typed_right_after_the_keys_leave_reach_the_session() {
         terminal.send(key).unwrap();
     }
     got(&package, "Alpha", b"onetwomore");
+    terminal.send(format!("\x12{NEXT}then")).unwrap();
+    got(&package, "Alpha", b"onetwomorethen");
+    terminal.send(format!("\x12{ESCAPE}")).unwrap();
     sized(&package, "Alpha", ROWS - 5, 86);
     assert!(!terminal.screen().contains("Colour"));
     exited(terminal);
