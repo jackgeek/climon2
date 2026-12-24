@@ -3,7 +3,9 @@
 //! does when a whole link ends. A packaged relay runs with real session
 //! daemons behind it; a packaged hub monitor in a home of its own links to
 //! it at the Pair layer, and stand-ins made from the link code at the
-//! Relay layer.
+//! Relay layer. A holder of the monitor library that retakes, as a web
+//! view is, has such a session back by itself (#2139): the library runs in
+//! this process on a hub's home, linked to the packaged relay.
 //!
 //! What a Yield does and a Leave alone does not is the session daemon's
 //! rule: a Yield promotes nobody and starts no control period. Both
@@ -19,9 +21,20 @@
 #[allow(dead_code)]
 mod support;
 
+use climon2_core::{
+    config::MonitorConfig,
+    diagnostics::{CappedWriter, Filter, dispatch},
+    layout::{ExecutableHome, HomeLayout},
+    protocol::TerminalSize,
+};
 use climon2_link::{
     Advertisement, EndReason, HubClose, HubEnd, HubRecord, HubStream, Next, OpenStream,
     RelayRecord, RelayStream, StreamEnded, client, drive,
+};
+use climon2_monitor::{
+    Action, Canvas, Choice, Clock, Consumer, Control, Event, HolderId, Inputs, Monitor, Presence,
+    Returning, SessionAt, SessionState, System, Verdict, load,
+    toast::{Timings, Toast},
 };
 use climon2_test_term::{give_up, hook_clock::StillClock};
 use nix::{
@@ -29,7 +42,14 @@ use nix::{
     unistd::Pid,
 };
 use serde_json::{Value, json};
-use std::{cell::Cell, fs, net::TcpStream, thread};
+use std::{
+    cell::Cell,
+    fs, io,
+    net::TcpStream,
+    sync::{Arc, Mutex},
+    thread,
+    time::{Duration, Instant, SystemTime},
+};
 use support::{
     Package,
     falling::{
@@ -406,6 +426,260 @@ fn lim_15_a_retake_after_a_stream_fell_behind_is_granted_only_if_nobody_took_con
     controlled_is(&relay.package, &flooded, true);
     assert_eq!(yields(), 2, "a client that controls nothing owes no Yield");
 
+    local.send("\x1dx").unwrap();
+    assert_eq!(local.wait_exit().unwrap(), 0, "{}", local.screen());
+    kill_session(&relay.package, &flooded);
+    finish(&relay.package);
+    relay.stop();
+    hub.assert_clean();
+}
+
+/// A clock that stands still, at so long after it was made.
+struct Standing(Instant, SystemTime, Mutex<Duration>);
+
+impl Standing {
+    fn new() -> Arc<Self> {
+        Arc::new(Self(System.now(), System.wall(), Mutex::default()))
+    }
+}
+
+impl Clock for Standing {
+    fn now(&self) -> Instant {
+        self.0 + *self.2.lock().unwrap()
+    }
+
+    fn wall(&self) -> SystemTime {
+        self.1 + *self.2.lock().unwrap()
+    }
+}
+
+/// What the library logged, which the scenario reads as it goes.
+#[derive(Clone, Default)]
+struct Recorded(Arc<Mutex<Vec<u8>>>);
+
+impl io::Write for Recorded {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.lock().unwrap().write(bytes)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// The one view of the library's consumer, whose user looks at its
+/// session.
+struct Shown;
+
+impl Consumer for Shown {
+    fn presence(&self) -> Presence {
+        Presence::Viewed
+    }
+
+    fn focused(&self) -> bool {
+        true
+    }
+
+    fn highlighted(&self, _: &[climon2_monitor::View]) -> Option<Option<SessionAt>> {
+        None
+    }
+
+    fn size(&self) -> Option<TerminalSize> {
+        Some(TerminalSize { cols: 90, rows: 20 })
+    }
+
+    fn fits(&self, _: &Toast) -> bool {
+        true
+    }
+
+    fn obscures(&self, _: &Toast, _: Option<(u16, u16)>) -> bool {
+        false
+    }
+}
+
+/// Past the longest wait before an ended client is started again, whose
+/// default cap is 8 seconds.
+const PAST_BACKOFF: Duration = Duration::from_secs(30);
+
+/// The monitor library as a hub monitor in this process, with one holder
+/// that retakes ([`Returning::Retake`]), as a web view is, and with the
+/// holder it starts with gone. It does nothing but when the scenario has
+/// it take a round, so a scenario that takes none has a hub monitor that
+/// processes nothing and grants no credit. Its links' clock stands still
+/// for good; the clock of everything else stands still unless the
+/// scenario moves it.
+struct Retaking {
+    monitor: Monitor,
+    clock: Arc<Standing>,
+    recorded: Recorded,
+    holder: HolderId,
+}
+
+impl Retaking {
+    fn on(hub: &Package) -> Self {
+        let clock = Standing::new();
+        let executables = ExecutableHome::new(&hub.executable_home()).unwrap();
+        let recorded = Recorded::default();
+        let writer = CappedWriter::new(recorded.clone());
+        let mut monitor = Monitor::start(Inputs {
+            home: HomeLayout::at(&hub.isolation.climon2_home()).unwrap(),
+            load: load::loader(executables),
+            config: MonitorConfig::parse(b"").unwrap(),
+            own: None,
+            filter: "info".to_owned(),
+            dispatch: dispatch(writer, Filter::parse("info").unwrap()),
+            link_clock: Standing::new(),
+            look_clock: clock.clone(),
+            schedule_clock: clock.clone(),
+            shutdown_clock: clock.clone(),
+            toasts: Timings::default(),
+        })
+        .unwrap();
+        monitor.part(HolderId::SOLE);
+        let holder = monitor.join(Returning::Retake);
+        Self {
+            monitor,
+            clock,
+            recorded,
+            holder,
+        }
+    }
+
+    /// One round of the consumer: a step and a painted frame.
+    fn round(&mut self) {
+        self.monitor.step(&*self.clock, &Shown);
+        self.monitor.frame(self.clock.now(), &Shown);
+        self.monitor.painted(&Shown);
+    }
+
+    /// Takes rounds until `done`.
+    fn until<T>(&mut self, what: &str, done: impl Fn(&Self) -> Option<T>) -> T {
+        give_up::wait_for(what, || {
+            self.round();
+            done(self)
+        })
+    }
+
+    /// The row of the relay's session `id`, once its client is connected.
+    fn listed(&mut self, id: &str) -> SessionAt {
+        self.until("the session's row, connected", |hub| {
+            let mut rows = hub.monitor.rows().into_iter();
+            let row = rows.find(|row| row.id.id.to_string() == id)?;
+            (row.state == SessionState::Running).then_some(row.id)
+        })
+    }
+
+    /// Its user chooses `id`, which takes control of it.
+    fn chooses(&mut self, id: &SessionAt) {
+        let choice = Action::Choose(Choice::Select(id.clone()));
+        let events = self
+            .monitor
+            .act_for(self.holder, choice, self.clock.now(), &Shown);
+        assert_eq!(events, [Event::Selected]);
+        self.until("control of the chosen session", Self::controls);
+    }
+
+    /// That its view takes input for the session it shows: it controls it.
+    fn controls(&self) -> Option<()> {
+        self.monitor.taking_for(self.holder, &Shown).map(|_| ())
+    }
+
+    /// That its view shows the placeholder of a connected session it does
+    /// not control, and awaits no answer about control of it.
+    fn shows_the_placeholder(&self) -> Option<()> {
+        let rows = self.monitor.rows();
+        let session = self.monitor.session_for(self.holder, &rows)?;
+        let placeholder = matches!(session.canvas, Canvas::Placeholder(_));
+        let without = session.control == Control::NotControlling.label();
+        (placeholder && without).then_some(())
+    }
+
+    /// How many times the library has scheduled a new start of a client.
+    fn scheduled(&self) -> usize {
+        let log = self.recorded.0.lock().unwrap();
+        let log = String::from_utf8_lossy(&log);
+        log.matches("client retry scheduled").count()
+    }
+
+    /// Takes rounds until the library has scheduled a new start of a
+    /// client more than `before` times, then moves its clock past that
+    /// wait: the session's stream is opened again.
+    fn reopens(&mut self, before: usize) {
+        self.until("the client's new start to be scheduled", |hub| {
+            (hub.scheduled() > before).then_some(())
+        });
+        *self.clock.2.lock().unwrap() += PAST_BACKOFF;
+    }
+
+    fn leave(mut self) {
+        self.monitor.shut_down();
+        give_up::wait_for("the monitor to leave", || {
+            self.monitor.waited();
+            let waiting = self.monitor.waiting(self.clock.now());
+            waiting.is_none().then_some(())
+        });
+        assert_eq!(self.monitor.left(), Verdict::Clean);
+    }
+}
+
+/// LIM-15 (#2139) at the Pair and Fault layers, with a packaged relay, a
+/// real session daemon and the monitor library as the hub monitor, its one
+/// holder a holder that retakes, as a web view is. A local monitor on the
+/// relay's machine shows Other.
+///
+/// The holder's user chooses Flood, so the hub monitor controls it. The
+/// hub monitor then processes nothing, Flood floods, and its stream falls
+/// behind: the relay yields Flood and leaves it. Processing again, the hub
+/// monitor opens the stream again and controls Flood again, with nobody
+/// asking: it asked with a Retake for the control period it held, and no
+/// control period had started since.
+///
+/// The stream falls behind a second time. This time the local monitor
+/// takes control of Flood before the hub monitor processes anything. The
+/// session daemon declines the hub monitor's Retake: the local monitor
+/// keeps control, and the holder shows the placeholder until its user
+/// takes control.
+#[test]
+fn lim_15_a_holder_that_retakes_has_its_session_back_unless_somebody_took_control() {
+    let hub = Package::new();
+    let links = StillLinks::new(&hub);
+    let config = relay_limits(json!({"deadlines": {"delivery_stall_ms": STALL_MS}}));
+    let mut relay = RelayHome::start_configured_with(&config, &links.relay_hook());
+    let flooded = flooding(&relay);
+    watched(&relay.package, "Other");
+    let mut local = local_monitor(&relay.package);
+    enter(&mut local, "Other");
+    shows(&mut local, "SIZE 27 110");
+    state_is(&relay.package, &flooded, &free());
+    pair(&hub, &mut relay);
+    let yields = || times(&relay.package, "relay-", YIELDED);
+    let mut retaking = Retaking::on(&hub);
+    let flood_row = retaking.listed(&flooded);
+    retaking.chooses(&flood_row);
+    state_is(&relay.package, &flooded, &controlled());
+
+    let before = retaking.scheduled();
+    flood(&relay, 0);
+    left_behind(&relay.package, links.relay_clock(), &flooded, 1);
+    state_is(&relay.package, &flooded, &free());
+    assert_eq!(yields(), 1);
+    retaking.reopens(before);
+    retaking.until("control again, with nobody asking", Retaking::controls);
+    state_is(&relay.package, &flooded, &controlled());
+
+    let before = retaking.scheduled();
+    flood(&relay, 1);
+    left_behind(&relay.package, links.relay_clock(), &flooded, 2);
+    state_is(&relay.package, &flooded, &free());
+    assert_eq!(yields(), 2);
+    enter(&mut local, "Flood");
+    state_is(&relay.package, &flooded, &controlled());
+    retaking.reopens(before);
+    retaking.until("the Retake declined", Retaking::shows_the_placeholder);
+    state_is(&relay.package, &flooded, &controlled());
+    assert!(retaking.controls().is_none(), "the local monitor keeps it");
+
+    retaking.leave();
     local.send("\x1dx").unwrap();
     assert_eq!(local.wait_exit().unwrap(), 0, "{}", local.screen());
     kill_session(&relay.package, &flooded);
