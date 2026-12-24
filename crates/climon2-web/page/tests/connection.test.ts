@@ -5,7 +5,6 @@ import { SILENCE, type Wire, begin } from "../src/connection";
 class Fake implements Wire {
   onmessage: Wire["onmessage"] = null;
   onclose: Wire["onclose"] = null;
-  binaryType: BinaryType = "blob";
   /** What was sent, `closed` and a close code, `lost`, and what was told. */
   readonly noted: unknown[] = [];
 
@@ -123,7 +122,6 @@ test("what is no message of the protocol closes with 4007", () => {
 
 test("a binary message is given as bytes, and closes with 4007 when none may come", () => {
   const wire = begun(true);
-  expect(wire.binaryType).toBe("arraybuffer");
   jest.advanceTimersByTime(14_999);
   wire.hears(Uint8Array.of(123, 125).buffer);
   expect(wire.since()).toEqual([Uint8Array.of(123, 125)]);

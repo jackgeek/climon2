@@ -676,6 +676,7 @@ dependencies = [
  "climon2-platform",
  "climon2-relay",
  "climon2-test-net",
+ "climon2-vt",
  "climon2-web",
  "hkdf",
  "httparse",

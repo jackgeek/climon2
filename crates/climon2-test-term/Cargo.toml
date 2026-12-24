@@ -13,6 +13,9 @@ climon2-core = { path = "../climon2-core" }
 # With its test hooks, for the variable that gives a starting daemon the
 # give-up limit (#1226).
 climon2-platform = { path = "../climon2-platform", features = ["test-hooks"] }
+# The monitor library's terminal model, with which the page tests compare
+# what the page draws (#1340).
+climon2-vt = { path = "../climon2-vt" }
 alacritty_terminal = { version = "0.26.0", default-features = false }
 portable-pty = { version = "0.9.0", default-features = false }
 # Only to read the private keys in a home's key files, for the blanket

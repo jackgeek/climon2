@@ -13,7 +13,10 @@ export const VIOLATION = 4007;
 const PONG = JSON.stringify({ type: "pong" });
 
 /** What the page uses of a WebSocket. */
-export type Wire = Pick<WebSocket, "send" | "close" | "onmessage" | "onclose" | "binaryType">;
+export type Wire = Pick<WebSocket, "send" | "close" | "onmessage" | "onclose">;
+
+/** A WebSocket of the page's: its terminal bytes come as a buffer, once it says so. */
+export type Socket = Wire & Pick<WebSocket, "binaryType">;
 
 /** What becomes of a connection. */
 export type Hearer = {
@@ -92,7 +95,6 @@ export function begin(wire: Wire, hello: string, hearer: Hearer): void {
     over();
   };
   let silence = setTimeout(end, SILENCE);
-  wire.binaryType = "arraybuffer";
   wire.onclose = over;
   wire.onmessage = ({ data }) => {
     clearTimeout(silence);

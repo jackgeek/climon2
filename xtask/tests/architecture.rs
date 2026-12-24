@@ -469,6 +469,7 @@ fn dependency_guard_accepts_shared_and_test_only_edges() {
         ("climon2-monitor", "climon2-discovery", None),
         ("climon2-test-term", "climon2-monitor-tui", None),
         ("climon2-test-term", "climon2-web", None),
+        ("climon2-test-term", "climon2-vt", None),
         ("climon2-web", "climon2-transport-stand-in", Some("dev")),
         (
             "climon2-transport-stand-in",

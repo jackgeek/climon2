@@ -175,7 +175,9 @@ poses as a web monitor for the tests of those checks. It builds
 `c2 web pair` in the terminal of the Rust tests, for the page tests. And
 `climon2-page-impostor`: the
 [impostor stand-in](../../../GLOSSARY.md#testing) for the page tests, which
-answers at loopback ports that a test names.
+answers at loopback ports that a test names. And `climon2-page-model`: it
+draws bytes into the monitor library's terminal model, with which the page
+tests compare what the page draws.
 
 `climon2-test-term` builds `climon2-test-owned` as test tooling on Linux and
 macOS, never as a release payload. It opens one test-owned file descriptor

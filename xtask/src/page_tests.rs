@@ -35,6 +35,9 @@ const TERMINAL: &str = "climon2-page-terminal";
 /// address while that one is stopped, or as a hostile site: a test tool
 /// as the last two are.
 const IMPOSTOR: &str = "climon2-page-impostor";
+/// The monitor library's terminal model, with which a scenario compares
+/// what the page draws: a test tool as the last three are.
+const MODEL: &str = "climon2-page-model";
 
 /// Runs the page tests, passing `args` on to `playwright test`.
 pub(crate) fn run(root: &Path, args: &[OsString]) -> io::Result<()> {
@@ -99,6 +102,7 @@ fn playwright(
         .env("CLIMON2_PAGE_BLANKET", built.join(BLANKET))
         .env("CLIMON2_PAGE_TERMINAL", built.join(TERMINAL))
         .env("CLIMON2_PAGE_IMPOSTOR", built.join(IMPOSTOR))
+        .env("CLIMON2_PAGE_MODEL", built.join(MODEL))
         .env("CLIMON2_PAGE_RESULTS", results);
     command
 }
@@ -170,6 +174,7 @@ mod tests {
                 "CLIMON2_PAGE_IMPOSTOR",
                 "/w/target/debug/climon2-page-impostor",
             ),
+            ("CLIMON2_PAGE_MODEL", "/w/target/debug/climon2-page-model"),
             ("CLIMON2_PAGE_RESULTS", "/results"),
         ] {
             assert!(named.contains(&expected), "{named:?}");

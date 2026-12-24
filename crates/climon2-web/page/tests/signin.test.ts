@@ -1,12 +1,13 @@
 import { expect, test } from "bun:test";
 import { base64url, unbase64url } from "../src/bytes";
-import type { Wire } from "../src/connection";
+import type { Socket as Given, Wire } from "../src/connection";
 import { type Credential, made, signInBytes } from "../src/credential";
 import { type Page, answer, enter, start } from "../src/signin";
 import { BASE_POINT, bytes, known, settled } from "./keys";
 
 /** A socket that notes what the page does with it. */
-class Socket implements Wire {
+class Socket implements Given {
+  binaryType: BinaryType = "blob";
   onmessage: Wire["onmessage"] = null;
   onclose: Wire["onclose"] = null;
   /** What was sent, and `closed` with a close code. */
@@ -90,6 +91,11 @@ test("the challenge is answered with its nonce, and the socket is then a web vie
   expect(came).toEqual(["answered"]);
   expect(socket.onmessage).toBeNull();
   expect(socket.onclose).toBeNull();
+});
+
+test("the socket itself is told to give terminal bytes as a buffer", () => {
+  // Without it they come as a `Blob`, which looks like no bytes at all.
+  expect(signing().socket.binaryType).toBe("arraybuffer");
 });
 
 test("a message is not heard as a second challenge, nor before the wire listens", async () => {

@@ -131,6 +131,12 @@ body {
   display: none;
 }
 
+/* Each letter stays in the cell its program wrote it to: the browser would
+   put a run of right-to-left letters in another order. */
+#terminal .xterm-rows span {
+  unicode-bidi: bidi-override;
+}
+
 /* The pairing page, and what a page says that is out of date or has no
    secure context: each is one card in the middle of the page. */
 #pairing,

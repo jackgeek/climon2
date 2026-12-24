@@ -188,6 +188,7 @@ flowchart TB
     relay -.->|"dev, Unix"| test_term
     web -.->|"dev, Unix"| test_term
     test_term --> test_net
+    test_term --> vt
     monitor -.->|"dev"| test_net
     tui -.->|"dev"| test_net
     transport -.->|"dev"| test_term

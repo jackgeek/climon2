@@ -9,7 +9,7 @@
 // the pairing page, and the key stays where the browser kept it: a refusal
 // never removes it.
 import { unbase64url } from "./bytes";
-import { VIOLATION, type Wire } from "./connection";
+import { type Socket, VIOLATION, type Wire } from "./connection";
 import { type Credential, signIn } from "./credential";
 
 /** The close code of a socket whose page is of another build. */
@@ -55,7 +55,7 @@ function closed(code: number, outcome: Outcome): void {
  * it. A first message that is no challenge closes the socket.
  */
 export function answer(
-  socket: Wire,
+  socket: Socket,
   respond: (nonce: Uint8Array) => Promise<string>,
   outcome: Outcome,
 ): void {
@@ -65,6 +65,7 @@ export function answer(
     onmessage: null,
     onclose: null,
   };
+  socket.binaryType = "arraybuffer";
   socket.onclose = (event) => {
     socket.onmessage = null;
     socket.onclose = null;
@@ -90,7 +91,7 @@ export type Page = {
   /** The key pair the browser kept, if it kept one. */
   kept(): Promise<Credential | undefined>;
   /** A new socket to the web monitor. */
-  connect(): Wire;
+  connect(): Socket;
   /** The address the page was loaded from, as the browser states it. */
   address: string;
   /**

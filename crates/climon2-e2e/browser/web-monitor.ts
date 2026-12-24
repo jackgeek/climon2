@@ -2,7 +2,7 @@
 // own, for one page test. It is `climon2_test_term::web` for TypeScript, and
 // like it knows the web monitor only by what it leaves on disk and on the
 // network.
-import { type ChildProcess, spawn } from "node:child_process";
+import { type ChildProcess, execFile, spawn } from "node:child_process";
 import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { type AddressInfo, createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -19,6 +19,9 @@ const TRIES = 10;
 /** The status `c2 web` ends with on SIGTERM. */
 const TERMINATED = 143;
 
+/** What the clock of a session's daemon reads, which nothing moves: 2027-01-15T08:00:00Z. */
+const SESSIONS_CLOCK = 1_800_000_000_000;
+
 /** How long to pause after each poll, in ms; the last goes on repeating. */
 const PAUSES = [10, 20, 50, 100];
 
@@ -26,7 +29,7 @@ const PAUSES = [10, 20, 50, 100];
  * Polls `find` until it gives something, and returns that. The configuration's
  * limit ends a wait that hangs.
  */
-async function waitFor<T>(what: string, find: () => Promise<T | undefined>): Promise<T> {
+export async function waitFor<T>(what: string, find: () => Promise<T | undefined>): Promise<T> {
   let found: T | undefined;
   const look = async () => {
     found = await find();
@@ -45,7 +48,7 @@ function named(variable: string): string {
 }
 
 /** What `path` holds, or nothing if there is no such file. */
-async function contents(path: string): Promise<string | undefined> {
+export async function contents(path: string): Promise<string | undefined> {
   try {
     return await readFile(path, "utf8");
   } catch (error) {
@@ -93,6 +96,8 @@ export class WebMonitor {
   private paused = false;
   /** The terminals of its home's commands, which end when it stops. */
   private readonly terminals: Terminal[] = [];
+  /** What ends each of its home's sessions, which is done when it stops. */
+  private readonly endings: (() => Promise<void>)[] = [];
   /** All that every process of it has printed so far. */
   private output = "";
   private process: ChildProcess;
@@ -225,6 +230,35 @@ export class WebMonitor {
     return terminal;
   }
 
+  /**
+   * Starts a session of its home that runs `script` in a shell, detached,
+   * and returns its session ID. When the web monitor stops, `end` has the
+   * script end: `c2 kill` would first give it the grace of a hang-up.
+   */
+  async session(script: string, end: () => Promise<void>): Promise<string> {
+    const clock = join(this.folder, "sessions-clock");
+    await writeFile(clock, `${SESSIONS_CLOCK}`);
+    const session = await this.c2(["exec", "--detached", "/bin/bash", "-c", script], {
+      CLIMON2_DAEMON_CLOCK: clock,
+    });
+    this.endings.push(end);
+    return session;
+  }
+
+  /** What `c2` prints for `args` in its home, with `more` in its environment. */
+  private c2(args: string[], more: NodeJS.ProcessEnv = {}): Promise<string> {
+    const options = { cwd: this.folder, env: { ...environment(this.folder), ...more } };
+    return new Promise((resolve, reject) => {
+      execFile(c2(), args, options, (error, printed, said) => {
+        if (error) {
+          reject(new Error(`c2 ${args[0]} failed: ${error.message} ${said}`));
+        } else {
+          resolve(printed.trim());
+        }
+      });
+    });
+  }
+
   /** What its file of paired browsers holds: each browser as the file has it. */
   async paired(): Promise<Record<string, unknown>[]> {
     const file = await contents(join(this.home, "web", "browsers.json"));
@@ -282,6 +316,14 @@ export class WebMonitor {
     if (!this.paused) {
       await this.end();
     }
+    for (const end of this.endings) {
+      await end();
+    }
+    const kept = join(this.home, "sessions");
+    await waitFor("the sessions to end", async () => {
+      const left = this.endings.length > 0 ? await readdir(kept) : [];
+      return left.some((name) => name.endsWith(".pty")) ? undefined : true;
+    });
   }
 
   /** Ends its process, and fails unless it ends as one told to does. */
