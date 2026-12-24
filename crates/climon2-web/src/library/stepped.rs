@@ -264,12 +264,8 @@ impl Sessions for Stepped {
         let Some(session) = self.monitor.session_for(holder, &rows) else {
             return Standing::default();
         };
-        let shape = history::banner(&session).map_or_else(
-            || Shape::of(session.control, session.state, &session.canvas),
-            Shape::History,
-        );
         let authority = self.monitor.authority_for(holder);
-        shape.stands(reference(session.id), authority)
+        Shape::of(&session).stands(reference(session.id), authority)
     }
 
     fn restoration(&mut self, holder: HolderId, budget: usize) -> Result<Restored, Unrestored> {
@@ -329,16 +325,18 @@ fn word(control: Control) -> Option<&'static str> {
 }
 
 impl Shape {
-    /// The shape of a session in `state` that shows no history, that the
-    /// library labels `control` and whose canvas is `canvas`: its own
-    /// screen, live or not there yet, where nothing is said in its place.
-    pub(super) fn of(control: &str, state: library::SessionState, canvas: &Canvas<'_>) -> Self {
-        match canvas {
-            Canvas::Placeholder(says) => Self::Placeholder(*says),
+    /// The shape of `session`: its history, or its own screen, live or not
+    /// there yet, where nothing is said in its place.
+    pub(super) fn of(session: &library::Session<'_>) -> Self {
+        if let Some(banner) = history::banner(session) {
+            return Self::History(banner);
+        }
+        match session.canvas {
+            Canvas::Placeholder(says) => Self::Placeholder(says),
             Canvas::NoContent(status, recovery) => {
-                Self::Nothing(history::stands(state, status, *recovery))
+                Self::Nothing(history::stands(session.state, status, recovery))
             }
-            _ => Self::Screen(labelled(control)),
+            _ => Self::Screen(labelled(session.control)),
         }
     }
 
@@ -752,8 +750,24 @@ pub(super) mod tests {
     /// content, with what its row says.
     #[test]
     fn a_sessions_shape_is_what_its_canvas_shows() {
-        use library::{Recovery, SessionState};
-        let of = |control, canvas| Shape::of(control, SessionState::Starting, &canvas);
+        use library::{Recovery, SessionState, annotations::Annotations};
+        let id = SessionAt::local(climon2_core::SessionId::from_bytes([1; 16]));
+        let annotations = Annotations::default();
+        let shape = |control, state, canvas| {
+            Shape::of(&library::Session {
+                id: &id,
+                label: "Alpha",
+                status: "Succeeded",
+                state,
+                control,
+                error: None,
+                canvas,
+                annotations: &annotations,
+            })
+        };
+        let of = |control, canvas| shape(control, SessionState::Starting, canvas);
+        let banner = "Succeeded \u{b7} read-only history".to_owned();
+        assert_eq!(of("Ended", Canvas::Nothing), Shape::History(banner));
         for says in [Placeholder::TakenOver, Placeholder::NotControlled] {
             let placeholder = Canvas::Placeholder(says);
             assert_eq!(of("Not controlling", placeholder), Shape::Placeholder(says));
@@ -786,7 +800,7 @@ pub(super) mod tests {
             ),
         ] {
             let nothing = Canvas::NoContent(status, recovery);
-            let shape = Shape::of("Not controlling", state, &nothing);
+            let shape = shape("Not controlling", state, nothing);
             assert_eq!(shape, Shape::Nothing(says.to_owned()));
         }
     }

@@ -3423,7 +3423,9 @@ The licences of the packages, the font and the icons are in
   reload in eleven minutes of the test's clock, while a second page shows and
   types into another session; its own session is let go of, and Reload brings
   it back. So does a page that cannot draw its lists, put the terminal on the
-  page or make its view at all. In Chromium every button of the page is
+  page or make its view at all, and one whose connection was lost before it
+  failed: the ten minutes empty nothing more of it. What is said in the
+  place of a session is gone from an emptied page. In Chromium every button of the page is
   pressed, and what that sends is of the protocol's messages, none of which
   stops the web monitor. `page/tests/vacant.test.ts`,
   `page/tests/failing.test.ts` and `page/tests/header.test.ts` hold the same

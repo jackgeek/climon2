@@ -13,6 +13,7 @@ import { choose, shows } from "../drawn";
 import { PREFERENCES, asked, fed, feed, row, sessions, tell } from "../fed";
 import { given, input } from "../given";
 import { type Clocks, expect, test } from "../harness";
+import { remembered, written } from "../memory";
 import { signedIn } from "../pairing";
 import { Program } from "../program";
 import { resizeWindow } from "../room";
@@ -21,6 +22,9 @@ import { shown } from "../shown";
 const WIDE = { width: 1280, height: 720 };
 /** The phone of the ticket. */
 const PHONE = { width: 390, height: 844 };
+
+/** For how long a page keeps what it shows after it was last told something, in ms (WLOSS-05). */
+const KEPT = 600_000;
 
 const EMPTY = "No terminal content is available.";
 const HERE = "This session is not controlled here.";
@@ -500,4 +504,60 @@ test("WSEL-10: an error of another script, and a notice of the browser's, leave 
   await expect.poll(() => input(page)).toEqual(["input a"]);
   // The page draws with elements alone. It has no graphics context that a browser could take from it.
   await expect(page.locator("canvas")).toHaveCount(0);
+});
+
+test("WSEL-10: a page that cannot draw while its connection is lost keeps its Reload, however long it is left, and leaves nothing to fail when its user leaves @all", async ({ page, web, clocks }) => {
+  await tells(page);
+  await fed(page, web, [...STATES[4].told, PREFERENCES]);
+  await page.evaluate(() => ends(4001));
+  await expect(page.locator("#lost")).toBeVisible();
+  await breaks(page);
+  await page.keyboard.press("Control+s");
+  await fails(page, clocks);
+  await cannotDraw(page);
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await clocks.advance(KEPT);
+  await cannotDraw(page);
+  await expect(page.locator("#lost")).toHaveCount(0);
+  await page.evaluate(() => {
+    document.body.replaceChildren = () => document.body.classList.add("left");
+    dispatchEvent(new PageTransitionEvent("pagehide"));
+  });
+  await expect(page.locator("body")).toHaveClass("left");
+  expect(errors).toEqual([]);
+});
+
+/** Has the browser drop what the recording of the test keeps of the document of `page`: the last text of each of its nodes. */
+function unrecorded(page: Page): Promise<void> {
+  return page.evaluate(() => {
+    const nodes = document.createNodeIterator(document);
+    for (let node = nodes.nextNode(); node; node = nodes.nextNode()) {
+      for (const key of Object.getOwnPropertySymbols(node)) {
+        if (key.description?.startsWith("__playwright_snapshot")) {
+          Reflect.deleteProperty(node, key);
+        }
+      }
+    }
+  });
+}
+
+test("WSEL-10: what is said in the place of a session is gone once the page is emptied @all", async ({ page, web, used, browserName }) => {
+  const said = ["Incompatible garnet", "cannot read garnet"];
+  said.forEach((text) => used.sessionText(text));
+  await fed(page, web, [
+    session("Unavailable", "unavailable"),
+    monitor({ total: 3, ready: 1 }, said[1]),
+    selection("empty", null, `Unavailable · Not reconnecting: ${said[0]}`),
+    PREFERENCES,
+  ]);
+  // An expectation of a text would leave that text in the browser's memory.
+  await expect(page.locator("#vacant")).toBeVisible();
+  expect(await written(page, said)).toEqual(said);
+  await page.evaluate(() => ends());
+  await page.clock.runFor(KEPT);
+  await expect(page.locator("#lost-retry")).toBeFocused();
+  expect(await written(page, [...said, "Connecting to"])).toEqual([]);
+  await unrecorded(page);
+  expect(browserName === "chromium" ? await remembered(page, said) : []).toEqual([]);
 });

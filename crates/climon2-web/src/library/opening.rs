@@ -243,6 +243,8 @@ mod tests {
             let told = selection(&line);
             assert_eq!(told["session"] == LOCAL, selected, "{told}");
             assert_eq!(told["view"] == "none", !selected, "{told}");
+            // It is decided then, also for a session that is not listed.
+            assert!(stepped.reopen(HolderId::SOLE, session, &views));
         }
     }
 }
