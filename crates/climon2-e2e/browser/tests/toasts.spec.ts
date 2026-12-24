@@ -34,7 +34,7 @@ const words = (page: Page) => page.locator("#toast-line");
 
 /** The message that has a web view show the toast `id`. */
 function toast(id: number, rest: object = {}): object {
-  const about = { session: "2", machine: null, text: "api • cargo build", detail: null };
+  const about = { state: null, session: "2", machine: null, text: "api • cargo build", detail: null };
   return { type: "toast", toast: { id, kind: "attention", ...about, remaining_ms: SHOWN, ...rest } };
 }
 const NONE = { type: "toast", toast: null };
