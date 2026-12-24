@@ -2,6 +2,11 @@
 // under it the terminal at the size that the history has, which may be more
 // than there is room for. The user pans what does not fit. The room itself
 // keeps its size, so that the web monitor hears of no other one.
+//
+// A session whose connection is lost is read in the same way (`reads`): no
+// key of it is the terminal's, the keys that move the user in a history
+// move them in it, and the browser's own keys, its copy among them, stay
+// the browser's.
 import type { Emulator } from "./emulator";
 import type { Selection } from "./messages";
 import { banner, moved } from "./retained";
@@ -11,6 +16,8 @@ export class HistoryPane {
   private readonly words = document.createElement("p");
   /** The rows of another history are drawn at another size. */
   private readonly sized = new ResizeObserver(() => this.newest());
+  /** What is given each key that moves the user nowhere in a session that is only read, once it is. */
+  private other: ((event: KeyboardEvent) => void) | undefined;
 
   /** `host` is where the terminal of `emulator` is, or will be, open. */
   constructor(
@@ -52,6 +59,15 @@ export class HistoryPane {
     }
   }
 
+  /**
+   * The session is only read from now on, though it may be no history: its
+   * connection is lost. A key that moves the user nowhere in it is given to
+   * `other`, and to nothing else of the page.
+   */
+  reads(other: (event: KeyboardEvent) => void): void {
+    this.other = other;
+  }
+
   /** Shows the last rows of the picture. */
   private newest(): void {
     const { pane } = this;
@@ -78,10 +94,10 @@ export class HistoryPane {
     this.pane?.scrollBy({ left: columns * width, top: left * height });
   }
 
-  /** No key in a history is the terminal's. */
+  /** No key in a history is the terminal's, nor in a session that is only read. */
   private pressed(event: KeyboardEvent): void {
     const { pane } = this;
-    if (!this.retained || !pane || !pane.contains(event.target as Node)) {
+    if (!(this.retained || this.other) || !pane || !pane.contains(event.target as Node)) {
       return;
     }
     event.stopImmediatePropagation();
@@ -90,6 +106,8 @@ export class HistoryPane {
     if (move) {
       event.preventDefault();
       this.by(move.rows, move.columns);
+    } else if (!this.retained) {
+      this.other?.(event);
     }
   }
 

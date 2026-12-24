@@ -17,6 +17,7 @@
 // This file joins the page's parts to the browser: its document, its
 // storage, its requests and its sockets. What the page decides is in the
 // parts.
+import { Bar } from "./bar";
 import type { Bytes } from "./bytes";
 import { Choices } from "./choices";
 import { type Wire, begin } from "./connection";
@@ -25,6 +26,7 @@ import { Emulator } from "./emulator";
 import { forget, removed } from "./foreign";
 import { Layout } from "./layout";
 import { Once, scanned } from "./link";
+import { Loss, typed } from "./loss";
 import { HistoryView } from "./history";
 import { HistoryPane } from "./history-pane";
 import { type Preferences, type Setup, type Size, hello } from "./messages";
@@ -59,17 +61,37 @@ let discard = () => {};
  * which the page has just answered its challenge: the list of the user's
  * sessions, and the one the user chooses. It is shown once the web monitor
  * has told the user's preferences, so that it never moves on the way.
- * `lost` is called once, when the connection is over; what the page shows
- * stays as it was.
+ * `lost` is called once, when the connection is over. What the page shows
+ * then stays under the lost-connection bar, to be read: nothing of this
+ * connection is sent from then on, and what the user types, pastes or
+ * chooses is thrown away (loss.ts, bar.ts).
  */
 export function signedIn(wire: Wire, lost: () => void): void {
   discard();
   element("pairing").hidden = true;
 
-  const send = (message: string | Bytes) => wire.send(message);
+  const loss = new Loss(() => Date.now());
+  const bar = new Bar(element("lost"), element("lost-says"), element("lost-at"), element("view"));
+  // Everything that this connection's parts send goes through here.
+  const send = loss.sends((message: string | Bytes) => wire.send(message));
+  /** Whether what the user just did is thrown away, for the connection is lost. The bar says so. */
+  const thrown = () => {
+    if (loss.lost) {
+      bar.flash();
+    }
+    return loss.lost !== undefined;
+  };
   const requests = new Requests(send);
-  const told: Told = { rows: undefined, selection: undefined, back: false, incomplete: null };
+  const told: Told = {
+    rows: undefined,
+    selection: undefined,
+    back: false,
+    incomplete: null,
+    lost: false,
+  };
   let size: Size | null = null;
+  // Whether the page has let go of everything of this connection.
+  let discarded = false;
   // The web monitor says it before anything else.
   let setup: Setup = { type: "setup", wide_from_px: 0, header_items: null, strip_items: null };
   let shown: { view: View; layout: Layout; choices: Choices } | undefined;
@@ -111,7 +133,13 @@ export function signedIn(wire: Wire, lost: () => void): void {
     const choices = new Choices(preferences, (change) => requests.make("preference_set", change));
     const layout = new Layout(choices);
     const page = {
-      choose: (session: string) => void requests.make("session_select", { session }),
+      choose(session: string) {
+        const asked = !thrown();
+        if (asked) {
+          requests.make("session_select", { session });
+        }
+        return asked;
+      },
       take: (session: string) => requests.make("session_take_control", { session }),
       focus: () => emulator.terminal.focus(),
       presents: says,
@@ -122,6 +150,7 @@ export function signedIn(wire: Wire, lost: () => void): void {
   };
 
   begin(wire, hello(first), {
+    heard: () => loss.heard(),
     told(message) {
       switch (message.type) {
         case "setup":
@@ -169,8 +198,25 @@ export function signedIn(wire: Wire, lost: () => void): void {
       says();
     },
     bytes: (data) => showing.bytes(data),
-    lost() {
+    lost(code) {
       violations.lost();
+      if (discarded) {
+        // The page was signed out as the connection ended: nothing of a
+        // session is left to be read, and nothing is shown stale.
+        lost();
+        return;
+      }
+      told.lost = true;
+      // The session is read and not typed into: the terminal takes nothing,
+      // and its keys are those of a history.
+      emulator.freeze(true);
+      pane.reads((key) => {
+        if (typed(key)) {
+          bar.flash();
+        }
+      });
+      bar.show(loss.lose(code));
+      shown?.view.draw();
       lost();
     },
   });
@@ -179,6 +225,7 @@ export function signedIn(wire: Wire, lost: () => void): void {
 
   const heard = new AbortController();
   const { signal } = heard;
+  element("terminal").addEventListener("paste", thrown, { capture: true, signal });
   document.addEventListener("visibilitychange", says, { signal });
   window.addEventListener("focus", says, { signal });
   window.addEventListener("blur", says, { signal });
@@ -195,11 +242,13 @@ export function signedIn(wire: Wire, lost: () => void): void {
     { signal },
   );
   discard = () => {
+    discarded = true;
     heard.abort();
     settled.stop();
     history.close();
     pane.close();
     said.clear();
+    bar.clear();
     close();
     shown?.view.close();
     discard = () => {};
