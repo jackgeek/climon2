@@ -1,6 +1,7 @@
 // What the user does to read back in a session's history, and what the page
 // shows of it over the session: that older history is not shown, and the way
-// back to the newest output. The wheel is xterm.js's to hear, but for what
+// back to the newest output. The first is shown at the oldest row, which the
+// newest output is too when none of the history came. The wheel is xterm.js's to hear, but for what
 // alternate.ts says. A finger is heard here: xterm.js does not scroll by one.
 import type { Emulator } from "./emulator";
 import { Finger } from "./finger";
@@ -18,7 +19,7 @@ export class HistoryView {
   private readonly heard = new AbortController();
   private readonly older = made("span", "older", "Older history is not shown");
   private readonly live = made("button", "live", "↓ Live");
-  /** What lies over the session while the user is scrolled back. */
+  /** What lies over the session while there is one of them to show. */
   private readonly over = made("div", "history", this.older, this.live);
 
   /** `host` is where the terminal of `emulator` is, or will be, open. */
@@ -92,7 +93,8 @@ export class HistoryView {
     if (!back && over.contains(document.activeElement)) {
       this.emulator.terminal.focus();
     }
-    over.hidden = !back;
+    over.hidden = !(back || older);
+    this.live.hidden = !back;
     this.older.hidden = !older;
   }
 

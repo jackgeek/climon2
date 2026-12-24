@@ -6,7 +6,8 @@ What a web view shows. See the
 
 **Status: implemented
 ([#1337](https://github.com/jackgeek/climon2/issues/1337),
-[#1339](https://github.com/jackgeek/climon2/issues/1339)). The web view draws
+[#1339](https://github.com/jackgeek/climon2/issues/1339),
+[#1381](https://github.com/jackgeek/climon2/issues/1381)). The web view draws
 a session only for `live`, after a [`show`](show.md). For `history` nothing
 is drawn yet. For `placeholder` it shows the take control screen
 ([#1368](https://github.com/jackgeek/climon2/issues/1368)).**
@@ -48,12 +49,22 @@ exactly these fields:
   until its next `show`. Terminal bytes that were sent before the
   `placeholder` may still arrive after it; the web view acknowledges them
   and draws none of them.
+- For the `view` `too_large` the `message` is
+  `This session's screen is too large to show here`. The web view shows it and
+  nothing of the session, and what the user types there reaches no session.
+  The web monitor goes on controlling the session, and another monitor or a
+  terminal may show it. Once the session's screen fits again, a `selection`
+  with the `view` `live` and then a [`show`](show.md) come without a request.
+- `older_omitted` is about the picture as the latest `show` began it. A
+  program that clears its history afterwards has no older output, and no new
+  `selection` says so.
 - It has no answer.
 
 ## Example
 
 A web view that shows no session, one whose session the web monitor
-controls, and one that lost that session to another web view:
+controls, one that lost that session to another web view, and one whose
+session is too large:
 
 ```text
 <- {"type":"selection","session":null,"view":"none","control":null,
@@ -63,4 +74,8 @@ controls, and one that lost that session to another web view:
 <- {"type":"selection","session":"0b7c…","view":"placeholder",
     "control":"not_controlling",
     "message":"This session is being viewed elsewhere.","older_omitted":false}
+<- {"type":"selection","session":"0b7c…","view":"too_large",
+    "control":"controlling",
+    "message":"This session's screen is too large to show here",
+    "older_omitted":false}
 ```

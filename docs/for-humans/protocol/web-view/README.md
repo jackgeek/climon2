@@ -453,7 +453,7 @@ sends a `show`.
 | `history` | Retained history, read-only. `message` says whether it reconnects. |
 | `placeholder` | Controlled elsewhere, or held by another web view. No session content. |
 | `empty` | No terminal content is available. |
-| `too_large` | The screen alone is larger than the web view's limit. |
+| `too_large` | The screen alone is larger than the web view's limit. `message` says so. No session content. |
 
 `control` is `controlling`, `not_controlling`, `acquiring`, `restoring`,
 `history` or null. Losing a session to another web view arrives as a new

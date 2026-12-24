@@ -19,7 +19,9 @@ impl Monitor {
     /// [`Event::Superseded`] once it can follow the model no more. Asking
     /// again gives a new restoration, and the bytes that follow it are the
     /// same events. The restoration holds what the events already returned
-    /// brought: a new copy is fed only those returned after it.
+    /// brought: a new copy is fed only those returned after it. The same
+    /// events come after a screen that was [`Unrestored::TooLarge`]: it can
+    /// only fit once one of them came.
     pub fn restoration(
         &mut self,
         id: &SessionAt,

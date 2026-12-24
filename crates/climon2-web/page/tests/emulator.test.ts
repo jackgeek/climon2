@@ -23,7 +23,7 @@ function started() {
   const emulator = new Emulator({
     typed: (kind, input) => said.push([kind, String.fromCharCode(...input)]),
     pasted: (text) => said.push(["pasted", text]),
-    reads: ({ back }) => said.push(back),
+    reads: ({ back, older }) => said.push(older ? "older" : back),
   });
   const { terminal } = emulator;
   return {
@@ -126,6 +126,24 @@ test("a blank screen has the size it had, and nothing in it", () => {
   // Nothing marks a place to type at. Drawing it is the Page layer's.
   const { coreService } = (emulator.terminal as never as { _core: Core })._core;
   expect(coreService.isCursorHidden).toBe(true);
+});
+
+test("WLIM-06: a picture that came with none of its history says so, until its program begins anew", () => {
+  const { emulator, begins, draws, said } = started();
+  emulator.reading.omits(true);
+  begins(20, 3);
+  expect(said()).toEqual([]);
+  draws("screen");
+  expect(said()).toEqual(["older"]);
+  // A reset clears the history of a session too, so there is no older one.
+  draws("\x1bcreset");
+  expect(said()).toEqual([false]);
+  begins(20, 3);
+  draws("screen");
+  expect(said()).toEqual(["older"]);
+  // The next picture may have all of its history: nothing is said of it yet.
+  begins(20, 3);
+  expect(said()).toEqual([false]);
 });
 
 /** What these tests read of the emulator that it has no interface for. */

@@ -18,6 +18,10 @@ use std::{collections::BTreeMap, fs};
 /// step here brings.
 const FRAMES: usize = 4096;
 
+/// How many of the last bytes [`Page::receives`] looks at: more than a
+/// restoration has after the text of its screen.
+const LAST: usize = 4096;
+
 /// A page's part of the web view protocol, as far as a session is shown.
 pub struct Page {
     pub view: Socket,
@@ -284,6 +288,24 @@ impl Page {
     pub fn draws(&mut self, text: &str) {
         for _ in 0..FRAMES {
             if self.shows(text) {
+                return;
+            }
+            let drawn = self.drawn;
+            self.hears();
+            if self.drawn != drawn {
+                self.says_drawn();
+            }
+        }
+        panic!("{text} never came");
+    }
+
+    /// As [`Self::draws`], but for `text` that is among the last bytes it
+    /// was sent. The picture is not read, which would take long for each
+    /// message of a screen of many megabytes.
+    pub fn receives(&mut self, text: &str) {
+        for _ in 0..FRAMES {
+            let last = &self.bytes[self.bytes.len().saturating_sub(LAST)..];
+            if last.windows(text.len()).any(|at| at == text.as_bytes()) {
                 return;
             }
             let drawn = self.drawn;
