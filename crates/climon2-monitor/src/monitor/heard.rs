@@ -542,4 +542,29 @@ mod tests {
             assert!(taken_back(steps), "{steps:?}");
         }
     }
+
+    /// LOSS-06 (ADR 0019): a holder that takes nothing from anyone has the
+    /// session it shows retaken after a reconnect only where the monitor
+    /// controlled it as its client ended, and once.
+    #[test]
+    fn loss_06_a_holder_that_retakes_has_back_only_what_was_controlled() {
+        for controlled in [true, false] {
+            let home = tempfile::tempdir().unwrap();
+            let mut monitor = monitor(&std::fs::canonicalize(home.path()).unwrap());
+            monitor.part(HolderId::SOLE);
+            let holder = monitor.join(Returning::Retake);
+            advertises(&mut monitor);
+            opens(&mut monitor, 1);
+            monitor.choose(holder, &remote(1));
+            if controlled {
+                granted(&mut monitor, 1);
+            }
+            for step in [Step::Ended, Step::Relinked] {
+                take(&mut monitor, step);
+            }
+            says(&mut monitor, 1, ClientEvent::Controlled(false));
+            assert_eq!(monitor.taken(&remote(1)), controlled);
+            assert!(!monitor.taken(&remote(1)), "once");
+        }
+    }
 }
