@@ -166,6 +166,7 @@ fn wreq_18_only_xterm_js_and_its_two_addons_are_in_the_bundle() {
         own,
         [
             "src/alternate.ts",
+            "src/browsing.ts",
             "src/bytes.ts",
             "src/choices.ts",
             "src/code.ts",
@@ -179,6 +180,7 @@ fn wreq_18_only_xterm_js_and_its_two_addons_are_in_the_bundle() {
             "src/history.ts",
             "src/input.ts",
             "src/keys.ts",
+            "src/large-list.ts",
             "src/layout.ts",
             "src/link.ts",
             "src/list.ts",
@@ -195,6 +197,7 @@ fn wreq_18_only_xterm_js_and_its_two_addons_are_in_the_bundle() {
             "src/requests.ts",
             "src/rows.ts",
             "src/screen.ts",
+            "src/search.ts",
             "src/secure.ts",
             "src/settled.ts",
             "src/showing.ts",
