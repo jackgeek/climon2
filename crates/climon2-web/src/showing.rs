@@ -13,11 +13,12 @@
 //! Nothing here grows without a bound. A web view is read no further
 //! while [`ASKS_MOST`] of its asks wait. A new `show` takes the place of
 //! everything that waited for the web view of the one before. Bytes that
-//! follow a `show` wait up to [`LIVE_MOST`]; past that everything that
-//! waits is dropped, and once the connection has taken what it was given
-//! the web view asks for a new `show`. The acknowledged window, by which
-//! a slow browser is judged before that, comes with
-//! [#1382](https://github.com/jackgeek/climon2/issues/1382).
+//! follow a `show` wait behind its restoration, up to [`LIVE_MOST`]; past
+//! that everything that waits is dropped, what is left of the restoration
+//! too, and the web view is behind. The loop takes no more than the web
+//! view's acknowledged window has room for (`views::window`), so a browser
+//! that draws slowly falls behind here and slows neither thread. Once it
+//! acknowledges again the loop asks for one new `show` for it.
 use crate::{asked::Answer, socket::MESSAGE_MOST};
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -81,8 +82,8 @@ pub(crate) enum Ask {
         kind: Kind,
         bytes: Vec<u8>,
     },
-    /// It fell behind, has taken everything it was given since, and needs
-    /// a new `show`.
+    /// It fell behind, acknowledges what it draws again, and needs a new
+    /// `show`.
     CaughtUp,
 }
 
@@ -115,6 +116,38 @@ enum Flow {
     Awaited,
 }
 
+/// Bytes that wait to be sent, as the binary messages they will be. Those
+/// that come while others wait fill up the last message, so that what is
+/// held is little more than the bytes themselves.
+#[derive(Debug, Default)]
+struct Queue {
+    messages: VecDeque<Vec<u8>>,
+    /// How many bytes [`Self::messages`] hold.
+    bytes: usize,
+}
+
+impl Queue {
+    fn push(&mut self, bytes: &[u8]) {
+        self.bytes += bytes.len();
+        let room = self.messages.back().map(|last| MESSAGE_MOST - last.len());
+        let (fill, rest) = bytes.split_at(bytes.len().min(room.unwrap_or_default()));
+        if let Some(last) = self.messages.back_mut() {
+            last.extend_from_slice(fill);
+        }
+        let parts = rest.chunks(MESSAGE_MOST).map(<[u8]>::to_vec);
+        self.messages.extend(parts);
+    }
+
+    /// The first message, when it has `room` bytes at most.
+    fn pop(&mut self, room: usize) -> Option<Vec<u8>> {
+        let message = self
+            .messages
+            .pop_front_if(|message| message.len() <= room)?;
+        self.bytes -= message.len();
+        Some(message)
+    }
+}
+
 /// What waits for one web view, and what it asked.
 #[derive(Debug)]
 struct Slot {
@@ -127,11 +160,10 @@ struct Slot {
     answer: Option<Answer>,
     /// The `show` that it was not told yet.
     show: Option<Said>,
-    /// The bytes after its `show` that it was not sent yet.
-    bytes: VecDeque<Vec<u8>>,
-    /// How many bytes [`Self::bytes`] holds, and how many it may.
-    waiting: usize,
-    most: usize,
+    /// What it was not sent yet of its restoration.
+    restoration: Queue,
+    /// The bytes that follow the restoration, [`LIVE_MOST`] at most.
+    live: Queue,
     flow: Flow,
 }
 
@@ -143,40 +175,47 @@ impl Slot {
             selection: NO_SELECTION.to_owned(),
             answer: None,
             show: None,
-            bytes: VecDeque::new(),
-            waiting: 0,
-            most: 0,
+            restoration: Queue::default(),
+            live: Queue::default(),
             flow: Flow::Following,
         }
-    }
-
-    /// Queues `bytes`, in binary messages of the protocol's size.
-    fn queue(&mut self, bytes: &[u8]) {
-        self.waiting += bytes.len();
-        let parts = bytes.chunks(MESSAGE_MOST).map(<[u8]>::to_vec);
-        self.bytes.extend(parts);
     }
 
     /// Drops everything that waits of the session's bytes.
     fn drop_waiting(&mut self) {
         self.show = None;
-        self.bytes.clear();
-        self.waiting = 0;
+        self.restoration = Queue::default();
+        self.live = Queue::default();
     }
 
-    /// The next of its session to say: the `show`, then its bytes. One
-    /// that fell behind and has nothing left to take asks for a new
-    /// `show`, once.
-    fn next(&mut self) -> Option<Said> {
+    /// The next of its session to say, when `room` more bytes may be sent
+    /// to it: the `show`, which is no bytes of the session, then the
+    /// restoration, then what follows it.
+    fn next(&mut self, room: usize) -> Option<Said> {
+        self.show.take().or_else(|| {
+            let waiting = if self.restoration.bytes > 0 {
+                &mut self.restoration
+            } else {
+                &mut self.live
+            };
+            waiting.pop(room).map(Said::Bytes)
+        })
+    }
+
+    /// It acknowledges again: one that fell behind asks for a new `show`,
+    /// once.
+    fn resumes(&mut self) {
         if self.flow == Flow::Behind {
             self.flow = Flow::Awaited;
             self.asks.push_back(Ask::CaughtUp);
         }
-        self.show.take().or_else(|| {
-            let bytes = self.bytes.pop_front()?;
-            self.waiting -= bytes.len();
-            Some(Said::Bytes(bytes))
-        })
+    }
+
+    /// Whether [`Self::next`] has something to say with that `room`.
+    fn waits(&self, room: usize) -> bool {
+        let queues = [&self.restoration, &self.live];
+        let first = queues.iter().find_map(|queue| queue.messages.front());
+        self.show.is_some() || first.is_some_and(|message| message.len() <= room)
     }
 }
 
@@ -268,8 +307,7 @@ impl Exchange {
         self.with(view, |slot| {
             slot.drop_waiting();
             slot.flow = Flow::Following;
-            slot.most = show.restoration.len() + LIVE_MOST;
-            slot.queue(&show.restoration);
+            slot.restoration.push(&show.restoration);
             slot.show = Some(Said::Show {
                 message: show.message,
                 number: show.number,
@@ -278,21 +316,23 @@ impl Exchange {
         });
     }
 
-    /// `bytes` follow what `view` was shown. When more would wait than
-    /// may, everything that waits is dropped and the web view is behind:
-    /// it gets nothing more until its next `show`.
-    pub(crate) fn live(&self, view: Viewing, bytes: &[u8]) {
-        self.with(view, |slot| {
-            if slot.flow != Flow::Following {
-                return;
+    /// `bytes` follow what `view` was shown. When more would wait behind
+    /// its restoration than may, everything that waits is dropped and the
+    /// web view is behind: it gets nothing more until its next `show`.
+    /// Gives whether it is behind.
+    pub(crate) fn live(&self, view: Viewing, bytes: &[u8]) -> bool {
+        let behind = self.with(view, |slot| {
+            if slot.flow == Flow::Following {
+                if slot.live.bytes + bytes.len() > LIVE_MOST {
+                    slot.drop_waiting();
+                    slot.flow = Flow::Behind;
+                } else {
+                    slot.live.push(bytes);
+                }
             }
-            if slot.waiting + bytes.len() > slot.most {
-                slot.drop_waiting();
-                slot.flow = Flow::Behind;
-            } else {
-                slot.queue(bytes);
-            }
+            slot.flow != Flow::Following
         });
+        behind == Some(true)
     }
 }
 
@@ -331,15 +371,21 @@ impl Line {
     }
 
     /// The next of its session to say to the web view, when its
-    /// connection has taken everything said before.
-    pub(crate) fn next(&self) -> Option<Said> {
-        self.exchange.with(self.view, Slot::next)?
+    /// connection has taken everything said before and its window has room
+    /// for `room` more bytes.
+    pub(crate) fn next(&self, room: usize) -> Option<Said> {
+        self.exchange.with(self.view, |slot| slot.next(room))?
     }
 
-    /// Whether something of its session waits to be said.
-    pub(crate) fn waits(&self) -> bool {
-        let waits = |slot: &mut Slot| slot.show.is_some() || !slot.bytes.is_empty();
-        self.exchange.with(self.view, waits) == Some(true)
+    /// Whether [`Self::next`] has something to say with that `room`.
+    pub(crate) fn waits(&self, room: usize) -> bool {
+        self.exchange.with(self.view, |slot| slot.waits(room)) == Some(true)
+    }
+
+    /// The web view acknowledges again, or has nothing left to
+    /// acknowledge: one that fell behind is due a new `show`.
+    pub(crate) fn resumes(&self) {
+        self.exchange.with(self.view, Slot::resumes);
     }
 }
 
@@ -363,6 +409,9 @@ pub(crate) mod tests {
         size: Some((80, 24)),
     };
 
+    /// Room for whatever waits.
+    const ANY: usize = usize::MAX;
+
     /// A `show` with the number `number` whose restoration is
     /// `restoration`.
     pub(crate) fn show(number: u32, restoration: &[u8]) -> Show {
@@ -375,7 +424,7 @@ pub(crate) mod tests {
 
     /// Everything that waits for `line` of its session.
     fn said(line: &Line) -> Vec<Said> {
-        std::iter::from_fn(|| line.next()).collect()
+        std::iter::from_fn(|| line.next(ANY)).collect()
     }
 
     /// A web view's first ask is what it reported in its `hello`, and the
@@ -435,7 +484,7 @@ pub(crate) mod tests {
         exchange.select(view, "later".to_owned());
         exchange.answer(view, Ok(()));
         exchange.show(view, show(1, b"abc"));
-        exchange.live(view, b"abc");
+        assert!(!exchange.live(view, b"abc"));
         assert_eq!(exchange.asked(), []);
         assert_ne!(exchange.line(VIEWED).view, view);
     }
@@ -485,35 +534,35 @@ pub(crate) mod tests {
     }
 
     /// A `show` is said first, then its restoration and the bytes that
-    /// follow it, in order and in messages of 65,536 bytes at most.
+    /// follow it, in order and in messages of 65,536 bytes at most. Bytes
+    /// that follow while others wait go in one message with them.
     #[test]
     fn a_show_is_said_before_its_bytes_in_messages_of_the_protocols_size() {
         let exchange = Exchange::default();
         let line = exchange.line(VIEWED);
-        assert!(!line.waits());
-        assert_eq!(line.next(), None);
+        assert!(!line.waits(ANY));
+        assert_eq!(line.next(ANY), None);
         let restoration: Vec<u8> = (0..MESSAGE_MOST + 5).map(|byte| byte as u8).collect();
         exchange.show(line.view, show(1, &restoration));
         exchange.live(line.view, b"live");
         exchange.live(line.view, b"");
         exchange.live(line.view, b"more");
-        assert!(line.waits());
+        assert!(line.waits(ANY));
         let shown = Said::Show {
             message: "show 1".to_owned(),
             number: 1,
             restoration: MESSAGE_MOST + 5,
         };
-        assert_eq!(line.next(), Some(shown));
-        assert!(line.waits(), "its bytes wait");
+        assert_eq!(line.next(ANY), Some(shown));
+        assert!(line.waits(ANY), "its bytes wait");
         let bytes = |bytes: &[u8]| Said::Bytes(bytes.to_vec());
         let rest = [
             bytes(&restoration[..MESSAGE_MOST]),
             bytes(&restoration[MESSAGE_MOST..]),
-            bytes(b"live"),
-            bytes(b"more"),
+            bytes(b"livemore"),
         ];
         assert_eq!(said(&line), rest);
-        assert!(!line.waits());
+        assert!(!line.waits(ANY));
         assert_eq!(exchange.asked()[0].asks, [Ask::Report(VIEWED)]);
     }
 
@@ -534,7 +583,7 @@ pub(crate) mod tests {
         assert_eq!(said(&line), [shown, Said::Bytes(b"new".to_vec())]);
         // Half said, the first is dropped as well.
         exchange.show(line.view, show(3, b"third"));
-        assert!(line.next().is_some());
+        assert!(line.next(ANY).is_some());
         exchange.show(line.view, show(4, b""));
         let shown = Said::Show {
             message: "show 4".to_owned(),
@@ -544,50 +593,88 @@ pub(crate) mod tests {
         assert_eq!(said(&line), [shown]);
     }
 
-    /// Behind its restoration 1 MiB waits and no byte more. Then all that
-    /// waits is dropped, the `show` included, and nothing is queued until
-    /// the next `show`. The web view asks for that one once, when its
-    /// connection next has room.
+    /// Bytes that follow a few at a time fill up messages of the
+    /// protocol's size, whatever they came in, and none is lost or moved.
     #[test]
-    fn a_web_view_that_takes_too_little_drops_what_waits_and_asks_for_a_new_show() {
+    fn wlim_07_bytes_that_wait_are_held_in_whole_messages() {
         let exchange = Exchange::default();
         let line = exchange.line(VIEWED);
-        exchange.asked();
+        exchange.show(line.view, show(1, b""));
+        let all: Vec<u8> = (0..2 * MESSAGE_MOST + 9).map(|byte| byte as u8).collect();
+        for few in all.chunks(1000) {
+            assert!(!exchange.live(line.view, few));
+        }
+        let messages = said(&line).split_off(1);
+        let parts = all.chunks(MESSAGE_MOST);
+        let parts: Vec<Said> = parts.map(|part| Said::Bytes(part.to_vec())).collect();
+        assert_eq!(messages.len(), 3);
+        assert!(messages == parts);
+    }
+
+    /// WLIM-07 (M17): the next message is said when the window has room
+    /// for all of it, and not with a byte less: a restoration's as well as
+    /// what follows it. A `show` is no bytes of the session, and needs no
+    /// room.
+    #[test]
+    fn wlim_07_a_message_is_said_when_the_window_has_room_for_all_of_it() {
+        let exchange = Exchange::default();
+        let line = exchange.line(VIEWED);
+        assert!(!line.waits(ANY));
         exchange.show(line.view, show(1, b"restored"));
-        let half = vec![7; LIVE_MOST / 2];
-        exchange.live(line.view, &half);
-        exchange.live(line.view, &half);
-        assert_eq!(
-            said(&line).len(),
-            2 + 2 * (LIVE_MOST / 2).div_ceil(MESSAGE_MOST)
-        );
-        assert_eq!(exchange.asked()[0].asks, [], "it follows");
-
-        // What was said waits no longer: as much fits again, and one
-        // byte more does not.
-        exchange.show(line.view, show(2, b"restored"));
-        exchange.live(line.view, &half);
-        exchange.live(line.view, &half);
-        exchange.live(line.view, b"!");
-        assert!(!line.waits(), "everything was dropped");
-        exchange.live(line.view, b"after");
-        assert!(!line.waits(), "nothing is queued while it is behind");
-        assert_eq!(exchange.asked()[0].asks, [], "it has not been asked yet");
-        assert_eq!(line.next(), None);
-        assert_eq!(exchange.asked()[0].asks, [Ask::CaughtUp]);
-        assert_eq!(line.next(), None);
-        exchange.live(line.view, b"still nothing");
-        assert_eq!(line.next(), None);
-        assert_eq!(exchange.asked()[0].asks, [], "it asks once");
-
-        exchange.show(line.view, show(3, b"again"));
         exchange.live(line.view, b"live");
+        assert!(line.waits(0));
+        assert!(matches!(line.next(0), Some(Said::Show { .. })));
+        for message in [&b"restored"[..], b"live"] {
+            let room = message.len();
+            assert!(!line.waits(room - 1));
+            assert_eq!(line.next(room - 1), None);
+            assert!(line.waits(room));
+            assert_eq!(line.next(room), Some(Said::Bytes(message.to_vec())));
+        }
+        assert!(!line.waits(ANY));
+    }
+
+    /// WLIM-07 (M18): behind its restoration, however large that is, 1 MiB
+    /// waits and no byte more. Then all that waits is dropped, the `show`
+    /// and the restoration included, and nothing is queued until the next
+    /// `show`. The web view asks for that one once, when it acknowledges
+    /// again; one that is not behind asks for nothing.
+    #[test]
+    fn wlim_07_over_1_mib_everything_that_waits_is_dropped_until_one_new_show() {
+        let exchange = Exchange::default();
+        let line = exchange.line(VIEWED);
+        let resumes = || {
+            line.resumes();
+            exchange.asked().remove(0).asks
+        };
+        exchange.asked();
+        let restoration = vec![1; 3 * 1_048_576];
+        for number in [1, 2] {
+            exchange.show(line.view, show(number, &restoration));
+            assert!(!exchange.live(line.view, &vec![7; 1_048_575]));
+            assert!(!exchange.live(line.view, b"!"));
+            assert_eq!(resumes(), [], "it follows");
+            assert_eq!(said(&line).len(), 1 + 48 + 16);
+            // What was said waits no longer: as much fits again.
+            assert!(!exchange.live(line.view, &vec![7; 1_048_576]));
+            // What is left of a restoration makes no room for more.
+            exchange.show(line.view, show(number, &restoration));
+            assert!(!exchange.live(line.view, &vec![7; 1_048_576]));
+            assert!(line.next(ANY).is_some() && line.next(ANY).is_some());
+
+            assert!(exchange.live(line.view, b"!"), "a byte over");
+            assert!(!line.waits(ANY), "everything was dropped");
+            assert_eq!(line.next(ANY), None);
+            assert!(exchange.live(line.view, b"after"));
+            assert!(!line.waits(ANY), "nothing is queued while it is behind");
+            assert_eq!(resumes(), [Ask::CaughtUp]);
+            assert_eq!(resumes(), [], "it asks once");
+            assert!(exchange.live(line.view, b"still nothing"));
+            assert_eq!(line.next(ANY), None);
+        }
+        exchange.show(line.view, show(3, b"again"));
+        assert!(!exchange.live(line.view, b"live"));
         assert_eq!(said(&line).len(), 3);
-        // A restoration counts for nothing against what may follow it.
-        exchange.show(line.view, show(4, &vec![1; 3 * LIVE_MOST]));
-        exchange.live(line.view, &vec![2; LIVE_MOST]);
-        let all = said(&line);
-        assert_eq!(all.len(), 1 + (4 * LIVE_MOST).div_ceil(MESSAGE_MOST));
-        assert_eq!(all.last(), Some(&Said::Bytes(vec![2; MESSAGE_MOST])));
+        assert_eq!(resumes(), []);
     }
 }

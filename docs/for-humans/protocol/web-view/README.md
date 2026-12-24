@@ -208,7 +208,9 @@ The web monitor decides which input reaches a session:
   still reports the size of that `show`.
 - After any other new `show`, of another session, after control was lost and
   gained again, or after the web view fell behind, input for an older
-  restoration number is dropped and reaches no session.
+  restoration number is dropped and reaches no session. From the moment it
+  falls behind until the new restoration is acknowledged whole, all its input
+  is dropped.
 - Dropped input is not an error and gets no answer.
 - A binary message is a protocol violation when it is shorter than six
   bytes, has another kind, comes before the first `show`, or names a
@@ -216,18 +218,41 @@ The web monitor decides which input reaches a session:
 
 ### The acknowledged window
 
-Not implemented yet
-([#1382](https://github.com/jackgeek/climon2/issues/1382)). Until then the
-web monitor sends bytes as the connection takes them, and keeps at most the
-restoration and 1 MiB behind it for one web view. Over that it discards what
-waits and sends a new `show` once the connection has taken what was on its
-way.
+Implemented ([#1382](https://github.com/jackgeek/climon2/issues/1382)).
 
-The web view sends [`ack`](ack.md) with the number of bytes xterm.js has drawn
-since the latest `show`. The web monitor keeps at most 512 KiB unacknowledged
-and queues at most 1 MiB behind it. When both are full it discards the queue,
-and sends a new `show` once acknowledgements resume. A web view is never
-closed for being slow.
+A page cannot hold back what a [WebSocket](../TERMS.md#websocket) brings it.
+So the web view says with [`ack`](ack.md) how many bytes of its session it has
+drawn, and the web monitor sends no more than the web view keeps up with:
+
+- **512 KiB unacknowledged.** The web monitor sends a binary message only
+  when that message and every byte the web view has not acknowledged are
+  524,288 bytes together at most. The bytes of an older `show` count too,
+  until an `ack` names the latest one.
+- **A restoration larger than that** is sent like any other bytes: a part, and
+  more as the web view acknowledges. It is never cut short for the window.
+- **1 MiB queued.** What the session writes meanwhile waits behind the
+  restoration, 1,048,576 bytes at most. What is left of the restoration waits
+  too and does not count toward that number.
+- **Falling behind.** When more would wait, the web monitor discards
+  everything that waits, what is left of the restoration too. Nothing of the
+  session is sent until acknowledgements resume: the first `ack` that says
+  that more was drawn, or at once when nothing is unacknowledged. Then one new
+  [`show`](show.md) comes, of the session as it is by then.
+- **Input while behind** reaches no session, whichever `show` it names. The
+  session does not count as seen either.
+- **Text messages do not wait for the window.** Pings, answers, state messages
+  and `show` itself are sent as the connection takes them. For a web view
+  whose connection takes nothing, only the newest of each state message
+  waits.
+
+A web view is never closed for being slow. It is closed for silence: 15
+seconds in which nothing at all came from it ([`ping`](ping.md)). A ping
+arrives behind the bytes that were sent before it, so on a slow connection the
+acknowledgements are what shows that the web view is there. One that sends an
+`ack` for each message it drew stays as long as a message of 64 KiB takes less
+than 15 seconds to reach it and be drawn.
+
+One web view that is behind slows neither its session nor another web view.
 
 ### Parts
 

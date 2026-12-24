@@ -418,7 +418,7 @@ mod tests {
             "message": "Unavailable", "older_omitted": false,
         });
         assert_eq!(told, selection);
-        assert_eq!(first.next(), None, "nothing of it is drawn");
+        assert_eq!(first.next(usize::MAX), None, "nothing of it is drawn");
 
         // A session that is not connected is nobody's: another web view
         // is told the same of it.
