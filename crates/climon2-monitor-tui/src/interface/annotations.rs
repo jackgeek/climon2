@@ -754,6 +754,8 @@ pub(super) mod tests {
         let (interface, _) = listing(&home);
         let mut stopping = Stopping(interface, runtime);
         let interface = &mut stopping.0;
+        // Whatever `NO_COLOR` the test's own runner has.
+        interface.device.colours = crate::theme::Colours::new(None);
         let colours = |interface: &super::Interface| -> Vec<_> {
             let rows = interface.previewed().into_iter();
             rows.map(|row| row.annotations.color).collect()
