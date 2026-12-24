@@ -130,7 +130,7 @@ fn mixed_script(
 ) -> Value {
     let root = root(package);
     let input = json!({ "root": root.to_str().unwrap(), "releases": releases, "steps": steps });
-    let mut host = support::library::host(&home(package), primary, directory);
+    let mut host = support::library::host(package, primary, directory);
     host.arg("script").arg(input.to_string());
     host.envs(environment.iter().copied());
     support::library::observe(host)
@@ -462,6 +462,94 @@ fn mixed_release_instances_keep_their_own_release_identity_side_by_side() {
     assert_loaded(&report, SECOND, &library(&home, SECOND));
     a.kill(&package);
     b.kill(&package);
+    package.assert_clean();
+}
+
+/// LIB-03 Library case (#2167; a daemon's hello is waited for on the clock
+/// the test moves, whichever release's library waits): beside the other
+/// release, each library sends its hello to a fake daemon that holds its
+/// answer back. The host's clock stands still without the test asking, so
+/// however long the machine takes, no time passes: 1,999 ms later on that
+/// clock the library still waits, and the answer then opens the connection.
+/// Of a second connection the limit runs out at 2,000 ms exactly, and its
+/// Open is rejected as `timeout`, "the session daemon did not answer in
+/// time": what a loaded machine did to these tests while the limit ran on
+/// the system's clock. Skipped against an exact release archive, whose
+/// library has no hook clock.
+#[test]
+fn a_held_hello_runs_out_only_on_the_clock_the_test_moves_in_either_release() {
+    if archive() {
+        return;
+    }
+    let package = Package::private();
+    // Until the release has run, a write of its executables in this
+    // process fails fast (#1594).
+    let mut forker = Forker::start();
+    install_second_release(&package);
+    let root = root(&package);
+    for release in [VERSION, SECOND] {
+        let go = |name: &str| root.join(format!("{release}-{name}-go"));
+        let log = |name: &str| root.join(format!("{release}-{name}.log"));
+        let helloed = |name: &str| {
+            let mut peer = passive_peer(json!([leave_answer("ok", false, Value::Null)]));
+            peer["hello"] = json!({ "after": go(name).to_str().unwrap() });
+            let logged = json!({ "present": 1, "value": { "bytes": log(name).to_str().unwrap() } });
+            let diagnostics = json!({ "log_path": logged, "filter": "info" });
+            [
+                json!({ "do": "create", "instance": name, "release": release, "peer": peer,
+                        "startup": { "diagnostics": diagnostics } }),
+                json!({ "do": "submit", "instance": name, "request": open(1, &REQUIRED, &["title-v1"]) }),
+                json!({ "do": "run", "instance": name }),
+                json!({ "do": "await_peer", "instance": name, "frames": 1 }),
+            ]
+        };
+        let kept = |name: &str, millis: u64| json!({ "do": "library_clock", "instance": name, "to_ms": millis, "kept_in": log(name).to_str().unwrap() });
+        let answer = |name: &str| json!({ "do": "touch", "path": go(name).to_str().unwrap() });
+        let mut steps = Vec::from(helloed("late"));
+        steps.extend([
+            kept("late", 1_999),
+            answer("late"),
+            json!({ "do": "drain", "instance": "late", "until": { "tag": INITIAL_METADATA } }),
+            json!({ "do": "shutdown", "instance": "late" }),
+            json!({ "do": "finish", "instance": "late" }),
+        ]);
+        // Its hello is sent where the clock now stands.
+        steps.extend(helloed("lost"));
+        steps.extend([
+            kept("lost", 3_998),
+            json!({ "do": "library_clock", "to_ms": 3_999 }),
+            json!({ "do": "wait_run", "instance": "lost" }),
+            answer("lost"),
+            json!({ "do": "finish", "instance": "lost" }),
+        ]);
+        let steps = Value::Array(steps);
+        let report = mixed_script(
+            &package,
+            (VERSION, &[SECOND]),
+            package.isolation.home(),
+            &[],
+            &steps,
+        );
+        forker.stop();
+        for name in ["late", "lost"] {
+            let kept = step_of(&report, &steps, "library_clock", name);
+            assert_eq!(*kept, true, "{release} {name}: {report:#}");
+        }
+        assert_opened(&report, &steps, "late", 1);
+        assert_departed(&report, &steps, "late", 1);
+        let (records, terminal) = finished(step_of(&report, &steps, "finish", "lost"));
+        assert_eq!(records.len(), 2, "{release}: {records:#?}");
+        assert_rejected(&records[0], 1, 1, ORIGIN_LIBRARY, "timeout");
+        let message = &records[0]["response"]["error"]["message"];
+        assert_eq!(message, "the session daemon did not answer in time");
+        assert_diagnostic(&records[1], 1, ORIGIN_LIBRARY, "timeout");
+        assert_terminal(
+            terminal,
+            1,
+            (CLIENT_FAILED, RETRY_PASSIVE, LEAVE_NOT_REQUIRED),
+            Some((ORIGIN_LIBRARY, "timeout")),
+        );
+    }
     package.assert_clean();
 }
 

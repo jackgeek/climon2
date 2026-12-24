@@ -59,16 +59,10 @@ fn register(name: &str, startup: Value) -> Vec<Value> {
     ]
 }
 
-/// One `script` run over the installed library, whose clock stands still
-/// unless a peer moves it, so no deadline of the library's passes because
-/// the machine is slow; a release archive's library has no such clock.
+/// One `script` run over the installed library.
 fn run(package: &Package, root: &Path, steps: &[Value]) -> Value {
     let input = json!({ "root": root.to_str().unwrap(), "steps": steps });
-    let mut host = scenario_command(package, "script", &input);
-    if !archive() {
-        host.env("CLIMON2_CLIENT_CLOCK", package.client_clock().file());
-    }
-    observe(host)
+    observe(scenario_command(package, "script", &input))
 }
 
 /// The families the Open the step `label` drained selected, sorted.

@@ -344,7 +344,7 @@ fn installed_library_reports_a_lost_leave_to_a_stopped_daemon_as_unconfirmed() {
         { "do": "drain", "until": { "tag": INITIAL_METADATA } },
         { "do": "signal", "pid": daemon, "signal": "stop" },
         { "do": "shutdown" },
-        { "do": "wait_run" },
+        { "do": "wait_run", "passing_ms": 300 },
         { "do": "finish" },
         { "do": "signal", "pid": daemon, "signal": "continue" },
     ]);

@@ -9,7 +9,12 @@
 mod support;
 
 use serde_json::{Value, json};
-use support::{Package, control::*, library::CHARGE, passive::*};
+use support::{
+    Package,
+    control::*,
+    library::{CHARGE, archive},
+    passive::*,
+};
 
 /// Each control request under the authority the attach granted.
 fn commands(id: u64) -> [(&'static str, Value); 5] {
@@ -269,7 +274,10 @@ fn installed_library_times_out_or_loses_control_requests_without_replay() {
     let mut plan = Plan::new();
     let mut expected = Vec::new();
     for (kind, request) in commands(2) {
-        for (fate, action) in [("held", "hold"), ("lost", "close")] {
+        for (fate, action) in [
+            ("held", json!({ "hold_past": 300 })),
+            ("lost", json!("close")),
+        ] {
             let name = format!("{kind}-{fate}");
             let peer = attached_peer(json!({ kind: [action] }));
             let startup = json!({ "limits": { "operation_ms": 300 } });
@@ -281,7 +289,7 @@ fn installed_library_times_out_or_loses_control_requests_without_replay() {
             expected.push((name, kind, fate));
         }
     }
-    let held_open = attached_peer(json!({ "open": ["hold"] }));
+    let held_open = attached_peer(json!({ "open": [{ "hold_past": 300 }] }));
     plan.add(
         "open-held",
         vec![
@@ -1029,9 +1037,10 @@ fn installed_library_fails_a_stalled_delivery_without_timing_out_its_commands() 
     let one_display = CHARGE + chunk;
     let big = "41".repeat(chunk as usize);
     let peer = attached_peer(json!({
+        // One write, so the library reads the second Display in the turn that
+        // queued the first.
         "ready": [
-            shown(PERIOD, 2, &big),
-            shown(PERIOD, 2, &big.repeat(2)),
+            { "together": [shown(PERIOD, 2, &big), shown(PERIOD, 2, &big.repeat(2))] },
             answered(
                 "ready",
                 "ok",
@@ -1050,16 +1059,32 @@ fn installed_library_fails_a_stalled_delivery_without_timing_out_its_commands() 
         "operation_ms": 3000,
         "delivery_stall_ms": 6000,
     });
+    let log = root(&package).join("stalled.log");
+    let log = log.to_str().unwrap();
+    let logged = json!({ "present": 1, "value": { "bytes": log } });
+    let diagnostics = json!({ "log_path": logged, "filter": "info" });
+    let startup = json!({ "limits": limits, "diagnostics": diagnostics });
+    let kept = |millis: u64| json!({ "do": "library_clock", "to_ms": millis, "kept_in": log });
     let then = [
         json!({ "do": "submit", "request": ready(2, 1, CURRENT) }),
+        json!({ "do": "await_snapshot", "gauge": "event_records", "value": 1 }),
+        // The first Display is queued. The library may look at a deadline
+        // once more before the second one waits; its next look is the
+        // stall's, which so began at 2 ms at the latest.
+        kept(1),
+        kept(2),
+        // Past `operation_ms`: the Ready is not timed out.
+        kept(3_001),
+        json!({ "do": "library_clock", "to_ms": 6_002 }),
         json!({ "do": "wait_run" }),
     ];
     let mut plan = Plan::new();
-    plan.add(
-        "stalled",
-        attached("stalled", peer, json!({ "limits": limits }), &then),
-    );
+    plan.add("stalled", attached("stalled", peer, startup, &then));
+    let steps = plan.steps.clone();
     let (report, finishes) = plan.run(&package);
+    for (index, _) in (steps.iter().enumerate()).filter(|(_, step)| step["do"] == "library_clock") {
+        assert_eq!(*step(&report, index), !archive(), "{}", steps[index]);
+    }
     let (records, terminal) = finished(step(&report, finishes[0].1));
     assert_eq!(tags(&records), [DISPLAY, DIAGNOSTIC], "{records:#?}");
     assert_eq!(display(&records, 1, [PERIOD, 2]), big);
@@ -1092,7 +1117,7 @@ fn installed_library_times_commands_out_again_once_waiting_records_are_queued() 
     let package = Package::new();
     let mut records = attach_records(&ATTACHED);
     records.push(shown(PERIOD, 2, "4243"));
-    let mut peer = attached_peer(json!({ "ready": ["hold"] }));
+    let mut peer = attached_peer(json!({ "ready": [{ "hold_past": 300 }] }));
     peer["open"] = json!(records);
     let limits = json!({
         "chunk_bytes": 1,
