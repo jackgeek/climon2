@@ -190,7 +190,7 @@ jobs:
       - name: Install Linux packages
         if: runner.os == 'Linux'
         timeout-minutes: 5
-        run: bash tools/apt-install.sh clang libclang-dev shellcheck vim less
+        run: bash tools/apt-install.sh clang shellcheck vim less
       # macOS takes the pinned release binary: Homebrew has no Intel bottle
       # and builds GHC from source there (#1128).
       - name: Install pinned ShellCheck on macOS
@@ -625,10 +625,6 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: dist-${{ env.PLATFORM }}
-      - name: Install Linux packages
-        if: runner.os == 'Linux'
-        timeout-minutes: 5
-        run: bash tools/apt-install.sh clang libclang-dev
       - name: Require the advertised architecture and install target slices
         run: |
           bash tools/runner-machine.sh
@@ -1076,7 +1072,7 @@ jobs:
       - name: Install Linux packages
         if: runner.os == 'Linux'
         timeout-minutes: 5
-        run: bash tools/apt-install.sh clang libclang-dev vim less
+        run: bash tools/apt-install.sh vim less
       - uses: ./.github/actions/controlled-bash
         timeout-minutes: 15
       - name: Verify the exact downloaded artifact
